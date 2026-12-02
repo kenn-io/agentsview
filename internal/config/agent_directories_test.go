@@ -230,6 +230,16 @@ func TestScanDirsSaveResetAndValidation(t *testing.T) {
 	assert.Equal(t, []string{"/sessions", "/sessions"}, cfg.SavedAgentDirs(parser.AgentGemini))
 }
 
+func TestLoadScanDirsWithEmptyS3Bucket(t *testing.T) {
+	dir := setupTestEnv(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[agents.gemini]\ndirs = [\"s3://\"]\n"), 0o600))
+	cfg, err := LoadMinimal()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"s3://"}, cfg.AgentDirs[parser.AgentGemini])
+	_, err = cfg.NormalizeAgentDirs(map[string][]string{"gemini": {"s3://"}})
+	require.ErrorContains(t, err, "must include a bucket")
+}
+
 func TestScanDirsPreservesSourcesAndEnvOverride(t *testing.T) {
 	dir := setupTestEnv(t)
 	newDir := filepath.Join(t.TempDir(), "new")

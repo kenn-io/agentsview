@@ -60,19 +60,19 @@ func TestReconfigureSourcesAppliesWithoutNewEngine(t *testing.T) {
 	requireSessionState(t, database, "gemini:primary", false)
 
 	// Enabling the provider takes effect on the same engine.
-	engine.ReconfigureSources(sessionsync.SourceConfig{
+	require.NoError(t, engine.ReconfigureSources(t.Context(), sessionsync.SourceConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {primary}},
-	})
+	}))
 	engine.SyncAll(t.Context(), nil)
 	requireSessionState(t, database, "gemini:primary", true)
 	requireSessionState(t, database, "gemini:alternate", false)
 
 	// Adding a root makes its sessions discoverable.
-	engine.ReconfigureSources(sessionsync.SourceConfig{
+	require.NoError(t, engine.ReconfigureSources(t.Context(), sessionsync.SourceConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentGemini: {primary, alternate},
 		},
-	})
+	}))
 	require.NoError(t, engine.ReconcileProviderRootsGrouped(
 		t.Context(), []sessionsync.ProviderRootsGroup{{
 			Agent: parser.AgentGemini, Roots: []string{alternate},
@@ -83,12 +83,12 @@ func TestReconfigureSourcesAppliesWithoutNewEngine(t *testing.T) {
 		engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
 
 	// Disabling it again stops imports but keeps archived sessions.
-	engine.ReconfigureSources(sessionsync.SourceConfig{
+	require.NoError(t, engine.ReconfigureSources(t.Context(), sessionsync.SourceConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentGemini: {primary, alternate},
 		},
 		DisabledAgents: []parser.AgentType{parser.AgentGemini},
-	})
+	}))
 	writeGeminiSession(t, primary, "after-disable")
 	engine.SyncAll(t.Context(), nil)
 	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), nil, true))

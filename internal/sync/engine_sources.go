@@ -87,14 +87,9 @@ func (e *Engine) sources() *engineSources {
 // providers midway, and it does not sync the new roots; the caller decides
 // what to reconcile. Sessions from providers that become disabled stay in
 // the archive, exactly as when the engine starts with them disabled.
-func (e *Engine) ReconfigureSources(cfg SourceConfig) {
-	_ = e.ReconfigureSourcesCtx(context.Background(), cfg)
-}
-
-// ReconfigureSourcesCtx is ReconfigureSources for a caller that must stop
-// waiting for the in-flight sync when ctx ends. It returns ctx.Err() and
+// It returns ctx.Err() and
 // leaves the current sources in place if ctx ends before the lock is free.
-func (e *Engine) ReconfigureSourcesCtx(ctx context.Context, cfg SourceConfig) error {
+func (e *Engine) ReconfigureSources(ctx context.Context, cfg SourceConfig) error {
 	if e.sourceSyncErr != nil {
 		return nil
 	}

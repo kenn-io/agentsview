@@ -352,7 +352,7 @@ func (s *Server) applyIngestionSettings(
 	onDemand := s.onDemandEngine
 	if err == nil && dirsChanged && onDemand != nil {
 		s.mu.Unlock()
-		err = onDemand.ReconfigureSourcesCtx(ctx, syncpkg.SourceConfig{
+		err = onDemand.ReconfigureSources(ctx, syncpkg.SourceConfig{
 			AgentDirs: reloaded.AgentDirs, SourceMachines: reloaded.SourceMachines,
 			ProviderMetadata: reloaded.ProviderMetadata, DisabledAgents: reloaded.DisabledAgents,
 		})
@@ -384,7 +384,7 @@ func (s *Server) applyIngestionSettings(
 			s.onDemandReconfigureMu.Lock()
 			defer s.onDemandReconfigureMu.Unlock()
 			cfg := s.ingestionConfig()
-			onDemand.ReconfigureSources(syncpkg.SourceConfig{
+			_ = onDemand.ReconfigureSources(context.WithoutCancel(ctx), syncpkg.SourceConfig{
 				AgentDirs: cfg.AgentDirs, SourceMachines: cfg.SourceMachines,
 				ProviderMetadata: cfg.ProviderMetadata, DisabledAgents: cfg.DisabledAgents,
 			})

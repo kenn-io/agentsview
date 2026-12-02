@@ -617,7 +617,7 @@ func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) er
 		}
 	}
 	if sourcesChanged {
-		if err := d.engine.ReconfigureSourcesCtx(ctx, engineSourceConfig(next)); err != nil {
+		if err := d.engine.ReconfigureSources(ctx, engineSourceConfig(next)); err != nil {
 			if watchers != nil {
 				d.applying.Go(watchers.stop)
 			}

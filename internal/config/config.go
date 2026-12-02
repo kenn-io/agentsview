@@ -2647,7 +2647,11 @@ func (c *Config) normalizeAgentDirs(values map[string][]string, restore bool) (m
 			}
 			if !restore && strings.HasPrefix(dir, "s3://") {
 				bucket, _, _ := strings.Cut(strings.TrimPrefix(dir, "s3://"), "/")
-				if strings.ContainsAny(bucket, "?#") {
+				u, err := url.Parse("s3://" + bucket)
+				if err != nil || u.Host == "" {
+					return nil, fmt.Errorf("scan_dirs: S3 root %q must include a bucket", dir)
+				}
+			if strings.ContainsAny(bucket, "?#") {
 					return nil, fmt.Errorf("scan_dirs: S3 root %q cannot contain a query or fragment", dir)
 				}
 			}
@@ -3381,11 +3385,6 @@ func sessionSourceComparisonKey(dir string) (string, error) {
 // directory is linked into another home.
 func normalizeRuntimeSessionRoot(agent parser.AgentType, raw string) (dir, metadataDir string, err error) {
 	if strings.HasPrefix(strings.ToLower(raw), "s3://") {
-		bucket, _, _ := strings.Cut(raw[len("s3://"):], "/")
-		u, parseErr := url.Parse("s3://" + bucket)
-		if parseErr != nil || u.Host == "" {
-			return "", "", fmt.Errorf("S3 root %q must include a bucket", raw)
-		}
 		return raw, "", nil
 	}
 	expanded, err := normalizeSessionSourceDir(raw)
