@@ -25,11 +25,13 @@ import (
 func TestMergeSyncStatsIncludesAdditiveRebuildFields(t *testing.T) {
 	t.Parallel()
 	dst := SyncStats{
+		CachedFailures: 1,
 		OrphanedCopied: 2,
 		Tombstoned:     1,
 		RebuildPhases:  []RebuildPhaseStats{{Contributor: "local", BatchedWrites: 1}},
 	}
 	src := SyncStats{
+		CachedFailures:     2,
 		OrphanedCopied:     3,
 		Tombstoned:         2,
 		RebuildPhases:      []RebuildPhaseStats{{Contributor: "remote", BatchedWrites: 2}},
@@ -39,6 +41,7 @@ func TestMergeSyncStatsIncludesAdditiveRebuildFields(t *testing.T) {
 
 	mergeSyncStats(&dst, src)
 
+	assert.Equal(t, 3, dst.CachedFailures)
 	assert.Equal(t, 5, dst.OrphanedCopied)
 	assert.Equal(t, 3, dst.Tombstoned,
 		"contributor and watch-batch tombstones must survive aggregation")

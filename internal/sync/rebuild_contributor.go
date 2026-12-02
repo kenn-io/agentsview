@@ -149,6 +149,7 @@ func mergeSyncStats(dst *SyncStats, src SyncStats) {
 	dst.LinksUpdated += src.LinksUpdated
 	dst.Skipped += src.Skipped
 	dst.Failed += src.Failed
+	dst.CachedFailures += src.CachedFailures
 	dst.OrphanedCopied += src.OrphanedCopied
 	dst.Tombstoned += src.Tombstoned
 	dst.Warnings = append(dst.Warnings, src.Warnings...)
