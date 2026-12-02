@@ -2,6 +2,7 @@ package sync_test
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -111,4 +112,44 @@ func TestSourceExclusionOpenCodeStoragePart(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
 	assert.Equal(t, "hello", messages[0].Content)
+}
+
+func TestSourceExcludedCorruptOpenCodeDatabase(t *testing.T) {
+	t.Parallel()
+	openCodeRoot := t.TempDir()
+	openCode := createOpenCodeDB(t, openCodeRoot)
+	openCode.addProject(t, "project-a", "/project-a")
+	openCode.addSession(t, "session-a", "project-a", 1000, 1000)
+	openCode.addMessage(t, "message-a", "session-a", "user", 1000)
+	openCode.addTextPart(t, "part-a", "session-a", "message-a", "archived message", 1000)
+	database := dbtest.OpenTestDB(t)
+	config := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {openCodeRoot}}, Machine: "local"}
+	initial := sync.NewEngine(t.Context(), database, config)
+	t.Cleanup(initial.Close)
+	stats := initial.SyncAll(t.Context(), nil)
+	require.Zero(t, stats.Failed)
+	archived, err := database.GetAllMessages(t.Context(), "opencode:session-a")
+	require.NoError(t, err)
+	require.Len(t, archived, 1)
+	require.Equal(t, "archived message", archived[0].Content)
+	require.NoError(t, openCode.db.Close())
+	require.NoError(t, os.WriteFile(openCode.path, []byte("invalid database"), 0o600))
+	claudeRoot := t.TempDir()
+	project := filepath.Join(claudeRoot, "project")
+	require.NoError(t, os.MkdirAll(project, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(project, "session-b.jsonl"), []byte(`{"type":"user","timestamp":"2024-01-01T00:00:00Z","uuid":"u1","message":{"content":"allowed message"}}`+"\n"), 0o600))
+	config.AgentDirs[parser.AgentClaude] = []string{claudeRoot}
+	config.ExcludeSourcePatterns = []string{"opencode.db"}
+	excluded := sync.NewEngine(t.Context(), database, config)
+	t.Cleanup(excluded.Close)
+	stats = excluded.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	allowed, err := database.GetAllMessages(t.Context(), "session-b")
+	require.NoError(t, err)
+	require.Len(t, allowed, 1)
+	assert.Equal(t, "allowed message", allowed[0].Content)
+	messages, err := database.GetAllMessages(t.Context(), "opencode:session-a")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Equal(t, archived[0].Content, messages[0].Content)
 }
