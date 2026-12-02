@@ -239,6 +239,20 @@ func TestPreparedHTTPSyncDeferredRebuildIsNotCommitReady(t *testing.T) {
 	assert.Contains(t, statuses[hs.Host].LastError, string(JournalProcessingFailures))
 }
 
+func TestPreparedHTTPSyncUnsetOutcomeRecordsFailure(t *testing.T) {
+	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	last := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), "host-a", last, ""))
+	prepared := PreparedRemote{sync: RemoteSync{Host: "host-a", DB: database}}
+	prepared.reportDeltaImport(SyncStats{})
+	statuses, err := database.RemoteSyncStatuses(t.Context(), []string{"host-a"})
+	require.NoError(t, err)
+	assert.Equal(t, last.Format(time.RFC3339), statuses["host-a"].LastSync)
+	assert.Contains(t, statuses["host-a"].LastError, "import incomplete")
+}
+
 func TestPreparedHTTPSyncRebuildRetirementFailureRecordsDuration(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	remote.writeSession(t, "session.jsonl",

@@ -2211,6 +2211,16 @@ func TestHTTPSyncFailedRebuildDoesNotCacheDiscardedParserExclusion(t *testing.T)
 	hs.FullReason = FullImportDataRebuild
 	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{})
 	t.Cleanup(engine.Close)
+	otherRemote := newMirrorTestRemote(t)
+	otherRemote.writeSession(t, "other.jsonl", mtime, "other host")
+	other := RemoteSync{Host: "host-b", Source: HTTPSource{URL: otherRemote.ts.URL}, DataDir: dataDir, DB: database}
+	last := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), other.Host, last, ""))
+	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), other.Host, last, "previous failure"))
+	otherPrepared, err := other.Prepare(t.Context())
+	require.NoError(t, err)
+	otherContributor, err := otherPrepared.RebuildContributor(t.Context())
+	require.NoError(t, err)
 	first, err := hs.Prepare(t.Context())
 	require.NoError(t, err)
 	firstContributor, err := first.RebuildContributor(t.Context())
@@ -2218,13 +2228,17 @@ func TestHTTPSyncFailedRebuildDoesNotCacheDiscardedParserExclusion(t *testing.T)
 	firstStats, err := engine.ResyncAllWithOptions(
 		t.Context(), nil,
 		syncpkg.RebuildOptions{Contributors: []syncpkg.RebuildContributor{
-			firstContributor,
+			otherContributor, firstContributor,
 		}},
 	)
 	require.NoError(t, err)
 	assert.True(t, firstStats.Aborted)
 	assert.Positive(t, firstStats.Failed)
 	require.NoError(t, first.Close())
+	require.NoError(t, otherPrepared.Close())
+	statuses, err := database.RemoteSyncStatuses(t.Context(), []string{other.Host})
+	require.NoError(t, err)
+	assert.Equal(t, db.RemoteSyncStatus{LastSync: last.Format(time.RFC3339), LastError: "previous failure"}, statuses[other.Host])
 
 	failedCache, err := database.LoadRemoteSkippedFiles(t.Context(), hs.Host)
 	require.NoError(t, err)
