@@ -181,7 +181,7 @@ func TestRemoteCleanupFailureRecordsStatus(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrPermission)
 	statuses, err := database.RemoteSyncStatuses(t.Context())
 	require.NoError(t, err)
-	assert.Contains(t, statuses[hs.Host].LastError, "permission denied")
+	assert.Equal(t, "remote sync cleanup failed", statuses[hs.Host].LastError)
 	assert.Equal(t, last.Format(time.RFC3339), statuses[hs.Host].LastSync)
 }
 
