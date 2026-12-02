@@ -286,6 +286,42 @@ func TestSourceExclusionMixedInitialSync(t *testing.T) {
 	assert.Nil(t, session)
 }
 
+func TestSourceExclusionFxNestedRoot(t *testing.T) {
+	t.Parallel()
+	outer := t.TempDir()
+	root := filepath.Join(outer, "nested")
+	for _, id := range []string{"skip", "keep"} {
+		dir := filepath.Join(root, id)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "session.json"), []byte(`{"schema_version":4}`), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "events.jsonl"), []byte(`{"schema_version":3,"timestamp_ms":1000,"event":{"user":{"text":"hello"}}}`+"\n"), 0o600))
+	}
+	database := dbtest.OpenTestDB(t)
+	config := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentFx: {outer, root}}, Machine: "local", ExcludeSourcePatterns: []string{"skip/events.jsonl"}}
+	excluded := sync.NewEngine(t.Context(), database, config)
+	t.Cleanup(excluded.Close)
+	stats := excluded.SyncAll(t.Context(), nil)
+	require.Zero(t, stats.Failed)
+	assertSessionMessageCount(t, database, "fx:keep", 1)
+	assertSkipped := func() {
+		t.Helper()
+		session, err := database.GetSession(t.Context(), "fx:skip")
+		require.NoError(t, err)
+		assert.Nil(t, session)
+	}
+	assertSkipped()
+	require.NoError(t, excluded.SyncPathsContext(t.Context(), []string{filepath.Join(root, "skip", "events.jsonl")}))
+	assertSkipped()
+	require.ErrorIs(t, excluded.SyncSingleSessionContext(t.Context(), "fx:skip"), sync.ErrSourceExcluded)
+	assertSkipped()
+	config.ExcludeSourcePatterns = nil
+	allowed := sync.NewEngine(t.Context(), database, config)
+	t.Cleanup(allowed.Close)
+	stats = allowed.SyncAll(t.Context(), nil)
+	require.Zero(t, stats.Failed)
+	assertSessionMessageCount(t, database, "fx:skip", 1)
+}
+
 func TestSourceExclusionOpenCodeStoragePart(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
