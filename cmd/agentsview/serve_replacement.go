@@ -76,6 +76,20 @@ func prepareForegroundServeDaemon(ctx context.Context,
 		if err != nil {
 			return false, noRelease, err
 		}
+		decision = decideServeDaemonReplacement(ctx, *cfg, opts)
+		switch decision.Action {
+		case serveReplacementNone:
+			return true, releaseReplacementLock, nil
+		case serveReplacementUseExisting:
+			releaseReplacementLock()
+			return false, noRelease, fmt.Errorf(
+				"agentsview already running at %s (pid %d)",
+				urlFromDaemonRuntime(decision.Runtime), decision.Runtime.Record.PID,
+			)
+		case serveReplacementRefuse:
+			releaseReplacementLock()
+			return false, noRelease, errors.New(strings.Join(serveDaemonConflictLines(decision), "\n"))
+		}
 
 		ownsStartLock, acquiredStartLock := markDaemonStarting(ctx, cfg.DataDir)
 		if !ownsStartLock {

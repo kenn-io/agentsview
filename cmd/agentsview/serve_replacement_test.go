@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/kit/daemon"
 )
 
 func TestServeDaemonReplacementDecisionAutoReplacesOlderRelease(t *testing.T) {
@@ -419,6 +420,37 @@ func TestPrepareForegroundServeDaemonTakesOverTemporaryDaemon(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, cont)
 	assert.Equal(t, os.Getpid(), stoppedPID)
+}
+
+func TestPrepareForegroundServeDaemonRefusesDaemonPromotedDuringTakeover(t *testing.T) {
+	dir := runtimeTestDir(t)
+	host, port := testPingServer(t)
+	writeRuntimeRecordFixture(t, dir, daemonRuntimeRecord(host, port,
+		withRuntimeVersion("1.1.0"), withRuntimeMetadata(runtimePersistent, "false"),
+		withRuntimeMetadata(runtimeIdleTimeout, "5m"),
+	))
+	setTestVersion(t, "1.1.0")
+	oldList := listDaemonRuntimeRecords
+	t.Cleanup(func() { listDaemonRuntimeRecords = oldList })
+	promoted := false
+	listDaemonRuntimeRecords = func(store daemonRuntimeStore) ([]daemon.RuntimeRecord, error) {
+		records, err := oldList(store)
+		if !promoted && err == nil {
+			promoted = true
+			lock, ok := acquireBackgroundLaunchLock(dir)
+			require.True(t, ok)
+			require.NoError(t, publishPersistentDaemon(dir))
+			require.NoError(t, lock.Unlock())
+		}
+		return records, err
+	}
+	forbidStopDaemonRuntimeForUpgrade(t, "promoted daemon must remain running")
+
+	cont, release, err := prepareForegroundServeDaemon(t.Context(), &config.Config{DataDir: dir}, serveReplacementOptions{TakeOverTemporary: true})
+	t.Cleanup(release)
+	assert.True(t, promoted)
+	assert.False(t, cont)
+	require.ErrorContains(t, err, "agentsview already running at")
 }
 
 func TestPrepareForegroundServeDaemonRefusesCompatibleDaemon(t *testing.T) {
