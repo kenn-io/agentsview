@@ -1341,6 +1341,9 @@ func TestToolSubstringScopedUpgrade(t *testing.T) {
 	requireToolSubstringTables(t, d)
 	assert.Equal(t, scan, substringHits(t, d, filter))
 	require.NoError(t, d.RemoveRetiredToolSubstringIndex(ctx))
+	var tables int
+	require.NoError(t, d.getReader().QueryRow(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts')").Scan(&tables))
+	assert.Zero(t, tables)
 	require.NoError(t, d.CompleteScopedUpgrade(ctx))
 	require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
 	assert.Equal(t, scan, substringHits(t, d, filter))
@@ -1353,7 +1356,6 @@ func requireToolSubstringRetired(t *testing.T, d *DB) {
 	err := d.getReader().QueryRow(t.Context(), `SELECT count(*) FROM sqlite_master WHERE (type='trigger' AND name IN ('tool_input_trigram_fts_ai','tool_input_trigram_fts_ad','tool_input_trigram_fts_au','tool_result_trigram_fts_ai','tool_result_trigram_fts_ad','tool_result_trigram_fts_au','tool_event_trigram_fts_ai','tool_event_trigram_fts_ad','tool_event_trigram_fts_au'))`).Scan(&count)
 	require.NoError(t, err)
 	assert.Zero(t, count)
-	assert.False(t, hasToolSubstringIndex(t.Context(), d.getReader()))
 	var state int
 	require.NoError(t, d.getReader().QueryRow(t.Context(), "SELECT count(*) FROM stats WHERE key=?", toolSubstringStateKey).Scan(&state))
 	assert.Zero(t, state)

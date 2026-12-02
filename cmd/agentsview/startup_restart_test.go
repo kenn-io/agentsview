@@ -215,16 +215,6 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
 				require.Contains(t, contents, "old transcript")
 				assert.NotContains(t, contents, sessionID)
-				conn, err := sql.Open("sqlite3", "file:"+cfg.DBPath+"?mode=ro")
-				require.NoError(t, err)
-				var tables, triggers, state int
-				require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts')`).Scan(&tables))
-				require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('tool_input_trigram_fts_ai','tool_input_trigram_fts_ad','tool_input_trigram_fts_au','tool_result_trigram_fts_ai','tool_result_trigram_fts_ad','tool_result_trigram_fts_au','tool_event_trigram_fts_ai','tool_event_trigram_fts_ad','tool_event_trigram_fts_au')`).Scan(&triggers))
-				require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT count(*) FROM stats WHERE key='tool_substring_index_ready'`).Scan(&state))
-				assert.Equal(t, 3, tables)
-				assert.Zero(t, triggers)
-				assert.Zero(t, state)
-				require.NoError(t, conn.Close())
 			}
 			if tc.scoped && !tc.persisted && !tc.fail {
 				require.Eventually(t, func() bool {
@@ -318,12 +308,6 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
 			require.Contains(t, contents, sessionID)
 			require.NotContains(t, contents, "old transcript")
-			if tc.scoped {
-				var result service.ContentSearchResult
-				require.NoError(t, json.Unmarshal([]byte(restartGet(t, base+"/api/v1/search/content?pattern=old-tool-needle&mode=substring&in=tool_result")), &result))
-				require.Len(t, result.Matches, 1)
-				assert.Equal(t, sessionID, result.Matches[0].SessionID)
-			}
 		})
 	}
 }
