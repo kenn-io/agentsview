@@ -1873,6 +1873,17 @@ func (db *DB) upsertSession(ctx context.Context,
 		return sessionUpsertResult{}, fmt.Errorf("beginning session upsert: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	result, err := db.upsertSessionTx(ctx, tx, s, reviveSourceMissing)
+	if err != nil {
+		return result, err
+	}
+	if err := tx.Commit(); err != nil {
+		return result, fmt.Errorf("committing session upsert: %w", err)
+	}
+	return result, nil
+}
+
+func (db *DB) upsertSessionTx(ctx context.Context, tx *sql.Tx, s Session, reviveSourceMissing bool) (sessionUpsertResult, error) {
 	if err := db.checkArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: s}); err != nil {
 		return sessionUpsertResult{}, err
 	}
@@ -1898,9 +1909,6 @@ func (db *DB) upsertSession(ctx context.Context,
 		if err := settleUsageOnlySessionTx(tx, s.ID); err != nil {
 			return result, err
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return result, fmt.Errorf("committing session upsert: %w", err)
 	}
 	return result, nil
 }

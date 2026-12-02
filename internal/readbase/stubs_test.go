@@ -77,6 +77,7 @@ func TestReadOnlyStubs(t *testing.T) {
 		}, db.RecallImportResult{}},
 		{"IngestEvalTrajectory", func() (any, error) { return store.IngestEvalTrajectory(ctx, db.EvalTrajectoryIngest{}) }, db.EvalTrajectoryIngestResult{}},
 		{"UpsertSession", func() (any, error) { return nil, store.UpsertSession(ctx, db.Session{}) }, nil},
+		{"UpsertSessionWithMessages", func() (any, error) { return nil, store.UpsertSessionWithMessages(ctx, db.Session{}, nil) }, nil},
 		{"ReplaceSessionMessages", func() (any, error) { return nil, store.ReplaceSessionMessages(ctx, "missing", nil) }, nil},
 		{"WriteSessionBatchAtomic", func() (any, error) { return store.WriteSessionBatchAtomic(ctx, nil) }, db.SessionBatchResult{}},
 	}

@@ -158,6 +158,7 @@ type Store interface {
 
 	// Upload (local-only; PG returns ErrReadOnly).
 	UpsertSession(ctx context.Context, s Session) error
+	UpsertSessionWithMessages(ctx context.Context, s Session, msgs []Message) error
 	ReplaceSessionMessages(ctx context.Context, sessionID string, msgs []Message) error
 	WriteSessionBatchAtomic(ctx context.Context,
 		writes []SessionBatchWrite,

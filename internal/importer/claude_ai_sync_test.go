@@ -246,13 +246,6 @@ func TestSyncClaudeAI(t *testing.T) {
 
 type trashDuringImportStore struct{ *db.DB }
 
-func (s trashDuringImportStore) UpsertSession(ctx context.Context, session db.Session) error {
-	if err := s.SoftDeleteSession(ctx, session.ID); err != nil {
-		return err
-	}
-	return s.DB.UpsertSession(ctx, session)
-}
-
 func (s trashDuringImportStore) WriteSessionBatchAtomic(ctx context.Context, writes []db.SessionBatchWrite, beforeCommit ...func() error) (db.SessionBatchResult, error) {
 	if err := s.SoftDeleteSession(ctx, writes[0].Session.ID); err != nil {
 		return db.SessionBatchResult{}, err
@@ -265,6 +258,13 @@ func (s trashDuringImportStore) ReplaceSessionKeepingTrashedCopy(ctx context.Con
 		return "", err
 	}
 	return s.DB.ReplaceSessionKeepingTrashedCopy(ctx, write)
+}
+
+func (s trashDuringImportStore) UpsertSessionWithMessages(ctx context.Context, session db.Session, msgs []db.Message) error {
+	if err := s.SoftDeleteSession(ctx, session.ID); err != nil {
+		return err
+	}
+	return s.DB.UpsertSessionWithMessages(ctx, session, msgs)
 }
 
 func TestSyncClaudeAIHistory(t *testing.T) {
