@@ -30,6 +30,10 @@ archive has no local installation ID yet. Older Claude Code and Codex rows
 gain this evidence when a writable sync reparses their available sources. Keep
 these paths on the computer; conversation exports do not include them. Repeat
 `--start-folders` on each page when resuming with a cursor.
+After a writable sync reparses older sessions, run
+`agentsview export sessions --all --start-folders` to collect their folders.
+`--active-since` filters by session activity time, which the reparse does not
+change.
 
 ## Output shapes
 
