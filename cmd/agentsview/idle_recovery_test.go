@@ -568,13 +568,7 @@ func TestIdleManualWakeRunsOneFullPass(t *testing.T) {
 	ingestion.Suspend()
 	ingestion.applying.Wait()
 	lists.Store(0)
-	restore := stubLaunchSyncWorker(t, func(ctx context.Context, c config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
-		var wire bytes.Buffer
-		workerErr := runSyncWorkerContext(ctx, c, request, &wire)
-		result, err := readWorkerResult(&wire, nil)
-		return result, errors.Join(workerErr, err)
-	})
-	defer restore()
+	worker := workerSyncRunner(t, cfg, engine, database, lock)
 	type readerResult struct {
 		headers http.Header
 		status  int
@@ -590,8 +584,7 @@ func TestIdleManualWakeRunsOneFullPass(t *testing.T) {
 			return agentsync.SyncStats{}, err
 		}
 		readers <- readerResult{headers: response.HTTPResponse.Header, status: response.StatusCode, lists: lists.Load()}
-		stats, _, err := runForegroundWorkerSyncPass(ctx, t.Context(), cfg, engine, database, lock, nil)
-		return stats, err
+		return worker(ctx, nil)
 	})
 	ts := serveIngestionArchive(t, cfg, database, engine, ingestion, server.WithLocalSyncRunner(ingestion.foregroundSync(withAttachedSources(ingestion.attached, runner))))
 	client, err := apiclient.NewHTTPClient(ts.URL, "", ts.Client())
