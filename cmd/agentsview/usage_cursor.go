@@ -101,6 +101,7 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 		return err
 	}
 
+	closedThrough := cursorUsageNow().UTC().Truncate(time.Hour)
 	pendingKey := ""
 	if email == "" && userID == "" {
 		selection := "since=" + strings.TrimSpace(cfg.Since) + ",until=" + strings.TrimSpace(cfg.Until)
@@ -123,6 +124,10 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 				if pendingEnd.After(end) {
 					end = pendingEnd
 				}
+				// A clock correction must not exclude hours that were closed on the failed run.
+				if pendingEnd.Add(time.Millisecond).After(closedThrough) {
+					closedThrough = pendingEnd.Add(time.Millisecond)
+				}
 			}
 		}
 	}
@@ -137,7 +142,6 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 		fmt.Fprintf(os.Stderr, "Cursor usage page %d: %v; retrying in %s\n",
 			page, err, wait.Round(time.Second))
 	}
-	closedThrough := cursorUsageNow().UTC().Truncate(time.Hour)
 	events, err := client.FetchAllUsageEvents(ctx, cursorusage.Query{
 		StartDate: start,
 		EndDate:   end,
@@ -171,7 +175,7 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 			windowEnd = closedThrough
 		}
 		if start.Before(windowEnd) {
-			pending := start.UTC().Format(time.RFC3339Nano) + "," + end.UTC().Format(time.RFC3339Nano)
+			pending := start.UTC().Format(time.RFC3339Nano) + "," + windowEnd.Add(-time.Millisecond).UTC().Format(time.RFC3339Nano)
 			if err := database.SetSyncState(ctx, pendingKey, pending); err != nil {
 				return err
 			}

@@ -1865,6 +1865,26 @@ func TestCursorSyncRetryCompletesAttribution(t *testing.T) {
 	}
 }
 
+func TestCursorSyncRetryAfterClockMovesBackward(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	path := filepath.Join(cursorUsageTestDataDir(t), "sessions.db")
+	now := time.Date(2026, 11, 30, 12, 5, 0, 0, time.UTC)
+	originalNow := cursorUsageNow
+	cursorUsageNow = func() time.Time { return now }
+	t.Cleanup(func() { cursorUsageNow = originalNow })
+	failure := "roster"
+	server := cursorRetryServer(t, &failure, "2026-11-30T11:45:00Z")
+	require.Error(t, syncCursorUsage(t, server.URL))
+	now = time.Date(2026, 11, 30, 11, 30, 0, 0, time.UTC)
+	failure = ""
+	require.NoError(t, syncCursorUsage(t, server.URL))
+	database := dbtest.OpenTestDBAt(t, path)
+	defer database.Close()
+	var account string
+	require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT account_user_id FROM cursor_usage_events").Scan(&account))
+	assert.Equal(t, "12", account)
+}
+
 func TestCursorSyncDoesNotCoverIncompleteHours(t *testing.T) {
 	for _, tc := range []struct {
 		name, tz, since, until, events string
