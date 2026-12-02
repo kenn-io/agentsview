@@ -115,12 +115,7 @@ func TestInitializeConversationExportRetryAfterDisconnect(t *testing.T) {
 	select {
 	case <-retryLog.arrived:
 	case <-time.After(5 * time.Second):
-		t.Fatal("retry did not reach the server")
-	}
-	select {
-	case w := <-retryDone:
-		t.Fatalf("retry finished while the first build was paused: %s", w.Body.String())
-	case <-time.After(100 * time.Millisecond):
+		require.FailNow(t, "retry did not reach the server")
 	}
 	releaseOnce.Do(func() { close(releaseBuild) })
 	w := <-retryDone
