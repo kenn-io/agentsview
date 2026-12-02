@@ -383,9 +383,7 @@ func (s *Server) applyIngestionSettings(
 			s.onDemandUpdateCtx, s.stopOnDemandUpdates = context.WithCancel(context.Background())
 		}
 		updateCtx := s.onDemandUpdateCtx
-		s.onDemandUpdates.Add(1)
-		go func() {
-			defer s.onDemandUpdates.Done()
+		s.onDemandUpdates.Go(func() {
 			if lockctx.Lock(updateCtx, &s.onDemandReconfigureMu) != nil {
 				return
 			}
@@ -395,7 +393,7 @@ func (s *Server) applyIngestionSettings(
 				AgentDirs: cfg.AgentDirs, SourceMachines: cfg.SourceMachines,
 				ProviderMetadata: cfg.ProviderMetadata, DisabledAgents: cfg.DisabledAgents,
 			})
-		}()
+		})
 	}
 	s.mu.Unlock()
 	return nil
