@@ -21,8 +21,7 @@ import (
 // Version 12 moves pricing metadata out of model_pricing (see
 // movePricingMeta) and stores pricing times as timestamps (see
 // typePricingTimes). Version 13 records launcher-link provenance.
-// Version 14 adds Cursor conversation usage rows.
-const SchemaVersion = 14
+const SchemaVersion = 13
 
 // Metadata keys shared by every archive that pushes into the mirror.
 const (
