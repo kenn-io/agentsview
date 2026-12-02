@@ -316,7 +316,7 @@ func TestCursorAccountReportingSharedUsageRead(t *testing.T) {
 	assert.EqualValues(t, 10, source.cursorEvents[0].event.OutputTokens)
 }
 
-func TestCursorAccountConversationIDRefetch(t *testing.T) {
+func TestCursorAccountConversationIdentityAndExport(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	event := CursorUsageEvent{OccurredAt: "2026-07-28T10:01:00Z", Model: "a", OutputTokens: 10}

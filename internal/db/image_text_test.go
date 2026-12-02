@@ -552,7 +552,7 @@ func TestMirrorImageTextDataVersion(t *testing.T) {
 		version int
 		hasText bool
 		want    int
-	}{{169, false, 169}, {169, true, ImageTextDataVersion}, {172, true, ImageTextDataVersion}, {174, true, 174}, {198, false, 197}, {198, true, 197}, {199, false, 199}} {
+	}{{169, false, 169}, {169, true, ImageTextDataVersion}, {172, true, ImageTextDataVersion}, {174, true, 174}, {198, false, 198}, {199, false, 199}, {200, false, 199}, {200, true, 199}} {
 		require.Equal(t, tc.want, MirrorDataVersion(tc.version, tc.hasText))
 	}
 }

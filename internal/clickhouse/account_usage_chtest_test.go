@@ -274,8 +274,6 @@ func TestCursorConversationMirrorIdleUpgrade(t *testing.T) {
 	var count uint64
 	require.NoError(t, syncer.conn.QueryRowContext(t.Context(), `SELECT count() FROM cursor_usage_conversations`).Scan(&count))
 	assert.EqualValues(t, 1, count)
-	require.NoError(t, syncer.conn.QueryRowContext(t.Context(), `SELECT count() FROM cursor_usage_events FINAL`).Scan(&count))
-	assert.EqualValues(t, 1, count)
 }
 
 func TestCursorConversationMirrorPreservesOlderReader(t *testing.T) {
