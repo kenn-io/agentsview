@@ -13,11 +13,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -111,9 +109,10 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			var seed bytes.Buffer
 			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
 			if tc.scoped {
-				const oldVersion = 197
-				require.NotEmpty(t, db.ScopedDataVersionProviders(oldVersion, db.CurrentDataVersion()),
+				const oldVersion = 188
+				require.NotEmpty(t, db.ScopedDataVersionProviders(oldVersion, 189),
 					"fixture must exercise a scoped parser upgrade")
+				require.Equal(t, 202, db.CurrentDataVersion(), "update fixture for the latest parser upgrade")
 				archive, err := db.Open(t.Context(), cfg.DBPath)
 				require.NoError(t, err)
 				require.NoError(t, archive.RepairMessageFTS(t.Context()))
@@ -145,33 +144,6 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				require.NoError(t, conn.Close())
 			}
 			writeRestartSession(t, cfg, "before-worker")
-			dropping, finishDrop := make(chan struct{}), make(chan struct{})
-			if tc.scoped && !tc.persisted && !tc.fail {
-				probe, err := sql.Open("agentsview_archive_sqlite3", cfg.DBPath)
-				require.NoError(t, err)
-				driver := probe.Driver().(*sqlite3.SQLiteDriver)
-				previous := driver.ConnectHook
-				var once sync.Once
-				driver.ConnectHook = func(conn *sqlite3.SQLiteConn) error {
-					if err := previous(conn); err != nil {
-						return err
-					}
-					conn.RegisterAuthorizer(func(op int, table, _, _ string) int {
-						if op == sqlite3.SQLITE_DROP_VTABLE && table == "tool_input_trigram_fts" {
-							once.Do(func() {
-								close(dropping)
-								select {
-								case <-finishDrop:
-								case <-t.Context().Done():
-								}
-							})
-						}
-						return sqlite3.SQLITE_OK
-					})
-					return nil
-				}
-				t.Cleanup(func() { driver.ConnectHook = previous; _ = probe.Close() })
-			}
 
 			started, release := make(chan syncWorkerRequest, 1), make(chan struct{})
 			restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
@@ -204,6 +176,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			statusBody := restartGet(t, base+"/api/v1/sync/status")
 			require.Contains(t, statusBody, `"startup_pending":true`)
 			if tc.scoped {
+				require.Contains(t, restartGet(t, base+"/api/v1/search/content?pattern=old-tool-needle&mode=substring&in=tool_result&include_one_shot=true"), sessionID)
 				var status struct {
 					WritesPaused bool `json:"writes_paused"`
 				}
@@ -263,28 +236,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			require.True(t, scanner.Scan())
 			require.Contains(t, scanner.Text(), "events_ready")
 			close(release)
-			if tc.scoped && !tc.persisted && !tc.fail {
-				var releaseDrop sync.Once
-				defer releaseDrop.Do(func() { close(finishDrop) })
-				select {
-				case <-dropping:
-				case <-time.After(30 * time.Second):
-					require.FailNow(t, "index removal did not start")
-				}
-				reader, err := sql.Open("sqlite3", "file:"+cfg.DBPath+"?mode=ro")
-				require.NoError(t, err)
-				var indexState string
-				require.NoError(t, reader.QueryRowContext(t.Context(), `SELECT CAST(value AS TEXT) FROM stats WHERE key='tool_substring_index_ready'`).Scan(&indexState))
-				require.Equal(t, "1:ready", indexState)
-				var matches, toolRows int
-				require.NoError(t, reader.QueryRowContext(t.Context(), `SELECT (SELECT count(*) FROM tool_event_trigram_fts WHERE tool_event_trigram_fts MATCH '"old"'), (SELECT count(*) FROM tool_result_events)`).Scan(&matches, &toolRows))
-				require.Equal(t, 1, matches)
-				require.GreaterOrEqual(t, toolRows, 4*matches)
-				require.NoError(t, reader.Close())
-				require.Contains(t, restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages"), "old transcript")
-				require.Contains(t, restartGet(t, base+"/api/v1/search/content?pattern=old-tool-needle&mode=substring&in=tool_result&include_one_shot=true"), sessionID)
-				releaseDrop.Do(func() { close(finishDrop) })
-			}
+
 			found := false
 			for scanner.Scan() {
 				if strings.Contains(scanner.Text(), `"scope":"sync"`) {
@@ -309,6 +261,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 					var state string
 					return conn.QueryRowContext(t.Context(), "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state) == nil && state == "1:ready"
 				}, 30*time.Second, 100*time.Millisecond)
+				require.Contains(t, restartGet(t, base+"/api/v1/search/content?pattern=old-tool-needle&mode=substring&in=tool_result&include_one_shot=true"), sessionID)
 			}
 			require.Contains(t, restartGet(t, base+"/api/v1/sessions/sidebar-index?limit=500"), "before-worker")
 			contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")

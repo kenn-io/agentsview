@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -2750,23 +2749,24 @@ func TestSessionUsageWait(t *testing.T) {
 					t.Cleanup(func() { sessionUsageWaitTimeout = previous })
 				}
 				original, _ := newRemoteUsageHandler(t, remoteUsageSpec{canonicalID: "codex:remote-session"})
-				var statuses, syncs atomic.Int32
+				statuses, syncs := 0, 0
 				handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					switch r.URL.Path {
 					case "/api/v1/sync/status":
-						if statuses.Add(1) == 1 {
+						statuses++
+						if statuses == 1 {
 							writeJSONResponse(w, `{"startup_pending":true}`)
 						} else {
 							writeJSONResponse(w, `{}`)
 						}
 						return
 					case "/api/v1/sessions/codex:remote-session":
-						if tc.missing && (statuses.Load() < 2 || tc.missingForever) {
+						if tc.missing && (statuses < 2 || tc.missingForever) {
 							http.NotFound(w, r)
 							return
 						}
 					case "/api/v1/sessions/sync":
-						syncs.Add(1)
+						syncs++
 					}
 					original.ServeHTTP(w, r)
 				})
@@ -2782,14 +2782,14 @@ func TestSessionUsageWait(t *testing.T) {
 					assert.Equal(t, sessionUsageWaitTimeout, time.Since(started))
 					assert.Nil(t, out)
 					assert.Equal(t, tokenUseExitNotFound, code)
-					assert.Zero(t, syncs.Load())
+					assert.Zero(t, syncs)
 					return
 				}
 				require.NotNil(t, out)
 				assert.Equal(t, tokenUseExitOK, code)
 				assert.Equal(t, 42, out.TotalOutputTokens)
 				assert.False(t, out.RefreshIncomplete)
-				assert.EqualValues(t, tc.wantSyncs, syncs.Load())
+				assert.Equal(t, tc.wantSyncs, syncs)
 			})
 		})
 	}
@@ -2884,147 +2884,6 @@ func TestSessionUsageWaitPendingFallback(t *testing.T) {
 			assert.True(t, out.RefreshIncomplete)
 		})
 	}
-}
-
-func TestSessionUsageWaitScopedUpgrade(t *testing.T) {
-	shortenSessionUsagePoll(t)
-	synctest.Test(t, func(t *testing.T) {
-		previous := sessionUsageWaitTimeout
-		sessionUsageWaitTimeout = 105 * time.Millisecond
-		t.Cleanup(func() { sessionUsageWaitTimeout = previous })
-		original, _ := newRemoteUsageHandler(t, remoteUsageSpec{canonicalID: "remote-session"})
-		started := time.Now()
-		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/api/v1/sync/status":
-				if time.Since(started) < 250*time.Millisecond {
-					writeJSONResponse(w, `{"upgrade_pending":true,"progress":{"phase":"syncing"}}`)
-				} else {
-					writeJSONResponse(w, `{}`)
-				}
-				return
-			}
-			original.ServeHTTP(w, r)
-		})
-		previousTransport := http.DefaultTransport
-		http.DefaultTransport = sessionUsageHandlerTransport{handler}
-		t.Cleanup(func() { http.DefaultTransport = previousTransport })
-		out, code, err := httpSessionUsageData(t.Context(), "http://usage.test", "", sessionUsageQuery{SessionID: "remote-session", Wait: true})
-		require.NoError(t, err)
-		require.NotNil(t, out)
-		assert.Equal(t, tokenUseExitOK, code)
-		assert.True(t, out.RefreshIncomplete)
-		assert.Equal(t, 105*time.Millisecond, time.Since(started))
-	})
-}
-
-func TestSessionUsageWaitScopedUpgradePreparation(t *testing.T) {
-	shortenSessionUsagePoll(t)
-	synctest.Test(t, func(t *testing.T) {
-		previous := sessionUsageWaitTimeout
-		sessionUsageWaitTimeout = 105 * time.Millisecond
-		t.Cleanup(func() { sessionUsageWaitTimeout = previous })
-		original, _ := newRemoteUsageHandler(t, remoteUsageSpec{canonicalID: "remote-session"})
-		started := time.Now()
-		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/api/v1/sync/status":
-				if time.Since(started) < 250*time.Millisecond {
-					writeJSONResponse(w, `{"upgrade_pending":true,"progress":{"phase":"preparing_resync"}}`)
-				} else {
-					writeJSONResponse(w, `{}`)
-				}
-				return
-			}
-			original.ServeHTTP(w, r)
-		})
-		previousTransport := http.DefaultTransport
-		http.DefaultTransport = sessionUsageHandlerTransport{handler}
-		t.Cleanup(func() { http.DefaultTransport = previousTransport })
-		out, code, err := httpSessionUsageData(t.Context(), "http://usage.test", "", sessionUsageQuery{SessionID: "remote-session", Wait: true})
-		require.NoError(t, err)
-		require.NotNil(t, out)
-		assert.Equal(t, tokenUseExitOK, code)
-		assert.False(t, out.RefreshIncomplete)
-		assert.GreaterOrEqual(t, time.Since(started), 250*time.Millisecond)
-	})
-}
-
-func TestSessionUsageWaitSlowLookupDuringUpgrade(t *testing.T) {
-	shortenSessionUsagePoll(t)
-	for _, phase := range []string{"preparing_resync", "syncing", "ordinary"} {
-		t.Run(phase, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				previous := sessionUsageWaitTimeout
-				sessionUsageWaitTimeout = 105 * time.Millisecond
-				t.Cleanup(func() { sessionUsageWaitTimeout = previous })
-				original, _ := newRemoteUsageHandler(t, remoteUsageSpec{canonicalID: "remote-session"})
-				started := time.Now()
-				handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if r.URL.Path == "/api/v1/sync/status" {
-						if phase != "ordinary" && time.Since(started) < 250*time.Millisecond {
-							writeJSONResponse(w, `{"upgrade_pending":true,"progress":{"phase":"`+phase+`"}}`)
-						} else {
-							writeJSONResponse(w, `{}`)
-						}
-						return
-					}
-					if r.URL.Path == "/api/v1/sessions/remote-session" {
-						select {
-						case <-time.After(200 * time.Millisecond):
-						case <-r.Context().Done():
-							return
-						}
-					}
-					original.ServeHTTP(w, r)
-				})
-				previousTransport := http.DefaultTransport
-				http.DefaultTransport = sessionUsageHandlerTransport{handler}
-				t.Cleanup(func() { http.DefaultTransport = previousTransport })
-				out, _, err := httpSessionUsageData(t.Context(), "http://usage.test", "", sessionUsageQuery{SessionID: "remote-session", Wait: true})
-				if phase == "ordinary" {
-					require.Error(t, err)
-					assert.Equal(t, 105*time.Millisecond, time.Since(started))
-				} else {
-					require.NoError(t, err)
-					require.NotNil(t, out)
-				}
-			})
-		})
-	}
-}
-
-func TestSessionUsageWaitForMissingDuringReparse(t *testing.T) {
-	shortenSessionUsagePoll(t)
-	synctest.Test(t, func(t *testing.T) {
-		previous := sessionUsageWaitTimeout
-		sessionUsageWaitTimeout = 105 * time.Millisecond
-		t.Cleanup(func() { sessionUsageWaitTimeout = previous })
-		original, _ := newRemoteUsageHandler(t, remoteUsageSpec{canonicalID: "remote-session"})
-		started := time.Now()
-		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/api/v1/sync/status" {
-				if time.Since(started) < 250*time.Millisecond {
-					writeJSONResponse(w, `{"upgrade_pending":true,"progress":{"phase":"syncing"}}`)
-				} else {
-					writeJSONResponse(w, `{}`)
-				}
-				return
-			}
-			if r.URL.Path == "/api/v1/sessions/remote-session" && time.Since(started) < 250*time.Millisecond {
-				http.NotFound(w, r)
-				return
-			}
-			original.ServeHTTP(w, r)
-		})
-		previousTransport := http.DefaultTransport
-		http.DefaultTransport = sessionUsageHandlerTransport{handler}
-		t.Cleanup(func() { http.DefaultTransport = previousTransport })
-		out, _, err := httpSessionUsageData(t.Context(), "http://usage.test", "", sessionUsageQuery{SessionID: "remote-session", Wait: true})
-		require.NoError(t, err)
-		require.NotNil(t, out)
-		assert.GreaterOrEqual(t, time.Since(started), 250*time.Millisecond)
-	})
 }
 
 func TestSessionUsageWaitMissingAfterStatusChanges(t *testing.T) {
@@ -3176,23 +3035,24 @@ func TestSessionUsageWaitArchiveOnly(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ts, requests := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "remote-session"})
 			original := ts.Config.Handler
-			var statuses, syncs atomic.Int32
+			statuses, syncs := 0, 0
 			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v1/sync/status":
-					if statuses.Add(1) == 1 {
+					statuses++
+					if statuses == 1 {
 						writeJSONResponse(w, `{"sync_pending":true}`)
 					} else {
 						writeJSONResponse(w, `{}`)
 					}
 					return
 				case "/api/v1/sessions/remote-session":
-					if statuses.Load() < 3 {
+					if statuses < 3 {
 						http.NotFound(w, r)
 						return
 					}
 				case "/api/v1/sessions/sync", "/api/v1/sync":
-					syncs.Add(1)
+					syncs++
 				}
 				original.ServeHTTP(w, r)
 			})
@@ -3202,9 +3062,9 @@ func TestSessionUsageWaitArchiveOnly(t *testing.T) {
 			assert.Equal(t, tokenUseExitOK, code)
 			assert.Equal(t, 42, out.TotalOutputTokens)
 			if tc.ownOnly || tc.noSync {
-				assert.Zero(t, syncs.Load())
+				assert.Zero(t, syncs)
 			} else {
-				assert.EqualValues(t, 1, syncs.Load())
+				assert.Equal(t, 1, syncs)
 			}
 			if tc.ownOnly {
 				assert.NotContains(t, requests.UsageQuery, "subagents=true")
