@@ -54,6 +54,18 @@ describe("SyncSettings", () => {
     expect(document.body.textContent).not.toContain("Background syncing stops");
   });
 
+  it.each([
+    { pause: "1m0s", expected: ["Same as open"] },
+    { pause: "5m0s", expected: ["Same as open", "1 min"] },
+    { pause: "0s", expected: ["Same as open", "1 min", "5 min", "10 min"] },
+  ])("limits background choices with inactivity pause $pause", ({ pause, expected }) => {
+    settings.syncIdleAfter = pause;
+    settings.backgroundSyncInterval = "0s";
+    render(SyncSettings);
+
+    expect(options("When nobody is watching")).toEqual(expected);
+  });
+
   it("saves each row's choice as duration text", async () => {
     const save = vi.spyOn(settings, "save").mockImplementation(async (patch) => {
       if (patch.background_sync_interval) settings.backgroundSyncInterval = patch.background_sync_interval;
