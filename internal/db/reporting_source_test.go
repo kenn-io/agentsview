@@ -416,3 +416,26 @@ func TestReportingExportBoundsUnselectedReportedHistory(t *testing.T) {
 	assert.Equal(t, money.MustParseDollars("40"), day.Hours[1].Usage.Totals.Cost)
 	assert.Equal(t, 3, stats.PaddedUsageRows)
 }
+
+func TestReportingSourceReportedSessionPartialDay(t *testing.T) {
+	d := testDB(t)
+	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	date := start.AddDate(0, 0, 2)
+	insertSession(t, d, "copilot", "project-a", func(s *Session) {
+		s.Agent = "copilot"
+		s.StartedAt = Ptr(start.Format(time.RFC3339))
+	})
+	cost := money.MustParseDollars("40")
+	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "copilot", []UsageEvent{
+		{Source: "usage-record", Model: "model-a", InputTokens: 10, OccurredAt: start.Add(time.Hour).Format(time.RFC3339), DedupKey: "first"},
+		{Source: "usage-record", Model: "model-a", InputTokens: 10, OccurredAt: date.Add(13 * time.Hour).Format(time.RFC3339), DedupKey: "later"},
+		{Source: "shutdown", Model: "copilot", Cost: &cost, CostStatus: "exact", CostSource: CopilotReportedCostSource, OccurredAt: date.Add(14 * time.Hour).Format(time.RFC3339), DedupKey: "total"},
+	}))
+	tx, err := d.getReader().BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	source, err := d.loadReportingExportSource(t.Context(), tx, start, date.Add(12*time.Hour), export.ReportingSchemaVersion, nil)
+	require.NoError(t, err)
+	assert.Len(t, source.forDate(date, date.Add(12*time.Hour)).usageCandidates, 2)
+	assert.Len(t, source.forDate(date, date.Add(15*time.Hour)).usageCandidates, 3)
+}

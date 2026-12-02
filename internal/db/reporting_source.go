@@ -196,12 +196,12 @@ func (db *DB) loadReportingExportSource(
 	}); err != nil {
 		return source, fmt.Errorf("querying reported session costs: %w", err)
 	}
+	reported := reportingSessionIDSet(reportedIDs)
 	if len(reportedIDs) > 0 {
 		complete, _, err := db.loadReportingUsageCandidates(ctx, tx, reportedIDs, "0001-01-01T00:00:00Z", "9999-12-31T23:59:59Z")
 		if err != nil {
 			return source, err
 		}
-		reported := reportingSessionIDSet(reportedIDs)
 		usageCandidates = slices.DeleteFunc(usageCandidates, func(row activityReportUsageCandidate) bool {
 			_, ok := reported[row.scan.sessionID]
 			return ok
@@ -298,16 +298,10 @@ func (db *DB) loadReportingExportSource(
 	source.activityEvents = events
 	source.usageSessions = usageSessions
 	source.usageCandidates = usageCandidates
-	reported := make(map[string]bool)
-	for _, candidate := range usageCandidates {
-		if candidate.scan.costSource == CopilotReportedCostSource && candidate.scan.cost.Valid {
-			reported[candidate.scan.sessionID] = true
-		}
-	}
 	source.reportedUsageDays = make(map[time.Time]map[string]time.Time)
 	for _, candidate := range usageCandidates {
 		id := candidate.scan.sessionID
-		if !reported[id] || !candidate.validTS {
+		if _, ok := reported[id]; !ok || !candidate.validTS {
 			continue
 		}
 		day := candidate.ts.UTC().Truncate(24 * time.Hour)
