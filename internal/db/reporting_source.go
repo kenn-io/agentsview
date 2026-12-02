@@ -174,8 +174,14 @@ func (db *DB) loadReportingExportSource(
 	}
 	// A reported cost belongs to the whole session, even when its carrier
 	// falls outside the padded range used for ordinary usage.
+	inRange := make(map[string]bool)
+	for _, candidate := range usageCandidates {
+		if candidate.validTS && !candidate.ts.Before(start) && candidate.ts.Before(end) {
+			inRange[candidate.scan.sessionID] = true
+		}
+	}
 	var reportedIDs []string
-	if err := queryChunked(usageIDs, func(chunk []string) error {
+	if err := queryChunked(SortedKeys(inRange), func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
 		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM usage_events WHERE cost_source = ? AND cost_microdollars IS NOT NULL AND session_id IN `+placeholders, append([]any{CopilotReportedCostSource}, args...)...)
 		if err != nil {

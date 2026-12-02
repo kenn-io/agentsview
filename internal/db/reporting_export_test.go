@@ -1361,7 +1361,7 @@ func TestReportingExportCopilotCostAcrossDays(t *testing.T) {
 	for _, days := range []int{1, 2, 15, 40} {
 		t.Run(fmt.Sprint(days), func(t *testing.T) {
 			d := testDB(t)
-			start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 			end := start.AddDate(0, 0, days-1)
 			insertSession(t, d, "copilot:multi-day", "project-a", func(s *Session) {
 				s.Agent = "copilot"
@@ -1371,7 +1371,7 @@ func TestReportingExportCopilotCostAcrossDays(t *testing.T) {
 			require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "model-a", InputPerMTok: money.MustParseDollars("10")}}))
 			events := make([]UsageEvent, days)
 			for i := range events {
-				events[i] = UsageEvent{Source: "shutdown", Model: "model-a", InputTokens: 1_000_000, OccurredAt: start.AddDate(0, 0, i).Add(time.Hour).Format(time.RFC3339), DedupKey: fmt.Sprint(i)}
+				events[i] = UsageEvent{Source: "usage-record", Model: "model-a", InputTokens: 1_000_000, OccurredAt: start.AddDate(0, 0, i).Add(time.Hour).Format(time.RFC3339), DedupKey: fmt.Sprint(i)}
 			}
 			require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "copilot:multi-day", events))
 			now := end.AddDate(0, 0, 2)
@@ -1381,9 +1381,7 @@ func TestReportingExportCopilotCostAcrossDays(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, money.MustParseDollars("10"), first.Hours[1].Usage.Totals.Cost)
 			cost := money.MustParseDollars("40")
-			events[days-1].Cost = &cost
-			events[days-1].CostStatus = "exact"
-			events[days-1].CostSource = CopilotReportedCostSource
+			events = append(events, UsageEvent{Source: "shutdown", Model: "copilot", Cost: &cost, CostStatus: "exact", CostSource: CopilotReportedCostSource, OccurredAt: end.Add(time.Hour + time.Minute).Format(time.RFC3339), DedupKey: "total"})
 			require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "copilot:multi-day", events))
 			after, err := d.ExportReportingDigest(t.Context(), ReportingDigestExportOptions{From: start, To: start, Now: now})
 			require.NoError(t, err)
@@ -1433,7 +1431,7 @@ func TestReportingExportMultiDayUnreportedCost(t *testing.T) {
 func TestReportingExportReportedCostSharedUsage(t *testing.T) {
 	d := testDB(t)
 	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), "local"))
-	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 	end := start.AddDate(0, 0, 40)
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "model-a", InputPerMTok: money.MustParseDollars("1")}}))
 	for _, id := range []string{"peer", "reported"} {
@@ -1454,7 +1452,7 @@ func TestReportingExportReportedCostSharedUsage(t *testing.T) {
 		}
 	}
 	cost := money.MustParseDollars("40")
-	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "reported", []UsageEvent{{Source: "shutdown", Model: "model-a", InputTokens: 1_000_000, Cost: &cost, CostStatus: "exact", CostSource: CopilotReportedCostSource, OccurredAt: end.Add(2 * time.Hour).Format(time.RFC3339), DedupKey: "total"}}))
+	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "reported", []UsageEvent{{Source: "shutdown", Model: "copilot", Cost: &cost, CostStatus: "exact", CostSource: CopilotReportedCostSource, OccurredAt: end.Add(2 * time.Hour).Format(time.RFC3339), DedupKey: "total"}}))
 	daily, err := d.GetDailyUsage(t.Context(), UsageFilter{From: start.Format("2006-01-02"), To: end.Format("2006-01-02"), Timezone: "UTC"})
 	require.NoError(t, err)
 	require.Len(t, daily.Daily, 2)
@@ -1495,7 +1493,7 @@ func TestReportingExportReportedCostSharedUsage(t *testing.T) {
 func TestReportingExportReportedCostSharedUsageKey(t *testing.T) {
 	d := testDB(t)
 	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), "local"))
-	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 	end := start.AddDate(0, 0, 40)
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "model-a", InputPerMTok: money.MustParseDollars("1")}}))
 	insertSession(t, d, "reported", "project-a", func(s *Session) {
@@ -1508,7 +1506,7 @@ func TestReportingExportReportedCostSharedUsageKey(t *testing.T) {
 		{Source: "session-store", DedupKey: "session-store:42", Model: "model-a", InputTokens: 1_000_000, OccurredAt: start.Add(time.Hour + time.Minute).Format(time.RFC3339)},
 		{Source: "session-store", DedupKey: "session-store:43", Model: "model-a", InputTokens: 1_000_000, OccurredAt: end.Add(time.Hour + time.Minute).Format(time.RFC3339)},
 		{Source: "session-store", DedupKey: "session-store:44", Model: "model-a", InputTokens: 1_000_000, OccurredAt: start.Add(2 * time.Hour).Format(time.RFC3339)},
-		{Source: "shutdown", DedupKey: "total", Model: "model-a", InputTokens: 1_000_000, Cost: &cost, CostSource: CopilotReportedCostSource, CostStatus: "exact", OccurredAt: end.Add(2 * time.Hour).Format(time.RFC3339)},
+		{Source: "shutdown", DedupKey: "total", Model: "copilot", Cost: &cost, CostSource: CopilotReportedCostSource, CostStatus: "exact", OccurredAt: end.Add(2 * time.Hour).Format(time.RFC3339)},
 	}))
 	insertSession(t, d, "reported:session-store", "project-b", func(s *Session) {
 		s.Agent = "copilot"
@@ -1561,7 +1559,8 @@ func TestReportingExportReportedCostSharedUsageKey(t *testing.T) {
 
 func TestReportingExportTwoReportedSessionsShareUsage(t *testing.T) {
 	d := testDB(t)
-	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), "local"))
+	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 	end := start.AddDate(0, 0, 1)
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "model-a", InputPerMTok: money.MustParseDollars("1")}}))
 	for i, id := range []string{"session-a", "session-b"} {
@@ -1572,23 +1571,28 @@ func TestReportingExportTwoReportedSessionsShareUsage(t *testing.T) {
 		})
 		insertMessages(t, d, Message{SessionID: id, Ordinal: 0, Role: "assistant", Content: "usage", Timestamp: start.Add(time.Hour + time.Duration(i)*time.Minute).Format(time.RFC3339), Model: "model-a", SourceUUID: "shared", TokenUsage: []byte(`{"input_tokens":1000000}`)})
 		cost := money.MustParseDollars([]string{"40", "20"}[i])
-		require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), id, []UsageEvent{{Source: "shutdown", DedupKey: "total", Model: "model-a", InputTokens: 1_000_000, Cost: &cost, CostSource: CopilotReportedCostSource, CostStatus: "exact", OccurredAt: end.Add(time.Hour + time.Duration(i)*time.Minute).Format(time.RFC3339)}}))
+		require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), id, []UsageEvent{{Source: "shutdown", DedupKey: "total", Model: "copilot", Cost: &cost, CostSource: CopilotReportedCostSource, CostStatus: "exact", OccurredAt: end.Add(time.Hour + time.Duration(i)*time.Minute).Format(time.RFC3339)}}))
 	}
 	daily, err := d.GetDailyUsage(t.Context(), UsageFilter{From: start.Format("2006-01-02"), To: end.Format("2006-01-02"), Timezone: "UTC"})
 	require.NoError(t, err)
 	require.Len(t, daily.Daily, 2)
 	var total money.Money
 	for i, date := range []time.Time{start, end} {
-		day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: end.AddDate(0, 0, 2)})
+		day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: end.AddDate(0, 0, 2), ByMachine: true, SchemaVersion: export.ReportingTouchSchemaVersion})
 		require.NoError(t, err)
 		var dayCost money.Money
 		var tokens int64
+		var machineCost money.Money
 		for _, hour := range day.Hours {
 			dayCost = money.MustAdd(dayCost, hour.Usage.Totals.Cost)
 			tokens += hour.Usage.Totals.InputTokens
+			for _, machine := range hour.Machines {
+				machineCost = money.MustAdd(machineCost, machine.Usage.Totals.Cost)
+			}
 		}
 		assert.Equal(t, daily.Daily[i].TotalCost, dayCost)
 		assert.Equal(t, int64(daily.Daily[i].InputTokens), tokens)
+		assert.Equal(t, dayCost, machineCost)
 		total = money.MustAdd(total, dayCost)
 	}
 	assert.Equal(t, money.MustParseDollars("60"), total)

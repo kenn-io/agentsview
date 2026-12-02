@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/money"
 )
 
 // BenchmarkExportReportingDayLongSessions measures a day export where 32
@@ -82,5 +83,24 @@ func BenchmarkExportReportingDayLargeArchive(b *testing.B) {
 		require.NoError(b, err)
 		require.Len(b, day.Hours, 24)
 		require.True(b, day.Hours[12].HasData)
+	}
+}
+
+func BenchmarkExportReportingDayPaddedReportedSession(b *testing.B) {
+	d := testDB(b)
+	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	cost := money.MustParseDollars("40")
+	require.NoError(b, d.UpsertSession(b.Context(), Session{ID: "padded", Project: "project-a", Agent: "copilot", StartedAt: Ptr(start.Format(time.RFC3339))}))
+	events := make([]UsageEvent, 5000)
+	for i := range events {
+		events[i] = UsageEvent{Source: "usage-record", Model: "model-a", InputTokens: 1, OccurredAt: start.AddDate(0, 0, i%40+1).Format(time.RFC3339), DedupKey: fmt.Sprint(i)}
+	}
+	events = append(events, UsageEvent{Source: "shutdown", Model: "copilot", Cost: &cost, CostStatus: "exact", CostSource: CopilotReportedCostSource, OccurredAt: start.AddDate(0, 0, 41).Format(time.RFC3339), DedupKey: "total"})
+	require.NoError(b, d.ReplaceSessionUsageEvents(b.Context(), "padded", events))
+	options := ReportingExportOptions{Date: start, Now: start.AddDate(0, 0, 42)}
+	b.ReportAllocs()
+	for b.Loop() {
+		_, err := d.ExportReportingDay(b.Context(), options)
+		require.NoError(b, err)
 	}
 }

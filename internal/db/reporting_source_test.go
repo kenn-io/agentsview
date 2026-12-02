@@ -386,3 +386,33 @@ func TestReportingSourceForDateCopiesOnlyTheDatesRows(t *testing.T) {
 	assert.Equal(t, 6, cap(day.usageCandidates), "usage candidates capacity")
 	assert.Equal(t, 3, cap(day.usageSessions), "usage sessions capacity")
 }
+
+func TestReportingExportBoundsUnselectedReportedHistory(t *testing.T) {
+	d := testDB(t)
+	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "model-a", InputPerMTok: money.MustParseDollars("1")}}))
+	cost := money.MustParseDollars("40")
+	for _, id := range []string{"selected", "padded"} {
+		insertSession(t, d, id, "project-a", func(s *Session) {
+			s.Agent = "copilot"
+			s.StartedAt = Ptr(start.Format(time.RFC3339))
+			s.EndedAt = Ptr(start.AddDate(0, 0, 40).Format(time.RFC3339))
+		})
+	}
+	selected := []UsageEvent{
+		{Source: "usage-record", Model: "model-a", InputTokens: 10, OccurredAt: start.Add(time.Hour).Format(time.RFC3339), DedupKey: "selected"},
+		{Source: "shutdown", Model: "copilot", Cost: &cost, CostStatus: "exact", CostSource: CopilotReportedCostSource, OccurredAt: start.AddDate(0, 0, 39).Format(time.RFC3339), DedupKey: "total"},
+	}
+	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "selected", selected))
+	padded := make([]UsageEvent, 100)
+	for i := range padded {
+		padded[i] = UsageEvent{Source: "usage-record", Model: "model-a", InputTokens: 1, OccurredAt: start.AddDate(0, 0, i+1).Format(time.RFC3339), DedupKey: fmt.Sprint(i)}
+	}
+	padded = append(padded, UsageEvent{Source: "shutdown", Model: "copilot", Cost: &cost, CostStatus: "exact", CostSource: CopilotReportedCostSource, OccurredAt: start.AddDate(0, 0, 101).Format(time.RFC3339), DedupKey: "total"})
+	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "padded", padded))
+	var stats reportingSourceLoadStats
+	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: start, Now: start.AddDate(0, 0, 102), afterSourceLoad: func(got reportingSourceLoadStats) { stats = got }})
+	require.NoError(t, err)
+	assert.Equal(t, money.MustParseDollars("40"), day.Hours[1].Usage.Totals.Cost)
+	assert.Equal(t, 3, stats.PaddedUsageRows)
+}
