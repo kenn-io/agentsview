@@ -5057,7 +5057,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 	yielded := handoffState != nil && handoffState.yielded.Load()
 	canTombstoneCompletedScopes :=
 		!yielded && retErr == nil && (failures > 0 || stats.Deferred > 0) &&
-			stats.Failed == 0 && !stats.Aborted && len(stats.vanishedSources) == 0
+			stats.Failed == 0 && !stats.Aborted
 	if failures > 0 || stats.Deferred > 0 || yielded {
 		retryRoots := append([]string(nil), failedRoots...)
 		if yielded || retErr != nil || stats.deferredRetryOverflow {
@@ -5104,7 +5104,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		e.lastSyncStats = stats
 		e.mu.Unlock()
 	}
-	if !yielded && retErr == nil && ctx.Err() == nil && stats.ProcessingComplete() && len(stats.vanishedSources) == 0 {
+	if !yielded && retErr == nil && ctx.Err() == nil && stats.ProcessingComplete() {
 		tombstoned, retErr = e.tombstoneMissingWatchSourceScopesLocked(
 			ctx, completedScopes, spool,
 		)
@@ -6929,8 +6929,7 @@ func (e *Engine) syncAllLocked(
 			continue
 		}
 		reconciled[source.Agent] = true
-		startupCtx := context.WithValue(ctx, startupReconciliationKey{}, true)
-		recovered, _, _, err := e.reconcileScopedWatchRootsLocked(startupCtx, parser.AgentType(source.Agent), e.ReconciliationRootsForAgent(source.Agent), false, false, nil)
+		recovered, _, _, err := e.reconcileScopedWatchRootsLocked(ctx, parser.AgentType(source.Agent), e.ReconciliationRootsForAgent(source.Agent), false, false, nil)
 		mergeReconciliationSyncStats(&stats, recovered)
 		stats.providerFailures += recovered.providerFailures
 		if err != nil && recovered.Failed == 0 {
