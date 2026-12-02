@@ -465,26 +465,25 @@ func (s *Server) applyImageMaintenance(
 		if errors.Is(err, db.ErrReadOnly) {
 			return nil, handleHumaReadOnly(err)
 		}
+		if errors.Is(err, db.ErrWriterClosed) {
+			headers := http.Header{}
+			response := writerClosedResponse(headers.Add, s.archiveStale())
+			response.ChangedPayloads = &report.Payloads
+			return nil, huma.ErrorWithHeaders(response, headers)
+		}
 		mapped := internalError(message, err)
-		status := http.StatusServiceUnavailable
-		if !errors.Is(err, db.ErrWriterClosed) {
-			var statusError huma.StatusError
-			if !errors.As(mapped, &statusError) || (statusError.GetStatus() != http.StatusGatewayTimeout && statusError.GetStatus() != http.StatusInternalServerError) {
-				return nil, mapped
-			}
-			status = statusError.GetStatus()
+		var statusError huma.StatusError
+		if !errors.As(mapped, &statusError) || (statusError.GetStatus() != http.StatusGatewayTimeout && statusError.GetStatus() != http.StatusInternalServerError) {
+			return nil, mapped
 		}
 		session := "sessions"
 		if report.Changed == 1 {
 			session = "session"
 		}
 		response := &apiResponseError{
-			Status:          status,
+			Status:          statusError.GetStatus(),
 			Message:         fmt.Sprintf("operation failed after changing %d %s; retry to finish", report.Changed, session),
 			ChangedPayloads: &report.Payloads,
-		}
-		if status == http.StatusServiceUnavailable {
-			return nil, huma.ErrorWithHeaders(response, http.Header{"Retry-After": {writerClosedRetryAfterSeconds}})
 		}
 		return nil, response
 	}
