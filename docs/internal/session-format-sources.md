@@ -2299,8 +2299,8 @@ fixtures retain this field; missing identities remain source-local.
   failed regeneration that stayed `partial` with no text, so a regeneration
   that fails as the newest response is refetched until the bound below. This
   applies only while the chat's list `modifyTime` is within 24 hours of the
-  current time. A missing or unreadable `modifyTime` counts as within that
-  window, and Sync fetches that chat on every run (`TestGrokWebPending`,
+  current time. A missing or unreadable `modifyTime` falls outside that
+  window, but Sync fetches that chat on every run (`TestGrokWebPending`,
   `TestSyncGrokRefetchesReplyInProgress`,
   `TestSyncGrokRefetchesRegeneration`, `TestSyncGrokPendingWindow`,
   `TestSyncGrokUnreadableListTime`).
