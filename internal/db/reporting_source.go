@@ -366,8 +366,8 @@ func (src reportingExportSource) forDate(
 		return candidate.scan.ts >= lowerBound && candidate.scan.ts <= upperBound
 	})
 	reportedUsage := filterReportingRows(src.reportedUsage[date], func(row *activity.UsageRow) bool {
-		at, err := parseTimestamp(row.Timestamp)
-		return err == nil && at.Before(end)
+		at, _ := parseTimestamp(row.Timestamp) // Validated when the source was built.
+		return at.Before(end)
 	})
 	usageIDs := make(map[string]struct{}, len(usageCandidates))
 	for i := range usageCandidates {
