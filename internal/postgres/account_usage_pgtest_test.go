@@ -246,7 +246,7 @@ func TestCursorConversationMirrorPreservesOlderReader(t *testing.T) {
 	pgURL := testPGSchemaURL(t, usageTestSchema)
 	local := testDB(t)
 	require.NoError(t, local.UpsertSession(t.Context(), db.Session{ID: "session-a", Agent: "claude", Project: "project-a", Machine: "machine-a"}))
-	require.NoError(t, local.SetSessionDataVersion(t.Context(), "session-a", 199))
+	require.NoError(t, local.SetSessionDataVersion(t.Context(), "session-a", 200))
 	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10, ConversationID: "a"}, {OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10, ConversationID: "b"}}))
 	syncer, err := New(t.Context(), pgURL, usageTestSchema, local, "first", true, storage.PusherOptions{})
 	require.NoError(t, err)
@@ -255,7 +255,7 @@ func TestCursorConversationMirrorPreservesOlderReader(t *testing.T) {
 	require.NoError(t, err)
 	var version int
 	require.NoError(t, syncer.pg.QueryRowContext(t.Context(), maxDataVersionSQL).Scan(&version))
-	assert.Equal(t, 198, version)
+	assert.Equal(t, 199, version)
 	var key string
 	var count, tokens int
 	require.NoError(t, syncer.pg.QueryRowContext(t.Context(), `SELECT min(dedup_key), count(*), sum(input_tokens) FROM cursor_usage_events`).Scan(&key, &count, &tokens))
