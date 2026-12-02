@@ -180,7 +180,7 @@ func TestSameOriginConvertedErrorsHideBodyAndPath(t *testing.T) {
 
 			err := tc.call(NewHTTPBackend(base, "", false, "", WithSameOrigin()))
 			require.ErrorIs(t, err, tc.is)
-			if !errors.Is(err, tc.is) {
+			if !errors.Is(tc.is, db.ErrReadOnly) {
 				assert.NotContains(t, err.Error(), "private-response")
 			}
 			assert.NotContains(t, err.Error(), "private-path-secret")

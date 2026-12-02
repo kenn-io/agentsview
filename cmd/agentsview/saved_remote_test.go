@@ -62,7 +62,7 @@ func TestRemoteReadRejectsUnsafeURL(t *testing.T) {
 
 func TestRemoteReadCredential(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("secret-file permission policy is not available on Windows")
+		t.Skip("fixture relies on POSIX permission bits Windows does not enforce")
 	}
 	dir := newAgentDataDir(t)
 	require.NoError(t, os.Chmod(dir, 0o700))
