@@ -324,6 +324,7 @@
         onclick={() => (openRemoteHost = openRemoteHost === host.host ? null : host.host)}
       >
         <span class="sync-error remote-sync-label">{m.status_bar_sync_failed()}</span>
+        <span class="sep remote-sync-label">&middot;</span>
         <span class="sync-error remote-sync-error">{host.text}</span>
       </button>
     {/each}
@@ -414,11 +415,12 @@
     scrollbar-width: none;
   }
 
-  /* A remote failure is the only right-group item that shrinks. Its width
-     is capped so a long reason ellipsizes on one line after the host
+  /* A remote failure shrinks to its minimum before the version does. Its
+     width is capped so a long reason ellipsizes on one line after the host
      instead of filling the bar; the full text opens in the panel. */
   .remote-sync-trigger {
     display: inline-flex;
+    flex-shrink: 1000;
     min-width: 5.5em;
     max-width: min(28rem, 40vw);
   }
@@ -557,6 +559,14 @@
     font-size: 10px;
     color: var(--text-muted);
     cursor: pointer;
+  }
+
+  /* Ellipsize rather than cut a glyph at the bar's edge; the About dialog
+     has the full version. */
+  :global(.kit-status-bar__section--right:has(.remote-sync-trigger)) .version {
+    min-width: 2.5em;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .version:hover {
