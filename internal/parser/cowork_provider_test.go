@@ -30,7 +30,7 @@ func TestCoworkExcludedMetadataDiscovery(t *testing.T) {
 		paths, err := source.ContentPaths(ctx)
 		require.NoError(t, err)
 		assert.Contains(t, paths, meta)
-		assert.Contains(t, paths, sidecar)
+		assert.NotContains(t, paths, sidecar)
 	}
 	found, ok, err := provider.FindSource(ctx, FindSourceRequest{RawSessionID: cli, StoredFilePath: transcript})
 	require.NoError(t, err)
@@ -417,4 +417,25 @@ func TestCoworkReferencedSymlinkExcluded(t *testing.T) {
 	excluded, err := sources[0].ContentExcluded(t.Context(), func(path string) bool { return path == sidecar })
 	require.NoError(t, err)
 	assert.True(t, excluded)
+}
+
+func TestCoworkUnreferencedSidecar(t *testing.T) {
+	root := t.TempDir()
+	cli := "c0000000-0000-4000-8000-000000000101"
+	_, transcript := writeCoworkSession(t, root, coworkFixture{org: "org", workspace: "ws", sessionUUID: "50000000-0000-4000-8000-000000000101", cliSessionID: cli, encodedProject: "project", transcriptLines: coworkTranscriptLines(cli)})
+	sidecar := filepath.Join(filepath.Dir(transcript), cli, "tool-results", "scratch.txt")
+	writeSourceFile(t, sidecar, "unused")
+	provider := coworkProviderForRoot(t, root, "local")
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	paths, err := sources[0].ContentPaths(t.Context())
+	require.NoError(t, err)
+	assert.NotContains(t, paths, sidecar)
+	excluded, err := sources[0].ContentExcluded(t.Context(), func(path string) bool { return path == sidecar })
+	require.NoError(t, err)
+	assert.False(t, excluded)
+	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
+	require.NoError(t, err)
+	require.NotEmpty(t, outcome.Results)
 }

@@ -29,8 +29,10 @@ func newCoworkProviderFactory(def AgentDef) ProviderFactory {
 				WithContextFileChangedPathClassifier(coworkClassifyPathContext),
 				WithFileLookup(coworkFindFile),
 				WithFileContentPathsWithError(func(ctx context.Context, path string) ([]string, error) {
-					paths, err := claudeLayoutSidecarFiles(ctx, path)
-					return append(paths, coworkMetaPathForTranscript(path)), err
+					if err := ctx.Err(); err != nil {
+						return nil, err
+					}
+					return []string{coworkMetaPathForTranscript(path)}, nil
 				}),
 				WithFileContentExcluded(claudeLocalReferencedSidecarExcluded),
 				WithFileFingerprint(coworkFingerprintSource),

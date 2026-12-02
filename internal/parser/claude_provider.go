@@ -985,13 +985,6 @@ func (s claudeSourceSet) sourceRefFromPath(root, path string) (SourceRef, bool) 
 				if meta, ok := ClaudeSubagentMetaPath(transcript); ok {
 					content = append(content, meta)
 				}
-				if s.spec.agent != AgentClaude {
-					sidecars, err := claudeLayoutSidecarFiles(ctx, transcript)
-					if err != nil {
-						return nil, err
-					}
-					content = append(content, sidecars...)
-				}
 			}
 			if s.spec.agent == AgentCodeBuddy && filepath.Base(root) == "projects" && claudeSourceIsProjectLevel(SourceRef{Opaque: claudeSource{Root: root, Path: path}}, path) {
 				catalog := filepath.Join(filepath.Dir(root), codebuddyCatalogDBName)

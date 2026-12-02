@@ -400,19 +400,40 @@ func TestSourceExclusionCodeBuddySymlinkSidecar(t *testing.T) {
 	assert.True(t, found)
 }
 
-func TestSourceExclusionQoderUnreferencedSidecar(t *testing.T) {
-	root := t.TempDir()
-	project := filepath.Join(root, "project")
-	sidecar := filepath.Join(project, "session-a", "tool-results", "scratch.txt")
+func TestSourceExclusionUnreferencedProviderSidecar(t *testing.T) {
+	for _, agent := range []parser.AgentType{parser.AgentQoder, parser.AgentIcodemate} {
+		t.Run(string(agent), func(t *testing.T) {
+			root := t.TempDir()
+			project := filepath.Join(root, "project")
+			sidecar := filepath.Join(project, "session-a", "tool-results", "scratch.txt")
+			require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o755))
+			require.NoError(t, os.WriteFile(sidecar, []byte("unused"), 0o600))
+			content := testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "hello").AddClaudeAssistant("2024-01-01T00:00:01Z", "done").String()
+			require.NoError(t, os.WriteFile(filepath.Join(project, "session-a.jsonl"), []byte(content), 0o600))
+			database := openTestDB(t)
+			engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"scratch.txt"}})
+			t.Cleanup(engine.Close)
+			engine.SyncAll(t.Context(), nil)
+			session, err := database.GetSession(t.Context(), string(agent)+":session-a")
+			require.NoError(t, err)
+			require.NotNil(t, session)
+		})
+	}
+}
+
+func TestSourceExclusionCodeBuddyUnreferencedSidecar(t *testing.T) {
+	home := t.TempDir()
+	project := filepath.Join(home, "projects", "project")
+	sidecar := filepath.Join(project, "run-a", "tool-results", "scratch.txt")
 	require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o755))
 	require.NoError(t, os.WriteFile(sidecar, []byte("unused"), 0o600))
-	content := testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "hello").AddClaudeAssistant("2024-01-01T00:00:01Z", "done").String()
-	require.NoError(t, os.WriteFile(filepath.Join(project, "session-a.jsonl"), []byte(content), 0o600))
+	transcript := `{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"sessionId":"run-a","content":"Hello"}` + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(project, "run-a.jsonl"), []byte(transcript), 0o600))
 	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentQoder: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"scratch.txt"}})
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodeBuddy: {home}}, Machine: "local", ExcludeSourcePatterns: []string{"scratch.txt"}})
 	t.Cleanup(engine.Close)
 	engine.SyncAll(t.Context(), nil)
-	session, err := database.GetSession(t.Context(), "qoder:session-a")
+	session, err := database.GetSession(t.Context(), "codebuddy:run-a")
 	require.NoError(t, err)
 	require.NotNil(t, session)
 }
