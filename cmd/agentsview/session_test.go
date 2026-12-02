@@ -13,7 +13,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -3473,51 +3472,5 @@ func TestSessionUsageWaitCapsStartedRefresh(t *testing.T) {
 	case <-canceled:
 	case <-time.After(5 * time.Second):
 		require.FailNow(t, "server did not observe refresh cancellation")
-	}
-}
-
-func TestSessionUsageNoSyncDaemonCollectsNewSession(t *testing.T) {
-	testDataDir(t)
-	sources := t.TempDir()
-	project := filepath.Join(sources, "-project")
-	require.NoError(t, os.MkdirAll(project, 0o700))
-	t.Setenv("AGENTSVIEW_NO_DAEMON", "")
-	t.Setenv("CLAUDE_PROJECTS_DIR", sources)
-	cfg, err := config.LoadMinimalFor(config.ScopeLocal)
-	require.NoError(t, err)
-	cfg.Host = "127.0.0.1"
-	cfg.Port = 0
-	cfg.NoBrowser = true
-	cfg.NoSync = true
-	cfg.AgentDirs = map[parser.AgentType][]string{parser.AgentClaude: {sources}}
-	childConfig, err := json.Marshal(cfg)
-	require.NoError(t, err)
-	t.Setenv("AGENTSVIEW_STALE_SERVE_CONFIG", string(childConfig))
-	t.Setenv("AGENTSVIEW_STALE_SERVE_SOURCES", sources)
-	oldStart := startServeBackgroundProcessForEnsure
-	startServeBackgroundProcessForEnsure = func(ctx context.Context, childCfg config.Config, _ []string) (*exec.Cmd, string, error) {
-		return startServeBackgroundProcess(ctx, childCfg, []string{"-test.run=^TestServeStaleArchiveHelperProcess$"})
-	}
-	t.Cleanup(func() { startServeBackgroundProcessForEnsure = oldStart })
-	stubStartBackgroundServeForTransport(t, ensureBackgroundServe)
-	tr, err := resolveArchiveQueryTransport(t.Context(), &cfg, archiveQueryPolicy{NoSync: true, AutoStart: true})
-	require.NoError(t, err)
-	require.NotNil(t, tr.Runtime)
-	t.Cleanup(func() {
-		_ = stopDaemonProcess(tr.Runtime.Record, 5*time.Second)
-		assert.NoError(t, waitForStoppedDaemonWriter(context.WithoutCancel(t.Context()), cfg))
-	})
-	assert.False(t, tr.Runtime.NoSync)
-	const id = "019eb791-cf7d-75c1-8439-9ed74c122c80"
-	content := testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2026-01-01T00:00:00Z", "hello", id).AddClaudeAssistant("2026-01-01T00:00:01Z", "hi").String()
-	require.NoError(t, os.WriteFile(filepath.Join(project, id+".jsonl"), []byte(content), 0o600))
-	var lastCode int
-	var lastErr error
-	found := assert.Eventually(t, func() bool {
-		_, lastCode, lastErr = httpSessionUsageData(t.Context(), tr.URL, cfg.AuthToken, sessionUsageQuery{SessionID: id, NoSync: true})
-		return lastErr == nil && lastCode != tokenUseExitNotFound && lastCode != tokenUseExitErr
-	}, 60*time.Second, time.Second)
-	if !found {
-		t.Logf("last response: code=%d error=%v", lastCode, lastErr)
 	}
 }

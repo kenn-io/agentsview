@@ -2139,7 +2139,7 @@ func testEnsureBackgroundServePreservesLaunchOptions(t *testing.T, persistent, e
 	t.Helper()
 	dir := runtimeTestDir(t)
 	host, port := testPingServer(t)
-	_, err := WriteDaemonRuntimeWithAuthAndNoSync(&daemonLifetime{Persistent: persistent, NoSyncExplicit: explicit},
+	_, err := WriteDaemonRuntimeWithAuthAndNoSync(&daemonLifetime{Persistent: persistent},
 		dir, host, port, "1.0.0", "", false, false, true, nil,
 	)
 	require.NoError(t, err)
@@ -2183,7 +2183,7 @@ func testEnsureBackgroundServePreservesLaunchOptions(t *testing.T, persistent, e
 		RemoveDaemonRuntime(dir)
 	})
 
-	cfg := config.Config{DataDir: dir}
+	cfg := config.Config{DataDir: dir, NoSync: explicit}
 	rt, err := ensureBackgroundServe(t.Context(), &cfg, time.Second, true)
 	require.NoError(t, err)
 	require.NotNil(t, rt)

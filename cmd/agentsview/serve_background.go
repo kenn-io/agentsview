@@ -446,12 +446,12 @@ func prepareAutoStartReplacement(ctx context.Context, cfg *config.Config, rt *Da
 	// NoSync adoption must reach the child arguments after validation.
 	effective.DBPath = cfg.DBPath
 	effective.AuthToken = cfg.AuthToken
-	effective.NoSync = cfg.NoSync || rt.NoSync
+	effective.NoSync = cfg.NoSync || (rt.Persistent && rt.NoSync)
 	effective.PersistentDaemon = cfg.PersistentDaemon
 	if err := prepareBackgroundReplacement(ctx, &effective, rt, true); err != nil {
 		return err
 	}
-	cfg.NoSync = effective.NoSync && (cfg.NoSync || rt.Persistent || rt.NoSyncExplicit)
+	cfg.NoSync = effective.NoSync
 	cfg.PersistentDaemon = effective.PersistentDaemon
 	return nil
 }

@@ -48,7 +48,6 @@ type startupState struct {
 	IdleTimeout      string    `json:"idle_timeout,omitempty"`
 	NoSync           bool      `json:"no_sync,omitempty"`
 	NoSyncKnown      bool      `json:"no_sync_known,omitempty"`
-	NoSyncExplicit   bool      `json:"no_sync_explicit,omitempty"`
 	UpdatedAt        time.Time `json:"updated_at"`
 }
 
@@ -262,7 +261,7 @@ func readStartupState(dataDir string) *startupState {
 // lifecycle readers can still report startup progress and require a daemon-
 // authored snapshot before trusting this fallback.
 func publishStartupStateFallback(
-	dataDir, host string, port int, browserURL string, requireAuth, noSync, noSyncExplicit bool, explicitPort *int, caddyPID int, runtimeErr error,
+	dataDir, host string, port int, browserURL string, requireAuth, noSync bool, explicitPort *int, caddyPID int, runtimeErr error,
 ) {
 	st := readStartupState(dataDir)
 	if st == nil || host == "" || port <= 0 || runtimeErr == nil {
@@ -276,7 +275,6 @@ func publishStartupStateFallback(
 	st.RequireAuth = requireAuth
 	st.RequireAuthKnown = true
 	st.NoSync = noSync
-	st.NoSyncExplicit = noSyncExplicit
 	st.NoSyncKnown = true
 	st.APIVersion = daemonAPIVersion
 	st.DataVersion = db.CurrentDataVersion()

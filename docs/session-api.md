@@ -1421,7 +1421,8 @@ stale header independently.
 With HTTP `--own-only`, the CLI reads usage from the archive and, if you pass
 `--wait`, can start deferred ingestion. HTTP `--no-sync` reads the archive
 without requesting source sync. A daemon started by the query collects sessions
-in the background when source sync is enabled. If the wait fails, the command warns and sets
+in the background when source sync is enabled. If the wait fails, the command
+warns and sets
 `wait_incomplete: true` in JSON without marking a refresh. Direct and
 PostgreSQL reads do not wait for a daemon. HTTP archive-only waits require
 daemon API 15, and waits that refresh require API 26; upgrade or restart an
@@ -1442,9 +1443,10 @@ This keeps the full subagent rollup and the exit codes above; combine it with
 queries skip the sync request, so recent usage appears after the watcher or a
 separate sync indexes it, while PostgreSQL reads already use archived data. The
 local `--no-sync` path requires a compatible daemon and starts one that
-collects in the background if source sync is enabled. With
-`AGENTSVIEW_NO_DAEMON=1`, it requires
-an existing compatible daemon.
+collects in the background if source sync is enabled. A lookup that replaces an
+older temporary `serve --background --no-sync` daemon also enables collection.
+A persistent daemon, such as foreground `serve --no-sync`, keeps its setting.
+With `AGENTSVIEW_NO_DAEMON=1`, the lookup requires an existing compatible daemon.
 
 `session usage` uses a writable local daemon when one is running, or starts a
 detached one when fresh local data is needed and no compatible daemon is

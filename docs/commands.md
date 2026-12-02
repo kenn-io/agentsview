@@ -620,8 +620,10 @@ while an explicitly chosen port must be free.
 `config.toml` and supported environment variables. They take no serve-specific
 flags because persistent daemon settings belong in configuration. `--no-sync`
 is runtime-only and is not a `config.toml` setting. For a one-off detached
-server with sync disabled, run `agentsview serve --background --no-sync`. In
-the same way, run `agentsview serve --background --host <address>` for a
+server with sync disabled, run `agentsview serve --background --no-sync`. If
+a lookup replaces that temporary daemon, the replacement collects sessions.
+Run foreground `agentsview serve --no-sync` to keep collection disabled across
+lookup replacements. In the same way, run `agentsview serve --background --host <address>` for a
 one-off unauthenticated non-loopback bind; a persistent non-loopback `host` in
 `config.toml` requires `require_auth = true`.
 

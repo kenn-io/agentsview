@@ -837,7 +837,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	// is active" marker so token-use doesn't start a competing
 	// on-demand sync against our live DB.
 	if _, sfErr := writeDaemonRuntimeWithAuthAndNoSync(
-		&daemonLifetime{Persistent: rt.Cfg.PersistentDaemon, NoSyncExplicit: opts.NoSyncExplicit && rt.Cfg.NoSync, IdleTimeout: effectiveDaemonIdleTimeout(rt.Cfg)},
+		&daemonLifetime{Persistent: rt.Cfg.PersistentDaemon, IdleTimeout: effectiveDaemonIdleTimeout(rt.Cfg)},
 		rt.Cfg.DataDir, rt.Cfg.Host, rt.Cfg.Port, version, rt.PublicURL, false,
 		rt.Cfg.RequireAuth, rt.Cfg.NoSync, restartExplicitPort,
 		rt.Caddy.Pid(),
