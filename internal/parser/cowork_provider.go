@@ -32,6 +32,7 @@ func newCoworkProviderFactory(def AgentDef) ProviderFactory {
 					paths, err := claudeLayoutSidecarFiles(ctx, path)
 					return append(paths, coworkMetaPathForTranscript(path)), err
 				}),
+				WithFileContentExcluded(claudeLocalReferencedSidecarExcluded),
 				WithFileFingerprint(coworkFingerprintSource),
 				WithFileParse(coworkParseFile),
 				// Parse removes stale subagents via exclusions, so an empty

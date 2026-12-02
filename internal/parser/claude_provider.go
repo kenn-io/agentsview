@@ -1008,9 +1008,9 @@ func (s claudeSourceSet) sourceRefFromPath(root, path string) (SourceRef, bool) 
 			Path: path,
 		},
 	}
-	if s.spec.agent == AgentClaude {
+	if s.spec.agent == AgentClaude || s.spec.sidecarSources {
 		source.ContentExcluded = func(ctx context.Context, matches func(string) bool) (bool, error) {
-			if claudeSourceIsProjectLevel(source, path) {
+			if s.spec.agent == AgentClaude && claudeSourceIsProjectLevel(source, path) {
 				excluded, err := claudeLineageExcluded(ctx, path, matches)
 				if excluded || err != nil {
 					return excluded, err
@@ -1022,7 +1022,11 @@ func (s claudeSourceSet) sourceRefFromPath(root, path string) (SourceRef, bool) 
 			}
 			transcripts = append(transcripts, path)
 			for _, transcript := range transcripts {
-				excluded, err := claudeReferencedSidecarExcluded(ctx, transcript, matches)
+				check := claudeReferencedSidecarExcluded
+				if s.spec.agent == AgentCodeBuddy {
+					check = codebuddyReferencedSidecarExcluded
+				}
+				excluded, err := check(ctx, transcript, matches)
 				if excluded || err != nil {
 					return excluded, err
 				}
@@ -1196,14 +1200,7 @@ func claudeReferencedSidecarExcluded(ctx context.Context, path string, matches f
 	outputs := newClaudeSavedOutputs()
 	matched := false
 	check := func(ctx context.Context, sessionPath, resultPath string) (string, bool, error) {
-		if filepath.IsAbs(resultPath) {
-			for _, dir := range claudeToolResultDirs(sessionPath) {
-				if pathWithinDir(filepath.Clean(resultPath), dir) && matches(resultPath) {
-					matched = true
-					break
-				}
-			}
-		}
+		matched = matched || claudeSidecarPathMatches(sessionPath, resultPath, matches)
 		return "", false, ctx.Err()
 	}
 	for {
@@ -1219,6 +1216,11 @@ func claudeReferencedSidecarExcluded(ctx context.Context, path string, matches f
 		}
 	}
 	return false, reader.Err()
+}
+
+// Providers that parse local paths directly do not apply the stored-path mapping.
+func claudeLocalReferencedSidecarExcluded(ctx context.Context, path string, matches func(string) bool) (bool, error) {
+	return claudeReferencedSidecarExcluded(WithExcludedContentPathResolver(ctx, nil), path, matches)
 }
 
 // A symlink can lead to a file the parser reads, including through a directory.
@@ -1247,4 +1249,16 @@ func claudeSidecarMayMatch(ctx context.Context, path string, matches func(string
 		}
 	}
 	return false, nil
+}
+
+func claudeSidecarPathMatches(sessionPath, resultPath string, matches func(string) bool) bool {
+	if !filepath.IsAbs(resultPath) {
+		return false
+	}
+	for _, dir := range claudeToolResultDirs(sessionPath) {
+		if pathWithinDir(filepath.Clean(resultPath), dir) && matches(resultPath) {
+			return true
+		}
+	}
+	return false
 }

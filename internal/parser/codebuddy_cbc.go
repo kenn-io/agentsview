@@ -1626,3 +1626,42 @@ func codebuddyTableColumns(ctx context.Context, db *sql.DB, table string) map[st
 	}
 	return cols
 }
+
+// codebuddyReferencedSidecarExcluded checks paths used by CBC tool results.
+func codebuddyReferencedSidecarExcluded(ctx context.Context, path string, matches func(string) bool) (bool, error) {
+	possible, err := claudeSidecarMayMatch(ctx, path, matches)
+	if err != nil || !possible {
+		return false, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	reader := newLineReaderContext(ctx, f, maxLineSize)
+	defer releaseLineReader(reader)
+	for {
+		line, ok := reader.next()
+		if !ok {
+			break
+		}
+		if !gjson.Valid(line) {
+			continue
+		}
+		raw := gjson.Parse(line)
+		if raw.Get("type").Str != "function_call_result" || raw.Get("callId").Str == "" {
+			continue
+		}
+		item := codebuddyCBCItem{raw: raw}
+		resultPath := codebuddyPersistedPath(codebuddyCBCToolOutput(item), item.providerData())
+		if resolve := excludedContentPathResolver(ctx); resolve != nil && resultPath != "" {
+			if local, ok := resolve(resultPath); ok {
+				resultPath = local
+			}
+		}
+		if claudeSidecarPathMatches(path, resultPath, matches) {
+			return true, nil
+		}
+	}
+	return false, reader.Err()
+}
