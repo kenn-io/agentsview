@@ -114,7 +114,17 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				const oldVersion = 197
 				require.NotEmpty(t, db.ScopedDataVersionProviders(oldVersion, db.CurrentDataVersion()),
 					"fixture must exercise a scoped parser upgrade")
+				archive, err := db.Open(t.Context(), cfg.DBPath)
+				require.NoError(t, err)
+				require.NoError(t, archive.RepairMessageFTS(t.Context()))
+				require.NoError(t, archive.Close())
 				conn, err := sql.Open("sqlite3", cfg.DBPath)
+				require.NoError(t, err)
+				var ready string
+				require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT value FROM stats WHERE key='tool_substring_index_ready'`).Scan(&ready))
+				require.Equal(t, "1:ready", ready)
+				_, err = conn.ExecContext(t.Context(), `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+ SELECT ?,0,'','stdout','success','unrelated result',16,i FROM (SELECT 1 AS i UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4)`, sessionID)
 				require.NoError(t, err)
 				_, err = conn.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id IN (SELECT id FROM sessions WHERE agent='claude') AND content LIKE 'visible-seed-%'`)
 				require.NoError(t, err)
@@ -261,6 +271,16 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				case <-time.After(30 * time.Second):
 					require.FailNow(t, "index removal did not start")
 				}
+				reader, err := sql.Open("sqlite3", "file:"+cfg.DBPath+"?mode=ro")
+				require.NoError(t, err)
+				var indexState string
+				require.NoError(t, reader.QueryRowContext(t.Context(), `SELECT CAST(value AS TEXT) FROM stats WHERE key='tool_substring_index_ready'`).Scan(&indexState))
+				require.Equal(t, "1:ready", indexState)
+				var matches, toolRows int
+				require.NoError(t, reader.QueryRowContext(t.Context(), `SELECT (SELECT count(*) FROM tool_event_trigram_fts WHERE tool_event_trigram_fts MATCH '"old"'), (SELECT count(*) FROM tool_result_events)`).Scan(&matches, &toolRows))
+				require.Equal(t, 1, matches)
+				require.GreaterOrEqual(t, toolRows, 4*matches)
+				require.NoError(t, reader.Close())
 				require.Contains(t, restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages"), "old transcript")
 				require.Contains(t, restartGet(t, base+"/api/v1/search/content?pattern=old-tool-needle&mode=substring&in=tool_result&include_one_shot=true"), sessionID)
 				releaseDrop.Do(func() { close(finishDrop) })
