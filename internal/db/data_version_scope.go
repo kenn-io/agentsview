@@ -318,9 +318,12 @@ func promoteUnaffectedSessions(
 // RemoveRetiredToolSubstringIndex frees the old index pages before a scoped
 // reparse writes sessions. The pending marker remains until the pass completes.
 func (db *DB) RemoveRetiredToolSubstringIndex(ctx context.Context, onPending func()) error {
-	pending, err := db.retiredToolSubstringPending(ctx, onPending)
+	pending, err := db.ScopedUpgradePending(ctx)
 	if err != nil || !pending {
 		return err
+	}
+	if onPending != nil {
+		onPending()
 	}
 	return db.Update(ctx, func(tx *sql.Tx) error {
 		var retired bool
@@ -337,15 +340,6 @@ func (db *DB) RemoveRetiredToolSubstringIndex(ctx context.Context, onPending fun
 		}
 		return nil
 	})
-}
-
-func (db *DB) retiredToolSubstringPending(ctx context.Context, onPending func()) (bool, error) {
-	var pending bool
-	err := db.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM stats WHERE key=? AND value>0) AND NOT EXISTS(SELECT 1 FROM stats WHERE key=?)`, scopedUpgradePendingKey, toolSubstringStateKey).Scan(&pending)
-	if err == nil && pending && onPending != nil {
-		onPending()
-	}
-	return pending, err
 }
 
 // dropPendingToolSubstringIndex removes write triggers only if stored sessions

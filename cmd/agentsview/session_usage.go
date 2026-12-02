@@ -432,7 +432,7 @@ func waitSessionUsageReady(ctx context.Context, baseURL, token string, backend s
 			return resolvedID, backoff.Permanent(errors.New("session usage is not ready; wait for syncing, parser upgrades, or rebuilding to finish, then retry"))
 		}
 		if !startup && !stale && !upgradePending && resolvedID == "" {
-			found, lookupErr := resolveSessionUsageID(ctx, baseURL, token, backend, sessionID, wait, extend)
+			found, lookupErr := resolveServiceSessionID(ctx, backend, sessionID)
 			if lookupErr == nil {
 				resolvedID = found
 			} else if !errors.Is(lookupErr, errSessionNotFound) {
