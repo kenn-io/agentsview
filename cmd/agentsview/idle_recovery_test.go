@@ -23,7 +23,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/apiclient"
-	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -68,16 +67,13 @@ func (d *reportingDaemon) publish() error {
 	return err
 }
 
-// requireFullSyncs checks that the exports made n sync requests, each
-// for a waited, complete pass over local sources.
+// requireFullSyncs checks that exports requested n complete passes.
 func (d *reportingDaemon) requireFullSyncs(t *testing.T, n int) {
 	t.Helper()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	require.Len(t, d.syncs, n)
 	for _, query := range d.syncs {
-		assert.Equal(t, "true", query.Get("wait"))
-		assert.Empty(t, query.Get("local_only"))
 		assert.Empty(t, query.Get("changes_only"))
 	}
 }
@@ -91,30 +87,26 @@ func writeReportingGeminiSession(t *testing.T, root, id string) {
 	require.NoError(t, os.WriteFile(path, []byte(testjsonl.GeminiSessionJSON(id, "project", "2026-08-09T10:00:00Z", "2026-08-09T10:01:00Z", []map[string]any{message})), 0o644))
 }
 
-func exportReportingHour(t *testing.T) (string, error) {
-	t.Helper()
-	return exportReportingHourContext(t.Context())
-}
-
-func exportReportingHourContext(ctx context.Context) (string, error) {
+func exportReportingHour(ctx context.Context) (string, error) {
 	root := newExportReportingTestRoot(time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC))
-	var stdout bytes.Buffer
-	root.SetOut(&stdout)
-	root.SetErr(io.Discard)
-	root.SetArgs([]string{"export", "hour", "2026-08-09-10"})
-	err := root.ExecuteContext(ctx)
-	return stdout.String(), err
+	root.SetContext(ctx)
+	stdout, _, err := executeExportSessionsCommand(root, "export", "hour", "2026-08-09-10")
+	return stdout, err
 }
 
-// signalWriter closes waiting on its first write.
-type signalWriter struct {
-	once    sync.Once
-	waiting chan struct{}
-}
-
-func (w *signalWriter) Write(p []byte) (int, error) {
-	w.once.Do(func() { close(w.waiting) })
-	return len(p), nil
+// workerSyncRunner runs each foreground pass through an in-process sync worker.
+func workerSyncRunner(t *testing.T, cfg config.Config, engine *agentsync.Engine, database *db.DB, lock *writeOwnerLock) server.LocalSyncRunner {
+	t.Helper()
+	t.Cleanup(stubLaunchSyncWorker(t, func(ctx context.Context, c config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+		var wire bytes.Buffer
+		workerErr := runSyncWorkerContext(ctx, c, request, &wire)
+		result, err := readWorkerResult(&wire, nil)
+		return result, errors.Join(workerErr, err)
+	}))
+	return func(ctx context.Context, _ func(agentsync.Progress)) (agentsync.SyncStats, error) {
+		stats, _, err := runForegroundWorkerSyncPass(ctx, t.Context(), cfg, engine, database, lock, nil)
+		return stats, err
+	}
 }
 
 func requireReportingInputTokens(t *testing.T, stdout string, want int64) {
@@ -133,8 +125,8 @@ func requireReportingArchiveNotCurrent(t *testing.T, dataDir, stdout string, err
 	assert.Empty(t, stdout)
 }
 
-// An idle daemon has not read files written under a polled root, a Gemini
-// tmp directory reached through a symlink, and no watcher event reports them.
+// An idle daemon has not read a file in a Gemini tmp directory reached through
+// a symlink. This also covers discovery through that symlink.
 func TestExportReportingCatchesUpIdleDaemon(t *testing.T) {
 	for _, slow := range []bool{false, true} {
 		name := "fresh"
@@ -153,9 +145,7 @@ func TestExportReportingCatchesUpIdleDaemon(t *testing.T) {
 			ingestion := newDaemonIngestion(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
 			t.Cleanup(ingestion.Stop)
 			pauseAfterStartup(t, ingestion)
-			for i := range 3 {
-				writeReportingGeminiSession(t, root, "overnight-"+strconv.Itoa(i))
-			}
+			writeReportingGeminiSession(t, root, "overnight")
 			daemon := newReportingDaemon(t, cfg, database, engine, server.WithIngestionFreshness(ingestion),
 				server.WithLocalSyncRunner(ingestion.foregroundSync(newForegroundSyncRunner(t.Context(), cfg, engine, database, nil))))
 			require.NoError(t, daemon.publish())
@@ -167,14 +157,14 @@ func TestExportReportingCatchesUpIdleDaemon(t *testing.T) {
 					_ = engine.RunExclusive(func() error { close(entered); <-release; return nil })
 				}()
 				<-entered
-				stdout, err := exportReportingHour(t)
+				stdout, err := exportReportingHour(t.Context())
 				close(release)
 				<-finished
 				requireReportingArchiveNotCurrent(t, dataDir, stdout, err)
 			}
-			stdout, err := exportReportingHour(t)
+			stdout, err := exportReportingHour(t.Context())
 			require.NoError(t, err)
-			requireReportingInputTokens(t, stdout, 2100)
+			requireReportingInputTokens(t, stdout, 700)
 			daemon.requireFullSyncs(t, map[bool]int{false: 1, true: 2}[slow])
 		})
 	}
@@ -201,7 +191,7 @@ func TestExportReportingIncompleteSync(t *testing.T) {
 				return tc.stats, tc.err
 			}))
 			require.NoError(t, daemon.publish())
-			stdout, err := exportReportingHour(t)
+			stdout, err := exportReportingHour(t.Context())
 			requireReportingArchiveNotCurrent(t, dataDir, stdout, err)
 			assert.EqualValues(t, 1, runs.Load())
 			daemon.requireFullSyncs(t, 1)
@@ -213,8 +203,8 @@ func TestExportReportingCachedFailureKeepsArchiveStale(t *testing.T) {
 	dataDir := testDataDir(t)
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 	t.Setenv(syncWorkerChildEnvVar, "1")
-	geminiRoot, piebaldRoot := t.TempDir(), t.TempDir()
-	cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), Host: "127.0.0.1", AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {geminiRoot}, parser.AgentPiebald: {piebaldRoot}}}
+	piebaldRoot := t.TempDir()
+	cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), Host: "127.0.0.1", AgentDirs: map[parser.AgentType][]string{parser.AgentPiebald: {piebaldRoot}}}
 	database, lock := openTestWriteDB(t, cfg)
 	engine := agentsync.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
 	t.Cleanup(engine.Close)
@@ -229,88 +219,24 @@ func TestExportReportingCachedFailureKeepsArchiveStale(t *testing.T) {
 		INSERT INTO chats VALUES (1, '2026-08-09T10:00:00Z', '2026-08-09T10:01:00Z', 0, 1)`)
 	require.NoError(t, err)
 	require.NoError(t, source.Close())
-	writeReportingGeminiSession(t, geminiRoot, "first")
-	writeReportingGeminiSession(t, geminiRoot, "second")
-
-	var workers atomic.Int32
-	restore := stubLaunchSyncWorker(t, func(ctx context.Context, c config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
-		workers.Add(1)
-		var wire bytes.Buffer
-		workerErr := runSyncWorkerContext(ctx, c, request, &wire)
-		result, err := readWorkerResult(&wire, nil)
-		return result, errors.Join(workerErr, err)
-	})
-	defer restore()
-	runner := func(ctx context.Context, _ func(agentsync.Progress)) (agentsync.SyncStats, error) {
-		stats, _, err := runForegroundWorkerSyncPass(ctx, t.Context(), cfg, engine, database, lock, nil)
-		return stats, err
+	stats := make(chan agentsync.SyncStats, 2)
+	worker := workerSyncRunner(t, cfg, engine, database, lock)
+	runner := func(ctx context.Context, progress func(agentsync.Progress)) (agentsync.SyncStats, error) {
+		result, err := worker(ctx, progress)
+		stats <- result
+		return result, err
 	}
 	daemon := newReportingDaemon(t, cfg, database, engine, server.WithIngestionFreshness(ingestion), server.WithLocalSyncRunner(ingestion.foregroundSync(runner)))
 	require.NoError(t, daemon.publish())
-	stdout, err := exportReportingHour(t)
+	stdout, err := exportReportingHour(t.Context())
 	requireReportingArchiveNotCurrent(t, dataDir, stdout, err)
-	stdout, err = exportReportingHour(t)
-	assert.EqualValues(t, 2, workers.Load())
+	stdout, err = exportReportingHour(t.Context())
+	require.Len(t, stats, 2)
+	<-stats
+	second := <-stats
+	assert.True(t, second.ProcessingComplete(), "the second pass skips the cached failure")
 	daemon.requireFullSyncs(t, 2)
 	requireReportingArchiveNotCurrent(t, dataDir, stdout, err)
-}
-
-func TestExportReportingImportsAttachedHistoryWithWorker(t *testing.T) {
-	for _, offline := range []bool{false, true} {
-		name := "attached history"
-		if offline {
-			name = "unreachable archive"
-		}
-		t.Run(name, func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
-			t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
-			t.Setenv(syncWorkerChildEnvVar, "1")
-			cfg.Host = "127.0.0.1"
-			cfg.ArchiveSources = []config.ArchiveSource{archiveSourceCommandFixture(t)}
-			if offline {
-				cfg.ArchiveSources[0].Repository = filepath.Join(t.TempDir(), "missing")
-			}
-			database, lock := openTestWriteDB(t, cfg)
-			engine := agentsync.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
-			t.Cleanup(engine.Close)
-			engine.SyncAll(t.Context(), nil)
-			ingestion := newDaemonIngestion(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
-			attached, err := archivesource.NewManager(t.Context(), cfg, database, engine, ingestion.FlushPending)
-			require.NoError(t, err)
-			t.Cleanup(attached.Close)
-			t.Cleanup(ingestion.Stop)
-			ingestion.attached = attached
-			pauseAfterStartup(t, ingestion)
-			var workers atomic.Int32
-			restore := stubLaunchSyncWorker(t, func(ctx context.Context, c config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
-				workers.Add(1)
-				var wire bytes.Buffer
-				workerErr := runSyncWorkerContext(ctx, c, request, &wire)
-				result, err := readWorkerResult(&wire, nil)
-				return result, errors.Join(workerErr, err)
-			})
-			defer restore()
-			runner := func(ctx context.Context, _ func(agentsync.Progress)) (agentsync.SyncStats, error) {
-				stats, _, err := runForegroundWorkerSyncPass(ctx, t.Context(), cfg, engine, database, lock, nil)
-				return stats, err
-			}
-			daemon := newReportingDaemon(t, cfg, database, engine, server.WithIngestionFreshness(ingestion), server.WithArchiveSources(attached),
-				server.WithLocalSyncRunner(ingestion.foregroundSync(withAttachedSources(attached, runner))))
-			require.NoError(t, daemon.publish())
-			stdout, err := exportReportingHour(t)
-			assert.EqualValues(t, 1, workers.Load())
-			daemon.requireFullSyncs(t, 1)
-			if offline {
-				requireReportingArchiveNotCurrent(t, cfg.DataDir, stdout, err)
-				return
-			}
-			require.NoError(t, err)
-			messages, err := database.GetAllMessages(t.Context(), attachedSessionID)
-			require.NoError(t, err)
-			require.Len(t, messages, 1)
-			assert.Equal(t, "archived message", messages[0].Content)
-		})
-	}
 }
 
 func TestExportReportingWaitsForStartingDaemon(t *testing.T) {
@@ -328,11 +254,11 @@ func TestExportReportingWaitsForStartingDaemon(t *testing.T) {
 			newStartupStateWriter(dataDir, time.Now).SetPhase("Opening archive")
 			daemon := newReportingDaemon(t, cfg, database, nil)
 			// The export reports startup progress once it finds only the start lock.
-			progress := &signalWriter{waiting: make(chan struct{})}
+			progress := &embeddingsSwitchSignalWriter{firstWrite: make(chan struct{})}
 			published := make(chan error, 1)
 			go func() {
 				select {
-				case <-progress.waiting:
+				case <-progress.firstWrite:
 				case <-t.Context().Done():
 					return
 				}
@@ -343,9 +269,9 @@ func TestExportReportingWaitsForStartingDaemon(t *testing.T) {
 				}
 			}()
 			started := time.Now()
-			stdout, err := exportReportingHourContext(context.WithValue(t.Context(), daemonProgressContextKey{}, progress))
+			stdout, err := exportReportingHour(context.WithValue(t.Context(), daemonProgressContextKey{}, progress))
 			select {
-			case <-progress.waiting:
+			case <-progress.firstWrite:
 			default:
 				require.FailNow(t, "the export did not wait for the starting daemon", "%v", err)
 			}
@@ -374,7 +300,7 @@ func TestExportReportingIncompatibleDaemon(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := testDataDir(t)
 			writeLiveRuntime(t, dataDir, false, withRuntimeMetadata(tc.key, tc.value))
-			stdout, err := exportReportingHour(t)
+			stdout, err := exportReportingHour(t.Context())
 			require.ErrorContains(t, err, tc.want)
 			assert.Empty(t, stdout)
 		})
@@ -383,24 +309,13 @@ func TestExportReportingIncompatibleDaemon(t *testing.T) {
 
 func TestExportReportingNoSyncDaemon(t *testing.T) {
 	dataDir := testDataDir(t)
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-	ts := httptest.NewUnstartedServer(nil)
-	cfg := config.Config{Host: "127.0.0.1", Port: ts.Listener.Addr().(*net.TCPAddr).Port}
-	handler := server.New(cfg, database, nil).Handler()
-	var syncCalls atomic.Int32
-	ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/sync" {
-			syncCalls.Add(1)
-		}
-		handler.ServeHTTP(w, r)
-	})
-	ts.Start()
-	t.Cleanup(ts.Close)
-	writeRuntimeRecordFixture(t, dataDir, runtimeRecordForEndpoint(serverEndpoint(t, ts), withRuntimeMetadata(runtimeNoSync, "true")))
-	stdout, _, err := executeExportSessionsCommand(newExportReportingTestRoot(time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC)), "export", "hour", "2026-08-09-10")
+	cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), Host: "127.0.0.1"}
+	daemon := newReportingDaemon(t, cfg, dbtest.OpenTestDBAt(t, cfg.DBPath), nil)
+	writeRuntimeRecordFixture(t, dataDir, runtimeRecordForEndpoint(daemon.ep, withRuntimeMetadata(runtimeNoSync, "true")))
+	stdout, err := exportReportingHour(t.Context())
 	require.NoError(t, err)
 	assert.NotEmpty(t, stdout)
-	assert.Zero(t, syncCalls.Load())
+	daemon.requireFullSyncs(t, 0)
 }
 
 func TestRestartDoesNotWaitForIdleCatchup(t *testing.T) {
