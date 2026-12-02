@@ -3,7 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -610,3 +614,74 @@ func TestRemoteReadSessionUsageDoesNotSync(t *testing.T) {
 		})
 	}
 }
+
+// TestSavedRemoteInsightMalformedOKHidesResponseKey answers insight reads with
+// a 200 body whose decoder error path names a response key. A saved target's
+// diagnostic shows neither the key nor the decoder's offsets and keeps the
+// typed decoder error; an explicit target keeps the decoder's full text.
+func TestSavedRemoteInsightMalformedOKHidesResponseKey(t *testing.T) {
+	const key = "private-key"
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		body    string
+		message string
+		path    string
+	}{
+		{name: "list", args: []string{"insight", "list"}, body: `{"insights":[{"` + key + `" 1}]}`, message: "decoding insight list: response could not be decoded", path: "/insights/0/" + key},
+		{name: "get", args: []string{"insight", "get", "7"}, body: `{"` + key + `" 1}`, message: "decoding insight: response could not be decoded", path: "/" + key},
+	} {
+		for _, target := range []string{"saved", "explicit"} {
+			for _, format := range []string{"human", "json"} {
+				t.Run(tc.name+"/"+target+"/"+format, func(t *testing.T) {
+					isolateDirectCLISources(t)
+					dir := newAgentDataDir(t)
+					clearSavedRemoteEnv(t)
+					hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+						w.Header().Set("Content-Type", "application/json")
+						_, _ = w.Write([]byte(tc.body))
+					}))
+					t.Cleanup(hub.Close)
+					args := slices.Clone(tc.args)
+					if target == "saved" {
+						writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
+					} else {
+						args = append(args, "--server", hub.URL)
+					}
+					if format == "json" {
+						args = append(args, "--json")
+					}
+
+					var stdout, stderr bytes.Buffer
+					err := executeCLIWithLegacyFlagCompat(args, &stdout, &stderr)
+					require.Error(t, err)
+					_, syntax := errors.AsType[*jsontext.SyntacticError](err)
+					assert.True(t, syntax, "typed decoder error survives presentation: %v", err)
+					assert.Equal(t, 1, reportCLIError(err, &stderr))
+					assert.Empty(t, stdout.String())
+					if target == "saved" {
+						assert.Contains(t, stderr.String(), tc.message)
+						assert.NotContains(t, stderr.String(), key)
+						assert.NotContains(t, stderr.String(), "offset")
+					} else {
+						assert.Contains(t, stderr.String(), tc.path)
+					}
+				})
+			}
+		}
+	}
+}
+
+// TestDecodeInsightResponseKeepsReadFailures proves a saved target's body read
+// failure, such as a canceled request, keeps its own cause and text.
+func TestDecodeInsightResponseKeepsReadFailures(t *testing.T) {
+	ctx := context.WithValue(t.Context(), savedRemoteKey{}, config.RemoteConfig{URL: "https://hub.example"})
+	var result insightListResponse
+	err := decodeInsightResponse(ctx, io.MultiReader(strings.NewReader(`{"insights":[`), failingReader{context.Canceled}), "insight list", &result)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Contains(t, err.Error(), "context canceled")
+}
+
+type failingReader struct{ err error }
+
+func (r failingReader) Read([]byte) (int, error) { return 0, r.err }
