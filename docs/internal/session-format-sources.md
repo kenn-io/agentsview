@@ -160,7 +160,7 @@ evidence; they do not establish whether a tool helped the task.
   producer format has no public source; the fixture records the shape the
   parser accepts. AgentsView takes the `cwd` of the first parsed entry in each
   session or fork. If that entry has no `cwd`, the starting folder is unknown;
-  a later entry does not fill it. `TestClaudeSubagentContinuationUnknownStartCwd`
+  a later entry does not fill it. `TestClaudeSubagentContinuationMetadata`
   covers continuation handling.
 
 - **Tool paths (rechecked 2026-11-29):** The

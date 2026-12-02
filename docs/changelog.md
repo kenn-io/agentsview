@@ -23,8 +23,9 @@ The latest release is
   Content search results from MCP and the HTTP API mark a match on such a
   message with `is_system: true`.
 
-- Use `agentsview export sessions --start-folders` to include known local
-  starting folders for Claude Code and Codex sessions.
+- Session summary exports can include the folder where each local Claude Code
+  or Codex session started. Pass `agentsview export sessions --start-folders`
+  to add it.
 
 - Conversation exports can list repositories each session worked in, in
   first-touch order.
