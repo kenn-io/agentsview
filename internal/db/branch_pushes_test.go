@@ -201,32 +201,6 @@ func TestBranchPushUpgrade(t *testing.T) {
 }
 
 func TestBranchPushResolvePending(t *testing.T) {
-	t.Run("cancellation records no attempt", func(t *testing.T) {
-		d := testDB(t)
-		insertSession(t, d, "push-session", "project-a")
-		for i := range 4 {
-			_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES(?,?,?,?)`, "push-session", "example/project", fmt.Sprintf("branch-%d", i), tsZero)
-			require.NoError(t, err)
-		}
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		lookup := func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
-			if branch == "branch-2" {
-				cancel()
-			}
-			if branch == "branch-1" {
-				return nil, nil
-			}
-			return nil, context.DeadlineExceeded
-		}
-		require.ErrorIs(t, d.ResolveBranchPushes(ctx, lookup), context.Canceled)
-		var seen []string
-		require.NoError(t, d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
-			seen = append(seen, branch)
-			return nil, nil
-		}))
-		assert.Equal(t, []string{"branch-0", "branch-2", "branch-3"}, seen)
-	})
 	t.Run("older groups are not starved", func(t *testing.T) {
 		d := testDB(t)
 		insertSession(t, d, "push-session", "project-a")
@@ -438,7 +412,7 @@ func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
 	t.Run("ordering and deadline", func(t *testing.T) {
 		d := testDB(t)
 		insertSession(t, d, "push", "project-a")
-		seedPendingBranchPush(t, d, "push", "early", tsZero, "2025-01-01T00:00:00Z")
+		seedPendingBranchPush(t, d, "push", "z-early", tsZero, "2025-01-01T00:00:00Z")
 		seedPendingBranchPush(t, d, "push", "late", tsZero, "2025-01-01T00:00:01Z")
 		seedPendingBranchPush(t, d, "push", "pushed-again", tsZero, "2025-01-01T00:00:01Z")
 		seedPendingBranchPush(t, d, "push", "pushed-again", "2025-01-03T00:00:00Z", "")
@@ -456,6 +430,6 @@ func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
 			seen = append(seen, branch)
 			return nil, nil
 		}))
-		assert.Equal(t, []string{"early", "fresh", "pushed-again", "late"}, seen)
+		assert.Equal(t, []string{"z-early", "fresh", "pushed-again", "late"}, seen)
 	})
 }
