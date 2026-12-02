@@ -226,20 +226,49 @@ func TestCursorConversationMirrorReconciliation(t *testing.T) {
 
 	source := &pgUsageCacheSource{Store: store, target: "test"}
 	ids := map[int64]bool{}
-	_, before, err := source.StreamUsageAccounts(t.Context(), func(account db.UsageSourceAccount) error {
+	_, _, err = source.StreamUsageAccounts(t.Context(), func(account db.UsageSourceAccount) error {
 		assert.False(t, ids[account.ID])
 		ids[account.ID] = true
 		return nil
 	})
 	require.NoError(t, err)
 	assert.Len(t, ids, 3)
-	_, err = syncer.pg.ExecContext(t.Context(), `INSERT INTO cursor_usage_conversations (occurred_at, model, input_tokens, dedup_key, fingerprint) VALUES ('2026-11-04 13:00:00Z', 'test', 10, 'another:conversation', 'another:conversation')`)
+}
+
+func TestCursorConversationMirrorStreamRevision(t *testing.T) {
+	pgURL := testPGSchemaURL(t, usageTestSchema)
+	local := testDB(t)
+	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{
+		{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10, ConversationID: "a"},
+		{OccurredAt: "2026-11-04T12:00:00Z", Model: "test", InputTokens: 10},
+	}))
+	syncer, err := New(t.Context(), pgURL, usageTestSchema, local, "first", true, storage.PusherOptions{})
 	require.NoError(t, err)
-	count := 0
-	_, after, err := source.StreamUsageAccounts(t.Context(), func(account db.UsageSourceAccount) error { count++; return nil })
+	t.Cleanup(func() { require.NoError(t, syncer.Close()) })
+	_, err = syncer.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	store, err := NewStore(t.Context(), pgURL, usageTestSchema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	source := &pgUsageCacheSource{Store: store, target: "test"}
+	_, before, err := source.StreamUsageAccounts(t.Context(), func(account db.UsageSourceAccount) error { return nil })
+	require.NoError(t, err)
+	peer := testDB(t)
+	require.NoError(t, peer.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{{OccurredAt: "2026-11-04T14:00:00Z", Model: "test", InputTokens: 10, ConversationID: "b"}}))
+	peerSync, err := New(t.Context(), pgURL, usageTestSchema, peer, "second", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, peerSync.Close()) })
+	_, err = peerSync.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	ids := map[int64]bool{}
+	_, after, err := source.StreamUsageAccounts(t.Context(), func(account db.UsageSourceAccount) error {
+		assert.False(t, ids[account.ID])
+		ids[account.ID] = true
+		return nil
+	})
 	require.NoError(t, err)
 	assert.Greater(t, after, before)
-	assert.Equal(t, 4, count)
+	assert.Len(t, ids, 3)
 }
 
 func TestCursorConversationMirrorPreservesOlderReader(t *testing.T) {
