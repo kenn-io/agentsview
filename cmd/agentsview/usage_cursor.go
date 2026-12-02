@@ -57,17 +57,16 @@ func newUsageCursorCommand() *cobra.Command {
 
 var cursorUsageNow = time.Now
 
-// applyCursorPending widens the window to a stored failed interval. A clock
-// correction must not exclude hours that were closed on the failed run.
-func applyCursorPending(pending string, start, end, closedThrough time.Time) (time.Time, time.Time, time.Time) {
+// applyCursorPending widens the window to a stored failed interval.
+func applyCursorPending(pending string, start, end time.Time) (time.Time, time.Time, time.Time) {
 	parts := strings.Split(pending, ",")
 	if len(parts) != 2 {
-		return start, end, closedThrough
+		return start, end, time.Time{}
 	}
 	pendingStart, startErr := time.Parse(time.RFC3339Nano, parts[0])
 	pendingEnd, endErr := time.Parse(time.RFC3339Nano, parts[1])
 	if startErr != nil || endErr != nil {
-		return start, end, closedThrough
+		return start, end, time.Time{}
 	}
 	if pendingStart.Before(start) {
 		start = pendingStart
@@ -75,10 +74,25 @@ func applyCursorPending(pending string, start, end, closedThrough time.Time) (ti
 	if pendingEnd.After(end) {
 		end = pendingEnd
 	}
-	if closed := pendingEnd.Add(time.Millisecond); closed.After(closedThrough) {
-		closedThrough = closed
+	return start, end, pendingEnd.Add(time.Millisecond)
+}
+
+func cursorPendingValue(start, end time.Time) string {
+	return start.UTC().Format(time.RFC3339Nano) + "," + end.Add(-time.Millisecond).UTC().Format(time.RFC3339Nano)
+}
+
+func saveCursorPending(ctx context.Context, database *db.DB, key string, start, end, pendingEnd time.Time) error {
+	if pendingEnd.After(end) {
+		end = pendingEnd
 	}
-	return start, end, closedThrough
+	return database.SetSyncState(ctx, key, cursorPendingValue(start, end))
+}
+
+func finishCursorPending(ctx context.Context, database *db.DB, key string, end, pendingEnd time.Time) error {
+	if pendingEnd.After(end) {
+		return database.SetSyncState(ctx, key, cursorPendingValue(end, pendingEnd))
+	}
+	return database.DeleteSyncState(ctx, key)
 }
 
 func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
@@ -126,6 +140,7 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 	}
 
 	closedThrough := cursorUsageNow().UTC().Truncate(time.Hour)
+	var pendingEnd time.Time
 	pendingKey := ""
 	if email == "" && userID == "" {
 		selection := "since=" + strings.TrimSpace(cfg.Since) + ",until=" + strings.TrimSpace(cfg.Until)
@@ -137,7 +152,7 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 		if err != nil {
 			return err
 		}
-		start, end, closedThrough = applyCursorPending(pending, start, end, closedThrough)
+		start, end, pendingEnd = applyCursorPending(pending, start, end)
 	}
 
 	pageSize := cfg.PageSize
@@ -183,8 +198,7 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 			windowEnd = closedThrough
 		}
 		if start.Before(windowEnd) {
-			pending := start.UTC().Format(time.RFC3339Nano) + "," + windowEnd.Add(-time.Millisecond).UTC().Format(time.RFC3339Nano)
-			if err := database.SetSyncState(ctx, pendingKey, pending); err != nil {
+			if err := saveCursorPending(ctx, database, pendingKey, start, windowEnd, pendingEnd); err != nil {
 				return err
 			}
 			const rosterWindow = 30 * 24 * time.Hour
@@ -297,7 +311,7 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 			if err := database.RecordCursorAccountPoll(ctx, byUser, polledAt, covered); err != nil {
 				return err
 			}
-			if err := database.DeleteSyncState(ctx, pendingKey); err != nil {
+			if err := finishCursorPending(ctx, database, pendingKey, windowEnd, pendingEnd); err != nil {
 				return err
 			}
 		}

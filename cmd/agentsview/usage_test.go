@@ -1879,10 +1879,25 @@ func TestCursorSyncRetryAfterClockMovesBackward(t *testing.T) {
 	failure = ""
 	require.NoError(t, syncCursorUsage(t, server.URL))
 	database := dbtest.OpenTestDBAt(t, path)
+	var account, stamp string
+	require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT account_user_id, account_polled_at FROM cursor_usage_events").Scan(&account, &stamp))
+	assert.Empty(t, account)
+	assert.Empty(t, stamp)
+	pending, err := database.GetSyncState(t.Context(), db.CursorAttributionPendingPrefix+"since=,until=")
+	require.NoError(t, err)
+	assert.NotEmpty(t, pending)
+	require.NoError(t, database.Close())
+
+	now = time.Date(2026, 11, 30, 12, 5, 0, 0, time.UTC)
+	require.NoError(t, syncCursorUsage(t, server.URL))
+	database = dbtest.OpenTestDBAt(t, path)
 	defer database.Close()
-	var account string
-	require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT account_user_id FROM cursor_usage_events").Scan(&account))
+	require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT account_user_id, account_polled_at FROM cursor_usage_events").Scan(&account, &stamp))
 	assert.Equal(t, "12", account)
+	assert.NotEmpty(t, stamp)
+	pending, err = database.GetSyncState(t.Context(), db.CursorAttributionPendingPrefix+"since=,until=")
+	require.NoError(t, err)
+	assert.Empty(t, pending)
 }
 
 func TestCursorSyncDoesNotCoverIncompleteHours(t *testing.T) {
