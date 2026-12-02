@@ -88,6 +88,8 @@ type pushHooks struct {
 	// beforeVectorState runs after a vector batch's documents and chunks are
 	// written and its stale rows deleted, before its push state rows land.
 	beforeVectorState func(sessionIDs []string) error
+	// beforeCursorUsagePosition runs after usage rows land, before their cursor.
+	beforeCursorUsagePosition func() error
 }
 
 // SyncStatus summarizes a mirror from its own metadata.

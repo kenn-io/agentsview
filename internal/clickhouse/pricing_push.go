@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/ccoveille/go-safecast/v2"
@@ -17,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	pricingpkg "go.kenn.io/agentsview/internal/pricing"
+	"go.kenn.io/agentsview/internal/storage"
 )
 
 const pricingUpsertBatch = 100
@@ -516,13 +516,9 @@ func readModelPricing(ctx context.Context, conn *sql.DB) ([]db.ModelPricing, err
 func (s *Sync) pendingCursorUsageEvents(
 	ctx context.Context, stored, databaseID string,
 ) ([]db.CursorUsageEvent, int64, error) {
-	var sinceID int64
-	id, generation, ok := strings.Cut(stored, ":")
-	if ok && generation == databaseID {
-		var err error
-		if sinceID, err = strconv.ParseInt(id, 10, 64); err != nil {
-			return nil, 0, fmt.Errorf("parsing cursor usage high-water id %q: %w", stored, err)
-		}
+	sinceID, err := storage.ParseUsagePosition(stored, databaseID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("parsing cursor usage high-water id %q: %w", stored, err)
 	}
 	events, err := s.local.GetCursorUsageEvents(ctx, sinceID)
 	if err != nil {
@@ -589,6 +585,11 @@ func (s *Sync) syncCursorUsageEvents(ctx context.Context, databaseID string) err
 	}
 	if err := insertRows(ctx, s.conn, "cursor_usage_events", rows); err != nil {
 		return err
+	}
+	if s.hooks != nil && s.hooks.beforeCursorUsagePosition != nil {
+		if err := s.hooks.beforeCursorUsagePosition(); err != nil {
+			return err
+		}
 	}
 	return writeMetadata(ctx, s.conn, map[string]string{
 		key: strconv.FormatInt(maxID, 10) + ":" + databaseID,

@@ -3,10 +3,21 @@ package storage
 import (
 	"encoding/json/jsontext"
 	"errors"
+	"strconv"
+	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/jsonutil"
 )
+
+// ParseUsagePosition returns zero when a position belongs to another archive generation.
+func ParseUsagePosition(stored, databaseID string) (int64, error) {
+	id, generation, ok := strings.Cut(stored, ":")
+	if !ok || generation != databaseID {
+		return 0, nil
+	}
+	return strconv.ParseInt(id, 10, 64)
+}
 
 // PushOptions controls a single replica push. The zero value is an
 // incremental push with generation-wide vector reconciliation.

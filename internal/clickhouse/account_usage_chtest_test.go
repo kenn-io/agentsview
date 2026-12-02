@@ -190,6 +190,16 @@ func TestAccountUsageRebuildResendsLateEvents(t *testing.T) {
 				_, err = filtered.Push(ctx, false, nil)
 				require.NoError(t, err)
 			}
+			if mode == "retry" {
+				s.hooks = &pushHooks{beforeCursorUsagePosition: func() error { return errors.New("interrupted usage push") }}
+				_, err = s.Push(ctx, false, nil)
+				require.ErrorContains(t, err, "interrupted usage push")
+				assert.Equal(t, 2, chtest.Count(t, conn, "cursor_usage_events", "dedup_key = 'xai:c'"))
+				position, err := readMetadata(ctx, conn, key)
+				require.NoError(t, err)
+				assert.Equal(t, old, position)
+				s.hooks = nil
+			}
 			if mode == "upgrade watch" {
 				// Simulate a mirror that already missed the late event before upgrading.
 				_, err = s.Push(ctx, false, nil)
@@ -203,9 +213,8 @@ func TestAccountUsageRebuildResendsLateEvents(t *testing.T) {
 			}
 			require.NoError(t, err)
 			if mode == "retry" {
-				require.NoError(t, writeMetadata(ctx, conn, old))
-				_, err = s.Push(ctx, false, nil)
-				require.NoError(t, err)
+				assert.GreaterOrEqual(t, chtest.Count(t, conn, "cursor_usage_events", "dedup_key = 'xai:c'"), 2)
+				assert.GreaterOrEqual(t, chtest.Count(t, conn, "cursor_usage_events", "dedup_key = 'cursor:b'"), 1)
 			}
 			store, err := NewStore(ctx, target)
 			require.NoError(t, err)

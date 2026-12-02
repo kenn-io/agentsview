@@ -59,7 +59,7 @@ trigger another write. The marker is set after a clean full push.
 Account usage positions include the archive's database ID. A rebuild creates a
 new ID, so the next unfiltered push resends account usage with its new row IDs.
 Upgrading also resends it once to recover events missed by earlier releases.
-Usage reads count repeated events once.
+The mirror retains copies whose row IDs changed; usage reads count them once.
 
 **Whole-session writes, operator model from PostgreSQL.** Each push replaces
 whole sessions, gated by a fingerprint on the session row, and keeps its cursor

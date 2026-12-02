@@ -11,6 +11,30 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 )
 
+func TestParseUsagePosition(t *testing.T) {
+	for _, tc := range []struct {
+		name, stored string
+		want         int64
+		wantError    bool
+	}{
+		{"matching", "42:current", 42, false},
+		{"old numeric", "42", 0, false},
+		{"other generation", "42:old", 0, false},
+		{"invalid matching", "bad:current", 0, true},
+		{"invalid other", "bad:old", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ParseUsagePosition(tc.stored, "current")
+			if tc.wantError {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
 // failingTargetsReplica fails to list targets, as a backend does when its
 // config section is malformed.
 type failingTargetsReplica struct {
