@@ -469,8 +469,8 @@ func (s *Server) applyImageMaintenance(
 			return nil, huma.ErrorWithHeaders(response, headers)
 		}
 		mapped := internalError(message, err)
-		var statusError huma.StatusError
-		if !errors.As(mapped, &statusError) || (statusError.GetStatus() != http.StatusGatewayTimeout && statusError.GetStatus() != http.StatusInternalServerError) {
+		statusError, ok := errors.AsType[huma.StatusError](mapped)
+		if !ok || (statusError.GetStatus() != http.StatusGatewayTimeout && statusError.GetStatus() != http.StatusInternalServerError) {
 			return nil, mapped
 		}
 		session := "sessions"

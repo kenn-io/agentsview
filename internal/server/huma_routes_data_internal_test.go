@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -25,7 +26,7 @@ func TestImageMaintenancePartialErrors(t *testing.T) {
 		stale   bool
 		changed int
 	}{
-		{"failure", fmt.Errorf("disk full"), http.StatusInternalServerError, "", "operation failed after changing 2 sessions; retry to finish", false, 2},
+		{"failure", errors.New("disk full"), http.StatusInternalServerError, "", "operation failed after changing 2 sessions; retry to finish", false, 2},
 		{"deadline", context.DeadlineExceeded, http.StatusGatewayTimeout, "", "operation failed after changing 1 session; retry to finish", false, 1},
 		{"writer closed", db.ErrWriterClosed, http.StatusServiceUnavailable, "5", "archive is read-only for a maintenance pass; retry after it finishes", false, 1},
 		{"writer closed during rebuild", db.ErrWriterClosed, http.StatusServiceUnavailable, "5", "archive is read-only while it rebuilds", true, 1},
@@ -46,7 +47,7 @@ func TestImageMaintenancePartialErrors(t *testing.T) {
 				})
 			})
 			w := httptest.NewRecorder()
-			mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/cleanup", nil))
+			mux.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/cleanup", nil))
 			assert.Equal(t, tc.status, w.Code)
 			assert.Equal(t, tc.retry, w.Header().Get("Retry-After"))
 			var body struct {
