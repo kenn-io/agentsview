@@ -23,6 +23,7 @@ func downgradeToVersionNine(t *testing.T, store *Store) map[string][]string {
 	for _, statement := range []string{
 		`DROP INDEX raw_source_base_objects_object_idx`,
 		`ALTER TABLE outbox_generations DROP COLUMN root_aliases_json`,
+		`ALTER TABLE outbox_generations DROP COLUMN manifest_schema_version`,
 		`ALTER TABLE raw_sources DROP COLUMN head_root_aliases_json`,
 		`PRAGMA user_version = 9`,
 	} {

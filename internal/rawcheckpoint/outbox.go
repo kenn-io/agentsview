@@ -794,7 +794,7 @@ func (s *Store) commitCapture(ctx context.Context, reservationID string, generat
 			validated.Source.ConfiguredRootID, validated.Source.SourceKey,
 			predecessor, checkpointTimestamp(validated.CapturedAt),
 			string(validated.Kind), metadataBytes, string(rootAliasesJSON),
-			rawsync.ManifestSchemaVersion, now, now); err != nil {
+			rawsync.ManifestVersionForAliases(validated.RootAliases), now, now); err != nil {
 			return fmt.Errorf("rawcheckpoint: commit capture: insert generation: %w", err)
 		}
 		if err := insertCapturedObjectsConn(ctx, conn, s, uniqueObjects, now); err != nil {

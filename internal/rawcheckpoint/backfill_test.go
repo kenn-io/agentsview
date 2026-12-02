@@ -197,6 +197,7 @@ func downgradeToVersionEight(t *testing.T, store *Store) {
 		`DROP TABLE backfill_runs`,
 		`ALTER TABLE outbox_config DROP COLUMN destination`,
 		`ALTER TABLE outbox_generations DROP COLUMN root_aliases_json`,
+		`ALTER TABLE outbox_generations DROP COLUMN manifest_schema_version`,
 		`ALTER TABLE raw_sources DROP COLUMN head_root_aliases_json`,
 		`PRAGMA user_version=8`,
 	} {
