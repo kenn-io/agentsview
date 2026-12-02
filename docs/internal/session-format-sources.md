@@ -5542,26 +5542,24 @@ schemas keep their existing ordering behavior.
   `tool_calls` 7 as `ChatToolCall` with `id` 1, `name` 2, `arguments_json` 3),
   `error_message` 24 (`error` 3 → `user_error_message` 1), `checkpoint` 30
   (`captured_user_requests` 30 → `text` 1, `session_summary` 5, a compaction
-  summary; older builds wrote the requests to the deprecated
-  `user_requests` 19, which none of 46 local checkpoints uses),
-  `system_message` 114 (`message` 1), and `generic` 140 (`result` 2 →
+  summary), `system_message` 114 (`message` 1), and `generic` 140 (`result` 2 →
   `result` 1, the tool's output). A slash command in a prompt is an `items`
   entry of its own (`item` 2 → `slash_command` 27 → `info` 1 → `name` 1) and
   is written as `/name`. A step that ran a call repeats that call in
-  `metadata.tool_call`. Agentsview reads these fields by number and shows
-  nothing for a body it does not read.
-- **Cleared steps (checked 2026-12-01):** Antigravity clears old steps'
+  `metadata.tool_call`. None of the 35 error-message steps in these
+  conversations carries a tool call. Agentsview reads the fields by number.
+- **Cleared steps (rechecked 2026-12-02):** Antigravity clears old steps'
   content from the database (status `CLEARED`) while the brain transcript
   keeps it. In one local conversation it cleared the output of 531 tool
   steps, the thinking of 122 planner steps, the planners' `tool_calls`, and
   the body of 38 system messages. Prompts and planner replies stayed. Each
-  lost call is restored from the tool step's `metadata.tool_call`, and every
-  other gap is filled from the brain transcript line with the same
-  `step_index`; content the database holds always wins. Across 185 local
+  lost call returns to the latest planner in its turn from the tool step's
+  `metadata.tool_call`. The brain transcript line with the same `step_index`
+  supplies missing output, thinking, or system text. Across 185 local
   conversations this restores 532 calls and fills 561 tool outputs, leaving
-  35 cancelled commands with no output anywhere. A step with a body this
-  decoder does not read, such as an older build's typed tool body, is filled
-  the same way. Data version 199 reparses `antigravity` and
+  35 cancelled commands with no output anywhere. Older builds' typed tool
+  steps also take missing output from the brain transcript when the database
+  identifies the call. Data version 199 reparses `antigravity` and
   `antigravity-cli` sources in place.
 
 - **Agentsview:** `internal/parser/antigravity.go`,
@@ -5569,19 +5567,10 @@ schemas keep their existing ordering behavior.
   `internal/parser/antigravity_brain_transcript.go`, and
   `internal/parser/antigravity_provider.go`. The database decode, with
   brain transcript fills, is the transcript whenever the database decodes
-  on its own. A trajectory sidecar that covers every step wins instead when
-  the database yields nothing or holds steps that neither the decoder nor a
-  fill could read. Otherwise the sidecar and the brain transcript stand in
-  only when the database yields nothing. Cleared content no source supplies
-  is waited for rather than stored empty: a cleared tool output, system
-  message, or planner counts as missing until the brain transcript has a
-  line for that step, because the database cannot tell cleared thinking
-  from none, while a body no reader knows is not waited for. The CLI stores
-  such a session and leaves it stale for retry, so saved history is kept.
-  The IDE provider, which replaces stored messages and has no retry state,
-  fails the parse instead, as it does for an unreadable database. A brain
-  transcript that cannot be read therefore fails the parse when the
-  transcript must stand in for the database or supply cleared content.
+  on its own. When the database yields nothing, the IDE uses a trajectory
+  sidecar that covers every database step, or falls back to the brain
+  transcript. If a brain transcript cannot be read, the parse fails only
+  when it needs that fallback.
   [agentsview#3135](https://github.com/kenn-io/agentsview/issues/3135) reports
   `USER_INPUT` field 19 → 3 → 1 as typed text and 19 → 3 → 2 → 27 → 1 → 2 as
   the skill expansion; the schema names these `items[].text` and a scope

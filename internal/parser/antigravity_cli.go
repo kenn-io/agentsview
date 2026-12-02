@@ -145,14 +145,14 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 
 	var dbResult antigravityStepLoadResult
 	var dbErr error
-	var dbDecodes bool
+	var dbOK bool
 	if ext == ".db" {
 		dbResult, dbErr = loadAntigravityCLIDBSteps(ctx, path)
 		// Fills patch gaps in a database that decodes; a database that
 		// yields nothing of its own is replaced by a copy below instead.
-		dbDecodes = dbErr == nil &&
+		dbOK = dbErr == nil &&
 			hasDisplayableAntigravityCLITrajectoryMessage(dbResult.messages)
-		if dbDecodes && brainTranscriptErr == nil {
+		if dbOK && brainTranscriptErr == nil {
 			dbResult = fillAntigravityDBStepsFromBrain(dbResult, brainTranscriptEntries)
 		}
 		for i := range dbResult.messages {
@@ -187,16 +187,8 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 				brainTranscriptSteps, dbResult,
 			)
 		}
-		dbOK := dbDecodes
 
-		// The database decodes by its schema and wins whenever it yields a
-		// transcript, with steps it left empty already filled from the brain
-		// transcript. The trajectory sidecar wins instead when the database
-		// holds steps that neither could read and the sidecar covers every
-		// step. Otherwise the sidecar and brain transcript stand in only when
-		// the database yields nothing, and then only when they cover every
-		// database step, so a copy lagging behind a live session is never
-		// stored as a current transcript.
+		// If the database yields nothing, prefer a fallback that covers every step.
 		sidecarPath := strings.TrimSuffix(path, ".db") + ".trajectory.json"
 		tRes, tErr := parseAntigravityCLITrajectory(
 			sidecarPath, dbResult.executors,
@@ -214,7 +206,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 		brainTranscriptCovers := dbErr == nil &&
 			antigravityBrainTranscriptCoversDB(brainTranscriptSteps, dbResult.steps)
 		switch {
-		case dbOK && dbResult.unreadSteps() == 0:
+		case dbOK:
 			messages = mergeAntigravityDBHistoryMessages(
 				dbResult.messages, historyMsgs,
 			)
@@ -224,15 +216,6 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 			messages = tRes.messages
 			hasTrajectory = true
 			transcriptFidelity = TranscriptFidelityFull
-		case dbOK:
-			// Some steps' content is still missing. Store what the database
-			// holds, but leave the row stale so saved history is kept until
-			// a copy that covers those steps arrives.
-			messages = mergeAntigravityDBHistoryMessages(
-				dbResult.messages, historyMsgs,
-			)
-			hasTrajectory = true
-			status.NeedsRetry = true
 		case brainTranscriptErr != nil:
 			return nil, nil, nil, status, brainTranscriptErr
 		case brainTranscriptOK && brainTranscriptCovers:
@@ -1641,11 +1624,6 @@ type agySystemMessage struct {
 }
 
 type agyCheckpoint struct {
-	// CapturedUserRequests is what current builds write; UserRequests is
-	// the deprecated field older builds wrote.
-	CapturedUserRequests []struct {
-		Text string `json:"text"`
-	} `json:"capturedUserRequests"`
 	UserRequests   []string `json:"userRequests"`
 	SessionSummary string   `json:"sessionSummary"`
 }
@@ -2000,14 +1978,8 @@ func parseAntigravityCLITrajectory(
 			}
 			cp := step.Checkpoint
 			var parts []string
-			requests := slices.Clone(cp.UserRequests)
-			for _, captured := range cp.CapturedUserRequests {
-				if captured.Text != "" {
-					requests = append(requests, captured.Text)
-				}
-			}
-			if len(requests) > 0 {
-				parts = append(parts, "User Requests: "+strings.Join(requests, ", "))
+			if len(cp.UserRequests) > 0 {
+				parts = append(parts, "User Requests: "+strings.Join(cp.UserRequests, ", "))
 			}
 			if cp.SessionSummary != "" {
 				parts = append(parts, cp.SessionSummary)

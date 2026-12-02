@@ -490,7 +490,6 @@ func parseAntigravityBrainTranscriptSession(
 // old steps' content from the database to save context while the transcript
 // keeps it, and older builds store tool output in typed bodies this decoder
 // does not read. Only gaps are filled; content the database holds always wins.
-// A step filled here no longer counts as unread.
 func fillAntigravityDBStepsFromBrain(
 	result antigravityStepLoadResult,
 	entries []antigravityBrainTranscriptEntry,
@@ -502,134 +501,36 @@ func fillAntigravityDBStepsFromBrain(
 	for _, entry := range entries {
 		byStep[int(entry.stepIndex)] = entry
 	}
-	changed := false
 	for i := range result.steps {
 		step := &result.steps[i]
 		entry, ok := byStep[step.idx]
 		if !ok {
 			continue
 		}
-		if step.decoded && step.msg.Role == RoleAssistant &&
-			step.msg.Timestamp.IsZero() && !entry.createdAt.IsZero() {
-			// A turn rebuilt from a row that did not parse has no time of
-			// its own.
-			step.msg.Timestamp = entry.createdAt
-			changed = true
-		}
-		if entry.content == "" && entry.thinking == "" {
-			// A cleared planner the transcript logged with nothing more than
-			// its calls, or a tool output it logged as empty, lost nothing
-			// the database cannot show.
-			planner := step.msg.Role == RoleAssistant && entry.source == "MODEL" &&
-				len(entry.toolCalls) <= len(step.msg.ToolCalls)
-			output := len(step.msg.ToolResults) == 1 && isAntigravityBrainToolOutput(entry)
-			if step.lost && step.decoded && (planner || output) {
-				step.unread = false
+		msg := &step.msg
+		switch {
+		case len(msg.ToolResults) == 1 && msg.ToolResults[0].ContentLength == 0 && isAntigravityBrainToolOutput(entry):
+			output := antigravityToolOutputText(entry.content)
+			if output == "" {
+				continue
 			}
-			continue
-		}
-		filled, resolved := fillAntigravityDBStep(step, entry)
-		if resolved {
-			step.unread = false
-		}
-		changed = changed || filled
-	}
-	if changed {
-		result.messages = decodedAntigravityMessages(result.steps)
-	}
-	return result
-}
-
-// fillAntigravityDBStep fills one step's gaps from its transcript line. It
-// reports whether it changed anything, and whether the step is now complete:
-// a tool output with no call to pair with is shown but stays unread, so a
-// covering sidecar that pairs it still wins.
-func fillAntigravityDBStep(
-	step *antigravityLoadedStep, entry antigravityBrainTranscriptEntry,
-) (filled, resolved bool) {
-	msg := &step.msg
-	prior := *msg
-	switch {
-	case step.decoded && len(msg.ToolResults) == 1:
-		// A tool result the database kept no output for.
-		if msg.ToolResults[0].ContentLength > 0 || !isAntigravityBrainToolOutput(entry) {
-			return false, false
-		}
-		output := antigravityToolOutputText(entry.content)
-		if output == "" {
-			// The transcript logged this output as empty, so nothing is
-			// missing.
-			return false, true
-		}
-		raw, err := json.Marshal(output)
-		if err != nil {
-			return false, false
-		}
-		msg.ToolResults[0].ContentRaw = string(raw)
-		msg.ToolResults[0].ContentLength = len(output)
-		return true, true
-	case step.decoded && msg.Role == RoleAssistant:
-		// A model turn whose text or thinking was cleared.
-		filled := false
-		if msg.ThinkingText == "" && entry.thinking != "" {
+			raw, err := json.Marshal(output)
+			if err == nil {
+				msg.ToolResults[0].ContentRaw = string(raw)
+				msg.ToolResults[0].ContentLength = len(output)
+			}
+		case msg.Role == RoleAssistant && msg.ThinkingText == "" && entry.thinking != "":
 			msg.ThinkingText = entry.thinking
 			msg.HasThinking = true
-			filled = true
-		}
-		if entry.content != "" && msg.Content == antigravityToolHeaders(msg.ToolCalls) {
-			// Prose replaces the call headers, so no call carries one.
+		case !step.decoded && entry.source == "SYSTEM" && entry.content != "":
+			msg.Role = RoleUser
+			msg.IsSystem = true
 			msg.Content = entry.content
-			msg.ContentLength = len(msg.Content)
-			for i := range msg.ToolCalls {
-				msg.ToolCalls[i].Rendering = ""
-			}
-			filled = true
-		}
-		// The transcript line accounts for the turn's text and thinking;
-		// calls it records that the database could not restore stay missing.
-		return filled, len(entry.toolCalls) <= len(msg.ToolCalls)
-	case step.decoded:
-		return false, false
-	default:
-		// A step that showed nothing, such as a cleared system message.
-		role, isSystem := roleForAntigravityBrainSource(entry.source)
-		// A planner line whose calls the database could not restore shows
-		// its text but stays missing those calls.
-		resolved = len(entry.toolCalls) == 0
-		if role == RoleAssistant && entry.stepType != antigravityBrainPlannerResponseType {
-			// Tool output with no call to pair with.
-			role, isSystem = RoleUser, true
-			resolved = false
-		}
-		if role == RoleSystem {
-			role = RoleUser
-		}
-		content := entry.content
-		if isAntigravityBrainToolOutput(entry) {
-			content = antigravityToolOutputText(content)
-		}
-		if content == "" && entry.thinking == "" {
-			return false, false
-		}
-		timestamp := step.createdAt
-		if timestamp.IsZero() {
-			timestamp = entry.createdAt
-		}
-		*msg = ParsedMessage{
-			Role:          role,
-			IsSystem:      isSystem,
-			Content:       content,
-			ContentLength: len(content),
-			ThinkingText:  entry.thinking,
-			HasThinking:   entry.thinking != "",
-			Timestamp:     timestamp,
+			msg.ContentLength = len(entry.content)
+			msg.Timestamp = step.createdAt
+			step.decoded = true
 		}
 	}
-	// Generation metadata the database attached to this step stays.
-	msg.Model = prior.Model
-	msg.ReasoningEffort = prior.ReasoningEffort
-	msg.ContextTokens, msg.HasContextTokens = prior.ContextTokens, prior.HasContextTokens
-	msg.OutputTokens, msg.HasOutputTokens = prior.OutputTokens, prior.HasOutputTokens
-	step.decoded = true
-	return true, resolved
+	result.messages = decodedAntigravityMessages(result.steps)
+	return result
 }
