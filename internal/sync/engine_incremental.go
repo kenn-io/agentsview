@@ -367,16 +367,6 @@ func (e *Engine) tryIncrementalJSONL(
 		return processResult{}, false
 	}
 
-	// Existing rows from an older parser lack new metadata
-	// columns. Force a full parse so the rewrite picks them
-	// up rather than appending new rows on top of stale ones.
-	if e.db.GetSessionDataVersion(ctx, inc.ID) <
-		db.CurrentDataVersion() {
-		return processResult{}, false
-	}
-
-	currentSize := info.Size()
-
 	if agent == parser.AgentClaude {
 		maxOrdinal := e.db.MaxOrdinal(ctx, inc.ID)
 		if maxOrdinal >= inc.NextOrdinal {
@@ -387,6 +377,16 @@ func (e *Engine) tryIncrementalJSONL(
 			return processResult{forceReplace: true}, false
 		}
 	}
+
+	// Existing rows from an older parser lack new metadata
+	// columns. Force a full parse so the rewrite picks them
+	// up rather than appending new rows on top of stale ones.
+	if e.db.GetSessionDataVersion(ctx, inc.ID) <
+		db.CurrentDataVersion() {
+		return processResult{}, false
+	}
+
+	currentSize := info.Size()
 
 	// A prior sync that stored no message rows has no safe append
 	// boundary. Rewritten files can grow in place and keep the same

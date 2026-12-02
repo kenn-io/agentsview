@@ -11296,10 +11296,12 @@ func (e *Engine) rejectSkipCacheWrites(ctx context.Context, writes []skipCacheWr
 	}
 }
 
-// markStaleFailedMemberWrite makes failed member writes and forced Claude
-// replacements retry even when their session metadata was already saved.
+// markStaleFailedMemberWrite demotes the stored data version of an omnigent
+// session whose write failed. Shared-container members have no per-file mtime
+// to invalidate, so without the demotion a partial write (session row updated,
+// messages not) would compare as unchanged and never be repaired.
 func (e *Engine) markStaleFailedMemberWrite(ctx context.Context, pw pendingWrite) {
-	if (pw.sess.Agent != parser.AgentOmnigent && !(pw.sess.Agent == parser.AgentClaude && pw.forceReplace)) || pw.sess.ID == "" {
+	if pw.sess.Agent != parser.AgentOmnigent || pw.sess.ID == "" {
 		return
 	}
 	// Sessions are stored under the remote-sync prefixed ID
@@ -11657,7 +11659,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			outcome.failedSessions++
 			return outcome
 		}
-		if claudeSources != nil || pw.sess.CodexFork != nil {
+		if claudeSources != nil || pw.sess.CodexFork != nil || (pw.sess.Agent == parser.AgentClaude && pw.forceReplace) {
 			// Keep contributing paths and content in the same transaction.
 			version := e.db.GetSessionDataVersion(ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID))
 			stale := version > 0 && version < db.CurrentDataVersion()
@@ -12764,13 +12766,13 @@ func (e *Engine) writeSessionFullWithResolver(
 	if err != nil {
 		return err
 	}
-	if claudeSources != nil || pw.sess.CodexFork != nil {
+	if claudeSources != nil || pw.sess.CodexFork != nil || (pw.sess.Agent == parser.AgentClaude && pw.forceReplace) {
 		outcome := e.writeBatchBulkWithOutcomeContext(ctx, []pendingWrite{pw}, true)
 		if outcome.err != nil {
 			return outcome.err
 		}
 		if outcome.failedSessions > 0 {
-			return fmt.Errorf("write Claude subagent %s with source provenance", pw.sess.ID)
+			return fmt.Errorf("write session %s", pw.sess.ID)
 		}
 		if !outcome.written[0] {
 			return errSessionPreserved
