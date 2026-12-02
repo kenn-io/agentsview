@@ -261,7 +261,8 @@ func (b Backend) Status(
 		{Label: "PG messages:", Value: strconv.Itoa(status.PGMessages)},
 	}
 	if local != nil {
-		entries, err := ReadSetAsideSessions(ctx, local, target.SyncStateTarget(), projects, excludeProjects)
+		scope := pushSyncStateScope(target.SyncStateTarget(), projects, excludeProjects)
+		entries, err := readSetAsideSessions(ctx, newScopedSyncStateStore(local, scope, false))
 		if err == nil {
 			err = entries.prune(ctx, local, projects, excludeProjects)
 		}

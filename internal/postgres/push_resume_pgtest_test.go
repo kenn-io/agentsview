@@ -351,6 +351,14 @@ func TestErroredFullPushRunDroppedWhenNoFullPushRequired(t *testing.T) {
 }
 
 func TestPushSetsAsideRefusedSession(t *testing.T) {
+	t.Run("status and retry", pushSetsAsideRefusedSession)
+	t.Run("filtered", filteredRefusalEventuallyAdvances)
+	t.Run("multiple refusals", multipleChangedSessionsSetAside)
+	t.Run("unreadable state", unreadableSetAsideRetriesOlderSession)
+	t.Run("reverted session", revertedSessionClearsStatus)
+}
+
+func pushSetsAsideRefusedSession(t *testing.T) {
 	f := newResumeFixture(t)
 	require.NoError(t, f.local.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{
 		SessionID: "new", Project: "proj", Machine: "machine", RootPath: "/workspace/proj",
@@ -360,8 +368,7 @@ func TestPushSetsAsideRefusedSession(t *testing.T) {
 		Machine: "machine", PathPrefix: "/workspace/proj", Layout: db.WorktreeMappingLayoutExplicit, Project: "proj", Enabled: true,
 	})
 	require.NoError(t, err)
-	_, err = f.pg.ExecContext(t.Context(), `CREATE FUNCTION refuse_session() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id = 'mid' THEN RAISE EXCEPTION 'refused'; END IF; RETURN NEW; END $$; CREATE TRIGGER refuse_session BEFORE INSERT OR UPDATE ON sessions FOR EACH ROW EXECUTE FUNCTION refuse_session()`)
-	require.NoError(t, err)
+	installRefusal(t, f, "NEW.id = 'mid'")
 	s := f.sync()
 	for i := 0; i < 3; i++ {
 		result, err := s.Push(t.Context(), false, nil)

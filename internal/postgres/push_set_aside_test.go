@@ -3,11 +3,15 @@ package postgres
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/db"
 )
 
 func TestSetAsideFailureRetryOnChange(t *testing.T) {
@@ -23,6 +27,24 @@ func TestSetAsideFailureRetryOnChange(t *testing.T) {
 	assert.Equal(t, 1, entries["session"].Failures)
 	assert.Equal(t, now.Add(time.Hour), entries["session"].Since)
 	assert.Equal(t, "new error", entries["session"].LastError)
+}
+
+func TestSetAsidePrunesChangedProject(t *testing.T) {
+	local, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = local.Close() })
+	require.NoError(t, local.UpsertSession(t.Context(), db.Session{ID: "mid", Project: "proj", Machine: "machine", Agent: "claude"}))
+	entries := make(setAsideSessions)
+	for i := 0; i < setAsideLimit; i++ {
+		entries.recordFailure("mid", "fingerprint", errors.New("refused"), time.Now())
+	}
+	sess, err := local.GetSession(t.Context(), "mid")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	sess.Project = "other"
+	require.NoError(t, local.UpsertSession(t.Context(), *sess))
+	require.NoError(t, entries.prune(t.Context(), local, []string{"proj"}, nil))
+	require.Empty(t, entries)
 }
 
 func TestSessionRefusal(t *testing.T) {

@@ -539,7 +539,7 @@ PG messages: 47291
 
 | Field       | Description                                                |
 | ----------- | ---------------------------------------------------------- |
-| Machine     | Configured machine key or installation ID                  |
+| Machine     | Configured machine key or installation ID        |
 | Last push   | Timestamp of last successful push ("never" if no push yet) |
 | PG sessions | Total session count in PostgreSQL (all machines)           |
 | PG messages | Total message count in PostgreSQL (all machines)           |

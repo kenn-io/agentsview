@@ -10,7 +10,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/storage"
 )
 
 const setAsideStateKey = "push_set_aside_sessions_v1"
@@ -37,9 +36,6 @@ func readSetAsideSessions(ctx context.Context, state syncStateStore) (setAsideSe
 		if err := json.Unmarshal([]byte(raw), &entries); err != nil {
 			return nil, fmt.Errorf("%w: %v", errInvalidSetAside, err)
 		}
-	}
-	if entries == nil {
-		entries = make(setAsideSessions)
 	}
 	return entries, nil
 }
@@ -88,12 +84,4 @@ func (entries setAsideSessions) prune(ctx context.Context, local *db.DB, project
 		}
 		return nil
 	})
-}
-
-func ReadSetAsideSessions(ctx context.Context, local storage.SyncStateStore, target string, projects, excludeProjects []string) (setAsideSessions, error) {
-	if local == nil {
-		return nil, fmt.Errorf("local sync state is required")
-	}
-	scope := pushSyncStateScope(target, projects, excludeProjects)
-	return readSetAsideSessions(ctx, newScopedSyncStateStore(local, scope, false))
 }
