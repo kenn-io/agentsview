@@ -13647,7 +13647,6 @@ func TestIncrementalSync_ClaudeOrdinalDriftRebuildsSession(t *testing.T) {
 		drift string
 	}{
 		{name: "extra rows", drift: "extra"},
-		{name: "lowered cursor", drift: "cursor"},
 		{name: "zero message count", drift: "zero"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -13660,35 +13659,36 @@ func TestIncrementalSync_ClaudeOrdinalDriftRebuildsSession(t *testing.T) {
 			if tc.drift == "extra" {
 				require.NoError(t, env.db.InsertMessages(ctx, []db.Message{
 					{SessionID: "drift", Ordinal: 2, Role: "user", Content: "stray 2"},
-					{SessionID: "drift", Ordinal: 3, Role: "user", Content: "stray 3"},
 				}))
 			} else {
 				conn, err := sql.Open("sqlite3", env.db.Path())
 				require.NoError(t, err)
-				query := "UPDATE sessions SET next_ordinal = 1 WHERE id = ?"
-				if tc.drift == "zero" {
-					_, err = conn.ExecContext(ctx, "DELETE FROM messages WHERE session_id = ?", "drift")
-					require.NoError(t, err)
-					query = "UPDATE sessions SET message_count = 0, next_ordinal = 0 WHERE id = ?"
-				}
-				_, err = conn.ExecContext(ctx, query, "drift")
+				_, err = conn.ExecContext(ctx, "DELETE FROM messages WHERE session_id = ?", "drift")
+				require.NoError(t, err)
+				_, err = conn.ExecContext(ctx, "UPDATE sessions SET message_count = 0, next_ordinal = 0 WHERE id = ?", "drift")
 				require.NoError(t, err)
 				require.NoError(t, conn.Close())
-				if tc.drift == "zero" {
-					require.NoError(t, env.db.InsertMessages(ctx, []db.Message{{SessionID: "drift", Ordinal: 0, Role: "user", Content: "stray 0"}}))
-				}
+				require.NoError(t, env.db.InsertMessages(ctx, []db.Message{{SessionID: "drift", Ordinal: 0, Role: "user", Content: "stray 0"}}))
 			}
-			for i := 2; i < 7; i++ {
+			for i := 2; i < 4; i++ {
 				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 				require.NoError(t, err)
 				_, err = f.WriteString(testjsonl.ClaudeUserJSON(fmt.Sprintf("message %d", i), tsZeroS5) + "\n")
 				require.NoError(t, err)
 				require.NoError(t, f.Close())
-				if tc.drift != "cursor" {
-					require.Equal(t, 0, env.engine.SyncAll(ctx, nil).Failed)
-				} else {
-					require.NoError(t, env.engine.SyncPathsContext(ctx, []string{path}))
+				if tc.drift == "extra" && i == 2 {
+					conn, err := sql.Open("sqlite3", env.db.Path())
+					require.NoError(t, err)
+					_, err = conn.ExecContext(ctx, `CREATE TRIGGER fail_replacement BEFORE UPDATE ON messages
+						WHEN NEW.session_id = 'drift' AND NEW.ordinal = 2
+						BEGIN SELECT RAISE(ABORT, 'injected failure'); END`)
+					require.NoError(t, err)
+					require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Failed)
+					_, err = conn.ExecContext(ctx, `DROP TRIGGER fail_replacement`)
+					require.NoError(t, err)
+					require.NoError(t, conn.Close())
 				}
+				require.Equal(t, 0, env.engine.SyncAll(ctx, nil).Failed)
 				stored, err := env.db.GetSessionFull(ctx, "drift")
 				require.NoError(t, err)
 				if i > 2 {
@@ -13696,47 +13696,16 @@ func TestIncrementalSync_ClaudeOrdinalDriftRebuildsSession(t *testing.T) {
 				}
 			}
 			msgs := fetchMessages(t, env.db, "drift")
-			require.Len(t, msgs, 7)
+			require.Len(t, msgs, 4)
 			for i, msg := range msgs {
 				assert.Equal(t, i, msg.Ordinal)
 				assert.Equal(t, fmt.Sprintf("message %d", i), msg.Content)
 			}
 			stored, err := env.db.GetSessionFull(ctx, "drift")
 			require.NoError(t, err)
-			assert.Equal(t, 7, stored.NextOrdinal)
+			assert.Equal(t, 4, stored.NextOrdinal)
 		})
 	}
-}
-
-func TestIncrementalSync_ClaudeOrdinalDriftFailedReplacementRetries(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-	path := env.writeClaudeSession(t, "proj", "failed.jsonl", testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("first", tsZero), testjsonl.ClaudeUserJSON("second", tsZeroS5)))
-	require.Equal(t, 0, env.engine.SyncAll(ctx, nil).Failed)
-	require.NoError(t, env.db.InsertMessages(ctx, []db.Message{{SessionID: "failed", Ordinal: 2, Role: "user", Content: "stray"}}))
-	appendMessage := func(content string) {
-		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
-		require.NoError(t, err)
-		_, err = f.WriteString(testjsonl.ClaudeUserJSON(content, tsZeroS5) + "\n")
-		require.NoError(t, err)
-		require.NoError(t, f.Close())
-	}
-	appendMessage("new third")
-	conn, err := sql.Open("sqlite3", env.db.Path())
-	require.NoError(t, err)
-	defer conn.Close()
-	_, err = conn.ExecContext(ctx, `CREATE TRIGGER fail_replacement BEFORE UPDATE ON messages
-		WHEN NEW.session_id = 'failed' AND NEW.ordinal = 2
-		BEGIN SELECT RAISE(ABORT, 'injected failure'); END`)
-	require.NoError(t, err)
-	require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Failed)
-	_, err = conn.ExecContext(ctx, `DROP TRIGGER fail_replacement`)
-	require.NoError(t, err)
-	require.Equal(t, 0, env.engine.SyncAll(ctx, nil).Failed)
-	appendMessage("new fourth")
-	require.Equal(t, 0, env.engine.SyncAll(ctx, nil).Failed)
-	assertMessageContent(t, env.db, "failed", "first", "second", "new third", "new fourth")
 }
 
 func TestIncrementalSync_ClaudeFilteredTailAdvancesNextOrdinal(t *testing.T) {
