@@ -297,8 +297,16 @@ func syncReportingArchive(ctx context.Context, cfg config.Config) error {
 	defer cancel()
 	rt := FindWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
 	if rt == nil {
+		if incompatible, err := findIncompatibleWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); err != nil {
+			hint := "restart the daemon with this agentsview install"
+			if daemonRuntimeAhead(incompatible) {
+				err = fmt.Errorf("%w\n\n%s", err, staleClientUpgradeHint())
+				hint = "upgrade this agentsview install"
+			}
+			return cliUnavailableError(fmt.Errorf("local archive %s is not current: %w", cfg.DBPath, err), hint)
+		}
 		if IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
-			return cliUnavailableError(fmt.Errorf("local archive %s is not current: the daemon is starting or incompatible", cfg.DBPath), "retry the export shortly")
+			return cliUnavailableError(fmt.Errorf("local archive %s is not current: the daemon is starting", cfg.DBPath), "retry the export shortly")
 		}
 		return nil
 	}

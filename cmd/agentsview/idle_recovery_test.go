@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -244,14 +245,38 @@ func TestExportReportingStartingDaemon(t *testing.T) {
 	t.Cleanup(func() { UnmarkDaemonStarting(dataDir) })
 	stdout, err := exportReportingHour(t.Context())
 	requireReportingArchiveNotCurrent(t, dataDir, stdout, err)
-	require.ErrorContains(t, err, "the daemon is starting or incompatible")
+	require.ErrorContains(t, err, "the daemon is starting")
+	assert.NotContains(t, err.Error(), "incompatible")
+	var diagnostic *cliDiagnosticError
+	require.ErrorAs(t, err, &diagnostic)
+	assert.Equal(t, "retry the export shortly", diagnostic.hint)
 }
 
-func TestExportReportingOlderDaemon(t *testing.T) {
-	dataDir := testDataDir(t)
-	writeLiveRuntime(t, dataDir, false, withRuntimeAPIVersion(35))
-	stdout, err := exportReportingHour(t.Context())
-	requireReportingArchiveNotCurrent(t, dataDir, stdout, err)
+func TestExportReportingIncompatibleDaemon(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		version int
+		hint    string
+	}{
+		{name: "older", version: 35, hint: "restart the daemon with this agentsview install"},
+		{name: "newer", version: server.APIVersion + 1, hint: "upgrade this agentsview install"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := testDataDir(t)
+			writeLiveRuntime(t, dataDir, false, withRuntimeAPIVersion(tc.version))
+			stdout, err := exportReportingHour(t.Context())
+			requireReportingArchiveNotCurrent(t, dataDir, stdout, err)
+			require.ErrorContains(t, err, fmt.Sprintf("daemon API version %d is incompatible with client API version %d", tc.version, server.APIVersion))
+			var diagnostic *cliDiagnosticError
+			require.ErrorAs(t, err, &diagnostic)
+			assert.Equal(t, tc.hint, diagnostic.hint)
+			assert.NotContains(t, diagnostic.hint, "retry")
+			assert.NotContains(t, err.Error(), "retry")
+			if tc.version > server.APIVersion {
+				assert.Contains(t, err.Error(), staleClientUpgradeHint())
+			}
+		})
+	}
 }
 
 func TestExportReportingNoSyncDaemon(t *testing.T) {
