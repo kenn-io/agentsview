@@ -790,11 +790,11 @@ describe("ToolImageCleanup", () => {
     vi.useRealTimers();
   });
 
-  it("a partial move shows the changed count instead of the server detail", async () => {
+  it.each([500, 503, 504])("a partial move after %s shows the changed count", async (status) => {
     vi.useFakeTimers();
     dataService.postApiV1DataMigrateImagesPreview.mockResolvedValue(reportWithPayloads());
     dataService.postApiV1DataMigrateImages.mockRejectedValue(
-      new ApiError(500, "write asset: disk full", undefined, 3),
+      new ApiError(status, "server detail", undefined, 3),
     );
 
     const component = mount(ToolImageCleanup, { target: document.body });
@@ -810,7 +810,8 @@ describe("ToolImageCleanup", () => {
     expect(alert).toContain("3 image payloads changed before the failure.");
     expect(alert).toContain("Images not yet moved stay in the archive");
     expect(alert).toContain("Preview again");
-    expect(document.body.textContent).not.toContain("write asset: disk full");
+    expect(document.body.textContent).not.toContain("server detail");
+    expect(findButton("Move images")).toBeUndefined();
 
     unmount(component);
     vi.useRealTimers();

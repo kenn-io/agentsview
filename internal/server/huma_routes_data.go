@@ -461,6 +461,33 @@ func (s *Server) applyImageMaintenance(
 	if errors.Is(err, syncpkg.ErrSyncInProgress) || errors.Is(err, db.ErrCompactInProgress) {
 		return nil, apiError(http.StatusConflict, "another archive maintenance operation is already running")
 	}
+	if err != nil && report.Changed > 0 && !errors.Is(err, context.Canceled) {
+		if errors.Is(err, db.ErrReadOnly) {
+			return nil, handleHumaReadOnly(err)
+		}
+		mapped := internalError(message, err)
+		status := http.StatusServiceUnavailable
+		if !errors.Is(err, db.ErrWriterClosed) {
+			var statusError huma.StatusError
+			if !errors.As(mapped, &statusError) || (statusError.GetStatus() != http.StatusGatewayTimeout && statusError.GetStatus() != http.StatusInternalServerError) {
+				return nil, mapped
+			}
+			status = statusError.GetStatus()
+		}
+		session := "sessions"
+		if report.Changed == 1 {
+			session = "session"
+		}
+		response := &apiResponseError{
+			Status:          status,
+			Message:         fmt.Sprintf("operation failed after changing %d %s; retry to finish", report.Changed, session),
+			ChangedPayloads: &report.Payloads,
+		}
+		if status == http.StatusServiceUnavailable {
+			return nil, huma.ErrorWithHeaders(response, http.Header{"Retry-After": {writerClosedRetryAfterSeconds}})
+		}
+		return nil, response
+	}
 	if handled := handleHumaContextError(err); handled != nil {
 		return nil, handled
 	}
@@ -468,20 +495,7 @@ func (s *Server) applyImageMaintenance(
 		return nil, handled
 	}
 	if err != nil {
-		mapped := internalError(message, err)
-		var status huma.StatusError
-		if report.Changed > 0 && errors.As(mapped, &status) && status.GetStatus() == http.StatusInternalServerError {
-			session := "sessions"
-			if report.Changed == 1 {
-				session = "session"
-			}
-			return nil, &apiResponseError{
-				Status:          http.StatusInternalServerError,
-				Message:         fmt.Sprintf("operation failed after changing %d %s; retry to finish", report.Changed, session),
-				ChangedPayloads: &report.Payloads,
-			}
-		}
-		return nil, mapped
+		return nil, internalError(message, err)
 	}
 	return &jsonOutput[db.StripImagesReport]{Body: report}, nil
 }

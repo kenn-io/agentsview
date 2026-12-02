@@ -186,7 +186,7 @@
       } else if (e instanceof ApiError && e.status === 409) {
         errorText = m.settings_image_cleanup_busy();
         phase = "previewed";
-      } else if (e instanceof ApiError && e.status === 503) {
+      } else if (e instanceof ApiError && e.status === 503 && e.changedPayloads === undefined) {
         // A closed writer during shutdown or a maintenance pass is transient
         // and carries its own Retry-After message; nothing was rewritten.
         errorText = e.message || m.settings_image_cleanup_busy();

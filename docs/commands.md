@@ -1275,16 +1275,17 @@ ______________________________________________________________________
 
 ### `agentsview db migrate --images`
 
-Move retained inline tool-result image payloads from currently stored archive rows into
-the asset store at `{dataDir}/assets`. On a local archive the window can write
-to, **Move to files** in **Settings > Tool-result images** does the same
-through the daemon without stopping it; use this command for headless use.
+Move retained inline tool-result image payloads from currently stored archive
+rows into the asset store at `{dataDir}/assets`. On a local archive the window
+can write to, **Move to files** in **Settings > Tool-result images** does the
+same through the daemon without stopping it; use this command for headless use.
 AgentsView writes each payload as a content-addressed file named
-`<sha256hex><ext>`. Before updating a row, it verifies that any existing object matches the expected byte count and SHA-256
-digest, replacing a missing or corrupt object while the source bytes are still
-available. It then replaces the inline `input_image` block with an
-`agentsview_image` placeholder whose `image_ref` field points to the `asset://`
-reference. `GET /api/v1/assets/{filename}` and `renderMarkdown` resolve those
+`<sha256hex><ext>`. Before updating a row, it verifies that any existing object
+matches the expected byte count and SHA-256 digest, replacing a missing or
+corrupt object while the source bytes are still available. It then replaces the
+inline `input_image` block with an `agentsview_image` placeholder whose
+`image_ref` field points to the `asset://` reference.
+`GET /api/v1/assets/{filename}` and `renderMarkdown` resolve those
 references from the local assets directory.
 
 Migrated images display in formatted tool output alongside text and other
