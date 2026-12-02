@@ -302,16 +302,13 @@ else still requires a full push; otherwise the next push is incremental and
 retries the failed sessions.
 
 After an archive rebuild, the next push sends all sessions again. Once every
-session publishes or is set aside, a full push also removes PostgreSQL sessions
-that this archive owns but no longer contains. Project filters limit this
-cleanup to the selected projects, and sessions owned by another archive, or
-whose owner is unknown, stay untouched. An interrupted push resumes before
-cleanup. Backfills can also finish while a session is set aside. Codex thread
-trash state remains available for restoring or permanently deleting its pages.
-While a session is set aside, later pushes also clean up locally deleted sessions.
-An explicit `--full` retries the set-aside session. If it still fails, the next
-push retries it incrementally and cleans recorded local deletions, without
-repeating the full missing-session sweep.
+session publishes or was already set aside, a full push also removes PostgreSQL
+sessions that this archive owns but no longer contains, even if retrying a
+set-aside session fails. Project filters limit this cleanup to the selected
+projects, and sessions owned by another archive, or whose owner is unknown, stay
+untouched. An interrupted push resumes before cleanup. Backfills can also finish
+while a session is set aside. Codex thread trash state remains available for
+restoring or permanently deleting its pages.
 
 If any sessions fail to push, AgentsView does not advance the watermark so the
 next run retries them. The exit code is 1 when any errors occur, and 0
@@ -530,7 +527,12 @@ watcher. Both work as described for
 [`clickhouse status`](/docs/clickhouse-sync/#agentsview-clickhouse-status); the
 record is `pg-watch-health.json`.
 
-A session that hits a PostgreSQL data error, constraint error, or raised exception on three pushes with unchanged content is set aside. Later pushes continue with other sessions. Status lists each set-aside session and its last error. Editing the session or running `pg push --full` retries it.
+A session is set aside after three counted refusals with unchanged content. Only
+a constraint or index-size error tied to its PostgreSQL `sessions` row, or a
+Codex migration page ownership conflict, counts. Other failures remain push
+errors and are retried. Later pushes skip the set-aside session and continue
+with the others. Status lists each set-aside session and its last error. Editing
+the session or running `agentsview replica pg push --full` retries it.
 
 Output:
 
@@ -894,10 +896,12 @@ ______________________________________________________________________
 
 - **One-way sync.** Sessions flow from SQLite to PostgreSQL only. Changes in
   PostgreSQL do not propagate back to local machines.
-- **Permanent delete cleanup.** Sessions you remove with
-  `agentsview session prune` remain in PostgreSQL until a successful full push,
-  or a push while a session is set aside, cleans up sessions this archive owns
-  within its project filter. Soft-deleted sessions (trash) sync normally.
+- **Permanent deletes wait for a full push.** Incremental pushes do not remove
+  sessions you deleted with `agentsview session prune` from PostgreSQL. A full
+  push removes sessions this archive owns but no longer has, within its project
+  filter, once every session publishes or was already set aside. This
+  cleanup still runs if the only errors are failed retries of sessions already
+  set aside. Soft-deleted sessions (trash) sync normally.
 - **Schema compatibility.** Legacy `pg serve` applies pending schema migrations
   automatically on startup. If the PostgreSQL role lacks DDL permissions, run
   `agentsview replica pg push` from a machine with write access to update the

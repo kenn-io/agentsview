@@ -46,73 +46,6 @@ func TestFilteredResetClearsSetAsideBeforeAbort(t *testing.T) {
 	require.Contains(t, f.sessionIDs(t), "mid")
 }
 
-func TestDeletedAfterProjectMoveWithSetAside(t *testing.T) {
-	f := newResumeFixture(t)
-	s := f.sync()
-	s.projects = []string{"proj"}
-	scope := pushSyncStateScope("", s.projects, nil)
-	s.syncState = newScopedSyncStateStore(handoffSyncState{f.local}, scope, false)
-	s.syncStateTarget = scope
-	_, err := s.Push(t.Context(), false, nil)
-	require.NoError(t, err)
-	before, err := f.local.GetSyncState(t.Context(), "last_push_at:"+scope)
-	require.NoError(t, err)
-	require.NotEmpty(t, before)
-	installRefusal(t, f.pg, "NEW.id IN ('mid', 'old')")
-	name := "changed"
-	for _, id := range []string{"mid", "old"} {
-		require.NoError(t, f.local.RefreshSessionName(t.Context(), id, &name))
-	}
-	pushUntilSetAside(t, s, 2)
-	after, err := f.local.GetSyncState(t.Context(), "last_push_at:"+scope)
-	require.NoError(t, err)
-	require.Greater(t, after, before)
-	require.NoError(t, f.local.RefreshSessionName(t.Context(), "old", nil))
-	result, err := s.Push(t.Context(), false, nil)
-	require.NoError(t, err)
-	require.Zero(t, result.Errors)
-	entries, err := readSetAsideSessions(t.Context(), s.syncState)
-	require.NoError(t, err)
-	require.NotContains(t, entries, "old")
-	sess, err := f.local.GetSession(t.Context(), "new")
-	require.NoError(t, err)
-	require.NotNil(t, sess)
-	sess.Project = "other"
-	require.NoError(t, f.local.UpsertSession(t.Context(), *sess))
-	require.NoError(t, f.local.DeleteSession(t.Context(), "new"))
-	require.NoError(t, f.local.DeleteSession(t.Context(), "mid"))
-	_, err = f.pg.ExecContext(t.Context(), `CREATE FUNCTION refuse_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'delete refused'; END $$; CREATE TRIGGER refuse_delete BEFORE DELETE ON sessions FOR EACH ROW EXECUTE FUNCTION refuse_delete()`)
-	require.NoError(t, err)
-	_, err = s.Push(t.Context(), false, nil)
-	require.Error(t, err)
-	_, err = f.pg.ExecContext(t.Context(), `DROP TRIGGER refuse_delete ON sessions; DROP TRIGGER refuse_session ON sessions`)
-	require.NoError(t, err)
-	result, err = s.Push(t.Context(), false, nil)
-	require.NoError(t, err)
-	require.False(t, result.Full)
-	require.ElementsMatch(t, []string{"old"}, f.sessionIDs(t))
-}
-
-func TestTransientRefusalDoesNotStartDeletionCleanup(t *testing.T) {
-	f := newResumeFixture(t)
-	s := f.sync()
-	_, err := s.Push(t.Context(), false, nil)
-	require.NoError(t, err)
-	require.NoError(t, f.local.DeleteSession(t.Context(), "old"))
-	name := "changed"
-	require.NoError(t, f.local.RefreshSessionName(t.Context(), "mid", &name))
-	installRefusal(t, f.pg, "NEW.id = 'mid'")
-	result, err := s.Push(t.Context(), false, nil)
-	require.NoError(t, err)
-	require.Equal(t, 1, result.Errors)
-	_, err = f.pg.ExecContext(t.Context(), `DROP TRIGGER refuse_session ON sessions`)
-	require.NoError(t, err)
-	result, err = s.Push(t.Context(), false, nil)
-	require.NoError(t, err)
-	require.Zero(t, result.Errors)
-	require.Contains(t, f.sessionIDs(t), "old")
-}
-
 func TestInterruptedPushDoesNotPersistRefusalCount(t *testing.T) {
 	f := newResumeFixture(t)
 	s := f.sync()
@@ -121,21 +54,72 @@ func TestInterruptedPushDoesNotPersistRefusalCount(t *testing.T) {
 	require.NoError(t, err)
 	name := "changed"
 	require.NoError(t, f.local.RefreshSessionName(t.Context(), "mid", &name))
-	installRefusal(t, f.pg, "NEW.id = 'mid' AND NEW.display_name IS DISTINCT FROM OLD.display_name")
+	installRefusal(t, f.pg, "NEW.id = 'mid' AND NEW.session_name IS DISTINCT FROM OLD.session_name")
 
 	for range setAsideLimit {
 		ctx, cancel := context.WithCancel(t.Context())
 		s.afterPushBatch = cancel
-		_, err := s.Push(ctx, false, nil)
+		result, err := s.Push(ctx, false, nil)
 		cancel()
 		s.afterPushBatch = nil
 		require.ErrorIs(t, err, context.Canceled)
+		require.Equal(t, 1, result.Errors)
 
 		entries, err := readSetAsideSessions(t.Context(), f.local)
 		require.NoError(t, err)
 		require.NotContains(t, entries, "mid",
 			"an interrupted push must leave refusal counts unchanged")
 	}
+}
+
+func TestArchiveIdentityRepairSetsAsideRefusal(t *testing.T) {
+	f := newResumeFixture(t)
+	s := f.sync()
+	_, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	require.NoError(t, f.local.SetArchiveIdentityForTest(t.Context(), "repaired", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"))
+	installRefusal(t, f.pg, "NEW.id = 'mid' AND NEW.source_archive_id IS DISTINCT FROM OLD.source_archive_id")
+	pushUntilSetAside(t, s, 1)
+	id, err := f.local.GetSyncState(t.Context(), lastPushSourceArchiveIDKey)
+	require.NoError(t, err)
+	require.Equal(t, "repaired", id)
+}
+
+func TestFullRetryCleansDeletedSessionsWhenHeldSessionStillRefused(t *testing.T) {
+	f := newResumeFixture(t)
+	s := f.sync()
+	_, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	name := "changed"
+	require.NoError(t, f.local.RefreshSessionName(t.Context(), "mid", &name))
+	installRefusal(t, f.pg, "NEW.id = 'mid' AND NEW.session_name IS DISTINCT FROM OLD.session_name")
+	pushUntilSetAside(t, s, 1)
+	require.NoError(t, f.local.DeleteSession(t.Context(), "old"))
+	result, err := s.Push(t.Context(), true, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, result.Errors)
+	require.NotContains(t, f.sessionIDs(t), "old")
+}
+
+func TestErroredRequestedFullPushSkipsHeldSessionOnBackfill(t *testing.T) {
+	f := newResumeFixture(t)
+	s := f.sync()
+	_, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	name := "changed"
+	require.NoError(t, f.local.RefreshSessionName(t.Context(), "mid", &name))
+	installRefusal(t, f.pg, "NEW.id = 'mid' AND NEW.session_name IS DISTINCT FROM OLD.session_name")
+	pushUntilSetAside(t, s, 1)
+	require.NoError(t, f.local.SetSyncState(t.Context(), transcriptRevisionBackfillStateKey, ""))
+	result, err := s.Push(t.Context(), true, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, result.Errors)
+	result, err = s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	require.Zero(t, result.Errors)
+	marker, err := f.local.GetSyncState(t.Context(), transcriptRevisionBackfillStateKey)
+	require.NoError(t, err)
+	require.NotEmpty(t, marker)
 }
 
 func TestPGExcludedSessionClearsSetAsideStatus(t *testing.T) {
@@ -324,6 +308,42 @@ func TestPushSetsAsideRefusedCodexPageMigration(t *testing.T) {
 	entries, err := readSetAsideSessions(ctx, f.local)
 	require.NoError(t, err)
 	require.Contains(t, entries[page].LastError, "refused")
+}
+
+func TestCodexSiblingRetriesAfterRefusedPageChanges(t *testing.T) {
+	f := newResumeFixture(t)
+	ctx := t.Context()
+	s := f.sync()
+	const thread = "codex:11111111-1111-4111-8111-111111111111"
+	const pageA = thread + "_22222222-2222-4222-8222-222222222222"
+	const pageB = thread + "_33333333-3333-4333-8333-333333333333"
+	pathA := "/example/rollout-2026-09-25T12-00-00-11111111-1111-4111-8111-111111111111_22222222-2222-4222-8222-222222222222.jsonl"
+	pathB := "/example/rollout-2026-09-25T12-00-00-11111111-1111-4111-8111-111111111111_33333333-3333-4333-8333-333333333333.jsonl"
+	old := db.Session{ID: thread, Agent: "codex", Project: "proj", Machine: "machine", FilePath: &pathA}
+	require.NoError(t, f.local.UpsertSession(ctx, old))
+	require.NoError(t, f.local.SetSessionDataVersion(ctx, thread, 130))
+	_, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.NoError(t, f.local.DeleteSession(ctx, thread))
+	for id, path := range map[string]string{pageA: pathA, pageB: pathB} {
+		require.NoError(t, f.local.UpsertSession(ctx, db.Session{
+			ID: id, Agent: "codex", Project: "proj", Machine: "machine", FilePath: &path,
+			ParentSessionID: new(thread), RelationshipType: "continuation",
+		}))
+	}
+	installRefusal(t, f.pg, fmt.Sprintf("NEW.id = '%s' AND NEW.session_name IS DISTINCT FROM 'fixed'", pageA))
+	pushUntilSetAside(t, s, 2)
+	entries, err := readSetAsideSessions(ctx, f.local)
+	require.NoError(t, err)
+	require.Contains(t, entries, pageA)
+	require.Contains(t, entries, pageB)
+	name := "fixed"
+	require.NoError(t, f.local.RefreshSessionName(ctx, pageA, &name))
+	result, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Zero(t, result.Errors)
+	require.Contains(t, f.sessionIDs(t), pageA)
+	require.Contains(t, f.sessionIDs(t), pageB)
 }
 
 func TestPushSetsAsideCodexPageOwnershipConflict(t *testing.T) {

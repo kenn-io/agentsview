@@ -173,7 +173,12 @@ func TestCodexPageUpgradePreservesPostgresPins(t *testing.T) {
 			}
 			result, err = upgraded.Push(ctx, true, nil)
 			if blocked {
-				require.Error(t, err)
+				if tc.name == "foreign_page" {
+					require.NoError(t, err)
+					require.Positive(t, result.Errors)
+				} else {
+					require.Error(t, err)
+				}
 				retained, err := store.ListPinnedMessages(ctx, "", "")
 				require.NoError(t, err)
 				require.Len(t, retained, 1)

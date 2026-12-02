@@ -256,7 +256,7 @@ func (s *Sync) pushWithOptions(
 			return result, err
 		}
 		repairedPreviousArchiveID = storedArchiveID
-		if err := clearPushIdentityState(ctx, state); err != nil {
+		if err := clearPushState(ctx, state); err != nil {
 			return result, err
 		}
 		lastPush = ""
@@ -580,9 +580,7 @@ func (s *Sync) pushWithOptions(
 	// lower bound also covers boundary-equal sessions (marker == lastPush),
 	// which the prior-fingerprint comparison below skips cheaply when
 	// unchanged, so no separate boundary re-query is needed.
-	allSessions, err := s.local.ListSessionsForMirrorWindow(
-		ctx, lastPush, s.projects, s.excludeProjects,
-	)
+	allSessions, err := s.listPushWindow(ctx, lastPush, setAside)
 	if err != nil {
 		return result, fmt.Errorf(
 			"listing sessions for push window: %w", err,
@@ -689,13 +687,6 @@ func (s *Sync) pushWithOptions(
 	}
 	reportPrepare(prepared)
 
-	hadHeldSetAside := false
-	for _, entry := range setAside {
-		if entry.Failures >= setAsideLimit {
-			hadHeldSetAside = true
-			break
-		}
-	}
 	if err := setAside.prune(ctx, s.local, s.projects, s.excludeProjects); err != nil {
 		return result, err
 	}
@@ -726,13 +717,8 @@ func (s *Sync) pushWithOptions(
 			failedSessions[id] = struct{}{}
 		}
 	}
-	if !rewriteTranscripts {
-		for id := range sessionByID {
-			if setAside.isSetAside(id, sessionFingerprints[id]) {
-				delete(sessionByID, id)
-				log.Printf("pgsync: session %s set aside after repeated failures", id)
-			}
-		}
+	if !(opts.Full || (runPending && pendingRun.Reason == "requested" && !pendingRun.Errored)) {
+		setAside.skipHeld(sessionByID, sessionFingerprints)
 	}
 	result.SkippedResumed = len(runCommitted)
 
@@ -749,15 +735,15 @@ func (s *Sync) pushWithOptions(
 	}
 
 	if len(sessions) == 0 {
-		if full || hadHeldSetAside {
-			if err := s.reconcilePushDeletions(ctx, full, markerID, legacyMarkerMachines, failedSessions); err != nil {
-				return result, err
-			}
-		}
 		if err := s.savePushState(ctx, state, lastPush, cutoff, runCommitted,
 			priorFingerprints, sessionFingerprints, result.Errors, setAside,
 		); err != nil {
 			return result, err
+		}
+		if full {
+			if err := s.reconcilePGMissingSessions(ctx, markerID, legacyMarkerMachines, failedSessions); err != nil {
+				return result, err
+			}
 		}
 		if err := s.writePushMarker(
 			ctx, markerID, markerMachine, markerMachineAliases,
@@ -824,6 +810,7 @@ func (s *Sync) pushWithOptions(
 	}
 
 	pushed := make([]db.Session, 0, len(sessions))
+	heldErrors := 0
 	// Sessions whose individual retry also failed: their PG sessions/messages
 	// rows are stale or absent, so the vector phase must not push their newer
 	// local vectors ahead of them.
@@ -875,6 +862,9 @@ func (s *Sync) pushWithOptions(
 					}
 					if isRefusal {
 						setAside.recordFailure(sess.ID, sessionFingerprints[sess.ID], sr.failure, time.Now())
+						if setAside[sess.ID].Failures > setAsideLimit {
+							heldErrors++
+						}
 					}
 					failedSessions[sess.ID] = struct{}{}
 				}
@@ -903,16 +893,16 @@ func (s *Sync) pushWithOptions(
 		}
 	}
 
-	if result.Errors == 0 && (full || hadHeldSetAside) {
-		if err := s.reconcilePushDeletions(ctx, full, markerID, legacyMarkerMachines, failedSessions); err != nil {
-			return result, err
-		}
-	}
 	if err := s.savePushState(ctx, state, lastPush, cutoff,
 		append(pushed, runCommitted...), priorFingerprints, sessionFingerprints,
 		result.Errors, setAside,
 	); err != nil {
 		return result, err
+	}
+	if full && result.Errors == heldErrors {
+		if err := s.reconcilePGMissingSessions(ctx, markerID, legacyMarkerMachines, failedSessions); err != nil {
+			return result, err
+		}
 	}
 	// Write the push marker only after the push and local finalization
 	// succeed. A reset-recovery push that fails before this point leaves
@@ -1527,7 +1517,7 @@ func (s *Sync) pushBatchAttempt(
 		_ = tx.Rollback()
 		if errors.Is(err, errSessionOwnershipConflict) {
 			log.Printf("pgsync: migrating Codex pages: %v", err)
-			return batchResult{failure: err}, nil
+			return batchResult{failure: codexMigrationError{err}}, nil
 		}
 		isRefusal, refusalErr := s.isSessionRefusal(ctx, err)
 		if refusalErr != nil {
@@ -1535,7 +1525,7 @@ func (s *Sync) pushBatchAttempt(
 		}
 		if isRefusal {
 			log.Printf("pgsync: migrating Codex pages: %v", err)
-			return batchResult{failure: err}, nil
+			return batchResult{failure: codexMigrationError{err}}, nil
 		}
 		return batchResult{}, err
 	}
@@ -2370,30 +2360,10 @@ func purgePGExcludedPushSessions(
 	return deletePGExcludedSessionRows(ctx, pg, purgeIDs)
 }
 
-// Incremental pushes use the deletion journal while a refusal remains set aside.
-func (s *Sync) reconcilePushDeletions(ctx context.Context, full bool, markerID string, legacyMarkerMachines []string, failed map[string]struct{}) error {
-	if full {
-		return s.reconcilePGMissingSessions(ctx, markerID, legacyMarkerMachines, nil, failed)
-	}
-	revision, err := s.local.SessionDeletionPublicationRevision(ctx)
-	if err != nil {
-		return err
-	}
-	deleted, err := s.local.LoadSessionDeletionDelta(ctx, 0, revision, nil, nil)
-	if err != nil || len(deleted) == 0 {
-		return err
-	}
-	ids := make([]string, 0, len(deleted))
-	for _, item := range deleted {
-		ids = append(ids, item.SessionID)
-	}
-	return s.reconcilePGMissingSessions(ctx, markerID, legacyMarkerMachines, ids, failed)
-}
-
 // Reconcile after publishing sessions so Codex page curation transfers finish
 // before deletion cascades. The unfinished full run keeps failed cleanup retryable.
 func (s *Sync) reconcilePGMissingSessions(
-	ctx context.Context, ownerMarker string, legacyMarkerMachines []string, candidates []string, failed map[string]struct{},
+	ctx context.Context, ownerMarker string, legacyMarkerMachines []string, failed map[string]struct{},
 ) error {
 	// Empty Codex thread anchors still own remote restore/purge scope.
 	where := "owner_marker = $1 AND NOT (trash_includes_codex_pages AND deleted_at IS NOT NULL)"
@@ -2405,10 +2375,6 @@ func (s *Sync) reconcilePGMissingSessions(
 	if len(s.excludeProjects) > 0 {
 		args = append(args, s.excludeProjects)
 		where += fmt.Sprintf(" AND project <> ALL($%d)", len(args))
-	}
-	if candidates != nil {
-		args = append(args, candidates)
-		where += fmt.Sprintf(" AND id = ANY($%d)", len(args))
 	}
 	rows, err := s.pg.QueryContext(ctx,
 		"SELECT id, agent, COALESCE(file_path, '') FROM sessions WHERE "+where, args...)

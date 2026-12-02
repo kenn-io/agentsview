@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -56,8 +55,6 @@ func TestSessionRefusal(t *testing.T) {
 	}{
 		{"check without row diagnostic", &pgconn.PgError{Code: "23514", TableName: "sessions", ConstraintName: "shared_check"}, false},
 		{"check with row diagnostic", &pgconn.PgError{Code: "23514", TableName: "sessions", ColumnName: "id", ConstraintName: "refuse_session"}, true},
-		{"session data error", &pgconn.PgError{Code: "22001", TableName: "sessions", ColumnName: "cwd"}, true},
-		{"shared data error", &pgconn.PgError{Code: "22001"}, false},
 		{"trigger with caller-supplied row diagnostics", &pgconn.PgError{Code: "P0001", TableName: "sessions", ColumnName: "id", ConstraintName: "refuse_session"}, false},
 		{"session index limit", &pgconn.PgError{Code: "54000", TableName: "sessions", ConstraintName: "idx_sessions_cwd"}, true},
 		{"other program limit", &pgconn.PgError{Code: "54000", TableName: "sessions", ConstraintName: "other_index"}, false},
@@ -69,31 +66,4 @@ func TestSessionRefusal(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, isSessionRefusal(tc.err)) })
 	}
-}
-
-func TestSetAsideStateEncodingKeepsFieldNames(t *testing.T) {
-	entries := setAsideSessions{
-		"mid": {
-			Fingerprint: "abc",
-			Failures:    3,
-			Since:       time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
-			LastError:   "refused",
-		},
-	}
-
-	raw, err := json.Marshal(entries)
-
-	require.NoError(t, err)
-	require.JSONEq(t, `{"mid":{"Fingerprint":"abc","Failures":3,"Since":"2026-01-01T00:00:00Z","LastError":"refused"}}`, string(raw))
-}
-
-func TestReadSetAsideRejectsUnknownMembers(t *testing.T) {
-	raw := `{"mid":{"Fingerprint":"fp","Failures":3,"Since":"2026-01-01T00:00:00Z","LastError":"refused","Future":true}}`
-	state := &syncStateStoreStub{values: map[string]string{setAsideStateKey: raw}}
-
-	entries, err := readSetAsideSessions(t.Context(), state)
-
-	require.Error(t, err)
-	require.Nil(t, entries)
-	require.Equal(t, raw, state.values[setAsideStateKey])
 }

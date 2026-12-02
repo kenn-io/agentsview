@@ -6,11 +6,13 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 const (
@@ -23,6 +25,19 @@ type setAsideSession struct {
 	Failures    int       `json:"Failures"`
 	Since       time.Time `json:"Since"`
 	LastError   string    `json:"LastError"`
+	// CodexThread is set when migrating the thread's pages was refused, which
+	// another session of the thread may have caused.
+	CodexThread string `json:"CodexThread,omitempty"`
+}
+
+// codexMigrationError marks a refusal raised while migrating Codex pages.
+type codexMigrationError struct{ error }
+
+func (e codexMigrationError) Unwrap() error { return e.error }
+
+func codexThreadID(id string) string {
+	prefixEnd := strings.LastIndex(id, ":") + 1
+	return id[:prefixEnd] + parser.CodexThreadIDFromSessionKey(id[prefixEnd:])
 }
 
 type setAsideSessions map[string]setAsideSession
@@ -34,7 +49,7 @@ func readSetAsideSessions(ctx context.Context, state syncStateStore) (setAsideSe
 	}
 	entries := make(setAsideSessions)
 	if raw != "" {
-		if err := json.Unmarshal([]byte(raw), &entries, json.RejectUnknownMembers(true)); err != nil {
+		if err := json.Unmarshal([]byte(raw), &entries); err != nil {
 			return nil, fmt.Errorf("decoding PostgreSQL set-aside session state: %w", err)
 		}
 		if entries == nil {
@@ -64,12 +79,69 @@ func (entries setAsideSessions) recordFailure(id, fingerprint string, failure er
 	}
 	entry.Failures++
 	entry.LastError = failure.Error()
+	entry.CodexThread = ""
+	if _, ok := errors.AsType[codexMigrationError](failure); ok {
+		entry.CodexThread = codexThreadID(id)
+	}
 	entries[id] = entry
 }
 
 func (entries setAsideSessions) isSetAside(id, fingerprint string) bool {
 	entry := entries[id]
 	return entry.Failures >= setAsideLimit && entry.Fingerprint == runFingerprintHash(fingerprint)
+}
+
+// skipHeld removes set-aside sessions from a push. One refused during a Codex
+// migration stays when another session of its thread is being pushed and is not
+// itself set aside, since that change may have removed the cause.
+func (entries setAsideSessions) skipHeld(sessions map[string]db.Session, fingerprints map[string]string) {
+	retryThreads := make(map[string]bool)
+	for id := range sessions {
+		if !entries.isSetAside(id, fingerprints[id]) {
+			retryThreads[codexThreadID(id)] = true
+		}
+	}
+	for id := range sessions {
+		if entries.isSetAside(id, fingerprints[id]) && !retryThreads[entries[id].CodexThread] {
+			delete(sessions, id)
+			log.Printf("pgsync: session %s set aside after repeated failures", id)
+		}
+	}
+}
+
+// listPushWindow lists the push window, adding sessions set aside during a Codex
+// migration whose thread has another session in it, so skipHeld can retry them.
+// They come from the same listing so their fingerprints stay comparable.
+func (s *Sync) listPushWindow(ctx context.Context, since string, entries setAsideSessions) ([]db.Session, error) {
+	window, err := s.local.ListSessionsForMirrorWindow(ctx, since, s.projects, s.excludeProjects)
+	if err != nil {
+		return nil, err
+	}
+	listed := make(map[string]bool, len(window))
+	threads := make(map[string]bool, len(window))
+	for _, sess := range window {
+		listed[sess.ID] = true
+		threads[codexThreadID(sess.ID)] = true
+	}
+	siblings := make(map[string]bool)
+	for id, entry := range entries {
+		if entry.Failures >= setAsideLimit && !listed[id] && threads[entry.CodexThread] {
+			siblings[id] = true
+		}
+	}
+	if len(siblings) == 0 {
+		return window, nil
+	}
+	all, err := s.local.ListSessionsForMirrorWindow(ctx, "", s.projects, s.excludeProjects)
+	if err != nil {
+		return nil, err
+	}
+	for _, sess := range all {
+		if siblings[sess.ID] {
+			window = append(window, sess)
+		}
+	}
+	return window, nil
 }
 
 // Only PostgreSQL errors identifying a sessions row, or a Codex migration
@@ -88,7 +160,7 @@ func isSessionRefusal(err error) bool {
 	if pgErr.Code == "54000" {
 		return pgErr.ConstraintName == "idx_sessions_cwd"
 	}
-	if pgErr.Code == "23514" || strings.HasPrefix(pgErr.Code, "22") {
+	if pgErr.Code == "23514" {
 		return pgErr.ColumnName != ""
 	}
 	return strings.HasPrefix(pgErr.Code, "23") &&

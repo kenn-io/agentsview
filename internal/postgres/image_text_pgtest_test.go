@@ -217,7 +217,7 @@ func TestPGStampedCodexPageMigration(t *testing.T) {
 			require.NoError(t, err)
 			var owner string
 			require.NoError(t, pg.QueryRowContext(ctx, `SELECT owner_marker FROM sessions WHERE id=$1`, old).Scan(&owner))
-			require.NoError(t, upgraded.reconcilePGMissingSessions(ctx, owner, nil, nil, nil))
+			require.NoError(t, upgraded.reconcilePGMissingSessions(ctx, owner, nil, nil))
 			require.NoError(t, pg.QueryRowContext(ctx, `SELECT data_version FROM sessions WHERE id=$1`, page).Scan(&version))
 			require.Equal(t, db.ImageTextDataVersion, version)
 			var imageCount int
