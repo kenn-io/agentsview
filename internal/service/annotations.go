@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -65,21 +67,42 @@ func (b *directBackend) UpdateSessionLabels(
 func (b *directBackend) SetSessionParent(
 	ctx context.Context, id, parentID string,
 ) (*db.SessionExternalParent, error) {
-	w, err := b.annotationWriter()
-	if err != nil {
-		return nil, err
+	if b.local == nil {
+		return nil, db.ErrReadOnly
 	}
+	write := func() (*db.SessionExternalParent, error) {
+		var link *db.SessionExternalParent
+		err := WithPendingLauncherLock(func() error {
+			var err error
+			link, err = b.setSessionParent(ctx, id, parentID)
+			return err
+		})
+		return link, err
+	}
+	if b.engine != nil {
+		return db.RetryAcrossHandoff(ctx, b.local, write)
+	}
+	return write()
+}
+
+func (b *directBackend) setSessionParent(
+	ctx context.Context, id, parentID string,
+) (*db.SessionExternalParent, error) {
+	var err error
 	var link db.SessionExternalParent
 	if strings.TrimSpace(parentID) == "" {
-		link, err = w.ClearSessionExternalParent(ctx, id)
+		link, err = b.local.ClearSessionExternalParent(ctx, id)
 	} else {
-		link, err = w.SetSessionExternalParent(ctx, id, parentID)
+		link, err = b.local.SetSessionExternalParent(ctx, id, parentID)
 	}
 	if err != nil {
 		return nil, err
 	}
+	if link.Changed && b.engine != nil {
+		b.engine.NotifySessionsChanged()
+	}
 	if b.local != nil {
-		if err := os.Remove(PendingLauncherPath(filepath.Dir(b.local.Path()), id)); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(PendingLauncherPath(filepath.Dir(b.local.Path()), id)); err != nil && !os.IsNotExist(err) && !errors.Is(err, syscall.ENAMETOOLONG) {
 			return nil, err
 		}
 	}

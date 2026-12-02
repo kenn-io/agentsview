@@ -64,7 +64,7 @@ func launchParentJob(dataDir string, database *db.DB, engine *sync.Engine, idle 
 		defer done()
 		var errs []error
 		for _, path := range paths {
-			if err := replayPendingLaunch(ctx, path, database, engine); err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, db.ErrWriterClosed) {
+			if err := replayPendingLaunch(ctx, path, database, engine); err != nil {
 				errs = append(errs, err)
 			}
 		}
@@ -73,6 +73,12 @@ func launchParentJob(dataDir string, database *db.DB, engine *sync.Engine, idle 
 }
 
 func replayPendingLaunch(ctx context.Context, path string, database *db.DB, engine *sync.Engine) error {
+	return service.WithPendingLauncherLock(func() error {
+		return replayPendingLaunchLocked(ctx, path, database, engine)
+	})
+}
+
+func replayPendingLaunchLocked(ctx context.Context, path string, database *db.DB, engine *sync.Engine) error {
 	info, err := os.Stat(path)
 	if os.IsNotExist(err) {
 		return nil
@@ -90,7 +96,7 @@ func replayPendingLaunch(ctx context.Context, path string, database *db.DB, engi
 	var pending pendingLaunch
 	parseErr := json.Unmarshal(data, &pending)
 	if time.Since(info.ModTime()) > 7*24*time.Hour || parseErr != nil || strings.TrimSpace(pending.SessionID) == "" || strings.TrimSpace(pending.ParentSessionID) == "" {
-		log.Printf("discarding expired or invalid launcher link for %q to %q", pending.SessionID, pending.ParentSessionID)
+		log.Printf("discarding expired or invalid launcher link %q for %q to %q: %v", path, pending.SessionID, pending.ParentSessionID, parseErr)
 		return removePendingLaunch(path)
 	}
 	_, err = database.GetSessionExternalParent(ctx, pending.SessionID)
@@ -100,7 +106,7 @@ func replayPendingLaunch(ctx context.Context, path string, database *db.DB, engi
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	_, err = service.NewDirectBackend(database, engine).(service.SessionAnnotator).SetSessionParent(ctx, pending.SessionID, pending.ParentSessionID)
+	link, err := database.SetSessionExternalParent(ctx, pending.SessionID, pending.ParentSessionID)
 	if errors.Is(err, db.ErrSessionExternalParentInvalid) {
 		log.Printf("discarding invalid launcher link for %q to %q: %v", pending.SessionID, pending.ParentSessionID, err)
 		return removePendingLaunch(path)
@@ -111,7 +117,10 @@ func replayPendingLaunch(ctx context.Context, path string, database *db.DB, engi
 	if err != nil {
 		return fmt.Errorf("replay launcher link: %w", err)
 	}
-	return nil
+	if link.Changed && engine != nil {
+		engine.NotifySessionsChanged()
+	}
+	return removePendingLaunch(path)
 }
 
 func removePendingLaunch(path string) error {

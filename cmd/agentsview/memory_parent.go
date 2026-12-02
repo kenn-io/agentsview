@@ -249,10 +249,6 @@ func captureLaunchParent(ctx context.Context, cmd *cobra.Command) error {
 // recordLaunchParent retries a busy archive or an unreachable daemon until
 // the hook's deadline.
 func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentID string) error {
-	cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
-	if err != nil {
-		return err
-	}
 	delay := launchParentRetryDelay
 	for {
 		err := writeLaunchParent(ctx, cmd, childID, parentID)
@@ -260,13 +256,13 @@ func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parent
 			return err
 		}
 		if errors.Is(err, db.ErrReadOnly) {
-			return errIfSaveFails(cfg.DataDir, childID, parentID, err)
+			return errIfSaveFails(cmd, childID, parentID, err)
 		}
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return errIfSaveFails(cfg.DataDir, childID, parentID, err)
+			return errIfSaveFails(cmd, childID, parentID, err)
 		case <-timer.C:
 		}
 		delay = min(2*delay, launchParentRetryMaxDelay)
@@ -285,8 +281,12 @@ func writeLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentI
 	return nil
 }
 
-func errIfSaveFails(dataDir, childID, parentID string, writeErr error) error {
-	if err := savePendingLaunch(dataDir, childID, parentID); err != nil {
+func errIfSaveFails(cmd *cobra.Command, childID, parentID string, writeErr error) error {
+	cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
+	if err != nil {
+		return errors.Join(writeErr, err)
+	}
+	if err := savePendingLaunch(cfg.DataDir, childID, parentID); err != nil {
 		return errors.Join(writeErr, err)
 	}
 	return nil
