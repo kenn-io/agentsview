@@ -350,16 +350,26 @@ func TestSourceExcludedAntigravityContentLifecycle(t *testing.T) {
 			before, err := database.GetAllMessages(t.Context(), sessionID)
 			require.NoError(t, err)
 			require.NotEmpty(t, before)
+			writer := openAntigravityCLITestDB(t, dbPath)
+			insertAntigravityCLIStep(t, writer, 1, 15, "new response")
+			require.NoError(t, writer.Close())
+			assertArchived := func() {
+				t.Helper()
+				after, err := database.GetAllMessages(t.Context(), sessionID)
+				require.NoError(t, err)
+				assert.Equal(t, before, after)
+			}
 			config.ExcludeSourcePatterns = []string{pattern}
 			excluded = newEngine()
 			require.NoError(t, excluded.SyncPathsContext(t.Context(), []string{brain}))
+			assertArchived()
 			require.NoError(t, excluded.SyncSingleSessionContext(t.Context(), sessionID))
+			assertArchived()
 			excluded.SyncAll(t.Context(), nil)
+			assertArchived()
 			stats = excluded.ResyncAll(t.Context(), nil)
 			require.False(t, stats.Aborted, "%v", stats.Warnings)
-			after, err := database.GetAllMessages(t.Context(), sessionID)
-			require.NoError(t, err)
-			assert.Len(t, after, len(before))
+			assertArchived()
 		})
 	}
 }
