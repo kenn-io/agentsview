@@ -6152,6 +6152,7 @@ func TestSettingsRollbackPreservesExistingUnsupportedS3(t *testing.T) {
 }
 
 func TestSettingsRejectsUnavailableNewScanFolder(t *testing.T) {
+	t.Parallel()
 	existing := filepath.Join(t.TempDir(), "old-missing")
 	te := setupWithServerOpts(t, nil, func(cfg *config.Config) {
 		require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": map[parser.AgentType][]string{parser.AgentGemini: {existing}}}))
@@ -6176,6 +6177,7 @@ func TestSettingsRejectsUnavailableNewScanFolder(t *testing.T) {
 	assertStatus(t, w, http.StatusBadRequest)
 	assertBodyContains(t, w, "not a directory")
 	t.Run("unreadable", func(t *testing.T) {
+		t.Parallel()
 		unreadable := t.TempDir()
 		require.NoError(t, os.Chmod(unreadable, 0))
 		t.Cleanup(func() { _ = os.Chmod(unreadable, 0o700) })
@@ -6183,7 +6185,13 @@ func TestSettingsRejectsUnavailableNewScanFolder(t *testing.T) {
 			_ = file.Close()
 			t.Skip("filesystem permits reading despite permissions")
 		}
-		w := put([]string{existing, unreadable})
+		te := setup(t)
+		body, err := json.Marshal(map[string]any{"scan_dirs": map[string][]string{"gemini": {unreadable}}})
+		require.NoError(t, err)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		te.handler.ServeHTTP(w, req)
 		assertStatus(t, w, http.StatusBadRequest)
 		assertBodyContains(t, w, unreadable)
 	})
