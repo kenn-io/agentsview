@@ -1265,9 +1265,9 @@ func (e *Engine) processProviderFile(
 	memberForceParseRequested := e.forceParse || e.forceFullParse || file.ForceParse ||
 		fileForceFullParse
 	if !forceSourceCwdParse && !incForceReplace && !memberForceParseRequested &&
-		e.providerSourceUnchangedInDB(
+		(e.providerDBBackedWorkerSourceFresh(ctx, file, source, fingerprint) || e.providerSourceUnchangedInDB(
 			ctx, source, fingerprint, providerSemantics, preParseStatHash,
-		) {
+		)) {
 		return processResult{
 			skip:      true,
 			mtime:     fingerprint.MTimeNS,
@@ -1736,6 +1736,20 @@ func (e *Engine) processProviderFile(
 		)
 	}
 	return res, true
+}
+
+// DB-backed sources use their provider's mtime and hash freshness contract;
+// their fingerprints need not carry the size stored in the session row.
+func (e *Engine) providerDBBackedWorkerSourceFresh(ctx context.Context, file parser.DiscoveredFile, source parser.SourceRef, fingerprint parser.SourceFingerprint) bool {
+	if file.ProviderSource == nil {
+		return false
+	}
+	switch file.Agent {
+	case parser.AgentWarp, parser.AgentForge, parser.AgentPiebald, parser.AgentZCode, parser.AgentGoose, parser.AgentCrush:
+		return e.providerDBBackedSourceFresh(ctx, file.Agent, source, fingerprint)
+	default:
+		return false
+	}
 }
 
 // dropUnchangedSharedSQLiteResults reproduces the legacy per-session skip the

@@ -387,6 +387,29 @@ type countingDBFactory struct {
 	discovered *atomic.Int32
 }
 
+type countingParseProvider struct {
+	parser.Provider
+	parses *atomic.Int32
+}
+
+func (p countingParseProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
+	p.parses.Add(1)
+	return p.Provider.Parse(ctx, req)
+}
+
+type countingParseFactory struct {
+	parser.ProviderFactory
+	parses *atomic.Int32
+}
+
+func (f countingParseFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
+	return countingParseProvider{f.ProviderFactory.NewProvider(cfg), f.parses}
+}
+
+func (p countingParseProvider) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
+	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, yield)
+}
+
 func (f countingDBFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
 	return countingDBProvider{f.ProviderFactory.NewProvider(cfg), f.discovered}
 }
@@ -659,6 +682,11 @@ func TestScopedUpgradePrioritizesChangedCurrentDatabaseSource(t *testing.T) {
 	defer source.Close()
 	_, err = source.ExecContext(t.Context(), `INSERT INTO conversations SELECT 'conv-002', title, workspace_id, REPLACE(context, 'conv-001', 'conv-002'), created_at, updated_at, metrics FROM conversations WHERE conversation_id='conv-001'`)
 	require.NoError(t, err)
+	for i := 3; i <= 25; i++ {
+		id := fmt.Sprintf("conv-%03d", i)
+		_, err = source.ExecContext(t.Context(), `INSERT INTO conversations SELECT ?, title, workspace_id, REPLACE(context, 'conv-001', ?), created_at, updated_at, metrics FROM conversations WHERE conversation_id='conv-001'`, id, id)
+		require.NoError(t, err)
+	}
 	zcodeRoot := t.TempDir()
 	zcodePath := writeProcessProviderZCodeDB(t, zcodeRoot)
 	zcode, err := sql.Open("sqlite3", zcodePath)
@@ -670,9 +698,9 @@ func TestScopedUpgradePrioritizesChangedCurrentDatabaseSource(t *testing.T) {
 	engine.workerCountOverride = 1
 	initial := engine.SyncAll(t.Context(), nil)
 	require.Zero(t, initial.Failed)
-	require.Equal(t, 3, initial.Synced)
+	require.Equal(t, 26, initial.Synced)
 	engine.Close()
-	_, err = source.ExecContext(t.Context(), `UPDATE conversations SET context=REPLACE(context, 'Run provider process.', 'Changed source.'), updated_at=CASE conversation_id WHEN 'conv-001' THEN '2030-01-01 00:00:00' ELSE '2029-01-01 00:00:00' END`)
+	_, err = source.ExecContext(t.Context(), `UPDATE conversations SET context=REPLACE(context, 'Run provider process.', 'Changed source.'), updated_at=CASE conversation_id WHEN 'conv-001' THEN '2030-01-01 00:00:00' WHEN 'conv-002' THEN '2020-01-01 00:00:00' ELSE '2029-01-01 00:00:00' END`)
 	require.NoError(t, err)
 	_, err = zcode.ExecContext(t.Context(), `UPDATE session SET title='Changed Z Code', time_updated='2031-01-01 00:00:00' WHERE id='session-001'`)
 	require.NoError(t, err)
@@ -682,8 +710,10 @@ func TestScopedUpgradePrioritizesChangedCurrentDatabaseSource(t *testing.T) {
 	}))
 	first := ""
 	firstZCode := ""
+	firstOld := ""
+	done := false
 	cfg.Emitter = emitterFunc(func(scope string) {
-		if scope != "sessions" || first != "" {
+		if scope != "sessions" || first != "" || done {
 			return
 		}
 		s, err := archive.GetSession(t.Context(), "forge:conv-001")
@@ -700,14 +730,45 @@ func TestScopedUpgradePrioritizesChangedCurrentDatabaseSource(t *testing.T) {
 		} else if found {
 			firstZCode = name
 		}
+		old, err := archive.GetSession(t.Context(), "forge:conv-002")
+		if err == nil && old != nil && old.FirstMessage != nil {
+			firstOld = *old.FirstMessage
+		}
 	})
 	engine = NewEngine(t.Context(), archive, cfg)
 	defer engine.Close()
 	engine.workerCountOverride = 1
-	result := engine.SyncAll(t.Context(), nil)
+	result := engine.SyncAll(t.Context(), func(p Progress) {
+		if p.Phase == PhaseDone {
+			done = true
+		}
+	})
 	require.Zero(t, result.Failed)
 	require.Equal(t, "Changed source.", first, "the newest changed session should be visible in the first published batch")
 	require.Equal(t, "Changed Z Code", firstZCode)
+	require.Equal(t, "Run provider process.", firstOld)
+}
+
+func TestScopedUpgradeSkipsUnchangedZCode(t *testing.T) {
+	root := t.TempDir()
+	writeProcessProviderZCodeDB(t, root)
+	factory, ok := parser.ProviderFactoryByType(parser.AgentZCode)
+	require.True(t, ok)
+	var parses atomic.Int32
+	archive := openTestDB(t)
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentZCode: {root}}, Machine: "local", DeferStartupMaintenance: true, ProviderFactories: []parser.ProviderFactory{countingParseFactory{factory, &parses}}}
+	engine := NewEngine(t.Context(), archive, cfg)
+	defer engine.Close()
+	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
+	parses.Store(0)
+	require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key,value) VALUES('scoped_upgrade_pending',?)`, db.CurrentDataVersion())
+		return err
+	}))
+	result := engine.SyncAll(t.Context(), nil)
+	require.Zero(t, result.Failed)
+	assert.Zero(t, parses.Load())
+	assert.Zero(t, result.Synced)
 }
 
 func TestScopedUpgradePublishesDatabaseBatches(t *testing.T) {
