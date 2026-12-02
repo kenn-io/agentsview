@@ -206,7 +206,7 @@ func TestBranchPushResolvePending(t *testing.T) {
 			seen = append(seen, branch)
 			return nil, nil
 		}))
-		assert.Equal(t, []string{"branch-2", "branch-3", "branch-0"}, seen)
+		assert.Equal(t, []string{"branch-0", "branch-2", "branch-3"}, seen)
 	})
 	t.Run("older groups are not starved", func(t *testing.T) {
 		d := testDB(t)
@@ -361,4 +361,96 @@ func TestBranchPushCommandCandidates(t *testing.T) {
 	} {
 		assert.True(t, commitLinkCandidate(input, "Bash", "Bash"))
 	}
+}
+
+func seedPendingBranchPush(t *testing.T, d *DB, session, branch, callAt, attemptedAt string) {
+	t.Helper()
+	_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at,attempted_at) VALUES(?,?,?,?,?)`, session, "example/project", branch, callAt, attemptedAt)
+	require.NoError(t, err)
+}
+
+func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "push", "project-a")
+	insertSession(t, d, "other", "project-a")
+	for i := range 250 {
+		seedPendingBranchPush(t, d, "push", fmt.Sprintf("old-%03d", i), tsZero, "")
+	}
+	seedPendingBranchPush(t, d, "other", "old-000", tsZero, "")
+	failure := fmt.Errorf("refused")
+	for range 3 {
+		err := d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) { return nil, failure })
+		require.ErrorIs(t, err, failure)
+	}
+	seedPendingBranchPush(t, d, "push", "new", tsHour1, "")
+	var seen []string
+	err := d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+		seen = append(seen, branch)
+		if branch == "new" {
+			return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2000-01-01T00:00:00Z"}}, nil
+		}
+		return nil, failure
+	})
+	require.ErrorContains(t, err, "250 branches wait for a link, 250 have failed a lookup")
+	require.Equal(t, "new", seen[1])
+	links, err := d.SessionBranchPushPRLinks(t.Context(), "push")
+	require.NoError(t, err)
+	require.Len(t, links, 1)
+	var retried []string
+	for cycle := range 2 {
+		for i := range 100 {
+			seedPendingBranchPush(t, d, "push", fmt.Sprintf("arrival-%d-%03d", cycle, i), tsHour1, "")
+		}
+		seen = nil
+		err = d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+			seen = append(seen, branch)
+			if len(seen) == 1 {
+				return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/43", Repository: "example/project", Number: 43, CreatedAt: "2000-01-01T00:00:00Z"}}, nil
+			}
+			return nil, nil
+		})
+		require.NoError(t, err)
+		require.Contains(t, seen[0], "old-")
+		retried = append(retried, seen[0])
+	}
+	assert.NotEqual(t, retried[0], retried[1])
+	links, err = d.SessionBranchPushPRLinks(t.Context(), "push")
+	require.NoError(t, err)
+	assert.Len(t, links, 2)
+}
+
+func TestBranchPushOrderingAndDeadline(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "push", "project-a")
+	seedPendingBranchPush(t, d, "push", "early", tsZero, "2025-01-01T00:00:00.1Z")
+	seedPendingBranchPush(t, d, "push", "late", tsZero, "2025-01-01T00:00:00.11Z")
+	seedPendingBranchPush(t, d, "push", "pushed-again", tsZero, "2025-01-01T00:00:01Z")
+	seedPendingBranchPush(t, d, "push", "pushed-again", "2025-01-03T00:00:00Z", "")
+	seedPendingBranchPush(t, d, "push", "fresh", "2025-01-02T00:00:00Z", "")
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	err := d.ResolveBranchPushes(ctx, nil)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorContains(t, err, "4 branches wait for a link, 3 have failed a lookup")
+	var seen []string
+	require.NoError(t, d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+		seen = append(seen, branch)
+		return nil, nil
+	}))
+	assert.Equal(t, []string{"early", "fresh", "pushed-again", "late"}, seen)
+}
+
+func TestBranchPushRebuildKeepsFailedAttempt(t *testing.T) {
+	source := testDB(t)
+	rebuilt := testDB(t)
+	for _, d := range []*DB{source, rebuilt} {
+		insertSession(t, d, "push", "project-a")
+		seedPendingBranchPush(t, d, "push", "feature", tsZero, "")
+	}
+	_, err := source.getWriter().ExecContext(t.Context(), `UPDATE branch_pushes SET attempted_at=?`, tsHour1)
+	require.NoError(t, err)
+	require.NoError(t, rebuilt.CopySessionMetadataFrom(t.Context(), source.Path()))
+	var attempted string
+	require.NoError(t, rebuilt.getReader().QueryRowContext(t.Context(), `SELECT attempted_at FROM branch_pushes`).Scan(&attempted))
+	assert.Equal(t, tsHour1, attempted)
 }
