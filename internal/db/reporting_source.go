@@ -19,6 +19,7 @@ type reportingSourceLoadStats struct {
 	ActivityHistoryRows int
 	UsageSessions       int
 	PaddedUsageRows     int
+	ReportedCostRows    int
 	ReplySessions       int
 }
 
@@ -181,19 +182,19 @@ func (db *DB) loadReportingExportSource(
 	reportedIDs := make(map[string]bool)
 	if err := queryChunked(SortedKeys(inRange), func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
-		rows, err := tx.QueryContext(ctx, `SELECT session_id, cost_source, cost_microdollars FROM usage_events WHERE cost_microdollars IS NOT NULL AND session_id IN `+placeholders, args...)
+		args = append([]any{CopilotReportedCostSource}, args...)
+		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM usage_events WHERE cost_source = ? AND cost_microdollars IS NOT NULL AND session_id IN `+placeholders, args...)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var row dailyUsageScanRow
-			if err := rows.Scan(&row.sessionID, &row.costSource, &row.cost); err != nil {
+			source.loadStats.ReportedCostRows++
+			var sessionID string
+			if err := rows.Scan(&sessionID); err != nil {
 				return err
 			}
-			if hasCopilotReportedCost(row.costSource, row.cost) {
-				reportedIDs[row.sessionID] = true
-			}
+			reportedIDs[sessionID] = true
 		}
 		return rows.Err()
 	}); err != nil {
@@ -346,6 +347,7 @@ func (db *DB) loadReportingExportSource(
 		ActivityHistoryRows: len(events),
 		UsageSessions:       len(usageSessions),
 		PaddedUsageRows:     len(usageCandidates) + len(complete) + len(standaloneUsage),
+		ReportedCostRows:    source.loadStats.ReportedCostRows,
 		ReplySessions:       len(source.replies),
 	}
 	return source, nil

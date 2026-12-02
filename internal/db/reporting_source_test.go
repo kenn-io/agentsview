@@ -417,6 +417,24 @@ func TestReportingExportBoundsUnselectedReportedHistory(t *testing.T) {
 	assert.Equal(t, 3, stats.PaddedUsageRows)
 }
 
+func TestReportingExportDoesNotReadOtherCostSourcesOutsideRange(t *testing.T) {
+	d := testDB(t)
+	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	insertSession(t, d, "selected", "project-a", func(s *Session) {
+		s.StartedAt = Ptr(start.Format(time.RFC3339))
+	})
+	cost := money.MustParseDollars("1")
+	events := []UsageEvent{{Source: "usage-record", Model: "model-a", InputTokens: 10, OccurredAt: start.Add(time.Hour).Format(time.RFC3339), DedupKey: "in-range"}}
+	for i := range 100 {
+		events = append(events, UsageEvent{Source: "usage-record", Model: "model-a", Cost: &cost, CostSource: "other", OccurredAt: start.AddDate(0, 0, 30+i).Format(time.RFC3339), DedupKey: fmt.Sprint(i)})
+	}
+	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "selected", events))
+	var stats reportingSourceLoadStats
+	_, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: start, Now: start.AddDate(0, 0, 131), afterSourceLoad: func(got reportingSourceLoadStats) { stats = got }})
+	require.NoError(t, err)
+	assert.Zero(t, stats.ReportedCostRows)
+}
+
 func TestReportingSourceReportedSessionPartialDay(t *testing.T) {
 	d := testDB(t)
 	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
