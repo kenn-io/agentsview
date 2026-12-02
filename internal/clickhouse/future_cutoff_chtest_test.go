@@ -47,6 +47,11 @@ func TestRecoveryAdvancesFutureCutoff(t *testing.T) {
 	result, err := s.PushWithOptions(ctx, changeTriggered, nil)
 	require.NoError(t, err)
 	assert.True(t, result.Full, "the changed generation should force recovery")
+	var recoveryName string
+	require.NoError(t, conn.QueryRowContext(ctx,
+		`SELECT coalesce(display_name, '') FROM sessions FINAL WHERE id = ?`, fixtureBetaID,
+	).Scan(&recoveryName))
+	assert.Equal(t, firstName, recoveryName, "the recovery push includes the edit that exposed the future cutoff")
 	var cutoff string
 	var cutoffVersion uint64
 	require.NoError(t, conn.QueryRowContext(ctx,

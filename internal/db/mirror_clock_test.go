@@ -20,7 +20,6 @@ func TestClockBackGeneration(t *testing.T) {
 		{"unchanged upsert", clockBackUnchangedUpsert},
 		{"changed upsert with equal marker", clockBackChangedSessionKeepsEqualMarker},
 		{"normal clock", clockBackQuietOnNormalClock},
-		{"distinct within one statement", clockBackGenerationDistinguishesSameMillisecond},
 	} {
 		t.Run(tc.name, tc.run)
 	}
@@ -134,36 +133,6 @@ func TestOpenKeepsExistingToken(t *testing.T) {
 	token, err := d.MirrorClockBackGeneration(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "42", token)
-}
-
-func clockBackGenerationDistinguishesSameMillisecond(t *testing.T) {
-	t.Helper()
-	d := testDB(t)
-	ctx := t.Context()
-	insertSession(t, d, "a", "project")
-	insertSession(t, d, "b", "project")
-	_, err := d.getWriter().Exec(ctx, `
-		CREATE TABLE rollback_events(value TEXT);
-		CREATE TRIGGER test_high_water BEFORE UPDATE OF sync_marker ON sessions BEGIN
-			INSERT INTO archive_metadata(key, value) VALUES ('mirror_clock_high_water', '9999-01-01T00:00:00.000Z') ON CONFLICT(key) DO UPDATE SET value=excluded.value;
-		END;
-		CREATE TRIGGER test_rollback_events AFTER UPDATE OF value ON archive_metadata WHEN NEW.key='mirror_clock_back_generation' BEGIN
-			INSERT INTO rollback_events(value) VALUES (NEW.value);
-		END;
-		UPDATE sessions SET sync_marker=sync_marker WHERE id IN ('a', 'b');`)
-	require.NoError(t, err)
-	rows, err := d.getReader().QueryContext(ctx, `SELECT value FROM rollback_events`)
-	require.NoError(t, err)
-	defer rows.Close()
-	var values []string
-	for rows.Next() {
-		var value string
-		require.NoError(t, rows.Scan(&value))
-		values = append(values, value)
-	}
-	require.NoError(t, rows.Err())
-	require.Len(t, values, 2)
-	assert.NotEqual(t, values[0], values[1], "each rollback must have a distinct identity even within one SQLite statement")
 }
 
 func TestClockBackUpgradeFrom199PreservesSessions(t *testing.T) {

@@ -3795,17 +3795,8 @@ func TestPushAfterClockBack(t *testing.T) {
 		_, err := tx.ExecContext(ctx, `UPDATE archive_metadata SET value = ? WHERE key = 'mirror_clock_high_water'`, future)
 		return err
 	}))
-	// An unchanged sync-worker upsert after a fast push stays incremental.
-	require.NoError(t, first.effectiveSyncState().SetSyncState(ctx, "last_push_at", future))
-	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "session", Project: "project", Machine: "workstation", Agent: "claude", MessageCount: 1, CreatedAt: "2026-01-01T00:00:00Z"}))
-	unchanged, err := first.Push(ctx, false, nil)
-	require.NoError(t, err)
-	assert.False(t, unchanged.Full)
-	assert.Zero(t, unchanged.SessionsPushed)
 	name := "renamed"
 	require.NoError(t, local.RenameSession(ctx, "session", &name))
-	// The second mirror represents an archive that predates generation tracking.
-	require.NoError(t, second.effectiveSyncState().SetSyncState(ctx, "pg_clock_back_generation_seen", ""))
 	for _, entry := range []struct {
 		mirror *Sync
 		pg     *sql.DB

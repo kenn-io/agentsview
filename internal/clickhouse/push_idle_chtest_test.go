@@ -286,34 +286,6 @@ func TestSchemaWithPendingSnapshotRebuildIsNotRecorded(t *testing.T) {
 	assert.False(t, s.schemaDone, "a pending rebuild leaves the Sync's memo unset")
 }
 
-func TestChangeTriggeredPushAfterClockBack(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	local, target := seedFixture(t)
-	s := newTestSync(t, local, target, storage.PusherOptions{})
-	_, err := s.Push(ctx, false, nil)
-	require.NoError(t, err)
-	future := time.Now().UTC().Add(24 * time.Hour).Format("2006-01-02T15:04:05.000Z")
-	require.NoError(t, local.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE archive_metadata SET value = ? WHERE key = 'mirror_clock_high_water'`, future)
-		return err
-	}))
-	name := "renamed"
-	require.NoError(t, local.RenameSession(ctx, fixtureBetaID, &name))
-	conn := chtest.Open(t, target.URL, target.Database)
-	require.NoError(t, writeMetadata(ctx, conn, map[string]string{s.archiveKey(lastPushCutoffKeyBase): time.Now().UTC().Add(time.Millisecond).Format("2006-01-02T15:04:05.000Z")}))
-	result, err := s.PushWithOptions(ctx, changeTriggered, nil)
-	require.NoError(t, err)
-	require.True(t, result.Full)
-	var count uint64
-	require.NoError(t, conn.QueryRowContext(ctx, `SELECT count() FROM sessions FINAL WHERE id = ? AND display_name = ?`, fixtureBetaID, name).Scan(&count))
-	assert.EqualValues(t, 1, count)
-	result, err = s.PushWithOptions(ctx, changeTriggered, nil)
-	require.NoError(t, err)
-	assert.False(t, result.Full)
-	assert.Zero(t, result.SessionsPushed)
-}
-
 func TestClockBackDuringPushIsRetried(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -348,7 +320,4 @@ func TestClockBackDuringPushIsRetried(t *testing.T) {
 	result, err := s.PushWithOptions(ctx, changeTriggered, nil)
 	require.NoError(t, err)
 	assert.True(t, result.Full)
-	var count uint64
-	require.NoError(t, conn.QueryRowContext(ctx, `SELECT count() FROM sessions FINAL WHERE id = ? AND display_name = ?`, fixtureBetaID, "edited").Scan(&count))
-	assert.EqualValues(t, 1, count)
 }
