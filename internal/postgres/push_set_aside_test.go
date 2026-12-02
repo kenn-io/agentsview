@@ -3,11 +3,10 @@ package postgres
 import (
 	"context"
 	"errors"
-
-	"github.com/jackc/pgx/v5/pgconn"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 )
 

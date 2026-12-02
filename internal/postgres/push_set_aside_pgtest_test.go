@@ -73,7 +73,7 @@ func TestMultipleChangedSessionsSetAside(t *testing.T) {
 	}
 }
 
-func TestPostgresOutageRecoversAfterPartialPush(t *testing.T) {
+func TestNonRefusalFailureIsNotSetAside(t *testing.T) {
 	f := newResumeFixture(t)
 	_, err := f.pg.ExecContext(t.Context(), `CREATE FUNCTION outage() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id <> 'new' THEN RAISE EXCEPTION 'disk full' USING ERRCODE = '53100'; END IF; RETURN NEW; END $$; CREATE TRIGGER outage BEFORE INSERT OR UPDATE ON sessions FOR EACH ROW EXECUTE FUNCTION outage()`)
 	require.NoError(t, err)
