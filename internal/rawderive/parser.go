@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -394,7 +395,16 @@ func sameMaterializedEntryFile(planPath, materializedPath string) bool {
 	resolvedPlan, planErr := filepath.EvalSymlinks(planPath)
 	resolvedMaterialized, materializedErr := filepath.EvalSymlinks(materializedPath)
 	return planErr == nil && materializedErr == nil &&
-		filepath.Clean(resolvedPlan) == filepath.Clean(resolvedMaterialized)
+		sameResolvedPath(resolvedPlan, resolvedMaterialized)
+}
+
+func sameResolvedPath(left, right string) bool {
+	left = filepath.Clean(left)
+	right = filepath.Clean(right)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(left, right)
+	}
+	return left == right
 }
 
 func matchProviderSource(
@@ -422,7 +432,7 @@ func matchProviderSource(
 	for _, source := range sources {
 		if !localArchive && isPiFamily(manifest.Manifest.Provider) && source.Key == source.DisplayPath {
 			primaryPath, err := materialized.EntryPath(sourceEntry)
-			if err != nil || filepath.Clean(source.DisplayPath) != filepath.Clean(primaryPath) {
+			if err != nil || !sameResolvedPath(source.DisplayPath, primaryPath) {
 				continue
 			}
 		}
