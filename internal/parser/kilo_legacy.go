@@ -1796,6 +1796,11 @@ func absoluteParent(p string) string {
 // from task_metadata.json, ui_messages.json, and
 // api_conversation_history.json so any of the three changing
 // triggers a reparse.
+func kiloLegacyCompanionPaths(path string) []string {
+	dir := filepath.Dir(path)
+	return []string{filepath.Join(dir, "ui_messages.json"), filepath.Join(dir, "api_conversation_history.json")}
+}
+
 func kiloLegacyFingerprintSource(ctx context.Context, path string) (SourceFingerprint, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -1817,12 +1822,8 @@ func kiloLegacyFingerprintSource(ctx context.Context, path string) (SourceFinger
 		return SourceFingerprint{}, err
 	}
 	// Sibling files that contribute to composite freshness.
-	dir := filepath.Dir(path)
-	for _, name := range []string{
-		"ui_messages.json",
-		"api_conversation_history.json",
-	} {
-		sibPath := filepath.Join(dir, name)
+	for _, sibPath := range kiloLegacyCompanionPaths(path) {
+		name := filepath.Base(sibPath)
 		sibInfo, err := siblingMetadataFileInfo(sibPath)
 		if err != nil {
 			return SourceFingerprint{}, err

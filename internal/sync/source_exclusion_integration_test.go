@@ -63,6 +63,25 @@ func TestSourceExclusionKiroDatabaseWAL(t *testing.T) {
 	assert.Empty(t, stats.Warnings)
 }
 
+func TestSourceExclusionKiloLegacyMessages(t *testing.T) {
+	root := t.TempDir()
+	for _, id := range []string{"skip", "keep"} {
+		dir := filepath.Join(root, "tasks", id)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "task_metadata.json"), []byte(`{"files_in_context":[]}`), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "ui_messages.json"), []byte(`[{"ts":1700000000000,"type":"say","say":"text","text":"hello"}]`), 0o600))
+	}
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentKiloLegacy: {root}}, Machine: "local", ExcludeSourcePatterns: []string{filepath.Join("tasks", "skip", "ui_messages.json")}})
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	assertSessionMessageCount(t, database, "kilo-legacy:keep", 1)
+	session, err := database.GetSession(t.Context(), "kilo-legacy:skip")
+	require.NoError(t, err)
+	assert.Nil(t, session)
+}
+
 func TestSourceExclusionSharedContainer(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

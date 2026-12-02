@@ -42,6 +42,7 @@ func newKiloLegacyProviderFactory(def AgentDef) ProviderFactory {
 				WithFileFingerprint(func(ctx context.Context, src singleFileSource) (SourceFingerprint, error) {
 					return kiloLegacyFingerprintSource(ctx, src.Path)
 				}),
+				WithFileContentPaths(kiloLegacyCompanionPaths),
 				WithFileParse(func(ctx context.Context, src singleFileSource, req ParseRequest) ([]ParseResult, []string, error) {
 					return kiloLegacyParseFile(ctx, src, req)
 				}),
