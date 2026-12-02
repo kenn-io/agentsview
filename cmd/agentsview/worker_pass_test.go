@@ -1479,7 +1479,7 @@ func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 	select {
 	case <-database.SearchRepairQueued():
 	default:
-		t.Fatal("worker did not wake search repair")
+		require.FailNow(t, "worker did not wake search repair")
 	}
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `CREATE TRIGGER fail_tool_ready BEFORE UPDATE ON stats WHEN new.key='tool_substring_index_ready' AND new.value='1:ready' BEGIN SELECT RAISE(FAIL,'injected'); END`)
