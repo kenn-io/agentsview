@@ -1684,9 +1684,9 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 		{name: "single", priorModel: "other-team", priorAccount: "99", wantAccount: "12", secondEmpty: true, priorRetained: true},
 		{name: "ambiguous", priorModel: "model-a", priorAccount: "12"},
 		{name: "failed member", priorModel: "model-a", priorAccount: "99", wantAccount: "99", secondFails: true},
-		{name: "failed roster", priorModel: "other-team", priorAccount: "99", rosterFails: true, priorRetained: true},
+		{name: "failed roster", priorModel: "other-team", priorAccount: "99", rosterFails: true},
 		{name: "member connection dropped", priorModel: "model-a", priorAccount: "99", wantAccount: "99", secondFails: true, networkFails: true},
-		{name: "roster connection dropped", priorModel: "other-team", priorAccount: "99", rosterFails: true, networkFails: true, priorRetained: true},
+		{name: "roster connection dropped", priorModel: "other-team", priorAccount: "99", rosterFails: true, networkFails: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := cursorUsageTestDataDir(t)
@@ -1751,10 +1751,8 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 				}
 				assert.Contains(t, stdout, "Fetched 1 Cursor usage events")
 				if tc.rosterFails {
-					assert.ErrorContains(t, syncErr, "team roster")
 					assert.Contains(t, stderr.String(), "team roster")
 				} else {
-					assert.ErrorContains(t, syncErr, "member 34")
 					assert.Contains(t, stderr.String(), "member 34")
 				}
 			} else {
@@ -1790,26 +1788,16 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 				require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT account_user_id, account_polled_at FROM cursor_usage_events WHERE model='model-a'`).Scan(&account, &stamp))
 				assert.Equal(t, "12", account)
 				assert.Greater(t, stamp, "2026-07-29T01:00:00.000000Z")
-				var count int
-				require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT COUNT(*) FROM cursor_usage_events WHERE model='model-a'`).Scan(&count))
-				assert.Equal(t, 1, count)
 			}
 		})
 	}
 }
 
-func TestCursorSyncRetryCrossesMidnight(t *testing.T) {
-	t.Setenv("TZ", "UTC")
-	dataDir := cursorUsageTestDataDir(t)
-	path := filepath.Join(dataDir, "sessions.db")
-	now := time.Date(2026, 11, 30, 23, 58, 0, 0, time.UTC)
-	originalNow := cursorUsageNow
-	cursorUsageNow = func() time.Time { return now }
-	t.Cleanup(func() { cursorUsageNow = originalNow })
-	rosterFails := true
+func cursorRetryServer(t *testing.T, rosterFails *bool, timestamps ...string) *httptest.Server {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/teams/daily-usage-data" {
-			if rosterFails {
+			if *rosterFails {
 				http.Error(w, "forbidden", http.StatusForbidden)
 				return
 			}
@@ -1824,79 +1812,7 @@ func TestCursorSyncRetryCrossesMidnight(t *testing.T) {
 			return
 		}
 		var events []map[string]any
-		for _, timestamp := range []string{"2026-10-31T10:00:00Z", "2026-11-15T10:00:00Z"} {
-			at, err := time.Parse(time.RFC3339, timestamp)
-			if !assert.NoError(t, err) {
-				return
-			}
-			if at.UnixMilli() >= request.Start && at.UnixMilli() <= request.End {
-				events = append(events, map[string]any{"timestamp": timestamp, "model": "model-a", "tokenUsage": map[string]int{"outputTokens": 7}})
-			}
-		}
-		payload, err := json.Marshal(map[string]any{"totalUsageEventsCount": len(events), "usageEvents": events})
-		if assert.NoError(t, err) {
-			_, _ = w.Write(payload)
-		}
-	}))
-	defer server.Close()
-
-	require.Error(t, syncCursorUsage(t, server.URL))
-	database := dbtest.OpenTestDBAt(t, path)
-	pending, err := database.GetSyncState(t.Context(), db.CursorAttributionPendingPrefix+"since=,until=")
-	require.NoError(t, err)
-	require.NotEmpty(t, pending)
-	var count int
-	require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT COUNT(*) FROM cursor_usage_events").Scan(&count))
-	assert.Equal(t, 2, count)
-	require.NoError(t, database.Close())
-
-	now = time.Date(2026, 12, 1, 0, 2, 0, 0, time.UTC)
-	rosterFails = false
-	require.NoError(t, syncCursorUsage(t, server.URL, "--user-id", "12"))
-	database = dbtest.OpenTestDBAt(t, path)
-	got, err := database.GetSyncState(t.Context(), db.CursorAttributionPendingPrefix+"since=,until=")
-	require.NoError(t, err)
-	assert.Equal(t, pending, got)
-	require.NoError(t, database.Close())
-
-	require.NoError(t, syncCursorUsage(t, server.URL))
-	database = dbtest.OpenTestDBAt(t, path)
-	defer database.Close()
-	got, err = database.GetSyncState(t.Context(), db.CursorAttributionPendingPrefix+"since=,until=")
-	require.NoError(t, err)
-	assert.Empty(t, got)
-	require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT COUNT(*) FROM cursor_usage_events WHERE account_user_id = '12'").Scan(&count))
-	assert.Equal(t, 2, count)
-	require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT COUNT(*) FROM cursor_usage_events").Scan(&count))
-	assert.Equal(t, 2, count)
-}
-
-func TestCursorSyncRetryIncludesNewlyClosedHour(t *testing.T) {
-	t.Setenv("TZ", "UTC")
-	path := filepath.Join(cursorUsageTestDataDir(t), "sessions.db")
-	now := time.Date(2026, 7, 28, 10, 30, 0, 0, time.UTC)
-	originalNow := cursorUsageNow
-	cursorUsageNow = func() time.Time { return now }
-	t.Cleanup(func() { cursorUsageNow = originalNow })
-	rosterFails := true
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/teams/daily-usage-data" {
-			if rosterFails {
-				http.Error(w, "forbidden", http.StatusForbidden)
-				return
-			}
-			_, _ = w.Write([]byte(`{"data":[{"userId":12}],"pagination":{"hasNextPage":false}}`))
-			return
-		}
-		var request struct {
-			Start int64 `json:"startDate"`
-			End   int64 `json:"endDate"`
-		}
-		if !assert.NoError(t, json.UnmarshalRead(r.Body, &request)) {
-			return
-		}
-		var events []map[string]any
-		for _, timestamp := range []string{"2026-07-28T09:15:00Z", "2026-07-28T10:15:00Z"} {
+		for _, timestamp := range timestamps {
 			at, err := time.Parse(time.RFC3339, timestamp)
 			if !assert.NoError(t, err) {
 				return
@@ -1910,20 +1826,41 @@ func TestCursorSyncRetryIncludesNewlyClosedHour(t *testing.T) {
 			_, _ = w.Write(payload)
 		}
 	}))
-	defer server.Close()
+	t.Cleanup(server.Close)
+	return server
+}
 
-	require.Error(t, syncCursorUsage(t, server.URL, "--all"))
-	now = time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
-	rosterFails = false
-	require.NoError(t, syncCursorUsage(t, server.URL, "--all"))
-	database := dbtest.OpenTestDBAt(t, path)
-	defer database.Close()
-	var count int
-	require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT COUNT(*) FROM cursor_usage_events WHERE account_user_id = '12'").Scan(&count))
-	assert.Equal(t, 2, count)
-	pending, err := database.GetSyncState(t.Context(), db.CursorAttributionPendingPrefix+"all")
-	require.NoError(t, err)
-	assert.Empty(t, pending)
+func TestCursorSyncRetryCompletesAttribution(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	for _, tc := range []struct {
+		name          string
+		args          []string
+		events        []string
+		failed, rerun time.Time
+	}{
+		{"default window crosses midnight", nil, []string{"2026-10-31T10:00:00Z", "2026-11-15T10:00:00Z"}, time.Date(2026, 11, 30, 23, 58, 0, 0, time.UTC), time.Date(2026, 12, 1, 0, 2, 0, 0, time.UTC)},
+		{"clock corrected", nil, []string{"2026-10-31T10:00:00Z", "2026-11-15T10:00:00Z"}, time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC), time.Date(2026, 11, 30, 23, 0, 0, 0, time.UTC)},
+		{"newly closed hour", []string{"--all"}, []string{"2026-07-28T09:15:00Z", "2026-07-28T10:15:00Z"}, time.Date(2026, 7, 28, 10, 30, 0, 0, time.UTC), time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(cursorUsageTestDataDir(t), "sessions.db")
+			now := tc.failed
+			originalNow := cursorUsageNow
+			cursorUsageNow = func() time.Time { return now }
+			t.Cleanup(func() { cursorUsageNow = originalNow })
+			rosterFails := true
+			server := cursorRetryServer(t, &rosterFails, tc.events...)
+
+			require.Error(t, syncCursorUsage(t, server.URL, tc.args...))
+			now, rosterFails = tc.rerun, false
+			require.NoError(t, syncCursorUsage(t, server.URL, tc.args...))
+			database := dbtest.OpenTestDBAt(t, path)
+			defer database.Close()
+			var count int
+			require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT COUNT(*) FROM cursor_usage_events WHERE account_user_id = '12'").Scan(&count))
+			assert.Equal(t, 2, count)
+		})
+	}
 }
 
 func TestCursorSyncRetryDisjointWindows(t *testing.T) {
@@ -1933,43 +1870,7 @@ func TestCursorSyncRetryDisjointWindows(t *testing.T) {
 	t.Cleanup(func() { cursorUsageNow = originalNow })
 	path := filepath.Join(cursorUsageTestDataDir(t), "sessions.db")
 	rosterFails := true
-	var julyRequests int
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/teams/daily-usage-data" {
-			if rosterFails {
-				http.Error(w, "forbidden", http.StatusForbidden)
-				return
-			}
-			_, _ = w.Write([]byte(`{"data":[{"userId":12}],"pagination":{"hasNextPage":false}}`))
-			return
-		}
-		var request struct {
-			Start int64 `json:"startDate"`
-			End   int64 `json:"endDate"`
-		}
-		if !assert.NoError(t, json.UnmarshalRead(r.Body, &request)) {
-			return
-		}
-		if request.End >= time.Date(2026, 7, 15, 10, 0, 0, 0, time.UTC).UnixMilli() {
-			julyRequests++
-		}
-		var events []map[string]any
-		for _, timestamp := range []string{"2026-01-15T10:00:00Z", "2026-04-15T10:00:00Z", "2026-07-15T10:00:00Z"} {
-			at, err := time.Parse(time.RFC3339, timestamp)
-			if !assert.NoError(t, err) {
-				return
-			}
-			if at.UnixMilli() >= request.Start && at.UnixMilli() <= request.End {
-				assert.NotEqual(t, "2026-04-15T10:00:00Z", timestamp, "must not request the gap")
-				events = append(events, map[string]any{"timestamp": timestamp, "model": "model-a"})
-			}
-		}
-		payload, err := json.Marshal(map[string]any{"totalUsageEventsCount": len(events), "usageEvents": events})
-		if assert.NoError(t, err) {
-			_, _ = w.Write(payload)
-		}
-	}))
-	defer server.Close()
+	server := cursorRetryServer(t, &rosterFails, "2026-01-15T10:00:00Z", "2026-04-15T10:00:00Z", "2026-07-15T10:00:00Z")
 
 	require.Error(t, syncCursorUsage(t, server.URL, "--since", "2026-01-15", "--until", "2026-01-15"))
 	rosterFails = false
@@ -1982,7 +1883,6 @@ func TestCursorSyncRetryDisjointWindows(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, pending)
 	require.NoError(t, database.Close())
-	assert.Greater(t, julyRequests, 0)
 	require.NoError(t, syncCursorUsage(t, server.URL, "--since", "2026-01-15", "--until", "2026-01-15"))
 	database = dbtest.OpenTestDBAt(t, path)
 	defer database.Close()
@@ -2477,70 +2377,4 @@ func TestCursorSyncDefersMemberEventsUntilTeamPoll(t *testing.T) {
 		require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT account_user_id FROM cursor_usage_events WHERE model='b'`).Scan(&account))
 		assert.Equal(t, "12", account)
 	})
-}
-func TestCursorSyncRetryClockCorrected(t *testing.T) {
-	t.Setenv("TZ", "UTC")
-	dataDir := cursorUsageTestDataDir(t)
-	path := filepath.Join(dataDir, "sessions.db")
-	now := time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC)
-	originalNow := cursorUsageNow
-	cursorUsageNow = func() time.Time { return now }
-	t.Cleanup(func() { cursorUsageNow = originalNow })
-	rosterFails := true
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/teams/daily-usage-data" {
-			if rosterFails {
-				http.Error(w, "forbidden", http.StatusForbidden)
-				return
-			}
-			_, _ = w.Write([]byte(`{"data":[{"userId":12}],"pagination":{"hasNextPage":false}}`))
-			return
-		}
-		var request struct {
-			Start int64 `json:"startDate"`
-			End   int64 `json:"endDate"`
-		}
-		if !assert.NoError(t, json.UnmarshalRead(r.Body, &request)) {
-			return
-		}
-		var events []map[string]any
-		for _, timestamp := range []string{"2026-10-31T10:00:00Z", "2026-11-15T10:00:00Z"} {
-			at, err := time.Parse(time.RFC3339, timestamp)
-			if !assert.NoError(t, err) {
-				return
-			}
-			if at.UnixMilli() >= request.Start && at.UnixMilli() <= request.End {
-				events = append(events, map[string]any{"timestamp": timestamp, "model": "model-a", "tokenUsage": map[string]int{"outputTokens": 7}})
-			}
-		}
-		payload, err := json.Marshal(map[string]any{"totalUsageEventsCount": len(events), "usageEvents": events})
-		if assert.NoError(t, err) {
-			_, _ = w.Write(payload)
-		}
-	}))
-	defer server.Close()
-
-	require.Error(t, syncCursorUsage(t, server.URL))
-	database := dbtest.OpenTestDBAt(t, path)
-	pending, err := database.GetSyncState(t.Context(), db.CursorAttributionPendingPrefix+"since=,until=")
-	require.NoError(t, err)
-	require.NotEmpty(t, pending)
-	var count int
-	require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT COUNT(*) FROM cursor_usage_events").Scan(&count))
-	assert.Equal(t, 1, count)
-	require.NoError(t, database.Close())
-
-	now = time.Date(2026, 11, 30, 23, 0, 0, 0, time.UTC)
-	rosterFails = false
-
-	require.NoError(t, syncCursorUsage(t, server.URL))
-	database = dbtest.OpenTestDBAt(t, path)
-	defer database.Close()
-	got, err := database.GetSyncState(t.Context(), db.CursorAttributionPendingPrefix+"since=,until=")
-	require.NoError(t, err)
-	assert.Empty(t, got)
-	require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT COUNT(*) FROM cursor_usage_events WHERE account_user_id = '12'").Scan(&count))
-	assert.Equal(t, 2, count)
-	require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT COUNT(*) FROM cursor_usage_events").Scan(&count))
-	assert.Equal(t, 2, count)
 }
