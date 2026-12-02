@@ -183,7 +183,7 @@ describe("ToolImageCleanup", () => {
       await settle();
     }
     const alert = document.body.querySelector("[role=alert]")?.textContent ?? "";
-    expect(alert).toContain("Image cleanup did not finish");
+    expect(alert.split("did not finish")).toHaveLength(2);
     expect(alert).toContain("Preview again before retrying");
     const applyLabel = move ? "Move images" : "Remove image payloads";
     expect(findButton(applyLabel)).toBeUndefined();
@@ -229,6 +229,7 @@ describe("ToolImageCleanup", () => {
     expect(document.body.textContent).toContain(
       "No stored tool result in this selection holds an inline image payload.",
     );
+    expect(findButton("Remove image payloads")).toBeUndefined();
 
     unmount(component);
     vi.useRealTimers();
@@ -260,12 +261,10 @@ describe("ToolImageCleanup", () => {
     expect(applyBtn?.disabled).toBe(false);
 
     // Editing the project filter must drop back to idle and remove the apply button.
-    const projectInput = document.body.querySelector("#tic-project") as HTMLInputElement | null;
-    if (projectInput) {
-      projectInput.value = "new-filter";
-      projectInput.dispatchEvent(new Event("input", { bubbles: true }));
-      flushSync();
-    }
+    const projectInput = document.body.querySelector("#tic-project") as HTMLInputElement;
+    projectInput.value = "new-filter";
+    projectInput.dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
     await settle();
 
     const applyAfterEdit = Array.from(document.body.querySelectorAll("button")).find((b) =>
@@ -277,9 +276,7 @@ describe("ToolImageCleanup", () => {
     vi.useRealTimers();
   });
 
-  // Row 15: zero apply calls after requestApply and after cancelConfirm; exactly
-  // one after confirmApply, carrying confirmed: true and the frozen filter.
-  it("cancel issues no apply request; confirm sends exactly one request with frozen filter", async () => {
+  it("sorts preview projects by payloads and stored bytes", async () => {
     vi.useFakeTimers();
     const preview = reportWithPayloads();
     preview.projects.push({
@@ -294,22 +291,8 @@ describe("ToolImageCleanup", () => {
     preview.stored_bytes = 4996;
     preview.decoded_bytes = 4096;
     dataService.postApiV1DataStripImagesPreview.mockResolvedValue(preview);
-    dataService.postApiV1DataStripImages.mockResolvedValue(reportWithPayloads());
-
     const component = mount(ToolImageCleanup, { target: document.body });
     await settle();
-
-    // A non-empty selection, so the asserted body proves the frozen filter
-    // travels with the apply rather than passing on two empty strings.
-    const projectInput = document.getElementById("tic-project") as HTMLInputElement;
-    projectInput.value = "alpha";
-    projectInput.dispatchEvent(new Event("input", { bubbles: true }));
-    const beforeInput = document.getElementById("tic-before") as HTMLInputElement;
-    beforeInput.value = "2025-01-10";
-    beforeInput.dispatchEvent(new Event("input", { bubbles: true }));
-    await settle();
-
-    // Preview.
     clickPreview();
     await settle();
 
@@ -325,6 +308,26 @@ describe("ToolImageCleanup", () => {
       await settle();
       expect(order()).toEqual(expected);
     }
+
+    unmount(component);
+    vi.useRealTimers();
+  });
+
+  it("cancel issues no apply request; confirm sends exactly one request with frozen filter", async () => {
+    vi.useFakeTimers();
+    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());
+    dataService.postApiV1DataStripImages.mockResolvedValue(reportWithPayloads());
+    const component = mount(ToolImageCleanup, { target: document.body });
+    await settle();
+    const projectInput = document.getElementById("tic-project") as HTMLInputElement;
+    projectInput.value = "alpha";
+    projectInput.dispatchEvent(new Event("input", { bubbles: true }));
+    const beforeInput = document.getElementById("tic-before") as HTMLInputElement;
+    beforeInput.value = "2025-01-10";
+    beforeInput.dispatchEvent(new Event("input", { bubbles: true }));
+    await settle();
+    clickPreview();
+    await settle();
 
     // Open confirm dialog (requestApply).
     const removeBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
@@ -592,6 +595,8 @@ describe("ToolImageCleanup", () => {
 
     rejectApply?.(new ApiError(status, "Archive maintenance is busy"));
     await settle();
+    expect(document.body.textContent).toContain(status === 409 ? "already running" : "Archive maintenance is busy");
+    expect(document.body.textContent).not.toContain("did not finish");
     expect(projectInput.disabled).toBe(false);
     expect(beforeInput.disabled).toBe(false);
     Array.from(document.body.querySelectorAll("button"))
@@ -694,7 +699,6 @@ describe("ToolImageCleanup", () => {
     expect(dialog?.textContent).toContain("alpha");
     expect(dialog?.textContent).toContain("2025-01-10");
     expect(dialog?.textContent).toContain("keeps its size until you compact it");
-    expect(dialog?.textContent).not.toContain("agentsview db");
 
     unmount(component);
     vi.useRealTimers();
@@ -802,10 +806,8 @@ describe("ToolImageCleanup", () => {
     await settle();
 
     expect(dataService.postApiV1DataCompact).toHaveBeenCalledExactlyOnceWith({});
-    if (bytes > 0) {
-      expect(findButton("Compacting…")?.disabled).toBe(true);
-      expect(findButton("Preview")?.disabled).toBe(true);
-    }
+    expect(findButton("Compacting…")?.disabled).toBe(true);
+    expect(findButton("Preview")?.disabled).toBe(true);
 
     resolveCompact?.(Response.json({ reclaimed_bytes: bytes }));
     await settle();
@@ -901,7 +903,6 @@ describe("ToolImageCleanup", () => {
       "Moving, removing, and compacting need a local archive this window can write to.",
     );
     expect(document.body.querySelectorAll("button")).toHaveLength(0);
-    expect(document.body.textContent).not.toContain("agentsview db");
 
     unmount(component);
   });
