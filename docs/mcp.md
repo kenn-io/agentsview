@@ -299,7 +299,9 @@ the same as `agentsview session search --exclude-system`; it also drops user
 messages that begin with a known system prefix but were never flagged.
 `exclusions.system` reports whether it applied. Set `exclude_system: false` to
 include system messages. A match on one then reports `is_system: true`; the flag
-is omitted for ordinary conversation and for unflagged prefixed messages.
+is omitted for ordinary conversation and for unflagged prefixed messages. With
+`--server`, `is_system` requires server API version 38 or later; an older server
+still applies the filter but never sets the flag.
 
 For questions about past work, prefer `search_content` with `mode: "hybrid"`,
 especially when you do not know the exact wording. Hybrid combines semantic
