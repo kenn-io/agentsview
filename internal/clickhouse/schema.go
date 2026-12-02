@@ -31,6 +31,7 @@ const (
 
 // Per-archive metadata key bases; see archiveMetadataKey.
 const (
+	clockBackSeenKeyBase        = "agentsview_clock_back_seen"
 	lastPushCutoffKeyBase       = "agentsview_last_push_cutoff"
 	lastPushAtKeyBase           = "agentsview_last_push_at"
 	lastPushMachineKeyBase      = "agentsview_last_push_machine"

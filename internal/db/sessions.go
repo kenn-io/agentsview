@@ -7146,11 +7146,20 @@ func (db *DB) MirrorPushCutoff(ctx context.Context) (string, error) {
 		}
 		if !db.writerClosed.Load() {
 			cutoff := time.Now().UTC().Format(mirrorWindowBoundLayout)
+			_, err := db.getWriter().Exec(ctx, `INSERT INTO archive_metadata(key, value) VALUES ('mirror_clock_high_water', ?)
+				ON CONFLICT(key) DO UPDATE SET value = MAX(value, excluded.value)`, cutoff)
 			db.mu.Unlock()
-			return cutoff, nil
+			return cutoff, err
 		}
 		db.mu.Unlock()
 	}
+}
+
+// MirrorClockBackAt returns the last clock rollback observed during a session write.
+func (db *DB) MirrorClockBackAt(ctx context.Context) (string, error) {
+	var value string
+	err := db.getReader().QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM archive_metadata WHERE key = 'mirror_clock_back_at'), '')`).Scan(&value)
+	return value, err
 }
 
 // lockWriterCtx takes the write lock, or returns once ctx ends.

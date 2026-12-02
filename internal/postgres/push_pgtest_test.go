@@ -3777,3 +3777,107 @@ func TestPushKeepsExternalParentFromPreparation(t *testing.T) {
 	require.NoError(t, syncer.pg.QueryRowContext(ctx, `SELECT COALESCE(external_parent_session_id, '') FROM sessions WHERE id='run'`).Scan(&parent))
 	assert.Empty(t, parent)
 }
+
+func TestPushAfterClockBack(t *testing.T) {
+	t.Parallel()
+	first, local, firstPG, ctx := newSessionProvenancePushSync(t, pgPushTestSchema)
+	second, _, secondPG, _ := newSessionProvenancePushSync(t, "agentsview_push_test_second")
+	second.local = local
+	first.syncState = newScopedSyncStateStore(handoffSyncState{local}, "mirror-a", false)
+	second.syncState = newScopedSyncStateStore(handoffSyncState{local}, "mirror-b", false)
+	seedProvenanceSession(t, local, "session", "workstation", "project", "")
+	seedProvenanceSession(t, local, "label", "workstation", "project", "")
+	seedProvenanceSession(t, local, "message", "workstation", "project", "")
+	for _, mirror := range []*Sync{first, second} {
+		_, err := mirror.Push(ctx, false, nil)
+		require.NoError(t, err)
+	}
+	future := time.Now().UTC().Add(24 * time.Hour).Format("2006-01-02T15:04:05.000Z")
+	require.NoError(t, local.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE archive_metadata SET value = ? WHERE key = 'mirror_clock_high_water'`, future)
+		return err
+	}))
+	name := "renamed"
+	require.NoError(t, local.RenameSession(ctx, "session", &name))
+	_, err := local.SetSessionLabels(ctx, "label", []string{"example"})
+	require.NoError(t, err)
+	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "message", Project: "project", Machine: "workstation", Agent: "claude", MessageCount: 2, CreatedAt: "2026-01-01T00:00:00Z"}))
+	require.NoError(t, local.InsertMessages(ctx, []db.Message{{SessionID: "message", Ordinal: 1, Role: "user", Content: "new message", ContentLength: 11}}))
+	for _, entry := range []struct {
+		mirror *Sync
+		pg     *sql.DB
+	}{{first, firstPG}, {second, secondPG}} {
+		require.NoError(t, entry.mirror.effectiveSyncState().SetSyncState(ctx, "last_push_at", future))
+		result, err := entry.mirror.Push(ctx, false, nil)
+		require.NoError(t, err)
+		require.True(t, result.Full)
+		assert.Equal(t, "an edit was made while the clock was behind the last push", result.FullReason)
+		var got string
+		require.NoError(t, entry.pg.QueryRowContext(ctx, `SELECT display_name FROM sessions WHERE id = $1`, "session").Scan(&got))
+		assert.Equal(t, name, got)
+		var labels []string
+		require.NoError(t, entry.pg.QueryRowContext(ctx, `SELECT labels FROM sessions WHERE id = $1`, "label").Scan(&labels))
+		assert.Equal(t, []string{"example"}, labels)
+		var count int
+		require.NoError(t, entry.pg.QueryRowContext(ctx, `SELECT count(*) FROM messages WHERE session_id = $1 AND content = $2`, "message", "new message").Scan(&count))
+		assert.Equal(t, 1, count)
+		result, err = entry.mirror.Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.False(t, result.Full)
+		assert.Zero(t, result.SessionsPushed)
+	}
+}
+
+func TestPushAfterClockBackFailedFullRetries(t *testing.T) {
+	t.Parallel()
+	syncer, local, pg, ctx := newSessionProvenancePushSync(t, pgPushTestSchema)
+	seedProvenanceSession(t, local, "refused", "workstation", "project", "")
+	_, err := syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	future := time.Now().UTC().Add(24 * time.Hour).Format("2006-01-02T15:04:05.000Z")
+	require.NoError(t, local.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE archive_metadata SET value = ? WHERE key = 'mirror_clock_high_water'`, future)
+		return err
+	}))
+	name := "renamed"
+	require.NoError(t, local.RenameSession(ctx, "refused", &name))
+	require.NoError(t, syncer.effectiveSyncState().SetSyncState(ctx, "last_push_at", future))
+	_, err = pg.ExecContext(ctx, `ALTER TABLE sessions ADD CONSTRAINT refuse_test_session CHECK (display_name <> 'renamed')`)
+	require.NoError(t, err)
+	result, err := syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.True(t, result.Full)
+	require.Positive(t, result.Errors)
+	_, err = pg.ExecContext(ctx, `ALTER TABLE sessions DROP CONSTRAINT refuse_test_session`)
+	require.NoError(t, err)
+	result, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.True(t, result.Full)
+	assert.Zero(t, result.Errors)
+	var got string
+	require.NoError(t, pg.QueryRowContext(ctx, `SELECT display_name FROM sessions WHERE id = $1`, "refused").Scan(&got))
+	assert.Equal(t, name, got)
+}
+
+func TestPushLegacyCutoffRunsOneFullPush(t *testing.T) {
+	t.Parallel()
+	syncer, local, pg, ctx := newSessionProvenancePushSync(t, pgPushTestSchema)
+	seedProvenanceSession(t, local, "session", "workstation", "project", "")
+	_, err := syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.NoError(t, syncer.effectiveSyncState().SetSyncState(ctx, "pg_clock_back_upgrade", ""))
+	name := "renamed"
+	require.NoError(t, local.RenameSession(ctx, "session", &name))
+	future := time.Now().UTC().Add(24 * time.Hour).Format("2006-01-02T15:04:05.000Z")
+	require.NoError(t, syncer.effectiveSyncState().SetSyncState(ctx, "last_push_at", future))
+	result, err := syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.True(t, result.Full)
+	var got string
+	require.NoError(t, pg.QueryRowContext(ctx, `SELECT display_name FROM sessions WHERE id = $1`, "session").Scan(&got))
+	assert.Equal(t, name, got)
+	result, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.False(t, result.Full)
+	assert.Zero(t, result.SessionsPushed)
+}

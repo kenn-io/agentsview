@@ -384,6 +384,18 @@ func (s *Sync) pushWithOptions(
 		)
 		noteFull("normalizing timestamps")
 	}
+	clockBack, err := s.local.MirrorClockBackAt(ctx)
+	if err != nil {
+		return result, err
+	}
+	clockBackKey := "pg_clock_back_" + clockBack
+	full, clockBackNeeded, err := applyBackfillRequirement(ctx, state, clockBackKey, full)
+	if err != nil {
+		return result, err
+	}
+	if clockBackNeeded {
+		noteFull("an edit was made while the clock was behind the last push")
+	}
 	var backfills []string
 	for key, needed := range map[string]bool{
 		externalParentBackfillStateKey:         externalParentBackfillNeeded,
@@ -394,6 +406,7 @@ func (s *Sync) pushWithOptions(
 		timestampNormalizationBackfillStateKey: timestampNormalizationBackfillNeeded,
 		messageDialogueBackfillStateKey:        messageDialogueBackfillNeeded,
 		commitLinksBackfillStateKey:            commitLinksBackfillNeeded,
+		clockBackKey:                           clockBackNeeded,
 	} {
 		if needed {
 			backfills = append(backfills, key)
@@ -751,6 +764,9 @@ func (s *Sync) pushWithOptions(
 		if err := completeBackfill(ctx, state, relationshipProvenanceBackfillStateKey, relationshipProvenanceBackfillNeeded, result); err != nil {
 			return result, err
 		}
+		if err := completeBackfill(ctx, state, clockBackKey, clockBackNeeded, result); err != nil {
+			return result, err
+		}
 		if err := completeBackfill(ctx, state, commitLinksBackfillStateKey, commitLinksBackfillNeeded, result); err != nil {
 			return result, err
 		}
@@ -897,6 +913,9 @@ func (s *Sync) pushWithOptions(
 		return result, err
 	}
 	if err := completeBackfill(ctx, state, relationshipProvenanceBackfillStateKey, relationshipProvenanceBackfillNeeded, result); err != nil {
+		return result, err
+	}
+	if err := completeBackfill(ctx, state, clockBackKey, clockBackNeeded, result); err != nil {
 		return result, err
 	}
 	if err := completeBackfill(ctx, state, commitLinksBackfillStateKey, commitLinksBackfillNeeded, result); err != nil {

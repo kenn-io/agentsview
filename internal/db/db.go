@@ -4283,6 +4283,17 @@ func (db *DB) RequeueAllArtifactExports(ctx context.Context) error {
 const syncMarkerSchemaSQL = `
 CREATE INDEX IF NOT EXISTS idx_sessions_sync_marker ON sessions(sync_marker);
 
+INSERT OR IGNORE INTO archive_metadata(key, value) VALUES ('mirror_clock_back_at', 'upgrade');
+DROP TRIGGER IF EXISTS trg_sessions_clock_back;
+CREATE TRIGGER trg_sessions_clock_back AFTER UPDATE OF sync_marker ON sessions
+WHEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') < (SELECT value FROM archive_metadata WHERE key = 'mirror_clock_high_water')
+BEGIN
+    INSERT INTO archive_metadata(key, value) VALUES ('mirror_clock_back_at', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+    INSERT INTO archive_metadata(key, value) VALUES ('mirror_clock_high_water', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+END;
+
 DROP TRIGGER IF EXISTS trg_sessions_sync_marker_insert;
 CREATE TRIGGER IF NOT EXISTS trg_sessions_sync_marker_insert
 AFTER INSERT ON sessions

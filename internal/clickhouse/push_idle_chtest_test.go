@@ -285,3 +285,88 @@ func TestSchemaWithPendingSnapshotRebuildIsNotRecorded(t *testing.T) {
 	assert.False(t, ok, "a pending rebuild leaves the schema unrecorded")
 	assert.False(t, s.schemaDone, "a pending rebuild leaves the Sync's memo unset")
 }
+
+func TestChangeTriggeredPushAfterClockBack(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	s := newTestSync(t, local, target, storage.PusherOptions{})
+	_, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	future := time.Now().UTC().Add(24 * time.Hour).Format("2006-01-02T15:04:05.000Z")
+	require.NoError(t, local.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE archive_metadata SET value = ? WHERE key = 'mirror_clock_high_water'`, future)
+		return err
+	}))
+	name := "renamed"
+	require.NoError(t, local.RenameSession(ctx, fixtureBetaID, &name))
+	_, err = local.SetSessionLabels(ctx, fixtureAlphaID, []string{"example"})
+	require.NoError(t, err)
+	appendMessage(t, local, fixtureChildID, "new message", "2026-01-10T00:30:00.000Z")
+	conn := chtest.Open(t, target.URL, target.Database)
+	require.NoError(t, writeMetadata(ctx, conn, map[string]string{s.archiveKey(lastPushCutoffKeyBase): time.Now().UTC().Add(time.Millisecond).Format("2006-01-02T15:04:05.000Z")}))
+	result, err := s.PushWithOptions(ctx, changeTriggered, nil)
+	require.NoError(t, err)
+	require.True(t, result.Full)
+	var count uint64
+	require.NoError(t, conn.QueryRowContext(ctx, `SELECT count() FROM sessions FINAL WHERE id = ? AND display_name = ?`, fixtureBetaID, name).Scan(&count))
+	assert.EqualValues(t, 1, count)
+	require.NoError(t, conn.QueryRowContext(ctx, `SELECT count() FROM sessions FINAL WHERE id = ? AND has(labels, ?)`, fixtureAlphaID, "example").Scan(&count))
+	assert.EqualValues(t, 1, count)
+	require.NoError(t, conn.QueryRowContext(ctx, `SELECT count() FROM messages FINAL WHERE session_id = ? AND content = ?`, fixtureChildID, "new message").Scan(&count))
+	assert.EqualValues(t, 1, count)
+	result, err = s.PushWithOptions(ctx, changeTriggered, nil)
+	require.NoError(t, err)
+	assert.False(t, result.Full)
+	assert.Zero(t, result.SessionsPushed)
+
+	require.NoError(t, writeMetadata(ctx, conn, map[string]string{s.archiveKey(clockBackSeenKeyBase): ""}))
+	result, err = s.PushWithOptions(ctx, changeTriggered, nil)
+	require.NoError(t, err)
+	assert.True(t, result.Full)
+	result, err = s.PushWithOptions(ctx, changeTriggered, nil)
+	require.NoError(t, err)
+	assert.False(t, result.Full)
+	assert.Zero(t, result.SessionsPushed)
+}
+
+func TestClockBackDuringPushIsRetried(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	s := newTestSync(t, local, target, storage.PusherOptions{})
+	_, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	future := time.Now().UTC().Add(24 * time.Hour).Format("2006-01-02T15:04:05.000Z")
+	old := time.Now().UTC().Add(-24 * time.Hour).Format("2006-01-02T15:04:05.000Z")
+	write := func(id, name string) error {
+		return local.Update(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE sessions SET display_name = ?, sync_marker = ? WHERE id = ?`, name, old, id)
+			return err
+		})
+	}
+	s.hooks = &pushHooks{
+		afterCutoff: func() error {
+			if err := local.Update(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `UPDATE archive_metadata SET value = ? WHERE key = 'mirror_clock_high_water'`, future)
+				return err
+			}); err != nil {
+				return err
+			}
+			return write(fixtureBetaID, "first edit")
+		},
+		beforeSessionRows: func([]db.Session) error {
+			s.hooks = nil
+			return write(fixtureAlphaID, "later edit")
+		},
+	}
+	_, err = s.Push(ctx, true, nil)
+	require.NoError(t, err)
+	result, err := s.PushWithOptions(ctx, changeTriggered, nil)
+	require.NoError(t, err)
+	assert.True(t, result.Full)
+	conn := chtest.Open(t, target.URL, target.Database)
+	var count uint64
+	require.NoError(t, conn.QueryRowContext(ctx, `SELECT count() FROM sessions FINAL WHERE id = ? AND display_name = ?`, fixtureAlphaID, "later edit").Scan(&count))
+	assert.EqualValues(t, 1, count)
+}

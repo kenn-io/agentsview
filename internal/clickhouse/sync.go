@@ -81,6 +81,8 @@ type Sync struct {
 // pushHooks exposes the push boundaries the consistency design depends on
 // so tests can prove the recovery path without a real crash.
 type pushHooks struct {
+	// afterCutoff runs before the push reads its remote metadata.
+	afterCutoff func() error
 	// beforeSessionRows runs after a batch's dependent rows are written and
 	// its stale rows deleted, before the session rows (and fingerprints)
 	// land.

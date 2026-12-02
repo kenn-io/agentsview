@@ -77,12 +77,24 @@ func (s *Sync) pushWithOptions(
 		onProgress(storage.PushProgress{Phase: "preparing"})
 	}
 	version := newPushVersion()
+	// An edit after this read must remain pending for the next push, even if
+	// it occurs before the cutoff and the current push lists only part of it.
+	clockBack, err := s.local.MirrorClockBackAt(ctx)
+	if err != nil {
+		return result, err
+	}
 	cutoff, err := s.local.MirrorPushCutoff(ctx)
 	if err != nil {
 		return result, err
 	}
+	if s.hooks != nil && s.hooks.afterCutoff != nil {
+		if err := s.hooks.afterCutoff(); err != nil {
+			return result, err
+		}
+	}
 
 	meta, err := readMetadata(ctx, conn,
+		s.archiveKey(clockBackSeenKeyBase),
 		s.archiveKey(lastPushCutoffKeyBase),
 		s.archiveKey(pushScopeKeyBase),
 		s.archiveKey(deletionRevisionKeyBase),
@@ -118,7 +130,7 @@ func (s *Sync) pushWithOptions(
 	if err != nil {
 		return result, fmt.Errorf("reading local deletion revision: %w", err)
 	}
-	unchanged, err := s.unchangedSinceLastPush(ctx, opts, meta, storedCutoff, storedScope, databaseID, localDeletion)
+	unchanged, err := s.unchangedSinceLastPush(ctx, opts, meta, storedCutoff, storedScope, databaseID, clockBack, localDeletion)
 	if err != nil {
 		return result, err
 	}
@@ -155,6 +167,9 @@ func (s *Sync) pushWithOptions(
 		return result, err
 	}
 	full, reason := s.decideFull(opts, storedCutoff, storedScope)
+	if !full && meta[s.archiveKey(clockBackSeenKeyBase)] != clockBack {
+		full, reason = true, "an edit was made while the clock was behind the last push"
+	}
 	if !full && meta[s.archiveKey(databaseIDKeyBase)] != databaseID {
 		full, reason = true, "archive was rebuilt"
 	}
@@ -435,6 +450,7 @@ func (s *Sync) pushWithOptions(
 			pushed[s.archiveKey(storedCountRepairKeyBase)] = ""
 		}
 		if full {
+			pushed[s.archiveKey(clockBackSeenKeyBase)] = clockBack
 			pushed[s.archiveKey(launcherRowsReadyKeyBase)] = cutoff
 			pushed[s.archiveKey(messageDialogueReadyKeyBase)] = cutoff
 			pushed[s.archiveKey(commitLinksReadyKeyBase)] = cutoff
@@ -503,7 +519,7 @@ func (s *Sync) pushWithOptions(
 // without SkipIfUnchanged, such as a watcher's interval push, does them.
 func (s *Sync) unchangedSinceLastPush(
 	ctx context.Context, opts storage.PushOptions, meta map[string]string,
-	storedCutoff, storedScope, databaseID string, localDeletion int64,
+	storedCutoff, storedScope, databaseID, clockBack string, localDeletion int64,
 ) (bool, error) {
 	if !opts.SkipIfUnchanged || opts.RewriteUnchanged ||
 		opts.FullVectors || len(opts.FullVectorSessions) > 0 {
@@ -520,7 +536,8 @@ func (s *Sync) unchangedSinceLastPush(
 			return false, nil
 		}
 	}
-	if meta[s.archiveKey(databaseIDKeyBase)] != databaseID ||
+	if meta[s.archiveKey(clockBackSeenKeyBase)] != clockBack ||
+		meta[s.archiveKey(databaseIDKeyBase)] != databaseID ||
 		meta[s.archiveKey(storedCountRepairKeyBase)] != "" ||
 		meta[s.archiveKey(fullPushRunKeyBase)] != "" ||
 		meta[s.archiveKey(deletionRevisionKeyBase)] != strconv.FormatInt(localDeletion, 10) {
