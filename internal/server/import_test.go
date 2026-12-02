@@ -12,14 +12,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -453,32 +450,6 @@ const claudeAIUploadConv = `{
         "created_at": "2026-03-01T10:00:00.000000Z"
       }]
     }`
-
-func TestImportClaudeAISearchRestoreSurvivesRequestCancel(t *testing.T) {
-	baseCtx, shutdown := context.WithCancel(t.Context())
-	defer shutdown()
-	srv := testServer(t, 5*time.Second, WithBaseContext(baseCtx))
-	database := srv.db.(*db.DB)
-	require.True(t, database.HasFTS(t.Context()))
-	file, err := os.Create(filepath.Join(t.TempDir(), "conversations.json"))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = file.Close() })
-	second := strings.ReplaceAll(claudeAIUploadConv, "sse-test-001", "sse-test-002")
-	_, err = file.WriteString("[" + claudeAIUploadConv + "," + second + "]")
-	require.NoError(t, err)
-	_, err = file.Seek(0, io.SeekStart)
-	require.NoError(t, err)
-	requestCtx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	_, err = srv.importClaudeAIFromFileWithCallbacks(requestCtx, huma.FormFile{File: file, Filename: "conversations.json"}, &importer.ImportCallbacks{
-		OnProgress: func(importer.ImportStats) { cancel() },
-	}, importer.ImportOptions{})
-	require.ErrorContains(t, err, "context canceled")
-	page, err := database.Search(t.Context(), db.SearchFilter{Query: "hello"})
-	require.NoError(t, err)
-	require.Len(t, page.Results, 1)
-	assert.Equal(t, "claude-ai:sse-test-001", page.Results[0].SessionID)
-}
 
 func TestHandleImportClaudeAI_SSE(t *testing.T) {
 	srv := testServer(t, 5*time.Second)

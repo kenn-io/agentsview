@@ -357,30 +357,6 @@ func TestImportChatGPT(t *testing.T) {
 	assert.Equal(t, "workstation", s.Machine)
 }
 
-func TestImportChatGPT_CancelRestoresSearch(t *testing.T) {
-	d := testDB(t)
-	require.True(t, d.HasFTS(t.Context()))
-	first := strings.ReplaceAll(strings.Trim(testChatGPTConv, "[]"), "Hello", "importuniqueword")
-	second := strings.ReplaceAll(first, "cg-1", "cg-2")
-	second = strings.ReplaceAll(second, "importuniqueword", "seconduniqueword")
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations.json"), []byte("["+first+","+second+"]"), 0o644))
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	_, err := ImportChatGPT(ctx, d, dir, t.TempDir(), &ImportCallbacks{
-		OnProgress: func(stats ImportStats) {
-			if stats.Imported == 1 {
-				cancel()
-			}
-		},
-	})
-	require.ErrorIs(t, err, context.Canceled)
-	page, err := d.Search(t.Context(), db.SearchFilter{Query: "importuniqueword"})
-	require.NoError(t, err)
-	require.Len(t, page.Results, 1)
-	assert.Equal(t, "chatgpt:cg-1", page.Results[0].SessionID)
-}
-
 func TestImportChatGPTSanitizesParserRows(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()

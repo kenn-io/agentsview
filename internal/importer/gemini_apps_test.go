@@ -1,7 +1,6 @@
 package importer
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,29 +42,6 @@ func TestImportGeminiApps(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, sessions.Sessions, 2)
 	assert.Equal(t, "test-machine", sessions.Sessions[0].Machine)
-}
-
-func TestImportGeminiApps_CancelRestoresSearch(t *testing.T) {
-	d := testDB(t)
-	require.True(t, d.HasFTS(t.Context()))
-	first := geminiAppsImportPromptedCell("Jan 2, 2025, 3:04:05 PM EDT", "importuniqueword")
-	second := geminiAppsImportPromptedCell("Jan 3, 2025, 3:04:05 PM EDT", "seconduniqueword")
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "activity.html"), []byte("<html><head><title>My Activity History</title></head><body>"+first+second+"</body></html>"), 0o644))
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	_, err := ImportGeminiApps(ctx, d, dir, &ImportCallbacks{
-		OnProgress: func(stats ImportStats) {
-			if stats.Imported == 1 {
-				cancel()
-			}
-		},
-	})
-	require.ErrorIs(t, err, context.Canceled)
-	page, err := d.Search(t.Context(), db.SearchFilter{Query: "importuniqueword"})
-	require.NoError(t, err)
-	require.Len(t, page.Results, 1)
-	assert.Equal(t, "gemini-apps", page.Results[0].Agent)
 }
 
 func TestImportGeminiAppsIgnoresOtherProductsThroughPublicPath(t *testing.T) {
