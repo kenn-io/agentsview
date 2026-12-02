@@ -74,6 +74,9 @@ func EnsureHostedTenant(ctx context.Context, database *sql.DB, schema, tenant st
 		if err = checkHostedCatalog(ctx, tx, schema, tenant); err != nil {
 			return err
 		}
+		if err = backfillHostedAutomationPG(ctx, tx); err != nil {
+			return err
+		}
 		if err = checkDataVersionCompat(ctx, tx); err != nil {
 			return err
 		}
@@ -111,6 +114,9 @@ func EnsureHostedTenant(ctx context.Context, database *sql.DB, schema, tenant st
 		return err
 	}
 	if err = createPartialIndexesPG(ctx, tx); err != nil {
+		return err
+	}
+	if err = backfillHostedAutomationPG(ctx, tx); err != nil {
 		return err
 	}
 

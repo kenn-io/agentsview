@@ -102,6 +102,10 @@ var dropUsageChangeJournalSQL = func() string {
 	return ddl.String()
 }()
 
+// The cleanup DDL is also used by pgtest-only regression tests. Keep a package
+// reference so builds without those tags retain the generated statement.
+var _ = dropUsageChangeJournalSQL
+
 // Journal installation is optional for both push and serve schema setup.
 // It reports false when setup failed and a later attempt may succeed.
 func ensureUsageChangeJournalPG(ctx context.Context, pg *sql.DB) (ok bool) {

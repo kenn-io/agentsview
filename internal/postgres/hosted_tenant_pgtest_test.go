@@ -26,7 +26,7 @@ type hostedFixture struct {
 	schema, role, tenant, dsn string
 }
 
-func newHostedFixture(t *testing.T, tenant string) hostedFixture {
+func newHostedFixture(t *testing.T, tenant string, beforeAdoption ...func(*sql.DB)) hostedFixture {
 	t.Helper()
 	// The first fixture in a test's database uses the copy of the tenant's
 	// template; later ones, such as one per subtest, get a new schema.
@@ -64,6 +64,9 @@ func newHostedFixture(t *testing.T, tenant string) hostedFixture {
 	runtime, err := OpenHosted(t.Context(), dsn, schema, tenant, false)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, runtime.Close()) })
+	for _, hook := range beforeAdoption {
+		hook(runtime)
+	}
 	return hostedFixture{admin, runtime, schema, role, tenant, dsn}
 }
 

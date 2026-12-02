@@ -337,6 +337,11 @@ func (s *RawProjectionStore) projectOnce(ctx context.Context, lease rawderive.Jo
 		if err != nil {
 			return err
 		}
+		if previous, promoting := promotions[group]; promoting {
+			if err = promoteRawMemberState(ctx, tx, previous, group, branchID); err != nil {
+				return err
+			}
+		}
 		if err = writeRawLinks(ctx, tx, branchID, prepared); err != nil {
 			return err
 		}
