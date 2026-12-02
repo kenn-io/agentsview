@@ -11296,12 +11296,10 @@ func (e *Engine) rejectSkipCacheWrites(ctx context.Context, writes []skipCacheWr
 	}
 }
 
-// markStaleFailedMemberWrite demotes the stored data version of an omnigent
-// session whose write failed. Shared-container members have no per-file mtime
-// to invalidate, so without the demotion a partial write (session row updated,
-// messages not) would compare as unchanged and never be repaired.
+// markStaleFailedMemberWrite makes failed member writes and forced Claude
+// replacements retry even when their session metadata was already saved.
 func (e *Engine) markStaleFailedMemberWrite(ctx context.Context, pw pendingWrite) {
-	if pw.sess.Agent != parser.AgentOmnigent || pw.sess.ID == "" {
+	if (pw.sess.Agent != parser.AgentOmnigent && !(pw.sess.Agent == parser.AgentClaude && pw.forceReplace)) || pw.sess.ID == "" {
 		return
 	}
 	// Sessions are stored under the remote-sync prefixed ID
