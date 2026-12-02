@@ -116,11 +116,15 @@ describe("AgentDirSettings", () => {
   });
 
   it("shows environment-set scan folders read-only", async () => {
-    settings.sessionProviders[0].scan_dirs_state = "env";
+    settings.sessionProviders[0]!.scan_dirs_state = "env";
     const component = mount(AgentDirSettings, { target: document.body });
     await tick();
     expect(document.body.textContent).toContain("Set by an environment variable.");
-    expect(document.body.querySelector(".provider-row .provider-scan")?.querySelector("input:not([role])")).toBeNull();
+    expect(
+      document.body
+        .querySelector(".provider-row .provider-scan")
+        ?.querySelector("input:not([role])"),
+    ).toBeNull();
     expect(document.body.textContent).not.toContain("Use defaults");
     await unmount(component);
   });
@@ -366,7 +370,11 @@ describe("AgentDirSettings", () => {
     const remove = document.body.querySelector<HTMLButtonElement>(
       'button[aria-label="Remove Claude Code scan folder /sessions/claude"]',
     )!;
-    const pointerDown = new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 });
+    const pointerDown = new MouseEvent("pointerdown", {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+    });
     if (remove.dispatchEvent(pointerDown)) remove.focus();
     remove.click();
     await tick();

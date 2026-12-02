@@ -68,7 +68,8 @@ describe("SyncSettings", () => {
 
   it("saves each row's choice as duration text", async () => {
     const save = vi.spyOn(settings, "save").mockImplementation(async (patch) => {
-      if (patch.background_sync_interval) settings.backgroundSyncInterval = patch.background_sync_interval;
+      if (patch.background_sync_interval)
+        settings.backgroundSyncInterval = patch.background_sync_interval;
       return true;
     });
     render(SyncSettings);
@@ -104,7 +105,11 @@ describe("SyncSettings", () => {
     render(SyncSettings);
 
     expect(options("When nobody is watching")).toEqual(["Same as open", "1 min", "10m0s"]);
-    expect(within(group("When nobody is watching")).getByRole("radio", { name: "10m0s" }).getAttribute("aria-checked")).toBe("true");
+    expect(
+      within(group("When nobody is watching"))
+        .getByRole("radio", { name: "10m0s" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
   });
 
   it("shows the server's reason under the row that failed", async () => {
