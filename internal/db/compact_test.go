@@ -915,6 +915,40 @@ func TestCompactRejectsCorruptIndex(t *testing.T) {
 	})
 }
 
+func TestCompactExpressionIndexUsesCoveringScan(t *testing.T) {
+	for _, setup := range []string{
+		`CREATE TABLE sample (_rowid_ TEXT, value TEXT); CREATE INDEX sample_idx ON sample(lower(value))`,
+		`CREATE TABLE sample (id TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID; CREATE INDEX sample_idx ON sample(lower(value))`,
+	} {
+		t.Run(setup, func(t *testing.T) {
+			conn, err := sql.Open(sqliteUsageDriverName, makeDSN(filepath.Join(t.TempDir(), "archive.db"), false))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, conn.Close()) })
+			_, err = conn.ExecContext(t.Context(), setup)
+			require.NoError(t, err)
+			rows, err := conn.QueryContext(t.Context(), archiveBtreeQuery)
+			require.NoError(t, err)
+			var cells string
+			for rows.Next() {
+				var typ, name, table, sqlText, columns string
+				var partial bool
+				require.NoError(t, rows.Scan(&typ, &name, &table, &sqlText, &partial, &columns))
+				if name == "sample_idx" {
+					cells = columns
+				}
+			}
+			require.NoError(t, rows.Err())
+			require.NoError(t, rows.Close())
+			require.NotEmpty(t, cells)
+			var id, parent, unused int
+			var detail string
+			err = conn.QueryRowContext(t.Context(), `EXPLAIN QUERY PLAN SELECT count(`+cells+`) FROM sample INDEXED BY sample_idx`).Scan(&id, &parent, &unused, &detail)
+			require.NoError(t, err)
+			require.Contains(t, detail, "USING COVERING INDEX sample_idx")
+		})
+	}
+}
+
 func TestCompactRejectsMalformedCell(t *testing.T) {
 	for _, tc := range []struct {
 		name, setup, root, count, read string
@@ -927,6 +961,15 @@ func TestCompactRejectsMalformedCell(t *testing.T) {
 			root:  "compact_branch_idx",
 			count: `SELECT count(*) FROM compact_branch INDEXED BY compact_branch_idx`,
 			read:  `SELECT id FROM compact_branch WHERE branch = 'aaa'`,
+		},
+		{
+			name: "expression index",
+			setup: `CREATE TABLE compact_expr (id INTEGER PRIMARY KEY, value TEXT);
+				CREATE INDEX compact_expr_idx ON compact_expr(lower(value));
+				INSERT INTO compact_expr(value) VALUES ('aaa'), ('bbb'), ('ccc')`,
+			root:  "compact_expr_idx",
+			count: `SELECT count(*) FROM compact_expr INDEXED BY compact_expr_idx`,
+			read:  `SELECT id FROM compact_expr WHERE lower(value) = 'aaa'`,
 		},
 		{
 			name: "rowid table",

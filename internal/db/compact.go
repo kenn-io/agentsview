@@ -1114,9 +1114,14 @@ const archiveBtreeQuery = `
 			SELECT m.type, m.name, m.tbl_name, COALESCE(m.sql, ''),
 				COALESCE((SELECT partial FROM pragma_index_list(m.tbl_name) WHERE name = m.name), 0),
 				COALESCE((SELECT group_concat('typeof("' || replace(c.name, '"', '""') || '")', '||')
-					FROM pragma_index_info(CASE WHEN m.type = 'index' THEN m.name ELSE
+					FROM pragma_index_xinfo(CASE WHEN m.type = 'index' THEN m.name ELSE
 						(SELECT l.name FROM pragma_index_list(m.tbl_name) l, pragma_table_list t
-						WHERE l.origin = 'pk' AND t.name = m.tbl_name AND t.wr) END) c),
+						WHERE l.origin = 'pk' AND t.name = m.tbl_name AND t.wr) END) c WHERE c.name IS NOT NULL),
+					(SELECT 'typeof("' || alias || '")' FROM
+						(SELECT '_rowid_' AS alias UNION ALL SELECT 'rowid' UNION ALL SELECT 'oid')
+					 WHERE m.type = 'index' AND NOT EXISTS
+						(SELECT 1 FROM pragma_table_xinfo(m.tbl_name) WHERE name = alias COLLATE NOCASE)
+					 LIMIT 1),
 					(SELECT group_concat('typeof("' || replace(c.name, '"', '""') || '")', '||')
 					 FROM pragma_table_xinfo(m.tbl_name) c WHERE c.hidden = 0), '*')
 			FROM sqlite_master m WHERE m.rootpage > 0`
