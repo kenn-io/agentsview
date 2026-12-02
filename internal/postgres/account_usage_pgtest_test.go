@@ -3,6 +3,7 @@
 package postgres
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -21,7 +22,7 @@ func TestAccountUsageAgentsPostgresParity(t *testing.T) {
 	local := testDB(t)
 	seedUsageParityFixture(t, local)
 	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{
-		{Agent: "grok", OccurredAt: "2026-08-13T00:30:00Z", InputTokens: 12 * billingScale, OutputTokens: 7 * billingScale, CacheReadTokens: 128 * billingScale, Charged: money.Money{Microdollars: 250_000}, DedupKey: "xai:paid"},
+		{Agent: "grok", OccurredAt: "2026-08-13T00:30:00Z", InputTokens: 12 * billingScale, OutputTokens: 7 * billingScale, CacheReadTokens: 128 * billingScale, Charged: money.Money{Microdollars: 250_000}, DedupKey: "xai:" + strings.Repeat("a", 60) + ":item"},
 		{Agent: "grok-bot", OccurredAt: "2026-08-12T13:00:00Z", InputTokens: 11 * billingScale, OutputTokens: 5 * billingScale, CacheWriteTokens: 32 * billingScale, CacheReadTokens: 64 * billingScale, DedupKey: "xai:free"},
 		{OccurredAt: "2026-08-12T13:00:00Z", Model: "model-priced", InputTokens: 9 * billingScale, OutputTokens: 3 * billingScale, DedupKey: "cursor:free"},
 		{OccurredAt: "2026-08-12T13:00:00Z", InputTokens: 2 * billingScale, OutputTokens: 1 * billingScale, Charged: money.Money{Microdollars: 30_000}, DedupKey: "cursor:paid"},
