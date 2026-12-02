@@ -7752,7 +7752,7 @@ func getOrCreateScopedDBDiscovery(groups *map[parser.AgentType]*scopedDBDiscover
 // current, reproducing the legacy *PendingSessionIDs behavior.
 func (e *Engine) syncProviderDBBacked(
 	ctx context.Context, agent parser.AgentType, scope *rootSyncScope,
-	flush func([]pendingWrite) bool, cached *scopedDBDiscovery,
+	flush func([]pendingWrite) bool, cached *scopedDBDiscovery, cachedFailures *int,
 ) (int, int, error) {
 	roots := make([]string, 0, len(e.sources().agentDirs[agent]))
 	for _, dir := range e.sources().agentDirs[agent] {
@@ -7861,6 +7861,7 @@ func (e *Engine) syncProviderDBBacked(
 			piebaldFailure, found = e.preparePiebaldFailure(ctx, source, e.forceParseBypassesCache(parser.DiscoveredFile{}))
 			if found {
 				if piebaldFailure.err != nil {
+					*cachedFailures++
 					return nil //nolint:nilerr // Skip the unchanged failure without promoting its source baseline.
 				}
 				piebaldRetry = piebaldFailure.retry
@@ -7884,6 +7885,7 @@ func (e *Engine) syncProviderDBBacked(
 		failureIdentity, failureIdentityOK := e.sourceFailureCacheIdentity(file, fingerprint)
 		if failureIdentityOK {
 			if _, cached := e.cachedSourceFailure(ctx, file, failureIdentity); cached {
+				*cachedFailures++
 				return nil
 			}
 		}
@@ -8094,7 +8096,7 @@ func (e *Engine) syncProviderDBBackedAgent(
 		return complete
 	}
 	discovered, sourceFailures, discoveryErr := e.syncProviderDBBacked(
-		ctx, agent, scope, flush, cached,
+		ctx, agent, scope, flush, cached, &stats.CachedFailures,
 	)
 	for range sourceFailures {
 		stats.recordProviderProcessingFailure()
@@ -8758,6 +8760,9 @@ func (e *Engine) collectAndBatchWithOptions(
 			}
 		}
 		if r.skip {
+			if r.cachedFailure {
+				stats.CachedFailures++
+			}
 			cwdChanged, err := e.reconcileSkippedSourceCwd(ctx, r)
 			if err != nil {
 				log.Printf("reconcile skipped source cwd: %v", err)

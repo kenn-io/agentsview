@@ -8766,6 +8766,9 @@ components:
           type: boolean
         anomalies:
           $ref: "#/components/schemas/SyncAnomalyStats"
+        cached_failures:
+          format: int64
+          type: integer
         changes_only:
           type: boolean
         cwd_updated:

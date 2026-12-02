@@ -204,7 +204,8 @@ func TestExportReportingCachedFailureKeepsArchiveStale(t *testing.T) {
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 	t.Setenv(syncWorkerChildEnvVar, "1")
 	piebaldRoot := t.TempDir()
-	cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), Host: "127.0.0.1", AgentDirs: map[parser.AgentType][]string{parser.AgentPiebald: {piebaldRoot}}}
+	geminiRoot := t.TempDir()
+	cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), Host: "127.0.0.1", AgentDirs: map[parser.AgentType][]string{parser.AgentPiebald: {piebaldRoot}, parser.AgentGemini: {geminiRoot}}}
 	database, lock := openTestWriteDB(t, cfg)
 	engine := agentsync.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
 	t.Cleanup(engine.Close)
@@ -237,6 +238,13 @@ func TestExportReportingCachedFailureKeepsArchiveStale(t *testing.T) {
 	assert.True(t, second.ProcessingComplete(), "the second pass skips the cached failure")
 	daemon.requireFullSyncs(t, 2)
 	requireReportingArchiveNotCurrent(t, dataDir, stdout, err)
+	for _, id := range []string{"one", "two", "three"} {
+		writeReportingGeminiSession(t, geminiRoot, id)
+	}
+	require.NoError(t, os.Remove(filepath.Join(piebaldRoot, parser.PiebaldDBFilename)))
+	stdout, err = exportReportingHour(t.Context())
+	require.NoError(t, err)
+	requireReportingInputTokens(t, stdout, 2100)
 }
 
 func TestExportReportingWaitsForStartingDaemon(t *testing.T) {
@@ -296,13 +304,14 @@ func TestExportReportingIncompatibleDaemon(t *testing.T) {
 		{"older API", runtimeAPIVersion, strconv.Itoa(daemonAPIVersion - 1), "restart the daemon"},
 		{"older data", runtimeDataVersion, strconv.Itoa(db.CurrentDataVersion() - 1), "restart the daemon"},
 		{"newer API", runtimeAPIVersion, strconv.Itoa(daemonAPIVersion + 1), staleClientUpgradeHint()},
+		{"newer data", runtimeDataVersion, strconv.Itoa(db.CurrentDataVersion() + 1), staleClientUpgradeHint()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := testDataDir(t)
 			writeLiveRuntime(t, dataDir, false, withRuntimeMetadata(tc.key, tc.value))
 			stdout, err := exportReportingHour(t.Context())
 			require.ErrorContains(t, err, tc.want)
-			assert.Empty(t, stdout)
+			requireReportingArchiveNotCurrent(t, dataDir, stdout, err)
 		})
 	}
 }

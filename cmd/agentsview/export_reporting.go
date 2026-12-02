@@ -304,13 +304,14 @@ func syncReportingArchive(ctx context.Context, cfg config.Config) error {
 	if rt == nil {
 		incompatible, err := findIncompatibleWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
 		if err != nil {
+			hint := "restart the daemon"
 			if daemonRuntimeAhead(incompatible) {
-				return errors.New(staleClientUpgradeHint())
-			}
-			if incompatible != nil && incompatible.API == daemonAPIVersion {
+				err = errors.New(staleClientUpgradeHint())
+				hint = "upgrade this agentsview install"
+			} else if incompatible != nil && incompatible.API == daemonAPIVersion {
 				err = fmt.Errorf("%w; restart the daemon after upgrading AgentsView", err)
 			}
-			return cliUnavailableError(fmt.Errorf("local archive %s is not current: %w", cfg.DBPath, err), "restart the daemon")
+			return cliUnavailableError(fmt.Errorf("local archive %s is not current: %w", cfg.DBPath, err), hint)
 		}
 		return cliUnavailableError(fmt.Errorf("local archive %s is not current: the daemon is unavailable", cfg.DBPath), "retry the export shortly")
 	}
@@ -319,7 +320,7 @@ func syncReportingArchive(ctx context.Context, cfg config.Config) error {
 	}
 	stats, err := runDaemonSync(ctx, transportFromRuntime(rt), cfg.AuthToken, false, false, nil)
 	if err == nil {
-		err = reportingSyncComplete(ctx, cfg, stats)
+		err = reportingSyncComplete(stats)
 	}
 	if err != nil {
 		return cliUnavailableError(fmt.Errorf("local archive %s is not current: %w", cfg.DBPath, err), "retry the export shortly")
@@ -329,20 +330,14 @@ func syncReportingArchive(ctx context.Context, cfg config.Config) error {
 
 // reportingSyncComplete rejects a pass that failed or that skipped a source whose
 // failed parse is cached, since the archive lacks that source's sessions.
-func reportingSyncComplete(ctx context.Context, cfg config.Config, stats sync.SyncStats) error {
+func reportingSyncComplete(stats sync.SyncStats) error {
 	if !stats.ProcessingComplete() {
 		return errors.New("daemon source sync did not finish successfully")
 	}
-	database, err := openExportReadOnlyDB(ctx, cfg)
-	if err != nil {
-		return err
+	if stats.CachedFailures > 0 {
+		return fmt.Errorf("%d source files failed to parse and were skipped", stats.CachedFailures)
 	}
-	defer database.Close()
-	failures, err := database.LoadSourceFailures(ctx)
-	if err == nil && len(failures) > 0 {
-		err = fmt.Errorf("%d source files failed to parse and were skipped", len(failures))
-	}
-	return err
+	return nil
 }
 
 func writeCanonicalReportingDocument(
