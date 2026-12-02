@@ -64,7 +64,6 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 				time.Sleep(testHTTPIdle / 4)
 			}
 		}))
-		server.EnableHTTP2 = true
 		server.StartTLS()
 		t.Cleanup(server.Close)
 		client := newHTTPClient(testHTTPIdle)                                                              //nolint:kennlint // deadlinetest: progress keeps the response read alive
@@ -110,4 +109,116 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		}
 		assert.EqualValues(t, 1, connections.Load())
 	})
+}
+
+func TestHTTPSourceHTTP2Only(t *testing.T) {
+	server := httptest.NewUnstartedServer(currentProtocolHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 2 {
+			http.Error(w, "HTTP/2 required", http.StatusHTTPVersionNotSupported)
+			return
+		}
+		_, _ = io.WriteString(w, `{}`)
+	})))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	client := newHTTPClient(testHTTPIdle)                                                              //nolint:kennlint // deadlinetest: the remote must use HTTP/2
+	client.Transport.(idleTransport).transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // httptest certificate
+	_, err := (HTTPSource{URL: server.URL, Client: client}).Targets(t.Context())
+	require.NoError(t, err)
+}
+
+func TestHTTP2IdleWhileOtherRequestMakesProgress(t *testing.T) {
+	started := make(chan struct{})
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/silent" {
+			close(started)
+			<-r.Context().Done()
+			return
+		}
+		for range 8 {
+			_, _ = w.Write([]byte("x"))
+			w.(http.Flusher).Flush()
+			time.Sleep(testHTTPIdle / 4)
+		}
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	client := newHTTPClient(testHTTPIdle)                                                              //nolint:kennlint // deadlinetest: one HTTP/2 request stalls while another streams
+	client.Transport.(idleTransport).transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // httptest certificate
+	result := make(chan error, 1)
+	go func() {
+		resp, err := client.Get(server.URL + "/silent")
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		result <- err
+	}()
+	<-started
+	resp, err := client.Get(server.URL + "/busy")
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, 2, resp.ProtoMajor)
+	_, err = io.Copy(io.Discard, resp.Body)
+	require.NoError(t, err)
+	err = <-result
+	var netErr net.Error
+	require.ErrorAs(t, err, &netErr)
+	require.True(t, netErr.Timeout())
+}
+
+func TestHTTP2IdleExcludesTimeBetweenReads(t *testing.T) {
+	resume := make(chan struct{})
+	resumed := false
+	defer func() {
+		if !resumed {
+			close(resume)
+		}
+	}()
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("a"))
+		w.(http.Flusher).Flush()
+		<-resume
+		_, _ = w.Write([]byte("b"))
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	client := newHTTPClient(testHTTPIdle)                                                              //nolint:kennlint // deadlinetest: the caller pauses between response reads
+	client.Transport.(idleTransport).transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // httptest certificate
+	resp, err := client.Get(server.URL)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, 2, resp.ProtoMajor)
+	first := make([]byte, 1)
+	_, err = io.ReadFull(resp.Body, first)
+	require.NoError(t, err)
+	time.Sleep(2 * testHTTPIdle)
+	close(resume)
+	resumed = true
+	rest, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, "ab", string(append(first, rest...)))
+}
+
+func TestHTTP2IdleBody(t *testing.T) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("a"))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	client := newHTTPClient(testHTTPIdle)                                                              //nolint:kennlint // deadlinetest: the HTTP/2 response body stalls
+	client.Transport.(idleTransport).transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // httptest certificate
+	resp, err := client.Get(server.URL)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, 2, resp.ProtoMajor)
+	_, err = io.ReadAll(resp.Body)
+	var netErr net.Error
+	require.ErrorAs(t, err, &netErr)
+	require.True(t, netErr.Timeout())
 }

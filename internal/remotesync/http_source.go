@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"strings"
+	"sync"
 	"time"
 
 	"go.kenn.io/agentsview/internal/apiclient"
@@ -33,9 +34,8 @@ const httpConnectTimeout = 10 * time.Second
 // allowing time for a remote to build its manifest or stage its snapshot.
 const httpIdleTimeout = 3 * time.Minute
 
-// defaultHTTPClient is shared so connections to a remote are reused. It sets
-// no overall timeout: archive responses can stream for hours. Only silence is
-// bounded, and ctx governs their lifetime.
+// defaultHTTPClient has no overall timeout: archive responses can stream for
+// hours. Only silence is bounded, and ctx governs their lifetime.
 var defaultHTTPClient = newHTTPClient(httpIdleTimeout)
 
 func newHTTPClient(idle time.Duration) *http.Client {
@@ -53,37 +53,99 @@ func newHTTPClient(idle time.Duration) *http.Client {
 	}
 	transport.Protocols = new(http.Protocols)
 	transport.Protocols.SetHTTP1(true)
-	return &http.Client{Transport: idleTransport{transport, idle}}
+	transport.Protocols.SetHTTP2(true)
+	return &http.Client{Transport: idleTransport{transport}}
 }
 
 type idleTransport struct {
 	transport *http.Transport
-	idle      time.Duration
 }
 
 func (t idleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	transport := t.transport
+	if req.URL.Scheme == "https" {
+		// HTTP/2 multiplexes requests, so give each HTTPS request its own
+		// transport and connection before applying a connection deadline.
+		transport = t.transport.Clone()
+		transport.DisableKeepAlives = true
+	}
+	var conn *idleConn
 	// A pooled connection may already have a pending read. Give each request
 	// a fresh wait once, without letting its upload extend that wait.
 	trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
-		conn := info.Conn
-		if tlsConn, ok := conn.(*tls.Conn); ok {
-			conn = tlsConn.NetConn()
+		c := info.Conn
+		for {
+			tlsConn, ok := c.(*tls.Conn)
+			if !ok {
+				break
+			}
+			c = tlsConn.NetConn()
 		}
-		_ = conn.SetReadDeadline(time.Now().Add(t.idle))
+		conn, _ = c.(*idleConn)
+		if conn != nil {
+			conn.setActive(true)
+		}
 	}}
-	return t.transport.RoundTrip(req.Clone(httptrace.WithClientTrace(req.Context(), trace)))
+	resp, err := transport.RoundTrip(req.Clone(httptrace.WithClientTrace(req.Context(), trace)))
+	if req.URL.Scheme == "https" {
+		if err != nil {
+			transport.CloseIdleConnections()
+			return nil, err
+		}
+		if conn == nil {
+			_ = resp.Body.Close()
+			transport.CloseIdleConnections()
+			return nil, fmt.Errorf("remote sync connection has no idle deadline")
+		}
+		conn.setActive(false)
+		resp.Body = &idleBody{ReadCloser: resp.Body, conn: conn, transport: transport}
+	}
+	return resp, err
 }
 
 type idleConn struct {
 	net.Conn
-	idle time.Duration
+	idle   time.Duration
+	mu     sync.Mutex
+	paused bool
 }
 
 func (c *idleConn) Read(p []byte) (int, error) {
-	if err := c.SetReadDeadline(time.Now().Add(c.idle)); err != nil {
-		return 0, err
+	c.mu.Lock()
+	if !c.paused {
+		_ = c.SetReadDeadline(time.Now().Add(c.idle))
 	}
+	c.mu.Unlock()
 	return c.Conn.Read(p)
+}
+
+func (c *idleConn) setActive(active bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.paused = !active
+	deadline := time.Time{}
+	if active {
+		deadline = time.Now().Add(c.idle)
+	}
+	_ = c.SetReadDeadline(deadline)
+}
+
+type idleBody struct {
+	io.ReadCloser
+	conn      *idleConn
+	transport *http.Transport
+}
+
+func (b *idleBody) Read(p []byte) (int, error) {
+	b.conn.setActive(true)
+	defer b.conn.setActive(false)
+	return b.ReadCloser.Read(p)
+}
+
+func (b *idleBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.transport.CloseIdleConnections()
+	return err
 }
 
 func (s HTTPSource) client() *http.Client {
