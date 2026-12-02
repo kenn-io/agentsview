@@ -48,6 +48,17 @@ func TestPendingLauncherReplay(t *testing.T) {
 	assert.ErrorIs(t, err, sql.ErrNoRows)
 }
 
+func TestPendingLauncherReplayLiteralDataDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "agents[work]")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	require.NoError(t, savePendingLaunch(dir, "codex:child", "claude:parent"))
+	require.NoError(t, launchParentJob(dir, database, nil, nil).Run(t.Context()))
+	link, err := database.GetSessionExternalParent(t.Context(), "codex:child")
+	require.NoError(t, err)
+	assert.Equal(t, "claude:parent", link.ParentSessionID)
+}
+
 func TestPendingLauncherEditCancels(t *testing.T) {
 	dir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))

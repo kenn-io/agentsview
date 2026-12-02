@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sessionwatch"
 )
 
@@ -57,6 +60,19 @@ func TestSessionParentAPI(t *testing.T) {
 	w = te.put(t, "/api/v1/sessions/manager/parent",
 		`{"parent_session_id":"worker"}`)
 	assertStatus(t, w, http.StatusBadRequest)
+}
+
+func TestSessionParentAPICancelsPendingLink(t *testing.T) {
+	te := setup(t)
+	path := service.PendingLauncherPath(filepath.Dir(te.db.Path()), "worker")
+	for _, body := range []string{`{}`, `{"parent_session_id":"manager"}`} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, []byte(`{}`), 0o600))
+		w := te.put(t, "/api/v1/sessions/worker/parent", body)
+		assertStatus(t, w, http.StatusOK)
+		_, err := os.Stat(path)
+		assert.ErrorIs(t, err, os.ErrNotExist)
+	}
 }
 
 func TestAnnotationFiltersHonorExplicitOneShotExclusion(t *testing.T) {

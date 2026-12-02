@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/service"
 )
 
 // registerSessionAnnotationRoutes owns caller-supplied session metadata:
@@ -67,16 +67,11 @@ func (s *Server) humaSetSessionParent(
 		return nil, err
 	}
 	engine := s.syncEngineForLocal(ctx, localDB)
-	var link db.SessionExternalParent
-	if strings.TrimSpace(in.Body.ParentSessionID) == "" {
-		link, err = engine.ClearSessionExternalParent(ctx, in.ID)
-	} else {
-		link, err = engine.SetSessionExternalParent(ctx, in.ID, in.Body.ParentSessionID)
-	}
+	link, err := service.NewDirectBackend(localDB, engine).(service.SessionAnnotator).SetSessionParent(ctx, in.ID, in.Body.ParentSessionID)
 	if err != nil {
 		return nil, sessionAnnotationError("set session parent", err)
 	}
-	return &jsonOutput[db.SessionExternalParent]{Body: link}, nil
+	return &jsonOutput[db.SessionExternalParent]{Body: *link}, nil
 }
 
 func sessionAnnotationError(op string, err error) error {

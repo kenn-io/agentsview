@@ -40,9 +40,22 @@ func savePendingLaunch(dataDir, child, parent string) error {
 
 func launchParentJob(dataDir string, database *db.DB, engine *sync.Engine, idle *server.IdleTracker) poller.Job {
 	return poller.Job{Name: "pending-launcher-links", Interval: time.Minute, RunAtStart: true, Run: func(ctx context.Context) error {
-		paths, err := filepath.Glob(filepath.Join(dataDir, "pending-launcher-links", "*.json"))
-		if err != nil || len(paths) == 0 {
+		dir := filepath.Join(dataDir, "pending-launcher-links")
+		entries, err := os.ReadDir(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
 			return err
+		}
+		var paths []string
+		for _, entry := range entries {
+			if strings.HasSuffix(entry.Name(), ".json") {
+				paths = append(paths, filepath.Join(dir, entry.Name()))
+			}
+		}
+		if len(paths) == 0 {
+			return nil
 		}
 		done, ok := idle.BeginWork()
 		if !ok {
