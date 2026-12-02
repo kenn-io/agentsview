@@ -1229,8 +1229,22 @@ func (db *DB) loadActivityReportUsageCandidatesFrom(
 		return nil, nil, nil, fmt.Errorf("loading pricing: %w", err)
 	}
 	rateResolver := export.NewPricingResolver(pricing)
+	candidates, err := db.queryActivityReportUsageCandidatesFrom(ctx, source, ids, lowerBound, upperBound, restrictToIDs)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return candidates, pricing, rateResolver, nil
+}
+
+func (db *DB) queryActivityReportUsageCandidatesFrom(
+	ctx context.Context,
+	source sessionExportQuerier,
+	ids []string,
+	lowerBound, upperBound string,
+	restrictToIDs bool,
+) ([]activityReportUsageCandidate, error) {
 	if len(ids) == 0 {
-		return []activityReportUsageCandidate{}, pricing, rateResolver, nil
+		return []activityReportUsageCandidate{}, nil
 	}
 
 	// One bound JSON array names the candidate sessions, so the statement
@@ -1242,7 +1256,7 @@ func (db *DB) loadActivityReportUsageCandidatesFrom(
 	// query instead of being round-tripped through Go.
 	encodedIDs, err := json.Marshal(ids)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf(
+		return nil, fmt.Errorf(
 			"encoding activity report session IDs: %w", err)
 	}
 	const candidateSessions = "(SELECT value FROM json_each(?))"
@@ -1272,7 +1286,7 @@ func (db *DB) loadActivityReportUsageCandidatesFrom(
 
 	rows, err := source.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("querying activity report usage: %w", err)
+		return nil, fmt.Errorf("querying activity report usage: %w", err)
 	}
 	defer rows.Close()
 
@@ -1280,7 +1294,7 @@ func (db *DB) loadActivityReportUsageCandidatesFrom(
 	for rows.Next() {
 		r, scanErr := scanDailyUsageRowWithMachine(rows, true)
 		if scanErr != nil {
-			return nil, nil, nil, fmt.Errorf(
+			return nil, fmt.Errorf(
 				"scanning activity report usage: %w", scanErr)
 		}
 		ord := int64(-1)
@@ -1296,9 +1310,9 @@ func (db *DB) loadActivityReportUsageCandidatesFrom(
 		})
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, nil, fmt.Errorf("iterating activity report usage: %w", err)
+		return nil, fmt.Errorf("iterating activity report usage: %w", err)
 	}
-	return candidates, pricing, rateResolver, nil
+	return candidates, nil
 }
 
 // sortActivityReportUsageCandidates sorts stably. Candidates are large, and

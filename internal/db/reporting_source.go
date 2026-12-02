@@ -202,7 +202,7 @@ func (db *DB) loadReportingExportSource(
 	}
 	var complete []activityReportUsageCandidate
 	if len(reportedIDs) > 0 {
-		complete, _, err = db.loadReportingUsageCandidates(ctx, tx, SortedKeys(reportedIDs), "", "")
+		complete, err = db.queryActivityReportUsageCandidatesFrom(ctx, tx, SortedKeys(reportedIDs), "", "", true)
 		if err != nil {
 			return source, err
 		}

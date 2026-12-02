@@ -457,3 +457,22 @@ func TestReportingSourceReportedSessionPartialDay(t *testing.T) {
 	assert.Empty(t, source.forDate(date, date.Add(12*time.Hour)).reportedUsage)
 	assert.Len(t, source.forDate(date, date.Add(15*time.Hour)).reportedUsage, 2)
 }
+
+func TestReportingFullHistoryCandidatesSkipPricingReload(t *testing.T) {
+	d := testDB(t)
+	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	insertSession(t, d, "reported", "project-a", func(s *Session) {
+		s.Agent = "copilot"
+		s.StartedAt = Ptr(start.Format(time.RFC3339))
+	})
+	cost := money.MustParseDollars("1")
+	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "reported", []UsageEvent{
+		{Source: "usage-record", Model: "model-a", InputTokens: 10, OccurredAt: start.Add(time.Hour).Format(time.RFC3339), DedupKey: "in-range"},
+		{Source: "shutdown", Model: "copilot", Cost: &cost, CostSource: CopilotReportedCostSource, OccurredAt: start.AddDate(0, 0, 30).Format(time.RFC3339), DedupKey: "total"},
+	}))
+	capture := &sessionExportQueryCapture{inner: d.getReader()}
+	candidates, err := d.queryActivityReportUsageCandidatesFrom(t.Context(), capture, []string{"reported"}, "", "", true)
+	require.NoError(t, err)
+	assert.Len(t, candidates, 2)
+	assert.Len(t, capture.queries, 1, "full-history candidates need one query and no pricing reload")
+}
