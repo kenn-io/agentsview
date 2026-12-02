@@ -3,7 +3,9 @@
 package clickhouse
 
 import (
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -150,4 +152,115 @@ func TestAccountUsageDuplicateCursorRowsCountOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got.Daily, 1)
 	assert.Equal(t, 5, got.Daily[0].InputTokens)
+}
+
+func TestAccountUsageRebuildResendsLateEvents(t *testing.T) {
+	for _, mode := range []string{"rebuild", "filtered", "retry", "upgrade watch"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			local := dbtest.OpenTestDB(t)
+			events := []db.CursorUsageEvent{
+				{OccurredAt: "2026-11-04T01:00:00Z", InputTokens: 5, DedupKey: "cursor:a"},
+				{Agent: "grok", OccurredAt: "2026-11-04T03:00:00Z", InputTokens: 7, DedupKey: "xai:c"},
+			}
+			require.NoError(t, local.InsertCursorUsageEvents(ctx, events))
+			dsn, database := chtest.FreshDatabase(t)
+			target := Target{URL: dsn, Database: database}
+			s := newTestSync(t, local, target, storage.PusherOptions{})
+			_, err := s.Push(ctx, false, nil)
+			require.NoError(t, err)
+			conn := chtest.Open(t, dsn, database)
+			key := s.archiveKey(cursorUsageMaxIDKeyBase)
+			old, err := readMetadata(ctx, conn, key)
+			require.NoError(t, err)
+			require.NoError(t, local.InsertCursorUsageEvents(ctx, []db.CursorUsageEvent{
+				{OccurredAt: "2026-11-04T02:00:00Z", InputTokens: 11, DedupKey: "cursor:b"},
+			}))
+			rebuilt := dbtest.OpenTestDB(t)
+			require.NoError(t, rebuilt.SetDatabaseIDForTest(ctx, "rebuilt-generation"))
+			require.NoError(t, rebuilt.CopySessionMetadataFrom(ctx, local.Path()))
+			rows, err := rebuilt.GetCursorUsageEvents(ctx, 0)
+			require.NoError(t, err)
+			require.Len(t, rows, 3)
+			assert.Equal(t, "cursor:b", rows[1].DedupKey)
+			assert.EqualValues(t, 2, rows[1].ID)
+			s = newTestSync(t, rebuilt, target, storage.PusherOptions{})
+			if mode == "filtered" {
+				filtered := newTestSync(t, rebuilt, target, storage.PusherOptions{Projects: []string{"project-a"}})
+				_, err = filtered.Push(ctx, false, nil)
+				require.NoError(t, err)
+			}
+			if mode == "upgrade watch" {
+				// Simulate a mirror that already missed the late event before upgrading.
+				_, err = s.Push(ctx, false, nil)
+				require.NoError(t, err)
+				_, err = conn.ExecContext(ctx, "ALTER TABLE cursor_usage_events DELETE WHERE dedup_key = 'cursor:b' SETTINGS mutations_sync = 2")
+				require.NoError(t, err)
+				require.NoError(t, writeMetadata(ctx, conn, map[string]string{key: "", s.archiveKey("agentsview_cursor_usage_max_id"): "2"}))
+				_, err = s.PushWithOptions(ctx, changeTriggered, nil)
+			} else {
+				_, err = s.Push(ctx, false, nil)
+			}
+			require.NoError(t, err)
+			if mode == "retry" {
+				require.NoError(t, writeMetadata(ctx, conn, old))
+				_, err = s.Push(ctx, false, nil)
+				require.NoError(t, err)
+			}
+			store, err := NewStore(ctx, target)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
+			filter := db.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC"}
+			want, err := rebuilt.GetDailyUsage(ctx, filter)
+			require.NoError(t, err)
+			got, err := store.GetDailyUsage(ctx, filter)
+			require.NoError(t, err)
+			got.Pricing = want.Pricing
+			assert.Equal(t, dailyUsageWire(t, want, true), dailyUsageWire(t, got, false))
+			if mode == "upgrade watch" {
+				start := time.Now()
+				_, err = s.PushWithOptions(ctx, changeTriggered, nil)
+				require.NoError(t, err)
+				assert.Zero(t, mirrorQueriesSince(t, conn, start, "query_kind != 'Select'"))
+			}
+		})
+	}
+}
+
+func TestAccountUsageRebuildRetriesInterruptedPush(t *testing.T) {
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	require.NoError(t, local.InsertCursorUsageEvents(ctx, []db.CursorUsageEvent{
+		{OccurredAt: "2026-11-04T03:00:00Z", InputTokens: 7, DedupKey: "cursor:c"},
+	}))
+	s := newTestSync(t, local, target, storage.PusherOptions{})
+	_, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.NoError(t, local.InsertCursorUsageEvents(ctx, []db.CursorUsageEvent{
+		{OccurredAt: "2026-11-04T02:00:00Z", InputTokens: 11, DedupKey: "cursor:b"},
+	}))
+	rebuilt := dbtest.OpenTestDB(t)
+	require.NoError(t, rebuilt.SetDatabaseIDForTest(ctx, "rebuilt-generation"))
+	require.NoError(t, local.CloseConnections(ctx))
+	_, err = rebuilt.CopyOrphanedDataFrom(ctx, local.Path())
+	require.NoError(t, err)
+	require.NoError(t, rebuilt.CopySessionMetadataFrom(ctx, local.Path()))
+	s = newTestSync(t, rebuilt, target, storage.PusherOptions{})
+	s.hooks = &pushHooks{beforeSessionRows: func([]db.Session) error { return errors.New("interrupted push") }}
+	result, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Positive(t, result.Errors)
+	s.hooks = nil
+	_, err = s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	store, err := NewStore(ctx, target)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	filter := db.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC"}
+	want, err := rebuilt.GetDailyUsage(ctx, filter)
+	require.NoError(t, err)
+	got, err := store.GetDailyUsage(ctx, filter)
+	require.NoError(t, err)
+	got.Pricing = want.Pricing
+	assert.Equal(t, dailyUsageWire(t, want, true), dailyUsageWire(t, got, false))
 }

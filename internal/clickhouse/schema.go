@@ -39,7 +39,7 @@ const (
 	identityRevisionKeyBase     = "agentsview_identity_revision"
 	mappingRevisionKeyBase      = "agentsview_mapping_revision"
 	curationFingerprintKeyBase  = "agentsview_curation_fingerprint"
-	cursorUsageMaxIDKeyBase     = "agentsview_cursor_usage_max_id"
+	cursorUsageMaxIDKeyBase     = "agentsview_cursor_usage_max_id_v2"
 	usageSnapshotReadyKeyBase   = "agentsview_usage_snapshot_ready"
 	commitLinksReadyKeyBase     = "agentsview_commit_links_ready_v3"
 	messageDialogueReadyKeyBase = "agentsview_message_dialogue_ready"

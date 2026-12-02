@@ -266,7 +266,7 @@ func (s *Sync) pushWithOptions(
 	if err := s.syncModelPricing(ctx); err != nil {
 		return result, err
 	}
-	if err := s.syncCursorUsageEvents(ctx); err != nil {
+	if err := s.syncCursorUsageEvents(ctx, databaseID); err != nil {
 		return result, err
 	}
 	// The run that wrote the record already priced the whole mirror. A push
@@ -546,7 +546,7 @@ func (s *Sync) unchangedSinceLastPush(
 		return false, nil
 	}
 	if !s.isFiltered() {
-		events, _, err := s.pendingCursorUsageEvents(ctx, meta[s.archiveKey(cursorUsageMaxIDKeyBase)])
+		events, _, err := s.pendingCursorUsageEvents(ctx, meta[s.archiveKey(cursorUsageMaxIDKeyBase)], databaseID)
 		if err != nil {
 			return false, err
 		}
