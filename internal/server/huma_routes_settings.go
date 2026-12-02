@@ -295,7 +295,11 @@ func validateScanDirs(ctx context.Context, previous map[parser.AgentType][]strin
 			if slices.Contains(previous[agent], root) {
 				continue
 			}
-			if err := check(ctx, root); err != nil {
+			err := check(ctx, root)
+			if err == nil {
+				err = parser.CheckScanRootKind(ctx, agent, root)
+			}
+			if err != nil {
 				return apiError(http.StatusBadRequest, fmt.Sprintf("cannot read scan folder %q: %v", root, err))
 			}
 		}
