@@ -342,10 +342,10 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 		}
 		if result.Session.ID == "" {
 			// The chat has nothing to import yet. Unless a reply is still being
-			// written, record freshness for what is stored so it is not fetched
-			// again until the list shows a change.
+			// written and the list time is readable, record freshness so it is not
+			// fetched again until the list shows a change.
 			s.stats.record(id, importSkipped, nil)
-			if pending {
+			if pending || chat.noListTime {
 				return nil
 			}
 			stored, err := s.store.GetSessionFull(ctx, id)
@@ -382,7 +382,7 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 					s.stats.Updated++
 				}
 				// The chat can change between list and detail; cache only what was imported.
-				if (chat.matches == nil || chat.matches(detail, result)) && !pending {
+				if !chat.noListTime && (chat.matches == nil || chat.matches(detail, result)) && !pending {
 					err = s.store.UpsertProviderStatHash(ctx, s.agent, id, chat.freshness(stored))
 				}
 			}

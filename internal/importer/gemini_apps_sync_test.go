@@ -742,11 +742,12 @@ func TestFetchGeminiConversationStopsOnEmptyPage(t *testing.T) {
 // cannot be read is fetched on every Sync, including after a reply finishes.
 func TestSyncGeminiUnreadableListTime(t *testing.T) {
 	for _, updated := range []struct {
-		name  string
-		value any
+		name   string
+		fields []any
 	}{
-		{name: "null", value: nil},
-		{name: "text", value: "yesterday"},
+		{name: "missing", fields: []any{geminiTestChat, "Trip plan"}},
+		{name: "null", fields: []any{geminiTestChat, "Trip plan", nil, nil, nil, nil}},
+		{name: "text", fields: []any{geminiTestChat, "Trip plan", nil, nil, nil, "yesterday"}},
 	} {
 		for _, tc := range []struct {
 			name         string
@@ -760,7 +761,7 @@ func TestSyncGeminiUnreadableListTime(t *testing.T) {
 				d := testDB(t)
 				fake := &geminiFake{t: t, pages: map[string][]byte{
 					geminiRequest(geminiListRequest, "", ""): geminiRPCBody(t, geminiListRPC, []any{nil, nil, []any{
-						[]any{geminiTestChat, "Trip plan", nil, nil, nil, updated.value},
+						updated.fields,
 					}}),
 				}}
 				fake.turns = []any{geminiSyncTurn("1", "Question", tc.reply, 1_790_000_000)}
@@ -774,6 +775,9 @@ func TestSyncGeminiUnreadableListTime(t *testing.T) {
 				assert.Zero(t, stats.Errors)
 				assert.Equal(t, 1, stats.Skipped)
 				assert.Equal(t, 2, fake.details)
+				_, fresh, err := d.GetProviderStatHash(t.Context(), geminiAppsPlatform().Agent, "gemini-apps:"+geminiTestChat)
+				require.NoError(t, err)
+				assert.False(t, fresh)
 				messages, err := d.GetAllMessages(t.Context(), "gemini-apps:"+geminiTestChat)
 				require.NoError(t, err)
 				assert.Equal(t, tc.wantMessages, messageContents(messages))

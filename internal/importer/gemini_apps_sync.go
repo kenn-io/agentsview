@@ -122,18 +122,22 @@ const (
 
 func geminiListEntry(raw jsontext.Value) (geminiChat, bool) {
 	var fields []jsontext.Value
-	if json.Unmarshal(raw, &fields) != nil || len(fields) <= geminiChatUpdated {
+	if json.Unmarshal(raw, &fields) != nil || len(fields) <= geminiChatID {
 		return geminiChat{}, false
 	}
 	var chat geminiChat
 	if json.Unmarshal(fields[geminiChatID], &chat.id) != nil || !parser.ValidGeminiAppsChatID(chat.id) {
 		return geminiChat{}, false
 	}
-	_ = json.Unmarshal(fields[geminiChatTitle], &chat.title)
+	if len(fields) > geminiChatTitle {
+		_ = json.Unmarshal(fields[geminiChatTitle], &chat.title)
+	}
 	// An unreadable update time leaves updatedAt zero instead of dropping the
 	// chat: Sync fetches it on every run.
-	if updatedAt, ok := parser.GeminiAppsTime(fields[geminiChatUpdated]); ok {
-		chat.updated, chat.updatedAt = fields[geminiChatUpdated], updatedAt
+	if len(fields) > geminiChatUpdated {
+		if updatedAt, ok := parser.GeminiAppsTime(fields[geminiChatUpdated]); ok {
+			chat.updated, chat.updatedAt = fields[geminiChatUpdated], updatedAt
+		}
 	}
 	return chat, true
 }
