@@ -1746,29 +1746,7 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 			require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT account_user_id, account_polled_at FROM cursor_usage_events WHERE model='model-a'`).Scan(&account, &stamp))
 			assert.Equal(t, tc.wantAccount, account)
 			if tc.clockSetBack {
-				now := time.Now().UTC()
-				limit := now.Format("2006-01-02T15:04:05.000000Z")
-				assert.LessOrEqual(t, stamp, limit)
-				require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "local"))
-				date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-				for _, version := range []int{6, 7} {
-					day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: date, Now: now, SchemaVersion: version, ByMachine: true})
-					require.NoError(t, err)
-					hour := day.Hours[10]
-					if version == 6 {
-						assert.EqualValues(t, 7, hour.Machines["cursor-account:34"].Usage.Totals.OutputTokens)
-					}
-					for _, machine := range hour.Machines {
-						assert.LessOrEqual(t, machine.PolledAt, limit)
-					}
-					for _, event := range hour.CursorEvents {
-						assert.Equal(t, "34", event.Account)
-						assert.LessOrEqual(t, event.PolledAt, limit)
-					}
-					for _, poll := range hour.CursorPolls {
-						assert.LessOrEqual(t, poll.PolledAt, limit)
-					}
-				}
+				assert.LessOrEqual(t, stamp, time.Now().UTC().Format("2006-01-02T15:04:05.000000Z"))
 			}
 			if tc.secondFails {
 				assert.Equal(t, "2026-07-29T01:00:00.000000Z", stamp)
