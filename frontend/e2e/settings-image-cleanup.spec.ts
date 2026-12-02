@@ -133,27 +133,14 @@ test.describe("Settings: Tool-result images", () => {
     expect(confirmedValue).toBe(true);
   });
 
-  test("move images, then compact the archive, with no terminal command", async ({ page }) => {
+  test("move images and compact the archive with responsive layout", async ({ page }, testInfo) => {
     const calls = await mockMoveAndCompactRoutes(page);
-    await openSettingsToolImages(page);
-    await chooseMove(page);
-
-    await page.getByRole("button", { name: "Preview" }).click();
-
-    await page.getByRole("button", { name: "Move images" }).click();
-    await expect.poll(() => calls.move).toEqual([{ project: "", before: "", confirmed: true }]);
-
-    await page.getByRole("button", { name: "Compact archive" }).click();
-    await expect.poll(() => calls.compact).toBe(1);
-  });
-
-  test("screenshots at 1280, 768, and 400 widths show no overflow", async ({ page }, testInfo) => {
-    await mockMoveAndCompactRoutes(page);
     await openSettingsToolImages(page);
     await chooseMove(page);
     await page.getByRole("button", { name: "Preview" }).click();
     await expect(page.getByText("my-project")).toBeVisible();
     await page.getByRole("button", { name: "Compact archive" }).click();
+    await expect.poll(() => calls.compact).toBe(1);
     await expect(page.getByText("Reclaimed 5 MB.")).toBeVisible();
 
     for (const width of [1280, 768, 400]) {
@@ -192,5 +179,8 @@ test.describe("Settings: Tool-result images", () => {
         path: testInfo.outputPath(`settings-image-cleanup-${width}.png`),
       });
     }
+
+    await page.getByRole("button", { name: "Move images" }).click();
+    await expect.poll(() => calls.move).toEqual([{ project: "", before: "", confirmed: true }]);
   });
 });
