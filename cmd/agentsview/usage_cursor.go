@@ -57,6 +57,30 @@ func newUsageCursorCommand() *cobra.Command {
 
 var cursorUsageNow = time.Now
 
+// applyCursorPending widens the window to a stored failed interval. A clock
+// correction must not exclude hours that were closed on the failed run.
+func applyCursorPending(pending string, start, end, closedThrough time.Time) (time.Time, time.Time, time.Time) {
+	parts := strings.Split(pending, ",")
+	if len(parts) != 2 {
+		return start, end, closedThrough
+	}
+	pendingStart, startErr := time.Parse(time.RFC3339Nano, parts[0])
+	pendingEnd, endErr := time.Parse(time.RFC3339Nano, parts[1])
+	if startErr != nil || endErr != nil {
+		return start, end, closedThrough
+	}
+	if pendingStart.Before(start) {
+		start = pendingStart
+	}
+	if pendingEnd.After(end) {
+		end = pendingEnd
+	}
+	if closed := pendingEnd.Add(time.Millisecond); closed.After(closedThrough) {
+		closedThrough = closed
+	}
+	return start, end, closedThrough
+}
+
 func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 	appCfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	if err != nil {
@@ -113,23 +137,7 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 		if err != nil {
 			return err
 		}
-		parts := strings.Split(pending, ",")
-		if len(parts) == 2 {
-			pendingStart, startErr := time.Parse(time.RFC3339Nano, parts[0])
-			pendingEnd, endErr := time.Parse(time.RFC3339Nano, parts[1])
-			if startErr == nil && endErr == nil {
-				if pendingStart.Before(start) {
-					start = pendingStart
-				}
-				if pendingEnd.After(end) {
-					end = pendingEnd
-				}
-				// A clock correction must not exclude hours that were closed on the failed run.
-				if pendingEnd.Add(time.Millisecond).After(closedThrough) {
-					closedThrough = pendingEnd.Add(time.Millisecond)
-				}
-			}
-		}
+		start, end, closedThrough = applyCursorPending(pending, start, end, closedThrough)
 	}
 
 	pageSize := cfg.PageSize
