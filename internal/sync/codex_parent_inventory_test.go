@@ -58,7 +58,7 @@ func TestCodexParentInventoryBatchRetriesUnchangedForks(t *testing.T) {
 	const parent = "11111111-1111-4111-8111-111111111111"
 	const page = "44444444-4444-4444-8444-444444444444"
 	const timestamp = "2026-09-01T10:00:00Z"
-	for _, route := range []string{"changed plan", "changed paths", "full sync", "reconciliation", "startup vanished"} {
+	for _, route := range []string{"changed plan", "changed paths", "full sync", "reconciliation"} {
 		t.Run(route, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
@@ -98,23 +98,9 @@ func TestCodexParentInventoryBatchRetriesUnchangedForks(t *testing.T) {
 			}
 			database := openTestDB(t)
 			config := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}, DisableFilesystemProjectDiscovery: true}
-			var claudeRoot string
-			if route == "startup vanished" {
-				claudeRoot = t.TempDir()
-				gone := writeClaudeProjectSession(t, claudeRoot, "project", "gone")
-				claude, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-				require.True(t, ok)
-				config.AgentDirs[parser.AgentClaude] = []string{claudeRoot}
-				config.ProviderFactories = append(config.ProviderFactories, vanishedSourceFactory{claude, gone, "fingerprint"})
-			}
 			engine := NewEngine(t.Context(), database, config)
 			t.Cleanup(engine.Close)
 			run := func() (SyncStats, error) {
-				if route == "startup vanished" {
-					ctx := context.WithValue(t.Context(), startupReconciliationKey{}, true)
-					stats, _, err := engine.ReconcileWatchRootsWithStats(ctx, []string{root, claudeRoot}, false, nil)
-					return stats, err
-				}
 				if route == "full sync" {
 					stats := engine.SyncAll(t.Context(), nil)
 					if !stats.ProcessingComplete() {

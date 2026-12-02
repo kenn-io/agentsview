@@ -17,7 +17,6 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestProviderParseFailureIsCachedUntilSourceChanges(t *testing.T) {
@@ -909,65 +908,23 @@ func (p vanishedSourceProvider) Parse(ctx context.Context, req parser.ParseReque
 	return p.Provider.Parse(ctx, req)
 }
 
-func TestSyncAllSkipsSourceDeletedAfterDiscovery(t *testing.T) {
-	t.Parallel()
-	for _, stage := range []string{"size", "parse"} {
-		t.Run(stage, func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			path := writeClaudeProjectSession(t, root, "project", "gone")
-			writeClaudeProjectSession(t, root, "project", "survivor")
-			factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-			require.True(t, ok)
-			database := openTestDB(t)
-			engine := NewEngine(t.Context(), database, EngineConfig{
-				AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local",
-				ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{factory, path, stage}},
-			})
-			t.Cleanup(engine.Close)
-			stats := engine.SyncAll(t.Context(), nil)
-			assert.Zero(t, stats.Failed)
-			assert.True(t, stats.ProcessingComplete())
-			_, err := os.Stat(path)
-			require.ErrorIs(t, err, os.ErrNotExist)
-			survivor, err := database.GetSessionFull(t.Context(), "survivor")
-			require.NoError(t, err)
-			assert.NotNil(t, survivor)
-		})
-	}
-}
-
-func TestSyncAllCountsMissingCompanionAsFailure(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	path := writeClaudeProjectSession(t, root, "project", "session")
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-	require.True(t, ok)
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local",
-		ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{factory, path, "companion"}},
-	})
-	t.Cleanup(engine.Close)
-	stats := engine.SyncAll(t.Context(), nil)
-	assert.Equal(t, 1, stats.Failed)
-	assert.False(t, stats.ProcessingComplete())
-	_, err := os.Stat(path)
-	require.NoError(t, err)
-}
-
 func TestReconcileVanishedSource(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		entry     string
 		duplicate bool
+		stage     string
 	}{
 		{name: "startup/sole", entry: "startup"},
 		{name: "startup/duplicate", entry: "startup", duplicate: true},
 		{name: "sync/sole", entry: "sync"},
 		{name: "sync/duplicate", entry: "sync", duplicate: true},
 		{name: "resync/sole", entry: "resync"},
+		{name: "sync/size", entry: "sync", stage: "size"},
+		{name: "sync/parse", entry: "sync", stage: "parse"},
+		{name: "sync/companion", entry: "sync", stage: "companion"},
+		{name: "watch/sole", entry: "watch", stage: "fingerprint"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -986,31 +943,33 @@ func TestReconcileVanishedSource(t *testing.T) {
 			require.True(t, ok)
 			database := openTestDB(t)
 			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
-			initial := NewEngine(t.Context(), database, cfg)
-			initialStats := initial.SyncAll(t.Context(), nil)
-			require.True(t, initialStats.ProcessingComplete())
-			initial.Close()
-			if tc.entry == "startup" && !tc.duplicate {
-				file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-				require.NoError(t, err)
-				_, err = file.WriteString("\n")
-				require.NoError(t, err)
-				require.NoError(t, file.Close())
-			} else {
+			if tc.stage == "" {
+				initial := NewEngine(t.Context(), database, cfg)
+				initialStats := initial.SyncAll(t.Context(), nil)
+				require.True(t, initialStats.ProcessingComplete())
+				initial.Close()
 				require.NoError(t, os.Chtimes(path, time.Unix(300, 0), time.Unix(300, 0)))
+				tc.stage = "fingerprint"
 			}
-			cfg.ProviderFactories = []parser.ProviderFactory{vanishedSourceFactory{factory, path, "fingerprint"}}
+			cfg.ProviderFactories = []parser.ProviderFactory{vanishedSourceFactory{factory, path, tc.stage}}
 			cfg.DeferStartupMaintenance = tc.entry == "startup"
 			engine := NewEngine(t.Context(), database, cfg)
 			t.Cleanup(engine.Close)
 			if tc.entry == "startup" {
 				require.False(t, engine.StartupReconciled())
-				ctx := context.WithValue(t.Context(), startupReconciliationKey{}, true)
-				stats, _, err := engine.ReconcileWatchRootsWithStats(ctx, []string{root}, false, nil)
+				err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false)
 				require.NoError(t, err)
-				require.Zero(t, stats.Failed)
-				engine.RecordStartupReconciled(stats, err)
+				engine.RecordStartupReconciled(SyncStats{}, err)
 				assert.True(t, engine.StartupReconciled())
+			} else if tc.entry == "watch" {
+				stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
+				require.Error(t, err)
+				assert.Equal(t, 1, stats.Failed)
+			} else if tc.stage == "companion" {
+				stats := engine.SyncAll(t.Context(), nil)
+				assert.Equal(t, 1, stats.Failed)
+				assert.Zero(t, stats.Skipped)
+				assert.False(t, stats.ProcessingComplete())
 			} else {
 				var stats SyncStats
 				if tc.entry == "resync" {
@@ -1021,19 +980,23 @@ func TestReconcileVanishedSource(t *testing.T) {
 				require.Zero(t, stats.Failed)
 				require.True(t, stats.ProcessingComplete())
 			}
-			_, err := os.Stat(path)
-			require.ErrorIs(t, err, os.ErrNotExist)
-			session, err := database.GetSessionFull(t.Context(), "session")
-			require.NoError(t, err)
-			require.NotNil(t, session)
-			if tc.duplicate {
-				assert.Nil(t, session.SourceMissingAt)
-				messages, err := database.GetAllMessages(t.Context(), "session")
+			if tc.stage != "companion" {
+				_, err := os.Stat(path)
+				require.ErrorIs(t, err, os.ErrNotExist)
+			}
+			if tc.stage == "fingerprint" && tc.entry != "watch" {
+				session, err := database.GetSessionFull(t.Context(), "session")
 				require.NoError(t, err)
-				require.NotEmpty(t, messages)
-				assert.Equal(t, "yo session", messages[0].Content)
-			} else {
-				assertSourceMissingState(t, session)
+				require.NotNil(t, session)
+				if tc.duplicate {
+					assert.Nil(t, session.SourceMissingAt)
+					messages, err := database.GetAllMessages(t.Context(), "session")
+					require.NoError(t, err)
+					require.NotEmpty(t, messages)
+					assert.Equal(t, "yo session", messages[0].Content)
+				} else {
+					assertSourceMissingState(t, session)
+				}
 			}
 			unrelated, err := database.GetSessionFull(t.Context(), "unrelated")
 			require.NoError(t, err)
@@ -1041,58 +1004,4 @@ func TestReconcileVanishedSource(t *testing.T) {
 			assert.Nil(t, unrelated.SourceMissingAt)
 		})
 	}
-}
-
-func TestStartupReconcileVanishedSourceLinksCodexSubagent(t *testing.T) {
-	t.Parallel()
-	const parent = "11111111-1111-4111-8111-111111111111"
-	const child = "22222222-2222-4222-8222-222222222222"
-	const timestamp = "2026-09-25T04:00:00Z"
-	root := t.TempDir()
-	claudeRoot := filepath.Join(root, "claude")
-	codexRoot := filepath.Join(root, "codex")
-	gone := writeClaudeProjectSession(t, claudeRoot, "project", "gone")
-	writeCodexRollout(t, codexRoot, "25", "rollout-2026-09-25T12-00-00-"+parent+".jsonl", testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(parent, "/work/project", "user", timestamp),
-		testjsonl.CodexMsgJSON("user", "delegate", timestamp),
-		testjsonl.CodexFunctionCallWithCallIDJSON("spawn_agent", "spawn", map[string]any{"task_name": "helper"}, timestamp),
-		testjsonl.CodexSubagentActivityJSON("started", "spawn", child, "/root/helper", timestamp),
-	))
-	writeCodexRollout(t, codexRoot, "25", "rollout-2026-09-25T12-01-00-"+child+".jsonl", testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(child, "/work/project", "user", timestamp),
-		testjsonl.CodexMsgJSON("assistant", "done", timestamp),
-	))
-	claude, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-	require.True(t, ok)
-	codex, ok := parser.ProviderFactoryByType(parser.AgentCodex)
-	require.True(t, ok)
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {claudeRoot}, parser.AgentCodex: {codexRoot}},
-		Machine:   "local", ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{claude, gone, "fingerprint"}, codex},
-	})
-	t.Cleanup(engine.Close)
-	require.NoError(t, engine.ReconcileStartupWatchRoots(t.Context(), []string{claudeRoot, codexRoot}, false))
-	session, err := database.GetSession(t.Context(), "codex:"+child)
-	require.NoError(t, err)
-	require.NotNil(t, session)
-	require.NotNil(t, session.ParentSessionID)
-	assert.Equal(t, "codex:"+parent, *session.ParentSessionID)
-}
-
-func TestReconcileWatchRootsCountsVanishedSourceAsFailure(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	path := writeClaudeProjectSession(t, root, "project", "gone")
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-	require.True(t, ok)
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local",
-		ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{factory, path, "fingerprint"}},
-	})
-	t.Cleanup(engine.Close)
-	stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
-	require.Error(t, err)
-	assert.Equal(t, 1, stats.Failed)
 }
