@@ -384,7 +384,7 @@ func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
 		}
 		return nil, failure
 	})
-	assert.ErrorContains(t, err, "250 branches wait for a link, 250 have failed a lookup")
+	require.ErrorContains(t, err, "250 branches wait for a link, 250 have failed a lookup")
 	if assert.GreaterOrEqual(t, len(seen), 2) {
 		assert.Equal(t, "new", seen[1])
 	}
