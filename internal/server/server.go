@@ -1064,11 +1064,16 @@ func archiveFreshnessExempt(r *http.Request) bool {
 }
 
 func archiveSessionRead(r *http.Request) bool {
-	return r.Method == http.MethodGet && (r.URL.Path == "/api/v1/session-ids/resolve" || r.URL.Path == "/api/v1/sessions" || strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") || r.URL.Path == "/api/v1/search" || strings.HasPrefix(r.URL.Path, "/api/v1/search/"))
+	return r.Method == http.MethodGet && (r.URL.Path == "/api/v1/recent-edits" || r.URL.Path == "/api/v1/session-ids/resolve" || r.URL.Path == "/api/v1/sessions" || strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") || r.URL.Path == "/api/v1/search" || strings.HasPrefix(r.URL.Path, "/api/v1/search/"))
+}
+
+// CollectionOff reports whether a writable local archive has no collector.
+func CollectionOff(noSync, readOnly bool) bool {
+	return noSync && !readOnly
 }
 
 func (s *Server) collectionOff() bool {
-	return s.db != nil && !s.db.ReadOnly() && s.cfg.NoSync
+	return s.db != nil && CollectionOff(s.cfg.NoSync, s.db.ReadOnly())
 }
 
 func (s *Server) archiveStaleMiddleware(next http.Handler) http.Handler {

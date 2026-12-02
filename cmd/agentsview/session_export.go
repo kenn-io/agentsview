@@ -55,7 +55,9 @@ func newSessionExportCommand() *cobra.Command {
 			if cfg.ArchiveContent.UsageOnly() {
 				return errors.New("session export is unavailable with archive_content=usage")
 			}
-			rt, incompatible := findDaemonRuntime(cmd.Context(), cfg.DataDir, true, cfg.AuthToken)
+			// Deployment auth is only needed for the optional daemon probe.
+			_ = cfg.ApplyDeploymentAuthToken()
+			rt, incompatible := findDaemonRuntime(cmd.Context(), cfg.DataDir, true, true, cfg.AuthToken)
 			if incompatible != nil && !incompatible.ReadOnly && incompatible.API > daemonAPIVersion {
 				return daemonRuntimeCompatibilityError(incompatible)
 			}

@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -1057,4 +1058,56 @@ func TestSessionExportRejectsNewerStartupFallback(t *testing.T) {
 	err = executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr)
 	require.ErrorContains(t, err, "daemon API version")
 	assert.Empty(t, stdout.String())
+}
+
+func TestSessionExportCollectionOffWithDeploymentTokenFile(t *testing.T) {
+	_, dataDir := isolateServeTestHome(t)
+	source := filepath.Join(t.TempDir(), "session.jsonl")
+	require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
+	seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(tokenFile, []byte("test-token\n"), 0o600))
+	t.Setenv("AGENTSVIEW_MODE", "serve")
+	t.Setenv("AGENTSVIEW_AUTH_TOKEN_FILE", tokenFile)
+	t.Setenv("AGENTSVIEW_HOST", "")
+	t.Setenv("AGENTSVIEW_REQUIRE_AUTH", "invalid")
+	ping := daemon.NewPingHandler(daemon.PingHandlerOptions{Service: daemonService, Version: "test"})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		ping.ServeHTTP(w, r)
+	}))
+	t.Cleanup(ts.Close)
+	ep := serverEndpoint(t, ts)
+	writeRuntimeRecordFixture(t, dataDir, daemonRuntimeRecord(ep.Host, ep.Port, withRuntimeNoSync(true)))
+	var stdout, stderr bytes.Buffer
+	require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr))
+	assert.Contains(t, stderr.String(), "Warning: "+apiclient.NotCollectingWarning)
+}
+
+func TestSessionExportSkipsReadOnlyDaemonProbes(t *testing.T) {
+	_, dataDir := isolateServeTestHome(t)
+	source := filepath.Join(t.TempDir(), "session.jsonl")
+	require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
+	seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
+	writable := newPingDaemon(t)
+	mirror, pinged := newPingDaemonWithProbeSignal(t)
+	writeRecord := daemonRuntimeRecord(writable.Host, writable.Port, withRuntimeNoSync(true))
+	readRecord := daemonRuntimeRecord(mirror.Host, mirror.Port)
+	readRecord.Metadata[runtimeReadOnly] = "true"
+	previous := listDaemonRuntimeRecords
+	listDaemonRuntimeRecords = func(daemonRuntimeStore) ([]daemon.RuntimeRecord, error) {
+		return []daemon.RuntimeRecord{readRecord, writeRecord}, nil
+	}
+	t.Cleanup(func() { listDaemonRuntimeRecords = previous })
+	var stdout, stderr bytes.Buffer
+	require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr))
+	assert.Contains(t, stderr.String(), apiclient.NotCollectingWarning)
+	select {
+	case <-pinged:
+		t.Error("export probed a read-only daemon")
+	default:
+	}
 }
