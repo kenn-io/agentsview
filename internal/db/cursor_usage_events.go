@@ -125,6 +125,7 @@ func (db *DB) CursorAccountHours(ctx context.Context, start, end time.Time) ([]C
 
 const (
 	cursorPollLayout                  = "2006-01-02T15:04:05.000000Z"
+	cursorAccountClearHourQuery       = `UPDATE cursor_usage_events SET account_user_id='', account_polled_at='' WHERE account_user_id=? AND ` + reportingCursorHour + `=? AND account_polled_at=?`
 	cursorAccountPreviousPollQuery    = `INSERT INTO cursor_account_polls(account_user_id,hour_start,polled_at) SELECT account_user_id, ` + reportingCursorHour + `, ? FROM cursor_usage_events WHERE account_user_id != '' AND account_user_id != ? AND dedup_key != '' AND dedup_key IN (SELECT value FROM json_each(?)) ON CONFLICT(account_user_id,hour_start) DO UPDATE SET polled_at = excluded.polled_at`
 	cursorAccountAssignQuery          = `UPDATE cursor_usage_events SET account_user_id = ?, account_polled_at = ? WHERE dedup_key != '' AND dedup_key IN (SELECT value FROM json_each(?))`
 	cursorAccountRepairSnapshotsQuery = `UPDATE cursor_usage_events AS event SET account_user_id='', account_polled_at='' WHERE account_polled_at > ?1 AND account_polled_at != (SELECT polled_at FROM cursor_account_polls WHERE account_user_id=event.account_user_id AND hour_start=` + reportingCursorHour + `)`
@@ -136,9 +137,9 @@ const (
 func (db *DB) RecordCursorAccountPoll(ctx context.Context, assignments map[string][]string, polledAt time.Time, hours []CursorAccountHour) error {
 	stamp := polledAt.UTC().Format(cursorPollLayout)
 	return db.Update(ctx, func(tx *sql.Tx) error {
-		// A covered hour replaces earlier snapshots, including equal-stamped ones.
+		// Clear equal-stamped rows; the later snapshot repair clears future-stamped rows.
 		for _, hour := range hours {
-			if _, err := tx.ExecContext(ctx, `UPDATE cursor_usage_events SET account_user_id='', account_polled_at='' WHERE account_user_id=? AND `+reportingCursorHour+`=? AND account_polled_at>=?`, hour.UserID, hour.Start.Unix(), stamp); err != nil {
+			if _, err := tx.ExecContext(ctx, cursorAccountClearHourQuery, hour.UserID, hour.Start.Unix(), stamp); err != nil {
 				return fmt.Errorf("clearing previous Cursor snapshot: %w", err)
 			}
 		}

@@ -113,16 +113,16 @@ Schema 6 reports matched Cursor usage under `cursor-account:<user_id>` and sets
 `polled_at` to the completion time of the unfiltered event fetch. If the machine
 clock moves backward, future poll stamps are lowered to the correction time, or
 to the hour end for an open hour. Superseded snapshots return to archive
-billing. Adjusted stamps no longer record the original fetch completion time.
-An unfiltered sync lists the team roster and fetches usage for each member, which adds
-requests for each roster page and member. A member's account receives only the
-events returned by that member's fetch for a fully closed hour. Filtered syncs
-do not establish account coverage, and events without a match from an unfiltered
-sync remain under archive billing. Each account-hour holds only the rows from
-that archive's newest poll for the user and UTC hour, while rows from an older
-poll stay under archive billing. If a completed poll is empty, it replaces a
-previously covered account-hour with zero usage. Project-key exports omit
-account parts.
+billing. Adjusted stamps no longer record the original fetch completion time. An
+unfiltered sync lists the team roster and fetches usage for each member, which
+adds requests for each roster page and member. A member's account receives only
+the events returned by that member's fetch for a fully closed hour. Filtered
+syncs do not establish account coverage, and events without a match from an
+unfiltered sync remain under archive billing. Each account-hour holds only the
+rows from that archive's newest poll for the user and UTC hour, while rows from
+an older poll stay under archive billing. If a completed poll is empty, it
+replaces a previously covered account-hour with zero usage. Project-key exports
+omit account parts.
 
 Events already in your archive stay under archive billing until an unfiltered
 sync matches them. The first export of an older archive adds empty account

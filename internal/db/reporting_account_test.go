@@ -43,6 +43,12 @@ func TestCursorAccountPollStampIndexesOnOpen(t *testing.T) {
 	}
 }
 
+func TestCursorAccountClearHourUsesStampEquality(t *testing.T) {
+	d := testDB(t)
+	plan := strings.Join(explainQueryPlan(t, d, cursorAccountClearHourQuery, "12", 0, "stamp"), "\n")
+	assert.Contains(t, plan, "idx_cursor_usage_events_polled_at (account_polled_at=?)")
+}
+
 func TestCursorAccountPollStatementsUseDedupIndex(t *testing.T) {
 	d := testDB(t)
 	for _, tc := range []struct {
@@ -408,7 +414,7 @@ func TestCursorAccountRefreshAfterClockSetBack(t *testing.T) {
 				require.NoError(t, err)
 				hour := day.Hours[tc.wantHour]
 				if version == 6 {
-					assert.EqualValues(t, tc.wantTokens, hour.Machines["cursor-account:"+tc.wantAccount].Usage.Totals.OutputTokens)
+					assert.Equal(t, tc.wantTokens, hour.Machines["cursor-account:"+tc.wantAccount].Usage.Totals.OutputTokens)
 					if tc.name == "reassignment and covered hour" {
 						assert.Zero(t, hour.Machines["cursor-account:12"].Usage.Totals.OutputTokens)
 					}
