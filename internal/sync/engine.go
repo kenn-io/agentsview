@@ -13105,7 +13105,7 @@ func (e *Engine) findProviderSourceFile(
 	if excluded, err := e.checkSourceExcludedCheap(ctx, file); excluded || err != nil {
 		return file.Path
 	}
-	if excluded, err := e.checkLookupSourceExcludedContent(ctx, file, provider); excluded || err != nil {
+	if excluded, err := e.checkLookupSourceExcludedContent(ctx, file); excluded || err != nil {
 		return file.Path
 	}
 	// A fork session ID (Piebald piebald:<chat>-<row>) resolves to its base
@@ -13168,7 +13168,7 @@ func (e *Engine) providerSessionSourceAllowed(
 	if excluded, err := e.checkSourceExcludedCheap(ctx, file); excluded || err != nil {
 		return nil, parser.SourceRef{}, false
 	}
-	if excluded, err := e.checkLookupSourceExcludedContent(ctx, file, provider); excluded || err != nil {
+	if excluded, err := e.checkLookupSourceExcludedContent(ctx, file); excluded || err != nil {
 		return nil, parser.SourceRef{}, false
 	}
 	return provider, source, true
@@ -13320,10 +13320,13 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 	if storedPath != "" && e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: def.Type, Path: storedPath}) {
 		return 0
 	}
+	checkedSourcePath := ""
 	if len(e.excludeSourcePatterns) > 0 && e.isProviderAuthoritative(def.Type) {
-		if _, _, allowed := e.providerSessionSourceAllowed(ctx, def, sessionID, rawSessionID, storedPath); !allowed {
+		_, source, allowed := e.providerSessionSourceAllowed(ctx, def, sessionID, rawSessionID, storedPath)
+		if !allowed {
 			return 0
 		}
+		checkedSourcePath = providerDiscoveredPath(source)
 	}
 	if !def.FileBased {
 		// Crush, Forge, Piebald, Warp, and ZCode are DB-backed providers:
@@ -13338,7 +13341,10 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		return 0
 	}
 
-	path := e.FindSourceFile(ctx, sessionID)
+	path := checkedSourcePath
+	if path == "" {
+		path = e.FindSourceFile(ctx, sessionID)
+	}
 	if path == "" {
 		return 0
 	}

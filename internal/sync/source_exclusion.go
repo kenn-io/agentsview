@@ -158,19 +158,13 @@ func (e *Engine) checkSourceExcludedContent(ctx context.Context, file parser.Dis
 	})
 }
 
-func (e *Engine) checkLookupSourceExcludedContent(ctx context.Context, file parser.DiscoveredFile, provider parser.Provider) (bool, error) {
+func (e *Engine) checkLookupSourceExcludedContent(ctx context.Context, file parser.DiscoveredFile) (bool, error) {
 	if len(e.excludeSourcePatterns) == 0 {
 		return false, nil
 	}
 	state, _, ok := e.openCodeStorageSessionGateState(file)
 	if ok && e.openCodeStorageSessionFresh(file.Path, state) {
 		return false, nil
-	}
-	if file.ProviderSource != nil {
-		capture, mtime, fresh, eligible := e.verifiedProviderSourceState(ctx, provider, *file.ProviderSource, file)
-		if eligible && fresh && e.verifiedProviderSourceFreshInDB(ctx, capture.key.agent, *file.ProviderSource, capture.signature.size, mtime) {
-			return false, nil
-		}
 	}
 	return e.checkSourceExcludedContent(ctx, file)
 }
