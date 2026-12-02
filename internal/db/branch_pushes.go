@@ -176,9 +176,8 @@ func (d *DB) ResolveBranchPushes(ctx context.Context, lookup BranchPushLookup) (
 	if err := func() error {
 		rows, err := d.getReader().QueryContext(ctx, `SELECT repo,branch FROM branch_pushes WHERE pr_links IS NULL GROUP BY repo,branch
 ORDER BY MIN(attempted_at)='' OR ROW_NUMBER() OVER (PARTITION BY MIN(attempted_at)=''
-    ORDER BY MIN(julianday(NULLIF(attempted_at,''))),repo,branch)>1,
-  MIN(attempted_at)<>'',
-  CASE WHEN MIN(attempted_at)<>'' THEN MIN(julianday(NULLIF(attempted_at,''))) END,
+    ORDER BY MIN(julianday(attempted_at)),repo,branch)>1,
+  CASE WHEN MIN(attempted_at)<>'' THEN MIN(julianday(attempted_at)) END,
   MIN(CASE WHEN attempted_at='' THEN julianday(call_at) END),repo,branch LIMIT 100`)
 		if err != nil {
 			return err
