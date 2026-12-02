@@ -160,7 +160,6 @@ type Server struct {
 	insightLogDrainTimeout    time.Duration
 	insightLogStopWaitTimeout time.Duration
 	httpReadTimeout           time.Duration
-	remoteSyncBodyIdle        time.Duration
 
 	// handlerDelay is injected before each timeout-wrapped
 	// handler, used only by tests to guarantee handlers
@@ -327,7 +326,6 @@ func New(
 		insightLogDrainTimeout:    defaultInsightLogDrainTimeout,
 		insightLogStopWaitTimeout: defaultInsightLogStopWaitTimeout,
 		httpReadTimeout:           defaultHTTPReadTimeout,
-		remoteSyncBodyIdle:        3 * time.Minute,
 		ensurePricing:             pricingrefresh.EnsureCurrent,
 		spaFS:                     dist,
 		spaHandler:                http.FileServerFS(dist),

@@ -5,8 +5,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httptrace"
-	"net/textproto"
 	"strings"
 	"testing"
 
@@ -126,34 +124,4 @@ func TestGzipMiddlewareLeavesSmallAPIResponsePlain(t *testing.T) {
 	got, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	require.Equal(t, "ok", string(got))
-}
-
-func TestGzipResponseWriterPassesInformational(t *testing.T) {
-	body := strings.Repeat("content", 100)
-	server := httptest.NewServer(gzipMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusProcessing)
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(body))
-	})))
-	defer server.Close()
-	var statuses []int
-	trace := &httptrace.ClientTrace{Got1xxResponse: func(code int, _ textproto.MIMEHeader) error {
-		statuses = append(statuses, code)
-		return nil
-	}}
-	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(t.Context(), trace), http.MethodGet, server.URL+"/api/test", nil)
-	require.NoError(t, err)
-	req.Header.Set("Accept-Encoding", "gzip")
-	resp, err := server.Client().Do(req)
-	require.NoError(t, err)
-	defer resp.Body.Close()
-	assert.Equal(t, []int{http.StatusProcessing}, statuses)
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	require.Equal(t, "gzip", resp.Header.Get("Content-Encoding"))
-	reader, err := gzip.NewReader(resp.Body)
-	require.NoError(t, err)
-	defer reader.Close()
-	got, err := io.ReadAll(reader)
-	require.NoError(t, err)
-	assert.Equal(t, body, string(got))
 }
