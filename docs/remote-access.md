@@ -444,8 +444,11 @@ A full HTTP transfer happens in these cases:
 
 - the per-host mirror is new or was removed
 - every manifest file is missing or changed
-- a delta request is rejected after a manifest succeeded, in which case the
-  collector retries once with a full archive
+- a remote refuses a delta request after a manifest succeeded, in which case
+  the collector retries once with a full archive
+
+A timeout (HTTP 408), rate limit (429), or server error (5xx except 501)
+fails the host's sync. The next sync retries the changed files.
 
 Windsurf's curated export is also fetched in full on every sync, independently
 of the directory-scoped archive decision.
