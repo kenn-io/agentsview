@@ -173,12 +173,13 @@ func TestRemoteSyncAppliesAChangeTooLargeToHoldInMemory(t *testing.T) {
 	tests := []struct {
 		name        string
 		deltaStatus int
+		failBatch   int
 		wantDeltas  int
 		wantErr     bool
 	}{
-		{"in delta batches", 0, 2, false},
-		{"from the full archive after a refused delta", 400, 1, false},
-		{"server error in second batch", 500, 2, true},
+		{"in delta batches", 0, 0, 2, false},
+		{"from the full archive after a refused delta", 400, 1, 1, false},
+		{"server error in second batch", 500, 2, 2, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -220,7 +221,7 @@ func TestRemoteSyncAppliesAChangeTooLargeToHoldInMemory(t *testing.T) {
 				Host: "devbox", DataDir: dataDir, DB: database,
 				Source: paddedSource{
 					dirSource: source, padDir: padDir,
-					deltaStatus: tt.deltaStatus, failBatch: tt.wantDeltas, deltas: &deltas,
+					deltaStatus: tt.deltaStatus, failBatch: tt.failBatch, deltas: &deltas,
 				},
 				Progress: func(p syncpkg.Progress) { progress = append(progress, p) },
 			}.Run(t.Context())

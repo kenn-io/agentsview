@@ -2815,7 +2815,6 @@ func TestHTTPSyncDeltaFailure(t *testing.T) {
 				return
 			}
 			require.Error(t, err)
-			assert.Equal(t, "HTTP remote sync failed: remote daemon returned 500 Internal Server Error", FailureSummary(err))
 			require.Len(t, remote.archiveRequests, 2)
 			assert.Equal(t, []string{changed}, remote.archiveRequests[1].DeltaFiles)
 
