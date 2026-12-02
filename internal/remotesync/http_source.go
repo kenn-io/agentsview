@@ -87,7 +87,7 @@ func (t idleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// while parsing headers; preserve a later retry's distinct error.
 	if err != nil && conn != nil && req.Context().Err() == nil {
 		conn.mu.Lock()
-		if conn.readErr != nil && (errors.Is(err, net.ErrClosed) || strings.Contains(err.Error(), conn.readErr.Error())) {
+		if conn.readErr != nil && (errors.Is(err, net.ErrClosed) || strings.Contains(err.Error(), conn.readErr.Error())) { //nolint:kennlint // errtext: net/http can flatten the timeout while parsing headers.
 			err = conn.readErr
 		}
 		conn.mu.Unlock()

@@ -63,7 +63,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		assert.True(t, IsHostUnavailable(err))
 	})
 	t.Run("default client timeout", func(t *testing.T) {
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 		require.NoError(t, err)
 		defer listener.Close()
 		transport := defaultHTTPClient.Transport.(idleTransport).transport
@@ -118,7 +118,10 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		_, err = io.Copy(io.Discard, resp.Body)
 		require.NoError(t, err)
 		require.NoError(t, resp.Body.Close())
-		_, err = idleTestGet(t.Context(), client, server.URL)
+		resp, err = idleTestGet(t.Context(), client, server.URL)
+		if resp != nil {
+			defer resp.Body.Close()
+		}
 		require.ErrorIs(t, err, retryErr)
 		assert.EqualValues(t, 2, dials.Load())
 	})
