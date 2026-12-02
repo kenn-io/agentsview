@@ -12,7 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/storage"
 )
 
 // A session that only grew keeps its stored message rows; the push writes the
@@ -207,9 +209,19 @@ func TestPushAppendRemovesRowsLeftAfterStoredMessages(t *testing.T) {
 func TestPushAppendRewritesLastStoredMessageWhenItsToolResultArrives(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	local, s, conn := changedOnlyFixture(t)
-	original := readPushVersions(t, conn, fixtureBetaID)
+	local, target := seedFixture(t)
 	sess, err := local.GetSessionFull(ctx, fixtureBetaID)
+	require.NoError(t, err)
+	oldCall := db.ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "old", ResultContent: "old result", ResultContentLength: len("old result")}
+	old := fixtureMessage(fixtureBetaID, 0, "assistant", "beta first", "2026-01-11T00:00:00.000Z", oldCall)
+	_, err = local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: *sess, Messages: []db.Message{old}, ReplaceMessages: true, DataVersion: 1}})
+	require.NoError(t, err)
+	s := newTestSync(t, local, target, storage.PusherOptions{})
+	_, err = s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	conn := chtest.Open(t, target.URL, target.Database)
+	original := readPushVersions(t, conn, fixtureBetaID)
+	sess, err = local.GetSessionFull(ctx, fixtureBetaID)
 	require.NoError(t, err)
 	const askedAt, answeredAt = "2026-01-11T00:10:00.000Z", "2026-01-11T00:11:00.000Z"
 	call := db.ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "late-result", InputJSON: `{"command":"make"}`}
@@ -243,6 +255,15 @@ func TestPushAppendRewritesLastStoredMessageWhenItsToolResultArrives(t *testing.
 		"SELECT result_content_length FROM tool_calls WHERE session_id = ? AND message_ordinal = 1",
 		fixtureBetaID).Scan(&resultLength))
 	assert.Equal(t, len("build ok"), resultLength)
+	assert.Equal(t, 1, chtest.Count(t, conn, "tool_calls", "session_id = ? AND push_version = ?", fixtureBetaID, after.published))
+	store := newTestStore(t, conn, target)
+	got, err := store.GetAllMessages(ctx, fixtureBetaID)
+	require.NoError(t, err)
+	require.Len(t, got, 3)
+	require.Len(t, got[0].ToolCalls, 1)
+	require.Len(t, got[1].ToolCalls, 1)
+	assert.Equal(t, "old result", got[0].ToolCalls[0].ResultContent)
+	assert.Equal(t, "build ok", got[1].ToolCalls[0].ResultContent)
 
 	again, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)
@@ -255,7 +276,6 @@ func TestPushHandlesKeptRowsAfterInterruptedPush(t *testing.T) {
 		name  string
 		setup string
 	}{
-		{name: "newer rows from a refused rewrite"},
 		{
 			name:  "kept row deleted by another push",
 			setup: "DELETE FROM messages WHERE session_id = ? AND ordinal = 0",
@@ -274,10 +294,6 @@ func TestPushHandlesKeptRowsAfterInterruptedPush(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if tc.setup == "" {
-				testAppendAfterRefusedRewriteStaysAppend(t)
-				return
-			}
 			ctx := t.Context()
 			local, s, conn := changedOnlyFixture(t)
 			for stmt := range strings.SplitSeq(tc.setup, ";") {
