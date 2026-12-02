@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"flag"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -3339,7 +3340,15 @@ func TestLoadFile_SyncExcludeSourcePatterns(t *testing.T) {
 	f := newConfigFixture(t)
 	assert.Empty(t, f.LoadMinimal(t).SyncExcludeSourcePatterns)
 	f.WriteConfigText(t, `sync_exclude_source_patterns = [" *.tmp.jsonl ", " ", "scratch"]`)
-	assert.Equal(t, []string{"*.tmp.jsonl", "scratch"}, f.LoadMinimal(t).SyncExcludeSourcePatterns)
-	f.WriteConfigText(t, `sync_exclude_source_patterns = ["["]`)
-	assert.ErrorContains(t, f.LoadMinimalErr(t), "sync_exclude_source_patterns")
+	cfg := f.LoadMinimal(t)
+	assert.Equal(t, []string{"*.tmp.jsonl", "scratch"}, cfg.SyncExcludeSourcePatterns)
+	f.WriteConfigText(t, `sync_exclude_source_patterns = ["new"]`)
+	require.NoError(t, cfg.loadFile())
+	assert.Equal(t, []string{"new"}, cfg.SyncExcludeSourcePatterns)
+	for _, pattern := range []string{"[", "secret*[", "/absolute"} {
+		f.WriteConfigText(t, fmt.Sprintf("sync_exclude_source_patterns = [%q]", pattern))
+		assert.ErrorContains(t, f.LoadMinimalErr(t), "sync_exclude_source_patterns")
+	}
+	f.WriteConfigText(t, fmt.Sprintf("sync_exclude_source_patterns = [%q]", "project"+string(filepath.Separator)))
+	assert.Equal(t, []string{"project"}, f.LoadMinimal(t).SyncExcludeSourcePatterns)
 }

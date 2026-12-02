@@ -30,6 +30,13 @@ func newVibeProviderFactory(def AgentDef) ProviderFactory {
 					return vibeFindFile(root, rawID)
 				}),
 				WithFileFingerprint(vibeFingerprintSource),
+				WithFileContentPaths(func(path string) []string {
+					if vibeIsUnifiedAnchor(path) {
+						paths, _ := vibeUnifiedParseInputs(filepath.Dir(path))
+						return paths
+					}
+					return []string{vibeMetaPath(path)}
+				}),
 				WithFileParse(vibeParseFile),
 			)}
 		},

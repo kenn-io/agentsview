@@ -2206,3 +2206,22 @@ func TestOpenCodeFamilyVariantsHonorWatermarkListing(t *testing.T) {
 		assert.Zero(t, calls)
 	})
 }
+
+func TestOpenCodeExcludedSourceStillDiscoveredWithoutIndexing(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "storage", "session", "project-a", "session-a.json")
+	writeSourceFile(t, path, "invalid json")
+	set := newOpenCodeFormatSourceSet([]string{root}, openCodeProviderSpecForAgent(AgentOpenCode), nil)
+	ctx := WithSourcePathExcluded(t.Context(), func(agent AgentType, configuredRoot, candidate string) bool {
+		return agent == AgentOpenCode && configuredRoot == root && candidate == path
+	})
+	var discovered []SourceRef
+	err := set.DiscoverEach(ctx, func(source SourceRef) error {
+		discovered = append(discovered, source)
+		return nil
+	})
+	require.NoError(t, err)
+	require.Len(t, discovered, 1)
+	assert.Equal(t, path, discovered[0].DisplayPath)
+	assert.Empty(t, set.projectMetadataErrors)
+}

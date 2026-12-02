@@ -42,6 +42,18 @@ func newClineProviderFactory(def AgentDef) ProviderFactory {
 					return clineFingerprintSource(ctx, src.Path)
 				}),
 				WithFileStoredSourceHintScope(clineStoredSourceHintScope),
+				WithFileContentPaths(func(path string) []string {
+					dir := filepath.Dir(path)
+					id := filepath.Base(dir)
+					paths := []string{filepath.Join(dir, id+".messages.json")}
+					entries, _ := os.ReadDir(dir)
+					for _, entry := range entries {
+						if !entry.IsDir() && IsClineTeammateMessagesFile(id, entry.Name()) {
+							paths = append(paths, filepath.Join(dir, entry.Name()))
+						}
+					}
+					return paths
+				}),
 				WithFileParse(func(ctx context.Context, src singleFileSource, req ParseRequest) ([]ParseResult, []string, error) {
 					return clineParseFile(ctx, src, req)
 				}),

@@ -2258,15 +2258,23 @@ func (c *Config) applyConfigTOML(data string) error {
 	if file.SyncIncludeCwdPrefixes != nil {
 		c.SyncIncludeCwdPrefixes = file.SyncIncludeCwdPrefixes
 	}
-	for _, pattern := range file.SyncExcludeSourcePatterns {
-		pattern = strings.TrimSpace(pattern)
-		if pattern == "" {
-			continue
+	if file.SyncExcludeSourcePatterns != nil {
+		patterns := make([]string, 0, len(file.SyncExcludeSourcePatterns))
+		for _, pattern := range file.SyncExcludeSourcePatterns {
+			pattern = strings.TrimSpace(pattern)
+			if pattern == "" {
+				continue
+			}
+			if filepath.IsAbs(pattern) || filepath.VolumeName(pattern) != "" || strings.HasPrefix(pattern, string(filepath.Separator)) {
+				return fmt.Errorf("sync_exclude_source_patterns: pattern %q must be relative", pattern)
+			}
+			pattern = strings.TrimRight(pattern, string(filepath.Separator))
+			if err := validateSourcePattern(pattern); err != nil {
+				return fmt.Errorf("sync_exclude_source_patterns: invalid pattern %q: %w", pattern, err)
+			}
+			patterns = append(patterns, pattern)
 		}
-		if _, err := filepath.Match(pattern, ""); err != nil {
-			return fmt.Errorf("sync_exclude_source_patterns: invalid pattern %q: %w", pattern, err)
-		}
-		c.SyncExcludeSourcePatterns = append(c.SyncExcludeSourcePatterns, pattern)
+		c.SyncExcludeSourcePatterns = patterns
 	}
 	if file.ScanProtectedPaths {
 		c.ScanProtectedPaths = true
@@ -4784,4 +4792,29 @@ func (c *Config) vectorSetupCandidateFrom(
 		return nil, Config{}, invalidVectorSetupError{err}
 	}
 	return existing, candidate, nil
+}
+
+// validateSourcePattern checks every glob chunk, including those after a star.
+func validateSourcePattern(pattern string) error {
+	var checked strings.Builder
+	inClass, escaped := false, false
+	for _, r := range pattern {
+		if escaped {
+			checked.WriteRune(r)
+			escaped = false
+			continue
+		}
+		if r == '\\' && filepath.Separator != '\\' {
+			escaped = true
+		} else if r == '[' {
+			inClass = true
+		} else if r == ']' {
+			inClass = false
+		} else if r == '*' && !inClass {
+			r = '?'
+		}
+		checked.WriteRune(r)
+	}
+	_, err := filepath.Match(checked.String(), "")
+	return err
 }

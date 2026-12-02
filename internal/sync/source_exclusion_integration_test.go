@@ -80,3 +80,35 @@ func TestSourceExclusionMixedInitialSync(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, session)
 }
+
+func TestSourceExclusionOpenCodeStoragePart(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	storage := createOpenCodeStorageFixture(t, root)
+	storage.addSession(t, "project-a", "session-a", "/workspace/project-a", "Session", 1700000000000, 1700000001000)
+	storage.addMessage(t, "session-a", "message-a", "user", 1700000000000, nil)
+	partPath := storage.addTextPart(t, "session-a", "message-a", "part-a", "hello", 1700000000000)
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"part-a.json"}}
+	engine := sync.NewEngine(t.Context(), database, cfg)
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+	session, err := database.GetSession(t.Context(), "opencode:session-a")
+	require.NoError(t, err)
+	assert.Nil(t, session)
+	cfg.ExcludeSourcePatterns = nil
+	again := sync.NewEngine(t.Context(), database, cfg)
+	t.Cleanup(again.Close)
+	again.SyncAll(t.Context(), nil)
+	assertSessionMessageCount(t, database, "opencode:session-a", 1)
+	storage.addTextPart(t, "session-a", "message-a", "part-a", "updated", 1700000000000)
+	cfg.ExcludeSourcePatterns = []string{"part-a.json"}
+	excluded := sync.NewEngine(t.Context(), database, cfg)
+	t.Cleanup(excluded.Close)
+	require.NoError(t, excluded.SyncSingleSessionContext(t.Context(), "opencode:session-a"))
+	require.NoError(t, excluded.SyncPathsContext(t.Context(), []string{partPath}))
+	messages, err := database.GetAllMessages(t.Context(), "opencode:session-a")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Equal(t, "hello", messages[0].Content)
+}

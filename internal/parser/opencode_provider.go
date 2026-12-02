@@ -379,7 +379,9 @@ func (s openCodeFormatSourceSet) Discover(ctx context.Context) ([]SourceRef, err
 		storageIDs := map[string]struct{}{}
 		if src.Mode == OpenCodeSourceStorage {
 			for _, file := range s.spec.discover(root) {
-				s.indexStorageSession(root, file.Path)
+				if !sourcePathExcluded(ctx, s.spec.agent, root, file.Path) {
+					s.indexStorageSession(root, file.Path)
+				}
 				source, ok := s.sourceRef(ctx, root, file.Path, false)
 				if !ok {
 					continue
@@ -572,7 +574,9 @@ func (s openCodeFormatSourceSet) discoverStorageEach(
 				return nil
 			}
 			path := filepath.Join(projectDir, entry.Name())
-			s.indexStorageSession(root, path)
+			if !sourcePathExcluded(ctx, s.spec.agent, root, path) {
+				s.indexStorageSession(root, path)
+			}
 			source, ok := s.sourceRef(ctx, root, path, false)
 			if !ok {
 				return nil
@@ -2065,12 +2069,19 @@ func (s openCodeFormatSourceSet) newSourceRef(
 	path string,
 	project string,
 ) SourceRef {
+	var excluded func(context.Context, func(string) bool) bool
+	if _, _, virtual := s.spec.parseVirtual(path); !virtual {
+		excluded = func(ctx context.Context, matches func(string) bool) bool {
+			return openCodeStorageContentExcluded(ctx, path, matches)
+		}
+	}
 	return SourceRef{
-		Provider:       s.spec.agent,
-		Key:            path,
-		DisplayPath:    path,
-		FingerprintKey: path,
-		ProjectHint:    project,
+		Provider:        s.spec.agent,
+		ContentExcluded: excluded,
+		Key:             path,
+		DisplayPath:     path,
+		FingerprintKey:  path,
+		ProjectHint:     project,
 		Opaque: openCodeFormatSource{
 			Root: root,
 			Path: path,
@@ -2169,4 +2180,45 @@ func openCodeFormatProviderCapabilities() Capabilities {
 			FingerprintHashRequiredForFreshness: true,
 		},
 	}
+}
+
+// openCodeStorageContentExcluded checks message files before reading them to
+// identify the part files belonging to this session.
+func openCodeStorageContentExcluded(ctx context.Context, sessionPath string, matches func(string) bool) bool {
+	raw, err := os.ReadFile(sessionPath)
+	if err != nil {
+		return false
+	}
+	var session openCodeStorageSessionFile
+	if json.Unmarshal(raw, &session) != nil || session.ID == "" {
+		return false
+	}
+	root := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(sessionPath))))
+	messageDir := filepath.Join(root, "storage", "message", session.ID)
+	entries, err := os.ReadDir(messageDir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") && matches(filepath.Join(messageDir, entry.Name())) {
+			return true
+		}
+	}
+	messages, err := loadOpenCodeStorageMessages(root, session.ID)
+	if err != nil || ctx.Err() != nil {
+		return false
+	}
+	for _, message := range messages {
+		partDir := filepath.Join(root, "storage", "part", message.id)
+		parts, err := os.ReadDir(partDir)
+		if err != nil {
+			continue
+		}
+		for _, part := range parts {
+			if !part.IsDir() && strings.HasSuffix(part.Name(), ".json") && matches(filepath.Join(partDir, part.Name())) {
+				return true
+			}
+		}
+	}
+	return false
 }

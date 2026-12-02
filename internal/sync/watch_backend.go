@@ -287,8 +287,10 @@ func shouldExcludeForRoot(excludes []string, path string, root string) bool {
 
 	for _, pattern := range excludes {
 		if strings.Contains(pattern, string(filepath.Separator)) {
-			if ok, _ := filepath.Match(pattern, rel); ok {
-				return true
+			for candidate := rel; candidate != "."; candidate = filepath.Dir(candidate) {
+				if ok, _ := filepath.Match(pattern, candidate); ok {
+					return true
+				}
 			}
 			continue
 		}

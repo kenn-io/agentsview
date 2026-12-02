@@ -1,10 +1,12 @@
 package sync
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -19,6 +21,7 @@ func TestSourceExcluded(t *testing.T) {
 		{"component", filepath.Join(root, "scratch", "a.jsonl"), true},
 		{"filename", filepath.Join(root, "project", "a.tmp.jsonl"), true},
 		{"relative", filepath.Join(root, "project", "hidden.jsonl"), true},
+		{"relative ancestor", filepath.Join(root, "project", "hidden.jsonl", "a.jsonl"), true},
 		{"root ignored", root, false},
 		{"virtual container", filepath.Join(root, "scratch", "state.db") + "#member", true},
 		{"s3", "s3://bucket/scratch/a.jsonl", false},
@@ -26,7 +29,151 @@ func TestSourceExcluded(t *testing.T) {
 		{"fallback ignores parent", filepath.Join(string(filepath.Separator), "scratch", "a.jsonl"), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, engine.sourceExcluded(parser.DiscoveredFile{Path: tc.path, Agent: parser.AgentClaude}))
+			assert.Equal(t, tc.want, engine.sourceExcluded(t.Context(), parser.DiscoveredFile{Path: tc.path, Agent: parser.AgentClaude}))
 		})
 	}
+}
+
+func TestSourceExcludedFileRoot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	engine := &Engine{excludeSourcePatterns: []string{"state.db"}}
+	engine.sourceSet.Store(newEngineSources(nil, SourceConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCrush: {path}}}))
+	assert.True(t, engine.sourceExcluded(t.Context(), parser.DiscoveredFile{Path: path + "#session", Agent: parser.AgentCrush}))
+}
+
+func TestSourceExcludedGrokCompanion(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dir := filepath.Join(root, "project", grokRetryID)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "summary.json"), []byte(grokRetrySummary), 0o600))
+	history := filepath.Join(dir, "chat_history.jsonl")
+	require.NoError(t, os.WriteFile(history, []byte("{\"type\":\"user\",\"content\":\"hello\"}\n"), 0o600))
+	database := openTestDB(t)
+	config := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {root}}, Machine: "local"}
+	engine := NewEngine(t.Context(), database, config)
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+	messages, err := database.GetAllMessages(t.Context(), "grok:"+grokRetryID)
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	require.NoError(t, os.WriteFile(history, []byte("{\"type\":\"user\",\"content\":\"hello\"}\n{\"type\":\"assistant\",\"content\":\"reply\"}\n"), 0o600))
+	config.ExcludeSourcePatterns = []string{"chat_history.jsonl"}
+	excluded := NewEngine(t.Context(), database, config)
+	t.Cleanup(excluded.Close)
+	excluded.SyncAll(t.Context(), nil)
+	require.NoError(t, excluded.SyncSingleSessionContext(t.Context(), "grok:"+grokRetryID))
+	require.NoError(t, excluded.SyncPathsContext(t.Context(), []string{history}))
+	messages, err = database.GetAllMessages(t.Context(), "grok:"+grokRetryID)
+	require.NoError(t, err)
+	assert.Len(t, messages, 1)
+	stats := excluded.ResyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted, "%v", stats.Warnings)
+	messages, err = database.GetAllMessages(t.Context(), "grok:"+grokRetryID)
+	require.NoError(t, err)
+	assert.Len(t, messages, 1)
+	again := NewEngine(t.Context(), database, EngineConfig{AgentDirs: config.AgentDirs, Machine: "local"})
+	t.Cleanup(again.Close)
+	again.SyncAll(t.Context(), nil)
+	messages, err = database.GetAllMessages(t.Context(), "grok:"+grokRetryID)
+	require.NoError(t, err)
+	assert.Len(t, messages, 2)
+}
+
+func TestSourceExcludedCrushLifecycle(t *testing.T) {
+	t.Parallel()
+	root, _, source := writeSyncCrushDB(t)
+	database := openTestDB(t)
+	newEngine := func(patterns []string) *Engine {
+		engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCrush: {root}}, Machine: "local", ExcludeSourcePatterns: patterns})
+		t.Cleanup(engine.Close)
+		return engine
+	}
+	engine := newEngine(nil)
+	engine.SyncAll(t.Context(), nil)
+	messages, err := database.GetAllMessages(t.Context(), "crush:sess-001")
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	insertSyncCrushMessage(t, source, "msg-next", "user", `[{"type":"text","data":{"text":"Next"}}]`, 1789093800, "")
+	engine = newEngine([]string{"crush.db"})
+	engine.SyncAll(t.Context(), nil)
+	require.NoError(t, engine.SyncSingleSessionContext(t.Context(), "crush:sess-001"))
+	require.NoError(t, engine.ReconcileProviderRoots(t.Context(), parser.AgentCrush, []string{root}))
+	messages, err = database.GetAllMessages(t.Context(), "crush:sess-001")
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	stats := engine.ResyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted, "%v", stats.Warnings)
+	messages, err = database.GetAllMessages(t.Context(), "crush:sess-001")
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	engine = newEngine(nil)
+	engine.SyncAll(t.Context(), nil)
+	messages, err = database.GetAllMessages(t.Context(), "crush:sess-001")
+	require.NoError(t, err)
+	assert.Len(t, messages, 3)
+}
+
+func TestSourceExcludedCrushFileRootRefresh(t *testing.T) {
+	t.Parallel()
+	_, path, source := writeSyncCrushDB(t)
+	database := openTestDB(t)
+	config := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCrush: {path}}, Machine: "local"}
+	engine := NewEngine(t.Context(), database, config)
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+	insertSyncCrushMessage(t, source, "msg-next", "user", `[{"type":"text","data":{"text":"Next"}}]`, 1789093800, "")
+	config.ExcludeSourcePatterns = []string{"crush.db"}
+	excluded := NewEngine(t.Context(), database, config)
+	t.Cleanup(excluded.Close)
+	require.NoError(t, excluded.SyncSingleSessionContext(t.Context(), "crush:sess-001"))
+	messages, err := database.GetAllMessages(t.Context(), "crush:sess-001")
+	require.NoError(t, err)
+	assert.Len(t, messages, 2)
+}
+
+func TestSourceExcludedMixedDatabases(t *testing.T) {
+	t.Parallel()
+	crushRoot, _, _ := writeSyncCrushDB(t)
+	gooseRoot, _, _ := writeSyncGooseDB(t)
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCrush: {crushRoot}, parser.AgentGoose: {gooseRoot}},
+		Machine:   "local", ExcludeSourcePatterns: []string{"crush.db"},
+	})
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+	crush, err := database.GetSession(t.Context(), "crush:sess-001")
+	require.NoError(t, err)
+	assert.Nil(t, crush)
+	goose, err := database.GetSession(t.Context(), "goose:session-001")
+	require.NoError(t, err)
+	assert.NotNil(t, goose)
+}
+
+func TestSourceExcludedFxArtifact(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dir := filepath.Join(root, "session-a")
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "tool-results"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "session.json"), []byte(`{"schema_version":4}`), 0o600))
+	events := `{"schema_version":3,"timestamp_ms":1000,"event":{"user":{"text":"hello"}}}
+{"schema_version":3,"timestamp_ms":2000,"event":{"tool_result":{"call_id":"one","preview":"Full","artifact_ref":"result.txt","stored_bytes":16}}}`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "events.jsonl"), []byte(events), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tool-results", "result.txt"), []byte("Full tool output"), 0o600))
+	database := openTestDB(t)
+	config := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentFx: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"result.txt"}}
+	engine := NewEngine(t.Context(), database, config)
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+	session, err := database.GetSession(t.Context(), "fx:session-a")
+	require.NoError(t, err)
+	assert.Nil(t, session)
+	config.ExcludeSourcePatterns = nil
+	again := NewEngine(t.Context(), database, config)
+	t.Cleanup(again.Close)
+	again.SyncAll(t.Context(), nil)
+	session, err = database.GetSession(t.Context(), "fx:session-a")
+	require.NoError(t, err)
+	assert.NotNil(t, session)
 }

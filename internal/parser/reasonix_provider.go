@@ -38,6 +38,7 @@ func newReasonixProviderFactory(def AgentDef) ProviderFactory {
 					return reasonixFindFile(root, rawID)
 				}),
 				WithFileFingerprint(reasonixFingerprintSource),
+				WithFileContentPaths(func(path string) []string { return []string{path + ".meta"} }),
 				WithFileParse(reasonixParseFile),
 			)
 		},

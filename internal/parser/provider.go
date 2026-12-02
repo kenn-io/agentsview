@@ -705,6 +705,11 @@ type SourceRef struct {
 	// It may differ from the canonical source path when a provider collapses a
 	// directory onto a sibling container file.
 	ConfiguredRoot string
+	// ContentPaths names other files read to produce this source's content.
+	ContentPaths           func(context.Context) []string `json:"-"`
+	AdditionalContentPaths func(context.Context) []string `json:"-"`
+	// ContentExcluded checks dependent paths that require staged source reads.
+	ContentExcluded func(context.Context, func(string) bool) bool `json:"-"`
 	// Key is stable within the provider across process restarts. It is suitable
 	// for dedupe and diagnostics, but not necessarily for DB freshness checks.
 	Key string

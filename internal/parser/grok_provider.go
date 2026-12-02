@@ -26,6 +26,16 @@ func newGrokProviderFactory(def AgentDef) ProviderFactory {
 					return grokFindFile(root, rawID)
 				}),
 				WithFileFingerprint(grokFingerprintSource),
+				WithFileContentPaths(func(path string) []string {
+					var paths []string
+					for _, companion := range grokCompanionFiles(path) {
+						paths = append(paths, companion)
+					}
+					if meta := grokParentSubagentMetaPath(path); meta != "" {
+						paths = append(paths, meta)
+					}
+					return paths
+				}),
 				WithFileParse(grokParseFile),
 			)
 		},

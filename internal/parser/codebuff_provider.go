@@ -91,6 +91,13 @@ func newCodebuffProviderFactory(def AgentDef) ProviderFactory {
 				WithFileFingerprint(func(ctx context.Context, src singleFileSource) (SourceFingerprint, error) {
 					return codebuffFingerprintSource(ctx, src)
 				}),
+				WithFileContentPaths(func(path string) []string {
+					paths := make([]string, 0, len(CodebuffCompanionFilenames))
+					for _, name := range CodebuffCompanionFilenames {
+						paths = append(paths, filepath.Join(filepath.Dir(path), name))
+					}
+					return paths
+				}),
 				WithFileParse(func(ctx context.Context, src singleFileSource, req ParseRequest) ([]ParseResult, []string, error) {
 					return codebuffParseFile(ctx, src, req)
 				}),

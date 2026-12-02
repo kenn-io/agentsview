@@ -1942,7 +1942,13 @@ func (e *Engine) applyChangedPathSyncLocked(
 // host regardless of which entry point triggered the parse.
 func (e *Engine) parsePolicyContext(ctx context.Context) context.Context {
 	if e.disableProjectDiscovery {
-		return parser.WithoutFilesystemProjectDiscovery(ctx)
+		ctx = parser.WithoutFilesystemProjectDiscovery(ctx)
+	}
+	if len(e.excludeSourcePatterns) > 0 {
+		ctx = parser.WithSourcePathExcluded(ctx, func(agent parser.AgentType, root, path string) bool {
+			source := parser.SourceRef{ConfiguredRoot: root}
+			return e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: agent, Path: path, ProviderSource: &source})
+		})
 	}
 	return ctx
 }
@@ -7013,7 +7019,7 @@ func (e *Engine) filterFilesByMtime(
 	codexIndexRefresh := make(map[string][]parser.DiscoveredFile)
 	staleIdentities := e.staleDataVersionIdentitySet(ctx)
 	for _, f := range files {
-		if f.ForceParse {
+		if f.ForceParse || e.sourceExcluded(ctx, f) {
 			out = append(out, f)
 			continue
 		}
@@ -7756,7 +7762,7 @@ func getOrCreateScopedDBDiscovery(groups *map[parser.AgentType]*scopedDBDiscover
 // current, reproducing the legacy *PendingSessionIDs behavior.
 func (e *Engine) syncProviderDBBacked(
 	ctx context.Context, agent parser.AgentType, scope *rootSyncScope,
-	flush func([]pendingWrite) bool, cached *scopedDBDiscovery,
+	flush func([]pendingWrite) bool, cached *scopedDBDiscovery, stats *SyncStats,
 ) (int, int, error) {
 	roots := make([]string, 0, len(e.sources().agentDirs[agent]))
 	for _, dir := range e.sources().agentDirs[agent] {
@@ -7841,6 +7847,17 @@ func (e *Engine) syncProviderDBBacked(
 	}
 	visit := func(source parser.SourceRef) error {
 		discovered++
+		path := providerDiscoveredPath(source)
+		file := parser.DiscoveredFile{Path: path, Agent: agent, ProviderSource: &source}
+		if e.sourceExcluded(ctx, file) {
+			if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
+				tracker.addNonAuthoritativeScope(agent, path)
+			}
+			stats.TotalSessions++
+			stats.filesOK++
+			stats.parserExcludedFiles++
+			return nil
+		}
 		if agent == parser.AgentPiebald {
 			if key, _, ok := piebaldFailureSourcePaths(source); ok {
 				piebaldDiscovered[key] = struct{}{}
@@ -7884,7 +7901,6 @@ func (e *Engine) syncProviderDBBacked(
 		) {
 			return queueBaseline(source)
 		}
-		file := parser.DiscoveredFile{Path: providerDiscoveredPath(source), Agent: agent}
 		failureIdentity, failureIdentityOK := e.sourceFailureCacheIdentity(file, fingerprint)
 		if failureIdentityOK {
 			if _, cached := e.cachedSourceFailure(ctx, file, failureIdentity); cached {
@@ -8098,7 +8114,7 @@ func (e *Engine) syncProviderDBBackedAgent(
 		return complete
 	}
 	discovered, sourceFailures, discoveryErr := e.syncProviderDBBacked(
-		ctx, agent, scope, flush, cached,
+		ctx, agent, scope, flush, cached, stats,
 	)
 	for range sourceFailures {
 		stats.recordProviderProcessingFailure()

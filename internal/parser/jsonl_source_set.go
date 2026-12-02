@@ -116,7 +116,8 @@ type JSONLSourceSetOptions struct {
 	// sibling-metadata helpers rather than introducing a separate mechanism, so
 	// providers describe companions once as transcript->companions and the base
 	// drives watch, freshness, and changed-path mapping from that single hook.
-	CompanionFiles func(transcriptPath string) []string
+	CompanionFiles         func(transcriptPath string) []string
+	AdditionalContentPaths func(context.Context, string) []string
 	// OptionalCompanion lets unreadable companions contribute a marker.
 	OptionalCompanion func(companionPath string) bool
 	// OptionalCompanionDirectories names companions whose directory entries contribute metadata.
@@ -868,12 +869,21 @@ func (s JSONLSourceSet) sourceRefFromPath(
 		callPathFunc(s.options.Key, root, path),
 		displayPath,
 	)
+	var companions, additional func(context.Context) []string
+	if s.options.CompanionFiles != nil {
+		companions = func(context.Context) []string { return s.options.CompanionFiles(path) }
+	}
+	if s.options.AdditionalContentPaths != nil {
+		additional = func(ctx context.Context) []string { return s.options.AdditionalContentPaths(ctx, path) }
+	}
 	return SourceRef{
-		Provider:       s.provider,
-		Key:            key,
-		DisplayPath:    displayPath,
-		FingerprintKey: fingerprintKey,
-		ProjectHint:    callPathFunc(s.options.ProjectHint, root, path),
+		Provider:               s.provider,
+		ContentPaths:           companions,
+		AdditionalContentPaths: additional,
+		Key:                    key,
+		DisplayPath:            displayPath,
+		FingerprintKey:         fingerprintKey,
+		ProjectHint:            callPathFunc(s.options.ProjectHint, root, path),
 		Opaque: JSONLSource{
 			Root:    root,
 			Path:    path,

@@ -21,6 +21,13 @@ func newEvenerProviderFactory(def AgentDef) ProviderFactory {
 			WithFileChangedPathClassifier(evenerClassifyPath),
 			WithFileLookup(evenerFindFile),
 			WithFileFingerprint(evenerFingerprintSource),
+			WithFileContentPaths(func(path string) []string {
+				paths := []string{evenerMetadataPath(path)}
+				if parent, _ := evenerParentTranscriptPath(path); parent != "" {
+					paths = append(paths, parent, evenerMetadataPath(parent))
+				}
+				return paths
+			}),
 			WithFileParse(evenerParseFile),
 		), remote: cfg.PathRewriter != nil}
 	})}

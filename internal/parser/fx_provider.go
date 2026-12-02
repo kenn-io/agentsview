@@ -50,6 +50,7 @@ func newFxProviderFactory(def AgentDef) ProviderFactory {
 			WithSessionIDFromPath(func(_, path string) string { return filepath.Base(filepath.Dir(path)) }),
 			WithProjectHint(func(_, _ string) string { return "" }),
 			WithCompanionFiles(fxCompanionFiles),
+			WithAdditionalContentPaths(fxArtifactPaths),
 			WithOptionalCompanion(func(path string) bool {
 				return filepath.Base(path) == "usage-v2.json" || filepath.Base(path) == "tool-results"
 			}, "tool-results"),
@@ -162,4 +163,28 @@ func fxParseFile(ctx context.Context, path string, req ParseRequest) ([]ParseRes
 	}
 	session.File.Hash = req.Fingerprint.Hash
 	return []ParseResult{{Session: *session, Messages: messages, UsageEvents: session.UsageEvents}}, nil, nil
+}
+
+func fxArtifactPaths(ctx context.Context, path string) []string {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	reader := newLineReaderContext(ctx, f, maxLineSize)
+	defer releaseLineReader(reader)
+	var paths []string
+	for {
+		line, ok := reader.nextBytes()
+		if !ok {
+			break
+		}
+		result := gjson.GetBytes(line, "event.tool_result")
+		ref := result.Get("artifact_ref").Str
+		preview := result.Get("preview")
+		if fxArtifactRefValid(ref) && result.Get("stored_bytes").Int() > int64(len(preview.Str)) {
+			paths = append(paths, filepath.Join(filepath.Dir(path), "tool-results", ref))
+		}
+	}
+	return paths
 }
