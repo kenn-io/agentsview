@@ -139,9 +139,6 @@ test.describe("Settings: Tool-result images", () => {
     await chooseMove(page);
     await page.getByRole("button", { name: "Preview" }).click();
     await expect(page.getByText("my-project")).toBeVisible();
-    await page.getByRole("button", { name: "Compact archive" }).click();
-    await expect.poll(() => calls.compact).toBe(1);
-    await expect(page.getByText("Reclaimed 5 MB.")).toBeVisible();
 
     for (const width of [1280, 768, 400]) {
       await page.setViewportSize({ width, height: 800 });
@@ -172,9 +169,8 @@ test.describe("Settings: Tool-result images", () => {
         expect(fit.compactRight).toBeLessThanOrEqual(fit.panelRight + 0.5);
       }
 
-      // The settings panel scrolls on its own; bring the Compact row and
-      // its result into the frame.
-      await page.getByText("Reclaimed 5 MB.").scrollIntoViewIfNeeded();
+      // The settings panel scrolls on its own; bring the Compact row into the frame.
+      await page.getByRole("button", { name: "Compact archive" }).scrollIntoViewIfNeeded();
       await page.screenshot({
         path: testInfo.outputPath(`settings-image-cleanup-${width}.png`),
       });
@@ -182,5 +178,8 @@ test.describe("Settings: Tool-result images", () => {
 
     await page.getByRole("button", { name: "Move images" }).click();
     await expect.poll(() => calls.move).toEqual([{ project: "", before: "", confirmed: true }]);
+    await page.getByRole("button", { name: "Compact archive" }).click();
+    await expect.poll(() => calls.compact).toBe(1);
+    await expect(page.getByText("Reclaimed 5 MB.")).toBeVisible();
   });
 });
