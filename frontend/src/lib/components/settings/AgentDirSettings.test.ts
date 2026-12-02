@@ -84,18 +84,18 @@ describe("AgentDirSettings", () => {
       {
         id: "cowork",
         display_name: "Claude Cowork",
-        dirs: ["/Users/me/Library/Application Support/Claude/sessions"],
-        scan_dirs: ["/Users/me/Library/Application Support/Claude/sessions"],
+        dirs: ["/tmp/example/Library/Application Support/Claude/sessions"],
+        scan_dirs: ["/tmp/example/Library/Application Support/Claude/sessions"],
         scan_dirs_state: "default",
         homes_supported: true,
-        homes: ["/Users/me/Library/Application Support/Claude/sessions"],
+        homes: ["/tmp/example/Library/Application Support/Claude/sessions"],
       },
     ];
     const component = mount(AgentDirSettings, { target: document.body });
     await tick();
 
     const path = document.body.querySelector("code.provider-path");
-    expect(path?.textContent).toBe("/Users/me/Library/Application Support/Claude/sessions");
+    expect(path?.textContent).toBe("/tmp/example/Library/Application Support/Claude/sessions");
     // Break opportunities sit between segments, and every segment but the
     // last ends with the separator, so a line never breaks inside a name.
     const segments = Array.from(
@@ -104,8 +104,8 @@ describe("AgentDirSettings", () => {
     );
     expect(segments).toEqual([
       "/",
-      "Users/",
-      "me/",
+      "tmp/",
+      "example/",
       "Library/",
       "Application Support/",
       "Claude/",
