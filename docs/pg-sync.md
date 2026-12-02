@@ -526,7 +526,7 @@ watcher. Both work as described for
 [`clickhouse status`](/docs/clickhouse-sync/#agentsview-clickhouse-status); the
 record is `pg-watch-health.json`.
 
-A session that hits a PostgreSQL data error, constraint error, or raised exception on three consecutive pushes with unchanged content is set aside. Later pushes continue with other sessions. Status lists each set-aside session and its last error. Editing the session or running `pg push --full` retries it.
+A session that hits a PostgreSQL data error, constraint error, or raised exception on three pushes with unchanged content is set aside. Later pushes continue with other sessions. Status lists each set-aside session and its last error. Editing the session or running `pg push --full` retries it.
 
 Output:
 
