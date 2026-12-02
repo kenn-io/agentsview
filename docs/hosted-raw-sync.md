@@ -137,6 +137,9 @@ GRANT INSERT, UPDATE ON hosted_sessions.raw_objects,
 GRANT INSERT ON hosted_sessions.raw_manifests TO hosted_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON hosted_sessions.raw_message_dialogue
   TO hosted_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON hosted_sessions.model_pricing,
+  hosted_sessions.model_pricing_bands, hosted_sessions.genai_pricing TO hosted_runtime;
+GRANT SELECT, INSERT, UPDATE ON hosted_sessions.sync_metadata TO hosted_runtime;
 
 GRANT INSERT, UPDATE, DELETE ON hosted_sessions.raw_upload_sessions,
   hosted_sessions.sessions, hosted_sessions.session_sources,

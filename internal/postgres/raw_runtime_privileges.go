@@ -44,6 +44,10 @@ var hostedProjectionPrivileges = []struct{ table, privileges string }{
 	{"raw_embedding_outbox", "SELECT,INSERT"},
 	{"raw_session_links", "SELECT,INSERT,DELETE"},
 	{"raw_projection_rollouts", "SELECT,INSERT,UPDATE"},
+	{"model_pricing", "SELECT,INSERT,UPDATE,DELETE"},
+	{"model_pricing_bands", "SELECT,INSERT,UPDATE,DELETE"},
+	{"genai_pricing", "SELECT,INSERT,UPDATE,DELETE"},
+	{"sync_metadata", "SELECT,INSERT,UPDATE"},
 }
 
 // CheckHostedRuntimeWritable is a read-only preflight, never provisioning.
