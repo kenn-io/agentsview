@@ -292,15 +292,19 @@ func (l *pushLoop) nextDelay() time.Duration {
 	return l.debounce
 }
 
-// recordPushFailure starts the retry delay at debounce and doubles it after
-// each further failure, up to maxRetry. A retry never waits less than
-// debounce, the delay a successful change push already waits.
+// recordPushFailure starts the retry delay at debounce (capped at a positive
+// maxRetry) and doubles it after each further failure, up to maxRetry.
 func (l *pushLoop) recordPushFailure() {
 	if l.retry == 0 {
 		l.retry = l.debounce
+		if l.maxRetry > 0 && l.retry > l.maxRetry {
+			l.retry = l.maxRetry
+		}
 		return
 	}
-	l.retry = min(2*l.retry, max(l.maxRetry, l.retry))
+	if l.maxRetry > 0 {
+		l.retry = min(2*l.retry, l.maxRetry)
+	}
 }
 
 func (l *pushLoop) runNextTask(ctx context.Context, final bool) {

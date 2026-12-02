@@ -754,3 +754,127 @@ func TestPushLoop_ShutdownFlushHonorsTimeout(t *testing.T) {
 		require.FailNow(t, "expected a shutdown flush push")
 	}
 }
+
+func TestPushLoop_FailedRetryCappedAtIntervalWhenDebounceExceedsInterval(t *testing.T) {
+	t.Run("preserves change debounce before and after backoff", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			const (
+				debounce = time.Hour
+				interval = 5 * time.Minute
+			)
+			start := time.Now()
+			var (
+				mu       sync.Mutex
+				attempts []time.Duration
+			)
+			loop := &pushLoop{
+				debounce:        debounce,
+				maxRetry:        interval,
+				dirty:           make(chan struct{}, 1),
+				floor:           make(chan time.Time),
+				after:           time.After,
+				promotionCounts: make(map[syncpkg.WatchBatchPromotionReason]int),
+				push: func(context.Context, pushReason, *syncpkg.WatchBatch) error {
+					mu.Lock()
+					defer mu.Unlock()
+					attempts = append(attempts, time.Since(start))
+					if len(attempts) <= 2 {
+						return errors.New("pg down")
+					}
+					return nil
+				},
+			}
+			snapshot := func() []time.Duration {
+				mu.Lock()
+				defer mu.Unlock()
+				return append([]time.Duration(nil), attempts...)
+			}
+			go loop.Run(ctx)
+
+			// First normal change push waits the full 1h debounce.
+			loop.NotifyDirty()
+			time.Sleep(59 * time.Minute)
+			synctest.Wait()
+			assert.Empty(t, snapshot(), "normal change push must keep the 1h debounce")
+
+			time.Sleep(time.Minute)
+			synctest.Wait()
+			assert.Equal(t, []time.Duration{time.Hour}, snapshot())
+
+			// First and second retries cap at the 5m positive periodic interval.
+			time.Sleep(5 * time.Minute)
+			synctest.Wait()
+			assert.Equal(t, []time.Duration{time.Hour, time.Hour + 5*time.Minute}, snapshot())
+
+			time.Sleep(5 * time.Minute)
+			synctest.Wait()
+			assert.Equal(t, []time.Duration{
+				time.Hour,
+				time.Hour + 5*time.Minute,
+				time.Hour + 10*time.Minute,
+			}, snapshot())
+
+			// After recovery, the next normal change push waits the 1h debounce again.
+			loop.NotifyDirty()
+			time.Sleep(59 * time.Minute)
+			synctest.Wait()
+			assert.Len(t, snapshot(), 3, "post-recovery change must keep the 1h debounce")
+
+			time.Sleep(time.Minute)
+			synctest.Wait()
+			assert.Equal(t, []time.Duration{
+				time.Hour,
+				time.Hour + 5*time.Minute,
+				time.Hour + 10*time.Minute,
+				2*time.Hour + 10*time.Minute,
+			}, snapshot())
+		})
+	})
+
+	t.Run("newPushLoopWithLabel caps initial and repeated retries at interval", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			start := time.Now()
+			var (
+				mu       sync.Mutex
+				attempts []time.Duration
+			)
+			loop, ticker := newPushLoopWithLabel(
+				"pg watch",
+				time.Hour,
+				5*time.Minute,
+				func(context.Context, pushReason, *syncpkg.WatchBatch) error {
+					mu.Lock()
+					defer mu.Unlock()
+					attempts = append(attempts, time.Since(start))
+					if len(attempts) <= 2 {
+						return errors.New("pg down")
+					}
+					return nil
+				},
+			)
+			defer ticker.Stop()
+
+			loop.enqueueUnscoped(reasonStartup, nil, false)
+			loop.runNextTask(ctx, false)
+			go loop.Run(ctx)
+
+			time.Sleep(10 * time.Minute)
+			synctest.Wait()
+
+			mu.Lock()
+			got := append([]time.Duration(nil), attempts...)
+			mu.Unlock()
+			assert.Equal(t, []time.Duration{
+				0,
+				5 * time.Minute,
+				10 * time.Minute,
+			}, got)
+		})
+	})
+}
