@@ -970,7 +970,7 @@ func TestReviewRemovedRootRetriesMustPreservePendingChanges(t *testing.T) {
 	path := reloadGeminiSessionPath(removed, "pending")
 	contents, err := os.ReadFile(path)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, []byte(strings.ReplaceAll(string(contents), "hello from pending", "unsynced latest")), 0600))
+	require.NoError(t, os.WriteFile(path, []byte(strings.ReplaceAll(string(contents), "hello from pending", "unsynced latest")), 0o600))
 	old.queueRetry(agentsync.WatchBatch{Paths: []string{path}})
 	var calls atomic.Int32
 	flush := old.flushRetry
@@ -1021,7 +1021,7 @@ func TestReviewRemovedRootWriteBetweenDrains(t *testing.T) {
 			if e != nil {
 				return e
 			}
-			if e = os.WriteFile(path, []byte(strings.ReplaceAll(string(contents), "hello from gap", "gap latest")), 0600); e != nil {
+			if e = os.WriteFile(path, []byte(strings.ReplaceAll(string(contents), "hello from gap", "gap latest")), 0o600); e != nil {
 				return e
 			}
 			old.queueRetry(agentsync.WatchBatch{Paths: []string{path}})
