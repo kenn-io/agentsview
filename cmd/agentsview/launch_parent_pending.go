@@ -86,6 +86,9 @@ func replayPendingLaunchLocked(ctx context.Context, path string, database *db.DB
 	if err != nil {
 		return err
 	}
+	if time.Since(info.ModTime()) > 7*24*time.Hour {
+		return pendingReplayError(path, info.ModTime(), nil)
+	}
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return nil
@@ -95,8 +98,8 @@ func replayPendingLaunchLocked(ctx context.Context, path string, database *db.DB
 	}
 	var pending pendingLaunch
 	parseErr := json.Unmarshal(data, &pending)
-	if time.Since(info.ModTime()) > 7*24*time.Hour || parseErr != nil {
-		log.Printf("discarding expired or invalid launcher link %q for %q to %q: %v", path, pending.SessionID, pending.ParentSessionID, parseErr)
+	if parseErr != nil {
+		log.Printf("discarding invalid launcher link %q for %q to %q: %v", path, pending.SessionID, pending.ParentSessionID, parseErr)
 		return removePendingLaunch(path)
 	}
 	ctx, cancel := context.WithDeadline(ctx, info.ModTime().Add(7*24*time.Hour))

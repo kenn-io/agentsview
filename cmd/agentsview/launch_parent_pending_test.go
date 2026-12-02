@@ -154,6 +154,25 @@ func TestPendingLauncherDiscardLog(t *testing.T) {
 	assert.Contains(t, output.String(), "invalid")
 }
 
+func TestPendingLauncherExpiresUnreadableFile(t *testing.T) {
+	dir := t.TempDir()
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	require.NoError(t, savePendingLaunch(dir, "codex:child", "claude:parent"))
+	path := service.PendingLauncherPath(dir, "codex:child")
+	old := time.Now().Add(-8 * 24 * time.Hour)
+	require.NoError(t, os.Chtimes(path, old, old))
+	require.NoError(t, os.Chmod(path, 0))
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	require.NoError(t, launchParentJob(dir, database, nil, nil).Run(t.Context()))
+	_, err := os.Stat(path)
+	assert.ErrorIs(t, err, os.ErrNotExist)
+	assert.Contains(t, output.String(), path)
+	assert.Contains(t, output.String(), "expired")
+}
+
 func TestPendingLauncherEditWaitHonorsCancellation(t *testing.T) {
 	dir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
