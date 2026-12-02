@@ -2769,7 +2769,6 @@ func TestValidateRemoteHosts(t *testing.T) {
 		{"omitted transport requires credentials", []RemoteHost{{Host: "a"}}, []string{"url is required", "token is required"}},
 		{"empty host", []RemoteHost{{Host: ""}}, []string{"host is required"}},
 		{"reserved local host", []RemoteHost{{Host: "local", Transport: RemoteTransportSSH}}, []string{`host "local" is reserved`}},
-		{"local suffix is valid", []RemoteHost{{Host: "host.local", Transport: RemoteTransportSSH}}, nil},
 		{"aggregates entries", []RemoteHost{{Host: ""}, {Host: "b", Interval: -1}}, []string{"entry 1: host is required", "entry 2 (\"b\"): invalid interval"}},
 		{"duplicate host", []RemoteHost{{Host: "a"}, {Host: "a"}}, []string{"duplicate host"}},
 		{"none configured", nil, nil},

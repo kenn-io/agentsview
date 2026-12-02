@@ -387,7 +387,9 @@ func TestPrepareHTTPSyncReportsManifestComparisonBeforeTransfer(t *testing.T) {
 		time.Date(2026, 7, 8, 10, 0, 0, 0, time.UTC), "session a")
 	_, hs := newMirrorSync(t, remote, t.TempDir())
 	var progress []syncpkg.Progress
-	hs.Progress = func(p syncpkg.Progress) { progress = append(progress, p) }
+	hs.Progress = func(p syncpkg.Progress) {
+		progress = append(progress, p)
+	}
 
 	prepared, err := hs.Prepare(t.Context())
 	require.NoError(t, err)
@@ -3897,15 +3899,12 @@ func TestPrepareHTTPSyncsUnwindsPreparedSources(t *testing.T) {
 }
 
 func TestPrepareAvailableHTTPSyncsOmitsOfflineHost(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	var progress []string
 	syncs := []RemoteSync{
-		{Host: "reachable", DB: database, Progress: func(p syncpkg.Progress) {
+		{Host: "reachable", Progress: func(p syncpkg.Progress) {
 			progress = append(progress, p.Detail)
 		}},
-		{Host: "offline", DB: database, Progress: func(p syncpkg.Progress) {
+		{Host: "offline", Progress: func(p syncpkg.Progress) {
 			progress = append(progress, p.Detail)
 		}},
 	}

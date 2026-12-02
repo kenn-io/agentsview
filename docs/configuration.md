@@ -643,11 +643,11 @@ starting with `local~` and are counted as this machine's. To fix it:
     ```
 
 Do not select by machine `local`: that also matches this machine's own older
-sessions. Until step 3, both copies stay in the archive. Old copies stay after
-step 3 when the remote no longer has the session, or when `session list` omits
-it: sessions with no messages, and subagent sessions without a listed parent.
-Stars, pins, and renames on an old copy do not move to the new one. The Trash
-page restores a session removed by mistake.
+sessions. Old copies stay after step 3 when the remote no longer has the
+session, or when `session list` omits it: sessions with no messages, and
+subagent sessions without a listed parent. Stars, pins, and renames on an old
+copy do not move to the new one. The Trash page restores a session removed by
+mistake.
 
 To have a running collector daemon sync a host on a schedule, set `interval` to
 a positive duration such as `"5m"`. Leaving `interval` zero or omitted turns off
