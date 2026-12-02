@@ -236,7 +236,9 @@ func (db *DB) InsertCursorUsageEvents(ctx context.Context,
 // CursorUsageFingerprint extracts the fingerprint from a conversation key.
 func CursorUsageFingerprint(key string) string {
 	if len(key) > 65 && key[64] == ':' {
-		return key[:64]
+		if _, err := hex.DecodeString(key[:64]); err == nil {
+			return key[:64]
+		}
 	}
 	return key
 }

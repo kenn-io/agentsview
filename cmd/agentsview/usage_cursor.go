@@ -235,6 +235,7 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 			}
 			owners := map[string]string{}
 			keyHours := map[string]time.Time{}
+			uncertain := map[string]time.Time{}
 			ambiguous := map[db.CursorAccountHour]bool{}
 			for _, id := range users {
 				for _, window := range userWindows[id] {
@@ -254,12 +255,15 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 						}
 						key := db.CursorUsageEventDedupKey(row)
 						for conversation := range fetched[key] {
-							if !cursorUsageMemberMatches(fetched[key], conversation, row.ConversationID) {
-								continue
-							}
 							matchKey := key
 							if conversation != "" {
 								matchKey += ":" + conversation
+							}
+							if !cursorUsageMemberMatches(fetched[key], conversation, row.ConversationID) {
+								if row.ConversationID == "" {
+									uncertain[matchKey] = hour
+								}
+								continue
 							}
 							keyHours[matchKey] = hour
 							if previous, ok := owners[matchKey]; ok && previous != id {
@@ -273,6 +277,11 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 							}
 						}
 					}
+				}
+			}
+			for key, hour := range uncertain {
+				if _, ok := owners[key]; !ok {
+					owners[key], keyHours[key] = "", hour
 				}
 			}
 			byUser := map[string][]string{}
@@ -315,7 +324,7 @@ imported:
 }
 
 func cursorUsageMemberMatches(conversations map[string]bool, conversation, memberConversation string) bool {
-	return memberConversation != "" && memberConversation == conversation || memberConversation == "" && len(conversations) == 1
+	return memberConversation != "" && memberConversation == conversation || len(conversations) == 1 && (memberConversation == "" || conversation == "")
 }
 
 func cursorUsageRow(ev cursorusage.UsageEvent) db.CursorUsageEvent {

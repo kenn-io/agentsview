@@ -2328,15 +2328,25 @@ func TestCursorSyncDefersMemberEventsUntilTeamPoll(t *testing.T) {
 func TestCursorSyncCollisionMemberOwnership(t *testing.T) {
 	for _, tc := range []struct {
 		name, team, member12, member34 string
+		priorOwner                     bool
 		want                           map[string]string
 	}{
 		{name: "distinct owners", team: `"a","b","c"`, member12: `"a"`, member34: `"b"`, want: map[string]string{"a": "12", "b": "34", "c": ""}},
 		{name: "ambiguous member and exact member", team: `"a","b"`, member12: `""`, member34: `"b"`, want: map[string]string{"a": "", "b": "34"}},
-		{name: "team missing ID", team: `""`, member12: `"a"`, member34: ``, want: map[string]string{"": ""}},
+		{name: "team missing ID", team: `""`, member12: `"a"`, member34: ``, want: map[string]string{"": "12"}},
+		{name: "mixed team IDs and missing member ID", team: `"","a"`, member12: `""`, want: map[string]string{"a": ""}},
+		{name: "ambiguous refresh", team: `"a","b"`, member12: `""`, priorOwner: true, want: map[string]string{"a": "", "b": ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("TZ", "UTC")
 			dataDir := cursorUsageTestDataDir(t)
+			if tc.priorOwner {
+				database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+				event := db.CursorUsageEvent{OccurredAt: "2026-07-28T10:03:00Z", Model: "a", ConversationID: "a", OutputTokens: 10}
+				require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{event}))
+				require.NoError(t, database.RecordCursorAccountPoll(t.Context(), map[string][]string{"99": {db.CursorUsageEventDedupKey(event) + ":a"}}, time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), nil))
+				require.NoError(t, database.Close())
+			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var body map[string]any
 				require.NoError(t, json.UnmarshalRead(r.Body, &body))
