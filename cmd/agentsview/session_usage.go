@@ -296,7 +296,7 @@ func httpSessionUsageData(
 		extend = func() { timer.Reset(sessionUsageWaitTimeout) }
 		defer func() { timer.Stop(); cancel(nil) }()
 	}
-	resolvedID, err := resolveSessionUsageID(waitCtx, baseURL, token, backend, sessionID, query.Wait, extend)
+	resolvedID, err := resolveServiceSessionID(waitCtx, backend, sessionID)
 	missing := errors.Is(err, errSessionNotFound)
 	if err != nil && !missing && !query.Wait && waitCtx.Err() == nil {
 		return nil, tokenUseExitErr, err
@@ -361,34 +361,6 @@ func httpSessionUsageData(
 		ServerRunning:      true, RefreshIncomplete: refreshIncomplete, WaitIncomplete: waitErr != nil && !refresh,
 	}
 	return out, usageExitCode(out), nil
-}
-
-func resolveSessionUsageID(ctx context.Context, baseURL, token string, backend service.SessionService, sessionID string, wait bool, extend func()) (string, error) {
-	if !wait {
-		return resolveServiceSessionID(ctx, backend, sessionID)
-	}
-	statusCtx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(sessionUsagePollInterval)
-		defer ticker.Stop()
-		for {
-			_, _, pending, _, active, err := httpSessionSyncStatus(statusCtx, baseURL, token)
-			if err == nil && pending && active {
-				extend()
-			}
-			select {
-			case <-statusCtx.Done():
-				return
-			case <-ticker.C:
-			}
-		}
-	}()
-	id, err := resolveServiceSessionID(ctx, backend, sessionID)
-	cancel()
-	<-done
-	return id, err
 }
 
 func sessionUsageRetryError(wait bool, err error) error {

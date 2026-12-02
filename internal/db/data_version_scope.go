@@ -251,9 +251,6 @@ func advanceDataVersion(ctx context.Context, tx *sql.Tx, target int) error {
 		); err != nil {
 			return fmt.Errorf("recording pending scoped upgrade: %w", err)
 		}
-		if err := dropPendingToolSubstringIndex(ctx, tx); err != nil {
-			return err
-		}
 	}
 	if providers != nil {
 		if err := promoteUnaffectedSessions(ctx, tx, current, target, agents); err != nil {
@@ -326,11 +323,11 @@ func (db *DB) RemoveRetiredToolSubstringIndex(ctx context.Context, onPending fun
 		onPending()
 	}
 	return db.Update(ctx, func(tx *sql.Tx) error {
-		var retired bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM stats WHERE key=? AND value>0) AND NOT EXISTS(SELECT 1 FROM stats WHERE key=?)`, scopedUpgradePendingKey, toolSubstringStateKey).Scan(&retired); err != nil {
+		affected, err := pendingToolSubstringReparse(ctx, tx)
+		if err != nil {
 			return err
 		}
-		if !retired {
+		if !affected {
 			return nil
 		}
 		for _, stmt := range dropToolSubstringSQL() {
@@ -338,20 +335,20 @@ func (db *DB) RemoveRetiredToolSubstringIndex(ctx context.Context, onPending fun
 				return err
 			}
 		}
-		return nil
+		_, err = tx.ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey)
+		return err
 	})
 }
 
-// dropPendingToolSubstringIndex removes write triggers only if stored sessions
-// still need a reparse for a scoped version. The sync removes the tables before reparsing.
-func dropPendingToolSubstringIndex(ctx context.Context, tx *sql.Tx) error {
+// pendingToolSubstringReparse reports whether stored sessions need reparsing.
+func pendingToolSubstringReparse(ctx context.Context, tx *sql.Tx) (bool, error) {
 	var target int
-	if err := tx.QueryRowContext(ctx, "SELECT value FROM stats WHERE key=?", scopedUpgradePendingKey).Scan(&target); err != nil {
-		return err
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE((SELECT value FROM stats WHERE key=?), 0)", scopedUpgradePendingKey).Scan(&target); err != nil {
+		return false, err
 	}
 	rows, err := tx.QueryContext(ctx, "SELECT DISTINCT agent, data_version FROM sessions WHERE data_version < ?", target)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer rows.Close()
 	var affected bool
@@ -359,7 +356,7 @@ func dropPendingToolSubstringIndex(ctx context.Context, tx *sql.Tx) error {
 		var agent string
 		var version int
 		if err := rows.Scan(&agent, &version); err != nil {
-			return err
+			return false, err
 		}
 		for v := max(version+1, firstScopedDataVersion); v <= target && !affected; v++ {
 			for _, provider := range dataVersionScopes[v] {
@@ -377,14 +374,5 @@ func dropPendingToolSubstringIndex(ctx context.Context, tx *sql.Tx) error {
 	if closeErr := rows.Close(); err == nil {
 		err = closeErr
 	}
-	if err != nil || !affected {
-		return err
-	}
-	for _, stmt := range dropToolSubstringTriggersSQL() {
-		if _, err := tx.ExecContext(ctx, stmt); err != nil {
-			return err
-		}
-	}
-	_, err = tx.ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey)
-	return err
+	return affected, err
 }

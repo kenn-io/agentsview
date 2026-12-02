@@ -267,17 +267,25 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			require.Contains(t, scanner.Text(), "events_ready")
 			close(release)
 			if tc.scoped && !tc.persisted && !tc.fail {
+				var releaseDrop sync.Once
+				defer releaseDrop.Do(func() { close(finishDrop) })
 				select {
 				case <-dropping:
 				case <-time.After(30 * time.Second):
 					require.FailNow(t, "index removal did not start")
 				}
+				reader, err := sql.Open("sqlite3", "file:"+cfg.DBPath+"?mode=ro")
+				require.NoError(t, err)
+				var indexState string
+				require.NoError(t, reader.QueryRowContext(t.Context(), `SELECT CAST(value AS TEXT) FROM stats WHERE key='tool_substring_index_ready'`).Scan(&indexState))
+				assert.Equal(t, "1:ready", indexState)
+				require.NoError(t, reader.Close())
 				require.Contains(t, restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages"), "old transcript")
 				var result service.ContentSearchResult
 				require.NoError(t, json.Unmarshal([]byte(restartGet(t, base+"/api/v1/search/content?pattern=old-tool-needle&mode=substring&in=tool_result")), &result))
 				require.Len(t, result.Matches, 1)
 				assert.Equal(t, sessionID, result.Matches[0].SessionID)
-				close(finishDrop)
+				releaseDrop.Do(func() { close(finishDrop) })
 			}
 			found := false
 			for scanner.Scan() {

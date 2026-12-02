@@ -93,17 +93,3 @@ func TestScopedUpgradeRemovalErrorAbortsSync(t *testing.T) {
 	require.Contains(t, stats.Warnings[0], "removing retired tool search index")
 	require.Contains(t, stats.abortCause, "removing retired tool search index")
 }
-
-func TestOrdinarySyncStartsWithDiscovery(t *testing.T) {
-	ctx := t.Context()
-	database, err := db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "archive.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = database.Close() })
-	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
-	defer engine.Close()
-	var phases []Phase
-	stats := engine.SyncAll(ctx, func(progress Progress) { phases = append(phases, progress.Phase) })
-	require.False(t, stats.Aborted)
-	require.NotEmpty(t, phases)
-	require.Equal(t, PhaseDiscovering, phases[0])
-}

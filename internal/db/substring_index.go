@@ -123,19 +123,12 @@ CREATE TRIGGER IF NOT EXISTS %[1]s_au AFTER UPDATE OF %[3]s ON %[2]s WHEN old.%[
  INSERT INTO %[1]s(rowid, %[3]s) VALUES(new.id, new.%[3]s); END;`, f.index, f.source, f.column)
 }
 
-func dropToolSubstringTriggersSQL() []string {
+func dropToolSubstringSQL() []string {
 	var stmts []string
 	for _, f := range toolSubstringFields {
 		for _, suffix := range []string{"_ai", "_ad", "_au"} {
 			stmts = append(stmts, "DROP TRIGGER IF EXISTS "+f.index+suffix)
 		}
-	}
-	return stmts
-}
-
-func dropToolSubstringSQL() []string {
-	stmts := dropToolSubstringTriggersSQL()
-	for _, f := range toolSubstringFields {
 		stmts = append(stmts, "DROP TABLE IF EXISTS "+f.index)
 	}
 	return stmts
@@ -185,7 +178,7 @@ func prepareToolSubstringIndexTx(ctx context.Context, tx *sql.Tx) (bool, error) 
 		return false, err
 	}
 	if pending {
-		return false, dropPendingToolSubstringIndex(ctx, tx)
+		return false, nil
 	}
 	var count int
 	var state sql.NullString
