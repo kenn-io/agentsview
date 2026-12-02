@@ -621,7 +621,11 @@ func (db *DB) buildCompactCandidate(ctx context.Context, op *compactOperation, e
 		return fmt.Errorf("hash compacted archive: %w", err)
 	}
 	// Hashing first leaves the candidate's pages cached for the integrity check.
-	if err := verifyArchiveFile(ctx, op.candidatePath, verification, verifyQuickCheck); err != nil {
+	op.report("checking", 0, 0)
+	stop = op.watchCompactProgress("checking", 0, func() int64 { return 0 })
+	err = verifyArchiveFile(ctx, op.candidatePath, verification, verifyQuickCheck)
+	stop()
+	if err != nil {
 		return fmt.Errorf("verify compacted archive: %w", err)
 	}
 	op.manifest.CompactedSHA256 = compactedHash

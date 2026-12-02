@@ -1217,7 +1217,8 @@ rolls back. Reads continue throughout, except for a brief pause during the
 final swap. The command prints each step on stderr, including `Saving paused`
 and `Saving resumed` when writes stop and return, even after a rollback. The
 build, checksums, and any fallback copies show bytes every 15 seconds; the
-build total is an estimate.
+build total is an estimate. The full-archive integrity check runs while saving
+is paused and reports elapsed time every 15 seconds.
 
 Where the filesystem supports hard links, the backup and the installed archive
 are links instead of copies, which shortens the pause; otherwise the command

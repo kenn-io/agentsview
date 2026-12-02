@@ -292,7 +292,9 @@ func compactPhaseLabel(phase string) string {
 	case "building":
 		return "Writing compacted copy"
 	case "verifying":
-		return "Checking compacted copy"
+		return "Hashing compacted copy"
+	case "checking":
+		return "Checking compacted copy integrity"
 	case "staging":
 		return "Preparing the replacement"
 	case "resumed":

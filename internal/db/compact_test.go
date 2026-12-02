@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -897,6 +898,44 @@ func TestCompactRejectsBrokenFreeblock(t *testing.T) {
 	require.ErrorContains(t, err, "verify compacted archive")
 	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `INSERT INTO compact_freeblock VALUES ('two')`)
+		return err
+	}))
+}
+
+func TestCompactRejectsBrokenOverflow(t *testing.T) {
+	database := testDB(t)
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `CREATE TABLE compact_overflow (value TEXT); INSERT INTO compact_overflow VALUES (replace(hex(zeroblob(100000)), '00', 'ab'))`)
+		return err
+	}))
+	staging := t.TempDir()
+	compactTestHookDuringBuild = func() {
+		matches, err := filepath.Glob(filepath.Join(staging, "*", compactCandidateName))
+		require.NoError(t, err)
+		require.Len(t, matches, 1)
+		candidate, err := sql.Open(sqliteUsageDriverName, makeDSN(matches[0], true))
+		require.NoError(t, err)
+		var root, pageSize int64
+		require.NoError(t, candidate.QueryRowContext(t.Context(), `SELECT rootpage FROM sqlite_master WHERE name = 'compact_overflow'`).Scan(&root))
+		require.NoError(t, candidate.QueryRowContext(t.Context(), `PRAGMA page_size`).Scan(&pageSize))
+		require.NoError(t, candidate.Close())
+		file, err := os.OpenFile(matches[0], os.O_RDWR, 0)
+		require.NoError(t, err)
+		// The table has one cell, whose overflow pointer ends its root page.
+		var pointer [4]byte
+		_, err = file.ReadAt(pointer[:], root*pageSize-4)
+		require.NoError(t, err)
+		page := int64(binary.BigEndian.Uint32(pointer[:]))
+		require.Greater(t, page, int64(0))
+		_, err = file.WriteAt([]byte{255, 255, 255, 255}, (page-1)*pageSize)
+		require.NoError(t, err)
+		require.NoError(t, file.Close())
+	}
+	defer func() { compactTestHookDuringBuild = nil }()
+	_, err := database.Compact(t.Context(), CompactOptions{StagingDir: staging})
+	require.ErrorContains(t, err, "verify compacted archive")
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `INSERT INTO compact_overflow VALUES ('writable')`)
 		return err
 	}))
 }
