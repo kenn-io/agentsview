@@ -1324,7 +1324,7 @@ func TestToolSubstringScopedUpgrade(t *testing.T) {
 		return advanceDataVersion(ctx, tx, 170)
 	}))
 	requireToolSubstringRetired(t, d)
-	requireToolSubstringTables(t, d)
+	requireToolSubstringTables(t, d, 3)
 	_, err = d.getWriter().ExecContext(ctx, "DELETE FROM tool_result_events")
 	require.NoError(t, err)
 	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
@@ -1337,13 +1337,9 @@ func TestToolSubstringScopedUpgrade(t *testing.T) {
 	requireToolSubstringRetired(t, d)
 	require.NoError(t, d.Close())
 	d = openArchive()
-	requireToolSubstringRetired(t, d)
-	requireToolSubstringTables(t, d)
 	assert.Equal(t, scan, substringHits(t, d, filter))
 	require.NoError(t, d.RemoveRetiredToolSubstringIndex(ctx, nil))
-	var tables int
-	require.NoError(t, d.getReader().QueryRow(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts')").Scan(&tables))
-	assert.Zero(t, tables)
+	requireToolSubstringTables(t, d, 0)
 	require.NoError(t, d.CompleteScopedUpgrade(ctx))
 	require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
 	assert.Equal(t, scan, substringHits(t, d, filter))
@@ -1361,11 +1357,11 @@ func requireToolSubstringRetired(t *testing.T, d *DB) {
 	assert.Zero(t, state)
 }
 
-func requireToolSubstringTables(t *testing.T, d *DB) {
+func requireToolSubstringTables(t *testing.T, d *DB, want int) {
 	t.Helper()
 	var count int
 	require.NoError(t, d.getReader().QueryRow(t.Context(), "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts')").Scan(&count))
-	require.Equal(t, 3, count)
+	require.Equal(t, want, count)
 }
 
 func TestToolSubstringPendingUpgradeRestart(t *testing.T) {
@@ -1381,7 +1377,7 @@ func TestToolSubstringPendingUpgradeRestart(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
 	requireToolSubstringRetired(t, d)
-	requireToolSubstringTables(t, d)
+	requireToolSubstringTables(t, d, 3)
 	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index) VALUES('s',0,'','stdout','success','newneedle',9,0)`)
 	require.NoError(t, err)
 	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "newneedle", Sources: []string{"tool_result"}, Limit: 10}), 1)

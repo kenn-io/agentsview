@@ -77,8 +77,6 @@ func TestScopedUpgradeRemovalErrorAbortsSync(t *testing.T) {
 		for _, stmt := range []string{
 			`INSERT OR REPLACE INTO stats (key, value) VALUES ('scoped_upgrade_pending', 198)`,
 			`DELETE FROM stats WHERE key='tool_substring_index_ready'`,
-			`DROP TABLE IF EXISTS tool_input_trigram_fts`,
-			`CREATE VIEW tool_input_trigram_fts AS SELECT 1 AS x`,
 		} {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
 				return err
@@ -88,6 +86,7 @@ func TestScopedUpgradeRemovalErrorAbortsSync(t *testing.T) {
 	}))
 	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
 	defer engine.Close()
+	require.NoError(t, database.CloseWriter())
 	stats := engine.SyncAll(ctx, nil)
 	require.True(t, stats.Aborted)
 	require.NotEmpty(t, stats.Warnings)
