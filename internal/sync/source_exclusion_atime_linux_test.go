@@ -17,6 +17,28 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestClaudePollingWithUnrelatedPatternDoesNotOpenTranscript(t *testing.T) {
+	root := t.TempDir()
+	env := &testEnv{db: dbtest.OpenTestDB(t), claudeDir: root}
+	content := testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "Hello", "/workspace").AddClaudeAssistant(tsEarlyS5, "ok").String()
+	path := env.writeClaudeSessionForProject(t, "/workspace", "session.jsonl", content)
+	engine := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"unrelated"}})
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(t.Context(), nil)
+	require.Equal(t, 1, stats.Synced)
+	stats = engine.SyncAll(t.Context(), nil)
+	require.Zero(t, stats.Failed)
+	fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = unix.Close(fd) })
+	_, err = unix.InotifyAddWatch(fd, path, unix.IN_OPEN)
+	require.NoError(t, err)
+	assert.NotZero(t, engine.SourceMtime(t.Context(), "session"))
+	buf := make([]byte, 4096)
+	_, err = unix.Read(fd, buf)
+	assert.ErrorIs(t, err, unix.EAGAIN)
+}
+
 func TestExcludedCodexIndexOutsideRootIsNotRead(t *testing.T) {
 	home := t.TempDir()
 	root := filepath.Join(home, "sessions")

@@ -13105,7 +13105,7 @@ func (e *Engine) findProviderSourceFile(
 	if excluded, err := e.checkSourceExcludedCheap(ctx, file); excluded || err != nil {
 		return file.Path
 	}
-	if excluded, err := e.checkLookupSourceExcludedContent(ctx, file); excluded || err != nil {
+	if excluded, err := e.checkLookupSourceExcludedContent(ctx, file, provider); excluded || err != nil {
 		return file.Path
 	}
 	// A fork session ID (Piebald piebald:<chat>-<row>) resolves to its base
@@ -13124,30 +13124,24 @@ func (e *Engine) findProviderSourceFile(
 	return providerDiscoveredPath(source)
 }
 
-// providerSessionSourceMtime resolves a session's authoritative source-backed
-// mtime through the provider facade. It is used for sessions whose stored
-// file_path is provider-owned (for example a virtual <db>#<sessionID> path), so
-// SourceMtime stays on the same composite fingerprint basis sync uses for DB
-// freshness checks. Piebald fork IDs (piebald:<chat>-<row>) resolve to their
-// base chat source, so a fork is confirmed by parsing the chat and checking the
-// requested session ID is actually produced before returning the chat mtime.
-func (e *Engine) providerSessionSourceMtime(
+// providerSessionSourceAllowed resolves and checks a session's provider inputs.
+func (e *Engine) providerSessionSourceAllowed(
 	ctx context.Context,
 	def parser.AgentDef,
 	sessionID string,
 	rawSessionID string,
 	storedPath string,
-) int64 {
+) (parser.Provider, parser.SourceRef, bool) {
 	ctx = e.parsePolicyContext(ctx)
 	if storedPath == "" {
 		storedPath = e.db.GetSessionFilePath(ctx, sessionID)
 	}
 	if storedPath != "" && e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: def.Type, Path: storedPath}) {
-		return 0
+		return nil, parser.SourceRef{}, false
 	}
 	factory, ok := e.sources().providerFactories[def.Type]
 	if !ok || factory == nil {
-		return 0
+		return nil, parser.SourceRef{}, false
 	}
 	provider := factory.NewProvider(parser.ProviderConfig{
 		Roots:          e.sources().agentDirs[def.Type],
@@ -13165,16 +13159,32 @@ func (e *Engine) providerSessionSourceMtime(
 	})
 	if err != nil {
 		log.Printf("%s provider source mtime lookup: %v", def.Type, err)
-		return 0
+		return nil, parser.SourceRef{}, false
 	}
 	if !found {
-		return 0
+		return nil, parser.SourceRef{}, false
 	}
 	file := parser.DiscoveredFile{Agent: def.Type, Path: providerDiscoveredPath(source), ProviderSource: &source}
 	if excluded, err := e.checkSourceExcludedCheap(ctx, file); excluded || err != nil {
-		return 0
+		return nil, parser.SourceRef{}, false
 	}
-	if excluded, err := e.checkLookupSourceExcludedContent(ctx, file); excluded || err != nil {
+	if excluded, err := e.checkLookupSourceExcludedContent(ctx, file, provider); excluded || err != nil {
+		return nil, parser.SourceRef{}, false
+	}
+	return provider, source, true
+}
+
+// providerSessionSourceMtime returns the provider's source change token.
+func (e *Engine) providerSessionSourceMtime(
+	ctx context.Context,
+	def parser.AgentDef,
+	sessionID string,
+	rawSessionID string,
+	storedPath string,
+) int64 {
+	ctx = e.parsePolicyContext(ctx)
+	provider, source, ok := e.providerSessionSourceAllowed(ctx, def, sessionID, rawSessionID, storedPath)
+	if !ok {
 		return 0
 	}
 	fingerprint, err := e.providerFingerprint(ctx, provider, source)
@@ -13311,7 +13321,7 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		return 0
 	}
 	if len(e.excludeSourcePatterns) > 0 && e.isProviderAuthoritative(def.Type) {
-		if e.providerSessionSourceMtime(ctx, def, sessionID, rawSessionID, storedPath) == 0 {
+		if _, _, allowed := e.providerSessionSourceAllowed(ctx, def, sessionID, rawSessionID, storedPath); !allowed {
 			return 0
 		}
 	}
