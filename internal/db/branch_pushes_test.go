@@ -383,7 +383,7 @@ func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
 		err := d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) { return nil, failure })
 		require.ErrorIs(t, err, failure)
 	}
-	seedPendingBranchPush(t, d, "push", "new", tsHour1, "")
+	seedPendingBranchPush(t, d, "push", "new", time.Now().Add(time.Second).UTC().Format(time.RFC3339Nano), "")
 	var seen []string
 	err := d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
 		seen = append(seen, branch)
@@ -392,11 +392,14 @@ func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
 		}
 		return nil, failure
 	})
-	require.ErrorContains(t, err, "250 branches wait for a link, 250 have failed a lookup")
-	require.Equal(t, "new", seen[1])
+	assert.ErrorContains(t, err, "250 branches wait for a link, 250 have failed a lookup")
+	assert.Contains(t, seen, "new", "the new branch is looked up in the next pass")
+	if assert.GreaterOrEqual(t, len(seen), 2) {
+		assert.Equal(t, "new", seen[1])
+	}
 	links, err := d.SessionBranchPushPRLinks(t.Context(), "push")
 	require.NoError(t, err)
-	require.Len(t, links, 1)
+	assert.Len(t, links, 1)
 	var retried []string
 	for cycle := range 2 {
 		for i := range 100 {
