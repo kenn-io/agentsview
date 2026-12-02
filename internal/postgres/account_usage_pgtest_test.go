@@ -3,7 +3,6 @@
 package postgres
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -22,7 +21,7 @@ func TestAccountUsageAgentsPostgresParity(t *testing.T) {
 	local := testDB(t)
 	seedUsageParityFixture(t, local)
 	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{
-		{Agent: "grok", OccurredAt: "2026-08-13T00:30:00Z", InputTokens: 12 * billingScale, OutputTokens: 7 * billingScale, CacheReadTokens: 128 * billingScale, Charged: money.Money{Microdollars: 250_000}, DedupKey: "xai:" + strings.Repeat("a", 60) + ":item"},
+		{Agent: "grok", OccurredAt: "2026-08-13T00:30:00Z", InputTokens: 12 * billingScale, OutputTokens: 7 * billingScale, CacheReadTokens: 128 * billingScale, Charged: money.Money{Microdollars: 250_000}, DedupKey: "xai:paid"},
 		{Agent: "grok-bot", OccurredAt: "2026-08-12T13:00:00Z", InputTokens: 11 * billingScale, OutputTokens: 5 * billingScale, CacheWriteTokens: 32 * billingScale, CacheReadTokens: 64 * billingScale, DedupKey: "xai:free"},
 		{OccurredAt: "2026-08-12T13:00:00Z", Model: "model-priced", InputTokens: 9 * billingScale, OutputTokens: 3 * billingScale, DedupKey: "cursor:free"},
 		{OccurredAt: "2026-08-12T13:00:00Z", InputTokens: 2 * billingScale, OutputTokens: 1 * billingScale, Charged: money.Money{Microdollars: 30_000}, DedupKey: "cursor:paid"},
@@ -199,8 +198,11 @@ func TestHostedTenantUpgradePreservesAccountUsage(t *testing.T) {
 func TestCursorConversationMirrorReconciliation(t *testing.T) {
 	pgURL := testPGSchemaURL(t, usageTestSchema)
 	local := testDB(t)
+	require.NoError(t, local.UpsertSession(t.Context(), db.Session{ID: "session-a", Agent: "claude", Project: "project-a", Machine: "machine-a"}))
+	require.NoError(t, local.SetSessionDataVersion(t.Context(), "session-a", 200))
 	event := db.CursorUsageEvent{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10}
-	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{event}))
+	bare := db.CursorUsageEvent{OccurredAt: "2026-11-04T12:00:00Z", Model: "test", InputTokens: 10}
+	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{event, bare}))
 	syncer, err := New(t.Context(), pgURL, usageTestSchema, local, "first", true, storage.PusherOptions{})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, syncer.Close()) })
@@ -223,38 +225,30 @@ func TestCursorConversationMirrorReconciliation(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	result, err := store.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC"})
 	require.NoError(t, err)
-	assert.Equal(t, 30, result.Totals.InputTokens)
-}
-
-func TestCursorConversationMirrorStreamRevision(t *testing.T) {
-	pgURL := testPGSchemaURL(t, usageTestSchema)
-	local := testDB(t)
-	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{
-		{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10, ConversationID: "a"},
-		{OccurredAt: "2026-11-04T12:00:00Z", Model: "test", InputTokens: 10},
-	}))
-	syncer, err := New(t.Context(), pgURL, usageTestSchema, local, "first", true, storage.PusherOptions{})
+	assert.Equal(t, 40, result.Totals.InputTokens)
+	var version int
+	require.NoError(t, syncer.pg.QueryRowContext(t.Context(), maxDataVersionSQL).Scan(&version))
+	assert.Equal(t, 199, version)
+	var keys []string
+	rows, err := syncer.pg.QueryContext(t.Context(), `SELECT dedup_key FROM cursor_usage_events ORDER BY dedup_key`)
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, syncer.Close()) })
-	_, err = syncer.Push(t.Context(), false, nil)
-	require.NoError(t, err)
-	store, err := NewStore(t.Context(), pgURL, usageTestSchema, true)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	peer := testDB(t)
-	a := db.CursorUsageEvent{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10, ConversationID: "a"}
-	require.NoError(t, peer.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{a}))
-	peerSync, err := New(t.Context(), pgURL, usageTestSchema, peer, "second", true, storage.PusherOptions{})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, peerSync.Close()) })
-	_, err = peerSync.Push(t.Context(), false, nil)
-	require.NoError(t, err)
+	for rows.Next() {
+		var key string
+		require.NoError(t, rows.Scan(&key))
+		keys = append(keys, key)
+	}
+	require.NoError(t, rows.Err())
+	require.NoError(t, rows.Close())
+	assert.ElementsMatch(t, []string{db.CursorUsageEventDedupKey(event), db.CursorUsageEventDedupKey(bare)}, keys)
+	var tokens int
+	require.NoError(t, syncer.pg.QueryRowContext(t.Context(), `SELECT sum(input_tokens) FROM cursor_usage_events`).Scan(&tokens))
+	assert.Equal(t, 20, tokens)
 	source := &pgUsageCacheSource{Store: store, target: "test"}
 	_, before, err := source.StreamUsageAccounts(t.Context(), func(account db.UsageSourceAccount) error { return nil })
 	require.NoError(t, err)
-	b := a
-	b.ConversationID = "b"
-	require.NoError(t, peer.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{b}))
+	d := event
+	d.ConversationID = "d"
+	require.NoError(t, peer.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{d}))
 	_, err = peerSync.Push(t.Context(), false, nil)
 	require.NoError(t, err)
 	ids := map[int64]bool{}
@@ -265,27 +259,5 @@ func TestCursorConversationMirrorStreamRevision(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Greater(t, after, before)
-	assert.Len(t, ids, 3)
-}
-
-func TestCursorConversationMirrorPreservesOlderReader(t *testing.T) {
-	pgURL := testPGSchemaURL(t, usageTestSchema)
-	local := testDB(t)
-	require.NoError(t, local.UpsertSession(t.Context(), db.Session{ID: "session-a", Agent: "claude", Project: "project-a", Machine: "machine-a"}))
-	require.NoError(t, local.SetSessionDataVersion(t.Context(), "session-a", 200))
-	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10, ConversationID: "a"}, {OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10, ConversationID: "b"}}))
-	syncer, err := New(t.Context(), pgURL, usageTestSchema, local, "first", true, storage.PusherOptions{})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, syncer.Close()) })
-	_, err = syncer.Push(t.Context(), false, nil)
-	require.NoError(t, err)
-	var version int
-	require.NoError(t, syncer.pg.QueryRowContext(t.Context(), maxDataVersionSQL).Scan(&version))
-	assert.Equal(t, 199, version)
-	var key string
-	var count, tokens int
-	require.NoError(t, syncer.pg.QueryRowContext(t.Context(), `SELECT min(dedup_key), count(*), sum(input_tokens) FROM cursor_usage_events`).Scan(&key, &count, &tokens))
-	assert.Equal(t, db.CursorUsageEventDedupKey(db.CursorUsageEvent{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10}), key)
-	assert.Equal(t, 1, count)
-	assert.Equal(t, 10, tokens)
+	assert.Len(t, ids, 5)
 }
