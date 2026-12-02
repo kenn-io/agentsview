@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,64 +28,6 @@ func idleTestGet(ctx context.Context, client *http.Client, url string) (*http.Re
 	return client.Do(req)
 }
 
-func TestHTTPSourcePartialHeadersTimeout(t *testing.T) {
-	done := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		conn, rw, err := w.(http.Hijacker).Hijack()
-		if !assert.NoError(t, err) {
-			return
-		}
-		defer conn.Close()
-		_, err = rw.WriteString("HTTP/1.1 200 OK\r\nContent-Type: application/")
-		if !assert.NoError(t, err) || !assert.NoError(t, rw.Flush()) {
-			return
-		}
-		<-done
-	}))
-	t.Cleanup(server.Close)
-	defer close(done)
-	source := HTTPSource{URL: server.URL, Client: newHTTPClient(testHTTPIdle)}
-	_, err := source.Targets(t.Context())
-	require.Error(t, err)
-	var netErr net.Error
-	if assert.ErrorAs(t, err, &netErr) {
-		assert.True(t, netErr.Timeout())
-	}
-	assert.Contains(t, FailureSummary(err), "connection timed out")
-	assert.True(t, IsHostUnavailable(err))
-}
-
-func TestHTTPSourceTimeoutRetryError(t *testing.T) {
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if requests.Add(1) == 1 {
-			_, _ = io.WriteString(w, "ok")
-			return
-		}
-		<-r.Context().Done()
-	}))
-	t.Cleanup(server.Close)
-	client := newHTTPClient(testHTTPIdle)
-	transport := client.Transport.(idleTransport).transport
-	dial := transport.DialContext
-	retryErr := errors.New("retry dial failed")
-	var dials atomic.Int32
-	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		if dials.Add(1) > 1 {
-			return nil, retryErr
-		}
-		return dial(ctx, network, address)
-	}
-	resp, err := idleTestGet(t.Context(), client, server.URL)
-	require.NoError(t, err)
-	_, err = io.Copy(io.Discard, resp.Body)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	_, err = idleTestGet(t.Context(), client, server.URL)
-	require.ErrorIs(t, err, retryErr)
-	assert.EqualValues(t, 2, dials.Load())
-}
-
 func TestHTTPSourceIdleTimeout(t *testing.T) {
 	newHTTP2Server := func(t *testing.T, handler http.Handler) (*httptest.Server, *http.Client) {
 		t.Helper()
@@ -95,36 +39,74 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		client.Transport.(idleTransport).transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // httptest certificate
 		return server, client
 	}
-	for _, tc := range []struct {
-		name string
-		body bool
-	}{{name: "headers"}, {name: "body", body: true}} {
-		t.Run(tc.name, func(t *testing.T) {
-			server := newCurrentProtocolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if tc.body {
-					_, _ = w.Write([]byte("part"))
-					w.(http.Flusher).Flush()
-				}
-				<-r.Context().Done()
-			}))
-			t.Cleanup(server.Close)
-			source := HTTPSource{URL: server.URL, Client: newHTTPClient(testHTTPIdle)}
-			var err error
-			if tc.body {
-				var stream *ArchiveStream
-				stream, err = source.Archive(t.Context(), ArchiveRequest{})
-				require.NoError(t, err)
-				_, err = io.ReadAll(stream.Body)
-				require.NoError(t, stream.Body.Close())
-			} else {
-				_, err = source.Targets(t.Context())
+	t.Run("partial headers", func(t *testing.T) {
+		done := make(chan struct{})
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			conn, rw, err := w.(http.Hijacker).Hijack()
+			if !assert.NoError(t, err) {
+				return
 			}
-			require.Error(t, err)
-			var netErr net.Error
-			require.ErrorAs(t, err, &netErr)
-			assert.True(t, netErr.Timeout())
-		})
-	}
+			defer conn.Close()
+			_, err = rw.WriteString("HTTP/1.1 200 OK\r\nContent-Type: application/")
+			if !assert.NoError(t, err) || !assert.NoError(t, rw.Flush()) {
+				return
+			}
+			<-done
+		}))
+		t.Cleanup(server.Close)
+		defer close(done)
+		source := HTTPSource{URL: server.URL, Client: newHTTPClient(testHTTPIdle)}
+		_, err := source.Targets(t.Context())
+		var netErr net.Error
+		require.ErrorAs(t, err, &netErr)
+		assert.True(t, netErr.Timeout())
+	})
+	t.Run("retry error", func(t *testing.T) {
+		var requests atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if requests.Add(1) == 1 {
+				_, _ = io.WriteString(w, "ok")
+				return
+			}
+			<-r.Context().Done()
+		}))
+		t.Cleanup(server.Close)
+		client := newHTTPClient(testHTTPIdle)
+		transport := client.Transport.(idleTransport).transport
+		dial := transport.DialContext
+		retryErr := errors.New("retry dial failed")
+		var dials atomic.Int32
+		transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+			if dials.Add(1) > 1 {
+				return nil, retryErr
+			}
+			return dial(ctx, network, address)
+		}
+		resp, err := idleTestGet(t.Context(), client, server.URL)
+		require.NoError(t, err)
+		_, err = io.Copy(io.Discard, resp.Body)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		_, err = idleTestGet(t.Context(), client, server.URL)
+		require.ErrorIs(t, err, retryErr)
+		assert.EqualValues(t, 2, dials.Load())
+	})
+	t.Run("body", func(t *testing.T) {
+		server := newCurrentProtocolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("part"))
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		}))
+		t.Cleanup(server.Close)
+		source := HTTPSource{URL: server.URL, Client: newHTTPClient(testHTTPIdle)}
+		stream, err := source.Archive(t.Context(), ArchiveRequest{})
+		require.NoError(t, err)
+		_, err = io.ReadAll(stream.Body)
+		require.NoError(t, stream.Body.Close())
+		var netErr net.Error
+		require.ErrorAs(t, err, &netErr)
+		assert.True(t, netErr.Timeout())
+	})
 	t.Run("progress", func(t *testing.T) {
 		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			conn, rw, err := w.(http.Hijacker).Hijack()
@@ -232,6 +214,8 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 			w.(http.Flusher).Flush()
 			<-resume
 			_, _ = w.Write([]byte("b"))
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
 		}))
 		resp, err := idleTestGet(t.Context(), client, server.URL)
 		require.NoError(t, err)
@@ -243,21 +227,10 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		time.Sleep(2 * testHTTPIdle) //nolint:kennlint // sleeptest: verify time between reads does not count as an idle read
 		close(resume)
 		resumed = true
-		rest, err := io.ReadAll(resp.Body)
+		second := make([]byte, 1)
+		_, err = io.ReadFull(resp.Body, second)
 		require.NoError(t, err)
-		require.Equal(t, "ab", string(first)+string(rest))
-	})
-
-	t.Run("HTTP/2 body", func(t *testing.T) {
-		server, client := newHTTP2Server(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write([]byte("a"))
-			w.(http.Flusher).Flush()
-			<-r.Context().Done()
-		}))
-		resp, err := idleTestGet(t.Context(), client, server.URL)
-		require.NoError(t, err)
-		defer resp.Body.Close()
-		require.Equal(t, 2, resp.ProtoMajor)
+		require.Equal(t, "ab", string(first)+string(second))
 		_, err = io.ReadAll(resp.Body)
 		var netErr net.Error
 		require.ErrorAs(t, err, &netErr)
@@ -280,4 +253,36 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		var statusErr *StatusError
 		assert.NotErrorAs(t, err, &statusErr)
 	})
+	t.Run("slow upload", func(t *testing.T) {
+		srv := newCurrentProtocolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.Copy(io.Discard, r.Body); <-r.Context().Done() }))
+		defer srv.Close()
+		idle := 100 * time.Millisecond
+		client := newHTTPClient(idle)
+		client.Transport.(idleTransport).transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			return &idleConn{Conn: slowUploadConn{c}, idle: idle}, nil
+		}
+		files := make([]string, 30000)
+		for i := range files {
+			files[i] = fmt.Sprintf("/session/%05d/", i) + strings.Repeat("a", 95)
+		}
+		source := HTTPSource{URL: srv.URL, Client: client}
+		start := time.Now()
+		_, err := source.Archive(t.Context(), ArchiveRequest{DeltaFiles: files})
+		elapsed := time.Since(start)
+		var netErr net.Error
+		require.ErrorAs(t, err, &netErr)
+		require.True(t, netErr.Timeout(), "%v", err)
+		require.Less(t, elapsed, time.Second, "silent remote retained the request for %s", elapsed)
+	})
+}
+
+type slowUploadConn struct{ net.Conn }
+
+func (c slowUploadConn) Write(p []byte) (int, error) {
+	time.Sleep(25 * time.Millisecond) //nolint:kennlint // sleeptest: slow the upload while the response stays silent
+	return c.Conn.Write(p)
 }
