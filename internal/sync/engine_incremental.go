@@ -374,7 +374,7 @@ func (e *Engine) tryIncrementalJSONL(
 				"incremental %s %s: stored ordinal %d reaches next ordinal %d, full parse",
 				agent, inc.ID, maxOrdinal, inc.NextOrdinal,
 			)
-			return processResult{forceReplace: true}, false
+			return processResult{forceReplace: true, ordinalDrift: true}, false
 		}
 	}
 
