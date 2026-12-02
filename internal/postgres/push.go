@@ -1512,11 +1512,8 @@ func (s *Sync) pushBatchAttempt(
 	defer func() { _ = tx.Rollback() }()
 	if err := s.migrateCodexPages(ctx, tx, batch, markerID, legacyMarkerMachines); err != nil {
 		_ = tx.Rollback()
-		if err.Error() == errCodexPageRefusal.Error() || isSessionRefusal(err) {
+		if errors.Is(err, errCodexPageRefusal) || isSessionRefusal(err) {
 			log.Printf("pgsync: migrating Codex pages: %v", err)
-			if err.Error() == errCodexPageRefusal.Error() {
-				err = errCodexPageRefusal
-			}
 			return batchResult{failure: err}, nil
 		}
 		return batchResult{}, err
@@ -2361,7 +2358,7 @@ var errCodexPageRefusal = errors.New("cannot migrate Codex pages from another so
 // Incremental pushes use the deletion journal while a refusal remains set aside.
 func (s *Sync) reconcilePushDeletions(ctx context.Context, full bool, markerID string, legacyMarkerMachines []string, failed map[string]struct{}) error {
 	if full {
-		return s.reconcilePGMissingSessionIDs(ctx, markerID, legacyMarkerMachines, nil, failed)
+		return s.reconcilePGMissingSessions(ctx, markerID, legacyMarkerMachines, nil, failed)
 	}
 	revision, err := s.local.SessionDeletionPublicationRevision(ctx)
 	if err != nil {
@@ -2375,16 +2372,12 @@ func (s *Sync) reconcilePushDeletions(ctx context.Context, full bool, markerID s
 	for _, item := range deleted {
 		ids = append(ids, item.SessionID)
 	}
-	return s.reconcilePGMissingSessionIDs(ctx, markerID, legacyMarkerMachines, ids, failed)
-}
-
-func (s *Sync) reconcilePGMissingSessions(ctx context.Context, ownerMarker string, legacyMarkerMachines []string) error {
-	return s.reconcilePGMissingSessionIDs(ctx, ownerMarker, legacyMarkerMachines, nil, nil)
+	return s.reconcilePGMissingSessions(ctx, markerID, legacyMarkerMachines, ids, failed)
 }
 
 // Reconcile after publishing sessions so Codex page curation transfers finish
 // before deletion cascades. The unfinished full run keeps failed cleanup retryable.
-func (s *Sync) reconcilePGMissingSessionIDs(
+func (s *Sync) reconcilePGMissingSessions(
 	ctx context.Context, ownerMarker string, legacyMarkerMachines []string, candidates []string, failed map[string]struct{},
 ) error {
 	// Empty Codex thread anchors still own remote restore/purge scope.
