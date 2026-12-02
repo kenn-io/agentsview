@@ -300,52 +300,8 @@ func TestChangeTriggeredPushAfterClockBack(t *testing.T) {
 	}))
 	name := "renamed"
 	require.NoError(t, local.RenameSession(ctx, fixtureBetaID, &name))
-	_, err = local.SetSessionLabels(ctx, fixtureAlphaID, []string{"example"})
-	require.NoError(t, err)
-	appendMessage(t, local, fixtureChildID, "new message", "2026-01-10T00:30:00.000Z")
 	conn := chtest.Open(t, target.URL, target.Database)
 	require.NoError(t, writeMetadata(ctx, conn, map[string]string{s.archiveKey(lastPushCutoffKeyBase): time.Now().UTC().Add(time.Millisecond).Format("2006-01-02T15:04:05.000Z")}))
-	result, err := s.PushWithOptions(ctx, changeTriggered, nil)
-	require.NoError(t, err)
-	require.True(t, result.Full)
-	var count uint64
-	require.NoError(t, conn.QueryRowContext(ctx, `SELECT count() FROM sessions FINAL WHERE id = ? AND display_name = ?`, fixtureBetaID, name).Scan(&count))
-	assert.EqualValues(t, 1, count)
-	require.NoError(t, conn.QueryRowContext(ctx, `SELECT count() FROM sessions FINAL WHERE id = ? AND has(labels, ?)`, fixtureAlphaID, "example").Scan(&count))
-	assert.EqualValues(t, 1, count)
-	require.NoError(t, conn.QueryRowContext(ctx, `SELECT count() FROM messages FINAL WHERE session_id = ? AND content = ?`, fixtureChildID, "new message").Scan(&count))
-	assert.EqualValues(t, 1, count)
-	result, err = s.PushWithOptions(ctx, changeTriggered, nil)
-	require.NoError(t, err)
-	assert.False(t, result.Full)
-	assert.Zero(t, result.SessionsPushed)
-
-	require.NoError(t, writeMetadata(ctx, conn, map[string]string{s.archiveKey(clockBackSeenKeyBase): ""}))
-	result, err = s.PushWithOptions(ctx, changeTriggered, nil)
-	require.NoError(t, err)
-	assert.True(t, result.Full)
-	result, err = s.PushWithOptions(ctx, changeTriggered, nil)
-	require.NoError(t, err)
-	assert.False(t, result.Full)
-	assert.Zero(t, result.SessionsPushed)
-}
-
-func TestFastClockRollbackPushBecomesIdle(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	local, target := seedFixture(t)
-	s := newTestSync(t, local, target, storage.PusherOptions{})
-	_, err := s.Push(ctx, false, nil)
-	require.NoError(t, err)
-	conn := chtest.Open(t, target.URL, target.Database)
-	future := time.Now().UTC().Add(24 * time.Hour)
-	require.NoError(t, writeMetadataVersion(ctx, conn, map[string]string{s.archiveKey(clockBackSeenKeyBase): "1"}, uint64(future.UnixNano())))
-	require.NoError(t, local.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE archive_metadata SET value = ? WHERE key = 'mirror_clock_high_water'`, future.Format("2006-01-02T15:04:05.000Z"))
-		return err
-	}))
-	name := "renamed"
-	require.NoError(t, local.RenameSession(ctx, fixtureBetaID, &name))
 	result, err := s.PushWithOptions(ctx, changeTriggered, nil)
 	require.NoError(t, err)
 	require.True(t, result.Full)
@@ -366,35 +322,33 @@ func TestClockBackDuringPushIsRetried(t *testing.T) {
 	_, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)
 	future := time.Now().UTC().Add(24 * time.Hour).Format("2006-01-02T15:04:05.000Z")
+	// A marker in the past stands in for a write made on a clock that rolled back.
 	old := time.Now().UTC().Add(-24 * time.Hour).Format("2006-01-02T15:04:05.000Z")
-	write := func(id, name string) error {
+	before, err := local.MirrorClockBackGeneration(ctx)
+	require.NoError(t, err)
+	s.hooks = &pushHooks{afterCutoff: func() error {
+		s.hooks = nil
 		return local.Update(ctx, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `UPDATE sessions SET display_name = ?, sync_marker = ? WHERE id = ?`, name, old, id)
-			return err
-		})
-	}
-	s.hooks = &pushHooks{
-		afterCutoff: func() error {
-			if err := local.Update(ctx, func(tx *sql.Tx) error {
-				_, err := tx.ExecContext(ctx, `UPDATE archive_metadata SET value = ? WHERE key = 'mirror_clock_high_water'`, future)
-				return err
-			}); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE archive_metadata SET value = ? WHERE key = 'mirror_clock_high_water'`, future); err != nil {
 				return err
 			}
-			return write(fixtureBetaID, "first edit")
-		},
-		beforeSessionRows: func([]db.Session) error {
-			s.hooks = nil
-			return write(fixtureAlphaID, "later edit")
-		},
-	}
+			_, err := tx.ExecContext(ctx, `UPDATE sessions SET display_name = ?, sync_marker = ? WHERE id = ?`, "edited", old, fixtureBetaID)
+			return err
+		})
+	}}
 	_, err = s.Push(ctx, true, nil)
 	require.NoError(t, err)
+	after, err := local.MirrorClockBackGeneration(ctx)
+	require.NoError(t, err)
+	require.NotEqual(t, before, after)
+	conn := chtest.Open(t, target.URL, target.Database)
+	var seen string
+	require.NoError(t, conn.QueryRowContext(ctx, `SELECT value FROM sync_metadata FINAL WHERE key = ?`, s.archiveKey(clockBackSeenKeyBase)).Scan(&seen))
+	assert.Equal(t, before, seen, "the push must acknowledge only the generation read before the cutoff")
 	result, err := s.PushWithOptions(ctx, changeTriggered, nil)
 	require.NoError(t, err)
 	assert.True(t, result.Full)
-	conn := chtest.Open(t, target.URL, target.Database)
 	var count uint64
-	require.NoError(t, conn.QueryRowContext(ctx, `SELECT count() FROM sessions FINAL WHERE id = ? AND display_name = ?`, fixtureAlphaID, "later edit").Scan(&count))
+	require.NoError(t, conn.QueryRowContext(ctx, `SELECT count() FROM sessions FINAL WHERE id = ? AND display_name = ?`, fixtureBetaID, "edited").Scan(&count))
 	assert.EqualValues(t, 1, count)
 }

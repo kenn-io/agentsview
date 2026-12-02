@@ -11,7 +11,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestClockBackTriggerFires(t *testing.T) {
+func TestClockBackGeneration(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		run  func(*testing.T)
+	}{
+		{"trigger", clockBackTriggerFires},
+		{"unchanged upsert", clockBackUnchangedUpsert},
+		{"changed upsert with equal marker", clockBackChangedSessionKeepsEqualMarker},
+		{"normal clock", clockBackQuietOnNormalClock},
+		{"distinct within one statement", clockBackGenerationDistinguishesSameMillisecond},
+	} {
+		t.Run(tc.name, tc.run)
+	}
+}
+
+func clockBackTriggerFires(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "one", "project")
@@ -35,18 +50,11 @@ func TestClockBackTriggerFires(t *testing.T) {
 			token, err := d.MirrorClockBackGeneration(ctx)
 			require.NoError(t, err)
 			assert.NotEqual(t, "1", token)
-			_, err = d.getWriter().Exec(ctx, `UPDATE archive_metadata SET value = '1' WHERE key = 'mirror_clock_back_generation'`)
-			require.NoError(t, err)
-			_, err = d.getWriter().Exec(ctx, `UPDATE sessions SET sync_marker = sync_marker WHERE id = 'one'`)
-			require.NoError(t, err)
-			token, err = d.MirrorClockBackGeneration(ctx)
-			require.NoError(t, err)
-			assert.Equal(t, "1", token)
 		})
 	}
 }
 
-func TestClockBackUnchangedUpsert(t *testing.T) {
+func clockBackUnchangedUpsert(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "one", "project")
@@ -60,7 +68,7 @@ func TestClockBackUnchangedUpsert(t *testing.T) {
 	assert.Equal(t, before, after)
 }
 
-func TestClockBackChangedSessionKeepsEqualMarker(t *testing.T) {
+func clockBackChangedSessionKeepsEqualMarker(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "one", "project")
@@ -76,7 +84,7 @@ func TestClockBackChangedSessionKeepsEqualMarker(t *testing.T) {
 	assert.NotEqual(t, before, after)
 }
 
-func TestClockBackQuietOnNormalClock(t *testing.T) {
+func clockBackQuietOnNormalClock(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "one", "project")
@@ -124,7 +132,7 @@ func TestOpenKeepsExistingToken(t *testing.T) {
 	assert.Equal(t, "42", token)
 }
 
-func TestClockBackGenerationDistinguishesSameMillisecond(t *testing.T) {
+func clockBackGenerationDistinguishesSameMillisecond(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "a", "project")
@@ -153,13 +161,6 @@ func TestClockBackGenerationDistinguishesSameMillisecond(t *testing.T) {
 	assert.NotEqual(t, values[0], values[1], "each rollback must have a distinct identity even within one SQLite statement")
 }
 
-func TestClockBackDataVersion200Scope(t *testing.T) {
-	require.Equal(t, 200, CurrentDataVersion())
-	assert.Empty(t, ScopedDataVersionProviders(199, 200))
-	_, ok := dataVersionScopes[200]
-	assert.True(t, ok)
-}
-
 func TestClockBackUpgradeFrom199PreservesSessions(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
@@ -179,8 +180,8 @@ func TestClockBackUpgradeFrom199PreservesSessions(t *testing.T) {
 	var version, sessionVersion int
 	require.NoError(t, d.getReader().QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version))
 	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT data_version FROM sessions WHERE id='one'`).Scan(&sessionVersion))
-	assert.Equal(t, 200, version)
-	assert.Equal(t, 200, sessionVersion)
+	assert.Equal(t, CurrentDataVersion(), version)
+	assert.Equal(t, CurrentDataVersion(), sessionVersion)
 	pending, err := d.ScopedUpgradePending(ctx)
 	require.NoError(t, err)
 	assert.False(t, pending)

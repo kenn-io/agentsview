@@ -14,7 +14,8 @@ import (
 	"go.kenn.io/agentsview/internal/storage"
 )
 
-func TestRecoveryLeavesFutureCutoffStale(t *testing.T) {
+func TestRecoveryAdvancesFutureCutoff(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	local, target := seedFixture(t)
 	s := newTestSync(t, local, target, storage.PusherOptions{})
@@ -79,4 +80,8 @@ func TestRecoveryLeavesFutureCutoffStale(t *testing.T) {
 		`SELECT push_version FROM sync_metadata FINAL WHERE key = ?`, s.archiveKey(lastPushCutoffKeyBase),
 	).Scan(&nextCutoffVersion))
 	assert.Greater(t, nextCutoffVersion, cutoffVersion)
+	result, err = s.PushWithOptions(ctx, changeTriggered, nil)
+	require.NoError(t, err)
+	assert.False(t, result.Full)
+	assert.Zero(t, result.SessionsPushed)
 }
