@@ -7,8 +7,10 @@ import (
 	"time"
 )
 
-const remoteSyncOKPrefix = "remote_sync_ok:"
-const remoteSyncErrorPrefix = "remote_sync_error:"
+const (
+	remoteSyncOKPrefix    = "remote_sync_ok:"
+	remoteSyncErrorPrefix = "remote_sync_error:"
+)
 
 // RemoteSyncStatus records the last successful pass and the latest failure.
 type RemoteSyncStatus struct {
@@ -29,7 +31,7 @@ func (db *DB) RecordRemoteSyncOutcome(ctx context.Context, host string, at time.
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	key, value := errorKey, summary
 	if summary == "" {
 		key, value = okKey, at.UTC().Format(time.RFC3339)
