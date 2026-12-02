@@ -469,6 +469,56 @@ func TestSyncGrokUnreadableListTime(t *testing.T) {
 	}
 }
 
+func TestSyncGrokMixedListTimes(t *testing.T) {
+	const readableChat = "22222222-2222-4222-8222-222222222222"
+	d := testDB(t)
+	details := map[string]int{}
+	responses := []map[string]any{
+		grokSyncResponse("r1", "", "human", "Question", "2026-10-21T08:00:00Z"),
+		grokSyncResponse("r2", "r1", "assistant", "Answer", "2026-10-21T08:00:05Z"),
+	}
+	fetch := func(_ context.Context, path string) (BrowserResponse, error) {
+		var body any
+		switch path {
+		case grokRequest(grokListRequest, "", ""):
+			body = map[string]any{"conversations": []any{
+				map[string]any{"conversationId": grokTestChat, "title": "Unreadable"},
+				map[string]any{"conversationId": readableChat, "title": "Readable", "modifyTime": "2026-10-21T08:00:05Z"},
+			}}
+		case grokRequest(grokResponsesRequest, grokTestChat, ""):
+			details[grokTestChat]++
+			body = map[string]any{"responses": responses}
+		case grokRequest(grokResponsesRequest, readableChat, ""):
+			details[readableChat]++
+			body = map[string]any{"responses": responses[:2]}
+		default:
+			require.Failf(t, "unexpected Grok request path", "%s", path)
+		}
+		data, err := json.Marshal(body)
+		require.NoError(t, err)
+		return BrowserResponse{Status: 200, Body: data}, nil
+	}
+	stats, err := syncGrokWeb(t.Context(), d, fetch, grokTestOptions, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 2, stats.Imported)
+	assert.Zero(t, stats.Errors)
+
+	responses = append(responses,
+		grokSyncResponse("r3", "r2", "human", "Next question", "2026-10-21T08:01:00Z"),
+		grokSyncResponse("r4", "r3", "assistant", "Next answer", "2026-10-21T08:01:05Z"),
+	)
+	stats, err = syncGrokWeb(t.Context(), d, fetch, grokTestOptions, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Updated)
+	assert.Equal(t, 1, stats.Skipped)
+	assert.Zero(t, stats.Errors)
+	assert.Equal(t, 2, details[grokTestChat])
+	assert.Equal(t, 1, details[readableChat])
+	messages, err := d.GetAllMessages(t.Context(), "grok-web:"+grokTestChat)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Question", "Answer", "Next question", "Next answer"}, messageContents(messages))
+}
+
 // TestSyncGrokLongChatList checks that a list longer than any fixed page
 // budget still finishes and imports the chat on its last page.
 func TestSyncGrokLongChatList(t *testing.T) {
