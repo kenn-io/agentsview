@@ -24,6 +24,7 @@ import (
 )
 
 func TestDropPolicyNoResyncChurn(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	database.SetToolResultImages(config.ToolResultImagesDrop)
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
@@ -154,6 +155,7 @@ func TestIncrementalSubagentLinksPreserveDecodedToolResults(t *testing.T) {
 }
 
 func TestEngineImagePolicyOverridesDatabaseForBulkAppendAndLink(t *testing.T) {
+	t.Parallel()
 	const raw = `[ {"type":"text","text":"before"},{"type":"input_image","image_url":"data:image/png;base64,AAEC"},{"type":"text","text":"after"} ]`
 	const want = `[{"type":"text","text":"before"},{"byte_size":3,"media_type":"image/png","sha256":"","text":"[Image: image/png, 3 bytes]","type":"agentsview_image","version":1},{"type":"text","text":"after"}]`
 	const linkWant = "beforeafter"
@@ -239,6 +241,7 @@ func TestEngineImagePolicyOverridesDatabaseForBulkAppendAndLink(t *testing.T) {
 }
 
 func TestEngineImagePolicyDeduplicatesHistoricalRawLinkedResult(t *testing.T) {
+	t.Parallel()
 	const raw = `[{"type":"text","text":"before"},{"type":"input_image","image_url":"data:image/png;base64,AAEC"},{"type":"text","text":"after"}]`
 	const linkWant = "beforeafter"
 	database := dbtest.OpenTestDB(t)
@@ -287,6 +290,7 @@ func TestEngineImagePolicyDeduplicatesHistoricalRawLinkedResult(t *testing.T) {
 }
 
 func TestEngineImagePolicyDeduplicatesLateProjectedResult(t *testing.T) {
+	t.Parallel()
 	const raw = `[{"type":"text","text":"before"},{"type":"input_image","image_url":"data:image/png;base64,AAEC"},{"type":"text","text":"after"}]`
 	const want = `[{"type":"text","text":"before"},{"byte_size":3,"media_type":"image/png","sha256":"","text":"[Image: image/png, 3 bytes]","type":"agentsview_image","version":1},{"type":"text","text":"after"}]`
 	database := dbtest.OpenTestDB(t)
@@ -326,8 +330,10 @@ func TestEngineImagePolicyDeduplicatesLateProjectedResult(t *testing.T) {
 }
 
 func TestReadOnlyResyncReplacementCarriesImagePolicy(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []config.ToolResultImages{config.ToolResultImagesDrop, config.ToolResultImagesOffload} {
 		t.Run(string(mode), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			archivePath := filepath.Join(t.TempDir(), "archive.db")
 			sourcePath := filepath.Join(root, "project", "keep0.jsonl")
@@ -449,6 +455,7 @@ func TestReadOnlyResyncReplacementCarriesImagePolicy(t *testing.T) {
 }
 
 func TestDropPolicyProjectsVisualStudioCopilotArchiveMerge(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	content := `[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`
 	ts := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -569,6 +576,7 @@ func TestCodexImageRetentionAcrossFullAndLateResults(t *testing.T) {
 }
 
 func TestCodexDropImagesNeverEnterScratch(t *testing.T) {
+	t.Parallel()
 	sink, err := newCodexStagingSink(t.Context(), t.TempDir(), nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, sink.Close()) })
@@ -597,6 +605,7 @@ func TestCodexDropImagesNeverEnterScratch(t *testing.T) {
 }
 
 func TestCodexDropImagesNeverEnterScratchWhenToolContentOmitted(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	database.SetArchiveContent(config.ArchiveContentTranscripts)
 	sink, err := newCodexStagingSink(t.Context(), t.TempDir(), nil)
@@ -624,6 +633,7 @@ func TestCodexDropImagesNeverEnterScratchWhenToolContentOmitted(t *testing.T) {
 }
 
 func TestToolResultImagesOffloadFullIngest(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local", ToolResultImages: config.ToolResultImages("offload"), AssetsDir: t.TempDir()})
 	t.Cleanup(engine.Close)
@@ -656,6 +666,7 @@ func TestToolResultImagesOffloadFullIngest(t *testing.T) {
 }
 
 func TestToolResultImagesRejectedSessionDoesNotPublishAsset(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	assetsDir := t.TempDir()
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -690,9 +701,11 @@ func TestToolResultImagesRejectedSessionDoesNotPublishAsset(t *testing.T) {
 }
 
 func TestToolResultImagesStagedRoute(t *testing.T) {
+	t.Parallel()
 	for _, omitted := range []bool{false, true} {
 		for _, blocked := range []bool{false, true} {
 			t.Run(fmt.Sprintf("omitted=%t/blocked=%t", omitted, blocked), func(t *testing.T) {
+				t.Parallel()
 				database := dbtest.OpenTestDB(t)
 				database.SetAssetsDir(t.TempDir())
 				if omitted {
@@ -744,6 +757,7 @@ func TestToolResultImagesStagedRoute(t *testing.T) {
 }
 
 func TestToolResultImagesOffloadFrictionUsesStoredContent(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local", ToolResultImages: config.ToolResultImages("offload"), AssetsDir: t.TempDir(), FrictionEnabled: true})
 	t.Cleanup(engine.Close)

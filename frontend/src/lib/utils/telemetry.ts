@@ -48,7 +48,8 @@ export function setupTelemetryReporting(): () => void {
               body: JSON.stringify(event),
               signal: controller.signal,
             });
-            return { status: response.status, data: await response.json().catch(() => undefined) };
+            const data: unknown = await response.json().catch(() => undefined);
+            return { status: response.status, data };
           } catch (error) {
             if (error instanceof ApiError) {
               return { status: error.status, data: undefined };

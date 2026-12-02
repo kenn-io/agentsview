@@ -1,0 +1,307 @@
+{
+  "version": 200,
+  "bump": true,
+  "digest": "a4179995966b5351c681bf3a677e12142601f0adcc3eff592498b8c0101cf0f7",
+  "providers": {
+    "aider": {
+      "myrepo/.aider.chat.history.md": "bd3361561a4547452dddf33ac27898f2b60e8c305f2ef07ed13ec520f1f51244"
+    },
+    "amp": {
+      "T-019ca26f-aaaa-bbbb-cccc-dddddddddddd.json": "cf17ea02f716788084f315889fa6b360d6b827c7d5392e3bc5ac51d1d2a692ad"
+    },
+    "antigravity": {
+      "conversations/aaaa1111-bbbb-cccc-dddd-eeeeeeeeeeee.db": "afb496647c37ed9b26908feabe9a6397776f376cb11224bf1974242395a8a493",
+      "conversations/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.db": "3a1612c266b6e540dd0d77fa13ad2a38b29c31b44db5377600cf617ba7a81c5d",
+      "conversations/cccccccc-dddd-eeee-ffff-000000000000.db": "7c73d609202d51ddc4235656908d608f55f109e8290339d8bd44257c9d3a021f",
+      "conversations/ffffffff-0000-1111-2222-333333333333.db": "f18212707a2022572439e8e137ec0ea0be8f244eea2c2a7cba68e70ff87baaea"
+    },
+    "antigravity-cli": {
+      "conversations/aaaa1111-bbbb-cccc-dddd-eeeeeeeeeeee.db": "e6c6f05318a28ef1c430c9a14bfdb751053e79968448da2816abce64177bb53a",
+      "conversations/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.db": "e3d6390d26eb5c68b2a5e55cd97d5d3594a484371de6b6741be62347aa6dad82",
+      "conversations/bbbbbbbb-cccc-dddd-eeee-ffffffffffff.db": "bcbd7598aaaaf4737980b141798da0232b994b00bfe0ff97e66529a26334d677",
+      "conversations/cccccccc-dddd-eeee-ffff-000000000000.db": "8e78093f9dde948b0ce658ada035c92d8f7b5b1edc6104e88056243ad2a8282a",
+      "conversations/dddddddd-eeee-ffff-0000-111111111111.db": "6cffabc4779a576477fb35c9e056d546294e5a933d84952732039db40ac97343",
+      "conversations/ffffffff-0000-1111-2222-333333333333.db": "5804608e287fd446902450ba964ef920de4992357e3a833459d23ec5f0ff82d4",
+      "implicit/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.pb": "16ff742ae81bcaae022c397090af18f59ad52245855e130e5e80ca7bf80ed3ac"
+    },
+    "augure-code": {
+      "2026/09/07/rollout-2026-09-07T14-02-01-3f2b1c9a-7d51-4e0a-9b2f-1c8a4d5e6f70.jsonl": "19753d949bb70c0946263f190d41418c691a064cb1075b46ba7ff2341b17af32"
+    },
+    "augure-desktop": {
+      "state.db#20260910_075655_ca54ab": "43ec8c9faee91d0bc6399a60772f7f1d99d53f520a651378278f4a85de8a8b73"
+    },
+    "claude": {
+      "project/blank_thinking_usage.jsonl": "e8f97440900860bb4043ff5512014f616abc26e90685b7832b6410f38a7839ca",
+      "project/channel_messages.jsonl": "df525196022382249e02ff15cee899b5a0fbffc2064b16a01003c3fbe0129508",
+      "project/channel_rewind.jsonl": "2d0cc9167f18e9b7bc329181d77faf23e848eafff6eff4b42df116bd8385b9c6",
+      "project/cost_state.jsonl": "561b77fdfab7ee222467fcd25519fd37b2b1b1cb6ff7abb4668100b77a519f4e",
+      "project/launched_run.jsonl": "2090ec8d393c314e323243184c1404e430ac5a410c1979627d694d69ce036082",
+      "project/peer_nonmeta_rewind.jsonl": "30dbb5e4c1fba21e275328038d5d5eba5ba2b1527cbd18cd7d009f914bf608a3",
+      "project/queued_peer_messages.jsonl": "06b2ae413dc739670f30723aae9fb7624458906216f2b7fd344f17ad13b44550",
+      "project/queued_system_messages.jsonl": "277812cd4e5b279e35287a9987dce0b70ce9f20cef53a6bc1166fa7edc13c47e",
+      "project/recorded_fork.jsonl": "6fcc7898675bef76256dc1128e92d6bce9636ae04f554eb3969bd6aac98fd2c2",
+      "project/recorded_fork_parent.jsonl": "0f66cd887dabd9e95f84adeab02e4122a5611d4115f8215a91c899cae2836a0e",
+      "project/system_messages.jsonl": "cf7bc00193638a357dba7f39947969c6aa7f27d2bc9222cdf10d6148992eae1c",
+      "project/tool_call_pending.jsonl": "87140b80f3cd022cfafc1f084148eb09c49a0fcd811f7dec9639e0679fb4047f",
+      "project/usage_peer_conversation.jsonl": "042c5bd106d57edd53544bee56fde9c7edc6d4c4cec905a8595a04c5f84be80f",
+      "project/usage_probe.jsonl": "579cfd986159667a5a6cec957bf0fd8339598b47cfbff08a6ee1542986c4b78e",
+      "project/valid_session.jsonl": "ccd30fd1208450ce1790a3714ea4add54640155c3272a9712719f628a179059d",
+      "project/valid_session/subagents/agent-meta.jsonl": "77d7779f3c8575962e34c32264c80cbc3c6765080deb22f1d6cf0a078c5ed9a4",
+      "project/websearch.jsonl": "edf51c0aff916c0b71217f641065a157c39f142aaa7033d205a21eb49297a446"
+    },
+    "cline": {
+      "data/sessions/sample_session/sample_session.json": "7d4f643e74ca396c5f4c9d038320b9c518ec54c4fae21dfeeb2d4df677d110d8"
+    },
+    "codebuddy": {
+      "history/ws_test/conv_001/index.json": "4c0d09185ae4680bfdffd1b95a305f8114def05bcd96f26a566449f5532ccbba"
+    },
+    "codebuff": {
+      "project/chats/2026-07-15T20-01-32.065Z/chat-messages.json": "e318db0bc008b3e65ea416f38383fcf744a37fc4e81c25203da29fb0486ea50e"
+    },
+    "codex": {
+      "2025/01/01/rollout-2025-01-01T00-00-00-22222222-2222-4222-8222-222222222222.jsonl": "a22cc90d414e9c7655ec10f2c524dc8ff6ca5d3b6585ee4745320e80714463a5",
+      "2026/06/11/rollout-2026-06-11T12-44-06-3f2b1c9a-7d51-4e0a-9b2f-1c8a4d5e6f70.jsonl": "f9c874220bbb76a99e1e77496e1b92e5432dea39d8bdc1111f2dc6f3a95304dd",
+      "2026/09/01/rollout-2026-09-01T10-00-00-11111111-1111-4111-8111-111111111111.jsonl": "f79a239f7a288c6ec0a684eb411aeee8a2588ca6c122f5cefd8d8e8b33691d20",
+      "2026/09/01/rollout-2026-09-01T10-00-00-44444444-4444-4444-8444-444444444444.jsonl": "738230dce2a01d71d94c690c5d75c5ee7d7969ed415ed4ed1764cfc3eb4deab7",
+      "2026/09/02/rollout-2026-09-02T10-01-00-88888888-8888-4888-8888-888888888888.jsonl": "9edc092403bc7c4906dac30ef38886e7e72402c0d8de3981babb40cf5112dd44",
+      "old/case/.codex-run-v1-corpus/sessions/2026/09/01/rollout-2026-09-01T10-00-00-55555555-5555-4555-8555-555555555555.jsonl": "b6833c7089202e79ec1d749f8b1aa4209db6dcaf5da53207dcd81b3d97b2fcf8"
+    },
+    "codex-cloud": {
+      "account-key/thread-a.jsonl.zstd": "e8272b5617076d3f5b8b0181ca685c0a3767de120c94fe653072b67b11234500"
+    },
+    "commandcode": {
+      "project/sess_123.jsonl": "a65b045edebd587834d86a2370ff5d09cf662dad9bec8cf516f0ef089aefaeb1"
+    },
+    "copilot": {
+      "session-state/session.jsonl": "8b237fc3e4e702246a0f58b932cbbc8d05efb085c052e09a20f8c268b17ba024"
+    },
+    "cortex": {
+      "11111111-2222-3333-4444-555555555555.json": "abd26b4c42de253b4277755cd9c20cb2fdfd33b412d1f8ef348fca7ea1dea26d"
+    },
+    "cowork": {
+      "org/ws/local_50000000-0000-4000-8000-000000000001/.claude/projects/-sessions-demo/c0000000-0000-4000-8000-000000000001.jsonl": "4ab727a502134ee3703374e5ec6f09be6cfd128ef6f383ac5535edc5130e0e50",
+      "org/ws/local_50000000-0000-4000-8000-000000000001/.claude/projects/-sessions-demo/c0000000-0000-4000-8000-000000000001/subagents/agent-0000000000000001.jsonl": "1a88ca2a8b2d7a5e2f04ad820d975f221bb076d63c826c84bc60d9d08aaddc00"
+    },
+    "crush": {
+      "crush.db#session": "b7f1b4073fe3d11d36ec6a726d197c3107bbe695e004df502830e5b830e2bff6"
+    },
+    "cursor": {
+      "project/agent-transcripts/session.jsonl": "80516321d849ef960c373840a7b47522a3d9f0db3bdf79b8687d8bdb69644ed3"
+    },
+    "cursor-ide": {
+      "state.vscdb": "ef1e48b53ffcf303086b36a2df4bd5efed4f5ad7706be0fa2536228cf817d667"
+    },
+    "deepseek-harness": {
+      "--workspace-example--/watch-id/session.v4.jsonl": "a8229525f515e159c54db806d802295df1e30f663eea26acb7c1db3fa832ca39"
+    },
+    "deepseek-tui": {
+      "session_123.json": "9e6c2b0908e8872e553c57fbb8384715041ad3909f2ef0eff5cd8bcdaba3134f"
+    },
+    "devin": {
+      "cli/sessions.db#session-123": "2d2f27aa37e1e2aa3a5620fa08f22594fff82bf39594088deda8a0c17cf7eb5c"
+    },
+    "direct-api": {
+      "0e4ba1a2-6f43-4c47-9c35-4d1f2c3b8a10.jsonl": "efd1b4274a16100bef3a30eaa76f2ff1642ba5852c440fc63302ce50916d8d30"
+    },
+    "evener": {
+      "sessions/compaction.transcript.jsonl": "9875550b76073247fcf8f150e92e2fb1f379e1bd59f456c74826adf35aec39c5",
+      "sessions/session.transcript.jsonl": "a07493ef4906ec900de84f8c07d7933c9a5b47250fa1912f5628009bb395e702",
+      "sessions/tool-session.transcript.jsonl": "5daf2e6af62efb6d372917f1615981561065475303ec7e059d457593d40d0476"
+    },
+    "factory": {
+      "-home-dev-workspace-demo-app/0f9c1c2e-6f7d-4b3a-9c2e-1a2b3c4d5e6f.jsonl": "b084417b44a78f81e8212ee012b30d1d22348f16a65d0fe53f65eb677780d0aa"
+    },
+    "forge": {
+      ".forge.db#conv-001": "9e36bae0f74b19526ca5aa19418e935597ecf8003f97a36b1d0383ca64b9accb"
+    },
+    "fx": {
+      "child-session/events.jsonl": "ebd797c2a6216cfc06f927f201d011fc7993dd29f8d1e43a6d8a6dd73604844f",
+      "parent-session/events.jsonl": "55ad3a221cf457c9ca27aa8543fa03b263e31e3dab9b30f4602e0b234dc58825"
+    },
+    "gemini": {
+      "tmp/project/chats/session-2026-06-19T12-00-session.json": "95f2b2eec00a4a29f04e4ba320026b688f74ec4eb1da80734b9b42855b8e3202"
+    },
+    "goose": {
+      "data/sessions/sessions.db#child": "4c33aa41144f6a7a549fad4b6a77e40224e11977b3272b8323b6f97a297048dc"
+    },
+    "gptme": {
+      "2026-06-13-write-hello-world/conversation.jsonl": "36c9bcc15f21b94bbd9519ad67982e5e7b0d4daa8fb3d7ea32d3f4bbeb27497c"
+    },
+    "grok": {
+      "%2Fworkspace%2Fgrok-worktrees%2Fparser-audit/019f6000-0000-7000-8000-000000000001/summary.json": "c9837c068d73eee9b4568478bf08ba63d6a31e767e37c5bc6cc1400a0d00782a"
+    },
+    "hermes": {
+      "session.jsonl": "49f3037d0bbd96ca0fcf7c0b2ec99477b7c7606c1f1fb419b14995efac8d66b8"
+    },
+    "icodemate": {
+      "icodemate.db#ses_f78ee770effebwbWXea2fzwUIu": "9e33054597f0f3c95823c4eaa29b821045502d03f83a3fab24071f2bac92fa55",
+      "icodemate.db#ses_f78f34fafffeIugr4PB2oXkVD0": "d730c291b4697be098b75f4af07accd6cf3828ed35a3e5e58c9c994d0f6fe174",
+      "icodemate.db#ses_f78f36bd6ffeTXo4UWv9dIETyI": "68f69bf80d3135b65481d43c88e9c0e5f8d3bfd5cc38f912bd1e98943ce4e791"
+    },
+    "iflow": {
+      "project/session-5de701fc-7454-4858-a249-95cac4fd3b51.jsonl": "1e9f1f493442983d4b12ac2e6c1593dd88e51c20eace3a2c295f42f0f1bbf994"
+    },
+    "junie": {
+      "session-260101-120000-abcd/events.jsonl": "65628f43a5e135d06d7f1a504b159d12a7edca828c40f55d183b6b3e74a11f60"
+    },
+    "kilo": {
+      "kilo.db#ses_f78ee770effebwbWXea2fzwUIu": "c6964c638085b70c476c30bb1ac7110524cbb19a2b7b7a0cbe705ce5f6e99f28",
+      "kilo.db#ses_f78f34fafffeIugr4PB2oXkVD0": "2f422ac63e8f23b1770f40efd46e7b169e11ae25c039de82c6bab45bcb3d4c10",
+      "kilo.db#ses_f78f36bd6ffeTXo4UWv9dIETyI": "76d5063f46bbd29d80001622b649857a9ab3f918f181ce2f5d0a879ae4a1ead2"
+    },
+    "kilo-legacy": {
+      "tasks/session/task_metadata.json": "62bdb62a24b23b36ecf5636621734c3ff88538a5f234da9f5dbdee68314ea548"
+    },
+    "kimi": {
+      "abc123/uuid-1/wire.jsonl": "898bc69f5d86472f37dced3211a9d541060f6a5b9f5b7753342a27b5099b28b6"
+    },
+    "kimi-work": {
+      "wd_agentsview_e901f41e2366/conv-3fac68340656963a67a35ba9/agents/main/wire.jsonl": "427c62b4003d9d1f0d869d669333b2872c99e02e6af4f47108ae6d1a49877ac3"
+    },
+    "kiro": {
+      "data.sqlite3": "5a287fbac4652368f9cf46a8f9d5c07a894322b00c26295812128b93a52e6455",
+      "session.jsonl": "1d433ddb08e170453e227a1952d28ab05c32d63252bd5f921349b6e895b24028"
+    },
+    "kiro-ide": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.chat": "6e71821edefa0b1e2917a7a384de0decc81f1d69a3c7bc934389f1217d884735",
+      "workspace-sessions/encoded-workspace/session.json": "e1697ab6f53b6189b6e73b1133c28f80d0a86a65fd9c505964e777e74b418725"
+    },
+    "mimocode": {
+      "mimocode.db#ses_f78ee770effebwbWXea2fzwUIu": "8a918965dd9a40d03e84477cf5a6f8ecf45fe611bc0ae0aa9af474050f253f53",
+      "mimocode.db#ses_f78f34fafffeIugr4PB2oXkVD0": "794d52e02e0fc6de9350226ba05684f5ca238e87c4e955ea76697c294932131f",
+      "mimocode.db#ses_f78f36bd6ffeTXo4UWv9dIETyI": "499b9fc00bff8dbc56a6127b131732e0bc9a6aa0f89b3febbe6a26cdf9eec068"
+    },
+    "muse": {
+      "2026/09/10/0199a1b2-6c3d-7e4f-8a5b-000000000001/session.jsonl": "7ff581fc4b3750d7d63ffa07bfeef4d036cd6afade57be0cc1ef3b69e1ef9a23",
+      "2026/09/10/0199a1b2-6c3d-7e4f-8a5b-000000000001/subagent/0199a1b2-6c3d-7e4f-8a5b-000000000002/session.jsonl": "f7da4a6012606cadc16e5b383db2d248fe09e36ac1f2406c7f3fd19314c7003b"
+    },
+    "muse-personal": {
+      "agent-11111111-2222-4333-8444-555555555555/sessions/11111111-2222-4333-8444-555555555555.jsonl": "3f490af876b12295a4dbe677d7b3c3a04d4688f7380dff6d434b0e335784de51",
+      "agent-22222222-3333-4444-8555-666666666666/sessions/22222222-3333-4444-8555-666666666666.jsonl": "74030f4e716a19df128ab69d66d60091e6f79c18393e833ea0e7f0eb8af3dc2f",
+      "agent-44444444-5555-4666-8777-888888888888/sessions/44444444-5555-4666-8777-888888888888.jsonl": "77b00d57e655f90c6694c0b73e00cca37b58601380a32e3698a504fe6c1112fd",
+      "agent-55555555-6666-4777-8888-999999999999/sessions/55555555-6666-4777-8888-999999999999.jsonl": "37c457e9a98b293f172c5f05efb33a7c0bc1d3301610eca7190d939ddb191664",
+      "agent-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/sessions/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.jsonl": "763bdc6b5429a7431481f450e2e3529b5430f1f8fe5f67582b9963c7ec0a003f"
+    },
+    "omnigent": {
+      "chat.db": "2d621c48df36a20fcef2cf0f5d7d2c1200d8c7aec06d0d31acd603c887be1e0e"
+    },
+    "omo": {
+      "encoded-cwd/session-123.jsonl": "0561bc71329b46d8733abca7a2fa7c53b12698fd42fc9f5932eec1d2c747dadc"
+    },
+    "omp": {
+      "encoded-cwd/session-omp.jsonl": "0cb316fbd4db3195291b43414f2611040915ed4e16e9a0f0aacb89405745f816"
+    },
+    "open-interpreter": {
+      "2026/11/05/rollout-2026-11-05T19-12-21-01a1ad20-5c4f-7010-9529-8716a3356361.jsonl": "b56d6ee97f27eb0ea85542bab87f83782439607d86dc73d69cc325c4392811cb"
+    },
+    "openclaude": {
+      "project/blank_thinking_usage.jsonl": "e985006781346d0a0c66f977fc5d45bc77567ea01f3af86dec5b984959a77f0e",
+      "project/channel_messages.jsonl": "9a0680adf6e26883e45334275a0587001593d3096436cf058fce2a1ec2bf46f7",
+      "project/tool_call_pending.jsonl": "5cbc0629eaaf6b07763104351b984356d9987f213c888698beb441d10728926e",
+      "project/usage_peer_conversation.jsonl": "d08c72bf203daa7515b26a389386eb997a5b850444a7c24848eb007a4c1ef40f",
+      "project/valid_session.jsonl": "1efc7d504a0ce5a710a11fff55afb123e99110bcd6ac0a9de35872b44492a4c4",
+      "project/websearch.jsonl": "c62801b025d7ea90e448ae2f6fd4b6a11110af1525bf792550574d5e44a67789"
+    },
+    "openclaw": {
+      "main/sessions/abc-123.jsonl": "7e2cc89751948d2461c37076418094c7452e58e1ad193e1fca2a63148c1ac285"
+    },
+    "opencode": {
+      "opencode-reasoning.db#ses_reason": "199628f9cb4149d862a74653f0c8fd7c93f1d41bda4c23112cc594a1323094a9",
+      "opencode.db#ses_f78ee770effebwbWXea2fzwUIu": "8112ce0ae08beb0efe0f72532882aaf4f800f0575f58e115ca103c65303ff82d",
+      "opencode.db#ses_f78f34fafffeIugr4PB2oXkVD0": "c813ac08a0ceb02dabb02c8c383e3e4051cb038da8062a221828a23820bee607",
+      "opencode.db#ses_f78f36bd6ffeTXo4UWv9dIETyI": "409be895a2985d8a0d8020d3c033c7d99aebc474ac49c3af5f50e7a231a740b2"
+    },
+    "opencodereview": {
+      "project/11111111-1111-4111-8111-111111111111.jsonl": "930e681185d9a91d248faab2507843d45f29b67a3d583ddfa1c0cfa1c640ebc2"
+    },
+    "openhands": {
+      "086c7ecf6cb746b69fbcb900358d1247": "b797d7c745fe9dec15077896506d5530e062b55c07974f02addcaae8a3df00fc"
+    },
+    "pi": {
+      "encoded-cwd/session-123.jsonl": "3ddb2f17eea50738c3c190c8294f78707ecaf5caf0681b8b9b1a79b41fb0b93e",
+      "encoded-cwd/session-skill.jsonl": "06df753dca7648035fa5efdff07923be5c58289bbf292621d5dfb5ca4e5e5da4"
+    },
+    "piebald": {
+      "app.db#42": "420e0b3f5e6f0d3f96dbe25855fcfb08cbf371250081975925743eb7a5f8a62d",
+      "app.db#7": "72f38e62224dc44d0525a32e25056801eb4a5e8c8a15c88d2c33b29581dcca10",
+      "app.db#99": "784c1d5d7ff78c6571188dda0233b9e647dc277555c73dce5126d7276972f5c1"
+    },
+    "poolside": {
+      "trajectories/trajectory-standalone_tools.ndjson": "3831d1a0decbd6cc4410be75cdf010439edd6fabf50f5896a9a3dae6932f6465",
+      "trajectories/trajectory-standalone_usage.ndjson": "86381e1ef1eedec823dbe1e17b629a869ab59d75161c4655553d9332344dbfe9"
+    },
+    "posit-assistant": {
+      "a1b2c3d4/11111111/conversation.json": "925943dd6cb18fea471cf6593864e68b1bac8d7b41404b2cea4be892e7732e3a",
+      "a1b2c3d4/11111111/subagents/22222222/conversation.json": "68c94ad1da5b7257d3aee189e318ed46aac4cb28360c205be1f2b24006cbf954",
+      "default/33333333/conversation.json": "7a76dd209d65c615e0078fd0ba8f6059993c10dca687850f865e862890cf4fa1"
+    },
+    "positron": {
+      "workspaceStorage/workspace-hash/chatSessions/session.json": "f7a25be2553069528bc3362b23a84656cbed79eaf579f5fab323879989893002"
+    },
+    "prime-agent": {
+      "019c1111-file.jsonl": "8415d68c337165f49e4e9dccb32dd64117ece22aa48e6f29eaffe1f598e3a7a8",
+      "session.jsonl": "665895e1a5c837bc0f108149985c43d3ec30d384ded35762f76585e16816463f"
+    },
+    "qclaw": {
+      "main/sessions/abc-123.jsonl": "9e0a660b27addeec609193f45fc94a78bf650c8c05e02eb4245365412a39d7ba"
+    },
+    "qoder": {
+      "project/11111111-1111-4111-8111-111111111111.jsonl": "5ee2e692af7cc59f27b4efcfc8c4eca81de6c1c7c5b1073588e31ce5a36b0d91"
+    },
+    "qwen": {
+      "project/chats/session-123.jsonl": "6071fc5086276d4b05d16ebb4325cf1fc96e7e7688be9b5bab8075066c05ce16"
+    },
+    "qwenpaw": {
+      "default/sessions/default_1.json": "2213502f7a5bee53ef0457eb33054b36b7de1acb079ea8f951f53382f5c70b26"
+    },
+    "reasonix": {
+      "projects/project/sessions/session-123.jsonl": "dc67f1d57165b59f17c92dd22f46a1cb59c8eead14d0974e6b90c93cfd8594ee"
+    },
+    "roocode": {
+      "tasks/test-task-tools/history_item.json": "0d79f52f19c21c3cbd69aefb7e66e22718b8a2d5af6e482d9608e3d286060790"
+    },
+    "shelley": {
+      "shelley.db": "7b8fbb404d6896b7bef2b6154ecee255f9fde9c3ec3480cf41a25df88ae5bee2"
+    },
+    "stepcode": {
+      "project/2026-09-01T12-00-00-000Z_0199e4c2-1111-2222-3333-444455556666.jsonl": "2de0f32caea68a7c21576a374ad5ab25bb44a58c58d0ab1512a08becf8667a92"
+    },
+    "tau": {
+      "project/session.jsonl": "8601f0fe843cf1413a25db20e4b7126bbcdea226c3755e45620c0cb26d127bb6"
+    },
+    "trae": {
+      "workspaceStorage/hash/state.vscdb": "049b15d62f82ef12c5d7c8fe3384fe16e7e57279e2d8567240df2e7083f45e80"
+    },
+    "traex": {
+      "2026/06/11/rollout-2026-06-11T12-44-06-3f2b1c9a-7d51-4e0a-9b2f-1c8a4d5e6f70.jsonl": "958a7b037a85bffe06c04bf971e5766a8959f13a9acf1f526b585948bfce8565",
+      "2026/08/01/rollout-2026-08-01T18-07-04-019fbcca-9fd4-7d20-83dc-0762b2f839b3.jsonl": "c4eef23c18c314d98120d1fa946105cee7aa67ed2f6be5b42fdff26ecc475089"
+    },
+    "vibe": {
+      "session_20260613_123456_abc123def/messages.jsonl": "50d57afaba96308bd7dd87f3ca6c708d41de56a808a2c2a5287b42edade5b9e1"
+    },
+    "visualstudio-copilot": {
+      "20260612T194439_257709a3_VSGitHubCopilot_traces.jsonl#4a8f63f6-7626-4416-a874-fc7bd2c3f005": "e715ba07a4b1516a05eaa6c25f344edb62e61fe71c9ca68aa063f614511171fe"
+    },
+    "vscode-copilot": {
+      "workspaceStorage/workspace-hash/chatSessions/session.json": "8b217d86064467681ec99c3d4cf8cd2d0b23a8dfed58ecc517e4bda2c6470f15"
+    },
+    "warp": {
+      "warp.sqlite#conv-001": "50a383d6bd3ee71e9c85f82f04302ef037175dfd163abbfb996be23d30c71578"
+    },
+    "windsurf": {
+      "workspaceStorage/workspace-hash/state.vscdb#session-1": "0d2e706b88d692934c1929fe1fccc2efe5677856cfe9c2f4954d3ad9170b944e"
+    },
+    "workbuddy": {
+      "proj/11111111-1111-4111-8111-111111111111.jsonl": "25994046e803d6d0948ec5f04928d9f9f40479a1690fb5c4c044636a4b122c3d"
+    },
+    "zcode": {
+      "db/db.sqlite#session-tools": "7e62f781cc879592738a831687e796e55fd2d6cd5d63fc5b7755571f88c290c0"
+    },
+    "zed": {
+      "threads/threads.db": "0b1f619e68b1b30df620d9446a2d63c51000929303609020fd3a0143fbb41f15"
+    },
+    "zencoder": {
+      "abc-def-123.jsonl": "f0f49c4fda7c960226234e5c65ecdb164299217a94c19af6e97d3b689e492e6f"
+    }
+  }
+}

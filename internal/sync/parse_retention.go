@@ -7,6 +7,7 @@ import (
 	gosync "sync"
 	"sync/atomic"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"golang.org/x/sync/semaphore"
 )
@@ -22,6 +23,8 @@ const (
 	defaultBulkPendingRetentionBytes = int64(128 << 20)
 	parseRetentionFixedBytes         = int64(64 << 10)
 	parseRetentionMultiplier         = int64(4)
+	parsedPayloadRetentionMultiplier = int64(2)
+	defaultBulkWriteBatchBytesLimit  = defaultBulkPendingRetentionBytes / parsedPayloadRetentionMultiplier
 	parseRetentionScavengeThreshold  = int64(16 << 20)
 	// Bound pending daemon writes by source bytes as well as session count.
 	parseBatchBytesLimit = defaultParseRetentionBytes
@@ -135,6 +138,73 @@ func (budget *parseRetentionBudget) retainedBytes(sourceBytes int64) int64 {
 		return limit
 	}
 	return parseRetentionFixedBytes + sourceBytes*parseRetentionMultiplier
+}
+
+func (budget *parseRetentionBudget) payloadRetainedBytes(payloadBytes int64) int64 {
+	if payloadBytes <= 0 {
+		return 0
+	}
+	limit := max(budget.capacity, budget.pendingCapacity)
+	if payloadBytes >= (limit-parseRetentionFixedBytes)/parsedPayloadRetentionMultiplier {
+		return limit
+	}
+	return parseRetentionFixedBytes + payloadBytes*parsedPayloadRetentionMultiplier
+}
+
+func (budget *parseRetentionBudget) writeBatchBytesLimit() int64 {
+	if budget != nil && budget.pendingCapacity > 0 {
+		return max(budget.pendingCapacity/parsedPayloadRetentionMultiplier, 1)
+	}
+	return defaultBulkWriteBatchBytesLimit
+}
+
+func parseResultPayloadBytes(pr parser.ParseResult) int64 {
+	var total int64
+	for i := range pr.Messages {
+		m := &pr.Messages[i]
+		total += int64(len(m.Content) + len(m.ThinkingText) + len(m.TokenUsage))
+		if m.DialogueText != nil {
+			total += int64(len(*m.DialogueText))
+		}
+		for j := range m.ToolCalls {
+			tc := &m.ToolCalls[j]
+			total += int64(len(tc.InputJSON) + len(tc.Rendering))
+			for k := range tc.ResultEvents {
+				total += int64(len(tc.ResultEvents[k].Content))
+			}
+		}
+		for j := range m.ToolResults {
+			total += int64(len(m.ToolResults[j].ContentRaw) + len(m.ToolResults[j].ContentText))
+		}
+	}
+	return total
+}
+
+func parsedResultsPayloadBytes(results []parser.ParseResult) int64 {
+	var total int64
+	for i := range results {
+		total += parseResultPayloadBytes(results[i])
+	}
+	return total
+}
+
+func preparedSessionPayloadBytes(msgs []db.Message) int64 {
+	var total int64
+	for i := range msgs {
+		m := &msgs[i]
+		total += int64(len(m.Content) + len(m.ThinkingText) + len(m.TokenUsage))
+		if m.DialogueText != nil {
+			total += int64(len(*m.DialogueText))
+		}
+		for j := range m.ToolCalls {
+			tc := &m.ToolCalls[j]
+			total += int64(len(tc.InputJSON) + len(tc.ResultContent))
+			for k := range tc.ResultEvents {
+				total += int64(len(tc.ResultEvents[k].Content))
+			}
+		}
+	}
+	return total
 }
 
 type parseRetentionLease struct {

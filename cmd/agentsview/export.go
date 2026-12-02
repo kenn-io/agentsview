@@ -55,6 +55,7 @@ type exportSessionsConfig struct {
 	MinToolFailures    int
 	HasSecret          bool
 	Cursor             string
+	SchemaVersion      int
 	Limit              int
 	Format             exportSessionsFormat
 	JSON               bool
@@ -161,7 +162,7 @@ func newExportStatusCommand() *cobra.Command {
 }
 
 func openExportReadOnlyDB(ctx context.Context, appCfg config.Config) (*db.DB, error) {
-	database, err := openReadOnlyDB(ctx, appCfg)
+	database, err := openReadOnlyDBAllowScoped(ctx, appCfg)
 	if err == nil {
 		return database, nil
 	}
@@ -174,7 +175,7 @@ func openExportReadOnlyDB(ctx context.Context, appCfg config.Config) (*db.DB, er
 		return nil, fmt.Errorf(
 			"upgrade local archive schema for export: %w", upgradeErr)
 	}
-	database, err = openReadOnlyDB(ctx, appCfg)
+	database, err = openReadOnlyDBAllowScoped(ctx, appCfg)
 	if err != nil {
 		return nil, fmt.Errorf("reopen upgraded local archive: %w", err)
 	}
@@ -245,6 +246,7 @@ func newExportSessionsCommand() *cobra.Command {
 		"Minimum tool-failure signal count (0 is a valid filter)")
 	flags.BoolVar(&cfg.HasSecret, "has-secret", false,
 		"Only sessions with detected secret leaks")
+	flags.IntVar(&cfg.SchemaVersion, "schema-version", export.SessionSummarySchemaVersion, "Session export schema version")
 	flags.StringVar(&cfg.Cursor, "cursor", "",
 		"Pagination cursor from a previous response")
 	flags.IntVar(&cfg.Limit, "limit", db.MaxSessionLimit,
@@ -290,6 +292,9 @@ func startExportDaemon(ctx context.Context, cfg *config.Config) (*DaemonRuntime,
 }
 
 func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
+	if cfg.All && cfg.SchemaVersion == export.SessionSummaryIDOrderSchemaVersion {
+		return errors.New("--all cannot be combined with --schema-version 8")
+	}
 	if cfg.Cursor != "" {
 		if err := validateExportSessionsCursorFlags(cmd.Flags()); err != nil {
 			return err
@@ -544,6 +549,7 @@ func validateExportSessionsCursorFlags(flags *pflag.FlagSet) error {
 		"min-tool-failures",
 		"has-secret",
 		"all",
+		"schema-version",
 	} {
 		if flags.Changed(name) {
 			return fmt.Errorf(
@@ -557,6 +563,7 @@ func collectExportSessionPages(
 	ctx context.Context, database *db.DB, cfg exportSessionsConfig,
 ) ([]db.SessionExportResult, error) {
 	opts := db.SessionExportOptions{
+		SchemaVersion:   cfg.SchemaVersion,
 		Filter:          exportSessionsFilter(cfg),
 		Cursor:          cfg.Cursor,
 		UseCursorFilter: cfg.Cursor != "",

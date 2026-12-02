@@ -16,6 +16,7 @@ import (
 )
 
 func TestHeadlessSubagentsSurviveSyncAppends(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	claudeRoot, codexRoot := filepath.Join(root, "claude"), filepath.Join(root, "codex")
 	sessions := []struct {

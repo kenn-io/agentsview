@@ -9,6 +9,7 @@ import (
 )
 
 func TestAnomalyStats_RecordMalformedLines(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		records []struct {
@@ -51,6 +52,7 @@ func TestAnomalyStats_RecordMalformedLines(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			var a AnomalyStats
 			for _, r := range tt.records {
 				a.RecordMalformedLines(r.agent, r.n)
@@ -62,6 +64,7 @@ func TestAnomalyStats_RecordMalformedLines(t *testing.T) {
 }
 
 func TestAnomalyStats_RecordUnknownSchemaSessions(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		records []struct {
@@ -104,6 +107,7 @@ func TestAnomalyStats_RecordUnknownSchemaSessions(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			var a AnomalyStats
 			for _, r := range tt.records {
 				a.RecordUnknownSchemaSessions(r.agent, r.n)
@@ -117,6 +121,7 @@ func TestAnomalyStats_RecordUnknownSchemaSessions(t *testing.T) {
 // TestAnomalyAccumulator_RecordUnknownSchemaSession verifies whole-session
 // accumulation per agent (no per-source dedup) and that a reset clears it.
 func TestAnomalyAccumulator_RecordUnknownSchemaSession(t *testing.T) {
+	t.Parallel()
 	var acc anomalyAccumulator
 	acc.reset()
 
@@ -141,6 +146,7 @@ func TestAnomalyAccumulator_RecordUnknownSchemaSession(t *testing.T) {
 }
 
 func TestAnomalyStats_RecordGenMetadataWithoutUsage(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		records []struct {
@@ -183,6 +189,7 @@ func TestAnomalyStats_RecordGenMetadataWithoutUsage(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			var a AnomalyStats
 			for _, r := range tt.records {
 				a.RecordGenMetadataWithoutUsage(r.agent, r.n)
@@ -197,6 +204,7 @@ func TestAnomalyStats_RecordGenMetadataWithoutUsage(t *testing.T) {
 // whole-session accumulation per agent (no per-source dedup) and that a
 // reset clears it.
 func TestAnomalyAccumulator_RecordGenMetadataWithoutUsageSession(t *testing.T) {
+	t.Parallel()
 	var acc anomalyAccumulator
 	acc.reset()
 
@@ -221,6 +229,7 @@ func TestAnomalyAccumulator_RecordGenMetadataWithoutUsageSession(t *testing.T) {
 }
 
 func TestAnomalyAccumulator_Aggregate(t *testing.T) {
+	t.Parallel()
 	var acc anomalyAccumulator
 	acc.reset()
 
@@ -255,6 +264,7 @@ func TestAnomalyAccumulator_Aggregate(t *testing.T) {
 // file that forks into several sessions counts its malformed lines once, while
 // distinct files and empty-path (DB-backed) sessions still accumulate.
 func TestAnomalyAccumulator_DedupesMalformedLinesPerSourceFile(t *testing.T) {
+	t.Parallel()
 	var acc anomalyAccumulator
 	acc.reset()
 
@@ -278,6 +288,7 @@ func TestAnomalyAccumulator_DedupesMalformedLinesPerSourceFile(t *testing.T) {
 }
 
 func TestAnomalyAccumulator_ResetClears(t *testing.T) {
+	t.Parallel()
 	var acc anomalyAccumulator
 	acc.recordMalformedLines("claude", "x.jsonl", 9)
 	acc.recordSanitize(validationStats{TimestampsBlanked: 1})
@@ -291,6 +302,7 @@ func TestAnomalyAccumulator_ResetClears(t *testing.T) {
 }
 
 func TestAnomalyStats_IsZero(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		a    AnomalyStats
@@ -325,12 +337,14 @@ func TestAnomalyStats_IsZero(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tt.want, tt.a.IsZero())
 		})
 	}
 }
 
 func TestAnomalyStats_RecordUnsupportedSourceLayouts(t *testing.T) {
+	t.Parallel()
 	var a AnomalyStats
 	a.RecordUnsupportedSourceLayouts("trae", 2)
 	a.RecordUnsupportedSourceLayouts("trae", 1)
@@ -340,6 +354,7 @@ func TestAnomalyStats_RecordUnsupportedSourceLayouts(t *testing.T) {
 }
 
 func TestAnomalyAccumulator_DedupesUnsupportedSource(t *testing.T) {
+	t.Parallel()
 	var acc anomalyAccumulator
 	acc.recordUnsupportedSourceLayout("trae", "state.vscdb")
 	acc.recordUnsupportedSourceLayout("trae", "state.vscdb")
@@ -351,6 +366,7 @@ func TestAnomalyAccumulator_DedupesUnsupportedSource(t *testing.T) {
 }
 
 func TestProgress_Percent(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		p    Progress
@@ -379,6 +395,7 @@ func TestProgress_Percent(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := tt.p.Percent()
 			assert.InDelta(t, tt.want, got, 1e-4)
 		})
@@ -390,6 +407,7 @@ func TestProgress_Percent(t *testing.T) {
 // run with only malformed-line counts omits the empty nested "sanitize"
 // object. Plain omitempty cannot do this for struct-valued fields.
 func TestSyncStatsJSONOmitsZeroAnomalies(t *testing.T) {
+	t.Parallel()
 	clean, err := json.Marshal(SyncStats{Synced: 3})
 	require.NoError(t, err)
 	assert.NotContains(t, string(clean), "anomalies",
@@ -410,6 +428,7 @@ func TestSyncStatsJSONOmitsZeroAnomalies(t *testing.T) {
 }
 
 func TestSyncStatsCwdUpdatedSurvivesWorkerJSONRoundTrip(t *testing.T) {
+	t.Parallel()
 	stats := SyncStats{}
 	stats.RecordCwdUpdated(2)
 	require.True(t, stats.hasSessionChanges())
@@ -427,11 +446,13 @@ func TestSyncStatsCwdUpdatedSurvivesWorkerJSONRoundTrip(t *testing.T) {
 }
 
 func TestMergeSyncStatsCarriesMetadataChanges(t *testing.T) {
+	t.Parallel()
 	for name, merge := range map[string]func(*SyncStats, SyncStats){
 		"reconciliation": mergeReconciliationSyncStats,
 		"rebuild":        mergeSyncStats,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dst := SyncStats{CwdUpdated: 1, LinksUpdated: 2}
 			merge(&dst, SyncStats{CwdUpdated: 3, LinksUpdated: 4})
 			assert.Equal(t, 4, dst.CwdUpdated)

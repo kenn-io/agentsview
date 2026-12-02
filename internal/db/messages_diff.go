@@ -155,15 +155,10 @@ func (p messageDiffPlan) firstWrittenOrdinal() (int, bool) {
 }
 
 // reconcileReplacedConversationTx reconciles the conversation index for a
-// whole-session replacement. When the diff plan applies, rows below its first
-// written ordinal persist unchanged, so only the rest of the session is
-// reconciled and the unchanged rows keep their message IDs. Without that
-// floor, a session that grew fails the unchanged-projection check and every
-// row without a native source ID gets a new ID and a tombstone. Full
-// replacements (truncations, reorders, rewrites) reconcile the whole session,
-// as do sessions recovering from usage-only storage: their policy-gap rows can
-// project messages the table no longer holds, or the session may have no
-// projected rows at all, and the gap must be cleared by a complete projection.
+// whole-session replacement. A diff narrows projection to rows at or after its
+// first write; the projector preserves matching IDs within that range. Full
+// replacements and usage-only recovery reconcile all rows so policy gaps can
+// be cleared.
 func reconcileReplacedConversationTx(
 	tx transactionQueries, sessionID string, msgs []Message,
 	plan messageDiffPlan, useDiff, usageOnly bool,
@@ -187,6 +182,26 @@ func reconcileReplacedConversationTx(
 		return reconcileConversationRangeTx(tx, sessionID, tail, true, usageOnly, from)
 	}
 	return reconcileConversationMessagesTx(tx, sessionID, msgs, true, usageOnly)
+}
+
+// reconcileRewrittenConversationTx reconciles the conversation index for a
+// writer that deletes and reinserts message rows. The rows the message diff
+// planner would leave in place keep their IDs, as they do for diffed writes.
+// Tool calls never reach the index, and staged writers keep tool results
+// outside msgs, so the plan compares neither.
+func reconcileRewrittenConversationTx(
+	tx transactionQueries, sessionID string, stored, msgs []Message, usageOnly bool,
+) error {
+	withoutToolCalls := func(in []Message) []Message {
+		out := make([]Message, len(in))
+		for i, m := range in {
+			m.ToolCalls = nil
+			out[i] = m
+		}
+		return out
+	}
+	plan, ok := planSessionMessageDiff(withoutToolCalls(stored), withoutToolCalls(msgs))
+	return reconcileReplacedConversationTx(tx, sessionID, msgs, plan, ok, usageOnly)
 }
 
 // planStoredMessageDiff loads the session's stored messages and

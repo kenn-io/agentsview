@@ -14,6 +14,7 @@ import (
 // A named child turn opens the boundary before this child's idless turn.
 // Restoring an idless parent turn must not delete that archived child turn.
 func TestCodexForkArchivedIdlessAfterChildBoundary(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		for _, tc := range []struct {
 			name               string
@@ -25,6 +26,7 @@ func TestCodexForkArchivedIdlessAfterChildBoundary(t *testing.T) {
 			{"idless_archived_only_child", true, false},
 		} {
 			t.Run(fmt.Sprintf("stage=%d/%s", stage, tc.name), func(t *testing.T) {
+				t.Parallel()
 				e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 				prefix := meta + testjsonl.JoinJSONL(
 					testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", forkReviewTime),
@@ -65,9 +67,11 @@ func TestCodexForkArchivedIdlessAfterChildBoundary(t *testing.T) {
 // A replayed user record before any turn_context must be removed when the
 // parent is recovered, including from the persisted session preview.
 func TestCodexForkArchivedPreTurnReplayRecovery(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		for _, parentIdless := range []bool{false, true} {
 			t.Run(fmt.Sprintf("stage=%d/parentIdless=%v", stage, parentIdless), func(t *testing.T) {
+				t.Parallel()
 				e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 				body := meta + testjsonl.JoinJSONL(
 					testjsonl.CodexMsgJSON("user", "pre-turn replay question", forkReviewTime),
@@ -103,11 +107,13 @@ func TestCodexForkArchivedPreTurnReplayRecovery(t *testing.T) {
 }
 
 func TestCodexForkReplayCannotClaimIdlessChild(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		for _, unresolvedRetries := range []int{0, 2} {
 			for _, parentIdless := range []bool{false, true} {
 				for _, archivedChild := range []bool{true, false} {
 					t.Run(fmt.Sprintf("stage=%d/unresolvedRetries=%d/parentIdless=%v/archivedChild=%v", stage, unresolvedRetries, parentIdless, archivedChild), func(t *testing.T) {
+						t.Parallel()
 						e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 						id := "codex:" + forkReviewChild
 						replay := testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("assistant", "same answer", forkReviewTime))

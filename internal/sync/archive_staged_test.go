@@ -11,9 +11,11 @@ import (
 )
 
 func TestCodexStagedArchiveProjection(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b05"
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
 		t.Run(string(policy), func(t *testing.T) {
+			t.Parallel()
 			root := writeCodexParityRoot(t, uuid)
 			database := openTestDB(t)
 			engine := NewEngine(t.Context(), database, EngineConfig{

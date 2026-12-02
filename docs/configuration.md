@@ -97,7 +97,7 @@ archive_content = "transcripts"
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `"full"`        | Parsed messages, reasoning, titles, tools, and results. Tool-result category and image settings still apply.                                                                                                                                                                                                                                       |
 | `"transcripts"` | Message text, thinking text, titles, and tool call metadata: names, categories, skill names, the file path a call targeted, result lengths, statuses, and subagent links. Tool inputs and tool results, usually most of a large archive, are dropped, and the one-line tool summaries inside message text keep only the tool name and target path. |
-| `"usage"`       | Session metadata, usage values, activity timestamps, and the identifiers needed to connect subagents. Transcript text, thinking text, original tool inputs and results, and session titles are dropped.                                                                                                                                            |
+| `"usage"`       | Session metadata, usage values, activity timestamps, timed, content-free Claude Code and Codex reply boundaries, repository references, opaque call-matching keys, and the identifiers needed to connect subagents. Transcript text, thinking text, original tool identifiers, paths, inputs, results, and session titles are dropped.                                                                                                                                            |
 
 The daemon reads this policy at startup, so changes take effect after you run
 `agentsview daemon restart`. Because the policy applies when rows are written,
@@ -2226,13 +2226,18 @@ The status bar names the parser upgrade when some session results may be out of
 date, and archive-data API responses carry `X-Agentsview-Archive-Stale: true`
 until a successful authoritative pass clears the marker. Writes receive HTTP 503
 with `Retry-After: 5` only while a maintenance worker holds the writer. After an
-incomplete pass, writes resume while the stale warning remains.
+incomplete pass, writes resume while the stale warning remains. Already
+committed batches stay saved in `sessions.db` at the new parser version, so the
+next restart or full `agentsview sync` skips unchanged committed sessions and
+reparses only the remaining stale or changed sources.
 Other stale data versions trigger a full resync into a fresh temporary database,
 which copies preserved and orphaned session data from the previous database
 before swapping atomically. If a full resync
-aborts, AgentsView falls back to an incremental sync and leaves the data-version
-marker stale. The running daemon retries the rebuild after an hour, backing off
-to daily, and a restart also retries.
+aborts or is killed before swapping, the existing archive stays intact, the
+temporary database is removed, and the rebuild starts over on the next retry or
+restart. AgentsView falls back to an incremental sync and leaves the
+data-version marker stale. The running daemon retries the rebuild after an hour,
+backing off to daily, and a restart also retries.
 
 ## History from a saved archive
 

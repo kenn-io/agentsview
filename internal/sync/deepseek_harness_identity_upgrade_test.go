@@ -17,6 +17,7 @@ import (
 // The reparse must add the IDs to the same rows: pins and notes stay, even on
 // system rows, and exported messages keep their IDs.
 func TestDeepSeekHarnessMessageIDUpgradeReparsesUnchangedSource(t *testing.T) {
+	t.Parallel()
 	const (
 		sessionID       = "deepseek-harness:identity"
 		previousVersion = 168

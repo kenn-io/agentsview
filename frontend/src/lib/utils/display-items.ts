@@ -123,3 +123,44 @@ export function buildDisplayItems(
 
   return items;
 }
+
+/** The ordinal of the next or previous user prompt from the selected stop. */
+export function findUserPromptOrdinal(
+  items: DisplayItem[],
+  selected: number | null,
+  delta: number,
+  userVisible: boolean,
+): number | undefined {
+  if (!userVisible) return;
+
+  // One stop per displayed message, so each prompt in an empty group is
+  // its own stop.
+  const stops = items.flatMap((item) => {
+    switch (item.kind) {
+      case "message":
+        return [
+          {
+            ordinal: primaryOrdinal(item),
+            prompt: item.message.role === "user" && !item.message.is_system,
+          },
+        ];
+      case "tool-group":
+        return item.ordinals.map((ordinal) => ({ ordinal, prompt: false }));
+      case "empty-group":
+        return item.messages.map((message) => ({
+          ordinal: message.ordinal,
+          prompt: message.role === "user",
+        }));
+    }
+  });
+  const selectedIndex = stops.findIndex((stop) => stop.ordinal === selected);
+  if (selectedIndex < 0) {
+    const prompts = stops.filter((stop) => stop.prompt);
+    return (delta > 0 ? prompts[0] : prompts[prompts.length - 1])?.ordinal;
+  }
+
+  for (let index = selectedIndex + delta; index >= 0 && index < stops.length; index += delta) {
+    const stop = stops[index]!;
+    if (stop.prompt) return stop.ordinal;
+  }
+}

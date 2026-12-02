@@ -10,7 +10,6 @@ import (
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
-	"go.kenn.io/agentsview/internal/signals"
 )
 
 // secretScanBytes tracks incremental-only scans; shared full scans keep their
@@ -63,12 +62,7 @@ func computeFullSignalsAndSecrets(
 	// These rows remain immutable through aggregate calculation and seeding.
 	// Cache negative verdicts too: ordinary successful output otherwise gets
 	// scanned again by each detector and the incremental-state seed.
-	for i := range rows {
-		if rows[i].EventStatus == "" {
-			rows[i].ContentFailure = signals.IsFailure(rows[i])
-			rows[i].ContentFailureKnown = true
-		}
-	}
+	ingest.CacheContentFailures(rows)
 	update := computeSignalsFromToolRows(s, msgs, rows)
 	findings, leak := scanSecretsFromMessages(s, msgs, secrets.ScanDefinite)
 	update.SecretLeakCount = leak
@@ -95,12 +89,7 @@ func (e *Engine) attachFullSignalState(
 	}
 	rows := extractToolCallRows(msgs)
 	patchToolCallRowsWithContentFailures(rows, msgs, failures)
-	for i := range rows {
-		if rows[i].EventStatus == "" {
-			rows[i].ContentFailure = signals.IsFailure(rows[i])
-			rows[i].ContentFailureKnown = true
-		}
-	}
+	ingest.CacheContentFailures(rows)
 	state, err := buildSignalStateFromRows(s.ID, msgs, rows, "")
 	if err != nil {
 		return db.SessionSignalUpdate{}, err

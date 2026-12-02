@@ -2,6 +2,9 @@ import { mount } from "svelte";
 import App from "./App.svelte";
 import "./fonts.css";
 import "@kenn-io/kit-ui/theme.css";
+// kit-ui's named themes. Inert until <html> carries data-kit-theme, which
+// kit-ui's theme store sets only when a theme name is selected.
+import "@kenn-io/kit-ui/themes.css";
 import "@kenn-io/kit-ui/mermaid.css";
 import "./app.css";
 import { initI18n } from "./lib/i18n/index.js";

@@ -37,6 +37,7 @@ func writeClaudeProjectSession(t *testing.T, root, project, name string) string 
 // reproduction row: a pass asked about one project directory must not open or
 // tombstone sessions under a sibling directory it never requested.
 func TestReconcileProviderRootsDescendantDoesNotClaimSiblingScope(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -82,6 +83,7 @@ func TestReconcileProviderRootsDescendantDoesNotClaimSiblingScope(t *testing.T) 
 
 // Descendant discovery buffers only requested sources, even with many sibling projects.
 func TestReconcileProviderRootsClaudeDescendantBoundsDiscovery(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -125,6 +127,7 @@ func TestReconcileProviderRootsClaudeDescendantBoundsDiscovery(t *testing.T) {
 // descendant proof is tombstoned while an equally missing source outside the
 // proof is neither paged nor touched.
 func TestReconcileProviderRootsProofBoundedTombstoneWithinDescendant(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	const agent = parser.AgentType("scoped-descendant")
 	root := t.TempDir()
@@ -184,6 +187,7 @@ func TestReconcileProviderRootsProofBoundedTombstoneWithinDescendant(t *testing.
 // gateway walks the gateway once, admitting each descendant against its own
 // proof from that single stream.
 func TestReconcileProviderRootsSharedGatewayTraversesOnce(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	const agent = parser.AgentType("scoped-shared-gateway")
 	root := t.TempDir()
@@ -285,6 +289,7 @@ func TestReconcileProviderRootsUnresolvedRootsAreBoundedNoOp(t *testing.T) {
 // path equality: on Windows a case-variant spelling of a configured root
 // resolves to the exact configured scope instead of an empty pass.
 func TestReconcileProviderRootsCaseVariantRootAdmitsAsExact(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("case-variant admission is a Windows filesystem property")
 	}
@@ -462,6 +467,7 @@ func newScopedStreamingProvider(
 func TestReconcileProviderRootsScopedVirtualMemberChecksRelocationWhenContainerGone(
 	t *testing.T,
 ) {
+	t.Parallel()
 	database := openTestDB(t)
 	const agent = parser.AgentType("scoped-virtual-relocation")
 	rootOne := t.TempDir()
@@ -529,6 +535,7 @@ func scopedTestSource(agent parser.AgentType, path string) parser.SourceRef {
 // its proof-bounded tombstone while the failed scope returns only its own
 // retry roots.
 func TestReconcileProviderRootsScopedFailureCommitsHealthySiblingScope(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	const agent = parser.AgentType("scoped-stream")
 	rootOne := t.TempDir()
@@ -585,6 +592,7 @@ func TestReconcileProviderRootsScopedFailureCommitsHealthySiblingScope(t *testin
 // fail-closed path: a provider emitting a source outside both traversal and
 // proof fails that scope, preserves its sessions, and returns retry roots.
 func TestReconcileProviderRootsContractViolationFailsScopeClosed(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	const agent = parser.AgentType("scoped-violation")
 	root := t.TempDir()
@@ -638,6 +646,7 @@ func TestReconcileProviderRootsContractViolationFailsScopeClosed(t *testing.T) {
 // full-coverage preservation row: a partial request naming every configured
 // root keeps exactly the authority a full pass has.
 func TestReconcilePartialRequestCoveringAllRootsKeepsFullAuthority(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -681,6 +690,7 @@ func TestReconcilePartialRequestCoveringAllRootsKeepsFullAuthority(t *testing.T)
 // deliberate replacement-index bypass: proving a replacement must span the
 // provider's full configured scope even when the pass itself is narrow.
 func TestSyncPathsMissingSourceResolvesReplacementAcrossRoots(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

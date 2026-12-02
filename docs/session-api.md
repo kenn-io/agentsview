@@ -842,6 +842,9 @@ the launcher's total. The response also includes `session_found` and `applied`.
   classification unchanged in the meantime.
 - The link is stored separately from the transcript and survives reparses and
   full resyncs. Mirrors receive the resulting parent on push.
+- Sync records the same link for a `codex exec` or `claude -p` run whose
+  starting shell call shows the run's session ID, unless the run already has
+  one; see [`agentsview agent setup`](/docs/commands/#agentsview-agent-setup).
 - A session cannot be its own parent, and any link that would make a session
   its own ancestor returns HTTP 400. Clearing an absent link succeeds without
   changing the session.
@@ -1718,61 +1721,38 @@ payloads.
 ## Commit lookups
 
 Use `GET /api/v1/sessions/{id}/commits` to fetch `{"commits": [...]}` for one
-session, or `POST /api/v1/commits/sessions` with `{"shas": ["abc1234"]}` to get
+session, or `POST /api/v1/commits/sessions` with
+`{"shas": ["abc1234"], "origin": "github.com/owner/repo"}` to get
 `{"commits": [{"sha": "abc1234", "links": [...]}]}` in request order. Send 1 to
 200 hexadecimal SHAs or prefixes of 7 to 64 characters. Queries are
 case-insensitive, unknown SHAs return empty `links`, and invalid SHAs or array
-lengths return HTTP 400. PostgreSQL and ClickHouse replicas answer transcript
-and trailer link lookups after a push from a version that stores commit links,
-while hosted PostgreSQL returns HTTP 501.
+lengths return HTTP 400. The optional `origin` field restricts results to links
+recorded for that repository remote; pass any Git remote URL or normalized
+`host/owner/repo` value (credentials and `.git` suffixes are normalized away,
+and local paths or invalid remotes return HTTP 400). PostgreSQL and ClickHouse
+replicas answer transcript and trailer link lookups after a push from a version
+that stores commit links, while hosted PostgreSQL returns HTTP 501.
 
-Each link includes `session_id`, the recorded `sha`, `branch`, `subject`,
-`repository`, `message_ordinal`, `call_index`, `tool_use_id`, `committed_at`,
-and `source`. For `source: "transcript"`, `committed_at` is the tool call's
-message time. The `sha` matches what Git printed (usually a short prefix), and
-full SHAs match stored prefixes. `turn` contains `heuristic: false` along with
-the `ordinal` and `text` of the last nonempty, non-system user prompt before
-the commit call. Tool-result messages are excluded, text is capped at 2,000
-UTF-8 bytes, and `turn` is omitted if no eligible prompt exists.
+Every stored commit link carries a full 40-character SHA-1 or 64-character
+SHA-256 commit ID recorded from `Agent-Session` Git commit trailers. Full-SHA
+queries match stored SHAs by exact equality; shorter prefix queries match
+stored full SHAs that start with that prefix. Each link includes `session_id`,
+the full `sha`, `branch`, `subject`, `repository`, optional normalized `origin`
+(omitted when the repository has no network remote), `message_ordinal`,
+`call_index`, `tool_use_id`, `committed_at`, and `source`. `turn` contains
+`heuristic: true` along with the `ordinal` and `text` of the last nonempty,
+non-system user prompt at or before commit time within the activity window.
+Tool-result messages are excluded, text is capped at 2,000 UTF-8 bytes, and
+`turn` is omitted if no eligible prompt exists.
 
 Links pointing to trashed or permanently deleted sessions carry `missing: true`
 and omit `turn`; restoring a trashed session restores its turn. Every candidate
-link carries `ambiguous: true` when the matched SHAs cannot all refer to the
-same commit. The same SHA recorded by several sessions, or a short SHA paired
-with its full SHA, stays unambiguous.
+link carries `ambiguous: true` when a prefix query matches more than one
+distinct full SHA. The same full SHA recorded by several sessions stays
+unambiguous.
 
-Sessions permanently deleted before this release have no transcript links
-because their stored tool calls are already gone.
-
-To build a transcript link, AgentsView requires a `git commit` invocation
-(allowing Git global options) and Git's commit summary containing a 7- to
-64-character SHA in the call's stored output. Quiet commits and summaries with
-shorter SHAs create no link. Older Codex commands stored as argument arrays
-support direct Git calls as well as scripts passed to `sh`, `bash`, or `zsh`
-with `-c` or `-lc`. Codex output received in a later `write_stdin` poll links
-back to the original commit call when its process ID matches; polls without an
-originating commit call produce no links.
-
-Code-mode scripts with a single tool call and a fixed command literal can link
-commits even when output has no process ID, though command literals containing
-`${` produce no links. A single-call `write_stdin` script can also poll an
-earlier commit execution without an output process ID. Scripts with multiple
-tool calls cannot start new commit links because their output and working
-directories cannot be assigned to a single execution. Their polls require an
-output process ID matching an earlier commit call. Each session records a SHA
-once, at its first matching call. Decorated log lines are excluded. As a known
-limitation, a custom log format that prints one bare ref in the same shape as a
-commit summary can still create a link when the call also invokes `git commit`.
-
-Repository paths come from the tool's `workdir` or `cwd`, or fall back to the
-session's working directory. The last `cd` before the first commit invocation
-adjusts that base, and `git -C` overrides it. Relative paths join onto the base
-using the transcript's path style, while `~` paths stay literal. Any `cd` after
-that invocation is ignored, and a single shell execution committing in two
-repositories records the first directory for both commits.
-
-Archives configured with `archive_content = "transcripts"` keep trailer links
-but not transcript links; `"usage"` archives keep neither.
+Archives configured with `archive_content = "full"` or `"transcripts"` keep
+trailer links; `"usage"` archives keep none.
 
 ### Git trailer links
 
@@ -1815,7 +1795,3 @@ eligible prompt means no turn. A squash commit made hours after the session
 went quiet therefore has no suggested turn. Rebased commits use their preserved
 author time. This time rule adapts
 [Pando's fallback](https://github.com/backnotprop/pando/blob/80c8f91f3c445b080d49a95d7600ca6a348e9828/worker/src/understand/lookups.ts).
-A transcript link for the same session takes precedence when its SHA is a
-prefix of the trailer SHA, including a full SHA match. Git prints a short SHA
-that uniquely identifies the commit when it is made. Other sessions' trailer
-links stay visible.

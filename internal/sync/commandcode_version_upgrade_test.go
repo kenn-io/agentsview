@@ -14,6 +14,7 @@ import (
 )
 
 func TestCommandCodeVersionUpgradeReparsesUnchangedSourceAndClearsSkip(t *testing.T) {
+	t.Parallel()
 	const (
 		rawSessionID = "00000000-0000-0000-0000-000000000001"
 		sessionID    = "commandcode:" + rawSessionID
@@ -57,6 +58,7 @@ func TestCommandCodeVersionUpgradeReparsesUnchangedSourceAndClearsSkip(t *testin
 }
 
 func TestCommandCodeV2RewriteReplacesMessages(t *testing.T) {
+	t.Parallel()
 	const sessionID = "00000000-0000-0000-0000-000000000001"
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "project")

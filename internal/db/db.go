@@ -726,9 +726,19 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (196: read Claude Code subagent titles from sibling agent-*.meta.json
 // description fields when the transcript has no title of its own. Re-parse
 // Claude sources in place; source and session identities are unchanged.)
-// (197: reparse Codex-format sessions to count unmirrored usage records and
+// (197: capture repository touches for Claude and Codex sessions.)
+// (198: record the codex exec and claude -p runs a transcript's shell calls
+// started, so archived runs link to their launcher. Re-parse the Claude and
+// Codex parsers' providers in place; identities are unchanged.)
+// (199: read Antigravity conversation databases by the gemini_coder.Step
+// schema instead of guessing from the strings in each step. The database is
+// the transcript whenever it decodes; steps it left empty, such as cleared
+// tool output, are filled from the brain transcript, and tool output is
+// stored as the result of the call that produced it. Re-parse Antigravity
+// sources in place; source and session identities are unchanged.)
+// (200: reparse Codex-format sessions to count unmirrored usage records and
 // retain reasoning tokens.)
-const dataVersion = 197
+const dataVersion = 200
 
 const archiveOnlyVersionBase = 1 << 20
 
@@ -1019,10 +1029,11 @@ type DB struct {
 	// a later close reports success, or write ownership could be released
 	// (or the database file replaced) while a connection still holds the
 	// file. Guarded by connMu.
-	undrainedPools   []*sql.DB
-	readOnly         bool
-	toolResultImages config.ToolResultImages
-	assetsDir        string
+	undrainedPools        []*sql.DB
+	readOnly              bool
+	scopedUpgradeReadable bool
+	toolResultImages      config.ToolResultImages
+	assetsDir             string
 	// archiveContent indexes archiveContentRanks; see SetArchiveContent.
 	archiveContent atomic.Int32
 	// Rebuilds reserve attached IDs before their session rows are restored.
@@ -1851,8 +1862,9 @@ func (db *DB) prepareToolIndexLocked(ctx context.Context, progress OpenProgressF
 	if !deferBuild {
 		progress.report("Building tool search index")
 		log.Print("building SQLite tool search index; scanning tool text")
+		builder := newToolSubstringBuilder()
 		for {
-			done, err := buildToolSubstringBatch(ctx, w)
+			done, err := buildToolSubstringBatch(ctx, w, builder)
 			if err != nil {
 				return err
 			}
@@ -2285,7 +2297,7 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 		reader.Close()
 		return nil, err
 	}
-	schemaStale, dataStale, _, err := probeDatabaseConn(ctx, reader, true)
+	schemaStale, dataStale, fullRebuild, pending, err := probeDatabaseConn(ctx, reader, true)
 	if err != nil {
 		reader.Close()
 		return nil, fmt.Errorf(
@@ -2297,7 +2309,7 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 		return nil, errors.New("opening read-only database: schema is stale or incomplete")
 	}
 	db := &DB{
-		path: path, readOnly: true,
+		path: path, readOnly: true, scopedUpgradeReadable: pending && !fullRebuild,
 		usageCache: newUsageCacheManager(path),
 		usageKept:  newDailyUsageMemo(),
 	}
@@ -2576,18 +2588,19 @@ func probeDatabase(ctx context.Context, path string, includeScoped bool) (schema
 		)
 	}
 	defer conn.Close()
-	return probeDatabaseConn(ctx, conn, includeScoped)
+	schema, stale, full, _, err := probeDatabaseConn(ctx, conn, includeScoped)
+	return schema, stale, full, err
 }
 
 func probeDatabaseConn(ctx context.Context,
 	conn *sql.DB, includeScoped bool,
-) (schemaRepairNeeded, dataStale, fullRebuild bool, err error) {
+) (schemaRepairNeeded, dataStale, fullRebuild, pendingScoped bool, err error) {
 	version, archiveOnly, err := readUserVersion(ctx, conn)
 	if err != nil {
-		return false, false, false, err
+		return false, false, false, false, err
 	}
 	if version > dataVersion {
-		return false, false, false, &DataVersionTooNewError{
+		return false, false, false, false, &DataVersionTooNewError{
 			DatabaseVersion: version,
 			BinaryVersion:   dataVersion,
 		}
@@ -2595,10 +2608,10 @@ func probeDatabaseConn(ctx context.Context,
 
 	schema, err := needsSchemaRepair(ctx, conn)
 	if err != nil {
-		return false, false, false, err
+		return false, false, false, false, err
 	}
 	if schema {
-		return true, false, false, nil
+		return true, false, false, false, nil
 	}
 	fullRebuild = archiveOnly || version < fullRebuildDataVersion()
 	// Archive-only archives cannot reparse sources, so any stale version
@@ -2606,19 +2619,19 @@ func probeDatabaseConn(ctx context.Context,
 	countScoped := includeScoped || archiveOnly
 	if countScoped {
 		if pending, err := scopedUpgradePending(ctx, conn); err != nil || pending {
-			return false, pending, pending && fullRebuild, err
+			return false, pending, pending && fullRebuild, pending, err
 		}
 	}
 	if version >= dataVersion {
-		return false, false, false, nil
+		return false, false, false, false, nil
 	}
 	if !archiveOnly && !fullRebuild {
 		providers := ScopedDataVersionProviders(version, dataVersion)
 		if providers != nil && len(providers) == 0 {
-			return false, false, false, nil
+			return false, false, false, false, nil
 		}
 	}
-	return false, countScoped || fullRebuild, fullRebuild, nil
+	return false, countScoped || fullRebuild, fullRebuild, false, nil
 }
 
 // needsSchemaRepair probes for required legacy columns that may be missing in
@@ -2762,6 +2775,7 @@ func legacySchemaColumnMigrations() []schemaColumnMigration {
 
 func schemaColumnMigrations() []schemaColumnMigration {
 	return []schemaColumnMigration{
+		{"commit_trailers", "origin", "ALTER TABLE commit_trailers ADD COLUMN origin TEXT NOT NULL DEFAULT ''"},
 		{"cursor_usage_events", "account_user_id", "ALTER TABLE cursor_usage_events ADD COLUMN account_user_id TEXT NOT NULL DEFAULT ''"},
 		{"cursor_usage_events", "account_polled_at", "ALTER TABLE cursor_usage_events ADD COLUMN account_polled_at TEXT NOT NULL DEFAULT ''"},
 		{"cursor_usage_events", "conversation_id", "ALTER TABLE cursor_usage_events ADD COLUMN conversation_id TEXT NOT NULL DEFAULT ''"},
@@ -3257,6 +3271,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 		{
 			"tool_calls", "call_index",
 			"ALTER TABLE tool_calls ADD COLUMN call_index INTEGER",
+		},
+		{
+			"tool_calls", "repository_touches",
+			"ALTER TABLE tool_calls ADD COLUMN repository_touches TEXT",
 		},
 		{
 			"worktree_project_mappings", "layout",
@@ -5518,6 +5536,12 @@ func (db *DB) applySessionCoverageUpdates(ctx context.Context,
 // because a read-only caller cannot run that pass.
 func (db *DB) NeedsResync() bool {
 	return db.dataStale.Load()
+}
+
+// ScopedUpgradeReadable reports the read-only open's scoped-upgrade decision.
+// It stays stable if the pending marker clears after the open.
+func (db *DB) ScopedUpgradeReadable() bool {
+	return db.scopedUpgradeReadable
 }
 
 // MarkDataCurrent records that a successful full resync has rebuilt the

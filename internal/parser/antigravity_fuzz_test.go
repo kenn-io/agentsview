@@ -15,9 +15,9 @@ package parser
 //     amplify memory two orders of magnitude) is asserted here
 //     but pinned deterministically by TestAgProtoFieldBudget:
 //     mutated inputs stay far too small to probe it.
-//   - decodeAntigravityStep: content or tool calls are present, content
-//     is valid UTF-8 without NUL bytes, roles follow the payload with
-//     the supplied step type as fallback, timestamps are zero or
+//   - decodeAntigravityStep: messages contain text, thinking, a tool call,
+//     or a result. Text is valid UTF-8 without NUL bytes. Calls belong to
+//     the assistant and results to the user. Timestamps are zero or
 //     inside the 2000..2100 plausibility window.
 //   - extractModelName: empty or printable with at least one letter
 //     (the 2026-06-11 incident: a nested protobuf fragment whose
@@ -64,17 +64,8 @@ func fuzzAgTimestamp(sec, nanos uint64) []byte {
 // edges (truncated varints, oversized lengths, deep nesting, group
 // wire types, window-boundary timestamps).
 func fuzzAgWireSeeds() [][]byte {
-	userStep := encodePB([]pbField{
-		{num: 3, wire: pbWireBytes, bytes: fuzzAgTimestamp(1_779_326_586, 959_000_000)},
-		{num: 17, wire: pbWireBytes, bytes: []byte(
-			"Please refactor the sync engine to retry failed pushes.",
-		)},
-	})
-	nulStep := encodePB([]pbField{
-		{num: 17, wire: pbWireBytes, bytes: []byte(
-			"abcdefghij\x00klmnopqrstuvwxyz now twenty-plus runes",
-		)},
-	})
+	userStep := agTestUserStep(1_779_326_586, "Please refactor the sync engine to retry failed pushes.")
+	nulStep := agTestUserStep(1_779_326_586, "Text with a NUL\x00inside.")
 	// f2=5529 (uncached input), f3=72 (total output), f5=38885 (cache-read).
 	// Remapped field semantics cross-validated against sidecar ground truth.
 	usageBlock := encodePB([]pbField{
@@ -116,18 +107,13 @@ func fuzzAgWireSeeds() [][]byte {
 			{num: 1, wire: pbWireBytes, bytes: onion},
 		})
 	}
-	// Step-shaped payloads (nested timestamp + a collectable
-	// string) so the window-boundary values actually reach the
-	// timestamp assertions in FuzzDecodeAntigravityStep: bare
-	// timestamp messages decode to no content and bail before
-	// any invariant is checked.
+	// A displayable step exercises timestamp validation in the decoder.
 	stepWithTS := func(sec, nanos uint64) []byte {
-		return encodePB([]pbField{
-			{num: 3, wire: pbWireBytes, bytes: fuzzAgTimestamp(sec, nanos)},
-			{num: 17, wire: pbWireBytes, bytes: []byte(
-				"Boundary probe prompt with enough runes to keep.",
-			)},
-		})
+		return agTestStep(15, 0,
+			[]pbField{{num: 1, wire: pbWireBytes, bytes: fuzzAgTimestamp(sec, nanos)}},
+			pbField{num: 20, wire: pbWireBytes, bytes: encodePB([]pbField{
+				{num: 1, wire: pbWireBytes, bytes: []byte("Timestamp probe")},
+			})})
 	}
 	return [][]byte{
 		nil,
@@ -150,9 +136,7 @@ func fuzzAgWireSeeds() [][]byte {
 		onion,
 		bytes.Repeat([]byte{0x08, 0x00}, 64), // dense minimal fields
 		fuzzAgTimestamp(1_779_326_586, 4_000_000_000), // nanos out of range
-		// Out-of-range nanos behind collectable content: the
-		// timestamp is rejected, so the decoded message keeps a
-		// zero Timestamp instead of a shifted one.
+		// Out-of-range nanos in a planner step with a response.
 		stepWithTS(1_779_326_586, 4_000_000_000),
 		stepWithTS(946_684_800, 0),             // window lower bound (excluded)
 		stepWithTS(946_684_801, 999_999_999),   // first inside window
@@ -249,15 +233,12 @@ func FuzzDecodeAntigravityStep(f *testing.F) {
 		f.Add(i, 14, seed)
 		f.Add(i, 2, seed)
 	}
-	for _, kind := range []uint64{14, 15} {
-		f.Add(0, 14, encodePB([]pbField{
-			{num: 1, wire: pbWireVarint, varint: kind},
-			{num: 17, wire: pbWireBytes, bytes: []byte("A message with enough text to retain.")},
-		}))
-	}
-	f.Add(0, 15, encodePB([]pbField{
-		{num: 17, wire: pbWireBytes, bytes: []byte("view_file")},
-	}))
+	call := agTestToolCall{id: "tc-1", name: "view_file", args: `{}`}
+	f.Add(0, 15, agTestPlannerStep(1_779_326_586, "", "", call))
+	f.Add(0, 15, agTestPlannerStep(1_779_326_586, "", "thinking"))
+	f.Add(1, 132, agTestToolStep(1_779_326_587, call, "file contents"))
+	f.Add(2, 17, agTestErrorStep(1_779_326_588, "error details"))
+	f.Add(3, 101, agTestSystemStep(1_779_326_589, "system message"))
 	windowMin := time.Unix(946_684_801, 0)
 	windowMax := time.Unix(4_102_444_800, 0)
 	f.Fuzz(func(t *testing.T, idx, stepType int, payload []byte) {
@@ -265,24 +246,20 @@ func FuzzDecodeAntigravityStep(f *testing.F) {
 		if !ok {
 			return
 		}
-		require.True(t, msg.Content != "" || len(msg.ToolCalls) > 0,
-			"decoded message without content or tool calls")
+		require.True(t, msg.Content != "" || msg.ThinkingText != "" || len(msg.ToolCalls) > 0 || len(msg.ToolResults) > 0,
+			"decoded message has no text, thinking, calls, or results")
 		assert.True(t, utf8.ValidString(msg.Content),
 			"content is not valid UTF-8")
 		assert.NotContains(t, msg.Content, "\x00",
 			"content contains a NUL byte")
 		assert.Equal(t, len(msg.Content), msg.ContentLength)
-		wantRole := RoleAssistant
-		fields, err := agProtoParse(payload)
-		require.NoError(t, err)
-		isUser := stepType == 14
-		if kind, found := agProtoFind(fields, 1); found && kind.Wire == pbWireVarint {
-			isUser = kind.Varint == 14
+		assert.Contains(t, []RoleType{RoleUser, RoleAssistant}, msg.Role)
+		if len(msg.ToolResults) > 0 || msg.IsSystem {
+			assert.Equal(t, RoleUser, msg.Role)
 		}
-		if isUser {
-			wantRole = RoleUser
+		if len(msg.ToolCalls) > 0 || msg.HasThinking {
+			assert.Equal(t, RoleAssistant, msg.Role)
 		}
-		assert.Equal(t, wantRole, msg.Role)
 		if !msg.Timestamp.IsZero() {
 			assert.False(t, msg.Timestamp.Before(windowMin),
 				"timestamp %v before plausibility window", msg.Timestamp)

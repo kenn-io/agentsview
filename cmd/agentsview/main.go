@@ -283,11 +283,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			// aborted result forward so the bounded gap reconciliation and
 			// RecordStartupReconciled still open watcher dispatch with the
 			// incomplete stats.
-			log.Printf(
-				"ERROR: startup sync worker ran but did not complete: %v "+
-					"(surfacing incomplete pass; not re-syncing in process)",
-				syncErr,
-			)
+			log.Print(formatStartupWorkerIncompleteMessage(syncErr, startupRebuild))
 		}
 	}
 
@@ -496,9 +492,12 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 							return
 						}
 						workerStartupResult, _ = startupWorkerOutcome(result, err)
-						if err != nil && emitter != nil {
-							// A failed worker may have committed before losing its result.
-							emitter.Emit("sync")
+						if err != nil {
+							log.Print(formatStartupWorkerIncompleteMessage(err, database.NeedsResync()))
+							if emitter != nil {
+								// A failed worker may have committed before losing its result.
+								emitter.Emit("sync")
+							}
 						}
 					}
 					completeWorkerStartupReconciliation(
@@ -1152,6 +1151,27 @@ func runStartupSyncViaWorker(
 	return result, err
 }
 
+// formatStartupWorkerIncompleteMessage explains both that the daemon will not
+// re-run the archive-scale pass in process and what happens to partial work on
+// the next restart or sync.
+func formatStartupWorkerIncompleteMessage(syncErr error, fullRebuild bool) string {
+	if fullRebuild {
+		return fmt.Sprintf(
+			"ERROR: startup sync worker ran but did not complete: %v "+
+				"(not re-syncing in process; full archive rebuilds write to a "+
+				"temporary database and restart from scratch on the next retry or restart)",
+			syncErr,
+		)
+	}
+	return fmt.Sprintf(
+		"ERROR: startup sync worker ran but did not complete: %v "+
+			"(not re-syncing in process; already committed batches stay saved and "+
+			"are skipped on the next sync or restart, while remaining stale or "+
+			"changed sources are processed then)",
+		syncErr,
+	)
+}
+
 // startupWorkerOutcome decides how runServe proceeds after the startup worker.
 // It discriminates a spawn failure (the worker never ran) from a ran-and-failed
 // worker (a valid terminal result reporting incomplete discovery).
@@ -1479,13 +1499,8 @@ func newForegroundCompactRunner(
 	return func(
 		ctx context.Context, options db.CompactOptions,
 	) (db.CompactResult, error) {
-		var result db.CompactResult
-		err := engine.TryRunExclusive(func() error {
-			var err error
-			result, err = database.Compact(ctx, options)
-			return err
-		})
-		return result, err
+		options.RunExclusive = engine.TryRunExclusive
+		return database.Compact(ctx, options)
 	}
 }
 
@@ -1963,6 +1978,14 @@ func openDBWithOpener(ctx context.Context, cfg config.Config, open func(context.
 }
 
 func openReadOnlyDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
+	return openReadOnlyDBWithScopedUpgrade(ctx, cfg, false)
+}
+
+func openReadOnlyDBAllowScoped(ctx context.Context, cfg config.Config) (*db.DB, error) {
+	return openReadOnlyDBWithScopedUpgrade(ctx, cfg, true)
+}
+
+func openReadOnlyDBWithScopedUpgrade(ctx context.Context, cfg config.Config, allowScoped bool) (*db.DB, error) {
 	applyClassifierConfig(cfg)
 	database, err := db.OpenReadOnly(ctx, cfg.DBPath)
 	if err != nil {
@@ -1970,9 +1993,11 @@ func openReadOnlyDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
 	}
 	database.SetArchiveContent(cfg.ArchiveContent)
 	if database.NeedsResync() {
-		database.Close()
-		return nil, appendDaemonRestartUpgradeHint(
-			errors.New("opening read-only database: archive data needs resync"))
+		if !allowScoped || !database.ScopedUpgradeReadable() {
+			database.Close()
+			return nil, appendDaemonRestartUpgradeHint(
+				errors.New("opening read-only database: archive data needs resync"))
+		}
 	}
 	applyCustomPricing(database, cfg)
 	if err := applyCursorSecret(database, cfg); err != nil {

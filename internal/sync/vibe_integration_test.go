@@ -49,6 +49,7 @@ func writeVibeSyncFixture(
 }
 
 func TestSyncAllSinceVibeMetaUpdateTriggersResync(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -108,6 +109,7 @@ func TestSyncAllSinceVibeMetaUpdateTriggersResync(t *testing.T) {
 }
 
 func TestSyncAllVibeReparsesLegacySearchReplaceCategory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	database := dbtest.OpenTestDB(t)
 	const sourceID = "abc123def-0000-0000-0000-000000000000"
@@ -212,8 +214,10 @@ func writeVibeUnifiedJournal(t *testing.T, dir string, n int, mtime time.Time, d
 
 // A running turn reaches the archive through journal appends alone.
 func TestSyncVibeUnifiedJournalAppends(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"watcher plan", "incremental restart"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			database := dbtest.OpenTestDB(t)
 			config := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentVibe: {root}}, Machine: "local"}
@@ -269,6 +273,7 @@ func TestSyncVibeUnifiedJournalAppends(t *testing.T) {
 // A subagent takes its parent's model when the subagent itself changes, and
 // keeps it through later parent turns and parent removal.
 func TestSyncVibeSubagentKeepsInheritedModel(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -306,6 +311,7 @@ func TestSyncVibeSubagentKeepsInheritedModel(t *testing.T) {
 }
 
 func TestSourceMtimeVibeIncludesMetaMtime(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -339,6 +345,7 @@ func TestSourceMtimeVibeIncludesMetaMtime(t *testing.T) {
 // messages.jsonl and meta.json), so fixing meta.json (which advances only its
 // mtime) invalidates the cached skip and the next sync reparses the session.
 func TestSyncVibeCorruptMetaRetriesAfterMetaFixed(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -402,6 +409,7 @@ func TestSyncVibeCorruptMetaRetriesAfterMetaFixed(t *testing.T) {
 // session_id and the stale fallback row is removed rather than left behind to
 // double-count messages and usage.
 func TestSyncVibeMetaPromotionRemovesFallbackID(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -460,6 +468,7 @@ func TestSyncVibeMetaPromotionRemovesFallbackID(t *testing.T) {
 // this path, both the fallback and the canonical row would linger and
 // double-count messages and usage.
 func TestSyncSingleSessionVibeMetaPromotionRemovesFallbackID(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -607,6 +616,7 @@ func TestSyncVibeMetaPromotionHonorsHiddenFallbackIDs(t *testing.T) {
 }
 
 func TestSyncVibeRemotePromotionIgnoresDeletedLocalFallbackID(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -666,6 +676,7 @@ func TestSyncVibeRemotePromotionIgnoresDeletedLocalFallbackID(t *testing.T) {
 }
 
 func TestSyncVibeRemotePromotionIgnoresTrashedLocalFallbackID(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -809,6 +820,7 @@ func TestSyncVibeMissingMetaHonorsHiddenCanonicalIDs(t *testing.T) {
 }
 
 func TestSyncVibeMissingMetaKeepsTrashedFallbackID(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -863,6 +875,7 @@ func TestSyncVibeMissingMetaKeepsTrashedFallbackID(t *testing.T) {
 }
 
 func TestSyncVibeMissingMetaRemovesCanonicalID(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -911,6 +924,7 @@ func TestSyncVibeMissingMetaRemovesCanonicalID(t *testing.T) {
 }
 
 func TestSyncPathsVibeDeletedMetaPathRemovesCanonicalID(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -946,6 +960,7 @@ func TestSyncPathsVibeDeletedMetaPathRemovesCanonicalID(t *testing.T) {
 }
 
 func TestSyncVibeMissingMetaRemotePathRemovesCanonicalID(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

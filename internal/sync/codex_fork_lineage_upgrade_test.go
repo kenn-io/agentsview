@@ -14,6 +14,7 @@ import (
 )
 
 func TestCodexOrdinaryForkLinkSurvivesSyncAndUpgrade(t *testing.T) {
+	t.Parallel()
 	const (
 		parent = "a1000000-0000-4000-8000-000000000001"
 		child  = "a1000000-0000-4000-8000-000000000002"

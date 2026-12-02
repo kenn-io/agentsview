@@ -16,6 +16,7 @@ import (
 )
 
 func TestRebuildKeepsHealthyHistoryWhenCodexParentIsMissing(t *testing.T) {
+	t.Parallel()
 	const parent = "11111111-1111-4111-8111-111111111111"
 	const child = "22222222-2222-4222-8222-222222222222"
 	const healthy = "33333333-3333-4333-8333-333333333333"
@@ -108,11 +109,13 @@ func TestRebuildKeepsHealthyHistoryWhenCodexParentIsMissing(t *testing.T) {
 }
 
 func TestRebuildMissingParentRemainsRetryableAcrossRestart(t *testing.T) {
+	t.Parallel()
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	const timestamp = "2026-09-01T10:00:00Z"
 	for _, stagedMin := range []int64{1, 1 << 30} {
 		t.Run(fmt.Sprintf("staging-%d", stagedMin), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			childPath := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+child+".jsonl")
 			parentPath := filepath.Join(root, "rollout-2026-09-01T10-00-00-"+parent+".jsonl")
@@ -183,6 +186,7 @@ func TestRebuildMissingParentRemainsRetryableAcrossRestart(t *testing.T) {
 }
 
 func TestRebuildDeferredFilteredAndExcludedSources(t *testing.T) {
+	t.Parallel()
 	const parent = "11111111-1111-4111-8111-111111111111"
 	const child = "22222222-2222-4222-8222-222222222222"
 	const filtered = "33333333-3333-4333-8333-333333333333"
@@ -243,12 +247,14 @@ func writeOrphanCodexFork(t *testing.T, root, child, parent string) string {
 // A row without messages has no history to protect. A fork with a missing
 // parent must still import its fallback transcript over such a placeholder.
 func TestMissingParentForkImportsOverPlaceholderRows(t *testing.T) {
+	t.Parallel()
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	const id = "codex:" + child
 	for _, seed := range []string{"recall-import", "pending-content"} {
 		for _, route := range []string{"sync", "rebuild", "single"} {
 			t.Run(seed+"/"+route, func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				path := writeOrphanCodexFork(t, root, child, parent)
 				database := openTestDB(t)
@@ -301,8 +307,10 @@ func TestMissingParentForkImportsOverPlaceholderRows(t *testing.T) {
 // A startup pass whose only unfinished work is a queued fork retry lets the
 // daemon continue startup work such as draining attached archive sources.
 func TestStartupWithMissingParentReportsRetryingCompletion(t *testing.T) {
+	t.Parallel()
 	for _, queued := range []bool{true, false} {
 		t.Run(fmt.Sprintf("retry queued=%v", queued), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			path := writeOrphanCodexFork(t, root,
 				"cccccccc-cccc-4ccc-8ccc-cccccccccccc", "dddddddd-dddd-4ddd-8ddd-dddddddddddd")
@@ -339,6 +347,7 @@ func TestStartupWithMissingParentReportsRetryingCompletion(t *testing.T) {
 // A row without messages can still hold saved usage. A fork fallback must not
 // replace that usage while its parent is missing, but available messages import.
 func TestMissingParentForkKeepsMessagelessRowWithUsage(t *testing.T) {
+	t.Parallel()
 	const parent = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
 	const child = "ffffffff-ffff-4fff-8fff-ffffffffffff"
 	const id = "codex:" + child

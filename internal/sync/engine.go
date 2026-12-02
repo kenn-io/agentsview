@@ -37,6 +37,13 @@ const (
 	projectIdentityCacheTTL = time.Minute
 )
 
+var (
+	// syncProgressLogInterval bounds how often long bulk sync passes log
+	// aggregate file progress to debug.log.
+	syncProgressLogInterval = 30 * time.Second
+	syncProgressNow         = time.Now
+)
+
 type syncWriteMode int
 
 const (
@@ -6652,12 +6659,31 @@ func (e *Engine) syncAllLocked(
 		}
 	}
 	orderedFirstImport := wave != nil
-	if orderedFirstImport {
+	pendingUpgrade := false
+	if !orderedFirstImport && since.IsZero() && scope == nil {
+		var err error
+		pendingUpgrade, err = e.db.ScopedUpgradePending(ctx)
+		if err != nil {
+			log.Printf("cannot prioritize scoped upgrade: %v", err)
+		}
+	}
+	var scopedDB map[parser.AgentType]*scopedDBDiscovery
+	if orderedFirstImport || pendingUpgrade {
 		err := e.forEachFirstImportDBFile(ctx, scope, func(file parser.DiscoveredFile) {
+			if pendingUpgrade {
+				group := getOrCreateScopedDBDiscovery(&scopedDB, file.Agent)
+				group.sources = append(group.sources, file.ProviderSource)
+				all = append(all, file)
+				return
+			}
 			if !wave.partial {
 				all = append(all, file)
 			} else if _, ok := wave.selected[firstImportSource{file.Agent, file.Path}]; ok {
 				all = append(all, file)
+			}
+		}, func(agent parser.AgentType, err error) {
+			if pendingUpgrade {
+				getOrCreateScopedDBDiscovery(&scopedDB, agent).err = err
 			}
 		})
 		if err != nil {
@@ -6705,9 +6731,14 @@ func (e *Engine) syncAllLocked(
 		ctx = e.withSourceFreshnessSnapshot(ctx, all)
 	}
 	options := collectAndBatchOptions{}
-	if wave != nil {
+	if wave != nil || pendingUpgrade {
 		sortDiscoveredFilesByMtime(ctx, all)
+	}
+	if wave != nil {
 		options.afterWrite = wave.onWrite
+	} else if pendingUpgrade {
+		options.afterWrite = func() { e.emit("sessions") }
+		options.flushOnNoWrite = true
 	}
 	stats = e.collectAndBatchWithOptions(ctx, e.startWorkers(ctx, all), len(all), progressTotal, onProgress, writeMode, options)
 	stats.filesDiscovered = fileCount
@@ -6735,10 +6766,10 @@ func (e *Engine) syncAllLocked(
 		verifiedPassFinished = true
 	}
 	stats.nonContainerDiscovered = nonContainerDiscovered
-	if verbose {
+	if verbose || writeMode == syncWriteBulk || (since.IsZero() && scope == nil) {
 		log.Printf(
-			"file sync: %d synced, %d skipped in %s",
-			stats.Synced, stats.Skipped,
+			"file sync: %d files (%d synced, %d skipped, %d failed) in %s",
+			len(all), stats.Synced, stats.Skipped, stats.Failed,
 			time.Since(tWorkers).Round(time.Millisecond),
 		)
 	}
@@ -6753,6 +6784,23 @@ func (e *Engine) syncAllLocked(
 		stats.Aborted = true
 		return stats
 	}
+	if pendingUpgrade && len(scopedDB) > 0 {
+		var earlyFiles []parser.DiscoveredFile
+		for agent, group := range scopedDB {
+			for _, source := range group.sources {
+				earlyFiles = append(earlyFiles, parser.DiscoveredFile{Agent: agent, Path: providerDiscoveredPath(*source)})
+			}
+		}
+		snapshot, err := e.loadSourceFreshnessSnapshot(ctx, earlyFiles, false)
+		if err != nil {
+			stats.Aborted = true
+			stats.Warnings = append(stats.Warnings, err.Error())
+			return stats
+		}
+		for _, group := range scopedDB {
+			group.after = snapshot
+		}
+	}
 
 	dbProgress := Progress{
 		Phase:           PhaseSyncing,
@@ -6760,7 +6808,7 @@ func (e *Engine) syncAllLocked(
 		SessionsDone:    stats.filesDiscovered,
 		MessagesIndexed: stats.messagesIndexed,
 	}
-	if orderedFirstImport {
+	if orderedFirstImport || pendingUpgrade {
 		dbProgress.SessionsDone = progressTotal
 	}
 
@@ -6801,7 +6849,7 @@ func (e *Engine) syncAllLocked(
 	if scope.includesAny(e.sources().agentDirs[parser.AgentWarp]) {
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentWarp, "warp",
-			writeMode, verbose, scope, &stats, advanceDBProgress,
+			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentWarp],
 		) {
 			stats.Aborted = true
 			return stats
@@ -6810,7 +6858,7 @@ func (e *Engine) syncAllLocked(
 	if scope.includesAny(e.sources().agentDirs[parser.AgentForge]) {
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentForge, "forge",
-			writeMode, verbose, scope, &stats, advanceDBProgress,
+			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentForge],
 		) {
 			stats.Aborted = true
 			return stats
@@ -6819,7 +6867,7 @@ func (e *Engine) syncAllLocked(
 	if scope.includesAny(e.sources().agentDirs[parser.AgentPiebald]) {
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentPiebald, "piebald",
-			writeMode, verbose, scope, &stats, advanceDBProgress,
+			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentPiebald],
 		) {
 			stats.Aborted = true
 			return stats
@@ -6828,7 +6876,7 @@ func (e *Engine) syncAllLocked(
 	if scope.includesAny(e.sources().agentDirs[parser.AgentZCode]) {
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentZCode, "zcode",
-			writeMode, verbose, scope, &stats, advanceDBProgress,
+			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentZCode],
 		) {
 			stats.Aborted = true
 			return stats
@@ -6837,7 +6885,7 @@ func (e *Engine) syncAllLocked(
 	if scope.includesAny(e.sources().agentDirs[parser.AgentGoose]) {
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentGoose, "goose",
-			writeMode, verbose, scope, &stats, advanceDBProgress,
+			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentGoose],
 		) {
 			stats.Aborted = true
 			return stats
@@ -6846,7 +6894,7 @@ func (e *Engine) syncAllLocked(
 	if scope.includesAny(e.sources().agentDirs[parser.AgentCrush]) {
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentCrush, "crush",
-			writeMode, verbose, scope, &stats, advanceDBProgress,
+			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentCrush],
 		) {
 			stats.Aborted = true
 			return stats
@@ -7679,6 +7727,24 @@ func (e *Engine) expandSourceBaselinesByStoredAttribution(
 	return candidates, admitted, nil
 }
 
+type scopedDBDiscovery struct {
+	sources []*parser.SourceRef
+	err     error
+	after   *db.SourceFreshnessSnapshot
+}
+
+func getOrCreateScopedDBDiscovery(groups *map[parser.AgentType]*scopedDBDiscovery, agent parser.AgentType) *scopedDBDiscovery {
+	if *groups == nil {
+		*groups = make(map[parser.AgentType]*scopedDBDiscovery)
+	}
+	group := (*groups)[agent]
+	if group == nil {
+		group = &scopedDBDiscovery{}
+		(*groups)[agent] = group
+	}
+	return group
+}
+
 // syncProviderDBBacked enumerates a DB-backed provider's sources, parses only
 // the changed ones through the provider facade, and flushes each source before
 // parsing the next. Change detection compares the provider fingerprint mtime
@@ -7686,7 +7752,7 @@ func (e *Engine) expandSourceBaselinesByStoredAttribution(
 // current, reproducing the legacy *PendingSessionIDs behavior.
 func (e *Engine) syncProviderDBBacked(
 	ctx context.Context, agent parser.AgentType, scope *rootSyncScope,
-	flush func([]pendingWrite) bool,
+	flush func([]pendingWrite) bool, cached *scopedDBDiscovery,
 ) (int, int, error) {
 	roots := make([]string, 0, len(e.sources().agentDirs[agent]))
 	for _, dir := range e.sources().agentDirs[agent] {
@@ -7769,7 +7835,7 @@ func (e *Engine) syncProviderDBBacked(
 	if agent == parser.AgentPiebald {
 		piebaldPruneRoots = piebaldAuthoritativeRoots(roots, os.Stat)
 	}
-	err := discoverer.DiscoverEach(ctx, func(source parser.SourceRef) error {
+	visit := func(source parser.SourceRef) error {
 		discovered++
 		if agent == parser.AgentPiebald {
 			if key, _, ok := piebaldFailureSourcePaths(source); ok {
@@ -7780,6 +7846,13 @@ func (e *Engine) syncProviderDBBacked(
 			if _, ok := wave.selected[firstImportSource{agent, providerDiscoveredPath(source)}]; !ok {
 				return nil
 			}
+		}
+		if cached != nil {
+			_, version, active, found := cached.after.State(string(agent), e.effectiveSourcePath(providerDiscoveredPath(source)))
+			if found && active && version >= db.CurrentDataVersion() {
+				return queueBaseline(source)
+			}
+			return nil
 		}
 		var piebaldFailure piebaldFailureLookup
 		piebaldRetry := false
@@ -7860,7 +7933,20 @@ func (e *Engine) syncProviderDBBacked(
 			}
 		}
 		return ctx.Err()
-	})
+	}
+	var err error
+	if cached == nil {
+		err = discoverer.DiscoverEach(ctx, visit)
+	} else {
+		for _, source := range cached.sources {
+			if err = visit(*source); err != nil {
+				break
+			}
+		}
+		if err == nil {
+			err = cached.err
+		}
+	}
 	if err != nil {
 		log.Printf("sync %s: %v", agent, err)
 		return discovered, sourceFailures, err
@@ -7940,7 +8026,7 @@ func (e *Engine) syncProviderDBBackedAgent(
 	ctx context.Context, agent parser.AgentType, label string,
 	writeMode syncWriteMode, verbose bool, scope *rootSyncScope,
 	stats *SyncStats,
-	advanceDBProgress func(total, indexedMessages int),
+	advanceDBProgress func(total, indexedMessages int), cached *scopedDBDiscovery,
 ) bool {
 	start := time.Now()
 	useWorktreeResolver := agent != parser.AgentPiebald
@@ -8008,7 +8094,7 @@ func (e *Engine) syncProviderDBBackedAgent(
 		return complete
 	}
 	discovered, sourceFailures, discoveryErr := e.syncProviderDBBacked(
-		ctx, agent, scope, flush,
+		ctx, agent, scope, flush, cached,
 	)
 	for range sourceFailures {
 		stats.recordProviderProcessingFailure()
@@ -8035,6 +8121,10 @@ func (e *Engine) syncProviderDBBackedAgent(
 			"%s sync: %s",
 			label, time.Since(start).Round(time.Millisecond),
 		)
+	}
+	if cached != nil {
+		// The ordered pass already counted the sources it attempted.
+		discovered = max(0, discovered-len(cached.sources))
 	}
 	advanceDBProgress(discovered, indexedMessages)
 	return ctx.Err() != nil
@@ -8172,10 +8262,14 @@ func pendingBatchLimit(ctx context.Context) int {
 }
 
 type collectAndBatchOptions struct {
-	observeResult func(syncJob)
-	afterWrite    func()
+	observeResult  func(syncJob)
+	afterWrite     func()
+	flushOnNoWrite bool
 }
 
+// The collector clears pointer-bearing entries before reslicing completed batches
+// so their parsed messages and source metadata become collectible immediately,
+// rather than remaining live until overwritten or the pass returns.
 func (e *Engine) collectAndBatchWithOptions(
 	ctx context.Context,
 	results <-chan syncJob, total int, progressTotal int,
@@ -8196,6 +8290,7 @@ func (e *Engine) collectAndBatchWithOptions(
 	}
 
 	var pending []pendingWrite
+	scannedSinceFlush := 0
 	var pendingBytes int64
 	var pendingLeases []*parseRetentionLease
 	var pendingStaged []*codexStagingSink
@@ -8529,11 +8624,8 @@ func (e *Engine) collectAndBatchWithOptions(
 			progress.MessagesIndexed += outcome.writtenMessages
 			stats.messagesIndexed = progress.MessagesIndexed
 		}()
-		// The collector reuses these backing arrays for the next batch. Clear
-		// pointer-bearing entries before reslicing so the completed batch's
-		// parsed messages and source metadata become collectible immediately,
-		// rather than remaining live until the next batch overwrites every slot
-		// or the whole pass returns.
+		// Clear the completed batch before reusing its backing arrays.
+		scannedSinceFlush = 0
 		clear(pending)
 		pending = pending[:0]
 		clear(pendingLeases)
@@ -8551,6 +8643,23 @@ func (e *Engine) collectAndBatchWithOptions(
 	budget := e.retentionBudget()
 	archiveRetention := budget.pendingCapacity > 0
 	pendingRetentionLimit := budget.pendingCapacity
+	passStart := syncProgressNow()
+	lastProgressLog := passStart
+	maybeLogProgress := func(filesDone int) {
+		if (!archiveRetention && writeMode != syncWriteBulk) || total <= 0 || syncProgressLogInterval <= 0 {
+			return
+		}
+		now := syncProgressNow()
+		if now.Sub(lastProgressLog) < syncProgressLogInterval {
+			return
+		}
+		lastProgressLog = now
+		log.Printf(
+			"sync progress: %d/%d files (%d synced, %d skipped, %d failed) in %s",
+			filesDone, total, stats.Synced, stats.Skipped, stats.Failed,
+			now.Sub(passStart).Round(time.Second),
+		)
+	}
 	defer func() {
 		if writeMode == syncWriteBulk && budget.scavengePending.Load() {
 			e.reportFinalizingProgress(
@@ -8581,6 +8690,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			}
 			break
 		}
+		scannedSinceFlush++
 		if options.observeResult != nil {
 			options.observeResult(r)
 		}
@@ -8589,6 +8699,10 @@ func (e *Engine) collectAndBatchWithOptions(
 			r.releaseAll()
 			drainResults(results, total-i-1)
 			goto flush
+		}
+		// Publish the first partial batch promptly, then limit refreshes while scanning unchanged sources.
+		if options.flushOnNoWrite && len(pending) > 0 && (scannedSinceFlush >= firstImportWaveSize || (stats.Synced == 0 && (r.err != nil || r.skip || (len(r.results) == 0 && r.incremental == nil)))) {
+			flushPending()
 		}
 		resultRetentionBytes := int64(0)
 		if archiveRetention && r.retentionLease != nil {
@@ -8618,6 +8732,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			}
 			log.Printf("sync error: %v", r.err)
 			r.releaseAll()
+			maybeLogProgress(i + 1)
 			continue
 		}
 		if len(r.excludedSessionIDs) > 0 || len(r.sourceMissingMembers) > 0 {
@@ -8682,6 +8797,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			progress.SessionsDone++
 			e.reportProgress(onProgress, progress)
 			r.releaseAll()
+			maybeLogProgress(i + 1)
 			continue
 		}
 		completionCtx := ctx
@@ -8840,6 +8956,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			progress.SessionsDone++
 			e.reportProgress(onProgress, progress)
 			r.releaseAll()
+			maybeLogProgress(i + 1)
 			continue
 		}
 		if r.cacheSkip {
@@ -8898,6 +9015,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			progress.SessionsDone++
 			e.reportProgress(onProgress, progress)
 			r.releaseAll()
+			maybeLogProgress(i + 1)
 			continue
 		}
 
@@ -8970,10 +9088,21 @@ func (e *Engine) collectAndBatchWithOptions(
 					r.releaseAll()
 					progress.SessionsDone++
 					e.reportProgress(onProgress, progress)
+					maybeLogProgress(i + 1)
 					continue
 				}
 			}
 			sourceNeedsRetry := presenceProofWithheld
+			// Charge actual parsed payload bytes so providers that
+			// underestimate ParseSourceSize (for example via sidecars or
+			// compression) still flush before pending grows past the bound.
+			parsedBytes := parsedResultsPayloadBytes(allowed)
+			if archiveRetention && parsedBytes > 0 {
+				resultRetentionBytes = max(
+					resultRetentionBytes,
+					budget.payloadRetainedBytes(parsedBytes),
+				)
+			}
 			if resultRetentionBytes > 0 && len(pending) > 0 &&
 				(pendingRetentionBytes >= pendingRetentionLimit ||
 					resultRetentionBytes > pendingRetentionLimit-pendingRetentionBytes) {
@@ -9026,7 +9155,7 @@ func (e *Engine) collectAndBatchWithOptions(
 					pw.staged = r.staged
 				}
 				pending = append(pending, pw)
-				pendingBytes += pw.sourceBytes
+				pendingBytes += max(pw.sourceBytes, parseResultPayloadBytes(pr))
 				if runtimeMetrics != nil {
 					runtimeMetrics.pendingWrites(len(pending))
 				}
@@ -9058,7 +9187,7 @@ func (e *Engine) collectAndBatchWithOptions(
 					sourceFingerprint: r.sourceFingerprint,
 				})
 			}
-			if len(pending) >= pendingBatchLimit(ctx) ||
+			if len(pending) >= pendingBatchLimit(ctx) || (options.flushOnNoWrite && stats.Synced == 0 && len(pending) >= 10) ||
 				(archiveRetention &&
 					pendingRetentionBytes >= pendingRetentionLimit) ||
 				(!archiveRetention && (budget.underPressure() ||
@@ -9081,6 +9210,7 @@ func (e *Engine) collectAndBatchWithOptions(
 
 		progress.SessionsDone++
 		e.reportProgress(onProgress, progress)
+		maybeLogProgress(i + 1)
 	}
 
 flush:
@@ -11896,7 +12026,7 @@ func (e *Engine) prepareSessionNormalizedContext(
 		ToolResultImages:        e.toolResultImages,
 		ArchiveContent:          e.db.ArchiveContent(),
 	}
-	rows, err := ingest.FinalizeRows(ctx, candidate, options)
+	rows, err := e.finalizeObservedRows(ctx, candidate, options, derive && !pw.sourceIdentityUnverified)
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
@@ -11918,7 +12048,7 @@ func (e *Engine) prepareSessionNormalizedContext(
 			prepared.Session.HasPeakContextTokens = prepared.Session.HasPeakContextTokens || contextTokens > 0
 		}
 		for _, m := range prepared.Messages {
-			digest, keyErr := db.CodexForkMessageKey(m)
+			digest, keyErr := e.codexForkProvenanceKey(candidate.Session, m)
 			if keyErr != nil {
 				return preparedSessionWrite{}, sessionWritePreserved, keyErr
 			}
@@ -12321,6 +12451,78 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 	sources := make([]batchSourceFile, 0, len(batch))
 	pendingByID := make(map[string]pendingWrite, len(batch))
 	resolveWorktreeProject := e.loadWorktreeProjectResolverContext(ctx)
+	batchBytesLimit := e.retentionBudget().writeBatchBytesLimit()
+	var assembledBytes int64
+
+	flushWrites := func() bool {
+		if len(writes) == 0 {
+			return true
+		}
+		if ctx.Err() != nil {
+			return false
+		}
+		tWrite := time.Now()
+		result, err := e.db.WriteSessionBatchContext(ctx, writes)
+		e.phaseStats.WriteNanos.Add(int64(time.Since(tWrite)))
+		e.phaseStats.Batches.Add(1)
+		e.phaseStats.WriteBatchSize.Add(int64(len(writes)))
+		e.phaseStats.BatchedWrites.Add(int64(result.WrittenSessions))
+		if err != nil {
+			outcome.err = errors.Join(outcome.err, err)
+			log.Printf("write session batch: %v", err)
+			for _, pw := range pendingByID {
+				e.markStaleFailedMemberWrite(ctx, pw)
+			}
+			outcome.failedSessions += len(writes)
+			clear(writes)
+			writes = writes[:0]
+			pendingIndexes = pendingIndexes[:0]
+			sources = sources[:0]
+			clear(pendingByID)
+			assembledBytes = 0
+			return false
+		}
+		for _, writtenIndex := range result.WrittenIndexes {
+			if writtenIndex >= 0 && writtenIndex < len(pendingIndexes) {
+				pendingIndex := pendingIndexes[writtenIndex]
+				outcome.written[pendingIndex] = true
+				outcome.resolved[pendingIndex] = true
+			}
+		}
+		for _, id := range result.FailedIDs {
+			if pw, ok := pendingByID[id]; ok {
+				e.markStaleFailedMemberWrite(ctx, pw)
+			}
+		}
+		// Resolve skips by write index: two sources in one batch can share a
+		// session id, and each skipped source must be skip-cached.
+		for _, excludedIndex := range result.ExcludedIndexes {
+			if excludedIndex < 0 || excludedIndex >= len(pendingIndexes) {
+				continue
+			}
+			pendingIndex := pendingIndexes[excludedIndex]
+			outcome.resolved[pendingIndex] = true
+			if source := sources[excludedIndex]; source.path != "" {
+				e.cacheSkip(
+					source.path, source.mtime, source.fingerprint,
+				)
+			}
+		}
+		for _, err := range result.Errors {
+			outcome.err = errors.Join(outcome.err, err)
+			log.Printf("write session batch: %v", err)
+		}
+		outcome.writtenSessions += result.WrittenSessions
+		outcome.writtenMessages += result.WrittenMessages
+		outcome.failedSessions += result.FailedSessions
+		clear(writes)
+		writes = writes[:0]
+		pendingIndexes = pendingIndexes[:0]
+		sources = sources[:0]
+		clear(pendingByID)
+		assembledBytes = 0
+		return true
+	}
 
 	for pendingIndex, pw := range batch {
 		if ctx.Err() != nil {
@@ -12331,7 +12533,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			ctx, pw, resolveWorktreeProject, true,
 		)
 		if prepErr != nil {
-			outcome.err = prepErr
+			outcome.err = errors.Join(outcome.err, prepErr)
 			outcome.failedSessions++
 			return outcome
 		}
@@ -12345,7 +12547,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 		s, msgs := prepared.Session, prepared.Messages
 		provenance, err := e.sessionArchiveProvenance(&s, pw.sess.ID)
 		if err != nil {
-			outcome.err = err
+			outcome.err = errors.Join(outcome.err, err)
 			outcome.failedSessions++
 			return outcome
 		}
@@ -12401,9 +12603,18 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 		identityObservation, hasIdentityObservation := e.projectIdentityObservationForWrite(pw, s)
 		claudeSources, err := e.claudeSubagentWriteSources(ctx, pw)
 		if err != nil {
-			outcome.err = err
+			outcome.err = errors.Join(outcome.err, err)
 			outcome.failedSessions++
 			return outcome
+		}
+		// Restoring archived persisted tool results can expand small parsed
+		// sessions back to multi-MiB payloads during prepare. Flush assembled
+		// writes before this session pushes the batch past the byte bound.
+		preparedBytes := preparedSessionPayloadBytes(msgs)
+		if len(writes) > 0 && assembledBytes+preparedBytes > batchBytesLimit {
+			if !flushWrites() {
+				return outcome
+			}
 		}
 		writes = append(writes, db.SessionBatchWrite{
 			CodexForkState:      prepared.codexForkState,
@@ -12436,62 +12647,14 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			mtime:       pw.sess.File.Mtime,
 			fingerprint: pw.sess.File.Hash,
 		})
-	}
-	if len(writes) == 0 {
-		return outcome
-	}
-	if ctx.Err() != nil {
-		return outcome
-	}
-
-	tWrite := time.Now()
-	result, err := e.db.WriteSessionBatchContext(ctx, writes)
-	e.phaseStats.WriteNanos.Add(int64(time.Since(tWrite)))
-	e.phaseStats.Batches.Add(1)
-	e.phaseStats.WriteBatchSize.Add(int64(len(writes)))
-	e.phaseStats.BatchedWrites.Add(int64(result.WrittenSessions))
-	if err != nil {
-		outcome.err = err
-		log.Printf("write session batch: %v", err)
-		for _, pw := range pendingByID {
-			e.markStaleFailedMemberWrite(ctx, pw)
-		}
-		outcome.failedSessions += len(writes)
-		return outcome
-	}
-	for _, writtenIndex := range result.WrittenIndexes {
-		if writtenIndex >= 0 && writtenIndex < len(pendingIndexes) {
-			pendingIndex := pendingIndexes[writtenIndex]
-			outcome.written[pendingIndex] = true
-			outcome.resolved[pendingIndex] = true
+		assembledBytes += preparedBytes
+		if assembledBytes >= batchBytesLimit {
+			if !flushWrites() {
+				return outcome
+			}
 		}
 	}
-	for _, id := range result.FailedIDs {
-		if pw, ok := pendingByID[id]; ok {
-			e.markStaleFailedMemberWrite(ctx, pw)
-		}
-	}
-	// Resolve skips by write index: two sources in one batch can share a
-	// session id, and each skipped source must be skip-cached.
-	for _, excludedIndex := range result.ExcludedIndexes {
-		if excludedIndex < 0 || excludedIndex >= len(pendingIndexes) {
-			continue
-		}
-		pendingIndex := pendingIndexes[excludedIndex]
-		outcome.resolved[pendingIndex] = true
-		if source := sources[excludedIndex]; source.path != "" {
-			e.cacheSkip(
-				source.path, source.mtime, source.fingerprint,
-			)
-		}
-	}
-	for _, err := range result.Errors {
-		outcome.err = errors.Join(outcome.err, err)
-		log.Printf("write session batch: %v", err)
-	}
-	outcome.writtenSessions = result.WrittenSessions
-	outcome.writtenMessages = result.WrittenMessages
-	outcome.failedSessions += result.FailedSessions
+	flushWrites()
 	return outcome
 }
 
@@ -14031,6 +14194,11 @@ const kiroSQLiteDBName = "data.sqlite3"
 // virtual-source-path resolver.
 func parseKiroSQLiteVirtualPath(path string) (string, string, bool) {
 	return parser.ParseVirtualSourcePathForBase(path, kiroSQLiteDBName)
+}
+
+// NotifySessionsChanged relays committed writes from an external sync worker.
+func (e *Engine) NotifySessionsChanged() {
+	e.emit("sessions")
 }
 
 // emit fires a refresh event if an emitter is wired. Safe to call

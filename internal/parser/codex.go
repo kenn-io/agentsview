@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -94,6 +95,8 @@ type codexSessionBuilder struct {
 	gitBranch                   string
 	gitRemote                   string
 	callNames                   map[string]string
+	launchedCalls               map[string]*codexLaunchCall
+	launchedRuns                []string
 	agentSpawnCalls             map[string]string
 	agentWaitCalls              map[string]string
 	pendingAgentEvents          map[string][]codexPendingEvent
@@ -425,8 +428,8 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 		if b.suppresses(codexTypeTurnContext, payload) {
 			return false, nil
 		}
-		b.model = payload.Get("model").Str
-		b.reasoningEffort = payload.Get("effort").Str
+		b.model = strings.Clone(payload.Get("model").Str)
+		b.reasoningEffort = strings.Clone(payload.Get("effort").Str)
 	case codexTypeResponseItem:
 		if b.suppresses(codexTypeResponseItem, payload) {
 			return false, nil
@@ -495,18 +498,18 @@ func (b *codexSessionBuilder) handleSessionMeta(
 	ctx context.Context, payload gjson.Result, envelopeTS time.Time,
 ) (skip bool) {
 	// Legacy forks copy foreign metadata without explicit lineage fields.
-	if !codexAcceptSessionMetaID(&b.sessionID, payload.Get("id").Str) {
+	if !codexAcceptSessionMetaID(&b.sessionID, strings.Clone(payload.Get("id").Str)) {
 		return false
 	}
-	b.metaSessionID = payload.Get("session_id").Str
-	b.historyBase = strings.TrimSpace(payload.Get("history_base.thread_id").Str)
-	b.forkedFromID = strings.TrimSpace(payload.Get("forked_from_id").Str)
+	b.metaSessionID = strings.Clone(payload.Get("session_id").Str)
+	b.historyBase = strings.Clone(strings.TrimSpace(payload.Get("history_base.thread_id").Str))
+	b.forkedFromID = strings.Clone(strings.TrimSpace(payload.Get("forked_from_id").Str))
 	b.forkBaseInherited = codexForkBaseInherited(payload, b.historyBase, b.forkedFromID)
-	b.agentPath = strings.TrimSpace(payload.Get("agent_path").Str)
+	b.agentPath = strings.Clone(strings.TrimSpace(payload.Get("agent_path").Str))
 	if b.agentPath == "" {
-		b.agentPath = strings.TrimSpace(
+		b.agentPath = strings.Clone(strings.TrimSpace(
 			payload.Get("source.subagent.thread_spawn.agent_path").Str,
-		)
+		))
 	}
 	b.parentSessionID = codexSubagentParentThreadID(payload)
 	if b.parentSessionID != "" {
@@ -526,16 +529,16 @@ func (b *codexSessionBuilder) handleSessionMeta(
 	}
 
 	if cwd := payload.Get("cwd").Str; cwd != "" {
-		b.cwd = cwd
-		branch := payload.Get("git.branch").Str
+		b.cwd = strings.Clone(cwd)
+		branch := strings.Clone(payload.Get("git.branch").Str)
 		b.gitBranch = branch
 		// Codex replays omit git to keep the previous repository; only a
 		// git object replaces the recorded URL.
 		if git := payload.Get("git"); git.Exists() {
-			b.gitRemote = export.SanitizeGitRemoteForStorage(git.Get("repository_url").Str)
+			b.gitRemote = strings.Clone(export.SanitizeGitRemoteForStorage(git.Get("repository_url").Str))
 		}
 		if proj := ExtractProjectFromCwdWithBranchContext(
-			ctx, cwd, branch,
+			ctx, b.cwd, branch,
 		); proj != "" {
 			b.project = proj
 		} else {
@@ -569,17 +572,22 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		return
 	}
 
-	role := payload.Get("role").Str
-	if role != "user" && role != "assistant" {
+	var msgRole RoleType
+	switch payload.Get("role").Str {
+	case "user":
+		msgRole = RoleUser
+	case "assistant":
+		msgRole = RoleAssistant
+	default:
 		return
 	}
 
 	content := extractCodexContent(payload)
-	if role == "user" && b.handleSubagentNotification(ctx, content, ts) {
+	if msgRole == RoleUser && b.handleSubagentNotification(ctx, content, ts) {
 		return
 	}
 
-	if role == "user" {
+	if msgRole == RoleUser {
 		if isCodexTurnAbortedMessage(content) {
 			b.markFirstUserReplayPossible()
 		}
@@ -589,7 +597,7 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		return
 	}
 
-	if role == "user" {
+	if msgRole == RoleUser {
 		first, replay := b.observeUserPrompt(content)
 		if first {
 			b.firstMessage = truncate(
@@ -610,14 +618,14 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 
 	msg := ParsedMessage{
 		CodexOrigin:   CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
-		Role:          RoleType(role),
+		Role:          msgRole,
 		Content:       content,
 		DialogueText:  new(content),
 		Timestamp:     ts,
 		ContentLength: len(content),
 		Model:         b.model,
 	}
-	if role == string(RoleAssistant) {
+	if msgRole == RoleAssistant {
 		msg.ReasoningEffort = b.reasoningEffort
 		msg.ProviderID = b.serviceTierProviderID
 	}
@@ -839,8 +847,8 @@ func (b *codexSessionBuilder) appendUsageOnlyMessage(raw string) {
 func (b *codexSessionBuilder) handleCollabAgentSpawnEnd(
 	payload gjson.Result,
 ) {
-	callID := payload.Get("call_id").Str
-	agentID := strings.TrimSpace(payload.Get("new_thread_id").Str)
+	callID := strings.Clone(payload.Get("call_id").Str)
+	agentID := strings.Clone(strings.TrimSpace(payload.Get("new_thread_id").Str))
 	if callID == "" || agentID == "" {
 		return
 	}
@@ -857,8 +865,8 @@ func (b *codexSessionBuilder) handleSubagentActivity(
 	if payload.Get("kind").Str != "started" {
 		return
 	}
-	callID := payload.Get("event_id").Str
-	agentID := strings.TrimSpace(payload.Get("agent_thread_id").Str)
+	callID := strings.Clone(payload.Get("event_id").Str)
+	agentID := strings.Clone(strings.TrimSpace(payload.Get("agent_thread_id").Str))
 	if callID == "" || agentID == "" {
 		return
 	}
@@ -872,11 +880,11 @@ func (b *codexSessionBuilder) handleSubagentActivity(
 func (b *codexSessionBuilder) handleFunctionCall(
 	ctx context.Context, payload gjson.Result, ts time.Time,
 ) {
-	name := payload.Get("name").Str
+	name := strings.Clone(payload.Get("name").Str)
 	if name == "" {
 		return
 	}
-	callID := payload.Get("call_id").Str
+	callID := strings.Clone(payload.Get("call_id").Str)
 
 	content := formatCodexFunctionCall(name, payload)
 	inputJSON := extractCodexInputJSON(payload)
@@ -903,6 +911,14 @@ func (b *codexSessionBuilder) handleFunctionCall(
 		InputJSON: inputJSON,
 		Rendering: content,
 		SkillName: skillName,
+	}
+	// A reused call ID starts a new call, so judge the previous one now.
+	b.judgeLaunchCall(callID)
+	if callID != "" && call.Category == "Bash" && mentionsLauncher(inputJSON) {
+		if b.launchedCalls == nil {
+			b.launchedCalls = make(map[string]*codexLaunchCall)
+		}
+		b.launchedCalls[callID] = &codexLaunchCall{input: inputJSON}
 	}
 	toolCalls := []ParsedToolCall{call}
 	if name == "apply_patch" {
@@ -1009,13 +1025,17 @@ func (b *codexSessionBuilder) handleImageGenerationCall(ctx context.Context,
 func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 	payload gjson.Result, ts time.Time,
 ) {
-	callID := payload.Get("call_id").Str
+	callID := strings.Clone(payload.Get("call_id").Str)
 	if callID == "" {
 		return
 	}
 	defer b.forgetToolCall(callID)
 
 	output, raw := parseCodexFunctionOutput(payload, b.agent)
+	// A call can report several results; its launch is judged on all of them.
+	if call := b.launchedCalls[callID]; call != nil {
+		call.output += codexOutputText(output, raw) + "\n"
+	}
 	if !output.Exists() {
 		if strings.TrimSpace(raw) == "" {
 			return
@@ -1024,7 +1044,7 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 
 	switch b.toolCallNameForOutput(callID) {
 	case "spawn_agent":
-		agentID := strings.TrimSpace(output.Get("agent_id").Str)
+		agentID := strings.Clone(strings.TrimSpace(output.Get("agent_id").Str))
 		if agentID == "" {
 			return
 		}
@@ -1039,7 +1059,7 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 			return
 		}
 		status.ForEach(func(key, entry gjson.Result) bool {
-			agentID := key.Str
+			agentID := strings.Clone(key.Str)
 			statusName, text := codexTerminalSubagentEvent(entry)
 			if text == "" {
 				return true
@@ -1061,7 +1081,7 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 			status := ""
 			if payload.Get("type").Str == "custom_tool_call_output" {
 				source = "custom_tool_call_output"
-				status = payload.Get("status").Str
+				status = strings.Clone(payload.Get("status").Str)
 				if status == "" {
 					status = "completed"
 				}
@@ -1075,6 +1095,50 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 			})
 		}
 	}
+}
+
+// codexOutputText unwraps the {"output": ...} envelope of shell results and
+// joins the text blocks code-mode results carry.
+func codexOutputText(output gjson.Result, raw string) string {
+	if wrapped := output.Get("output"); wrapped.Type == gjson.String {
+		return wrapped.Str
+	}
+	if output.IsArray() {
+		var text strings.Builder
+		for _, block := range output.Array() {
+			text.WriteString(block.Get("text").Str)
+		}
+		return text.String()
+	}
+	return raw
+}
+
+// codexLaunchCall is a shell call that may start a run and the output of
+// every result it has reported so far.
+type codexLaunchCall struct {
+	input, output string
+}
+
+// judgeLaunchCall records the run a finished call started, if any.
+func (b *codexSessionBuilder) judgeLaunchCall(callID string) {
+	call := b.launchedCalls[callID]
+	if call == nil {
+		return
+	}
+	delete(b.launchedCalls, callID)
+	if id := LaunchedRunID(call.input, call.output); id != "" && !slices.Contains(b.launchedRuns, id) {
+		b.launchedRuns = append(b.launchedRuns, id)
+	}
+}
+
+// finishLaunchedRuns judges every call once all results are in and returns
+// the session's runs in a stable order.
+func (b *codexSessionBuilder) finishLaunchedRuns() []string {
+	for callID := range b.launchedCalls {
+		b.judgeLaunchCall(callID)
+	}
+	slices.Sort(b.launchedRuns)
+	return b.launchedRuns
 }
 
 func (b *codexSessionBuilder) appendToolResultEvent(ctx context.Context,
@@ -2004,7 +2068,9 @@ func (p *codexProvider) parentTurnResolver(
 		for _, path := range paths {
 			_, err := readCodexJSONLFromContext(ctx, path, 0, func(line string) {
 				if gjson.Get(line, "type").Str == codexTypeTurnContext {
-					turnIDs[gjson.Get(line, "payload.turn_id").Str] = struct{}{}
+					// Clone the turn ID so the cached set does not pin the full
+					// turn_context line (which can hold large developer instructions).
+					turnIDs[strings.Clone(gjson.Get(line, "payload.turn_id").Str)] = struct{}{}
 				}
 			})
 			if err != nil && !errors.Is(err, errCodexIncrementalNeedsFullParse) {
@@ -2083,7 +2149,7 @@ func codexReplayParentIDContext(
 	if scanner.Err() != nil || parentID == "" || !resolutionNeeded {
 		return "", false
 	}
-	return parentID, true
+	return strings.Clone(parentID), true
 }
 
 // parseSessionSnapshot parses exactly the raw-size snapshot captured from f.
@@ -2353,6 +2419,7 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 		MessageCount:       len(msgs),
 		UserMessageCount:   userCount,
 		TerminationStatus:  classifyCodexTermination(b.lastTaskEvent),
+		LaunchedRuns:       b.finishLaunchedRuns(),
 		File: FileInfo{
 			Path:       path,
 			Size:       snapshot.Source.Size(),
@@ -2570,7 +2637,7 @@ func ParseCodexSessionIndexTitles(r io.Reader) (map[string]string, error) {
 		if id == "" || !threadName.Exists() {
 			continue
 		}
-		titles[id] = strings.TrimSpace(threadName.Str)
+		titles[strings.Clone(id)] = strings.Clone(strings.TrimSpace(threadName.Str))
 	}
 	if err := s.Err(); err != nil {
 		return nil, err
@@ -3243,6 +3310,10 @@ func (b *codexSessionBuilder) codexResponseItemNeedsFullParse(payload gjson.Resu
 	switch payload.Get("type").Str {
 	case "function_call", "custom_tool_call":
 		name := payload.Get("name").Str
+		// Only a full parse records launched runs on the session.
+		if NormalizeToolCategory(name) == "Bash" && LaunchedRunID(extractCodexInputJSON(payload), "") != "" {
+			return true
+		}
 		if !isCodexWaitAgentCall(name) {
 			return false
 		}
@@ -3250,7 +3321,7 @@ func (b *codexSessionBuilder) codexResponseItemNeedsFullParse(payload gjson.Resu
 		return !isCodexExecCellWait(name, args)
 	case "function_call_output", "custom_tool_call_output":
 		output, raw := parseCodexFunctionOutput(payload, b.agent)
-		if isCodexSubagentFunctionOutput(output) {
+		if isCodexSubagentFunctionOutput(output) || hasLaunchedOutputID(codexOutputText(output, raw)) {
 			return true
 		}
 		if strings.TrimSpace(raw) == "" {

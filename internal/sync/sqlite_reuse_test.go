@@ -34,6 +34,7 @@ func countSQLiteQueryPreparations(t *testing.T, database *sql.DB) *atomic.Int64 
 }
 
 func TestReconciliationSpoolReusesSQL(t *testing.T) {
+	t.Parallel()
 	spool, err := newReconciliationSpool(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, spool.CloseAndRemove(context.WithoutCancel(t.Context()))) })
@@ -68,6 +69,7 @@ func TestReconciliationSpoolReusesSQL(t *testing.T) {
 }
 
 func TestCodexStagingReusesSQL(t *testing.T) {
+	t.Parallel()
 	sink, err := newCodexStagingSink(t.Context(), t.TempDir(), nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, sink.Close()) })

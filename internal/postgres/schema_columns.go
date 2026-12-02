@@ -3,6 +3,8 @@ package postgres
 // schemaColumnMigrations is shared by legacy setup and atomic hosted provisioning.
 func schemaColumnMigrations() []columnMigration {
 	return []columnMigration{
+		{"commit_links", "origin", `origin TEXT NOT NULL DEFAULT ''`, "adding commit_links.origin"},
+		{"retained_commit_links", "origin", `origin TEXT NOT NULL DEFAULT ''`, "adding retained_commit_links.origin"},
 		{"cursor_usage_events", "agent", `agent TEXT NOT NULL DEFAULT 'cursor'`, "adding cursor_usage_events.agent"},
 		{"tool_calls", "observed_outcome", `observed_outcome TEXT`, "adding tool_calls.observed_outcome"},
 		{"tool_calls", "observed_repeat", `observed_repeat TEXT`, "adding tool_calls.observed_repeat"},

@@ -29,7 +29,8 @@ vi.mock("./lib/feature-flags.js", () => ({
   PROJECT_MAPPING_WORKSPACE_ENABLED: true,
 }));
 // @ts-ignore
-import App, { findUserPromptOrdinal } from "./App.svelte";
+import App from "./App.svelte";
+import { findUserPromptOrdinal } from "./lib/utils/display-items.js";
 import { requestUrl } from "./lib/test-support/request-url.js";
 
 let component: ReturnType<typeof mount> | undefined;

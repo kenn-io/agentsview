@@ -1621,6 +1621,9 @@ type ParsedSession struct {
 	MessageCount     int
 	UserMessageCount int
 	File             FileInfo
+	// LaunchedRuns lists the stored IDs of the codex exec and claude -p runs
+	// whose starting shell call in this transcript shows the run's own ID.
+	LaunchedRuns []string
 
 	// TerminationStatus describes how the session appears to have
 	// ended. Empty string = unknown (parser did not classify, or
@@ -1743,12 +1746,31 @@ type ParsedToolResult struct {
 	Source        string
 	Status        string
 	ContentLength int
-	ContentRaw    string // raw JSON of the content field; decode with DecodeContent
+	ContentRaw    string // raw JSON of the content field; read it with DecodedContent
+	// ContentText is the decoded content of a result the parser read as text,
+	// such as a Claude tool output saved to a side file. It takes the place of
+	// ContentRaw, which is then empty, so the text is never escaped into JSON
+	// and decoded back out. An empty result always uses ContentRaw.
+	ContentText string
 	// PersistedOutputUnresolved is set, transiently and parse-time only, when
 	// this block genuinely referenced a Claude or iCodeMate
 	// persistedOutputPath side file that failed to resolve. It is never
 	// derived from ContentRaw's shape, only from that resolution attempt.
 	PersistedOutputUnresolved bool
+}
+
+// DecodedContent returns the result's display payload.
+func (r ParsedToolResult) DecodedContent() string {
+	return DecodedToolResultContent(r.ContentText, r.ContentRaw)
+}
+
+// DecodedToolResultContent returns text when a parser supplied the decoded
+// content of a tool result, and otherwise decodes the raw JSON content.
+func DecodedToolResultContent(text, raw string) string {
+	if text != "" {
+		return text
+	}
+	return DecodeContent(raw)
 }
 
 // ParsedToolResultEvent is a canonical chronological update attached

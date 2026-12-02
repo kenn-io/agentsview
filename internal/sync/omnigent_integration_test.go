@@ -331,11 +331,13 @@ func splitSQLStatements(ddl string) []string {
 }
 
 func TestSyncOmnigentChangedPathWorkIsBounded(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
 	for _, archiveSize := range []int{130, 390} {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			dbPath := writeOmnigentSplitSyncDB(t, root, archiveSize)
 			changedID := fmt.Sprintf("conv_%04d", archiveSize/2)
@@ -438,6 +440,7 @@ func TestSyncOmnigentChangedPathWorkIsBounded(t *testing.T) {
 }
 
 func TestSyncOmnigentUnchangedAfterBoundedInitializationDoesNoWork(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -465,6 +468,7 @@ func TestSyncOmnigentUnchangedAfterBoundedInitializationDoesNoWork(t *testing.T)
 }
 
 func TestSyncOmnigentInitialContainerFailureIsRetried(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -496,6 +500,7 @@ func TestSyncOmnigentInitialContainerFailureIsRetried(t *testing.T) {
 }
 
 func TestSyncOmnigentFailedMemberIsReplayedByScheduledContainerSync(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -549,6 +554,7 @@ func TestSyncOmnigentFailedMemberIsReplayedByScheduledContainerSync(t *testing.T
 }
 
 func TestSyncAllSinceOmnigentCutoffDefersStaleMemberUntilFullSync(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -610,6 +616,7 @@ func TestSyncAllSinceOmnigentCutoffDefersStaleMemberUntilFullSync(t *testing.T) 
 }
 
 func TestOmnigentStaleMemberSurvivesUnrelatedScopedSync(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -635,6 +642,7 @@ func TestOmnigentStaleMemberSurvivesUnrelatedScopedSync(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			rootA := t.TempDir()
 			rootB := t.TempDir()
 			dbA := writeOmnigentSplitSyncDB(t, rootA, 1)
@@ -728,11 +736,13 @@ func setOmnigentSyncWorkspace(t *testing.T, dbPath string, workspaceID int64) {
 }
 
 func TestSyncOmnigentFullSyncWritesOnlyChangedMembers(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
 	for _, archiveSize := range []int{130, 390} {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			dbPath := writeOmnigentSplitSyncDB(t, root, archiveSize)
 			archive := dbtest.OpenTestDB(t)
@@ -844,6 +854,7 @@ func TestSyncOmnigentRestartCacheWarmsBoundedChangeTracker(t *testing.T) {
 }
 
 func TestResyncOmnigentForcesCompleteDiscovery(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -878,6 +889,7 @@ func TestResyncOmnigentForcesCompleteDiscovery(t *testing.T) {
 func TestSyncOmnigentCompleteContainerMissingConversationPreservesArchive(
 	t *testing.T,
 ) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -924,6 +936,7 @@ func TestSyncOmnigentCompleteContainerMissingConversationPreservesArchive(
 func TestSyncOmnigentCompleteEmptyContainerPreservesFinalConversation(
 	t *testing.T,
 ) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -961,6 +974,7 @@ func TestSyncOmnigentCompleteEmptyContainerPreservesFinalConversation(
 }
 
 func TestSyncOmnigentDataVersionFailurePreventsContainerCache(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1020,6 +1034,7 @@ func TestSyncOmnigentDataVersionFailurePreventsContainerCache(t *testing.T) {
 }
 
 func TestSyncOmnigentFailedCurrentUpdateForcesContentReplacement(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1083,6 +1098,7 @@ func TestSyncOmnigentFailedCurrentUpdateForcesContentReplacement(t *testing.T) {
 // instead of comparing it as unchanged. Shared-container members have no
 // per-file mtime to invalidate, so the demotion is the only retry signal.
 func TestSyncSingleSessionOmnigentFailedWriteDemotesDataVersion(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1144,6 +1160,7 @@ func TestSyncSingleSessionOmnigentFailedWriteDemotesDataVersion(t *testing.T) {
 }
 
 func TestSyncOmnigentPersistsJSONStringToolResult(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1178,6 +1195,7 @@ func TestSyncOmnigentPersistsJSONStringToolResult(t *testing.T) {
 }
 
 func TestSyncOmnigentFallbackUsageAppearsInAnalytics(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1220,6 +1238,7 @@ func TestSyncOmnigentFallbackUsageAppearsInAnalytics(t *testing.T) {
 }
 
 func TestSyncOmnigentInPlaceEditIsReconciledByFullSync(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1272,6 +1291,7 @@ func TestSyncOmnigentInPlaceEditIsReconciledByFullSync(t *testing.T) {
 }
 
 func TestSyncOmnigentArchiveAuditDetectsInPlaceItemEdit(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1307,6 +1327,7 @@ func TestSyncOmnigentArchiveAuditDetectsInPlaceItemEdit(t *testing.T) {
 }
 
 func TestAuditOmnigentDetectsMultiWorkspaceMetadataOnlyEdit(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1626,6 +1647,7 @@ func TestScheduledOmnigentReconciliationIsBoundedByChangedMembers(t *testing.T) 
 }
 
 func TestSyncPathsOmnigentSchemaChangeHonorsLegacyDeletionState(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1661,6 +1683,7 @@ func TestSyncPathsOmnigentSchemaChangeHonorsLegacyDeletionState(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			dbPath := writeOmnigentSplitSyncDB(t, root, 1)
 			archive := dbtest.OpenTestDB(t)
@@ -1684,6 +1707,7 @@ func TestSyncPathsOmnigentSchemaChangeHonorsLegacyDeletionState(t *testing.T) {
 }
 
 func TestSyncOmnigentRetiresDeletedConversationAndPreservesSurvivors(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1742,6 +1766,7 @@ func TestSyncOmnigentRetiresDeletedConversationAndPreservesSurvivors(t *testing.
 func TestSyncOmnigentCwdFilterDeletionAppliesWithUnchangedSurvivors(
 	t *testing.T,
 ) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1791,6 +1816,7 @@ func TestSyncOmnigentCwdFilterDeletionAppliesWithUnchangedSurvivors(
 // archived row remains active) even though an allowed member's deletion
 // in the same pass is applied — a source-wide gate would retire both.
 func TestSyncOmnigentCwdFilterFreezesDisallowedMissingMember(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1854,6 +1880,7 @@ func TestSyncOmnigentCwdFilterFreezesDisallowedMissingMember(t *testing.T) {
 }
 
 func TestReconcileOmnigentMissingContainerPreservesArchive(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1888,6 +1915,7 @@ func TestReconcileOmnigentMissingContainerPreservesArchive(t *testing.T) {
 }
 
 func TestSyncOmnigentUnsupportedSchemaPreservesArchive(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1929,6 +1957,7 @@ func TestSyncOmnigentUnsupportedSchemaPreservesArchive(t *testing.T) {
 func TestReconcileOmnigentUnsupportedSchemaIsNonfatalAndPreservesArchive(
 	t *testing.T,
 ) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -2044,6 +2073,7 @@ func writeOmnigentBinaryIDSyncDB(t *testing.T, root string) (string, string) {
 // generation's sync path (as opposed to parser-level parsing, already
 // covered by TestOmnigentBinaryIDGenerationParses) unexercised.
 func TestSyncOmnigentBinaryIDGenerationLandsUnderHexSessionID(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

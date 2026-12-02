@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/storage"
 )
 
 func newDBCommand() *cobra.Command {
@@ -71,6 +74,8 @@ func newDBCompactCommand() *cobra.Command {
 					return nil
 				}
 			}
+			printer := newCompactProgressPrinter(cmd.ErrOrStderr(), time.Now)
+			options.Progress = printer.Print
 			result, err := runDBCompact(ctx, cfg, options)
 			if err != nil {
 				return err
@@ -198,11 +203,12 @@ func requestDBCompact(
 	if err != nil {
 		return db.CompactResult{}, err
 	}
-	response, err := api.PostAPIV1DataCompactWithResponse(ctx, &apiclient.PostAPIV1DataCompactRequestOptions{Body: &apiclient.DataCompactRequest{KeepBackup: new(options.KeepBackup)}})
+	response, err := api.PostAPIV1DataCompactStreamWithResponse(ctx, &apiclient.PostAPIV1DataCompactRequestOptions{Body: &apiclient.DataCompactRequest{KeepBackup: new(options.KeepBackup)}})
 	if response == nil {
 		return db.CompactResult{}, err
 	}
 	resp := response.HTTPResponse
+	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		var api struct {
 			Error string `json:"error"`
@@ -213,13 +219,24 @@ func requestDBCompact(
 		}
 		return db.CompactResult{}, fmt.Errorf("archive compaction: %s", api.Error)
 	}
-	if err != nil {
-		return db.CompactResult{}, fmt.Errorf("decode archive compaction result: %w", err)
+	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		if err != nil {
+			return db.CompactResult{}, err
+		}
+		result, err := consumeDaemonPushEvents[db.CompactResult](response.Stream200, options.Progress)
+		if incomplete, ok := errors.AsType[storage.PushNotStartedError](err); ok {
+			return result, fmt.Errorf("lost the daemon's compaction stream, so the compaction outcome is unknown, including whether saving resumed; restart the daemon to finish or roll back an interrupted compaction: %w", incomplete.Err)
+		}
+		return result, err
 	}
 	if len(response.Body) == 0 {
 		return db.CompactResult{}, fmt.Errorf("decode archive compaction result: %w", io.ErrUnexpectedEOF)
 	}
-	return *response.JSON200, nil
+	var result db.CompactResult
+	if err := json.Unmarshal(response.Body, &result); err != nil {
+		return db.CompactResult{}, fmt.Errorf("decode archive compaction result: %w", err)
+	}
+	return result, nil
 }
 
 func writeDBCompactResult(out io.Writer, result db.CompactResult, jsonOutput bool) error {
@@ -245,4 +262,44 @@ func writeDBCompactResult(out io.Writer, result db.CompactResult, jsonOutput boo
 		fmt.Fprintf(out, "Backup:    %s\n", result.BackupPath)
 	}
 	return nil
+}
+
+// compactProgressPrinter renders direct and daemon progress events.
+type compactProgressPrinter struct {
+	out     io.Writer
+	now     func() time.Time
+	started time.Time
+}
+
+func newCompactProgressPrinter(out io.Writer, now func() time.Time) *compactProgressPrinter {
+	return &compactProgressPrinter{out: out, now: now, started: now()}
+}
+
+func (p *compactProgressPrinter) Print(progress db.CompactProgress) {
+	line := fmt.Sprintf("[%s] %s", p.now().Sub(p.started).Round(time.Second), compactPhaseLabel(progress.Phase))
+	if progress.TotalBytes > 0 {
+		line += fmt.Sprintf(": %s of about %s", formatBytes(progress.Bytes), formatBytes(progress.TotalBytes))
+	}
+	fmt.Fprintln(p.out, line)
+}
+
+func compactPhaseLabel(phase string) string {
+	switch phase {
+	case "pruning":
+		return "Removing deleted-message records"
+	case "paused":
+		return "Saving paused"
+	case "building":
+		return "Writing compacted copy"
+	case "verifying":
+		return "Hashing compacted copy"
+	case "checking":
+		return "Checking compacted copy integrity"
+	case "staging":
+		return "Preparing the replacement"
+	case "resumed":
+		return "Saving resumed"
+	default:
+		return phase
+	}
 }

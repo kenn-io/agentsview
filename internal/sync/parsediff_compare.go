@@ -30,6 +30,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -104,19 +105,9 @@ func (e *Engine) compareStoredSession(
 	// tool_calls rows. Neither is reachable through the token, role/time,
 	// or content fingerprints, so without them a change confined to those
 	// columns would never load the rows and would report identical.
-	storedFlagsFP, err := e.db.MessageFlagsFingerprint(ctx, stored.ID)
+	storedFlagsFP, storedToolFP, err := e.parseDiffToolFingerprints(ctx, stored.ID)
 	if err != nil {
-		return nil, fmt.Errorf(
-			"parse-diff: flags fingerprint for %s: %w",
-			stored.ID, err,
-		)
-	}
-	storedToolFP, err := e.db.ToolCallParseDiffFingerprint(ctx, stored.ID)
-	if err != nil {
-		return nil, fmt.Errorf(
-			"parse-diff: tool-call fingerprint for %s: %w",
-			stored.ID, err,
-		)
+		return nil, err
 	}
 
 	tokenFPDiffers := messageTokenFingerprintTwin(msgs) != storedTokenFP
@@ -125,9 +116,9 @@ func (e *Engine) compareStoredSession(
 	contentFPDiffers :=
 		messageContentHashFingerprintTwin(msgs) != storedContentFP
 	flagsFPDiffers :=
-		messageFlagsFingerprintTwin(msgs) != storedFlagsFP
+		messageFlagsFingerprintTwin(e.parseDiffComparableMessages(msgs)) != storedFlagsFP
 	toolFPDiffers :=
-		toolCallParseDiffFingerprintTwin(msgs) != storedToolFP
+		toolCallParseDiffFingerprintTwin(e.parseDiffComparableMessages(msgs)) != storedToolFP
 	if tokenFPDiffers || roleTimeFPDiffers || contentFPDiffers ||
 		flagsFPDiffers || toolFPDiffers {
 		// Tier 2: load stored rows (with tool calls attached) and
@@ -141,7 +132,7 @@ func (e *Engine) compareStoredSession(
 			)
 		}
 		diffs = append(diffs, compareMessageMetadata(
-			storedMsgs, msgs,
+			e.parseDiffComparableMessages(storedMsgs), e.parseDiffComparableMessages(msgs),
 			tokenFPDiffers || roleTimeFPDiffers || flagsFPDiffers,
 			contentFPDiffers, toolFPDiffers,
 		)...)
@@ -155,6 +146,38 @@ func (e *Engine) compareStoredSession(
 	}
 	diffs = append(diffs, compareUsageEvents(storedEvents, events)...)
 	return diffs, nil
+}
+
+func (e *Engine) parseDiffToolFingerprints(ctx context.Context, sessionID string) (string, string, error) {
+	if e.db.ArchiveContent().UsageOnly() {
+		msgs, err := e.db.GetAllMessages(ctx, sessionID)
+		if err != nil {
+			return "", "", err
+		}
+		msgs = e.parseDiffComparableMessages(msgs)
+		return messageFlagsFingerprintTwin(msgs), toolCallParseDiffFingerprintTwin(msgs), nil
+	}
+	flags, err := e.db.MessageFlagsFingerprint(ctx, sessionID)
+	if err != nil {
+		return "", "", fmt.Errorf("parse-diff: flags fingerprint for %s: %w", sessionID, err)
+	}
+	tools, err := e.db.ToolCallParseDiffFingerprint(ctx, sessionID)
+	if err != nil {
+		return "", "", fmt.Errorf("parse-diff: tool-call fingerprint for %s: %w", sessionID, err)
+	}
+	return flags, tools, nil
+}
+
+func (e *Engine) parseDiffComparableMessages(msgs []db.Message) []db.Message {
+	if !e.db.ArchiveContent().UsageOnly() {
+		return msgs
+	}
+	result := slices.Clone(msgs)
+	for i := range result {
+		result[i].ToolCalls = slices.DeleteFunc(slices.Clone(result[i].ToolCalls), func(call db.ToolCall) bool { return call.ToolName == "" && call.Category == "" })
+		result[i].HasToolUse = len(result[i].ToolCalls) > 0
+	}
+	return result
 }
 
 // compareSessionFields compares the session-row contract fields.

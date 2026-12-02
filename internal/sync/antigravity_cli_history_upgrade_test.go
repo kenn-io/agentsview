@@ -16,6 +16,7 @@ import (
 )
 
 func TestAntigravityCLIPromptEnvelopeUpgradeReparsesUnchangedSource(t *testing.T) {
+	t.Parallel()
 	const (
 		uuid            = "12121212-3434-5656-7878-909090909090"
 		sessionID       = "antigravity-cli:" + uuid
@@ -26,7 +27,7 @@ func TestAntigravityCLIPromptEnvelopeUpgradeReparsesUnchangedSource(t *testing.T
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "conversations", uuid+".db")
 	require.NoError(t, os.MkdirAll(filepath.Dir(sourcePath), 0o755))
-	createAntigravityCLIDisplayStepDB(t, sourcePath, "fallback prompt from SQLite")
+	createAntigravityCLIDisplayStepDB(t, sourcePath, envelope)
 	brainPath := filepath.Join(root, "brain", uuid, ".system_generated", "logs", "transcript.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(brainPath), 0o755))
 	line, err := json.Marshal(map[string]any{
@@ -87,6 +88,7 @@ func TestAntigravityCLIPromptEnvelopeUpgradeReparsesUnchangedSource(t *testing.T
 // repeat. The upgrade must restore the repeated turn without the source
 // changing, because an unchanged source is otherwise skipped.
 func TestAntigravityCLIRepeatedHistoryPromptUpgradeReparsesUnchangedSource(t *testing.T) {
+	t.Parallel()
 	const (
 		uuid            = "12121212-3434-5656-7878-909090909090"
 		sessionID       = "antigravity-cli:" + uuid
@@ -99,7 +101,7 @@ func TestAntigravityCLIRepeatedHistoryPromptUpgradeReparsesUnchangedSource(t *te
 	dbPath := filepath.Join(convDir, uuid+".db")
 	createAntigravityCLIDisplayStepDB(t, dbPath, prompt)
 	conn := openAntigravityCLITestDB(t, dbPath)
-	insertAntigravityCLIStep(t, conn, 1, 17, "The deployment check passed")
+	insertAntigravityCLIStep(t, conn, 1, 15, "The deployment check passed")
 	require.NoError(t, conn.Close())
 	history := `{"conversationId": "` + uuid + `", "timestamp": 1779000000000, "display": "` + prompt + `"}` + "\n" +
 		`{"conversationId": "` + uuid + `", "timestamp": 1779000600000, "display": "` + prompt + `"}` + "\n"

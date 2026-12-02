@@ -13,12 +13,14 @@ import (
 )
 
 func TestAntigravityBrainReadFailurePreservesArchive(t *testing.T) {
+	t.Parallel()
 	for _, withDatabase := range []bool{false, true} {
 		name := "standalone"
 		if withDatabase {
 			name = "database companion"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			const id = dbtest.AntigravityTitleID
 			path := dbtest.WriteAntigravityTitleTranscript(t, root, "keep this archived message")
@@ -59,6 +61,7 @@ func TestAntigravityBrainReadFailurePreservesArchive(t *testing.T) {
 }
 
 func TestAntigravityBrainDatabaseTransitionsKeepOneSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const id = dbtest.AntigravityTitleID
 	const sessionID = "antigravity:" + id

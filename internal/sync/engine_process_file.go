@@ -1265,9 +1265,9 @@ func (e *Engine) processProviderFile(
 	memberForceParseRequested := e.forceParse || e.forceFullParse || file.ForceParse ||
 		fileForceFullParse
 	if !forceSourceCwdParse && !incForceReplace && !memberForceParseRequested &&
-		e.providerSourceUnchangedInDB(
+		(e.providerDBBackedWorkerSourceFresh(ctx, file.Agent, source, fingerprint) || e.providerSourceUnchangedInDB(
 			ctx, source, fingerprint, providerSemantics, preParseStatHash,
-		) {
+		)) {
 		return processResult{
 			skip:      true,
 			mtime:     fingerprint.MTimeNS,
@@ -1313,9 +1313,11 @@ func (e *Engine) processProviderFile(
 	// data. A result still classified as a skip below releases it immediately.
 	sourceBytes := e.parseRetentionSourceBytes(file)
 	if sizer, ok := provider.(parser.ParseSourceSizer); ok {
-		sourceBytes, err = sizer.ParseSourceSize(ctx, source)
-		if err != nil {
-			return processResult{err: err}, true
+		sizedBytes, sizeErr := sizer.ParseSourceSize(ctx, source)
+		if sizeErr == nil {
+			sourceBytes = sizedBytes
+		} else if !errors.Is(sizeErr, parser.ErrUseDefaultParseSourceSize) {
+			return processResult{err: sizeErr}, true
 		}
 	}
 	unknownSourceSize := sourceBytes < 0
@@ -1734,6 +1736,17 @@ func (e *Engine) processProviderFile(
 		)
 	}
 	return res, true
+}
+
+// DB-backed sources use their provider's mtime and hash freshness contract;
+// their fingerprints need not carry the size stored in the session row.
+func (e *Engine) providerDBBackedWorkerSourceFresh(ctx context.Context, agent parser.AgentType, source parser.SourceRef, fingerprint parser.SourceFingerprint) bool {
+	switch agent {
+	case parser.AgentWarp, parser.AgentForge, parser.AgentPiebald, parser.AgentZCode, parser.AgentGoose, parser.AgentCrush:
+		return e.providerDBBackedSourceFresh(ctx, agent, source, fingerprint)
+	default:
+		return false
+	}
 }
 
 // dropUnchangedSharedSQLiteResults reproduces the legacy per-session skip the

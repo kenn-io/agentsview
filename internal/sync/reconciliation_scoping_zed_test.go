@@ -21,6 +21,7 @@ import (
 func TestReconcileProviderRootsZedContainerPassReclaimsRemovedMember(
 	t *testing.T,
 ) {
+	t.Parallel()
 	zedDir := t.TempDir()
 	dbPath := filepath.Join(zedDir, "threads", "threads.db")
 	createZedThreadsDB(t, dbPath, []zedThreadFixture{
@@ -71,6 +72,7 @@ func TestReconcileProviderRootsZedContainerPassReclaimsRemovedMember(
 func TestReconcileProviderRootsZedContainerPassPreservesMovedMember(
 	t *testing.T,
 ) {
+	t.Parallel()
 	firstDir := t.TempDir()
 	secondDir := t.TempDir()
 	firstDB := filepath.Join(firstDir, "threads", "threads.db")

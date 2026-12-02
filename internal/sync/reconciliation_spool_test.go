@@ -15,6 +15,7 @@ import (
 )
 
 func TestReconciliationSpoolSelectsPreferredCandidateInSQL(t *testing.T) {
+	t.Parallel()
 	archivePath := filepath.Join(t.TempDir(), "sessions.db")
 	spool, err := newReconciliationSpool(t.Context(), archivePath)
 	require.NoError(t, err)
@@ -85,6 +86,7 @@ func TestReconciliationSpoolSelectsPreferredCandidateInSQL(t *testing.T) {
 }
 
 func TestReconciliationSpoolCarriesWinningSourceState(t *testing.T) {
+	t.Parallel()
 	archivePath := filepath.Join(t.TempDir(), "sessions.db")
 	spool, err := newReconciliationSpool(t.Context(), archivePath)
 	require.NoError(t, err)
@@ -117,6 +119,7 @@ func TestReconciliationSpoolCarriesWinningSourceState(t *testing.T) {
 }
 
 func TestReconciliationSpoolFallsBackForOversizedSourceState(t *testing.T) {
+	t.Parallel()
 	spool, err := newReconciliationSpool(t.Context(), filepath.Join(t.TempDir(), "sessions.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, spool.CloseAndRemove(t.Context())) })
@@ -138,6 +141,7 @@ func TestReconciliationSpoolFallsBackForOversizedSourceState(t *testing.T) {
 }
 
 func TestSQLiteScratchDSNEscapesPortablePaths(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		path string
@@ -162,12 +166,14 @@ func TestSQLiteScratchDSNEscapesPortablePaths(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tc.want, sqliteScratchDSN(tc.path))
 		})
 	}
 }
 
 func TestReconciliationSpoolPagesStayBoundedAndCleanup(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	spool, err := newReconciliationSpool(t.Context(), filepath.Join(dir, "sessions.db"))
 	require.NoError(t, err)
@@ -205,6 +211,7 @@ func TestReconciliationSpoolPagesStayBoundedAndCleanup(t *testing.T) {
 }
 
 func TestReconciliationSpoolNonAuthoritativeScopesStayPageBounded(t *testing.T) {
+	t.Parallel()
 	spool, err := newReconciliationSpool(t.Context(), filepath.Join(t.TempDir(), "sessions.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, spool.CloseAndRemove(t.Context())) })
@@ -250,6 +257,7 @@ func TestReconciliationSpoolNonAuthoritativeScopesStayPageBounded(t *testing.T) 
 }
 
 func TestReconciliationSpoolProtectsOnlyBlockedDescendants(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	spool, err := newReconciliationSpool(t.Context(), filepath.Join(root, "sessions.db"))
 	require.NoError(t, err)
@@ -285,6 +293,7 @@ func TestReconciliationSpoolProtectsOnlyBlockedDescendants(t *testing.T) {
 }
 
 func TestReconciliationSpoolRelativeSubtreeExclusions(t *testing.T) {
+	t.Parallel()
 	cwd, err := os.Getwd()
 	require.NoError(t, err)
 	windows := runtime.GOOS == "windows"
@@ -300,6 +309,7 @@ func TestReconciliationSpoolRelativeSubtreeExclusions(t *testing.T) {
 		{"literal backslash component", `sessions\blocked`, filepath.Join(`sessions\blocked`, "session.jsonl"), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			spool, err := newReconciliationSpool(t.Context(), filepath.Join(t.TempDir(), "sessions.db"))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, spool.CloseAndRemove(t.Context())) })
@@ -319,6 +329,7 @@ func TestReconciliationSpoolRelativeSubtreeExclusions(t *testing.T) {
 }
 
 func TestReconciliationSpoolCancellationAndClosedErrors(t *testing.T) {
+	t.Parallel()
 	spool, err := newReconciliationSpool(t.Context(), filepath.Join(t.TempDir(), "sessions.db"))
 	require.NoError(t, err)
 	path := spool.path

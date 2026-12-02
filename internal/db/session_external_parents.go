@@ -99,30 +99,13 @@ func (db *DB) SetSessionExternalParent(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := rejectExternalParentCycle(ctx, tx, sessionID, parentID); err != nil {
+	queryRow := func(ctx context.Context, query string, args ...any) rowScanner {
+		return tx.QueryRowContext(ctx, query, args...)
+	}
+	if _, err := storeExternalParent(ctx, tx.ExecContext, queryRow, sessionID, parentID, true); err != nil {
 		return SessionExternalParent{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE sessions SET parser_relationship_type = CASE
-			WHEN COALESCE(parser_parent_session_id, '') = '' AND `+spawnEdgeExistsSQL("sessions")+`
-			THEN `+parentlessRelationshipSQL+` ELSE relationship_type END
-		WHERE id = ? AND parser_relationship_type IS NULL`, sessionID); err != nil {
-		return SessionExternalParent{}, fmt.Errorf("initializing parser relationship: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO session_external_parents (session_id, parent_session_id)
-		VALUES (?, ?)
-		ON CONFLICT(session_id) DO UPDATE SET
-			parent_session_id = excluded.parent_session_id,
-			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
-		sessionID, parentID,
-	); err != nil {
-		return SessionExternalParent{}, fmt.Errorf("saving session parent: %w", err)
-	}
-	moved, err := applySessionExternalParentsFor(ctx, tx.ExecContext,
-		func(ctx context.Context, query string, args ...any) rowScanner {
-			return tx.QueryRowContext(ctx, query, args...)
-		}, []string{sessionID})
+	moved, err := applySessionExternalParentsFor(ctx, tx.ExecContext, queryRow, []string{sessionID})
 	if err != nil {
 		return SessionExternalParent{}, err
 	}
@@ -444,21 +427,70 @@ func execSessionExternalParents(
 	return int(n), nil
 }
 
-// rejectExternalParentCycle rejects a link whose parent chain already leads
-// back to the session.
-func rejectExternalParentCycle(
-	ctx context.Context, q recallQueryRower, sessionID, parentID string,
-) error {
+// storeExternalParent saves a launcher link after rejecting one whose parent
+// chain already leads back to the session. Unless replace is set, an existing
+// link stays. It reports whether it wrote the link.
+func storeExternalParent(
+	ctx context.Context,
+	exec func(context.Context, string, ...any) (sql.Result, error),
+	queryRow func(context.Context, string, ...any) rowScanner,
+	sessionID, parentID string, replace bool,
+) (bool, error) {
 	var cyclic bool
-	if err := q.QueryRowContext(ctx,
+	if err := queryRow(ctx,
 		"SELECT "+externalParentChainSQL("?", "?"), parentID, sessionID,
 	).Scan(&cyclic); err != nil {
-		return fmt.Errorf("checking session parent ancestry: %w", err)
+		return false, fmt.Errorf("checking session parent ancestry: %w", err)
 	}
 	if cyclic {
-		return fmt.Errorf(
+		return false, fmt.Errorf(
 			"%w: %s is already a descendant of %s",
 			ErrSessionExternalParentInvalid, parentID, sessionID)
 	}
-	return nil
+	if _, err := exec(ctx, `
+		UPDATE sessions SET parser_relationship_type = CASE
+			WHEN COALESCE(parser_parent_session_id, '') = '' AND `+spawnEdgeExistsSQL("sessions")+`
+			THEN `+parentlessRelationshipSQL+` ELSE relationship_type END
+		WHERE id = ? AND parser_relationship_type IS NULL`, sessionID); err != nil {
+		return false, fmt.Errorf("initializing parser relationship: %w", err)
+	}
+	conflict := "DO NOTHING"
+	if replace {
+		conflict = `DO UPDATE SET
+			parent_session_id = excluded.parent_session_id,
+			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`
+	}
+	res, err := exec(ctx, `
+		INSERT INTO session_external_parents (session_id, parent_session_id)
+		VALUES (?, ?) ON CONFLICT(session_id) `+conflict, sessionID, parentID)
+	if err != nil {
+		return false, fmt.Errorf("saving session parent: %w", err)
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// saveLaunchedRuns links each run the session launched to it, keeping any
+// link the run already has, such as one its SessionStart hook recorded.
+func saveLaunchedRuns(
+	ctx context.Context,
+	exec func(context.Context, string, ...any) (sql.Result, error),
+	queryRow func(context.Context, string, ...any) rowScanner,
+	parentID string, runs []string,
+) error {
+	var saved []string
+	for _, run := range runs {
+		stored, err := storeExternalParent(ctx, exec, queryRow, run, parentID, false)
+		if errors.Is(err, ErrSessionExternalParentInvalid) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if stored {
+			saved = append(saved, run)
+		}
+	}
+	_, err := applySessionExternalParentsFor(ctx, exec, queryRow, saved)
+	return err
 }

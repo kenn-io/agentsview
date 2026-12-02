@@ -113,7 +113,7 @@ test.describe("Settings: Tool-result images", () => {
     expect(confirmedValue).toBe(true);
   });
 
-  test("screenshots at 1280, 768, and 400 widths show no overflow", async ({ page }, testInfo) => {
+  test("image cleanup has a responsive layout", async ({ page }, testInfo) => {
     await mockStripImageRoutes(page);
     await openSettingsToolImages(page);
     await page.getByRole("button", { name: "Preview" }).click();
@@ -128,6 +128,28 @@ test.describe("Settings: Tool-result images", () => {
       );
       expect(noOverflow, `overflow at width=${width}`).toBe(true);
 
+      if (width === 400) {
+        const fit = await page.evaluate(() => {
+          const box = (sel: string) => document.querySelector(sel)!.getBoundingClientRect();
+          const panel = box(".tool-image-cleanup");
+          const grid = box(".status-grid");
+          return {
+            panelRight: panel.right,
+            valueOffset: box(".status-grid .row-value").left - grid.left,
+            gridWidth: grid.width,
+            tableRight: box(".table-scroll").right,
+            compactRight: box(".compact-row").right,
+          };
+        });
+        // Summary values follow their short labels, not a 222px column.
+        expect(fit.valueOffset).toBeLessThan(fit.gridWidth / 2);
+        // The table scrolls inside its own box; the Compact row stays in.
+        expect(fit.tableRight).toBeLessThanOrEqual(fit.panelRight + 0.5);
+        expect(fit.compactRight).toBeLessThanOrEqual(fit.panelRight + 0.5);
+      }
+
+      // The settings panel scrolls on its own; bring the Compact row into the frame.
+      await page.getByRole("button", { name: "Compact archive" }).scrollIntoViewIfNeeded();
       await page.screenshot({
         path: testInfo.outputPath(`settings-image-cleanup-${width}.png`),
       });

@@ -547,6 +547,7 @@ Find the recorded sessions and prompts behind a commit or specific file lines:
 ```bash
 agentsview why internal/db/messages.go:120-140
 agentsview why --commit 1a2b3c4
+agentsview why --commit 1a2b3c4 --origin github.com/owner/repo
 agentsview why main.go --format json
 ```
 
@@ -557,10 +558,12 @@ Whitespace changes count, and uncommitted lines show up as a separate count. A
 file name ending in `:digits` is treated as a line range and can't be blamed by
 that name.
 
-`--commit` accepts a SHA or prefix and works outside a checkout; ambiguous
-prefixes return every recorded candidate. For scripts, add `--format json` or
-`--json`. Each commit keeps its own session links and the prompt before each
-commit call, even when one session made several commits.
+`--commit` accepts a full SHA or prefix and works outside a checkout; ambiguous
+prefixes return every recorded candidate. Pass `--origin` with any Git remote
+URL or normalized `host/owner/repo` value to scope lookups to one repository
+origin. For scripts, add `--format json` or `--json`. Each commit keeps its own
+session links and the prompt before each commit call, even when one session
+made several commits.
 
 This command does not call a model. If you need newer records, run
 `agentsview source sync` first. A transcript link identifies the session that
@@ -1150,7 +1153,9 @@ ______________________________________________________________________
 Reclaim unused space in the local SQLite archive. The command writes and checks
 a compacted database before replacing the original, and truncates the
 write-ahead log, or WAL. Your stored sessions stay intact, and future imports
-keep the same retention behavior.
+keep the same retention behavior. On a local archive the window can write to,
+**Compact archive** in **Settings > Tool-result images** does the same through
+the daemon.
 
 Before shrinking the file, compaction removes deleted-message records from the
 conversation export index, except records for messages with a native source ID,
@@ -1203,20 +1208,35 @@ agentsview daemon start
 
 If a writable daemon is running, the command sends the compact request to that
 daemon, and direct file access is refused while another daemon owns the
-archive. Reads continue during the staged build, while writes return a
-retryable archive-maintenance error until the verified replacement commits;
-connections pause only for the final swap. Compactions are serialized per
-archive, so requesting a compaction during a sync, resync, or another
-compaction fails right away with a conflict instead of queueing.
+archive. Compactions are serialized per archive, so requesting a compaction
+during a sync, resync, or another compaction fails right away with a conflict
+instead of queueing. Deleted-message records removed before a refusal stay
+removed, as they would after the daemon's own cleanup.
+
+Saving continues while the command removes deleted-message records. Writes
+then return a retryable archive-maintenance error until compaction finishes or
+rolls back. Reads continue throughout, except for a brief pause during the
+final swap. The command prints each step on stderr, including `Saving paused`
+and `Saving resumed` when writes stop and return, even after a rollback. The
+build, checksums, and any fallback copies show bytes every 15 seconds; the
+build total is an estimate. The full-archive integrity check runs while saving
+is paused and reports elapsed time every 15 seconds.
+
+Where the filesystem supports hard links, the backup and the installed archive
+are links instead of copies, which shortens the pause; otherwise the command
+copies and verifies them.
 
 If compaction fails or is interrupted partway through, the archive stays safe.
 A recovery manifest named `compact-recovery.json` beside the database records
 the operation, and the next writable start finishes or rolls back the
-replacement before opening the archive. Until that happens, the daemon can keep
-refusing writes with an error naming the manifest; restarting the daemon
-resolves it. Once a compaction commits, recovery only cleans up leftover
-staging files and never replaces the archive, so sessions ingested afterward
-stay safe. Do not delete the manifest or database files by hand.
+replacement before opening the archive. When a failed compaction leaves that
+manifest in place, the command says saving stays paused and asks you to
+restart agentsview; until then, the daemon refuses writes. If the connection to
+the daemon drops, the command reports that the outcome, including whether
+saving resumed, is unknown; restarting the daemon resolves it. Once a
+compaction commits, recovery only cleans up leftover staging files and never
+replaces the archive, so sessions ingested afterward stay safe. Do not delete
+the manifest or database files by hand.
 
 ______________________________________________________________________
 
@@ -1255,14 +1275,17 @@ ______________________________________________________________________
 
 ### `agentsview db migrate --images`
 
-Move retained inline tool-result image payloads from currently stored archive rows into
-the asset store at `{dataDir}/assets`. AgentsView writes each payload as a
-content-addressed file named `<sha256hex><ext>`. Before updating a row, it
-verifies that any existing object matches the expected byte count and SHA-256
-digest, replacing a missing or corrupt object while the source bytes are still
-available. It then replaces the inline `input_image` block with an
-`agentsview_image` placeholder whose `image_ref` field points to the `asset://`
-reference. `GET /api/v1/assets/{filename}` and `renderMarkdown` resolve those
+Move retained inline tool-result image payloads from currently stored archive
+rows into the asset store at `{dataDir}/assets`. On a local archive the window
+can write to, **Move to files** in **Settings > Tool-result images** does the
+same through the daemon without stopping it; use this command for headless use.
+AgentsView writes each payload as a content-addressed file named
+`<sha256hex><ext>`. Before updating a row, it verifies that any existing object
+matches the expected byte count and SHA-256 digest, replacing a missing or
+corrupt object while the source bytes are still available. It then replaces the
+inline `input_image` block with an `agentsview_image` placeholder whose
+`image_ref` field points to the `asset://` reference.
+`GET /api/v1/assets/{filename}` and `renderMarkdown` resolve those
 references from the local assets directory.
 
 Migrated images display in formatted tool output alongside text and other
@@ -1446,9 +1469,9 @@ endpoint. `usage statusline` still waits for initial sync, including when it
 reuses a daemon started by daily usage, and caps the combined wait and report
 request at 30 seconds.
 
-Offline reads require an archive at the current data version. If an upgrade
-needs a resync, run `agentsview daemon restart` and wait for the resync to
-finish before retrying the offline command.
+Offline reports can read saved rows during a scoped parser upgrade and warn
+when those rows may be stale. If the archive needs a full rebuild or schema
+upgrade, run `agentsview daemon restart` and wait before retrying.
 
 ```bash
 agentsview report usage daily [flags]
@@ -2097,6 +2120,8 @@ ______________________________________________________________________
 Export content-free session summaries from the local archive. See
 [Session Export](/docs/session-export/) for the full JSON/NDJSON contract,
 cursor semantics, pricing provenance, and project identity rules.
+Exports can read saved rows during a scoped parser upgrade. A full rebuild or
+schema upgrade must finish first.
 
 ```bash
 agentsview export sessions [flags]
@@ -2106,8 +2131,9 @@ agentsview export sessions [flags]
 | --------------------- | ------- | --------------------------------------------------------- |
 | `--format`            | `json`  | Output format: `json` or `ndjson`                         |
 | `--limit`             | `500`   | Maximum sessions to return; max `db.MaxSessionLimit`      |
+| `--schema-version`    | `7`     | Session export schema version (`7` or `8`)                |
 | `--cursor`            |         | Opaque cursor from a previous response                    |
-| `--all`               | `false` | Export every eligible page as one output stream           |
+| `--all`               | `false` | Export every eligible page as one output stream (schema 7 only) |
 | `--wait`              | `false` | Wait for project identification                           |
 | `--project`           |         | Filter by exact project name                              |
 | `--exclude-project`   |         | Exclude sessions from the given project                   |
@@ -2178,6 +2204,10 @@ List conversation changes without message text, then fetch selected visible
 user and assistant messages in bounded chunks. For identity, content,
 checkpoint, and coverage rules, see
 [Conversation Export](/docs/conversation-export/).
+These exports can read an initialized index during a scoped parser upgrade.
+The daemon initializes a cold index before handing the archive to the upgrade
+worker; a large archive can delay the reparse. A first export without a daemon
+still needs writable access.
 
 ```bash
 agentsview export conversations changes
@@ -2207,6 +2237,9 @@ Export hourly activity and usage, complete days, or digests that identify
 changed hours from your local SQLite archive. A digest is a checksum of the
 exported content. For JSON fields, version rules, and the correction workflow,
 see [Reporting Export](/docs/reporting-export/).
+These exports can read saved rows during a scoped parser upgrade. A full rebuild
+or schema upgrade must finish first. When rows may be stale, the command writes
+a warning to stderr.
 
 ```bash
 agentsview export range
@@ -2265,6 +2298,9 @@ agentsview session label <id> k=v ...    # add or remove labels
 agentsview session parent <id> <parent>  # record the launching session
 ```
 
+`session export` can locate the source through saved rows during a scoped
+parser upgrade. It reads the current source file.
+
 In `session compactions`, `--limit` counts sessions per page rather than
 response bytes, and `--limit 0` uses the default of 20. Keep the same
 `--active-since` when resuming with `--cursor`, even if a page has no
@@ -2274,31 +2310,19 @@ ID and ordinal.
 `agentsview session commits <id>` lists transcript and Git trailer commits
 linked to a session. The `SOURCE` column separates `transcript` from
 `commit message`, while JSON keeps `source: "trailer"` for commit message
-links added by [`agentsview git-hook`](#agentsview-git-hook). Pass
-`--format json` for structured output. The table prints the session, exact
-message ordinal, call time, source, recorded SHA, branch, subject, and user
-turn, shortened to 100 terminal columns. Transcript links use the last real
-prompt before the commit call, whereas trailer links use the last real prompt
-at or before Git's author time and mark the turn as estimated. Trailer links
-require a session message within the five minutes before that time, so an idle
-session gets no suggested turn; the prompt itself can be older than five
-minutes if later messages keep the session active. Trashed or permanently
-deleted sessions include `missing: true` and omit the turn. For retention and
-lookup limits, see
+Pass `--format json` for structured output. The table prints the session,
+message ordinal, commit time, source, full SHA, branch, subject, and user turn,
+shortened to 100 terminal columns. Commit links come from `Agent-Session` Git
+commit trailers added by [`agentsview git-hook`](#agentsview-git-hook) and use
+the last real prompt at or before Git's author time, marked as estimated.
+Trailer links require a session message within the five minutes before that
+time, so an idle session gets no suggested turn; the prompt itself can be older
+than five minutes if later messages keep the session active. Trashed or
+permanently deleted sessions include `missing: true` and omit the turn. For
+retention and lookup limits, see
 [commit lookups](https://agentsview.io/docs/session-api/#commit-lookups).
-Transcript links require stored Git summaries with SHAs of 7 to 64 characters;
-quiet commits get no transcript link. Links also include Codex poll results
-paired with the original call. Calls that span repositories use the first
-directory, adjusted by the last `cd` before the first commit invocation.
-Archives that retain only transcripts keep trailer links, while usage-only
-archives have no links. Hosted PostgreSQL returns HTTP 501, and sessions
-permanently deleted before this release have no transcript links. JSON output
-keeps `call_index`. Code-mode scripts with exactly one tool call and a fixed command
-literal can link commits, including output without a process ID, though command
-literals containing `${` get no links. A single-call `write_stdin` script can
-poll an earlier commit execution, while scripts with multiple tool calls cannot
-start new commit links and need output process IDs matching an earlier commit
-call to poll.
+Archives that retain full or transcript content keep trailer links, while
+usage-only archives have no links. Hosted PostgreSQL returns HTTP 501.
 
 Pass `session list --label k=v` and `--pr owner/repo#123` to filter by
 [labels](/docs/session-api/#agentsview-session-label) and
@@ -2527,12 +2551,23 @@ session on Linux and Windows. Parent linking on macOS is unverified. Codex
 launchers link to the thread. Codex requires you to trust a new hook in
 `/hooks`.
 
+Without the hook, sync links a `codex exec` or `claude -p` run to the session
+whose shell call started it when that same call shows the run's session ID: the
+`session id:` line or `thread.started` event Codex prints, or a `--session-id`
+or JSON `session_id` from Claude. A call that starts several runs or shows
+conflicting IDs links nothing, an ID that appears only in another call's output
+links nothing, a resumed run (`codex exec resume`, `claude --resume` or
+`--continue`) links nothing, and a link the hook recorded stays.
+
 A ClickHouse sidebar hides automated launched runs.
 
-Setup registers `agentsview mcp --profile memory` without server flags. To use
-a remote archive, set `AGENTSVIEW_MEMORY_SERVER` or `AGENTSVIEW_MEMORY_PG`
-where the agent starts the MCP server, and point the skill at the same server
-with [`agentsview skills install --server`](#agentsview-skills).
+Setup registers `agentsview mcp --profile memory` without server flags. The
+MCP entry and the hook run the bare `agentsview` when `PATH` finds the binary
+that ran setup, and that binary's full path otherwise. Setup switches its own
+memory entry between those two commands without `--force`. To use a remote
+archive, set `AGENTSVIEW_MEMORY_SERVER` or `AGENTSVIEW_MEMORY_PG` where the
+agent starts the MCP server, and point the skill at the same server with
+[`agentsview skills install --server`](#agentsview-skills).
 
 ______________________________________________________________________
 

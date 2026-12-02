@@ -13,6 +13,7 @@ import (
 )
 
 func TestArchiveOnlyRefusesReceivingHostSources(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	writeGeminiSession(t, root, "archived")

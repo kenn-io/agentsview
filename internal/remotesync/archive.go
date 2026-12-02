@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"go.kenn.io/agentsview/internal/ctxio"
@@ -92,18 +93,51 @@ func WriteArchive(ctx context.Context, w io.Writer, targets TargetSet) error {
 	return nil
 }
 
+// sqliteSnapshotRoots orders the user cache and platform temp directory.
+// An empty root selects os.TempDir.
+func sqliteSnapshotRoots() []string {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return []string{""}
+	}
+	cache = filepath.Join(cache, "agentsview", "tmp")
+	if (runtime.GOOS == "windows" && (os.Getenv("TMP") != "" || os.Getenv("TEMP") != "" || os.Getenv("SystemTemp") != "")) ||
+		(runtime.GOOS != "windows" && os.Getenv("TMPDIR") != "") {
+		return []string{"", cache}
+	}
+	return []string{cache, ""}
+}
+
+func stageSQLiteSnapshot(ctx context.Context, root, stateDB string) (string, error) {
+	if root != "" {
+		if err := os.MkdirAll(root, 0o700); err != nil {
+			return "", err
+		}
+	}
+	dir, err := os.MkdirTemp(root, "agentsview-sqlite-snapshot-*")
+	if err != nil {
+		return "", err
+	}
+	if err := writeSQLiteSnapshotFile(ctx, filepath.Join(dir, "state.db"), stateDB); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	return dir, nil
+}
+
 func writeSQLiteStateDBSnapshot(ctx context.Context, tw *tar.Writer, stateDB string) error {
 	_, modTime, exists := sqliteSnapshotIdentity(ctx, stateDB)
 	if !exists {
 		return nil
 	}
-	tmpDir, err := os.MkdirTemp("", "agentsview-sqlite-snapshot-*")
-	if err != nil {
-		return fmt.Errorf("create sqlite snapshot dir: %w", err)
-	}
-	defer os.RemoveAll(tmpDir)
-	snapshotPath := filepath.Join(tmpDir, "state.db")
-	if err := writeSQLiteSnapshotFile(ctx, snapshotPath, stateDB); err != nil {
+	var tmpDir string
+	var errs []error
+	for _, root := range sqliteSnapshotRoots() {
+		dir, err := stageSQLiteSnapshot(ctx, root, stateDB)
+		if err == nil {
+			tmpDir = dir
+			break
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -111,13 +145,20 @@ func writeSQLiteStateDBSnapshot(ctx context.Context, tw *tar.Writer, stateDB str
 		// probe above and the online backup. Re-probe it: an unusable
 		// source is an omitted archive entry, exactly as if the probe
 		// had failed first, so the next manifest evicts the mirror's
-		// stale copy. A still-usable source means the failure was local
-		// (temp dir, destination write) and must propagate.
+		// stale copy. A still-usable source means the failure was local.
 		if _, _, stillUsable := sqliteSnapshotIdentity(ctx, stateDB); !stillUsable {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			return nil
 		}
-		return fmt.Errorf("snapshot sqlite database %q: %w", stateDB, err)
+		errs = append(errs, err)
 	}
+	if tmpDir == "" {
+		return fmt.Errorf("snapshot sqlite database %q: %w", stateDB, errors.Join(errs...))
+	}
+	defer os.RemoveAll(tmpDir)
+	snapshotPath := filepath.Join(tmpDir, "state.db")
 	if err := os.Chtimes(snapshotPath, modTime, modTime); err != nil {
 		return fmt.Errorf("stamp sqlite database snapshot: %w", err)
 	}

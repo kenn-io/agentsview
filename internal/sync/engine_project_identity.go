@@ -111,6 +111,21 @@ func (e *Engine) mayDiscoverLocalProject(machine, path string) bool {
 		e.isLocalMachineAttribution(machine) && e.mayProbeLocalPath(path)
 }
 
+// clearResyncDiscoveryCaches forces a rebuild to observe current checkout identity.
+func (e *Engine) clearResyncDiscoveryCaches() {
+	e.clearVerifiedSources()
+	e.projectIdentityMu.Lock()
+	clear(e.projectIdentityCache)
+	e.projectIdentityMu.Unlock()
+}
+
+func (e *Engine) refreshProjectIdentity(machine, rootPath string) projectIdentityCacheEntry {
+	e.projectIdentityMu.Lock()
+	delete(e.projectIdentityCache, machine+"\x00"+rootPath)
+	e.projectIdentityMu.Unlock()
+	return e.cachedProjectIdentity(machine, rootPath)
+}
+
 func (e *Engine) cachedProjectIdentity(machine, rootPath string) projectIdentityCacheEntry {
 	e.projectIdentityMu.Lock()
 	defer e.projectIdentityMu.Unlock()
@@ -466,16 +481,83 @@ func readGitRemotes(configPath string) map[string]string {
 			current = remoteNameFromGitConfigSection(trimmed)
 			continue
 		}
-		if current == "" || !strings.HasPrefix(trimmed, "url") {
+		if current == "" {
 			continue
 		}
 		key, value, ok := strings.Cut(trimmed, "=")
-		if !ok || strings.TrimSpace(key) != "url" {
+		if !ok || !strings.EqualFold(strings.TrimSpace(key), "url") {
 			continue
 		}
-		remotes[current] = strings.TrimSpace(value)
+		if parsed, ok := parseGitConfigValue(value); ok {
+			remotes[current] = parsed
+		}
 	}
 	return remotes
+}
+
+// parseGitConfigValue decodes a single-line git-config(1) value, handling
+// double quotes, standard escape sequences, and unquoted inline comments while
+// trimming only unquoted leading and trailing whitespace.
+func parseGitConfigValue(raw string) (string, bool) {
+	raw = strings.TrimRight(raw, "\r")
+	raw = strings.TrimLeft(raw, " \t")
+	var out strings.Builder
+	var pendingSpace strings.Builder
+	inQuotes := false
+	escaped := false
+	for i := range len(raw) {
+		c := raw[i]
+		if escaped {
+			escaped = false
+			switch c {
+			case 'n':
+				out.WriteByte('\n')
+			case 't':
+				out.WriteByte('\t')
+			case 'b':
+				out.WriteByte('\b')
+			case '"', '\\':
+				out.WriteByte(c)
+			default:
+				return "", false
+			}
+			continue
+		}
+		if c == '\\' {
+			if pendingSpace.Len() > 0 {
+				out.WriteString(pendingSpace.String())
+				pendingSpace.Reset()
+			}
+			escaped = true
+			continue
+		}
+		if c == '"' {
+			if !inQuotes && pendingSpace.Len() > 0 {
+				out.WriteString(pendingSpace.String())
+				pendingSpace.Reset()
+			}
+			inQuotes = !inQuotes
+			continue
+		}
+		if !inQuotes {
+			if c == '#' || c == ';' {
+				break
+			}
+			if c == ' ' || c == '\t' {
+				pendingSpace.WriteByte(c)
+				continue
+			}
+		}
+		if pendingSpace.Len() > 0 {
+			out.WriteString(pendingSpace.String())
+			pendingSpace.Reset()
+		}
+		out.WriteByte(c)
+	}
+	if inQuotes || escaped {
+		return "", false
+	}
+	return out.String(), true
 }
 
 func remoteNameFromGitConfigSection(section string) string {

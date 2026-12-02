@@ -82,7 +82,7 @@ type SessionService interface {
 	Messages(ctx context.Context, id string, f MessageFilter) (*MessageList, error)
 	ToolCalls(ctx context.Context, id string) (*ToolCallList, error)
 	SessionCommits(ctx context.Context, id string) (*db.SessionCommitList, error)
-	CommitSessions(ctx context.Context, shas []string) (*db.CommitSessionList, error)
+	CommitSessions(ctx context.Context, shas []string, origin string) (*db.CommitSessionList, error)
 	// ChildSessions lists the sub-agent and fork sessions whose parent is id.
 	ChildSessions(ctx context.Context, id string) ([]db.Session, error)
 	// RecentEdits pages edited files, newest edit first, with the sessions
@@ -446,6 +446,10 @@ const RecallTimeBoundsAPIVersion = 21
 // RawSessionLookupAPIVersion is the first daemon API that protects trashed
 // exact IDs during raw-suffix lookup.
 const RawSessionLookupAPIVersion = 29
+
+// CommitOriginAPIVersion is the first daemon API that filters commit lookups by
+// repository origin; older daemons ignore the origin field.
+const CommitOriginAPIVersion = 35
 
 // ListFilter mirrors the HTTP query parameters in handleListSessions.
 // Field names map to HTTP query param names via json tags.

@@ -259,6 +259,9 @@ func workerWritePassLocked(
 	mode string,
 	onLine func(workerLine),
 ) (workerResult, error) {
+	if err := prepareScopedConversationExport(ctx, database); err != nil {
+		log.Printf("prepare conversation export: %v", err)
+	}
 	if err := closeWriterForPass(recoveryCtx, database, mode+" pass"); err != nil {
 		return workerResult{}, fmt.Errorf("%w: %w", errWorkerHandoff, err)
 	}
@@ -278,7 +281,14 @@ func workerWritePassLocked(
 	}
 
 	request := syncWorkerRequest{Mode: mode, LinksPending: engine.PendingSubagentLinksExclusive()}
-	result, workerErr := launchSyncWorker(ctx, cfg, request, onLine)
+	result, workerErr := launchSyncWorker(ctx, cfg, request, func(line workerLine) {
+		if line.SessionsChanged {
+			engine.NotifySessionsChanged()
+		}
+		if onLine != nil {
+			onLine(line)
+		}
+	})
 	if result.Stats != nil {
 		if (mode == "sync" || mode == "audit") && result.LinkStateKnown {
 			engine.SetSubagentLinkRetryExclusive(result.Stats.LinksPending)

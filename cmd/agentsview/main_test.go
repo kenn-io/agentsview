@@ -3236,28 +3236,44 @@ func TestPrintSyncSummaryAnomalySection(t *testing.T) {
 }
 
 func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions.db")
-	writer := dbtest.OpenTestDBAt(t, path)
-	require.NoError(t, writer.Close())
-	raw, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	_, err = raw.ExecContext(t.Context(), "PRAGMA user_version = 129")
-	require.NoError(t, err)
-	require.NoError(t, raw.Close())
-
-	// Recovery must still be able to read the archive to build its replacement.
-	recovery, err := db.OpenReadOnly(t.Context(), path)
-	require.NoError(t, err)
-	assert.True(t, recovery.NeedsResync())
-	require.NoError(t, recovery.Close())
-
-	reader, err := openReadOnlyDB(t.Context(), config.Config{DBPath: path})
-	if reader != nil {
-		t.Cleanup(func() { reader.Close() })
+	for _, tc := range []struct {
+		name                           string
+		allowScoped, promoted, wantErr bool
+	}{
+		{"strict promoted", false, true, true},
+		{"scoped unpromoted", true, false, true},
+		{"scoped promoted", true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			writer := dbtest.OpenTestDBAt(t, path)
+			require.NoError(t, writer.Close())
+			if tc.promoted {
+				promoteScopedUpgradeForTest(t, path)
+			} else {
+				raw, err := sql.Open("sqlite3", path)
+				require.NoError(t, err)
+				_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", db.CurrentDataVersion()-1))
+				require.NoError(t, err)
+				require.NoError(t, raw.Close())
+			}
+			var reader *db.DB
+			var err error
+			if tc.allowScoped {
+				reader, err = openReadOnlyDBAllowScoped(t.Context(), config.Config{DBPath: path})
+			} else {
+				reader, err = openReadOnlyDB(t.Context(), config.Config{DBPath: path})
+			}
+			if tc.wantErr {
+				require.Error(t, err)
+				assert.Nil(t, reader)
+				assert.Contains(t, err.Error(), "agentsview daemon restart")
+			} else {
+				require.NoError(t, err)
+				require.NoError(t, reader.Close())
+			}
+		})
 	}
-	require.Error(t, err)
-	assert.Nil(t, reader)
-	assert.Contains(t, err.Error(), "agentsview daemon restart")
 }
 
 func TestSchemaUpgradeHint(t *testing.T) {

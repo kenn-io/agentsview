@@ -127,7 +127,7 @@ func TestProcessS3ClaudeFetchesPersistedToolResultSidecar(t *testing.T) {
 	require.Len(t, res.results[0].Messages[2].ToolResults, 1)
 	assert.Equal(t,
 		fullOutput,
-		parser.DecodeContent(res.results[0].Messages[2].ToolResults[0].ContentRaw),
+		res.results[0].Messages[2].ToolResults[0].DecodedContent(),
 	)
 	assert.Equal(t, 1, fetched[path])
 	assert.Equal(t, 1, fetched[sidecarPath])
@@ -185,9 +185,7 @@ func TestProcessS3IcodemateFetchesPersistedToolResultSidecar(t *testing.T) {
 	require.Len(t, res.results[0].Messages[2].ToolResults, 1)
 	assert.Equal(t,
 		fullOutput,
-		parser.DecodeContent(
-			res.results[0].Messages[2].ToolResults[0].ContentRaw,
-		),
+		res.results[0].Messages[2].ToolResults[0].DecodedContent(),
 	)
 	assert.Equal(t, 1, fetched[path])
 	assert.Equal(t, 1, fetched[sidecarPath])
@@ -242,7 +240,7 @@ func TestProcessS3ClaudeMissingSidecarKeepsPersistedPreview(t *testing.T) {
 	require.Len(t, res.results[0].Messages[2].ToolResults, 1)
 	assert.Equal(t,
 		persistedContent,
-		parser.DecodeContent(res.results[0].Messages[2].ToolResults[0].ContentRaw),
+		res.results[0].Messages[2].ToolResults[0].DecodedContent(),
 	)
 	assert.Equal(t, 1, fetched[path])
 	assert.Positive(t, fetched[sidecarPath])
@@ -616,7 +614,7 @@ func TestProcessS3ClaudeFetchesSidecarFromCustomProjectsRoot(t *testing.T) {
 	require.Len(t, res.results[0].Messages[2].ToolResults, 1)
 	assert.Equal(t,
 		fullOutput,
-		parser.DecodeContent(res.results[0].Messages[2].ToolResults[0].ContentRaw),
+		res.results[0].Messages[2].ToolResults[0].DecodedContent(),
 	)
 	assert.Equal(t, 1, fetched[path])
 	assert.Equal(t, 1, fetched[sidecarPath])
@@ -675,7 +673,7 @@ func TestProcessS3ClaudeFetchesCustomRootSidecarWithSubagentsInS3Prefix(
 	require.Len(t, res.results[0].Messages[2].ToolResults, 1)
 	assert.Equal(t,
 		fullOutput,
-		parser.DecodeContent(res.results[0].Messages[2].ToolResults[0].ContentRaw),
+		res.results[0].Messages[2].ToolResults[0].DecodedContent(),
 	)
 	assert.Equal(t, 1, fetched[path])
 	assert.Equal(t, 1, fetched[sidecarPath])
@@ -736,7 +734,7 @@ func TestProcessS3ClaudeFetchesSubagentLocalPersistedToolResultSidecar(
 	require.Len(t, res.results[0].Messages[2].ToolResults, 1)
 	assert.Equal(t,
 		fullOutput,
-		parser.DecodeContent(res.results[0].Messages[2].ToolResults[0].ContentRaw),
+		res.results[0].Messages[2].ToolResults[0].DecodedContent(),
 	)
 	assert.Equal(t, 1, fetched[path])
 	assert.Equal(t, 1, fetched[sidecarPath])
@@ -797,7 +795,7 @@ func TestProcessS3ClaudeFetchesParentSidecarWithUnrelatedSubagentsAncestor(
 	require.Len(t, res.results[0].Messages[2].ToolResults, 1)
 	assert.Equal(t,
 		fullOutput,
-		parser.DecodeContent(res.results[0].Messages[2].ToolResults[0].ContentRaw),
+		res.results[0].Messages[2].ToolResults[0].DecodedContent(),
 	)
 	assert.Equal(t, 1, fetched[path])
 	assert.Equal(t, 1, fetched[sidecarPath])
@@ -858,7 +856,7 @@ func TestProcessS3ClaudeFetchesNestedSubagentLocalPersistedToolResultSidecar(
 	require.Len(t, res.results[0].Messages[2].ToolResults, 1)
 	assert.Equal(t,
 		fullOutput,
-		parser.DecodeContent(res.results[0].Messages[2].ToolResults[0].ContentRaw),
+		res.results[0].Messages[2].ToolResults[0].DecodedContent(),
 	)
 	assert.Equal(t, 1, fetched[path])
 	assert.Equal(t, 1, fetched[sidecarPath])
@@ -919,13 +917,14 @@ func TestProcessS3ClaudeFetchesSidecarWithUnrelatedToolResultsAncestor(
 	require.Len(t, res.results[0].Messages[2].ToolResults, 1)
 	assert.Equal(t,
 		fullOutput,
-		parser.DecodeContent(res.results[0].Messages[2].ToolResults[0].ContentRaw),
+		res.results[0].Messages[2].ToolResults[0].DecodedContent(),
 	)
 	assert.Equal(t, 1, fetched[path])
 	assert.Equal(t, 1, fetched[sidecarPath])
 }
 
 func TestS3ClaudeToolResultRelParsesWindowsPaths(t *testing.T) {
+	t.Parallel()
 	rel, ok := s3ClaudeToolResultRel(
 		`C:\Users\alice\.claude\projects\proj\session\tool-results\win.txt`,
 	)

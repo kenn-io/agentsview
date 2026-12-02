@@ -53,6 +53,7 @@ func applyIDPrefixToParsedResult(
 	result.Session.SourceSessionID = applyIDPrefixToID(
 		prefix, result.Session.SourceSessionID,
 	)
+	result.Session.LaunchedRuns = applyIDPrefixToIDs(prefix, result.Session.LaunchedRuns)
 	for i := range result.Messages {
 		for j := range result.Messages[i].ToolCalls {
 			call := &result.Messages[i].ToolCalls[j]

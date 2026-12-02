@@ -45,7 +45,9 @@ describe("messageColors store", () => {
     const store = await loadStore();
     store.setColor("tool", "009E73");
     flushSync();
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).colors).toEqual({ tool: "#009e73" });
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toHaveProperty("colors", {
+      tool: "#009e73",
+    });
     expect(rootProperty("--role-tool-accent")).toBe("#009e73");
     expect(store.preset).toBe("custom");
 

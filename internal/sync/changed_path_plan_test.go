@@ -145,6 +145,7 @@ func newChangedPathPlanEngine(
 }
 
 func TestPlanChangedPathsExactIrrelevantAndOutsideRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	exactPath := filepath.Join(root, "changed.jsonl")
 	nonDataPath := filepath.Join(root, "metadata.json")
@@ -185,6 +186,7 @@ func TestPlanChangedPathsExactIrrelevantAndOutsideRoot(t *testing.T) {
 }
 
 func TestPlanChangedPathsProviderErrorFallsBackWithoutDroppingExactWork(t *testing.T) {
+	t.Parallel()
 	rootA := t.TempDir()
 	rootB := t.TempDir()
 	caps := changedPathPlanCapabilities()
@@ -222,8 +224,10 @@ func TestPlanChangedPathsProviderErrorFallsBackWithoutDroppingExactWork(t *testi
 }
 
 func TestPlanChangedPathsCancellationAbortsInsteadOfFallingBack(t *testing.T) {
+	t.Parallel()
 	for _, sentinel := range []error{context.Canceled, context.DeadlineExceeded} {
 		t.Run(sentinel.Error(), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			factory := changedPathPlanFactory{
 				agent: "plan-cancel", caps: changedPathPlanCapabilities(),
@@ -246,6 +250,7 @@ func TestPlanChangedPathsCancellationAbortsInsteadOfFallingBack(t *testing.T) {
 }
 
 func TestPlanChangedPathsUnprovenPathsUseOwningProviderFallback(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		relevance parser.ChangedPathRelevance
@@ -254,6 +259,7 @@ func TestPlanChangedPathsUnprovenPathsUseOwningProviderFallback(t *testing.T) {
 		{name: "data-bearing without source", relevance: parser.ChangedPathDataBearing},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			caps := changedPathPlanCapabilities()
 			factory := changedPathPlanFactory{agent: "plan-fallback", caps: caps}
@@ -275,6 +281,7 @@ func TestPlanChangedPathsUnprovenPathsUseOwningProviderFallback(t *testing.T) {
 }
 
 func TestPlanChangedPathsPiArtifactBoundary(t *testing.T) {
+	t.Parallel()
 	for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentOMO, parser.AgentStepCode} {
 		for _, tc := range []struct {
 			name       string
@@ -291,6 +298,7 @@ func TestPlanChangedPathsPiArtifactBoundary(t *testing.T) {
 			{name: "explicit root first", path: "project/subagent-artifacts/session.jsonl", rootOrder: "explicit", wantSource: true},
 		} {
 			t.Run(string(agent)+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				artifactRoot := filepath.Join(root, "project", "subagent-artifacts")
 				roots := []string{root}
@@ -345,6 +353,7 @@ func TestPlanChangedPathsPiArtifactBoundary(t *testing.T) {
 }
 
 func TestPlanChangedPathsClaudeProcessesOnlyChangedSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "project-a")
 	require.NoError(t, os.MkdirAll(projectDir, 0o755))
@@ -450,6 +459,7 @@ func TestPlanChangedPathsClaudeToolResultSelectsOwningSession(t *testing.T) {
 }
 
 func TestPlanChangedPathsCodexIndexUsesStoredArchivedDuplicate(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	liveRoot := filepath.Join(root, "sessions")
 	archiveRoot := filepath.Join(root, "archived_sessions")
@@ -511,6 +521,7 @@ func TestPlanChangedPathsCodexIndexUsesStoredArchivedDuplicate(t *testing.T) {
 }
 
 func TestSyncChangedPathPlanPrefersLiveCodexDuplicate(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	liveRoot := filepath.Join(root, "sessions")
 	archiveRoot := filepath.Join(root, "archived_sessions")
@@ -573,6 +584,7 @@ func TestSyncChangedPathPlanPrefersLiveCodexDuplicate(t *testing.T) {
 }
 
 func TestPlanChangedPathsOmnigentIncludesStoredDescendants(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	physicalRoot := t.TempDir()
 	physicalContainer := filepath.Join(physicalRoot, "chat.db")
@@ -685,6 +697,7 @@ func TestPlanChangedPathsOmnigentIncludesStoredDescendants(t *testing.T) {
 }
 
 func TestPlanChangedPathsDeletionClassifiesWithoutPhysicalStat(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	deletedPath := filepath.Join(root, "deleted.jsonl")
 	ownerPath := filepath.Join(root, "owner.jsonl")
@@ -711,6 +724,7 @@ func TestPlanChangedPathsDeletionClassifiesWithoutPhysicalStat(t *testing.T) {
 }
 
 func TestPlanChangedPathsExactUsesPreferredClaudeDuplicate(t *testing.T) {
+	t.Parallel()
 	liveRoot := t.TempDir()
 	archiveRoot := t.TempDir()
 	livePath := filepath.Join(liveRoot, "proj-live", "exact-duplicate.jsonl")
@@ -758,6 +772,7 @@ func TestPlanChangedPathsExactUsesPreferredClaudeDuplicate(t *testing.T) {
 }
 
 func TestPlanChangedPathsDoesNotScanClaudeCorpusForExactBatch(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "project", "shared-session.jsonl")
 	caps := changedPathPlanCapabilities()
@@ -800,6 +815,7 @@ func TestPlanChangedPathsDoesNotScanClaudeCorpusForExactBatch(t *testing.T) {
 }
 
 func TestPlanChangedPathsTranslatesStoredHintsOrFallsBack(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	changedPath := filepath.Join(root, "container.db")
 	require.NoError(t, os.WriteFile(changedPath, []byte("fixture"), 0o600))
@@ -861,6 +877,7 @@ func TestPlanChangedPathsTranslatesStoredHintsOrFallsBack(t *testing.T) {
 }
 
 func TestPlanChangedPathsRejectsUntrustedInputAndOwnership(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	caps := changedPathPlanCapabilities()
 	factory := changedPathPlanFactory{agent: "configured-owner", caps: caps}
@@ -888,6 +905,7 @@ func TestPlanChangedPathsRejectsUntrustedInputAndOwnership(t *testing.T) {
 }
 
 func TestChangedPathPlanPruneScopeUsesOnlyArmedAttribution(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	armedPath := filepath.Join(root, "armed.jsonl")
 	disarmedPath := filepath.Join(root, "disarmed.jsonl")
@@ -921,6 +939,7 @@ func TestChangedPathPlanPruneScopeUsesOnlyArmedAttribution(t *testing.T) {
 }
 
 func TestChangedPathPlanCountsEveryDisarmedFallbackInput(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	agent := parser.AgentType("plan-fallback")
 	first := filepath.Join(root, "first.jsonl")
@@ -940,6 +959,7 @@ func TestChangedPathPlanCountsEveryDisarmedFallbackInput(t *testing.T) {
 }
 
 func TestDiscoverChangedPathFallbackIsProviderBounded(t *testing.T) {
+	t.Parallel()
 	rootA := t.TempDir()
 	rootB := t.TempDir()
 	var discoveriesA, discoveriesB int
@@ -1036,6 +1056,7 @@ func TestPlanChangedPathsAntigravityCompanions(t *testing.T) {
 }
 
 func TestPlanChangedPathsAntigravityTitleStoreIndex(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	ideRoot := filepath.Join(root, "antigravity")
 	require.NoError(t, os.MkdirAll(ideRoot, 0o700))
@@ -1058,6 +1079,7 @@ func TestPlanChangedPathsAntigravityTitleStoreIndex(t *testing.T) {
 }
 
 func TestPlanChangedPathsAntigravityCLITitleStore(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	directRoot := filepath.Join(base, "antigravity-cli")
 	container := filepath.Join(base, ".t3", "userdata", "providers", "antigravity")
@@ -1086,6 +1108,7 @@ func TestPlanChangedPathsAntigravityCLITitleStore(t *testing.T) {
 }
 
 func TestPlanChangedPathsAntigravityCLISummaryWorkspaceChangeSelectsOnlyAffected(t *testing.T) {
+	t.Parallel()
 	const (
 		idChanged   = "11111111-2222-3333-4444-555555555551"
 		idUnchanged = "11111111-2222-3333-4444-555555555552"
@@ -1172,6 +1195,7 @@ func TestPlanChangedPathsAntigravityCLISummaryWorkspaceChangeSelectsOnlyAffected
 }
 
 func TestPlanChangedPathsAntigravitySummaryReadFailureRetainsPendingWorkWhenTitlesSucceed(t *testing.T) {
+	t.Parallel()
 	const (
 		convID   = "11111111-2222-3333-4444-555555555551"
 		parentID = "cccccccc-dddd-eeee-ffff-000000000000"
@@ -1252,6 +1276,7 @@ func TestPlanChangedPathsAntigravitySummaryReadFailureRetainsPendingWorkWhenTitl
 // constantly. Before Codex classified them, each event fell back to a scan
 // of every Codex transcript.
 func TestPlanChangedPathsCodexHomeFilesNeedNoSync(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	sessions := filepath.Join(home, "sessions")
 	require.NoError(t, os.MkdirAll(sessions, 0o755))

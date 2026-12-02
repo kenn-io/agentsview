@@ -38,7 +38,12 @@ func storedFields(v reflect.Value, root string) any {
 		fields := make(map[string]any)
 		for i := range v.NumField() {
 			field := v.Type().Field(i)
-			if !field.IsExported() || field.Name == "FileMtime" || field.Name == "FileInode" || field.Name == "FileDevice" || field.Name == "FileHash" || field.Name == "RecordedProject" {
+			// ContentText is on the carrier that pairs a result with its call and is never stored.
+			if !field.IsExported() || field.Name == "FileMtime" || field.Name == "FileInode" || field.Name == "FileDevice" || field.Name == "FileHash" || field.Name == "RecordedProject" || field.Name == "ContentText" {
+				continue
+			}
+			// Sessions without launched runs keep the digests recorded before the field existed.
+			if field.Name == "LaunchedRuns" && v.Field(i).Len() == 0 {
 				continue
 			}
 			fields[field.Name] = storedFields(v.Field(i), root)

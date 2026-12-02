@@ -19,7 +19,7 @@ func newExportRangeCommand(deps exportReportingDeps) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("loading config: %w", err)
 			}
-			database, err := openReadOnlyDB(cmd.Context(), appConfig)
+			database, err := openReadOnlyDBAllowScoped(cmd.Context(), appConfig)
 			if err != nil {
 				return fmt.Errorf("open local archive: %w", err)
 			}
@@ -28,7 +28,7 @@ func newExportRangeCommand(deps exportReportingDeps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return writeCanonicalReportingDocument(cmd, document)
+			return writeCanonicalReportingDocument(cmd, document, database)
 		},
 	}
 }

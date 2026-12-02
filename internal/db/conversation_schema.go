@@ -129,6 +129,10 @@ func (db *DB) EnsureConversationExportInitialized(ctx context.Context) (bool, er
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	if db.writerClosed.Load() {
+		active, err := db.ConversationExportActive(ctx)
+		if err != nil || active {
+			return false, err
+		}
 		return false, ErrWriterClosed
 	}
 	tx, err := db.getWriter().BeginTx(ctx, nil)
@@ -148,7 +152,7 @@ func (db *DB) EnsureConversationExportInitialized(ctx context.Context) (bool, er
 // initializeConversationExportTx projects every stored message once and marks
 // the archive active, so later writes maintain the projection themselves.
 func initializeConversationExportTx(ctx context.Context, tx *sql.Tx, usageOnly bool) error {
-	if err := refreshConversationMessagesFromArchiveTx(ctx, tx, "1=1"); err != nil {
+	if err := refreshConversationMessagesFromArchiveTx(ctx, tx, conversationArchiveFilter(usageOnly)); err != nil {
 		return err
 	}
 	if err := applyConversationPolicyGapsTx(ctx, tx, "1=1"); err != nil {
@@ -178,6 +182,13 @@ func initializeConversationExportTx(ctx context.Context, tx *sql.Tx, usageOnly b
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO archive_metadata(key,value) VALUES (?,'1')`, conversationExportInitializedKey)
 	return err
+}
+
+func conversationArchiveFilter(usageOnly bool) string {
+	if usageOnly {
+		return `NOT (role='user' AND content='' AND source_uuid='' AND COALESCE(model,'')='' AND (source_type='usage_reply_boundary' OR COALESCE(timestamp,'')=''))`
+	}
+	return "1=1"
 }
 
 // A session written under usage policy keeps its gap until a full rewrite,

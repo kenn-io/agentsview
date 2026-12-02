@@ -9,22 +9,22 @@ import (
 
 func (s *Store) SessionCommitLinks(ctx context.Context, id string) (*db.SessionCommitList, error) {
 	out, err := readbase.SessionCommitLinks(ctx, sessionsSQL{Store: s}, db.ClickHouseQueryDialect(), true, id)
-	if isMissingTableError(err) {
+	if isMissingTableOrColumnError(err) {
 		return nil, db.ErrCommitLinksUnavailable
 	}
 	return out, err
 }
 
-func (s *Store) CommitSessionLinks(ctx context.Context, shas []string) (*db.CommitSessionList, error) {
-	out, err := readbase.CommitSessionLinks(ctx, sessionsSQL{Store: s}, db.ClickHouseQueryDialect(), true, shas)
-	if isMissingTableError(err) {
+func (s *Store) CommitSessionLinks(ctx context.Context, shas []string, origin string) (*db.CommitSessionList, error) {
+	out, err := readbase.CommitSessionLinks(ctx, sessionsSQL{Store: s}, db.ClickHouseQueryDialect(), true, shas, origin)
+	if isMissingTableOrColumnError(err) {
 		return nil, db.ErrCommitLinksUnavailable
 	}
 	return out, err
 }
 
 func commitLinkBaseRow(r db.CommitLinkRow) []any {
-	return []any{r.SessionID, r.SHA, r.Branch, r.Subject, r.Repository, r.MessageOrdinal, r.CallIndex, r.ToolUseID, r.CommittedAt}
+	return []any{r.SessionID, r.SHA, r.Branch, r.Subject, r.Repository, r.Origin, r.MessageOrdinal, r.CallIndex, r.ToolUseID, r.CommittedAt}
 }
 
 func commitLinkRow(r db.CommitLinkRow, retained bool, version uint64) []any {

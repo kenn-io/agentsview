@@ -16,6 +16,7 @@ import (
 )
 
 func TestIssue1717PassMemoReusesAcrossPages(t *testing.T) {
+	t.Parallel()
 	const sourceCount = reconciliationPageSize + 1
 	provider, root := newIssue1717Provider(t, sourceCount, reconciliationPageSize-1)
 	engine := newIssue1717Engine(t, provider, root)
@@ -37,6 +38,7 @@ func TestIssue1717PassMemoReusesAcrossPages(t *testing.T) {
 }
 
 func TestIssue1717ChangedPathPlanMemoLifetime(t *testing.T) {
+	t.Parallel()
 	provider, root := newIssue1717Provider(t, 2, 0)
 	engine := newIssue1717Engine(t, provider, root)
 	files := make([]parser.DiscoveredFile, len(provider.sources))
@@ -64,6 +66,7 @@ func TestIssue1717ChangedPathPlanMemoLifetime(t *testing.T) {
 }
 
 func TestIssue1717NextOperationRefresh(t *testing.T) {
+	t.Parallel()
 	provider, root := newIssue1717Provider(t, 1, -1)
 	engine := newIssue1717Engine(t, provider, root)
 

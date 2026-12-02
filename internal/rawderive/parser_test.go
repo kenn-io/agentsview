@@ -488,7 +488,7 @@ func TestProviderParserHostedParseMatchesLocalPersistedToolResults(t *testing.T)
 	require.Len(t, localMessages, 3)
 	localToolResults := localMessages[2].ToolResults
 	require.Len(t, localToolResults, 1)
-	assert.Equal(t, fullOutput, parser.DecodeContent(localToolResults[0].ContentRaw),
+	assert.Equal(t, fullOutput, localToolResults[0].DecodedContent(),
 		"local parse must resolve the persisted tool result from its sidecar")
 
 	manifest, objects := manifestFromCapturePlan(t, parser.AgentClaude, localProvider, sources[0])
@@ -510,7 +510,7 @@ func TestProviderParserHostedParseMatchesLocalPersistedToolResults(t *testing.T)
 	hostedToolResults := hostedMessages[2].ToolResults
 	require.Len(t, hostedToolResults, 1)
 	assert.Equal(t, localToolResults[0].ContentLength, hostedToolResults[0].ContentLength)
-	assert.Equal(t, fullOutput, parser.DecodeContent(hostedToolResults[0].ContentRaw),
+	assert.Equal(t, fullOutput, hostedToolResults[0].DecodedContent(),
 		"materialized parse must resolve persisted tool results exactly like local parse")
 	assert.Equal(t, localOutcome.Results[0].Result.Session.File.Path,
 		hosted.Outcome.Results[0].Result.Session.File.Path,
