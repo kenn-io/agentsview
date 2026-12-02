@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/lockctx"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 )
@@ -46,6 +47,8 @@ type daemonIngestion struct {
 	// load rebuilds the configuration the same way daemon startup and the
 	// sync workers do: defaults, config file, environment, then serve flags.
 	load func() (config.Config, error)
+	// onWatchersStarted lets lifecycle tests drive a new poller before adoption.
+	onWatchersStarted func(*ingestionWatchers)
 
 	cfg atomic.Pointer[config.Config]
 	// syncInterval is shared by every watcher generation, so a shorter
@@ -518,7 +521,9 @@ func (d *daemonIngestion) Reload(ctx context.Context) (config.Config, error) {
 	d.applying.Add(1)
 	d.mu.Unlock()
 	defer d.applying.Done()
-	d.applyMu.Lock()
+	if err := lockctx.Lock(ctx, &d.applyMu); err != nil {
+		return config.Config{}, err
+	}
 	defer d.applyMu.Unlock()
 	return d.loadAndApply(ctx)
 }
@@ -607,11 +612,14 @@ func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) er
 	var watchers *ingestionWatchers
 	if active {
 		watchers = d.startWatchers(next)
+		if d.onWatchersStarted != nil {
+			d.onWatchersStarted(watchers)
+		}
 	}
 	if sourcesChanged {
 		if err := d.engine.ReconfigureSourcesCtx(ctx, engineSourceConfig(next)); err != nil {
 			if watchers != nil {
-				watchers.stop()
+				d.applying.Go(watchers.stop)
 			}
 			return err
 		}
@@ -649,11 +657,7 @@ func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) er
 	if old != nil {
 		if flushOld {
 			if err := old.flushRetry(ctx); err != nil && d.ctx.Err() == nil {
-				batch := agentsync.WatchBatch{FullSync: true}
-				if retry, ok := errors.AsType[agentsync.WatchRetryError](err); ok {
-					batch = retry.WatchRetryBatch()
-				}
-				d.QueueWatchRetry(batch)
+				d.QueueWatchRetry(agentsync.WatchBatch{FullSync: true})
 				log.Printf("syncing changes held before provider settings changed: %v", err)
 			}
 		}

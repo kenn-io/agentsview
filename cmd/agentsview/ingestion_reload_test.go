@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func writeReloadGeminiSession(t *testing.T, root, id string) {
@@ -708,6 +709,62 @@ func TestReloadWaitsForRunningSync(t *testing.T) {
 	require.Empty(t, f.engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
 }
 
+func TestCanceledReloadWaitingForAnotherReload(t *testing.T) {
+	f := newIngestionLifecycleFixture(t)
+	f.ingestion.applyMu.Lock()
+	release := sync.OnceFunc(f.ingestion.applyMu.Unlock)
+	t.Cleanup(release)
+	ctx, cancel := context.WithCancel(t.Context())
+	result := make(chan error, 1)
+	go func() { _, err := f.ingestion.Reload(ctx); result <- err }()
+	require.Eventually(t, func() bool { return testutil.GoroutineBlockedOnMutexIn("lockctx.Lock") }, 10*time.Second, 5*time.Millisecond)
+	cancel()
+	select {
+	case err := <-result:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "canceled reload waited for the reload lock")
+	}
+	release()
+	_, err := f.ingestion.Reload(t.Context())
+	require.NoError(t, err)
+}
+
+func TestCanceledSourceReloadRetiresBlockedPoller(t *testing.T) {
+	f := newIngestionLifecycleFixture(t)
+	entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(func() { releaseOnce(); <-finished })
+	go func() {
+		defer close(finished)
+		_ = f.engine.RunExclusive(func() error { close(entered); <-release; return nil })
+	}()
+	<-entered
+	started := make(chan error, 1)
+	f.ingestion.onWatchersStarted = func(w *ingestionWatchers) {
+		err := w.poller.AddObligation(pollingObligation{Key: "test", Scopes: []pollingScope{{Agent: parser.AgentGemini, Root: f.root}}})
+		w.poller.requestPoll()
+		started <- err
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { _, err := f.ingestion.Reload(ctx); result <- err }()
+	require.NoError(t, <-started)
+	require.Eventually(t, func() bool { return testutil.GoroutineBlockedOnMutexIn("PendingSubagentLinks") }, 10*time.Second, 5*time.Millisecond)
+	cancel()
+	select {
+	case err := <-result:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "canceled reload waited for the new poller")
+	}
+	assert.Empty(t, f.ingestion.Config().DisabledAgents)
+	releaseOnce()
+	<-finished
+	f.ingestion.applying.Wait()
+}
+
 func TestReloadProvidersAppliesAfterRunningSync(t *testing.T) {
 	f := newIngestionLifecycleFixture(t)
 	entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -735,11 +792,13 @@ func TestReloadProvidersAppliesAfterRunningSync(t *testing.T) {
 func TestReloadIntervalDoesNotDiscoverRoots(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
-	startup := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, SyncInterval: time.Second}
+	otherRoot := t.TempDir()
+	startup := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root, otherRoot}}, SyncInterval: time.Second}
 	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: startup.AgentDirs, Machine: "test-machine"})
 	t.Cleanup(engine.Close)
 	engine.SyncAll(t.Context(), nil)
 	writeReloadGeminiSession(t, root, "waiting")
+	writeReloadGeminiSession(t, otherRoot, "also-waiting")
 	next := startup
 	next.SyncInterval = 30 * time.Second
 	ingestion := newDaemonIngestion(t.Context(), startup, engine, database, server.NewIdleTracker(0, func() {}), func() (config.Config, error) { return next, nil })
@@ -758,6 +817,7 @@ func TestReloadIntervalDoesNotDiscoverRoots(t *testing.T) {
 	_, err = ingestion.Reload(t.Context())
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return sessionImported(t, database, "gemini:waiting") }, 20*time.Second, 50*time.Millisecond)
+	require.Eventually(t, func() bool { return sessionImported(t, database, "gemini:also-waiting") }, 20*time.Second, 50*time.Millisecond)
 }
 
 func TestCanceledIntervalReloadRetainsWatcherWork(t *testing.T) {

@@ -6212,6 +6212,7 @@ func TestSettingsAcceptsProviderDatabaseRoots(t *testing.T) {
 		{"goose", parser.GooseDBName},
 		{"crush", parser.CrushDBName},
 		{"hermes", "state.db"},
+		{"augure-desktop", "state.db"},
 	} {
 		t.Run(tc.agent, func(t *testing.T) {
 			t.Parallel()

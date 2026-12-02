@@ -98,19 +98,18 @@ func TestScanFolderReloadWaitsForOnDemandEngine(t *testing.T) {
 		return config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}, nil
 	}}
 	s.onDemandReconfigureMu.Lock()
+	release := sync.OnceFunc(s.onDemandReconfigureMu.Unlock)
+	t.Cleanup(release)
 	result := make(chan error, 1)
 	go func() {
 		result <- s.applyIngestionSettings(t.Context(), map[string]any{"restore_agent_dirs": map[parser.AgentType][]string{}})
 	}()
 	select {
 	case err := <-result:
-		s.onDemandReconfigureMu.Unlock()
-		require.NoError(t, err)
-		assert.Equal(t, []string{root}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
-		return
+		require.FailNow(t, "reload finished before the ordering lock was released", "error: %v", err)
 	case <-time.After(time.Second):
 	}
-	s.onDemandReconfigureMu.Unlock()
+	release()
 	require.NoError(t, <-result)
 	assert.Equal(t, []string{root}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
 }

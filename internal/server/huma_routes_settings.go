@@ -307,7 +307,7 @@ func checkScanFolder(ctx context.Context, agent parser.AgentType, root string) e
 	if err != nil {
 		return err
 	}
-	supportedFile := info.Mode().IsRegular() && ((agent == parser.AgentGoose && filepath.Base(path) == parser.GooseDBName) || (agent == parser.AgentCrush && filepath.Base(path) == parser.CrushDBName) || (agent == parser.AgentHermes && filepath.Base(path) == "state.db"))
+	supportedFile := info.Mode().IsRegular() && ((agent == parser.AgentGoose && filepath.Base(path) == parser.GooseDBName) || (agent == parser.AgentCrush && filepath.Base(path) == parser.CrushDBName) || ((agent == parser.AgentHermes || agent == parser.AgentAugureDesktop) && filepath.Base(path) == "state.db"))
 	if !info.IsDir() && !supportedFile {
 		return errors.New("not a directory")
 	}
