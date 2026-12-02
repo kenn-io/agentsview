@@ -499,7 +499,7 @@ func ensureBackgroundServe(
 		}
 		if rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil &&
 			!rt.ReadOnly {
-			if allowReplacement && shouldReplaceDaemonRuntime(rt, version) {
+			if allowReplacement && (shouldReplaceDaemonRuntime(rt, version) || shouldReplaceTemporaryNoSync(cfg, rt)) {
 				return nil, errors.New("agentsview serve --background is already in progress")
 			}
 			return rt, nil
@@ -533,7 +533,16 @@ func ensureBackgroundServe(
 probeDaemon:
 	if rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil &&
 		!rt.ReadOnly {
-		if allowReplacement && shouldReplaceDaemonRuntime(rt, version) {
+		if allowReplacement && (shouldReplaceDaemonRuntime(rt, version) || shouldReplaceTemporaryNoSync(cfg, rt)) {
+			if shouldReplaceTemporaryNoSync(cfg, rt) {
+				archiveOnly, err := db.ArchiveOnlyAt(ctx, cfg.DBPath)
+				if err != nil {
+					return nil, fmt.Errorf("checking archive mode: %w", err)
+				}
+				if archiveOnly {
+					return rt, nil
+				}
+			}
 			if waited, err := waitForExternalServeStartupBeforeReplacement(
 				ctx, cfg.DataDir, cfg.AuthToken, waitTimeout,
 			); waited {
@@ -550,7 +559,7 @@ probeDaemon:
 			}
 			if err := stopDaemonRuntimeForUpgrade(ctx, *cfg, rt); err != nil {
 				return nil, fmt.Errorf(
-					"stopping daemon with different version before restart: %w",
+					"stopping daemon before restart: %w",
 					err,
 				)
 			}
@@ -606,6 +615,9 @@ probeDaemon:
 		}
 		if rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil &&
 			!rt.ReadOnly {
+			if allowReplacement && shouldReplaceTemporaryNoSync(cfg, rt) {
+				goto probeDaemon
+			}
 			return rt, nil
 		}
 		stoppedUpgradeable := false

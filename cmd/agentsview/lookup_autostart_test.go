@@ -21,12 +21,16 @@ import (
 
 func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 	for _, tc := range []struct {
-		name, mode              string
-		archiveOnly, collecting bool
+		name, mode                                        string
+		archiveOnly, collecting, sameVersion, noAutostart bool
 	}{
 		{name: "new", collecting: true},
 		{name: "temporary", mode: "background", collecting: true},
+		{name: "temporary-same-version", mode: "background", collecting: true, sameVersion: true},
 		{name: "persistent", mode: "foreground"},
+		{name: "persistent-same-version", mode: "foreground", sameVersion: true},
+		{name: "archive-only-same-version", mode: "background", archiveOnly: true, sameVersion: true},
+		{name: "no-autostart-same-version", mode: "background", sameVersion: true, noAutostart: true},
 		{name: "archive-only", archiveOnly: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -54,10 +58,15 @@ func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 			if tc.mode != "" {
 				startRestartFixture(t, dataDir, tc.mode, "--no-sync")
 				old = waitForRestartRuntime(t, dataDir)
-				record := old.Record
-				record.Version = "1.0.0"
-				_, err = runtimeStore(dataDir).Write(record)
-				require.NoError(t, err)
+				if !tc.sameVersion {
+					record := old.Record
+					record.Version = "1.0.0"
+					_, err = runtimeStore(dataDir).Write(record)
+					require.NoError(t, err)
+				}
+			}
+			if tc.noAutostart {
+				t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 			defer cancel()
@@ -67,9 +76,13 @@ func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 			current := waitForRestartRuntime(t, dataDir)
 			waitForBackgroundLaunchLock(t, dataDir)
 			if old != nil {
-				assert.NotEqual(t, old.Record.PID, current.Record.PID)
+				if tc.sameVersion && !tc.collecting {
+					assert.Equal(t, old.Record.PID, current.Record.PID)
+				} else {
+					assert.NotEqual(t, old.Record.PID, current.Record.PID)
+				}
 			}
-			assert.Equal(t, !tc.collecting, current.NoSync)
+			require.Equal(t, !tc.collecting, current.NoSync)
 			if !tc.collecting {
 				if tc.mode == "foreground" {
 					assert.True(t, current.Persistent)

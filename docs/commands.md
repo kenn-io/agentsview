@@ -835,8 +835,9 @@ To replace a daemon on purpose, including for a release downgrade, run
 `serve --replace` or `agentsview daemon restart`. When `serve` replaces a
 daemon, with or without `--background`, the new daemon syncs sessions unless
 you pass `--no-sync`, even if the old daemon ran with `--no-sync`. When an
-ordinary CLI command replaces a daemon that ran with `--no-sync`, the new daemon
-also runs without sync. Every replacement path checks archive compatibility
+ordinary CLI command replaces a persistent daemon that ran with `--no-sync`,
+the new daemon also runs without sync. A lookup replacement of a temporary
+daemon enables collection. Every replacement path checks archive compatibility
 before stopping the daemon, so an older binary cannot replace a daemon whose
 SQLite data version it cannot open. When a live daemon is incompatible,
 `serve status` prints both the daemon and binary versions along with
@@ -1472,7 +1473,7 @@ agentsview report usage daily [flags]
 | `--agent`     |               | Filter by agent name                                                     |
 | `--breakdown` | `false`       | Show per-model rows and populate detailed JSON breakdown arrays          |
 | `--offline`   | `false`       | Read the archive directly without sync or pricing fetches                |
-| `--no-sync`   | `false`       | Skip source refresh; a new daemon collects in the background          |
+| `--no-sync`   | `false`       | Skip source refresh; daemon may collect in the background                |
 | `--timezone`  | system        | IANA timezone name for date bucketing                                    |
 
 When the window includes Codex Cloud sessions that have only plan usage, the

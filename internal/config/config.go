@@ -1197,6 +1197,7 @@ type Config struct {
 	PersistentDaemon     bool                        `json:"-" toml:"-"`
 	NoSync               bool                        `json:"-" toml:"-"`
 	SkipInitialSync      bool                        `json:"-" toml:"-"`
+	CollectOnNoSync      bool                        `json:"-" toml:"-"`
 	ArchiveContent       ArchiveContent              `json:"archive_content" toml:"archive_content"`
 	PG                   PGConfig                    `json:"pg,omitempty" toml:"pg"`
 	DefaultPG            string                      `json:"default_pg,omitempty" toml:"default_pg"`

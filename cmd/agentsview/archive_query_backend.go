@@ -158,6 +158,7 @@ func resolveArchiveQueryTransport(
 	if policy.NoSync {
 		cfg.NoSync = false
 		cfg.SkipInitialSync = true
+		cfg.CollectOnNoSync = true
 	}
 	return ensureTransportContext(ctx, cfg, transportIntentRead, 0)
 }
