@@ -118,6 +118,7 @@ type JSONLSourceSetOptions struct {
 	// drives watch, freshness, and changed-path mapping from that single hook.
 	CompanionFiles         func(transcriptPath string) []string
 	AdditionalContentPaths func(context.Context, string) ([]string, error)
+	ContentExcluded        func(context.Context, string, func(string) bool) (bool, error)
 	// OptionalCompanion lets unreadable companions contribute a marker.
 	OptionalCompanion func(companionPath string) bool
 	// OptionalCompanionDirectories names companions whose directory entries contribute metadata.
@@ -870,6 +871,12 @@ func (s JSONLSourceSet) sourceRefFromPath(
 		displayPath,
 	)
 	var companions func(context.Context) ([]string, error)
+	var excluded func(context.Context, func(string) bool) (bool, error)
+	if s.options.ContentExcluded != nil {
+		excluded = func(ctx context.Context, matches func(string) bool) (bool, error) {
+			return s.options.ContentExcluded(ctx, path, matches)
+		}
+	}
 	if s.options.CompanionFiles != nil || s.options.AdditionalContentPaths != nil {
 		companions = func(ctx context.Context) ([]string, error) {
 			var paths []string
@@ -887,12 +894,13 @@ func (s JSONLSourceSet) sourceRefFromPath(
 		}
 	}
 	return SourceRef{
-		Provider:       s.provider,
-		ContentPaths:   companions,
-		Key:            key,
-		DisplayPath:    displayPath,
-		FingerprintKey: fingerprintKey,
-		ProjectHint:    callPathFunc(s.options.ProjectHint, root, path),
+		Provider:        s.provider,
+		ContentPaths:    companions,
+		ContentExcluded: excluded,
+		Key:             key,
+		DisplayPath:     displayPath,
+		FingerprintKey:  fingerprintKey,
+		ProjectHint:     callPathFunc(s.options.ProjectHint, root, path),
 		Opaque: JSONLSource{
 			Root:    root,
 			Path:    path,

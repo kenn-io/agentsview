@@ -50,7 +50,36 @@ func newFxProviderFactory(def AgentDef) ProviderFactory {
 			WithSessionIDFromPath(func(_, path string) string { return filepath.Base(filepath.Dir(path)) }),
 			WithProjectHint(func(_, _ string) string { return "" }),
 			WithCompanionFiles(fxCompanionFiles),
-			WithAdditionalContentPaths(fxArtifactPaths),
+			WithJSONLContentExcluded(func(ctx context.Context, path string, matches func(string) bool) (bool, error) {
+				dir := filepath.Join(filepath.Dir(path), "tool-results")
+				entries, err := os.ReadDir(dir)
+				if os.IsNotExist(err) {
+					return false, nil
+				}
+				if err != nil {
+					return false, err
+				}
+				possible := false
+				for _, entry := range entries {
+					if !entry.IsDir() && matches(filepath.Join(dir, entry.Name())) {
+						possible = true
+						break
+					}
+				}
+				if !possible {
+					return false, nil
+				}
+				paths, err := fxArtifactPaths(ctx, path)
+				if err != nil {
+					return false, err
+				}
+				for _, candidate := range paths {
+					if matches(candidate) {
+						return true, nil
+					}
+				}
+				return false, nil
+			}),
 			WithOptionalCompanion(func(path string) bool {
 				return filepath.Base(path) == "usage-v2.json" || filepath.Base(path) == "tool-results"
 			}, "tool-results"),
