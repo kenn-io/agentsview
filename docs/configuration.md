@@ -609,12 +609,12 @@ starting with `local~` and are counted as this machine's. To fix it:
    This imports the sessions still on that machine again under the new name.
    The old copies stay.
 
-1. List the old copies that now have a new one. Replace `devbox1` with the new
+1. List the old copies that now have a new one. Replace `host-a` with the new
    `host`. The `local:` path check leaves out sessions from an S3 root's
    `local/raw/` folder, which also get `local~` IDs:
 
     ```bash
-    new=devbox1; cursor=; : > sessions.jsonl
+    new=host-a; cursor=; : > sessions.jsonl
     while :; do
       page=$(agentsview session list --json --include-source --include-one-shot \
         --include-automated --include-children --limit 500 ${cursor:+--cursor "$cursor"})

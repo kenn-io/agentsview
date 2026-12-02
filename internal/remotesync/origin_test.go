@@ -29,7 +29,7 @@ func TestPrepareWarnsWhenRemoteSendsNoIdentity(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	var warnings []syncpkg.Progress
-	prepared, err := (RemoteSync{Host: "devbox", Source: HTTPSource{URL: server.URL}, DataDir: t.TempDir(), DB: database, Progress: func(p syncpkg.Progress) {
+	prepared, err := (RemoteSync{Host: "host-a", Source: HTTPSource{URL: server.URL}, DataDir: t.TempDir(), DB: database, Progress: func(p syncpkg.Progress) {
 		if p.Warning {
 			warnings = append(warnings, p)
 		}
@@ -37,7 +37,7 @@ func TestPrepareWarnsWhenRemoteSendsNoIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, prepared.Close())
 	require.Len(t, warnings, 1)
-	for _, text := range []string{`remote "devbox"`, "counted twice", `Install or upgrade AgentsView on "devbox"`, "agentsview source sync"} {
+	for _, text := range []string{`remote "host-a"`, "counted twice", `Install or upgrade AgentsView on "host-a"`, "agentsview source sync"} {
 		assert.Contains(t, warnings[0].Detail, text)
 	}
 }
