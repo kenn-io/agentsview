@@ -318,6 +318,56 @@ func TestSourceExclusionCodeBuddyCatalog(t *testing.T) {
 	assert.Equal(t, "private catalog title", *session.DisplayName)
 }
 
+func TestSourceExcludedClaudeSymlinkSidecar(t *testing.T) {
+	for _, directory := range []bool{false, true} {
+		t.Run(map[bool]string{false: "file", true: "directory"}[directory], func(t *testing.T) {
+			root := t.TempDir()
+			project := filepath.Join(root, "project")
+			sidecarDir := filepath.Join(project, "session-a", "tool-results")
+			require.NoError(t, os.MkdirAll(filepath.Dir(sidecarDir), 0o755))
+			targetDir := t.TempDir()
+			target := filepath.Join(targetDir, "secret.txt")
+			require.NoError(t, os.WriteFile(target, []byte("private tool result"), 0o600))
+			if directory {
+				if err := os.Symlink(targetDir, sidecarDir); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			} else {
+				require.NoError(t, os.MkdirAll(sidecarDir, 0o755))
+				if err := os.Symlink(target, filepath.Join(sidecarDir, "secret.txt")); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			}
+			sidecar := filepath.Join(sidecarDir, "secret.txt")
+			resultPath, err := json.Marshal(sidecar)
+			require.NoError(t, err)
+			content, err := json.Marshal("<persisted-output>\nFull output saved to: " + sidecar + "\n</persisted-output>")
+			require.NoError(t, err)
+			transcript := `{"type":"user","sessionId":"session-a","timestamp":"2024-01-01T00:00:00Z","uuid":"u1","message":{"content":"hello"}}` + "\n" +
+				`{"type":"assistant","timestamp":"2024-01-01T00:00:01Z","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"cat"}}]}}` + "\n" +
+				`{"type":"user","timestamp":"2024-01-01T00:00:02Z","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":` + string(content) + `}]},"toolUseResult":{"persistedOutputPath":` + string(resultPath) + `}}` + "\n"
+			require.NoError(t, os.WriteFile(filepath.Join(project, "session-a.jsonl"), []byte(transcript), 0o600))
+			database := openTestDB(t)
+			config := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"secret.txt"}}
+			engine := NewEngine(t.Context(), database, config)
+			t.Cleanup(engine.Close)
+			engine.SyncAll(t.Context(), nil)
+			session, err := database.GetSession(t.Context(), "session-a")
+			require.NoError(t, err)
+			assert.Nil(t, session)
+			config.ExcludeSourcePatterns = nil
+			allowed := NewEngine(t.Context(), database, config)
+			t.Cleanup(allowed.Close)
+			allowed.SyncAll(t.Context(), nil)
+			messages, err := database.GetAllMessages(t.Context(), "session-a")
+			require.NoError(t, err)
+			require.Len(t, messages, 2)
+			require.Len(t, messages[1].ToolCalls, 1)
+			assert.Contains(t, messages[1].ToolCalls[0].ResultContent, "private tool result")
+		})
+	}
+}
+
 func TestSourceExcludedClaudeLayoutSidecar(t *testing.T) {
 	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentIcodemate} {
 		t.Run(string(agent), func(t *testing.T) {

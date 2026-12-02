@@ -1182,12 +1182,9 @@ func claudeProviderCapabilities() Capabilities {
 
 // claudeReferencedSidecarExcluded reads a transcript only when a sidecar could match.
 func claudeReferencedSidecarExcluded(ctx context.Context, path string, matches func(string) bool) (bool, error) {
-	sidecars, err := claudeLayoutSidecarFiles(ctx, path)
-	if err != nil {
+	possible, err := claudeSidecarMayMatch(ctx, path, matches)
+	if err != nil || !possible {
 		return false, err
-	}
-	if !slices.ContainsFunc(sidecars, matches) {
-		return false, nil
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -1222,4 +1219,32 @@ func claudeReferencedSidecarExcluded(ctx context.Context, path string, matches f
 		}
 	}
 	return false, reader.Err()
+}
+
+// A symlink can lead to a file the parser reads, including through a directory.
+// Scan the transcript when one is present; the reference check decides whether it matches.
+func claudeSidecarMayMatch(ctx context.Context, path string, matches func(string) bool) (bool, error) {
+	for _, dir := range claudeToolResultDirs(path) {
+		possible := false
+		err := filepath.WalkDir(dir, func(candidate string, entry fs.DirEntry, err error) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err != nil {
+				return err
+			}
+			if entry.Type()&os.ModeSymlink != 0 || (!entry.IsDir() && matches(candidate)) {
+				possible = true
+				return fs.SkipAll
+			}
+			return nil
+		})
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+		if possible {
+			return true, nil
+		}
+	}
+	return false, nil
 }
