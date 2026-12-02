@@ -89,6 +89,7 @@ func prepareForegroundServeDaemon(ctx context.Context,
 		case serveReplacementRefuse:
 			releaseReplacementLock()
 			return false, noRelease, errors.New(strings.Join(serveDaemonConflictLines(decision), "\n"))
+		case serveReplacementAuto, serveReplacementExplicit:
 		}
 
 		ownsStartLock, acquiredStartLock := markDaemonStarting(ctx, cfg.DataDir)
