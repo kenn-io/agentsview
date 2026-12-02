@@ -1420,6 +1420,48 @@ func TestToolSubstringRemovalRollback(t *testing.T) {
 	require.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "needle", Sources: []string{"tool_result"}, Limit: 10}), 1)
 }
 
+func TestToolSubstringDropFailureRetries(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
+	require.NoError(t, d.SetSessionDataVersion(ctx, "s", 193))
+	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index) VALUES('s',0,'','stdout','success','needle',6,0)`)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO stats(key,value) VALUES(?,?)`, scopedUpgradePendingKey, dataVersion)
+	require.NoError(t, err)
+	conn, err := d.rawWriter().Conn(ctx)
+	require.NoError(t, err)
+	var sqlite *sqlite3.SQLiteConn
+	require.NoError(t, conn.Raw(func(raw any) error {
+		sqlite = raw.(*sqlite3.SQLiteConn)
+		sqlite.RegisterAuthorizer(func(op int, table, _, _ string) int {
+			if op == sqlite3.SQLITE_DROP_VTABLE && table == "tool_result_trigram_fts" {
+				return sqlite3.SQLITE_DENY
+			}
+			return sqlite3.SQLITE_OK
+		})
+		return nil
+	}))
+	require.NoError(t, conn.Close())
+	t.Cleanup(func() { sqlite.RegisterAuthorizer(nil) })
+	progress := 0
+	require.Error(t, d.RemoveRetiredToolSubstringIndex(ctx, func() { progress++ }))
+	assert.Equal(t, 1, progress)
+	assert.False(t, hasToolSubstringIndex(ctx, d.getReader()))
+	requireToolSubstringTables(t, d, 3)
+	pending, err := d.ScopedUpgradePending(ctx)
+	require.NoError(t, err)
+	assert.True(t, pending)
+	filter := ContentSearchFilter{Pattern: "needle", Sources: []string{"tool_result"}, Limit: 10}
+	require.Len(t, substringHits(t, d, filter), 1)
+	sqlite.RegisterAuthorizer(nil)
+	require.NoError(t, d.RemoveRetiredToolSubstringIndex(ctx, func() { progress++ }))
+	assert.Equal(t, 2, progress)
+	requireToolSubstringRetired(t, d)
+	requireToolSubstringTables(t, d, 0)
+	assert.Len(t, substringHits(t, d, filter), 1)
+}
+
 func TestToolSubstringUpgradePreparationRetry(t *testing.T) {
 	ctx := t.Context()
 	d := testDB(t)
@@ -1488,7 +1530,9 @@ func TestToolSubstringUpgradeUnaffectedSessions(t *testing.T) {
 		return advanceDataVersion(ctx, tx, 194)
 	}))
 	assert.True(t, hasToolSubstringIndex(ctx, d.getReader()))
-	require.NoError(t, d.RemoveRetiredToolSubstringIndex(ctx, nil))
+	progress := 0
+	require.NoError(t, d.RemoveRetiredToolSubstringIndex(ctx, func() { progress++ }))
+	assert.Zero(t, progress)
 	assert.True(t, hasToolSubstringIndex(ctx, d.getReader()))
 	require.NoError(t, d.CompleteScopedUpgrade(ctx))
 	assert.True(t, hasToolSubstringIndex(ctx, d.getReader()))
