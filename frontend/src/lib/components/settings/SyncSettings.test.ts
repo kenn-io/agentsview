@@ -114,7 +114,7 @@ describe("SyncSettings", () => {
 
     const alerts = document.body.querySelectorAll('[role="alert"]');
     expect(alerts).toHaveLength(1);
-    const alert = alerts[0];
+    const alert = alerts.item(0);
     expect(alert?.textContent).toBe("sync_interval must not be negative");
     expect(group("While open").parentElement?.contains(alert)).toBe(true);
   });
