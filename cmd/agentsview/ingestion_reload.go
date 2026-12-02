@@ -660,15 +660,13 @@ func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) er
 		if ctx.Err() != nil {
 			// The engine may still hold a sync lock. Keep shutdown responsible
 			// for retirement without making a canceled save wait for that lock.
-			d.applying.Add(1)
-			go func() {
-				defer d.applying.Done()
+			d.applying.Go(func() {
 				old.stop()
 				if oldLive != nil {
 					oldLive.stop()
 				}
-			}()
-			return nil
+			})
+			return nil //nolint:nilerr // The saved settings already took effect.
 		}
 		old.stop()
 	}

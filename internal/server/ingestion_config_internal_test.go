@@ -147,7 +147,7 @@ func TestProviderOnlySaveDoesNotWaitForSync(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		releaseOnce.Do(func() { close(release) })
 		<-result
-		t.Fatal("provider-only save waited for a sync")
+		require.FailNow(t, "provider-only save waited for a sync")
 	}
 	go func() {
 		_, err := s.humaUpdateSettings(t.Context(), &settingsInput{Body: settingsUpdateRequest{DisabledAgents: &disabled}})
@@ -159,7 +159,7 @@ func TestProviderOnlySaveDoesNotWaitForSync(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		releaseOnce.Do(func() { close(release) })
 		<-result
-		t.Fatal("second provider-only save waited for a sync")
+		require.FailNow(t, "second provider-only save waited for a sync")
 	}
 	releaseOnce.Do(func() { close(release) })
 	<-reloaded

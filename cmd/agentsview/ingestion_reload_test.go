@@ -724,7 +724,7 @@ func TestReloadProvidersAppliesAfterRunningSync(t *testing.T) {
 	case err := <-result:
 		require.NoError(t, err)
 	case <-time.After(2 * time.Second):
-		t.Fatal("provider reload waited for a sync")
+		require.FailNow(t, "provider reload waited for a sync")
 	}
 	require.NotEmpty(t, f.engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
 	releaseOnce()
@@ -795,7 +795,7 @@ func TestCanceledIntervalReloadRetainsWatcherWork(t *testing.T) {
 	case err := <-result:
 		require.NoError(t, err)
 	case <-time.After(2 * time.Second):
-		t.Fatal("canceled reload remained blocked on watcher work")
+		require.FailNow(t, "canceled reload remained blocked on watcher work")
 	}
 	assert.Equal(t, next.SyncInterval, ingestion.Config().SyncInterval)
 	_, err := ingestion.Reload(t.Context())
