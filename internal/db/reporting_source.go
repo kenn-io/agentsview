@@ -34,6 +34,7 @@ type reportingExportSource struct {
 	activityEvents      []activity.ActivityEvent
 	usageSessions       []activity.SessionMeta
 	usageCandidates     []activityReportUsageCandidate
+	reportedUsageDays   map[time.Time]map[string]time.Time
 	usageContextIDs     map[string]bool
 	usageContextKeys    map[string]bool
 	standaloneUsage     []activity.UsageRow
@@ -383,6 +384,27 @@ func (db *DB) loadReportingExportSource(
 	source.activityEvents = events
 	source.usageSessions = usageSessions
 	source.usageCandidates = usageCandidates
+	reported := make(map[string]bool)
+	for _, candidate := range usageCandidates {
+		if candidate.scan.costSource == CopilotReportedCostSource && candidate.scan.cost.Valid {
+			reported[candidate.scan.sessionID] = true
+		}
+	}
+	source.reportedUsageDays = make(map[time.Time]map[string]time.Time)
+	for _, candidate := range usageCandidates {
+		id := candidate.scan.sessionID
+		if !reported[id] || !candidate.validTS {
+			continue
+		}
+		day := candidate.ts.UTC().Truncate(24 * time.Hour)
+		if source.reportedUsageDays[day] == nil {
+			source.reportedUsageDays[day] = make(map[string]time.Time)
+		}
+		first, ok := source.reportedUsageDays[day][id]
+		if !ok || candidate.ts.Before(first) {
+			source.reportedUsageDays[day][id] = candidate.ts
+		}
+	}
 	source.standaloneUsage = standaloneUsage
 	source.pricing = pricing
 	source.createdAt = createdAt
@@ -423,25 +445,17 @@ func (src reportingExportSource) forDate(
 
 	lowerBound := PaddedUTCBound(date.Format(time.RFC3339), -14)
 	upperBound := PaddedUTCBound(end.Format(time.RFC3339), 14)
-	reported := make(map[string]bool)
-	inDay := make(map[string]bool)
-	for _, candidate := range src.usageCandidates {
-		if candidate.scan.costSource == CopilotReportedCostSource && candidate.scan.cost.Valid {
-			reported[candidate.scan.sessionID] = true
-		}
-		if candidate.validTS && !candidate.ts.Before(date) && candidate.ts.Before(end) {
-			inDay[candidate.scan.sessionID] = true
-		}
-	}
+	reported := src.reportedUsageDays[date]
 	hasReportedDay := false
-	for id := range reported {
-		if inDay[id] {
+	for _, first := range reported {
+		if first.Before(end) {
 			hasReportedDay = true
 			break
 		}
 	}
 	usageCandidates := filterReportingRows(src.usageCandidates, func(candidate *activityReportUsageCandidate) bool {
-		return (reported[candidate.scan.sessionID] && inDay[candidate.scan.sessionID]) || (hasReportedDay && src.usageContextIDs[candidate.scan.sessionID]) || (candidate.scan.ts >= lowerBound && candidate.scan.ts <= upperBound)
+		first, ok := reported[candidate.scan.sessionID]
+		return (ok && first.Before(end)) || (hasReportedDay && src.usageContextIDs[candidate.scan.sessionID]) || (candidate.scan.ts >= lowerBound && candidate.scan.ts <= upperBound)
 	})
 	usageIDs := make(map[string]struct{}, len(usageCandidates))
 	for i := range usageCandidates {

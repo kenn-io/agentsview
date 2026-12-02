@@ -1558,3 +1558,38 @@ func TestReportingExportReportedCostSharedUsageKey(t *testing.T) {
 		assert.Equal(t, digest[0], digests[i*40])
 	}
 }
+
+func TestReportingExportTwoReportedSessionsShareUsage(t *testing.T) {
+	d := testDB(t)
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := start.AddDate(0, 0, 1)
+	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "model-a", InputPerMTok: money.MustParseDollars("1")}}))
+	for i, id := range []string{"session-a", "session-b"} {
+		insertSession(t, d, id, "project-"+id, func(s *Session) {
+			s.Agent = "copilot"
+			s.StartedAt = Ptr(start.Format(time.RFC3339))
+			s.EndedAt = Ptr(end.Add(2 * time.Hour).Format(time.RFC3339))
+		})
+		insertMessages(t, d, Message{SessionID: id, Ordinal: 0, Role: "assistant", Content: "usage", Timestamp: start.Add(time.Hour + time.Duration(i)*time.Minute).Format(time.RFC3339), Model: "model-a", SourceUUID: "shared", TokenUsage: []byte(`{"input_tokens":1000000}`)})
+		cost := money.MustParseDollars([]string{"40", "20"}[i])
+		require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), id, []UsageEvent{{Source: "shutdown", DedupKey: "total", Model: "model-a", InputTokens: 1_000_000, Cost: &cost, CostSource: CopilotReportedCostSource, CostStatus: "exact", OccurredAt: end.Add(time.Hour + time.Duration(i)*time.Minute).Format(time.RFC3339)}}))
+	}
+	daily, err := d.GetDailyUsage(t.Context(), UsageFilter{From: start.Format("2006-01-02"), To: end.Format("2006-01-02"), Timezone: "UTC"})
+	require.NoError(t, err)
+	require.Len(t, daily.Daily, 2)
+	var total money.Money
+	for i, date := range []time.Time{start, end} {
+		day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: end.AddDate(0, 0, 2)})
+		require.NoError(t, err)
+		var dayCost money.Money
+		var tokens int64
+		for _, hour := range day.Hours {
+			dayCost = money.MustAdd(dayCost, hour.Usage.Totals.Cost)
+			tokens += hour.Usage.Totals.InputTokens
+		}
+		assert.Equal(t, daily.Daily[i].TotalCost, dayCost)
+		assert.Equal(t, int64(daily.Daily[i].InputTokens), tokens)
+		total = money.MustAdd(total, dayCost)
+	}
+	assert.Equal(t, money.MustParseDollars("60"), total)
+}
