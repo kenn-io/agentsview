@@ -359,6 +359,7 @@ syncing while idle, set `sync_idle_after` to `"0"` and restart the server.
 | `[[remote_hosts]]`                  | Remote machines synced by a bare `agentsview source sync` — see [CLI Reference](/docs/commands/#agentsview-sync)                                                                                                                                                                                                                                                                                                                                                                 |
 | `[agents.claude-ai]`                | Organizations Claude.ai Sync imports — see [Choose which organizations Sync imports](/docs/chat-import/#choose-which-organizations-sync-imports) |
 | `[[session_sources]]`               | Additional filesystem session roots with per-root machine keys — see [Filesystem Session Sync](/docs/filesystem-sync/)                                                                                                                                                                                                                                                                                                                                                           |
+| `[[worktree_mappings]]`             | Local project rules declared in config.toml — see [Worktree Project Mappings](#declare-rules-in-configtoml)                                                                                                                                                                                                                                                                                                                                                                      |
 | `[automated]`                       | Custom automated-session patterns — see [Automated Session Detection](#automated-session-detection)                                                                                                                                                                                                                                                                                                                                                                              |
 | `[custom_model_pricing]`            | Per-model price overrides for usage reports — see [Custom Model Pricing](/docs/token-usage/#custom-model-pricing)                                                                                                                                                                                                                                                                                                                                                                |
 | `[model_aliases]`                   | Model names mapped to display groups. See [Model aliases](/docs/token-usage/#model-aliases).                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -2061,18 +2062,86 @@ project's observed session folders:
     path segment under the prefix when it is named `<repo>.worktrees`, so a path
     such as `/code/agentsview.worktrees/feature/frontend` resolves to project
     `agentsview`.
+- The `pattern` layout derives the project from the folders below the prefix,
+    so one rule covers every repository that follows a naming convention. The
+    pattern is a folder path relative to the prefix. `{repo}` marks the text
+    that names the project and must appear exactly once. `*` matches one or more
+    characters within a single folder, so `**` is rejected. Within the folder
+    that holds `{repo}`, use `*` on only one side of it. Every other character
+    matches itself.
+    A session matches when the folders at the start of its `cwd` below the prefix
+    match the pattern; folders deeper inside the worktree do not matter.
+
+    | Layout on disk                    | Prefix  | Pattern                     | Example `cwd`                         | Project      |
+    | --------------------------------- | ------- | --------------------------- | ------------------------------------- | ------------ |
+    | Sibling worktrees                 | `/code` | `{repo}.*`                  | `/code/sample-app.feat-x/src`         | `sample_app` |
+    | Root folder with a folder per repo| `/wt`   | `{repo}/*`                  | `/wt/sample-app/feat-x`               | `sample_app` |
+    | Worktrees inside the repository   | `/code` | `{repo}/.claude/worktrees/*`| `/code/sample-app/.claude/worktrees/x`| `sample_app` |
+
+    `{repo}` takes the shortest text that lets the rest of the folder match, so
+    `{repo}.*` splits `sample-app.v1.2` at the first dot. Pick a pattern with a
+    separator your repository names do not contain. The `repo_dot_worktrees`
+    layout is the same as the pattern `{repo}.worktrees/*`.
 - Rules created from the **Data** mapping editor record the mislabeled project
     they replaced as the rule's **original label**. That value is informational
     and set once; to revert a reclassification manually, edit the rule's target
     back to that original label and apply again.
-- Disabling or deleting a rule does not rewrite sessions on its own. Sessions
-    whose source files still exist return to parser-derived names on a later
-    reparse or full resync, while orphaned sessions keep their stored
-    classification.
+- Disabling or deleting a rule does not rewrite sessions on its own. If no
+    other rule or session assignment applies, a later reparse or full resync can
+    restore automatic project names. A full resync can recover a name from a
+    reliable project identity snapshot or repository evidence in the archive
+    even when the source file is missing. Without usable evidence, a session
+    with a missing source keeps its stored project.
 - Excluded, trashed, and skipped session files are left alone.
 
-Mappings change only the session's `project` field, and the rest of the session
-record stays intact through the bulk-resync rebuild-and-copy path.
+Mappings change the session's project without rewriting its transcript.
+
+#### Declare rules in config.toml
+
+Add `[[worktree_mappings]]` entries to keep local rules in configuration. This
+works even when the ingest host can read the transcripts but cannot see their
+checkouts, for example in a container running `agentsview pg push --watch`.
+Set `path_prefix` to the path as recorded in the session's working directory;
+it does not have to exist on the ingest host.
+
+```toml
+[[worktree_mappings]]
+path_prefix = "/home/user/code/sample-app/.claude/worktrees"
+project = "sample-app"
+
+[[worktree_mappings]]
+path_prefix = "/home/user/code"
+pattern = "{repo}.*"
+```
+
+- `path_prefix` is required. `~/` expands to the home directory of the process
+  loading the config, which in a container is usually not the home directory
+  the agent recorded, so write the recorded path in full there. You can declare
+  each normalized prefix only once.
+- `layout` defaults to `explicit`, which requires `project`. A rule with a
+  `pattern` and no `layout` uses the `pattern` layout. Leave `project` unset or
+  empty for `pattern` and `repo_dot_worktrees`.
+- Config rules are enabled and apply to the machine key the archive records
+  for its local installation, which local sessions carry. Sessions from
+  `remote_hosts` or from a `[[session_sources]]` root with its own `machine`
+  keep only their archive rules. Until AgentsView first records a local
+  installation, commands leave the repository name repair pending rather than
+  run it without the config rules.
+- The longest matching prefix wins. An enabled archive rule owns its exact
+  prefix and replaces any config rule at that prefix. Per-session project
+  assignments take precedence over both.
+- The **Rules** view on the Data page lists config rules beside stored rules,
+  marked `config.toml`, with their governed-session counts. They are read-only
+  there and in the settings API, so edit them in the file. PostgreSQL and
+  ClickHouse receive the resulting session project names; their rule tables
+  contain only published archive rules.
+
+Restart a running daemon or push watcher after editing the file. Incremental
+sync applies the rules to sessions it writes. To apply current rules to
+already-imported sessions without reparsing, select the machine and click
+**Apply** on the Data page, even if there are no stored rules. After removing or
+narrowing a rule, run `agentsview sync --full` to recover automatic project
+names as described above.
 
 ## Automated Session Detection
 

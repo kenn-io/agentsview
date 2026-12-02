@@ -9,5 +9,6 @@ export interface WorktreeReclassificationApplyRequest {
   mapping_token: string;
   original_project?: string;
   path_prefix: string;
+  pattern?: string;
   project: string;
 }

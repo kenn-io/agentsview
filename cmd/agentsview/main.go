@@ -1944,29 +1944,21 @@ func openDBWithProgress(ctx context.Context, cfg config.Config, progress db.Open
 	return openDBWithOpener(ctx, cfg, db.OpenWithProgress, progress)
 }
 
-func openDBWithOpener(ctx context.Context, cfg config.Config, open func(context.Context, string, config.ArchiveContent, db.OpenProgressFunc) (*db.DB, error), progress db.OpenProgressFunc) (*db.DB, error) {
+func openDBWithOpener(
+	ctx context.Context, cfg config.Config,
+	open func(context.Context, string, config.ArchiveContent, db.OpenProgressFunc, ...db.OpenOption) (*db.DB, error),
+	progress db.OpenProgressFunc,
+) (*db.DB, error) {
 	if err := clearUsageOnlyVectors(ctx, cfg); err != nil {
 		return nil, err
 	}
 	applyClassifierConfig(cfg)
-	database, err := open(ctx, cfg.DBPath, cfg.ArchiveContent, progress)
+	database, err := open(ctx, cfg.DBPath, cfg.ArchiveContent, progress, localArchiveOpenOptions(cfg)...)
 	if err != nil {
 		return nil, err
 	}
 	database.SetToolResultImages(cfg.ToolResultImages)
 	database.SetAssetsDir(filepath.Join(cfg.DataDir, "assets"))
-	if cfg.InstallationID != "" {
-		unowned, err := database.EnsureInstallationIdentity(ctx, cfg.InstallationID)
-		if err != nil {
-			database.Close()
-			return nil, fmt.Errorf("adopting installation identity: %w", err)
-		}
-		if len(unowned) > 0 {
-			log.Printf("archive has sessions under machine keys %q with no recorded local owner; "+
-				"they stay separate until you run `agentsview db adopt-machine` with the keys you own",
-				unowned)
-		}
-	}
 	if cfg.InstallationID != "" && cfg.LocalMachineName != "" {
 		if err := database.SetSyncState(ctx, db.MachineLabelKeyPrefix+cfg.InstallationID, cfg.LocalMachineName); err != nil {
 			database.Close()
@@ -1975,6 +1967,34 @@ func openDBWithOpener(ctx context.Context, cfg config.Config, open func(context.
 	}
 	applyCustomPricing(database, cfg)
 	return database, nil
+}
+
+// localArchiveOpenOptions adopts the archive's recorded local owner and binds
+// config.toml worktree rules to that owner's machine key before startup
+// repairs repository project names.
+func localArchiveOpenOptions(cfg config.Config) []db.OpenOption {
+	options := []db.OpenOption{db.WithConfiguredWorktreeMappings(cfg.WorktreeMappings)}
+	if cfg.InstallationID == "" {
+		return options
+	}
+	return append(options, db.WithArchiveOwnership(adoptLocalInstallation(cfg)))
+}
+
+// adoptLocalInstallation records this installation as the archive's local
+// owner on a writable open.
+func adoptLocalInstallation(cfg config.Config) func(context.Context, *db.DB) error {
+	return func(ctx context.Context, database *db.DB) error {
+		unowned, err := database.EnsureInstallationIdentity(ctx, cfg.InstallationID)
+		if err != nil {
+			return fmt.Errorf("adopting installation identity: %w", err)
+		}
+		if len(unowned) > 0 {
+			log.Printf("archive has sessions under machine keys %q with no recorded local owner; "+
+				"they stay separate until you run `agentsview db adopt-machine` with the keys you own",
+				unowned)
+		}
+		return nil
+	}
 }
 
 func openReadOnlyDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
@@ -1992,6 +2012,10 @@ func openReadOnlyDBWithScopedUpgrade(ctx context.Context, cfg config.Config, all
 		return nil, schemaUpgradeHint(err)
 	}
 	database.SetArchiveContent(cfg.ArchiveContent)
+	if err := database.BindConfiguredWorktreeMappings(ctx, cfg.WorktreeMappings); err != nil {
+		database.Close()
+		return nil, err
+	}
 	if database.NeedsResync() {
 		if !allowScoped || !database.ScopedUpgradeReadable() {
 			database.Close()
