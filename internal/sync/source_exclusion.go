@@ -79,6 +79,40 @@ func (e *Engine) CheckSessionSourceExcluded(ctx context.Context, sessionID strin
 	return e.checkSourceExcludedContent(ctx, file)
 }
 
+// CheckPathSourceExcluded checks a local path and the inputs of its sources.
+func (e *Engine) CheckPathSourceExcluded(ctx context.Context, path string) (bool, error) {
+	if len(e.excludeSourcePatterns) == 0 || !filepath.IsAbs(path) {
+		return false, nil
+	}
+	for agent, roots := range e.sources().agentDirs {
+		for _, root := range roots {
+			if samePathOrDescendant(path, root) && e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: agent, Path: path}) {
+				return true, nil
+			}
+		}
+	}
+	plan, err := e.PlanChangedPathsContext(e.parsePolicyContext(ctx), []string{path})
+	if err != nil || len(plan.Files) == 0 || len(plan.FallbackProviders) > 0 {
+		return false, err
+	}
+	for _, file := range plan.Files {
+		excluded, err := e.checkSourceExcludedCheap(ctx, file)
+		if err != nil {
+			return false, err
+		}
+		if !excluded {
+			excluded, err = e.checkSourceExcludedContent(ctx, file)
+			if err != nil {
+				return false, err
+			}
+		}
+		if !excluded {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 func (e *Engine) checkSourceExcludedCheap(ctx context.Context, file parser.DiscoveredFile) (bool, error) {
 	if len(e.excludeSourcePatterns) == 0 {
 		return false, nil

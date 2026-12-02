@@ -671,6 +671,15 @@ func (b *directBackend) Sync(
 			return nil, sync.ErrSourceExcluded
 		}
 	}
+	if in.Path != "" {
+		excluded, err := b.engine.CheckPathSourceExcluded(ctx, in.Path)
+		if err != nil {
+			return nil, err
+		}
+		if excluded {
+			return nil, sync.ErrSourceExcluded
+		}
+	}
 
 	path := in.Path
 	if path == "" {

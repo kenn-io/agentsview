@@ -1752,19 +1752,22 @@ func TestHumaSyncSessionLocalNoSyncUsesOnDemandEngine(t *testing.T) {
 
 func TestHumaSyncSessionReportsExcludedSource(t *testing.T) {
 	f := newSyncRouteFixture(t)
-	f.writeClaudeSession(t, "proj/session.jsonl", "archived")
+	path := f.writeClaudeSession(t, "proj/session.jsonl", "archived")
 	config := syncpkg.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {f.claudeDir}}, Machine: "local"}
 	allowed := syncpkg.NewEngine(t.Context(), f.db, config)
 	t.Cleanup(allowed.Close)
 	allowed.SyncAll(t.Context(), nil)
-	config.ExcludeSourcePatterns = []string{"session.jsonl"}
+	config.ExcludeSourcePatterns = []string{"*.jsonl"}
 	excluded := syncpkg.NewEngine(t.Context(), f.db, config)
 	t.Cleanup(excluded.Close)
 	f.srv.engine = excluded
 	f.srv.sessions = service.NewDirectBackend(f.db, excluded)
-	w := serveJSON(t, f.handler, http.MethodPost, "/api/v1/sessions/sync", service.SyncInput{ID: "session"})
-	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
-	assert.Contains(t, w.Body.String(), "Session excluded by a sync rule")
+	fresh := f.writeClaudeSession(t, "proj/fresh.jsonl", "new")
+	for _, input := range []service.SyncInput{{ID: "session"}, {Path: path}, {Path: fresh}} {
+		w := serveJSON(t, f.handler, http.MethodPost, "/api/v1/sessions/sync", input)
+		assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+		assert.Contains(t, w.Body.String(), "Session excluded by a sync rule")
+	}
 }
 
 func TestHumaSyncSessionRouteIsNotWriteTimeoutWrapped(t *testing.T) {
