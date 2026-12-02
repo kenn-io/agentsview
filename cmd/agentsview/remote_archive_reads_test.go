@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -129,9 +130,9 @@ func isolateAgentHomes(t *testing.T, dir string) {
 func TestRemoteReportTargetPrecedence(t *testing.T) {
 	seedScopedConfigArchive(t)
 	isolateAgentHomes(t, t.TempDir())
-	var requests int
+	var requests atomic.Int64
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests++
+		requests.Add(1)
 		assert.Equal(t, "/api/v1/usage/summary", r.URL.Path)
 		fmt.Fprint(w, `{"daily":[],"totals":{"inputTokens":37}}`)
 	}))
@@ -140,7 +141,7 @@ func TestRemoteReportTargetPrecedence(t *testing.T) {
 	const bypassed = "note: this command reads the local archive; the configured remote is not used"
 	_, stderr, err := runScopedConfigCLI(t, env, "usage", "statusline", "--local", "--offline", "--json")
 	require.NoError(t, err, stderr)
-	assert.Zero(t, requests)
+	assert.Zero(t, requests.Load())
 	assert.NotContains(t, stderr, bypassed)
 	for _, args := range [][]string{
 		{"usage", "statusline", "--offline", "--json"},
@@ -149,18 +150,18 @@ func TestRemoteReportTargetPrecedence(t *testing.T) {
 	} {
 		stdout, stderr, err := runScopedConfigCLI(t, env, args...)
 		require.NoError(t, err, stderr)
-		assert.Zero(t, requests)
+		assert.Zero(t, requests.Load())
 		assert.Contains(t, stderr, bypassed, args)
 		assert.NotContains(t, stdout, bypassed, args)
 	}
 	_, stderr, err = runScopedConfigCLI(t, env, "usage", "statusline", "--server", hub.URL, "--offline", "--json")
 	require.NoError(t, err, stderr)
-	assert.Equal(t, 1, requests)
+	assert.Equal(t, int64(1), requests.Load())
 	assert.NotContains(t, stderr, bypassed)
 	_, stderr, err = runScopedConfigCLI(t, env, "stats", "--pg")
 	require.Error(t, err)
 	assert.Contains(t, stderr, "not available from PostgreSQL")
-	assert.Equal(t, 1, requests)
+	assert.Equal(t, int64(1), requests.Load())
 }
 
 func TestRemoteReportFailureDoesNotFallBack(t *testing.T) {
