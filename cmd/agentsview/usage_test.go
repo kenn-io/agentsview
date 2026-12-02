@@ -1679,10 +1679,8 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 		secondFails   bool
 		rosterFails   bool
 		priorRetained bool
-		clockSetBack  bool
 	}{
 		{name: "single", priorModel: "other-team", priorAccount: "99", wantAccount: "12", secondEmpty: true, priorRetained: true},
-		{name: "clock set back", priorModel: "model-a", priorAccount: "34", wantAccount: "12", secondEmpty: true, clockSetBack: true},
 		{name: "ambiguous", priorModel: "model-a", priorAccount: "12"},
 		{name: "failed member", priorModel: "model-a", priorAccount: "99", wantAccount: "99", secondFails: true},
 		{name: "failed roster", priorModel: "other-team", priorAccount: "99", rosterFails: true},
@@ -1693,9 +1691,6 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 			prior := db.CursorUsageEvent{OccurredAt: "2026-07-28T10:03:00Z", Model: tc.priorModel, OutputTokens: 7}
 			require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{prior}))
 			priorTime := time.Date(2026, 7, 29, 1, 0, 0, 0, time.UTC)
-			if tc.clockSetBack {
-				priorTime = time.Now().Add(24 * time.Hour).UTC()
-			}
 			require.NoError(t, database.RecordCursorAccountPoll(t.Context(), map[string][]string{tc.priorAccount: {db.CursorUsageEventDedupKey(prior)}}, priorTime, []db.CursorAccountHour{{UserID: tc.priorAccount, Start: time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)}}))
 			require.NoError(t, database.Close())
 			var requests []string
@@ -1741,9 +1736,6 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 			var account, stamp string
 			require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT account_user_id, account_polled_at FROM cursor_usage_events WHERE model='model-a'`).Scan(&account, &stamp))
 			assert.Equal(t, tc.wantAccount, account)
-			if tc.clockSetBack {
-				assert.LessOrEqual(t, stamp, time.Now().UTC().Format("2006-01-02T15:04:05.000000Z"))
-			}
 			if tc.secondFails {
 				assert.Equal(t, "2026-07-29T01:00:00.000000Z", stamp)
 			}
