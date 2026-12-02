@@ -26,8 +26,7 @@ func TestSetAsideDefersVectorsAcrossPushPaths(t *testing.T) {
 	s.vectorSource = source
 	_, err := s.Push(t.Context(), false, nil)
 	require.NoError(t, err)
-	_, err = pg.ExecContext(t.Context(), `CREATE FUNCTION refuse_held() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id = 'held' THEN RAISE EXCEPTION 'refused'; END IF; RETURN NEW; END $$; CREATE TRIGGER refuse_held BEFORE INSERT OR UPDATE ON sessions FOR EACH ROW EXECUTE FUNCTION refuse_held()`)
-	require.NoError(t, err)
+	installRefusal(t, pg, "NEW.id = 'held'")
 	name := "changed"
 	require.NoError(t, local.RefreshSessionName(t.Context(), "held", &name))
 	source.hashes["held"] = "new"
@@ -48,7 +47,7 @@ func TestSetAsideDefersVectorsAcrossPushPaths(t *testing.T) {
 	require.Equal(t, 1, result.SessionsPushed)
 	require.Contains(t, result.Vectors.DeferredSessionIDs, "held")
 
-	_, err = pg.ExecContext(t.Context(), `DROP TRIGGER refuse_held ON sessions`)
+	_, err = pg.ExecContext(t.Context(), `DROP TRIGGER refuse_session ON sessions`)
 	require.NoError(t, err)
 	name = "retried"
 	require.NoError(t, local.RefreshSessionName(t.Context(), "held", &name))

@@ -4,9 +4,13 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
+	"math/rand"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -18,7 +22,7 @@ func TestFilteredResetClearsSetAsideBeforeAbort(t *testing.T) {
 	scope := pushSyncStateScope("", s.projects, nil)
 	s.syncState = newScopedSyncStateStore(handoffSyncState{f.local}, scope, false)
 	s.syncStateTarget = scope
-	installRefusal(t, f, "NEW.id = 'mid'")
+	installRefusal(t, f.pg, "NEW.id = 'mid'")
 	pushUntilSetAside(t, s, 1)
 	watermark, err := f.local.GetSyncState(t.Context(), "last_push_at:"+scope)
 	require.NoError(t, err)
@@ -54,7 +58,7 @@ func TestDeletedAfterProjectMoveWithSetAside(t *testing.T) {
 	before, err := f.local.GetSyncState(t.Context(), "last_push_at:"+scope)
 	require.NoError(t, err)
 	require.NotEmpty(t, before)
-	installRefusal(t, f, "NEW.id IN ('mid', 'old')")
+	installRefusal(t, f.pg, "NEW.id IN ('mid', 'old')")
 	name := "changed"
 	for _, id := range []string{"mid", "old"} {
 		require.NoError(t, f.local.RefreshSessionName(t.Context(), id, &name))
@@ -89,6 +93,208 @@ func TestDeletedAfterProjectMoveWithSetAside(t *testing.T) {
 	require.ElementsMatch(t, []string{"old"}, f.sessionIDs(t))
 }
 
+func TestTransientRefusalDoesNotStartDeletionCleanup(t *testing.T) {
+	f := newResumeFixture(t)
+	s := f.sync()
+	_, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	require.NoError(t, f.local.DeleteSession(t.Context(), "old"))
+	name := "changed"
+	require.NoError(t, f.local.RefreshSessionName(t.Context(), "mid", &name))
+	installRefusal(t, f.pg, "NEW.id = 'mid'")
+	result, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, result.Errors)
+	_, err = f.pg.ExecContext(t.Context(), `DROP TRIGGER refuse_session ON sessions`)
+	require.NoError(t, err)
+	result, err = s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	require.Zero(t, result.Errors)
+	require.Contains(t, f.sessionIDs(t), "old")
+}
+
+func TestInterruptedPushDoesNotPersistRefusalCount(t *testing.T) {
+	f := newResumeFixture(t)
+	s := f.sync()
+	s.pushBatchSize = 0
+	_, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	name := "changed"
+	require.NoError(t, f.local.RefreshSessionName(t.Context(), "mid", &name))
+	installRefusal(t, f.pg, "NEW.id = 'mid' AND NEW.display_name IS DISTINCT FROM OLD.display_name")
+
+	for range setAsideLimit {
+		ctx, cancel := context.WithCancel(t.Context())
+		s.afterPushBatch = cancel
+		_, err := s.Push(ctx, false, nil)
+		cancel()
+		s.afterPushBatch = nil
+		require.ErrorIs(t, err, context.Canceled)
+
+		entries, err := readSetAsideSessions(t.Context(), f.local)
+		require.NoError(t, err)
+		require.NotContains(t, entries, "mid",
+			"an interrupted push must leave refusal counts unchanged")
+	}
+}
+
+func TestPGExcludedSessionClearsSetAsideStatus(t *testing.T) {
+	f := newResumeFixture(t)
+	s := f.sync()
+	_, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	installRefusal(t, f.pg, "NEW.id = 'mid'")
+	name := "changed"
+	require.NoError(t, f.local.RefreshSessionName(t.Context(), "mid", &name))
+	pushUntilSetAside(t, s, 1)
+
+	entries, err := readSetAsideSessions(t.Context(), f.local)
+	require.NoError(t, err)
+	require.Contains(t, entries, "mid")
+	_, err = f.pg.ExecContext(t.Context(), `INSERT INTO excluded_sessions (id) VALUES ('mid')`)
+	require.NoError(t, err)
+	name = "changed again"
+	require.NoError(t, f.local.RefreshSessionName(t.Context(), "mid", &name))
+	result, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	require.Zero(t, result.Errors)
+	entries, err = readSetAsideSessions(t.Context(), f.local)
+	require.NoError(t, err)
+	require.NotContains(t, entries, "mid")
+}
+
+func TestOwnershipConflictClearsSetAsideStatus(t *testing.T) {
+	f := newResumeFixture(t)
+	s := f.sync()
+	_, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	installRefusal(t, f.pg, "NEW.id = 'mid'")
+	name := "changed"
+	require.NoError(t, f.local.RefreshSessionName(t.Context(), "mid", &name))
+	pushUntilSetAside(t, s, 1)
+	_, err = f.pg.ExecContext(t.Context(), `DROP TRIGGER refuse_session ON sessions; UPDATE sessions SET machine = 'other-machine', owner_marker = 'other-owner' WHERE id = 'mid'`)
+	require.NoError(t, err)
+
+	result, err := s.Push(t.Context(), true, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, result.SkippedConflicts)
+	entries, err := readSetAsideSessions(t.Context(), f.local)
+	require.NoError(t, err)
+	require.NotContains(t, entries, "mid")
+}
+
+func TestPushSetsAsideSessionWithLongIndexedWorkingDirectory(t *testing.T) {
+	t.Parallel()
+	f := newResumeFixture(t)
+	s := f.sync()
+	_, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+	path := make([]byte, 6000)
+	random := rand.New(rand.NewSource(1))
+	for i := range path {
+		if i == 0 {
+			path[i] = '/'
+		} else if i%60 == 0 {
+			path[i] = '/'
+		} else {
+			path[i] = alphabet[random.Intn(len(alphabet))]
+		}
+	}
+	require.NoError(t, f.local.UpsertSession(t.Context(), db.Session{
+		ID: "long-cwd", Project: "proj", Machine: "machine", Agent: "claude",
+		Cwd: string(path),
+	}))
+	sess, err := f.local.GetSession(t.Context(), "long-cwd")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	marker, err := s.pushMarkerID(t.Context())
+	require.NoError(t, err)
+	tx, err := f.pg.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	pushErr := s.pushSession(t.Context(), tx, *sess, marker, nil)
+	var pgErr *pgconn.PgError
+	require.Error(t, pushErr)
+	require.True(t, errors.As(pushErr, &pgErr))
+	require.Equal(t, "54000", pgErr.Code)
+	require.Equal(t, "sessions", pgErr.TableName)
+	require.Equal(t, "idx_sessions_cwd", pgErr.ConstraintName)
+	require.NoError(t, tx.Rollback())
+	pushUntilSetAside(t, s, 1)
+	entries, err := readSetAsideSessions(t.Context(), f.local)
+	require.NoError(t, err)
+	require.Equal(t, setAsideLimit, entries["long-cwd"].Failures)
+	require.Contains(t, entries["long-cwd"].LastError, "SQLSTATE 54000")
+}
+
+func TestSharedConstraintRefusalDoesNotSetAsideSessions(t *testing.T) {
+	t.Parallel()
+	f := newResumeFixture(t)
+	s := f.sync()
+	_, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	name := "changed"
+	for _, id := range []string{"old", "mid", "new"} {
+		require.NoError(t, f.local.RefreshSessionName(t.Context(), id, &name))
+	}
+	_, err = f.pg.ExecContext(t.Context(), `ALTER TABLE sessions ADD CONSTRAINT shared_refusal CHECK (false) NOT VALID`)
+	require.NoError(t, err)
+	for range setAsideLimit {
+		result, err := s.Push(t.Context(), false, nil)
+		require.NoError(t, err)
+		require.Equal(t, 3, result.Errors)
+		entries, err := readSetAsideSessions(t.Context(), f.local)
+		require.NoError(t, err)
+		require.Empty(t, entries)
+	}
+	_, err = f.pg.ExecContext(t.Context(), `ALTER TABLE sessions DROP CONSTRAINT shared_refusal`)
+	require.NoError(t, err)
+	result, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	require.Zero(t, result.Errors)
+	require.ElementsMatch(t, []string{"mid", "new", "old"}, f.sessionIDs(t))
+
+	name = "changed again"
+	for _, id := range []string{"old", "mid", "new"} {
+		require.NoError(t, f.local.RefreshSessionName(t.Context(), id, &name))
+	}
+	_, err = f.pg.ExecContext(t.Context(), `CREATE FUNCTION pause_all() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'replica paused' USING ERRCODE = 'P0001', TABLE = 'sessions', CONSTRAINT = 'pause_all'; END $$; CREATE TRIGGER pause_all BEFORE INSERT OR UPDATE ON sessions FOR EACH STATEMENT EXECUTE FUNCTION pause_all()`)
+	require.NoError(t, err)
+	for range setAsideLimit {
+		result, err := s.Push(t.Context(), false, nil)
+		require.NoError(t, err)
+		require.Equal(t, 3, result.Errors)
+		entries, err := readSetAsideSessions(t.Context(), f.local)
+		require.NoError(t, err)
+		require.Empty(t, entries)
+	}
+	_, err = f.pg.ExecContext(t.Context(), `DROP TRIGGER pause_all ON sessions`)
+	require.NoError(t, err)
+	result, err = s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	require.Zero(t, result.Errors)
+	require.ElementsMatch(t, []string{"mid", "new", "old"}, f.sessionIDs(t))
+}
+
+func TestSessionCheckConstraintRefusalSetsAsideSession(t *testing.T) {
+	f := newResumeFixture(t)
+	s := f.sync()
+	_, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	_, err = f.pg.ExecContext(t.Context(), `ALTER TABLE sessions ADD CONSTRAINT refuse_mid_check CHECK (id <> 'mid') NOT VALID`)
+	require.NoError(t, err)
+	name := "changed"
+	require.NoError(t, f.local.RefreshSessionName(t.Context(), "mid", &name))
+
+	pushUntilSetAside(t, s, 1)
+	entries, err := readSetAsideSessions(t.Context(), f.local)
+	require.NoError(t, err)
+	require.Equal(t, setAsideLimit, entries["mid"].Failures)
+
+	_, err = f.pg.ExecContext(t.Context(), `ALTER TABLE sessions DROP CONSTRAINT refuse_mid_check`)
+	require.NoError(t, err)
+}
+
 func TestPushSetsAsideRefusedCodexPageMigration(t *testing.T) {
 	f := newResumeFixture(t)
 	ctx := t.Context()
@@ -106,7 +312,7 @@ func TestPushSetsAsideRefusedCodexPageMigration(t *testing.T) {
 	old.RelationshipType = "continuation"
 	require.NoError(t, f.local.UpsertSession(ctx, old))
 	require.NoError(t, f.local.UpsertSession(ctx, db.Session{ID: "healthy", Agent: "claude", Project: "proj", Machine: "machine"}))
-	installRefusal(t, f, fmt.Sprintf("NEW.id = '%s'", page))
+	installRefusal(t, f.pg, fmt.Sprintf("NEW.id = '%s'", page))
 	pushUntilSetAside(t, f.sync(), 1)
 	require.Contains(t, f.sessionIDs(t), "healthy")
 	require.NoError(t, f.local.SetSyncState(ctx, transcriptRevisionBackfillStateKey, ""))
@@ -138,9 +344,9 @@ func TestNonRefusalFailureIsNotSetAside(t *testing.T) {
 	require.ElementsMatch(t, []string{"old", "mid", "new"}, f.sessionIDs(t))
 }
 
-func installRefusal(t *testing.T, f resumeFixture, condition string) {
+func installRefusal(t *testing.T, pg *sql.DB, condition string) {
 	t.Helper()
-	_, err := f.pg.ExecContext(t.Context(), fmt.Sprintf(`CREATE FUNCTION refuse_session() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF %s THEN RAISE EXCEPTION 'refused'; END IF; RETURN NEW; END $$; CREATE TRIGGER refuse_session BEFORE INSERT OR UPDATE ON sessions FOR EACH ROW EXECUTE FUNCTION refuse_session()`, condition))
+	_, err := pg.ExecContext(t.Context(), fmt.Sprintf(`CREATE FUNCTION refuse_session() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF %s THEN RAISE EXCEPTION 'refused' USING ERRCODE = '23514', TABLE = 'sessions', COLUMN = 'id', CONSTRAINT = 'refuse_session'; END IF; RETURN NEW; END $$; CREATE TRIGGER refuse_session BEFORE INSERT OR UPDATE ON sessions FOR EACH ROW EXECUTE FUNCTION refuse_session()`, condition))
 	require.NoError(t, err)
 }
 

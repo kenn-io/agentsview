@@ -163,7 +163,7 @@ func TestFullPushResumeClearsRefusalAndPublishesPendingVectors(t *testing.T) {
 	_, err := s.Push(t.Context(), false, nil)
 	require.NoError(t, err)
 
-	installRefusal(t, resumeFixture{pg: pg}, "NEW.id = 'held'")
+	installRefusal(t, pg, "NEW.id = 'held'")
 	name := "changed"
 	require.NoError(t, local.RefreshSessionName(t.Context(), "held", &name))
 	source.hashes["held"] = "new"
@@ -440,7 +440,7 @@ func pushSetsAsideRefusedSession(t *testing.T) {
 		Machine: "machine", PathPrefix: "/workspace/proj", Layout: db.WorktreeMappingLayoutExplicit, Project: "proj", Enabled: true,
 	})
 	require.NoError(t, err)
-	installRefusal(t, f, "NEW.id = 'mid'")
+	installRefusal(t, f.pg, "NEW.id = 'mid'")
 	s := f.sync()
 	for i := 0; i < 3; i++ {
 		result, err := s.Push(t.Context(), false, nil)

@@ -623,7 +623,7 @@ func (s *Sync) pushWithOptions(
 	})
 
 	if err := purgePGExcludedPushSessions(
-		ctx, s.pg, sessionByID, markerID, s.machine, legacyMarkerMachines,
+		ctx, s.pg, sessionByID, setAside, markerID, s.machine, legacyMarkerMachines,
 	); err != nil {
 		return result, err
 	}
@@ -689,7 +689,13 @@ func (s *Sync) pushWithOptions(
 	}
 	reportPrepare(prepared)
 
-	hadSetAside := len(setAside) > 0
+	hadHeldSetAside := false
+	for _, entry := range setAside {
+		if entry.Failures >= setAsideLimit {
+			hadHeldSetAside = true
+			break
+		}
+	}
 	if err := setAside.prune(ctx, s.local, s.projects, s.excludeProjects); err != nil {
 		return result, err
 	}
@@ -743,7 +749,7 @@ func (s *Sync) pushWithOptions(
 	}
 
 	if len(sessions) == 0 {
-		if result.Errors == 0 && (full || hadSetAside) {
+		if full || hadHeldSetAside {
 			if err := s.reconcilePushDeletions(ctx, full, markerID, legacyMarkerMachines, failedSessions); err != nil {
 				return result, err
 			}
@@ -841,6 +847,11 @@ func (s *Sync) pushWithOptions(
 			result.SessionsPushed += batchResult.sessions
 			result.MessagesPushed += batchResult.messages
 			result.SkippedConflicts += batchResult.skippedConflicts
+			for _, sess := range batch {
+				if _, exists := setAside[sess.ID]; exists {
+					delete(setAside, sess.ID)
+				}
+			}
 		} else {
 			// Batch failed — retry each session individually
 			// so one bad session doesn't block the rest.
@@ -857,9 +868,16 @@ func (s *Sync) pushWithOptions(
 					result.SessionsPushed += sr.sessions
 					result.MessagesPushed += sr.messages
 					result.SkippedConflicts += sr.skippedConflicts
+					if _, exists := setAside[sess.ID]; exists {
+						delete(setAside, sess.ID)
+					}
 				} else {
 					result.Errors++
-					if isSessionRefusal(sr.failure) {
+					isRefusal, refusalErr := s.isSessionRefusal(ctx, sr.failure)
+					if refusalErr != nil {
+						return result, refusalErr
+					}
+					if isRefusal {
 						setAside.recordFailure(sess.ID, sessionFingerprints[sess.ID], sr.failure, time.Now())
 					}
 					failedSessions[sess.ID] = struct{}{}
@@ -867,7 +885,9 @@ func (s *Sync) pushWithOptions(
 			}
 		}
 		for _, sess := range pushed[committedBefore:] {
-			delete(setAside, sess.ID)
+			if _, exists := setAside[sess.ID]; exists {
+				delete(setAside, sess.ID)
+			}
 			delete(failedSessions, sess.ID)
 		}
 		if err := run.recordSessions(
@@ -889,7 +909,7 @@ func (s *Sync) pushWithOptions(
 		}
 	}
 
-	if result.Errors == 0 && (full || hadSetAside) {
+	if result.Errors == 0 && (full || hadHeldSetAside) {
 		if err := s.reconcilePushDeletions(ctx, full, markerID, legacyMarkerMachines, failedSessions); err != nil {
 			return result, err
 		}
@@ -1511,7 +1531,11 @@ func (s *Sync) pushBatchAttempt(
 	defer func() { _ = tx.Rollback() }()
 	if err := s.migrateCodexPages(ctx, tx, batch, markerID, legacyMarkerMachines); err != nil {
 		_ = tx.Rollback()
-		if isSessionRefusal(err) {
+		isRefusal, refusalErr := s.isSessionRefusal(ctx, err)
+		if refusalErr != nil {
+			return batchResult{}, refusalErr
+		}
+		if isRefusal {
 			log.Printf("pgsync: migrating Codex pages: %v", err)
 			return batchResult{failure: err}, nil
 		}
@@ -2097,11 +2121,7 @@ func (s *Sync) savePushState(ctx context.Context,
 	setAside setAsideSessions,
 ) error {
 	batch := newSyncStateBatch()
-	raw, err := json.Marshal(setAside)
-	if err != nil {
-		return err
-	}
-	if err := batch.SetSyncState(ctx, setAsideStateKey, string(raw)); err != nil {
+	if err := writeSetAsideSessions(ctx, batch, setAside); err != nil {
 		return err
 	}
 	// Filtered pushes use filter-scoped sync state, so they can advance
@@ -2125,7 +2145,7 @@ func (s *Sync) savePushState(ctx context.Context,
 	if !ok {
 		return fmt.Errorf("sync state store %T cannot save push state in one transaction", state)
 	}
-	err = writer.SetSyncStatesForDatabase(ctx, s.databaseGeneration, batch.values)
+	err := writer.SetSyncStatesForDatabase(ctx, s.databaseGeneration, batch.values)
 	if errors.Is(err, db.ErrDatabaseReplaced) {
 		return errors.New("the local archive was rebuilt while this push ran. " +
 			"The next push will resend every session")
@@ -2140,15 +2160,14 @@ func pushTargetState(
 	if currentTargetFingerprint == "" {
 		return false, ""
 	}
+	if storedTargetFingerprint != "" && storedTargetFingerprint != currentTargetFingerprint {
+		return true, "PG target fingerprint changed"
+	}
 	if lastPush == "" && boundaryState == "" {
 		return false, ""
 	}
 	if storedTargetFingerprint == "" {
-		return true,
-			"local push state exists without a stored PG target fingerprint"
-	}
-	if storedTargetFingerprint != currentTargetFingerprint {
-		return true, "PG target fingerprint changed"
+		return true, "local push state exists without a stored PG target fingerprint"
 	}
 	return false, ""
 }
@@ -2304,7 +2323,7 @@ func pgExcludedSessionIDsQuery(sessions iter.Seq[db.Session], markerID, machine 
 
 func purgePGExcludedPushSessions(
 	ctx context.Context, pg *sql.DB, sessionByID map[string]db.Session,
-	markerID, machine string, legacyMarkerMachines []string,
+	setAside setAsideSessions, markerID, machine string, legacyMarkerMachines []string,
 ) error {
 	tombstoneIDsBySession := make(map[string][]string, len(sessionByID))
 	for id, sess := range sessionByID {
@@ -2338,6 +2357,7 @@ func purgePGExcludedPushSessions(
 			purgeIDs = append(purgeIDs, tombstoneIDs...)
 		}
 		delete(sessionByID, id)
+		delete(setAside, id)
 	}
 	if err := deletePGScopedExcludedSessionRows(ctx, pg, scopedIDs); err != nil {
 		return err

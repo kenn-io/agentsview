@@ -935,7 +935,7 @@ func TestPurgePGExcludedPushSessionsChecksDerivedAliases(t *testing.T) {
 	}
 
 	err := purgePGExcludedPushSessions(
-		t.Context(), pg, sessionByID, "marker", "push-machine", nil,
+		t.Context(), pg, sessionByID, make(setAsideSessions), "marker", "push-machine", nil,
 	)
 
 	require.NoError(t, err, "purgePGExcludedPushSessions")
@@ -1709,6 +1709,13 @@ func TestPushTargetState(t *testing.T) {
 		{
 			name:       "changed target resets",
 			lastPush:   "2026-03-11T12:34:56.123Z",
+			stored:     "v1:old",
+			current:    "v1:new",
+			wantReset:  true,
+			wantReason: "PG target fingerprint changed",
+		},
+		{
+			name:       "changed target resets after filtered full push cleared the watermark",
 			stored:     "v1:old",
 			current:    "v1:new",
 			wantReset:  true,

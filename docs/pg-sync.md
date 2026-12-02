@@ -309,8 +309,9 @@ whose owner is unknown, stay untouched. An interrupted push resumes before
 cleanup. Backfills can also finish while a session is set aside. Codex thread
 trash state remains available for restoring or permanently deleting its pages.
 While a session is set aside, later pushes also clean up locally deleted sessions.
-An explicit `--full` retries the set-aside session; if it still fails, that push
-reports the error and defers full-push cleanup until a later successful push.
+An explicit `--full` retries the set-aside session. If it still fails, the next
+push retries it incrementally and cleans recorded local deletions, without
+repeating the full missing-session sweep.
 
 If any sessions fail to push, AgentsView does not advance the watermark so the
 next run retries them. The exit code is 1 when any errors occur, and 0
