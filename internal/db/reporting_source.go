@@ -19,7 +19,6 @@ type reportingSourceLoadStats struct {
 	ActivityHistoryRows int
 	UsageSessions       int
 	PaddedUsageRows     int
-	ReportedCostRows    int
 	ReplySessions       int
 }
 
@@ -189,7 +188,6 @@ func (db *DB) loadReportingExportSource(
 		}
 		defer rows.Close()
 		for rows.Next() {
-			source.loadStats.ReportedCostRows++
 			var sessionID string
 			if err := rows.Scan(&sessionID); err != nil {
 				return err
@@ -322,7 +320,7 @@ func (db *DB) loadReportingExportSource(
 		}
 	}
 	if schemaVersion == export.ReportingTouchSchemaVersion {
-		candidates, err := reportingReplyCandidates(ctx, tx, allSessions, references, observations, archiveScope, source.localProjectKeys, projectKeys, append(slices.Clone(usageCandidates), complete...))
+		candidates, err := reportingReplyCandidates(ctx, tx, allSessions, references, observations, archiveScope, source.localProjectKeys, projectKeys, usageCandidates)
 		if err != nil {
 			return source, err
 		}
@@ -347,7 +345,6 @@ func (db *DB) loadReportingExportSource(
 		ActivityHistoryRows: len(events),
 		UsageSessions:       len(usageSessions),
 		PaddedUsageRows:     len(usageCandidates) + len(complete) + len(standaloneUsage),
-		ReportedCostRows:    source.loadStats.ReportedCostRows,
 		ReplySessions:       len(source.replies),
 	}
 	return source, nil

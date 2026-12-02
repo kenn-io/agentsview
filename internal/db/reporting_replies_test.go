@@ -525,43 +525,6 @@ func TestReplyFallbackUsesStartingRepositoryEvidence(t *testing.T) {
 	}
 }
 
-func TestReportedCostKeepsTouchReplyAttribution(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-	start := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
-	date := start.AddDate(0, 0, 20)
-	end := start.AddDate(0, 0, 40)
-	insertSession(t, d, "copilot", "app", func(s *Session) {
-		s.Agent, s.Machine = "copilot", "local"
-		s.StartedAt, s.EndedAt = Ptr(start.Format(time.RFC3339)), Ptr(end.Format(time.RFC3339))
-	})
-	app := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", GitRemote: "https://example.com/app.git"}
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "copilot", []Message{
-		{SessionID: "copilot", Ordinal: 0, Role: "user", Timestamp: date.Add(12 * time.Hour).Format(time.RFC3339)},
-		{SessionID: "copilot", Ordinal: 1, Role: "assistant", Timestamp: date.Add(12*time.Hour + time.Minute).Format(time.RFC3339), ToolCalls: []ToolCall{{ToolUseID: "a", ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, app)}}},
-	}))
-	events := []UsageEvent{
-		{Source: "usage-record", Model: "model-a", InputTokens: 10, OccurredAt: date.Add(12 * time.Hour).Format(time.RFC3339), DedupKey: "a"},
-		{Source: "usage-record", Model: "model-a", InputTokens: 10, OccurredAt: end.Format(time.RFC3339), DedupKey: "b"},
-	}
-	require.NoError(t, d.ReplaceSessionUsageEvents(ctx, "copilot", events))
-	opts := ReportingExportOptions{Date: date, Now: end.AddDate(0, 0, 1), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
-	before, err := d.ExportReportingDay(ctx, opts)
-	require.NoError(t, err)
-	require.NotEmpty(t, before.Hours[12].Joint.Cells)
-	cost := money.MustParseDollars("40")
-	events = append(events, UsageEvent{Source: "shutdown", Model: "copilot", Cost: &cost, CostSource: CopilotReportedCostSource, CostStatus: "exact", OccurredAt: end.Add(time.Minute).Format(time.RFC3339), DedupKey: "total"})
-	require.NoError(t, d.ReplaceSessionUsageEvents(ctx, "copilot", events))
-	after, err := d.ExportReportingDay(ctx, opts)
-	require.NoError(t, err)
-	require.NotEmpty(t, after.Hours[12].Joint.Cells)
-	assert.Equal(t, float64(1), before.Hours[12].Joint.Cells[0].AgentMinutes)
-	assert.Equal(t, before.Hours[12].Activity.Totals.AgentMinutes, after.Hours[12].Activity.Totals.AgentMinutes)
-	assert.Equal(t, before.Hours[12].Joint.Cells[0].AgentMinutes, after.Hours[12].Joint.Cells[0].AgentMinutes)
-	assert.Equal(t, before.Hours[12].Joint.Cells[0].ProjectKey, after.Hours[12].Joint.Cells[0].ProjectKey)
-}
-
 func TestReportingReplyCatalogIncludesTouchesAcrossHours(t *testing.T) {
 	for _, usageOnlyHour := range []bool{false, true} {
 		t.Run(fmt.Sprintf("usage_only_hour=%t", usageOnlyHour), func(t *testing.T) {

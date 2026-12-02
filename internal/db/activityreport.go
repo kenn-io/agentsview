@@ -446,7 +446,7 @@ func (db *DB) GetSessionUsageRows(
 		r := o.scan
 		costRow := r
 		var sessionCost *money.Money
-		if hasCopilotReportedCost(r.costSource, r.cost) {
+		if r.costSource == CopilotReportedCostSource && r.cost.Valid {
 			v := money.Money{Microdollars: r.cost.Int64}
 			sessionCost = &v
 			costRow.cost = sql.NullInt64{}
@@ -1177,10 +1177,6 @@ type activityReportUsageCandidate struct {
 	ordinal int64
 }
 
-func hasCopilotReportedCost(source string, cost sql.NullInt64) bool {
-	return source == CopilotReportedCostSource && cost.Valid
-}
-
 func activityReportClaudePeerPredicate(candidateSessions string) string {
 	return `m.claude_message_id != ''
 		AND (m.claude_message_id, m.claude_request_id) IN (
@@ -1400,7 +1396,8 @@ func materializeActivityReportUsageCandidates(
 		inputTok, outputTok, cacheCrTok, cacheRdTok, _ := dailyUsageRowTokens(candidate.scan)
 		costRow := candidate.scan
 		var sessionCost *money.Money
-		if hasCopilotReportedCost(candidate.scan.costSource, candidate.scan.cost) {
+		if candidate.scan.costSource == CopilotReportedCostSource &&
+			candidate.scan.cost.Valid {
 			v := money.Money{Microdollars: candidate.scan.cost.Int64}
 			sessionCost = &v
 			costRow.cost = sql.NullInt64{}

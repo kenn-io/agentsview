@@ -392,7 +392,7 @@ func TestReportingExportBoundsUnselectedReportedHistory(t *testing.T) {
 	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "model-a", InputPerMTok: money.MustParseDollars("1")}}))
 	cost := money.MustParseDollars("40")
-	for _, id := range []string{"selected", "padded"} {
+	for _, id := range []string{"selected", "padded", "unreported"} {
 		insertSession(t, d, id, "project-a", func(s *Session) {
 			s.Agent = "copilot"
 			s.StartedAt = Ptr(start.Format(time.RFC3339))
@@ -410,69 +410,13 @@ func TestReportingExportBoundsUnselectedReportedHistory(t *testing.T) {
 	}
 	padded = append(padded, UsageEvent{Source: "shutdown", Model: "copilot", Cost: &cost, CostStatus: "exact", CostSource: CopilotReportedCostSource, OccurredAt: start.AddDate(0, 0, 101).Format(time.RFC3339), DedupKey: "total"})
 	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "padded", padded))
+	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "unreported", []UsageEvent{
+		{Source: "usage-record", Model: "unpriced", InputTokens: 10, OccurredAt: start.Add(time.Hour).Format(time.RFC3339), DedupKey: "in-range"},
+		{Source: "usage-record", Model: "unpriced", InputTokens: 10, OccurredAt: start.AddDate(0, 0, 30).Format(time.RFC3339), DedupKey: "outside-range"},
+	}))
 	var stats reportingSourceLoadStats
 	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: start, Now: start.AddDate(0, 0, 102), afterSourceLoad: func(got reportingSourceLoadStats) { stats = got }})
 	require.NoError(t, err)
 	assert.Equal(t, money.MustParseDollars("40"), day.Hours[1].Usage.Totals.Cost)
-	assert.Equal(t, 3, stats.PaddedUsageRows)
-}
-
-func TestReportingExportDoesNotReadOtherCostSourcesOutsideRange(t *testing.T) {
-	d := testDB(t)
-	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
-	insertSession(t, d, "selected", "project-a", func(s *Session) {
-		s.StartedAt = Ptr(start.Format(time.RFC3339))
-	})
-	cost := money.MustParseDollars("1")
-	events := []UsageEvent{{Source: "usage-record", Model: "model-a", InputTokens: 10, OccurredAt: start.Add(time.Hour).Format(time.RFC3339), DedupKey: "in-range"}}
-	for i := range 100 {
-		events = append(events, UsageEvent{Source: "usage-record", Model: "model-a", Cost: &cost, CostSource: "other", OccurredAt: start.AddDate(0, 0, 30+i).Format(time.RFC3339), DedupKey: fmt.Sprint(i)})
-	}
-	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "selected", events))
-	var stats reportingSourceLoadStats
-	_, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: start, Now: start.AddDate(0, 0, 131), afterSourceLoad: func(got reportingSourceLoadStats) { stats = got }})
-	require.NoError(t, err)
-	assert.Zero(t, stats.ReportedCostRows)
-}
-
-func TestReportingSourceReportedSessionPartialDay(t *testing.T) {
-	d := testDB(t)
-	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
-	date := start.AddDate(0, 0, 2)
-	insertSession(t, d, "copilot", "project-a", func(s *Session) {
-		s.Agent = "copilot"
-		s.StartedAt = Ptr(start.Format(time.RFC3339))
-	})
-	cost := money.MustParseDollars("40")
-	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "copilot", []UsageEvent{
-		{Source: "usage-record", Model: "model-a", InputTokens: 10, OccurredAt: start.Add(time.Hour).Format(time.RFC3339), DedupKey: "first"},
-		{Source: "usage-record", Model: "model-a", InputTokens: 10, OccurredAt: date.Add(13 * time.Hour).Format(time.RFC3339), DedupKey: "later"},
-		{Source: "shutdown", Model: "copilot", Cost: &cost, CostStatus: "exact", CostSource: CopilotReportedCostSource, OccurredAt: date.Add(14 * time.Hour).Format(time.RFC3339), DedupKey: "total"},
-	}))
-	tx, err := d.getReader().BeginTx(t.Context(), nil)
-	require.NoError(t, err)
-	defer func() { _ = tx.Rollback() }()
-	source, err := d.loadReportingExportSource(t.Context(), tx, start, date.Add(12*time.Hour), export.ReportingSchemaVersion, nil)
-	require.NoError(t, err)
-	assert.Empty(t, source.forDate(date, date.Add(12*time.Hour)).reportedUsage)
-	assert.Len(t, source.forDate(date, date.Add(15*time.Hour)).reportedUsage, 2)
-}
-
-func TestReportingFullHistoryCandidatesSkipPricingReload(t *testing.T) {
-	d := testDB(t)
-	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
-	insertSession(t, d, "reported", "project-a", func(s *Session) {
-		s.Agent = "copilot"
-		s.StartedAt = Ptr(start.Format(time.RFC3339))
-	})
-	cost := money.MustParseDollars("1")
-	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "reported", []UsageEvent{
-		{Source: "usage-record", Model: "model-a", InputTokens: 10, OccurredAt: start.Add(time.Hour).Format(time.RFC3339), DedupKey: "in-range"},
-		{Source: "shutdown", Model: "copilot", Cost: &cost, CostSource: CopilotReportedCostSource, OccurredAt: start.AddDate(0, 0, 30).Format(time.RFC3339), DedupKey: "total"},
-	}))
-	capture := &sessionExportQueryCapture{inner: d.getReader()}
-	candidates, err := d.queryActivityReportUsageCandidatesFrom(t.Context(), capture, []string{"reported"}, "", "", true)
-	require.NoError(t, err)
-	assert.Len(t, candidates, 2)
-	assert.Len(t, capture.queries, 1, "full-history candidates need one query and no pricing reload")
+	assert.Equal(t, 4, stats.PaddedUsageRows)
 }

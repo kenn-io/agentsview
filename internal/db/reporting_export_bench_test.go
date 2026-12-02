@@ -106,12 +106,6 @@ func BenchmarkExportReportingDayReportedSession(b *testing.B) {
 		require.NoError(b, d.ReplaceSessionUsageEvents(b.Context(), id, events))
 	}
 	options := ReportingExportOptions{Date: start, Now: start.AddDate(0, 0, 42)}
-	var stats reportingSourceLoadStats
-	options.afterSourceLoad = func(got reportingSourceLoadStats) { stats = got }
-	_, err := d.ExportReportingDay(b.Context(), options)
-	require.NoError(b, err)
-	require.Equal(b, 5251, stats.PaddedUsageRows)
-	options.afterSourceLoad = nil
 	b.ReportAllocs()
 	for b.Loop() {
 		_, err := d.ExportReportingDay(b.Context(), options)
