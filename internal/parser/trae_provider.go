@@ -40,7 +40,7 @@ func newTraeProviderFactory(def AgentDef) ProviderFactory {
 	})
 }
 
-type traeDB struct{ path, project string }
+type traeDB struct{ path string }
 
 func traeDiscoverEach(
 	ctx context.Context, root string, yield func(multiSessionMatch) error,
@@ -95,13 +95,13 @@ func traeDBs(root string) []traeDB {
 			}
 			path := filepath.Join(workspace, entry.Name(), traeStateDBName)
 			if info, err := os.Stat(path); err == nil && !info.IsDir() {
-				dbs = append(dbs, traeDB{path, ""})
+				dbs = append(dbs, traeDB{path})
 			}
 		}
 	}
 	global := filepath.Join(filepath.Clean(root), "globalStorage", traeStateDBName)
 	if info, err := os.Stat(global); err == nil && !info.IsDir() {
-		dbs = append(dbs, traeDB{global, "unknown"})
+		dbs = append(dbs, traeDB{global})
 	}
 	sort.Slice(dbs, func(i, j int) bool { return dbs[i].path < dbs[j].path })
 	return dbs
