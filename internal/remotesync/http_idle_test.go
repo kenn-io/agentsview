@@ -3,7 +3,7 @@ package remotesync
 import (
 	"context"
 	"crypto/tls"
-	"fmt"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -22,9 +22,6 @@ import (
 )
 
 const testHTTPIdle = 400 * time.Millisecond
-
-// NewTestHTTPIdleClient lets the external integration test exercise the real client.
-func NewTestHTTPIdleClient(idle time.Duration) *http.Client { return newHTTPClient(idle) }
 
 func TestRemoteSyncSilentReleasesLocalSync(t *testing.T) {
 	remote := newMirrorTestRemote(t)
@@ -93,10 +90,17 @@ func TestRemoteSyncSilentReleasesLocalSync(t *testing.T) {
 }
 
 func TestHTTPSourceIdleTimeout(t *testing.T) {
-	for _, body := range []bool{false, true} {
-		t.Run(fmt.Sprintf("body=%t", body), func(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		body       bool
+		processing bool
+	}{{name: "headers"}, {name: "body", body: true}, {name: "silent after 102", processing: true}} {
+		t.Run(tc.name, func(t *testing.T) {
 			server := newCurrentProtocolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if body {
+				if tc.processing {
+					w.WriteHeader(http.StatusProcessing)
+				}
+				if tc.body {
 					_, _ = w.Write([]byte("part"))
 					w.(http.Flusher).Flush()
 				}
@@ -105,7 +109,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 			t.Cleanup(server.Close)
 			source := HTTPSource{URL: server.URL, Client: newHTTPClient(testHTTPIdle)} //nolint:kennlint // deadlinetest: the server stalls the response
 			var err error
-			if body {
+			if tc.body {
 				var stream *ArchiveStream
 				stream, err = source.Archive(t.Context(), ArchiveRequest{})
 				require.NoError(t, err)
@@ -115,9 +119,13 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 				_, err = source.Targets(t.Context())
 			}
 			require.Error(t, err)
-			var netErr net.Error
-			require.ErrorAs(t, err, &netErr)
-			assert.True(t, netErr.Timeout())
+			if tc.processing {
+				assert.True(t, errors.Is(err, os.ErrDeadlineExceeded))
+			} else {
+				var netErr net.Error
+				require.ErrorAs(t, err, &netErr)
+				assert.True(t, netErr.Timeout())
+			}
 			assert.Contains(t, FailureSummary(err), "HTTP remote sync failed: connection timed out")
 			assert.True(t, IsHostUnavailable(err))
 		})

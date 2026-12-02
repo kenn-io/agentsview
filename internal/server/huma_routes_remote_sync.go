@@ -85,7 +85,7 @@ func (b *remoteSyncProgressBody) Read(p []byte) (int, error) {
 	// net/http clears the deadline at EOF before starting its background read.
 	if n > 0 && err == nil {
 		_ = http.NewResponseController(b.w).SetReadDeadline(time.Now().Add(b.idle))
-		if b.interval > 0 && time.Since(b.last) >= b.interval {
+		if time.Since(b.last) >= b.interval {
 			b.w.WriteHeader(http.StatusProcessing)
 			b.last = time.Now()
 		}
@@ -95,15 +95,8 @@ func (b *remoteSyncProgressBody) Read(p []byte) (int, error) {
 
 func (s *Server) remoteSyncBody(w http.ResponseWriter, r *http.Request) io.Reader {
 	idle := s.remoteSyncBodyIdle
-	if idle <= 0 {
-		idle = 3 * time.Minute
-	}
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(idle))
-	var interval time.Duration
-	if ms, err := strconv.ParseInt(r.Header.Get(remotesync.ProgressIntervalHeader), 10, 64); err == nil && ms > 0 {
-		interval = time.Duration(max(10, min(ms, 60000))) * time.Millisecond
-	}
-	return &remoteSyncProgressBody{Reader: r.Body, w: w, idle: idle, interval: interval}
+	return &remoteSyncProgressBody{Reader: r.Body, w: w, idle: idle, interval: idle / 10, last: time.Now()}
 }
 
 func (s *Server) remoteSyncManifestHTTP(w http.ResponseWriter, r *http.Request) {

@@ -56,7 +56,8 @@ func TestRemoteSyncSlowUploadSurvivesProductionReadTimeout(t *testing.T) {
 	for _, path := range []string{"/api/v1/remote-sync/manifest", "/api/v1/remote-sync/archive"} {
 		t.Run(path, func(t *testing.T) {
 			t.Parallel()
-			_, handler, _ := newRemoteSyncServer(t)
+			srv, handler, _ := newRemoteSyncServer(t)
+			srv.remoteSyncBodyIdle = 5 * time.Second // 102 every 500ms; each 1s gap stays under idle
 			server := httptest.NewUnstartedServer(handler)
 			server.Config.ReadTimeout = defaultHTTPReadTimeout
 			server.Start()
@@ -86,8 +87,6 @@ func TestRemoteSyncSlowUploadSurvivesProductionReadTimeout(t *testing.T) {
 			}}
 			req, err := http.NewRequestWithContext(httptrace.WithClientTrace(t.Context(), trace), http.MethodPost, server.URL+path, reader)
 			require.NoError(t, err)
-			req.Header.Set("X-AgentsView-Remote-Sync-Progress-Interval", "20")
-			req.Header.Set("Accept-Encoding", "gzip")
 			req.Header.Set("Authorization", "Bearer remote-token")
 			resp, err := server.Client().Do(req)
 			require.NoError(t, err)
@@ -112,7 +111,6 @@ func TestRemoteSyncStalledUploadEndsAtIdle(t *testing.T) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/api/v1/remote-sync/archive", reader)
 	require.NoError(t, err)
 	req.Header.Set("Authorization", "Bearer remote-token")
-	req.Header.Set("X-AgentsView-Remote-Sync-Progress-Interval", "20")
 	resp, err := server.Client().Do(req)
 	require.NoError(t, err)
 	defer resp.Body.Close()

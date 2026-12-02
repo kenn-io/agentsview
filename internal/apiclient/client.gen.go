@@ -23726,8 +23726,7 @@ type PatchAPIV1RawSyncUploadsUploadIDHeaders struct {
 }
 
 type PostAPIV1RemoteSyncArchiveHeaders struct {
-	XAgentsViewRemoteSyncVersion          string  `json:"X-AgentsView-Remote-Sync-Version" validate:"required"`
-	XAgentsViewRemoteSyncProgressInterval *string `json:"X-AgentsView-Remote-Sync-Progress-Interval,omitempty"`
+	XAgentsViewRemoteSyncVersion string `json:"X-AgentsView-Remote-Sync-Version" validate:"required"`
 }
 
 func (p PostAPIV1RemoteSyncArchiveHeaders) Validate() error {
@@ -23735,8 +23734,7 @@ func (p PostAPIV1RemoteSyncArchiveHeaders) Validate() error {
 }
 
 type PostAPIV1RemoteSyncManifestHeaders struct {
-	XAgentsViewRemoteSyncVersion          string  `json:"X-AgentsView-Remote-Sync-Version" validate:"required"`
-	XAgentsViewRemoteSyncProgressInterval *string `json:"X-AgentsView-Remote-Sync-Progress-Interval,omitempty"`
+	XAgentsViewRemoteSyncVersion string `json:"X-AgentsView-Remote-Sync-Version" validate:"required"`
 }
 
 func (p PostAPIV1RemoteSyncManifestHeaders) Validate() error {

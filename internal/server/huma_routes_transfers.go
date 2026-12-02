@@ -48,7 +48,7 @@ func (s *Server) describeTransferRoutes() {
 			Responses:   map[string]*huma.Response{"200": success},
 		}
 		if route.tag == "RemoteSync" {
-			op.Parameters = []*huma.Param{{Name: remotesync.ProtocolHeader, In: "header", Required: true, Schema: &huma.Schema{Type: "string"}}, {Name: remotesync.ProgressIntervalHeader, In: "header", Schema: &huma.Schema{Type: "string"}}}
+			op.Parameters = []*huma.Param{{Name: remotesync.ProtocolHeader, In: "header", Required: true, Schema: &huma.Schema{Type: "string"}}}
 			success.Headers = map[string]*huma.Param{remotesync.ProtocolHeader: {Schema: &huma.Schema{Type: "string"}}}
 		}
 		for _, status := range []string{"400", "401", "403", "404", "405", "413", "426", "500", "501", "502", "503"} {
