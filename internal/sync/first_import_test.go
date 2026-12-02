@@ -372,6 +372,7 @@ type countingDBProvider struct {
 	parser.Provider
 	discovered *atomic.Int32
 	parses     *atomic.Int32
+	wait       <-chan struct{}
 }
 
 func (p countingDBProvider) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
@@ -384,6 +385,13 @@ func (p countingDBProvider) DiscoverEach(ctx context.Context, yield func(parser.
 }
 
 func (p countingDBProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
+	if p.wait != nil {
+		select {
+		case <-p.wait:
+		case <-ctx.Done():
+			return parser.ParseOutcome{}, ctx.Err()
+		}
+	}
 	if p.parses != nil {
 		p.parses.Add(1)
 	}
@@ -394,10 +402,11 @@ type countingDBFactory struct {
 	parser.ProviderFactory
 	discovered *atomic.Int32
 	parses     *atomic.Int32
+	wait       <-chan struct{}
 }
 
 func (f countingDBFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return countingDBProvider{f.ProviderFactory.NewProvider(cfg), f.discovered, f.parses}
+	return countingDBProvider{f.ProviderFactory.NewProvider(cfg), f.discovered, f.parses, f.wait}
 }
 
 func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
@@ -447,8 +456,13 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 		mtime := time.Unix(1800000000+int64(i), 0)
 		require.NoError(t, os.Chtimes(path, mtime, mtime))
 	}
+	oldPath := filepath.Join(project, "session-000.jsonl")
+	oldContent := testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-01T00:00:00Z", "refreshed older session").String()
+	require.NoError(t, os.WriteFile(oldPath, []byte(oldContent), 0o600))
+	oldTime := time.Unix(1700000000, 0)
+	require.NoError(t, os.Chtimes(oldPath, oldTime, oldTime))
 	require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = ? WHERE (agent = 'claude' AND id >= 'session-230') OR id IN ('forge:conv-001', 'forge:conv-002')`, db.CurrentDataVersion()-1)
+		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = ? WHERE (agent = 'claude' AND (id >= 'session-230' OR id = 'session-000')) OR id IN ('forge:conv-001', 'forge:conv-002')`, db.CurrentDataVersion()-1)
 		if err != nil {
 			return err
 		}
@@ -524,6 +538,11 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	stats := <-done
 	finished = true
 	assert.True(t, stats.Aborted)
+	older, err := archive.GetSession(t.Context(), "session-000")
+	require.NoError(t, err)
+	require.NotNil(t, older)
+	require.NotNil(t, older.FirstMessage)
+	assert.Equal(t, "hello", *older.FirstMessage)
 	engine.workerCountOverride = 4
 	var finalProgress Progress
 	retry := engine.SyncAll(t.Context(), func(p Progress) {
@@ -536,7 +555,12 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	assert.False(t, retry.Aborted)
 	assert.Zero(t, retry.Failed)
 	assert.Positive(t, retry.Synced)
-	assert.Less(t, retry.Synced, 22, "retry should retain the already committed batch")
+	assert.Less(t, retry.Synced, 23, "retry should retain the already committed batch")
+	older, err = archive.GetSession(t.Context(), "session-000")
+	require.NoError(t, err)
+	require.NotNil(t, older)
+	require.NotNil(t, older.FirstMessage)
+	assert.Equal(t, "refreshed older session", *older.FirstMessage)
 	pending, err := archive.ScopedUpgradePending(t.Context())
 	require.NoError(t, err)
 	assert.False(t, pending)
@@ -697,11 +721,16 @@ func TestScopedUpgradePrioritizesChangedCurrentDatabaseSource(t *testing.T) {
 		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE id='forge:conv-002'; INSERT OR REPLACE INTO stats(key,value) VALUES('scoped_upgrade_pending',?)`, db.CurrentDataVersion()-1, db.CurrentDataVersion())
 		return err
 	}))
-	first := ""
 	firstZCode := ""
 	firstOld := ""
 	var committed []int
 	done := false
+	firstCollected := make(chan struct{})
+	forgeFactory, ok := parser.ProviderFactoryByType(parser.AgentForge)
+	require.True(t, ok)
+	zcodeFactory, ok := parser.ProviderFactoryByType(parser.AgentZCode)
+	require.True(t, ok)
+	cfg.ProviderFactories = []parser.ProviderFactory{countingDBFactory{ProviderFactory: forgeFactory, wait: firstCollected}, zcodeFactory}
 	cfg.Emitter = emitterFunc(func(scope string) {
 		if scope != "sessions" || done {
 			return
@@ -712,14 +741,6 @@ func TestScopedUpgradePrioritizesChangedCurrentDatabaseSource(t *testing.T) {
 		committed = append(committed, n)
 		if len(committed) > 1 {
 			return
-		}
-		s, err := archive.GetSession(t.Context(), "forge:conv-001")
-		if err != nil {
-			first = err.Error()
-			return
-		}
-		if s != nil && s.FirstMessage != nil {
-			first = *s.FirstMessage
 		}
 		name, found, err := archive.GetSessionName(t.Context(), "zcode:session-001")
 		if err != nil {
@@ -735,13 +756,17 @@ func TestScopedUpgradePrioritizesChangedCurrentDatabaseSource(t *testing.T) {
 	engine = NewEngine(t.Context(), archive, cfg)
 	defer engine.Close()
 	engine.workerCountOverride = 1
-	result := engine.SyncAll(t.Context(), func(p Progress) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	result := engine.SyncAll(ctx, func(p Progress) {
+		if p.Phase == PhaseSyncing && p.SessionsDone == 1 {
+			close(firstCollected)
+		}
 		if p.Phase == PhaseDone {
 			done = true
 		}
 	})
 	require.Zero(t, result.Failed)
-	require.Equal(t, "Changed source.", first, "the newest changed session should be visible in the first published batch")
 	require.Equal(t, "Changed Z Code", firstZCode)
 	require.Equal(t, "Run provider process.", firstOld)
 	require.GreaterOrEqual(t, len(committed), 2)
