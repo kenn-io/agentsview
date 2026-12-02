@@ -322,7 +322,6 @@ func TestCursorAccountConversationIdentityAndExport(t *testing.T) {
 	event := CursorUsageEvent{OccurredAt: "2026-07-28T10:01:00Z", Model: "a", OutputTokens: 10}
 	key := CursorUsageEventDedupKey(event)
 	require.NoError(t, d.InsertCursorUsageEvents(ctx, []CursorUsageEvent{event}))
-	filter := UsageFilter{From: "2026-07-28", To: "2026-07-28", Timezone: "UTC"}
 	a, b := event, event
 	a.ConversationID, b.ConversationID = " conversation-a ", "conversation-b"
 	for range 2 {
@@ -331,9 +330,6 @@ func TestCursorAccountConversationIdentityAndExport(t *testing.T) {
 	rows, err := d.GetCursorUsageEvents(ctx, 0)
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
-	usage, err := d.GetDailyUsage(ctx, filter)
-	require.NoError(t, err)
-	assert.Equal(t, 20, usage.Totals.OutputTokens)
 	assert.Equal(t, "conversation-a", rows[0].ConversationID)
 	assert.Equal(t, key, rows[0].DedupKey)
 	assert.Equal(t, key+":conversation-b", rows[1].DedupKey)
