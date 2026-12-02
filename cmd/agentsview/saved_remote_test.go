@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -60,6 +61,9 @@ func TestRemoteReadRejectsUnsafeURL(t *testing.T) {
 }
 
 func TestRemoteReadCredential(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("secret-file permission policy is not available on Windows")
+	}
 	dir := newAgentDataDir(t)
 	require.NoError(t, os.Chmod(dir, 0700))
 	token := filepath.Join(dir, "token")
