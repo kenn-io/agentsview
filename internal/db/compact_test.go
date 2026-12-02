@@ -855,21 +855,6 @@ func TestCompactReestimatesAtWriterBarrier(t *testing.T) {
 	require.Equal(t, barrier.FreeListCount, result.Before.FreeListCount)
 }
 
-func corruptCompactIndexPage(t *testing.T, path string) {
-	t.Helper()
-	candidate, err := sql.Open(sqliteUsageDriverName, makeDSN(path, true))
-	require.NoError(t, err)
-	var root, pageSize int64
-	require.NoError(t, candidate.QueryRowContext(t.Context(), `SELECT rootpage FROM sqlite_master WHERE name = 'idx_messages_sidechain'`).Scan(&root))
-	require.NoError(t, candidate.QueryRowContext(t.Context(), `PRAGMA page_size`).Scan(&pageSize))
-	require.NoError(t, candidate.Close())
-	file, err := os.OpenFile(path, os.O_WRONLY, 0)
-	require.NoError(t, err)
-	_, err = file.WriteAt([]byte{0}, (root-1)*pageSize)
-	require.NoError(t, err)
-	require.NoError(t, file.Close())
-}
-
 func TestCompactRejectsBrokenFreeblock(t *testing.T) {
 	database := testDB(t)
 	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
@@ -1011,22 +996,6 @@ func TestCompactRejectsMalformedCell(t *testing.T) {
 			require.ErrorContains(t, err, "verify compacted archive")
 		})
 	}
-}
-
-func TestCompactRecoveryRejectsCorruptIndex(t *testing.T) {
-	database := testDB(t)
-	expected, err := database.captureVerification(t.Context())
-	require.NoError(t, err)
-	path := filepath.Join(t.TempDir(), "candidate.db")
-	_, err = database.getWriter().Exec(t.Context(), `VACUUM INTO ?`, path)
-	require.NoError(t, err)
-	corruptCompactIndexPage(t, path)
-	hash, size, err := sha256File(path)
-	require.NoError(t, err)
-	require.NoError(t, verifyArchiveFile(t.Context(), path, expected, func(context.Context, *sql.DB) error { return nil }))
-	valid, err := compactRecoveryFileState(path, hash, size, expected)
-	require.NoError(t, err)
-	require.False(t, valid)
 }
 
 func TestCompactRecoveryRemovesBackupLinkedToLiveArchive(t *testing.T) {

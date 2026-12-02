@@ -1222,8 +1222,7 @@ is paused and reports elapsed time every 15 seconds.
 
 Where the filesystem supports hard links, the backup and the installed archive
 are links instead of copies, which shortens the pause; otherwise the command
-copies and verifies them. Checks of the compacted database confirm its version,
-schema, core tables, and checksum, and run SQLite's quick integrity check.
+copies and verifies them.
 
 If compaction fails or is interrupted partway through, the archive stays safe.
 A recovery manifest named `compact-recovery.json` beside the database records

@@ -623,7 +623,7 @@ func (db *DB) buildCompactCandidate(ctx context.Context, op *compactOperation, e
 	// Hashing first leaves the candidate's pages cached for the integrity check.
 	op.report("checking", 0, 0)
 	stop = op.watchCompactProgress("checking", 0, func() int64 { return 0 })
-	err = verifyArchiveFile(ctx, op.candidatePath, verification, verifyQuickCheck)
+	err = verifyArchiveFile(ctx, op.candidatePath, verification)
 	stop()
 	if err != nil {
 		return fmt.Errorf("verify compacted archive: %w", err)
@@ -1445,7 +1445,7 @@ func recoverPreparedCompact(
 		// installed candidate to WAL mode. Content verification decides;
 		// row counts could not have moved while the write barrier held.
 		if err := verifyArchiveFile(
-			context.Background(), databasePath, expected, verifyQuickCheck,
+			context.Background(), databasePath, expected,
 		); err == nil {
 			return finishCompactRecovery(databasePath, manifestPath, manifest)
 		}
@@ -1541,27 +1541,25 @@ func compactRecoveryFileState(
 	if hash != expectedHash || size != expectedBytes {
 		return false, nil
 	}
-	if err := verifyArchiveFile(context.Background(), path, expected, verifyQuickCheck); err != nil {
+	if err := verifyArchiveFile(context.Background(), path, expected); err != nil {
 		return false, nil //nolint:nilerr // A candidate that fails integrity verification is ineligible for recovery.
 	}
 	return true, nil
 }
 
-func verifyArchiveFile(
-	ctx context.Context, path string, expected archiveVerification, check func(context.Context, *sql.DB) error,
-) error {
+func verifyArchiveFile(ctx context.Context, path string, expected archiveVerification) error {
 	conn, err := sql.Open(sqliteUsageDriverName, makeDSN(path, true))
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	if err := check(ctx, conn); err != nil {
-		return err
-	}
 	return verifyArchiveConn(ctx, conn, expected)
 }
 
 func verifyArchiveConn(ctx context.Context, conn *sql.DB, expected archiveVerification) error {
+	if err := verifyQuickCheck(ctx, conn); err != nil {
+		return err
+	}
 	userVersion, err := pragmaInt64DB(ctx, conn, "user_version")
 	if err != nil {
 		return err
