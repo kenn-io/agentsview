@@ -237,6 +237,17 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				return err == nil && !stale && strings.Contains(status, `"startup_pending":false`) &&
 					strings.Contains(status, `"writes_paused":false`)
 			}, 30*time.Second, 100*time.Millisecond)
+			if tc.scoped {
+				require.Eventually(t, func() bool {
+					conn, err := sql.Open("sqlite3", cfg.DBPath)
+					if err != nil {
+						return false
+					}
+					defer conn.Close()
+					var state string
+					return conn.QueryRowContext(t.Context(), "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state) == nil && state == "1:ready"
+				}, 30*time.Second, 100*time.Millisecond)
+			}
 			require.Contains(t, restartGet(t, base+"/api/v1/sessions/sidebar-index?limit=500"), "before-worker")
 			contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
 			require.Contains(t, contents, sessionID)

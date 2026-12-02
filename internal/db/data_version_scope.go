@@ -214,7 +214,10 @@ func (db *DB) CompleteScopedUpgrade(ctx context.Context) error {
 		return err
 	}
 	if pending {
-		db.toolSubstringRepairPending.Store(true)
+		db.queueToolIndexRepair()
+		if db.deferToolIndex {
+			return nil
+		}
 		db.scopedRepairOwed.Store(true)
 	}
 	if !db.scopedRepairOwed.Load() {

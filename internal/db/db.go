@@ -1049,6 +1049,8 @@ type DB struct {
 	messageFTSRepairPending    atomic.Bool
 	searchIndexRepairPending   atomic.Bool
 	toolSubstringRepairPending atomic.Bool
+	deferToolIndex             bool
+	searchRepairQueued         chan struct{}
 	prLinksBackfillPending     atomic.Bool
 	// scopedRepairOwed is set once a scoped upgrade clears its marker and
 	// stays set until the repair it started finishes.
@@ -1630,7 +1632,7 @@ func OpenWithProgress(
 func OpenDaemonWithProgress(
 	ctx context.Context, path string, policy config.ArchiveContent, progress OpenProgressFunc, opts ...OpenOption,
 ) (*DB, error) {
-	return open(ctx, path, openOptions{backgroundMaintenance: true, deferMessageFTSRepair: true, deferPRLinksBackfill: true}, policy, progress, opts...)
+	return open(ctx, path, openOptions{backgroundMaintenance: true, deferMessageFTSRepair: true, deferToolIndex: true, deferPRLinksBackfill: true}, policy, progress, opts...)
 }
 
 // OpenIsolated opens an archive without starting long-running database
@@ -1751,9 +1753,15 @@ type openOptions struct {
 	backgroundMaintenance        bool
 	deferRepositoryProjectRepair bool
 	deferMessageFTSRepair        bool
+	deferToolIndex               bool
 	deferPRLinksBackfill         bool
 	configuredWorktreeRules      []worktree.Rule
 	adoptArchiveOwnership        func(context.Context, *DB) error
+}
+
+// WithDeferredToolIndex leaves tool index building to a background owner.
+func WithDeferredToolIndex() OpenOption {
+	return func(options *openOptions) { options.deferToolIndex = true }
 }
 
 func open(
@@ -1871,7 +1879,7 @@ func open(
 		}
 	}
 
-	if err := d.prepareToolIndexLocked(ctx, progress, options.deferMessageFTSRepair); err != nil {
+	if err := d.prepareToolIndexLocked(ctx, progress, options.deferToolIndex); err != nil {
 		return closeOnError(fmt.Errorf("preparing tool search index: %w", err))
 	}
 	if err := ctx.Err(); err != nil {
@@ -1902,8 +1910,24 @@ func (db *DB) prepareToolIndexLocked(ctx context.Context, progress OpenProgressF
 			}
 		}
 	}
-	db.toolSubstringRepairPending.Store(true)
+	db.queueToolIndexRepair()
 	return nil
+}
+
+func (db *DB) queueToolIndexRepair() {
+	db.toolSubstringRepairPending.Store(true)
+	select {
+	case db.searchRepairQueued <- struct{}{}:
+	default:
+	}
+}
+
+// SearchRepairQueued signals that background search repair has work.
+func (db *DB) SearchRepairQueued() <-chan struct{} { return db.searchRepairQueued }
+
+// QueueToolIndexRepair discovers tool index work left by a worker.
+func (db *DB) QueueToolIndexRepair(ctx context.Context) error {
+	return db.prepareToolIndexLocked(ctx, nil, true)
 }
 
 const projectIdentityRevisionSchemaSQL = `
@@ -5634,9 +5658,11 @@ func openAndInit(
 
 	db := &DB{
 		path: path, usageCache: newUsageCacheManager(path),
-		usageKept:         newDailyUsageMemo(),
-		activityKept:      newActivityKeptMemo(),
-		sessionStatsFacts: newSessionStatsFactsMemo(),
+		deferToolIndex:     options.deferToolIndex,
+		searchRepairQueued: make(chan struct{}, 1),
+		usageKept:          newDailyUsageMemo(),
+		activityKept:       newActivityKeptMemo(),
+		sessionStatsFacts:  newSessionStatsFactsMemo(),
 	}
 	reader := db.openReader(path)
 	db.usageCache.attachArchive(db)

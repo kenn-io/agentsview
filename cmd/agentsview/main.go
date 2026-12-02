@@ -860,7 +860,14 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	repairDone := make(chan struct{})
 	go func() {
 		defer close(repairDone)
-		repairMessageFTS(ctx, idleTracker, database.RepairMessageFTS)
+		for {
+			repairMessageFTS(ctx, idleTracker, database.RepairMessageFTS)
+			select {
+			case <-ctx.Done():
+				return
+			case <-database.SearchRepairQueued():
+			}
+		}
 	}()
 	defer func() { requestRestart(nil); <-repairDone }()
 	prLinksDone := make(chan struct{})
@@ -1945,13 +1952,14 @@ func openDBWithProgress(ctx context.Context, cfg config.Config, progress db.Open
 func openDBWithOpener(
 	ctx context.Context, cfg config.Config,
 	open func(context.Context, string, config.ArchiveContent, db.OpenProgressFunc, ...db.OpenOption) (*db.DB, error),
-	progress db.OpenProgressFunc,
+	progress db.OpenProgressFunc, opts ...db.OpenOption,
 ) (*db.DB, error) {
 	if err := clearUsageOnlyVectors(ctx, cfg); err != nil {
 		return nil, err
 	}
 	applyClassifierConfig(cfg)
-	database, err := open(ctx, cfg.DBPath, cfg.ArchiveContent, progress, localArchiveOpenOptions(cfg)...)
+	options := append(localArchiveOpenOptions(cfg), opts...)
+	database, err := open(ctx, cfg.DBPath, cfg.ArchiveContent, progress, options...)
 	if err != nil {
 		return nil, err
 	}

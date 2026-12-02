@@ -1507,7 +1507,9 @@ it reruns once and scans.
 The first writable open builds missing message indexes for an existing archive.
 Daemon startup defers the tool index build and scans tool text until its
 separate ready marker is written. A pending scoped reparse also defers the
-build; searches scan until the reparse finishes and the index is built.
+build; searches scan until the reparse finishes and the index is built. After a
+worker completes the reparse, the daemon builds the index between syncs. Workers
+leave an incomplete tool index for the daemon to build.
 
 The build yields the writer between batches. A batch holds at most 1,024 rows, 1
 MiB of rows under 8 KiB, and 64 MiB of rows of 8 KiB and larger. SQLite indexes

@@ -1439,3 +1439,35 @@ func TestToolSubstringUpgradeRepairRetriesAfterInterruptedSync(t *testing.T) {
 	assert.True(t, hasToolSubstringIndex(ctx, d.getReader()))
 	assert.False(t, d.SearchRepairPending())
 }
+
+func TestToolSubstringDeferredUpgradeResumesBatch(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d := testDBAtPath(t, path, "source")
+	seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "running"}})
+	seedToolSubstringRows(t, d, "needle input", "needle result", "needle event")
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if err := writeUserVersion(ctx, tx, 193); err != nil {
+			return err
+		}
+		return advanceDataVersion(ctx, tx, 194)
+	}))
+	require.NoError(t, d.Close())
+	d, err := OpenWithProgress(ctx, path, config.ArchiveContentFull, nil, WithDeferredToolIndex())
+	require.NoError(t, err)
+	require.NoError(t, d.CompleteScopedUpgrade(ctx))
+	done, err := buildToolSubstringBatch(ctx, d.getWriter(), newToolSubstringBuilder())
+	require.NoError(t, err)
+	require.False(t, done)
+	var cursor string
+	require.NoError(t, d.getReader().QueryRow(ctx, "SELECT value FROM stats WHERE key=?", toolSubstringStateKey).Scan(&cursor))
+	require.NoError(t, d.Close())
+	d, err = OpenWithProgress(ctx, path, config.ArchiveContentFull, nil, WithDeferredToolIndex())
+	require.NoError(t, err)
+	defer d.Close()
+	var resumed string
+	require.NoError(t, d.getReader().QueryRow(ctx, "SELECT value FROM stats WHERE key=?", toolSubstringStateKey).Scan(&resumed))
+	assert.Equal(t, cursor, resumed)
+	require.NoError(t, d.RepairMessageFTS(ctx))
+	assert.True(t, hasToolSubstringIndex(ctx, d.getReader()))
+}
