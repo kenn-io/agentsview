@@ -792,19 +792,6 @@ describe("SyncStore.checkForUpdate", () => {
   });
 });
 
-describe("SyncStore.loadStatus", () => {
-  it("updates remote host state from status polls", async () => {
-    const host = { host: "alpha", last_sync: "", last_error: "timeout" };
-    api.getSyncStatus.mockResolvedValue({ last_sync: "", stats: MOCK_STATS, remote_hosts: [host] });
-    await sync.loadStatus();
-    expect(sync.remoteHosts).toEqual([host]);
-    api.getSyncStatus.mockResolvedValue({ last_sync: "", stats: MOCK_STATS, remote_hosts: [] });
-    await sync.loadStatus();
-    expect(sync.remoteHosts).toEqual([]);
-  });
-
-});
-
 describe("SyncStore.remoteUnreachable", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -820,6 +807,7 @@ describe("SyncStore.remoteUnreachable", () => {
 
 
   it("hydrates freshness and writer pause independently", async () => {
+    const host = { host: "alpha", last_sync: "", last_error: "timeout" };
     sync.serverVersion = {
       api_version: 31,
       build_date: "",
@@ -838,21 +826,25 @@ describe("SyncStore.remoteUnreachable", () => {
       stats: MOCK_STATS,
       upgrade_pending: true,
       writes_paused: true,
+      remote_hosts: [host],
     });
 
     await sync.loadStatus();
     expect(sync.upgradePending).toBe(true);
     expect(sync.writesPaused).toBe(true);
+    expect(sync.remoteHosts).toEqual([host]);
 
     vi.mocked(api.getSyncStatus).mockResolvedValue({
       last_sync: "",
       stats: MOCK_STATS,
       upgrade_pending: true,
       writes_paused: false,
+      remote_hosts: [],
     });
     await sync.loadStatus();
     expect(sync.upgradePending).toBe(true);
     expect(sync.writesPaused).toBe(false);
+    expect(sync.remoteHosts).toEqual([]);
   });
 
   it("flags unreachable when a remote load fails", async () => {

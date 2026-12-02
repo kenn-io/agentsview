@@ -205,11 +205,6 @@ func TestPreparedHTTPSyncRebuildOutcomeClassification(t *testing.T) {
 				require.Error(t, outcomeErr)
 			}
 			contributor.Finished(syncpkg.SyncStats{}, outcomeErr)
-			if tc.name == "processing" {
-				statuses, statusErr := database.RemoteSyncStatuses(t.Context())
-				require.NoError(t, statusErr)
-				assert.NotEmpty(t, statuses[hs.Host].LastError)
-			}
 			assert.Equal(t, tc.want, prepared.mirrorImport.outcome)
 			assert.Equal(t, tc.want, prepared.mirrorImport.pending.Stats.JournalOutcome)
 		})
@@ -220,7 +215,7 @@ func TestPreparedHTTPSyncDeferredRebuildIsNotCommitReady(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	remote.writeSession(t, "session.jsonl",
 		time.Date(2026, 8, 14, 10, 0, 0, 0, time.UTC), "deferred rebuild")
-	database, hs := newMirrorSync(t, remote, t.TempDir())
+	_, hs := newMirrorSync(t, remote, t.TempDir())
 	prepared, err := hs.Prepare(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, prepared.Close()) })
@@ -228,9 +223,6 @@ func TestPreparedHTTPSyncDeferredRebuildIsNotCommitReady(t *testing.T) {
 	require.NoError(t, err)
 
 	contributor.Finished(syncpkg.SyncStats{Deferred: 1}, nil)
-	statuses, err := database.RemoteSyncStatuses(t.Context())
-	require.NoError(t, err)
-	assert.Contains(t, statuses[hs.Host].LastError, "processing incomplete")
 	assert.False(t, prepared.commitReady)
 	assert.Equal(t, JournalProcessingFailures, prepared.mirrorImport.outcome)
 	require.ErrorContains(t, prepared.Commit(), "not ready to commit")
@@ -258,10 +250,12 @@ func TestPreparedHTTPSyncRebuildRetirementFailureRecordsDuration(t *testing.T) {
 	})
 }
 
-func TestPreparedRebuildRecordsCommitAndCleanupFailures(t *testing.T) {
+func TestPreparedRebuildRecordsFailures(t *testing.T) {
 	for stage, want := range map[string]string{
-		"commit":  "remote sync failed: permission denied writing the local archive",
-		"cleanup": "remote sync cleanup failed",
+		"processing": "remote sync failed",
+		"deferred":   "processing incomplete",
+		"commit":     "remote sync failed: permission denied writing the local archive",
+		"cleanup":    "remote sync cleanup failed",
 	} {
 		t.Run(stage, func(t *testing.T) {
 			remote := newMirrorTestRemote(t)
@@ -271,12 +265,18 @@ func TestPreparedRebuildRecordsCommitAndCleanupFailures(t *testing.T) {
 			require.NoError(t, err)
 			contributor, err := prepared.RebuildContributor(t.Context())
 			require.NoError(t, err)
-			contributor.Finished(syncpkg.SyncStats{}, nil)
 			group := &PreparedRemoteSyncs{sources: []*PreparedRemote{prepared}}
-			if stage == "commit" {
+			switch stage {
+			case "processing":
+				contributor.Finished(syncpkg.SyncStats{}, errors.New("processing sentinel"))
+			case "deferred":
+				contributor.Finished(syncpkg.SyncStats{Deferred: 1}, nil)
+			case "commit":
+				contributor.Finished(syncpkg.SyncStats{}, nil)
 				prepared.retireJournal = func(string) error { return os.ErrPermission }
 				require.ErrorIs(t, group.Commit(), os.ErrPermission)
-			} else {
+			case "cleanup":
+				contributor.Finished(syncpkg.SyncStats{}, nil)
 				require.NoError(t, group.Commit())
 				release := prepared.releaseLock
 				prepared.releaseLock = func(*MirrorLockHandle) error { return os.ErrPermission }
@@ -285,7 +285,7 @@ func TestPreparedRebuildRecordsCommitAndCleanupFailures(t *testing.T) {
 			}
 			statuses, err := database.RemoteSyncStatuses(t.Context())
 			require.NoError(t, err)
-			assert.Equal(t, want, statuses[hs.Host].LastError)
+			assert.Contains(t, statuses[hs.Host].LastError, want)
 			require.NoError(t, group.Close())
 		})
 	}

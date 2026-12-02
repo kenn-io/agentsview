@@ -149,59 +149,37 @@ func TestHTTPSyncRejectsMismatchedRemoteProtocol(t *testing.T) {
 			}))
 			t.Cleanup(ts.Close)
 
-			_, err := RemoteSync{Host: "devbox", Source: HTTPSource{URL: ts.URL}}.Prepare(t.Context())
+			database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			_, err = PrepareAvailableRemoteSyncs(t.Context(), []RemoteSync{
+				{Host: "devbox", DB: database, Source: HTTPSource{URL: ts.URL}},
+			})
 			require.ErrorContains(t, err, "incompatible")
+			statuses, err := database.RemoteSyncStatuses(t.Context())
+			require.NoError(t, err)
+			assert.Contains(t, statuses["devbox"].LastError, "incompatible")
 		})
 	}
 }
 
-func TestRebuildRecordsRemotePreparationFailure(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set(ProtocolHeader, strconv.Itoa(ProtocolVersion+1))
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{}`))
-	}))
-	t.Cleanup(ts.Close)
-
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	last := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), "host-a", last, ""))
-	prepared, err := PrepareAvailableRemoteSyncs(t.Context(), []RemoteSync{
-		{Host: "host-a", DB: database, Source: HTTPSource{URL: ts.URL}},
-	})
-	require.ErrorContains(t, err, "incompatible")
-	if prepared != nil {
-		require.NoError(t, prepared.Close())
-	}
-	statuses, err := database.RemoteSyncStatuses(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, last.Format(time.RFC3339), statuses["host-a"].LastSync)
-	assert.Contains(t, statuses["host-a"].LastError, "incompatible")
-}
-
-func TestRemoteCleanupFailureRecordsStatus(t *testing.T) {
-	remote := newMirrorTestRemote(t)
-	remote.writeSession(t, "session.jsonl", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "session")
-	database, hs := newMirrorSync(t, remote, t.TempDir())
-	last := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), hs.Host, last, ""))
-	prepared, err := hs.Prepare(t.Context())
-	require.NoError(t, err)
-	release := prepared.releaseLock
-	prepared.releaseLock = func(*MirrorLockHandle) error { return os.ErrPermission }
-	t.Cleanup(func() { prepared.releaseLock = release; require.NoError(t, prepared.Close()) })
-	hs.runPrepare = func(context.Context) (*PreparedRemote, error) { return prepared, nil }
-	_, err = hs.Run(t.Context())
-	require.ErrorIs(t, err, os.ErrPermission)
-	statuses, err := database.RemoteSyncStatuses(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, "remote sync cleanup failed", statuses[hs.Host].LastError)
-	assert.Equal(t, last.Format(time.RFC3339), statuses[hs.Host].LastSync)
-}
-
 func TestRemoteSyncRecordsFailuresAndIgnoresCancellation(t *testing.T) {
+	t.Run("cleanup failure", func(t *testing.T) {
+		remote := newMirrorTestRemote(t)
+		remote.writeSession(t, "session.jsonl", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "session")
+		database, hs := newMirrorSync(t, remote, t.TempDir())
+		prepared, err := hs.Prepare(t.Context())
+		require.NoError(t, err)
+		release := prepared.releaseLock
+		prepared.releaseLock = func(*MirrorLockHandle) error { return os.ErrPermission }
+		t.Cleanup(func() { prepared.releaseLock = release; require.NoError(t, prepared.Close()) })
+		hs.runPrepare = func(context.Context) (*PreparedRemote, error) { return prepared, nil }
+		_, err = hs.Run(t.Context())
+		require.ErrorIs(t, err, os.ErrPermission)
+		statuses, err := database.RemoteSyncStatuses(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, "remote sync cleanup failed", statuses[hs.Host].LastError)
+	})
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })

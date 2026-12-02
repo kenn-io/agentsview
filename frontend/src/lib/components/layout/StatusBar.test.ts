@@ -65,7 +65,7 @@ describe("StatusBar", () => {
     ];
     const component = mount(StatusBar, { target: document.body });
     await tick();
-    expect(document.querySelector(".sync-error:not(.remote-sync-error)")?.textContent?.trim()).toBe(
+    expect(document.querySelector('.sync-error[role="alert"]')?.textContent?.trim()).toBe(
       "Sync failed",
     );
     const lines = [...document.querySelectorAll(".remote-sync-error")];
