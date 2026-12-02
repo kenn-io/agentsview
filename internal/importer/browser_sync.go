@@ -341,9 +341,8 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 			return nil
 		}
 		if result.Session.ID == "" {
-			// The chat has nothing to import yet. Unless a reply is still being
-			// written and the list time is readable, record freshness so it is not
-			// fetched again until the list shows a change.
+			// The chat has nothing to import yet. Record freshness only when no
+			// reply is being written and the list time is readable.
 			s.stats.record(id, importSkipped, nil)
 			if pending || chat.noListTime {
 				return nil
