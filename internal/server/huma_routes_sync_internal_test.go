@@ -2535,27 +2535,34 @@ func TestPrepareRemoteHostsRejectsHTTPHostWithoutToken(t *testing.T) {
 }
 
 func TestSyncRemotesReturnsIdentityWarning(t *testing.T) {
-	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		remotesync.SetProtocolHeader(w.Header())
-		switch r.URL.Path {
-		case "/api/v1/remote-sync/targets":
-			_, _ = w.Write([]byte(`{}`))
-		case "/api/v1/remote-sync/manifest":
-			_, _ = w.Write([]byte(`{"files":[]}`))
-		default:
-			http.NotFound(w, r)
-		}
+	f := newSyncRouteFixture(t, withRemoteHosts(config.RemoteHost{
+		Host: "host-a", URL: "https://host-a.example.test", Token: "token",
 	}))
-	t.Cleanup(remote.Close)
-	f := newSyncRouteFixture(t, withRemoteHosts(config.RemoteHost{Host: "host-a", URL: remote.URL, Token: "token"}))
-	w := postRemoteSync(t, f.handler, []config.RemoteHost{{Host: "host-a"}})
+	stubPrepareHTTPRebuild(t, func(
+		_ context.Context, syncs []remotesync.RemoteSync,
+	) (preparedHTTPRebuild, error) {
+		require.Len(t, syncs, 1)
+		require.NotNil(t, syncs[0].Progress)
+		syncs[0].Progress(syncpkg.Progress{Warning: true, Detail: "remote identity missing"})
+		syncs[0].Progress(syncpkg.Progress{Detail: "checking remote manifest"})
+		return &fakePreparedHTTPRebuild{}, nil
+	})
+	post := func(opts ...syncRouteRequestOption) *httptest.ResponseRecorder {
+		return serveJSON(t, f.handler, http.MethodPost, "/api/v1/sync/remotes",
+			remoteSyncRequest{
+				IncludeLocal: true,
+				Full:         true,
+				Hosts:        []config.RemoteHost{{Host: "host-a"}},
+			}, opts...)
+	}
+	w := post()
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
 	response := decodeRecorder[remoteSyncResponse](t, w)
 	require.Len(t, response.Warnings, 1)
-	stream := postRemoteSync(t, f.handler, []config.RemoteHost{{Host: "host-a"}}, withAccept("text/event-stream"))
+	stream := post(withAccept("text/event-stream"))
 	require.Equal(t, http.StatusOK, stream.Code)
 	foundDone := false
-	for _, frame := range strings.Split(stream.Body.String(), "\n\n") {
+	for frame := range strings.SplitSeq(stream.Body.String(), "\n\n") {
 		if strings.HasPrefix(frame, "event: progress\n") {
 			assert.NotContains(t, frame, response.Warnings[0])
 		}

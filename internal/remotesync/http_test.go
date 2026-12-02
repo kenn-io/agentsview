@@ -382,6 +382,7 @@ func TestHTTPSyncFullArchiveExtractsOnlyManifestFetchSet(t *testing.T) {
 
 func TestPrepareHTTPSyncReportsManifestComparisonBeforeTransfer(t *testing.T) {
 	remote := newMirrorTestRemote(t)
+	// A valid identity keeps this test's progress list focused on manifest comparison.
 	remote.targets.InstallationID = "fedcba9876543210fedcba9876543210"
 	remote.writeSession(t, "a.jsonl",
 		time.Date(2026, 7, 8, 10, 0, 0, 0, time.UTC), "session a")

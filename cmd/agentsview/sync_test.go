@@ -2712,8 +2712,8 @@ func tsURL(t *testing.T, r *http.Request) string {
 	return "http://" + r.Host
 }
 
-func TestRunRemoteSyncWithOmittedTransportReachesHTTPMirrorPath(t *testing.T) {
-	manifestRequests := 0
+func newEmptyManifestRemote(t *testing.T, onManifest func()) *httptest.Server {
+	t.Helper()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		remotesync.SetProtocolHeader(w.Header())
 		switch r.URL.Path {
@@ -2721,7 +2721,9 @@ func TestRunRemoteSyncWithOmittedTransportReachesHTTPMirrorPath(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{}`))
 		case "/api/v1/remote-sync/manifest":
-			manifestRequests++
+			if onManifest != nil {
+				onManifest()
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"files":[]}`))
 		default:
@@ -2729,6 +2731,32 @@ func TestRunRemoteSyncWithOmittedTransportReachesHTTPMirrorPath(t *testing.T) {
 		}
 	}))
 	t.Cleanup(ts.Close)
+	return ts
+}
+
+func TestRunRemoteSyncWithOmittedTransportReachesHTTPMirrorPath(t *testing.T) {
+	manifestRequests := 0
+	ts := newEmptyManifestRemote(t, func() { manifestRequests++ })
+	database := dbtest.OpenTestDB(t)
+
+	_, err := runRemoteSyncTransport(
+		t.Context(),
+		config.Config{DataDir: t.TempDir()},
+		database,
+		config.RemoteHost{
+			Host:  "devbox",
+			URL:   ts.URL,
+			Token: "remote-token",
+		},
+		false, nil,
+	)
+	require.NoError(t, err)
+	assert.Equal(t, 1, manifestRequests,
+		"configured DataDir must route HTTP sync through the manifest/mirror path")
+}
+
+func TestRunRemoteHostSyncForwardsOnlyWarningProgress(t *testing.T) {
+	ts := newEmptyManifestRemote(t, nil)
 	database := dbtest.OpenTestDB(t)
 	var progress []agentsync.Progress
 
@@ -2744,11 +2772,8 @@ func TestRunRemoteSyncWithOmittedTransportReachesHTTPMirrorPath(t *testing.T) {
 		false, func(p agentsync.Progress) { progress = append(progress, p) },
 	)
 	require.NoError(t, err)
-	// The transport forwards warning progress to its caller.
 	require.Len(t, progress, 1)
 	assert.True(t, progress[0].Warning)
-	assert.Equal(t, 1, manifestRequests,
-		"configured DataDir must route HTTP sync through the manifest/mirror path")
 }
 
 func TestRunLocalSyncReportsDiscardedFullResync(t *testing.T) {

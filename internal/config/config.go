@@ -1456,10 +1456,11 @@ func (c Config) ValidateRemoteHosts() error {
 	var problems []string
 	seen := make(map[string]int, len(c.RemoteHosts))
 	for i, h := range c.RemoteHosts {
-		if h.Host == "" {
+		switch h.Host {
+		case "":
 			problems = append(problems,
 				fmt.Sprintf("entry %d: host is required", i+1))
-		} else if h.Host == "local" {
+		case "local":
 			problems = append(problems,
 				fmt.Sprintf("entry %d: host %q is reserved for this "+
 					"machine's own sessions; set host to the remote "+
