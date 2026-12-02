@@ -3,7 +3,6 @@
 package postgres
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -22,7 +21,7 @@ func TestAccountUsageAgentsPostgresParity(t *testing.T) {
 	local := testDB(t)
 	seedUsageParityFixture(t, local)
 	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{
-		{Agent: "grok", OccurredAt: "2026-08-13T00:30:00Z", InputTokens: 12 * billingScale, OutputTokens: 7 * billingScale, CacheReadTokens: 128 * billingScale, Charged: money.Money{Microdollars: 250_000}, DedupKey: "xai:" + strings.Repeat("a", 60) + ":paid"},
+		{Agent: "grok", OccurredAt: "2026-08-13T00:30:00Z", InputTokens: 12 * billingScale, OutputTokens: 7 * billingScale, CacheReadTokens: 128 * billingScale, Charged: money.Money{Microdollars: 250_000}, DedupKey: "xai:paid"},
 		{Agent: "grok-bot", OccurredAt: "2026-08-12T13:00:00Z", InputTokens: 11 * billingScale, OutputTokens: 5 * billingScale, CacheWriteTokens: 32 * billingScale, CacheReadTokens: 64 * billingScale, DedupKey: "xai:free"},
 		{OccurredAt: "2026-08-12T13:00:00Z", Model: "model-priced", InputTokens: 9 * billingScale, OutputTokens: 3 * billingScale, DedupKey: "cursor:free"},
 		{OccurredAt: "2026-08-12T13:00:00Z", InputTokens: 2 * billingScale, OutputTokens: 1 * billingScale, Charged: money.Money{Microdollars: 30_000}, DedupKey: "cursor:paid"},
@@ -224,16 +223,6 @@ func TestCursorConversationMirrorReconciliation(t *testing.T) {
 	result, err := store.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC"})
 	require.NoError(t, err)
 	assert.Equal(t, 30, result.Totals.InputTokens)
-
-	source := &pgUsageCacheSource{Store: store, target: "test"}
-	ids := map[int64]bool{}
-	_, _, err = source.StreamUsageAccounts(t.Context(), func(account db.UsageSourceAccount) error {
-		assert.False(t, ids[account.ID])
-		ids[account.ID] = true
-		return nil
-	})
-	require.NoError(t, err)
-	assert.Len(t, ids, 3)
 }
 
 func TestCursorConversationMirrorStreamRevision(t *testing.T) {
@@ -251,14 +240,20 @@ func TestCursorConversationMirrorStreamRevision(t *testing.T) {
 	store, err := NewStore(t.Context(), pgURL, usageTestSchema, true)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	source := &pgUsageCacheSource{Store: store, target: "test"}
-	_, before, err := source.StreamUsageAccounts(t.Context(), func(account db.UsageSourceAccount) error { return nil })
-	require.NoError(t, err)
 	peer := testDB(t)
-	require.NoError(t, peer.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{{OccurredAt: "2026-11-04T14:00:00Z", Model: "test", InputTokens: 10, ConversationID: "b"}}))
+	a := db.CursorUsageEvent{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10, ConversationID: "a"}
+	require.NoError(t, peer.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{a}))
 	peerSync, err := New(t.Context(), pgURL, usageTestSchema, peer, "second", true, storage.PusherOptions{})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, peerSync.Close()) })
+	_, err = peerSync.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	source := &pgUsageCacheSource{Store: store, target: "test"}
+	_, before, err := source.StreamUsageAccounts(t.Context(), func(account db.UsageSourceAccount) error { return nil })
+	require.NoError(t, err)
+	b := a
+	b.ConversationID = "b"
+	require.NoError(t, peer.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{b}))
 	_, err = peerSync.Push(t.Context(), false, nil)
 	require.NoError(t, err)
 	ids := map[int64]bool{}
