@@ -662,6 +662,15 @@ func (b *directBackend) Sync(
 		}
 		return b.Get(ctx, in.ID)
 	}
+	if in.ID != "" {
+		excluded, err := b.engine.CheckSessionSourceExcluded(ctx, in.ID)
+		if err != nil {
+			return nil, err
+		}
+		if excluded {
+			return nil, sync.ErrSourceExcluded
+		}
+	}
 
 	path := in.Path
 	if path == "" {

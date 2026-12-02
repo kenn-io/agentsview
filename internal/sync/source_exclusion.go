@@ -41,6 +41,44 @@ func (e *Engine) sourceExcluded(ctx context.Context, file parser.DiscoveredFile)
 	return excluded || err != nil
 }
 
+// CheckSessionSourceExcluded checks the archived source and its provider inputs.
+func (e *Engine) CheckSessionSourceExcluded(ctx context.Context, sessionID string) (bool, error) {
+	if len(e.excludeSourcePatterns) == 0 {
+		return false, nil
+	}
+	host, raw := parser.StripHostPrefix(sessionID)
+	if host != "" {
+		return false, nil
+	}
+	def, ok := parser.AgentByPrefix(sessionID)
+	if !ok {
+		return false, nil
+	}
+	path := e.db.GetSessionFilePath(ctx, sessionID)
+	file := parser.DiscoveredFile{Agent: def.Type, Path: path}
+	if path == "" || strings.HasPrefix(path, "s3://") {
+		return false, nil
+	}
+	if excluded, err := e.checkSourceExcludedCheap(ctx, file); excluded || err != nil {
+		return excluded, err
+	}
+	factory := e.sources().providerFactories[def.Type]
+	if factory == nil {
+		return false, nil
+	}
+	provider := factory.NewProvider(parser.ProviderConfig{Roots: e.sources().agentDirs[def.Type], Machine: e.machine, SourceMachines: e.sources().sourceMachines[def.Type], PathRewriter: e.pathRewriter})
+	source, found, err := provider.FindSource(e.parsePolicyContext(ctx), parser.FindSourceRequest{RawSessionID: strings.TrimPrefix(raw, def.IDPrefix), FullSessionID: sessionID, StoredFilePath: path, FingerprintKey: path, RequireFreshSource: true, PreferStoredSource: true})
+	if err != nil || !found {
+		return false, err
+	}
+	file.Path = providerDiscoveredPath(source)
+	file.ProviderSource = &source
+	if excluded, err := e.checkSourceExcludedCheap(ctx, file); excluded || err != nil {
+		return excluded, err
+	}
+	return e.checkSourceExcludedContent(ctx, file)
+}
+
 func (e *Engine) checkSourceExcludedCheap(ctx context.Context, file parser.DiscoveredFile) (bool, error) {
 	if len(e.excludeSourcePatterns) == 0 {
 		return false, nil

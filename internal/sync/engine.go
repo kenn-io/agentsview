@@ -13598,6 +13598,9 @@ func (e *Engine) SyncSingleSessionContext(
 // ErrSourceFileNotFound indicates that a session's source could not be found.
 var ErrSourceFileNotFound = errors.New("source file not found")
 
+// ErrSourceExcluded indicates that a sync pattern excluded the session's input.
+var ErrSourceExcluded = errors.New("Session excluded by a sync rule")
+
 // RefreshSessionByIDContext searches for the current source before refreshing it.
 func (e *Engine) RefreshSessionByIDContext(ctx context.Context, sessionID string) error {
 	return e.syncSingleSessionContext(ctx, sessionID, false, true)
@@ -13825,6 +13828,10 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 	preserved, sessionsChanged, err = e.processAndWriteSessionFile(
 		ctx, file, sessionID,
 	)
+	if try && errors.Is(err, ErrSourceExcluded) {
+		preserved = true
+		return nil
+	}
 	return err
 }
 
@@ -13858,7 +13865,7 @@ func (e *Engine) processAndWriteSessionFile(
 		return false, sessionsChanged, res.err
 	}
 	if res.sourceExcluded {
-		return false, false, nil
+		return false, false, ErrSourceExcluded
 	}
 	if err := e.validateSourceSessionOwnership(ctx, res); err != nil {
 		return false, sessionsChanged, err

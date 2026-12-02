@@ -1750,6 +1750,23 @@ func TestHumaSyncSessionLocalNoSyncUsesOnDemandEngine(t *testing.T) {
 	assertFirstMessageContains(t, detail.FirstMessage, "no sync route")
 }
 
+func TestHumaSyncSessionReportsExcludedSource(t *testing.T) {
+	f := newSyncRouteFixture(t)
+	f.writeClaudeSession(t, "proj/session.jsonl", "archived")
+	config := syncpkg.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {f.claudeDir}}, Machine: "local"}
+	allowed := syncpkg.NewEngine(t.Context(), f.db, config)
+	t.Cleanup(allowed.Close)
+	allowed.SyncAll(t.Context(), nil)
+	config.ExcludeSourcePatterns = []string{"session.jsonl"}
+	excluded := syncpkg.NewEngine(t.Context(), f.db, config)
+	t.Cleanup(excluded.Close)
+	f.srv.engine = excluded
+	f.srv.sessions = service.NewDirectBackend(f.db, excluded)
+	w := serveJSON(t, f.handler, http.MethodPost, "/api/v1/sessions/sync", service.SyncInput{ID: "session"})
+	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "Session excluded by a sync rule")
+}
+
 func TestHumaSyncSessionRouteIsNotWriteTimeoutWrapped(t *testing.T) {
 	srv := testServer(
 		t, 10*time.Millisecond, //nolint:kennlint // deadlinetest: absence check; the unwrapped sync route must outlive the configured write deadline

@@ -1322,6 +1322,7 @@ func (s *Server) humaSyncSession(
 			return nil, apiErrorWithCode(http.StatusConflict, service.SessionRefreshNotStartedCode, err.Error())
 		}
 		if errors.Is(err, syncpkg.ErrSyncInProgress) ||
+			errors.Is(err, syncpkg.ErrSourceExcluded) ||
 			errors.Is(err, db.ErrSessionExcluded) ||
 			errors.Is(err, db.ErrSessionTrashed) {
 			return nil, apiError(http.StatusConflict, err.Error())
