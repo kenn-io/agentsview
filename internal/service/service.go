@@ -48,7 +48,7 @@ var ErrBeforeAfterRequireAround = errors.New("before/after require around")
 // APIVersion is the HTTP API version this build serves and understands;
 // server.APIVersion aliases it. Bump it when a client-visible contract cannot
 // be decoded safely by an older CLI or daemon.
-const APIVersion = 35
+const APIVersion = 37
 
 // CompactionAPIVersion is the first daemon version with flat session reads.
 const CompactionAPIVersion = 20
