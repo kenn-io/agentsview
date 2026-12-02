@@ -4558,7 +4558,7 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 	stats, metrics, tombstoned, eligibility, wakePaths, err := e.reconcileWatchRootsStreamedLocked(
 		ctx, plans, fullCoverage, force, onProgress,
 	)
-	if len(stats.vanishedSources) > 0 && err == nil && !stats.Aborted && stats.Failed == 0 {
+	if len(stats.vanishedSources) > 0 && err == nil {
 		if memberErr := e.markVanishedSourcesMissing(ctx, stats.vanishedSources, &stats); memberErr != nil {
 			stats.RecordFailed()
 			return stats, tombstoned, eligibility, memberErr
@@ -4912,13 +4912,12 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			ctx, reconciliationBaselineContextKey{}, baselineTracker,
 		)
 		pageCtx = e.withPassGate(pageCtx, syncWriteDefault)
-		pageStats := e.collectAndBatchWithOptions(pageCtx, e.startWorkers(pageCtx, files), len(files), len(files), onProgress, syncWriteDefault, collectAndBatchOptions{
-			skipVanishedSources: ctx.Value(startupReconciliationKey{}) == true,
-			onVanishedSource: func(job syncJob) {
-				stats.vanishedSources = append(stats.vanishedSources, db.SessionSourcePath{Agent: string(job.agent), FilePath: job.path})
-			},
-		})
+		pageStats := e.collectAndBatchWithOptions(
+			pageCtx, e.startWorkers(pageCtx, files), len(files), len(files), onProgress,
+			syncWriteDefault, collectAndBatchOptions{skipVanishedSources: ctx.Value(startupReconciliationKey{}) == true},
+		)
 		mergeReconciliationSyncStats(&stats, pageStats)
+		stats.vanishedSources = pageStats.vanishedSources
 		if pageStats.Aborted || pageStats.Failed > 0 {
 			cleanupErr := e.revokeRejectedReconciliationBaselines(
 				ctx,
@@ -6001,28 +6000,13 @@ func reconciliationWatchRoot(
 }
 
 func (e *Engine) markVanishedSourcesMissing(ctx context.Context, paths []db.SessionSourcePath, stats *SyncStats) error {
-	archive := e.db
-	if e.archiveStore != nil {
-		var ok bool
-		archive, ok = e.archiveStore.(*db.DB)
-		if !ok {
-			return errors.New("cannot list vanished source members")
-		}
-	}
 	var members []sourceMissingMember
 	for _, source := range paths {
-		path := e.effectiveSourcePath(source.FilePath)
-		ids, err := archive.ListSessionIDsByFilePath(ctx, path, source.Agent)
+		found, err := e.completeMultiSessionSourceMissingMembers(ctx, parser.AgentType(source.Agent), source.FilePath, nil, nil)
 		if err != nil {
 			return err
 		}
-		machines, err := archive.ListSessionMachinesByID(ctx, ids)
-		if err != nil {
-			return err
-		}
-		for _, id := range ids {
-			members = append(members, sourceMissingMember{sessionID: id, filePath: path, machine: machines[id], agent: parser.AgentType(source.Agent)})
-		}
+		members = append(members, found...)
 	}
 	marked, deferred, err := e.reconcileSourceMissingMembers(ctx, members, nil, nil)
 	stats.Tombstoned += marked
@@ -6855,12 +6839,7 @@ func (e *Engine) syncAllLocked(
 		(pendingUpgrade || (since.IsZero() && scope == nil && e.soleArchiveWriter.Load())) {
 		writeMode = syncWriteBatched
 	}
-	vanishedAgents := make(map[parser.AgentType]bool)
-	var vanishedPaths []db.SessionSourcePath
-	options := collectAndBatchOptions{skipVanishedSources: true, onVanishedSource: func(job syncJob) {
-		vanishedAgents[job.agent] = true
-		vanishedPaths = append(vanishedPaths, db.SessionSourcePath{Agent: string(job.agent), FilePath: job.path})
-	}}
+	options := collectAndBatchOptions{skipVanishedSources: true}
 	if writeTurnFrom(ctx) != nil {
 		ctx = context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
 	}
@@ -6941,17 +6920,17 @@ func (e *Engine) syncAllLocked(
 			group.after = snapshot
 		}
 	}
-	if err := e.markVanishedSourcesMissing(ctx, vanishedPaths, &stats); err != nil {
+	if err := e.markVanishedSourcesMissing(ctx, stats.vanishedSources, &stats); err != nil {
 		stats.RecordFailed()
 	}
-	for agent := range vanishedAgents {
-		roots := e.ReconciliationRootsForAgent(string(agent))
-		if e.providerMigrationModes[agent] != parser.ProviderMigrationProviderAuthoritative || len(roots) == 0 {
-			stats.RecordFailed()
+	reconciled := make(map[string]bool)
+	for _, source := range stats.vanishedSources {
+		if reconciled[source.Agent] {
 			continue
 		}
+		reconciled[source.Agent] = true
 		startupCtx := context.WithValue(ctx, startupReconciliationKey{}, true)
-		recovered, _, _, err := e.reconcileScopedWatchRootsLocked(startupCtx, agent, roots, false, false, nil)
+		recovered, _, _, err := e.reconcileScopedWatchRootsLocked(startupCtx, parser.AgentType(source.Agent), e.ReconciliationRootsForAgent(source.Agent), false, false, nil)
 		mergeReconciliationSyncStats(&stats, recovered)
 		stats.providerFailures += recovered.providerFailures
 		if err != nil && recovered.Failed == 0 {
@@ -8471,9 +8450,8 @@ func pendingBatchLimit(ctx context.Context) int {
 type collectAndBatchOptions struct {
 	observeResult       func(syncJob)
 	afterWrite          func()
-	skipVanishedSources bool
 	flushOnNoWrite      bool
-	onVanishedSource    func(syncJob)
+	skipVanishedSources bool
 }
 
 // The collector clears pointer-bearing entries before reslicing completed batches
@@ -9043,9 +9021,7 @@ func (e *Engine) collectAndBatchWithOptions(
 				goto flush
 			}
 			if options.skipVanishedSources && errors.Is(r.err, os.ErrNotExist) && e.sourcePathMissing(parser.DiscoveredFile{Path: r.path}) {
-				if options.onVanishedSource != nil {
-					options.onVanishedSource(r)
-				}
+				stats.vanishedSources = append(stats.vanishedSources, db.SessionSourcePath{Agent: string(r.agent), FilePath: r.path})
 				stats.RecordSkip()
 				e.noteSQLiteContainerResult(r.containerResultPath(), false)
 				r.releaseAll()
