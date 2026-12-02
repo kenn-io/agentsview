@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"path/filepath"
@@ -374,6 +375,13 @@ func (s *Server) stripImagesTarget(
 func (s *Server) humaDataStripImagesPreview(
 	ctx context.Context, in *dataStripImagesPreviewInput,
 ) (*jsonOutput[db.StripImagesReport], error) {
+	return s.previewImageMaintenance(ctx, in, "preview tool result image removal error", (*db.DB).PreviewStripToolImages)
+}
+
+func (s *Server) previewImageMaintenance(
+	ctx context.Context, in *dataStripImagesPreviewInput, message string,
+	preview func(*db.DB, context.Context, db.StripImagesFilter) (db.StripImagesReport, error),
+) (*jsonOutput[db.StripImagesReport], error) {
 	var project, before string
 	if in != nil {
 		project, before = in.Body.Project, in.Body.Before
@@ -382,7 +390,7 @@ func (s *Server) humaDataStripImagesPreview(
 	if err != nil {
 		return nil, err
 	}
-	report, err := local.PreviewStripToolImages(ctx, filter)
+	report, err := preview(local, ctx, filter)
 	if handled := handleHumaContextError(err); handled != nil {
 		return nil, handled
 	}
@@ -390,7 +398,7 @@ func (s *Server) humaDataStripImagesPreview(
 		return nil, handled
 	}
 	if err != nil {
-		return nil, internalError("preview tool result image removal error", err)
+		return nil, internalError(message, err)
 	}
 	return &jsonOutput[db.StripImagesReport]{Body: report}, nil
 }
@@ -414,25 +422,7 @@ func (s *Server) humaDataStripImages(
 func (s *Server) humaDataMigrateImagesPreview(
 	ctx context.Context, in *dataStripImagesPreviewInput,
 ) (*jsonOutput[db.StripImagesReport], error) {
-	var project, before string
-	if in != nil {
-		project, before = in.Body.Project, in.Body.Before
-	}
-	local, filter, err := s.stripImagesTarget(ctx, project, before)
-	if err != nil {
-		return nil, err
-	}
-	report, err := local.PreviewMigrateToolImages(ctx, filter)
-	if handled := handleHumaContextError(err); handled != nil {
-		return nil, handled
-	}
-	if handled := handleHumaReadOnly(err); handled != nil {
-		return nil, handled
-	}
-	if err != nil {
-		return nil, internalError("preview tool result image migration error", err)
-	}
-	return &jsonOutput[db.StripImagesReport]{Body: report}, nil
+	return s.previewImageMaintenance(ctx, in, "preview tool result image migration error", (*db.DB).PreviewMigrateToolImages)
 }
 
 func (s *Server) humaDataMigrateImages(
@@ -470,6 +460,10 @@ func (s *Server) applyImageMaintenance(
 	})
 	if errors.Is(err, syncpkg.ErrSyncInProgress) || errors.Is(err, db.ErrCompactInProgress) {
 		return nil, apiError(http.StatusConflict, "another archive maintenance operation is already running")
+	}
+	if err != nil && report.Changed > 0 {
+		_ = internalError(message, err)
+		return nil, apiError(http.StatusInternalServerError, fmt.Sprintf("operation failed after changing %d session(s); retry to finish", report.Changed))
 	}
 	if handled := handleHumaContextError(err); handled != nil {
 		return nil, handled

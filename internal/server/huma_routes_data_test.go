@@ -689,13 +689,10 @@ func TestDataStripImagesReadOnlyArchive(t *testing.T) {
 		return w
 	}
 
-	// Preview must still succeed (the read path is legal on a read-only archive).
-	wPrev := postTo("/api/v1/data/strip-images/preview", `{}`)
-	assertStatus(t, wPrev, http.StatusOK)
-
-	// Apply must fail with 501 (ErrReadOnly → handleHumaReadOnly).
-	wApply := postTo("/api/v1/data/strip-images", `{"confirmed":true}`)
-	assertStatus(t, wApply, http.StatusNotImplemented)
+	for _, action := range []string{"strip-images", "migrate-images"} {
+		assertStatus(t, postTo("/api/v1/data/"+action+"/preview", `{}`), http.StatusOK)
+		assertStatus(t, postTo("/api/v1/data/"+action, `{"confirmed":true}`), http.StatusNotImplemented)
+	}
 
 	// The row in the original DB must be byte-identical.
 	assert.Equal(t, originalContent, readToolCallContent(t, te, sid), "row must be unchanged after read-only rejection")
@@ -872,12 +869,61 @@ func TestDataMigrateImagesPartialFailureCanRetry(t *testing.T) {
 	require.NoError(t, os.MkdirAll(blocked, 0o755))
 	w := te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`)
 	assertStatus(t, w, http.StatusInternalServerError)
+	assertBodyContains(t, w, "operation failed after changing 1 session(s)")
 	assert.Contains(t, readToolCallContent(t, te, "img-a"), "asset://")
 	assert.Equal(t, second, readToolCallContent(t, te, "img-b"))
 	require.NoError(t, os.Remove(blocked))
 	w = te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`)
 	assertStatus(t, w, http.StatusOK)
 	assert.Contains(t, readToolCallContent(t, te, "img-b"), "asset://")
+}
+
+type remoteDataStore struct{ db.Store }
+
+func TestDataMigrateImagesRemoteBackend(t *testing.T) {
+	te := setup(t)
+	cfg := config.Config{Host: "127.0.0.1", Port: 0}
+	handler := wrapTestHandler(cfg, server.New(cfg, remoteDataStore{te.db}, nil).Handler())
+	for _, tc := range []struct{ path, body string }{
+		{"/api/v1/data/migrate-images/preview", `{}`},
+		{"/api/v1/data/migrate-images", `{"confirmed":true}`},
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		assertStatus(t, w, http.StatusNotImplemented)
+	}
+}
+
+func TestDataMigrateImagesFilters(t *testing.T) {
+	te := setup(t)
+	seedSessionWithImageEndedAt(t, te, "old-alpha", "alpha", "2025-01-05T11:00:00Z")
+	seedSessionWithImage(t, te, "new-alpha", "alpha")
+	seedSessionWithImageEndedAt(t, te, "old-beta", "beta", "2025-01-05T11:00:00Z")
+	for _, tc := range []struct {
+		body     string
+		sessions int
+	}{
+		{`{"project":"alpha"}`, 2},
+		{`{"before":"2025-01-10"}`, 2},
+		{`{"project":"alpha","before":"2025-01-10"}`, 1},
+	} {
+		w := te.post(t, "/api/v1/data/migrate-images/preview", tc.body)
+		assertStatus(t, w, http.StatusOK)
+		var report db.StripImagesReport
+		decodeInto(t, w, &report)
+		assert.Equal(t, tc.sessions, report.Sessions)
+	}
+	assertStatus(t, te.post(t, "/api/v1/data/migrate-images/preview", `{"before":"bad"}`), http.StatusBadRequest)
+	w := te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true,"project":"alpha","before":"2025-01-10"}`)
+	assertStatus(t, w, http.StatusOK)
+	var report db.StripImagesReport
+	decodeInto(t, w, &report)
+	assert.Equal(t, 1, report.Changed)
+	assert.Contains(t, readToolCallContent(t, te, "old-alpha"), "asset://")
+	assert.Equal(t, testImgPayload, readToolCallContent(t, te, "new-alpha"))
+	assert.Equal(t, testImgPayload, readToolCallContent(t, te, "old-beta"))
 }
 
 func TestDataMigrateImagesGates(t *testing.T) {
