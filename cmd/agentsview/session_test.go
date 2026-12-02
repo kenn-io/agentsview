@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -2749,24 +2750,23 @@ func TestSessionUsageWait(t *testing.T) {
 					t.Cleanup(func() { sessionUsageWaitTimeout = previous })
 				}
 				original, _ := newRemoteUsageHandler(t, remoteUsageSpec{canonicalID: "codex:remote-session"})
-				statuses, syncs := 0, 0
+				var statuses, syncs atomic.Int32
 				handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					switch r.URL.Path {
 					case "/api/v1/sync/status":
-						statuses++
-						if statuses == 1 {
+						if statuses.Add(1) == 1 {
 							writeJSONResponse(w, `{"startup_pending":true}`)
 						} else {
 							writeJSONResponse(w, `{}`)
 						}
 						return
 					case "/api/v1/sessions/codex:remote-session":
-						if tc.missing && (statuses < 2 || tc.missingForever) {
+						if tc.missing && (statuses.Load() < 2 || tc.missingForever) {
 							http.NotFound(w, r)
 							return
 						}
 					case "/api/v1/sessions/sync":
-						syncs++
+						syncs.Add(1)
 					}
 					original.ServeHTTP(w, r)
 				})
@@ -2782,14 +2782,14 @@ func TestSessionUsageWait(t *testing.T) {
 					assert.Equal(t, sessionUsageWaitTimeout, time.Since(started))
 					assert.Nil(t, out)
 					assert.Equal(t, tokenUseExitNotFound, code)
-					assert.Zero(t, syncs)
+					assert.Zero(t, syncs.Load())
 					return
 				}
 				require.NotNil(t, out)
 				assert.Equal(t, tokenUseExitOK, code)
 				assert.Equal(t, 42, out.TotalOutputTokens)
 				assert.False(t, out.RefreshIncomplete)
-				assert.Equal(t, tc.wantSyncs, syncs)
+				assert.EqualValues(t, tc.wantSyncs, syncs.Load())
 			})
 		})
 	}
@@ -3176,24 +3176,23 @@ func TestSessionUsageWaitArchiveOnly(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ts, requests := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "remote-session"})
 			original := ts.Config.Handler
-			statuses, syncs := 0, 0
+			var statuses, syncs atomic.Int32
 			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v1/sync/status":
-					statuses++
-					if statuses == 1 {
+					if statuses.Add(1) == 1 {
 						writeJSONResponse(w, `{"sync_pending":true}`)
 					} else {
 						writeJSONResponse(w, `{}`)
 					}
 					return
 				case "/api/v1/sessions/remote-session":
-					if statuses < 3 {
+					if statuses.Load() < 3 {
 						http.NotFound(w, r)
 						return
 					}
 				case "/api/v1/sessions/sync", "/api/v1/sync":
-					syncs++
+					syncs.Add(1)
 				}
 				original.ServeHTTP(w, r)
 			})
@@ -3203,9 +3202,9 @@ func TestSessionUsageWaitArchiveOnly(t *testing.T) {
 			assert.Equal(t, tokenUseExitOK, code)
 			assert.Equal(t, 42, out.TotalOutputTokens)
 			if tc.ownOnly || tc.noSync {
-				assert.Zero(t, syncs)
+				assert.Zero(t, syncs.Load())
 			} else {
-				assert.Equal(t, 1, syncs)
+				assert.EqualValues(t, 1, syncs.Load())
 			}
 			if tc.ownOnly {
 				assert.NotContains(t, requests.UsageQuery, "subagents=true")
