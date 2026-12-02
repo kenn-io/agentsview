@@ -1,6 +1,7 @@
 package remotesync
 
 import (
+	"context"
 	"crypto/tls"
 	"io"
 	"net"
@@ -16,6 +17,14 @@ import (
 
 const testHTTPIdle = 400 * time.Millisecond
 
+func idleTestGet(ctx context.Context, client *http.Client, url string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	return client.Do(req)
+}
+
 func TestHTTPSourceIdleTimeout(t *testing.T) {
 	newHTTP2Server := func(t *testing.T, handler http.Handler) (*httptest.Server, *http.Client) {
 		t.Helper()
@@ -23,7 +32,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		server.EnableHTTP2 = true
 		server.StartTLS()
 		t.Cleanup(server.Close)
-		client := newHTTPClient(testHTTPIdle)                                                              //nolint:kennlint // deadlinetest: HTTP/2 responses stall or pause
+		client := newHTTPClient(testHTTPIdle)
 		client.Transport.(idleTransport).transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // httptest certificate
 		return server, client
 	}
@@ -40,14 +49,14 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 				<-r.Context().Done()
 			}))
 			t.Cleanup(server.Close)
-			source := HTTPSource{URL: server.URL, Client: newHTTPClient(testHTTPIdle)} //nolint:kennlint // deadlinetest: the server stalls the response
+			source := HTTPSource{URL: server.URL, Client: newHTTPClient(testHTTPIdle)}
 			var err error
 			if tc.body {
 				var stream *ArchiveStream
 				stream, err = source.Archive(t.Context(), ArchiveRequest{})
 				require.NoError(t, err)
 				_, err = io.ReadAll(stream.Body)
-				assert.NoError(t, stream.Body.Close())
+				require.NoError(t, stream.Body.Close())
 			} else {
 				_, err = source.Targets(t.Context())
 			}
@@ -71,14 +80,14 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 				if err := rw.Flush(); err != nil {
 					return
 				}
-				time.Sleep(testHTTPIdle / 4)
+				time.Sleep(testHTTPIdle / 4) //nolint:kennlint // sleeptest: space response bytes to test progress before the idle deadline
 			}
 		}))
 		server.StartTLS()
 		t.Cleanup(server.Close)
-		client := newHTTPClient(testHTTPIdle)                                                              //nolint:kennlint // deadlinetest: progress keeps the response read alive
+		client := newHTTPClient(testHTTPIdle)
 		client.Transport.(idleTransport).transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // httptest certificate
-		resp, err := client.Get(server.URL)
+		resp, err := idleTestGet(t.Context(), client, server.URL)
 		require.NoError(t, err)
 		defer resp.Body.Close()
 		assert.Equal(t, 1, resp.ProtoMajor)
@@ -91,7 +100,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		var connections atomic.Int32
 		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			if requests.Add(1) == 2 {
-				time.Sleep(testHTTPIdle / 2)
+				time.Sleep(testHTTPIdle / 2) //nolint:kennlint // sleeptest: delay the second response to exercise the renewed deadline
 			}
 			_, _ = io.WriteString(w, "ok")
 		}))
@@ -102,12 +111,12 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		}
 		server.Start()
 		t.Cleanup(server.Close)
-		client := newHTTPClient(testHTTPIdle) //nolint:kennlint // deadlinetest: a pooled connection waits before its next response
+		client := newHTTPClient(testHTTPIdle)
 		for i := range 2 {
 			if i == 1 {
-				time.Sleep(testHTTPIdle * 3 / 4)
+				time.Sleep(testHTTPIdle * 3 / 4) //nolint:kennlint // sleeptest: leave the pooled connection idle before reusing it
 			}
-			resp, err := client.Get(server.URL)
+			resp, err := idleTestGet(t.Context(), client, server.URL)
 			require.NoError(t, err)
 			_, err = io.Copy(io.Discard, resp.Body)
 			require.NoError(t, err)
@@ -127,19 +136,19 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 			for range 8 {
 				_, _ = w.Write([]byte("x"))
 				w.(http.Flusher).Flush()
-				time.Sleep(testHTTPIdle / 4)
+				time.Sleep(testHTTPIdle / 4) //nolint:kennlint // sleeptest: keep one HTTP/2 stream active while the other times out
 			}
 		}))
 		result := make(chan error, 1)
 		go func() {
-			resp, err := client.Get(server.URL + "/silent")
+			resp, err := idleTestGet(t.Context(), client, server.URL+"/silent")
 			if err == nil {
 				_ = resp.Body.Close()
 			}
 			result <- err
 		}()
 		<-started
-		resp, err := client.Get(server.URL + "/busy")
+		resp, err := idleTestGet(t.Context(), client, server.URL+"/busy")
 		require.NoError(t, err)
 		defer resp.Body.Close()
 		require.Equal(t, 2, resp.ProtoMajor)
@@ -165,19 +174,19 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 			<-resume
 			_, _ = w.Write([]byte("b"))
 		}))
-		resp, err := client.Get(server.URL)
+		resp, err := idleTestGet(t.Context(), client, server.URL)
 		require.NoError(t, err)
 		defer resp.Body.Close()
 		require.Equal(t, 2, resp.ProtoMajor)
 		first := make([]byte, 1)
 		_, err = io.ReadFull(resp.Body, first)
 		require.NoError(t, err)
-		time.Sleep(2 * testHTTPIdle)
+		time.Sleep(2 * testHTTPIdle) //nolint:kennlint // sleeptest: verify time between reads does not count as an idle read
 		close(resume)
 		resumed = true
 		rest, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
-		require.Equal(t, "ab", string(append(first, rest...)))
+		require.Equal(t, "ab", string(first)+string(rest))
 	})
 
 	t.Run("HTTP/2 body", func(t *testing.T) {
@@ -186,7 +195,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 			w.(http.Flusher).Flush()
 			<-r.Context().Done()
 		}))
-		resp, err := client.Get(server.URL)
+		resp, err := idleTestGet(t.Context(), client, server.URL)
 		require.NoError(t, err)
 		defer resp.Body.Close()
 		require.Equal(t, 2, resp.ProtoMajor)
@@ -204,7 +213,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 			<-r.Context().Done()
 		}))
 		t.Cleanup(server.Close)
-		source := HTTPSource{URL: server.URL, Client: newHTTPClient(testHTTPIdle)} //nolint:kennlint // deadlinetest: the error body stalls
+		source := HTTPSource{URL: server.URL, Client: newHTTPClient(testHTTPIdle)}
 		_, err := source.Archive(t.Context(), ArchiveRequest{})
 		var netErr net.Error
 		require.ErrorAs(t, err, &netErr)

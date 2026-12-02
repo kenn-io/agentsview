@@ -41,12 +41,12 @@ func TestSilentRemoteReleasesLocalSync(t *testing.T) {
 		_ = WriteArchive(r.Context(), w, remote.targets)
 	}
 	database, host := newMirrorSync(t, remote, t.TempDir())
-	host.Source = HTTPSource{URL: remote.ts.URL, Client: newHTTPClient(400 * time.Millisecond)} //nolint:kennlint // deadlinetest: the remote stalls its archive response
+	host.Source = HTTPSource{URL: remote.ts.URL, Client: newHTTPClient(400 * time.Millisecond)}
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
-	require.NoError(t, os.MkdirAll(project, 0700))
+	require.NoError(t, os.MkdirAll(project, 0o700))
 	localPath := filepath.Join(project, "local.jsonl")
-	require.NoError(t, os.WriteFile(localPath, []byte(testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "local session").String()), 0600))
+	require.NoError(t, os.WriteFile(localPath, []byte(testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "local session").String()), 0o600))
 	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
 	t.Cleanup(engine.Close)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -73,14 +73,15 @@ func TestSilentRemoteReleasesLocalSync(t *testing.T) {
 type slowUploadConn struct{ net.Conn }
 
 func (c slowUploadConn) Write(p []byte) (int, error) {
-	time.Sleep(25 * time.Millisecond)
+	time.Sleep(25 * time.Millisecond) //nolint:kennlint // sleeptest: slow the upload while the response stays silent
 	return c.Conn.Write(p)
 }
+
 func TestSilentRemoteDuringSlowUpload(t *testing.T) {
 	srv := newCurrentProtocolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.Copy(io.Discard, r.Body); <-r.Context().Done() }))
 	defer srv.Close()
 	idle := 100 * time.Millisecond
-	client := newHTTPClient(idle) //nolint:kennlint // deadlinetest: the remote reads the upload without responding
+	client := newHTTPClient(idle)
 	client.Transport.(idleTransport).transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
 		if err != nil {
