@@ -31,7 +31,15 @@ func newHostedFixture(t *testing.T, tenant string, beforeAdoption ...func(*sql.D
 	// The first fixture in a test's database uses the copy of the tenant's
 	// template; later ones, such as one per subtest, get a new schema.
 	schema := "hosted_test_" + strings.ReplaceAll(tenant, "-", "_")
-	pgURL := testPGHostedURL(t, schema, tenant)
+	// Adoption hooks need an ordinary schema copy so they can seed legacy rows
+	// before EnsureHostedTenant adds tenant columns and row-level security.
+	// Fixtures without hooks use the already-protected hosted template.
+	var pgURL string
+	if len(beforeAdoption) > 0 {
+		pgURL = testPGSchemaURL(t, schema)
+	} else {
+		pgURL = testPGHostedURL(t, schema, tenant)
+	}
 	fresh := takeFreshSchemaCopy(t, pgURL, schema)
 	if !fresh {
 		schema = fmt.Sprintf("hosted_test_%x", rand.Uint64())
@@ -41,7 +49,7 @@ func newHostedFixture(t *testing.T, tenant string, beforeAdoption ...func(*sql.D
 	admin, err := Open(t.Context(), pgURL, schema, false)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, admin.Close()) })
-	if !fresh {
+	if len(beforeAdoption) > 0 || !fresh {
 		require.NoError(t, EnsureHostedTenant(t.Context(), admin, schema, tenant))
 	}
 	_, err = admin.ExecContext(t.Context(), `CREATE ROLE "`+role+`" LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT`)
