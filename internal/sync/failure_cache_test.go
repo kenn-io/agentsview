@@ -909,6 +909,7 @@ func TestReconcileVanishedSource(t *testing.T) {
 	}{
 		{name: "startup/sole", entry: "startup"},
 		{name: "startup/duplicate", entry: "startup", duplicate: true},
+		{name: "fallback/sole", entry: "fallback"},
 		{name: "sync/duplicate", entry: "sync", duplicate: true},
 		{name: "resync/sole", entry: "resync"},
 		{name: "sync/companion", entry: "sync", stage: "companion"},
@@ -950,6 +951,12 @@ func TestReconcileVanishedSource(t *testing.T) {
 			if tc.entry == "startup" {
 				err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false)
 				require.NoError(t, err)
+			} else if tc.entry == "fallback" {
+				stats, ran, err := engine.RunStartupSyncFallback(t.Context(), nil)
+				require.NoError(t, err)
+				require.True(t, ran)
+				require.True(t, stats.ProcessingComplete())
+				assert.True(t, engine.StartupReconciled())
 			} else if tc.entry == "watch" {
 				stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
 				require.Error(t, err)
