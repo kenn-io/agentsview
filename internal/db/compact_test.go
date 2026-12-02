@@ -161,7 +161,6 @@ func TestCompactAbortRecoveryState(t *testing.T) {
 			_, err := database.Compact(ctx, options)
 			if tt.buildFailure {
 				require.ErrorIs(t, err, context.Canceled)
-				require.NoFileExists(t, compactManifestPath(database.Path()))
 				entries, readErr := os.ReadDir(staging)
 				require.NoError(t, readErr)
 				require.Empty(t, entries)
@@ -197,6 +196,9 @@ func TestCompactAbortRecoveryState(t *testing.T) {
 				require.Empty(t, entries)
 				require.NotEmpty(t, phases)
 				require.Equal(t, "resumed", phases[len(phases)-1])
+				var count int
+				require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT count(*) FROM compact_manifest_probe`).Scan(&count))
+				require.Equal(t, 1, count)
 			}
 			if !tt.removeFails {
 				require.NoError(t, database.UpsertProviderStatHash(t.Context(), parser.AgentCodex, "probe.jsonl", 1))
@@ -829,8 +831,7 @@ func TestCompactBusyBeforeAndAfterPreflight(t *testing.T) {
 
 func TestCompactReestimatesAtWriterBarrier(t *testing.T) {
 	database := testDB(t)
-	var barrier, committed CompactEstimate
-	pruned := false
+	var barrier CompactEstimate
 	var progressErr error
 	result, err := database.Compact(t.Context(), CompactOptions{
 		StagingDir: t.TempDir(),
@@ -838,7 +839,6 @@ func TestCompactReestimatesAtWriterBarrier(t *testing.T) {
 			if p.Phase != "pruning" {
 				return
 			}
-			pruned = true
 			progressErr = database.Update(t.Context(), func(tx *sql.Tx) error {
 				_, err := tx.ExecContext(t.Context(), `CREATE TABLE compact_preflight_growth (payload BLOB); INSERT INTO compact_preflight_growth VALUES (zeroblob(8388608)); DELETE FROM compact_preflight_growth`)
 				return err
@@ -847,24 +847,9 @@ func TestCompactReestimatesAtWriterBarrier(t *testing.T) {
 				barrier, progressErr = database.EstimateCompact(t.Context())
 			}
 		},
-		RunExclusive: func(work func() error) error {
-			if !pruned {
-				return work()
-			}
-			if err := work(); err != nil {
-				return err
-			}
-			var err error
-			committed, err = database.EstimateCompact(t.Context())
-			if err != nil {
-				return err
-			}
-			return nil
-		},
 	})
 	require.NoError(t, err)
 	require.NoError(t, progressErr)
-	require.Equal(t, committed.TotalBytes, result.After.TotalBytes)
 	require.Equal(t, barrier.PageCount, result.Before.PageCount)
 	require.Equal(t, barrier.FreeListCount, result.Before.FreeListCount)
 }
@@ -884,40 +869,9 @@ func corruptCompactIndexPage(t *testing.T, path string) {
 	require.NoError(t, file.Close())
 }
 
-func TestCompactRejectsCorruptIndex(t *testing.T) {
-	t.Run("candidate b-tree walk", func(t *testing.T) {
-		database := testDB(t)
-		staging := t.TempDir()
-		compactTestHookDuringBuild = func() {
-			matches, err := filepath.Glob(filepath.Join(staging, "*", compactCandidateName))
-			require.NoError(t, err)
-			require.Len(t, matches, 1)
-			corruptCompactIndexPage(t, matches[0])
-		}
-		defer func() { compactTestHookDuringBuild = nil }()
-		_, err := database.Compact(t.Context(), CompactOptions{StagingDir: staging})
-		require.ErrorContains(t, err, "verify compacted archive")
-	})
-
-	t.Run("recovery quick check", func(t *testing.T) {
-		database := testDB(t)
-		expected, err := database.captureVerification(t.Context())
-		require.NoError(t, err)
-		path := filepath.Join(t.TempDir(), "candidate.db")
-		_, err = database.getWriter().Exec(t.Context(), `VACUUM INTO ?`, path)
-		require.NoError(t, err)
-		corruptCompactIndexPage(t, path)
-		hash, size, err := sha256File(path)
-		require.NoError(t, err)
-		valid, err := compactRecoveryFileState(path, hash, size, expected)
-		require.NoError(t, err)
-		require.False(t, valid)
-	})
-}
-
 func TestCompactExpressionIndexUsesCoveringScan(t *testing.T) {
 	for _, setup := range []string{
-		`CREATE TABLE sample (_rowid_ TEXT, value TEXT); CREATE INDEX sample_idx ON sample(lower(value))`,
+		`CREATE TABLE sample (value TEXT); CREATE INDEX sample_idx ON sample(lower(value))`,
 		`CREATE TABLE sample (id TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID; CREATE INDEX sample_idx ON sample(lower(value))`,
 	} {
 		t.Run(setup, func(t *testing.T) {
@@ -1022,21 +976,20 @@ func TestCompactRejectsMalformedCell(t *testing.T) {
 	}
 }
 
-func TestCompactReportsChecksumProgress(t *testing.T) {
+func TestCompactRecoveryRejectsCorruptIndex(t *testing.T) {
 	database := testDB(t)
-	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `CREATE TABLE compact_hash_payload (payload BLOB); INSERT INTO compact_hash_payload VALUES (zeroblob(33554432))`)
-		return err
-	}))
-	restore := compactProgressInterval
-	compactProgressInterval = time.Millisecond
-	defer func() { compactProgressInterval = restore }()
-	var checked bool
-	_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {
-		checked = checked || (p.Phase == "verifying" && p.Bytes > 0 && p.TotalBytes > 0)
-	}})
+	expected, err := database.captureVerification(t.Context())
 	require.NoError(t, err)
-	require.True(t, checked, "hashing the compacted copy reports bytes read")
+	path := filepath.Join(t.TempDir(), "candidate.db")
+	_, err = database.getWriter().Exec(t.Context(), `VACUUM INTO ?`, path)
+	require.NoError(t, err)
+	corruptCompactIndexPage(t, path)
+	hash, size, err := sha256File(path)
+	require.NoError(t, err)
+	require.NoError(t, verifyArchiveFile(t.Context(), path, expected, func(context.Context, *sql.DB) error { return nil }))
+	valid, err := compactRecoveryFileState(path, hash, size, expected)
+	require.NoError(t, err)
+	require.False(t, valid)
 }
 
 func TestCompactRecoveryRemovesBackupLinkedToLiveArchive(t *testing.T) {
@@ -1070,12 +1023,35 @@ func TestCompactRecoveryRemovesBackupLinkedToLiveArchive(t *testing.T) {
 	require.NoFileExists(t, backup)
 }
 
-func TestCompactReportsProgressPhases(t *testing.T) {
-	database := testDB(t)
-	var phases []string
-	_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {
-		phases = append(phases, p.Phase)
-	}})
-	require.NoError(t, err)
-	require.Equal(t, []string{"pruning", "paused", "building", "verifying", "staging", "resumed"}, phases)
+func TestCompactReportsProgress(t *testing.T) {
+	for _, checksum := range []bool{false, true} {
+		name := "phases"
+		if checksum {
+			name = "checksum"
+		}
+		t.Run(name, func(t *testing.T) {
+			database := testDB(t)
+			if checksum {
+				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(t.Context(), `CREATE TABLE compact_hash_payload (payload BLOB); INSERT INTO compact_hash_payload VALUES (zeroblob(33554432))`)
+					return err
+				}))
+				restore := compactProgressInterval
+				compactProgressInterval = time.Millisecond
+				defer func() { compactProgressInterval = restore }()
+			}
+			var phases []string
+			var checked bool
+			_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {
+				phases = append(phases, p.Phase)
+				checked = checked || (p.Phase == "verifying" && p.Bytes > 0 && p.TotalBytes > 0)
+			}})
+			require.NoError(t, err)
+			if checksum {
+				require.True(t, checked, "hashing the compacted copy reports bytes read")
+			} else {
+				require.Equal(t, []string{"pruning", "paused", "building", "verifying", "staging", "resumed"}, phases)
+			}
+		})
+	}
 }

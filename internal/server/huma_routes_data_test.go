@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/server"
+	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
 func TestDataProjectsEndpoint(t *testing.T) {
@@ -754,6 +755,7 @@ func TestDataCompactEndpointMapsErrors(t *testing.T) {
 		accepts  []string
 	}{
 		{name: "compact", failure: db.ErrCompactInProgress, status: http.StatusConflict, accepts: []string{"application/json"}},
+		{name: "sync", failure: syncpkg.ErrSyncInProgress, status: http.StatusConflict, accepts: []string{"application/json"}},
 		{name: "canceled", failure: context.Canceled, status: http.StatusInternalServerError, accepts: []string{"application/json"}},
 		{name: "writer closed before progress", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5", accepts: []string{"application/json", "text/event-stream"}},
 		{name: "writer closed after progress", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5", progress: true, accepts: []string{"text/event-stream"}},
