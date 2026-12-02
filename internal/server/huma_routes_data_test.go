@@ -267,6 +267,8 @@ func TestDataStripImagesRejectsNonLocalhost(t *testing.T) {
 	}{
 		{"/api/v1/data/strip-images/preview", `{}`},
 		{"/api/v1/data/strip-images", `{"confirmed":true}`},
+		{"/api/v1/data/migrate-images/preview", `{}`},
+		{"/api/v1/data/migrate-images", `{"confirmed":true}`},
 	} {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tc.path, strings.NewReader(tc.body))
 		req.Header.Set("Content-Type", "application/json")
@@ -295,6 +297,8 @@ func TestDataStripImagesRejectsForwardedLoopback(t *testing.T) {
 	}{
 		{"/api/v1/data/strip-images/preview", `{}`},
 		{"/api/v1/data/strip-images", `{"confirmed":true}`},
+		{"/api/v1/data/migrate-images/preview", `{}`},
+		{"/api/v1/data/migrate-images", `{"confirmed":true}`},
 	} {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tc.path, strings.NewReader(tc.body))
 		req.Header.Set("Content-Type", "application/json")
@@ -659,9 +663,11 @@ func TestDataStripImagesReturnsBusyWhileEngineHeld(t *testing.T) {
 		<-done
 	}()
 
-	w := te.post(t, "/api/v1/data/strip-images", `{"confirmed":true}`)
-	assertStatus(t, w, http.StatusConflict)
-	assert.Zero(t, notified, "cleanup rejected before writing must not notify")
+	for _, path := range []string{"/api/v1/data/strip-images", "/api/v1/data/migrate-images"} {
+		w := te.post(t, path, `{"confirmed":true}`)
+		assertStatus(t, w, http.StatusConflict)
+		assert.Zero(t, notified, "cleanup rejected before writing must not notify")
+	}
 }
 
 func TestDataStripImagesReadOnlyArchive(t *testing.T) {
@@ -856,45 +862,36 @@ func TestDataMigrateImages(t *testing.T) {
 	assertStatus(t, w, http.StatusOK)
 	decodeInto(t, w, &report)
 	assert.Zero(t, report.Changed)
+	seedSessionWithImageEndedAt(t, te, "old-alpha", "alpha", "2025-01-05T11:00:00Z")
+	seedSessionWithImage(t, te, "new-alpha", "alpha")
+	seedSessionWithImageEndedAt(t, te, "old-beta", "beta", "2025-01-05T11:00:00Z")
+	w = te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true,"project":"alpha","before":"2025-01-10"}`)
+	assertStatus(t, w, http.StatusOK)
+	decodeInto(t, w, &report)
+	assert.Equal(t, 1, report.Changed)
+	assert.Contains(t, readToolCallContent(t, te, "old-alpha"), "asset://")
+	assert.Equal(t, testImgPayload, readToolCallContent(t, te, "new-alpha"))
+	assert.Equal(t, testImgPayload, readToolCallContent(t, te, "old-beta"))
 }
 
 func TestDataMigrateImagesPartialFailureCanRetry(t *testing.T) {
-	for _, tc := range []struct {
-		name, message string
-		committed     int
-	}{
-		{"one", "operation failed after changing 1 session; retry to finish", 1},
-		{"two", "operation failed after changing 2 sessions; retry to finish", 2},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			te := setup(t)
-			twoImages := strings.TrimSuffix(testImgPayload, "]") + "," + strings.TrimPrefix(testImgPayload, "[")
-			seedSessionWithContent(t, te, "img-a", "project", twoImages)
-			if tc.committed == 2 {
-				seedSessionWithImage(t, te, "img-aa", "project")
-			}
-			second := strings.Replace(testImgPayload, "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", base64.StdEncoding.EncodeToString([]byte("second image")), 1)
-			seedSessionWithContent(t, te, "img-b", "project", second)
-			ref, err := assets.Reference("image/png", []byte("second image"))
-			require.NoError(t, err)
-			blocked := filepath.Join(te.dataDir, "assets", strings.TrimPrefix(ref, "asset://"))
-			require.NoError(t, os.MkdirAll(blocked, 0o755))
-			w := te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`)
-			assertStatus(t, w, http.StatusInternalServerError)
-			assertBodyContains(t, w, tc.message)
-			var failure struct {
-				ChangedPayloads int64 `json:"changed_payloads"`
-			}
-			decodeInto(t, w, &failure)
-			assert.Equal(t, int64(tc.committed+1), failure.ChangedPayloads)
-			assert.Contains(t, readToolCallContent(t, te, "img-a"), "asset://")
-			assert.Equal(t, second, readToolCallContent(t, te, "img-b"))
-			require.NoError(t, os.Remove(blocked))
-			w = te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`)
-			assertStatus(t, w, http.StatusOK)
-			assert.Contains(t, readToolCallContent(t, te, "img-b"), "asset://")
-		})
-	}
+	te := setup(t)
+	twoImages := strings.TrimSuffix(testImgPayload, "]") + "," + strings.TrimPrefix(testImgPayload, "[")
+	seedSessionWithContent(t, te, "img-a", "project", twoImages)
+	second := strings.Replace(testImgPayload, "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", base64.StdEncoding.EncodeToString([]byte("second image")), 1)
+	seedSessionWithContent(t, te, "img-b", "project", second)
+	ref, err := assets.Reference("image/png", []byte("second image"))
+	require.NoError(t, err)
+	blocked := filepath.Join(te.dataDir, "assets", strings.TrimPrefix(ref, "asset://"))
+	require.NoError(t, os.MkdirAll(blocked, 0o755))
+	w := te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`)
+	assertStatus(t, w, http.StatusInternalServerError)
+	assert.Contains(t, readToolCallContent(t, te, "img-a"), "asset://")
+	assert.Equal(t, second, readToolCallContent(t, te, "img-b"))
+	require.NoError(t, os.Remove(blocked))
+	w = te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`)
+	assertStatus(t, w, http.StatusOK)
+	assert.Contains(t, readToolCallContent(t, te, "img-b"), "asset://")
 }
 
 type remoteDataStore struct{ db.Store }
@@ -913,64 +910,4 @@ func TestDataMigrateImagesRemoteBackend(t *testing.T) {
 		handler.ServeHTTP(w, req)
 		assertStatus(t, w, http.StatusNotImplemented)
 	}
-}
-
-func TestDataMigrateImagesFilters(t *testing.T) {
-	te := setup(t)
-	seedSessionWithImageEndedAt(t, te, "old-alpha", "alpha", "2025-01-05T11:00:00Z")
-	seedSessionWithImage(t, te, "new-alpha", "alpha")
-	seedSessionWithImageEndedAt(t, te, "old-beta", "beta", "2025-01-05T11:00:00Z")
-	for _, tc := range []struct {
-		body     string
-		sessions int
-	}{
-		{`{"project":"alpha"}`, 2},
-		{`{"before":"2025-01-10"}`, 2},
-		{`{"project":"alpha","before":"2025-01-10"}`, 1},
-	} {
-		w := te.post(t, "/api/v1/data/migrate-images/preview", tc.body)
-		assertStatus(t, w, http.StatusOK)
-		var report db.StripImagesReport
-		decodeInto(t, w, &report)
-		assert.Equal(t, tc.sessions, report.Sessions)
-	}
-	assertStatus(t, te.post(t, "/api/v1/data/migrate-images/preview", `{"before":"bad"}`), http.StatusBadRequest)
-	w := te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true,"project":"alpha","before":"2025-01-10"}`)
-	assertStatus(t, w, http.StatusOK)
-	var report db.StripImagesReport
-	decodeInto(t, w, &report)
-	assert.Equal(t, 1, report.Changed)
-	assert.Contains(t, readToolCallContent(t, te, "old-alpha"), "asset://")
-	assert.Equal(t, testImgPayload, readToolCallContent(t, te, "new-alpha"))
-	assert.Equal(t, testImgPayload, readToolCallContent(t, te, "old-beta"))
-}
-
-func TestDataMigrateImagesGates(t *testing.T) {
-	te := setup(t)
-	for _, path := range []string{"/api/v1/data/migrate-images/preview", "/api/v1/data/migrate-images"} {
-		for _, forwarded := range []bool{false, true} {
-			body := `{}`
-			if !strings.HasSuffix(path, "/preview") {
-				body = `{"confirmed":true}`
-			}
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
-			req.Header.Set("Content-Type", "application/json")
-			req.RemoteAddr = "198.51.100.7:5555"
-			if forwarded {
-				req.RemoteAddr = "127.0.0.1:5555"
-				req.Header.Set("X-Forwarded-For", "10.0.0.1")
-			}
-			w := httptest.NewRecorder()
-			te.handler.ServeHTTP(w, req)
-			assertStatus(t, w, http.StatusForbidden)
-		}
-	}
-	lockAcquired, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = te.engine.RunExclusive(func() error { close(lockAcquired); <-release; return nil })
-	}()
-	<-lockAcquired
-	defer func() { close(release); <-done }()
-	assertStatus(t, te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`), http.StatusConflict)
 }

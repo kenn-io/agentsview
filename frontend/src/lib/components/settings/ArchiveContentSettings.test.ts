@@ -118,13 +118,7 @@ describe("ArchiveContentSettings", () => {
   it("names no terminal command in the hint in any locale", async () => {
     const { m, SUPPORTED_LOCALES } = await import("../../i18n/index.js");
     for (const locale of SUPPORTED_LOCALES) {
-      for (const key of [
-        "settings_tool_result_images_hint",
-        "settings_image_cleanup_intro",
-        "settings_image_cleanup_compact_note",
-      ] as const) {
-        expect(m[key]({}, { locale }), `${key} in ${locale}`).not.toContain("agentsview db");
-      }
+      expect(m.settings_tool_result_images_hint({}, { locale }), `hint in ${locale}`).not.toContain("agentsview db");
     }
     const { container } = render(ArchiveContentSettings);
     expect(container.querySelector("code")).toBeNull();

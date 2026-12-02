@@ -711,11 +711,11 @@ describe("ToolImageCleanup", () => {
     vi.useRealTimers();
   });
 
-  it("a failed move drops the preview and asks for a fresh one", async () => {
+  it.each([[500, undefined], [503, 3]] as const)("a failed move after %s asks for a fresh preview", async (status, count) => {
     vi.useFakeTimers();
     dataService.postApiV1DataMigrateImagesPreview.mockResolvedValue(reportWithPayloads());
     dataService.postApiV1DataMigrateImages.mockRejectedValue(
-      new ApiError(500, "write asset: disk full"),
+      new ApiError(status, "write asset: disk full", undefined, count),
     );
 
     const component = mount(ToolImageCleanup, { target: document.body });
@@ -728,7 +728,8 @@ describe("ToolImageCleanup", () => {
     await settle();
 
     const alert = document.body.querySelector("[role=alert]")?.textContent ?? "";
-    expect(alert).toContain("write asset: disk full");
+    expect(alert).toContain(count === undefined ? "write asset: disk full" : "3 image payloads changed before the failure.");
+    if (count !== undefined) expect(alert).not.toContain("write asset: disk full");
     expect(alert).toContain("Images not yet moved stay in the archive");
     expect(alert).toContain("Preview again");
     expect(findButton("Move images")).toBeUndefined();
@@ -742,34 +743,7 @@ describe("ToolImageCleanup", () => {
     vi.useRealTimers();
   });
 
-  it.each([500, 503, 504])("a partial move after %s shows the changed count", async (status) => {
-    vi.useFakeTimers();
-    dataService.postApiV1DataMigrateImagesPreview.mockResolvedValue(reportWithPayloads());
-    dataService.postApiV1DataMigrateImages.mockRejectedValue(
-      new ApiError(status, "server detail", undefined, 3),
-    );
-
-    const component = mount(ToolImageCleanup, { target: document.body });
-    await settle();
-    selectMode("Move to files");
-    await settle();
-    clickPreview();
-    await settle();
-    findButton("Move images")!.click();
-    await settle();
-
-    const alert = document.body.querySelector("[role=alert]")?.textContent ?? "";
-    expect(alert).toContain("3 image payloads changed before the failure.");
-    expect(alert).toContain("Images not yet moved stay in the archive");
-    expect(alert).toContain("Preview again");
-    expect(document.body.textContent).not.toContain("server detail");
-    expect(findButton("Move images")).toBeUndefined();
-
-    unmount(component);
-    vi.useRealTimers();
-  });
-
-  it("Compact shows running, then the reclaimed size", async () => {
+  it.each([[3 * 1024 * 1024, "Reclaimed 3 MB."], [0, "No space to reclaim."]] as const)("Compact reports reclaimed bytes: %s", async (bytes, message) => {
     vi.useFakeTimers();
     let resolveCompact: ((value: unknown) => void) | undefined;
     dataService.postApiV1DataCompact.mockReturnValue(
@@ -784,34 +758,18 @@ describe("ToolImageCleanup", () => {
     await settle();
 
     expect(dataService.postApiV1DataCompact).toHaveBeenCalledExactlyOnceWith({});
-    expect(findButton("Compacting…")?.disabled).toBe(true);
-    // Image actions wait while the archive file is being rewritten.
-    expect(findButton("Preview")?.disabled).toBe(true);
+    if (bytes > 0) {
+      expect(findButton("Compacting…")?.disabled).toBe(true);
+      expect(findButton("Preview")?.disabled).toBe(true);
+    }
 
-    resolveCompact?.({ reclaimed_bytes: 3 * 1024 * 1024 });
+    resolveCompact?.({ reclaimed_bytes: bytes });
     await settle();
 
     expect(document.body.querySelector("[role=status]")?.textContent?.trim()).toBe(
-      "Reclaimed 3 MB.",
+      message,
     );
     expect(findButton("Preview")?.disabled).toBe(false);
-
-    unmount(component);
-    vi.useRealTimers();
-  });
-
-  it("Compact with nothing to reclaim says so", async () => {
-    vi.useFakeTimers();
-    dataService.postApiV1DataCompact.mockResolvedValue({ reclaimed_bytes: 0 });
-
-    const component = mount(ToolImageCleanup, { target: document.body });
-    await settle();
-    findButton("Compact archive")!.click();
-    await settle();
-
-    expect(document.body.querySelector("[role=status]")?.textContent?.trim()).toBe(
-      "No space to reclaim.",
-    );
 
     unmount(component);
     vi.useRealTimers();

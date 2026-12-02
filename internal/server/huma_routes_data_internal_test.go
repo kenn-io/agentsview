@@ -23,22 +23,26 @@ func TestImageMaintenancePartialErrors(t *testing.T) {
 		retry   string
 		message string
 		stale   bool
+		changed int
 	}{
-		{"deadline", context.DeadlineExceeded, http.StatusGatewayTimeout, "", "operation failed after changing 1 session; retry to finish", false},
-		{"writer closed", db.ErrWriterClosed, http.StatusServiceUnavailable, "5", "archive is read-only for a maintenance pass; retry after it finishes", false},
-		{"writer closed during rebuild", db.ErrWriterClosed, http.StatusServiceUnavailable, "5", "archive is read-only while it rebuilds", true},
+		{"failure", fmt.Errorf("disk full"), http.StatusInternalServerError, "", "operation failed after changing 2 sessions; retry to finish", false, 2},
+		{"deadline", context.DeadlineExceeded, http.StatusGatewayTimeout, "", "operation failed after changing 1 session; retry to finish", false, 1},
+		{"writer closed", db.ErrWriterClosed, http.StatusServiceUnavailable, "5", "archive is read-only for a maintenance pass; retry after it finishes", false, 1},
+		{"writer closed during rebuild", db.ErrWriterClosed, http.StatusServiceUnavailable, "5", "archive is read-only while it rebuilds", true, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			configureHuma()
 			mux := http.NewServeMux()
 			api := humago.New(mux, huma.DefaultConfig("test", "1"))
-			s := &Server{}
+			var s *Server
 			if tc.stale {
 				s = newSyncRouteFixture(t, withStaleDB()).srv
+			} else {
+				s = newSyncRouteFixture(t).srv
 			}
 			huma.Register(api, huma.Operation{Method: http.MethodPost, Path: "/cleanup"}, func(ctx context.Context, _ *struct{}) (*jsonOutput[db.StripImagesReport], error) {
 				return s.applyImageMaintenance(ctx, "cleanup", func() (db.StripImagesReport, error) {
-					return db.StripImagesReport{Changed: 1, Payloads: 3}, fmt.Errorf("later session: %w", tc.err)
+					return db.StripImagesReport{Changed: tc.changed, Payloads: 3}, fmt.Errorf("later session: %w", tc.err)
 				})
 			})
 			w := httptest.NewRecorder()
