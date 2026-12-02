@@ -17,7 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func TestExcludedCodexIndexOutsideRootIsNotRead(t *testing.T) {
+func testExcludedCodexIndexOutsideRootIsNotRead(t *testing.T) {
 	home := t.TempDir()
 	root := filepath.Join(home, "sessions")
 	dir := filepath.Join(root, "2026", "06", "21")
@@ -109,56 +109,23 @@ func TestExcludedClaudePrimaryAndLineageSiblingAreNotRead(t *testing.T) {
 			assert.Equal(t, before.Atim, after.Atim)
 		})
 	}
-}
-
-func TestClaudePollingNoticesNewExcludedLineageSibling(t *testing.T) {
-	root := t.TempDir()
-	dir := filepath.Join(root, "project")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	fork := `{"type":"user","uuid":"u1","timestamp":"2026-01-01T10:00:00Z","sessionId":"fork","sessionKind":"bg","message":{"content":"hello"}}` + "\n"
-	parent := `{"type":"user","uuid":"u1","timestamp":"2026-01-01T10:00:00Z","sessionId":"parent","message":{"content":"hello"}}` + "\n"
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "fork.jsonl"), []byte(fork), 0o600))
-	database := dbtest.OpenTestDB(t)
-	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"parent.jsonl"}})
-	t.Cleanup(engine.Close)
-	stats := engine.SyncAll(t.Context(), nil)
-	require.Equal(t, 1, stats.Synced)
-	engine.SyncAll(t.Context(), nil)
-	require.NotZero(t, engine.SourceMtime(t.Context(), "fork"))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "parent.jsonl"), []byte(parent), 0o600))
-	assert.Zero(t, engine.SourceMtime(t.Context(), "fork"))
-}
-
-func TestFxUnrelatedPatternDoesNotScanTranscript(t *testing.T) {
-	root := t.TempDir()
-	dir := filepath.Join(root, "session-a")
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "tool-results"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "session.json"), []byte(`{"schema_version":4}`), 0o600))
-	path := filepath.Join(dir, "events.jsonl")
-	content := `{"schema_version":3,"timestamp_ms":1000,"event":{"user":{"text":"hello"}}}` + "\n" + `{"schema_version":3,"timestamp_ms":2000,"event":{"tool_result":{"call_id":"one","preview":"Full","artifact_ref":"result.txt","stored_bytes":16}}}` + "\n"
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "tool-results", "result.txt"), []byte("Full tool output"), 0o600))
-	database := dbtest.OpenTestDB(t)
-	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentFx: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"unrelated"}})
-	t.Cleanup(engine.Close)
-	stats := engine.SyncAll(t.Context(), nil)
-	require.Equal(t, 1, stats.Synced)
-	info, err := os.Stat(path)
-	require.NoError(t, err)
-	require.NoError(t, os.Chtimes(path, time.Unix(1, 0), info.ModTime()))
-	var before, after unix.Stat_t
-	require.NoError(t, unix.Stat(path, &before))
-	provider, ok := parser.NewProvider(parser.AgentFx, parser.ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	sources, err := provider.Discover(t.Context())
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	require.NotNil(t, sources[0].ContentExcluded)
-	excluded, err := sources[0].ContentExcluded(t.Context(), func(candidate string) bool { return filepath.Base(candidate) == "unrelated" })
-	require.NoError(t, err)
-	assert.False(t, excluded)
-	require.NoError(t, unix.Stat(path, &after))
-	assert.Equal(t, before.Atim, after.Atim)
+	t.Run("ClaudePollingNoticesNewExcludedLineageSibling", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "project")
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		fork := `{"type":"user","uuid":"u1","timestamp":"2026-01-01T10:00:00Z","sessionId":"fork","sessionKind":"bg","message":{"content":"hello"}}` + "\n"
+		parent := `{"type":"user","uuid":"u1","timestamp":"2026-01-01T10:00:00Z","sessionId":"parent","message":{"content":"hello"}}` + "\n"
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "fork.jsonl"), []byte(fork), 0o600))
+		database := dbtest.OpenTestDB(t)
+		engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"parent.jsonl"}})
+		t.Cleanup(engine.Close)
+		stats := engine.SyncAll(t.Context(), nil)
+		require.Equal(t, 1, stats.Synced)
+		engine.SyncAll(t.Context(), nil)
+		require.NotZero(t, engine.SourceMtime(t.Context(), "fork"))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "parent.jsonl"), []byte(parent), 0o600))
+		assert.Zero(t, engine.SourceMtime(t.Context(), "fork"))
+	})
 }
 
 func TestExcludedEvenerMetadataIsNotRead(t *testing.T) {

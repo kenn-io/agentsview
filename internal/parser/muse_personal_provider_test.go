@@ -18,19 +18,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestMusePersonalExcludesSessionIndex(t *testing.T) {
-	p, path := musePersonalTestProvider(t, "")
-	index := filepath.Join(filepath.Dir(path), "sessions.json")
-	writeSourceFile(t, index, "{}")
-	sources, err := p.Discover(t.Context())
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	require.NotNil(t, sources[0].ContentPaths)
-	paths, err := sources[0].ContentPaths(t.Context())
-	require.NoError(t, err)
-	assert.Contains(t, paths, index)
-}
-
 func TestMusePersonalExcludedTranscriptDiscovery(t *testing.T) {
 	p, path := musePersonalTestProvider(t, "invalid")
 	require.NoError(t, os.WriteFile(path, []byte("invalid\n"), 0o600))
@@ -73,6 +60,18 @@ func TestMusePersonalRawSourceIdentityAndCompanions(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, moved, found.DisplayPath)
 	assert.Equal(t, next[0].Key, found.Key)
+	t.Run("MusePersonalExcludesSessionIndex", func(t *testing.T) {
+		p, path := musePersonalTestProvider(t, "")
+		index := filepath.Join(filepath.Dir(path), "sessions.json")
+		writeSourceFile(t, index, "{}")
+		sources, err := p.Discover(t.Context())
+		require.NoError(t, err)
+		require.Len(t, sources, 1)
+		require.NotNil(t, sources[0].ContentPaths)
+		paths, err := sources[0].ContentPaths(t.Context())
+		require.NoError(t, err)
+		assert.Contains(t, paths, index)
+	})
 }
 
 func TestMusePersonalIndexEventBoundedToOwningDirectory(t *testing.T) {

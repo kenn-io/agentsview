@@ -14,20 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestVisualStudioCopilotExcludedTraceDiscovery(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "20260612T194439_257709a3_VSGitHubCopilot_traces.jsonl")
-	writeSourceFile(t, path, "invalid trace")
-	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, candidate string) bool { return candidate == path })
-	var paths []string
-	err := vsCopilotDiscoverEach(ctx, root, func(match multiSessionMatch) error {
-		paths = append(paths, match.Path)
-		return nil
-	})
-	require.NoError(t, err)
-	assert.Contains(t, paths, path)
-}
-
 func TestVisualStudioCopilotExcludedSiblingPreservesConversation(t *testing.T) {
 	root := t.TempDir()
 	first := filepath.Join(root, "20260611T145205_aaaa1111_VSGitHubCopilot_traces.jsonl")
@@ -44,6 +30,19 @@ func TestVisualStudioCopilotExcludedSiblingPreservesConversation(t *testing.T) {
 		assert.Empty(t, match.MemberID)
 		assert.Equal(t, match.Path, match.Container)
 	}
+	t.Run("VisualStudioCopilotExcludedTraceDiscovery", func(t *testing.T) {
+		root := t.TempDir()
+		path := filepath.Join(root, "20260612T194439_257709a3_VSGitHubCopilot_traces.jsonl")
+		writeSourceFile(t, path, "invalid trace")
+		ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, candidate string) bool { return candidate == path })
+		var paths []string
+		err := vsCopilotDiscoverEach(ctx, root, func(match multiSessionMatch) error {
+			paths = append(paths, match.Path)
+			return nil
+		})
+		require.NoError(t, err)
+		assert.Contains(t, paths, path)
+	})
 }
 
 func TestDiscoverVisualStudioCopilotSessions(t *testing.T) {

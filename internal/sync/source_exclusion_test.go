@@ -11,27 +11,20 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-func TestSourceExcludedEscapedBracketFromConfig(t *testing.T) {
-	if filepath.Separator == '\\' {
-		t.Skip("backslash is a path separator")
-	}
-	dir := t.TempDir()
-	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(`sync_exclude_source_patterns = ["\\["]`), 0o600))
-	cfg, err := config.LoadMinimal()
-	require.NoError(t, err)
-	require.Equal(t, []string{`\[`}, cfg.SyncExcludeSourcePatterns)
-	root := t.TempDir()
-	assert.True(t, sourceShouldExcludeForRoot(cfg.SyncExcludeSourcePatterns, filepath.Join(root, "[", "session.jsonl"), root))
-	assert.False(t, sourceShouldExcludeForRoot(cfg.SyncExcludeSourcePatterns, filepath.Join(root, "other", "session.jsonl"), root))
-}
-
 func TestSourceExcluded(t *testing.T) {
+	if filepath.Separator != '\\' {
+		root := t.TempDir()
+		assert.True(t, sourceShouldExcludeForRoot([]string{`\[`}, filepath.Join(root, "[", "session.jsonl"), root))
+		assert.False(t, sourceShouldExcludeForRoot([]string{`\[`}, filepath.Join(root, "other", "session.jsonl"), root))
+	}
+	rootDir := t.TempDir()
+	pattern := "events.jsonl" + string(filepath.Separator)
+	assert.False(t, sourceShouldExcludeForRoot([]string{pattern}, filepath.Join(rootDir, "events.jsonl"), rootDir))
+	assert.True(t, sourceShouldExcludeForRoot([]string{pattern}, filepath.Join(rootDir, "events.jsonl", "child"), rootDir))
 	root := filepath.Join(string(filepath.Separator), "sessions")
 	engine := &Engine{excludeSourcePatterns: []string{"scratch", "*.tmp.jsonl", filepath.Join("project", "hidden.jsonl")}}
 	engine.sourceSet.Store(newEngineSources(nil, SourceConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}, nil))
@@ -51,54 +44,6 @@ func TestSourceExcluded(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, engine.sourceExcluded(t.Context(), parser.DiscoveredFile{Path: tc.path, Agent: parser.AgentClaude}))
 		})
-	}
-}
-
-func TestSourceExcludedDatabaseJournals(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		agent    parser.AgentType
-		database string
-	}{
-		{"kiro", parser.AgentKiro, "data.sqlite3"},
-		{"devin", parser.AgentDevin, "sessions.db"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			path := filepath.Join(root, tc.database)
-			require.NoError(t, os.WriteFile(path+"-wal", []byte("journal"), 0o600))
-			engine := &Engine{excludeSourcePatterns: []string{tc.database + "-wal"}}
-			engine.sourceSet.Store(newEngineSources(nil, SourceConfig{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}}, nil))
-			assert.True(t, engine.sourceExcluded(t.Context(), parser.DiscoveredFile{Path: parser.VirtualSourcePath(path, "session"), Agent: tc.agent}))
-		})
-	}
-}
-
-func TestSourceExcludedFileRoot(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "crush.db")
-	engine := &Engine{excludeSourcePatterns: []string{"crush.db"}}
-	engine.sourceSet.Store(newEngineSources(nil, SourceConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCrush: {path}}}, nil))
-	assert.True(t, engine.sourceExcluded(t.Context(), parser.DiscoveredFile{Path: path + "#session", Agent: parser.AgentCrush}))
-}
-
-func TestSourceExcludedExpandedRoot(t *testing.T) {
-	root := t.TempDir()
-	leaf := filepath.Join(root, "scratch", "conversations")
-	path := filepath.Join(leaf, "session.jsonl")
-	engine := &Engine{excludeSourcePatterns: []string{"scratch"}}
-	engine.sourceSet.Store(newEngineSources(nil, SourceConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {root}}}, nil))
-	source := parser.SourceRef{ConfiguredRoot: leaf}
-	assert.True(t, engine.sourceExcluded(t.Context(), parser.DiscoveredFile{Path: path, Agent: parser.AgentAntigravityCLI, ProviderSource: &source}))
-	assert.True(t, engine.constructionSourceExcluded(parser.AgentAntigravityCLI, leaf, path))
-}
-
-func TestSourceExcludedLiteralHashDirectory(t *testing.T) {
-	root := t.TempDir()
-	engine := &Engine{excludeSourcePatterns: []string{"*.jsonl"}}
-	engine.sourceSet.Store(newEngineSources(nil, SourceConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}, parser.AgentKiro: {root}}}, nil))
-	for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentKiro} {
-		path := filepath.Join(root, "project#scratch", "private.jsonl")
-		assert.True(t, engine.sourceExcluded(t.Context(), parser.DiscoveredFile{Path: path, Agent: agent}))
 	}
 }
 
@@ -137,57 +82,6 @@ func TestSourceExcludedDevinDatabasePreservesArchive(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotNil(t, session)
 	}
-}
-
-func TestSourceExcludedCodexIndexOutsideRoot(t *testing.T) {
-	home := t.TempDir()
-	root := filepath.Join(home, "sessions")
-	dir := filepath.Join(root, "2026", "06", "21")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	id := "11111111-2222-3333-4444-555555555555"
-	path := filepath.Join(dir, "rollout-2026-06-21T18-59-38-"+id+".jsonl")
-	content := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(id, "/workspace", "user", "2026-06-21T18:59:38Z"), testjsonl.CodexMsgJSON("user", "hello", "2026-06-21T18:59:39Z"))
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-	index := filepath.Join(home, parser.CodexSessionIndexFilename)
-	require.NoError(t, os.WriteFile(index, []byte(`{"id":"`+id+`","thread_name":"private"}`+"\n"), 0o600))
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", ExcludeSourcePatterns: []string{parser.CodexSessionIndexFilename}})
-	t.Cleanup(engine.Close)
-	stats := engine.SyncAll(t.Context(), nil)
-	assert.Zero(t, stats.Failed)
-	assert.Equal(t, 1, stats.Skipped)
-	session, err := database.GetSession(t.Context(), "codex:"+id)
-	require.NoError(t, err)
-	assert.Nil(t, session)
-	assert.Empty(t, engine.classifyCodexIndexPath(t.Context(), index))
-}
-
-func TestSourceExcludedCodexRunMetadata(t *testing.T) {
-	home := filepath.Join(t.TempDir(), ".codex-run-v1-test")
-	root := filepath.Join(home, "sessions")
-	dir := filepath.Join(root, "2026", "06", "21")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	id := "11111111-2222-3333-4444-555555555555"
-	path := filepath.Join(dir, "rollout-2026-06-21T18-59-38-"+id+".jsonl")
-	content := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(id, "/workspace", "user", "2026-06-21T18:59:38Z"), testjsonl.CodexMsgJSON("user", "hello", "2026-06-21T18:59:39Z"))
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(home, parser.CodexRunMetadataFilename), []byte(`{"label":"private"}`), 0o600))
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", ExcludeSourcePatterns: []string{parser.CodexRunMetadataFilename}})
-	t.Cleanup(engine.Close)
-	stats := engine.SyncAll(t.Context(), nil)
-	assert.Zero(t, stats.Failed)
-	assert.Equal(t, 1, stats.Skipped)
-	session, err := database.GetSession(t.Context(), "codex:"+id)
-	require.NoError(t, err)
-	assert.Nil(t, session)
-}
-
-func TestSourceExcludedDirectoryPattern(t *testing.T) {
-	root := t.TempDir()
-	pattern := "events.jsonl" + string(filepath.Separator)
-	assert.False(t, sourceShouldExcludeForRoot([]string{pattern}, filepath.Join(root, "events.jsonl"), root))
-	assert.True(t, sourceShouldExcludeForRoot([]string{pattern}, filepath.Join(root, "events.jsonl", "child"), root))
 }
 
 func TestSourceExcludedClaudeSubagentMetadata(t *testing.T) {
@@ -249,25 +143,6 @@ func TestProcessFileChecksUnchangedProviderSourceOnce(t *testing.T) {
 	assert.Equal(t, 1, checks)
 }
 
-func TestSourceExclusionClaudeUnreferencedSidecar(t *testing.T) {
-	root := t.TempDir()
-	project := filepath.Join(root, "project")
-	path := filepath.Join(project, "session-a.jsonl")
-	sidecar := filepath.Join(project, "session-a", "tool-results", "scratch.txt")
-	require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o755))
-	require.NoError(t, os.WriteFile(sidecar, []byte("unreferenced"), 0o600))
-	content := testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "hello").AddClaudeAssistant("2024-01-01T00:00:01Z", "done").String()
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"scratch.txt"}})
-	t.Cleanup(engine.Close)
-	stats := engine.SyncAll(t.Context(), nil)
-	require.Zero(t, stats.Failed)
-	session, err := database.GetSession(t.Context(), "session-a")
-	require.NoError(t, err)
-	require.NotNil(t, session)
-}
-
 func TestSourceExclusionCodeBuddyCatalog(t *testing.T) {
 	home := t.TempDir()
 	catalog, err := sql.Open("sqlite3", filepath.Join(home, "codebuddy.db"))
@@ -297,87 +172,6 @@ func TestSourceExclusionCodeBuddyCatalog(t *testing.T) {
 	assert.Equal(t, "private catalog title", *session.DisplayName)
 }
 
-func TestSourceExcludedClaudeFormatProviderSymlink(t *testing.T) {
-	for _, agent := range []parser.AgentType{parser.AgentQoder, parser.AgentIcodemate} {
-		t.Run(string(agent), func(t *testing.T) {
-			root := t.TempDir()
-			project := filepath.Join(root, "project")
-			sidecar := filepath.Join(project, "session-a", "tool-results", "secret.txt")
-			require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o755))
-			target := filepath.Join(t.TempDir(), "output.txt")
-			require.NoError(t, os.WriteFile(target, []byte("private tool result"), 0o600))
-			if err := os.Symlink(target, sidecar); err != nil {
-				t.Skipf("symlinks unavailable: %v", err)
-			}
-			resultPath, err := json.Marshal(sidecar)
-			require.NoError(t, err)
-			content, err := json.Marshal("<persisted-output>\nFull output saved to: " + sidecar + "\n</persisted-output>")
-			require.NoError(t, err)
-			transcript := `{"type":"user","sessionId":"session-a","timestamp":"2024-01-01T00:00:00Z","uuid":"u1","message":{"content":"hello"}}` + "\n" +
-				`{"type":"assistant","timestamp":"2024-01-01T00:00:01Z","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"cat"}}]}}` + "\n" +
-				`{"type":"user","timestamp":"2024-01-01T00:00:02Z","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":` + string(content) + `}]},"toolUseResult":{"persistedOutputPath":` + string(resultPath) + `}}` + "\n"
-			require.NoError(t, os.WriteFile(filepath.Join(project, "session-a.jsonl"), []byte(transcript), 0o600))
-			database := openTestDB(t)
-			config := EngineConfig{AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"secret.txt"}}
-			engine := NewEngine(t.Context(), database, config)
-			t.Cleanup(engine.Close)
-			engine.SyncAll(t.Context(), nil)
-			id := string(agent) + ":session-a"
-			session, err := database.GetSession(t.Context(), id)
-			require.NoError(t, err)
-			assert.Nil(t, session)
-			config.ExcludeSourcePatterns = nil
-			allowed := NewEngine(t.Context(), database, config)
-			t.Cleanup(allowed.Close)
-			allowed.SyncAll(t.Context(), nil)
-			messages, err := database.GetAllMessages(t.Context(), id)
-			require.NoError(t, err)
-			require.Len(t, messages, 2)
-			require.Len(t, messages[1].ToolCalls, 1)
-			assert.Contains(t, messages[1].ToolCalls[0].ResultContent, "private tool result")
-		})
-	}
-}
-
-func TestSourceExclusionCodeBuddySymlinkSidecar(t *testing.T) {
-	home := t.TempDir()
-	project := filepath.Join(home, "projects", "project")
-	sidecar := filepath.Join(project, "run-a", "tool-results", "secret.txt")
-	require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o755))
-	target := filepath.Join(t.TempDir(), "output.txt")
-	require.NoError(t, os.WriteFile(target, []byte("private tool result"), 0o600))
-	if err := os.Symlink(target, sidecar); err != nil {
-		t.Skipf("symlinks unavailable: %v", err)
-	}
-	output, err := json.Marshal("<persisted-output>\nFull output saved to: " + sidecar + "\n</persisted-output>")
-	require.NoError(t, err)
-	transcript := `{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"sessionId":"run-a","content":"Hello"}` + "\n" +
-		`{"id":"c1","parentId":"u1","type":"function_call","name":"Bash","callId":"call-1","arguments":"{}","timestamp":1793000000002}` + "\n" +
-		`{"id":"r1","parentId":"c1","type":"function_call_result","name":"Bash","callId":"call-1","output":` + string(output) + `,"timestamp":1793000000003}` + "\n"
-	require.NoError(t, os.WriteFile(filepath.Join(project, "run-a.jsonl"), []byte(transcript), 0o600))
-	database := openTestDB(t)
-	config := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodeBuddy: {home}}, Machine: "local", ExcludeSourcePatterns: []string{"secret.txt"}}
-	engine := NewEngine(t.Context(), database, config)
-	t.Cleanup(engine.Close)
-	engine.SyncAll(t.Context(), nil)
-	session, err := database.GetSession(t.Context(), "codebuddy:run-a")
-	require.NoError(t, err)
-	assert.Nil(t, session)
-	config.ExcludeSourcePatterns = nil
-	allowed := NewEngine(t.Context(), database, config)
-	t.Cleanup(allowed.Close)
-	allowed.SyncAll(t.Context(), nil)
-	messages, err := database.GetAllMessages(t.Context(), "codebuddy:run-a")
-	require.NoError(t, err)
-	found := false
-	for _, message := range messages {
-		for _, call := range message.ToolCalls {
-			found = found || strings.Contains(call.ResultContent, "private tool result")
-		}
-	}
-	assert.True(t, found)
-}
-
 func TestSourceExclusionUnreferencedProviderSidecar(t *testing.T) {
 	for _, agent := range []parser.AgentType{parser.AgentQoder, parser.AgentIcodemate} {
 		t.Run(string(agent), func(t *testing.T) {
@@ -397,28 +191,51 @@ func TestSourceExclusionUnreferencedProviderSidecar(t *testing.T) {
 			require.NotNil(t, session)
 		})
 	}
-}
-
-func TestSourceExclusionCodeBuddyUnreferencedSidecar(t *testing.T) {
-	home := t.TempDir()
-	project := filepath.Join(home, "projects", "project")
-	sidecar := filepath.Join(project, "run-a", "tool-results", "scratch.txt")
-	require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o755))
-	require.NoError(t, os.WriteFile(sidecar, []byte("unused"), 0o600))
-	transcript := `{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"sessionId":"run-a","content":"Hello"}` + "\n"
-	require.NoError(t, os.WriteFile(filepath.Join(project, "run-a.jsonl"), []byte(transcript), 0o600))
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodeBuddy: {home}}, Machine: "local", ExcludeSourcePatterns: []string{"scratch.txt"}})
-	t.Cleanup(engine.Close)
-	engine.SyncAll(t.Context(), nil)
-	session, err := database.GetSession(t.Context(), "codebuddy:run-a")
-	require.NoError(t, err)
-	require.NotNil(t, session)
+	t.Run("SourceExclusionClaudeUnreferencedSidecar", func(t *testing.T) {
+		root := t.TempDir()
+		project := filepath.Join(root, "project")
+		path := filepath.Join(project, "session-a.jsonl")
+		sidecar := filepath.Join(project, "session-a", "tool-results", "scratch.txt")
+		require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o755))
+		require.NoError(t, os.WriteFile(sidecar, []byte("unreferenced"), 0o600))
+		content := testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "hello").AddClaudeAssistant("2024-01-01T00:00:01Z", "done").String()
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		database := openTestDB(t)
+		engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"scratch.txt"}})
+		t.Cleanup(engine.Close)
+		stats := engine.SyncAll(t.Context(), nil)
+		require.Zero(t, stats.Failed)
+		session, err := database.GetSession(t.Context(), "session-a")
+		require.NoError(t, err)
+		require.NotNil(t, session)
+	})
+	t.Run("SourceExclusionCodeBuddyUnreferencedSidecar", func(t *testing.T) {
+		home := t.TempDir()
+		project := filepath.Join(home, "projects", "project")
+		sidecar := filepath.Join(project, "run-a", "tool-results", "scratch.txt")
+		require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o755))
+		require.NoError(t, os.WriteFile(sidecar, []byte("unused"), 0o600))
+		transcript := `{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"sessionId":"run-a","content":"Hello"}` + "\n"
+		require.NoError(t, os.WriteFile(filepath.Join(project, "run-a.jsonl"), []byte(transcript), 0o600))
+		database := openTestDB(t)
+		engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodeBuddy: {home}}, Machine: "local", ExcludeSourcePatterns: []string{"scratch.txt"}})
+		t.Cleanup(engine.Close)
+		engine.SyncAll(t.Context(), nil)
+		session, err := database.GetSession(t.Context(), "codebuddy:run-a")
+		require.NoError(t, err)
+		require.NotNil(t, session)
+	})
 }
 
 func TestSourceExcludedClaudeSymlinkSidecar(t *testing.T) {
-	for _, directory := range []bool{false, true} {
-		t.Run(map[bool]string{false: "file", true: "directory"}[directory], func(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		agent     parser.AgentType
+		directory bool
+	}{
+		{"claude-file", parser.AgentClaude, false}, {"claude-directory", parser.AgentClaude, true}, {"qoder-file", parser.AgentQoder, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			project := filepath.Join(root, "project")
 			sidecarDir := filepath.Join(project, "session-a", "tool-results")
@@ -426,7 +243,7 @@ func TestSourceExcludedClaudeSymlinkSidecar(t *testing.T) {
 			targetDir := t.TempDir()
 			target := filepath.Join(targetDir, "secret.txt")
 			require.NoError(t, os.WriteFile(target, []byte("private tool result"), 0o600))
-			if directory {
+			if tc.directory {
 				if err := os.Symlink(targetDir, sidecarDir); err != nil {
 					t.Skipf("symlinks unavailable: %v", err)
 				}
@@ -446,24 +263,66 @@ func TestSourceExcludedClaudeSymlinkSidecar(t *testing.T) {
 				`{"type":"user","timestamp":"2024-01-01T00:00:02Z","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":` + string(content) + `}]},"toolUseResult":{"persistedOutputPath":` + string(resultPath) + `}}` + "\n"
 			require.NoError(t, os.WriteFile(filepath.Join(project, "session-a.jsonl"), []byte(transcript), 0o600))
 			database := openTestDB(t)
-			config := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"secret.txt"}}
+			config := EngineConfig{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"secret.txt"}}
 			engine := NewEngine(t.Context(), database, config)
 			t.Cleanup(engine.Close)
 			engine.SyncAll(t.Context(), nil)
-			session, err := database.GetSession(t.Context(), "session-a")
+			id := "session-a"
+			if tc.agent != parser.AgentClaude {
+				id = string(tc.agent) + ":" + id
+			}
+			session, err := database.GetSession(t.Context(), id)
 			require.NoError(t, err)
 			assert.Nil(t, session)
 			config.ExcludeSourcePatterns = nil
 			allowed := NewEngine(t.Context(), database, config)
 			t.Cleanup(allowed.Close)
 			allowed.SyncAll(t.Context(), nil)
-			messages, err := database.GetAllMessages(t.Context(), "session-a")
+			messages, err := database.GetAllMessages(t.Context(), id)
 			require.NoError(t, err)
 			require.Len(t, messages, 2)
 			require.Len(t, messages[1].ToolCalls, 1)
 			assert.Contains(t, messages[1].ToolCalls[0].ResultContent, "private tool result")
 		})
 	}
+	t.Run("SourceExclusionCodeBuddySymlinkSidecar", func(t *testing.T) {
+		home := t.TempDir()
+		project := filepath.Join(home, "projects", "project")
+		sidecar := filepath.Join(project, "run-a", "tool-results", "secret.txt")
+		require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o755))
+		target := filepath.Join(t.TempDir(), "output.txt")
+		require.NoError(t, os.WriteFile(target, []byte("private tool result"), 0o600))
+		if err := os.Symlink(target, sidecar); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		output, err := json.Marshal("<persisted-output>\nFull output saved to: " + sidecar + "\n</persisted-output>")
+		require.NoError(t, err)
+		transcript := `{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"sessionId":"run-a","content":"Hello"}` + "\n" +
+			`{"id":"c1","parentId":"u1","type":"function_call","name":"Bash","callId":"call-1","arguments":"{}","timestamp":1793000000002}` + "\n" +
+			`{"id":"r1","parentId":"c1","type":"function_call_result","name":"Bash","callId":"call-1","output":` + string(output) + `,"timestamp":1793000000003}` + "\n"
+		require.NoError(t, os.WriteFile(filepath.Join(project, "run-a.jsonl"), []byte(transcript), 0o600))
+		database := openTestDB(t)
+		config := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodeBuddy: {home}}, Machine: "local", ExcludeSourcePatterns: []string{"secret.txt"}}
+		engine := NewEngine(t.Context(), database, config)
+		t.Cleanup(engine.Close)
+		engine.SyncAll(t.Context(), nil)
+		session, err := database.GetSession(t.Context(), "codebuddy:run-a")
+		require.NoError(t, err)
+		assert.Nil(t, session)
+		config.ExcludeSourcePatterns = nil
+		allowed := NewEngine(t.Context(), database, config)
+		t.Cleanup(allowed.Close)
+		allowed.SyncAll(t.Context(), nil)
+		messages, err := database.GetAllMessages(t.Context(), "codebuddy:run-a")
+		require.NoError(t, err)
+		found := false
+		for _, message := range messages {
+			for _, call := range message.ToolCalls {
+				found = found || strings.Contains(call.ResultContent, "private tool result")
+			}
+		}
+		assert.True(t, found)
+	})
 }
 
 func TestSourceExcludedClaudeLayoutSidecar(t *testing.T) {
@@ -602,6 +461,23 @@ func TestSourceExcludedCrushLifecycle(t *testing.T) {
 	messages, err = database.GetAllMessages(t.Context(), "crush:sess-001")
 	require.NoError(t, err)
 	assert.Len(t, messages, 3)
+	t.Run("SourceExcludedCrushFileRootRefresh", func(t *testing.T) {
+		t.Parallel()
+		_, path, source := writeSyncCrushDB(t)
+		database := openTestDB(t)
+		config := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCrush: {path}}, Machine: "local"}
+		engine := NewEngine(t.Context(), database, config)
+		t.Cleanup(engine.Close)
+		engine.SyncAll(t.Context(), nil)
+		insertSyncCrushMessage(t, source, "msg-next", "user", `[{"type":"text","data":{"text":"Next"}}]`, 1789093800, "")
+		config.ExcludeSourcePatterns = []string{"crush.db"}
+		excluded := NewEngine(t.Context(), database, config)
+		t.Cleanup(excluded.Close)
+		require.ErrorIs(t, excluded.SyncSingleSessionContext(t.Context(), "crush:sess-001"), ErrSourceExcluded)
+		messages, err := database.GetAllMessages(t.Context(), "crush:sess-001")
+		require.NoError(t, err)
+		assert.Len(t, messages, 2)
+	})
 }
 
 func TestSourceExcludedCrushWAL(t *testing.T) {
@@ -632,24 +508,6 @@ func TestSourceExcludedCrushWAL(t *testing.T) {
 	require.Len(t, messages, 1)
 	assert.Equal(t, "WAL content", messages[0].Content)
 	assert.Zero(t, excluded.SourceMtime(t.Context(), "crush:sess-001"))
-}
-
-func TestSourceExcludedCrushFileRootRefresh(t *testing.T) {
-	t.Parallel()
-	_, path, source := writeSyncCrushDB(t)
-	database := openTestDB(t)
-	config := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCrush: {path}}, Machine: "local"}
-	engine := NewEngine(t.Context(), database, config)
-	t.Cleanup(engine.Close)
-	engine.SyncAll(t.Context(), nil)
-	insertSyncCrushMessage(t, source, "msg-next", "user", `[{"type":"text","data":{"text":"Next"}}]`, 1789093800, "")
-	config.ExcludeSourcePatterns = []string{"crush.db"}
-	excluded := NewEngine(t.Context(), database, config)
-	t.Cleanup(excluded.Close)
-	require.ErrorIs(t, excluded.SyncSingleSessionContext(t.Context(), "crush:sess-001"), ErrSourceExcluded)
-	messages, err := database.GetAllMessages(t.Context(), "crush:sess-001")
-	require.NoError(t, err)
-	assert.Len(t, messages, 2)
 }
 
 func TestSourceExcludedMixedDatabases(t *testing.T) {

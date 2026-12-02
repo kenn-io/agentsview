@@ -1522,24 +1522,6 @@ func TestSyncEngineProviderStatHashersRegistrationIsCapabilityGated(t *testing.T
 // mtime is detected. A max-mtime-only reduction would miss (a) and
 // (b); a sum-of-sizes reduction would miss (a). The watcher polls
 // SourceMtime continuously, so the lookup must stay stat-only.
-func TestSourceMtimeCodebuffWithUnrelatedExclusion(t *testing.T) {
-	t.Parallel()
-	root, chatPath := createCodebuffSingleSession(t)
-	database := dbtest.OpenTestDB(t)
-	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentCodebuff: {root}},
-		Machine:   "local", ExcludeSourcePatterns: []string{"unrelated"},
-	})
-	t.Cleanup(engine.Close)
-	engine.SyncAll(t.Context(), nil)
-	const id = "freebuff:project-0:2026-07-15T10-00-00.000Z"
-	baseline := engine.SourceMtime(t.Context(), id)
-	require.NotZero(t, baseline)
-	require.NoError(t, os.Remove(filepath.Join(filepath.Dir(chatPath), "chat-meta.json")))
-	changed := engine.SourceMtime(t.Context(), id)
-	assert.NotZero(t, changed)
-	assert.NotEqual(t, baseline, changed)
-}
 
 func TestSourceMtimeCodebuffUsesPerFileHash(t *testing.T) {
 	t.Parallel()

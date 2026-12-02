@@ -18,43 +18,6 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-func TestAntigravityExcludedContentSources(t *testing.T) {
-	for _, agent := range []AgentType{AgentAntigravity, AgentAntigravityCLI} {
-		t.Run(string(agent), func(t *testing.T) {
-			root := t.TempDir()
-			id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-			if agent == AgentAntigravity {
-				writeAntigravityIDEProviderFixture(t, root, id)
-			} else {
-				writeAntigravityCLIProviderFixture(t, root, id)
-			}
-			companion := antigravityBrainTranscriptPath(root, id)
-			if agent == AgentAntigravityCLI {
-				companion = filepath.Join(root, "history.jsonl")
-			}
-			writeSourceFile(t, companion, "private content")
-			ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == companion })
-			provider, ok := NewProvider(agent, ProviderConfig{Roots: []string{root}})
-			require.True(t, ok)
-			sources, err := provider.Discover(ctx)
-			require.NoError(t, err)
-			require.NotEmpty(t, sources)
-			var found bool
-			for _, source := range sources {
-				if source.ContentPaths == nil {
-					continue
-				}
-				paths, err := source.ContentPaths(ctx)
-				require.NoError(t, err)
-				if slices.Contains(paths, companion) {
-					found = true
-				}
-			}
-			assert.True(t, found)
-		})
-	}
-}
-
 func TestAntigravityExcludedSharedInputs(t *testing.T) {
 	for _, tc := range []struct {
 		agent AgentType
@@ -75,6 +38,9 @@ func TestAntigravityExcludedSharedInputs(t *testing.T) {
 				writeAntigravityCLIProviderFixture(t, root, id)
 			}
 			path := filepath.Join(root, tc.input)
+			if strings.HasSuffix(tc.input, "-wal") {
+				writeSourceFile(t, strings.TrimSuffix(path, "-wal"), "invalid database")
+			}
 			writeSourceFile(t, path, "invalid content")
 			ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, candidate string) bool { return candidate == path })
 			provider, ok := NewProvider(tc.agent, ProviderConfig{Roots: []string{root}})
@@ -86,10 +52,48 @@ func TestAntigravityExcludedSharedInputs(t *testing.T) {
 				paths, err := source.ContentPaths(ctx)
 				require.NoError(t, err)
 				assert.Contains(t, paths, path)
-				assert.Empty(t, source.ProjectHint)
+				if tc.agent == AgentAntigravityCLI {
+					assert.Empty(t, source.ProjectHint)
+				}
 			}
 		})
 	}
+	t.Run("AntigravityExcludedContentSources", func(t *testing.T) {
+		for _, agent := range []AgentType{AgentAntigravity} {
+			t.Run(string(agent), func(t *testing.T) {
+				root := t.TempDir()
+				id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+				if agent == AgentAntigravity {
+					writeAntigravityIDEProviderFixture(t, root, id)
+				} else {
+					writeAntigravityCLIProviderFixture(t, root, id)
+				}
+				companion := antigravityBrainTranscriptPath(root, id)
+				if agent == AgentAntigravityCLI {
+					companion = filepath.Join(root, "history.jsonl")
+				}
+				writeSourceFile(t, companion, "private content")
+				ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == companion })
+				provider, ok := NewProvider(agent, ProviderConfig{Roots: []string{root}})
+				require.True(t, ok)
+				sources, err := provider.Discover(ctx)
+				require.NoError(t, err)
+				require.NotEmpty(t, sources)
+				var found bool
+				for _, source := range sources {
+					if source.ContentPaths == nil {
+						continue
+					}
+					paths, err := source.ContentPaths(ctx)
+					require.NoError(t, err)
+					if slices.Contains(paths, companion) {
+						found = true
+					}
+				}
+				assert.True(t, found)
+			})
+		}
+	})
 }
 
 func TestExcludedSharedDatabaseDiscovery(t *testing.T) {

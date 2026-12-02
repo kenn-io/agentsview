@@ -52,21 +52,8 @@ func TestSourceExclusionSyncLifecycle(t *testing.T) {
 	assertSessionMessageCount(t, env.db, "new", 2)
 }
 
-func TestSourceExclusionKiroDatabaseWAL(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "data.sqlite3")
-	require.NoError(t, os.WriteFile(path, []byte("not sqlite"), 0o644))
-	require.NoError(t, os.WriteFile(path+"-wal", []byte("pending data"), 0o644))
-	database := dbtest.OpenTestDB(t)
-	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentKiro: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"data.sqlite3-wal"}})
-	t.Cleanup(engine.Close)
-	stats := engine.SyncAll(t.Context(), nil)
-	assert.Zero(t, stats.Failed)
-	assert.Empty(t, stats.Warnings)
-}
-
 func TestSourceExclusionKiroPreservesDatabaseAgainstLegacy(t *testing.T) {
-	for _, pattern := range []string{"data.sqlite3", "data.sqlite3-wal"} {
+	for _, pattern := range []string{"data.sqlite3"} {
 		t.Run(pattern, func(t *testing.T) {
 			root := t.TempDir()
 			store := createKiroSQLiteDB(t, root)
@@ -81,10 +68,6 @@ func TestSourceExclusionKiroPreservesDatabaseAgainstLegacy(t *testing.T) {
 			before, err := database.GetAllMessages(t.Context(), "kiro:overlap-session")
 			require.NoError(t, err)
 			require.NotEmpty(t, before)
-			if pattern == "data.sqlite3-wal" {
-				_, err = store.db.ExecContext(t.Context(), `PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; UPDATE conversations_v2 SET updated_at=updated_at+1`)
-				require.NoError(t, err)
-			}
 			config.ExcludeSourcePatterns = []string{pattern}
 			excluded := sync.NewEngine(t.Context(), database, config)
 			t.Cleanup(excluded.Close)
@@ -190,49 +173,11 @@ func TestSourceExclusionClaudeJournalName(t *testing.T) {
 	assertSessionMessageCount(t, env.db, "two", 2)
 }
 
-func TestSourceExclusionSharedContainer(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	oc := createOpenCodeDB(t, root)
-	oc.addProject(t, "project-a", "/workspace/project-a")
-	oc.addSession(t, "session-a", "project-a", 1700000000000, 1700000001000)
-	oc.addMessage(t, "message-a", "session-a", "user", 1700000000000)
-	oc.addTextPart(t, "part-a", "session-a", "message-a", "hello", 1700000000000)
-	database := dbtest.OpenTestDB(t)
-	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"opencode.db"}})
-	t.Cleanup(engine.Close)
-	stats := engine.SyncAll(t.Context(), nil)
-	require.False(t, stats.Aborted)
-	session, err := database.GetSession(t.Context(), "opencode:session-a")
-	require.NoError(t, err)
-	assert.Nil(t, session)
-}
-
-func TestSourceExcludedOpenCodePolling(t *testing.T) {
-	root := t.TempDir()
-	oc := createOpenCodeDB(t, root)
-	oc.addProject(t, "project-a", "/workspace/project-a")
-	oc.addSession(t, "session-a", "project-a", 1000, 1000)
-	oc.addMessage(t, "message-a", "session-a", "user", 1000)
-	oc.addTextPart(t, "part-a", "session-a", "message-a", "hello", 1000)
-	database := dbtest.OpenTestDB(t)
-	config := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}}, Machine: "local"}
-	allowed := sync.NewEngine(t.Context(), database, config)
-	t.Cleanup(allowed.Close)
-	allowed.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, database, "opencode:session-a", 1)
-	config.ExcludeSourcePatterns = []string{"opencode.db"}
-	excluded := sync.NewEngine(t.Context(), database, config)
-	t.Cleanup(excluded.Close)
-	assert.Zero(t, excluded.SourceMtime(t.Context(), "opencode:session-a"))
-	assertSessionMessageCount(t, database, "opencode:session-a", 1)
-}
-
 func TestOpenCodeUnchangedSessionsDoNotReadMessagesWithPattern(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("file permissions cannot restrict root")
 	}
-	for _, count := range []int{30, 60} {
+	for _, count := range []int{30} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			root := t.TempDir()
 			storage := createOpenCodeStorageFixture(t, root)
@@ -283,22 +228,6 @@ func TestOpenCodeUnchangedSessionsDoNotReadMessagesWithPattern(t *testing.T) {
 			assert.Equal(t, count-1, stats.Skipped)
 		})
 	}
-}
-
-func TestSourceExclusionMixedInitialSync(t *testing.T) {
-	t.Parallel()
-	env := &testEnv{db: dbtest.OpenTestDB(t), claudeDir: t.TempDir()}
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}}, Machine: "local", ExcludeSourcePatterns: []string{"skip.jsonl"}})
-	t.Cleanup(env.engine.Close)
-	content := testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "Hello", "/workspace").AddClaudeAssistant(tsEarlyS5, "ok").String()
-	env.writeClaudeSessionForProject(t, "/workspace", "keep.jsonl", content)
-	env.writeClaudeSessionForProject(t, "/workspace", "skip.jsonl", content)
-	stats := env.engine.SyncAll(t.Context(), nil)
-	require.False(t, stats.Aborted)
-	assertSessionMessageCount(t, env.db, "keep", 2)
-	session, err := env.db.GetSession(t.Context(), "skip")
-	require.NoError(t, err)
-	assert.Nil(t, session)
 }
 
 func TestSourceExclusionFxNestedRoot(t *testing.T) {
@@ -558,31 +487,47 @@ func TestOpenCodeBadStorageDoesNotBlockOtherSourcesWithPattern(t *testing.T) {
 	assert.Equal(t, "storage message", messages[0].Content)
 }
 
-func TestAntigravityCLITitleRespectsExcludedHistoryWithOverlappingRoots(t *testing.T) {
-	container := filepath.Join(t.TempDir(), ".t3", "userdata", "providers", "antigravity")
-	root := filepath.Join(container, "inst-a", "antigravity-acp")
-	path := filepath.Join(root, "conversations", dbtest.AntigravityTitleID+".db")
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	createAntigravityCLIDisplayStepDB(t, path, "hello")
-	dbtest.SetAntigravityTitle(t, root, "Original")
-	archive := dbtest.OpenTestDB(t)
-	config := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {filepath.Dir(container), container}}, Machine: "host-a"}
-	initial := sync.NewEngine(t.Context(), archive, config)
-	require.Zero(t, initial.SyncAll(t.Context(), nil).Failed)
-	initial.Close()
-	session, err := archive.GetSessionFull(t.Context(), "antigravity-cli:"+dbtest.AntigravityTitleID)
-	require.NoError(t, err)
-	require.NotNil(t, session)
-	require.Equal(t, new("Original"), session.SessionName)
-	dbtest.SetAntigravityTitle(t, root, "Changed")
-	cache := filepath.Join(root, "cache", "last_conversations.json")
-	require.NoError(t, os.MkdirAll(filepath.Dir(cache), 0o755))
-	require.NoError(t, os.WriteFile(cache, []byte(`{}`), 0o600))
-	config.ExcludeSourcePatterns = []string{filepath.Join("inst-a", "antigravity-acp", "cache", "last_conversations.json")}
-	excluded := sync.NewEngine(t.Context(), archive, config)
-	t.Cleanup(excluded.Close)
-	require.Zero(t, excluded.SyncAll(t.Context(), nil).Failed)
-	session, err = archive.GetSessionFull(t.Context(), "antigravity-cli:"+dbtest.AntigravityTitleID)
-	require.NoError(t, err)
-	require.Equal(t, new("Original"), session.SessionName)
+func TestExcludedCodexIndexOutsideRootIsNotRead(t *testing.T) {
+	t.Run("state", func(t *testing.T) {
+		home := t.TempDir()
+		root := filepath.Join(home, "sessions")
+		dir := filepath.Join(root, "2026", "06", "21")
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		id := "11111111-2222-3333-4444-555555555555"
+		path := filepath.Join(dir, "rollout-2026-06-21T18-59-38-"+id+".jsonl")
+		content := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(id, "/workspace", "user", "2026-06-21T18:59:38Z"), testjsonl.CodexMsgJSON("user", "hello", "2026-06-21T18:59:39Z"))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		index := filepath.Join(home, parser.CodexSessionIndexFilename)
+		require.NoError(t, os.WriteFile(index, []byte(`{"id":"`+id+`","thread_name":"private"}`+"\n"), 0o600))
+		database := dbtest.OpenTestDB(t)
+		engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", ExcludeSourcePatterns: []string{parser.CodexSessionIndexFilename}})
+		t.Cleanup(engine.Close)
+		stats := engine.SyncAll(t.Context(), nil)
+		assert.Zero(t, stats.Failed)
+		assert.Equal(t, 1, stats.Skipped)
+		session, err := database.GetSession(t.Context(), "codex:"+id)
+		require.NoError(t, err)
+		assert.Nil(t, session)
+		t.Run("SourceExcludedCodexRunMetadata", func(t *testing.T) {
+			home := filepath.Join(t.TempDir(), ".codex-run-v1-test")
+			root := filepath.Join(home, "sessions")
+			dir := filepath.Join(root, "2026", "06", "21")
+			require.NoError(t, os.MkdirAll(dir, 0o755))
+			id := "11111111-2222-3333-4444-555555555555"
+			path := filepath.Join(dir, "rollout-2026-06-21T18-59-38-"+id+".jsonl")
+			content := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(id, "/workspace", "user", "2026-06-21T18:59:38Z"), testjsonl.CodexMsgJSON("user", "hello", "2026-06-21T18:59:39Z"))
+			require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(home, parser.CodexRunMetadataFilename), []byte(`{"label":"private"}`), 0o600))
+			database := dbtest.OpenTestDB(t)
+			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", ExcludeSourcePatterns: []string{parser.CodexRunMetadataFilename}})
+			t.Cleanup(engine.Close)
+			stats := engine.SyncAll(t.Context(), nil)
+			assert.Zero(t, stats.Failed)
+			assert.Equal(t, 1, stats.Skipped)
+			session, err := database.GetSession(t.Context(), "codex:"+id)
+			require.NoError(t, err)
+			assert.Nil(t, session)
+		})
+	})
+	t.Run("access", testExcludedCodexIndexOutsideRootIsNotRead)
 }

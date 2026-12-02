@@ -2030,7 +2030,7 @@ func TestClaudeExcludedSidecarWithUnreadableDirectory(t *testing.T) {
 	dir := filepath.Join(root, "session", "tool-results")
 	sidecar := filepath.Join(dir, "result.txt")
 	writeSourceFile(t, sidecar, "full output")
-	writeSourceFile(t, path, `{"type":"user","message":{"role":"user","content":"hello"}}`+"\n")
+	writeSourceFile(t, path, `{"message":{"content":[{"type":"tool_result","content":"preview"}]},"toolUseResult":{"persistedOutputPath":`+mustJSONString(t, sidecar)+`}}`+"\n")
 	require.NoError(t, os.Chmod(dir, 0))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 	if _, err := os.ReadDir(dir); err == nil {
@@ -2038,5 +2038,5 @@ func TestClaudeExcludedSidecarWithUnreadableDirectory(t *testing.T) {
 	}
 	excluded, err := claudeReferencedSidecarExcluded(t.Context(), path, func(candidate string) bool { return candidate == sidecar })
 	require.NoError(t, err)
-	assert.False(t, excluded)
+	assert.True(t, excluded)
 }

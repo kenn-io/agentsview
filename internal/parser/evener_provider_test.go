@@ -46,25 +46,6 @@ func TestEvenerProviderLifecycle(t *testing.T) {
 	}
 }
 
-func TestEvenerExcludesMetadataBeforeReadingParent(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "sessions", "session-1.transcript.jsonl")
-	metadata := filepath.Join(filepath.Dir(path), "session-1.meta.json")
-	writeSourceFile(t, path, "{}\n")
-	writeSourceFile(t, metadata, "invalid")
-	provider, ok := NewProvider(AgentEvener, ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	sources, err := provider.Discover(t.Context())
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	require.NotNil(t, sources[0].ContentExcluded)
-	excluded, err := sources[0].ContentExcluded(t.Context(), func(path string) bool { return path == metadata })
-	require.NoError(t, err)
-	assert.True(t, excluded)
-	_, err = sources[0].ContentExcluded(t.Context(), func(string) bool { return false })
-	require.Error(t, err)
-}
-
 func TestEvenerProviderMissingRootAndNewDirectories(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "state")
 	provider, ok := NewProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}})

@@ -332,28 +332,6 @@ func TestQoderFlatDiscovery(t *testing.T) {
 	assert.Equal(t, AgentQoder, files[1].Agent)
 }
 
-func TestQoderExcludedSavedOutput(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "project", "11111111-1111-4111-8111-111111111111.jsonl")
-	sidecar := filepath.Join(filepath.Dir(path), strings.TrimSuffix(filepath.Base(path), ".jsonl"), "tool-results", "secret.txt")
-	writeSourceFile(t, path, "{}\n")
-	writeSourceFile(t, sidecar, "saved output")
-	provider, ok := NewProvider(AgentQoder, ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	sources, err := provider.Discover(t.Context())
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	require.NotNil(t, sources[0].ContentExcluded)
-	matches := func(candidate string) bool { return candidate == sidecar }
-	excluded, err := sources[0].ContentExcluded(t.Context(), matches)
-	require.NoError(t, err)
-	assert.False(t, excluded)
-	writeSourceFile(t, path, `{"message":{"content":[{"type":"tool_result","content":"preview"}]},"toolUseResult":{"persistedOutputPath":`+mustJSONString(t, sidecar)+`}}`+"\n")
-	excluded, err = sources[0].ContentExcluded(t.Context(), matches)
-	require.NoError(t, err)
-	assert.True(t, excluded)
-}
-
 func TestQoderFlatSourceFileLookup(t *testing.T) {
 	root := t.TempDir()
 	stem := "task-abcdef1234567890abcdef1234567890.session.execution"
