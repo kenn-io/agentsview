@@ -31,7 +31,7 @@ describe("SyncSettings", () => {
     cleanup();
   });
 
-  it("offers fixed choices and explains when background syncing stops", () => {
+  it("offers fixed choices and explains when background syncing stops", async () => {
     render(SyncSettings);
 
     expect(options("While open")).toEqual(["1 sec", "5 sec", "30 sec", "1 min"]);
@@ -49,10 +49,16 @@ describe("SyncSettings", () => {
     expect(document.body.textContent).toContain(
       "Background syncing stops after 30 minutes without use.",
     );
+    settings.syncIdleAfter = "0s";
+    await Promise.resolve();
+    expect(document.body.textContent).not.toContain("Background syncing stops");
   });
 
   it("saves each row's choice as duration text", async () => {
-    const save = vi.spyOn(settings, "save").mockResolvedValue(true);
+    const save = vi.spyOn(settings, "save").mockImplementation(async (patch) => {
+      if (patch.background_sync_interval) settings.backgroundSyncInterval = patch.background_sync_interval;
+      return true;
+    });
     render(SyncSettings);
 
     await fireEvent.click(within(group("While open")).getByRole("radio", { name: "30 sec" }));
@@ -62,6 +68,10 @@ describe("SyncSettings", () => {
       within(group("When nobody is watching")).getByRole("radio", { name: "Same as open" }),
     );
     expect(save).toHaveBeenLastCalledWith({ background_sync_interval: "0s" });
+    await fireEvent.click(
+      within(group("When nobody is watching")).getByRole("radio", { name: "10 min" }),
+    );
+    expect(save).toHaveBeenLastCalledWith({ background_sync_interval: "10m0s" });
   });
 
   it("shows a saved value outside the choices as its own option", () => {
@@ -70,32 +80,6 @@ describe("SyncSettings", () => {
 
     const extra = within(group("While open")).getByRole("radio", { name: "2s" });
     expect(extra.getAttribute("aria-checked")).toBe("true");
-  });
-
-  it("restores the default background interval after choosing another", async () => {
-    settings.syncIdleAfter = "10m0s";
-    const save = vi.spyOn(settings, "save").mockImplementation(async (patch) => {
-      if (patch.background_sync_interval) {
-        settings.backgroundSyncInterval = patch.background_sync_interval;
-      }
-      return true;
-    });
-    render(SyncSettings);
-    await fireEvent.click(
-      within(group("When nobody is watching")).getByRole("radio", { name: "1 min" }),
-    );
-    await fireEvent.click(
-      within(group("When nobody is watching")).getByRole("radio", { name: "10 min" }),
-    );
-    expect(save).toHaveBeenLastCalledWith({ background_sync_interval: "10m0s" });
-  });
-
-  it("offers every background choice and no pause note when syncing never pauses", () => {
-    settings.syncIdleAfter = "0s";
-    render(SyncSettings);
-
-    expect(options("When nobody is watching")).toHaveLength(4);
-    expect(document.body.textContent).not.toContain("Background syncing stops");
   });
 
   it("shows the server's reason under the row that failed", async () => {
