@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -2638,8 +2639,8 @@ func TestSessionExportV7SinglePassFingerprintsMatchAndAvoidRescan(t *testing.T) 
 		}
 	}
 	require.NoError(t, rawRows.Err())
-	wantSnapDigest := fmt.Sprintf("%x", wantSnapHash.Sum(nil))
-	wantPrefDigest := fmt.Sprintf("%x", wantPrefHash.Sum(nil))
+	wantSnapDigest := hex.EncodeToString(wantSnapHash.Sum(nil))
+	wantPrefDigest := hex.EncodeToString(wantPrefHash.Sum(nil))
 	assert.Equal(t, wantSnapCount, c2.SnapshotCount)
 	assert.Equal(t, wantSnapDigest, c2.SnapshotDigest)
 	assert.Equal(t, wantPrefCount, c2.PrefixCount)
