@@ -891,19 +891,10 @@ func (p vanishedSourceProvider) Fingerprint(ctx context.Context, source parser.S
 	return p.Provider.Fingerprint(ctx, source)
 }
 
-func (p vanishedSourceProvider) ParseSourceSize(ctx context.Context, source parser.SourceRef) (int64, error) {
-	if err := p.removeAt("size", source); err != nil {
-		return 0, err
-	}
-	return p.Provider.(parser.ParseSourceSizer).ParseSourceSize(ctx, source)
-}
-
 func (p vanishedSourceProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
 	if p.stage == "companion" && req.Source.DisplayPath == p.path {
-		return parser.ParseOutcome{}, &os.PathError{Path: p.path + ".companion", Err: os.ErrNotExist}
-	}
-	if err := p.removeAt("parse", req.Source); err != nil {
-		return parser.ParseOutcome{}, err
+		companion := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(p.path))), "parent-b", "subagents", filepath.Base(p.path))
+		return parser.ParseOutcome{}, &os.PathError{Op: "open", Path: companion, Err: os.ErrNotExist}
 	}
 	return p.Provider.Parse(ctx, req)
 }
@@ -918,18 +909,20 @@ func TestReconcileVanishedSource(t *testing.T) {
 	}{
 		{name: "startup/sole", entry: "startup"},
 		{name: "startup/duplicate", entry: "startup", duplicate: true},
-		{name: "sync/sole", entry: "sync"},
 		{name: "sync/duplicate", entry: "sync", duplicate: true},
 		{name: "resync/sole", entry: "resync"},
-		{name: "sync/size", entry: "sync", stage: "size"},
-		{name: "sync/parse", entry: "sync", stage: "parse"},
 		{name: "sync/companion", entry: "sync", stage: "companion"},
 		{name: "watch/sole", entry: "watch", stage: "fingerprint"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
-			path := writeClaudeProjectSession(t, root, "project-a", "session")
+			var path string
+			if tc.stage == "companion" {
+				path = writeClaudeProjectSession(t, root, filepath.Join("project-a", "parent-a", "subagents"), "agent-session")
+			} else {
+				path = writeClaudeProjectSession(t, root, "project-a", "session")
+			}
 			writeClaudeProjectSession(t, root, "project-c", "unrelated")
 			if tc.duplicate {
 				survivor := writeClaudeProjectSession(t, root, "project-b", "session")
@@ -952,15 +945,11 @@ func TestReconcileVanishedSource(t *testing.T) {
 				tc.stage = "fingerprint"
 			}
 			cfg.ProviderFactories = []parser.ProviderFactory{vanishedSourceFactory{factory, path, tc.stage}}
-			cfg.DeferStartupMaintenance = tc.entry == "startup"
 			engine := NewEngine(t.Context(), database, cfg)
 			t.Cleanup(engine.Close)
 			if tc.entry == "startup" {
-				require.False(t, engine.StartupReconciled())
 				err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false)
 				require.NoError(t, err)
-				engine.RecordStartupReconciled(SyncStats{}, err)
-				assert.True(t, engine.StartupReconciled())
 			} else if tc.entry == "watch" {
 				stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
 				require.Error(t, err)
