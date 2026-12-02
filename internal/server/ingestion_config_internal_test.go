@@ -114,6 +114,35 @@ func TestScanFolderReloadWaitsForOnDemandEngine(t *testing.T) {
 	assert.Equal(t, []string{root}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
 }
 
+func TestScanFolderReloadDuringFirstManualSync(t *testing.T) {
+	oldRoot, newRoot := t.TempDir(), t.TempDir()
+	database := dbtest.OpenTestDB(t)
+	reloaded := make(chan struct{})
+	s := &Server{db: database, cfg: config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {oldRoot}}}, ingestionReloader: func(context.Context, bool) (config.Config, error) {
+		close(reloaded)
+		return config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {newRoot}}}, nil
+	}}
+	s.onDemandReconfigureMu.Lock()
+	release := sync.OnceFunc(s.onDemandReconfigureMu.Unlock)
+	t.Cleanup(release)
+	result := make(chan error, 1)
+	go func() {
+		result <- s.applyIngestionSettings(t.Context(), map[string]any{"restore_agent_dirs": map[parser.AgentType][]string{}})
+	}()
+	<-reloaded
+	select {
+	case err := <-result:
+		require.FailNow(t, "folder update finished before the ordering lock was released", "error: %v", err)
+	case <-time.After(time.Second):
+	}
+	engine := s.syncEngineForLocal(t.Context(), database)
+	t.Cleanup(engine.Close)
+	assert.Equal(t, []string{oldRoot}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
+	release()
+	require.NoError(t, <-result)
+	assert.Equal(t, []string{newRoot}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
+}
+
 func TestProviderOnlySaveDoesNotWaitForSync(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{})

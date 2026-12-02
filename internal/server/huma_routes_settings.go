@@ -340,24 +340,24 @@ func (s *Server) applyIngestionSettings(
 	_, intervalChanged := rollback["restore_sync_interval"]
 	_, backgroundChanged := rollback["restore_background_sync_interval"]
 	reloaded, err := s.ingestionReloader(ctx, !dirsChanged && !intervalChanged && !backgroundChanged)
-	s.mu.Lock()
-	onDemand := s.onDemandEngine
-	s.mu.Unlock()
 	locked := false
-	if err == nil && dirsChanged && onDemand != nil {
+	if err == nil && dirsChanged {
 		err = lockctx.Lock(ctx, &s.onDemandReconfigureMu)
-		if err == nil {
-			locked = true
-			err = onDemand.ReconfigureSourcesCtx(ctx, syncpkg.SourceConfig{
-				AgentDirs: reloaded.AgentDirs, SourceMachines: reloaded.SourceMachines,
-				ProviderMetadata: reloaded.ProviderMetadata, DisabledAgents: reloaded.DisabledAgents,
-			})
-		}
+		locked = err == nil
 	}
 	if locked {
 		defer s.onDemandReconfigureMu.Unlock()
 	}
 	s.mu.Lock()
+	onDemand := s.onDemandEngine
+	if err == nil && dirsChanged && onDemand != nil {
+		s.mu.Unlock()
+		err = onDemand.ReconfigureSourcesCtx(ctx, syncpkg.SourceConfig{
+			AgentDirs: reloaded.AgentDirs, SourceMachines: reloaded.SourceMachines,
+			ProviderMetadata: reloaded.ProviderMetadata, DisabledAgents: reloaded.DisabledAgents,
+		})
+		s.mu.Lock()
+	}
 	if err != nil {
 		var restoreErr error
 		if len(rollback) > 0 {
