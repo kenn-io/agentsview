@@ -993,27 +993,35 @@ type searchContentIn struct {
 	IncludeActive    bool     `json:"include_active,omitempty" jsonschema:"Include sessions active in the last 10 minutes in pattern and concept searches. Default false to exclude the current conversation."`
 	IncludeOneShot   bool     `json:"include_one_shot,omitempty" jsonschema:"Include one-shot sessions in pattern and concept searches. Default false."`
 	IncludeAutomated bool     `json:"include_automated,omitempty" jsonschema:"Include automated sessions in pattern and concept searches. Default false."`
+	ExcludeSystem    *bool    `json:"exclude_system,omitempty" jsonschema:"Drop system messages such as hook output. Default true."`
 	Context          int      `json:"context,omitempty" jsonschema:"Messages of context before/after each match (max 10)."`
 }
 
 // contextMessage is a truncated view of a service-level db.Message, used
 // for search_content's inline context_before/context_after.
 type contextMessage struct {
-	Ordinal int    `json:"ordinal"`
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Ordinal  int    `json:"ordinal"`
+	Role     string `json:"role"`
+	Content  string `json:"content"`
+	IsSystem bool   `json:"is_system,omitzero" jsonschema:"True for a system message."`
 }
 
-func toContextMessages(msgs []db.Message) []contextMessage {
-	if len(msgs) == 0 {
-		return nil
-	}
+// toContextMessages converts a match's context window. With excludeSystem it
+// also drops system messages itself, because a --server daemon older than
+// API version 39 returns them unfiltered.
+func toContextMessages(msgs []db.Message, excludeSystem bool) []contextMessage {
 	out := make([]contextMessage, 0, len(msgs))
 	for _, m := range msgs {
+		if excludeSystem && (m.IsSystem || db.IsSystemPrefixed(m.Content, m.Role)) {
+			continue
+		}
 		content, _ := truncate(m.Content, contextMessageMaxChars)
 		out = append(out, contextMessage{
-			Ordinal: m.Ordinal, Role: m.Role, Content: content,
+			Ordinal: m.Ordinal, Role: m.Role, Content: content, IsSystem: m.IsSystem,
 		})
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
@@ -1035,6 +1043,7 @@ type contentMatch struct {
 	Relationship    string   `json:"relationship,omitempty" jsonschema:"The matched session's relationship to its parent (for example subagent or fork), when it has one."`
 	ParentSessionID string   `json:"parent_session_id,omitempty" jsonschema:"The parent session ID, when the matched session has one."`
 	Sidechain       bool     `json:"is_sidechain,omitzero" jsonschema:"True when the matched message itself is flagged as a sidechain message."`
+	IsSystem        bool     `json:"is_system,omitzero" jsonschema:"True for a system message such as hook output."`
 	// ContextBefore/ContextAfter are populated when Context > 0: the N
 	// messages immediately before/after this match, content truncated to
 	// 500 characters.
@@ -1087,6 +1096,7 @@ type searchContentExclusions struct {
 	OneShot          bool   `json:"one_shot"`
 	Automated        bool   `json:"automated"`
 	Children         bool   `json:"children"`
+	System           bool   `json:"system"`
 }
 
 func validateSearchDates(from, to string) error {
@@ -1146,6 +1156,7 @@ func (t *toolset) searchContent(
 		return nil, searchContentOut{}, err
 	}
 	limit := clampLimit(in.Limit, defaultSearchLimit, maxContentSearchLimit)
+	excludeSystem := in.ExcludeSystem == nil || *in.ExcludeSystem
 	normalized, err := service.NormalizeContentSearchRequest(service.ContentSearchRequest{
 		Pattern: in.Pattern, Concepts: in.Concepts, Mode: in.Mode,
 		Limit: limit, Cursor: in.Cursor,
@@ -1206,6 +1217,7 @@ func (t *toolset) searchContent(
 		Context:            in.Context,
 		IncludeOneShot:     in.IncludeOneShot,
 		IncludeAutomated:   in.IncludeAutomated,
+		ExcludeSystem:      excludeSystem,
 		ExcludeSessionIDs:  excludeSessions,
 		ExcludeActiveSince: cutoff,
 	}
@@ -1236,6 +1248,7 @@ func (t *toolset) searchContent(
 			RecentActive:     currentSession == "" && !in.IncludeActive,
 			OneShot:          !in.IncludeOneShot, Automated: !in.IncludeAutomated,
 			Children: scope == "top" || mode == "fts" && in.SessionID == "",
+			System:   excludeSystem,
 		},
 		RevisionBound:      res.RevisionBound,
 		Coverage:           service.NormalizeMemoryCoverage(res.Coverage),
@@ -1270,8 +1283,9 @@ func (t *toolset) searchContent(
 			OrdinalRange: m.OrdinalRange, Subordinate: m.Subordinate,
 			Relationship: m.Relationship, ParentSessionID: m.ParentSessionID,
 			Sidechain:          m.Sidechain,
-			ContextBefore:      toContextMessages(m.ContextBefore),
-			ContextAfter:       toContextMessages(m.ContextAfter),
+			IsSystem:           m.System,
+			ContextBefore:      toContextMessages(m.ContextBefore, excludeSystem),
+			ContextAfter:       toContextMessages(m.ContextAfter, excludeSystem),
 			TranscriptRevision: m.TranscriptRevision,
 			ConceptEvidence:    m.ConceptEvidence,
 		})

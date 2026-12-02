@@ -29467,6 +29467,7 @@ type DBContentMatch struct {
 	ContextBefore   []DBMessage         `json:"context_before,omitempty"`
 	DisplayName     *string             `json:"display_name" validate:"required"`
 	IsSidechain     *bool               `json:"is_sidechain,omitempty"`
+	IsSystem        *bool               `json:"is_system,omitempty"`
 
 	// Location Where the match occurred: message, thinking, tool_input, or tool_result.
 	Location string `json:"location" validate:"required"`
