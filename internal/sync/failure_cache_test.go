@@ -996,7 +996,7 @@ func TestStartupGapHandlesVanishedSource(t *testing.T) {
 			cfg.DeferStartupMaintenance = true
 			engine := NewEngine(t.Context(), database, cfg)
 			t.Cleanup(engine.Close)
-			err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false)
+			err := engine.ReconcileWatchRoots(t.Context(), []string{root}, false)
 			engine.RecordStartupReconciled(SyncStats{}, err)
 			require.NoError(t, err)
 			assert.True(t, engine.StartupReconciled())
