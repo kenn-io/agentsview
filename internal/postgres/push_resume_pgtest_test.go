@@ -222,6 +222,46 @@ func TestFullPushResumeClearsRefusalAndPublishesPendingVectors(t *testing.T) {
 	require.Equal(t, "new", content)
 }
 
+func TestRequestedFullPushResumeRetriesUnchangedHeldSession(t *testing.T) {
+	f := newResumeFixture(t)
+	s := f.sync()
+	_, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+
+	name := "changed"
+	require.NoError(t, f.local.RefreshSessionName(t.Context(), "mid", &name))
+	installRefusal(t, f.pg, "NEW.id = 'mid'")
+	pushUntilSetAside(t, s, 1)
+	entries, err := readSetAsideSessions(t.Context(), f.local)
+	require.NoError(t, err)
+	require.Equal(t, setAsideLimit, entries["mid"].Failures)
+
+	_, err = f.pg.ExecContext(t.Context(), `DROP TRIGGER refuse_session ON sessions`)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	s.afterPushBatch = cancel
+	interrupted, err := s.Push(ctx, true, nil)
+	cancel()
+	s.afterPushBatch = nil
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, interrupted.SessionsPushed)
+
+	resumed, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	require.True(t, resumed.Full)
+	require.Equal(t, 1, resumed.SkippedResumed)
+	require.Zero(t, resumed.Errors)
+	entries, err = readSetAsideSessions(t.Context(), f.local)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+
+	var publishedName string
+	require.NoError(t, f.pg.QueryRowContext(t.Context(),
+		`SELECT session_name FROM sessions WHERE id = 'mid'`,
+	).Scan(&publishedName))
+	require.Equal(t, name, publishedName)
+}
+
 // A run recorded against another archive generation is abandoned: sessions
 // it committed may predate the change, so every session is pushed again.
 func TestFullPushRestartsWhenArchiveChangedSinceInterruption(t *testing.T) {

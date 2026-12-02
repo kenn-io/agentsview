@@ -326,6 +326,67 @@ func TestPushSetsAsideRefusedCodexPageMigration(t *testing.T) {
 	require.Contains(t, entries[page].LastError, "refused")
 }
 
+func TestPushSetsAsideCodexPageOwnershipConflict(t *testing.T) {
+	f := newResumeFixture(t)
+	ctx := t.Context()
+	s := f.sync()
+	_, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	const thread = "codex:11111111-1111-4111-8111-111111111111"
+	const page = thread + "_22222222-2222-4222-8222-222222222222"
+	path := "/example/rollout-2026-09-25T12-00-00-11111111-1111-4111-8111-111111111111_22222222-2222-4222-8222-222222222222.jsonl"
+	require.NoError(t, f.local.UpsertSession(ctx, db.Session{
+		ID: thread, Agent: "codex", Project: "proj", Machine: "machine",
+		FilePath: &path, MessageCount: 1,
+	}))
+	require.NoError(t, f.local.InsertMessages(ctx, []db.Message{{
+		SessionID: thread, Ordinal: 0, Role: "assistant", Content: "saved answer",
+		SourceUUID: "saved-answer",
+	}}))
+	require.NoError(t, f.local.SetSessionDataVersion(ctx, thread, 130))
+	_, err = s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	store := &Store{pg: f.pg}
+	_, err = store.PinMessage(ctx, thread, 0, new("saved remotely"))
+	require.NoError(t, err)
+	require.NoError(t, f.local.DeleteSession(ctx, thread))
+	require.NoError(t, f.local.UpsertSession(ctx, db.Session{
+		ID: page, Agent: "codex", Project: "proj", Machine: "machine",
+		FilePath: &path, ParentSessionID: new(thread), RelationshipType: "continuation",
+		MessageCount: 1,
+	}))
+	require.NoError(t, f.local.InsertMessages(ctx, []db.Message{{
+		SessionID: page, Ordinal: 0, Role: "assistant", Content: "saved answer",
+		SourceUUID: "saved-answer",
+	}}))
+	require.NoError(t, f.local.UpsertSession(ctx, db.Session{
+		ID: "healthy", Agent: "claude", Project: "proj", Machine: "machine",
+	}))
+	_, err = f.pg.ExecContext(ctx,
+		`INSERT INTO sessions(id, project, agent, machine, owner_marker) VALUES($1,'proj','codex','another-machine','another-owner')`,
+		page,
+	)
+	require.NoError(t, err)
+
+	pushUntilSetAside(t, s, 1)
+	entries, err := readSetAsideSessions(ctx, f.local)
+	require.NoError(t, err)
+	require.Equal(t, setAsideLimit, entries[page].Failures)
+	require.Contains(t, entries[page].LastError, "ownership conflict")
+	require.Contains(t, f.sessionIDs(t), "healthy")
+
+	var threadExists bool
+	require.NoError(t, f.pg.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1)`, thread,
+	).Scan(&threadExists))
+	require.True(t, threadExists, "a failed migration keeps the old thread")
+	pins, err := store.ListPinnedMessages(ctx, thread, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	require.Equal(t, "saved remotely", *pins[0].Note)
+}
+
 func TestNonRefusalFailureIsNotSetAside(t *testing.T) {
 	f := newResumeFixture(t)
 	_, err := f.pg.ExecContext(t.Context(), `CREATE FUNCTION outage() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id <> 'new' THEN RAISE EXCEPTION 'disk full' USING ERRCODE = '53100'; END IF; RETURN NEW; END $$; CREATE TRIGGER outage BEFORE INSERT OR UPDATE ON sessions FOR EACH ROW EXECUTE FUNCTION outage()`)

@@ -13,8 +13,10 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 )
 
-const setAsideStateKey = "push_set_aside_sessions_v1"
-const setAsideLimit = 3
+const (
+	setAsideStateKey = "push_set_aside_sessions_v1"
+	setAsideLimit    = 3
+)
 
 type setAsideSession struct {
 	Fingerprint string    `json:"Fingerprint"`
@@ -70,12 +72,14 @@ func (entries setAsideSessions) isSetAside(id, fingerprint string) bool {
 	return entry.Failures >= setAsideLimit && entry.Fingerprint == runFingerprintHash(fingerprint)
 }
 
-// Only PostgreSQL errors with diagnostics identifying a sessions row can set
-// that session aside. Generic constraints and trigger errors may affect every
-// row, while the cwd index has a row-specific program limit.
+// Only PostgreSQL errors identifying a sessions row, or a Codex migration
+// ownership conflict, can set that session aside.
 func isSessionRefusal(err error) bool {
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) {
+	if errors.Is(err, errSessionOwnershipConflict) {
+		return true
+	}
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	if !ok {
 		return false
 	}
 	if pgErr.TableName != "sessions" {
@@ -95,8 +99,8 @@ func (s *Sync) isSessionRefusal(ctx context.Context, err error) (bool, error) {
 	if isSessionRefusal(err) {
 		return true, nil
 	}
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "23514" ||
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	if !ok || pgErr.Code != "23514" ||
 		pgErr.TableName != "sessions" || pgErr.ConstraintName == "" ||
 		pgErr.ColumnName != "" {
 		return false, nil

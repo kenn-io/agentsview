@@ -726,7 +726,7 @@ func (s *Sync) pushWithOptions(
 			failedSessions[id] = struct{}{}
 		}
 	}
-	if !opts.Full {
+	if !rewriteTranscripts {
 		for id := range sessionByID {
 			if setAside.isSetAside(id, sessionFingerprints[id]) {
 				delete(sessionByID, id)
@@ -848,9 +848,7 @@ func (s *Sync) pushWithOptions(
 			result.MessagesPushed += batchResult.messages
 			result.SkippedConflicts += batchResult.skippedConflicts
 			for _, sess := range batch {
-				if _, exists := setAside[sess.ID]; exists {
-					delete(setAside, sess.ID)
-				}
+				delete(setAside, sess.ID)
 			}
 		} else {
 			// Batch failed — retry each session individually
@@ -868,9 +866,7 @@ func (s *Sync) pushWithOptions(
 					result.SessionsPushed += sr.sessions
 					result.MessagesPushed += sr.messages
 					result.SkippedConflicts += sr.skippedConflicts
-					if _, exists := setAside[sess.ID]; exists {
-						delete(setAside, sess.ID)
-					}
+					delete(setAside, sess.ID)
 				} else {
 					result.Errors++
 					isRefusal, refusalErr := s.isSessionRefusal(ctx, sr.failure)
@@ -885,9 +881,7 @@ func (s *Sync) pushWithOptions(
 			}
 		}
 		for _, sess := range pushed[committedBefore:] {
-			if _, exists := setAside[sess.ID]; exists {
-				delete(setAside, sess.ID)
-			}
+			delete(setAside, sess.ID)
 			delete(failedSessions, sess.ID)
 		}
 		if err := run.recordSessions(
@@ -1531,6 +1525,10 @@ func (s *Sync) pushBatchAttempt(
 	defer func() { _ = tx.Rollback() }()
 	if err := s.migrateCodexPages(ctx, tx, batch, markerID, legacyMarkerMachines); err != nil {
 		_ = tx.Rollback()
+		if errors.Is(err, errSessionOwnershipConflict) {
+			log.Printf("pgsync: migrating Codex pages: %v", err)
+			return batchResult{failure: err}, nil
+		}
 		isRefusal, refusalErr := s.isSessionRefusal(ctx, err)
 		if refusalErr != nil {
 			return batchResult{}, refusalErr

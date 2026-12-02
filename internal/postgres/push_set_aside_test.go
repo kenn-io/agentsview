@@ -18,7 +18,7 @@ import (
 func TestSetAsideFailureRetryOnChange(t *testing.T) {
 	entries := make(setAsideSessions)
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	for i := 0; i < setAsideLimit; i++ {
+	for i := range setAsideLimit {
 		entries.recordFailure("session", "first", errors.New("refused"), now.Add(time.Duration(i)*time.Minute))
 		assert.Equal(t, i == setAsideLimit-1, entries.isSetAside("session", "first"))
 	}
@@ -36,7 +36,7 @@ func TestSetAsidePrunesChangedProject(t *testing.T) {
 	t.Cleanup(func() { _ = local.Close() })
 	require.NoError(t, local.UpsertSession(t.Context(), db.Session{ID: "mid", Project: "proj", Machine: "machine", Agent: "claude"}))
 	entries := make(setAsideSessions)
-	for i := 0; i < setAsideLimit; i++ {
+	for range setAsideLimit {
 		entries.recordFailure("mid", "fingerprint", errors.New("refused"), time.Now())
 	}
 	sess, err := local.GetSession(t.Context(), "mid")
