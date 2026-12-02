@@ -410,11 +410,24 @@ describe("AgentDirSettings", () => {
           button: 0,
         });
         if (reset.dispatchEvent(pointerDown)) reset.focus();
+        save.mockResolvedValueOnce(false);
         reset.click();
         await tick();
         await tick();
-        expect(save).toHaveBeenCalledTimes(1);
-        expect(save).toHaveBeenCalledWith({ reset_scan_dirs: ["claude"] });
+        expect(field("Claude Code scan folder /sessions/claude").value).toBe("/sessions/edited");
+
+        reset.click();
+        await tick();
+        await tick();
+        await tick();
+        expect(save).toHaveBeenCalledTimes(2);
+        expect(save).toHaveBeenLastCalledWith({ reset_scan_dirs: ["claude"] });
+        const after = field("Claude Code scan folder /sessions/claude");
+        expect(after.value).toBe("/sessions/claude");
+        after.dispatchEvent(new FocusEvent("blur"));
+        after.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+        await tick();
+        expect(save).toHaveBeenCalledTimes(2);
       },
     },
     {

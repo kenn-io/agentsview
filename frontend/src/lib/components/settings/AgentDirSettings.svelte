@@ -181,6 +181,14 @@
     }
   }
 
+  async function resetScanDirs(id: string) {
+    if (!(await saveScanDirs(id, null))) return;
+    const prefix = scanKey(id, "");
+    for (const key of Object.keys(scanDrafts)) {
+      if (key.startsWith(prefix)) clearScanDraft(key);
+    }
+  }
+
   function keepScanFocus(button: HTMLElement) {
     const preventFocus = (event: PointerEvent) => {
       if (event.button === 0) event.preventDefault();
@@ -217,7 +225,7 @@
                   size="sm"
                   surface="soft"
                   disabled={busy()}
-                  onclick={() => void saveScanDirs(provider.id, null)}
+                  onclick={() => void resetScanDirs(provider.id)}
                 >
                   {m.settings_scan_dirs_use_defaults()}
                 </Button>
