@@ -714,6 +714,45 @@ func TestPrepareForegroundServeDaemonReplaceChecksDatabaseEvenWithCurrentRuntime
 	assert.False(t, IsDaemonStarting(t.Context(), dir))
 }
 
+func TestPrepareForegroundServeDaemonRejectsArchiveUpgradedBeforeReplacement(t *testing.T) {
+	dir := runtimeTestDir(t)
+	dbPath := filepath.Join(dir, "sessions.db")
+	database, err := db.Open(t.Context(), dbPath)
+	require.NoError(t, err)
+	require.NoError(t, database.Close())
+	host, port := testPingServer(t)
+	writeRuntimeRecordFixture(t, dir, daemonRuntimeRecord(host, port, withRuntimeVersion("1.0.0")))
+	setTestVersion(t, "1.1.0")
+	oldList := listDaemonRuntimeRecords
+	t.Cleanup(func() { listDaemonRuntimeRecords = oldList })
+	reads := 0
+	listDaemonRuntimeRecords = func(store daemonRuntimeStore) ([]daemon.RuntimeRecord, error) {
+		reads++
+		if reads == 2 {
+			conn, err := sql.Open("sqlite3", dbPath)
+			require.NoError(t, err)
+			_, err = conn.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", db.CurrentDataVersion()+10))
+			require.NoError(t, err)
+			require.NoError(t, conn.Close())
+			_, err = writeRuntimeRecordForTest(dir, daemonRuntimeRecord(host, port,
+				withRuntimeVersion("9.9.9"), withRuntimeMetadata(runtimeDataVersion, strconv.Itoa(db.CurrentDataVersion()+10)),
+			))
+			require.NoError(t, err)
+		}
+		return oldList(store)
+	}
+	forbidStopDaemonRuntimeForUpgrade(t, "newer archive must be rejected before stop")
+
+	cont, release, err := prepareForegroundServeDaemon(t.Context(), &config.Config{DataDir: dir, DBPath: dbPath}, serveReplacementOptions{Replace: true})
+	t.Cleanup(release)
+	assert.False(t, cont)
+	require.Error(t, err)
+	assert.True(t, db.IsDataVersionTooNew(err))
+	lock, ok := acquireBackgroundLaunchLock(dir)
+	require.True(t, ok, "rejection must release launch lock")
+	require.NoError(t, lock.Unlock())
+}
+
 func TestPrepareForegroundServeDaemonAutoReplaceChecksTooNewDatabaseBeforeStop(t *testing.T) {
 	dir := runtimeTestDir(t)
 	dbPath := filepath.Join(dir, "sessions.db")

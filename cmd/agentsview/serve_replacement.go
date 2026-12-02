@@ -67,11 +67,6 @@ func prepareForegroundServeDaemon(ctx context.Context,
 			urlFromDaemonRuntime(decision.Runtime), decision.Runtime.Record.PID,
 		)
 	case serveReplacementAuto, serveReplacementExplicit:
-		if err := checkForegroundReplacementDataVersion(ctx,
-			*cfg, decision,
-		); err != nil {
-			return false, noRelease, err
-		}
 		releaseReplacementLock, err := acquireForegroundServeLaunchLock(*cfg)
 		if err != nil {
 			return false, noRelease, err
@@ -90,6 +85,10 @@ func prepareForegroundServeDaemon(ctx context.Context,
 			releaseReplacementLock()
 			return false, noRelease, errors.New(strings.Join(serveDaemonConflictLines(decision), "\n"))
 		case serveReplacementAuto, serveReplacementExplicit:
+			if err := checkForegroundReplacementDataVersion(ctx, *cfg, decision); err != nil {
+				releaseReplacementLock()
+				return false, noRelease, err
+			}
 		}
 
 		ownsStartLock, acquiredStartLock := markDaemonStarting(ctx, cfg.DataDir)
