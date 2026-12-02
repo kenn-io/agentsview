@@ -54,6 +54,5 @@
     color: var(--text-secondary);
     line-height: 1.5;
     margin-top: 8px;
-    text-wrap: balance;
   }
 </style>

@@ -24,7 +24,7 @@ describe("UpdateModal", () => {
 
     const text = document.body.textContent ?? "";
     expect(text).toContain("9.9.9");
-    expect(text).toContain("use the same source you used to install AgentsView");
+    expect(text).toContain("Update AgentsView the way you installed it.");
     expect(text).not.toContain("agentsview update");
     expect(text).not.toMatch(/command line/i);
   });
