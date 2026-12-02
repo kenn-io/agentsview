@@ -1356,3 +1356,76 @@ func TestReportingFirstSeenUsesEffectiveIntervals(t *testing.T) {
 	assert.Equal(t, 1, hour10.Activity.Totals.NewUntimedSessions)
 	assert.Equal(t, 1, hour10.Activity.Totals.NewProjects)
 }
+
+func TestReportingExportCopilotCostAcrossDays(t *testing.T) {
+	for _, days := range []int{1, 2, 15, 40} {
+		t.Run(fmt.Sprint(days), func(t *testing.T) {
+			d := testDB(t)
+			start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			end := start.AddDate(0, 0, days-1)
+			insertSession(t, d, "copilot:multi-day", "project-a", func(s *Session) {
+				s.Agent = "copilot"
+				s.StartedAt = Ptr(start.Format(time.RFC3339))
+				s.EndedAt = Ptr(end.Add(time.Hour).Format(time.RFC3339))
+			})
+			require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "model-a", InputPerMTok: money.MustParseDollars("10")}}))
+			events := make([]UsageEvent, days)
+			for i := range events {
+				events[i] = UsageEvent{Source: "shutdown", Model: "model-a", InputTokens: 1_000_000, OccurredAt: start.AddDate(0, 0, i).Add(time.Hour).Format(time.RFC3339), DedupKey: fmt.Sprint(i)}
+			}
+			require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "copilot:multi-day", events))
+			now := end.AddDate(0, 0, 2)
+			before, err := d.ExportReportingDigest(t.Context(), ReportingDigestExportOptions{From: start, To: start, Now: now})
+			require.NoError(t, err)
+			first, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: start, Now: now})
+			require.NoError(t, err)
+			assert.Equal(t, money.MustParseDollars("10"), first.Hours[1].Usage.Totals.Cost)
+			cost := money.MustParseDollars("40")
+			events[days-1].Cost = &cost
+			events[days-1].CostStatus = "exact"
+			events[days-1].CostSource = CopilotReportedCostSource
+			require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "copilot:multi-day", events))
+			after, err := d.ExportReportingDigest(t.Context(), ReportingDigestExportOptions{From: start, To: start, Now: now})
+			require.NoError(t, err)
+			assert.NotEqual(t, before[0], after[0])
+			daily, err := d.GetDailyUsage(t.Context(), UsageFilter{From: start.Format("2006-01-02"), To: end.Format("2006-01-02"), Timezone: "UTC"})
+			require.NoError(t, err)
+			require.Len(t, daily.Daily, days)
+			digests, err := d.ExportReportingDigest(t.Context(), ReportingDigestExportOptions{From: start, To: end, Now: now})
+			require.NoError(t, err)
+			require.Len(t, digests, days)
+			var total money.Money
+			for i := range days {
+				day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: start.AddDate(0, 0, i), Now: now})
+				require.NoError(t, err)
+				assert.Equal(t, daily.Daily[i].TotalCost, day.Hours[1].Usage.Totals.Cost)
+				assert.Equal(t, reportingDigestDayFromDay(day), digests[i])
+				total = money.MustAdd(total, day.Hours[1].Usage.Totals.Cost)
+				if i == 0 {
+					assert.Equal(t, reportingDigestDayFromDay(day), after[0])
+				}
+			}
+			assert.Equal(t, cost, total)
+		})
+	}
+}
+
+func TestReportingExportMultiDayUnreportedCost(t *testing.T) {
+	d := testDB(t)
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "model-a", InputPerMTok: money.MustParseDollars("10")}}))
+	insertSession(t, d, "session-a", "project-a", func(s *Session) {
+		s.Agent = "agent-a"
+		s.StartedAt = Ptr(start.Format(time.RFC3339))
+		s.EndedAt = Ptr(start.AddDate(0, 0, 1).Add(time.Hour).Format(time.RFC3339))
+	})
+	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "session-a", []UsageEvent{
+		{Source: "fixture", Model: "model-a", InputTokens: 1_000_000, OccurredAt: start.Add(time.Hour).Format(time.RFC3339), DedupKey: "a"},
+		{Source: "fixture", Model: "model-a", InputTokens: 2_000_000, OccurredAt: start.AddDate(0, 0, 1).Add(time.Hour).Format(time.RFC3339), DedupKey: "b"},
+	}))
+	for i, cost := range []string{"10", "20"} {
+		day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: start.AddDate(0, 0, i), Now: start.AddDate(0, 0, 3)})
+		require.NoError(t, err)
+		assert.Equal(t, money.MustParseDollars(cost), day.Hours[1].Usage.Totals.Cost)
+	}
+}

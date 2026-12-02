@@ -954,6 +954,28 @@ func finalizeReportingUsage(
 	mask, attribution, webSearchRequests := activity.UsageSurvivorSelection(
 		query.RangeStart, query.RangeEnd, query.EffectiveEnd, rows,
 	)
+	// Select reported sessions across their full history before splitting the
+	// allocated total into days. Keep other sessions' selection day-bounded.
+	reported := make(map[string]bool)
+	for _, row := range rows {
+		if row.SessionCost != nil {
+			reported[row.SessionID] = true
+		}
+	}
+	var complete []activity.UsageRow
+	var indices []int
+	for i, row := range rows {
+		if reported[row.SessionID] {
+			complete = append(complete, row)
+			indices = append(indices, i)
+		}
+	}
+	if len(complete) > 0 {
+		fullMask, fullAttribution, fullSearches := activity.UsageSurvivorSelection(time.Time{}, time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC), time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC), complete)
+		for j, i := range indices {
+			mask[i], attribution[i], webSearchRequests[i] = fullMask[j], fullAttribution[j], fullSearches[j]
+		}
+	}
 	survivors := make([]activity.UsageRow, 0, len(rows))
 	for i, keep := range mask {
 		if keep {
@@ -981,7 +1003,14 @@ func finalizeReportingUsage(
 			survivors = append(survivors, row)
 		}
 	}
-	return allocateReportingUsageCosts(survivors)
+	allocated, err := allocateReportingUsageCosts(survivors)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(allocated, func(row activity.UsageRow) bool {
+		at, err := parseTimestamp(row.Timestamp)
+		return err != nil || at.Before(query.RangeStart) || !at.Before(query.RangeEnd) || !at.Before(query.EffectiveEnd)
+	}), nil
 }
 
 func compareReportingMoneyPointers(a, b *money.Money) int {

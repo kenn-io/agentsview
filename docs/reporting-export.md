@@ -557,10 +557,10 @@ document's identity.
 The exporter builds each day inside one SQLite read transaction, so sessions,
 messages, usage rows, pricing, and project identity reflect a single coherent
 snapshot even while a sync writes concurrently. Usage deduplication and
-authoritative session-cost allocation run once across the day's merged usage
-stream before rows split into hours. All dates in one `digest` call share that
-read transaction, while survivor selection and session-cost allocation still run
-independently for each date.
+authoritative session-cost allocation run before rows split into hours. For a
+Copilot session with a reported total, allocation covers the whole session,
+including usage on other days. All dates in one `digest` call share that read
+transaction, while each date selects its own usage.
 
 Before generic deduplication, usage picks the snapshot with the most output
 tokens for each Claude message or request identity, keeps the earliest session
