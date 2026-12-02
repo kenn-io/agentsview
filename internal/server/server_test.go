@@ -6099,7 +6099,6 @@ func TestSettingsScanDirsAndIntervals(t *testing.T) {
 	assertStatus(t, w, http.StatusBadRequest)
 	assertBodyContains(t, w, "does not support S3 discovery")
 	assertStatus(t, put(`{"scan_dirs":{"claude":["s3://bucket/sessions"]}}`), http.StatusOK)
-	assertStatus(t, put(`{"scan_dirs":{"gemini":[]},"reset_scan_dirs":["gemini"]}`), http.StatusBadRequest)
 	w = put(`{"reset_scan_dirs":["gemini"]}`)
 	assertStatus(t, w, http.StatusOK)
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
@@ -6175,28 +6174,18 @@ func TestSettingsScanDirsAndIntervalsRollback(t *testing.T) {
 }
 
 func TestSettingsRejectsUnavailableNewScanFolder(t *testing.T) {
-	t.Run("provider database roots", func(t *testing.T) {
+	t.Run("provider database root", func(t *testing.T) {
 		t.Parallel()
-		for _, tc := range []struct{ agent, filename string }{
-			{"goose", parser.GooseDBName},
-			{"crush", parser.CrushDBName},
-			{"hermes", "state.db"},
-			{"augure-desktop", "state.db"},
-		} {
-			t.Run(tc.agent, func(t *testing.T) {
-				t.Parallel()
-				path := filepath.Join(t.TempDir(), tc.filename)
-				require.NoError(t, os.WriteFile(path, []byte("fixture"), 0o600))
-				te := setup(t)
-				body, err := json.Marshal(map[string]any{"scan_dirs": map[string][]string{tc.agent: {path}}})
-				require.NoError(t, err)
-				req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", bytes.NewReader(body))
-				req.Header.Set("Content-Type", "application/json")
-				w := httptest.NewRecorder()
-				te.handler.ServeHTTP(w, req)
-				assertStatus(t, w, http.StatusOK)
-			})
-		}
+		path := filepath.Join(t.TempDir(), parser.GooseDBName)
+		require.NoError(t, os.WriteFile(path, []byte("fixture"), 0o600))
+		te := setup(t)
+		body, err := json.Marshal(map[string]any{"scan_dirs": map[string][]string{"goose": {path}}})
+		require.NoError(t, err)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		te.handler.ServeHTTP(w, req)
+		assertStatus(t, w, http.StatusOK)
 	})
 	t.Parallel()
 	existing := filepath.Join(t.TempDir(), "old-missing")
@@ -6221,11 +6210,6 @@ func TestSettingsRejectsUnavailableNewScanFolder(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
 	assert.Contains(t, response.Error, missing)
-	file := filepath.Join(t.TempDir(), "session.json")
-	require.NoError(t, os.WriteFile(file, []byte("{}"), 0o600))
-	w = put([]string{existing, file})
-	assertStatus(t, w, http.StatusBadRequest)
-	assertBodyContains(t, w, "not a directory")
 	t.Run("unreadable", func(t *testing.T) {
 		t.Parallel()
 		unreadable := t.TempDir()

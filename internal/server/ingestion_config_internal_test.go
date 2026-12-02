@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -84,7 +83,7 @@ func TestSettingsReportsSessionSources(t *testing.T) {
 func TestScanFolderValidationDoesNotBlockSettingsRead(t *testing.T) {
 	entered, unblock := make(chan struct{}), make(chan struct{})
 	release := sync.OnceFunc(func() { close(unblock) })
-	s := &Server{db: dbtest.OpenTestDB(t), cfg: config.Config{DataDir: t.TempDir()}, scanFolderCheck: func(context.Context, parser.AgentType, string) error {
+	s := &Server{db: dbtest.OpenTestDB(t), cfg: config.Config{DataDir: t.TempDir()}, scanFolderCheck: func(context.Context, string) error {
 		close(entered)
 		<-unblock
 		return nil
@@ -239,21 +238,4 @@ func TestScanFolderSaveAfterReloadCancelsRequestWithoutEngine(t *testing.T) {
 	saved, err := config.LoadReadOnlyAt(dataDir)
 	require.NoError(t, err)
 	assert.Equal(t, []string{root}, saved.SavedAgentDirs(parser.AgentGemini))
-}
-
-func TestProviderSettingsTimeoutDuringSyncSaysSyncIsRunning(t *testing.T) {
-	s := &Server{
-		ingestionReloader: func(_ context.Context) (config.Config, error) {
-			return config.Config{}, context.DeadlineExceeded
-		},
-	}
-	s.cfg.DataDir = t.TempDir()
-
-	err := s.applyIngestionSettings(t.Context(),
-		map[string]any{"restore_agent_dirs": map[parser.AgentType][]string{}})
-
-	var apiErr *apiResponseError
-	require.ErrorAs(t, err, &apiErr)
-	assert.Equal(t, http.StatusConflict, apiErr.Status)
-	assert.Equal(t, "A sync is still running. Save again when it finishes.", apiErr.Message)
 }

@@ -10,7 +10,6 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -238,10 +237,6 @@ func (s *Server) humaUpdateSettings(
 			}
 			if in.Body.ResetScanDirs != nil {
 				for _, agent := range *in.Body.ResetScanDirs {
-					if _, exists := raw[agent]; exists {
-						s.mu.Unlock()
-						return nil, apiError(http.StatusBadRequest, "cannot reset and replace the same scan folders")
-					}
 					raw[agent] = nil
 				}
 			}
@@ -282,7 +277,7 @@ func (s *Server) humaUpdateSettings(
 }
 
 // validateScanDirs checks settings-only input before the rollback writer runs.
-func validateScanDirs(ctx context.Context, previous map[parser.AgentType][]string, raw map[string][]string, dirs map[parser.AgentType][]string, check func(context.Context, parser.AgentType, string) error) error {
+func validateScanDirs(ctx context.Context, previous map[parser.AgentType][]string, raw map[string][]string, dirs map[parser.AgentType][]string, check func(context.Context, string) error) error {
 	for name, roots := range raw {
 		agent := parser.AgentType(strings.ToLower(strings.TrimSpace(name)))
 		if len(roots) > 0 && len(dirs[agent]) == 0 {
@@ -300,7 +295,7 @@ func validateScanDirs(ctx context.Context, previous map[parser.AgentType][]strin
 			if slices.Contains(previous[agent], root) {
 				continue
 			}
-			if err := check(ctx, agent, root); err != nil {
+			if err := check(ctx, root); err != nil {
 				return apiError(http.StatusBadRequest, fmt.Sprintf("cannot read scan folder %q: %v", root, err))
 			}
 		}
@@ -308,8 +303,9 @@ func validateScanDirs(ctx context.Context, previous map[parser.AgentType][]strin
 	return nil
 }
 
-// checkScanFolder verifies access to a new local root without reading its contents.
-func checkScanFolder(ctx context.Context, agent parser.AgentType, root string) error {
+// checkScanFolder verifies that a new local root exists and can be opened,
+// and lists a directory root, without reading its contents.
+func checkScanFolder(ctx context.Context, root string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -321,20 +317,20 @@ func checkScanFolder(ctx context.Context, agent parser.AgentType, root string) e
 	if err != nil {
 		return err
 	}
-	supportedFile := info.Mode().IsRegular() && ((agent == parser.AgentGoose && filepath.Base(path) == parser.GooseDBName) || (agent == parser.AgentCrush && filepath.Base(path) == parser.CrushDBName) || ((agent == parser.AgentHermes || agent == parser.AgentAugureDesktop) && filepath.Base(path) == "state.db"))
-	if !info.IsDir() && !supportedFile {
-		return errors.New("not a directory")
+	// Opening a FIFO or device could block the save, so only files and
+	// folders are opened.
+	if !info.IsDir() && !info.Mode().IsRegular() {
+		return errors.New("not a file or folder")
 	}
 	file, err := os.Open(path)
 	if err != nil {
 		return err
 	}
+	defer file.Close()
 	if !info.IsDir() {
-		return file.Close()
+		return nil
 	}
-	_, err = file.Readdirnames(1)
-	_ = file.Close()
-	if errors.Is(err, io.EOF) {
+	if _, err = file.Readdirnames(1); errors.Is(err, io.EOF) {
 		return nil
 	}
 	return err
@@ -356,10 +352,6 @@ func (s *Server) applyIngestionSettings(
 		s.mu.Unlock()
 		if restoreErr != nil {
 			log.Printf("restore session provider settings: %v", restoreErr)
-		}
-		// The reload only waits on a running sync, so a deadline means one is still going.
-		if errors.Is(err, context.DeadlineExceeded) {
-			return apiError(http.StatusConflict, "A sync is still running. Save again when it finishes.")
 		}
 		return internalError("apply session provider settings", err)
 	}

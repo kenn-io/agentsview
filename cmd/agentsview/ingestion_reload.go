@@ -75,7 +75,6 @@ type daemonIngestion struct {
 	live         *liveActivity
 	stopped      bool
 	applyRunning bool
-	applyWake    chan struct{}
 	applying     sync.WaitGroup
 	// paused holds watcher dispatch and polling after client inactivity. The
 	// watcher stays attached and keeps collecting changed paths.
@@ -131,7 +130,6 @@ func newDaemonIngestion(
 		ctx:         ctx,
 		applyCtx:    applyCtx,
 		stopApply:   stopApply,
-		applyWake:   make(chan struct{}, 1),
 		engine:      engine,
 		database:    database,
 		idleTracker: idleTracker,
@@ -537,17 +535,11 @@ func (d *daemonIngestion) ReloadProviders(context.Context) (config.Config, error
 	if !d.applyRunning {
 		d.applyRunning = true
 		d.applying.Go(d.applyAccepted)
-	} else {
-		select {
-		case d.applyWake <- struct{}{}:
-		default:
-		}
 	}
 	return cfg, nil
 }
 
 func (d *daemonIngestion) applyAccepted() {
-	backoff := time.Second
 	for {
 		if err := lockctx.Lock(d.applyCtx, &d.applyMu); err != nil {
 			return
@@ -566,20 +558,14 @@ func (d *daemonIngestion) applyAccepted() {
 				return
 			}
 			d.mu.Unlock()
-			backoff = time.Second
 			continue
 		}
 		log.Printf("apply session provider settings: %v", err)
-		timer := time.NewTimer(backoff)
 		select {
 		case <-d.applyCtx.Done():
-			timer.Stop()
 			return
-		case <-d.applyWake:
-			timer.Stop()
-		case <-timer.C:
+		case <-time.After(time.Second):
 		}
-		backoff = min(backoff*2, 30*time.Second)
 	}
 }
 
