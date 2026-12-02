@@ -65,6 +65,30 @@ func TestExcludedCodexIndexOutsideRootIsNotRead(t *testing.T) {
 	assert.Equal(t, before.Atim, after.Atim)
 }
 
+func TestExcludedCodexParentIsNotReadByFork(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "sessions")
+	require.NoError(t, os.MkdirAll(root, 0o755))
+	parentID := "019fc451-42d5-7dc1-9186-e6e41a43461d"
+	childID := "019ff37b-7bda-76c0-9120-81a7ffc8cf19"
+	parent := filepath.Join(root, "rollout-2024-01-01T09-00-00-"+parentID+".jsonl")
+	child := filepath.Join(root, "rollout-2024-01-01T10-00-00-"+childID+".jsonl")
+	require.NoError(t, os.WriteFile(parent, []byte(testjsonl.CodexSessionMetaJSON(parentID, "/workspace", "user", tsEarly)+"\n"), 0o600))
+	require.NoError(t, os.WriteFile(child, []byte(testjsonl.CodexForkedSessionMetaJSON(childID, parentID, "/workspace", "user", tsEarly)+"\n"), 0o600))
+	info, err := os.Stat(parent)
+	require.NoError(t, err)
+	require.NoError(t, os.Chtimes(parent, time.Unix(1, 0), info.ModTime()))
+	var before, after unix.Stat_t
+	require.NoError(t, unix.Stat(parent, &before))
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", ExcludeSourcePatterns: []string{filepath.Base(parent)}})
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	assert.Equal(t, 2, stats.Skipped)
+	require.NoError(t, unix.Stat(parent, &after))
+	assert.Equal(t, before.Atim, after.Atim)
+}
+
 func TestExcludedCrushRegistryIsNotRead(t *testing.T) {
 	root := t.TempDir()
 	registry := filepath.Join(root, "projects.json")
