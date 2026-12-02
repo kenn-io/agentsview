@@ -1107,29 +1107,41 @@ func verifyQuickCheck(ctx context.Context, conn *sql.DB) error {
 
 var partialIndexWhere = regexp.MustCompile(`(?is)\)\s*WHERE\s+(.+)$`)
 
+// archiveBtreeQuery lists each b-tree with the key columns whose types
+// verifyArchiveBtrees reads: an index's own, a WITHOUT ROWID table's
+// primary key, or an ordinary table's columns.
+const archiveBtreeQuery = `
+			SELECT m.type, m.name, m.tbl_name, COALESCE(m.sql, ''),
+				COALESCE((SELECT partial FROM pragma_index_list(m.tbl_name) WHERE name = m.name), 0),
+				COALESCE((SELECT group_concat('typeof("' || replace(c.name, '"', '""') || '")', '||')
+					FROM pragma_index_info(CASE WHEN m.type = 'index' THEN m.name ELSE
+						(SELECT l.name FROM pragma_index_list(m.tbl_name) l, pragma_table_list t
+						WHERE l.origin = 'pk' AND t.name = m.tbl_name AND t.wr) END) c),
+					(SELECT group_concat('typeof("' || replace(c.name, '"', '""') || '")', '||')
+					 FROM pragma_table_xinfo(m.tbl_name) c WHERE c.hidden = 0), '*')
+			FROM sqlite_master m WHERE m.rootpage > 0`
+
 // verifyArchiveBtrees counts every table and index through its own b-tree, so
 // a damaged page fails as it would under quick_check, without quick_check's
-// per-cell checks that take hours on a large archive.
+// per-cell checks that take hours on a large archive. Cells are also parsed by
+// reading the type of each table column or index key.
 func verifyArchiveBtrees(ctx context.Context, conn *sql.DB) error {
 	var queries []string
 	err := func() error {
-		rows, err := conn.QueryContext(ctx, `
-			SELECT m.type, m.name, m.tbl_name, COALESCE(m.sql, ''),
-				COALESCE((SELECT partial FROM pragma_index_list(m.tbl_name) WHERE name = m.name), 0)
-			FROM sqlite_master m WHERE m.rootpage > 0`)
+		rows, err := conn.QueryContext(ctx, archiveBtreeQuery)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var typ, name, table, sqlText string
+			var typ, name, table, sqlText, cells string
 			var partial bool
-			if err := rows.Scan(&typ, &name, &table, &sqlText, &partial); err != nil {
+			if err := rows.Scan(&typ, &name, &table, &sqlText, &partial, &cells); err != nil {
 				return err
 			}
-			query := "SELECT count(*) FROM " + quoteCompactIdent(table) + " NOT INDEXED"
+			query := "SELECT count(" + cells + ") FROM " + quoteCompactIdent(table) + " NOT INDEXED"
 			if typ == "index" {
-				query = "SELECT count(*) FROM " + quoteCompactIdent(table) + " INDEXED BY " + quoteCompactIdent(name)
+				query = "SELECT count(" + cells + ") FROM " + quoteCompactIdent(table) + " INDEXED BY " + quoteCompactIdent(name)
 			}
 			if where := partialIndexWhere.FindStringSubmatch(sqlText); partial && where != nil {
 				query += " WHERE " + where[1]

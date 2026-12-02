@@ -915,6 +915,70 @@ func TestCompactRejectsCorruptIndex(t *testing.T) {
 	})
 }
 
+func TestCompactRejectsMalformedCell(t *testing.T) {
+	for _, tc := range []struct {
+		name, setup, root, count, read string
+	}{
+		{
+			name: "index",
+			setup: `CREATE TABLE compact_branch (id INTEGER PRIMARY KEY, branch TEXT);
+				CREATE INDEX compact_branch_idx ON compact_branch(branch);
+				INSERT INTO compact_branch(branch) VALUES ('aaa'), ('bbb'), ('ccc')`,
+			root:  "compact_branch_idx",
+			count: `SELECT count(*) FROM compact_branch INDEXED BY compact_branch_idx`,
+			read:  `SELECT id FROM compact_branch WHERE branch = 'aaa'`,
+		},
+		{
+			name: "rowid table",
+			setup: `CREATE TABLE compact_rowid (id INTEGER PRIMARY KEY, value TEXT);
+				INSERT INTO compact_rowid(value) VALUES ('aaa'), ('bbb'), ('ccc')`,
+			root:  "compact_rowid",
+			count: `SELECT count(*) FROM compact_rowid`,
+			read:  `SELECT value FROM compact_rowid NOT INDEXED`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database := testDB(t)
+			require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), tc.setup)
+				return err
+			}))
+			staging := t.TempDir()
+			compactTestHookDuringBuild = func() {
+				matches, err := filepath.Glob(filepath.Join(staging, "*", compactCandidateName))
+				require.NoError(t, err)
+				require.Len(t, matches, 1)
+				candidate, err := sql.Open(sqliteUsageDriverName, makeDSN(matches[0], true))
+				require.NoError(t, err)
+				var root, pageSize int64
+				require.NoError(t, candidate.QueryRowContext(t.Context(), `SELECT rootpage FROM sqlite_master WHERE name = ?`, tc.root).Scan(&root))
+				require.NoError(t, candidate.QueryRowContext(t.Context(), `PRAGMA page_size`).Scan(&pageSize))
+				require.NoError(t, candidate.Close())
+
+				file, err := os.OpenFile(matches[0], os.O_WRONLY, 0)
+				require.NoError(t, err)
+				// Point the first leaf cell into the page header.
+				_, err = file.WriteAt([]byte{0, 3}, (root-1)*pageSize+8)
+				require.NoError(t, err)
+				require.NoError(t, file.Close())
+
+				candidate, err = sql.Open(sqliteUsageDriverName, makeDSN(matches[0], true))
+				require.NoError(t, err)
+				defer candidate.Close()
+				var count int
+				require.NoError(t, candidate.QueryRowContext(t.Context(), tc.count).Scan(&count))
+				require.Equal(t, 3, count)
+				var value any
+				err = candidate.QueryRowContext(t.Context(), tc.read).Scan(&value)
+				require.ErrorContains(t, err, "database disk image is malformed")
+			}
+			defer func() { compactTestHookDuringBuild = nil }()
+			_, err := database.Compact(t.Context(), CompactOptions{StagingDir: staging})
+			require.ErrorContains(t, err, "verify compacted archive")
+		})
+	}
+}
+
 func TestCompactReportsChecksumProgress(t *testing.T) {
 	database := testDB(t)
 	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
