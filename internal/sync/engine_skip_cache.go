@@ -154,7 +154,8 @@ func (e *Engine) providerSkipCacheEntryFreshInDB(ctx context.Context,
 func processFileUsesProvider(agent parser.AgentType) bool {
 	switch agent {
 	case parser.AgentForge, parser.AgentGoose, parser.AgentPiebald,
-		parser.AgentWarp, parser.AgentZCode, parser.AgentCrush:
+		parser.AgentWarp, parser.AgentZCode, parser.AgentCrush,
+		parser.AgentFreebuffDesktop:
 		return true
 	default:
 		return false

@@ -1771,7 +1771,8 @@ func (e *Engine) processProviderFile(
 // their fingerprints need not carry the size stored in the session row.
 func (e *Engine) providerDBBackedWorkerSourceFresh(ctx context.Context, agent parser.AgentType, source parser.SourceRef, fingerprint parser.SourceFingerprint) bool {
 	switch agent {
-	case parser.AgentWarp, parser.AgentForge, parser.AgentPiebald, parser.AgentZCode, parser.AgentGoose, parser.AgentCrush:
+	case parser.AgentWarp, parser.AgentForge, parser.AgentPiebald, parser.AgentZCode, parser.AgentGoose, parser.AgentCrush,
+		parser.AgentFreebuffDesktop:
 		return e.providerDBBackedSourceFresh(ctx, agent, source, fingerprint)
 	default:
 		return false
