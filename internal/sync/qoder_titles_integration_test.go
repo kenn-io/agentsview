@@ -38,6 +38,36 @@ func TestQoderTitleAfterProjectsMoveAndSourceReload(t *testing.T) {
 	assert.Equal(t, new("Name after moving projects"), nativeStoredTitle(t, archive, "qoder:"+testjsonl.QoderTitleID))
 }
 
+func TestExcludedQoderSessionKeepsNativeTitle(t *testing.T) {
+	root, store := testjsonl.QoderTitleRoot(t)
+	privateID := testjsonl.QoderTitleID
+	allowedID := "22222222-2222-4222-8222-222222222222"
+	privatePath := testjsonl.WriteQoderTranscript(t, root, privateID, "private")
+	allowedPath := testjsonl.WriteQoderTranscript(t, root, allowedID, "allowed")
+	testjsonl.SetQoderTitle(t, store, privateID, "Original")
+	testjsonl.SetQoderTitle(t, store, allowedID, "Allowed original")
+	archive := dbtest.OpenTestDB(t)
+	initial := newNativeTitleEngine(t, archive, parser.AgentQoder, root)
+	initial.SyncAll(t.Context(), nil)
+	require.Equal(t, new("Original"), nativeStoredTitle(t, archive, "qoder:"+privateID))
+	testjsonl.SetQoderTitle(t, store, privateID, "Private updated")
+	testjsonl.SetQoderTitle(t, store, allowedID, "Allowed updated")
+	config := sessionsync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentQoder: {root}}, Machine: "host-a", ExcludeSourcePatterns: []string{filepath.Base(privatePath)}}
+	excluded := sessionsync.NewEngine(t.Context(), archive, config)
+	t.Cleanup(excluded.Close)
+	excluded.SyncAll(t.Context(), nil)
+	assert.Equal(t, new("Original"), nativeStoredTitle(t, archive, "qoder:"+privateID))
+	assert.Equal(t, new("Allowed updated"), nativeStoredTitle(t, archive, "qoder:"+allowedID))
+	require.NoError(t, excluded.SyncPathsContext(t.Context(), []string{privatePath, allowedPath}))
+	require.NoError(t, excluded.SyncSingleSessionContext(t.Context(), "qoder:"+privateID))
+	assert.Equal(t, new("Original"), nativeStoredTitle(t, archive, "qoder:"+privateID))
+	config.ExcludeSourcePatterns = nil
+	again := sessionsync.NewEngine(t.Context(), archive, config)
+	t.Cleanup(again.Close)
+	again.SyncAll(t.Context(), nil)
+	assert.Equal(t, new("Private updated"), nativeStoredTitle(t, archive, "qoder:"+privateID))
+}
+
 // TestQoderDatabaseRenameReachesUnchangedTranscript covers a session imported
 // before the IDE titled it, then renamed only in the app database. The
 // transcript never changes, so only the full-sync title pass can update it.

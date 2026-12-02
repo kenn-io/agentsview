@@ -3355,3 +3355,25 @@ func TestLoadFile_SyncExcludeSourcePatterns(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{filepath.Join("private", "session.jsonl")}, patterns)
 }
+
+func TestSourcePatternsRejectRecursiveGlob(t *testing.T) {
+	for _, pattern := range []string{"**/secret", "foo**bar", "**/../secret"} {
+		_, err := NormalizeSourcePatterns([]string{pattern})
+		require.ErrorContains(t, err, "**")
+	}
+	_, err := NormalizeSourcePatterns([]string{"[*][*]"})
+	require.NoError(t, err)
+	if filepath.Separator != '\\' {
+		_, err = NormalizeSourcePatterns([]string{`\*\*`})
+		require.NoError(t, err)
+	}
+}
+
+func TestSourcePatternsAcceptEscapedBracket(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("backslash is a path separator")
+	}
+	f := newConfigFixture(t)
+	f.WriteConfigText(t, `sync_exclude_source_patterns = ["\\["]`)
+	assert.Equal(t, []string{`\[`}, f.LoadMinimal(t).SyncExcludeSourcePatterns)
+}

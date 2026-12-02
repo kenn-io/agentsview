@@ -62,3 +62,27 @@ func TestExcludedOpenCodePollingDoesNotReadDatabase(t *testing.T) {
 	assert.Equal(t, before.Atim, after.Atim)
 	assertSessionMessageCount(t, database, "opencode:session-a", 1)
 }
+
+func TestExcludedAntigravityTitleStoreIsNotRead(t *testing.T) {
+	for _, suffix := range []string{"", "-wal"} {
+		t.Run("store"+suffix, func(t *testing.T) {
+			root := t.TempDir()
+			store := dbtest.SetAntigravityTitle(t, root, "First")
+			if suffix != "" {
+				require.NoError(t, os.WriteFile(store+suffix, []byte("test"), 0600))
+			}
+			database := dbtest.OpenTestDB(t)
+			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravity: {root}}, ExcludeSourcePatterns: []string{parser.AntigravitySummariesDBName + suffix}})
+			t.Cleanup(engine.Close)
+			info, err := os.Stat(store)
+			require.NoError(t, err)
+			require.NoError(t, os.Chtimes(store, time.Unix(1, 0), info.ModTime()))
+			var before, after unix.Stat_t
+			require.NoError(t, unix.Stat(store, &before))
+			engine.SyncAll(t.Context(), nil)
+			require.NoError(t, engine.SyncPathsContext(t.Context(), []string{store + "-wal"}))
+			require.NoError(t, unix.Stat(store, &after))
+			assert.Equal(t, before.Atim, after.Atim)
+		})
+	}
+}

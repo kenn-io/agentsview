@@ -9,9 +9,25 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
+
+func TestSourceExcludedEscapedBracketFromConfig(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("backslash is a path separator")
+	}
+	dir := t.TempDir()
+	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(`sync_exclude_source_patterns = ["\\["]`), 0o600))
+	cfg, err := config.LoadMinimal()
+	require.NoError(t, err)
+	require.Equal(t, []string{`\[`}, cfg.SyncExcludeSourcePatterns)
+	root := t.TempDir()
+	assert.True(t, shouldExcludeForRoot(cfg.SyncExcludeSourcePatterns, filepath.Join(root, "[", "session.jsonl"), root))
+	assert.False(t, shouldExcludeForRoot(cfg.SyncExcludeSourcePatterns, filepath.Join(root, "other", "session.jsonl"), root))
+}
 
 func TestSourceExcluded(t *testing.T) {
 	root := filepath.Join(string(filepath.Separator), "sessions")

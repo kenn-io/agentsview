@@ -101,6 +101,10 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 					continue
 				}
 				seen[store] = true
+				if e.pathRewriter == nil && e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: source.agent, Path: store}) {
+					delete(e.appliedNativeTitles, store)
+					continue
+				}
 				state, exists := parser.StatSQLiteContainerState(store)
 				now := time.Now()
 				if prior, ok := e.appliedNativeTitles[store]; ok && exists && prior.state == state && now.Sub(prior.readAt) < parser.SQLiteContainerDigestVerifyInterval {
@@ -182,6 +186,9 @@ func (e *Engine) invalidateNativeTitleCache(paths []string) {
 			if !owned {
 				continue
 			}
+			if e.pathRewriter == nil && e.sourceExcluded(context.Background(), parser.DiscoveredFile{Agent: source.agent, Path: store}) {
+				continue
+			}
 			if source.ignoreFramelessWAL {
 				if _, ok := parser.SQLiteContainerPathForEvent(filepath.Dir(store), path, parser.AntigravitySummariesDBName, true); !ok {
 					continue
@@ -247,6 +254,9 @@ func (e *Engine) applyNativeStoreTitles(ctx context.Context, source nativeTitleS
 			continue
 		}
 		if !e.nativeRootOwns(source, root, session.FilePath) || !e.cwdFilter.allows(session.Cwd) {
+			continue
+		}
+		if e.pathRewriter == nil && e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: source.agent, Path: session.FilePath}) {
 			continue
 		}
 		var name *string

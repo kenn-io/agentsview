@@ -4792,6 +4792,9 @@ func NormalizeSourcePatterns(patterns []string) ([]string, error) {
 		if pattern == "" || filepath.IsAbs(pattern) || filepath.VolumeName(pattern) != "" {
 			return nil, fmt.Errorf("invalid relative pattern %q", original)
 		}
+		if err := validateSourcePattern(pattern); err != nil {
+			return nil, fmt.Errorf("invalid pattern %q: %w", original, err)
+		}
 		directory := strings.HasSuffix(pattern, string(filepath.Separator))
 		pattern = filepath.Clean(pattern)
 		if pattern == "." || pattern == ".." || strings.HasPrefix(pattern, ".."+string(filepath.Separator)) {
@@ -4815,12 +4818,21 @@ func NormalizeSourcePatterns(patterns []string) ([]string, error) {
 // validateSourcePattern checks every glob chunk, including those after a star.
 func validateSourcePattern(pattern string) error {
 	var checked strings.Builder
-	inClass, escaped := false, false
+	inClass, escaped, star := false, false, false
 	for _, r := range pattern {
 		if escaped {
 			checked.WriteRune(r)
 			escaped = false
+			star = false
 			continue
+		}
+		if r == '*' && !inClass {
+			if star {
+				return fmt.Errorf("** is not supported; use a bare name to match at any depth")
+			}
+			star = true
+		} else {
+			star = false
 		}
 		if r == '\\' && filepath.Separator != '\\' {
 			escaped = true
