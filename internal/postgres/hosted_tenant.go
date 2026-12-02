@@ -51,6 +51,19 @@ func EnsureHostedTenant(ctx context.Context, database *sql.DB, schema, tenant st
 	if _, err = tx.ExecContext(ctx, `SELECT set_config('search_path',$1,true),set_config('agentsview.tenant_id',$2,true),set_config('standard_conforming_strings','on',true)`, quoted, tenant); err != nil {
 		return err
 	}
+	// Hosted migrations may write sync_metadata before InstallHostedTables has
+	// repaired a tenant column inherited from a partially adopted schema.
+	// Restore its setting-backed default first so those writes satisfy the
+	// hosted NOT NULL constraint.
+	var hasTenant bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass(format('%I.sync_metadata',$1::text)) AND attname='tenant_id' AND NOT attisdropped)`, schema).Scan(&hasTenant); err != nil {
+		return err
+	}
+	if hasTenant {
+		if _, err = tx.ExecContext(ctx, `ALTER TABLE sync_metadata ALTER COLUMN tenant_id SET DEFAULT current_setting('agentsview.tenant_id',true)`); err != nil {
+			return err
+		}
+	}
 	var exists bool
 	if err = tx.QueryRowContext(ctx, `SELECT to_regclass(format('%I.hosted_tenant_binding',$1::text)) IS NOT NULL`, schema).Scan(&exists); err != nil {
 		return err

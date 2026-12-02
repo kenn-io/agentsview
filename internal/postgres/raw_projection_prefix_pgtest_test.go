@@ -692,3 +692,19 @@ func TestRawProjectionReconcileSpawnLinksScopedToAffectedGroups(t *testing.T) {
 	).Scan(&rel))
 	assert.Equal(t, "subagent", rel, "unrelated raw session must not be touched by another group's import")
 }
+
+func TestRawProjectionPrefixKeepsAccountingOwners(t *testing.T) {
+	f := newProjectionFixture(t)
+	short := projectionOutcome("same prompt")
+	short.Outcome.Results[0].Result.Messages = short.Outcome.Results[0].Result.Messages[:1]
+	short.Outcome.Results[0].Result.Session.PlanUsage = &parser.ParsedPlanUsage{CountedUnder: "codex:root"}
+	long := projectionOutcome("same prompt")
+	for i, outcome := range []rawderive.ParsedManifest{short, long} {
+		m, _ := f.accept(t, fmt.Sprintf("device-%d", i), fmt.Sprintf("accounting-%d", i), "")
+		require.NoError(t, f.sink.Project(t.Context(), f.lease(t, m), m, outcome))
+	}
+	resolved, err := f.sink.Resolve(t.Context(), "codex:portable")
+	require.NoError(t, err)
+	require.Equal(t, RawIdentityAmbiguous, resolved.State)
+	require.Len(t, resolved.Variants, 2)
+}
