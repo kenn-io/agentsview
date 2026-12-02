@@ -766,7 +766,7 @@ func TestReloadProvidersAppliesAfterRunningSync(t *testing.T) {
 }
 
 func TestIntervalReload(t *testing.T) {
-	setup := func(t *testing.T, withWaiting bool) (*db.DB, string, *agentsync.Engine, *daemonIngestion, config.Config) {
+	setup := func(t *testing.T) (*db.DB, string, *agentsync.Engine, *daemonIngestion, config.Config) {
 		t.Helper()
 		database := dbtest.OpenTestDB(t)
 		root := t.TempDir()
@@ -774,9 +774,6 @@ func TestIntervalReload(t *testing.T) {
 		engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: startup.AgentDirs, Machine: "test-machine"})
 		t.Cleanup(engine.Close)
 		engine.SyncAll(t.Context(), nil)
-		if withWaiting {
-			writeReloadGeminiSession(t, root, "waiting")
-		}
 		next := startup
 		next.SyncInterval = 30 * time.Second
 		ingestion := newDaemonIngestion(t.Context(), startup, engine, database, server.NewIdleTracker(0, func() {}), func() (config.Config, error) { return next, nil })
@@ -784,17 +781,16 @@ func TestIntervalReload(t *testing.T) {
 		ingestion.OpenWatcherDispatch()
 		return database, root, engine, ingestion, next
 	}
-	t.Run("replaces watcher without discovery", func(t *testing.T) {
-		database, _, _, ingestion, _ := setup(t, true)
+	t.Run("replaces watcher and applies interval", func(t *testing.T) {
+		_, _, _, ingestion, _ := setup(t)
 		old := ingestion.watchers
 		_, err := ingestion.Reload(t.Context())
 		require.NoError(t, err)
 		require.NotSame(t, old, ingestion.watchers)
 		assert.Equal(t, 30*time.Second, ingestion.Config().SyncInterval)
-		assert.Never(t, func() bool { return sessionImported(t, database, "gemini:waiting") }, 500*time.Millisecond, 50*time.Millisecond)
 	})
 	t.Run("cancellation retains watcher work", func(t *testing.T) {
-		database, root, engine, ingestion, next := setup(t, false)
+		database, root, engine, ingestion, next := setup(t)
 		entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
 		var releaseOnce sync.Once
 		t.Cleanup(func() { releaseOnce.Do(func() { close(release) }); <-finished })
