@@ -14,7 +14,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -621,8 +620,8 @@ func (db *DB) buildCompactCandidate(ctx context.Context, op *compactOperation, e
 	if err != nil {
 		return fmt.Errorf("hash compacted archive: %w", err)
 	}
-	// Hashing first leaves the candidate's pages cached for the b-tree walk.
-	if err := verifyArchiveFile(ctx, op.candidatePath, verification, verifyArchiveBtrees); err != nil {
+	// Hashing first leaves the candidate's pages cached for the integrity check.
+	if err := verifyArchiveFile(ctx, op.candidatePath, verification, verifyQuickCheck); err != nil {
 		return fmt.Errorf("verify compacted archive: %w", err)
 	}
 	op.manifest.CompactedSHA256 = compactedHash
@@ -1103,71 +1102,6 @@ func verifyQuickCheck(ctx context.Context, conn *sql.DB) error {
 		return fmt.Errorf("quick_check returned %q", result)
 	}
 	return nil
-}
-
-var partialIndexWhere = regexp.MustCompile(`(?is)\)\s*WHERE\s+(.+)$`)
-
-// archiveBtreeQuery lists each b-tree with the key columns whose types
-// verifyArchiveBtrees reads: an index's own, a WITHOUT ROWID table's
-// primary key (index_xinfo reports it for the table's name), or an
-// ordinary table's columns.
-const archiveBtreeQuery = `
-			SELECT m.type, m.name, m.tbl_name, COALESCE(m.sql, ''),
-				COALESCE((SELECT partial FROM pragma_index_list(m.tbl_name) WHERE name = m.name), 0),
-				COALESCE((SELECT group_concat('typeof("' || replace(c.name, '"', '""') || '")', '||')
-					FROM pragma_index_xinfo(m.name) c WHERE c.name IS NOT NULL),
-					(SELECT 'typeof("' || alias || '")' FROM
-						(SELECT '_rowid_' AS alias UNION ALL SELECT 'rowid' UNION ALL SELECT 'oid')
-					 WHERE m.type = 'index' AND NOT EXISTS
-						(SELECT 1 FROM pragma_table_xinfo(m.tbl_name) WHERE name = alias COLLATE NOCASE)
-					 LIMIT 1),
-					(SELECT group_concat('typeof("' || replace(c.name, '"', '""') || '")', '||')
-					 FROM pragma_table_xinfo(m.tbl_name) c WHERE c.hidden = 0), '*')
-			FROM sqlite_master m WHERE m.rootpage > 0`
-
-// verifyArchiveBtrees counts every table and index through its own b-tree, so
-// a damaged page fails as it would under quick_check, without quick_check's
-// per-cell checks that take hours on a large archive. Cells are also parsed by
-// reading the type of each table column or index key.
-func verifyArchiveBtrees(ctx context.Context, conn *sql.DB) error {
-	var queries []string
-	err := func() error {
-		rows, err := conn.QueryContext(ctx, archiveBtreeQuery)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var typ, name, table, sqlText, cells string
-			var partial bool
-			if err := rows.Scan(&typ, &name, &table, &sqlText, &partial, &cells); err != nil {
-				return err
-			}
-			query := "SELECT count(" + cells + ") FROM " + quoteCompactIdent(table) + " NOT INDEXED"
-			if typ == "index" {
-				query = "SELECT count(" + cells + ") FROM " + quoteCompactIdent(table) + " INDEXED BY " + quoteCompactIdent(name)
-			}
-			if where := partialIndexWhere.FindStringSubmatch(sqlText); partial && where != nil {
-				query += " WHERE " + where[1]
-			}
-			queries = append(queries, query)
-		}
-		return rows.Err()
-	}()
-	if err != nil {
-		return err
-	}
-	for _, query := range queries {
-		var count int64
-		if err := conn.QueryRowContext(ctx, query).Scan(&count); err != nil {
-			return fmt.Errorf("read %s: %w", query, err)
-		}
-	}
-	return nil
-}
-
-func quoteCompactIdent(name string) string {
-	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
 func pragmaInt64DB(ctx context.Context, conn *sql.DB, name string) (int64, error) {

@@ -869,38 +869,36 @@ func corruptCompactIndexPage(t *testing.T, path string) {
 	require.NoError(t, file.Close())
 }
 
-func TestCompactExpressionIndexUsesCoveringScan(t *testing.T) {
-	for _, setup := range []string{
-		`CREATE TABLE sample (value TEXT); CREATE INDEX sample_idx ON sample(lower(value))`,
-		`CREATE TABLE sample (id TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID; CREATE INDEX sample_idx ON sample(lower(value))`,
-	} {
-		t.Run(setup, func(t *testing.T) {
-			conn, err := sql.Open(sqliteUsageDriverName, makeDSN(filepath.Join(t.TempDir(), "archive.db"), false))
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, conn.Close()) })
-			_, err = conn.ExecContext(t.Context(), setup)
-			require.NoError(t, err)
-			rows, err := conn.QueryContext(t.Context(), archiveBtreeQuery)
-			require.NoError(t, err)
-			var cells string
-			for rows.Next() {
-				var typ, name, table, sqlText, columns string
-				var partial bool
-				require.NoError(t, rows.Scan(&typ, &name, &table, &sqlText, &partial, &columns))
-				if name == "sample_idx" {
-					cells = columns
-				}
-			}
-			require.NoError(t, rows.Err())
-			require.NoError(t, rows.Close())
-			require.NotEmpty(t, cells)
-			var id, parent, unused int
-			var detail string
-			err = conn.QueryRowContext(t.Context(), `EXPLAIN QUERY PLAN SELECT count(`+cells+`) FROM sample INDEXED BY sample_idx`).Scan(&id, &parent, &unused, &detail)
-			require.NoError(t, err)
-			require.Contains(t, detail, "USING COVERING INDEX sample_idx")
-		})
+func TestCompactRejectsBrokenFreeblock(t *testing.T) {
+	database := testDB(t)
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `CREATE TABLE compact_freeblock (value TEXT); CREATE INDEX compact_freeblock_idx ON compact_freeblock(value); INSERT INTO compact_freeblock VALUES ('one')`)
+		return err
+	}))
+	staging := t.TempDir()
+	compactTestHookDuringBuild = func() {
+		matches, err := filepath.Glob(filepath.Join(staging, "*", compactCandidateName))
+		require.NoError(t, err)
+		require.Len(t, matches, 1)
+		candidate, err := sql.Open(sqliteUsageDriverName, makeDSN(matches[0], true))
+		require.NoError(t, err)
+		var root, pageSize int64
+		require.NoError(t, candidate.QueryRowContext(t.Context(), `SELECT rootpage FROM sqlite_master WHERE name = 'compact_freeblock_idx'`).Scan(&root))
+		require.NoError(t, candidate.QueryRowContext(t.Context(), `PRAGMA page_size`).Scan(&pageSize))
+		require.NoError(t, candidate.Close())
+		file, err := os.OpenFile(matches[0], os.O_WRONLY, 0)
+		require.NoError(t, err)
+		_, err = file.WriteAt([]byte{0, 1}, (root-1)*pageSize+1)
+		require.NoError(t, err)
+		require.NoError(t, file.Close())
 	}
+	defer func() { compactTestHookDuringBuild = nil }()
+	_, err := database.Compact(t.Context(), CompactOptions{StagingDir: staging})
+	require.ErrorContains(t, err, "verify compacted archive")
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `INSERT INTO compact_freeblock VALUES ('two')`)
+		return err
+	}))
 }
 
 func TestCompactRejectsMalformedCell(t *testing.T) {

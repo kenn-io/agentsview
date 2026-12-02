@@ -1222,8 +1222,7 @@ build total is an estimate.
 Where the filesystem supports hard links, the backup and the installed archive
 are links instead of copies, which shortens the pause; otherwise the command
 copies and verifies them. Checks of the compacted database confirm its version,
-schema, core tables, and checksum, and read every table and index without
-SQLite's slower full integrity check.
+schema, core tables, and checksum, and run SQLite's quick integrity check.
 
 If compaction fails or is interrupted partway through, the archive stays safe.
 A recovery manifest named `compact-recovery.json` beside the database records
