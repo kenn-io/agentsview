@@ -1219,16 +1219,29 @@ func TestOpenCodeProviderSQLiteDiscoversAllListedSessions(t *testing.T) {
 	for _, src := range discovered {
 		assert.Equal(t, src.DisplayPath, src.FingerprintKey)
 	}
-	require.NotEmpty(t, discovered)
-	root := fixture.Root
+}
+
+func TestOpenCodeSQLiteDiscoveryMtime(t *testing.T) {
+	root := t.TempDir()
+	dbPath, seeder, database := newTestDBAt(t, filepath.Join(root, "opencode.db"))
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	seeder.AddProject("project", "/workspace/project")
+	seeder.AddSession("session", "project", "", "Session", 1700000000000, 1700000010000)
+	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}, Machine: "local"})
+	require.True(t, ok)
+	discovered, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, discovered, 1)
 	mtime, err := OpenCodeSourceMtime(t.Context(), discovered[0].DisplayPath)
 	require.NoError(t, err)
 	assert.Equal(t, mtime, discovered[0].DiscoveryMTimeNS)
-	partial, ok := newOpenCodeFormatSourceSet([]string{root}, openCodeProviderSpecForAgent(AgentOpenCode), nil).sqliteSourceRefFromMeta(root, OpenCodeSessionMeta{
-		VirtualPath: discovered[0].DisplayPath, FileMtime: mtime, WatermarkOnly: true,
-	})
+	partial, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: dbPath, WatchRoot: root, AllowWatermarkOnlySources: true})
+	require.NoError(t, err)
+	require.Len(t, partial, 1)
+	watermark, ok := SourceWatermarkOnlyMTimeNS(partial[0])
 	require.True(t, ok)
-	assert.Zero(t, partial.DiscoveryMTimeNS)
+	assert.Positive(t, watermark)
+	assert.Zero(t, partial[0].DiscoveryMTimeNS)
 }
 
 // TestOpenCodeProviderSQLiteFingerprintUsesDiscoveryMeta pins that

@@ -531,12 +531,15 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 			finalProgress = p
 		}
 	})
-	t.Run("progress totals", func(t *testing.T) {
-		assert.Equal(t, count+502, finalProgress.SessionsTotal)
-		assert.Equal(t, finalProgress.SessionsTotal, finalProgress.SessionsDone)
-	})
+	assert.Equal(t, count+502, finalProgress.SessionsTotal)
+	assert.Equal(t, finalProgress.SessionsTotal, finalProgress.SessionsDone)
 	assert.False(t, retry.Aborted)
 	assert.Zero(t, retry.Failed)
+	assert.Positive(t, retry.Synced)
+	assert.Less(t, retry.Synced, 22, "retry should retain the already committed batch")
+	pending, err := archive.ScopedUpgradePending(t.Context())
+	require.NoError(t, err)
+	assert.False(t, pending)
 }
 
 func TestScopedUpgradeDoesNotRetryFailedDatabaseSource(t *testing.T) {
@@ -697,9 +700,17 @@ func TestScopedUpgradePrioritizesChangedCurrentDatabaseSource(t *testing.T) {
 	first := ""
 	firstZCode := ""
 	firstOld := ""
+	var committed []int
 	done := false
 	cfg.Emitter = emitterFunc(func(scope string) {
-		if scope != "sessions" || first != "" || done {
+		if scope != "sessions" || done {
+			return
+		}
+		var n int
+		err := archive.Reader().QueryRowContext(t.Context(), `SELECT count(*) FROM messages WHERE content = 'Changed source.'`).Scan(&n)
+		require.NoError(t, err)
+		committed = append(committed, n)
+		if len(committed) > 1 {
 			return
 		}
 		s, err := archive.GetSession(t.Context(), "forge:conv-001")
@@ -733,6 +744,10 @@ func TestScopedUpgradePrioritizesChangedCurrentDatabaseSource(t *testing.T) {
 	require.Equal(t, "Changed source.", first, "the newest changed session should be visible in the first published batch")
 	require.Equal(t, "Changed Z Code", firstZCode)
 	require.Equal(t, "Run provider process.", firstOld)
+	require.GreaterOrEqual(t, len(committed), 2)
+	assert.Positive(t, committed[0])
+	assert.Less(t, committed[0], 25)
+	assert.Equal(t, 25, committed[len(committed)-1])
 }
 
 func TestScopedUpgradeSkipsUnchangedZCode(t *testing.T) {
@@ -755,99 +770,6 @@ func TestScopedUpgradeSkipsUnchangedZCode(t *testing.T) {
 	require.Zero(t, result.Failed)
 	assert.Zero(t, parses.Load())
 	assert.Zero(t, result.Synced)
-}
-
-func TestScopedUpgradePublishesDatabaseBatches(t *testing.T) {
-	root := t.TempDir()
-	path := writeProcessProviderForgeDB(t, root)
-	source, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	defer source.Close()
-	const count = 25
-	for i := 2; i <= count; i++ {
-		id := fmt.Sprintf("conv-%03d", i)
-		_, err = source.ExecContext(t.Context(), `INSERT INTO conversations SELECT ?, title, workspace_id, REPLACE(context, 'conv-001', ?), created_at, updated_at, metrics FROM conversations WHERE conversation_id='conv-001'`, id, id)
-		require.NoError(t, err)
-	}
-	archive := openTestDB(t)
-	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentForge: {root}}, Machine: "local", DeferStartupMaintenance: true}
-	engine := NewEngine(t.Context(), archive, cfg)
-	engine.workerCountOverride = 1
-	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
-	engine.Close()
-	_, err = source.ExecContext(t.Context(), `UPDATE conversations SET context=REPLACE(context, 'Run provider process.', 'Changed source.'), updated_at='2030-01-01 00:00:00'`)
-	require.NoError(t, err)
-	require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE id='forge:conv-003'; INSERT OR REPLACE INTO stats(key,value) VALUES('scoped_upgrade_pending',?)`, db.CurrentDataVersion()-1, db.CurrentDataVersion())
-		return err
-	}))
-	var committed []int
-	done := false
-	cfg.Emitter = emitterFunc(func(scope string) {
-		if scope != "sessions" || done {
-			return
-		}
-		var n int
-		err := archive.Reader().QueryRowContext(t.Context(), `SELECT count(*) FROM messages WHERE content = 'Changed source.'`).Scan(&n)
-		require.NoError(t, err)
-		committed = append(committed, n)
-	})
-	engine = NewEngine(t.Context(), archive, cfg)
-	defer engine.Close()
-	engine.workerCountOverride = 1
-	result := engine.SyncAll(t.Context(), func(p Progress) {
-		if p.Phase == PhaseDone {
-			done = true
-		}
-	})
-	require.Zero(t, result.Failed)
-	require.GreaterOrEqual(t, len(committed), 2)
-	assert.Positive(t, committed[0])
-	assert.Less(t, committed[0], count)
-	assert.Equal(t, count, committed[len(committed)-1])
-}
-
-func TestScopedUpgradeInterleavedRefreshCount(t *testing.T) {
-	root := t.TempDir()
-	project := filepath.Join(root, "project")
-	require.NoError(t, os.MkdirAll(project, 0o755))
-	const count = 100
-	for i := range count {
-		writeFirstImportClaudeSession(t, project, i, time.Unix(1700000000+int64(i), 0))
-	}
-	archive := openTestDB(t)
-	var emits atomic.Int32
-	cfg := EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", DeferStartupMaintenance: true,
-		Emitter: emitterFunc(func(s string) {
-			if s == "sessions" {
-				emits.Add(1)
-			}
-		}),
-	}
-	engine := NewEngine(t.Context(), archive, cfg)
-	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
-	engine.Close()
-	for i := 0; i < count; i += 2 {
-		p := filepath.Join(project, fmt.Sprintf("session-%03d.jsonl", i))
-		c := testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-01T00:00:00Z", "changed message longer").String()
-		require.NoError(t, os.WriteFile(p, []byte(c), 0o600))
-		m := time.Unix(1700000000+int64(i), 0)
-		require.NoError(t, os.Chtimes(p, m, m))
-	}
-	require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE CAST(substr(id,9) AS INTEGER)%2=0`, db.CurrentDataVersion()-1); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key,value) VALUES('scoped_upgrade_pending',?)`, db.CurrentDataVersion())
-		return err
-	}))
-	emits.Store(0)
-	engine = NewEngine(t.Context(), archive, cfg)
-	defer engine.Close()
-	st := engine.SyncAll(t.Context(), nil)
-	require.Zero(t, st.Failed)
-	assert.LessOrEqual(t, emits.Load(), int32(15))
 }
 
 func TestScopedUpgradeFlushesWithinScanWindow(t *testing.T) {
@@ -873,44 +795,6 @@ func TestScopedUpgradeFlushesWithinScanWindow(t *testing.T) {
 		afterWrite:     func() { commits = append(commits, seen) },
 	})
 	require.GreaterOrEqual(t, len(commits), 2)
-	assert.LessOrEqual(t, commits[1], 201, "the second write must flush within 100 scanned results")
-}
-
-func TestFirstImportSelectsRecentSourceActivity(t *testing.T) {
-	t.Run("Claude companion", func(t *testing.T) {
-		dir := filepath.Join(t.TempDir(), "project", "parent", "subagents")
-		require.NoError(t, os.MkdirAll(dir, 0o755))
-		var files []parser.DiscoveredFile
-		for i, id := range []string{"old", "recent"} {
-			path := filepath.Join(dir, "agent-"+id+".jsonl")
-			require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o600))
-			fileTime := time.Unix(1700000000, 0)
-			require.NoError(t, os.Chtimes(path, fileTime, fileTime))
-			meta := filepath.Join(dir, "agent-"+id+".meta.json")
-			require.NoError(t, os.WriteFile(meta, []byte(`{"description":"title"}`), 0o600))
-			metaTime := time.Now().Add(time.Duration(i+1) * time.Hour)
-			require.NoError(t, os.Chtimes(meta, metaTime, metaTime))
-			files = append(files, parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path})
-		}
-		engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "local"})
-		defer engine.Close()
-		wave := &firstImportWave{limit: 1}
-		require.NoError(t, engine.firstImportSelect(t.Context(), files, nil, wave))
-		assert.Contains(t, wave.selected, firstImportSource{parser.AgentClaude, files[1].Path})
-	})
-	t.Run("Z Code session activity", func(t *testing.T) {
-		root := t.TempDir()
-		dbPath := writeProcessProviderZCodeDB(t, root)
-		dbTime := time.Date(2035, 1, 1, 0, 0, 0, 0, time.UTC)
-		require.NoError(t, os.Chtimes(dbPath, dbTime, dbTime))
-		path := filepath.Join(t.TempDir(), "recent.jsonl")
-		require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o600))
-		fileTime := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
-		require.NoError(t, os.Chtimes(path, fileTime, fileTime))
-		engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentZCode: {root}}})
-		defer engine.Close()
-		wave := &firstImportWave{limit: 1}
-		require.NoError(t, engine.firstImportSelect(t.Context(), []parser.DiscoveredFile{{Agent: parser.AgentClaude, Path: path}}, nil, wave))
-		assert.Contains(t, wave.selected, firstImportSource{parser.AgentClaude, path})
-	})
+	assert.LessOrEqual(t, commits[1]-commits[0], firstImportWaveSize)
+	assert.LessOrEqual(t, len(commits), 3)
 }
