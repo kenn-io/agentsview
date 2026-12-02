@@ -692,6 +692,8 @@ func TestRawProjectionReconcileSpawnLinksScopedToAffectedGroups(t *testing.T) {
 	).Scan(&rel))
 	assert.Equal(t, "subagent", rel, "unrelated raw session must not be touched by another group's import")
 
+}
+
 // A counted-under report belongs to its capture. Selecting a longer transcript
 // without that plan row must not attach the shorter owner's root to it.
 func TestRawProjectionPrefixKeepsAccountingOwners(t *testing.T) {
@@ -708,5 +710,4 @@ func TestRawProjectionPrefixKeepsAccountingOwners(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, RawIdentityAmbiguous, resolved.State)
 	require.Len(t, resolved.Variants, 2)
- (fix(postgres): keep distinct accounting owners as variants)
 }
