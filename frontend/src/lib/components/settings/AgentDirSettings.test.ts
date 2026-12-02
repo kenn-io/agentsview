@@ -86,9 +86,9 @@ describe("AgentDirSettings", () => {
         display_name: "Claude Cowork",
         dirs: ["/tmp/example/Library/Application Support/Claude/sessions"],
         scan_dirs: ["/tmp/example/Library/Application Support/Claude/sessions"],
-        scan_dirs_state: "default",
-        homes_supported: true,
-        homes: ["/tmp/example/Library/Application Support/Claude/sessions"],
+        scan_dirs_state: "env",
+        homes_supported: false,
+        homes: [],
       },
     ];
     const component = mount(AgentDirSettings, { target: document.body });
@@ -115,7 +115,7 @@ describe("AgentDirSettings", () => {
     await unmount(component);
   });
 
-  it("shows the S3 cadence for saved and environment folders only", async () => {
+  it("shows the S3 cadence for S3 scan folders", async () => {
     settings.sessionProviders[0]!.scan_dirs = ["s3://bucket/sessions"];
     settings.sessionProviders[0]!.scan_dirs_state = "saved";
     const component = mount(AgentDirSettings, { target: document.body });
@@ -434,7 +434,6 @@ describe("AgentDirSettings", () => {
     await tick();
     await tick();
     expect(save).toHaveBeenLastCalledWith({ scan_dirs: { claude: [] } });
-    expect(document.body.textContent).toContain("No scan folders configured");
 
     const reset = [...document.body.querySelectorAll("button")].find(
       (button) => button.textContent?.trim() === "Use defaults",

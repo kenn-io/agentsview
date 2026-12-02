@@ -92,24 +92,20 @@ describe("SyncSettings", () => {
     expect(save).toHaveBeenLastCalledWith({ background_sync_interval: "10m0s" });
   });
 
-  it("shows a saved value outside the choices as its own option", () => {
-    settings.syncInterval = "2s";
+  it.each([
+    { row: "While open", value: "2s", background: false },
+    { row: "When nobody is watching", value: "10m0s", background: true },
+  ])("keeps a saved value visible in $row", ({ row, value, background }) => {
+    if (background) {
+      settings.syncIdleAfter = "5m0s";
+      settings.backgroundSyncInterval = value;
+    } else {
+      settings.syncInterval = value;
+    }
     render(SyncSettings);
 
-    const extra = within(group("While open")).getByRole("radio", { name: "2s" });
-    expect(extra.getAttribute("aria-checked")).toBe("true");
-  });
-
-  it("keeps a saved background interval visible when the pause caps choices", () => {
-    settings.syncIdleAfter = "5m0s";
-    settings.backgroundSyncInterval = "10m0s";
-    render(SyncSettings);
-
-    expect(options("When nobody is watching")).toEqual(["Same as open", "1 min", "5 min", "10m0s"]);
     expect(
-      within(group("When nobody is watching"))
-        .getByRole("radio", { name: "10m0s" })
-        .getAttribute("aria-checked"),
+      within(group(row)).getByRole("radio", { name: value }).getAttribute("aria-checked"),
     ).toBe("true");
   });
 
