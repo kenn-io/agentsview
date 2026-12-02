@@ -467,15 +467,6 @@ func installCursorConversationJournalPG(ctx context.Context, tx *sql.Tx) error {
 	if installed || version != strconv.Itoa(usageChangeJournalVersionPG) {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `LOCK TABLE cursor_usage_conversations IN SHARE ROW EXCLUSIVE MODE`); err != nil {
-		return err
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='cursor_usage_conversations'::regclass AND tgname='trg_uc_cursor_conversations_insert' AND NOT tgisinternal)`).Scan(&installed); err != nil {
-		return err
-	}
-	if installed {
-		return nil
-	}
 	_, err := tx.ExecContext(ctx, `
 CREATE TRIGGER trg_uc_cursor_conversations_insert AFTER INSERT ON cursor_usage_conversations REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION mark_usage_cursor_usage_events();
 CREATE TRIGGER trg_uc_cursor_conversations_update AFTER UPDATE ON cursor_usage_conversations REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION mark_usage_cursor_usage_events();
