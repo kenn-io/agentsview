@@ -198,7 +198,7 @@ func prepareToolSubstringIndexTx(ctx context.Context, tx *sql.Tx) (bool, error) 
 	if count == len(toolSubstringFields) && state.Valid && state.String == toolSubstringReady {
 		return false, nil
 	}
-	if count != len(toolSubstringFields) || !state.Valid {
+	if count != len(toolSubstringFields) {
 		for _, stmt := range dropToolSubstringSQL() {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
 				return false, err

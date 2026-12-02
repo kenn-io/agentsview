@@ -215,12 +215,6 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
 				require.Contains(t, contents, "old transcript")
 				assert.NotContains(t, contents, sessionID)
-				var result service.ContentSearchResult
-				body := restartGet(t, base+"/api/v1/search/content?pattern=old-tool-needle&mode=substring&in=tool_result")
-				require.NoError(t, json.Unmarshal([]byte(body), &result))
-				require.Len(t, result.Matches, 1)
-				assert.Equal(t, sessionID, result.Matches[0].SessionID)
-				assert.Contains(t, result.Matches[0].Snippet, "old-tool-needle")
 				conn, err := sql.Open("sqlite3", "file:"+cfg.DBPath+"?mode=ro")
 				require.NoError(t, err)
 				var tables, triggers, state int

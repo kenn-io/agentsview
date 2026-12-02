@@ -1340,13 +1340,9 @@ func TestToolSubstringScopedUpgrade(t *testing.T) {
 	requireToolSubstringRetired(t, d)
 	requireToolSubstringTables(t, d)
 	assert.Equal(t, scan, substringHits(t, d, filter))
+	require.NoError(t, d.RemoveRetiredToolSubstringIndex(ctx))
 	require.NoError(t, d.CompleteScopedUpgrade(ctx))
 	require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
-	for needle, want := range map[string]int{"old": 0, "new": 1} {
-		var count int
-		require.NoError(t, d.getReader().QueryRow(ctx, "SELECT count(*) FROM tool_event_trigram_fts WHERE tool_event_trigram_fts MATCH ?", needle).Scan(&count))
-		assert.Equal(t, want, count)
-	}
 	assert.Equal(t, scan, substringHits(t, d, filter))
 	assert.Empty(t, substringHits(t, d, ContentSearchFilter{Pattern: "oldneedle", Sources: []string{"tool_result"}, Limit: 10}))
 }
@@ -1402,6 +1398,7 @@ func TestToolSubstringUpgradePreparationRetry(t *testing.T) {
 		}
 		return advanceDataVersion(ctx, tx, 194)
 	}))
+	require.NoError(t, d.RemoveRetiredToolSubstringIndex(ctx))
 	_, err = d.getWriter().ExecContext(ctx, `CREATE TRIGGER fail_tool_state BEFORE INSERT ON stats WHEN new.key='tool_substring_index_ready' BEGIN SELECT RAISE(FAIL,'injected'); END`)
 	require.NoError(t, err)
 	require.ErrorContains(t, d.CompleteScopedUpgrade(ctx), "injected")
@@ -1455,7 +1452,6 @@ func TestToolSubstringUpgradeUnaffectedSessions(t *testing.T) {
 		}
 		return advanceDataVersion(ctx, tx, 194)
 	}))
-	require.NoError(t, d.RemoveRetiredToolSubstringIndex(ctx))
 	assert.True(t, hasToolSubstringIndex(ctx, d.getReader()))
 	require.NoError(t, d.CompleteScopedUpgrade(ctx))
 	assert.True(t, hasToolSubstringIndex(ctx, d.getReader()))

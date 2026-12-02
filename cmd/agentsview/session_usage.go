@@ -372,7 +372,6 @@ func sessionUsageRetryError(wait bool, err error) error {
 
 func waitSessionUsageReady(ctx context.Context, baseURL, token string, backend service.SessionService, sessionID, resolvedID string, wait, allowSync, refresh bool, extend func()) (string, error) {
 	started := false
-	wasUpgradePending := false
 	var startErr error
 	startupCtx, cancelStartup := context.WithCancel(ctx)
 	result := make(chan error, 1)
@@ -398,10 +397,9 @@ func waitSessionUsageReady(ctx context.Context, baseURL, token string, backend s
 		if statusErr != nil {
 			return resolvedID, sessionUsageRetryError(wait, fmt.Errorf("checking sync status: %w", statusErr))
 		}
-		if upgradePending && active || wasUpgradePending && !upgradePending {
+		if upgradePending && active {
 			extend()
 		}
-		wasUpgradePending = upgradePending
 		if !wait && (startup || stale || upgradePending || pending) {
 			return resolvedID, backoff.Permanent(errors.New("session usage is not ready; wait for syncing, parser upgrades, or rebuilding to finish, then retry"))
 		}
