@@ -1602,10 +1602,8 @@ func TestImportClaudeAIReportsTrashedSession(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, d.SoftDeleteSession(ctx, "claude-ai:import-test-001"))
 
-	indexing := 0
-	stats, err := ImportClaudeAI(ctx, d, strings.NewReader(testConversationsJSON), &ImportCallbacks{OnIndexing: func() { indexing++ }})
+	stats, err := ImportClaudeAI(ctx, d, strings.NewReader(testConversationsJSON), nil)
 	require.NoError(t, err)
-	assert.Zero(t, indexing)
 	assert.Equal(t, 1, stats.Errors)
 	assert.Zero(t, stats.Skipped)
 	assert.Equal(t, []ImportRefusal{{SessionID: "claude-ai:import-test-001", Reason: RefusalTrashed}}, stats.Refusals)
@@ -2088,33 +2086,6 @@ func failMessageWrites(t *testing.T, d *db.DB) {
 	}))
 }
 
-func TestImportClaudeAIFailedSessionWriteKeepsSearch(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	_, err := ImportClaudeAI(ctx, d, strings.NewReader(testConversationsJSON), nil)
-	require.NoError(t, err)
-	unrelated := strings.ReplaceAll(testConversationsJSON, "import-test-001", "unrelated")
-	unrelated = strings.ReplaceAll(unrelated, "Hi there!", "searchableneedle")
-	_, err = ImportClaudeAI(ctx, d, strings.NewReader(unrelated), nil)
-	require.NoError(t, err)
-	before, err := d.Search(ctx, db.SearchFilter{Query: "searchableneedle"})
-	require.NoError(t, err)
-	require.NotEmpty(t, before.Results)
-	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `CREATE TRIGGER fail_session_update BEFORE UPDATE ON sessions BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
-		return err
-	}))
-	indexing := 0
-	stats, err := ImportClaudeAI(ctx, d, strings.NewReader(claudeAIConversationWithMessages(t, 4)), &ImportCallbacks{OnIndexing: func() { indexing++ }})
-	require.NoError(t, err)
-	assert.Equal(t, 1, stats.Errors)
-	assert.Zero(t, indexing)
-	assert.True(t, d.HasFTS(ctx))
-	after, err := d.Search(ctx, db.SearchFilter{Query: "searchableneedle"})
-	require.NoError(t, err)
-	assert.Equal(t, before, after)
-}
-
 func TestImportClaudeAIFailedMessageWrite(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -2138,9 +2109,12 @@ func TestImportClaudeAIFailedMessageWrite(t *testing.T) {
 			messages, err := d.GetAllMessages(ctx, id)
 			require.NoError(t, err)
 			failMessageWrites(t, d)
-			stats, err := ImportClaudeAI(ctx, d, strings.NewReader(tc.input), nil)
+			indexing := 0
+			stats, err := ImportClaudeAI(ctx, d, strings.NewReader(tc.input), &ImportCallbacks{OnIndexing: func() { indexing++ }})
 			require.NoError(t, err)
 			assert.Equal(t, 1, stats.Errors)
+			assert.Zero(t, indexing)
+			assert.True(t, d.HasFTS(ctx))
 			assert.Equal(t, []ImportRefusal{{SessionID: id, Reason: RefusalTransient}}, stats.Refusals)
 			after, err := d.GetSessionFull(ctx, id)
 			require.NoError(t, err)

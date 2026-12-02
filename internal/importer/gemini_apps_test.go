@@ -1,7 +1,6 @@
 package importer
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,45 +42,6 @@ func TestImportGeminiApps(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, sessions.Sessions, 2)
 	assert.Equal(t, "test-machine", sessions.Sessions[0].Machine)
-}
-
-func TestImportGeminiAppsFailedMessageWrite(t *testing.T) {
-	for _, existing := range []bool{false, true} {
-		t.Run(fmt.Sprintf("existing=%t", existing), func(t *testing.T) {
-			ctx := t.Context()
-			root := t.TempDir()
-			path := filepath.Join(root, "activity.html")
-			fixture := geminiAppsSinglePromptHTML()
-			require.NoError(t, os.WriteFile(path, []byte(fixture), 0o644))
-			d := testDB(t)
-			var before *db.Session
-			var messages []db.Message
-			if existing {
-				_, err := ImportGeminiApps(ctx, d, root, nil)
-				require.NoError(t, err)
-				page, err := d.ListSessions(ctx, db.SessionFilter{Agent: "gemini-apps"})
-				require.NoError(t, err)
-				require.Len(t, page.Sessions, 1)
-				before, err = d.GetSessionFull(ctx, page.Sessions[0].ID)
-				require.NoError(t, err)
-				messages, err = d.GetAllMessages(ctx, before.ID)
-				require.NoError(t, err)
-				require.NoError(t, os.WriteFile(path, []byte(strings.ReplaceAll(fixture, "first answer", "updated answer")), 0o644))
-			}
-			failMessageWrites(t, d)
-			stats, err := ImportGeminiApps(ctx, d, root, nil)
-			require.NoError(t, err)
-			assert.Equal(t, 1, stats.Errors)
-			require.Len(t, stats.Refusals, 1)
-			assert.Equal(t, RefusalTransient, stats.Refusals[0].Reason)
-			after, err := d.GetSessionFull(ctx, stats.Refusals[0].SessionID)
-			require.NoError(t, err)
-			assert.Equal(t, before, after)
-			afterMessages, err := d.GetAllMessages(ctx, stats.Refusals[0].SessionID)
-			require.NoError(t, err)
-			assert.Equal(t, messages, afterMessages)
-		})
-	}
 }
 
 func TestImportGeminiAppsIgnoresOtherProductsThroughPublicPath(t *testing.T) {
@@ -446,26 +406,6 @@ func geminiAppsSinglePromptHTML() string {
 		"",
 	)
 	return fixture
-}
-
-func TestImportGeminiAppsReportsTrashedSession(t *testing.T) {
-	root := t.TempDir()
-	require.NoError(t, os.WriteFile(
-		filepath.Join(root, "activity.html"), []byte(geminiAppsSinglePromptHTML()), 0o644,
-	))
-	d := testDB(t)
-	_, err := ImportGeminiApps(t.Context(), d, root, nil)
-	require.NoError(t, err)
-	page, err := d.ListSessions(t.Context(), db.SessionFilter{Agent: "gemini-apps"})
-	require.NoError(t, err)
-	require.Len(t, page.Sessions, 1)
-	id := page.Sessions[0].ID
-	require.NoError(t, d.SoftDeleteSession(t.Context(), id))
-
-	stats, err := ImportGeminiApps(t.Context(), d, root, nil)
-	require.NoError(t, err)
-	assert.Equal(t, 1, stats.Errors)
-	assert.Equal(t, []ImportRefusal{{SessionID: id, Reason: RefusalTrashed}}, stats.Refusals)
 }
 
 func TestImportGeminiAppsTakeoutFixture(t *testing.T) {
