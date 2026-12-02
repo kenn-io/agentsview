@@ -76,6 +76,7 @@ func (s *RawProjectionStore) projectOnce(ctx context.Context, lease rawderive.Jo
 	groups := map[string]string{}
 	keys := map[string]string{}
 	priorByGroup := map[string]rawBranch{}
+	promotions := map[string]rawBranch{}
 	for _, b := range prior {
 		groups[b.Group] = ""
 		priorByGroup[b.Group] = b
@@ -103,7 +104,9 @@ func (s *RawProjectionStore) projectOnce(ctx context.Context, lease rawderive.Jo
 			localGroup, _ := rawGroupID(m, local)
 			if previous, ok := priorByGroup[localGroup]; ok && localGroup != group && previous.Member == c.Session.ID {
 				metadata, err := decodeRawPayload(previous.Payload)
-				if err != nil { return err }
+				if err != nil {
+					return err
+				}
 				if metadata.Session.SourceSessionID == "" && metadata.Session.Agent == c.Session.Agent {
 					promotions[group] = previous
 					priorByGroup[group] = previous
