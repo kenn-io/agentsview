@@ -95,6 +95,9 @@ version, so ordinary sync reparses them and retries failures. Rows already below
 the archive version are retry markers and also stay stale. Sessions whose
 sources are gone keep their old parser version.
 
+During a scoped upgrade, a full sync refreshes recent affected sources first and
+notifies open views after each committed batch.
+
 The open also sets the `scoped_upgrade_pending` key in the `stats` table. While
 that key is set, startup runs its initial sync and direct exports and offline
 reports can read saved rows and warn that those rows may be stale. Before

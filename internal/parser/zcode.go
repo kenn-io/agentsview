@@ -183,7 +183,7 @@ func forEachZCodeSessionMeta(
 			continue
 		}
 		observeStreamingDiscoveryBuffer(ctx, 1)
-		mtime, err := zcodeSessionFileMtime(ctx, dbPath, db, row)
+		mtime, err := zcodeSessionActivityMtime(ctx, db, row)
 		if err != nil {
 			return err
 		}
@@ -947,12 +947,9 @@ func zcodeUsageTime(raw string) time.Time {
 func zcodeSessionFileMtime(
 	ctx context.Context, dbPath string, db *sql.DB, row zcodeSessionRow,
 ) (int64, error) {
-	maxMtime := zcodeTimeUnixNano(zcodeRowUpdatedAt(row))
-	usageMtime, err := zcodeMaxUsageMtime(ctx, db, row.id)
-	if err == nil {
-		maxMtime = max(maxMtime, usageMtime)
-	} else if ctx.Err() != nil {
-		return 0, ctx.Err()
+	maxMtime, err := zcodeSessionActivityMtime(ctx, db, row)
+	if err != nil {
+		return 0, err
 	}
 	// Usage read failures belong to per-session parsing, not discovery of the
 	// whole container. Preserve the session and physical database mtimes.
@@ -962,6 +959,17 @@ func zcodeSessionFileMtime(
 	// Content changes always touch the main file or the -wal sibling.
 	if physicalMtime, err := sqliteDBCompositeMtime(dbPath, sqliteDBJournalSuffixes); err == nil {
 		maxMtime = max(maxMtime, physicalMtime)
+	}
+	return maxMtime, nil
+}
+
+func zcodeSessionActivityMtime(ctx context.Context, db *sql.DB, row zcodeSessionRow) (int64, error) {
+	maxMtime := zcodeTimeUnixNano(zcodeRowUpdatedAt(row))
+	usageMtime, err := zcodeMaxUsageMtime(ctx, db, row.id)
+	if err == nil {
+		maxMtime = max(maxMtime, usageMtime)
+	} else if ctx.Err() != nil {
+		return 0, ctx.Err()
 	}
 	return maxMtime, nil
 }

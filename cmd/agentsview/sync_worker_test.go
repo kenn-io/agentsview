@@ -919,3 +919,25 @@ func TestCollectorOnlyUpgradeResyncClearsNeedsResyncAndPreservesRemoteSessions(t
 	require.Len(t, msgs, 1)
 	assert.Equal(t, "remote collector session", msgs[0].Content)
 }
+
+func TestSyncWorkerStreamsSessionRefresh(t *testing.T) {
+	cfg := testConfigWithClaudeFixture(t)
+	var out bytes.Buffer
+	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "sync"}, &out))
+	var refresh, result bool
+	scanner := bufio.NewScanner(&out)
+	for scanner.Scan() {
+		var line workerLine
+		require.NoError(t, json.Unmarshal(scanner.Bytes(), &line))
+		if line.SessionsChanged {
+			refresh = true
+		}
+		if line.Result != nil {
+			assert.True(t, refresh, "refresh must precede the result")
+			result = true
+		}
+	}
+	require.NoError(t, scanner.Err())
+	assert.True(t, refresh)
+	assert.True(t, result)
+}

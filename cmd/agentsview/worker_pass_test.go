@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -1415,4 +1416,28 @@ func TestWorkerResyncNotifiesInstalledRepairAfterCancellation(t *testing.T) {
 	require.Equal(t, new("archived-parent"), after.ParentSessionID)
 	require.Len(t, em.scopes, 1)
 	require.Equal(t, "sync", <-em.scopes)
+}
+
+func TestWorkerSyncRelaysSessionRefreshBeforeCompletion(t *testing.T) {
+	cfg := testConfigWithClaudeFixture(t)
+	database, lock := openTestWriteDB(t, cfg)
+	broadcaster := server.NewBroadcaster(0)
+	events, unsubscribe := broadcaster.Subscribe()
+	defer unsubscribe()
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{Emitter: broadcaster})
+	defer engine.Close()
+	restore := stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, _ syncWorkerRequest, onLine func(workerLine)) (workerResult, error) {
+		onLine(workerLine{SessionsChanged: true})
+		select {
+		case event := <-events:
+			assert.Equal(t, "sessions", event.Scope)
+		default:
+			assert.Fail(t, "open subscriber did not receive the committed batch refresh")
+		}
+		return workerResult{Status: "ok", DiscoveryComplete: true}, nil
+	})
+	defer restore()
+	_, ran, err := runWorkerSyncPass(t.Context(), t.Context(), cfg, engine, database, lock, false, nil)
+	require.NoError(t, err)
+	assert.True(t, ran)
 }
