@@ -39,6 +39,8 @@ func TestPendingLauncherReplay(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, savePendingLaunch(dir, "codex:existing", "claude:old"))
 	require.NoError(t, savePendingLaunch(dir, "codex:cycle", "codex:cycle"))
+	require.NoError(t, savePendingLaunch(dir, "", "claude:parent"))
+	require.NoError(t, savePendingLaunch(dir, "codex:no-parent", ""))
 	require.NoError(t, savePendingLaunch(dir, "codex:expired", "claude:old"))
 	expired := service.PendingLauncherPath(dir, "codex:expired")
 	old := time.Now().Add(-8 * 24 * time.Hour)
@@ -49,7 +51,7 @@ func TestPendingLauncherReplay(t *testing.T) {
 	link, err = database.GetSessionExternalParent(t.Context(), "codex:existing")
 	require.NoError(t, err)
 	assert.Equal(t, "claude:chosen", link.ParentSessionID)
-	for _, id := range []string{"codex:existing", "codex:cycle", "codex:expired", "codex:bad"} {
+	for _, id := range []string{"codex:existing", "codex:cycle", "", "codex:no-parent", "codex:expired", "codex:bad"} {
 		_, err := os.Stat(service.PendingLauncherPath(dir, id))
 		assert.ErrorIs(t, err, os.ErrNotExist)
 	}

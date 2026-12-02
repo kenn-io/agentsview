@@ -95,7 +95,7 @@ func replayPendingLaunchLocked(ctx context.Context, path string, database *db.DB
 	}
 	var pending pendingLaunch
 	parseErr := json.Unmarshal(data, &pending)
-	if time.Since(info.ModTime()) > 7*24*time.Hour || parseErr != nil || strings.TrimSpace(pending.SessionID) == "" || strings.TrimSpace(pending.ParentSessionID) == "" {
+	if time.Since(info.ModTime()) > 7*24*time.Hour || parseErr != nil {
 		log.Printf("discarding expired or invalid launcher link %q for %q to %q: %v", path, pending.SessionID, pending.ParentSessionID, parseErr)
 		return removePendingLaunch(path)
 	}
