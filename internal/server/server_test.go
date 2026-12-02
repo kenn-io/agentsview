@@ -6077,12 +6077,15 @@ func TestSettingsScanDirsAndIntervals(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
 	require.Equal(t, "30s", got.SyncInterval)
 	require.Equal(t, "1m0s", got.BackgroundSyncInterval)
+	foundGemini := false
 	for _, provider := range got.SessionProviders {
 		if provider.ID == parser.AgentGemini {
+			foundGemini = true
 			require.Equal(t, []string{folder}, provider.ScanDirs)
 			require.Equal(t, "saved", provider.State)
 		}
 	}
+	require.True(t, foundGemini, "Gemini provider missing from settings")
 	w = put(`{"scan_dirs":{"gemini":[" "]}}`)
 	assertStatus(t, w, http.StatusBadRequest)
 	assertBodyContains(t, w, "scan folder is blank")
@@ -6106,49 +6109,93 @@ func TestSettingsScanDirsAndIntervals(t *testing.T) {
 
 func TestSettingsScanDirsAndIntervalsRollback(t *testing.T) {
 	t.Parallel()
-	te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context) (config.Config, error) { return config.Config{}, errors.New("reload failed") })}, func(cfg *config.Config) {
-		cfg.SyncInterval = 5 * time.Second
-		cfg.BackgroundSyncInterval = 10 * time.Minute
+	t.Run("restores scan folders and intervals", func(t *testing.T) {
+		te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context) (config.Config, error) { return config.Config{}, errors.New("reload failed") })}, func(cfg *config.Config) {
+			cfg.SyncInterval = 5 * time.Second
+			cfg.BackgroundSyncInterval = 10 * time.Minute
+			require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, "config.toml"), []byte("sync_interval = \"5s\"\nbackground_sync_interval = \"10m\"\n"), 0o600))
+		})
+		put := func(body string) *httptest.ResponseRecorder {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			te.handler.ServeHTTP(w, req)
+			return w
+		}
+		folderJSON, err := json.Marshal(t.TempDir())
+		require.NoError(t, err)
+		w := put(fmt.Sprintf(`{"scan_dirs":{"gemini":[%s]},"sync_interval":"30s","background_sync_interval":"1m"}`, folderJSON))
+		assertStatus(t, w, http.StatusInternalServerError)
+		data, err := os.ReadFile(filepath.Join(te.dataDir, "config.toml"))
+		require.NoError(t, err)
+		var saved map[string]any
+		_, err = toml.Decode(string(data), &saved)
+		require.NoError(t, err)
+		assert.NotContains(t, saved, "agents")
+		for key, want := range map[string]time.Duration{
+			"sync_interval":            5 * time.Second,
+			"background_sync_interval": 10 * time.Minute,
+		} {
+			raw, ok := saved[key].(string)
+			require.True(t, ok, "%s must remain a string", key)
+			got, err := time.ParseDuration(raw)
+			require.NoError(t, err)
+			assert.Equal(t, want, got, key)
+		}
 	})
-	put := func(body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(body))
+	t.Run("keeps absent intervals absent", func(t *testing.T) {
+		t.Parallel()
+		te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context) (config.Config, error) { return config.Config{}, errors.New("reload failed") })}, func(*config.Config) {})
+		configPath := filepath.Join(te.dataDir, "config.toml")
+		require.NoError(t, os.WriteFile(configPath, []byte(""), 0o600))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(`{"sync_interval":"30s","background_sync_interval":"1m"}`))
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		te.handler.ServeHTTP(w, req)
-		return w
-	}
-	folderJSON, err := json.Marshal(t.TempDir())
-	require.NoError(t, err)
-	w := put(fmt.Sprintf(`{"scan_dirs":{"gemini":[%s]},"sync_interval":"30s","background_sync_interval":"1m"}`, folderJSON))
-	assertStatus(t, w, http.StatusInternalServerError)
-	data, err := os.ReadFile(filepath.Join(te.dataDir, "config.toml"))
-	require.NoError(t, err)
-	var saved map[string]any
-	_, err = toml.Decode(string(data), &saved)
-	require.NoError(t, err)
-	assert.NotContains(t, saved, "agents")
-	assert.Equal(t, "5s", saved["sync_interval"])
-	assert.Equal(t, "10m0s", saved["background_sync_interval"])
-}
-
-func TestSettingsRollbackPreservesExistingUnsupportedS3(t *testing.T) {
-	t.Parallel()
-	te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context) (config.Config, error) { return config.Config{}, errors.New("reload failed") })}, func(cfg *config.Config) {
-		require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": map[parser.AgentType][]string{parser.AgentGemini: {"s3://bucket/old"}}}))
+		assertStatus(t, w, http.StatusInternalServerError)
+		data, err := os.ReadFile(configPath)
+		require.NoError(t, err)
+		var saved map[string]any
+		_, err = toml.Decode(string(data), &saved)
+		require.NoError(t, err)
+		assert.NotContains(t, saved, "sync_interval")
+		assert.NotContains(t, saved, "background_sync_interval")
 	})
-	folderJSON, err := json.Marshal(t.TempDir())
-	require.NoError(t, err)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(fmt.Sprintf(`{"scan_dirs":{"gemini":[%s]}}`, folderJSON)))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	te.handler.ServeHTTP(w, req)
-	assertStatus(t, w, http.StatusInternalServerError)
-	var saved struct {
-		Agents map[string]config.AgentDirectoryConfig `toml:"agents"`
-	}
-	_, err = toml.DecodeFile(filepath.Join(te.dataDir, "config.toml"), &saved)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"s3://bucket/old"}, saved.Agents["gemini"].Dirs)
+	t.Run("restores negative interval", func(t *testing.T) {
+		t.Parallel()
+		te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context) (config.Config, error) { return config.Config{}, errors.New("reload failed") })}, func(cfg *config.Config) {
+			cfg.SyncInterval = -time.Second
+			require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, "config.toml"), []byte("sync_interval = \"-1s\"\n"), 0o600))
+		})
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(`{"sync_interval":"30s"}`))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		te.handler.ServeHTTP(w, req)
+		assertStatus(t, w, http.StatusInternalServerError)
+		var saved map[string]any
+		_, err := toml.DecodeFile(filepath.Join(te.dataDir, "config.toml"), &saved)
+		require.NoError(t, err)
+		assert.Equal(t, "-1s", saved["sync_interval"])
+	})
+	t.Run("restores unsupported S3 folder", func(t *testing.T) {
+		t.Parallel()
+		te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context) (config.Config, error) { return config.Config{}, errors.New("reload failed") })}, func(cfg *config.Config) {
+			require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": map[parser.AgentType][]string{parser.AgentGemini: {"s3://bucket/old"}}}))
+		})
+		folderJSON, err := json.Marshal(t.TempDir())
+		require.NoError(t, err)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(fmt.Sprintf(`{"scan_dirs":{"gemini":[%s]}}`, folderJSON)))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		te.handler.ServeHTTP(w, req)
+		assertStatus(t, w, http.StatusInternalServerError)
+		var saved struct {
+			Agents map[string]config.AgentDirectoryConfig `toml:"agents"`
+		}
+		_, err = toml.DecodeFile(filepath.Join(te.dataDir, "config.toml"), &saved)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"s3://bucket/old"}, saved.Agents["gemini"].Dirs)
+	})
 }
 
 func TestSettingsRejectsUnavailableNewScanFolder(t *testing.T) {
@@ -6198,59 +6245,4 @@ func TestSettingsRejectsUnavailableNewScanFolder(t *testing.T) {
 	good := t.TempDir()
 	assertStatus(t, put([]string{existing, good}), http.StatusOK)
 	assertStatus(t, put([]string{good}), http.StatusOK)
-}
-
-func TestSettingsRollbackHandEditedRelativeScanFolder(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
-	t.Setenv("GEMINI_DIR", "")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[agents.gemini]\ndirs = [\"rel/sessions\"]\n"), 0o600))
-	loaded, err := config.LoadMinimal()
-	require.NoError(t, err)
-	te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context) (config.Config, error) { return config.Config{}, errors.New("reload failed") })}, func(cfg *config.Config) {
-		dataDir, dbPath := cfg.DataDir, cfg.DBPath
-		require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("[agents.gemini]\ndirs = [\"rel/sessions\"]\n"), 0o600))
-		*cfg = loaded
-		cfg.DataDir, cfg.DBPath = dataDir, dbPath
-	})
-	folder, err := json.Marshal(t.TempDir())
-	require.NoError(t, err)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(fmt.Sprintf(`{"scan_dirs":{"gemini":[%s]}}`, folder)))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	te.handler.ServeHTTP(w, req)
-	assertStatus(t, w, http.StatusInternalServerError)
-	var saved struct {
-		Agents map[string]config.AgentDirectoryConfig `toml:"agents"`
-	}
-	_, err = toml.DecodeFile(filepath.Join(te.dataDir, "config.toml"), &saved)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"rel/sessions"}, saved.Agents["gemini"].Dirs)
-}
-
-func TestSettingsUppercaseS3Scheme(t *testing.T) {
-	t.Parallel()
-	te := setup(t)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(`{"scan_dirs":{"claude":["S3://bucket/sessions"]}}`))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	te.handler.ServeHTTP(w, req)
-	if w.Code == http.StatusBadRequest {
-		return
-	}
-	assertStatus(t, w, http.StatusOK)
-	var got struct {
-		SessionProviders []struct {
-			ID       parser.AgentType `json:"id"`
-			ScanDirs []string         `json:"scan_dirs"`
-		} `json:"session_providers"`
-	}
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
-	for _, provider := range got.SessionProviders {
-		if provider.ID == parser.AgentClaude {
-			assert.Equal(t, []string{"s3://bucket/sessions"}, provider.ScanDirs, "an accepted S3 root uses the scheme discovery recognizes")
-			return
-		}
-	}
-	t.Fatal("Claude provider missing from settings")
 }

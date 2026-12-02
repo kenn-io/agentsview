@@ -79,16 +79,16 @@ afterEach(() => {
 });
 
 describe("AgentDirSettings", () => {
-  it("shows environment-set scan folders read-only, wrapping only after a separator", async () => {
+  it("wraps paths only after a separator", async () => {
     settings.sessionProviders = [
       {
         id: "cowork",
         display_name: "Claude Cowork",
         dirs: ["/Users/me/Library/Application Support/Claude/sessions"],
         scan_dirs: ["/Users/me/Library/Application Support/Claude/sessions"],
-        scan_dirs_state: "env",
-        homes_supported: false,
-        homes: [],
+        scan_dirs_state: "default",
+        homes_supported: true,
+        homes: ["/Users/me/Library/Application Support/Claude/sessions"],
       },
     ];
     const component = mount(AgentDirSettings, { target: document.body });
@@ -112,10 +112,17 @@ describe("AgentDirSettings", () => {
       "sessions",
     ]);
     expect(path?.querySelectorAll("wbr")).toHaveLength(segments.length);
+    await unmount(component);
+  });
+
+  it("shows environment-set scan folders read-only", async () => {
+    settings.sessionProviders[0].scan_dirs_state = "env";
+    const component = mount(AgentDirSettings, { target: document.body });
+    await tick();
     expect(document.body.textContent).toContain("Set by an environment variable.");
-    expect(document.body.querySelector("input:not([role])")).toBeNull();
+    expect(document.body.querySelector(".provider-row .provider-scan")?.querySelector("input:not([role])")).toBeNull();
     expect(document.body.textContent).not.toContain("Use defaults");
-    unmount(component);
+    await unmount(component);
   });
 
   it("names each switch for its provider without visible state text", async () => {
@@ -401,7 +408,7 @@ describe("AgentDirSettings", () => {
     await tick();
     await tick();
     expect(save).toHaveBeenLastCalledWith({ scan_dirs: { claude: [] } });
-    expect(document.body.textContent).toContain("No folders, nothing is scanned");
+    expect(document.body.textContent).toContain("No scan folders configured");
 
     const reset = [...document.body.querySelectorAll("button")].find(
       (button) => button.textContent?.trim() === "Use defaults",
@@ -413,6 +420,24 @@ describe("AgentDirSettings", () => {
     expect(save).toHaveBeenLastCalledWith({ reset_scan_dirs: ["claude"] });
     expect(field("Claude Code scan folder /sessions/claude").value).toBe("/sessions/claude");
     expect(document.body.textContent).not.toContain("Use defaults");
+    await unmount(component);
+  });
+
+  it("reports empty scan folders while an alternate home supplies a source", async () => {
+    settings.sessionProviders = [
+      {
+        id: "claude",
+        display_name: "Claude Code",
+        dirs: ["~/.claude-work/projects"],
+        scan_dirs: [],
+        scan_dirs_state: "saved",
+        homes_supported: true,
+        homes: ["~/.claude-work"],
+      },
+    ];
+    const component = mount(AgentDirSettings, { target: document.body });
+    await tick();
+    expect(document.body.textContent).toContain("No scan folders configured");
     await unmount(component);
   });
 

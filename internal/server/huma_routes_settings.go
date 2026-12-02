@@ -381,18 +381,32 @@ func (s *Server) ingestionRollbackLocked(patch map[string]any) map[string]any {
 		for agent := range dirs {
 			previous[agent] = s.cfg.SavedAgentDirs(agent)
 		}
-		rollback["agent_dirs"] = previous
+		rollback["restore_agent_dirs"] = previous
 	}
-	if _, ok := patch["sync_interval"]; ok {
-		rollback["sync_interval"] = s.cfg.SyncInterval
-	}
-	if _, ok := patch["background_sync_interval"]; ok {
-		rollback["background_sync_interval"] = s.cfg.BackgroundSyncInterval
-	}
+	s.intervalRollbackLocked(patch, rollback)
 	if len(rollback) == 0 {
 		return nil
 	}
 	return rollback
+}
+
+// intervalRollbackLocked adds the current interval for each key patch changes.
+// A key the config file omits is restored as nil so it stays omitted. Callers
+// hold s.mu.
+func (s *Server) intervalRollbackLocked(patch, rollback map[string]any) {
+	for key, current := range map[string]time.Duration{
+		"sync_interval":            s.cfg.SyncInterval,
+		"background_sync_interval": s.cfg.BackgroundSyncInterval,
+	} {
+		if _, ok := patch[key]; !ok {
+			continue
+		}
+		if s.cfg.SettingInFile(key) {
+			rollback["restore_"+key] = current
+		} else {
+			rollback["restore_"+key] = nil
+		}
+	}
 }
 
 func (s *Server) localWorktreeMappingHumaDB() (*db.DB, string, error) {

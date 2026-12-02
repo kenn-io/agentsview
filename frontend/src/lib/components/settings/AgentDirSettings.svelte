@@ -17,8 +17,9 @@
   // no entry shows its saved folder.
   let scanDrafts: Record<string, string> = $state({});
   let scanSaving: string | null = $state(null);
-  // The field whose text names a folder the list already has.
-  let duplicateField: string | null = $state(null);
+  // The field whose text was not saved and why: it names a folder the
+  // list already has, or the server refused it.
+  let fieldError: { key: string; message: string } | null = $state(null);
   // Bumped to remount a field when its draft is dropped: kit-ui's
   // TextInput keeps typed text when the value it is given returns to an
   // earlier one, so a cleared draft would otherwise stay on screen.
@@ -113,18 +114,26 @@
   }
 
   /** Saves one agent's whole scan-folder list, or with `null` returns it
-   *  to the built-in folders. A refusal shows the server's reason. */
-  async function saveScanDirs(id: string, next: string[] | null): Promise<boolean> {
+   *  to the built-in folders. A refusal shows the server's reason beside
+   *  `field` when given, else below the list. */
+  async function saveScanDirs(
+    id: string,
+    next: string[] | null,
+    field?: string,
+  ): Promise<boolean> {
     if (busy()) return false;
     scanSaving = id;
     saveError = null;
+    fieldError = null;
     const saved = await settings.save(
       next === null ? { reset_scan_dirs: [id] } : { scan_dirs: { [id]: next } },
     );
     if (saved) {
       changesApplied = true;
     } else {
-      saveError = settings.saveError ?? m.settings_session_providers_save_failed();
+      const message = settings.saveError ?? m.settings_session_providers_save_failed();
+      if (field === undefined) saveError = message;
+      else fieldError = { key: field, message };
     }
     scanSaving = null;
     return saved;
@@ -132,13 +141,13 @@
 
   function setScanDraft(key: string, value: string) {
     scanDrafts[key] = value;
-    if (duplicateField === key) duplicateField = null;
+    if (fieldError?.key === key) fieldError = null;
   }
 
   function clearScanDraft(key: string) {
     delete scanDrafts[key];
     fieldRevision[key] = (fieldRevision[key] ?? 0) + 1;
-    if (duplicateField === key) duplicateField = null;
+    if (fieldError?.key === key) fieldError = null;
   }
 
   async function commitScanEdit(provider: SessionProvider, dir: string) {
@@ -152,11 +161,11 @@
       return;
     }
     if (provider.scan_dirs.includes(next)) {
-      duplicateField = key;
+      fieldError = { key, message: m.settings_scan_dirs_duplicate() };
       return;
     }
     const list = provider.scan_dirs.map((entry) => (entry === dir ? next : entry));
-    if (await saveScanDirs(provider.id, list)) clearScanDraft(key);
+    if (await saveScanDirs(provider.id, list, key)) clearScanDraft(key);
   }
 
   async function addScanDir(provider: SessionProvider) {
@@ -164,10 +173,12 @@
     const next = (scanDrafts[key] ?? "").trim();
     if (!next || busy()) return;
     if (provider.scan_dirs.includes(next)) {
-      duplicateField = key;
+      fieldError = { key, message: m.settings_scan_dirs_duplicate() };
       return;
     }
-    if (await saveScanDirs(provider.id, [...provider.scan_dirs, next])) clearScanDraft(key);
+    if (await saveScanDirs(provider.id, [...provider.scan_dirs, next], key)) {
+      clearScanDraft(key);
+    }
   }
 
   function keepScanFocus(button: HTMLButtonElement) {
@@ -232,7 +243,7 @@
                   size="md"
                   block
                   disabled={busy()}
-                  invalid={duplicateField === key}
+                  invalid={fieldError?.key === key}
                   ariaLabel={m.settings_scan_dirs_input_aria({
                     provider: provider.display_name,
                     dir,
@@ -258,8 +269,8 @@
                   <XIcon size="12" strokeWidth="2" aria-hidden="true" />
                 </IconButton>
               </div>
-              {#if duplicateField === key}
-                <p class="provider-field-error">{m.settings_scan_dirs_duplicate()}</p>
+              {#if fieldError?.key === key}
+                <p class="provider-field-error" role="alert">{fieldError.message}</p>
               {/if}
             {/each}
             {@const newKey = scanKey(provider.id, NEW_FIELD)}
@@ -270,7 +281,7 @@
                 block
                 autofocus={fieldRevision[newKey] !== undefined}
                 disabled={busy()}
-                invalid={duplicateField === newKey}
+                invalid={fieldError?.key === newKey}
                 placeholder={m.settings_scan_dirs_placeholder()}
                 ariaLabel={m.settings_scan_dirs_new_aria({
                   provider: provider.display_name,
@@ -289,8 +300,8 @@
                 {m.settings_scan_dirs_add()}
               </Button>
             </div>
-            {#if duplicateField === newKey}
-              <p class="provider-field-error">{m.settings_scan_dirs_duplicate()}</p>
+            {#if fieldError?.key === newKey}
+              <p class="provider-field-error" role="alert">{fieldError.message}</p>
             {/if}
             {#if provider.scan_dirs_state === "default"}
               <p class="provider-scan-hint">{m.settings_scan_dirs_default_hint()}</p>

@@ -202,7 +202,18 @@ func TestScanDirsSaveResetAndValidation(t *testing.T) {
 		_, err = cfg.NormalizeAgentDirs(map[string][]string{"gemini": {root}})
 		require.Error(t, err, root)
 	}
-	require.FileExists(t, filepath.Join(dir, "config.toml"))
+	root := t.TempDir()
+	dirs, err = cfg.NormalizeAgentDirs(map[string][]string{"gemini": {root, root + "/", root + "/."}, "claude": {"S3://bucket/sessions"}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{root}, dirs[parser.AgentGemini])
+	assert.Equal(t, []string{"s3://bucket/sessions"}, dirs[parser.AgentClaude])
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[agents.gemini]\ndirs = [\"/sessions\", \"/sessions\"]\n"), 0o600))
+	cfg, err = LoadMinimal()
+	require.NoError(t, err)
+	got, state = cfg.ScanDirs(parser.AgentGemini)
+	assert.Equal(t, "saved", state)
+	assert.Equal(t, []string{"/sessions"}, got)
+	assert.Equal(t, []string{"/sessions", "/sessions"}, cfg.SavedAgentDirs(parser.AgentGemini))
 }
 
 func TestScanDirsPreservesSourcesAndEnvOverride(t *testing.T) {
@@ -235,16 +246,10 @@ func TestScanDirsPreservesSourcesAndEnvOverride(t *testing.T) {
 	sources := data["session_sources"].([]map[string]any)
 	require.Len(t, sources, 1)
 	assert.Equal(t, "host-a", sources[0]["machine"])
-}
-
-func TestScanDirsDeduplicateSaved(t *testing.T) {
-	dir := setupTestEnv(t)
-	t.Setenv("GEMINI_DIR", "")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[agents.gemini]\ndirs = [\"/sessions\", \"/sessions\"]\n"), 0o600))
-	cfg, err := LoadMinimal()
+	// A failed apply restores the hand-edited folder after saving a new one.
+	require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": map[parser.AgentType][]string{parser.AgentClaude: {"/new"}}}))
+	require.NoError(t, cfg.SaveSettings(map[string]any{"restore_agent_dirs": map[parser.AgentType][]string{parser.AgentClaude: {"relative-old"}}}))
+	cfg, err = LoadMinimal()
 	require.NoError(t, err)
-	dirs, state := cfg.ScanDirs(parser.AgentGemini)
-	require.Equal(t, "saved", state)
-	require.Equal(t, []string{"/sessions"}, dirs)
-	assert.Equal(t, []string{"/sessions", "/sessions"}, cfg.SavedAgentDirs(parser.AgentGemini))
+	assert.Equal(t, []string{"relative-old"}, cfg.SavedAgentDirs(parser.AgentClaude))
 }

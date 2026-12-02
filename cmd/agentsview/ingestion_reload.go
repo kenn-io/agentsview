@@ -507,8 +507,9 @@ func (d *daemonIngestion) fullPassCovers(ctx context.Context, changedAt time.Tim
 		!d.engine.LastSyncFinishedAt(ctx).Before(started)
 }
 
-// Reload applies the loaded settings before returning to the caller.
-func (d *daemonIngestion) Reload(context.Context) (config.Config, error) {
+// Reload applies the loaded settings before returning to the caller. A
+// canceled ctx abandons the reload while a running sync holds the engine.
+func (d *daemonIngestion) Reload(ctx context.Context) (config.Config, error) {
 	d.mu.Lock()
 	if d.stopped {
 		d.mu.Unlock()
@@ -519,11 +520,17 @@ func (d *daemonIngestion) Reload(context.Context) (config.Config, error) {
 	defer d.applying.Done()
 	d.applyMu.Lock()
 	defer d.applyMu.Unlock()
+	return d.loadAndApply(ctx)
+}
+
+func (d *daemonIngestion) loadAndApply(ctx context.Context) (config.Config, error) {
 	cfg, err := d.load()
+	if err == nil {
+		err = d.applySaved(ctx, cfg)
+	}
 	if err != nil {
 		return config.Config{}, err
 	}
-	d.applySaved(cfg)
 	return cfg, nil
 }
 
@@ -549,18 +556,17 @@ func (d *daemonIngestion) Stop() {
 
 // applySaved switches the engine, watchers, and polling to the saved
 // configuration.
-func (d *daemonIngestion) applySaved(next config.Config) {
-	if d.ctx.Err() != nil {
-		return
+func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) error {
+	if err := d.ctx.Err(); err != nil {
+		return err
 	}
 	prev := d.Config()
 	sourcesChanged := !reflect.DeepEqual(engineSourceConfig(prev), engineSourceConfig(next))
 	intervalsChanged := prev.SyncInterval != next.SyncInterval || prev.BackgroundSyncInterval != next.BackgroundSyncInterval
 	if !sourcesChanged && !intervalsChanged {
 		d.cfg.Store(&next)
-		return
+		return nil
 	}
-	d.cfg.Store(&next)
 	// Register the replacement watcher before the engine switches, so once
 	// the engine reports a new root, every later change under it is seen.
 	// Registration can take tens of milliseconds, and a session written in
@@ -577,8 +583,14 @@ func (d *daemonIngestion) applySaved(next config.Config) {
 		watchers = d.startWatchers(next)
 	}
 	if sourcesChanged {
-		d.engine.ReconfigureSources(engineSourceConfig(next))
+		if err := d.engine.ReconfigureSourcesCtx(ctx, engineSourceConfig(next)); err != nil {
+			if watchers != nil {
+				watchers.stop()
+			}
+			return err
+		}
 	}
+	d.cfg.Store(&next)
 	d.mu.Lock()
 	if sourcesChanged {
 		d.sourcesChangedAt = time.Now()
@@ -591,17 +603,7 @@ func (d *daemonIngestion) applySaved(next config.Config) {
 		// replacement owes a full pass when the pause ends.
 		flushOld = d.dispatchOpen && !d.paused
 		if sourcesChanged {
-			var added []string
-			for agent, dirs := range next.AgentDirs {
-				if slices.Contains(next.DisabledAgents, agent) {
-					continue
-				}
-				for _, dir := range dirs {
-					if slices.Contains(prev.DisabledAgents, agent) || !slices.Contains(prev.AgentDirs[agent], dir) {
-						added = append(added, dir)
-					}
-				}
-			}
+			added := addedSourceRoots(prev, next)
 			if len(added) > 0 {
 				watchers.queueRetry(agentsync.WatchBatch{ReconcileRoots: added})
 			}
@@ -637,6 +639,24 @@ func (d *daemonIngestion) applySaved(next config.Config) {
 
 	log.Printf("applied session provider settings: disabled=%v",
 		next.DisabledAgents)
+	return nil
+}
+
+// addedSourceRoots lists the roots of enabled providers that next scans and
+// prev did not, including every root of a provider that was disabled.
+func addedSourceRoots(prev, next config.Config) []string {
+	var added []string
+	for agent, dirs := range next.AgentDirs {
+		if slices.Contains(next.DisabledAgents, agent) {
+			continue
+		}
+		for _, dir := range dirs {
+			if slices.Contains(prev.DisabledAgents, agent) || !slices.Contains(prev.AgentDirs[agent], dir) {
+				added = append(added, dir)
+			}
+		}
+	}
+	return added
 }
 
 // installWatchersLocked makes watchers current. Dispatch opens only once
@@ -656,7 +676,7 @@ func (d *daemonIngestion) installWatchersLocked(watchers *ingestionWatchers, liv
 func (d *daemonIngestion) startWatchers(cfg config.Config) *ingestionWatchers {
 	poller := newUnwatchedPollCoordinator(d.ctx, d.engine, d.idleTracker, d.collectionGap)
 	watcher := startFileWatcher(
-		cfg, cfg.BackgroundSyncFloor(), d.engine, d.syncWatchBatch,
+		cfg, cfg.BackgroundSyncFloor(), d.engine, d.syncRemoteRootsThenBatch,
 		agentsync.WatcherOptions{
 			MinIntervalOverride: &d.syncInterval,
 			// A client that is watching gets sync_interval from the settings
@@ -687,6 +707,31 @@ func (d *daemonIngestion) startWatchers(cfg config.Config) *ingestionWatchers {
 		flushRetry:    watcher.flushRetry,
 		poller:        poller,
 	}
+}
+
+// syncRemoteRootsThenBatch syncs the remote roots a batch names, then applies
+// the rest. Local reconciliation excludes remote roots, so a newly added S3
+// root would otherwise wait for the scheduled remote pass.
+func (d *daemonIngestion) syncRemoteRootsThenBatch(
+	ctx context.Context, batch agentsync.WatchBatch,
+) error {
+	remote := slices.DeleteFunc(slices.Clone(batch.ReconcileRoots), func(root string) bool {
+		return !isRemoteSourceRoot(root)
+	})
+	if len(remote) == 0 {
+		return d.syncWatchBatch(ctx, batch)
+	}
+	done, ok := d.idleTracker.BeginWork()
+	if !ok {
+		return context.Canceled
+	}
+	runRemoteSourceSyncPass(d.ctx, d.engine, remote)
+	done()
+	batch.ReconcileRoots = slices.DeleteFunc(slices.Clone(batch.ReconcileRoots), isRemoteSourceRoot)
+	if len(batch.Paths)+len(batch.Renames)+len(batch.ReconcileRoots) == 0 {
+		return nil
+	}
+	return d.syncWatchBatch(ctx, batch)
 }
 
 func (d *daemonIngestion) syncWatchBatch(

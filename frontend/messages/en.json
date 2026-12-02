@@ -2144,7 +2144,7 @@
   "settings_scan_dirs_title": "Scan folders",
   "settings_scan_dirs_default_hint": "Built-in folders. Editing saves your own list.",
   "settings_scan_dirs_env_hint": "Set by an environment variable.",
-  "settings_scan_dirs_empty": "No folders, nothing is scanned",
+  "settings_scan_dirs_empty": "No scan folders configured",
   "settings_scan_dirs_use_defaults": "Use defaults",
   "settings_scan_dirs_duplicate": "Folder already listed",
   "settings_scan_dirs_placeholder": "Absolute path or ~/…",

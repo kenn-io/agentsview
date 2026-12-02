@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -11,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -141,6 +141,10 @@ func TestDaemonIngestionReloadAppliesProviderSettings(t *testing.T) {
 	assert.Eventually(t, func() bool {
 		return sessionImported(t, database, "gemini:primary") && sessionImported(t, database, "gemini:alternate")
 	}, 20*time.Second, 50*time.Millisecond, "existing sessions are discovered without a file change")
+	writeReloadGeminiSession(t, alternate, "after-reload")
+	require.Eventually(t, func() bool {
+		return sessionImported(t, database, "gemini:after-reload")
+	}, 20*time.Second, 50*time.Millisecond, "the replacement watcher imports new sessions")
 }
 
 type ingestionLifecycleFixture struct {
@@ -673,17 +677,36 @@ func TestReloadWaitsForRunningSync(t *testing.T) {
 		_ = f.engine.RunExclusive(func() error { close(entered); <-release; return nil })
 	}()
 	<-entered
-	done := make(chan error, 1)
+	loaded := make(chan struct{})
+	load := f.ingestion.load
+	f.ingestion.load = func() (config.Config, error) { cfg, err := load(); close(loaded); return cfg, err }
+	ctx, cancel := context.WithCancel(t.Context())
+	result := make(chan error, 1)
+	go func() { _, err := f.ingestion.Reload(ctx); result <- err }()
+	<-loaded
+	cancel()
 	var returned atomic.Bool
-	go func() {
-		_, err := f.ingestion.Reload(t.Context())
-		returned.Store(true)
-		done <- err
-	}()
-	assert.Never(t, returned.Load, 100*time.Millisecond, 10*time.Millisecond, "reload waits for the running sync")
+	var reloadErr error
+	done := make(chan struct{})
+	go func() { reloadErr = <-result; returned.Store(true); close(done) }()
+	prompt := assert.Eventually(t, returned.Load, time.Second, 10*time.Millisecond, "canceled settings reload returns while the running sync remains blocked")
+	if !prompt {
+		close(release)
+		<-finished
+		<-done
+		return
+	}
+	assert.Empty(t, f.ingestion.Config().DisabledAgents, "canceled settings do not replace active sources")
+	f.ingestion.load = load
+	waitResult := make(chan error, 1)
+	var waitReturned atomic.Bool
+	go func() { _, err := f.ingestion.Reload(t.Context()); waitReturned.Store(true); waitResult <- err }()
+	assert.Never(t, waitReturned.Load, 100*time.Millisecond, 10*time.Millisecond, "reload waits for the running sync")
 	close(release)
 	<-finished
-	require.NoError(t, <-done)
+	<-done
+	require.NoError(t, <-waitResult)
+	require.ErrorIs(t, reloadErr, context.Canceled, "reload reports cancellation")
 	require.Empty(t, f.engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
 }
 
@@ -706,6 +729,13 @@ func TestReloadIntervalDoesNotDiscoverRoots(t *testing.T) {
 	require.NotSame(t, old, ingestion.watchers)
 	assert.Equal(t, 30*time.Second, ingestion.Config().SyncInterval)
 	assert.Never(t, func() bool { return sessionImported(t, database, "gemini:waiting") }, 500*time.Millisecond, 50*time.Millisecond)
+	ingestion.watchers.flushRetry = func(context.Context) error {
+		return reloadRetryError{batch: agentsync.WatchBatch{ReconcileRoots: []string{root}}}
+	}
+	next.SyncInterval = time.Minute
+	_, err = ingestion.Reload(t.Context())
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return sessionImported(t, database, "gemini:waiting") }, 20*time.Second, 50*time.Millisecond)
 }
 
 type reloadRetryError struct{ batch agentsync.WatchBatch }
@@ -713,40 +743,14 @@ type reloadRetryError struct{ batch agentsync.WatchBatch }
 func (e reloadRetryError) Error() string                         { return "retry discovery" }
 func (e reloadRetryError) WatchRetryBatch() agentsync.WatchBatch { return e.batch }
 
-func TestReloadTransfersFailedWatcherRetry(t *testing.T) {
-	database := dbtest.OpenTestDB(t)
-	root := t.TempDir()
-	startup := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, SyncInterval: time.Second}
-	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: startup.AgentDirs, Machine: "test-machine"})
-	t.Cleanup(engine.Close)
-	engine.SyncAll(t.Context(), nil)
-	writeReloadGeminiSession(t, root, "retry")
-	next := startup
-	next.SyncInterval = 30 * time.Second
-	ingestion := newDaemonIngestion(t.Context(), startup, engine, database, server.NewIdleTracker(0, func() {}), func() (config.Config, error) { return next, nil })
-	t.Cleanup(ingestion.Stop)
-	ingestion.OpenWatcherDispatch()
-	ingestion.watchers.flushRetry = func(context.Context) error {
-		return reloadRetryError{batch: agentsync.WatchBatch{ReconcileRoots: []string{root}}}
-	}
-	_, err := ingestion.Reload(t.Context())
-	require.NoError(t, err)
-	next.SyncInterval = time.Minute
-	_, err = ingestion.Reload(t.Context())
-	require.NoError(t, err)
-	require.Eventually(t, func() bool { return sessionImported(t, database, "gemini:retry") }, 20*time.Second, 50*time.Millisecond)
-}
-
 func TestReloadDiscoversAddedS3Sessions(t *testing.T) {
-	var lists atomic.Int64
 	content := testjsonl.ClaudeUserWithSessionIDJSON("hello", "2026-01-02T03:04:05Z", "remote-session", "/project") + "\n"
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Has("list-type") {
-			lists.Add(1)
 			_, _ = fmt.Fprintf(w, `<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>sessions/project-a/remote-session.jsonl</Key><Size>%d</Size><LastModified>2026-01-02T03:04:05Z</LastModified><ETag>"fixture"</ETag></Contents></ListBucketResult>`, len(content))
 			return
 		}
-		w.Header().Set("Content-Length", fmt.Sprint(len(content)))
+		w.Header().Set("Content-Length", strconv.Itoa(len(content)))
 		w.Header().Set("Last-Modified", "Fri, 02 Jan 2026 03:04:05 GMT")
 		w.Header().Set("ETag", `"fixture"`)
 		if r.Method == http.MethodGet {
@@ -770,41 +774,5 @@ func TestReloadDiscoversAddedS3Sessions(t *testing.T) {
 	ingestion.OpenWatcherDispatch()
 	_, err := ingestion.Reload(t.Context())
 	require.NoError(t, err)
-	imported := assert.Eventually(t, func() bool { return sessionImported(t, database, "remote-session") }, 3*time.Second, 50*time.Millisecond, "the added S3 root syncs without a later full pass")
-	if !imported {
-		engine.SyncAll(t.Context(), nil)
-		assert.Positive(t, lists.Load(), "the full sync reaches the S3 fixture")
-		assert.True(t, sessionImported(t, database, "remote-session"), "the fixture imports through a full pass")
-	}
-}
-
-func TestReloadCancellationWhileSyncRuns(t *testing.T) {
-	f := newIngestionLifecycleFixture(t)
-	entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(finished)
-		_ = f.engine.RunExclusive(func() error { close(entered); <-release; return nil })
-	}()
-	<-entered
-	loaded := make(chan struct{})
-	load := f.ingestion.load
-	f.ingestion.load = func() (config.Config, error) { cfg, err := load(); close(loaded); return cfg, err }
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	result := make(chan error, 1)
-	go func() { _, err := f.ingestion.Reload(ctx); result <- err }()
-	<-loaded
-	cancel()
-	var returned atomic.Bool
-	var reloadErr error
-	done := make(chan struct{})
-	go func() { reloadErr = <-result; returned.Store(true); close(done) }()
-	prompt := assert.Eventually(t, returned.Load, time.Second, 10*time.Millisecond, "canceled settings reload returns while the running sync remains blocked")
-	close(release)
-	<-finished
-	<-done
-	if prompt {
-		assert.True(t, errors.Is(reloadErr, context.Canceled), "reload reports cancellation")
-	}
-	assert.Empty(t, f.ingestion.Config().DisabledAgents, "canceled settings do not replace active sources")
+	require.Eventually(t, func() bool { return sessionImported(t, database, "remote-session") }, 3*time.Second, 50*time.Millisecond, "the added S3 root syncs without a later full pass")
 }

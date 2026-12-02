@@ -1,9 +1,11 @@
 package sync
 
 import (
+	"context"
 	"maps"
 	"slices"
 
+	"go.kenn.io/agentsview/internal/lockctx"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -86,15 +88,25 @@ func (e *Engine) sources() *engineSources {
 // what to reconcile. Sessions from providers that become disabled stay in
 // the archive, exactly as when the engine starts with them disabled.
 func (e *Engine) ReconfigureSources(cfg SourceConfig) {
+	_ = e.ReconfigureSourcesCtx(context.Background(), cfg)
+}
+
+// ReconfigureSourcesCtx is ReconfigureSources for a caller that must stop
+// waiting for the in-flight sync when ctx ends. It returns ctx.Err() and
+// leaves the current sources in place if ctx ends before the lock is free.
+func (e *Engine) ReconfigureSourcesCtx(ctx context.Context, cfg SourceConfig) error {
 	if e.sourceSyncErr != nil {
-		return
+		return nil
 	}
 	next := newEngineSources(e.baseProviderFactories, cfg)
-	e.syncMu.Lock()
+	if err := lockctx.Lock(ctx, &e.syncMu); err != nil {
+		return err
+	}
 	defer e.syncMu.Unlock()
 	e.sourceSet.Store(next)
 	e.providerWatchRootsMu.Lock()
 	clear(e.providerWatchRoots)
 	e.providerWatchRootsMu.Unlock()
 	e.unresolvedCodexForks.clear()
+	return nil
 }

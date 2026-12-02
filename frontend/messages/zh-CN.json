@@ -2045,7 +2045,7 @@
   "settings_scan_dirs_title": "扫描文件夹",
   "settings_scan_dirs_default_hint": "内置文件夹。编辑后会保存为你自己的列表。",
   "settings_scan_dirs_env_hint": "由环境变量设置。",
-  "settings_scan_dirs_empty": "没有文件夹，不会扫描任何内容",
+  "settings_scan_dirs_empty": "未配置扫描文件夹",
   "settings_scan_dirs_use_defaults": "使用默认值",
   "settings_scan_dirs_duplicate": "文件夹已在列表中",
   "settings_scan_dirs_placeholder": "绝对路径或 ~/…",

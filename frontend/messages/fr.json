@@ -2145,7 +2145,7 @@
   "settings_scan_dirs_title": "Dossiers analysés",
   "settings_scan_dirs_default_hint": "Dossiers intégrés. Une modification enregistre votre propre liste.",
   "settings_scan_dirs_env_hint": "Défini par une variable d’environnement.",
-  "settings_scan_dirs_empty": "Aucun dossier, rien n’est analysé",
+  "settings_scan_dirs_empty": "Aucun dossier d’analyse configuré",
   "settings_scan_dirs_use_defaults": "Utiliser les valeurs par défaut",
   "settings_scan_dirs_duplicate": "Dossier déjà dans la liste",
   "settings_scan_dirs_placeholder": "Chemin absolu ou ~/…",

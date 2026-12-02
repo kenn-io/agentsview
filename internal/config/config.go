@@ -1639,8 +1639,8 @@ func Default() (Config, error) {
 		EventsCoalesceInterval:         10 * time.Second,
 		DaemonIdleTimeout:              20 * time.Minute,
 		SyncIdleAfter:                  10 * time.Minute,
-		SyncInterval:                   5 * time.Second,
-		BackgroundSyncInterval:         10 * time.Minute,
+		SyncInterval:                   defaultSyncInterval,
+		BackgroundSyncInterval:         defaultBackgroundSyncInterval,
 		Agent:                          map[string]AgentConfig{},
 		CodexCloud:                     defaultCodexCloudConfig(),
 		Vector: VectorConfig{
@@ -2568,6 +2568,17 @@ func (c *Config) ConfiguredAgentHomes(agent parser.AgentType) []string {
 	return append([]string(nil), homes...)
 }
 
+// Interval settings take these values while the config file omits their keys.
+const (
+	defaultSyncInterval           = 5 * time.Second
+	defaultBackgroundSyncInterval = 10 * time.Minute
+)
+
+var intervalDefaults = map[string]time.Duration{
+	"sync_interval":            defaultSyncInterval,
+	"background_sync_interval": defaultBackgroundSyncInterval,
+}
+
 // ScanDirs returns the primary configured roots, excluding homes and sources.
 func (c *Config) ScanDirs(agent parser.AgentType) ([]string, string) {
 	if dirs, ok := c.envAgentDirs[agent]; ok {
@@ -2584,8 +2595,24 @@ func (c *Config) SavedAgentDirs(agent parser.AgentType) []string {
 	return slices.Clone(c.fileAgentDirs[agent])
 }
 
-// NormalizeAgentDirs validates editable roots while retaining their spelling.
+// NormalizeAgentDirs validates editable roots while retaining their spelling,
+// except that an S3 scheme is lowercased to the form discovery recognizes.
 func (c *Config) NormalizeAgentDirs(values map[string][]string) (map[parser.AgentType][]string, error) {
+	return c.normalizeAgentDirs(values, false)
+}
+
+// canonicalS3Scheme lowercases an S3 root's scheme, leaving the bucket and
+// path as written.
+func canonicalS3Scheme(dir string) string {
+	if len(dir) >= len("s3://") && strings.EqualFold(dir[:len("s3://")], "s3://") {
+		return "s3://" + dir[len("s3://"):]
+	}
+	return dir
+}
+
+// normalizeAgentDirs validates roots. A restore re-saves roots that were
+// already in effect, so it keeps a hand-edited relative path.
+func (c *Config) normalizeAgentDirs(values map[string][]string, restore bool) (map[parser.AgentType][]string, error) {
 	out := make(map[parser.AgentType][]string, len(values))
 	for name, dirs := range values {
 		agent := parser.AgentType(strings.ToLower(strings.TrimSpace(name)))
@@ -2605,14 +2632,14 @@ func (c *Config) NormalizeAgentDirs(values map[string][]string) (map[parser.Agen
 		}
 		cleaned := make([]string, 0, len(dirs))
 		for _, raw := range dirs {
-			dir := strings.TrimSpace(raw)
-			if dir == "" || slices.Contains(cleaned, dir) {
+			dir := canonicalS3Scheme(strings.TrimSpace(raw))
+			if dir == "" || containsSessionRoot(cleaned, dir) {
 				continue
 			}
 			if _, _, err := normalizeRuntimeSessionRoot(agent, dir); err != nil {
 				return nil, fmt.Errorf("scan_dirs: %s: %w", agent, err)
 			}
-			if !filepath.IsAbs(dir) && !strings.HasPrefix(dir, "~/") && !strings.HasPrefix(strings.ToLower(dir), "s3://") && !slices.Contains(c.fileAgentDirs[agent], dir) {
+			if !filepath.IsAbs(dir) && !strings.HasPrefix(dir, "~/") && !strings.HasPrefix(dir, "s3://") && !restore && !slices.Contains(c.fileAgentDirs[agent], dir) {
 				return nil, fmt.Errorf("scan_dirs: %q: use an absolute path or a path starting with ~/", dir)
 			}
 			cleaned = append(cleaned, dir)
@@ -2620,6 +2647,35 @@ func (c *Config) NormalizeAgentDirs(values map[string][]string) (map[parser.Agen
 		out[agent] = cleaned
 	}
 	return out, nil
+}
+
+// containsSessionRoot reports whether roots holds a spelling of dir that the
+// config compares as the same root, so the first spelling stays.
+func containsSessionRoot(roots []string, dir string) bool {
+	key := func(root string) string {
+		expanded, err := normalizeSessionSourceDir(root)
+		if err != nil {
+			return root
+		}
+		k, err := sessionSourceComparisonKey(expanded)
+		if err != nil {
+			return root
+		}
+		return k
+	}
+	want := key(dir)
+	return slices.ContainsFunc(roots, func(root string) bool { return key(root) == want })
+}
+
+// SettingInFile reports whether the config file sets key. An unreadable file
+// counts as set so a restore never drops a value it cannot see.
+func (c *Config) SettingInFile(key string) bool {
+	existing, err := c.readConfigMap()
+	if err != nil {
+		return true
+	}
+	_, ok := existing[key]
+	return ok
 }
 
 // NormalizeAgentHomes validates a settings update for alternate agent
@@ -4200,31 +4256,12 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 		agentHomes = normalized
 		delete(patch, "agent_homes")
 	}
-	var agentDirs map[parser.AgentType][]string
-	if value, ok := patch["agent_dirs"]; ok {
-		dirs, ok := value.(map[parser.AgentType][]string)
-		if !ok {
-			return errors.New("agent_dirs must use typed session provider values")
-		}
-		raw := make(map[string][]string, len(dirs))
-		for agent, list := range dirs {
-			raw[string(agent)] = list
-		}
-		var err error
-		agentDirs, err = c.NormalizeAgentDirs(raw)
-		if err != nil {
-			return err
-		}
-		delete(patch, "agent_dirs")
+	agentDirs, err := c.agentDirsFromPatch(patch)
+	if err != nil {
+		return err
 	}
-	for _, key := range []string{"sync_interval", "background_sync_interval"} {
-		if value, ok := patch[key]; ok {
-			duration, ok := value.(time.Duration)
-			if !ok || duration < 0 {
-				return fmt.Errorf("%s must be a non-negative duration", key)
-			}
-			patch[key] = duration.String()
-		}
+	if err := prepareIntervals(patch); err != nil {
+		return err
 	}
 	return c.withConfigLock(func() error {
 		existing, err := c.readConfigMap()
@@ -4332,14 +4369,82 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 				c.fileAgentDirs[agent] = slices.Clone(dirs)
 			}
 		}
-		if v, ok := patch["sync_interval"].(string); ok {
-			c.SyncInterval, _ = time.ParseDuration(v)
-		}
-		if v, ok := patch["background_sync_interval"].(string); ok {
-			c.BackgroundSyncInterval, _ = time.ParseDuration(v)
-		}
+		c.applyIntervalPatch(patch)
 		return nil
 	})
+}
+
+// prepareIntervals rewrites interval values in patch to their file form. A
+// normal write must be a non-negative duration. The restore_ form carries the
+// value a failed apply puts back, which a hand-edited file may hold as a
+// negative duration, or nil when the file omitted the key.
+func prepareIntervals(patch map[string]any) error {
+	for key := range intervalDefaults {
+		restoreKey := "restore_" + key
+		if value, ok := patch[restoreKey]; ok {
+			delete(patch, restoreKey)
+			if value == nil {
+				patch[key] = nil
+				continue
+			}
+			duration, ok := value.(time.Duration)
+			if !ok {
+				return fmt.Errorf("%s must be a duration", restoreKey)
+			}
+			patch[key] = duration.String()
+			continue
+		}
+		if value, ok := patch[key]; ok {
+			duration, ok := value.(time.Duration)
+			if !ok || duration < 0 {
+				return fmt.Errorf("%s must be a non-negative duration", key)
+			}
+			patch[key] = duration.String()
+		}
+	}
+	return nil
+}
+
+// applyIntervalPatch updates the in-memory intervals from a saved patch. A nil
+// value removed the key from the file, so the built-in default applies again.
+func (c *Config) applyIntervalPatch(patch map[string]any) {
+	for key, dst := range map[string]*time.Duration{
+		"sync_interval":            &c.SyncInterval,
+		"background_sync_interval": &c.BackgroundSyncInterval,
+	} {
+		value, ok := patch[key]
+		if !ok {
+			continue
+		}
+		if text, ok := value.(string); ok {
+			*dst, _ = time.ParseDuration(text)
+			continue
+		}
+		*dst = intervalDefaults[key]
+	}
+}
+
+// agentDirsFromPatch removes the scan folder update from patch and validates
+// it. The restore_agent_dirs key carries roots a failed apply puts back.
+func (c *Config) agentDirsFromPatch(patch map[string]any) (map[parser.AgentType][]string, error) {
+	key := "agent_dirs"
+	if _, ok := patch["restore_agent_dirs"]; ok {
+		key = "restore_agent_dirs"
+	}
+	value, ok := patch[key]
+	if !ok {
+		return nil, nil
+	}
+	dirs, ok := value.(map[parser.AgentType][]string)
+	if !ok {
+		return nil, fmt.Errorf("%s must use typed session provider values", key)
+	}
+	raw := make(map[string][]string, len(dirs))
+	for agent, list := range dirs {
+		raw[string(agent)] = list
+	}
+	delete(patch, key)
+	return c.normalizeAgentDirs(raw, key == "restore_agent_dirs")
 }
 
 // EnsureAuthToken generates and persists an auth token if one does

@@ -2133,7 +2133,7 @@
   "settings_scan_dirs_title": "Skan qovluqları",
   "settings_scan_dirs_default_hint": "Daxili qovluqlar. Redaktə etmək öz siyahınızı saxlayır.",
   "settings_scan_dirs_env_hint": "Mühit dəyişəni ilə təyin edilib.",
-  "settings_scan_dirs_empty": "Qovluq yoxdur, heç nə skan edilmir",
+  "settings_scan_dirs_empty": "Skan qovluğu təyin edilməyib",
   "settings_scan_dirs_use_defaults": "Defoltlardan istifadə et",
   "settings_scan_dirs_duplicate": "Qovluq artıq siyahıdadır",
   "settings_scan_dirs_placeholder": "Mütləq yol və ya ~/…",
