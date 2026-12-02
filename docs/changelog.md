@@ -17,6 +17,12 @@ The latest release is
   live in `config.toml` under `[[worktree_mappings]]`, for example on a push
   container that has no web UI. The Data page lists these rules read-only.
 
+- MCP `search_content` now leaves out archived system messages, such as hook
+  output, by default, so agents searching past work no longer mistake injected
+  context for what the user typed. Pass `exclude_system: false` to include them.
+  Content search results from MCP and the HTTP API mark a match on such a
+  message with `is_system: true`.
+
 - Conversation exports can list repositories each session worked in, in
   first-touch order.
 

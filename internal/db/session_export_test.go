@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -2539,4 +2540,141 @@ func sortableInt(v int) string {
 	return string(rune('a'+(v/100)%10)) +
 		string(rune('a'+(v/10)%10)) +
 		string(rune('a'+v%10))
+}
+
+func TestSessionExportV7SinglePassFingerprintsMatchAndAvoidRescan(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+
+	// Include tied last_activity_at values to exercise the id tiebreaker across
+	// page boundaries.
+	fixtures := []struct {
+		id, ended string
+	}{
+		{"s-01", "2026-05-01T10:00:00Z"},
+		{"s-02", "2026-05-01T09:00:00Z"},
+		{"s-03", "2026-05-01T09:00:00Z"},
+		{"s-04", "2026-05-01T08:00:00Z"},
+		{"s-05", "2026-05-01T07:00:00Z"},
+	}
+	for _, f := range fixtures {
+		insertExportSession(t, d, Session{
+			ID:               f.id,
+			Project:          "alpha",
+			Machine:          "local",
+			Agent:            "claude",
+			StartedAt:        Ptr("2026-05-01T00:00:00Z"),
+			EndedAt:          Ptr(f.ended),
+			MessageCount:     1,
+			UserMessageCount: 1,
+		})
+	}
+
+	runPage := func(cursor string) (SessionExportResult, []string) {
+		var observed []string
+		tx, err := d.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback() }()
+		res, err := d.exportSessionSummariesTx(ctx, tx, SessionExportOptions{
+			Filter: SessionFilter{Project: "alpha"},
+			Cursor: cursor,
+			Limit:  2,
+			Format: "json",
+		}, true, sessionExportActivitySource{
+			observe: func(q string, _ []any) {
+				observed = append(observed, q)
+			},
+		})
+		require.NoError(t, err)
+		return res, observed
+	}
+
+	countFingerprintQueries := func(queries []string) int {
+		n := 0
+		for _, q := range queries {
+			if strings.Contains(q, "SELECT id,") && strings.Contains(q, "AS last_activity_sort") {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Page 1: 1 snapshot scan, 0 prefix scans (prefix hashed from page rows).
+	p1, q1 := runPage("")
+	require.Equal(t, []string{"s-01", "s-02"}, sessionExportRowIDs(p1.Rows))
+	require.NotEmpty(t, p1.NextCursor)
+	assert.Equal(t, 1, countFingerprintQueries(q1), "page 1 should run only one fingerprint scan")
+
+	// Page 2: 1 combined snapshot+prefix scan (reused for next cursor, 0 extra scans).
+	p2, q2 := runPage(p1.NextCursor)
+	require.Equal(t, []string{"s-03", "s-04"}, sessionExportRowIDs(p2.Rows))
+	require.NotEmpty(t, p2.NextCursor)
+	assert.Equal(t, 1, countFingerprintQueries(q2), "page 2 should run only one fingerprint scan")
+
+	// Independently compute page 2's expected snapshot and prefix digests from
+	// raw SQLite rows using the exact v7 wire encoding (`%.17f\x00activity\x00id\x00`)
+	// without reusing production hashing helpers.
+	c2, err := d.decodeSessionExportCursor(p2.NextCursor)
+	require.NoError(t, err)
+	wantSnapHash := sha256.New()
+	wantPrefHash := sha256.New()
+	wantSnapCount, wantPrefCount := 0, 0
+	rawRows, err := d.getReader().QueryContext(ctx, `
+		SELECT id, ended_at, julianday(ended_at) AS sort_val
+		FROM sessions
+		WHERE project = 'alpha' AND deleted_at IS NULL AND julianday(ended_at) <= ?
+		ORDER BY sort_val DESC, id ASC`, c2.WatermarkSort)
+	require.NoError(t, err)
+	defer rawRows.Close()
+	for rawRows.Next() {
+		var id, act string
+		var sortVal float64
+		require.NoError(t, rawRows.Scan(&id, &act, &sortVal))
+		entry := fmt.Appendf(nil, "%.17f\x00%s\x00%s\x00", sortVal, act, id)
+		wantSnapHash.Write(entry)
+		wantSnapCount++
+		if wantPrefCount < 4 {
+			wantPrefHash.Write(entry)
+			wantPrefCount++
+		}
+	}
+	require.NoError(t, rawRows.Err())
+	wantSnapDigest := hex.EncodeToString(wantSnapHash.Sum(nil))
+	wantPrefDigest := hex.EncodeToString(wantPrefHash.Sum(nil))
+	assert.Equal(t, wantSnapCount, c2.SnapshotCount)
+	assert.Equal(t, wantSnapDigest, c2.SnapshotDigest)
+	assert.Equal(t, wantPrefCount, c2.PrefixCount)
+	assert.Equal(t, wantPrefDigest, c2.PrefixDigest)
+
+	// Page 3: final page, 1 combined scan, no next cursor.
+	p3, q3 := runPage(p2.NextCursor)
+	require.Equal(t, []string{"s-05"}, sessionExportRowIDs(p3.Rows))
+	assert.Empty(t, p3.NextCursor)
+	assert.Equal(t, 1, countFingerprintQueries(q3), "page 3 should run only one fingerprint scan")
+
+	// Legacy prefix-only cursor (no SnapshotDigest) still verifies and advances.
+	legacyPayload, err := d.decodeSessionExportCursor(p1.NextCursor)
+	require.NoError(t, err)
+	legacyPayload.SnapshotCount = 0
+	legacyPayload.SnapshotDigest = ""
+	legacyCursor := d.encodeSessionExportCursor(legacyPayload)
+	p2Legacy, q2Legacy := runPage(legacyCursor)
+	require.Equal(t, []string{"s-03", "s-04"}, sessionExportRowIDs(p2Legacy.Rows))
+	c2Legacy, err := d.decodeSessionExportCursor(p2Legacy.NextCursor)
+	require.NoError(t, err)
+	assert.Equal(t, wantPrefCount, c2Legacy.PrefixCount)
+	assert.Equal(t, wantPrefDigest, c2Legacy.PrefixDigest)
+	assert.Equal(t, 2, countFingerprintQueries(q2Legacy), "prefix-only cursor runs 1 prefix verify + 1 snapshot build")
+
+	// Mutating a prefix row still triggers cursor_reset on page 2.
+	_, err = d.getWriter().ExecContext(ctx,
+		`UPDATE sessions SET ended_at = '2026-05-01T09:30:00Z' WHERE id = 's-02'`)
+	require.NoError(t, err)
+	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{
+		Filter: SessionFilter{Project: "alpha"},
+		Cursor: p1.NextCursor,
+		Limit:  2,
+		Format: "json",
+	})
+	require.ErrorIs(t, err, ErrSessionExportCursorReset)
 }

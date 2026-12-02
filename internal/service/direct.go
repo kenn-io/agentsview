@@ -1357,7 +1357,7 @@ func (b *directBackend) SearchContent(
 	}
 	if req.Context > 0 {
 		contextBound, err := b.enrichContentContext(
-			ctx, page.Matches, req.Context, req.Reveal,
+			ctx, page.Matches, req.Context, req.Reveal, req.ExcludeSystem,
 		)
 		if err != nil {
 			return nil, err
@@ -1432,7 +1432,7 @@ func readsOverlap(store db.Store) bool {
 // the revision-bound claim instead of advertising context from a
 // transcript version the citation does not describe.
 func (b *directBackend) enrichContentContext(
-	ctx context.Context, matches []db.ContentMatch, n int, reveal bool,
+	ctx context.Context, matches []db.ContentMatch, n int, reveal, excludeSystem bool,
 ) (bool, error) {
 	// Each match reads its own window, so on a networked store the reads
 	// run concurrently. Every goroutine writes only its own match and its
@@ -1460,6 +1460,12 @@ func (b *directBackend) enrichContentContext(
 			}
 			stale[i] = revision != m.TranscriptRevision
 			for _, msg := range msgs {
+				// The search's system filter covers its context too, so a
+				// caller that excluded hook output does not get it back as
+				// a neighbouring message.
+				if excludeSystem && (msg.IsSystem || db.IsSystemPrefixed(msg.Content, msg.Role)) {
+					continue
+				}
 				if !reveal {
 					msg = RedactMessageSecrets(msg)
 				}

@@ -491,3 +491,41 @@ func TestContentMatchJSONUnitFieldsOmittedForLexicalMatches(t *testing.T) {
 			"lexical match JSON must not grow semantic-only keys")
 	}
 }
+
+// Semantic and hybrid matches carry the anchor message's persisted is_system
+// flag, the same as lexical matches, so a caller can tell archived system
+// content such as hook output from conversation.
+func TestSearchContentSemanticAndHybridMarkSystemAnchors(t *testing.T) {
+	for _, mode := range []string{"semantic", "hybrid"} {
+		t.Run(mode, func(t *testing.T) {
+			d := testDB(t)
+			insertSession(t, d, "s1", "proj", func(s *Session) {
+				s.UserMessageCount = 2
+			})
+			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "s1", []Message{
+				{
+					SessionID: "s1", Ordinal: 0, Role: "user",
+					Content: "typed retry marker", Timestamp: "2026-05-20T12:00:00Z",
+				},
+				{
+					SessionID: "s1", Ordinal: 1, Role: "user", IsSystem: true,
+					Content: "hook retry marker", Timestamp: "2026-05-20T12:00:01Z",
+				},
+			}))
+			d.SetVectorSearcher(&fakeVectorSearcher{hits: []VectorHit{
+				{SessionID: "s1", Ordinal: 1, OrdinalStart: 1, OrdinalEnd: 1, Score: 0.9, Snippet: "hook retry marker"},
+				{SessionID: "s1", Ordinal: 0, OrdinalStart: 0, OrdinalEnd: 0, Score: 0.5, Snippet: "typed retry marker"},
+			}})
+
+			page, err := d.SearchContent(t.Context(), ContentSearchFilter{
+				Pattern: "retry marker", Mode: mode, Limit: 50,
+			})
+			require.NoError(t, err)
+			system := map[int]bool{}
+			for _, m := range page.Matches {
+				system[m.Ordinal] = m.System
+			}
+			assert.Equal(t, map[int]bool{0: false, 1: true}, system)
+		})
+	}
+}

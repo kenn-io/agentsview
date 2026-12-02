@@ -59,6 +59,7 @@ func (s *Store) searchContentSemantic(
 			Relationship:    info.relationshipType,
 			ParentSessionID: info.parentSessionID,
 			Sidechain:       info.isSidechain,
+			System:          info.isSystem,
 			Timestamp:       info.timestamp,
 			Snippet:         f.SemanticSnippet(info.content, h.Snippet),
 			Score:           &score,
@@ -134,7 +135,7 @@ type semanticHitInfo struct {
 	machine                                  string
 	displayName                              *string
 	relationshipType, parentSessionID        string
-	isSidechain                              bool
+	isSidechain, isSystem                    bool
 }
 
 // enrichSemanticHits looks up session and message metadata for the hits'
@@ -177,7 +178,7 @@ func (s *Store) enrichSemanticHitChunk(
 		SELECT m.session_id, s.project, s.agent, s.machine, COALESCE(s.display_name, s.session_name), m.role, m.ordinal,
 			m.timestamp, m.content,
 			s.relationship_type, COALESCE(s.parent_session_id, ''),
-			m.is_sidechain
+			m.is_sidechain, m.is_system
 		FROM refs r
 		JOIN messages m ON m.session_id = r.session_id AND m.ordinal = r.ordinal
 		JOIN sessions s ON s.id = m.session_id`, args...)
@@ -193,7 +194,7 @@ func (s *Store) enrichSemanticHitChunk(
 		if err := rows.Scan(&ref.SessionID, &info.project, &info.agent, &info.machine, &info.displayName,
 			&info.role, &ordinal, &ts, &info.content,
 			&info.relationshipType, &info.parentSessionID,
-			&info.isSidechain); err != nil {
+			&info.isSidechain, &info.isSystem); err != nil {
 			return fmt.Errorf("scanning clickhouse semantic hit: %w", err)
 		}
 		ref.Ordinal = int(ordinal)
