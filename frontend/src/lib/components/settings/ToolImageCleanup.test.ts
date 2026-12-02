@@ -118,6 +118,93 @@ describe("ToolImageCleanup", () => {
     flushSync();
   }
 
+  it("defaults to moving images", async () => {
+    vi.useFakeTimers();
+    dataService.postApiV1DataMigrateImagesPreview.mockResolvedValue(reportWithPayloads());
+    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());
+    const component = mount(ToolImageCleanup, { target: document.body });
+    await settle();
+    clickPreview();
+    await settle();
+    expect(dataService.postApiV1DataMigrateImagesPreview).toHaveBeenCalledOnce();
+    expect(findButton("Move images")).toBeDefined();
+    unmount(component);
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ["Move to files", 403, "not through a proxy or forwarded port"],
+    ["Move to files", 501, "These actions run only against a local archive on this machine."],
+    ["Remove", 403, "not through a proxy or forwarded port"],
+    ["Remove", 501, "These actions run only against a local archive on this machine."],
+  ] as const)("%s apply handles %s as unavailable", async (mode, status, message) => {
+    vi.useFakeTimers();
+    const move = mode === "Move to files";
+    const preview = move ? dataService.postApiV1DataMigrateImagesPreview : dataService.postApiV1DataStripImagesPreview;
+    const apply = move ? dataService.postApiV1DataMigrateImages : dataService.postApiV1DataStripImages;
+    preview.mockResolvedValue(reportWithPayloads());
+    apply.mockRejectedValue(new ApiError(status, "request denied"));
+    const component = mount(ToolImageCleanup, { target: document.body });
+    await settle();
+    selectMode(mode);
+    await settle();
+    clickPreview();
+    await settle();
+    findButton(move ? "Move images" : "Remove image payloads")!.click();
+    await settle();
+    if (!move) {
+      findButton("Remove", dialog())!.click();
+      await settle();
+    }
+    expect(document.body.textContent).toContain(message);
+    expect(document.body.textContent).not.toContain("did not finish");
+    expect(document.body.textContent).not.toContain("Some sessions may already have changed");
+    unmount(component);
+    vi.useRealTimers();
+  });
+
+  it("explains that moved image files remain when removing payloads", async () => {
+    vi.useFakeTimers();
+    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());
+    const component = mount(ToolImageCleanup, { target: document.body });
+    await settle();
+    selectMode("Remove");
+    await settle();
+    clickPreview();
+    await settle();
+    findButton("Remove image payloads")!.click();
+    await settle();
+    expect(dialog().textContent).toMatch(/moved.*files.*remain/i);
+    unmount(component);
+    vi.useRealTimers();
+  });
+
+  it.each(["Move to files", "Remove"] as const)("%s failure uses a shared retry message", async (mode) => {
+    vi.useFakeTimers();
+    const move = mode === "Move to files";
+    const preview = move ? dataService.postApiV1DataMigrateImagesPreview : dataService.postApiV1DataStripImagesPreview;
+    const apply = move ? dataService.postApiV1DataMigrateImages : dataService.postApiV1DataStripImages;
+    preview.mockResolvedValue(reportWithPayloads());
+    apply.mockRejectedValue(new Error("failed"));
+    const component = mount(ToolImageCleanup, { target: document.body });
+    await settle();
+    selectMode(mode);
+    await settle();
+    clickPreview();
+    await settle();
+    findButton(move ? "Move images" : "Remove image payloads")!.click();
+    await settle();
+    if (!move) {
+      findButton("Remove", dialog())!.click();
+      await settle();
+    }
+    const alert = document.body.querySelector("[role=alert]")?.textContent ?? "";
+    expect(alert).toContain("Image cleanup did not finish");
+    expect(alert).toContain("Preview again before retrying");
+    unmount(component);
+    vi.useRealTimers();
+  });
+
   it("403 names the proxy, not the remote-backend case", async () => {
     vi.useFakeTimers();
     dataService.postApiV1DataStripImagesPreview.mockRejectedValue(
