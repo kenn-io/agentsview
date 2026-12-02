@@ -19,6 +19,44 @@ func TestVirtualSourcePathRoundTripAllowsHashInContainerPath(t *testing.T) {
 	assert.Equal(t, "session-1", gotSourceID)
 }
 
+func TestSourcePhysicalPath(t *testing.T) {
+	for _, tc := range []struct {
+		agent     AgentType
+		container string
+		member    string
+	}{
+		{AgentOpenCode, "opencode.db", "session"},
+		{AgentKilo, "kilo.db", "session"},
+		{AgentMiMoCode, "mimocode.db", "session"},
+		{AgentIcodemate, "icodemate.db", "session"},
+		{AgentKiro, "data.sqlite3", "session"},
+		{AgentZed, "threads.db", "session"},
+		{AgentShelley, "shelley.db", "session"},
+		{AgentCursorIDE, "state.vscdb", "session"},
+		{AgentTrae, "state.vscdb", "session"},
+		{AgentWindsurf, "state.vscdb", "session"},
+		{AgentOpenClaw, "openclaw-agent.sqlite", "agent:session"},
+		{AgentOmnigent, "chat.db", "session"},
+		{AgentDevin, "sessions.db", "session"},
+		{AgentHermes, "state.db", "session"},
+		{AgentAugureDesktop, "state.db", "session"},
+		{AgentGoose, GooseDBName, "session"},
+		{AgentCrush, CrushDBName, "session"},
+		{AgentForge, ForgeDBFilename, "session"},
+		{AgentPiebald, PiebaldDBFilename, "session"},
+		{AgentWarp, WarpDBFilename, "session"},
+		{AgentZCode, ZCodeDBName, "session"},
+	} {
+		t.Run(string(tc.agent), func(t *testing.T) {
+			container := filepath.Join(t.TempDir(), "project#scratch", tc.container)
+			assert.Equal(t, container, SourcePhysicalPath(tc.agent, VirtualSourcePath(container, tc.member)))
+		})
+	}
+	path := filepath.Join(t.TempDir(), "project#scratch", "private.jsonl")
+	assert.Equal(t, path, SourcePhysicalPath(AgentPi, path))
+	assert.Equal(t, path, SourcePhysicalPath(AgentKiro, path))
+}
+
 func TestParseVirtualSourcePathRejectsMalformedPaths(t *testing.T) {
 	tests := []string{
 		"",

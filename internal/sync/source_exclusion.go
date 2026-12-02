@@ -75,10 +75,7 @@ func (e *Engine) checkSourceExcludedCheap(ctx context.Context, file parser.Disco
 }
 
 func (e *Engine) sourceExclusionPathRoot(file parser.DiscoveredFile) (string, string) {
-	path := file.Path
-	if container, _, ok := parser.ParseVirtualSourcePath(path); ok {
-		path = container
-	}
+	path := parser.SourcePhysicalPath(file.Agent, file.Path)
 	root := ""
 	if file.ProviderSource != nil {
 		root = file.ProviderSource.ConfiguredRoot

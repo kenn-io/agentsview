@@ -42,7 +42,6 @@ func TestSourceExcluded(t *testing.T) {
 		{"relative", filepath.Join(root, "project", "hidden.jsonl"), true},
 		{"relative ancestor", filepath.Join(root, "project", "hidden.jsonl", "a.jsonl"), true},
 		{"root ignored", root, false},
-		{"virtual container", filepath.Join(root, "scratch", "state.db") + "#member", true},
 		{"s3", "s3://bucket/scratch/a.jsonl", false},
 		{"fallback", filepath.Join(string(filepath.Separator), "other", "a.tmp.jsonl"), true},
 		{"fallback ignores parent", filepath.Join(string(filepath.Separator), "scratch", "a.jsonl"), false},
@@ -54,10 +53,20 @@ func TestSourceExcluded(t *testing.T) {
 }
 
 func TestSourceExcludedFileRoot(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "state.db")
-	engine := &Engine{excludeSourcePatterns: []string{"state.db"}}
+	path := filepath.Join(t.TempDir(), "crush.db")
+	engine := &Engine{excludeSourcePatterns: []string{"crush.db"}}
 	engine.sourceSet.Store(newEngineSources(nil, SourceConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCrush: {path}}}, nil))
 	assert.True(t, engine.sourceExcluded(t.Context(), parser.DiscoveredFile{Path: path + "#session", Agent: parser.AgentCrush}))
+}
+
+func TestSourceExcludedLiteralHashDirectory(t *testing.T) {
+	root := t.TempDir()
+	engine := &Engine{excludeSourcePatterns: []string{"*.jsonl"}}
+	engine.sourceSet.Store(newEngineSources(nil, SourceConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}, parser.AgentKiro: {root}}}, nil))
+	for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentKiro} {
+		path := filepath.Join(root, "project#scratch", "private.jsonl")
+		assert.True(t, engine.sourceExcluded(t.Context(), parser.DiscoveredFile{Path: path, Agent: agent}))
+	}
 }
 
 func TestSourceExcludedDevinTranscript(t *testing.T) {

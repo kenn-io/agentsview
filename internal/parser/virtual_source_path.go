@@ -35,3 +35,53 @@ func ParseVirtualSourcePathForBase(
 	}
 	return containerPath, sourceID, true
 }
+
+// SourcePhysicalPath resolves a provider's virtual member without opening it.
+func SourcePhysicalPath(agent AgentType, path string) string {
+	var container string
+	var ok bool
+	switch agent {
+	case AgentOpenCode, AgentKilo, AgentMiMoCode, AgentIcodemate:
+		container, _, ok = parseOpenCodeFormatVirtualPath(openCodeProviderSpecForAgent(agent).dbName, path)
+	case AgentKiro:
+		container, _, ok = kiroSQLiteVirtualPathParts(path)
+	case AgentZed:
+		container, _, ok = parseZedVirtualPath(path)
+	case AgentShelley:
+		container, _, ok = parseShelleyVirtualPath(path)
+	case AgentCursorIDE:
+		container, _, ok = parseCursorIDEVirtualPath(path)
+	case AgentTrae:
+		container, _, ok = splitTraeVirtualPath(path)
+	case AgentWindsurf:
+		container, _, ok = SplitWindsurfVirtualPath(path)
+	case AgentVSCopilot:
+		container, _, ok = splitVisualStudioCopilotVirtualPath(path)
+	case AgentAider:
+		container, _, ok = ParseAiderVirtualPath(path)
+	case AgentOpenClaw:
+		container, _, ok = openClawSQLiteParseVirtualPath(path)
+	case AgentOmnigent:
+		container, _, ok = parseOmnigentVirtualPath(path)
+	case AgentDevin:
+		container, _, ok = ParseVirtualSourcePathForBase(path, devinDBFilename)
+	case AgentHermes, AgentAugureDesktop:
+		container, _, ok = ParseVirtualSourcePathForBase(path, "state.db")
+	case AgentGoose:
+		container, _, ok = ParseVirtualSourcePathForBase(path, GooseDBName)
+	case AgentCrush:
+		container, _, ok = ParseVirtualSourcePathForBase(path, CrushDBName)
+	case AgentForge:
+		container, _, ok = ParseVirtualSourcePathForBase(path, ForgeDBFilename)
+	case AgentPiebald:
+		container, _, ok = ParseVirtualSourcePathForBase(path, PiebaldDBFilename)
+	case AgentWarp:
+		container, _, ok = ParseVirtualSourcePathForBase(path, WarpDBFilename)
+	case AgentZCode:
+		container, _, ok = ParseVirtualSourcePathForBase(path, ZCodeDBName)
+	}
+	if ok {
+		return container
+	}
+	return path
+}
