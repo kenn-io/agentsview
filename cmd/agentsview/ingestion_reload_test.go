@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -733,4 +735,76 @@ func TestReloadTransfersFailedWatcherRetry(t *testing.T) {
 	_, err = ingestion.Reload(t.Context())
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return sessionImported(t, database, "gemini:retry") }, 20*time.Second, 50*time.Millisecond)
+}
+
+func TestReloadDiscoversAddedS3Sessions(t *testing.T) {
+	var lists atomic.Int64
+	content := testjsonl.ClaudeUserWithSessionIDJSON("hello", "2026-01-02T03:04:05Z", "remote-session", "/project") + "\n"
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("list-type") {
+			lists.Add(1)
+			_, _ = fmt.Fprintf(w, `<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>sessions/project-a/remote-session.jsonl</Key><Size>%d</Size><LastModified>2026-01-02T03:04:05Z</LastModified><ETag>"fixture"</ETag></Contents></ListBucketResult>`, len(content))
+			return
+		}
+		w.Header().Set("Content-Length", fmt.Sprint(len(content)))
+		w.Header().Set("Last-Modified", "Fri, 02 Jan 2026 03:04:05 GMT")
+		w.Header().Set("ETag", `"fixture"`)
+		if r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, content)
+		}
+	}))
+	t.Cleanup(remote.Close)
+	t.Setenv("AWS_S3_ENDPOINT", remote.URL)
+	t.Setenv("AWS_ACCESS_KEY_ID", "test-key")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
+	t.Setenv("AWS_REGION", "us-east-1")
+	database := dbtest.OpenTestDB(t)
+	startup := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {}}}
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: startup.AgentDirs, Machine: "test-machine"})
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+	next := startup
+	next.AgentDirs = map[parser.AgentType][]string{parser.AgentClaude: {"s3://bucket/sessions"}}
+	ingestion := newDaemonIngestion(t.Context(), startup, engine, database, server.NewIdleTracker(0, func() {}), func() (config.Config, error) { return next, nil })
+	t.Cleanup(ingestion.Stop)
+	ingestion.OpenWatcherDispatch()
+	_, err := ingestion.Reload(t.Context())
+	require.NoError(t, err)
+	imported := assert.Eventually(t, func() bool { return sessionImported(t, database, "remote-session") }, 3*time.Second, 50*time.Millisecond, "the added S3 root syncs without a later full pass")
+	if !imported {
+		engine.SyncAll(t.Context(), nil)
+		assert.Positive(t, lists.Load(), "the full sync reaches the S3 fixture")
+		assert.True(t, sessionImported(t, database, "remote-session"), "the fixture imports through a full pass")
+	}
+}
+
+func TestReloadCancellationWhileSyncRuns(t *testing.T) {
+	f := newIngestionLifecycleFixture(t)
+	entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(finished)
+		_ = f.engine.RunExclusive(func() error { close(entered); <-release; return nil })
+	}()
+	<-entered
+	loaded := make(chan struct{})
+	load := f.ingestion.load
+	f.ingestion.load = func() (config.Config, error) { cfg, err := load(); close(loaded); return cfg, err }
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { _, err := f.ingestion.Reload(ctx); result <- err }()
+	<-loaded
+	cancel()
+	var returned atomic.Bool
+	var reloadErr error
+	done := make(chan struct{})
+	go func() { reloadErr = <-result; returned.Store(true); close(done) }()
+	prompt := assert.Eventually(t, returned.Load, time.Second, 10*time.Millisecond, "canceled settings reload returns while the running sync remains blocked")
+	close(release)
+	<-finished
+	<-done
+	if prompt {
+		assert.True(t, errors.Is(reloadErr, context.Canceled), "reload reports cancellation")
+	}
+	assert.Empty(t, f.ingestion.Config().DisabledAgents, "canceled settings do not replace active sources")
 }

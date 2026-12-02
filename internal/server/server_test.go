@@ -6199,3 +6199,58 @@ func TestSettingsRejectsUnavailableNewScanFolder(t *testing.T) {
 	assertStatus(t, put([]string{existing, good}), http.StatusOK)
 	assertStatus(t, put([]string{good}), http.StatusOK)
 }
+
+func TestSettingsRollbackHandEditedRelativeScanFolder(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
+	t.Setenv("GEMINI_DIR", "")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[agents.gemini]\ndirs = [\"rel/sessions\"]\n"), 0o600))
+	loaded, err := config.LoadMinimal()
+	require.NoError(t, err)
+	te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context) (config.Config, error) { return config.Config{}, errors.New("reload failed") })}, func(cfg *config.Config) {
+		dataDir, dbPath := cfg.DataDir, cfg.DBPath
+		require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("[agents.gemini]\ndirs = [\"rel/sessions\"]\n"), 0o600))
+		*cfg = loaded
+		cfg.DataDir, cfg.DBPath = dataDir, dbPath
+	})
+	folder, err := json.Marshal(t.TempDir())
+	require.NoError(t, err)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(fmt.Sprintf(`{"scan_dirs":{"gemini":[%s]}}`, folder)))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	te.handler.ServeHTTP(w, req)
+	assertStatus(t, w, http.StatusInternalServerError)
+	var saved struct {
+		Agents map[string]config.AgentDirectoryConfig `toml:"agents"`
+	}
+	_, err = toml.DecodeFile(filepath.Join(te.dataDir, "config.toml"), &saved)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"rel/sessions"}, saved.Agents["gemini"].Dirs)
+}
+
+func TestSettingsUppercaseS3Scheme(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(`{"scan_dirs":{"claude":["S3://bucket/sessions"]}}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	te.handler.ServeHTTP(w, req)
+	if w.Code == http.StatusBadRequest {
+		return
+	}
+	assertStatus(t, w, http.StatusOK)
+	var got struct {
+		SessionProviders []struct {
+			ID       parser.AgentType `json:"id"`
+			ScanDirs []string         `json:"scan_dirs"`
+		} `json:"session_providers"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	for _, provider := range got.SessionProviders {
+		if provider.ID == parser.AgentClaude {
+			assert.Equal(t, []string{"s3://bucket/sessions"}, provider.ScanDirs, "an accepted S3 root uses the scheme discovery recognizes")
+			return
+		}
+	}
+	t.Fatal("Claude provider missing from settings")
+}
