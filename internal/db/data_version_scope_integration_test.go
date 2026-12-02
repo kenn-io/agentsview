@@ -2821,4 +2821,3 @@ func TestSkillNameUpgradeReparsesInPlace(t *testing.T) {
 	}
 	assert.Equal(t, []string{"", "hm_sqlopt"}, skills)
 }
-
