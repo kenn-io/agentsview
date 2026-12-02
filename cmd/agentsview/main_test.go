@@ -3294,9 +3294,10 @@ func TestOpenReadOnlyDBUpgradeAdvice(t *testing.T) {
 					require.NoError(t, err)
 					require.NoError(t, raw.Close())
 				}
-				if state == "external startup" {
+				switch state {
+				case "external startup":
 					holdExternalDaemonStartLock(t, dataDir)
-				} else if state == "own startup" {
+				case "own startup":
 					MarkDaemonStarting(t.Context(), dataDir)
 					t.Cleanup(func() { UnmarkDaemonStarting(dataDir) })
 				}
