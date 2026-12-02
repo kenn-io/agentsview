@@ -1109,14 +1109,13 @@ var partialIndexWhere = regexp.MustCompile(`(?is)\)\s*WHERE\s+(.+)$`)
 
 // archiveBtreeQuery lists each b-tree with the key columns whose types
 // verifyArchiveBtrees reads: an index's own, a WITHOUT ROWID table's
-// primary key, or an ordinary table's columns.
+// primary key (index_xinfo reports it for the table's name), or an
+// ordinary table's columns.
 const archiveBtreeQuery = `
 			SELECT m.type, m.name, m.tbl_name, COALESCE(m.sql, ''),
 				COALESCE((SELECT partial FROM pragma_index_list(m.tbl_name) WHERE name = m.name), 0),
 				COALESCE((SELECT group_concat('typeof("' || replace(c.name, '"', '""') || '")', '||')
-					FROM pragma_index_xinfo(CASE WHEN m.type = 'index' THEN m.name ELSE
-						(SELECT l.name FROM pragma_index_list(m.tbl_name) l, pragma_table_list t
-						WHERE l.origin = 'pk' AND t.name = m.tbl_name AND t.wr) END) c WHERE c.name IS NOT NULL),
+					FROM pragma_index_xinfo(m.name) c WHERE c.name IS NOT NULL),
 					(SELECT 'typeof("' || alias || '")' FROM
 						(SELECT '_rowid_' AS alias UNION ALL SELECT 'rowid' UNION ALL SELECT 'oid')
 					 WHERE m.type = 'index' AND NOT EXISTS
