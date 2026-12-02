@@ -59,6 +59,7 @@ export class ApiError extends Error {
     public readonly status: number,
     message: string,
     public readonly code?: string,
+    public readonly changedPayloads?: number,
   ) {
     super(message);
     this.name = "ApiError";
@@ -116,6 +117,11 @@ function generatedErrorCode(err: unknown): string | undefined {
   return undefined;
 }
 
+function changedPayloads(err: unknown): number | undefined {
+  const count = isRecord(err) ? err.changed_payloads : undefined;
+  return typeof count === "number" && Number.isSafeInteger(count) && count >= 0 ? count : undefined;
+}
+
 /** Returns a string field of a decoded JSON object, or undefined. */
 export function stringField(value: unknown, key: string): string | undefined {
   const field = isRecord(value) ? value[key] : undefined;
@@ -160,6 +166,7 @@ export async function orvalRequest<T extends Response = Response>(
     response.status,
     body.trim() ? generatedErrorMessage(error) : `API ${response.status}`,
     generatedErrorCode(error),
+    changedPayloads(error),
   );
 }
 

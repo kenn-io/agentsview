@@ -475,7 +475,11 @@ func (s *Server) applyImageMaintenance(
 			if report.Changed == 1 {
 				session = "session"
 			}
-			return nil, apiError(http.StatusInternalServerError, fmt.Sprintf("operation failed after changing %d %s; retry to finish", report.Changed, session))
+			return nil, &apiResponseError{
+				Status:          http.StatusInternalServerError,
+				Message:         fmt.Sprintf("operation failed after changing %d %s; retry to finish", report.Changed, session),
+				ChangedPayloads: &report.Payloads,
+			}
 		}
 		return nil, mapped
 	}

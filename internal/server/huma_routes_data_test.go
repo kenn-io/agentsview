@@ -868,7 +868,8 @@ func TestDataMigrateImagesPartialFailureCanRetry(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			te := setup(t)
-			seedSessionWithImage(t, te, "img-a", "project")
+			twoImages := strings.TrimSuffix(testImgPayload, "]") + "," + strings.TrimPrefix(testImgPayload, "[")
+			seedSessionWithContent(t, te, "img-a", "project", twoImages)
 			if tc.committed == 2 {
 				seedSessionWithImage(t, te, "img-aa", "project")
 			}
@@ -881,6 +882,11 @@ func TestDataMigrateImagesPartialFailureCanRetry(t *testing.T) {
 			w := te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`)
 			assertStatus(t, w, http.StatusInternalServerError)
 			assertBodyContains(t, w, tc.message)
+			var failure struct {
+				ChangedPayloads int64 `json:"changed_payloads"`
+			}
+			decodeInto(t, w, &failure)
+			assert.Equal(t, int64(tc.committed+1), failure.ChangedPayloads)
 			assert.Contains(t, readToolCallContent(t, te, "img-a"), "asset://")
 			assert.Equal(t, second, readToolCallContent(t, te, "img-b"))
 			require.NoError(t, os.Remove(blocked))

@@ -54,6 +54,7 @@ type apiResponseError struct {
 	CurrentReceipt      string   `json:"current_receipt,omitempty"`
 	CurrentGeneration   int64    `json:"current_generation,omitzero"`
 	CurrentUploadOffset *int64   `json:"upload_offset,omitempty"`
+	ChangedPayloads     *int64   `json:"changed_payloads,omitempty"`
 }
 
 func (e *apiResponseError) Error() string {
