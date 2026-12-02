@@ -3018,21 +3018,18 @@ func TestSyncStatusRemoteHosts(t *testing.T) {
 	require.Equal(t, []remoteHostStatus{{Host: "alpha", LastSync: last.Format(time.RFC3339), LastError: "failed"}, {Host: "beta"}}, status.RemoteHosts)
 }
 
-func TestSyncStatusWithClosedConnections(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		hosts []config.RemoteHost
-		want  int
-	}{
-		{name: "no remote hosts", want: http.StatusOK},
-		{name: "configured host", hosts: []config.RemoteHost{{Host: "host-a"}}, want: http.StatusInternalServerError},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newSyncRouteFixture(t, withRemoteHosts(tc.hosts...))
-			require.NoError(t, f.db.CloseConnections(t.Context()))
-			response := httptest.NewRecorder()
-			f.handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:0/api/v1/sync/status", nil))
-			require.Equal(t, tc.want, response.Code, response.Body.String())
-		})
-	}
+func TestSyncStatusWithoutRemoteHostsIgnoresClosedConnections(t *testing.T) {
+	f := newSyncRouteFixture(t)
+	require.NoError(t, f.db.CloseConnections(t.Context()))
+	response := httptest.NewRecorder()
+	f.handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:0/api/v1/sync/status", nil))
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+}
+
+func TestSyncStatusWithRemoteHostReportsReadFailure(t *testing.T) {
+	f := newSyncRouteFixture(t, withRemoteHosts(config.RemoteHost{Host: "host-a"}))
+	require.NoError(t, f.db.CloseConnections(t.Context()))
+	response := httptest.NewRecorder()
+	f.handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:0/api/v1/sync/status", nil))
+	require.Equal(t, http.StatusInternalServerError, response.Code, response.Body.String())
 }
