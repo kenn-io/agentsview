@@ -428,7 +428,6 @@ func (s *Sync) pushWithOptions(
 
 	if result.Errors == 0 {
 		pushed := map[string]string{
-			s.archiveKey(lastPushCutoffKeyBase):   cutoff,
 			s.archiveKey(lastPushAtKeyBase):       time.Now().UTC().Format(time.RFC3339),
 			s.archiveKey(lastPushMachineKeyBase):  s.machine,
 			s.archiveKey(pushScopeKeyBase):        s.scopeString(),
@@ -456,6 +455,16 @@ func (s *Sync) pushWithOptions(
 			pushed[s.archiveKey(fullPushRunKeyBase)] = ""
 		}
 		if err := writeMetadata(ctx, conn, pushed); err != nil {
+			return result, err
+		}
+		// A cutoff written before a clock correction can have a future version.
+		// Advance past it on every push, before acknowledging recovery.
+		cutoffKey := s.archiveKey(lastPushCutoffKeyBase)
+		var previousCutoffVersion uint64
+		if err := conn.QueryRowContext(ctx, `SELECT max(push_version) FROM sync_metadata WHERE key = ? SETTINGS final = 0`, cutoffKey).Scan(&previousCutoffVersion); err != nil {
+			return result, fmt.Errorf("reading cutoff metadata version: %w", err)
+		}
+		if err := writeMetadataVersion(ctx, conn, map[string]string{cutoffKey: cutoff}, max(newPushVersion(), previousCutoffVersion+1)); err != nil {
 			return result, err
 		}
 		if full {
