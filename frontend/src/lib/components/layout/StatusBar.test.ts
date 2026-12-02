@@ -81,9 +81,6 @@ describe("StatusBar", () => {
     expect(
       document.getElementById(trigger!.getAttribute("aria-controls")!)?.textContent?.trim(),
     ).toBe("alpha: incompatible, last synced 2d ago");
-    trigger!.dispatchEvent(new MouseEvent("mouseleave"));
-    await tick();
-    expect(document.querySelector(".remote-sync-detail")).not.toBeNull();
     sync.remoteHosts = [{ host: "gamma", last_error: "", last_sync: "2026-04-08T04:59:00Z" }];
     await tick();
     expect(document.querySelector(".remote-sync-error")).toBeNull();

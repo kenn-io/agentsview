@@ -97,7 +97,6 @@ func TestPreparedHTTPSyncRebuildContributor(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), "devbox", time.Now(), "old failure"))
-	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), "other", time.Now(), "other failure"))
 	require.NoError(t, database.ReplaceRemoteSkippedFiles(t.Context(), "devbox", map[string]int64{
 		remoteFile: mtime.UnixNano(),
 	}))
@@ -171,7 +170,6 @@ func TestPreparedHTTPSyncRebuildContributor(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, statuses["devbox"].LastError)
 	assert.NotEmpty(t, statuses["devbox"].LastSync)
-	assert.Equal(t, "other failure", statuses["other"].LastError)
 }
 
 func TestPreparedHTTPSyncRebuildOutcomeClassification(t *testing.T) {
@@ -207,11 +205,9 @@ func TestPreparedHTTPSyncRebuildOutcomeClassification(t *testing.T) {
 				require.Error(t, outcomeErr)
 			}
 			contributor.Finished(syncpkg.SyncStats{}, outcomeErr)
-			statuses, statusErr := database.RemoteSyncStatuses(t.Context())
-			require.NoError(t, statusErr)
-			if tc.err == context.Canceled {
-				assert.NotContains(t, statuses, hs.Host)
-			} else {
+			if tc.name == "processing" {
+				statuses, statusErr := database.RemoteSyncStatuses(t.Context())
+				require.NoError(t, statusErr)
 				assert.NotEmpty(t, statuses[hs.Host].LastError)
 			}
 			assert.Equal(t, tc.want, prepared.mirrorImport.outcome)

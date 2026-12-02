@@ -792,6 +792,19 @@ describe("SyncStore.checkForUpdate", () => {
   });
 });
 
+describe("SyncStore.loadStatus", () => {
+  it("updates remote host state from status polls", async () => {
+    const host = { host: "alpha", last_sync: "", last_error: "timeout" };
+    api.getSyncStatus.mockResolvedValue({ last_sync: "", stats: MOCK_STATS, remote_hosts: [host] });
+    await sync.loadStatus();
+    expect(sync.remoteHosts).toEqual([host]);
+    api.getSyncStatus.mockResolvedValue({ last_sync: "", stats: MOCK_STATS, remote_hosts: [] });
+    await sync.loadStatus();
+    expect(sync.remoteHosts).toEqual([]);
+  });
+
+});
+
 describe("SyncStore.remoteUnreachable", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -805,15 +818,6 @@ describe("SyncStore.remoteUnreachable", () => {
     s.writesPaused = false;
   });
 
-  it("updates remote host state from status polls", async () => {
-    const host = { host: "alpha", last_sync: "", last_error: "timeout" };
-    api.getSyncStatus.mockResolvedValue({ last_sync: "", stats: MOCK_STATS, remote_hosts: [host] });
-    await sync.loadStatus();
-    expect(sync.remoteHosts).toEqual([host]);
-    api.getSyncStatus.mockResolvedValue({ last_sync: "", stats: MOCK_STATS, remote_hosts: [] });
-    await sync.loadStatus();
-    expect(sync.remoteHosts).toEqual([]);
-  });
 
   it("hydrates freshness and writer pause independently", async () => {
     sync.serverVersion = {

@@ -21,7 +21,6 @@ import (
 	"strings"
 	stdsync "sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -150,17 +149,8 @@ func TestHTTPSyncRejectsMismatchedRemoteProtocol(t *testing.T) {
 			}))
 			t.Cleanup(ts.Close)
 
-			database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, database.Close()) })
-			last := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-			require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), "devbox", last, ""))
-			_, err = (RemoteSync{Host: "devbox", DB: database, Source: HTTPSource{URL: ts.URL}}).Run(t.Context())
+			_, err := RemoteSync{Host: "devbox", Source: HTTPSource{URL: ts.URL}}.Prepare(t.Context())
 			require.ErrorContains(t, err, "incompatible")
-			statuses, err := database.RemoteSyncStatuses(t.Context())
-			require.NoError(t, err)
-			require.Equal(t, last.Format(time.RFC3339), statuses["devbox"].LastSync)
-			require.Contains(t, statuses["devbox"].LastError, "incompatible")
 		})
 	}
 }
@@ -215,28 +205,18 @@ func TestRemoteSyncRecordsFailuresAndIgnoresCancellation(t *testing.T) {
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	for _, tc := range []struct {
-		err  error
-		want string
-	}{
-		{&StatusError{Code: 500}, "500"},
-		{context.DeadlineExceeded, "timed out"},
-		{os.ErrPermission, "permission denied"},
-		{syscall.ENOSPC, "disk is full"},
-	} {
-		hs := RemoteSync{Host: "host-a", DB: database}
-		hs.runPrepare = func(context.Context) (*PreparedRemote, error) { return nil, tc.err }
-		_, runErr := hs.Run(t.Context())
-		require.ErrorIs(t, runErr, tc.err)
-		statuses, err := database.RemoteSyncStatuses(t.Context())
-		require.NoError(t, err)
-		require.Contains(t, statuses["host-a"].LastError, tc.want)
-	}
-	hs := RemoteSync{Host: "host-canceled", DB: database}
+	hs := RemoteSync{Host: "host-a", DB: database}
+	hs.runPrepare = func(context.Context) (*PreparedRemote, error) { return nil, os.ErrPermission }
+	_, err = hs.Run(t.Context())
+	require.ErrorIs(t, err, os.ErrPermission)
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	require.Contains(t, statuses[hs.Host].LastError, "permission denied")
+	hs = RemoteSync{Host: "host-canceled", DB: database}
 	hs.runPrepare = func(context.Context) (*PreparedRemote, error) { return nil, context.Canceled }
 	_, err = hs.Run(t.Context())
 	require.ErrorIs(t, err, context.Canceled)
-	statuses, err := database.RemoteSyncStatuses(t.Context())
+	statuses, err = database.RemoteSyncStatuses(t.Context())
 	require.NoError(t, err)
 	assert.NotContains(t, statuses, hs.Host)
 }

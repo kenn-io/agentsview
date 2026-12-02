@@ -163,6 +163,16 @@ func TestFailureSummary(t *testing.T) {
 				"url is correct",
 		},
 		{
+			name: "permission denied",
+			err:  os.ErrPermission,
+			want: "remote sync failed: permission denied writing the local archive",
+		},
+		{
+			name: "disk full",
+			err:  syscall.ENOSPC,
+			want: "remote sync failed: disk is full",
+		},
+		{
 			name: "unknown error stays generic",
 			err: errors.New(
 				"Get \"http://stored.example\": bearer secret-token rejected",
