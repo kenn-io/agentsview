@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,6 +62,27 @@ func TestPendingLauncherEditWaitHonorsCancellation(t *testing.T) {
 	cancel()
 	<-first
 	require.NoError(t, database.ReopenWriter())
+}
+
+func TestPendingLauncherClearDuringSingleWriteWait(t *testing.T) {
+	dir := t.TempDir()
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
+	backend := service.NewDirectBackend(database, engine).(service.SessionAnnotator)
+	require.NoError(t, database.CloseWriter())
+	waiting := make(chan struct{})
+	resume := make(chan struct{})
+	ctx := db.WithWriterWaitNotice(t.Context(), func() { close(waiting); <-resume })
+	done := make(chan error, 1)
+	go func() { _, err := backend.SetSessionParent(ctx, "child", "parent"); done <- err }()
+	<-waiting
+	require.NoError(t, database.ReopenWriter())
+	_, err := backend.SetSessionParent(t.Context(), "child", "")
+	require.NoError(t, err)
+	close(resume)
+	require.NoError(t, <-done)
+	_, err = database.GetSessionExternalParent(t.Context(), "child")
+	assert.ErrorIs(t, err, sql.ErrNoRows)
 }
 
 type sessionEmitter struct{ scopes []string }

@@ -846,6 +846,9 @@ the launcher's total. The response also includes `session_found` and `applied`.
   classification unchanged in the meantime.
 - The link is stored separately from the transcript and survives reparses and
   full resyncs. Mirrors receive the resulting parent on push.
+- If a launcher hook cannot write a link, AgentsView queues it for up to seven
+  days and retries it when a writable daemon or direct archive writer starts.
+  Setting or clearing the parent cancels an older queued link.
 - Sync records the same link for a `codex exec` or `claude -p` run whose
   starting shell call shows the run's session ID, unless the run already has
   one; see [`agentsview agent setup`](/docs/commands/#agentsview-agent-setup).

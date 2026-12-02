@@ -28,7 +28,14 @@ func TestPendingLauncherReplay(t *testing.T) {
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 	job := launchParentJob(dir, database, nil, nil)
+	edit := service.PendingLauncherEditPath(dir, "codex:old-edit")
+	require.NoError(t, os.MkdirAll(filepath.Dir(edit), 0o700))
+	require.NoError(t, os.WriteFile(edit, []byte("old"), 0o600))
+	oldEdit := time.Now().Add(-8 * 24 * time.Hour)
+	require.NoError(t, os.Chtimes(edit, oldEdit, oldEdit))
 	require.NoError(t, job.Run(t.Context()))
+	_, err := os.Stat(edit)
+	assert.ErrorIs(t, err, os.ErrNotExist)
 	require.NoError(t, savePendingLaunch(dir, "codex:child", "claude:parent"))
 	require.NoError(t, job.Run(t.Context()))
 	link, err := database.GetSessionExternalParent(t.Context(), "codex:child")
@@ -105,7 +112,57 @@ func TestPendingLauncherClosedWriter(t *testing.T) {
 	assert.Equal(t, "claude:parent", link.ParentSessionID)
 }
 
+func TestPendingLauncherPreservesUnknownVersion(t *testing.T) {
+	dir := t.TempDir()
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	require.NoError(t, savePendingLaunch(dir, "codex:child", "claude:parent"))
+	path := service.PendingLauncherPath(dir, "codex:child")
+	require.NoError(t, os.WriteFile(path, []byte(`{"version":2,"session_id":"codex:child","parent_session_id":{"id":"claude:parent"}}`), 0o600))
+	old := time.Now().Add(-8 * 24 * time.Hour)
+	require.NoError(t, os.Chtimes(path, old, old))
+	assert.ErrorContains(t, launchParentJob(dir, database, nil, nil).Run(t.Context()), "unsupported launcher link version")
+	_, err := database.GetSessionExternalParent(t.Context(), "codex:child")
+	assert.ErrorIs(t, err, sql.ErrNoRows)
+	_, err = os.Stat(path)
+	assert.NoError(t, err)
+}
+
+func TestPendingLauncherReplaysOnDirectWrite(t *testing.T) {
+	isolateServeTestHome(t)
+	cfg, err := config.Load(nil)
+	require.NoError(t, err)
+	require.NoError(t, savePendingLaunch(cfg.DataDir, "codex:child", "claude:parent"))
+	database, lock, err := openWriteDB(t.Context(), cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { closeWriteDB(database, lock) })
+	link, err := database.GetSessionExternalParent(t.Context(), "codex:child")
+	require.NoError(t, err)
+	assert.Equal(t, "claude:parent", link.ParentSessionID)
+}
+
+func TestPendingLauncherEditWithUnremovableFile(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("directory permissions do not prevent removal")
+	}
+	dir := t.TempDir()
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	require.NoError(t, savePendingLaunch(dir, "codex:child", "claude:parent"))
+	pendingDir := filepath.Dir(service.PendingLauncherPath(dir, "codex:child"))
+	require.NoError(t, os.Chmod(pendingDir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(pendingDir, 0o700) })
+	backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
+	_, err := backend.SetSessionParent(t.Context(), "codex:child", "")
+	require.NoError(t, err)
+	require.NoError(t, os.Chmod(pendingDir, 0o700))
+	require.NoError(t, launchParentJob(dir, database, nil, nil).Run(t.Context()))
+	_, err = database.GetSessionExternalParent(t.Context(), "codex:child")
+	assert.ErrorIs(t, err, sql.ErrNoRows)
+}
+
 func TestPendingLauncherNoSyncEmitsSessionEvent(t *testing.T) {
+	previous := launchParentPollInterval
+	launchParentPollInterval = time.Second
+	t.Cleanup(func() { launchParentPollInterval = previous })
 	isolateServeTestHome(t)
 	cfg, err := config.Load(nil)
 	require.NoError(t, err)
@@ -119,7 +176,7 @@ func TestPendingLauncherNoSyncEmitsSessionEvent(t *testing.T) {
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "claude:parent", Agent: "claude", Project: "project"}))
 	require.NoError(t, database.Close())
 	base := startRestartServe(t, cfg, serveOptions{})
-	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/events", nil)
 	require.NoError(t, err)
@@ -134,7 +191,7 @@ func TestPendingLauncherNoSyncEmitsSessionEvent(t *testing.T) {
 	require.Eventually(t, func() bool {
 		_, err := os.Stat(path)
 		return os.IsNotExist(err)
-	}, 70*time.Second, time.Second, "daemon should replay the link")
+	}, 10*time.Second, time.Second, "daemon should replay the link")
 	database, err = db.OpenReadOnly(t.Context(), cfg.DBPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })

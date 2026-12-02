@@ -3,10 +3,14 @@ package service
 import (
 	"context"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
+
+	"go.kenn.io/kit/atomicfile"
 
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -31,8 +35,6 @@ var _ SessionAnnotator = (*directBackend)(nil)
 type annotationWriter interface {
 	SetSessionLabels(ctx context.Context, id string, labels []string) (db.SessionLabels, error)
 	UpdateSessionLabels(ctx context.Context, id string, add, remove []string) (db.SessionLabels, error)
-	SetSessionExternalParent(ctx context.Context, id, parentID string) (db.SessionExternalParent, error)
-	ClearSessionExternalParent(ctx context.Context, id string) (db.SessionExternalParent, error)
 }
 
 func (b *directBackend) annotationWriter() (annotationWriter, error) {
@@ -70,17 +72,35 @@ func (b *directBackend) SetSessionParent(
 	if b.local == nil {
 		return nil, db.ErrReadOnly
 	}
+	started := time.Now()
 	write := func() (*db.SessionExternalParent, error) {
 		var link *db.SessionExternalParent
-		err := WithPendingLauncherLock(func() error {
-			var err error
+		err := WithPendingLauncherLock(ctx, filepath.Dir(b.local.Path()), func() error {
+			edited, err := PendingLauncherEditedAfter(filepath.Dir(b.local.Path()), id, started)
+			if err != nil {
+				return err
+			}
+			if edited {
+				link = &db.SessionExternalParent{SessionID: id}
+				return nil
+			}
 			link, err = b.setSessionParent(ctx, id, parentID)
 			return err
 		})
 		return link, err
 	}
 	if b.engine != nil {
-		return db.RetryAcrossHandoff(ctx, b.local, write)
+		link, err := b.engine.WriteSessionParent(ctx, func() (db.SessionExternalParent, error) {
+			link, err := write()
+			if err != nil {
+				return db.SessionExternalParent{}, err
+			}
+			return *link, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		return &link, nil
 	}
 	return write()
 }
@@ -88,6 +108,17 @@ func (b *directBackend) SetSessionParent(
 func (b *directBackend) setSessionParent(
 	ctx context.Context, id, parentID string,
 ) (*db.SessionExternalParent, error) {
+	editPath := PendingLauncherEditPath(filepath.Dir(b.local.Path()), id)
+	if err := os.MkdirAll(filepath.Dir(editPath), 0o700); err != nil {
+		return nil, err
+	}
+	previous, readErr := os.ReadFile(editPath)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return nil, readErr
+	}
+	if err := atomicfile.WriteFile(editPath, []byte(time.Now().UTC().Format(time.RFC3339Nano)), atomicfile.WithPerm(0o600)); err != nil {
+		return nil, err
+	}
 	var err error
 	var link db.SessionExternalParent
 	if strings.TrimSpace(parentID) == "" {
@@ -96,13 +127,15 @@ func (b *directBackend) setSessionParent(
 		link, err = b.local.SetSessionExternalParent(ctx, id, parentID)
 	}
 	if err != nil {
+		if os.IsNotExist(readErr) {
+			_ = os.Remove(editPath)
+		} else {
+			_ = atomicfile.WriteFile(editPath, previous, atomicfile.WithPerm(0o600))
+		}
 		return nil, err
-	}
-	if link.Changed && b.engine != nil {
-		b.engine.NotifySessionsChanged()
 	}
 	if err := os.Remove(PendingLauncherPath(filepath.Dir(b.local.Path()), id)); err != nil && !os.IsNotExist(err) && !errors.Is(err, syscall.ENAMETOOLONG) {
-		return nil, err
+		log.Printf("remove superseded launcher link: %v", err)
 	}
 	return &link, nil
 }

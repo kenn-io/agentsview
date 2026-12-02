@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/gittrailer"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
 const (
@@ -28,9 +29,6 @@ const (
 	// hook shell, child agent, its wrapper, the launcher's shell, launcher.
 	launcherAncestryLimit  = 32
 	launcherHookInputLimit = 1 << 20
-
-	launchParentRetryDelay    = 100 * time.Millisecond
-	launchParentRetryMaxDelay = 400 * time.Millisecond
 )
 
 // launchProcess is the part of a process the launcher walk reads.
@@ -246,27 +244,14 @@ func captureLaunchParent(ctx context.Context, cmd *cobra.Command) error {
 	return recordLaunchParent(ctx, cmd, childID, parentID)
 }
 
-// recordLaunchParent retries a busy archive or an unreachable daemon until
-// the hook's deadline.
+// recordLaunchParent queues a link when the archive cannot accept it.
 func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentID string) error {
-	delay := launchParentRetryDelay
-	for {
-		err := writeLaunchParent(ctx, cmd, childID, parentID)
-		if err == nil || errors.Is(err, db.ErrSessionExternalParentInvalid) {
-			return err
-		}
-		if errors.Is(err, db.ErrReadOnly) {
-			return errIfSaveFails(cmd, childID, parentID, err)
-		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return errIfSaveFails(cmd, childID, parentID, err)
-		case <-timer.C:
-		}
-		delay = min(2*delay, launchParentRetryMaxDelay)
+	started := time.Now()
+	err := writeLaunchParent(ctx, cmd, childID, parentID)
+	if err == nil || errors.Is(err, db.ErrSessionExternalParentInvalid) || servicehttp.IsRequestRejected(err) {
+		return err
 	}
+	return errIfSaveFails(cmd, childID, parentID, started, err)
 }
 
 func writeLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentID string) error {
@@ -281,12 +266,23 @@ func writeLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentI
 	return nil
 }
 
-func errIfSaveFails(cmd *cobra.Command, childID, parentID string, writeErr error) error {
+func errIfSaveFails(cmd *cobra.Command, childID, parentID string, started time.Time, writeErr error) error {
 	cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
 	if err != nil {
 		return errors.Join(writeErr, err)
 	}
-	if err := savePendingLaunch(cfg.DataDir, childID, parentID); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := service.WithPendingLauncherLock(ctx, cfg.DataDir, func() error {
+		edited, err := service.PendingLauncherEditedAfter(cfg.DataDir, childID, started)
+		if err != nil {
+			return err
+		}
+		if edited {
+			return nil
+		}
+		return savePendingLaunchStarted(cfg.DataDir, childID, parentID, started)
+	}); err != nil {
 		return errors.Join(writeErr, err)
 	}
 	return nil

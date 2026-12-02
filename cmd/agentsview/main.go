@@ -2116,6 +2116,9 @@ func openWriteDBWith(
 		_ = lock.Close()
 		return nil, nil, err
 	}
+	if err := launchParentJob(cfg.DataDir, database, nil, nil).Run(ctx); err != nil {
+		log.Printf("replay launcher links: %v", err)
+	}
 	return database, lock, nil
 }
 

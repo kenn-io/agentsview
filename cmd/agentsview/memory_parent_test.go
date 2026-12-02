@@ -7,11 +7,15 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -20,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
 const (
@@ -235,6 +240,82 @@ type flakyAnnotator struct {
 	child, parent   string
 }
 
+type clearDuringLaunch struct {
+	service.SessionAnnotator
+	clear  func()
+	failed bool
+}
+
+func (a *clearDuringLaunch) SetSessionParent(ctx context.Context, id, parent string) (*db.SessionExternalParent, error) {
+	if a.failed {
+		return a.SessionAnnotator.SetSessionParent(ctx, id, parent)
+	}
+	a.failed = true
+	a.clear()
+	return nil, errors.New("archive unavailable")
+}
+
+func TestCaptureLaunchParentClearDuringRetry(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	original := resolveLaunchAnnotator
+	t.Cleanup(func() { resolveLaunchAnnotator = original })
+	resolveLaunchAnnotator = func(context.Context, *cobra.Command) (service.SessionAnnotator, func(), error) {
+		return &clearDuringLaunch{clear: func() {
+			_, err := backend.SetSessionParent(t.Context(), childSessionID, "")
+			require.NoError(t, err)
+			cancel()
+		}}, func() {}, nil
+	}
+	require.NoError(t, recordLaunchParent(ctx, &cobra.Command{}, childSessionID, "codex:"+codexLauncherID))
+	require.NoError(t, launchParentJob(dir, database, nil, nil).Run(t.Context()))
+	_, err := database.GetSessionExternalParent(t.Context(), childSessionID)
+	assert.ErrorIs(t, err, sql.ErrNoRows)
+}
+
+func TestCaptureLaunchParentClearBeforeSuccessfulRetry(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
+	original := resolveLaunchAnnotator
+	t.Cleanup(func() { resolveLaunchAnnotator = original })
+	annotator := &clearDuringLaunch{SessionAnnotator: backend, clear: func() {
+		_, err := backend.SetSessionParent(t.Context(), childSessionID, "")
+		require.NoError(t, err)
+	}}
+	resolveLaunchAnnotator = func(context.Context, *cobra.Command) (service.SessionAnnotator, func(), error) {
+		return annotator, func() {}, nil
+	}
+	require.NoError(t, recordLaunchParent(t.Context(), &cobra.Command{}, childSessionID, "codex:"+codexLauncherID))
+	_, err := database.GetSessionExternalParent(t.Context(), childSessionID)
+	assert.ErrorIs(t, err, sql.ErrNoRows)
+}
+
+func TestCaptureLaunchParentDaemonRejection(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "invalid parent", http.StatusBadRequest)
+	}))
+	t.Cleanup(srv.Close)
+	backend := servicehttp.NewHTTPBackendForServer(srv.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: service.SessionAnnotationsAPIVersion}).(service.SessionAnnotator)
+	original := resolveLaunchAnnotator
+	t.Cleanup(func() { resolveLaunchAnnotator = original })
+	resolveLaunchAnnotator = func(context.Context, *cobra.Command) (service.SessionAnnotator, func(), error) {
+		return backend, func() {}, nil
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	require.Error(t, recordLaunchParent(ctx, &cobra.Command{}, childSessionID, "codex:"+codexLauncherID))
+	_, err := os.Stat(service.PendingLauncherPath(dir, childSessionID))
+	assert.ErrorIs(t, err, os.ErrNotExist)
+}
+
 func (a *flakyAnnotator) SetSessionParent(_ context.Context, id, parentID string) (*db.SessionExternalParent, error) {
 	a.calls++
 	if a.calls <= a.failures {
@@ -260,8 +341,9 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 		failures  int
 		wantCalls int
 	}{
-		{"recovers", errors.New("database is locked"), 2, 3},
-		{"unavailable writer", errors.New("connection refused"), 1 << 30, 0},
+		{"writes", nil, 0, 1},
+		{"busy writer", errors.New("database is locked"), 1, 1},
+		{"unavailable writer", errors.New("connection refused"), 1 << 30, 1},
 		{"rejected link", fmt.Errorf("%w: cycle", db.ErrSessionExternalParentInvalid), 1 << 30, 1},
 		{"read-only backend", db.ErrReadOnly, 1 << 30, 1},
 	} {
@@ -281,7 +363,7 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 				cmd := &cobra.Command{}
 				cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
 				err := captureLaunchParent(ctx, cmd)
-				if tc.wantCalls == 3 {
+				if tc.name == "writes" {
 					require.NoError(t, err)
 					assert.Equal(t, tc.wantCalls, annotator.calls)
 					assert.Equal(t, childSessionID, annotator.child)
@@ -293,15 +375,11 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 				} else {
 					require.NoError(t, err)
 				}
-				if tc.wantCalls == 0 {
-					assert.Greater(t, annotator.calls, 1)
-				} else {
-					assert.Equal(t, tc.wantCalls, annotator.calls)
-				}
+				assert.Equal(t, tc.wantCalls, annotator.calls)
 			})
 			path := service.PendingLauncherPath(dataDir, childSessionID)
 			_, err := os.Stat(path)
-			if tc.name == "unavailable writer" || tc.name == "read-only backend" {
+			if tc.name == "busy writer" || tc.name == "unavailable writer" || tc.name == "read-only backend" {
 				require.NoError(t, err)
 				data, readErr := os.ReadFile(path)
 				require.NoError(t, readErr)

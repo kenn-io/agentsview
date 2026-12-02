@@ -4149,31 +4149,14 @@ func (e *Engine) UpdateSessionLabels(
 	}, sessionLabelsChanged)
 }
 
-// SetSessionExternalParent records a launcher-supplied parent link under the
-// archive write lock, waiting for a closed writer to reopen.
-func (e *Engine) SetSessionExternalParent(
-	ctx context.Context, sessionID, parentID string,
-) (db.SessionExternalParent, error) {
-	return runSessionAnnotationWrite(ctx, e, func() (db.SessionExternalParent, error) {
-		return e.archive.SetSessionExternalParent(ctx, sessionID, parentID)
-	}, sessionExternalParentChanged)
-}
-
-// ClearSessionExternalParent removes a launcher-supplied parent link under the
-// archive write lock, waiting for a closed writer to reopen.
-func (e *Engine) ClearSessionExternalParent(
-	ctx context.Context, sessionID string,
-) (db.SessionExternalParent, error) {
-	return runSessionAnnotationWrite(ctx, e, func() (db.SessionExternalParent, error) {
-		return e.archive.ClearSessionExternalParent(ctx, sessionID)
-	}, sessionExternalParentChanged)
+// WriteSessionParent runs a parent edit through the archive handoff policy.
+func (e *Engine) WriteSessionParent(ctx context.Context, write func() (db.SessionExternalParent, error)) (db.SessionExternalParent, error) {
+	return runSessionAnnotationWrite(ctx, e, write, func(link db.SessionExternalParent) bool { return link.Changed })
 }
 
 // sessionLabelsChanged skips labels stored ahead of sync, which change no
 // listed session.
 func sessionLabelsChanged(l db.SessionLabels) bool { return l.Changed && l.SessionFound }
-
-func sessionExternalParentChanged(l db.SessionExternalParent) bool { return l.Changed }
 
 // runSessionAnnotationWrite waits for the archive writer with the caller's
 // context. The write takes the archive write lock, and a visible change publishes
