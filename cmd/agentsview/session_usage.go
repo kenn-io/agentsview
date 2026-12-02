@@ -47,7 +47,7 @@ func newSessionUsageCommand() *cobra.Command {
 			"Claude subagent transcripts beside the named session. " +
 			"--own-only reports the named transcript's usage.\n\n" +
 			"Missing daemon IDs return a retry error while startup ingestion or an archive rebuild is pending; " +
-			"otherwise they return exit 2. --wait retries missing IDs for 30 seconds after daemon discovery; a scoped parser upgrade extends the wait until it finishes or the command is cancelled. At the deadline, a confirmed absence with clear status returns exit 2, and an incomplete check returns a retry error. Known sessions can refresh during catch-up. Direct and --pg reads do not wait. " +
+			"otherwise they return exit 2. --wait retries missing IDs for 30 seconds after daemon discovery; an active scoped parser upgrade extends the wait. At the deadline, a confirmed absence with clear status returns exit 2, and an incomplete check returns a retry error. Known sessions can refresh during catch-up. Direct and --pg reads do not wait. " +
 			"HTTP --own-only reads archived usage and can start deferred ingestion with --wait. --no-sync answers from the archive without waiting for source sync. " +
 			"If refresh is refused or fails, the command shows archived usage with a warning; " +
 			"JSON sets refresh_incomplete. Direct mode keeps its targeted source lookup.\n\n" +
@@ -394,11 +394,11 @@ func waitSessionUsageReady(ctx context.Context, baseURL, token string, backend s
 	}
 	id, err := backoff.Retry(ctx, func() (string, error) {
 		collectStart()
-		startup, stale, upgradePending, pending, statusErr := httpSessionSyncStatus(ctx, baseURL, token)
+		startup, stale, upgradePending, pending, active, statusErr := httpSessionSyncStatus(ctx, baseURL, token)
 		if statusErr != nil {
 			return resolvedID, sessionUsageRetryError(wait, fmt.Errorf("checking sync status: %w", statusErr))
 		}
-		if upgradePending || wasUpgradePending {
+		if upgradePending && active || wasUpgradePending && !upgradePending {
 			extend()
 		}
 		wasUpgradePending = upgradePending
@@ -464,25 +464,25 @@ func refreshSessionUsage(ctx context.Context, backend service.SessionService, id
 
 func httpSessionSyncStatus(
 	ctx context.Context, baseURL, token string,
-) (startupPending, archiveStale, upgradePending, syncPending bool, err error) {
+) (startupPending, archiveStale, upgradePending, syncPending, active bool, err error) {
 	api, err := apiclient.NewHTTPClient(baseURL, token, sessionUsageHTTPClient)
 	if err != nil {
-		return false, false, false, false, err
+		return false, false, false, false, false, err
 	}
 	response, err := api.GetAPIV1SyncStatusWithResponse(ctx)
 	if err != nil {
-		return false, false, false, false, err
+		return false, false, false, false, false, err
 	}
 	if response == nil {
-		return false, false, false, false, io.ErrUnexpectedEOF
+		return false, false, false, false, false, io.ErrUnexpectedEOF
 	}
 	if response.JSON200 == nil {
-		return false, false, false, false, fmt.Errorf(
+		return false, false, false, false, false, fmt.Errorf(
 			"sync status: HTTP %d: %s", response.StatusCode, response.Body,
 		)
 	}
 	return response.JSON200.StartupPending, response.JSON200.ArchiveStale,
-		response.JSON200.UpgradePending, response.JSON200.SyncPending, nil
+		response.JSON200.UpgradePending, response.JSON200.SyncPending, response.JSON200.Progress != nil, nil
 }
 
 func storeSessionUsageData(

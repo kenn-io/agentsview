@@ -77,8 +77,14 @@ func TestScopedUpgradeReclaimsToolIndexBeforeSync(t *testing.T) {
 	writeSession("new", randomText(12000))
 	engine = NewEngine(ctx, database, cfg)
 	defer engine.Close()
-	var observed bool
+	var preparing, observed bool
 	stats := engine.SyncAll(ctx, func(progress Progress) {
+		if progress.Phase == PhasePreparingResync {
+			preparing = true
+			var tables int
+			require.NoError(t, database.Reader().QueryRow(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts')`).Scan(&tables))
+			require.Equal(t, 3, tables)
+		}
 		if progress.Phase == PhaseDiscovering && !observed {
 			observed = true
 			pending, err := database.ScopedUpgradePending(ctx)
@@ -89,6 +95,7 @@ func TestScopedUpgradeReclaimsToolIndexBeforeSync(t *testing.T) {
 			require.Zero(t, tables)
 		}
 	})
+	require.True(t, preparing)
 	require.True(t, observed)
 	require.Zero(t, stats.Failed)
 	require.Equal(t, 2, stats.Synced)
