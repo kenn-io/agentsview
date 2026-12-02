@@ -430,9 +430,9 @@ What Sync fetches:
   every Sync, which can make later runs take longer.
 - One chat about every 3 seconds; its responses arrive in one request. Chat
   list pages are not paced.
-- If Grok is still writing a reply, Sync stores the chat as it is and fetches
-  it again while its readable list update time is no more than 24 hours old.
-  This continues until the reply is complete.
+- If Grok is still writing a reply, Sync stores the chat as it is. For chats
+  with a readable list update time, Sync fetches it again until the reply is
+  complete or the list update time is more than 24 hours old.
 
 How Sync updates stored chats:
 

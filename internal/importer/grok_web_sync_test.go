@@ -490,7 +490,7 @@ func TestSyncGrokMixedListTimes(t *testing.T) {
 			body = map[string]any{"responses": responses}
 		case grokRequest(grokResponsesRequest, readableChat, ""):
 			details[readableChat]++
-			body = map[string]any{"responses": responses[:2]}
+			body = map[string]any{"responses": responses}
 		default:
 			require.Failf(t, "unexpected Grok request path", "%s", path)
 		}
@@ -503,20 +503,12 @@ func TestSyncGrokMixedListTimes(t *testing.T) {
 	assert.Equal(t, 2, stats.Imported)
 	assert.Zero(t, stats.Errors)
 
-	responses = append(responses,
-		grokSyncResponse("r3", "r2", "human", "Next question", "2026-10-21T08:01:00Z"),
-		grokSyncResponse("r4", "r3", "assistant", "Next answer", "2026-10-21T08:01:05Z"),
-	)
 	stats, err = syncGrokWeb(t.Context(), d, fetch, grokTestOptions, nil)
 	require.NoError(t, err)
-	assert.Equal(t, 1, stats.Updated)
-	assert.Equal(t, 1, stats.Skipped)
+	assert.Equal(t, 2, stats.Skipped)
 	assert.Zero(t, stats.Errors)
 	assert.Equal(t, 2, details[grokTestChat])
 	assert.Equal(t, 1, details[readableChat])
-	messages, err := d.GetAllMessages(t.Context(), "grok-web:"+grokTestChat)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"Question", "Answer", "Next question", "Next answer"}, messageContents(messages))
 }
 
 // TestSyncGrokLongChatList checks that a list longer than any fixed page

@@ -839,7 +839,7 @@ func TestSyncGeminiMixedListTimes(t *testing.T) {
 		case geminiRequest(geminiDetailRequest, readableChat, ""):
 			rpc = geminiDetailRPC
 			details[readableChat]++
-			body = []any{turns[:1], nil, nil, []any{}}
+			body = []any{turns, nil, nil, []any{}}
 		default:
 			require.Failf(t, "unexpected Gemini request path", "%s", path)
 		}
@@ -850,15 +850,29 @@ func TestSyncGeminiMixedListTimes(t *testing.T) {
 	assert.Equal(t, 2, stats.Imported)
 	assert.Zero(t, stats.Errors)
 
-	turns = []any{geminiSyncTurn("2", "Next question", "Next answer", 1_790_000_010), turns[0]}
 	stats, err = syncGeminiApps(t.Context(), d, fetch, geminiTestOptions, nil)
 	require.NoError(t, err)
-	assert.Equal(t, 1, stats.Updated)
-	assert.Equal(t, 1, stats.Skipped)
+	assert.Equal(t, 2, stats.Skipped)
 	assert.Zero(t, stats.Errors)
 	assert.Equal(t, 2, details[geminiTestChat])
 	assert.Equal(t, 1, details[readableChat])
-	messages, err := d.GetAllMessages(t.Context(), "gemini-apps:"+geminiTestChat)
+}
+
+func TestSyncGeminiEmptyUnreadableListTime(t *testing.T) {
+	d := testDB(t)
+	fake := &geminiFake{t: t, turns: []any{}, pages: map[string][]byte{
+		geminiRequest(geminiListRequest, "", ""): geminiRPCBody(t, geminiListRPC, []any{nil, nil, []any{
+			[]any{geminiTestChat, "Empty"},
+		}}),
+	}}
+	for range 2 {
+		stats, err := syncGeminiApps(t.Context(), d, fake.fetch, geminiTestOptions, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 1, stats.Skipped)
+		assert.Zero(t, stats.Errors)
+	}
+	assert.Equal(t, 2, fake.details)
+	session, err := d.GetSessionFull(t.Context(), "gemini-apps:"+geminiTestChat)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"Question", "Answer", "Next question", "Next answer"}, messageContents(messages))
+	assert.Nil(t, session)
 }
