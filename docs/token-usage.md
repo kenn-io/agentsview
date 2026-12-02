@@ -186,7 +186,8 @@ agentsview usage grok usage.csv
 
 AgentsView validates the entire file before writing billing events to the local
 archive, and reimporting overlapping exports skips existing `Billing Item ID`
-values. The importer accepts `grok-build`, `grok-bot`, and `cursor` products,
+values. A timestamp before 2000 UTC rejects the file, with its line and time in
+the error. The importer accepts `grok-build`, `grok-bot`, and `cursor` products,
 mapping them to the `grok`, `grok-bot`, and `cursor` agents. Their events
 contribute to the Usage dashboard and daily reports and follow the usual mirror
 push paths. The **Agent** filter includes billing-only products, and the **All**

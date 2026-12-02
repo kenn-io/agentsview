@@ -220,15 +220,16 @@ reads your local SQLite archive directly and writes one canonical JSON document:
 usage in closed hours. It covers subagents and forks, usage-only sessions,
 standalone Cursor usage, message and usage timestamps older than session
 metadata, terminal tool executions, and session start or creation fallbacks for
-untimed activity. Deleted sessions, ineligible usage, invalid timestamps, and
-timestamps in open or future hours do not set this bound. Because discovery
-skips full activity aggregation and usage deduplication, `earliest_date` can
-fall earlier than the first nonempty report.
+untimed activity. Deleted sessions, ineligible usage, invalid timestamps,
+timestamps before 2000 UTC, and timestamps in open or future hours do not set
+this bound. Older rows remain stored and can appear in day reports. Because
+discovery skips full activity aggregation and usage deduplication,
+`earliest_date` can fall earlier than the first nonempty report.
 
 `closed_through` is the exclusive UTC hour cutoff. In the example above, hours
 before 14:00 are closed and the 14:00 hour is still open. If an archive has no
-dated reporting evidence before that cutoff, including an empty archive, the
-command returns `"earliest_date": null` alongside the cutoff.
+dated reporting evidence between 2000 UTC and that cutoff, including an empty
+archive, the command returns `"earliest_date": null` alongside the cutoff.
 
 Range schema 1 is independent of the hour, day, and digest schemas. The command
 exports no projects, session lists, or conversation text, and accepts no report
