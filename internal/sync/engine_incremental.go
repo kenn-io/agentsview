@@ -377,6 +377,17 @@ func (e *Engine) tryIncrementalJSONL(
 
 	currentSize := info.Size()
 
+	if agent == parser.AgentClaude {
+		maxOrdinal := e.db.MaxOrdinal(ctx, inc.ID)
+		if maxOrdinal >= inc.NextOrdinal {
+			log.Printf(
+				"incremental %s %s: stored ordinal %d reaches next ordinal %d, full parse",
+				agent, inc.ID, maxOrdinal, inc.NextOrdinal,
+			)
+			return processResult{forceReplace: true}, false
+		}
+	}
+
 	// A prior sync that stored no message rows has no safe append
 	// boundary. Rewritten files can grow in place and keep the same
 	// identity, which makes a full-file replacement look like an

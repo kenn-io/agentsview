@@ -13640,6 +13640,72 @@ func TestIncrementalSync_ClaudeClearedRenameAITitleAppendKeepsNameEmpty(
 	t.Logf("SessionName=%q ParserMalformedLines=%d then %d", "", first.ParserMalformedLines, second.ParserMalformedLines)
 }
 
+func TestIncrementalSync_ClaudeOrdinalDriftRebuildsSession(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		drift string
+	}{
+		{name: "extra rows", drift: "extra"},
+		{name: "lowered cursor", drift: "cursor"},
+		{name: "zero message count", drift: "zero"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+			initial := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("message 0", tsZero), testjsonl.ClaudeUserJSON("message 1", tsZeroS5))
+			path := env.writeClaudeSession(t, "proj", "drift.jsonl", initial)
+			require.Equal(t, 0, env.engine.SyncAll(ctx, nil).Failed)
+			if tc.drift == "extra" {
+				require.NoError(t, env.db.InsertMessages(ctx, []db.Message{
+					{SessionID: "drift", Ordinal: 2, Role: "user", Content: "stray 2"},
+					{SessionID: "drift", Ordinal: 3, Role: "user", Content: "stray 3"},
+				}))
+			} else {
+				conn, err := sql.Open("sqlite3", env.db.Path())
+				require.NoError(t, err)
+				query := "UPDATE sessions SET next_ordinal = 1 WHERE id = ?"
+				if tc.drift == "zero" {
+					query = "UPDATE sessions SET message_count = 0, next_ordinal = 0 WHERE id = ?"
+				}
+				_, err = conn.ExecContext(ctx, query, "drift")
+				require.NoError(t, err)
+				require.NoError(t, conn.Close())
+				if tc.drift == "zero" {
+					require.NoError(t, env.db.InsertMessages(ctx, []db.Message{{SessionID: "drift", Ordinal: 2, Role: "user", Content: "stray 2"}}))
+				}
+			}
+			for i := 2; i < 7; i++ {
+				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+				require.NoError(t, err)
+				_, err = f.WriteString(testjsonl.ClaudeUserJSON(fmt.Sprintf("message %d", i), tsZeroS5) + "\n")
+				require.NoError(t, err)
+				require.NoError(t, f.Close())
+				if tc.drift != "cursor" {
+					require.Equal(t, 0, env.engine.SyncAll(ctx, nil).Failed)
+				} else {
+					require.NoError(t, env.engine.SyncPathsContext(ctx, []string{path}))
+				}
+				stored, err := env.db.GetSessionFull(ctx, "drift")
+				require.NoError(t, err)
+				if i > 2 {
+					assert.True(t, stored.LastWriteIncremental)
+				}
+			}
+			msgs := fetchMessages(t, env.db, "drift")
+			require.Len(t, msgs, 7)
+			for i, msg := range msgs {
+				assert.Equal(t, i, msg.Ordinal)
+				assert.Equal(t, fmt.Sprintf("message %d", i), msg.Content)
+			}
+			stored, err := env.db.GetSessionFull(ctx, "drift")
+			require.NoError(t, err)
+			assert.Equal(t, 7, stored.NextOrdinal)
+		})
+	}
+}
+
 func TestIncrementalSync_ClaudeFilteredTailAdvancesNextOrdinal(t *testing.T) {
 	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
