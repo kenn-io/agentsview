@@ -244,9 +244,8 @@ For messages, tool calls, results, image text, and usage messages, a row is
 published when its version equals `rows_version`, or matches a
 `kept_versions` entry with its ordinal at or below the paired `kept_ordinals`
 entry. A session row from before the upgrade has no entries and keeps its rows
-from `content_version` through `rows_version`. A session that has kept 16
-versions is rewritten on its next append. Usage events, plan usage, and session
-totals match `rows_version`; usage snapshots match the session row's
+from `content_version` through `rows_version`. Usage events, plan usage, and
+session totals match `rows_version`; usage snapshots match the session row's
 `push_version`.
 A routine append writes too few messages to trigger
 [compaction](#compaction-after-a-large-rewrite).

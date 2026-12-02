@@ -23,9 +23,6 @@ const sessionPushBatchSize = 100
 // idBatchSize bounds IN (...) lists sent to ClickHouse.
 const idBatchSize = 500
 
-// A full rewrite keeps per-row publication checks bounded as a session grows.
-const maxKeptVersions = 16
-
 // dependentTables are the per-session tables replaced on every push, in
 // delete order. Tool calls and their result events go before messages: a
 // push that fails between two deletes then leaves messages without calls,
@@ -402,7 +399,7 @@ func (s *Sync) pushWithOptions(
 	if err := s.replaceRetainedCommitLinks(ctx, version); err != nil {
 		return result, err
 	}
-	if err := s.refreshCurationIfChanged(ctx, version); err != nil {
+	if err := s.refreshCurationIfChanged(ctx, newPushVersion()); err != nil {
 		return result, err
 	}
 
@@ -1107,7 +1104,10 @@ func (s *Sync) pushBatchWithRetry(
 			result.Errors += len(batch) - i
 			return err
 		}
-		written, err := s.pushSessionBatch(ctx, batch[i:i+1], writes, fingerprints, version, payloads)
+		// The failed batch's cleanup removed its rows; a table that
+		// deduplicates inserts would drop identical rows under the same
+		// version, so each retry writes under a fresh one.
+		written, err := s.pushSessionBatch(ctx, batch[i:i+1], writes, fingerprints, newPushVersion(), payloads)
 		switch {
 		case err == nil:
 			countWrite(result, written[0])
@@ -1291,9 +1291,6 @@ func (s *Sync) pushSessionBatch(
 			default:
 				w = rewriteSession
 			}
-			if w.keepMessages > 0 && len(w.keptVersions) >= maxKeptVersions {
-				w = rewriteSession
-			}
 			if w.keepMessages > 0 {
 				kept[sess.ID] = newKeptRows(p, w.keepMessages)
 			}
@@ -1324,9 +1321,6 @@ func (s *Sync) pushSessionBatch(
 	for _, pw := range planned {
 		p, w := pw.p, pw.w
 		id := p.session.ID
-		if w.keepMessages > 0 && len(generations[id]) > maxKeptVersions {
-			w = rewriteSession
-		}
 		if w.keepMessages > 0 {
 			if keptPublished[id] {
 				keptThrough[id] = kept[id].through

@@ -85,7 +85,7 @@ func ensurePublishedViews(ctx context.Context, conn *sql.DB) error {
 		if view.table == usageSessionSnapshotTable {
 			columns += ", d.usage_facts, d.usage_recorded_costs, d.prepares_usage"
 		}
-		query := "CREATE OR REPLACE VIEW published_" + view.table + " AS SELECT " + columns + " FROM " + view.table + " AS d INNER JOIN sessions AS s ON d." + view.id + " = s.id WHERE (" + predicate + ")"
+		query := "CREATE VIEW IF NOT EXISTS published_" + view.table + " AS SELECT " + columns + " FROM " + view.table + " AS d INNER JOIN sessions AS s ON d." + view.id + " = s.id WHERE (" + predicate + ")"
 		if _, err := conn.ExecContext(ctx, query); err != nil {
 			return fmt.Errorf("creating published view for %s: %w", view.table, err)
 		}

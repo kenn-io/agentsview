@@ -72,7 +72,9 @@ func (snap curationSnapshot) fingerprint() (string, error) {
 // what the last refresh wrote. The stored fingerprint covers only the rows
 // written for sessions that were mirror-resident, so a star or pin for a
 // session that has not landed yet keeps the state mismatched and the next
-// push retries until it converges.
+// push retries until it converges. Callers pass a version taken after every
+// session batch: a retried batch writes pins from its cached payload under a
+// version newer than the push's, and the refresh must replace them.
 func (s *Sync) refreshCurationIfChanged(ctx context.Context, version uint64) error {
 	snap, err := s.loadCurationSnapshot(ctx)
 	if err != nil {

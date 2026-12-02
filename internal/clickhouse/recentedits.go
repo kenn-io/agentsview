@@ -3,6 +3,7 @@ package clickhouse
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -16,7 +17,7 @@ func (s *Store) RecentEdits(
 ) (db.RecentEditsResult, error) {
 	p = db.NormalizeRecentEditsParams(p)
 	b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
-	query := db.BuildRecentEditsQuery(p, b, "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal")
+	query := strings.ReplaceAll(publishedReadSQL(db.BuildRecentEditsQuery(p, b, "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal")), "FROM tool_calls", "FROM published_tool_calls")
 	rows, err := s.queryContext(ctx, query, b.Args()...)
 	if err != nil {
 		return db.RecentEditsResult{}, fmt.Errorf("querying clickhouse recent edits: %w", err)

@@ -293,7 +293,7 @@ func ClickHouseQueryDialect() QueryDialect {
 		trueLiteral:      "true",
 		falseLiteral:     "false",
 		messageMembership: func(sessionID, pred string) string {
-			return sessionID + " IN (SELECT m.session_id FROM messages m WHERE " + pred + ")"
+			return sessionID + " IN (SELECT m.session_id FROM published_messages m WHERE " + pred + ")"
 		},
 		signedWindowCounts:  true,
 		recentEditTimestamp: recentEditsRFC3339Expr,
