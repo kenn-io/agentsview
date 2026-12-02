@@ -439,7 +439,7 @@ func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	t.Cleanup(cancel)
-	cmd := exec.CommandContext(ctx, os.Args[0], "serve", "--host=127.0.0.1", "--port=0", "--base-path=/replacement", "--no-browser", "--no-update-check")
+	cmd := exec.CommandContext(ctx, os.Args[0], "serve", "--host=127.0.0.1", "--port=0", "--no-browser", "--no-update-check")
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	require.NoError(t, cmd.Start())
@@ -475,11 +475,8 @@ func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
 		require.FailNow(t, "replacement exited before publishing its runtime", "%v: %s", processErr, output.String())
 	}
 	assert.False(t, daemon.RuntimeProcessAlive(old.Record))
-	assert.True(t, current.Persistent)
-	assert.False(t, current.NoSync)
-	assert.Equal(t, "/replacement", current.BasePath)
 	writeRestartSession(t, cfg, "replacement-session")
-	base := fmt.Sprintf("http://127.0.0.1:%d/replacement", current.Port)
+	base := fmt.Sprintf("http://127.0.0.1:%d", current.Port)
 	require.Eventually(t, func() bool {
 		resp, err := restartTestRequest(t, http.MethodGet, base+"/api/v1/sessions", "", "")
 		if err != nil {

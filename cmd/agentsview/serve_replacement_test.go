@@ -456,10 +456,12 @@ func TestPrepareForegroundServeDaemonRefusesDaemonPromotedDuringTakeover(t *test
 func TestPrepareForegroundServeDaemonRefusesCompatibleDaemon(t *testing.T) {
 	for _, tc := range []struct {
 		name, version, persistent, idle string
+		takeOverTemporary               bool
 	}{
-		{name: "persistent", persistent: "true", idle: "0s"},
-		{name: "newer temporary", version: "1.2.0", persistent: "false", idle: "5m"},
-		{name: "unknown lifetime"},
+		{name: "persistent", persistent: "true", idle: "0s", takeOverTemporary: true},
+		{name: "newer temporary", version: "1.2.0", persistent: "false", idle: "5m", takeOverTemporary: true},
+		{name: "unknown lifetime", takeOverTemporary: true},
+		{name: "temporary, takeover not requested", persistent: "false", idle: "5m"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := runtimeTestDir(t)
@@ -476,7 +478,7 @@ func TestPrepareForegroundServeDaemonRefusesCompatibleDaemon(t *testing.T) {
 			writeRuntimeRecordFixture(t, dir, record)
 			setTestVersion(t, "1.1.0")
 			forbidStopDaemonRuntimeForUpgrade(t, "daemon must be left running")
-			cont, release, err := prepareForegroundServeDaemon(t.Context(), &config.Config{DataDir: dir}, serveReplacementOptions{TakeOverTemporary: true})
+			cont, release, err := prepareForegroundServeDaemon(t.Context(), &config.Config{DataDir: dir}, serveReplacementOptions{TakeOverTemporary: tc.takeOverTemporary})
 			t.Cleanup(release)
 			assert.False(t, cont)
 			require.ErrorContains(t, err, "agentsview already running at")
