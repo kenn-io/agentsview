@@ -344,25 +344,6 @@ func TestCursorAccountConversationIDRefetch(t *testing.T) {
 }
 
 func TestCursorAccountRefreshAfterClockSetBack(t *testing.T) {
-	t.Run("equal stamp snapshot", func(t *testing.T) {
-		d := testDB(t)
-		ctx := t.Context()
-		require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "local"))
-		hour := time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)
-		stamp := hour.Add(time.Hour)
-		events := []CursorUsageEvent{
-			{OccurredAt: "2026-07-28T10:01:00Z", Model: "old", OutputTokens: 3},
-			{OccurredAt: "2026-07-28T10:02:00Z", Model: "new", OutputTokens: 5},
-		}
-		require.NoError(t, d.InsertCursorUsageEvents(ctx, events))
-		covered := []CursorAccountHour{{UserID: "56", Start: hour}}
-		require.NoError(t, d.RecordCursorAccountPoll(ctx, map[string][]string{"56": {CursorUsageEventDedupKey(events[0])}}, stamp, covered))
-		require.NoError(t, d.RecordCursorAccountPoll(ctx, map[string][]string{"56": {CursorUsageEventDedupKey(events[1])}}, stamp, covered))
-		day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: hour.Truncate(24 * time.Hour), Now: stamp, SchemaVersion: 6, ByMachine: true})
-		require.NoError(t, err)
-		assert.EqualValues(t, 5, day.Hours[10].Machines["cursor-account:56"].Usage.Totals.OutputTokens)
-	})
-
 	start := time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)
 	now := start.Add(time.Hour)
 	future := now.Add(24 * time.Hour)
@@ -384,6 +365,7 @@ func TestCursorAccountRefreshAfterClockSetBack(t *testing.T) {
 		{name: "untouched member", events: []CursorUsageEvent{{OccurredAt: "2026-07-28T10:03:00Z", Model: "former", OutputTokens: 5}}, initial: map[string][]int{"56": {0}}, initialHours: []CursorAccountHour{{UserID: "56", Start: start}}, wantHour: 10, wantAccount: "56", wantTokens: 5},
 		{name: "untouched snapshots", events: []CursorUsageEvent{{OccurredAt: "2026-07-28T09:01:00Z", Model: "old", OutputTokens: 3}, {OccurredAt: "2026-07-28T09:02:00Z", Model: "new", OutputTokens: 5}}, initial: map[string][]int{"56": {0}}, initialHours: []CursorAccountHour{{UserID: "56", Start: start.Add(-time.Hour)}}, later: map[string][]int{"56": {1}}, laterHours: []CursorAccountHour{{UserID: "56", Start: start.Add(-time.Hour)}}, wantHour: 9, wantAccount: "56", wantTokens: 5},
 		{name: "equal stamp reassignment", events: []CursorUsageEvent{{OccurredAt: "2026-07-28T07:01:00Z", Model: "equal", OutputTokens: 7}}, initial: map[string][]int{"12": {0}}, initialHours: []CursorAccountHour{{UserID: "12", Start: start.Add(-3 * time.Hour)}}, refresh: map[string][]int{"34": {0}}, refreshHours: []CursorAccountHour{{UserID: "12", Start: start.Add(-3 * time.Hour)}, {UserID: "34", Start: start.Add(-3 * time.Hour)}}, wantHour: 7, wantAccount: "34", wantTokens: 7},
+		{name: "equal stamp snapshot", events: []CursorUsageEvent{{OccurredAt: "2026-07-28T10:01:00Z", Model: "old", OutputTokens: 3}, {OccurredAt: "2026-07-28T10:02:00Z", Model: "new", OutputTokens: 5}}, initial: map[string][]int{"56": {0}}, initialHours: []CursorAccountHour{{UserID: "56", Start: start}}, refresh: map[string][]int{"56": {1}}, refreshHours: []CursorAccountHour{{UserID: "56", Start: start}}, wantHour: 10, wantAccount: "56", wantTokens: 5},
 		{name: "open hour", events: []CursorUsageEvent{{OccurredAt: "2026-07-28T11:01:00Z", Model: "open", OutputTokens: 19}}, initial: map[string][]int{"90": {0}}, initialHours: []CursorAccountHour{{UserID: "90", Start: start.Add(time.Hour)}}, wantHour: 11, wantAccount: "90", wantTokens: 19},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -401,7 +383,7 @@ func TestCursorAccountRefreshAfterClockSetBack(t *testing.T) {
 				return result
 			}
 			initialStamp := future
-			if tc.name == "equal stamp reassignment" {
+			if strings.HasPrefix(tc.name, "equal stamp") {
 				initialStamp = now
 			}
 			require.NoError(t, d.RecordCursorAccountPoll(ctx, assignments(tc.initial), initialStamp, tc.initialHours))

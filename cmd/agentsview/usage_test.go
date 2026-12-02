@@ -1682,7 +1682,7 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 		clockSetBack  bool
 	}{
 		{name: "single", priorModel: "other-team", priorAccount: "99", wantAccount: "12", secondEmpty: true, priorRetained: true},
-		{name: "clock set back", priorModel: "model-a", priorAccount: "12", wantAccount: "34", clockSetBack: true},
+		{name: "clock set back", priorModel: "model-a", priorAccount: "34", wantAccount: "12", secondEmpty: true, clockSetBack: true},
 		{name: "ambiguous", priorModel: "model-a", priorAccount: "12"},
 		{name: "failed member", priorModel: "model-a", priorAccount: "99", wantAccount: "99", secondFails: true},
 		{name: "failed roster", priorModel: "other-team", priorAccount: "99", rosterFails: true},
@@ -1715,10 +1715,6 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 				assert.Equal(t, "/teams/filtered-usage-events", r.URL.Path)
 				id, _ := body["userId"].(float64)
 				requests = append(requests, fmt.Sprint(id))
-				if id == 12 && tc.clockSetBack {
-					_, _ = w.Write([]byte(`{"totalUsageEventsCount":0,"usageEvents":[]}`))
-					return
-				}
 				if id == 34 && tc.secondFails {
 					http.Error(w, "failed", http.StatusBadRequest)
 					return
