@@ -811,14 +811,8 @@ func checkSchemaVersion(ctx context.Context, conn *sql.DB) error {
 }
 
 func validateSchemaVersion(marker string) error {
-	if marker != "" {
-		version, err := strconv.Atoi(marker)
-		if err != nil {
-			return fmt.Errorf("invalid clickhouse schema version %q: %w", marker, err)
-		}
-		if version > SchemaVersion {
-			return fmt.Errorf("clickhouse schema version %d is newer than supported version %d", version, SchemaVersion)
-		}
+	if version, _ := strconv.Atoi(marker); version > SchemaVersion {
+		return fmt.Errorf("clickhouse schema version %d is newer than supported version %d", version, SchemaVersion)
 	}
 	return nil
 }

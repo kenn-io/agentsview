@@ -129,9 +129,10 @@ its session row lands. The `published_*` views select only rows named by the
 current session row. A failed first push has no published rows.
 
 After each batch, cleanup removes rows outside those views through that push's
-version. An archive-scoped marker records each unfinished push version before its first content write. Cleanup preserves another archive's unpublished rows when their version is newer than the published session.
-The next push resumes it before planning, including when the archive has not
-changed. Cleanup failures are logged and leave the marker for another push.
+version. An archive-scoped marker records each unfinished push version before
+its first content write. Cleanup preserves another archive's unpublished rows
+when their version is newer than the published session. The next push resumes
+it before planning, including when the archive has not changed. Cleanup failures are logged and leave the marker for another push.
 Secret findings, pins, and commit links keep their separate latest-wins rules.
 
 **A large rewrite ends in a compaction.** See
@@ -176,9 +177,8 @@ the rows stored in the tables keyed by message ordinal (`messages`,
 `stored_message_count` messages, exactly as the push rendered them, and
 `agentsview_leading_message_rows_fingerprint` hashes the same rows without the
 last stored message's. `content_version` and `rows_version` bound the versions
-of the dependent rows, and `kept_through_ordinal` identifies the last message
-whose older rows an append kept. `kept_versions` and `kept_ordinals` record
-which versions and message boundaries the append retained, so another push's
+of the dependent rows. `kept_versions` and `kept_ordinals` record which
+versions and message boundaries an append retained, so another push's
 unpublished rows stay hidden. `push_version` names the session row itself.
 
 A push plans each session against its mirror row:
@@ -240,10 +240,13 @@ Rows written before the message rows fingerprints existed record none, so the
 first push that changes such a session rewrites it in full and records them.
 
 For messages, tool calls, results, image text, and usage messages, a row is
-published when its version equals `rows_version`, or falls between
-`content_version` and `rows_version` and its ordinal is at or below
-`kept_through_ordinal`. Usage events, plan usage, and session totals match
-`rows_version`; usage snapshots match the session row's `push_version`.
+published when its version equals `rows_version`, or matches a
+`kept_versions` entry with its ordinal at or below the paired `kept_ordinals`
+entry. A session row from before the upgrade has no entries and keeps its rows
+from `content_version` through `rows_version`. A session that has kept 16
+versions is rewritten on its next append. Usage events, plan usage, and session
+totals match `rows_version`; usage snapshots match the session row's
+`push_version`.
 A routine append writes too few messages to trigger
 [compaction](#compaction-after-a-large-rewrite).
 

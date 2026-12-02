@@ -60,7 +60,7 @@ const usageRecordedCostsColumn = "usage_recorded_costs"
 // Keep the source key, not the timestamp, as the replacement key: a retry may
 // correct a timestamp or remove usage without changing the message ordinal.
 const usageMessageFields = `session_id, ordinal, timestamp, model, provider_id,
-	claude_message_id, claude_request_id, source_uuid, push_version, publication`
+	claude_message_id, claude_request_id, source_uuid, push_version`
 
 // usageMessagesOrderBy is the replacement key of usage_messages, the same key
 // as messages, since the view writes one row per message.

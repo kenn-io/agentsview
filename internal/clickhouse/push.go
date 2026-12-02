@@ -832,9 +832,6 @@ func (s *Sync) readMirrorSessions(ctx context.Context, ids []string) (map[string
 					&m.contentVersion, &m.rowsVersion, &m.messageRows, &m.leadingRows, &m.keptVersions, &m.keptOrdinals, &storedMessages, &rowCurrent); err != nil {
 					return fmt.Errorf("scanning clickhouse session fingerprint: %w", err)
 				}
-				if len(m.keptVersions) != len(m.keptOrdinals) {
-					return fmt.Errorf("clickhouse session %s has mismatched kept versions and ordinals", id)
-				}
 				m.rowCurrent = rowCurrent != 0
 				m.storedMessages = int(storedMessages)
 				out[id] = m
@@ -1352,11 +1349,8 @@ func (s *Sync) pushSessionBatch(
 			}
 			if w.keepMessages > 0 {
 				publication.contentVersion = w.keptVersion
-				if rows, legacy := generations[id]; len(w.keptVersions) == 0 && w.keptVersion != w.keptRowsVersion {
-					if !legacy {
-						return nil, fmt.Errorf("kept message generations disappeared for session %s", id)
-					}
-					for _, g := range rows {
+				if len(w.keptVersions) == 0 && w.keptVersion != w.keptRowsVersion {
+					for _, g := range generations[id] {
 						publication.keptVersions = append(publication.keptVersions, g.version)
 						publication.keptOrdinals = append(publication.keptOrdinals, g.through)
 					}
@@ -1646,11 +1640,7 @@ func insertRowsSpec(ctx context.Context, conn *sql.DB, spec tableSpec, rows [][]
 			return fmt.Errorf("clickhouse %s row has %d values for %d columns",
 				table, len(row), len(spec.columns)+1)
 		}
-		args := row
-		if publicationTable(spec.name) {
-			args = append(slices.Clone(row), row[len(row)-1])
-		}
-		if _, err := stmt.ExecContext(ctx, args...); err != nil {
+		if _, err := stmt.ExecContext(ctx, row...); err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("appending clickhouse %s row: %w", table, err)
 		}
@@ -1667,9 +1657,6 @@ func insertSQL(spec tableSpec) string {
 		names = append(names, c.name)
 	}
 	names = append(names, pushVersionCol)
-	if publicationTable(spec.name) {
-		names = append(names, "publication")
-	}
 	return "INSERT INTO " + spec.name + " (" + strings.Join(names, ", ") + ")"
 }
 

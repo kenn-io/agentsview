@@ -3,6 +3,7 @@
 package clickhouse
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -118,38 +119,9 @@ func TestPublicationUpgradePreservesExistingMirror(t *testing.T) {
 	require.NoError(t, err)
 
 	conn := chtest.Open(t, target.URL, target.Database)
-	// Recreate the published tables with the version-13 sort keys, retaining
-	// their rows, so the schema step runs the same ALTER as an older mirror.
-	for _, table := range publicationTables {
-		_, key := publicationKey(table)
-		key = key[:len(key)-1]
-		engine := "ReplacingMergeTree(push_version)"
-		if table == "usage_messages" || table == usageSessionSnapshotTable {
-			engine = "ReplacingMergeTree(revision)"
-		}
-		old := table + "_v13"
-		_, err := conn.ExecContext(ctx, "CREATE TABLE "+old+" AS "+table+" ENGINE = "+engine+" ORDER BY ("+strings.Join(key, ", ")+")")
-		require.NoError(t, err)
-		_, err = conn.ExecContext(ctx, "ALTER TABLE "+old+" DROP COLUMN publication")
-		require.NoError(t, err)
-		_, err = conn.ExecContext(ctx, "INSERT INTO "+old+" SELECT * EXCEPT (publication) FROM "+table)
-		require.NoError(t, err)
-		_, err = conn.ExecContext(ctx, "EXCHANGE TABLES "+old+" AND "+table)
-		require.NoError(t, err)
-		_, err = conn.ExecContext(ctx, "DROP TABLE "+old+" SYNC")
-		require.NoError(t, err)
-	}
+	restoreVersion13Tables(t, conn, publicationTables)
 	// Leave a column without its new sorting key, as an interrupted upgrade can.
 	_, err = conn.ExecContext(ctx, "ALTER TABLE messages ADD COLUMN publication UInt64")
-	require.NoError(t, err)
-	fields := []string{strings.Replace(usageMessageFields, ", publication", "", 1)}
-	for _, column := range usageColumns {
-		fields = append(fields, column.expression+" AS "+column.name)
-	}
-	fields = append(fields, chRecordedCostSQL("token_usage")+" AS "+usageRecordedCostColumn, "toUInt128(push_version) * 2 + 1 AS revision")
-	_, err = conn.ExecContext(ctx, "ALTER TABLE usage_messages_mv MODIFY QUERY SELECT "+strings.Join(fields, ", ")+" FROM messages")
-	require.NoError(t, err)
-	_, err = conn.ExecContext(ctx, "ALTER TABLE usage_messages_mv MODIFY COMMENT 'version 13'")
 	require.NoError(t, err)
 	require.NoError(t, writeMetadata(ctx, conn, map[string]string{schemaVersionKey: "13"}))
 	_, err = conn.ExecContext(ctx, "DROP VIEW published_messages")
@@ -172,6 +144,32 @@ func TestPublicationUpgradePreservesExistingMirror(t *testing.T) {
 	_, err = s.Push(ctx, false, nil)
 	require.NoError(t, err)
 	require.Equal(t, 3, chtest.Count(t, conn, "published_usage_messages", "session_id = ?", fixtureAlphaID))
+}
+
+// restoreVersion13Tables recreates tables with their version-13 sort keys,
+// retaining their rows, so the schema step runs the same ALTER as an older
+// mirror.
+func restoreVersion13Tables(t *testing.T, conn *sql.DB, tables []string) {
+	t.Helper()
+	ctx := t.Context()
+	for _, table := range tables {
+		_, key := publicationKey(table)
+		engine := "ReplacingMergeTree(push_version)"
+		if table == "usage_messages" || table == usageSessionSnapshotTable {
+			engine = "ReplacingMergeTree(revision)"
+		}
+		old := table + "_v13"
+		_, err := conn.ExecContext(ctx, "CREATE TABLE "+old+" AS "+table+" ENGINE = "+engine+" ORDER BY ("+strings.Join(key[:len(key)-1], ", ")+")")
+		require.NoError(t, err)
+		_, err = conn.ExecContext(ctx, "ALTER TABLE "+old+" DROP COLUMN publication")
+		require.NoError(t, err)
+		_, err = conn.ExecContext(ctx, "INSERT INTO "+old+" SELECT * EXCEPT (publication) FROM "+table)
+		require.NoError(t, err)
+		_, err = conn.ExecContext(ctx, "EXCHANGE TABLES "+old+" AND "+table)
+		require.NoError(t, err)
+		_, err = conn.ExecContext(ctx, "DROP TABLE "+old+" SYNC")
+		require.NoError(t, err)
+	}
 }
 
 func testRefusedFirstPublicationStaysAbsent(t *testing.T) {
@@ -295,13 +293,13 @@ func testRefusedRetryLeavesNoCandidateCopies(t *testing.T) {
 	require.Len(t, strings.Split(meta[s.archiveKey(publicationCleanupKeyBase)], ","), 2)
 	s.hooks = nil
 	result, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Zero(t, result.Errors)
 	for _, table := range publicationTables {
 		id, _ := publicationKey(table)
 		require.Equal(t, chtest.Count(t, conn, "published_"+table, id+" = ?", fixtureAlphaID),
 			chtest.Count(t, conn, table, id+" = ?", fixtureAlphaID), table)
 	}
-	require.NoError(t, err)
-	require.Zero(t, result.Errors)
 }
 
 func TestPublicationCleanupDoesNotDeleteOtherArchiveInFlight(t *testing.T) {

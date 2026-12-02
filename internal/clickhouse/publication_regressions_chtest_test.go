@@ -53,20 +53,7 @@ func testOldWriterKeepsPublishedRows(t *testing.T, upgraded bool) {
 	require.NoError(t, err)
 	conn := chtest.Open(t, target.URL, target.Database)
 	if upgraded {
-		for _, table := range []string{"messages", "tool_calls", "tool_result_events"} {
-			_, key := publicationKey(table)
-			old := table + "_v13_writer_test"
-			_, err := conn.ExecContext(ctx, "CREATE TABLE "+old+" AS "+table+" ENGINE = ReplacingMergeTree(push_version) ORDER BY ("+strings.Join(key[:len(key)-1], ", ")+")")
-			require.NoError(t, err)
-			_, err = conn.ExecContext(ctx, "ALTER TABLE "+old+" DROP COLUMN publication")
-			require.NoError(t, err)
-			_, err = conn.ExecContext(ctx, "INSERT INTO "+old+" SELECT * EXCEPT (publication) FROM "+table)
-			require.NoError(t, err)
-			_, err = conn.ExecContext(ctx, "EXCHANGE TABLES "+old+" AND "+table)
-			require.NoError(t, err)
-			_, err = conn.ExecContext(ctx, "DROP TABLE "+old+" SYNC")
-			require.NoError(t, err)
-		}
+		restoreVersion13Tables(t, conn, []string{"messages", "tool_calls", "tool_result_events"})
 		require.NoError(t, writeMetadata(ctx, conn, map[string]string{schemaVersionKey: "13"}))
 		require.NoError(t, EnsureSchemaOn(ctx, conn))
 	}

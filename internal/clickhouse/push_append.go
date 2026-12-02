@@ -319,8 +319,6 @@ func (s *Sync) insertCarriedSnapshots(
 		ext.Column("carry_rows", "String"), ext.Column("carry_through", "Int64"))
 	names = append(names, pushVersionCol)
 	values = append(values, "n."+pushVersionCol)
-	names = append(names, "publication")
-	values = append(values, "n."+pushVersionCol)
 	table, err := ext.NewTable(carriedSnapshotsTable, columns...)
 	if err != nil {
 		return nil, fmt.Errorf("describing carried usage snapshots: %w", err)
