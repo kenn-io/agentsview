@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -73,12 +74,7 @@ func newFxProviderFactory(def AgentDef) ProviderFactory {
 				if err != nil {
 					return false, err
 				}
-				for _, candidate := range paths {
-					if matches(candidate) {
-						return true, nil
-					}
-				}
-				return false, nil
+				return slices.ContainsFunc(paths, matches), nil
 			}),
 			WithOptionalCompanion(func(path string) bool {
 				return filepath.Base(path) == "usage-v2.json" || filepath.Base(path) == "tool-results"

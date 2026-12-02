@@ -25,8 +25,14 @@ func newEvenerProviderFactory(def AgentDef) ProviderFactory {
 				return []string{evenerMetadataPath(path)}
 			}),
 			WithFileContentExcluded(func(_ context.Context, path string, matches func(string) bool) (bool, error) {
+				if matches(evenerMetadataPath(path)) {
+					return true, nil
+				}
 				parent, err := evenerParentTranscriptPath(path)
-				if err != nil || parent == "" {
+				if err != nil {
+					return false, err
+				}
+				if parent == "" {
 					return false, nil
 				}
 				return matches(parent) || matches(evenerMetadataPath(parent)), nil

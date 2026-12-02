@@ -79,6 +79,8 @@ func SourcePhysicalPath(agent AgentType, path string) string {
 		container, _, ok = ParseVirtualSourcePathForBase(path, WarpDBFilename)
 	case AgentZCode:
 		container, _, ok = ParseVirtualSourcePathForBase(path, ZCodeDBName)
+	default:
+		return path
 	}
 	if ok {
 		return container

@@ -620,8 +620,8 @@ func (s devinSourceSet) newSourceRef(root, dbPath, sessionID string) SourceRef {
 func (s devinSourceSet) newSourceRefWithMTime(root, dbPath, sessionID string, mtimeNS int64) SourceRef {
 	virtualPath := VirtualSourcePath(dbPath, sessionID)
 	return SourceRef{
-		Provider:         AgentDevin,
-		ConfiguredRoot:   root,
+		Provider:       AgentDevin,
+		ConfiguredRoot: root,
 		ContentPaths: func(context.Context) ([]string, error) {
 			return []string{filepath.Join(filepath.Dir(dbPath), "transcripts", sessionID+".json")}, nil
 		},

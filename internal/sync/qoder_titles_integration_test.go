@@ -74,7 +74,7 @@ func TestExcludedQoderSessionKeepsNativeTitle(t *testing.T) {
 	assert.Equal(t, new("Original"), nativeStoredTitle(t, archive, "qoder:"+privateID))
 	assert.Equal(t, new("Allowed updated"), nativeStoredTitle(t, archive, "qoder:"+allowedID))
 	require.NoError(t, excluded.SyncPathsContext(t.Context(), []string{privatePath, allowedPath}))
-	require.NoError(t, excluded.SyncSingleSessionContext(t.Context(), "qoder:"+privateID))
+	require.ErrorIs(t, excluded.SyncSingleSessionContext(t.Context(), "qoder:"+privateID), sessionsync.ErrSourceExcluded)
 	assert.Equal(t, new("Original"), nativeStoredTitle(t, archive, "qoder:"+privateID))
 	config.ExcludeSourcePatterns = nil
 	again := sessionsync.NewEngine(t.Context(), archive, config)
