@@ -61,7 +61,6 @@ type exportSessionsConfig struct {
 	JSON               bool
 	All                bool
 	StartFolders       bool
-	StartFoldersSet    bool
 	Wait               bool
 	MinToolFailuresSet bool
 }
@@ -296,7 +295,6 @@ func startExportDaemon(ctx context.Context, cfg *config.Config) (*DaemonRuntime,
 }
 
 func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
-	cfg.StartFoldersSet = cmd.Flags().Changed("start-folders")
 	if cfg.All && cfg.SchemaVersion == export.SessionSummaryIDOrderSchemaVersion {
 		return errors.New("--all cannot be combined with --schema-version 8")
 	}
@@ -580,9 +578,6 @@ func collectExportSessionPages(
 		UseCursorFilter: cfg.Cursor != "",
 		Limit:           cfg.Limit,
 		Format:          string(cfg.Format),
-	}
-	if cfg.StartFoldersSet && cfg.Cursor != "" {
-		opts.CursorStartFolders = &cfg.StartFolders
 	}
 	if cfg.Cursor == "" {
 		var err error

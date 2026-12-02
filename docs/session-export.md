@@ -26,8 +26,9 @@ Pass `--start-folders` to include `start_folder` for local Claude Code and Codex
 sessions. It is the first folder recorded by the session, even if its working
 folder changes later. An absent field means the folder is unknown, the session
 originated elsewhere, or the agent is unsupported. Keep these paths on the
-computer; conversation exports do not include them. Starting folders are available under every archive content
-policy.
+computer; conversation exports do not include them. Repeat `--start-folders`
+on each page when resuming with a cursor. Starting folders are available under
+every archive content policy.
 
 ## Output shapes
 

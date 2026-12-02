@@ -57,10 +57,9 @@ type SessionExportOptions struct {
 	Cursor        string
 	// UseCursorFilter resumes with the cursor's embedded filter instead of
 	// requiring Filter to repeat it. CLI callers set this after flag validation.
-	UseCursorFilter    bool
-	CursorStartFolders *bool
-	Limit              int
-	Format             string
+	UseCursorFilter bool
+	Limit           int
+	Format          string
 }
 
 type SessionExportResult struct {
@@ -157,7 +156,6 @@ type sessionExportCursorPayload struct {
 }
 
 type sessionExportCursorFilters struct {
-	StartFolders         bool     `json:"start_folders,omitempty"`
 	Project              string   `json:"project,omitempty"`
 	ExcludeProject       string   `json:"exclude_project,omitempty"`
 	Machine              string   `json:"machine,omitempty"`
@@ -326,7 +324,6 @@ func (db *DB) exportSessionSummariesTx(
 	opts.Filter = canonicalSessionExportFilter(opts.Filter)
 
 	filters := sessionExportFilters(opts.Filter)
-	filters.StartFolders = opts.StartFolders
 
 	var cursor sessionExportCursorPayload
 	var err error
@@ -346,11 +343,7 @@ func (db *DB) exportSessionSummariesTx(
 		}
 		order = cursor.Order
 		if opts.UseCursorFilter {
-			if opts.CursorStartFolders != nil && *opts.CursorStartFolders != cursor.Filters.StartFolders {
-				return SessionExportResult{}, fmt.Errorf("%w: filters changed", ErrSessionExportCursorConflict)
-			}
 			opts.Filter = sessionExportFilterFromCursor(cursor.Filters)
-			opts.StartFolders = cursor.Filters.StartFolders
 			filters = cursor.Filters
 		} else if !sessionExportFiltersEqual(cursor.Filters, filters) {
 			return SessionExportResult{}, fmt.Errorf(
@@ -658,7 +651,6 @@ func (db *DB) resolveSessionExportFilter(
 ) (SessionFilter, error) {
 	opts.Filter = canonicalSessionExportFilter(opts.Filter)
 	filters := sessionExportFilters(opts.Filter)
-	filters.StartFolders = opts.StartFolders
 	if opts.Cursor == "" {
 		return opts.Filter, nil
 	}
