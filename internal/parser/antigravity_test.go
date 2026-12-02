@@ -176,6 +176,79 @@ func encodePB(fields []pbField) []byte {
 	return out
 }
 
+// Step payload builders in the gemini_coder.Step layout the Antigravity
+// CLI stores in steps.step_payload.
+
+// agTestToolCall is one ChatToolCall.
+type agTestToolCall struct{ id, name, args string }
+
+func (c agTestToolCall) encode() []byte {
+	return encodePB([]pbField{
+		{num: 1, wire: pbWireBytes, bytes: []byte(c.id)},
+		{num: 2, wire: pbWireBytes, bytes: []byte(c.name)},
+		{num: 3, wire: pbWireBytes, bytes: []byte(c.args)},
+	})
+}
+
+// agTestStep encodes a step of kind created at unix seconds, with extra
+// metadata fields and the given body fields. Zero omits created_at.
+func agTestStep(kind int, unix uint64, metadata []pbField, body ...pbField) []byte {
+	if unix != 0 {
+		created := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: unix}})
+		metadata = append([]pbField{{num: 1, wire: pbWireBytes, bytes: created}}, metadata...)
+	}
+	return encodePB(append([]pbField{
+		{num: 1, wire: pbWireVarint, varint: uint64(kind)},
+		{num: 4, wire: pbWireVarint, varint: 3},
+		{num: 5, wire: pbWireBytes, bytes: encodePB(metadata)},
+	}, body...))
+}
+
+// agTestUserStep is a USER_INPUT step whose user_input.items holds text.
+func agTestUserStep(unix uint64, text string) []byte {
+	item := encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(text)}})
+	input := encodePB([]pbField{{num: 3, wire: pbWireBytes, bytes: item}})
+	return agTestStep(14, unix, nil, pbField{num: 19, wire: pbWireBytes, bytes: input})
+}
+
+// agTestPlannerStep is a PLANNER_RESPONSE step with a reply, thinking, and
+// tool calls; empty strings are left out.
+func agTestPlannerStep(unix uint64, response, thinking string, calls ...agTestToolCall) []byte {
+	var planner []pbField
+	if response != "" {
+		planner = append(planner, pbField{num: 1, wire: pbWireBytes, bytes: []byte(response)})
+	}
+	if thinking != "" {
+		planner = append(planner, pbField{num: 3, wire: pbWireBytes, bytes: []byte(thinking)})
+	}
+	for _, call := range calls {
+		planner = append(planner, pbField{num: 7, wire: pbWireBytes, bytes: call.encode()})
+	}
+	return agTestStep(15, unix, nil, pbField{num: 20, wire: pbWireBytes, bytes: encodePB(planner)})
+}
+
+// agTestToolStep is a GENERIC step that ran call and returned output.
+func agTestToolStep(unix uint64, call agTestToolCall, output string) []byte {
+	result := encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(output)}})
+	generic := encodePB([]pbField{{num: 2, wire: pbWireBytes, bytes: result}})
+	return agTestStep(132, unix,
+		[]pbField{{num: 4, wire: pbWireBytes, bytes: call.encode()}},
+		pbField{num: 140, wire: pbWireBytes, bytes: generic})
+}
+
+// agTestErrorStep is an ERROR_MESSAGE step with a user-facing message.
+func agTestErrorStep(unix uint64, text string) []byte {
+	details := encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(text)}})
+	errMsg := encodePB([]pbField{{num: 3, wire: pbWireBytes, bytes: details}})
+	return agTestStep(17, unix, nil, pbField{num: 24, wire: pbWireBytes, bytes: errMsg})
+}
+
+// agTestSystemStep is a SYSTEM_MESSAGE step.
+func agTestSystemStep(unix uint64, text string) []byte {
+	msg := encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(text)}})
+	return agTestStep(101, unix, nil, pbField{num: 114, wire: pbWireBytes, bytes: msg})
+}
+
 func TestAgProtoParseAndExtract(t *testing.T) {
 	inner := encodePB([]pbField{
 		{num: 1, wire: pbWireVarint, varint: 1779326586},
@@ -338,24 +411,6 @@ func TestAgProtoLooksLikePrefix(t *testing.T) {
 	assert.False(t, agProtoLooksLikePrefix(nil), "empty input accepted")
 }
 
-func TestEarliestAntigravityTimestamp(t *testing.T) {
-	older := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1700000000},
-		{num: 2, wire: pbWireVarint, varint: 0},
-	})
-	newer := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1779326586},
-	})
-	payload := encodePB([]pbField{
-		{num: 3, wire: pbWireBytes, bytes: newer},
-		{num: 4, wire: pbWireBytes, bytes: older},
-	})
-	fields, err := agProtoParse(payload)
-	require.NoError(t, err, "parse")
-	got := earliestAntigravityTimestamp(fields)
-	assert.Equal(t, int64(1700000000), got.Unix())
-}
-
 // ---- CLI parser -----------------------------------------------
 
 func TestAntigravityCLIDiscoverAndParse(t *testing.T) {
@@ -453,14 +508,16 @@ func TestAntigravityCLIDiscoverAndParseDB(t *testing.T) {
 	assert.Equal(t, dbPath, sess.File.Path)
 	assert.Equal(t, "db_proj", sess.Project)
 	assert.Equal(t, "/tmp/db-proj", sess.Cwd)
-	require.Len(t, msgs, 2)
+	require.Len(t, msgs, 3)
 	assert.Equal(t, RoleUser, msgs[0].Role)
-	assert.Equal(t, "db prompt fallback", msgs[0].Content)
-	assert.Equal(t, RoleAssistant, msgs[1].Role)
-	assert.Contains(t, msgs[1].Content, "assistant reply content body")
-	assert.Equal(t, 2, sess.MessageCount)
-	assert.Equal(t, 1, sess.UserMessageCount)
-	assert.Equal(t, "db prompt fallback", sess.FirstMessage)
+	assert.Equal(t, "user prompt text goes here", msgs[0].Content)
+	assert.Equal(t, RoleUser, msgs[1].Role)
+	assert.Equal(t, "db prompt fallback", msgs[1].Content)
+	assert.Equal(t, RoleAssistant, msgs[2].Role)
+	assert.Contains(t, msgs[2].Content, "assistant reply content body")
+	assert.Equal(t, 3, sess.MessageCount)
+	assert.Equal(t, 2, sess.UserMessageCount)
+	assert.Equal(t, "user prompt text goes here", sess.FirstMessage)
 }
 
 func TestAntigravityCLIDBPreservesTypedPromptMissingFromHistory(t *testing.T) {
@@ -535,17 +592,11 @@ func TestAntigravityCLIHistoryKeepsTurnOrder(t *testing.T) {
 			require.NoError(t, err)
 			createAntigravityStepTables(t, db)
 			for i, prompt := range tc.prompts {
-				item := encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(prompt)}})
-				input := encodePB([]pbField{{num: 3, wire: pbWireBytes, bytes: item}})
-				payload := encodePB([]pbField{{num: 19, wire: pbWireBytes, bytes: input}})
-				mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`, i*2, 14, payload)
+				mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+					i*2, 14, agTestUserStep(0, prompt))
 				if i < len(tc.replyTimes) {
-					fields := []pbField{{num: 17, wire: pbWireBytes, bytes: []byte("assistant reply content body")}}
-					if tc.replyTimes[i] != 0 {
-						ts := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: tc.replyTimes[i]}})
-						fields = append(fields, pbField{num: 5, wire: pbWireBytes, bytes: ts})
-					}
-					mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`, i*2+1, 17, encodePB(fields))
+					mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+						i*2+1, 15, agTestPlannerStep(tc.replyTimes[i], "assistant reply content body", ""))
 				}
 			}
 			require.NoError(t, db.Close())
@@ -799,22 +850,8 @@ func createAntigravityOvershortPromptDB(t *testing.T, path string) {
 	require.NoError(t, err, "open")
 	defer db.Close()
 	createAntigravityStepTables(t, db)
-
-	tsEarly := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1779000000},
-	})
-	userPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsEarly},
-		{
-			num:   17,
-			wire:  pbWireBytes,
-			bytes: []byte("hi"),
-		},
-	})
-	mustExec(t, db,
-		`INSERT INTO steps (idx, step_type, step_payload) `+
-			`VALUES (?, ?, ?)`,
-		0, 14, userPayload)
+	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+		0, 14, agTestUserStep(1779000000, "hi"))
 }
 
 // TestAntigravityCLIDBFileInfoIncludesWALButNotSHM pins the SQLite
@@ -1074,219 +1111,6 @@ func TestAntigravityIDEDiscoverAndParse(t *testing.T) {
 	// Annotation overrides endedAt to 2026-05-20T... =
 	// 1779326586
 	assert.Equal(t, int64(1779326586), sess.EndedAt.Unix())
-}
-
-func TestDecodeAntigravityStepFiltersInternalStrings(t *testing.T) {
-	ts := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1779000000},
-	})
-	payload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: ts},
-		{
-			num: 17, wire: pbWireBytes,
-			bytes: []byte("67fdbde7-4a15-4599-a206-5ed536cf1fc4"),
-		},
-		{
-			num: 18, wire: pbWireBytes,
-			bytes: []byte("can you review the proposed issues before filing?"),
-		},
-		{
-			num: 19, wire: pbWireBytes,
-			bytes: []byte("can you review the proposed issues before filing?"),
-		},
-		{
-			num: 20, wire: pbWireBytes,
-			bytes: []byte("/home/mj/.gemini/antigravity-cli/skills"),
-		},
-	})
-
-	msg, ok := decodeAntigravityStep(0, 14, payload)
-	require.True(t, ok)
-	assert.Equal(t, RoleUser, msg.Role)
-	assert.Equal(t, "can you review the proposed issues before filing?", msg.Content)
-	assert.NotContains(t, msg.Content, "[step")
-	assert.NotContains(t, msg.Content, "67fdbde7")
-	assert.NotContains(t, msg.Content, ".gemini")
-}
-
-func TestDecodeAntigravityStepKeepsBareURLUserPrompt(t *testing.T) {
-	// Captured from an Antigravity CLI SQLite conversation generated by:
-	// agy --prompt "https://example.com/agentsview-bare-url-verification-2-20260615"
-	// The user prompt lives in the observed step_payload model:
-	// top-level field 1 = CortexStepType USER_INPUT (14), with field 19
-	// carrying a prompt submessage whose field 2 is the clean URL text.
-	const prompt = "https://example.com/agentsview-bare-url-verification-2-20260615"
-	promptPayload := encodePB([]pbField{
-		{
-			num:   2,
-			wire:  pbWireBytes,
-			bytes: []byte(prompt),
-		},
-		{
-			num:   3,
-			wire:  pbWireBytes,
-			bytes: append([]byte{'\n', byte(len(prompt))}, []byte(prompt)...),
-		},
-	})
-	payload := encodePB([]pbField{
-		{
-			num:    1,
-			wire:   pbWireVarint,
-			varint: 14,
-		},
-		{
-			num:   19,
-			wire:  pbWireBytes,
-			bytes: promptPayload,
-		},
-	})
-
-	msg, ok := decodeAntigravityStep(0, 0, payload)
-	require.True(t, ok)
-	assert.Equal(t, RoleUser, msg.Role)
-	assert.Equal(t, prompt, msg.Content)
-}
-
-func TestDecodeAntigravityStepKeepsCleanAssistantText(t *testing.T) {
-	payload := encodePB([]pbField{
-		{
-			num: 17, wire: pbWireBytes,
-			bytes: []byte("06b66779-eebe-4869-ba1b-ccf3d42be70b"),
-		},
-		{
-			num: 18, wire: pbWireBytes,
-			bytes: []byte("-3750763034362895579"),
-		},
-		{
-			num: 19, wire: pbWireBytes,
-			bytes: []byte("mYseaoyPDcS6qtsP7c6Z6QE"),
-		},
-		{
-			num: 20, wire: pbWireBytes,
-			bytes: []byte("I will start by listing the directory structure."),
-		},
-		{
-			num: 21, wire: pbWireBytes,
-			bytes: []byte(`{"DirectoryPath":"/tmp/project","toolAction":"Listing workspace files","toolSummary":"List directory contents"}`),
-		},
-		{
-			num: 22, wire: pbWireBytes,
-			bytes: []byte("MODEL_PLACEHOLDER_M20"),
-		},
-		{
-			num: 23, wire: pbWireBytes,
-			bytes: []byte("I will start by listing the directory structure."),
-		},
-	})
-
-	msg, ok := decodeAntigravityStep(1, 15, payload)
-	require.True(t, ok)
-	assert.Equal(t, RoleAssistant, msg.Role)
-	assert.Equal(t, "I will start by listing the directory structure.", msg.Content)
-	assert.NotContains(t, msg.Content, "[step")
-	assert.NotContains(t, msg.Content, "06b66779")
-	assert.NotContains(t, msg.Content, "-3750763034362895579")
-	assert.NotContains(t, msg.Content, "mYseaoyPDcS6qtsP7c6Z6QE")
-	assert.NotContains(t, msg.Content, "toolAction")
-	assert.NotContains(t, msg.Content, "MODEL_PLACEHOLDER")
-}
-
-// TestDecodeAntigravityStepKeepsBareURLAssistantContent verifies that an
-// assistant step whose only displayable content is a bare URL is not
-// dropped: the URL noise filter suppresses such links only when other
-// content (prose or a tool call) carries the step.
-func TestDecodeAntigravityStepKeepsBareURLAssistantContent(t *testing.T) {
-	const url = "https://example.com/release-notes"
-	payload := encodePB([]pbField{
-		{num: 17, wire: pbWireBytes, bytes: []byte(url)},
-	})
-
-	msg, ok := decodeAntigravityStep(0, 15, payload)
-	require.True(t, ok, "URL-only assistant step must survive")
-	assert.Equal(t, RoleAssistant, msg.Role)
-	assert.Equal(t, url, msg.Content)
-}
-
-// TestDecodeAntigravityStepKeepsShortBareURLAssistantContent verifies
-// that a URL-only assistant message shorter than the 20-rune prose
-// collection threshold still survives via the dedicated bare-URL pass.
-func TestDecodeAntigravityStepKeepsShortBareURLAssistantContent(t *testing.T) {
-	const url = "https://go.dev"
-	require.Less(t, len(url), 20, "test must exercise the sub-threshold path")
-	payload := encodePB([]pbField{
-		{num: 17, wire: pbWireBytes, bytes: []byte(url)},
-	})
-
-	msg, ok := decodeAntigravityStep(0, 15, payload)
-	require.True(t, ok, "short URL-only assistant step must survive")
-	assert.Equal(t, RoleAssistant, msg.Role)
-	assert.Equal(t, url, msg.Content)
-}
-
-// TestDecodeAntigravityStepKeepsShortBareURLUserPrompt verifies that a
-// URL-only user prompt shorter than the 20-rune prose collection
-// threshold survives via the dedicated bare-URL pass.
-func TestDecodeAntigravityStepKeepsShortBareURLUserPrompt(t *testing.T) {
-	const url = "https://go.dev"
-	require.Less(t, len(url), 20, "test must exercise the sub-threshold path")
-	payload := encodePB([]pbField{
-		{num: 19, wire: pbWireBytes, bytes: []byte(url)},
-	})
-
-	msg, ok := decodeAntigravityStep(0, 14, payload)
-	require.True(t, ok, "short URL-only user prompt must survive")
-	assert.Equal(t, RoleUser, msg.Role)
-	assert.Equal(t, url, msg.Content)
-}
-
-// TestDecodeAntigravityStepKeepsProseStartingWithURL verifies that
-// assistant prose that merely begins with a link is preserved; only a
-// bare URL token is treated as metadata noise.
-func TestDecodeAntigravityStepKeepsProseStartingWithURL(t *testing.T) {
-	const prose = "https://example.com is the canonical docs site."
-	payload := encodePB([]pbField{
-		{num: 17, wire: pbWireBytes, bytes: []byte(prose)},
-	})
-
-	msg, ok := decodeAntigravityStep(0, 15, payload)
-	require.True(t, ok)
-	assert.Equal(t, RoleAssistant, msg.Role)
-	assert.Equal(t, prose, msg.Content)
-}
-
-// TestDecodeAntigravityStepDropsBareURLAlongsideProse verifies that the
-// URL noise filter still suppresses a bare-URL echo when the step has
-// other displayable prose to carry it.
-func TestDecodeAntigravityStepDropsBareURLAlongsideProse(t *testing.T) {
-	payload := encodePB([]pbField{
-		{num: 17, wire: pbWireBytes, bytes: []byte("https://example.com/fetched")},
-		{num: 18, wire: pbWireBytes, bytes: []byte("Fetched the release notes.")},
-	})
-
-	msg, ok := decodeAntigravityStep(0, 15, payload)
-	require.True(t, ok)
-	assert.Equal(t, RoleAssistant, msg.Role)
-	assert.Equal(t, "Fetched the release notes.", msg.Content)
-	assert.NotContains(t, msg.Content, "https://example.com/fetched")
-}
-
-// TestDecodeAntigravityStepSanitizesNUL verifies that NUL bytes in
-// otherwise-valid content are replaced rather than the string (or
-// the whole message) being dropped: NUL-delimited tool output such
-// as `git ls-files -z` is realistic transcript content, while a NUL
-// that leaks into persisted text breaks `pg push` (SQLSTATE 22021).
-func TestDecodeAntigravityStepSanitizesNUL(t *testing.T) {
-	payload := encodePB([]pbField{
-		{
-			num: 17, wire: pbWireBytes,
-			bytes: []byte("file_a.go\x00file_b.go\x00file_c.go"),
-		},
-	})
-	msg, ok := decodeAntigravityStep(0, 2, payload)
-	require.True(t, ok, "NUL-bearing content must survive, not drop")
-	assert.NotContains(t, msg.Content, "\x00")
-	assert.Equal(t,
-		"file_a.go�file_b.go�file_c.go", msg.Content)
 }
 
 func TestMergeAntigravityDBHistoryMessagesAppendsMissingPrompts(t *testing.T) {
@@ -1578,45 +1402,17 @@ func mustWrite(t *testing.T, p string, b []byte) {
 
 // createAntigravityTestDB writes a minimal antigravity IDE
 // SQLite database with two synthetic steps: a user prompt
-// (step_type=14) and an assistant step (step_type=17).
+// (step_type=14) and a planner response (step_type=15).
 func createAntigravityTestDB(t *testing.T, path string) {
 	t.Helper()
 	db, err := sql.Open("sqlite3", path)
 	require.NoError(t, err, "open")
 	defer db.Close()
 	createAntigravityStepTables(t, db)
-
-	tsEarly := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1779000000},
-	})
-	userPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsEarly},
-		{
-			num:   17,
-			wire:  pbWireBytes,
-			bytes: []byte("user prompt text goes here"),
-		},
-	})
-	tsLate := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1779000100},
-	})
-	asstPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsLate},
-		{
-			num:   17,
-			wire:  pbWireBytes,
-			bytes: []byte("assistant reply content body"),
-		},
-	})
-
-	mustExec(t, db,
-		`INSERT INTO steps (idx, step_type, step_payload) `+
-			`VALUES (?, ?, ?)`,
-		0, 14, userPayload)
-	mustExec(t, db,
-		`INSERT INTO steps (idx, step_type, step_payload) `+
-			`VALUES (?, ?, ?)`,
-		1, 17, asstPayload)
+	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+		0, 14, agTestUserStep(1779000000, "user prompt text goes here"))
+	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+		1, 15, agTestPlannerStep(1779000100, "assistant reply content body", ""))
 }
 
 func createAntigravityShortPromptDB(t *testing.T, path string) {
@@ -1625,38 +1421,10 @@ func createAntigravityShortPromptDB(t *testing.T, path string) {
 	require.NoError(t, err, "open")
 	defer db.Close()
 	createAntigravityStepTables(t, db)
-
-	tsEarly := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1779000000},
-	})
-	userPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsEarly},
-		{
-			num:   17,
-			wire:  pbWireBytes,
-			bytes: []byte("fix lint"),
-		},
-	})
-	tsLate := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1779000100},
-	})
-	asstPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsLate},
-		{
-			num:   17,
-			wire:  pbWireBytes,
-			bytes: []byte("assistant reply content body"),
-		},
-	})
-
-	mustExec(t, db,
-		`INSERT INTO steps (idx, step_type, step_payload) `+
-			`VALUES (?, ?, ?)`,
-		0, 14, userPayload)
-	mustExec(t, db,
-		`INSERT INTO steps (idx, step_type, step_payload) `+
-			`VALUES (?, ?, ?)`,
-		1, 17, asstPayload)
+	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+		0, 14, agTestUserStep(1779000000, "fix lint"))
+	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+		1, 15, agTestPlannerStep(1779000100, "assistant reply content body", ""))
 }
 
 func createAntigravityStepTables(t *testing.T, db *sql.DB) {
@@ -1684,48 +1452,23 @@ func mustExec(
 	require.NoError(t, err, "exec %q", q)
 }
 
-// createAntigravityToolCallDB creates a .db with two steps:
-//   - step_type=14 (user): plain text prompt
-//   - step_type=17 (assistant): payload containing the string "view_file"
-//     embedded as a protobuf string field, simulating a planner response
-//     that invoked the view_file tool.
+// createAntigravityToolCallDB creates a .db where the user asks for a file,
+// the planner calls view_file, and a generic step returns the file.
 func createAntigravityToolCallDB(t *testing.T, path string) {
 	t.Helper()
 	db, err := sql.Open("sqlite3", path)
 	require.NoError(t, err, "open")
 	defer db.Close()
 	createAntigravityStepTables(t, db)
-
-	tsEarly := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1779000000},
-	})
-	userPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsEarly},
-		{num: 17, wire: pbWireBytes, bytes: []byte("please check the file")},
-	})
-
-	tsLate := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1779000100},
-	})
-	// Embed "view_file" as a string field inside a nested message
-	// that also contains a UUID-like tool-use ID. This mirrors the
-	// protobuf shape observed in real Antigravity .db step payloads.
-	toolCallNested := encodePB([]pbField{
-		{num: 3, wire: pbWireBytes, bytes: []byte("view_file")},
-		{num: 4, wire: pbWireBytes, bytes: []byte("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")},
-	})
-	asstPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsLate},
-		{num: 17, wire: pbWireBytes, bytes: []byte("I will read the file for you")},
-		{num: 8, wire: pbWireBytes, bytes: toolCallNested},
-	})
-
-	mustExec(t, db,
-		`INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
-		0, 14, userPayload)
-	mustExec(t, db,
-		`INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
-		1, 17, asstPayload)
+	call := agTestToolCall{
+		id: "call_view", name: "view_file", args: `{"AbsolutePath":"/w/main.go"}`,
+	}
+	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+		0, 14, agTestUserStep(1779000000, "please check the file"))
+	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+		1, 15, agTestPlannerStep(1779000100, "I will read the file for you", "", call))
+	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+		2, 132, agTestToolStep(1779000101, call, "package main"))
 }
 
 // TestDecodeAntigravityStepToolCall is the tracer bullet: parsing a .db
@@ -1762,129 +1505,6 @@ func TestDecodeAntigravityStepToolCall(t *testing.T) {
 // silence unused warning on time import in case the file is
 // trimmed in the future.
 var _ = time.Time{}
-
-// TestDecodeAntigravityStepUserNoToolCalls asserts that a user step
-// (step_type=14) whose payload happens to contain a known tool name string
-// does NOT produce any ToolCall entries - tool calls only belong on assistant
-// messages.
-func TestDecodeAntigravityStepUserNoToolCalls(t *testing.T) {
-	root := t.TempDir()
-	id := "bbbb2222-cccc-dddd-eeee-ffffffffffff"
-	mustMkdir(t, filepath.Join(root, "conversations"))
-
-	dbPath := filepath.Join(root, "conversations", id+".db")
-
-	// Build a .db where the USER step payload contains "view_file".
-	db, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err)
-	defer db.Close()
-	createAntigravityStepTables(t, db)
-
-	ts := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: 1779000000}})
-	// User step (step_type=14) whose payload includes a tool name string.
-	userPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: ts},
-		{num: 17, wire: pbWireBytes, bytes: []byte("please use view_file on that path")},
-	})
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
-		0, 14, userPayload)
-
-	sess, msgs, _, err := parseAntigravityTestSession(t, dbPath, "/tmp/proj", "m")
-	require.NoError(t, err)
-	require.NotNil(t, sess)
-
-	require.Len(t, msgs, 1)
-	assert.Equal(t, RoleUser, msgs[0].Role)
-	assert.False(t, msgs[0].HasToolUse, "user step should not have HasToolUse=true")
-	assert.Empty(t, msgs[0].ToolCalls, "user step should have no ToolCalls")
-}
-
-// TestDecodeAntigravityStepNoFalsePositives asserts that an assistant step
-// whose payload contains only plain prose (no known tool name strings)
-// produces no ToolCall entries and HasToolUse=false.
-func TestDecodeAntigravityStepNoFalsePositives(t *testing.T) {
-	root := t.TempDir()
-	id := "cccc3333-dddd-eeee-ffff-000000000000"
-	mustMkdir(t, filepath.Join(root, "conversations"))
-
-	dbPath := filepath.Join(root, "conversations", id+".db")
-	db, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err)
-	defer db.Close()
-	createAntigravityStepTables(t, db)
-
-	ts := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: 1779000000}})
-	// Assistant step with no known tool names - just prose.
-	asstPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: ts},
-		{num: 17, wire: pbWireBytes, bytes: []byte("Here is my analysis of the codebase and recommendations for improvement.")},
-	})
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
-		0, 17, asstPayload)
-
-	sess, msgs, _, err := parseAntigravityTestSession(t, dbPath, "/tmp/proj", "m")
-	require.NoError(t, err)
-	require.NotNil(t, sess)
-
-	require.Len(t, msgs, 1)
-	assert.Equal(t, RoleAssistant, msgs[0].Role)
-	assert.False(t, msgs[0].HasToolUse, "plain-prose step should not have HasToolUse=true")
-	assert.Empty(t, msgs[0].ToolCalls, "plain-prose step should have no ToolCalls")
-}
-
-// TestDecodeAntigravityStepMultipleToolCalls asserts that an assistant step
-// whose payload contains two distinct known tool names produces two ToolCall
-// entries with the correct names and categories.
-func TestDecodeAntigravityStepMultipleToolCalls(t *testing.T) {
-	root := t.TempDir()
-	id := "dddd4444-eeee-ffff-0000-111111111111"
-	mustMkdir(t, filepath.Join(root, "conversations"))
-
-	dbPath := filepath.Join(root, "conversations", id+".db")
-	db, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err)
-	defer db.Close()
-	createAntigravityStepTables(t, db)
-
-	ts := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: 1779000000}})
-	// Two tool call nested messages in the same assistant step.
-	tc1 := encodePB([]pbField{
-		{num: 3, wire: pbWireBytes, bytes: []byte("view_file")},
-		{num: 4, wire: pbWireBytes, bytes: []byte("11111111-2222-3333-4444-555555555555")},
-	})
-	tc2 := encodePB([]pbField{
-		{num: 3, wire: pbWireBytes, bytes: []byte("run_command")},
-		{num: 4, wire: pbWireBytes, bytes: []byte("66666666-7777-8888-9999-aaaaaaaaaaaa")},
-	})
-	asstPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: ts},
-		{num: 17, wire: pbWireBytes, bytes: []byte("reading file and running command")},
-		{num: 8, wire: pbWireBytes, bytes: tc1},
-		{num: 9, wire: pbWireBytes, bytes: tc2},
-	})
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
-		0, 17, asstPayload)
-
-	sess, msgs, _, err := parseAntigravityTestSession(t, dbPath, "/tmp/proj", "m")
-	require.NoError(t, err)
-	require.NotNil(t, sess)
-
-	require.Len(t, msgs, 1)
-	assert.True(t, msgs[0].HasToolUse)
-	require.Len(t, msgs[0].ToolCalls, 2, "expected two tool calls")
-
-	toolNames := []string{msgs[0].ToolCalls[0].ToolName, msgs[0].ToolCalls[1].ToolName}
-	assert.ElementsMatch(t, []string{"view_file", "run_command"}, toolNames)
-
-	for _, tc := range msgs[0].ToolCalls {
-		switch tc.ToolName {
-		case "view_file":
-			assert.Equal(t, "Read", tc.Category)
-		case "run_command":
-			assert.Equal(t, "Bash", tc.Category)
-		}
-	}
-}
 
 func TestAntigravityCLITrajectoryParse(t *testing.T) {
 	root := t.TempDir()
@@ -2264,7 +1884,7 @@ func writeAntigravityTestSidecarWithGenMetadata(
 	return p
 }
 
-func TestAntigravityCLIDBPrefersSidecarWithEqualCoverage(t *testing.T) {
+func TestAntigravityCLIDBWinsWithCoveringSidecar(t *testing.T) {
 	root := t.TempDir()
 	id := "66666666-7777-8888-9999-aaaaaaaaaaaa"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -2272,9 +1892,6 @@ func TestAntigravityCLIDBPrefersSidecarWithEqualCoverage(t *testing.T) {
 	dbPath := filepath.Join(root, "conversations", id+".db")
 	createAntigravityTestDB(t, dbPath) // 2 raw steps
 	writeAntigravityTestSidecar(t, root, id, 2)
-	mustWrite(t, filepath.Join(root, "history.jsonl"),
-		[]byte(`{"display":"history prompt","timestamp":1779000000000,`+
-			`"workspace":"/tmp/db-proj","conversationId":"`+id+`"}`))
 
 	sess, msgs, _, status, err := parseAntigravityCLITestSessionWithStatus(t,
 		dbPath, "", "test-machine",
@@ -2282,17 +1899,11 @@ func TestAntigravityCLIDBPrefersSidecarWithEqualCoverage(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, status.NeedsRetry)
 
-	// Sidecar messages win: structured tool call, thinking, and the
-	// sidecar's own user prompt (no history.jsonl merge).
 	require.Len(t, msgs, 2)
-	assert.Equal(t, RoleUser, msgs[0].Role)
-	assert.Equal(t, "sidecar prompt", msgs[0].Content)
-	assert.Equal(t, RoleAssistant, msgs[1].Role)
-	assert.Equal(t, "sidecar assistant reply", msgs[1].Content)
-	assert.True(t, msgs[1].HasThinking)
-	require.Len(t, msgs[1].ToolCalls, 1)
-	assert.Equal(t, "tc-1", msgs[1].ToolCalls[0].ToolUseID)
-	assert.Equal(t, "sidecar prompt", sess.FirstMessage)
+	assert.Equal(t, "user prompt text goes here", msgs[0].Content)
+	assert.Equal(t, "assistant reply content body", msgs[1].Content)
+	assert.Equal(t, msgs[0].Content, sess.FirstMessage)
+	assert.Equal(t, TranscriptFidelityFull, sess.TranscriptFidelity)
 }
 
 func TestAntigravityCLIDBKeepsDBDecodeWhenSidecarLags(t *testing.T) {
@@ -2314,9 +1925,10 @@ func TestAntigravityCLIDBKeepsDBDecodeWhenSidecarLags(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.False(t, status.NeedsRetry)
-	require.Len(t, msgs, 2)
-	assert.Equal(t, "history prompt", msgs[0].Content, "history merge applies")
-	assert.Contains(t, msgs[1].Content, "assistant reply content body")
+	require.Len(t, msgs, 3)
+	assert.Equal(t, "user prompt text goes here", msgs[0].Content)
+	assert.Equal(t, "history prompt", msgs[1].Content, "history merge applies")
+	assert.Contains(t, msgs[2].Content, "assistant reply content body")
 }
 
 func TestAntigravityCLIDBSidecarUsedWhenDBDecodeEmpty(t *testing.T) {
@@ -2397,7 +2009,7 @@ func TestAntigravityCLIPBUsesSidecarDespiteOlderMtime(t *testing.T) {
 }
 
 // createAntigravityUndecodableDB writes a .db whose steps rows carry
-// payloads the heuristic decoder cannot turn into displayable messages.
+// payloads the decoder cannot turn into displayable messages.
 func createAntigravityUndecodableDB(t *testing.T, path string, rows int) {
 	t.Helper()
 	db, err := sql.Open("sqlite3", path)
@@ -2452,60 +2064,6 @@ func TestAntigravityCLIDBCoveringSidecarRescuesUndecodableRows(t *testing.T) {
 	require.Len(t, msgs[1].ToolCalls, 1)
 }
 
-func TestAntigravityCLISidecarWinsKeepsTokenUsage(t *testing.T) {
-	root := t.TempDir()
-	id := "dddddddd-eeee-ffff-0000-111111111111"
-	mustMkdir(t, filepath.Join(root, "conversations"))
-
-	dbPath := filepath.Join(root, "conversations", id+".db")
-	db, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err)
-	createAntigravityStepTables(t, db)
-	mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
-
-	tsEarly := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: 1779000000}})
-	userPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsEarly},
-		{num: 17, wire: pbWireBytes, bytes: []byte("user question text goes here and is long")},
-	})
-	tsLate := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: 1779000100}})
-	asstPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsLate},
-		{num: 17, wire: pbWireBytes, bytes: []byte("assistant response body goes here and is long")},
-	})
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, userPayload)
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 17, ?)`, asstPayload)
-
-	genData := createAntigravityMockGenMetadata(t, 2400, 180, 0, "Test Gemini 3.5")
-	mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genData, len(genData))
-	require.NoError(t, db.Close())
-
-	// Sidecar covers both raw steps, so its transcript wins over the
-	// DB decode. This sidecar has no generatorMetadata, so the selected
-	// messages carry no token fields and usage flows only from the DB
-	// gen_metadata events.
-	writeAntigravityTestSidecar(t, root, id, 2)
-
-	sess, msgs, usageEvents, status, err := parseAntigravityCLITestSessionWithStatus(t,
-		dbPath, "", "test-machine",
-	)
-	require.NoError(t, err)
-	assert.False(t, status.NeedsRetry)
-	require.NotEmpty(t, msgs)
-	assert.Equal(t, "sidecar prompt", msgs[0].Content, "sidecar transcript should win")
-
-	require.Len(t, usageEvents, 1)
-	assert.Equal(t, 2400, usageEvents[0].InputTokens)
-	assert.Equal(t, 180, usageEvents[0].OutputTokens)
-
-	// Session totals must come from gen_metadata usage even though
-	// the sidecar transcript has no per-message token metadata.
-	assert.Equal(t, 180, sess.TotalOutputTokens)
-	assert.Equal(t, 2400, sess.PeakContextTokens)
-	assert.True(t, sess.HasTotalOutputTokens)
-	assert.True(t, sess.HasPeakContextTokens)
-}
-
 func TestAntigravityCLISidecarRescueKeepsGenMetadataUsage(t *testing.T) {
 	root := t.TempDir()
 	id := "eeeeeeee-ffff-0000-1111-222222222222"
@@ -2516,7 +2074,7 @@ func TestAntigravityCLISidecarRescueKeepsGenMetadataUsage(t *testing.T) {
 	require.NoError(t, err)
 	createAntigravityStepTables(t, db)
 	mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
-	// Two raw steps the heuristic cannot decode.
+	// Both step payloads are malformed.
 	for i := range 2 {
 		mustExec(t, db,
 			`INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
@@ -2545,6 +2103,8 @@ func TestAntigravityCLISidecarRescueKeepsGenMetadataUsage(t *testing.T) {
 	assert.Equal(t, 0, usageEvents[0].ReasoningTokens, "reasoning not available in gen_metadata")
 	assert.Equal(t, 180, sess.TotalOutputTokens)
 	assert.Equal(t, 2400, sess.PeakContextTokens)
+	assert.True(t, sess.HasTotalOutputTokens)
+	assert.True(t, sess.HasPeakContextTokens)
 }
 
 func TestAntigravityCLIPBSidecarEmitsUsageEvents(t *testing.T) {
@@ -2652,23 +2212,10 @@ func TestAntigravityCLIDBGenMetadataWinsOverSidecarUsage(t *testing.T) {
 	mustMkdir(t, filepath.Join(root, "conversations"))
 
 	dbPath := filepath.Join(root, "conversations", id+".db")
+	createAntigravityUndecodableDB(t, dbPath, 2)
 	db, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
-	createAntigravityStepTables(t, db)
 	mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
-
-	tsEarly := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: 1779000000}})
-	userPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsEarly},
-		{num: 17, wire: pbWireBytes, bytes: []byte("user question text goes here and is long")},
-	})
-	tsLate := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: 1779000100}})
-	asstPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsLate},
-		{num: 17, wire: pbWireBytes, bytes: []byte("assistant response body goes here and is long")},
-	})
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, userPayload)
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 17, ?)`, asstPayload)
 
 	genData := createAntigravityMockGenMetadata(t, 2400, 180, 0, "Test Gemini 3.5")
 	mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genData, len(genData))
@@ -2748,7 +2295,7 @@ func TestAntigravityCLIDBWithoutGenMetadataGetsSidecarUsage(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, status.NeedsRetry)
 	require.NotEmpty(t, msgs)
-	assert.Equal(t, "sidecar prompt", msgs[0].Content)
+	assert.Equal(t, "user prompt text goes here", msgs[0].Content)
 
 	// No gen_metadata table: sidecar generatorMetadata fills the gap.
 	require.Len(t, usageEvents, 1)
@@ -2794,7 +2341,7 @@ func TestAntigravityCLISidecarModelUsesCoveringExecutorEffort(t *testing.T) {
 			mustMkdir(t, filepath.Join(root, "conversations"))
 
 			dbPath := filepath.Join(root, "conversations", id+".db")
-			createAntigravityTestDB(t, dbPath)
+			createAntigravityUndecodableDB(t, dbPath, 2)
 			db, err := sql.Open("sqlite3", dbPath)
 			require.NoError(t, err)
 			mustExec(t, db, `CREATE TABLE executor_metadata (
@@ -3102,19 +2649,11 @@ func TestAntigravityTokenUsage(t *testing.T) {
 	mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 
 	// Create user prompt step (idx=0) and assistant reply step (idx=1)
-	tsEarly := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: 1779000000}})
-	userPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsEarly},
-		{num: 17, wire: pbWireBytes, bytes: []byte("user question text goes here and is long")},
-	})
-	tsLate := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: 1779000100}})
-	asstPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsLate},
-		{num: 17, wire: pbWireBytes, bytes: []byte("assistant response body goes here and is long")},
-	})
+	userPayload := agTestUserStep(1779000000, "user question text goes here and is long")
+	asstPayload := agTestPlannerStep(1779000100, "assistant response body goes here and is long", "")
 
 	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, userPayload)
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 17, ?)`, asstPayload)
+	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, ?)`, asstPayload)
 
 	// Create gen_metadata entry for the assistant step (idx=1)
 	genData := createAntigravityMockGenMetadata(t, 2400, 180, 0, "Test Gemini 3.5")
@@ -3240,35 +2779,12 @@ func TestAntigravityCLIGenerationMetadataMapsToPlannerStepAndExecutorModel(t *te
 			mustExec(t, db, `CREATE TABLE executor_metadata (
 				idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 
-			tsEarly := encodePB([]pbField{{
-				num: 1, wire: pbWireVarint, varint: 1779000000,
-			}})
-			userPayload := encodePB([]pbField{
-				{num: 5, wire: pbWireBytes, bytes: tsEarly},
-				{
-					num:   17,
-					wire:  pbWireBytes,
-					bytes: []byte("user question text goes here and is long"),
-				},
-			})
-			tsLate := encodePB([]pbField{{
-				num: 1, wire: pbWireVarint, varint: 1779000100,
-			}})
-			plannerPayload := encodePB([]pbField{
-				{num: 1, wire: pbWireVarint, varint: 15},
-				{num: 5, wire: pbWireBytes, bytes: tsLate},
-				{
-					num:   17,
-					wire:  pbWireBytes,
-					bytes: []byte("assistant response body goes here and is long"),
-				},
-			})
 			mustExec(t, db,
 				`INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`,
-				userPayload)
+				agTestUserStep(1779000000, "user question text goes here and is long"))
 			mustExec(t, db,
-				`INSERT INTO steps (idx, step_type, step_payload) VALUES (3, 132, ?)`,
-				plannerPayload)
+				`INSERT INTO steps (idx, step_type, step_payload) VALUES (3, 15, ?)`,
+				agTestPlannerStep(1779000100, "assistant response body goes here and is long", ""))
 
 			genData := createAntigravityMockGenMetadataForSteps(
 				t, 2400, 180, 0, tt.generationModel, tt.modelField, 3,
@@ -3484,18 +3000,10 @@ func TestAntigravityTokenUsageCachedTokens(t *testing.T) {
 	createAntigravityStepTables(t, db)
 	mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 
-	tsEarly := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: 1779000000}})
-	userPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsEarly},
-		{num: 17, wire: pbWireBytes, bytes: []byte("user question text goes here and is long")},
-	})
-	tsLate := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: 1779000100}})
-	asstPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsLate},
-		{num: 17, wire: pbWireBytes, bytes: []byte("assistant response body goes here and is long")},
-	})
+	userPayload := agTestUserStep(1779000000, "user question text goes here and is long")
+	asstPayload := agTestPlannerStep(1779000100, "assistant response body goes here and is long", "")
 	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, userPayload)
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 17, ?)`, asstPayload)
+	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, ?)`, asstPayload)
 
 	// uncachedInput=2200, totalOutput=180, cacheRead=200
 	genData := createAntigravityMockGenMetadata(t, 2200, 180, 200, "Test Gemini 3.5")
@@ -3544,18 +3052,10 @@ func TestAntigravityTokenUsageCachedTokensAllInputs(t *testing.T) {
 	createAntigravityStepTables(t, db)
 	mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 
-	tsEarly := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: 1779000000}})
-	userPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsEarly},
-		{num: 17, wire: pbWireBytes, bytes: []byte("user question text goes here and is long")},
-	})
-	tsLate := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: 1779000100}})
-	asstPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsLate},
-		{num: 17, wire: pbWireBytes, bytes: []byte("assistant response body goes here and is long")},
-	})
+	userPayload := agTestUserStep(1779000000, "user question text goes here and is long")
+	asstPayload := agTestPlannerStep(1779000100, "assistant response body goes here and is long", "")
 	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, userPayload)
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 17, ?)`, asstPayload)
+	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, ?)`, asstPayload)
 
 	// uncachedInput=50, totalOutput=100, cacheRead=200
 	// Nearly all input tokens served from cache (50 uncached out of 250 total context).
@@ -3586,7 +3086,7 @@ func TestAntigravityTokenUsageCachedTokensAllInputs(t *testing.T) {
 
 // TestAntigravityTokenUsageMixedDecode covers a session where one
 // gen_metadata row belongs to a decoded step and another to a step the
-// heuristic cannot render. Session totals must include both, not just
+// decoder cannot render. Session totals must include both, not just
 // the tokens reachable through decoded messages.
 func TestAntigravityTokenUsageMixedDecode(t *testing.T) {
 	root := t.TempDir()
@@ -3600,18 +3100,10 @@ func TestAntigravityTokenUsageMixedDecode(t *testing.T) {
 	createAntigravityStepTables(t, db)
 	mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 
-	tsEarly := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: 1779000000}})
-	userPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsEarly},
-		{num: 17, wire: pbWireBytes, bytes: []byte("user question text goes here and is long")},
-	})
-	tsLate := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: 1779000100}})
-	asstPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsLate},
-		{num: 17, wire: pbWireBytes, bytes: []byte("assistant response body goes here and is long")},
-	})
+	userPayload := agTestUserStep(1779000000, "user question text goes here and is long")
+	asstPayload := agTestPlannerStep(1779000100, "assistant response body goes here and is long", "")
 	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, userPayload)
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 17, ?)`, asstPayload)
+	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, ?)`, asstPayload)
 	// Undecodable step with its own gen_metadata usage.
 	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (2, 99, ?)`, []byte{0xff, 0xff, 0xff})
 
@@ -3645,12 +3137,8 @@ func TestAntigravityCLITokenUsageMixedDecode(t *testing.T) {
 	createAntigravityStepTables(t, db)
 	mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 
-	tsLate := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: 1779000100}})
-	asstPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsLate},
-		{num: 17, wire: pbWireBytes, bytes: []byte("assistant response body goes here and is long")},
-	})
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 17, ?)`, asstPayload)
+	asstPayload := agTestPlannerStep(1779000100, "assistant response body goes here and is long", "")
+	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 15, ?)`, asstPayload)
 	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 99, ?)`, []byte{0xff, 0xff, 0xff})
 
 	genDecoded := createAntigravityMockGenMetadata(t, 2400, 180, 0, "Test Gemini 3.5")
@@ -3746,13 +3234,9 @@ func undecodableAntigravityGenMetadata() []byte {
 func TestAntigravityGenMetadataWithoutUsageFlag(t *testing.T) {
 	decodableStep := func(t *testing.T, db *sql.DB) {
 		t.Helper()
-		ts := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: 1779000100}})
-		asstPayload := encodePB([]pbField{
-			{num: 5, wire: pbWireBytes, bytes: ts},
-			{num: 17, wire: pbWireBytes, bytes: []byte("assistant response body goes here and is long")},
-		})
+		asstPayload := agTestPlannerStep(1779000100, "assistant response body goes here and is long", "")
 		mustExec(t, db,
-			`INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 17, ?)`,
+			`INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 15, ?)`,
 			asstPayload)
 	}
 	tests := []struct {
@@ -3935,19 +3419,11 @@ func TestAntigravityTokenUsageDynamicField(t *testing.T) {
 	mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 
 	// Create user prompt step (idx=0) and assistant reply step (idx=1)
-	tsEarly := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: 1779000000}})
-	userPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsEarly},
-		{num: 17, wire: pbWireBytes, bytes: []byte("user question text goes here and is long")},
-	})
-	tsLate := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: 1779000100}})
-	asstPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsLate},
-		{num: 17, wire: pbWireBytes, bytes: []byte("assistant response body goes here")},
-	})
+	userPayload := agTestUserStep(1779000000, "user question text goes here and is long")
+	asstPayload := agTestPlannerStep(1779000100, "assistant response body goes here", "")
 
 	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, userPayload)
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 17, ?)`, asstPayload)
+	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, ?)`, asstPayload)
 
 	// Create gen_metadata entry with a dynamic model field number: 1187 (for MODEL_PLACEHOLDER_M187)
 	genData := createAntigravityMockGenMetadataWithField(t, 1187, 5000, 400, 0, "Test Gemini 3.5 Flash")
@@ -4377,213 +3853,13 @@ func TestExtractTokenUsageLargeValueFalsePositive(t *testing.T) {
 	assert.Equal(t, 38885, block.CacheRead, "cache-read tokens")
 }
 
-func TestAntigravityAdjacentToolCalls(t *testing.T) {
-	// A flat sequence of strings simulating two consecutive tool calls, e.g. run_command.
-	// The new logic should prefer the following UUID and not deduplicate distinct calls.
-	fields := []agProtoField{
-		{Number: 1, Wire: pbWireBytes, Bytes: []byte("run_command")},
-		{Number: 1, Wire: pbWireBytes, Bytes: []byte("11111111-1111-1111-1111-111111111111")},
-		{Number: 1, Wire: pbWireBytes, Bytes: []byte(`{"command": "ls"}`)},
-		{Number: 1, Wire: pbWireBytes, Bytes: []byte("run_command")},
-		{Number: 1, Wire: pbWireBytes, Bytes: []byte("22222222-2222-2222-2222-222222222222")},
-		{Number: 1, Wire: pbWireBytes, Bytes: []byte(`{"command": "pwd"}`)},
-	}
-
-	calls := extractAntigravityToolCalls(0, fields)
-
-	require.Len(t, calls, 2)
-	assert.Equal(t, "run_command", calls[0].ToolName)
-	assert.Equal(t, "Bash", calls[0].Category)
-	assert.Equal(t, "11111111-1111-1111-1111-111111111111", calls[0].ToolUseID)
-	assert.Equal(t, `{"command": "ls"}`, calls[0].InputJSON)
-
-	assert.Equal(t, "run_command", calls[1].ToolName)
-	assert.Equal(t, "Bash", calls[1].Category)
-	assert.Equal(t, "22222222-2222-2222-2222-222222222222", calls[1].ToolUseID)
-	assert.Equal(t, `{"command": "pwd"}`, calls[1].InputJSON)
-}
-
-func TestAntigravityAdjacentToolCallsNoUUIDs(t *testing.T) {
-	// Two identical tool names with no adjacent UUIDs or JSON.
-	// Both must be emitted as separate calls with synthetic IDs.
-	fields := []agProtoField{
-		{Number: 1, Wire: pbWireBytes, Bytes: []byte("run_command")},
-		{Number: 1, Wire: pbWireBytes, Bytes: []byte("run_command")},
-	}
-
-	calls := extractAntigravityToolCalls(0, fields)
-
-	require.Len(t, calls, 2)
-	assert.Equal(t, "run_command", calls[0].ToolName)
-	assert.Equal(t, "run_command", calls[1].ToolName)
-	// Synthetic IDs should differ because they encode the string index.
-	assert.NotEqual(t, calls[0].ToolUseID, calls[1].ToolUseID)
-	assert.Contains(t, calls[0].ToolUseID, "ag-step-")
-	assert.Contains(t, calls[1].ToolUseID, "ag-step-")
-}
-
-func TestAntigravityToolCallUUIDBackwardFallback(t *testing.T) {
-	// UUID appears before the tool name (e.g. tool at end of string list).
-	// The backward scan offsets (-1, -2) should still pick it up.
-	fields := []agProtoField{
-		{Number: 1, Wire: pbWireBytes, Bytes: []byte("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")},
-		{Number: 1, Wire: pbWireBytes, Bytes: []byte("view_file")},
-	}
-
-	calls := extractAntigravityToolCalls(0, fields)
-
-	require.Len(t, calls, 1)
-	assert.Equal(t, "view_file", calls[0].ToolName)
-	assert.Equal(t, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", calls[0].ToolUseID)
-}
-
-// TestAntigravityToolCallsRejectsGenericStrings verifies that standalone
-// generic strings like "read", "write", "message", "process" that happen
-// to match the global taxonomy but are NOT known Antigravity tool names
-// are not fabricated into tool calls without corroborating evidence.
-func TestAntigravityToolCallsRejectsGenericStrings(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name    string
-		fields  []agProtoField
-		wantLen int
-	}{
-		{
-			name: "standalone read with no evidence",
-			fields: []agProtoField{
-				{Number: 1, Wire: pbWireBytes, Bytes: []byte("read")},
-			},
-			wantLen: 0,
-		},
-		{
-			name: "standalone write with no evidence",
-			fields: []agProtoField{
-				{Number: 1, Wire: pbWireBytes, Bytes: []byte("write")},
-			},
-			wantLen: 0,
-		},
-		{
-			name: "standalone message with no evidence",
-			fields: []agProtoField{
-				{Number: 1, Wire: pbWireBytes, Bytes: []byte("message")},
-			},
-			wantLen: 0,
-		},
-		{
-			name: "standalone process with no evidence",
-			fields: []agProtoField{
-				{Number: 1, Wire: pbWireBytes, Bytes: []byte("process")},
-			},
-			wantLen: 0,
-		},
-		{
-			name: "string containing subagent is not a tool name",
-			fields: []agProtoField{
-				{Number: 1, Wire: pbWireBytes, Bytes: []byte("some_subagent_thing")},
-			},
-			wantLen: 0,
-		},
-		{
-			name: "read with adjacent UUID is rejected",
-			fields: []agProtoField{
-				{Number: 1, Wire: pbWireBytes, Bytes: []byte("read")},
-				{Number: 2, Wire: pbWireBytes, Bytes: []byte("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")},
-			},
-			wantLen: 0,
-		},
-		{
-			name: "read with adjacent JSON input is rejected",
-			fields: []agProtoField{
-				{Number: 1, Wire: pbWireBytes, Bytes: []byte("read")},
-				{Number: 2, Wire: pbWireBytes, Bytes: []byte(`{"path": "/tmp/x"}`)},
-			},
-			wantLen: 0,
-		},
-		{
-			name: "known Antigravity tool view_file always accepted",
-			fields: []agProtoField{
-				{Number: 1, Wire: pbWireBytes, Bytes: []byte("view_file")},
-			},
-			wantLen: 1,
-		},
-		{
-			name: "known Antigravity tool invoke_subagent always accepted",
-			fields: []agProtoField{
-				{Number: 1, Wire: pbWireBytes, Bytes: []byte("invoke_subagent")},
-			},
-			wantLen: 1,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			calls := extractAntigravityToolCalls(0, tc.fields)
-			assert.Len(t, calls, tc.wantLen)
-		})
-	}
-}
-
-func TestAntigravityAdjacentToolCallsIntervening(t *testing.T) {
-	// Tool call N has no UUID. Tool call N+1 has a UUID.
-	// Call N should not steal Call N+1's UUID or JSON input across the intervening tool name.
-	fields := []agProtoField{
-		{Number: 1, Wire: pbWireBytes, Bytes: []byte("run_command")},
-		{Number: 2, Wire: pbWireBytes, Bytes: []byte("run_command")},
-		{Number: 3, Wire: pbWireBytes, Bytes: []byte("11111111-1111-1111-1111-111111111111")},
-		{Number: 4, Wire: pbWireBytes, Bytes: []byte(`{"command": "pwd"}`)},
-	}
-
-	calls := extractAntigravityToolCalls(0, fields)
-	require.Len(t, calls, 2)
-
-	// First call should have synthetic ID and NO JSON input (it is blocked by the second tool name)
-	assert.Equal(t, "run_command", calls[0].ToolName)
-	assert.Contains(t, calls[0].ToolUseID, "ag-step-")
-	assert.Empty(t, calls[0].InputJSON)
-
-	// Second call should have the UUID and JSON input
-	assert.Equal(t, "run_command", calls[1].ToolName)
-	assert.Equal(t, "11111111-1111-1111-1111-111111111111", calls[1].ToolUseID)
-	assert.Equal(t, `{"command": "pwd"}`, calls[1].InputJSON)
-}
-
-// TestDecodeAntigravityStepToolOnlyAssistantStep verifies that an
-// assistant step containing only tool calls (no displayable prose)
-// is still emitted as a ParsedMessage with HasToolUse=true rather
-// than being silently dropped.
-func TestDecodeAntigravityStepToolOnlyAssistantStep(t *testing.T) {
-	// An assistant step (stepType=15) with only a tool name and a UUID.
-	// agProtoCollectStrings with minLen=20 would miss the short strings,
-	// and the UUID would be filtered by cleanAntigravityStepStrings,
-	// leaving no displayable content. Previously this caused the step
-	// to be dropped entirely; now it should still be emitted with the
-	// tool call intact.
-	inner := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1779326586},
-	})
-	payload := encodePB([]pbField{
-		{num: 17, wire: pbWireBytes, bytes: []byte("view_file")},
-		{num: 18, wire: pbWireBytes, bytes: []byte("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")},
-		{num: 5, wire: pbWireBytes, bytes: inner},
-	})
-
-	msg, ok := decodeAntigravityStep(0, 15, payload)
-	require.True(t, ok, "tool-only assistant step should not be dropped")
-	assert.Equal(t, RoleAssistant, msg.Role)
-	assert.True(t, msg.HasToolUse, "HasToolUse should be true")
-	require.Len(t, msg.ToolCalls, 1)
-	assert.Equal(t, "view_file", msg.ToolCalls[0].ToolName)
-}
-
 func TestAntigravityCLITranscriptFidelity(t *testing.T) {
 	t.Run("covering sidecar is full", func(t *testing.T) {
 		root := t.TempDir()
 		id := "11111111-2222-3333-4444-555555555555"
 		mustMkdir(t, filepath.Join(root, "conversations"))
 		dbPath := filepath.Join(root, "conversations", id+".db")
-		createAntigravityTestDB(t, dbPath) // 2 raw steps
+		createAntigravityUndecodableDB(t, dbPath, 2)
 		writeAntigravityTestSidecar(t, root, id, 2)
 
 		sess, _, _, status, err := parseAntigravityCLITestSessionWithStatus(
@@ -4594,7 +3870,7 @@ func TestAntigravityCLITranscriptFidelity(t *testing.T) {
 		assert.Equal(t, TranscriptFidelityFull, sess.TranscriptFidelity)
 	})
 
-	t.Run("heuristic db decode (no covering sidecar) is summary", func(t *testing.T) {
+	t.Run("decoded db with lagging sidecar is full", func(t *testing.T) {
 		root := t.TempDir()
 		id := "22222222-3333-4444-5555-666666666666"
 		mustMkdir(t, filepath.Join(root, "conversations"))
@@ -4610,7 +3886,7 @@ func TestAntigravityCLITranscriptFidelity(t *testing.T) {
 		)
 		require.NoError(t, err)
 		assert.False(t, status.NeedsRetry)
-		assert.Equal(t, TranscriptFidelitySummary, sess.TranscriptFidelity)
+		assert.Equal(t, TranscriptFidelityFull, sess.TranscriptFidelity)
 	})
 
 	t.Run("partial sidecar over undecodable db is summary", func(t *testing.T) {
@@ -4660,14 +3936,9 @@ func TestAntigravityCLITranscriptFidelity(t *testing.T) {
 
 // ---- IDE trajectory sidecar (agy-reader) ----------------------
 //
-// The IDE parser mirrors the CLI sidecar-wins path: when a
-// conversations/<uuid>.trajectory.json sidecar covers the raw .db step
-// count it replaces the heuristic decode and marks the transcript full;
-// otherwise the heuristic decode stands exactly as before. These tests
-// reuse the CLI sidecar fixtures (writeAntigravityTestSidecar) since the
-// sidecar format and on-disk location are identical.
+// A covering sidecar supplies the transcript when SQLite yields no messages.
 
-func TestAntigravityIDEPrefersSidecarWithCoverage(t *testing.T) {
+func TestAntigravityIDEDBWinsWithCoveringSidecar(t *testing.T) {
 	root := t.TempDir()
 	id := "1a1a1a1a-2b2b-3c3c-4d4d-5e5e5e5e5e5e"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -4679,20 +3950,14 @@ func TestAntigravityIDEPrefersSidecarWithCoverage(t *testing.T) {
 	sess, msgs, _, err := parseAntigravityTestSession(t, dbPath, "", "test-machine")
 	require.NoError(t, err)
 
-	// Structured sidecar transcript wins over the heuristic decode.
 	require.Len(t, msgs, 2)
-	assert.Equal(t, RoleUser, msgs[0].Role)
-	assert.Equal(t, "sidecar prompt", msgs[0].Content)
-	assert.Equal(t, RoleAssistant, msgs[1].Role)
-	assert.Equal(t, "sidecar assistant reply", msgs[1].Content)
-	assert.True(t, msgs[1].HasThinking)
-	require.Len(t, msgs[1].ToolCalls, 1)
-	assert.Equal(t, "tc-1", msgs[1].ToolCalls[0].ToolUseID)
-	assert.Equal(t, "sidecar prompt", sess.FirstMessage)
-	assert.Equal(t, TranscriptFidelityFull, sess.TranscriptFidelity)
+	assert.Equal(t, "user prompt text goes here", msgs[0].Content)
+	assert.Equal(t, "assistant reply content body", msgs[1].Content)
+	assert.Equal(t, msgs[0].Content, sess.FirstMessage)
+	assert.Empty(t, sess.TranscriptFidelity)
 }
 
-func TestAntigravityIDEHeuristicFallbackWhenSidecarMissing(t *testing.T) {
+func TestAntigravityIDEDecodesDBWhenSidecarMissing(t *testing.T) {
 	root := t.TempDir()
 	id := "2a2a2a2a-3b3b-4c4c-5d5d-6e6e6e6e6e6e"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -4718,7 +3983,7 @@ func TestAntigravityIDEKeepsDBDecodeWhenSidecarLags(t *testing.T) {
 	dbPath := filepath.Join(root, "conversations", id+".db")
 	createAntigravityTestDB(t, dbPath) // 2 raw steps
 	// Sidecar covers only 1 of 2 steps: a live session agy-reader has
-	// not caught up with yet. The fuller heuristic decode must win.
+	// not caught up with yet. The DB decode must win.
 	writeAntigravityTestSidecar(t, root, id, 1)
 
 	sess, msgs, _, err := parseAntigravityTestSession(t, dbPath, "", "test-machine")
@@ -4750,32 +4015,16 @@ func TestAntigravityIDEMalformedSidecarFallsBack(t *testing.T) {
 	assert.Empty(t, sess.TranscriptFidelity)
 }
 
-// TestAntigravityIDESidecarWinsKeepsGenMetadataUsage verifies the
-// gen_metadata-wins merge: a covering sidecar replaces the transcript,
-// but usage still comes from the .db gen_metadata (source "generation")
-// rather than being double counted from the sidecar.
-func TestAntigravityIDESidecarWinsKeepsGenMetadataUsage(t *testing.T) {
+func TestAntigravityIDESidecarFallbackKeepsGenMetadataUsage(t *testing.T) {
 	root := t.TempDir()
 	id := "5a5a5a5a-6b6b-7c7c-8d8d-9e9e9e9e9e9e"
 	mustMkdir(t, filepath.Join(root, "conversations"))
 
 	dbPath := filepath.Join(root, "conversations", id+".db")
+	createAntigravityUndecodableDB(t, dbPath, 2)
 	db, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
-	createAntigravityStepTables(t, db)
 	mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
-	tsEarly := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: 1779000000}})
-	userPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsEarly},
-		{num: 17, wire: pbWireBytes, bytes: []byte("db user prompt that is long enough")},
-	})
-	tsLate := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: 1779000100}})
-	asstPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsLate},
-		{num: 17, wire: pbWireBytes, bytes: []byte("db assistant reply that is long enough")},
-	})
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, userPayload)
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 17, ?)`, asstPayload)
 	genData := createAntigravityMockGenMetadata(t, 2400, 180, 0, "Test Gemini 3.5")
 	mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genData, len(genData))
 	require.NoError(t, db.Close())
@@ -4835,8 +4084,8 @@ func TestAntigravityIDEWithoutGenMetadataGetsSidecarUsage(t *testing.T) {
 	sess, msgs, usageEvents, err := parseAntigravityTestSession(t, dbPath, "", "test-machine")
 	require.NoError(t, err)
 	require.NotEmpty(t, msgs)
-	assert.Equal(t, "sidecar prompt", msgs[0].Content)
-	assert.Equal(t, TranscriptFidelityFull, sess.TranscriptFidelity)
+	assert.Equal(t, "user prompt text goes here", msgs[0].Content)
+	assert.Empty(t, sess.TranscriptFidelity)
 
 	require.Len(t, usageEvents, 1)
 	assert.Equal(t, "sidecar", usageEvents[0].Source)
@@ -4872,7 +4121,7 @@ func TestAntigravityIDENonCoveringSidecarUsageRejected(t *testing.T) {
 	sess, msgs, usageEvents, err := parseAntigravityTestSession(t, dbPath, "", "test-machine")
 	require.NoError(t, err)
 
-	// Heuristic decode wins; sidecar usage rejected like its transcript.
+	// DB transcript wins; sidecar usage rejected like its transcript.
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "user prompt text goes here", msgs[0].Content)
 	assert.Empty(t, sess.TranscriptFidelity)

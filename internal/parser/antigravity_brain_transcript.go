@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"os"
@@ -21,20 +22,30 @@ import (
 //
 //	step_index  number  step order, with gaps where a step logged nothing
 //	source      string  USER_EXPLICIT, MODEL, or SYSTEM
-//	type        string  USER_INPUT, PLANNER_RESPONSE, VIEW_FILE, ...
-//	status      string  DONE, ...
+//	type        string  USER_INPUT, PLANNER_RESPONSE, GENERIC, ...
+//	status      string  DONE, ERROR, RUNNING, ...
 //	created_at  string  RFC3339
 //	content     string  the step's text; absent on some steps
 //	thinking    string  the model's reasoning, when it logged any
 //	tool_calls  array   [{"name": ..., "args": {...}}]
+//
+// The output of a tool call is a step of its own. It also has source MODEL,
+// but it carries no tool_calls and its type is the tool step (GENERIC on
+// current builds). It follows the planner step that made the call, and a
+// planner step that makes several calls is followed by one such step per call
+// in call order. Such a step is the call's result, not model prose, so it
+// becomes a tool result paired with its call. The transcript names no call
+// IDs, so results pair with the pending calls in order.
 //
 // This matters because a conversation's own stream, conversations/<uuid>.pb,
 // is AES-encrypted: without the key it holds nothing this parser can read,
 // while the brain transcript beside it is plaintext and carries the user's
 // turns, the model's turns, its reasoning and its tool calls. So the
 // transcript is a session source of its own whenever there is no
-// conversations/<uuid>.db for the same conversation, and a companion of that
-// database's session when there is one.
+// conversations/<uuid>.db for the same conversation. When there is one, the
+// database is the record, and its session takes from this transcript only the
+// content of steps the database left empty, such as the output of a cleared
+// tool step (see fillAntigravityDBStepsFromBrain).
 //
 // Trust posture (SECURITY.md, "Imports and new readers"): the transcript is
 // untrusted structured input. The read is size-capped, unknown sources and
@@ -236,6 +247,13 @@ func roleForAntigravityBrainSource(source string) (RoleType, bool) {
 	}
 }
 
+// isAntigravityUserTurn reports whether m counts as a user turn. A system row
+// is not the user's, and a user message that only carries tool results is a
+// transport for a call's output.
+func isAntigravityUserTurn(m ParsedMessage) bool {
+	return m.Role == RoleUser && !m.IsSystem && len(m.ToolResults) == 0
+}
+
 // antigravityBrainTranscriptStep pairs a rendered transcript message with its
 // raw step_index from transcript.jsonl so callers can transfer per-step
 // generation metadata from SQLite gen_metadata.
@@ -244,8 +262,48 @@ type antigravityBrainTranscriptStep struct {
 	msg       ParsedMessage
 }
 
-// collectAntigravityBrainTranscriptSteps renders one step-indexed message per
-// logged step, in step order.
+// antigravityBrainPlannerResponseType is the type of a model turn, the only
+// MODEL step that is the model's own output rather than a tool's.
+const antigravityBrainPlannerResponseType = "PLANNER_RESPONSE"
+
+// isAntigravityBrainToolOutput reports whether entry is the output of a tool
+// call rather than a model turn.
+func isAntigravityBrainToolOutput(entry antigravityBrainTranscriptEntry) bool {
+	return entry.source == "MODEL" &&
+		entry.stepType != antigravityBrainPlannerResponseType &&
+		len(entry.toolCalls) == 0
+}
+
+// antigravityToolOutputText drops the timing lines Antigravity writes ahead of
+// a tool's output, in the brain transcript and in the database alike. They
+// repeat the step's timestamps and are not part of what the tool returned.
+// Only leading lines whose value is a timestamp are dropped, so output that
+// itself starts with such a label keeps it.
+func antigravityToolOutputText(content string) string {
+	for {
+		line, rest, found := strings.Cut(content, "\n")
+		if !isAntigravityTimingLine(line) {
+			return content
+		}
+		if !found {
+			return ""
+		}
+		content = rest
+	}
+}
+
+func isAntigravityTimingLine(line string) bool {
+	for _, label := range []string{"Created At: ", "Completed At: "} {
+		if value, ok := strings.CutPrefix(line, label); ok {
+			_, err := time.Parse(time.RFC3339, value)
+			return err == nil
+		}
+	}
+	return false
+}
+
+// collectAntigravityBrainTranscriptSteps reads the transcript at path and
+// renders its steps.
 func collectAntigravityBrainTranscriptSteps(
 	path string,
 ) ([]antigravityBrainTranscriptStep, error) {
@@ -253,11 +311,61 @@ func collectAntigravityBrainTranscriptSteps(
 	if err != nil {
 		return nil, err
 	}
+	return renderAntigravityBrainTranscriptSteps(entries), nil
+}
+
+// renderAntigravityBrainTranscriptSteps renders one step-indexed message per
+// logged step, in step order. A tool's output becomes a result-only user
+// message that the sync engine pairs with its call and then drops, as for the
+// trajectory sidecar. An output with no pending call to pair with stays a
+// message of its own so its text is not lost.
+func renderAntigravityBrainTranscriptSteps(
+	entries []antigravityBrainTranscriptEntry,
+) []antigravityBrainTranscriptStep {
 	steps := make([]antigravityBrainTranscriptStep, 0, len(entries))
+	// pending holds the IDs of the latest planner step's calls that have no
+	// output yet.
+	var pending []string
 	for _, entry := range entries {
+		stepIndex := int(entry.stepIndex)
+		if isAntigravityBrainToolOutput(entry) && len(pending) > 0 {
+			// The transcript names no call IDs; outputs follow their calls
+			// in call order.
+			id := pending[0]
+			pending = pending[1:]
+			output := antigravityToolOutputText(entry.content)
+			raw, _ := json.Marshal(output)
+			steps = append(steps, antigravityBrainTranscriptStep{
+				stepIndex: stepIndex,
+				msg: ParsedMessage{
+					Role:          RoleUser,
+					Timestamp:     entry.createdAt,
+					SourceType:    entry.stepType,
+					SourceSubtype: entry.status,
+					ToolResults: []ParsedToolResult{{
+						ToolUseID:     id,
+						ContentRaw:    string(raw),
+						ContentLength: len(output),
+					}},
+				},
+			})
+			continue
+		}
 		role, isSystem := roleForAntigravityBrainSource(entry.source)
 		content := entry.content
-		toolCalls := entry.toolCalls
+		toolCalls := slices.Clone(entry.toolCalls)
+		if entry.source == "MODEL" && !isAntigravityBrainToolOutput(entry) {
+			// A new model turn: outputs that follow belong to its calls.
+			pending = pending[:0]
+			for i := range toolCalls {
+				toolCalls[i].ToolUseID = fmt.Sprintf(
+					"agy-brain-%d-%d", stepIndex, i,
+				)
+				pending = append(pending, toolCalls[i].ToolUseID)
+			}
+		} else if isAntigravityBrainToolOutput(entry) {
+			content = antigravityToolOutputText(content)
+		}
 		if content == "" && len(toolCalls) > 0 {
 			// A step that only called tools has no prose of its own, so the
 			// call headers are the message text, exactly as the trajectory
@@ -292,7 +400,7 @@ func collectAntigravityBrainTranscriptSteps(
 			},
 		})
 	}
-	return steps, nil
+	return steps
 }
 
 // collectAntigravityBrainTranscriptMessages renders one message per logged
@@ -332,7 +440,7 @@ func parseAntigravityBrainTranscriptSession(
 	var userCount int
 	var startedAt, endedAt time.Time
 	for _, m := range messages {
-		if m.Role == RoleUser {
+		if isAntigravityUserTurn(m) {
 			userCount++
 			if firstMessage == "" && m.Content != "" {
 				firstMessage = truncate(
@@ -375,4 +483,54 @@ func parseAntigravityBrainTranscriptSession(
 	}
 	accumulateMessageTokenUsage(sess, messages)
 	return sess, messages, nil
+}
+
+// fillAntigravityDBStepsFromBrain fills in, from the brain transcript line
+// with the same step_index, content a database step lacks. Antigravity clears
+// old steps' content from the database to save context while the transcript
+// keeps it, and older builds store tool output in typed bodies this decoder
+// does not read. Only gaps are filled; content the database holds always wins.
+func fillAntigravityDBStepsFromBrain(
+	result antigravityStepLoadResult,
+	entries []antigravityBrainTranscriptEntry,
+) antigravityStepLoadResult {
+	if len(entries) == 0 {
+		return result
+	}
+	byStep := make(map[int]antigravityBrainTranscriptEntry, len(entries))
+	for _, entry := range entries {
+		byStep[int(entry.stepIndex)] = entry
+	}
+	for i := range result.steps {
+		step := &result.steps[i]
+		entry, ok := byStep[step.idx]
+		if !ok {
+			continue
+		}
+		msg := &step.msg
+		switch {
+		case len(msg.ToolResults) == 1 && msg.ToolResults[0].ContentLength == 0 && isAntigravityBrainToolOutput(entry):
+			output := antigravityToolOutputText(entry.content)
+			if output == "" {
+				continue
+			}
+			raw, err := json.Marshal(output)
+			if err == nil {
+				msg.ToolResults[0].ContentRaw = string(raw)
+				msg.ToolResults[0].ContentLength = len(output)
+			}
+		case msg.Role == RoleAssistant && msg.ThinkingText == "" && entry.thinking != "":
+			msg.ThinkingText = entry.thinking
+			msg.HasThinking = true
+		case !step.decoded && entry.source == "SYSTEM" && entry.content != "":
+			msg.Role = RoleUser
+			msg.IsSystem = true
+			msg.Content = entry.content
+			msg.ContentLength = len(entry.content)
+			msg.Timestamp = step.createdAt
+			step.decoded = true
+		}
+	}
+	result.messages = decodedAntigravityMessages(result.steps)
+	return result
 }
