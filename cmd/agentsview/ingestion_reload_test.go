@@ -889,6 +889,15 @@ func TestIntervalReload(t *testing.T) {
 			require.FailNow(t, "reload waited for old poller")
 		}
 		require.Eventually(t, func() bool { return f.ingestion.Config().SyncInterval == time.Minute }, 5*time.Second, 20*time.Millisecond)
+		next.SyncInterval = 2 * time.Minute
+		go func() { _, err := f.ingestion.ReloadProviders(t.Context()); result <- err }()
+		select {
+		case err := <-result:
+			require.NoError(t, err)
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "second reload waited for old poller")
+		}
+		require.Eventually(t, func() bool { return f.ingestion.Config().SyncInterval == 2*time.Minute }, 5*time.Second, 20*time.Millisecond)
 		releaseOnce()
 		f.ingestion.applying.Wait()
 	})
