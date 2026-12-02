@@ -3010,15 +3010,10 @@ func TestSyncStatusRemoteHosts(t *testing.T) {
 	require.NoError(t, f.db.RecordRemoteSyncOutcome(t.Context(), "alpha", last, ""))
 	require.NoError(t, f.db.RecordRemoteSyncOutcome(t.Context(), "alpha", last, "failed"))
 	require.NoError(t, f.db.RecordRemoteSyncOutcome(t.Context(), "removed", last, "failed"))
-	read := func() syncStatusResponse {
-		t.Helper()
-		response := httptest.NewRecorder()
-		f.handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:0/api/v1/sync/status", nil))
-		require.Equal(t, http.StatusOK, response.Code)
-		var result syncStatusResponse
-		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &result))
-		return result
-	}
-	status := read()
+	response := httptest.NewRecorder()
+	f.handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:0/api/v1/sync/status", nil))
+	require.Equal(t, http.StatusOK, response.Code)
+	var status syncStatusResponse
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &status))
 	require.Equal(t, []remoteHostStatus{{Host: "alpha", LastSync: last.Format(time.RFC3339), LastError: "failed"}, {Host: "beta"}}, status.RemoteHosts)
 }

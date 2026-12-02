@@ -58,10 +58,7 @@ func FailureSummary(err error) string {
 		return "remote sync blocked: cleanup from an earlier sync " +
 			"still owns resources"
 	}
-	if _, ok := errors.AsType[interface {
-		error
-		cleanupRetrier
-	}](err); ok {
+	if len(cleanupRetriers(err)) > 0 {
 		return "remote sync cleanup failed"
 	}
 	if summary, ok := errors.AsType[failureSummaryError](err); ok {

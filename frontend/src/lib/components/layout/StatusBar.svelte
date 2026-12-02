@@ -105,10 +105,6 @@
     if (openRemoteHost && !openRemote) openRemoteHost = null;
   });
 
-  function toggleRemoteHost(host: string): void {
-    openRemoteHost = openRemoteHost === host ? null : host;
-  }
-
   $effect(() => {
     const host = openRemote?.host;
     const panel = remotePanelEl;
@@ -325,7 +321,7 @@
         bind:this={remoteTriggers[host.host]}
         aria-expanded={openRemote?.host === host.host}
         aria-controls={openRemote?.host === host.host ? REMOTE_PANEL_ID : undefined}
-        onclick={() => toggleRemoteHost(host.host)}
+        onclick={() => (openRemoteHost = openRemoteHost === host.host ? null : host.host)}
       >
         <span class="sync-error remote-sync-label">{m.status_bar_sync_failed()}</span>
         <span class="sync-error remote-sync-error">{host.text}</span>
@@ -423,8 +419,6 @@
   .remote-sync-trigger {
     display: inline-flex;
     min-width: 5.5em;
-    border-radius: var(--radius-sm);
-    cursor: pointer;
   }
 
   .remote-sync-trigger:hover {
