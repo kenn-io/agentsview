@@ -101,10 +101,8 @@ func (b *directBackend) setSessionParent(
 	if link.Changed && b.engine != nil {
 		b.engine.NotifySessionsChanged()
 	}
-	if b.local != nil {
-		if err := os.Remove(PendingLauncherPath(filepath.Dir(b.local.Path()), id)); err != nil && !os.IsNotExist(err) && !errors.Is(err, syscall.ENAMETOOLONG) {
-			return nil, err
-		}
+	if err := os.Remove(PendingLauncherPath(filepath.Dir(b.local.Path()), id)); err != nil && !os.IsNotExist(err) && !errors.Is(err, syscall.ENAMETOOLONG) {
+		return nil, err
 	}
 	return &link, nil
 }

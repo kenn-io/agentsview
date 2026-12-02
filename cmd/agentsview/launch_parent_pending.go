@@ -90,9 +90,6 @@ func replayPendingLaunchLocked(ctx context.Context, path string, database *db.DB
 		return pendingReplayError(path, info.ModTime(), nil)
 	}
 	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return nil
-	}
 	if err != nil {
 		return err
 	}
