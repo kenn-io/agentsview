@@ -1006,16 +1006,22 @@ type contextMessage struct {
 	IsSystem bool   `json:"is_system,omitzero" jsonschema:"True for a system message."`
 }
 
-func toContextMessages(msgs []db.Message) []contextMessage {
-	if len(msgs) == 0 {
-		return nil
-	}
+// toContextMessages converts a match's context window. With excludeSystem it
+// also drops system messages itself, because a --server daemon older than
+// API version 39 returns them unfiltered.
+func toContextMessages(msgs []db.Message, excludeSystem bool) []contextMessage {
 	out := make([]contextMessage, 0, len(msgs))
 	for _, m := range msgs {
+		if excludeSystem && (m.IsSystem || db.IsSystemPrefixed(m.Content, m.Role)) {
+			continue
+		}
 		content, _ := truncate(m.Content, contextMessageMaxChars)
 		out = append(out, contextMessage{
 			Ordinal: m.Ordinal, Role: m.Role, Content: content, IsSystem: m.IsSystem,
 		})
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
@@ -1278,8 +1284,8 @@ func (t *toolset) searchContent(
 			Relationship: m.Relationship, ParentSessionID: m.ParentSessionID,
 			Sidechain:          m.Sidechain,
 			IsSystem:           m.System,
-			ContextBefore:      toContextMessages(m.ContextBefore),
-			ContextAfter:       toContextMessages(m.ContextAfter),
+			ContextBefore:      toContextMessages(m.ContextBefore, excludeSystem),
+			ContextAfter:       toContextMessages(m.ContextAfter, excludeSystem),
 			TranscriptRevision: m.TranscriptRevision,
 			ConceptEvidence:    m.ConceptEvidence,
 		})

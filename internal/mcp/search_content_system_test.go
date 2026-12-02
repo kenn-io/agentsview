@@ -351,3 +351,43 @@ func TestSearchContent_ContextHonoursExcludeSystem(t *testing.T) {
 		})
 	}
 }
+
+// A --server daemon older than API version 39 returns context unfiltered, so
+// MCP drops excluded system neighbours itself, flagged or prefixed.
+func TestSearchContent_ContextFromOlderServerHonoursExcludeSystem(t *testing.T) {
+	result := &service.ContentSearchResult{ActiveFilterApplied: true, Matches: []db.ContentMatch{{
+		SessionID: "s1", Ordinal: 1, Role: "assistant", Location: "message",
+		ContextBefore: []db.Message{
+			{SessionID: "s1", Ordinal: 0, Role: "user", Content: "typed question"},
+		},
+		ContextAfter: []db.Message{
+			{SessionID: "s1", Ordinal: 2, Role: "user", Content: "hook output", IsSystem: true},
+			{SessionID: "s1", Ordinal: 3, Role: "user", Content: "<system-reminder>injected</system-reminder>"},
+		},
+	}}}
+	for _, tc := range []struct {
+		name    string
+		exclude *bool
+		after   []contextMessage
+	}{
+		{name: "default drops system neighbours"},
+		{
+			name: "included system neighbours are kept", exclude: new(false),
+			after: []contextMessage{
+				{Ordinal: 2, Role: "user", Content: "hook output", IsSystem: true},
+				{Ordinal: 3, Role: "user", Content: "<system-reminder>injected</system-reminder>"},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := &toolset{svc: &fakeContentSearchService{result: result}, now: func() time.Time { return fixedNow }}
+			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
+				Pattern: "needle", Context: 1, IncludeActive: true, ExcludeSystem: tc.exclude,
+			})
+			require.NoError(t, err)
+			require.Len(t, out.Matches, 1)
+			assert.Equal(t, []contextMessage{{Ordinal: 0, Role: "user", Content: "typed question"}}, out.Matches[0].ContextBefore)
+			assert.Equal(t, tc.after, out.Matches[0].ContextAfter)
+		})
+	}
+}
