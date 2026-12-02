@@ -438,7 +438,7 @@ func TestCLICollectionOffSearchAndMissing(t *testing.T) {
 		} else {
 			require.NoError(t, err)
 			var result map[string]any
-			require.NoError(t, json.Unmarshal([]byte(stdout.String()), &result))
+			require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 		}
 		if !tc.missing {
 			assert.Equal(t, 1, strings.Count(stderr.String(), "Warning: "+apiclient.NotCollectingWarning))
@@ -470,12 +470,12 @@ func TestCLICollectionOffWatchWarnsBeforeEnd(t *testing.T) {
 	case warning := <-started:
 		assert.Equal(t, 1, strings.Count(warning, "Warning: "+apiclient.NotCollectingWarning))
 	case <-time.After(10 * time.Second):
-		t.Error("watch did not start")
+		assert.Fail(t, "watch did not start")
 	}
 	ts.CloseClientConnections()
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):
-		t.Fatal("watch did not stop")
+		require.FailNow(t, "watch did not stop")
 	}
 }

@@ -92,7 +92,7 @@ func TestNoSyncDaemonReadWarnings(t *testing.T) {
 	case text := <-started:
 		assert.Contains(t, text, warning)
 	case <-time.After(10 * time.Second):
-		t.Error("watch did not start")
+		assert.Fail(t, "watch did not start")
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
 	defer cancel()
@@ -101,6 +101,6 @@ func TestNoSyncDaemonReadWarnings(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):
-		t.Fatal("watch did not stop")
+		require.FailNow(t, "watch did not stop")
 	}
 }

@@ -1021,7 +1021,7 @@ func TestSessionExportUsesRuntimeWithoutNetworkProbe(t *testing.T) {
 	assert.Contains(t, stderr.String(), apiclient.NotCollectingWarning)
 	select {
 	case <-pinged:
-		t.Error("export probed the daemon")
+		assert.Fail(t, "export probed the daemon")
 	default:
 	}
 }

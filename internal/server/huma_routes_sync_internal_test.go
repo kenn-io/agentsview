@@ -3075,7 +3075,7 @@ func TestCollectionOffExcludesReadOnlyStores(t *testing.T) {
 	for _, store := range []db.Store{&postgres.Store{}, &clickhouse.Store{}} {
 		srv := &Server{db: store, cfg: config.Config{NoSync: true}}
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/session-ids/resolve?partial=example", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/session-ids/resolve?partial=example", nil)
 		srv.archiveStaleMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })).ServeHTTP(w, req)
 		assert.Equal(t, http.StatusOK, w.Code)
 		assert.Empty(t, w.Header().Get(apiclient.NotCollectingHeader))
