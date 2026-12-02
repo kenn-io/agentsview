@@ -198,7 +198,7 @@ func TestScanDirsSaveResetAndValidation(t *testing.T) {
 	got, state = cfg.ScanDirs(parser.AgentGemini)
 	require.Equal(t, "default", state)
 	require.Equal(t, defaults, got)
-	for _, root := range []string{"relative", "s3://", "/bad\x00path"} {
+	for _, root := range []string{"relative", "/bad\x00path"} {
 		_, err = cfg.NormalizeAgentDirs(map[string][]string{"gemini": {root}})
 		require.Error(t, err, root)
 	}

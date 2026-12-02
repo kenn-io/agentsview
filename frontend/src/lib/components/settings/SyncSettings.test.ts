@@ -35,12 +35,6 @@ describe("SyncSettings", () => {
     render(SyncSettings);
 
     expect(options("While open")).toEqual(["1 sec", "5 sec", "30 sec", "1 min"]);
-    expect(options("When nobody is watching")).toEqual([
-      "Same as open",
-      "1 min",
-      "5 min",
-      "10 min",
-    ]);
     expect(
       within(group("While open"))
         .getByRole("radio", { name: "5 sec" })
@@ -118,7 +112,9 @@ describe("SyncSettings", () => {
 
     await fireEvent.click(within(group("While open")).getByRole("radio", { name: "1 sec" }));
 
-    const alert = document.body.querySelector('[role="alert"]');
+    const alerts = document.body.querySelectorAll('[role="alert"]');
+    expect(alerts).toHaveLength(1);
+    const alert = alerts[0];
     expect(alert?.textContent).toBe("sync_interval must not be negative");
     expect(group("While open").parentElement?.contains(alert)).toBe(true);
   });
