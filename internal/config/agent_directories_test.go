@@ -270,7 +270,6 @@ func TestScanDirsPreservesSourcesAndEnvOverride(t *testing.T) {
 	sources := data["session_sources"].([]map[string]any)
 	require.Len(t, sources, 1)
 	assert.Equal(t, "host-a", sources[0]["machine"])
-
 }
 
 func TestRestoreScanDirsWithInaccessibleAncestor(t *testing.T) {
@@ -309,5 +308,4 @@ func TestRestoreScanDirsWithInaccessibleAncestor(t *testing.T) {
 	loaded, err := LoadMinimal()
 	require.NoError(t, err)
 	assert.Equal(t, previous, loaded.SavedAgentDirs(parser.AgentGemini))
-
 }

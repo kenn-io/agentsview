@@ -267,64 +267,67 @@ describe("AgentDirSettings", () => {
       first: "~/.pi-work/agent",
       second: "~/.pi-personal/agent",
     },
-  ])("adds and removes alternate homes for $name", async ({ id, name, env, dirs, first, second }) => {
-    settings.sessionProviders = [
-      {
-        id,
-        display_name: name,
-        dirs,
-        scan_dirs: dirs,
-        scan_dirs_state: "default",
-        homes_supported: true,
-        homes: [first],
-      },
-    ];
-    const save = vi.spyOn(settings, "save").mockImplementation(async (patch) => {
-      const homes = patch.agent_homes?.[id] ?? [];
-      settings.sessionProviders = settings.sessionProviders.map((p) =>
-        p.id === id ? { ...p, homes } : p,
+  ])(
+    "adds and removes alternate homes for $name",
+    async ({ id, name, env, dirs, first, second }) => {
+      settings.sessionProviders = [
+        {
+          id,
+          display_name: name,
+          dirs,
+          scan_dirs: dirs,
+          scan_dirs_state: "default",
+          homes_supported: true,
+          homes: [first],
+        },
+      ];
+      const save = vi.spyOn(settings, "save").mockImplementation(async (patch) => {
+        const homes = patch.agent_homes?.[id] ?? [];
+        settings.sessionProviders = settings.sessionProviders.map((p) =>
+          p.id === id ? { ...p, homes } : p,
+        );
+        return true;
+      });
+      const component = mount(AgentDirSettings, { target: document.body });
+      await tick();
+
+      expect(document.body.querySelector(".provider-homes-hint")?.textContent).toContain(env);
+      const input = document.body.querySelector<HTMLInputElement>(
+        `input[aria-label="New ${name} home directory"]`,
       );
-      return true;
-    });
-    const component = mount(AgentDirSettings, { target: document.body });
-    await tick();
+      if (!input) throw new Error("missing home input");
+      input.value = ` ${second} `;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await tick();
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await tick();
+      await tick();
 
-    expect(document.body.querySelector(".provider-homes-hint")?.textContent).toContain(env);
-    const input = document.body.querySelector<HTMLInputElement>(
-      `input[aria-label="New ${name} home directory"]`,
-    );
-    if (!input) throw new Error("missing home input");
-    input.value = ` ${second} `;
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    await tick();
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    await tick();
-    await tick();
-
-    expect(save).toHaveBeenCalledWith({
-      agent_homes: { [id]: [first, second] },
-    });
-    const homes = [...document.body.querySelectorAll("code")].map((el) => el.textContent);
-    expect(homes).toContain(second);
-    expect(document.body.querySelector('[role="status"]')?.textContent).toContain(
-      "applied these changes",
-    );
-    const remove = document.body.querySelector<HTMLButtonElement>(
-      `button[aria-label="Remove ${name} home ${second}"]`,
-    );
-    if (!remove) throw new Error("missing remove button");
-    remove.click();
-    await tick();
-    await tick();
-    expect(save).toHaveBeenLastCalledWith({ agent_homes: { [id]: [first] } });
-    expect([...document.body.querySelectorAll("code")].map((el) => el.textContent)).toContain(
-      first,
-    );
-    expect(
-      document.body.querySelector(`button[aria-label="Remove ${name} home ${second}"]`),
-    ).toBeNull();
-    await unmount(component);
-  });
+      expect(save).toHaveBeenCalledWith({
+        agent_homes: { [id]: [first, second] },
+      });
+      const homes = [...document.body.querySelectorAll("code")].map((el) => el.textContent);
+      expect(homes).toContain(second);
+      expect(document.body.querySelector('[role="status"]')?.textContent).toContain(
+        "applied these changes",
+      );
+      const remove = document.body.querySelector<HTMLButtonElement>(
+        `button[aria-label="Remove ${name} home ${second}"]`,
+      );
+      if (!remove) throw new Error("missing remove button");
+      remove.click();
+      await tick();
+      await tick();
+      expect(save).toHaveBeenLastCalledWith({ agent_homes: { [id]: [first] } });
+      expect([...document.body.querySelectorAll("code")].map((el) => el.textContent)).toContain(
+        first,
+      );
+      expect(
+        document.body.querySelector(`button[aria-label="Remove ${name} home ${second}"]`),
+      ).toBeNull();
+      await unmount(component);
+    },
+  );
 
   it("removes an alternate home", async () => {
     const save = vi.spyOn(settings, "save").mockImplementation(async (patch) => {
