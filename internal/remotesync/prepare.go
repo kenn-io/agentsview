@@ -236,6 +236,7 @@ func prepareRemoteSyncsWithUnavailable(
 				}
 				failureMu.Unlock()
 			}
+			hs.recordOutcome(ctx, err)
 		}
 		if hs.Lifecycle != nil && hs.Lifecycle.PrepareFinished != nil {
 			callbacks.Lock()

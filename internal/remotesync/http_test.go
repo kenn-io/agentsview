@@ -165,6 +165,32 @@ func TestHTTPSyncRejectsMismatchedRemoteProtocol(t *testing.T) {
 	}
 }
 
+func TestRebuildRecordsRemotePreparationFailure(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(ProtocolHeader, strconv.Itoa(ProtocolVersion+1))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(ts.Close)
+
+	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	last := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), "host-a", last, ""))
+	prepared, err := PrepareAvailableRemoteSyncs(t.Context(), []RemoteSync{
+		{Host: "host-a", DB: database, Source: HTTPSource{URL: ts.URL}},
+	})
+	require.ErrorContains(t, err, "incompatible")
+	if prepared != nil {
+		require.NoError(t, prepared.Close())
+	}
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, last.Format(time.RFC3339), statuses["host-a"].LastSync)
+	assert.Contains(t, statuses["host-a"].LastError, "incompatible")
+}
+
 func TestRemoteCleanupFailureRecordsStatus(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	remote.writeSession(t, "session.jsonl", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "session")
