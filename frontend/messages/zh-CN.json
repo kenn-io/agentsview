@@ -2398,16 +2398,6 @@
       }
     }
   ],
-  "settings_image_cleanup_partial_changed": [
-    {
-      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "失败前已更改 {countLabel} 个图像载荷。",
-        "countPlural=other": "失败前已更改 {countLabel} 个图像载荷。"
-      }
-    }
-  ],
   "settings_image_cleanup_compact_label": "存档文件",
   "settings_image_cleanup_compact": "压缩存档",
   "settings_image_cleanup_compacting": "压缩中…",

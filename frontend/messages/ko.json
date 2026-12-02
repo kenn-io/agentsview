@@ -2398,16 +2398,6 @@
       }
     }
   ],
-  "settings_image_cleanup_partial_changed": [
-    {
-      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "실패 전에 이미지 페이로드 {countLabel}개가 변경되었습니다.",
-        "countPlural=other": "실패 전에 이미지 페이로드 {countLabel}개가 변경되었습니다."
-      }
-    }
-  ],
   "settings_image_cleanup_compact_label": "아카이브 파일",
   "settings_image_cleanup_compact": "아카이브 압축",
   "settings_image_cleanup_compacting": "압축 중…",

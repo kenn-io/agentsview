@@ -3,7 +3,6 @@
  */
 
 export interface ApiErrorResponse {
-  changed_payloads?: number;
   code?: string;
   current_generation?: number;
   current_manifest_id?: string;

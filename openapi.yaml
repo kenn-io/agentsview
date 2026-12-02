@@ -469,9 +469,6 @@ components:
     ApiErrorResponse:
       additionalProperties: false
       properties:
-        changed_payloads:
-          format: int64
-          type: integer
         code:
           type: string
         current_generation:

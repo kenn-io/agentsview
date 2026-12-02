@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -887,11 +886,6 @@ func TestDataMigrateImagesPartialFailureCanRetry(t *testing.T) {
 	require.NoError(t, os.MkdirAll(blocked, 0o755))
 	w := te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`)
 	assertStatus(t, w, http.StatusInternalServerError)
-	var failure struct {
-		ChangedPayloads int64 `json:"changed_payloads"`
-	}
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &failure))
-	assert.Equal(t, int64(2), failure.ChangedPayloads)
 	assert.Contains(t, readToolCallContent(t, te, "img-a"), "asset://")
 	assert.Equal(t, second, readToolCallContent(t, te, "img-b"))
 	require.NoError(t, os.Remove(blocked))

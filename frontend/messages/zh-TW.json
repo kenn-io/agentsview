@@ -2398,16 +2398,6 @@
       }
     }
   ],
-  "settings_image_cleanup_partial_changed": [
-    {
-      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "失敗前已變更 {countLabel} 個圖像有效載荷。",
-        "countPlural=other": "失敗前已變更 {countLabel} 個圖像有效載荷。"
-      }
-    }
-  ],
   "settings_image_cleanup_compact_label": "封存檔",
   "settings_image_cleanup_compact": "壓縮封存",
   "settings_image_cleanup_compacting": "壓縮中…",

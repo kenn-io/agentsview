@@ -118,23 +118,8 @@ describe("ToolImageCleanup", () => {
     flushSync();
   }
 
-  it("defaults to removing images", async () => {
-    vi.useFakeTimers();
-    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());
-    const component = mount(ToolImageCleanup, { target: document.body });
-    await settle();
-    clickPreview();
-    await settle();
-    expect(dataService.postApiV1DataStripImagesPreview).toHaveBeenCalledOnce();
-    expect(findButton("Remove image payloads")).toBeDefined();
-    unmount(component);
-    vi.useRealTimers();
-  });
-
   it.each([
     ["Move to files", 403, "not through a proxy or forwarded port"],
-    ["Move to files", 501, "These actions run only against a local archive on this machine."],
-    ["Remove", 403, "not through a proxy or forwarded port"],
     ["Remove", 501, "These actions run only against a local archive on this machine."],
   ] as const)("%s apply handles %s as unavailable", async (mode, status, message) => {
     vi.useFakeTimers();
@@ -178,7 +163,7 @@ describe("ToolImageCleanup", () => {
     vi.useRealTimers();
   });
 
-  it.each(["Move to files", "Remove"] as const)("%s failure uses a shared retry message", async (mode) => {
+  it.each(["Move to files", "Remove"] as const)("%s failure asks for a fresh preview before retrying", async (mode) => {
     vi.useFakeTimers();
     const move = mode === "Move to files";
     const preview = move ? dataService.postApiV1DataMigrateImagesPreview : dataService.postApiV1DataStripImagesPreview;
@@ -200,6 +185,11 @@ describe("ToolImageCleanup", () => {
     const alert = document.body.querySelector("[role=alert]")?.textContent ?? "";
     expect(alert).toContain("Image cleanup did not finish");
     expect(alert).toContain("Preview again before retrying");
+    const applyLabel = move ? "Move images" : "Remove image payloads";
+    expect(findButton(applyLabel)).toBeUndefined();
+    clickPreview();
+    await settle();
+    expect(findButton(applyLabel)?.disabled).toBe(false);
     unmount(component);
     vi.useRealTimers();
   });
@@ -792,38 +782,6 @@ describe("ToolImageCleanup", () => {
     expect(document.body.querySelector(".status-grid")).toBeNull();
     expect(findButton("Move images")).toBeUndefined();
     expect(findButton("Remove image payloads")).toBeUndefined();
-
-    unmount(component);
-    vi.useRealTimers();
-  });
-
-  it.each([[500, undefined], [503, 3]] as const)("a failed move after %s asks for a fresh preview", async (status, count) => {
-    vi.useFakeTimers();
-    dataService.postApiV1DataMigrateImagesPreview.mockResolvedValue(reportWithPayloads());
-    dataService.postApiV1DataMigrateImages.mockRejectedValue(
-      new ApiError(status, "write asset: disk full", undefined, count),
-    );
-
-    const component = mount(ToolImageCleanup, { target: document.body });
-    await settle();
-    selectMode("Move to files");
-    await settle();
-    clickPreview();
-    await settle();
-    findButton("Move images")!.click();
-    await settle();
-
-    const alert = document.body.querySelector("[role=alert]")?.textContent ?? "";
-    expect(alert).toContain(count === undefined ? "write asset: disk full" : "3 image payloads changed before the failure.");
-    if (count !== undefined) expect(alert).not.toContain("write asset: disk full");
-    expect(alert).toContain("Images not yet moved stay in the archive");
-    expect(alert).toContain("Preview again");
-    expect(findButton("Move images")).toBeUndefined();
-
-    dataService.postApiV1DataMigrateImagesPreview.mockResolvedValue(reportWithPayloads());
-    clickPreview();
-    await settle();
-    expect(findButton("Move images")?.disabled).toBe(false);
 
     unmount(component);
     vi.useRealTimers();

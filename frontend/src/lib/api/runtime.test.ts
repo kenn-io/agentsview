@@ -133,20 +133,6 @@ describe("API errors", () => {
     } satisfies Partial<ApiError>);
   });
 
-  it.each([
-    [3, 3],
-    ["3", undefined],
-  ])("reads a valid changed payload count from an error", async (input, expected) => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
-      JSON.stringify({ error: "failed", changed_payloads: input }),
-      { status: 500, headers: { "Content-Type": "application/json" } },
-    )));
-    await expect(orvalFetch("/api/v1/data/migrate-images", {})).rejects.toMatchObject({
-      status: 500,
-      changedPayloads: expected,
-    } satisfies Partial<ApiError>);
-  });
-
   it("marks a fetch failure as transient", async () => {
     const cause = new TypeError("Failed to fetch");
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(cause));

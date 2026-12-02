@@ -29102,7 +29102,6 @@ func (a ActivityTotals) Validate() error {
 type AgentTotal = service.AgentTotal
 
 type APIErrorResponse struct {
-	ChangedPayloads   *int64   `json:"changed_payloads,omitempty"`
 	Code              *string  `json:"code,omitempty"`
 	CurrentGeneration *int64   `json:"current_generation,omitempty"`
 	CurrentManifestID *string  `json:"current_manifest_id,omitempty"`

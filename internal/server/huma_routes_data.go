@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"path/filepath"
@@ -460,29 +459,6 @@ func (s *Server) applyImageMaintenance(
 	})
 	if errors.Is(err, syncpkg.ErrSyncInProgress) || errors.Is(err, db.ErrCompactInProgress) {
 		return nil, apiError(http.StatusConflict, "another archive maintenance operation is already running")
-	}
-	if err != nil && report.Changed > 0 && !errors.Is(err, context.Canceled) {
-		if errors.Is(err, db.ErrWriterClosed) {
-			headers := http.Header{}
-			response := writerClosedResponse(headers.Add, s.archiveStale())
-			response.ChangedPayloads = &report.Payloads
-			return nil, huma.ErrorWithHeaders(response, headers)
-		}
-		mapped := internalError(message, err)
-		statusError, ok := errors.AsType[huma.StatusError](mapped)
-		if !ok || (statusError.GetStatus() != http.StatusGatewayTimeout && statusError.GetStatus() != http.StatusInternalServerError) {
-			return nil, mapped
-		}
-		payload := "image payloads"
-		if report.Payloads == 1 {
-			payload = "image payload"
-		}
-		response := &apiResponseError{
-			Status:          statusError.GetStatus(),
-			Message:         fmt.Sprintf("operation failed after changing %d %s; retry to finish", report.Payloads, payload),
-			ChangedPayloads: &report.Payloads,
-		}
-		return nil, response
 	}
 	if handled := handleHumaContextError(err); handled != nil {
 		return nil, handled
