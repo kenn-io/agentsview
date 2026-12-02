@@ -1043,11 +1043,14 @@ func TestSessionToolCallsVariants(t *testing.T) {
 	})
 }
 
+// Version 199 reparses Antigravity; version 200 only changes archive metadata.
+const pendingScopedUpgradeVersion = 198
+
 func promoteScopedUpgradeForTest(t *testing.T, path string) {
 	t.Helper()
 	raw, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
-	_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", db.CurrentDataVersion()-1))
+	_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", pendingScopedUpgradeVersion))
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 	database, err := db.OpenIsolated(t.Context(), path)

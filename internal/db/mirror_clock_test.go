@@ -27,6 +27,7 @@ func TestClockBackGeneration(t *testing.T) {
 }
 
 func clockBackTriggerFires(t *testing.T) {
+	t.Helper()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "one", "project")
@@ -55,6 +56,7 @@ func clockBackTriggerFires(t *testing.T) {
 }
 
 func clockBackUnchangedUpsert(t *testing.T) {
+	t.Helper()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "one", "project")
@@ -69,6 +71,7 @@ func clockBackUnchangedUpsert(t *testing.T) {
 }
 
 func clockBackChangedSessionKeepsEqualMarker(t *testing.T) {
+	t.Helper()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "one", "project")
@@ -85,6 +88,7 @@ func clockBackChangedSessionKeepsEqualMarker(t *testing.T) {
 }
 
 func clockBackQuietOnNormalClock(t *testing.T) {
+	t.Helper()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "one", "project")
@@ -133,6 +137,7 @@ func TestOpenKeepsExistingToken(t *testing.T) {
 }
 
 func clockBackGenerationDistinguishesSameMillisecond(t *testing.T) {
+	t.Helper()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "a", "project")
