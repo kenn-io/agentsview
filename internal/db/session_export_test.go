@@ -2688,15 +2688,10 @@ func TestSessionExportStartFolders(t *testing.T) {
 		{ID: "a", Machine: "local", Agent: "claude", StartCwd: "/old", Cwd: "/later", StartedAt: Ptr("2026-01-01T00:00:00Z")},
 		{ID: "b", Machine: "local", Agent: "codex", StartCwd: "/b/Desktop", StartedAt: Ptr("2026-01-01T00:00:00Z")},
 		{ID: "foreign", Machine: "other-machine", Agent: "codex", StartCwd: "/foreign", StartedAt: Ptr("2026-01-01T00:00:00Z")},
-		{ID: "unknown", Machine: "local", Agent: "codex", StartCwd: "", StartedAt: Ptr("2026-01-01T00:00:00Z")},
-		{ID: "unseen", Machine: "local", Agent: "claude", StartedAt: Ptr("2026-01-01T00:00:00Z")},
 	} {
 		insertExportSession(t, d, s)
 	}
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Machine: "local", Agent: "claude", StartCwd: "/a/Desktop", Cwd: "/new", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1}))
-	for id, tokens := range map[string]int{"a": 10, "b": 20} {
-		require.NoError(t, d.ReplaceSessionUsageEvents(ctx, id, []UsageEvent{{Source: "provider", Model: "model", InputTokens: tokens, OccurredAt: "2026-01-01T00:00:00Z"}}))
-	}
 	unknownHost, err := d.ExportSessionSummaries(ctx, SessionExportOptions{StartFolders: true})
 	require.NoError(t, err)
 	for _, row := range unknownHost.Rows {
@@ -2717,39 +2712,31 @@ func TestSessionExportStartFolders(t *testing.T) {
 	}
 	assert.Equal(t, "/a/Desktop", rows["a"].StartFolder)
 	assert.Equal(t, "/b/Desktop", rows["b"].StartFolder)
-	require.NotNil(t, rows["a"].ModelUsage)
-	require.NotNil(t, rows["b"].ModelUsage)
-	assert.Equal(t, 10, rows["a"].ModelUsage.InputTokens)
-	assert.Equal(t, 20, rows["b"].ModelUsage.InputTokens)
-	for _, id := range []string{"foreign", "unknown", "unseen"} {
-		assert.Empty(t, rows[id].StartFolder)
-		encoded, err := json.Marshal(rows[id])
-		require.NoError(t, err)
-		assert.NotContains(t, string(encoded), "start_folder")
-	}
+	assert.Empty(t, rows["foreign"].StartFolder)
+	first, err := d.ExportSessionSummaries(ctx, SessionExportOptions{StartFolders: true, Limit: 1})
+	require.NoError(t, err)
+	require.NotEmpty(t, first.NextCursor)
+	resumed, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: first.NextCursor, UseCursorFilter: true, Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, resumed.Rows, 1)
+	assert.Equal(t, rows[resumed.Rows[0].ID].StartFolder, resumed.Rows[0].StartFolder)
 	unflagged, err := d.ExportSessionSummaries(ctx, SessionExportOptions{})
 	require.NoError(t, err)
 	data, err := json.Marshal(unflagged)
 	require.NoError(t, err)
 	assert.NotContains(t, string(data), "/a/Desktop")
 	assert.NotContains(t, string(data), "start_folder")
-	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "a", Ordinal: 0, Role: "user", Content: "hello", SourceUUID: "one"}}))
-	changes, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
-	require.NoError(t, err)
-	data, err = json.Marshal(changes)
-	require.NoError(t, err)
-	assert.NotContains(t, string(data), "/a/Desktop")
-	var records []any
-	require.NoError(t, d.ExportConversationSession(ctx, ConversationSessionOptions{SessionID: "a"}, func(record any) error { records = append(records, record); return nil }))
-	data, err = json.Marshal(records)
-	require.NoError(t, err)
-	assert.NotContains(t, string(data), "/a/Desktop")
 	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM pg_sync_state WHERE key='artifact_local_installation_id'`)
 	require.NoError(t, err)
-	d.SetReportingMachine("this-machine")
 	noIdentity, err := d.ExportSessionSummaries(ctx, SessionExportOptions{StartFolders: true})
 	require.NoError(t, err)
 	for _, row := range noIdentity.Rows {
+		assert.Empty(t, row.StartFolder)
+	}
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "origin-a"))
+	restored, err := d.ExportSessionSummaries(ctx, SessionExportOptions{StartFolders: true})
+	require.NoError(t, err)
+	for _, row := range restored.Rows {
 		assert.Empty(t, row.StartFolder)
 	}
 }

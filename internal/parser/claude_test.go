@@ -359,6 +359,18 @@ func TestParseClaudeSession_Metadata(t *testing.T) {
 			},
 		},
 		{
+			name: "assistant chunks retain first folder",
+			lines: []map[string]any{
+				{"type": "assistant", "timestamp": tsZero, "cwd": "/first", "message": map[string]any{"id": "m1", "content": []map[string]any{{"type": "text", "text": "reply"}}}},
+				{"type": "assistant", "timestamp": tsZeroS1, "cwd": "/later", "message": map[string]any{"id": "m1", "content": []map[string]any{{"type": "text", "text": "reply more"}}}},
+			},
+			wantResultLen: 1,
+			wantSession: func(t *testing.T, s ParsedSession) {
+				t.Helper()
+				assert.Equal(t, "/first", s.StartCwd)
+			},
+		},
+		{
 			name: "first user has no cwd",
 			lines: []map[string]any{
 				{"type": "user", "timestamp": tsZero, "message": map[string]any{"content": "first"}},

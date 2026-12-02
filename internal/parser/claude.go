@@ -2387,6 +2387,7 @@ func mergeClaudeAssistantRunContext(
 	ctx context.Context, run []dagEntry,
 ) (dagEntry, error) {
 	base := run[len(run)-1]
+	base.cwd = run[0].cwd
 	var merged []gjson.Result
 	// Once a snapshot in the run has stop_reason="end_turn" the
 	// message has terminated. Any further same-message.id entries

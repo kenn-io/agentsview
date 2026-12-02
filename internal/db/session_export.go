@@ -57,9 +57,10 @@ type SessionExportOptions struct {
 	Cursor        string
 	// UseCursorFilter resumes with the cursor's embedded filter instead of
 	// requiring Filter to repeat it. CLI callers set this after flag validation.
-	UseCursorFilter bool
-	Limit           int
-	Format          string
+	UseCursorFilter    bool
+	CursorStartFolders *bool
+	Limit              int
+	Format             string
 }
 
 type SessionExportResult struct {
@@ -345,6 +346,9 @@ func (db *DB) exportSessionSummariesTx(
 		}
 		order = cursor.Order
 		if opts.UseCursorFilter {
+			if opts.CursorStartFolders != nil && *opts.CursorStartFolders != cursor.Filters.StartFolders {
+				return SessionExportResult{}, fmt.Errorf("%w: filters changed", ErrSessionExportCursorConflict)
+			}
 			opts.Filter = sessionExportFilterFromCursor(cursor.Filters)
 			opts.StartFolders = cursor.Filters.StartFolders
 			filters = cursor.Filters
@@ -517,22 +521,17 @@ func (db *DB) exportSessionSummariesTx(
 			PrefixDigest:     prefixDigest,
 		})
 	}
+	var ids machineIdentities
 	if opts.StartFolders {
-		ids, err := loadMachineIdentities(ctx, tx)
-		if err != nil {
+		if ids, err = loadMachineIdentities(ctx, tx); err != nil {
 			return SessionExportResult{}, err
 		}
-		local := db.reportingMachine
-		for i := range resultRows {
-			row := &resultRows[i]
-			if local == "" || ids.origin(row.Machine, archiveID) != local {
-				row.StartFolder = ""
-			}
-		}
 	}
-	if !opts.StartFolders {
-		for i := range resultRows {
-			resultRows[i].StartFolder = ""
+	local := db.reportingMachine
+	for i := range resultRows {
+		row := &resultRows[i]
+		if !opts.StartFolders || local == "" || ids.origin(row.Machine, archiveID) != local {
+			row.StartFolder = ""
 		}
 	}
 	pricing, err := db.attachSessionExportUsage(ctx, tx, resultRows)

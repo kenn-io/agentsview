@@ -30,6 +30,27 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
+func TestStartCwdMigrationLeavesExistingRowsUnknown(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	insertSession(t, d, "existing", "project", func(s *Session) { s.Cwd = "/work/later" })
+	require.NoError(t, d.Close())
+	legacy, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = legacy.ExecContext(ctx, `ALTER TABLE sessions DROP COLUMN start_cwd`)
+	require.NoError(t, err)
+	require.NoError(t, legacy.Close())
+	migrated, err := Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, migrated.Close()) })
+	var start, cwd string
+	require.NoError(t, migrated.getReader().QueryRowContext(ctx, `SELECT start_cwd, cwd FROM sessions WHERE id = 'existing'`).Scan(&start, &cwd))
+	assert.Empty(t, start)
+	assert.Equal(t, "/work/later", cwd)
+}
+
 func reflectedFieldValue(v any, name string) reflect.Value {
 	rv := reflect.ValueOf(v)
 	if rv.Kind() == reflect.Pointer {
@@ -886,10 +907,9 @@ func TestUpgradeExportSchemaInPlaceOnlyAddsExportIdentitySchema(t *testing.T) {
 	var version int
 	require.NoError(t, conn.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version))
 	assert.Equal(t, 197, version)
-	var folder sql.NullString
+	var folder string
 	require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT start_cwd FROM sessions WHERE id='schema-only'`).Scan(&folder))
-	assert.True(t, folder.Valid)
-	assert.Empty(t, folder.String)
+	assert.Empty(t, folder)
 	var isAutomated int
 	requireNoError(t, conn.QueryRowContext(t.Context(),
 		`SELECT is_automated FROM sessions WHERE id = 'schema-only'`,

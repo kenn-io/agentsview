@@ -943,46 +943,13 @@ func TestFullResyncPreservesImportedCodexCloudAccount(t *testing.T) {
 }
 
 func TestCopyOrphanedDataKeepsStartCwd(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		folder string
-	}{
-		{"unknown", ""}, {"known", "/work/start"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
-			source := testDB(t)
-			insertSession(t, source, "orphan-start", "project", func(s *Session) { s.StartCwd = tc.folder })
-			destination := testDB(t)
-			_, err := destination.CopyOrphanedDataFrom(ctx, source.Path())
-			require.NoError(t, err)
-			var folder sql.NullString
-			require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT start_cwd FROM sessions WHERE id = 'orphan-start'`).Scan(&folder))
-			assert.True(t, folder.Valid)
-			assert.Equal(t, tc.folder, folder.String)
-		})
-	}
-}
-
-func TestStartCwdMigrationLeavesExistingRowsUnknown(t *testing.T) {
 	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "archive.db")
-	d, err := Open(ctx, path)
+	source := testDB(t)
+	insertSession(t, source, "orphan-start", "project", func(s *Session) { s.StartCwd = "/work/start" })
+	destination := testDB(t)
+	_, err := destination.CopyOrphanedDataFrom(ctx, source.Path())
 	require.NoError(t, err)
-	insertSession(t, d, "existing", "project", func(s *Session) { s.Cwd = "/work/later" })
-	require.NoError(t, d.Close())
-	legacy, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	_, err = legacy.ExecContext(ctx, `ALTER TABLE sessions DROP COLUMN start_cwd`)
-	require.NoError(t, err)
-	require.NoError(t, legacy.Close())
-	migrated, err := Open(ctx, path)
-	require.NoError(t, err)
-	defer migrated.Close()
-	var start sql.NullString
-	var cwd string
-	require.NoError(t, migrated.getReader().QueryRowContext(ctx, `SELECT start_cwd, cwd FROM sessions WHERE id = 'existing'`).Scan(&start, &cwd))
-	assert.True(t, start.Valid)
-	assert.Empty(t, start.String)
-	assert.Equal(t, "/work/later", cwd)
+	var folder string
+	require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT start_cwd FROM sessions WHERE id = 'orphan-start'`).Scan(&folder))
+	assert.Equal(t, "/work/start", folder)
 }

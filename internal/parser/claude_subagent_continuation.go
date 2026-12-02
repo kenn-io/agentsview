@@ -495,7 +495,6 @@ func (p *claudeProvider) joinClaudeSubagentContinuations(
 	joined.Session.Entrypoint = ""
 	joined.Session.SessionKind = ""
 	joined.Session.Cwd = ""
-	joined.Session.StartCwd = ""
 	joined.Session.GitBranch = ""
 	joined.Session.SessionName = ""
 	joined.Session.PRLinks = nil
