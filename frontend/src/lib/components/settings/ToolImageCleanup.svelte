@@ -184,24 +184,14 @@
       } else if (e instanceof ApiError && e.status === 409) {
         errorText = m.settings_image_cleanup_busy();
         phase = "previewed";
-      } else if (e instanceof ApiError && e.status === 503 && e.changedPayloads === undefined) {
+      } else if (e instanceof ApiError && e.status === 503) {
         // A closed writer during shutdown or a maintenance pass is transient
         // and carries its own Retry-After message; nothing was rewritten.
         errorText = e.message || m.settings_image_cleanup_busy();
         phase = "previewed";
       } else {
         mayHavePartiallyApplied = true;
-        // A committed count replaces the server's English detail.
-        const changed = e instanceof ApiError ? e.changedPayloads : undefined;
-        errorText =
-          changed !== undefined
-            ? m.settings_image_cleanup_partial_changed({
-                count: changed,
-                countLabel: formatCount(changed),
-              })
-            : e instanceof ApiError && e.message
-              ? e.message
-              : "";
+        errorText = e instanceof ApiError && e.message ? e.message : "";
         preview = null;
         phase = "failed";
       }
