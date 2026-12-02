@@ -14,7 +14,6 @@ import (
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/rawparity"
 	"go.kenn.io/agentsview/internal/rawtest"
-	"go.kenn.io/agentsview/internal/storage"
 )
 
 // Retained pushed rows predate explicit SourceSessionID evidence. Real parser
@@ -45,14 +44,14 @@ func TestRawParityNativeParserWithRetainedPush(t *testing.T) {
 				return err
 			}))
 			f := newProjectionFixture(t, func(pg *sql.DB) {
-				var schema string
-				require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT current_schema()`).Scan(&schema))
-				pusher, err := New(t.Context(), testPGURL(t), schema, local, "capture-device", true, storage.PusherOptions{})
+				// Seed the retained legacy row directly. Hosted-owned projections
+				// reject the general PG pusher by design.
+				_, err := pg.ExecContext(t.Context(), `INSERT INTO sessions(id,project,machine,agent,source_session_id,started_at,message_count,user_message_count) VALUES($1,'synthetic','archive',$2,$1,'2026-01-01T00:00:00Z',1,1)`, native, agent)
 				require.NoError(t, err)
-				defer func() { require.NoError(t, pusher.Close()) }()
-				result, err := pusher.Push(t.Context(), true, nil)
+				_, err = pg.ExecContext(t.Context(), `INSERT INTO messages(session_id,ordinal,role,content,content_length,timestamp) VALUES($1,0,'user','hello',5,'2026-01-01T00:00:01Z')`, native)
 				require.NoError(t, err)
-				require.Zero(t, result.Errors)
+				_, err = pg.ExecContext(t.Context(), `INSERT INTO session_aliases(session_id,alias_id) VALUES($1,$2)`, native, string(agent)+":"+native)
+				require.NoError(t, err)
 			})
 			provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{root}, Machine: "capture-device"})
 			require.True(t, ok)
@@ -67,6 +66,7 @@ func TestRawParityNativeParserWithRetainedPush(t *testing.T) {
 			}
 			got, err := rawparity.Run(t.Context(), RawParityReader{Tx: parityTx(t, f.runtime), Version: "parser-1"}, rawparity.Scope{})
 			require.NoError(t, err)
+			t.Logf("parity counts=%v sessions=%v", got.Counts, got.Sessions)
 			assert.True(t, got.Pass)
 			assert.Equal(t, 1, got.Counts["equal"])
 			assert.Zero(t, got.Counts["unmatchable"])
