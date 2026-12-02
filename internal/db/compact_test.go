@@ -926,7 +926,7 @@ func TestCompactRejectsBrokenOverflow(t *testing.T) {
 		_, err = file.ReadAt(pointer[:], root*pageSize-4)
 		require.NoError(t, err)
 		page := int64(binary.BigEndian.Uint32(pointer[:]))
-		require.Greater(t, page, int64(0))
+		require.Positive(t, page)
 		_, err = file.WriteAt([]byte{255, 255, 255, 255}, (page-1)*pageSize)
 		require.NoError(t, err)
 		require.NoError(t, file.Close())
