@@ -6456,7 +6456,21 @@ schemas keep their existing ordering behavior.
 - **Evidence:** `no-public-source`.
 - **Upstream:** Observed from a local install of `com.freebuff.desktop` v0.0.156
   (`Freebuff.app/Contents/Resources/orchestrator/orchestrator.js`, checked
-  2026-10-04). Re-inspect an installed build before assuming schema stability.
+  2026-10-04). The public
+  [`CodebuffAI/freebuff`](https://github.com/CodebuffAI/freebuff) repository
+  holds only shared Desktop constants, not the store code. The Linux package
+  `https://github.com/CodebuffAI/codebuff-community/releases/download/freebuff-desktop-v0.0.208/Freebuff-0.0.208-linux-amd64.deb`
+  (linked from `https://freebuff.com/api/desktop/download/linux`, inspected
+  2026-12-02 without running it) ships the same store in
+  `resources/orchestrator/orchestrator.js`. Re-inspect a current build before
+  assuming schema stability.
+- **Thread IDs:** In v0.0.208, `createThread` assigns `crypto.randomUUID()`
+  unless the caller passes an ID. New tabs and forks pass a fresh
+  `crypto.randomUUID()`. Restored draft tabs reuse their saved ID, and the
+  v1-to-v2 import copies IDs from the same project's older store with
+  `ON CONFLICT DO NOTHING`. Cloud chats keep the server's chat ID and are
+  stored under the current project. No code path writes one thread ID into two
+  project stores, so Agentsview treats thread IDs as unique across stores.
 - **Usage and cost:** Assistant `metrics_json.usage` records per-turn
   `inputTokens` (inclusive of `cachedInputTokens`), `cachedInputTokens`,
   `cacheCreationInputTokens`, `outputTokens`, and `reasoningOutputTokens`,

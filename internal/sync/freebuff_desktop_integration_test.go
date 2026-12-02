@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -114,46 +113,4 @@ func TestSyncFreebuffDesktopLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, preserved)
 	assert.Nil(t, preserved.DeletedAt)
-}
-
-func TestSyncFreebuffDesktopSharedThreadIDAcrossStores(t *testing.T) {
-	root := t.TempDir()
-	seedFreebuffDesktopStore(t, root, "demo-a", "same-thread", "/workspace/a")
-	pathB := seedFreebuffDesktopStore(t, root, "demo-b", "same-thread", "/workspace/b")
-	archive := openTestDB(t)
-	engine := NewEngine(t.Context(), archive, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentFreebuffDesktop: {root}},
-		Machine:   "devbox",
-	})
-	t.Cleanup(engine.Close)
-
-	runSyncAndAssert(t, engine, SyncStats{TotalSessions: 2, Synced: 2})
-	runSyncAndAssert(t, engine, SyncStats{})
-
-	page, err := archive.ListSessions(t.Context(), db.SessionFilter{})
-	require.NoError(t, err)
-	require.Len(t, page.Sessions, 2)
-	byCwd := make(map[string]string, 2)
-	for _, sess := range page.Sessions {
-		byCwd[sess.Cwd] = sess.ID
-		assert.Empty(t, sess.RelationshipType)
-	}
-	assert.Equal(t, "freebuff-desktop:same-thread", byCwd["/workspace/a"])
-	altID := byCwd["/workspace/b"]
-	require.Contains(t, altID, "_alt-")
-
-	provider, ok := parser.NewProvider(parser.AgentFreebuffDesktop, parser.ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	source, found, err := provider.FindSource(t.Context(), parser.FindSourceRequest{
-		FullSessionID: altID, StoredFilePath: pathB + "#same-thread", RequireFreshSource: true,
-	})
-	require.NoError(t, err)
-	require.True(t, found)
-	assert.Equal(t, pathB+"#same-thread", source.DisplayPath)
-
-	_, found, err = provider.FindSource(t.Context(), parser.FindSourceRequest{
-		FullSessionID: altID, RequireFreshSource: true,
-	})
-	require.NoError(t, err)
-	assert.False(t, found)
 }

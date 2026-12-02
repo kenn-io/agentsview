@@ -71,7 +71,6 @@ var _ StreamingRawCaptureSourceProvider = (*freebuffDesktopProvider)(nil)
 func freebuffDesktopProviderCapabilities() Capabilities {
 	source := dbBackedSourceCapabilities(CapabilityNotApplicable)
 	source.StoredSourceHints = CapabilityUnsupported
-	source.SharedSessionIDs = CapabilitySupported
 	// Preserve archived sessions if Freebuff Desktop deletes a thread.
 	source.ExplicitDeletionOnly = CapabilitySupported
 	return Capabilities{

@@ -557,12 +557,6 @@ func (s dbBackedSourceSet) FindSource(
 	if err := ctx.Err(); err != nil {
 		return SourceRef{}, false, err
 	}
-	alternate := false
-	if s.spec.caps.Source.SharedSessionIDs == CapabilitySupported {
-		base := BaseSessionID(req.RawSessionID)
-		alternate = base != req.RawSessionID
-		req.RawSessionID = base
-	}
 	for _, path := range []string{req.StoredFilePath, req.FingerprintKey} {
 		if path == "" {
 			continue
@@ -586,7 +580,7 @@ func (s dbBackedSourceSet) FindSource(
 			}
 		}
 	}
-	if alternate || req.RawSessionID == "" {
+	if req.RawSessionID == "" {
 		return SourceRef{}, false, nil
 	}
 	for _, root := range s.roots {

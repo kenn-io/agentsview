@@ -7955,19 +7955,11 @@ func (e *Engine) syncProviderDBBacked(
 		}
 		pending := make([]pendingWrite, 0, len(outcome.Results))
 		for _, result := range outcome.Results {
-			sess := &result.Result.Session
-			_, moved, err := e.sourceCollisionID(ctx, provider,
-				e.effectiveSourcePath(sess.File.Path), sess, e.cwdFilter.allows(sess.Cwd), e.idPrefix,
-			)
-			if err != nil {
-				return fmt.Errorf("resolve %s source identity: %w", agent, err)
-			}
 			pending = append(pending, pendingWrite{
-				sess:         *sess,
-				msgs:         result.Result.Messages,
-				usageEvents:  result.Result.UsageEvents,
-				needsRetry:   !complete,
-				forceReplace: moved,
+				sess:        result.Result.Session,
+				msgs:        result.Result.Messages,
+				usageEvents: result.Result.UsageEvents,
+				needsRetry:  !complete,
 			})
 		}
 		if len(pending) > 0 && !flush(pending) {
