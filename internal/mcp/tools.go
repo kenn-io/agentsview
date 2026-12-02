@@ -993,7 +993,7 @@ type searchContentIn struct {
 	IncludeActive    bool     `json:"include_active,omitempty" jsonschema:"Include sessions active in the last 10 minutes in pattern and concept searches. Default false to exclude the current conversation."`
 	IncludeOneShot   bool     `json:"include_one_shot,omitempty" jsonschema:"Include one-shot sessions in pattern and concept searches. Default false."`
 	IncludeAutomated bool     `json:"include_automated,omitempty" jsonschema:"Include automated sessions in pattern and concept searches. Default false."`
-	ExcludeSystem    *bool    `json:"exclude_system,omitempty" jsonschema:"Exclude archived system messages, such as hook output and injected context. Default true; set false to include them, flagged with is_system."`
+	ExcludeSystem    *bool    `json:"exclude_system,omitempty" jsonschema:"Drop system messages such as hook output. Default true."`
 	Context          int      `json:"context,omitempty" jsonschema:"Messages of context before/after each match (max 10)."`
 }
 
@@ -1003,7 +1003,7 @@ type contextMessage struct {
 	Ordinal  int    `json:"ordinal"`
 	Role     string `json:"role"`
 	Content  string `json:"content"`
-	IsSystem bool   `json:"is_system,omitzero" jsonschema:"True when this context message is archived system content, such as hook output. Omitted for ordinary messages."`
+	IsSystem bool   `json:"is_system,omitzero" jsonschema:"True for a system message."`
 }
 
 func toContextMessages(msgs []db.Message) []contextMessage {
@@ -1037,7 +1037,7 @@ type contentMatch struct {
 	Relationship    string   `json:"relationship,omitempty" jsonschema:"The matched session's relationship to its parent (for example subagent or fork), when it has one."`
 	ParentSessionID string   `json:"parent_session_id,omitempty" jsonschema:"The parent session ID, when the matched session has one."`
 	Sidechain       bool     `json:"is_sidechain,omitzero" jsonschema:"True when the matched message itself is flagged as a sidechain message."`
-	IsSystem        bool     `json:"is_system,omitzero" jsonschema:"True when the matched message is archived system content, such as hook output or injected context, rather than conversation. Omitted for ordinary messages."`
+	IsSystem        bool     `json:"is_system,omitzero" jsonschema:"True for a system message such as hook output."`
 	// ContextBefore/ContextAfter are populated when Context > 0: the N
 	// messages immediately before/after this match, content truncated to
 	// 500 characters.

@@ -237,7 +237,6 @@ func TestServer_SearchContentExcludeSystem(t *testing.T) {
 	}
 	require.NotNil(t, searchTool)
 	assert.Contains(t, searchTool.Description, "exclude_system")
-	assert.Contains(t, searchTool.Description, "is_system")
 
 	// arrayProperty describes an array property such as the output's
 	// matches, whose entries carry the per-match fields.
