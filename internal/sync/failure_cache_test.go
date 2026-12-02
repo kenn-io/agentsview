@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestProviderParseFailureIsCachedUntilSourceChanges(t *testing.T) {
@@ -1004,7 +1005,8 @@ func TestReconcileVanishedSource(t *testing.T) {
 			t.Cleanup(engine.Close)
 			if tc.entry == "startup" {
 				require.False(t, engine.StartupReconciled())
-				stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
+				ctx := context.WithValue(t.Context(), startupReconciliationKey{}, true)
+				stats, _, err := engine.ReconcileWatchRootsWithStats(ctx, []string{root}, false, nil)
 				require.NoError(t, err)
 				require.Zero(t, stats.Failed)
 				engine.RecordStartupReconciled(stats, err)
@@ -1039,4 +1041,58 @@ func TestReconcileVanishedSource(t *testing.T) {
 			assert.Nil(t, unrelated.SourceMissingAt)
 		})
 	}
+}
+
+func TestStartupReconcileVanishedSourceLinksCodexSubagent(t *testing.T) {
+	t.Parallel()
+	const parent = "11111111-1111-4111-8111-111111111111"
+	const child = "22222222-2222-4222-8222-222222222222"
+	const timestamp = "2026-09-25T04:00:00Z"
+	root := t.TempDir()
+	claudeRoot := filepath.Join(root, "claude")
+	codexRoot := filepath.Join(root, "codex")
+	gone := writeClaudeProjectSession(t, claudeRoot, "project", "gone")
+	writeCodexRollout(t, codexRoot, "25", "rollout-2026-09-25T12-00-00-"+parent+".jsonl", testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(parent, "/work/project", "user", timestamp),
+		testjsonl.CodexMsgJSON("user", "delegate", timestamp),
+		testjsonl.CodexFunctionCallWithCallIDJSON("spawn_agent", "spawn", map[string]any{"task_name": "helper"}, timestamp),
+		testjsonl.CodexSubagentActivityJSON("started", "spawn", child, "/root/helper", timestamp),
+	))
+	writeCodexRollout(t, codexRoot, "25", "rollout-2026-09-25T12-01-00-"+child+".jsonl", testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(child, "/work/project", "user", timestamp),
+		testjsonl.CodexMsgJSON("assistant", "done", timestamp),
+	))
+	claude, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	require.True(t, ok)
+	codex, ok := parser.ProviderFactoryByType(parser.AgentCodex)
+	require.True(t, ok)
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {claudeRoot}, parser.AgentCodex: {codexRoot}},
+		Machine:   "local", ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{claude, gone, "fingerprint"}, codex},
+	})
+	t.Cleanup(engine.Close)
+	require.NoError(t, engine.ReconcileStartupWatchRoots(t.Context(), []string{claudeRoot, codexRoot}, false))
+	session, err := database.GetSession(t.Context(), "codex:"+child)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	require.NotNil(t, session.ParentSessionID)
+	assert.Equal(t, "codex:"+parent, *session.ParentSessionID)
+}
+
+func TestReconcileWatchRootsCountsVanishedSourceAsFailure(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := writeClaudeProjectSession(t, root, "project", "gone")
+	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	require.True(t, ok)
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local",
+		ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{factory, path, "fingerprint"}},
+	})
+	t.Cleanup(engine.Close)
+	stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
+	require.Error(t, err)
+	assert.Equal(t, 1, stats.Failed)
 }
