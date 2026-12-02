@@ -816,3 +816,49 @@ func TestSyncGeminiUnreadableListTime(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncGeminiMixedListTimes(t *testing.T) {
+	const readableChat = "c_00000000000000b2"
+	d := testDB(t)
+	details := map[string]int{}
+	turns := []any{geminiSyncTurn("1", "Question", "Answer", 1_790_000_000)}
+	fetch := func(_ context.Context, path string) (BrowserResponse, error) {
+		var body any
+		var rpc string
+		switch path {
+		case geminiRequest(geminiListRequest, "", ""):
+			rpc = geminiListRPC
+			body = []any{nil, nil, []any{
+				[]any{geminiTestChat, "Unreadable"},
+				[]any{readableChat, "Readable", nil, nil, nil, []any{1_790_000_000, 0}},
+			}}
+		case geminiRequest(geminiDetailRequest, geminiTestChat, ""):
+			rpc = geminiDetailRPC
+			details[geminiTestChat]++
+			body = []any{turns, nil, nil, []any{}}
+		case geminiRequest(geminiDetailRequest, readableChat, ""):
+			rpc = geminiDetailRPC
+			details[readableChat]++
+			body = []any{turns[:1], nil, nil, []any{}}
+		default:
+			require.Failf(t, "unexpected Gemini request path", "%s", path)
+		}
+		return BrowserResponse{Status: 200, Body: geminiRPCBody(t, rpc, body)}, nil
+	}
+	stats, err := syncGeminiApps(t.Context(), d, fetch, geminiTestOptions, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 2, stats.Imported)
+	assert.Zero(t, stats.Errors)
+
+	turns = []any{geminiSyncTurn("2", "Next question", "Next answer", 1_790_000_010), turns[0]}
+	stats, err = syncGeminiApps(t.Context(), d, fetch, geminiTestOptions, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Updated)
+	assert.Equal(t, 1, stats.Skipped)
+	assert.Zero(t, stats.Errors)
+	assert.Equal(t, 2, details[geminiTestChat])
+	assert.Equal(t, 1, details[readableChat])
+	messages, err := d.GetAllMessages(t.Context(), "gemini-apps:"+geminiTestChat)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Question", "Answer", "Next question", "Next answer"}, messageContents(messages))
+}
