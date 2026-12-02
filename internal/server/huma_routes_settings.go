@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -282,7 +283,7 @@ func validateScanDirs(ctx context.Context, cfg config.Config, raw map[string][]s
 			if slices.Contains(previous, root) {
 				continue
 			}
-			if err := checkScanFolder(ctx, root); err != nil {
+			if err := checkScanFolder(ctx, agent, root); err != nil {
 				return apiError(http.StatusBadRequest, fmt.Sprintf("cannot read scan folder %q: %v", root, err))
 			}
 		}
@@ -291,7 +292,7 @@ func validateScanDirs(ctx context.Context, cfg config.Config, raw map[string][]s
 }
 
 // checkScanFolder verifies access to a new local root without reading its contents.
-func checkScanFolder(ctx context.Context, root string) error {
+func checkScanFolder(ctx context.Context, agent parser.AgentType, root string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -303,12 +304,15 @@ func checkScanFolder(ctx context.Context, root string) error {
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() {
+	if !info.IsDir() && !(info.Mode().IsRegular() && ((agent == parser.AgentGoose && filepath.Base(path) == parser.GooseDBName) || (agent == parser.AgentCrush && filepath.Base(path) == parser.CrushDBName) || (agent == parser.AgentHermes && filepath.Base(path) == "state.db"))) {
 		return errors.New("not a directory")
 	}
 	file, err := os.Open(path)
 	if err != nil {
 		return err
+	}
+	if !info.IsDir() {
+		return file.Close()
 	}
 	_, err = file.Readdirnames(1)
 	_ = file.Close()

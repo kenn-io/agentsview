@@ -62,9 +62,9 @@ func isRemoteSourceRoot(dir string) bool {
 // 15-minute SyncAll behavior for these roots.
 func runRemoteSourceSyncPass(
 	ctx context.Context, engine remoteSourceSyncEngine, roots []string,
-) bool {
+) {
 	if len(roots) == 0 {
-		return true
+		return
 	}
 	stats := engine.SyncRootsSince(ctx, roots, time.Time{}, nil)
 	if !stats.ProcessingComplete() {
@@ -73,5 +73,4 @@ func runRemoteSourceSyncPass(
 			stats.Synced, stats.Failed, stats.Aborted,
 		)
 	}
-	return stats.ProcessingComplete()
 }

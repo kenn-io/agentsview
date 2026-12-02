@@ -55,8 +55,9 @@ describe("SyncSettings", () => {
   });
 
   it.each([
-    { pause: "1m0s", expected: ["Same as open"] },
-    { pause: "5m0s", expected: ["Same as open", "1 min"] },
+    { pause: "1m0s", expected: ["Same as open", "1 min"] },
+    { pause: "5m0s", expected: ["Same as open", "1 min", "5 min"] },
+    { pause: "10m0s", expected: ["Same as open", "1 min", "5 min", "10 min"] },
     { pause: "0s", expected: ["Same as open", "1 min", "5 min", "10 min"] },
   ])("limits background choices with inactivity pause $pause", ({ pause, expected }) => {
     settings.syncIdleAfter = pause;
@@ -104,7 +105,7 @@ describe("SyncSettings", () => {
     settings.backgroundSyncInterval = "10m0s";
     render(SyncSettings);
 
-    expect(options("When nobody is watching")).toEqual(["Same as open", "1 min", "10m0s"]);
+    expect(options("When nobody is watching")).toEqual(["Same as open", "1 min", "5 min", "10m0s"]);
     expect(
       within(group("When nobody is watching"))
         .getByRole("radio", { name: "10m0s" })

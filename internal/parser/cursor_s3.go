@@ -49,11 +49,7 @@ func discoverCursorS3ByRoot(
 		if !isS3URI(root) {
 			continue
 		}
-		files, err := s3PrefixScan(root, cursorS3Scanner())
-		if err != nil {
-			return nil, err
-		}
-		for _, file := range files {
+		for _, file := range s3PrefixScan(root, cursorS3Scanner()) {
 			candidates = append(candidates, cursorS3Transcript{
 				root: root,
 				file: file,

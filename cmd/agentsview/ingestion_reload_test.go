@@ -3,14 +3,12 @@ package main
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -742,94 +740,3 @@ type reloadRetryError struct{ batch agentsync.WatchBatch }
 
 func (e reloadRetryError) Error() string                         { return "retry discovery" }
 func (e reloadRetryError) WatchRetryBatch() agentsync.WatchBatch { return e.batch }
-
-func TestReloadDiscoversAddedS3Sessions(t *testing.T) {
-	content := testjsonl.ClaudeUserWithSessionIDJSON("hello", "2026-01-02T03:04:05Z", "remote-session", "/project") + "\n"
-	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Has("list-type") {
-			_, _ = fmt.Fprintf(w, `<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>sessions/project-a/remote-session.jsonl</Key><Size>%d</Size><LastModified>2026-01-02T03:04:05Z</LastModified><ETag>"fixture"</ETag></Contents></ListBucketResult>`, len(content))
-			return
-		}
-		w.Header().Set("Content-Length", strconv.Itoa(len(content)))
-		w.Header().Set("Last-Modified", "Fri, 02 Jan 2026 03:04:05 GMT")
-		w.Header().Set("ETag", `"fixture"`)
-		if r.Method == http.MethodGet {
-			_, _ = io.WriteString(w, content)
-		}
-	}))
-	t.Cleanup(remote.Close)
-	t.Setenv("AWS_S3_ENDPOINT", remote.URL)
-	t.Setenv("AWS_ACCESS_KEY_ID", "test-key")
-	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
-	t.Setenv("AWS_REGION", "us-east-1")
-	database := dbtest.OpenTestDB(t)
-	startup := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {}}}
-	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: startup.AgentDirs, Machine: "test-machine"})
-	t.Cleanup(engine.Close)
-	engine.SyncAll(t.Context(), nil)
-	next := startup
-	next.AgentDirs = map[parser.AgentType][]string{parser.AgentClaude: {"s3://bucket/sessions"}}
-	ingestion := newDaemonIngestion(t.Context(), startup, engine, database, server.NewIdleTracker(0, func() {}), func() (config.Config, error) { return next, nil })
-	t.Cleanup(ingestion.Stop)
-	ingestion.OpenWatcherDispatch()
-	_, err := ingestion.Reload(t.Context())
-	require.NoError(t, err)
-	require.Eventually(t, func() bool { return sessionImported(t, database, "remote-session") }, 3*time.Second, 50*time.Millisecond, "the added S3 root syncs without a later full pass")
-}
-
-func TestRemoteWatchBatchRetriesAndFullSync(t *testing.T) {
-	var unavailable atomic.Bool
-	unavailable.Store(true)
-	content := testjsonl.ClaudeUserWithSessionIDJSON("hello", "2026-01-02T03:04:05Z", "remote-session", "/project") + "\n"
-	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if unavailable.Load() {
-			http.Error(w, "unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		if r.URL.Query().Has("list-type") {
-			_, _ = fmt.Fprintf(w, `<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>sessions/project-a/remote-session.jsonl</Key><Size>%d</Size><LastModified>2026-01-02T03:04:05Z</LastModified><ETag>"fixture"</ETag></Contents></ListBucketResult>`, len(content))
-			return
-		}
-		w.Header().Set("Content-Length", strconv.Itoa(len(content)))
-		w.Header().Set("Last-Modified", "Fri, 02 Jan 2026 03:04:05 GMT")
-		w.Header().Set("ETag", `"fixture"`)
-		if r.Method == http.MethodGet {
-			_, _ = io.WriteString(w, content)
-		}
-	}))
-	t.Cleanup(remote.Close)
-	t.Setenv("AWS_S3_ENDPOINT", remote.URL)
-	t.Setenv("AWS_ACCESS_KEY_ID", "test-key")
-	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
-	t.Setenv("AWS_REGION", "us-east-1")
-	root := t.TempDir()
-	remoteRoot := "s3://bucket/sessions"
-	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {remoteRoot}, parser.AgentGemini: {root}}}
-	database := dbtest.OpenTestDB(t)
-	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {}}, Machine: "test-machine"})
-	t.Cleanup(engine.Close)
-	engine.SyncAll(t.Context(), nil)
-	engine.ReconfigureSources(engineSourceConfig(cfg))
-	ingestion := newDaemonIngestion(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
-	t.Cleanup(ingestion.Stop)
-	writeReloadGeminiSession(t, root, "local")
-	err := ingestion.syncRemoteRootsThenBatch(t.Context(), agentsync.WatchBatch{ReconcileRoots: []string{remoteRoot, root}})
-	retry := requireWatchRetryBatch(t, err)
-	assert.Contains(t, retry.ReconcileRoots, remoteRoot)
-	assert.True(t, sessionImported(t, database, "gemini:local"))
-	unavailable.Store(false)
-	writeReloadGeminiSession(t, root, "full")
-	require.NoError(t, ingestion.syncRemoteRootsThenBatch(t.Context(), agentsync.WatchBatch{FullSync: true}))
-	assert.True(t, sessionImported(t, database, "remote-session"))
-	assert.True(t, sessionImported(t, database, "gemini:full"))
-	require.NoError(t, ingestion.syncRemoteRootsThenBatch(t.Context(), retry))
-
-	writeReloadGeminiSession(t, root, "full-retry")
-	unavailable.Store(true)
-	err = ingestion.syncRemoteRootsThenBatch(t.Context(), agentsync.WatchBatch{FullSync: true})
-	retry = requireWatchRetryBatch(t, err)
-	assert.Contains(t, retry.ReconcileRoots, remoteRoot)
-	assert.True(t, sessionImported(t, database, "gemini:full-retry"))
-	unavailable.Store(false)
-	require.NoError(t, ingestion.syncRemoteRootsThenBatch(t.Context(), retry))
-}

@@ -1,8 +1,6 @@
 package parser
 
 import (
-	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -264,32 +262,4 @@ func TestCursorWatchPlanSkipsS3Roots(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, plan.Roots, 1)
 	assert.Equal(t, local, plan.Roots[0].Path)
-}
-
-func TestS3DiscoveryReportsListingFailure(t *testing.T) {
-	oldList := listS3Objects
-	t.Cleanup(func() { listS3Objects = oldList })
-	failure := errors.New("listing failed")
-	listS3Objects = func(string) ([]S3Object, error) { return nil, failure }
-	root := "s3://bucket/sessions"
-	tests := []struct {
-		name   string
-		source interface {
-			Discover(context.Context) ([]SourceRef, error)
-			DiscoverEach(context.Context, func(SourceRef) error) error
-		}
-	}{
-		{"claude", newClaudeSourceSet([]string{root})},
-		{"icodemate", newClaudeLayoutSourceSet(claudeLayoutSpecIcodemateCLI(), []string{root})},
-		{"codex", newCodexSourceSet(AgentCodex, []string{root})},
-		{"cursor", newCursorSourceSet([]string{root})},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := tt.source.Discover(t.Context())
-			require.ErrorIs(t, err, failure)
-			err = tt.source.DiscoverEach(t.Context(), func(SourceRef) error { return nil })
-			require.ErrorIs(t, err, failure)
-		})
-	}
 }

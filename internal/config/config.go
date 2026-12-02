@@ -2633,11 +2633,23 @@ func (c *Config) normalizeAgentDirs(values map[string][]string, restore bool) (m
 		cleaned := make([]string, 0, len(dirs))
 		for _, raw := range dirs {
 			dir := canonicalS3Scheme(strings.TrimSpace(raw))
-			if dir == "" || containsSessionRoot(cleaned, dir) {
+			if dir == "" {
 				continue
+			}
+			if containsSessionRoot(cleaned, dir) {
+				if restore {
+					continue
+				}
+				return nil, fmt.Errorf("scan_dirs: folder %q is already listed", dir)
 			}
 			if _, _, err := normalizeRuntimeSessionRoot(agent, dir); err != nil {
 				return nil, fmt.Errorf("scan_dirs: %s: %w", agent, err)
+			}
+			if !restore && strings.HasPrefix(dir, "s3://") {
+				u, _ := url.Parse(dir)
+				if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+					return nil, fmt.Errorf("scan_dirs: S3 root %q cannot contain a query or fragment", dir)
+				}
 			}
 			if !filepath.IsAbs(dir) && !strings.HasPrefix(dir, "~/") && !strings.HasPrefix(dir, "s3://") && !restore && !slices.Contains(c.fileAgentDirs[agent], dir) {
 				return nil, fmt.Errorf("scan_dirs: %q: use an absolute path or a path starting with ~/", dir)

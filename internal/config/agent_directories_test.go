@@ -177,7 +177,7 @@ func TestScanDirsSaveResetAndValidation(t *testing.T) {
 	require.NoError(t, err)
 	defaults, state := cfg.ScanDirs(parser.AgentGemini)
 	require.Equal(t, "default", state)
-	dirs, err := cfg.NormalizeAgentDirs(map[string][]string{"gemini": {" ~/sessions ", "~/sessions", ""}})
+	dirs, err := cfg.NormalizeAgentDirs(map[string][]string{"gemini": {" ~/sessions ", ""}})
 	require.NoError(t, err)
 	require.Equal(t, []string{"~/sessions"}, dirs[parser.AgentGemini])
 	require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": dirs}))
@@ -203,7 +203,13 @@ func TestScanDirsSaveResetAndValidation(t *testing.T) {
 		require.Error(t, err, root)
 	}
 	root := t.TempDir()
-	dirs, err = cfg.NormalizeAgentDirs(map[string][]string{"gemini": {root, root + "/", root + "/."}, "claude": {"S3://bucket/sessions"}})
+	for _, duplicate := range []string{root, root + "/", root + "/."} {
+		_, err = cfg.NormalizeAgentDirs(map[string][]string{"gemini": {root, duplicate}})
+		require.ErrorContains(t, err, "already listed")
+	}
+	_, err = cfg.NormalizeAgentDirs(map[string][]string{"claude": {"s3://bucket?region=us-east-1"}})
+	require.ErrorContains(t, err, "query")
+	dirs, err = cfg.NormalizeAgentDirs(map[string][]string{"gemini": {root}, "claude": {"S3://bucket/sessions"}})
 	require.NoError(t, err)
 	assert.Equal(t, []string{root}, dirs[parser.AgentGemini])
 	assert.Equal(t, []string{"s3://bucket/sessions"}, dirs[parser.AgentClaude])

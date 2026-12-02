@@ -1026,11 +1026,7 @@ func (s codexSourceSet) discoverEachRoot(
 		if !s.ownsCodexSidecars() {
 			return nil
 		}
-		files, err := s3PrefixScan(root, codexS3Scanner())
-		if err != nil {
-			return err
-		}
-		for _, file := range codexS3PreferredFiles(files) {
+		for _, file := range codexS3PreferredFiles(s3PrefixScan(root, codexS3Scanner())) {
 			if err := yield(s3SourceRefFromDiscoveredFile(root, file)); err != nil {
 				return err
 			}
@@ -1083,11 +1079,7 @@ func (s codexSourceSet) discover(
 			if !s.ownsCodexSidecars() {
 				continue
 			}
-			files, err := s3PrefixScan(root, codexS3Scanner())
-			if err != nil {
-				return nil, err
-			}
-			for _, file := range codexS3PreferredFiles(files) {
+			for _, file := range codexS3PreferredFiles(s3PrefixScan(root, codexS3Scanner())) {
 				source := s3SourceRefFromDiscoveredFile(root, file)
 				if _, ok := byKey[source.Key]; ok {
 					continue

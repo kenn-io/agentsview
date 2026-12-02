@@ -493,7 +493,6 @@ type claudeLayoutSpec struct {
 	debounceScope string
 	watchGlobs    []string
 	listFiles     func(string) []DiscoveredFile
-	s3Scanner     func() S3SessionScanner
 	// sidecarSources includes persisted tool-result companions in source
 	// fingerprints and, for sync, maps a root session's companion to its
 	// subagent transcripts too. The Claude provider keeps this off: its
@@ -513,7 +512,6 @@ func claudeLayoutSpecClaude() claudeLayoutSpec {
 		debounceScope: "projects",
 		watchGlobs:    []string{"*.jsonl", "agent-*.meta.json"},
 		listFiles:     ClaudeProjectSessionFiles,
-		s3Scanner:     claudeS3Scanner,
 	}
 }
 
@@ -541,13 +539,7 @@ func (s claudeSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
 			return nil, err
 		}
 		var files []DiscoveredFile
-		if strings.HasPrefix(root, "s3://") {
-			var err error
-			files, err = s3PrefixScan(root, s.spec.s3Scanner())
-			if err != nil {
-				return nil, err
-			}
-		} else if s.spec.agent == AgentClaude && subagentIdx != nil {
+		if s.spec.agent == AgentClaude && subagentIdx != nil {
 			files = projectJSONLSessionFiles(root, AgentClaude, claudeS3Scanner, nil, subagentIdx)
 		} else {
 			files = s.spec.listFiles(root)
@@ -649,11 +641,7 @@ func (s claudeSourceSet) discoverEachRoot(
 	yield func(SourceRef) error,
 ) error {
 	if strings.HasPrefix(root, "s3://") {
-		files, err := s3PrefixScan(root, s.spec.s3Scanner())
-		if err != nil {
-			return err
-		}
-		for _, file := range files {
+		for _, file := range s.spec.listFiles(root) {
 			source, ok := s.discoveredSourceRef(root, file)
 			if ok {
 				if err := yield(source); err != nil {

@@ -6198,6 +6198,29 @@ func TestSettingsScanDirsAndIntervalsRollback(t *testing.T) {
 	})
 }
 
+func TestSettingsAcceptsProviderDatabaseRoots(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ agent, filename string }{
+		{"goose", parser.GooseDBName},
+		{"crush", parser.CrushDBName},
+		{"hermes", "state.db"},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), tc.filename)
+			require.NoError(t, os.WriteFile(path, []byte("fixture"), 0o600))
+			te := setup(t)
+			body, err := json.Marshal(map[string]any{"scan_dirs": map[string][]string{tc.agent: {path}}})
+			require.NoError(t, err)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			te.handler.ServeHTTP(w, req)
+			assertStatus(t, w, http.StatusOK)
+		})
+	}
+}
+
 func TestSettingsRejectsUnavailableNewScanFolder(t *testing.T) {
 	t.Parallel()
 	existing := filepath.Join(t.TempDir(), "old-missing")

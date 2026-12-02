@@ -72,7 +72,7 @@
 
   const backgroundOptions = $derived(
     withSaved(
-      BACKGROUND_CHOICES.filter((c) => c.seconds === 0 || idleSeconds <= 0 || c.seconds < idleSeconds)
+      BACKGROUND_CHOICES.filter((c) => c.seconds === 0 || idleSeconds <= 0 || c.seconds <= idleSeconds)
         .map((c) => ({
           value: c.value,
           label: c.seconds === 0 ? m.settings_sync_same_as_open() : formatSeconds(c.seconds),

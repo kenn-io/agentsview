@@ -676,7 +676,7 @@ func (d *daemonIngestion) installWatchersLocked(watchers *ingestionWatchers, liv
 func (d *daemonIngestion) startWatchers(cfg config.Config) *ingestionWatchers {
 	poller := newUnwatchedPollCoordinator(d.ctx, d.engine, d.idleTracker, d.collectionGap)
 	watcher := startFileWatcher(
-		cfg, cfg.BackgroundSyncFloor(), d.engine, d.syncRemoteRootsThenBatch,
+		cfg, cfg.BackgroundSyncFloor(), d.engine, d.syncWatchBatch,
 		agentsync.WatcherOptions{
 			MinIntervalOverride: &d.syncInterval,
 			// A client that is watching gets sync_interval from the settings
@@ -708,56 +708,6 @@ func (d *daemonIngestion) startWatchers(cfg config.Config) *ingestionWatchers {
 		poller:        poller,
 	}
 }
-
-// syncRemoteRootsThenBatch syncs the remote roots a batch names, then applies
-// the rest. Local reconciliation excludes remote roots, so a newly added S3
-// root would otherwise wait for the scheduled remote pass.
-func (d *daemonIngestion) syncRemoteRootsThenBatch(
-	ctx context.Context, batch agentsync.WatchBatch,
-) error {
-	remote := slices.DeleteFunc(slices.Clone(batch.ReconcileRoots), func(root string) bool {
-		return !isRemoteSourceRoot(root)
-	})
-	if batch.FullSync {
-		remote = remoteSourceSyncRoots(d.Config())
-	}
-	if len(remote) == 0 {
-		return d.syncWatchBatch(ctx, batch)
-	}
-	done, ok := d.idleTracker.BeginWork()
-	if !ok {
-		return context.Canceled
-	}
-	complete := runRemoteSourceSyncPass(d.ctx, d.engine, remote)
-	done()
-	batch.ReconcileRoots = slices.DeleteFunc(slices.Clone(batch.ReconcileRoots), isRemoteSourceRoot)
-	var err error
-	if batch.FullSync || len(batch.Paths)+len(batch.Renames)+len(batch.ReconcileRoots) > 0 {
-		err = d.syncWatchBatch(ctx, batch)
-	}
-	if complete {
-		return err
-	}
-	retry := agentsync.WatchBatch{ReconcileRoots: remote}
-	if err != nil {
-		if local, ok := errors.AsType[agentsync.WatchRetryError](err); ok {
-			retry = local.WatchRetryBatch()
-		} else {
-			retry = batch
-		}
-		retry.ReconcileRoots = append(retry.ReconcileRoots, remote...)
-	}
-	return &remoteWatchRetryError{cause: err, retry: retry}
-}
-
-type remoteWatchRetryError struct {
-	cause error
-	retry agentsync.WatchBatch
-}
-
-func (e *remoteWatchRetryError) Error() string                         { return "remote source sync incomplete" }
-func (e *remoteWatchRetryError) Unwrap() error                         { return e.cause }
-func (e *remoteWatchRetryError) WatchRetryBatch() agentsync.WatchBatch { return e.retry }
 
 func (d *daemonIngestion) syncWatchBatch(
 	_ context.Context, batch agentsync.WatchBatch,
