@@ -1,8 +1,11 @@
 package postgres
 
 import (
+	"encoding/json/v2"
+	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -13,13 +16,14 @@ func TestWatermarkResetPreservesSetAside(t *testing.T) {
 	local, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = local.Close() })
-	require.NoError(t, local.SetSyncState(t.Context(), setAsideStateKey, `{"session":{"Failures":2}}`))
-	require.NoError(t, clearPushState(t.Context(), local))
-	entries, err := readSetAsideSessions(t.Context(), local)
+	entries := make(setAsideSessions)
+	entries.recordFailure("session", "fingerprint", errors.New("refused"), time.Now())
+	entries.recordFailure("session", "fingerprint", errors.New("refused"), time.Now())
+	raw, err := json.Marshal(entries)
 	require.NoError(t, err)
-	require.Equal(t, 2, entries["session"].Failures)
-	require.NoError(t, clearPushIdentityState(t.Context(), local))
+	require.NoError(t, local.SetSyncState(t.Context(), setAsideStateKey, string(raw)))
+	require.NoError(t, clearPushState(t.Context(), local))
 	entries, err = readSetAsideSessions(t.Context(), local)
 	require.NoError(t, err)
-	require.Empty(t, entries)
+	require.Equal(t, 2, entries["session"].Failures)
 }

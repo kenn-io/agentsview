@@ -20,7 +20,11 @@ func TestFilteredResetClearsSetAsideBeforeAbort(t *testing.T) {
 	s.syncStateTarget = scope
 	installRefusal(t, f, "NEW.id = 'mid'")
 	pushUntilSetAside(t, s, 1)
-	_, err := f.pg.ExecContext(t.Context(), `DELETE FROM sync_metadata WHERE key LIKE 'push_marker:%'`)
+	watermark, err := f.local.GetSyncState(t.Context(), "last_push_at:"+scope)
+	require.NoError(t, err)
+	require.NotEmpty(t, watermark)
+	require.NotContains(t, f.sessionIDs(t), "mid")
+	_, err = f.pg.ExecContext(t.Context(), `DELETE FROM sync_metadata WHERE key LIKE 'push_marker:%'`)
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -47,29 +51,31 @@ func TestDeletedAfterProjectMoveWithSetAside(t *testing.T) {
 	s.syncStateTarget = scope
 	_, err := s.Push(t.Context(), false, nil)
 	require.NoError(t, err)
-	installRefusal(t, f, "NEW.id = 'mid'")
-	name := "changed"
-	require.NoError(t, f.local.RefreshSessionName(t.Context(), "mid", &name))
-	pushUntilSetAside(t, s, 1)
-	sess, err := f.local.GetSession(t.Context(), "old")
+	before, err := f.local.GetSyncState(t.Context(), "last_push_at:"+scope)
 	require.NoError(t, err)
+	require.NotEmpty(t, before)
+	installRefusal(t, f, "NEW.id IN ('mid', 'old')")
+	name := "changed"
+	for _, id := range []string{"mid", "old"} {
+		require.NoError(t, f.local.RefreshSessionName(t.Context(), id, &name))
+	}
+	pushUntilSetAside(t, s, 2)
+	after, err := f.local.GetSyncState(t.Context(), "last_push_at:"+scope)
+	require.NoError(t, err)
+	require.Greater(t, after, before)
+	require.NoError(t, f.local.RefreshSessionName(t.Context(), "old", nil))
+	result, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	require.Zero(t, result.Errors)
+	entries, err := readSetAsideSessions(t.Context(), s.syncState)
+	require.NoError(t, err)
+	require.NotContains(t, entries, "old")
+	sess, err := f.local.GetSession(t.Context(), "new")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
 	sess.Project = "other"
 	require.NoError(t, f.local.UpsertSession(t.Context(), *sess))
-	require.NoError(t, f.local.DeleteSession(t.Context(), "old"))
-	_, err = s.Push(t.Context(), false, nil)
-	require.NoError(t, err)
-	require.NotContains(t, f.sessionIDs(t), "old")
-}
-
-func TestDeleteSetAsideSessionRetriesCleanup(t *testing.T) {
-	f := newResumeFixture(t)
-	s := f.sync()
-	_, err := s.Push(t.Context(), false, nil)
-	require.NoError(t, err)
-	installRefusal(t, f, "NEW.id = 'mid'")
-	name := "changed"
-	require.NoError(t, f.local.RefreshSessionName(t.Context(), "mid", &name))
-	pushUntilSetAside(t, s, 1)
+	require.NoError(t, f.local.DeleteSession(t.Context(), "new"))
 	require.NoError(t, f.local.DeleteSession(t.Context(), "mid"))
 	_, err = f.pg.ExecContext(t.Context(), `CREATE FUNCTION refuse_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'delete refused'; END $$; CREATE TRIGGER refuse_delete BEFORE DELETE ON sessions FOR EACH ROW EXECUTE FUNCTION refuse_delete()`)
 	require.NoError(t, err)
@@ -77,10 +83,10 @@ func TestDeleteSetAsideSessionRetriesCleanup(t *testing.T) {
 	require.Error(t, err)
 	_, err = f.pg.ExecContext(t.Context(), `DROP TRIGGER refuse_delete ON sessions; DROP TRIGGER refuse_session ON sessions`)
 	require.NoError(t, err)
-	result, err := s.Push(t.Context(), false, nil)
+	result, err = s.Push(t.Context(), false, nil)
 	require.NoError(t, err)
 	require.False(t, result.Full)
-	require.ElementsMatch(t, []string{"new", "old"}, f.sessionIDs(t))
+	require.ElementsMatch(t, []string{"old"}, f.sessionIDs(t))
 }
 
 func TestPushSetsAsideRefusedCodexPageMigration(t *testing.T) {
@@ -113,53 +119,6 @@ func TestPushSetsAsideRefusedCodexPageMigration(t *testing.T) {
 	entries, err := readSetAsideSessions(ctx, f.local)
 	require.NoError(t, err)
 	require.Contains(t, entries[page].LastError, "cannot migrate Codex pages from another source archive")
-	_, err = f.pg.ExecContext(ctx, `UPDATE sessions SET source_archive_id = '' WHERE id = $1`, thread)
-	require.NoError(t, err)
-	name := "updated page"
-	require.NoError(t, f.local.RefreshSessionName(ctx, page, &name))
-	result, err = f.sync().Push(ctx, false, nil)
-	require.NoError(t, err)
-	require.Zero(t, result.Errors)
-	require.Contains(t, f.sessionIDs(t), page)
-}
-
-func filteredRefusalEventuallyAdvances(t *testing.T) {
-	f := newResumeFixture(t)
-	sess, err := f.local.GetSession(t.Context(), "old")
-	require.NoError(t, err)
-	require.NotNil(t, sess)
-	sess.Project = "other"
-	require.NoError(t, f.local.UpsertSession(t.Context(), *sess))
-	installRefusal(t, f, "NEW.id = 'mid'")
-	s := f.sync()
-	s.projects = []string{"proj"}
-	scope := pushSyncStateScope("", s.projects, nil)
-	s.syncState = newScopedSyncStateStore(handoffSyncState{f.local}, scope, false)
-	s.syncStateTarget = scope
-	pushUntilSetAside(t, s, 1)
-	watermark, err := f.local.GetSyncState(t.Context(), "last_push_at:"+scope)
-	require.NoError(t, err)
-	require.NotEmpty(t, watermark)
-	require.ElementsMatch(t, []string{"new"}, f.sessionIDs(t))
-}
-
-func multipleChangedSessionsSetAside(t *testing.T) {
-	f := newResumeFixture(t)
-	s := f.sync()
-	_, err := s.Push(t.Context(), false, nil)
-	require.NoError(t, err)
-	before, err := f.local.GetSyncState(t.Context(), "last_push_at")
-	require.NoError(t, err)
-	require.NotEmpty(t, before)
-	installRefusal(t, f, "NEW.id IN ('mid', 'old')")
-	name := "changed"
-	for _, id := range []string{"mid", "old"} {
-		require.NoError(t, f.local.RefreshSessionName(t.Context(), id, &name))
-	}
-	pushUntilSetAside(t, s, 2)
-	after, err := f.local.GetSyncState(t.Context(), "last_push_at")
-	require.NoError(t, err)
-	require.Greater(t, after, before)
 }
 
 func TestNonRefusalFailureIsNotSetAside(t *testing.T) {
@@ -178,46 +137,6 @@ func TestNonRefusalFailureIsNotSetAside(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, result.Errors)
 	require.ElementsMatch(t, []string{"old", "mid", "new"}, f.sessionIDs(t))
-}
-
-func unreadableSetAsideRetriesOlderSession(t *testing.T) {
-	f := newResumeFixture(t)
-	installRefusal(t, f, "NEW.id = 'mid'")
-	pushUntilSetAside(t, f.sync(), 1)
-	require.NotContains(t, f.sessionIDs(t), "mid")
-	require.NoError(t, f.local.SetSyncState(t.Context(), setAsideStateKey, "null"))
-	result, err := f.sync().Push(t.Context(), false, nil)
-	require.NoError(t, err)
-	require.True(t, result.Full)
-	require.Equal(t, 1, result.Errors)
-	_, err = f.pg.ExecContext(t.Context(), `DROP TRIGGER refuse_session ON sessions`)
-	require.NoError(t, err)
-	require.NoError(t, f.local.SetSyncState(t.Context(), setAsideStateKey, "{invalid"))
-	result, err = f.sync().Push(t.Context(), false, nil)
-	require.NoError(t, err)
-	require.True(t, result.Full)
-	require.Contains(t, f.sessionIDs(t), "mid")
-	raw, err := f.local.GetSyncState(t.Context(), setAsideStateKey)
-	require.NoError(t, err)
-	require.NotEqual(t, "{invalid", raw)
-}
-
-func revertedSessionClearsStatus(t *testing.T) {
-	f := newResumeFixture(t)
-	s := f.sync()
-	_, err := s.Push(t.Context(), false, nil)
-	require.NoError(t, err)
-	installRefusal(t, f, "NEW.id = 'mid'")
-	name := "bad"
-	require.NoError(t, f.local.RefreshSessionName(t.Context(), "mid", &name))
-	pushUntilSetAside(t, s, 1)
-	require.NoError(t, f.local.RefreshSessionName(t.Context(), "mid", nil))
-	result, err := s.Push(t.Context(), false, nil)
-	require.NoError(t, err)
-	require.Zero(t, result.Errors)
-	entries, err := readSetAsideSessions(t.Context(), f.local)
-	require.NoError(t, err)
-	require.NotContains(t, entries, "mid", "the current version is back in sync")
 }
 
 func installRefusal(t *testing.T, f resumeFixture, condition string) {

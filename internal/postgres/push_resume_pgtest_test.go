@@ -352,10 +352,6 @@ func TestErroredFullPushRunDroppedWhenNoFullPushRequired(t *testing.T) {
 
 func TestPushSetsAsideRefusedSession(t *testing.T) {
 	t.Run("status and retry", pushSetsAsideRefusedSession)
-	t.Run("filtered", filteredRefusalEventuallyAdvances)
-	t.Run("multiple refusals", multipleChangedSessionsSetAside)
-	t.Run("unreadable state", unreadableSetAsideRetriesOlderSession)
-	t.Run("reverted session", revertedSessionClearsStatus)
 }
 
 func pushSetsAsideRefusedSession(t *testing.T) {

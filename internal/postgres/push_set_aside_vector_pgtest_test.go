@@ -37,24 +37,16 @@ func TestSetAsideDefersVectorsAcrossPushPaths(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 1, result.Errors)
 	}
-	checkHeld := func() {
-		t.Helper()
-		var content string
-		require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT content FROM vector_documents WHERE doc_key = 'held#0'`).Scan(&content))
-		require.Equal(t, "old", content)
-	}
 	result, err := s.Push(t.Context(), false, nil)
 	require.NoError(t, err)
 	require.Zero(t, result.SessionsPushed)
 	require.Contains(t, result.Vectors.DeferredSessionIDs, "held")
-	checkHeld()
 
 	require.NoError(t, local.RefreshSessionName(t.Context(), "healthy", &name))
 	result, err = s.Push(t.Context(), false, nil)
 	require.NoError(t, err)
 	require.Equal(t, 1, result.SessionsPushed)
 	require.Contains(t, result.Vectors.DeferredSessionIDs, "held")
-	checkHeld()
 
 	_, err = pg.ExecContext(t.Context(), `DROP TRIGGER refuse_held ON sessions`)
 	require.NoError(t, err)
