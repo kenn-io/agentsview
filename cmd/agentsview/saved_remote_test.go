@@ -65,9 +65,9 @@ func TestRemoteReadCredential(t *testing.T) {
 		t.Skip("secret-file permission policy is not available on Windows")
 	}
 	dir := newAgentDataDir(t)
-	require.NoError(t, os.Chmod(dir, 0700))
+	require.NoError(t, os.Chmod(dir, 0o700))
 	token := filepath.Join(dir, "token")
-	require.NoError(t, os.WriteFile(token, []byte("remote-secret\n"), 0600))
+	require.NoError(t, os.WriteFile(token, []byte("remote-secret\n"), 0o600))
 	t.Setenv("AGENTSVIEW_REMOTE_URL", "")
 	t.Setenv("AGENTSVIEW_REMOTE_TOKEN_FILE", "")
 	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "wrong-secret")

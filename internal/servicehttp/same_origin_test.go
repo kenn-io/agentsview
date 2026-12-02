@@ -126,36 +126,48 @@ func TestSameOriginConvertedErrorsHideBodyAndPath(t *testing.T) {
 		call   func(service.SessionService) error
 		is     error
 	}{
-		{name: "content search 501", status: http.StatusNotImplemented, body: `{"error":"semantic search not available: private-response"}`, is: db.ErrSemanticUnavailable,
+		{
+			name: "content search 501", status: http.StatusNotImplemented, body: `{"error":"semantic search not available: private-response"}`, is: db.ErrSemanticUnavailable,
 			call: func(svc service.SessionService) error {
 				_, err := svc.SearchContent(t.Context(), service.ContentSearchRequest{Pattern: "needle", Mode: "semantic"})
 				return err
-			}},
-		{name: "recall vector 501", status: http.StatusNotImplemented, body: `{"error":"private-response"}`, is: db.ErrSemanticUnavailable,
+			},
+		},
+		{
+			name: "recall vector 501", status: http.StatusNotImplemented, body: `{"error":"private-response"}`, is: db.ErrSemanticUnavailable,
 			call: func(svc service.SessionService) error {
 				_, err := svc.QueryRecallEntries(t.Context(), service.RecallQuery{Query: "needle", Mode: db.RecallQueryModeVector})
 				return err
-			}},
-		{name: "recall vector 503", status: http.StatusServiceUnavailable, body: `{"error":"private-response"}`, is: db.ErrSemanticTransient,
+			},
+		},
+		{
+			name: "recall vector 503", status: http.StatusServiceUnavailable, body: `{"error":"private-response"}`, is: db.ErrSemanticTransient,
 			call: func(svc service.SessionService) error {
 				_, err := svc.QueryRecallEntries(t.Context(), service.RecallQuery{Query: "needle", Mode: db.RecallQueryModeVector})
 				return err
-			}},
-		{name: "recall list read-only", status: http.StatusNotImplemented, body: `{"error":"private-response"}`, is: db.ErrReadOnly,
+			},
+		},
+		{
+			name: "recall list read-only", status: http.StatusNotImplemented, body: `{"error":"private-response"}`, is: db.ErrReadOnly,
 			call: func(svc service.SessionService) error {
 				_, err := svc.ListRecallEntries(t.Context(), service.RecallFilter{Limit: 1})
 				return err
-			}},
-		{name: "recall get read-only", status: http.StatusNotImplemented, body: `{"error":"private-response"}`, is: db.ErrReadOnly,
+			},
+		},
+		{
+			name: "recall get read-only", status: http.StatusNotImplemented, body: `{"error":"private-response"}`, is: db.ErrReadOnly,
 			call: func(svc service.SessionService) error {
 				_, err := svc.GetRecallEntry(t.Context(), "entry")
 				return err
-			}},
-		{name: "recall query read-only", status: http.StatusNotImplemented, body: `{"error":"not available in remote mode"}`, is: db.ErrReadOnly,
+			},
+		},
+		{
+			name: "recall query read-only", status: http.StatusNotImplemented, body: `{"error":"not available in remote mode"}`, is: db.ErrReadOnly,
 			call: func(svc service.SessionService) error {
 				_, err := svc.QueryRecallEntries(t.Context(), service.RecallQuery{Query: "needle"})
 				return err
-			}},
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -168,7 +180,7 @@ func TestSameOriginConvertedErrorsHideBodyAndPath(t *testing.T) {
 
 			err := tc.call(NewHTTPBackend(base, "", false, "", WithSameOrigin()))
 			require.ErrorIs(t, err, tc.is)
-			if tc.is != db.ErrReadOnly {
+			if !errors.Is(err, tc.is) {
 				assert.NotContains(t, err.Error(), "private-response")
 			}
 			assert.NotContains(t, err.Error(), "private-path-secret")

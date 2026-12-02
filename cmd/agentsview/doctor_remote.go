@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -19,7 +20,7 @@ func newDoctorRemoteCommand() *cobra.Command {
 			}
 			remote, _ := cmd.Flags().GetString("server")
 			if strings.TrimSpace(remote) != "" && pgReadRequested(cmd) {
-				return cliUsageError(fmt.Errorf("--server and --pg are mutually exclusive"), "choose one read target")
+				return cliUsageError(errors.New("--server and --pg are mutually exclusive"), "choose one read target")
 			}
 			origin, credential := "local default", "none"
 			target := "local"

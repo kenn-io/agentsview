@@ -20,7 +20,7 @@ func TestRemoteConfigLayering(t *testing.T) {
 			t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 			t.Setenv("AGENTSVIEW_REMOTE_URL", tc.urlEnv)
 			t.Setenv("AGENTSVIEW_REMOTE_TOKEN_FILE", tc.tokenEnv)
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(tc.config), 0600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(tc.config), 0o600))
 			cfg, err := LoadRemote()
 			if tc.wantError != "" {
 				require.ErrorContains(t, err, tc.wantError)
