@@ -828,6 +828,22 @@ func TestReloadProvidersAppliesAfterRunningSync(t *testing.T) {
 	})
 }
 
+func TestStartupIntervalReloadKeepsCollectedChanges(t *testing.T) {
+	f := newIngestionLifecycleFixture(t)
+	next := f.cfg
+	next.SyncInterval = 2 * time.Second
+	f.ingestion.load = func() (config.Config, error) { return next, nil }
+	writeReloadGeminiSession(t, f.root, "startup")
+	f.ingestion.QueueWatchRetry(agentsync.WatchBatch{Paths: []string{reloadGeminiSessionPath(f.root, "startup")}})
+	require.False(t, sessionImported(t, f.database, "gemini:startup"))
+
+	_, err := f.ingestion.ReloadProviders(t.Context())
+	require.NoError(t, err)
+	f.ingestion.applying.Wait()
+	f.ingestion.OpenWatcherDispatch()
+	require.Eventually(t, func() bool { return sessionImported(t, f.database, "gemini:startup") }, 5*time.Second, 50*time.Millisecond, "startup changes must survive an interval save")
+}
+
 func TestIntervalReload(t *testing.T) {
 	setup := func(t *testing.T) (*db.DB, string, *agentsync.Engine, *daemonIngestion, config.Config) {
 		t.Helper()

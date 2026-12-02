@@ -675,13 +675,13 @@ func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) er
 	flushOld := false
 	if watchers != nil && !d.stopped {
 		// Stopping the old watcher discards the changes it still holds. An
-		// open watcher syncs them first. A paused one cannot, so the
-		// replacement owes a full pass when the pause ends.
+		// open watcher syncs them first. Otherwise the replacement owes a
+		// full pass when dispatch opens.
 		flushOld = d.dispatchOpen && !d.paused
 		if added := addedSourceRoots(prev, next); len(added) > 0 {
 			watchers.queueRetry(agentsync.WatchBatch{ReconcileRoots: added})
 		}
-		if d.paused || abandonedDrain {
+		if !flushOld || abandonedDrain {
 			watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
 		}
 		d.installWatchersLocked(watchers, oldLive != nil)
