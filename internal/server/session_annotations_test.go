@@ -54,7 +54,7 @@ func TestSessionParentAPI(t *testing.T) {
 	seedAnnotatedSession(t, te, "manager", nil)
 	path := service.PendingLauncherPath(filepath.Dir(te.db.Path()), "worker")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	require.NoError(t, os.WriteFile(path, []byte(`{"session_id":"worker","parent_session_id":"old"}`), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte(`{"version":1,"session_id":"worker","parent_session_id":"old","started_at":"2026-01-01T00:00:00Z"}`), 0o600))
 
 	w := te.put(t, "/api/v1/sessions/worker/parent",
 		`{"parent_session_id":"manager"}`)
