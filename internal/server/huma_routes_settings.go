@@ -4,9 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"io"
 	"log"
 	"maps"
 	"net/http"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/pathutil"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -235,7 +240,7 @@ func (s *Server) humaUpdateSettings(
 				s.mu.Unlock()
 				return nil, apiError(http.StatusBadRequest, err.Error())
 			}
-			if err := validateScanDirs(raw, dirs); err != nil {
+			if err := validateScanDirs(ctx, s.cfg, raw, dirs); err != nil {
 				s.mu.Unlock()
 				return nil, err
 			}
@@ -258,7 +263,7 @@ func (s *Server) humaUpdateSettings(
 }
 
 // validateScanDirs checks settings-only input before the rollback writer runs.
-func validateScanDirs(raw map[string][]string, dirs map[parser.AgentType][]string) error {
+func validateScanDirs(ctx context.Context, cfg config.Config, raw map[string][]string, dirs map[parser.AgentType][]string) error {
 	for name, roots := range raw {
 		agent := parser.AgentType(strings.ToLower(strings.TrimSpace(name)))
 		if len(roots) > 0 && len(dirs[agent]) == 0 {
@@ -266,13 +271,53 @@ func validateScanDirs(raw map[string][]string, dirs map[parser.AgentType][]strin
 		}
 	}
 	for agent, roots := range dirs {
+		previous, _ := cfg.ScanDirs(agent)
 		for _, root := range roots {
-			if strings.HasPrefix(strings.ToLower(root), "s3://") && !parser.AgentSupportsS3Discovery(agent) {
-				return apiError(http.StatusBadRequest, string(agent)+" does not support S3 discovery")
+			if strings.HasPrefix(strings.ToLower(root), "s3://") {
+				if !parser.AgentSupportsS3Discovery(agent) {
+					return apiError(http.StatusBadRequest, string(agent)+" does not support S3 discovery")
+				}
+				continue
+			}
+			if slices.Contains(previous, root) {
+				continue
+			}
+			if err := checkScanFolder(ctx, root); err != nil {
+				return apiError(http.StatusBadRequest, fmt.Sprintf("cannot read scan folder %q: %v", root, err))
 			}
 		}
 	}
 	return nil
+}
+
+// checkScanFolder verifies access to a new local root without reading its contents.
+func checkScanFolder(ctx context.Context, root string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	path, err := pathutil.ExpandHome(root)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() && !info.Mode().IsRegular() {
+		return errors.New("not a directory or regular file")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		_, err = file.Readdirnames(1)
+	}
+	_ = file.Close()
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	return err
 }
 
 // applyIngestionSettings hands saved provider settings to the running daemon
