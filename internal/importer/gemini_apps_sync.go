@@ -131,8 +131,7 @@ func geminiListEntry(raw jsontext.Value) (geminiChat, bool) {
 	}
 	_ = json.Unmarshal(fields[geminiChatTitle], &chat.title)
 	// An unreadable update time leaves updatedAt zero instead of dropping the
-	// chat: freshness then cannot see list changes, and the pending rule
-	// treats the chat as recently updated.
+	// chat: Sync fetches it on every run.
 	if updatedAt, ok := parser.GeminiAppsTime(fields[geminiChatUpdated]); ok {
 		chat.updated, chat.updatedAt = fields[geminiChatUpdated], updatedAt
 	}
@@ -180,6 +179,7 @@ func syncGeminiApps(ctx context.Context, store BrowserSyncStore, fetch BrowserFe
 			}
 			seen[chat.id] = struct{}{}
 			err := runner.conversation(ctx, "gemini-apps:"+chat.id, browserConversation{
+				noListTime: chat.updatedAt.IsZero(),
 				freshness: func(session *db.Session) uint64 {
 					marker := ""
 					if !chat.updatedAt.IsZero() {

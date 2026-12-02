@@ -106,14 +106,14 @@ func syncGrokWeb(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch
 				continue
 			}
 			// An unreadable update time leaves updatedAt zero instead of
-			// dropping the chat: freshness then cannot see list changes, and
-			// the pending rule treats the chat as recently updated.
+			// dropping the chat: Sync fetches it on every run.
 			updatedAt, _ := parser.GrokWebTime(chat.ModifyTime)
 			if _, ok := seen[chat.ConversationID]; ok {
 				continue
 			}
 			seen[chat.ConversationID] = struct{}{}
 			err := runner.conversation(ctx, "grok-web:"+chat.ConversationID, browserConversation{
+				noListTime: updatedAt.IsZero(),
 				freshness: func(session *db.Session) uint64 {
 					marker := ""
 					if !updatedAt.IsZero() {

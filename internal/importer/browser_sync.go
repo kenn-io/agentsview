@@ -258,10 +258,11 @@ func newBrowserSync(store BrowserSyncStore, platform BrowserPlatform, stats *Imp
 }
 
 type browserConversation struct {
-	freshness func(*db.Session) uint64
-	fetch     func(context.Context) ([]byte, error)
-	parse     func([]byte) (parser.ParseResult, error) // an empty session ID means nothing to import
-	write     func(context.Context, db.Store, parser.ParseResult) (importStatus, error)
+	noListTime bool // A stored hash cannot establish freshness without a list time.
+	freshness  func(*db.Session) uint64
+	fetch      func(context.Context) ([]byte, error)
+	parse      func([]byte) (parser.ParseResult, error) // an empty session ID means nothing to import
+	write      func(context.Context, db.Store, parser.ParseResult) (importStatus, error)
 	// matches, when set, reports whether the detail still describes the
 	// listed version; freshness is recorded only when it does.
 	matches func([]byte, parser.ParseResult) bool
@@ -296,7 +297,7 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 	if err != nil {
 		return err
 	}
-	if fresh && storedHash == chat.freshness(before) {
+	if fresh && !chat.noListTime && storedHash == chat.freshness(before) {
 		s.failures = 0
 		s.stats.record(id, importSkipped, nil)
 		return nil

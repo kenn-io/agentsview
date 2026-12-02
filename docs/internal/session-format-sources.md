@@ -2300,8 +2300,8 @@ fixtures retain this field; missing identities remain source-local.
   that fails as the newest response is refetched until the bound below. This
   applies only while the chat's list `modifyTime` is within 24 hours of the
   current time. A missing or unreadable `modifyTime` counts as within that
-  window and gives freshness no list marker, so a finished chat with one is
-  fetched once (`TestGrokWebPending`, `TestSyncGrokRefetchesReplyInProgress`,
+  window, and Sync fetches that chat on every run (`TestGrokWebPending`,
+  `TestSyncGrokRefetchesReplyInProgress`,
   `TestSyncGrokRefetchesRegeneration`, `TestSyncGrokPendingWindow`,
   `TestSyncGrokUnreadableListTime`).
 - **Sign-in:** HTTP 401 and 403 both read as an expired sign-in and end Sync

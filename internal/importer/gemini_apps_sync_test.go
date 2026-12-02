@@ -739,9 +739,7 @@ func TestFetchGeminiConversationStopsOnEmptyPage(t *testing.T) {
 }
 
 // TestSyncGeminiUnreadableListTime checks that a chat whose list update time
-// cannot be read is still synced. With no time, the pending rule treats the
-// chat as recently updated, so an unfinished reply is fetched again on the
-// next Sync, while a finished chat is imported once and then counts as fresh.
+// cannot be read is fetched on every Sync, including after a reply finishes.
 func TestSyncGeminiUnreadableListTime(t *testing.T) {
 	for _, updated := range []struct {
 		name  string
@@ -753,11 +751,10 @@ func TestSyncGeminiUnreadableListTime(t *testing.T) {
 		for _, tc := range []struct {
 			name         string
 			reply        string
-			wantDetails  int
 			wantMessages []string
 		}{
-			{name: "unfinished reply", reply: "", wantDetails: 2, wantMessages: []string{"Question"}},
-			{name: "finished reply", reply: "Answer", wantDetails: 1, wantMessages: []string{"Question", "Answer"}},
+			{name: "unfinished reply", reply: "", wantMessages: []string{"Question"}},
+			{name: "finished reply", reply: "Answer", wantMessages: []string{"Question", "Answer"}},
 		} {
 			t.Run(updated.name+"/"+tc.name, func(t *testing.T) {
 				d := testDB(t)
@@ -775,10 +772,20 @@ func TestSyncGeminiUnreadableListTime(t *testing.T) {
 				stats, err = syncGeminiApps(t.Context(), d, fake.fetch, geminiTestOptions, nil)
 				require.NoError(t, err)
 				assert.Zero(t, stats.Errors)
-				assert.Equal(t, tc.wantDetails, fake.details)
+				assert.Equal(t, 1, stats.Skipped)
+				assert.Equal(t, 2, fake.details)
 				messages, err := d.GetAllMessages(t.Context(), "gemini-apps:"+geminiTestChat)
 				require.NoError(t, err)
 				assert.Equal(t, tc.wantMessages, messageContents(messages))
+
+				fake.turns = []any{geminiSyncTurn("2", "Next question", "Next answer", 1_790_000_010), geminiSyncTurn("1", "Question", "Answer", 1_790_000_000)}
+				stats, err = syncGeminiApps(t.Context(), d, fake.fetch, geminiTestOptions, nil)
+				require.NoError(t, err)
+				assert.Equal(t, 1, stats.Updated)
+				assert.Zero(t, stats.Errors)
+				messages, err = d.GetAllMessages(t.Context(), "gemini-apps:"+geminiTestChat)
+				require.NoError(t, err)
+				assert.Equal(t, []string{"Question", "Answer", "Next question", "Next answer"}, messageContents(messages))
 			})
 		}
 	}

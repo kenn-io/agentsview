@@ -412,10 +412,7 @@ func TestSyncGrokSkipsUnreadableListEntries(t *testing.T) {
 }
 
 // TestSyncGrokUnreadableListTime checks that a chat whose list update time
-// is missing or cannot be read is still synced. With no time, the pending
-// rule treats the chat as recently updated, so an unfinished reply is
-// fetched again on the next Sync, while a finished chat is imported once and
-// then counts as fresh.
+// is missing or cannot be read is fetched on every Sync, including after a reply finishes.
 func TestSyncGrokUnreadableListTime(t *testing.T) {
 	question := grokSyncResponse("r1", "", "human", "Question", "2026-10-21T08:00:00Z")
 	unfinished := grokSyncResponse("r2", "r1", "assistant", "", "2026-10-21T08:00:05Z")
@@ -430,11 +427,10 @@ func TestSyncGrokUnreadableListTime(t *testing.T) {
 		for _, tc := range []struct {
 			name         string
 			reply        map[string]any
-			wantDetails  int
 			wantMessages []string
 		}{
-			{name: "unfinished reply", reply: unfinished, wantDetails: 2, wantMessages: []string{"Question"}},
-			{name: "finished reply", reply: finished, wantDetails: 1, wantMessages: []string{"Question", "Answer"}},
+			{name: "unfinished reply", reply: unfinished, wantMessages: []string{"Question"}},
+			{name: "finished reply", reply: finished, wantMessages: []string{"Question", "Answer"}},
 		} {
 			t.Run(modified.name+"/"+tc.name, func(t *testing.T) {
 				d := testDB(t)
@@ -451,10 +447,20 @@ func TestSyncGrokUnreadableListTime(t *testing.T) {
 				stats, err = syncGrokWeb(t.Context(), d, fake.fetch, grokTestOptions, nil)
 				require.NoError(t, err)
 				assert.Zero(t, stats.Errors)
-				assert.Equal(t, tc.wantDetails, fake.details)
+				assert.Equal(t, 1, stats.Skipped)
+				assert.Equal(t, 2, fake.details)
 				messages, err := d.GetAllMessages(t.Context(), "grok-web:"+grokTestChat)
 				require.NoError(t, err)
 				assert.Equal(t, tc.wantMessages, messageContents(messages))
+
+				fake.responses = []map[string]any{question, finished, grokSyncResponse("r3", "r2", "human", "Next question", "2026-10-21T08:00:10Z"), grokSyncResponse("r4", "r3", "assistant", "Next answer", "2026-10-21T08:00:15Z")}
+				stats, err = syncGrokWeb(t.Context(), d, fake.fetch, grokTestOptions, nil)
+				require.NoError(t, err)
+				assert.Equal(t, 1, stats.Updated)
+				assert.Zero(t, stats.Errors)
+				messages, err = d.GetAllMessages(t.Context(), "grok-web:"+grokTestChat)
+				require.NoError(t, err)
+				assert.Equal(t, []string{"Question", "Answer", "Next question", "Next answer"}, messageContents(messages))
 			})
 		}
 	}
