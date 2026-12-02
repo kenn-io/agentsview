@@ -116,10 +116,6 @@ func EnsureHostedTenant(ctx context.Context, database *sql.DB, schema, tenant st
 	if err = createPartialIndexesPG(ctx, tx); err != nil {
 		return err
 	}
-	if err = backfillHostedAutomationPG(ctx, tx); err != nil {
-		return err
-	}
-
 	if _, err = tx.ExecContext(ctx, vectorBaseDDL); err != nil {
 		return err
 	}
@@ -136,6 +132,9 @@ func EnsureHostedTenant(ctx context.Context, database *sql.DB, schema, tenant st
 		return fmt.Errorf("installing hosted tenant constraints: %w", err)
 	}
 	if _, err = tx.ExecContext(ctx, rawProjectionIndexesDDL); err != nil {
+		return err
+	}
+	if err = backfillHostedAutomationPG(ctx, tx); err != nil {
 		return err
 	}
 	// Statement trigger also fences DELETE/TRUNCATE, which a literal CHECK cannot.
