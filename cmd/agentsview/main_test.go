@@ -3243,10 +3243,12 @@ func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
 	for _, tc := range []struct {
 		name                           string
 		allowScoped, promoted, wantErr bool
+		version                        int
 	}{
-		{"strict promoted", false, true, true},
-		{"scoped unpromoted", true, false, true},
-		{"scoped promoted", true, true, false},
+		{"strict promoted", false, true, true, 0},
+		{"scoped unpromoted version 198", true, false, true, scopedUpgradeFixtureVersion},
+		{"scoped unpromoted version 204", true, false, true, db.CurrentDataVersion() - 3},
+		{"scoped promoted", true, true, false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "sessions.db")
@@ -3257,7 +3259,7 @@ func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
 			} else {
 				raw, err := sql.Open("sqlite3", path)
 				require.NoError(t, err)
-				_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", db.CurrentDataVersion()-2))
+				_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", tc.version))
 				require.NoError(t, err)
 				require.NoError(t, raw.Close())
 			}
