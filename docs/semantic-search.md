@@ -927,6 +927,8 @@ anchored to one specific message inside it:
   a delegated (subagent or fork) session and which parent session to check
   against. These fields stay `omitempty`, so a missing key unambiguously means
   top-level with no lineage.
+- `is_system` is `true` when the anchor message is archived system content, such
+  as hook output, and is omitted otherwise.
 
 What the range *means* depends on the search mode:
 

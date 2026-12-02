@@ -1029,7 +1029,9 @@ unit), along with the lineage fields `subordinate`, `relationship`,
 `parent_session_id`, and `is_sidechain`. `ordinal` stays the anchor for the
 exact matched message in every mode. Only the lineage fields use `omitempty`,
 so a missing key unambiguously means a top-level session with no lineage,
-whereas `ordinal_range` is never omitted, even at `[0, 0]`. `score` is the only
+whereas `ordinal_range` is never omitted, even at `[0, 0]`. A match on an
+archived system message, such as hook output, also carries `is_system: true`;
+the key is omitted for ordinary messages. `score` is the only
 field emitted exclusively by `--semantic` and `--hybrid`. Outside `--semantic`
 and `--hybrid`, `--scope` is rejected; in those modes it supersedes
 `--include-children`, and subagent, fork-typed, or parent-linked sessions are

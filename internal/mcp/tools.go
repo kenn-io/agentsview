@@ -993,7 +993,7 @@ type searchContentIn struct {
 	IncludeActive    bool     `json:"include_active,omitempty" jsonschema:"Include sessions active in the last 10 minutes in pattern and concept searches. Default false to exclude the current conversation."`
 	IncludeOneShot   bool     `json:"include_one_shot,omitempty" jsonschema:"Include one-shot sessions in pattern and concept searches. Default false."`
 	IncludeAutomated bool     `json:"include_automated,omitempty" jsonschema:"Include automated sessions in pattern and concept searches. Default false."`
-	ExcludeSystem    bool     `json:"exclude_system,omitempty" jsonschema:"Exclude archived system messages, such as hook output and injected context. Default false keeps them; each match reports is_system either way."`
+	ExcludeSystem    *bool    `json:"exclude_system,omitempty" jsonschema:"Exclude archived system messages, such as hook output and injected context. Default true; set false to include them, flagged with is_system."`
 	Context          int      `json:"context,omitempty" jsonschema:"Messages of context before/after each match (max 10)."`
 }
 
@@ -1089,7 +1089,7 @@ type searchContentExclusions struct {
 	OneShot          bool   `json:"one_shot"`
 	Automated        bool   `json:"automated"`
 	Children         bool   `json:"children"`
-	System           bool   `json:"system,omitzero"`
+	System           bool   `json:"system"`
 }
 
 func validateSearchDates(from, to string) error {
@@ -1149,6 +1149,7 @@ func (t *toolset) searchContent(
 		return nil, searchContentOut{}, err
 	}
 	limit := clampLimit(in.Limit, defaultSearchLimit, maxContentSearchLimit)
+	excludeSystem := in.ExcludeSystem == nil || *in.ExcludeSystem
 	normalized, err := service.NormalizeContentSearchRequest(service.ContentSearchRequest{
 		Pattern: in.Pattern, Concepts: in.Concepts, Mode: in.Mode,
 		Limit: limit, Cursor: in.Cursor,
@@ -1209,7 +1210,7 @@ func (t *toolset) searchContent(
 		Context:            in.Context,
 		IncludeOneShot:     in.IncludeOneShot,
 		IncludeAutomated:   in.IncludeAutomated,
-		ExcludeSystem:      in.ExcludeSystem,
+		ExcludeSystem:      excludeSystem,
 		ExcludeSessionIDs:  excludeSessions,
 		ExcludeActiveSince: cutoff,
 	}
@@ -1224,6 +1225,11 @@ func (t *toolset) searchContent(
 	}
 	ctx, cancelFollowups := service.ContentSearchFollowupContext(ctx, t.svc, req)
 	defer cancelFollowups()
+	if listing {
+		if err := t.expandListingMessages(ctx, res); err != nil {
+			return nil, searchContentOut{}, err
+		}
+	}
 	legacy := cutoff != "" && !res.ActiveFilterApplied
 	out := searchContentOut{
 		Matches:        make([]contentMatch, 0, len(res.Matches)),
@@ -1235,7 +1241,7 @@ func (t *toolset) searchContent(
 			RecentActive:     currentSession == "" && !in.IncludeActive,
 			OneShot:          !in.IncludeOneShot, Automated: !in.IncludeAutomated,
 			Children: scope == "top" || mode == "fts" && in.SessionID == "",
-			System:   in.ExcludeSystem,
+			System:   excludeSystem,
 		},
 		RevisionBound:      res.RevisionBound,
 		Coverage:           service.NormalizeMemoryCoverage(res.Coverage),
@@ -1255,28 +1261,12 @@ func (t *toolset) searchContent(
 			return !isActiveSince(ts, cutoffTime.Add(activeExclusionWindow))
 		}
 	}
-	// kept indexes the matches this page returns, after the legacy
-	// recent-activity filter drops the ones it hides.
-	kept := make([]int, 0, len(res.Matches))
+	rawIndexes := make([]int, 0, len(res.Matches))
 	for i, m := range res.Matches {
 		if legacy && !keepMatch(m) {
 			out.ExcludedActive++
 			continue
 		}
-		kept = append(kept, i)
-	}
-	anchors, err := t.anchorMessages(ctx, res.Matches, kept)
-	if err != nil {
-		return nil, searchContentOut{}, err
-	}
-	if listing {
-		if err := expandListingMessages(res.Matches, kept, anchors); err != nil {
-			return nil, searchContentOut{}, err
-		}
-	}
-	rawIndexes := make([]int, 0, len(kept))
-	for k, i := range kept {
-		m := res.Matches[i]
 		rawIndexes = append(rawIndexes, i)
 		out.Matches = append(out.Matches, contentMatch{
 			WebURL: m.WebURL, SessionID: m.SessionID, Project: m.Project, Agent: m.Agent,
@@ -1286,7 +1276,7 @@ func (t *toolset) searchContent(
 			OrdinalRange: m.OrdinalRange, Subordinate: m.Subordinate,
 			Relationship: m.Relationship, ParentSessionID: m.ParentSessionID,
 			Sidechain:          m.Sidechain,
-			IsSystem:           anchors[k].IsSystem,
+			IsSystem:           m.System,
 			ContextBefore:      toContextMessages(m.ContextBefore),
 			ContextAfter:       toContextMessages(m.ContextAfter),
 			TranscriptRevision: m.TranscriptRevision,
@@ -1325,51 +1315,19 @@ func (t *toolset) searchContent(
 	return nil, out, nil
 }
 
-// anchorMessages returns, for each kept match in order, the stored message at
-// its ordinal. is_system is a persisted per-message flag that search results
-// do not carry, so every returned match costs one point read; a listing
-// needs the same row for its snippet. Each read carries the transcript
-// revision the search cited, so a session rewritten by a concurrent sync
-// between the search and the read fails with ErrSourceChanged instead of
-// labelling a different message; a match without a revision (a backend that
-// does not track them) reads unbound. A match whose row is gone gets a zero
-// Message, which reads as not system.
-func (t *toolset) anchorMessages(
-	ctx context.Context, matches []db.ContentMatch, kept []int,
-) ([]db.Message, error) {
-	anchors := make([]db.Message, len(kept))
-	for k, i := range kept {
-		m := &matches[i]
-		if m.Ordinal < 0 {
-			continue
-		}
-		ordinal := m.Ordinal
-		list, err := t.svc.Messages(ctx, m.SessionID, service.MessageFilter{
-			From: &ordinal, Limit: 1, ExpectedRevision: m.TranscriptRevision,
+func (t *toolset) expandListingMessages(ctx context.Context, res *service.ContentSearchResult) error {
+	for i := range res.Matches {
+		match := &res.Matches[i]
+		messages, err := t.svc.Messages(ctx, match.SessionID, service.MessageFilter{
+			From: &match.Ordinal, Limit: 1, ExpectedRevision: match.TranscriptRevision,
 		})
 		if err != nil {
-			return nil, contentSearchError(err)
+			return contentSearchError(err)
 		}
-		for _, msg := range list.Messages {
-			if msg.Ordinal == ordinal {
-				anchors[k] = msg
-				break
-			}
-		}
-	}
-	return anchors, nil
-}
-
-// expandListingMessages replaces each kept match's snippet with the start of
-// its anchor message, which anchorMessages read for it.
-func expandListingMessages(matches []db.ContentMatch, kept []int, anchors []db.Message) error {
-	for k, i := range kept {
-		match := &matches[i]
-		msg := anchors[k]
-		if msg.SessionID != match.SessionID || msg.Ordinal != match.Ordinal {
+		if len(messages.Messages) != 1 || messages.Messages[0].Ordinal != match.Ordinal {
 			return service.ErrSourceChanged
 		}
-		body := cmp.Or(msg.Content, msg.ThinkingText)
+		body := cmp.Or(messages.Messages[0].Content, messages.Messages[0].ThinkingText)
 		match.Snippet = (db.ContentSearchFilter{}).BuildSnippet(body, 0, 0)
 		_, end := db.SnippetBounds(body, 0, 0, db.ContentSnippetRadius)
 		if end < len(body) {
