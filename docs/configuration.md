@@ -563,6 +563,7 @@ remote, and limits, see
 
 AgentsView rejects the configuration if any of these apply:
 
+- `host` is `local`, which is reserved for this machine's own sessions.
 - `transport` is anything other than `http` or `ssh`.
 - An HTTP entry (including one with `transport` omitted) has no `url` or no
   `token`, or sets `destination`.
@@ -600,6 +601,53 @@ are not supported. HTTP failures report actionable messages for common issues
 such as token rejection, missing remote archive endpoints, connection refusal,
 DNS failures, and timeouts. For how SSH failures are reported, see
 [Offline Hosts](/docs/remote-access/#offline-hosts).
+
+If an earlier version synced a host named `local`, its sessions have IDs
+starting with `local~` and are counted as this machine's. To fix it:
+
+1. Set `host` to the remote machine's name and run `agentsview source sync`.
+   This imports the sessions still on that machine again under the new name.
+   The old copies stay.
+
+1. List the old copies that now have a new one. Replace `devbox1` with the new
+   `host`. The `local:` path check leaves out sessions from an S3 root's
+   `local/raw/` folder, which also get `local~` IDs:
+
+    ```bash
+    new=devbox1; cursor=; : > sessions.jsonl
+    while :; do
+      page=$(agentsview session list --json --include-source --include-one-shot \
+        --include-automated --include-children --limit 500 ${cursor:+--cursor "$cursor"})
+      jq -c '.sessions[] | {id, file_path}' <<<"$page" >> sessions.jsonl
+      cursor=$(jq -r '.next_cursor // empty' <<<"$page")
+      [ -n "$cursor" ] || break
+    done
+    jq -rs --arg new "$new~" '(map({(.id): true}) | add) as $ids | .[]
+      | select((.id | startswith("local~"))
+        and ((.file_path // "") | startswith("local:"))
+        and $ids[$new + (.id | ltrimstr("local~"))]) | .id' \
+      sessions.jsonl > local-ids.txt
+    ```
+
+1. Review `local-ids.txt`, then move those sessions to Trash through the running
+   daemon. Replace `127.0.0.1:8080` in both places if the daemon listens
+   elsewhere, and add `-H "Authorization: Bearer <auth_token>"` when it sets
+   `require_auth`. A request over 1 MiB is rejected, so send a list of more
+   than about 10,000 IDs in parts:
+
+    ```bash
+    jq -R . local-ids.txt | jq -s '{session_ids: .}' |
+      curl -fX POST http://127.0.0.1:8080/api/v1/sessions/batch-delete \
+        -H 'Origin: http://127.0.0.1:8080' \
+        -H 'Content-Type: application/json' --data @-
+    ```
+
+Do not select by machine `local`: that also matches this machine's own older
+sessions. Until step 3, both copies stay in the archive. Old copies stay after
+step 3 when the remote no longer has the session, or when `session list` omits
+it: sessions with no messages, and subagent sessions without a listed parent.
+Stars, pins, and renames on an old copy do not move to the new one. The Trash
+page restores a session removed by mistake.
 
 To have a running collector daemon sync a host on a schedule, set `interval` to
 a positive duration such as `"5m"`. Leaving `interval` zero or omitted turns off

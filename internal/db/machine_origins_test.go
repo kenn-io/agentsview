@@ -31,7 +31,6 @@ func TestRecordRemoteMachineOriginWarnsOnlyWithoutIdentityOrAlias(t *testing.T) 
 		{name: "valid", host: "devbox", identity: testRemoteInstallation},
 		{name: "recorded origin", host: "devbox", stateKey: MachineOriginKeyPrefix},
 		{name: "adopted alias", host: "devbox", stateKey: MachineAliasKeyPrefix},
-		{name: "local without identity", host: "local"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)

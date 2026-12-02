@@ -22,7 +22,7 @@ const MachineOriginKeyPrefix = "machine_origin:"
 // remote, keeps the host name. So does this archive's own identity, which a
 // host cannot claim. It returns whether the caller should warn about attribution.
 func (db *DB) RecordRemoteMachineOrigin(ctx context.Context, host, identity string) (bool, error) {
-	if host == "" || host == "local" {
+	if host == "" {
 		return false, nil
 	}
 	if err := config.ValidateInstallationID(identity); err != nil {

@@ -1461,7 +1461,9 @@ func (c Config) ValidateRemoteHosts() error {
 				fmt.Sprintf("entry %d: host is required", i+1))
 		} else if h.Host == "local" {
 			problems = append(problems,
-				fmt.Sprintf("entry %d: host %q is reserved", i+1, h.Host))
+				fmt.Sprintf("entry %d: host %q is reserved for this "+
+					"machine's own sessions; set host to the remote "+
+					"machine's name", i+1, h.Host))
 		}
 		if h.Interval < 0 {
 			problems = append(problems,
