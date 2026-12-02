@@ -49,21 +49,24 @@ func TestScopedUpgradeReclaimsToolIndexBeforeSync(t *testing.T) {
 	defer engine.Close()
 	var observed bool
 	var phases []Phase
+	var pendingAtDiscovery bool
+	var pendingErr, tablesErr error
+	var tables int
 	stats := engine.SyncAll(ctx, func(progress Progress) {
 		phases = append(phases, progress.Phase)
 		if progress.Phase == PhaseDiscovering && !observed {
 			observed = true
-			pending, err := database.ScopedUpgradePending(ctx)
-			require.NoError(t, err)
-			require.True(t, pending)
-			var tables int
-			require.NoError(t, database.Reader().QueryRow(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts')`).Scan(&tables))
-			require.Zero(t, tables)
+			pendingAtDiscovery, pendingErr = database.ScopedUpgradePending(ctx)
+			tablesErr = database.Reader().QueryRow(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts')`).Scan(&tables)
 		}
 	})
 	require.NotEmpty(t, phases)
 	require.Equal(t, PhasePreparingResync, phases[0])
 	require.True(t, observed)
+	require.NoError(t, pendingErr)
+	require.True(t, pendingAtDiscovery)
+	require.NoError(t, tablesErr)
+	require.Zero(t, tables)
 	require.Zero(t, stats.Failed)
 	require.Equal(t, 1, stats.Synced)
 }

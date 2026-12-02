@@ -1323,6 +1323,8 @@ func TestToolSubstringScopedUpgrade(t *testing.T) {
 		}
 		return advanceDataVersion(ctx, tx, 170)
 	}))
+	require.NoError(t, d.Close())
+	d = openArchive()
 	require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
 	requireToolSubstringTables(t, d, 3)
 	_, err = d.getWriter().ExecContext(ctx, "DELETE FROM tool_result_events")
@@ -1337,21 +1339,20 @@ func TestToolSubstringScopedUpgrade(t *testing.T) {
 	candidates, err := d.substringCandidates(ctx, filter, []string{filter.Pattern})
 	require.NoError(t, err)
 	require.NotEmpty(t, candidates.toolEvent.sql)
-	scan := substringHits(t, d, filter)
-	require.Len(t, scan, 1)
+	indexed := substringHits(t, d, filter)
+	require.Len(t, indexed, 1)
 	require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
 	require.NoError(t, d.RemoveRetiredToolSubstringIndex(ctx, nil))
 	requireToolSubstringRetired(t, d)
+	requireToolSubstringTables(t, d, 0)
 	require.NoError(t, d.RebuildFTS(ctx))
 	requireToolSubstringRetired(t, d)
 	require.NoError(t, d.Close())
 	d = openArchive()
-	assert.Equal(t, scan, substringHits(t, d, filter))
-	require.NoError(t, d.RemoveRetiredToolSubstringIndex(ctx, nil))
-	requireToolSubstringTables(t, d, 0)
+	assert.Equal(t, indexed, substringHits(t, d, filter))
 	require.NoError(t, d.CompleteScopedUpgrade(ctx))
 	require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
-	assert.Equal(t, scan, substringHits(t, d, filter))
+	assert.Equal(t, indexed, substringHits(t, d, filter))
 	assert.Empty(t, substringHits(t, d, ContentSearchFilter{Pattern: "oldneedle", Sources: []string{"tool_result"}, Limit: 10}))
 }
 
@@ -1373,93 +1374,76 @@ func requireToolSubstringTables(t *testing.T, d *DB, want int) {
 	require.Equal(t, want, count)
 }
 
-func TestToolSubstringPendingUpgradeRestart(t *testing.T) {
-	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "archive.db")
-	d := testDBAtPath(t, path, "source")
-	seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
-	require.NoError(t, d.SetSessionDataVersion(ctx, "s", 193))
-	_, err := d.getWriter().ExecContext(ctx, "INSERT INTO stats(key,value) VALUES(?,?)", scopedUpgradePendingKey, dataVersion)
-	require.NoError(t, err)
-	require.NoError(t, d.Close())
-	d, err = Open(ctx, path)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = d.Close() })
-	require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
-	requireToolSubstringTables(t, d, 3)
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index) VALUES('s',0,'','stdout','success','newneedle',9,0)`)
-	require.NoError(t, err)
-	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "newneedle", Sources: []string{"tool_result"}, Limit: 10}), 1)
-	require.NoError(t, d.RemoveRetiredToolSubstringIndex(ctx, nil))
-	requireToolSubstringRetired(t, d)
-	require.NoError(t, d.Close())
-	d, err = Open(ctx, path)
-	require.NoError(t, err)
-	assert.False(t, hasToolSubstringIndex(ctx, d.getReader()))
-	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "newneedle", Sources: []string{"tool_result"}, Limit: 10}), 1)
-}
-
 func TestToolSubstringRemovalRollback(t *testing.T) {
-	ctx := t.Context()
-	d := testDB(t)
-	seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
-	require.NoError(t, d.SetSessionDataVersion(ctx, "s", 193))
-	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index) VALUES('s',0,'','stdout','success','needle',6,0)`)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO stats(key,value) VALUES(?,?)`, scopedUpgradePendingKey, dataVersion)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `CREATE TRIGGER fail_tool_retirement BEFORE DELETE ON stats WHEN old.key='tool_substring_index_ready' BEGIN SELECT RAISE(FAIL,'injected'); END`)
-	require.NoError(t, err)
-	require.ErrorContains(t, d.RemoveRetiredToolSubstringIndex(ctx, nil), "injected")
-	require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
-	require.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "needle", Sources: []string{"tool_result"}, Limit: 10}), 1)
-	_, err = d.getWriter().ExecContext(ctx, `DROP TRIGGER fail_tool_retirement`)
-	require.NoError(t, err)
-	require.NoError(t, d.RemoveRetiredToolSubstringIndex(ctx, nil))
-	requireToolSubstringRetired(t, d)
-	require.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "needle", Sources: []string{"tool_result"}, Limit: 10}), 1)
-}
-
-func TestToolSubstringDropFailureRetries(t *testing.T) {
-	ctx := t.Context()
-	d := testDB(t)
-	seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
-	require.NoError(t, d.SetSessionDataVersion(ctx, "s", 193))
-	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index) VALUES('s',0,'','stdout','success','needle',6,0)`)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO stats(key,value) VALUES(?,?)`, scopedUpgradePendingKey, dataVersion)
-	require.NoError(t, err)
-	conn, err := d.rawWriter().Conn(ctx)
-	require.NoError(t, err)
-	var sqlite *sqlite3.SQLiteConn
-	require.NoError(t, conn.Raw(func(raw any) error {
-		sqlite = raw.(*sqlite3.SQLiteConn)
-		sqlite.RegisterAuthorizer(func(op int, table, _, _ string) int {
-			if op == sqlite3.SQLITE_DROP_VTABLE && table == "tool_result_trigram_fts" {
-				return sqlite3.SQLITE_DENY
+	for _, tc := range []struct {
+		name        string
+		dropFailure bool
+	}{
+		{name: "marker"},
+		{name: "drop", dropFailure: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			d := testDB(t)
+			seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
+			require.NoError(t, d.SetSessionDataVersion(ctx, "s", 193))
+			_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index) VALUES('s',0,'','stdout','success','needle',6,0)`)
+			require.NoError(t, err)
+			_, err = d.getWriter().ExecContext(ctx, `INSERT INTO stats(key,value) VALUES(?,?)`, scopedUpgradePendingKey, dataVersion)
+			require.NoError(t, err)
+			var clearFailure func()
+			var denied atomic.Bool
+			if tc.dropFailure {
+				conn, err := d.rawWriter().Conn(ctx)
+				require.NoError(t, err)
+				var sqlite *sqlite3.SQLiteConn
+				require.NoError(t, conn.Raw(func(raw any) error {
+					sqlite = raw.(*sqlite3.SQLiteConn)
+					sqlite.RegisterAuthorizer(func(op int, table, _, _ string) int {
+						if op == sqlite3.SQLITE_DROP_VTABLE && table == "tool_result_trigram_fts" {
+							denied.Store(true)
+							return sqlite3.SQLITE_DENY
+						}
+						return sqlite3.SQLITE_OK
+					})
+					return nil
+				}))
+				require.NoError(t, conn.Close())
+				clearFailure = func() { sqlite.RegisterAuthorizer(nil) }
+				t.Cleanup(clearFailure)
+			} else {
+				_, err = d.getWriter().ExecContext(ctx, `CREATE TRIGGER fail_tool_retirement BEFORE DELETE ON stats WHEN old.key='tool_substring_index_ready' BEGIN SELECT RAISE(FAIL,'injected'); END`)
+				require.NoError(t, err)
+				clearFailure = func() {
+					_, err := d.getWriter().ExecContext(ctx, `DROP TRIGGER fail_tool_retirement`)
+					require.NoError(t, err)
+				}
 			}
-			return sqlite3.SQLITE_OK
+			progress := 0
+			err = d.RemoveRetiredToolSubstringIndex(ctx, func() { progress++ })
+			require.Error(t, err)
+			if tc.dropFailure {
+				assert.True(t, denied.Load())
+				assert.Equal(t, 1, progress)
+				assert.False(t, hasToolSubstringIndex(ctx, d.getReader()))
+			} else {
+				assert.ErrorContains(t, err, "injected")
+				assert.Zero(t, progress)
+				assert.True(t, hasToolSubstringIndex(ctx, d.getReader()))
+			}
+			requireToolSubstringTables(t, d, 3)
+			pending, err := d.ScopedUpgradePending(ctx)
+			require.NoError(t, err)
+			assert.True(t, pending)
+			filter := ContentSearchFilter{Pattern: "needle", Sources: []string{"tool_result"}, Limit: 10}
+			require.Len(t, substringHits(t, d, filter), 1)
+			clearFailure()
+			require.NoError(t, d.RemoveRetiredToolSubstringIndex(ctx, nil))
+			requireToolSubstringRetired(t, d)
+			requireToolSubstringTables(t, d, 0)
+			assert.Len(t, substringHits(t, d, filter), 1)
 		})
-		return nil
-	}))
-	require.NoError(t, conn.Close())
-	t.Cleanup(func() { sqlite.RegisterAuthorizer(nil) })
-	progress := 0
-	require.Error(t, d.RemoveRetiredToolSubstringIndex(ctx, func() { progress++ }))
-	assert.Equal(t, 1, progress)
-	assert.False(t, hasToolSubstringIndex(ctx, d.getReader()))
-	requireToolSubstringTables(t, d, 3)
-	pending, err := d.ScopedUpgradePending(ctx)
-	require.NoError(t, err)
-	assert.True(t, pending)
-	filter := ContentSearchFilter{Pattern: "needle", Sources: []string{"tool_result"}, Limit: 10}
-	require.Len(t, substringHits(t, d, filter), 1)
-	sqlite.RegisterAuthorizer(nil)
-	require.NoError(t, d.RemoveRetiredToolSubstringIndex(ctx, func() { progress++ }))
-	assert.Equal(t, 2, progress)
-	requireToolSubstringRetired(t, d)
-	requireToolSubstringTables(t, d, 0)
-	assert.Len(t, substringHits(t, d, filter), 1)
+	}
 }
 
 func TestToolSubstringUpgradePreparationRetry(t *testing.T) {
