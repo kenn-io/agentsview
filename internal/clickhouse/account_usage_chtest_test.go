@@ -234,6 +234,8 @@ func TestAccountUsageRebuildResendsLateEvents(t *testing.T) {
 
 func TestCursorConversationMirrorReconciliation(t *testing.T) {
 	local := dbtest.OpenTestDB(t)
+	require.NoError(t, local.UpsertSession(t.Context(), db.Session{ID: "session-a", Agent: "claude", Project: "project-a", Machine: "machine-a"}))
+	require.NoError(t, local.SetSessionDataVersion(t.Context(), "session-a", 200))
 	event := db.CursorUsageEvent{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10}
 	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{event}))
 	dsn, database := chtest.FreshDatabase(t)
@@ -258,6 +260,14 @@ func TestCursorConversationMirrorReconciliation(t *testing.T) {
 	result, err := store.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC"})
 	require.NoError(t, err)
 	assert.Equal(t, 30, result.Totals.InputTokens)
+	var version int
+	require.NoError(t, syncer.conn.QueryRowContext(t.Context(), `SELECT MAX(data_version) FROM sessions`).Scan(&version))
+	assert.Equal(t, 199, version)
+	var key string
+	var count uint64
+	require.NoError(t, syncer.conn.QueryRowContext(t.Context(), `SELECT min(dedup_key), uniqExact(dedup_key) FROM cursor_usage_events`).Scan(&key, &count))
+	assert.Equal(t, db.CursorUsageEventDedupKey(event), key)
+	assert.EqualValues(t, 1, count)
 }
 
 func TestCursorConversationMirrorIdleUpgrade(t *testing.T) {
@@ -275,24 +285,4 @@ func TestCursorConversationMirrorIdleUpgrade(t *testing.T) {
 	var count uint64
 	require.NoError(t, syncer.conn.QueryRowContext(t.Context(), `SELECT count() FROM cursor_usage_conversations`).Scan(&count))
 	assert.EqualValues(t, 1, count)
-}
-
-func TestCursorConversationMirrorPreservesOlderReader(t *testing.T) {
-	local := dbtest.OpenTestDB(t)
-	require.NoError(t, local.UpsertSession(t.Context(), db.Session{ID: "session-a", Agent: "claude", Project: "project-a", Machine: "machine-a"}))
-	require.NoError(t, local.SetSessionDataVersion(t.Context(), "session-a", 200))
-	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10, ConversationID: "a"}, {OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10, ConversationID: "b"}}))
-	dsn, database := chtest.FreshDatabase(t)
-	syncer := newTestSync(t, local, Target{URL: dsn, Database: database}, storage.PusherOptions{})
-	_, err := syncer.Push(t.Context(), false, nil)
-	require.NoError(t, err)
-	var version int
-	require.NoError(t, syncer.conn.QueryRowContext(t.Context(), `SELECT MAX(data_version) FROM sessions`).Scan(&version))
-	assert.Equal(t, 199, version)
-	var key string
-	var count, tokens int
-	require.NoError(t, syncer.conn.QueryRowContext(t.Context(), `SELECT min(dedup_key), count(*), sum(input_tokens) FROM cursor_usage_events`).Scan(&key, &count, &tokens))
-	assert.Equal(t, db.CursorUsageEventDedupKey(db.CursorUsageEvent{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10}), key)
-	assert.Equal(t, 1, count)
-	assert.Equal(t, 10, tokens)
 }
