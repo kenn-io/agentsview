@@ -2580,7 +2580,13 @@ func (c *Config) ScanDirs(agent parser.AgentType) ([]string, string) {
 		return slices.Clone(dirs), "env"
 	}
 	if dirs, ok := c.fileAgentDirs[agent]; ok {
-		return dedupeTrimmedStrings(dirs), "saved"
+		cleaned := make([]string, 0, len(dirs))
+		for _, dir := range dedupeTrimmedStrings(dirs) {
+			if !containsSessionRoot(cleaned, dir) {
+				cleaned = append(cleaned, dir)
+			}
+		}
+		return cleaned, "saved"
 	}
 	return slices.Clone(c.defaultAgentDirs[agent]), "default"
 }
