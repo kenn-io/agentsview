@@ -7,6 +7,7 @@ import type { SyncRebuildPhaseStats } from "./syncRebuildPhaseStats.ts";
 export interface SyncSyncStats {
   aborted?: boolean;
   anomalies?: SyncAnomalyStats;
+  cached_failures?: number;
   changes_only?: boolean;
   cwd_updated?: number;
   failed: number;

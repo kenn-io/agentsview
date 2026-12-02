@@ -247,6 +247,13 @@ func TestExportReportingStartingDaemon(t *testing.T) {
 	require.ErrorContains(t, err, "the daemon is starting or incompatible")
 }
 
+func TestExportReportingOlderDaemon(t *testing.T) {
+	dataDir := testDataDir(t)
+	writeLiveRuntime(t, dataDir, false, withRuntimeAPIVersion(35))
+	stdout, err := exportReportingHour(t.Context())
+	requireReportingArchiveNotCurrent(t, dataDir, stdout, err)
+}
+
 func TestExportReportingNoSyncDaemon(t *testing.T) {
 	dataDir := testDataDir(t)
 	cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), Host: "127.0.0.1"}
