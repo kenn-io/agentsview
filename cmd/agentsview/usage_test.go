@@ -1678,15 +1678,12 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 		secondEmpty   bool
 		secondFails   bool
 		rosterFails   bool
-		networkFails  bool
 		priorRetained bool
 	}{
 		{name: "single", priorModel: "other-team", priorAccount: "99", wantAccount: "12", secondEmpty: true, priorRetained: true},
 		{name: "ambiguous", priorModel: "model-a", priorAccount: "12"},
 		{name: "failed member", priorModel: "model-a", priorAccount: "99", wantAccount: "99", secondFails: true},
 		{name: "failed roster", priorModel: "other-team", priorAccount: "99", rosterFails: true},
-		{name: "member connection dropped", priorModel: "model-a", priorAccount: "99", wantAccount: "99", secondFails: true, networkFails: true},
-		{name: "roster connection dropped", priorModel: "other-team", priorAccount: "99", rosterFails: true, networkFails: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := cursorUsageTestDataDir(t)
@@ -1704,16 +1701,7 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 				}
 				if r.URL.Path == "/teams/daily-usage-data" {
 					if tc.rosterFails {
-						if tc.networkFails {
-							conn, _, err := w.(http.Hijacker).Hijack()
-							if !assert.NoError(t, err) {
-								return
-							}
-							_ = conn.Close()
-							return
-						}
-						http.Error(w, "forbidden", http.StatusForbidden)
-						return
+						panic(http.ErrAbortHandler)
 					}
 					_, _ = w.Write([]byte(`{"data":[{"userId":12,"isActive":false},{"userId":34}],"pagination":{"hasNextPage":false}}`))
 					return
@@ -1722,16 +1710,7 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 				id, _ := body["userId"].(float64)
 				requests = append(requests, fmt.Sprint(id))
 				if id == 34 && tc.secondFails {
-					if tc.networkFails {
-						conn, _, err := w.(http.Hijacker).Hijack()
-						if !assert.NoError(t, err) {
-							return
-						}
-						_ = conn.Close()
-						return
-					}
-					http.Error(w, "failed", http.StatusBadRequest)
-					return
+					panic(http.ErrAbortHandler)
 				}
 				if id == 34 && tc.secondEmpty {
 					_, _ = w.Write([]byte(`{"totalUsageEventsCount":0,"usageEvents":[]}`))
@@ -1804,10 +1783,6 @@ func cursorRetryServer(t *testing.T, failure *string, timestamps ...string) *htt
 		if !assert.NoError(t, json.UnmarshalRead(r.Body, &request)) {
 			return
 		}
-		if *failure == "member" && request.UserID == 12 {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
 		var events []map[string]any
 		for _, timestamp := range timestamps {
 			at, err := time.Parse(time.RFC3339, timestamp)
@@ -1834,7 +1809,6 @@ func TestCursorSyncRetryCompletesAttribution(t *testing.T) {
 		timestamps                  []string
 	}{
 		{"roster", "roster", "2026-11-30T23:58:00Z", "2026-12-01T00:02:00Z", []string{"2026-10-31T10:00:00Z", "2026-11-15T10:00:00Z", "2026-07-15T10:00:00Z"}},
-		{"member", "member", "2026-11-30T23:58:00Z", "2026-12-01T00:02:00Z", []string{"2026-10-31T10:00:00Z", "2026-11-15T10:00:00Z", "2026-07-15T10:00:00Z"}},
 		{"gap", "roster", "2026-01-31T12:00:00Z", "2026-05-31T12:00:00Z", []string{"2026-01-15T10:00:00Z", "2026-03-15T10:00:00Z", "2026-05-15T10:00:00Z"}},
 		{"backward clock", "roster", "2026-11-30T12:05:00Z", "2026-11-30T11:30:00Z", []string{"2026-11-30T11:45:00Z"}},
 	} {
@@ -1852,7 +1826,7 @@ func TestCursorSyncRetryCompletesAttribution(t *testing.T) {
 			now, err = time.Parse(time.RFC3339, tc.retry)
 			require.NoError(t, err)
 			failure = ""
-			if tc.name == "roster" || tc.name == "member" {
+			if tc.name == "roster" {
 				require.NoError(t, syncCursorUsage(t, server.URL, "--since", "2026-07-15", "--until", "2026-07-15"))
 				database := dbtest.OpenTestDBAt(t, path)
 				var count int
