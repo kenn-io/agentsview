@@ -1434,14 +1434,18 @@ func TestReportingExportTwoReportedSessions(t *testing.T) {
 	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 	end := start.AddDate(0, 0, 1)
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "model-a", InputPerMTok: money.MustParseDollars("1")}}))
-	for i, id := range []string{"session-a", "session-b"} {
+	for i, id := range []string{"copilot:session-a", "copilot:session-b"} {
 		insertSession(t, d, id, "project-"+id, func(s *Session) {
 			s.Agent = "copilot"
 			s.StartedAt = Ptr(start.Format(time.RFC3339))
 			s.EndedAt = Ptr(end.Add(2 * time.Hour).Format(time.RFC3339))
 		})
 		cost := money.MustParseDollars([]string{"40", "20"}[i])
-		require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), id, []UsageEvent{{Source: "usage-record", DedupKey: "call", Model: "model-a", InputTokens: 1_000_000, OccurredAt: start.Add(time.Hour + time.Duration(i)*time.Minute).Format(time.RFC3339)}, {Source: "shutdown", DedupKey: "total", Model: "copilot", Cost: &cost, CostSource: CopilotReportedCostSource, CostStatus: "exact", OccurredAt: end.Add(time.Hour + time.Duration(i)*time.Minute).Format(time.RFC3339)}}))
+		require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), id, []UsageEvent{
+			{Source: "session-store", DedupKey: "session-store:1", Model: "model-a", InputTokens: 1_000_000, OccurredAt: start.Add(time.Hour).Format(time.RFC3339)},
+			{Source: "session-store", DedupKey: "session-store:2", Model: "model-a", InputTokens: 1_000_000, OccurredAt: end.Add(time.Hour).Format(time.RFC3339)},
+			{Source: "shutdown", DedupKey: "shutdown:" + id + ":copilot:2", Model: "copilot", Cost: &cost, CostSource: CopilotReportedCostSource, CostStatus: "exact", OccurredAt: end.Add(2 * time.Hour).Format(time.RFC3339)},
+		}))
 	}
 	daily, err := d.GetDailyUsage(t.Context(), UsageFilter{From: start.Format("2006-01-02"), To: end.Format("2006-01-02"), Timezone: "UTC"})
 	require.NoError(t, err)
@@ -1462,6 +1466,8 @@ func TestReportingExportTwoReportedSessions(t *testing.T) {
 		}
 		assert.Equal(t, daily.Daily[i].TotalCost, dayCost)
 		assert.Equal(t, int64(daily.Daily[i].InputTokens), tokens)
+		assert.Equal(t, money.MustParseDollars("30"), dayCost)
+		assert.Equal(t, int64(2_000_000), tokens)
 		assert.Equal(t, dayCost, machineCost)
 		total = money.MustAdd(total, dayCost)
 	}
