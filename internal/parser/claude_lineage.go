@@ -363,6 +363,11 @@ func claudeScanUUIDs(
 	return lr.Err() == nil, nil
 }
 
+func claudeLineageCandidate(entry os.DirEntry, base string) bool {
+	name := entry.Name()
+	return !entry.IsDir() && name != base && strings.HasSuffix(name, ".jsonl") && !strings.HasPrefix(name, "agent-")
+}
+
 // claudeLineageExcluded checks potential lineage inputs before reading them.
 func claudeLineageExcluded(ctx context.Context, path string, matches func(string) bool) (bool, error) {
 	self, err := claudeSniffHead(ctx, path)
@@ -382,7 +387,7 @@ func claudeLineageExcluded(ctx context.Context, path string, matches func(string
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		if !entry.IsDir() && name != filepath.Base(path) && strings.HasSuffix(name, ".jsonl") && !strings.HasPrefix(name, "agent-") && matches(filepath.Join(filepath.Dir(path), name)) {
+		if claudeLineageCandidate(entry, filepath.Base(path)) && matches(filepath.Join(filepath.Dir(path), name)) {
 			return true, nil
 		}
 	}
@@ -425,9 +430,7 @@ func claudeLineageCaptureSiblings(ctx context.Context, path string) ([]string, e
 			return nil, err
 		}
 		name := entry.Name()
-		if entry.IsDir() || name == base ||
-			!strings.HasSuffix(name, ".jsonl") ||
-			strings.HasPrefix(name, "agent-") {
+		if !claudeLineageCandidate(entry, base) {
 			continue
 		}
 		siblingPath := filepath.Join(dir, name)
@@ -481,9 +484,7 @@ func claudeResolveSiblingLineage(
 			return nil, err
 		}
 		name := de.Name()
-		if de.IsDir() || name == base ||
-			!strings.HasSuffix(name, ".jsonl") ||
-			strings.HasPrefix(name, "agent-") {
+		if !claudeLineageCandidate(de, base) {
 			continue
 		}
 		sibling, err := claudeSniffHead(ctx, filepath.Join(dir, name))
