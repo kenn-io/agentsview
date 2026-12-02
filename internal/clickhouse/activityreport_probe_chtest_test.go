@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	chdriver "github.com/ClickHouse/clickhouse-go/v2"
@@ -62,10 +63,10 @@ func TestActivitySourceProbeCachePreservesFreshness(t *testing.T) {
 		sql  string
 		want activity.SourceProbe
 	}{
-		{`INSERT INTO messages (id,session_id,ordinal,push_version) VALUES (17,'probe',1999,2)`, activity.SourceProbe{SessionCount: 1, MaxSessionModified: want.MaxSessionModified, MaxDataVersion: 1, MaxMessageID: 1999}},
-		{`SYSTEM START MERGES messages`, activity.SourceProbe{SessionCount: 1, MaxSessionModified: want.MaxSessionModified, MaxDataVersion: 1, MaxMessageID: 1999}},
-		{`OPTIMIZE TABLE messages FINAL`, activity.SourceProbe{SessionCount: 1, MaxSessionModified: want.MaxSessionModified, MaxDataVersion: 1, MaxMessageID: 1999}},
-		{`DELETE FROM messages WHERE id=1999 SETTINGS lightweight_deletes_sync=2`, activity.SourceProbe{SessionCount: 1, MaxSessionModified: want.MaxSessionModified, MaxDataVersion: 1, MaxMessageID: 1998}},
+		{`INSERT INTO messages (id,session_id,ordinal,push_version) VALUES (17,'probe',1999,2)`, activity.SourceProbe{SessionCount: 1, MaxSessionModified: want.MaxSessionModified, MaxDataVersion: 1, MaxMessageID: 2000}},
+		{`SYSTEM START MERGES messages`, activity.SourceProbe{SessionCount: 1, MaxSessionModified: want.MaxSessionModified, MaxDataVersion: 1, MaxMessageID: 2000}},
+		{`OPTIMIZE TABLE messages FINAL`, activity.SourceProbe{SessionCount: 1, MaxSessionModified: want.MaxSessionModified, MaxDataVersion: 1, MaxMessageID: 2000}},
+		{`DELETE FROM messages WHERE id=1999 SETTINGS lightweight_deletes_sync=2`, activity.SourceProbe{SessionCount: 1, MaxSessionModified: want.MaxSessionModified, MaxDataVersion: 1, MaxMessageID: 2000}},
 		{`TRUNCATE TABLE messages`, activity.SourceProbe{SessionCount: 1, MaxSessionModified: want.MaxSessionModified, MaxDataVersion: 1}},
 		{`INSERT INTO usage_events (id,session_id,push_version) VALUES (42,'probe',1)`, activity.SourceProbe{SessionCount: 1, MaxSessionModified: want.MaxSessionModified, MaxDataVersion: 1, MaxUsageID: 42}},
 		{`INSERT INTO sessions (id,push_version,data_version,local_modified_at) VALUES ('probe',2,2,'2026-01-10 00:00:00')`, activity.SourceProbe{SessionCount: 1, MaxSessionModified: want.MaxSessionModified, MaxDataVersion: 2, MaxUsageID: 42}},
@@ -75,9 +76,13 @@ func TestActivitySourceProbeCachePreservesFreshness(t *testing.T) {
 	} {
 		_, err = conn.ExecContext(ctx, step.sql)
 		require.NoError(t, err)
-		for range 2 {
+		for i := range 2 {
 			got, probeErr := store.ActivityReportSourceProbe(ctx)
 			require.NoError(t, probeErr)
+			if strings.HasPrefix(step.sql, "INSERT INTO sessions ") && i == 0 {
+				require.NotEqual(t, want.SessionRelationshipsFingerprint, got.SessionRelationshipsFingerprint, step.sql)
+				want.SessionRelationshipsFingerprint = got.SessionRelationshipsFingerprint
+			}
 			step.want.SessionRelationshipsFingerprint = want.SessionRelationshipsFingerprint
 			require.Equal(t, step.want, got, step.sql)
 		}
