@@ -166,6 +166,43 @@ func TestImportClaudeAI(t *testing.T) {
 	assert.Len(t, msgs, 2)
 }
 
+func TestImportClaudeAI_CancelRestoresSearch(t *testing.T) {
+	d := testDB(t)
+	require.True(t, d.HasFTS(t.Context()))
+	_, err := d.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{
+		Session:  db.Session{ID: "claude-ai:seeded", Agent: "claude-ai", Project: "claude.ai"},
+		Messages: []db.Message{{SessionID: "claude-ai:seeded", Ordinal: 0, Role: "user", Content: "seeduniqueword"}},
+	}})
+	require.NoError(t, err)
+
+	first := strings.Trim(testConversationsJSON, "[]")
+	first = strings.ReplaceAll(first, "Hi there!", "importuniqueword")
+	second := strings.ReplaceAll(first, "import-test-001", "import-test-002")
+	second = strings.ReplaceAll(second, "importuniqueword", "seconduniqueword")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	_, err = ImportClaudeAI(ctx, d, strings.NewReader("["+first+","+second+"]"), &ImportCallbacks{
+		OnProgress: func(stats ImportStats) {
+			if stats.Imported == 1 {
+				cancel()
+			}
+		},
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	secondSession, err := d.GetSession(t.Context(), "claude-ai:import-test-002")
+	require.NoError(t, err)
+	assert.Nil(t, secondSession)
+	for word, sessionID := range map[string]string{
+		"seeduniqueword":   "claude-ai:seeded",
+		"importuniqueword": "claude-ai:import-test-001",
+	} {
+		page, err := d.Search(t.Context(), db.SearchFilter{Query: word})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 1)
+		assert.Equal(t, sessionID, page.Results[0].SessionID)
+	}
+}
+
 func TestImportClaudeAIIncludesAttachmentContent(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()

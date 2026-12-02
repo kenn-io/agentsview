@@ -111,10 +111,25 @@ func (f *lazyFTS) restore(ctx context.Context) error {
 	if f.onIndexing != nil {
 		f.onIndexing()
 	}
-	if err := f.sus.RebuildFTS(ctx); err != nil {
+	if err := f.sus.RebuildFTS(cleanupContext(ctx)); err != nil {
 		return fmt.Errorf("rebuilding FTS index: %w", err)
 	}
 	return nil
+}
+
+type cleanupOwnerKey struct{}
+
+// WithCleanupOwner returns ctx carrying owner, whose cancellation (daemon shutdown) stops import cleanup that must otherwise outlive ctx.
+func WithCleanupOwner(ctx, owner context.Context) context.Context {
+	return context.WithValue(ctx, cleanupOwnerKey{}, owner)
+}
+
+// cleanupContext returns the context for restoring search after an import. A cancelled request must not leave search missing, so cleanup survives ctx's cancellation; it still stops with the owner when one is set.
+func cleanupContext(ctx context.Context) context.Context {
+	if owner, ok := ctx.Value(cleanupOwnerKey{}).(context.Context); ok && owner != nil {
+		return owner
+	}
+	return context.WithoutCancel(ctx)
 }
 
 // ImportClaudeAIWithOptions reads a Claude.ai conversations.json export

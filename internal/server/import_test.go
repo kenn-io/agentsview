@@ -17,6 +17,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -369,6 +370,25 @@ func TestHandleImportClaudeAI(t *testing.T) {
 		assert.Contains(t, wire, key)
 	}
 	assert.NotContains(t, wire, "refusals", "a clean import must not send refusals")
+}
+
+func TestImportStopsIndexingOnDaemonShutdown(t *testing.T) {
+	daemonCtx, shutdown := context.WithCancel(t.Context())
+	defer shutdown()
+	srv := testServer(t, 5*time.Second, WithBaseContext(daemonCtx))
+	req := importRequest(t, "/api/v1/import/claude-ai", "conversations.json", []byte("["+claudeAIUploadConv+"]"), false)
+	file, header, err := req.FormFile("file")
+	require.NoError(t, err)
+	defer file.Close()
+	indexing := false
+	_, err = srv.importClaudeAIFromFileWithCallbacks(daemonCtx, huma.FormFile{File: file, Filename: header.Filename}, &importer.ImportCallbacks{
+		OnIndexing: func() {
+			indexing = true
+			shutdown()
+		},
+	}, importer.ImportOptions{})
+	require.True(t, indexing)
+	require.ErrorContains(t, err, "context canceled")
 }
 
 // TestHandleImportRejectsWriterClosedBeforeStream pins the maintenance-mode
