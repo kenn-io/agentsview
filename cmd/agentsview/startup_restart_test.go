@@ -129,6 +129,12 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				var ready string
 				require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT value FROM stats WHERE key='tool_substring_index_ready'`).Scan(&ready))
 				require.Equal(t, "1:ready", ready)
+				// Make the index selective but omit the match so only a scan finds it.
+				_, err = conn.ExecContext(t.Context(), `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+ SELECT ?,0,'','stdout','success','unrelated result',16,i FROM (SELECT 1 AS i UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4)`, sessionID)
+				require.NoError(t, err)
+				_, err = conn.ExecContext(t.Context(), `DELETE FROM tool_event_trigram_fts WHERE rowid IN (SELECT id FROM tool_result_events WHERE content='old-tool-needle')`)
+				require.NoError(t, err)
 				_, err = conn.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id IN (SELECT id FROM sessions WHERE agent='claude') AND content LIKE 'visible-seed-%'`)
 				require.NoError(t, err)
 				if tc.persisted {
@@ -277,8 +283,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				reader, err := sql.Open("sqlite3", "file:"+cfg.DBPath+"?mode=ro")
 				require.NoError(t, err)
 				var indexState string
-				require.NoError(t, reader.QueryRowContext(t.Context(), `SELECT CAST(value AS TEXT) FROM stats WHERE key='tool_substring_index_ready'`).Scan(&indexState))
-				assert.Equal(t, "1:ready", indexState)
+				require.ErrorIs(t, reader.QueryRowContext(t.Context(), `SELECT CAST(value AS TEXT) FROM stats WHERE key='tool_substring_index_ready'`).Scan(&indexState), sql.ErrNoRows)
 				require.NoError(t, reader.Close())
 				require.Contains(t, restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages"), "old transcript")
 				var result service.ContentSearchResult

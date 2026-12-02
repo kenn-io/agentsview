@@ -322,21 +322,26 @@ func (db *DB) RemoveRetiredToolSubstringIndex(ctx context.Context, onPending fun
 	if onPending != nil {
 		onPending()
 	}
-	return db.Update(ctx, func(tx *sql.Tx) error {
-		affected, err := pendingToolSubstringReparse(ctx, tx)
-		if err != nil {
+	var affected bool
+	err = db.Update(ctx, func(tx *sql.Tx) error {
+		var err error
+		affected, err = pendingToolSubstringReparse(ctx, tx)
+		if err != nil || !affected {
 			return err
 		}
-		if !affected {
-			return nil
-		}
+		_, err = tx.ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey)
+		return err
+	})
+	if err != nil || !affected {
+		return err
+	}
+	return db.Update(ctx, func(tx *sql.Tx) error {
 		for _, stmt := range dropToolSubstringSQL() {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
 				return err
 			}
 		}
-		_, err = tx.ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey)
-		return err
+		return nil
 	})
 }
 
