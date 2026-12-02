@@ -27,10 +27,11 @@
   import RemoteSettings from "./RemoteSettings.svelte";
   import LoadError from "../shared/LoadError.svelte";
   import LoadingState from "../shared/LoadingState.svelte";
-  import { settingsPanels } from "./settingsPanels.js";
+  import { movedSettingsPanels, settingsPanels } from "./settingsPanels.js";
 
+  let terminal: TerminalSettings | undefined = $state();
   let authTokenInput: string = $state("");
-  let active = $derived(router.params.panel ?? "appearance");
+  let active = $derived(movedSettingsPanels.get(router.params.panel ?? "") ?? router.params.panel ?? "appearance");
   let searchQuery = $state("");
   let pageElement: HTMLElement;
   const panels = $derived(settingsPanels());
@@ -203,18 +204,18 @@
             <SettingsSection title={meta.title} description={meta.description}>
               {#if meta.id === "appearance"}
                 <AppearanceSettings />
-              {:else if meta.id === "language"}
-                <LanguageSettings />
-              {:else if meta.id === "date-ranges"}
-                <DateRangeSettings />
-              {:else if meta.id === "terminal"}
-                <TerminalSettings />
+              {:else if meta.id === "general"}
+                <div class="panel-stack">
+                  <LanguageSettings beforeChange={() => terminal?.handOffDraft()} />
+                  <DateRangeSettings />
+                  <TerminalSettings bind:this={terminal} />
+                </div>
               {:else if meta.id === "agent-directories"}
                 <AgentDirSettings />
               {:else if meta.id === "tool-result-images"}
                 <!-- What ingestion keeps from new tool results, then the
                      cleanup of images already stored. -->
-                <div class="tool-images-panel">
+                <div class="panel-stack">
                   <ArchiveContentSettings />
                   <ToolImageCleanup />
                 </div>
@@ -285,7 +286,7 @@
     margin: 0;
   }
 
-  .tool-images-panel {
+  .panel-stack {
     display: flex;
     flex-direction: column;
     gap: var(--space-5);
