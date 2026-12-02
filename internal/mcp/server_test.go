@@ -611,6 +611,7 @@ func TestServerCollectionOffBudget(t *testing.T) {
 	dbtest.SeedSessionWithMessages(t, d, "codex:budget", "project", []db.Message{dbtest.UserMsg("codex:budget", 0, strings.Repeat("x", 20000))}, dbtest.WithMessageCounts(1, 1))
 	srv := server.New(config.Config{Host: "127.0.0.1", NoSync: true}, d, nil)
 	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(apiclient.ArchiveStaleHeader, "true")
 		r.Host = "127.0.0.1:0"
 		srv.Handler().ServeHTTP(w, r)
 	}))
@@ -626,8 +627,9 @@ func TestServerCollectionOffBudget(t *testing.T) {
 			total += len(item.Text)
 		}
 	}
-	assert.LessOrEqual(t, total, responseBudgetBytes)
-	require.Len(t, result.Content, 2)
+	assert.LessOrEqual(t, total, 12_000)
+	require.Len(t, result.Content, 3)
 	assert.Contains(t, result.Content[0].(*mcp.TextContent).Text, "body_cursor")
-	assert.Contains(t, result.Content[1].(*mcp.TextContent).Text, apiclient.NotCollectingWarning)
+	assert.Contains(t, result.Content[1].(*mcp.TextContent).Text, apiclient.ArchiveStaleWarning)
+	assert.Contains(t, result.Content[2].(*mcp.TextContent).Text, apiclient.NotCollectingWarning)
 }

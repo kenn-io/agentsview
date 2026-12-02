@@ -87,6 +87,10 @@ func (rt *DaemonRuntime) temporary() bool {
 	return !rt.Persistent && rt.IdleTimeout != nil && *rt.IdleTimeout > 0
 }
 
+func (rt *DaemonRuntime) collectionOff() bool {
+	return rt != nil && !rt.ReadOnly && rt.NoSync && rt.API <= daemonAPIVersion
+}
+
 type daemonRuntimeStore struct {
 	daemon.RuntimeStore
 	legacyDir string

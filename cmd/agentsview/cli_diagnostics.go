@@ -22,13 +22,12 @@ import (
 // cliDiagnosticError adds presentation without changing Error or the cause.
 // Explicit cliExitError codes and silent report outcomes take precedence.
 type cliDiagnosticError struct {
-	err      error
-	kind     string
-	code     int
-	hint     string
-	display  string
-	json     bool
-	warnings []string
+	err     error
+	kind    string
+	code    int
+	hint    string
+	display string
+	json    bool
 }
 
 func (e *cliDiagnosticError) Error() string { return e.err.Error() }
@@ -233,11 +232,10 @@ func writeCLIDiagnostic(stderr io.Writer, err error) {
 	}
 	if d.json {
 		payload := struct {
-			Error    string   `json:"error"`
-			Message  string   `json:"message"`
-			Hint     string   `json:"hint"`
-			Warnings []string `json:"warnings,omitempty"`
-		}{d.kind, strings.ToValidUTF8(message, "\uFFFD"), strings.ToValidUTF8(d.hint, "\uFFFD"), d.warnings}
+			Error   string `json:"error"`
+			Message string `json:"message"`
+			Hint    string `json:"hint"`
+		}{d.kind, strings.ToValidUTF8(message, "\uFFFD"), strings.ToValidUTF8(d.hint, "\uFFFD")}
 		data, marshalErr := json.Marshal(payload)
 		if marshalErr == nil {
 			fmt.Fprintln(stderr, string(data))

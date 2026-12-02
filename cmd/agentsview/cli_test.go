@@ -7,17 +7,22 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/server"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -409,19 +414,19 @@ func TestServeCommandsAcceptHiddenPprofFlag(t *testing.T) {
 
 func TestCLICollectionOffSearchAndMissing(t *testing.T) {
 	newAgentDataDir(t)
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set(apiclient.NotCollectingHeader, "true")
-		if r.URL.Path == "/api/v1/search/content" {
-			writeJSONResponse(w, `{"matches":[]}`)
-			return
-		}
-		http.NotFound(w, r)
-	})
+	d := dbtest.OpenTestDB(t)
+	srv := server.New(config.Config{Host: "127.0.0.1", NoSync: true}, d, nil)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Host = "127.0.0.1:0"
+		srv.Handler().ServeHTTP(w, r)
+	}))
+	t.Cleanup(ts.Close)
 	for _, tc := range []struct {
 		args    []string
 		missing bool
 	}{
 		{[]string{"session", "search", "example", "--server", ts.URL, "--json"}, false},
+		{[]string{"session", "list", "--server", ts.URL, "--json"}, false},
 		{[]string{"session", "get", "codex:missing", "--server", ts.URL, "--json"}, true},
 	} {
 		var stdout, stderr bytes.Buffer
@@ -429,11 +434,12 @@ func TestCLICollectionOffSearchAndMissing(t *testing.T) {
 		if tc.missing {
 			require.Error(t, err)
 			writeCLIDiagnostic(&stderr, err)
-			var diagnostic struct {
-				Warnings []string `json:"warnings"`
-			}
-			require.NoError(t, json.Unmarshal(stderr.Bytes(), &diagnostic))
-			assert.Equal(t, []string{apiclient.NotCollectingWarning}, diagnostic.Warnings)
+			lines := strings.SplitN(strings.TrimSpace(stderr.String()), "\n", 2)
+			require.Len(t, lines, 2)
+			assert.Equal(t, "Warning: "+apiclient.NotCollectingWarning, lines[0])
+			var diagnostic map[string]any
+			require.NoError(t, json.Unmarshal([]byte(lines[1]), &diagnostic))
+			assert.NotContains(t, diagnostic, "warnings")
 		} else {
 			require.NoError(t, err)
 			var result map[string]any
@@ -443,5 +449,38 @@ func TestCLICollectionOffSearchAndMissing(t *testing.T) {
 			assert.Equal(t, 1, strings.Count(stderr.String(), "Warning: "+apiclient.NotCollectingWarning))
 		}
 		assert.NotContains(t, stdout.String(), apiclient.NotCollectingWarning)
+	}
+}
+
+func TestCLICollectionOffWatchWarnsBeforeEnd(t *testing.T) {
+	newAgentDataDir(t)
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSessionWithMessages(t, d, "codex:watch", "project", []db.Message{dbtest.UserMsg("codex:watch", 0, "hello")}, dbtest.WithMessageCounts(1, 1))
+	srv := server.New(config.Config{Host: "127.0.0.1", NoSync: true}, d, nil)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Host = "127.0.0.1:0"
+		srv.Handler().ServeHTTP(w, r)
+	}))
+	t.Cleanup(ts.Close)
+	started := make(chan string, 1)
+	var stdout, stderr bytes.Buffer
+	previous := sessionWatchStarted
+	sessionWatchStarted = func() { started <- stderr.String() }
+	t.Cleanup(func() { sessionWatchStarted = previous })
+	done := make(chan error, 1)
+	go func() {
+		done <- executeCLIWithLegacyFlagCompat([]string{"session", "watch", "codex:watch", "--server", ts.URL}, &stdout, &stderr)
+	}()
+	select {
+	case warning := <-started:
+		assert.Equal(t, 1, strings.Count(warning, "Warning: "+apiclient.NotCollectingWarning))
+	case <-time.After(10 * time.Second):
+		t.Error("watch did not start")
+	}
+	ts.CloseClientConnections()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("watch did not stop")
 	}
 }

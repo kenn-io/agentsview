@@ -45,7 +45,7 @@ const (
 	ArchiveStaleHeader   = "X-Agentsview-Archive-Stale"
 	ArchiveStaleWarning  = "Archive results may be stale."
 	NotCollectingHeader  = "X-Agentsview-Not-Collecting"
-	NotCollectingWarning = "this AgentsView server isn't collecting new sessions; newer sessions are missing from these results."
+	NotCollectingWarning = "this AgentsView server isn't collecting new sessions; newer sessions may be missing from these results."
 )
 
 type archiveFreshnessKey struct{}

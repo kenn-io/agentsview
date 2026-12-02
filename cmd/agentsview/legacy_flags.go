@@ -29,20 +29,17 @@ func executeCLIWithLegacyFlagCompat(args []string, stdout, stderr io.Writer) err
 		return contextualizeCLIError(cmd, err, false)
 	}
 	cmd.SetArgs(normalized)
-	ctx, _ := apiclient.TrackArchiveFreshness(context.Background(), nil)
+	ctx, _ := apiclient.TrackArchiveFreshness(context.Background(), func(warning string) {
+		if warning == apiclient.NotCollectingWarning {
+			warning = "Warning: " + warning
+		}
+		fmt.Fprintln(stderr, warning)
+	})
 	executed, err := cmd.ExecuteContextC(ctx)
 	if executed == nil {
 		executed = cmd
 	}
-	warnings := apiclient.ArchiveWarnings(ctx)
 	err = contextualizeCLIError(executed, err, requestedErrorJSON(executed, normalized))
-	if detail, ok := err.(*cliDiagnosticError); ok && detail.json {
-		detail.warnings = warnings
-	} else {
-		for _, warning := range warnings {
-			fmt.Fprintln(stderr, "Warning: "+warning)
-		}
-	}
 	return err
 }
 
