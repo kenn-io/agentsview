@@ -2469,6 +2469,16 @@
     }
   ],
   "settings_image_cleanup_move_failed": "画像の移動が完了しませんでした。まだ移動していない画像はアーカイブに残っています。再試行する前にもう一度プレビューしてください。",
+  "settings_image_cleanup_partial_changed": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "失敗する前に画像ペイロード {countLabel} 件が変更されました。",
+        "countPlural=other": "失敗する前に画像ペイロード {countLabel} 件が変更されました。"
+      }
+    }
+  ],
   "settings_image_cleanup_compact_label": "アーカイブファイル",
   "settings_image_cleanup_compact": "アーカイブを圧縮",
   "settings_image_cleanup_compacting": "圧縮中…",

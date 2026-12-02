@@ -2498,6 +2498,16 @@
     }
   ],
   "settings_image_cleanup_move_failed": "Moving images did not finish. Images not yet moved stay in the archive. Preview again before retrying.",
+  "settings_image_cleanup_partial_changed": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} image payload changed before the failure.",
+        "countPlural=other": "{countLabel} image payloads changed before the failure."
+      }
+    }
+  ],
   "settings_image_cleanup_compact_label": "Archive file",
   "settings_image_cleanup_compact": "Compact archive",
   "settings_image_cleanup_compacting": "Compacting…",

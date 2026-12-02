@@ -2487,6 +2487,16 @@
     }
   ],
   "settings_image_cleanup_move_failed": "Şəkillərin köçürülməsi tamamlanmadı. Hələ köçürülməmiş şəkillər arxivdə qalır. Yenidən cəhd etməzdən əvvəl önbaxışı təkrarlayın.",
+  "settings_image_cleanup_partial_changed": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Xətadan əvvəl {countLabel} şəkil məlumat yükü dəyişdi.",
+        "countPlural=other": "Xətadan əvvəl {countLabel} şəkil məlumat yükü dəyişdi."
+      }
+    }
+  ],
   "settings_image_cleanup_compact_label": "Arxiv faylı",
   "settings_image_cleanup_compact": "Arxivi sıxlaşdır",
   "settings_image_cleanup_compacting": "Sıxlaşdırılır…",

@@ -790,6 +790,32 @@ describe("ToolImageCleanup", () => {
     vi.useRealTimers();
   });
 
+  it("a partial move shows the changed count instead of the server detail", async () => {
+    vi.useFakeTimers();
+    dataService.postApiV1DataMigrateImagesPreview.mockResolvedValue(reportWithPayloads());
+    dataService.postApiV1DataMigrateImages.mockRejectedValue(
+      new ApiError(500, "write asset: disk full", undefined, 3),
+    );
+
+    const component = mount(ToolImageCleanup, { target: document.body });
+    await settle();
+    selectMode("Move to files");
+    await settle();
+    clickPreview();
+    await settle();
+    findButton("Move images")!.click();
+    await settle();
+
+    const alert = document.body.querySelector("[role=alert]")?.textContent ?? "";
+    expect(alert).toContain("3 image payloads changed before the failure.");
+    expect(alert).toContain("Images not yet moved stay in the archive");
+    expect(alert).toContain("Preview again");
+    expect(document.body.textContent).not.toContain("write asset: disk full");
+
+    unmount(component);
+    vi.useRealTimers();
+  });
+
   it("Compact shows running, then the reclaimed size", async () => {
     vi.useFakeTimers();
     let resolveCompact: ((value: unknown) => void) | undefined;

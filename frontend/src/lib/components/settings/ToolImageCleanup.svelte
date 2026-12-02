@@ -193,7 +193,17 @@
         phase = "previewed";
       } else {
         mayHavePartiallyApplied = true;
-        errorText = e instanceof ApiError && e.message ? e.message : "";
+        // A committed count replaces the server's English detail.
+        const changed = e instanceof ApiError ? e.changedPayloads : undefined;
+        errorText =
+          changed !== undefined
+            ? m.settings_image_cleanup_partial_changed({
+                count: changed,
+                countLabel: formatCount(changed),
+              })
+            : e instanceof ApiError && e.message
+              ? e.message
+              : "";
         preview = null;
         phase = "failed";
       }

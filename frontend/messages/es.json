@@ -2502,6 +2502,16 @@
     }
   ],
   "settings_image_cleanup_move_failed": "El movimiento de imágenes no terminó. Las imágenes aún no movidas siguen en el archivo. Vuelve a previsualizar antes de reintentar.",
+  "settings_image_cleanup_partial_changed": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} carga útil de imagen cambió antes del fallo.",
+        "countPlural=other": "{countLabel} cargas útiles de imagen cambiaron antes del fallo."
+      }
+    }
+  ],
   "settings_image_cleanup_compact_label": "Archivo de almacenamiento",
   "settings_image_cleanup_compact": "Compactar archivo",
   "settings_image_cleanup_compacting": "Compactando…",
