@@ -523,7 +523,8 @@ func (db *DB) exportSessionSummariesTx(
 	local := db.reportingMachine
 	for i := range resultRows {
 		row := &resultRows[i]
-		if !opts.StartFolders || local == "" || ids.origin(row.Machine, archiveID) != local {
+		if !opts.StartFolders || local == "" || ids.origin(row.Machine, archiveID) != local ||
+			(row.Agent != string(parser.AgentClaude) && row.Agent != string(parser.AgentCodex)) {
 			row.StartFolder = ""
 		}
 	}
