@@ -367,6 +367,26 @@ func (s openHandsSourceSet) sourceRef(root, path string) (SourceRef, bool) {
 	}
 	return SourceRef{
 		Provider:       AgentOpenHands,
+		ConfiguredRoot: root,
+		ContentPaths: func(context.Context) ([]string, error) {
+			return []string{filepath.Join(path, "base_state.json"), filepath.Join(path, "TASKS.json"), filepath.Join(path, "events")}, nil
+		},
+		ContentExcluded: func(ctx context.Context, matches func(string) bool) (bool, error) {
+			eventsDir := filepath.Join(path, "events")
+			entries, err := os.ReadDir(eventsDir)
+			if err != nil {
+				return false, err
+			}
+			for _, entry := range entries {
+				if err := ctx.Err(); err != nil {
+					return false, err
+				}
+				if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") && matches(filepath.Join(eventsDir, entry.Name())) {
+					return true, nil
+				}
+			}
+			return false, nil
+		},
 		Key:            path,
 		DisplayPath:    path,
 		FingerprintKey: path,

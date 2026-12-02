@@ -82,6 +82,33 @@ func TestSourceExclusionKiloLegacyMessages(t *testing.T) {
 	assert.Nil(t, session)
 }
 
+func TestSourceExclusionOpenHandsEvents(t *testing.T) {
+	for _, pattern := range []string{"events", "event-private.json"} {
+		t.Run(pattern, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "session-1")
+			events := filepath.Join(dir, "events")
+			require.NoError(t, os.MkdirAll(events, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "base_state.json"), []byte(`{"id":"session-1"}`), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "TASKS.json"), []byte(`[]`), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(events, "event-private.json"), []byte(`{"id":"e0","source":"user","llm_message":{"role":"user","content":[{"type":"text","text":"hello"}]},"kind":"MessageEvent"}`), 0o600))
+			baseline := dbtest.OpenTestDB(t)
+			allowed := sync.NewEngine(t.Context(), baseline, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenHands: {root}}, Machine: "local"})
+			t.Cleanup(allowed.Close)
+			allowed.SyncAll(t.Context(), nil)
+			assertSessionMessageCount(t, baseline, "openhands:session-1", 1)
+			database := dbtest.OpenTestDB(t)
+			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenHands: {root}}, Machine: "local", ExcludeSourcePatterns: []string{pattern}})
+			t.Cleanup(engine.Close)
+			stats := engine.SyncAll(t.Context(), nil)
+			assert.Zero(t, stats.Failed)
+			session, err := database.GetSession(t.Context(), "openhands:session-1")
+			require.NoError(t, err)
+			assert.Nil(t, session)
+		})
+	}
+}
+
 func TestSourceExclusionSharedContainer(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
