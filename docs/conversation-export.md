@@ -17,9 +17,12 @@ reparse transcripts, start a server, or read a replica.
 The first `changes` call on an archive takes longer than later calls because it
 builds the conversation change index from existing database records; normal
 syncing never pays that cost. If a daemon owns the archive, the build runs
-through the daemon; otherwise it runs directly. If you try to read a message
-before that first `changes` call, the command fails without returning a
-checkpoint. Existing session and reporting exports keep their current formats.
+through the daemon and finishes even if the command is interrupted; the next
+`changes` call reads the index or waits for it. If the daemon stops during the
+build, the next call starts it again. Without a daemon, the build runs directly.
+If you try to read a message before that first `changes` call, the command fails
+without returning a checkpoint. Existing session and reporting exports keep their
+current formats.
 
 Version 0.44.0 also fixes how Codex prompts are stored. Before you run
 read-only exports on an existing archive, let the normal startup resync refresh
