@@ -461,10 +461,6 @@ func (s *Server) applyImageMaintenance(
 	if errors.Is(err, syncpkg.ErrSyncInProgress) || errors.Is(err, db.ErrCompactInProgress) {
 		return nil, apiError(http.StatusConflict, "another archive maintenance operation is already running")
 	}
-	if err != nil && report.Changed > 0 {
-		_ = internalError(message, err)
-		return nil, apiError(http.StatusInternalServerError, fmt.Sprintf("operation failed after changing %d session(s); retry to finish", report.Changed))
-	}
 	if handled := handleHumaContextError(err); handled != nil {
 		return nil, handled
 	}
@@ -472,7 +468,16 @@ func (s *Server) applyImageMaintenance(
 		return nil, handled
 	}
 	if err != nil {
-		return nil, internalError(message, err)
+		mapped := internalError(message, err)
+		var status huma.StatusError
+		if report.Changed > 0 && errors.As(mapped, &status) && status.GetStatus() == http.StatusInternalServerError {
+			session := "sessions"
+			if report.Changed == 1 {
+				session = "session"
+			}
+			return nil, apiError(http.StatusInternalServerError, fmt.Sprintf("operation failed after changing %d %s; retry to finish", report.Changed, session))
+		}
+		return nil, mapped
 	}
 	return &jsonOutput[db.StripImagesReport]{Body: report}, nil
 }

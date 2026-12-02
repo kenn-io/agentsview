@@ -859,23 +859,36 @@ func TestDataMigrateImages(t *testing.T) {
 }
 
 func TestDataMigrateImagesPartialFailureCanRetry(t *testing.T) {
-	te := setup(t)
-	seedSessionWithImage(t, te, "img-a", "project")
-	second := strings.Replace(testImgPayload, "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", base64.StdEncoding.EncodeToString([]byte("second image")), 1)
-	seedSessionWithContent(t, te, "img-b", "project", second)
-	ref, err := assets.Reference("image/png", []byte("second image"))
-	require.NoError(t, err)
-	blocked := filepath.Join(te.dataDir, "assets", strings.TrimPrefix(ref, "asset://"))
-	require.NoError(t, os.MkdirAll(blocked, 0o755))
-	w := te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`)
-	assertStatus(t, w, http.StatusInternalServerError)
-	assertBodyContains(t, w, "operation failed after changing 1 session(s)")
-	assert.Contains(t, readToolCallContent(t, te, "img-a"), "asset://")
-	assert.Equal(t, second, readToolCallContent(t, te, "img-b"))
-	require.NoError(t, os.Remove(blocked))
-	w = te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`)
-	assertStatus(t, w, http.StatusOK)
-	assert.Contains(t, readToolCallContent(t, te, "img-b"), "asset://")
+	for _, tc := range []struct {
+		name, message string
+		committed     int
+	}{
+		{"one", "operation failed after changing 1 session; retry to finish", 1},
+		{"two", "operation failed after changing 2 sessions; retry to finish", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			te := setup(t)
+			seedSessionWithImage(t, te, "img-a", "project")
+			if tc.committed == 2 {
+				seedSessionWithImage(t, te, "img-aa", "project")
+			}
+			second := strings.Replace(testImgPayload, "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", base64.StdEncoding.EncodeToString([]byte("second image")), 1)
+			seedSessionWithContent(t, te, "img-b", "project", second)
+			ref, err := assets.Reference("image/png", []byte("second image"))
+			require.NoError(t, err)
+			blocked := filepath.Join(te.dataDir, "assets", strings.TrimPrefix(ref, "asset://"))
+			require.NoError(t, os.MkdirAll(blocked, 0o755))
+			w := te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`)
+			assertStatus(t, w, http.StatusInternalServerError)
+			assertBodyContains(t, w, tc.message)
+			assert.Contains(t, readToolCallContent(t, te, "img-a"), "asset://")
+			assert.Equal(t, second, readToolCallContent(t, te, "img-b"))
+			require.NoError(t, os.Remove(blocked))
+			w = te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`)
+			assertStatus(t, w, http.StatusOK)
+			assert.Contains(t, readToolCallContent(t, te, "img-b"), "asset://")
+		})
+	}
 }
 
 type remoteDataStore struct{ db.Store }
