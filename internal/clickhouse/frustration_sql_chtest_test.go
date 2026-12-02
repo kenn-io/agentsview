@@ -51,6 +51,15 @@ func seedMarkerPrompts(t *testing.T, prompts []markerPrompt) (*Store, []string) 
 		require.NoError(t, err)
 	}
 	require.NoError(t, tx.Commit())
+	tx, err = store.DB().BeginTx(ctx, nil)
+	require.NoError(t, err)
+	sessions, err := tx.PrepareContext(ctx, "INSERT INTO sessions (id, push_version, rows_version, content_version)")
+	require.NoError(t, err)
+	for _, id := range ids {
+		_, err = sessions.ExecContext(ctx, id, 0, 0, 0)
+		require.NoError(t, err)
+	}
+	require.NoError(t, tx.Commit())
 	return store, ids
 }
 
@@ -230,6 +239,13 @@ func TestFrustrationMarkerScanReadsNewestMessageVersion(t *testing.T) {
 	insert("now-calm", 2, calm, false)
 	insert("written-twice", 1, marker, false)
 	insert("written-twice", 1, marker, false)
+	for _, session := range []struct {
+		id      string
+		version uint64
+	}{{"now-system", 2}, {"now-marker", 2}, {"now-calm", 2}, {"written-twice", 1}} {
+		_, err := store.DB().ExecContext(t.Context(), "INSERT INTO sessions (id, push_version, rows_version, content_version) VALUES (?, ?, ?, ?)", session.id, session.version, session.version, session.version)
+		require.NoError(t, err)
+	}
 
 	ids := []string{"now-system", "now-marker", "now-calm", "written-twice"}
 	assert.Equal(t, []int{0, 1, 0, 1}, scanMarkers(t, store, ids))

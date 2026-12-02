@@ -68,6 +68,7 @@ func newClonedReadStore(t *testing.T) *Store {
 		_, err := conn.ExecContext(ctx, "CREATE TABLE "+table+" CLONE AS "+readTemplate.name+"."+table)
 		require.NoError(t, err)
 	}
+	require.NoError(t, ensurePublishedViews(ctx, conn))
 	store, err := NewStore(ctx, Target{URL: dsn, Database: database})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })

@@ -25,8 +25,7 @@ import "go.kenn.io/agentsview/internal/signals"
 // those versions; a version is one push's row, so LIMIT 1 BY drops a block
 // a retried insert wrote twice.
 // It runs last, over the few rows left, because it joins the parallel
-// streams into one. The explicit PREWHERE keeps ClickHouse from evaluating
-// the marker expression ahead of it over every message.
+// streams into one.
 const chFrustrationPromptsSQL = `
 	WITH
 		if(position(content, '` + "```" + `') > 0, replaceRegexpAll(content, ?, ' '), content) AS stripped,
@@ -39,13 +38,13 @@ const chFrustrationPromptsSQL = `
 		SELECT session_id, ordinal, content,
 			isValidUTF8(content) AND NOT match(content, ?) AS plain
 		FROM published_messages
-		PREWHERE (session_id, ordinal, push_version) IN (
+		WHERE (session_id, ordinal, push_version) IN (
 			SELECT session_id, ordinal, push_version
 			FROM published_messages
 			WHERE role = 'user' AND COALESCE(source_subtype, '') <> 'tool_result'
 				AND NOT is_system AND session_id IN %[1]s
 			SETTINGS final = 1)
-		WHERE session_id IN %[1]s
+		AND session_id IN %[1]s
 	)
 	WHERE NOT plain OR (length(normalized) >= ? AND (
 		match(normalized, ?) OR (

@@ -206,8 +206,8 @@ func TestPublicationUpgradePreservesExistingMirror(t *testing.T) {
 		_, err = conn.ExecContext(ctx, "DROP TABLE "+old+" SYNC")
 		require.NoError(t, err)
 	}
-	// Leave one table already upgraded, as an interrupted schema step would.
-	_, err = conn.ExecContext(ctx, "ALTER TABLE messages ADD COLUMN publication UInt64, MODIFY ORDER BY (session_id, ordinal, publication)")
+	// Leave a column without its new sorting key, as an interrupted upgrade can.
+	_, err = conn.ExecContext(ctx, "ALTER TABLE messages ADD COLUMN publication UInt64")
 	require.NoError(t, err)
 	fields := []string{strings.Replace(usageMessageFields, ", publication", "", 1)}
 	for _, column := range usageColumns {
@@ -303,30 +303,46 @@ func TestAppendWritesOnlyChangedMessages(t *testing.T) {
 	local, target := seedFixture(t)
 	const id = "append"
 	const ts = "2026-01-12T00:00:00.000Z"
-	sess := fixtureSession(id, "alpha", "first", ts, 10)
-	messages := make([]db.Message, 10)
+	const originalCount = 10000
+	sess := fixtureSession(id, "alpha", "first", ts, originalCount)
+	messages := make([]db.Message, originalCount)
 	for i := range messages {
 		messages[i] = fixtureMessage(id, i, "assistant", "message", ts)
 	}
+	oldCall := db.ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "old", ResultContent: "old result", ResultContentLength: len("old result")}
+	lastCall := db.ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "last"}
+	messages[0] = fixtureMessage(id, 0, "assistant", "first", ts, oldCall)
+	messages[originalCount-1] = fixtureMessage(id, originalCount-1, "assistant", "last", ts, lastCall)
 	_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: sess, Messages: messages, DataVersion: 1}})
 	require.NoError(t, err)
 	s := newTestSync(t, local, target, storage.PusherOptions{})
 	_, err = s.Push(ctx, false, nil)
 	require.NoError(t, err)
-	tail := make([]db.Message, 5)
-	for i := range tail {
-		tail[i] = fixtureMessage(id, 10+i, "assistant", "appended", ts)
+	lastCall.ResultContent, lastCall.ResultContentLength = "new result", len("new result")
+	tail := make([]db.Message, 6)
+	tail[0] = fixtureMessage(id, originalCount-1, "assistant", "last", ts, lastCall)
+	for i := 1; i < len(tail); i++ {
+		tail[i] = fixtureMessage(id, originalCount+i-1, "assistant", "appended", ts)
 	}
-	sess.MessageCount = 15
-	_, err = local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: sess, Messages: tail, DataVersion: 1}})
+	sess.MessageCount = originalCount + 5
+	_, err = local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: sess, Messages: tail, DataVersion: 1, CompleteStoredRows: true}})
 	require.NoError(t, err)
 	result, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)
-	require.Equal(t, 5, result.MessagesPushed)
+	require.Equal(t, 6, result.MessagesPushed)
 	conn := chtest.Open(t, target.URL, target.Database)
 	var version uint64
 	require.NoError(t, conn.QueryRowContext(ctx, "SELECT rows_version FROM sessions WHERE id = ?", id).Scan(&version))
-	require.Equal(t, 5, chtest.Count(t, conn, "messages", "session_id = ? AND push_version = ?", id, version))
+	require.Equal(t, 6, chtest.Count(t, conn, "messages", "session_id = ? AND push_version = ?", id, version))
+	require.Equal(t, 1, chtest.Count(t, conn, "tool_calls", "session_id = ? AND push_version = ?", id, version))
+	store, err := NewStore(ctx, target)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	got, err := store.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, got, originalCount+5)
+	require.Equal(t, "old result", got[0].ToolCalls[0].ResultContent)
+	require.Equal(t, "new result", got[originalCount-1].ToolCalls[0].ResultContent)
 }
 
 func testRefusedTailRemovalKeepsPublishedMessages(t *testing.T, remaining int) {

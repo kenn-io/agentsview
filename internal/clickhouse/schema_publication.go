@@ -52,13 +52,26 @@ func upgradePublicationTables(ctx context.Context, conn *sql.DB, existing map[st
 		if err := conn.QueryRowContext(ctx, "SELECT sorting_key FROM system.tables WHERE database = currentDatabase() AND name = ?", spec.name).Scan(&sortingKey); err != nil {
 			return fmt.Errorf("reading sorting key for %s: %w", spec.name, err)
 		}
-		if strings.Contains(sortingKey, "publication") {
-			continue
+		if !strings.Contains(sortingKey, "publication") {
+			if _, has := existing[spec.name]["publication"]; has {
+				if _, err := conn.ExecContext(ctx, "ALTER TABLE "+spec.name+" DROP COLUMN publication"); err != nil {
+					return fmt.Errorf("removing incomplete publication column from %s: %w", spec.name, err)
+				}
+			}
+			order := append(append([]string(nil), spec.orderBy...), "publication")
+			query := "ALTER TABLE " + spec.name + " ADD COLUMN publication UInt64, MODIFY ORDER BY (" + strings.Join(order, ", ") + ")"
+			if _, err := conn.ExecContext(ctx, query); err != nil {
+				return fmt.Errorf("adding publication key to %s: %w", spec.name, err)
+			}
 		}
-		order := append(append([]string(nil), spec.orderBy...), "publication")
-		query := "ALTER TABLE " + spec.name + " ADD COLUMN publication UInt64, MODIFY ORDER BY (" + strings.Join(order, ", ") + ")"
-		if _, err := conn.ExecContext(ctx, query); err != nil {
-			return fmt.Errorf("adding publication key to %s: %w", spec.name, err)
+		var defaultExpression string
+		if err := conn.QueryRowContext(ctx, "SELECT default_expression FROM system.columns WHERE database = currentDatabase() AND table = ? AND name = 'publication'", spec.name).Scan(&defaultExpression); err != nil {
+			return fmt.Errorf("reading publication default on %s: %w", spec.name, err)
+		}
+		if defaultExpression != "push_version" {
+			if _, err := conn.ExecContext(ctx, "ALTER TABLE "+spec.name+" MODIFY COLUMN publication UInt64 DEFAULT push_version"); err != nil {
+				return fmt.Errorf("setting publication default on %s: %w", spec.name, err)
+			}
 		}
 	}
 	return nil

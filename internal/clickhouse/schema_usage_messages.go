@@ -78,7 +78,7 @@ func ensureUsageMessages(ctx context.Context, conn *sql.DB, current map[string]s
 	columns := []string{
 		"session_id String", "ordinal Int64", "timestamp Nullable(DateTime64(6, 'UTC'))",
 		"model " + tLowString, "provider_id " + tLowString, "claude_message_id String",
-		"claude_request_id String", "source_uuid String", "push_version UInt64", "publication UInt64",
+		"claude_request_id String", "source_uuid String", "push_version UInt64", "publication UInt64 DEFAULT push_version",
 	}
 	fields := []string{usageMessageFields}
 	targets := []string{usageMessageFields}
@@ -179,7 +179,7 @@ func ensureUsageSessionSnapshots(ctx context.Context, conn *sql.DB) error {
 	}
 	columns = append(columns,
 		"push_version UInt64",
-		"publication UInt64",
+		"publication UInt64 DEFAULT push_version",
 		"revision UInt128 DEFAULT toUInt128(push_version) * 2 + 1",
 	)
 	factTypes := []string{"ordinal Int64", "timestamp Nullable(DateTime64(6, 'UTC'))", "model String", "provider_id String", "claude_message_id String", "claude_request_id String", "source_uuid String"}
