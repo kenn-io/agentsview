@@ -60,6 +60,37 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		var netErr net.Error
 		require.ErrorAs(t, err, &netErr)
 		assert.True(t, netErr.Timeout())
+		assert.True(t, IsHostUnavailable(err))
+	})
+	t.Run("default client timeout", func(t *testing.T) {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		defer listener.Close()
+		transport := defaultHTTPClient.Transport.(idleTransport).transport
+		conn, err := transport.DialContext(t.Context(), "tcp", listener.Addr().String())
+		require.NoError(t, err)
+		defer conn.Close()
+		idleConn, ok := conn.(*idleConn)
+		require.True(t, ok)
+		assert.Equal(t, httpIdleTimeout, idleConn.idle)
+	})
+	t.Run("HTTP/2 only", func(t *testing.T) {
+		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, "ok")
+		}))
+		server.EnableHTTP2 = true
+		server.TLS = &tls.Config{NextProtos: []string{"h2"}}
+		server.StartTLS()
+		t.Cleanup(server.Close)
+		client := newHTTPClient(testHTTPIdle)
+		client.Transport.(idleTransport).transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // httptest certificate
+		resp, err := idleTestGet(t.Context(), client, server.URL)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		require.Equal(t, 2, resp.ProtoMajor)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		assert.Equal(t, "ok", string(body))
 	})
 	t.Run("retry error", func(t *testing.T) {
 		var requests atomic.Int32
@@ -203,6 +234,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 
 	t.Run("HTTP/2 between reads", func(t *testing.T) {
 		resume := make(chan struct{})
+		frameSent := make(chan struct{})
 		resumed := false
 		defer func() {
 			if !resumed {
@@ -215,6 +247,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 			<-resume
 			_, _ = w.Write([]byte("b"))
 			w.(http.Flusher).Flush()
+			close(frameSent)
 			<-r.Context().Done()
 		}))
 		resp, err := idleTestGet(t.Context(), client, server.URL)
@@ -224,9 +257,10 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		first := make([]byte, 1)
 		_, err = io.ReadFull(resp.Body, first)
 		require.NoError(t, err)
-		time.Sleep(2 * testHTTPIdle) //nolint:kennlint // sleeptest: verify time between reads does not count as an idle read
 		close(resume)
 		resumed = true
+		<-frameSent
+		time.Sleep(2 * testHTTPIdle) //nolint:kennlint // sleeptest: verify time between reads does not count as an idle read
 		second := make([]byte, 1)
 		_, err = io.ReadFull(resp.Body, second)
 		require.NoError(t, err)
@@ -276,6 +310,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		var netErr net.Error
 		require.ErrorAs(t, err, &netErr)
 		require.True(t, netErr.Timeout(), "%v", err)
+		assert.True(t, IsHostUnavailable(err))
 		require.Less(t, elapsed, time.Second, "silent remote retained the request for %s", elapsed)
 	})
 }
