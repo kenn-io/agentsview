@@ -225,6 +225,8 @@ func (db *DB) loadReportingExportSource(
 			}
 		}
 		last = last.Add(time.Nanosecond)
+		// Select across the full session before allocating its reported cost.
+		// The day export selects again with ordinary usage and session metadata.
 		rows, err = finalizeReportingUsage(activity.Query{RangeStart: first, RangeEnd: last, EffectiveEnd: last}, rows, nil)
 		if err != nil {
 			return source, err
