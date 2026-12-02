@@ -67,8 +67,8 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		server.EnableHTTP2 = true
 		server.StartTLS()
 		t.Cleanup(server.Close)
-		client := newHTTPClient(testHTTPIdle)                                                      //nolint:kennlint // deadlinetest: progress keeps the response read alive
-		client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // httptest certificate
+		client := newHTTPClient(testHTTPIdle)                                                              //nolint:kennlint // deadlinetest: progress keeps the response read alive
+		client.Transport.(idleTransport).transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // httptest certificate
 		resp, err := client.Get(server.URL)
 		require.NoError(t, err)
 		defer resp.Body.Close()

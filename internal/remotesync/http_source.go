@@ -3,11 +3,13 @@ package remotesync
 import (
 	"compress/gzip"
 	"context"
+	"crypto/tls"
 	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
 	"time"
 
@@ -51,7 +53,25 @@ func newHTTPClient(idle time.Duration) *http.Client {
 	}
 	transport.Protocols = new(http.Protocols)
 	transport.Protocols.SetHTTP1(true)
-	return &http.Client{Transport: transport}
+	return &http.Client{Transport: idleTransport{transport, idle}}
+}
+
+type idleTransport struct {
+	transport *http.Transport
+	idle      time.Duration
+}
+
+func (t idleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// A pooled connection may already have a pending read. Give each request
+	// a fresh wait once, without letting its upload extend that wait.
+	trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+		conn := info.Conn
+		if tlsConn, ok := conn.(*tls.Conn); ok {
+			conn = tlsConn.NetConn()
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(t.idle))
+	}}
+	return t.transport.RoundTrip(req.Clone(httptrace.WithClientTrace(req.Context(), trace)))
 }
 
 type idleConn struct {
@@ -64,13 +84,6 @@ func (c *idleConn) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	return c.Conn.Read(p)
-}
-
-func (c *idleConn) Write(p []byte) (int, error) {
-	if err := c.SetReadDeadline(time.Now().Add(c.idle)); err != nil {
-		return 0, err
-	}
-	return c.Conn.Write(p)
 }
 
 func (s HTTPSource) client() *http.Client {
@@ -260,7 +273,10 @@ func (e *StatusError) Error() string {
 }
 
 func httpStatusError(resp *http.Response) error {
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if err != nil {
+		return fmt.Errorf("read remote sync error response: %w", err)
+	}
 	return &StatusError{
 		Code:   resp.StatusCode,
 		Status: resp.Status,
