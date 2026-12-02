@@ -118,3 +118,30 @@ func BenchmarkExportReportingDayReportedSession(b *testing.B) {
 		require.NoError(b, err)
 	}
 }
+
+func BenchmarkReportingDigestReportedSessions(b *testing.B) {
+	d := testDB(b)
+	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	cost := money.MustParseDollars("40")
+	for i := range 5 {
+		id := fmt.Sprintf("session-%d", i)
+		require.NoError(b, d.UpsertSession(b.Context(), Session{ID: id, Project: "project-a", Agent: "copilot", StartedAt: Ptr(start.Format(time.RFC3339))}))
+		events := make([]UsageEvent, 500)
+		for j := range events {
+			events[j] = UsageEvent{Source: "usage-record", Model: "model-a", InputTokens: 10, OccurredAt: start.AddDate(0, 0, j%14).Add(time.Hour).Format(time.RFC3339), DedupKey: fmt.Sprint(j)}
+		}
+		events = append(events, UsageEvent{Source: "shutdown", Model: "copilot", Cost: &cost, CostStatus: "exact", CostSource: CopilotReportedCostSource, OccurredAt: start.AddDate(0, 0, 13).Add(2 * time.Hour).Format(time.RFC3339), DedupKey: "total"})
+		require.NoError(b, d.ReplaceSessionUsageEvents(b.Context(), id, events))
+	}
+	for _, count := range []int{1, 14} {
+		b.Run(fmt.Sprintf("days-%d", count), func(b *testing.B) {
+			opts := ReportingDigestExportOptions{From: start, To: start.AddDate(0, 0, count-1), Now: start.AddDate(0, 0, 15)}
+			b.ReportAllocs()
+			for b.Loop() {
+				days, err := d.ExportReportingDigest(b.Context(), opts)
+				require.NoError(b, err)
+				require.Len(b, days, count)
+			}
+		})
+	}
+}

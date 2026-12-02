@@ -1467,3 +1467,38 @@ func TestReportingExportTwoReportedSessions(t *testing.T) {
 	}
 	assert.Equal(t, money.MustParseDollars("60"), total)
 }
+
+func TestReportingDigestReportedSessionPartialDayByMachine(t *testing.T) {
+	d := testDB(t)
+	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), "local"))
+	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	date := start.AddDate(0, 0, 1)
+	now := date.Add(12*time.Hour + 30*time.Minute)
+	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "model-a", InputPerMTok: money.MustParseDollars("1")}}))
+	insertSession(t, d, "copilot", "project-a", func(s *Session) { s.Agent = "copilot"; s.StartedAt = Ptr(start.Format(time.RFC3339)) })
+	cost := money.MustParseDollars("60")
+	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "copilot", []UsageEvent{
+		{Source: "usage-record", DedupKey: "first", Model: "model-a", InputTokens: 1_000_000, OccurredAt: start.Add(time.Hour).Format(time.RFC3339)},
+		{Source: "usage-record", DedupKey: "closed", Model: "model-a", InputTokens: 1_000_000, OccurredAt: date.Add(10 * time.Hour).Format(time.RFC3339)},
+		{Source: "usage-record", DedupKey: "open", Model: "model-a", InputTokens: 1_000_000, OccurredAt: date.Add(13 * time.Hour).Format(time.RFC3339)},
+		{Source: "shutdown", DedupKey: "total", Model: "copilot", Cost: &cost, CostStatus: "exact", CostSource: CopilotReportedCostSource, OccurredAt: date.Add(14 * time.Hour).Format(time.RFC3339)},
+	}))
+	opts := ReportingDigestExportOptions{From: start, To: date, Now: now, ByMachine: true, SchemaVersion: export.ReportingTouchSchemaVersion}
+	digests, err := d.ExportReportingDigest(t.Context(), opts)
+	require.NoError(t, err)
+	require.Len(t, digests, 2)
+	for i, dayDate := range []time.Time{start, date} {
+		day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: dayDate, Now: now, ByMachine: true, SchemaVersion: export.ReportingTouchSchemaVersion})
+		require.NoError(t, err)
+		assert.Equal(t, reportingDigestDayFromDay(day), digests[i])
+		if i == 1 {
+			require.Len(t, day.Hours, 12)
+			assert.Equal(t, money.MustParseDollars("20"), day.Hours[10].Usage.Totals.Cost)
+			var machineCost money.Money
+			for _, machine := range day.Hours[10].Machines {
+				machineCost = money.MustAdd(machineCost, machine.Usage.Totals.Cost)
+			}
+			assert.Equal(t, day.Hours[10].Usage.Totals.Cost, machineCost)
+		}
+	}
+}

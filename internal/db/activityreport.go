@@ -446,7 +446,7 @@ func (db *DB) GetSessionUsageRows(
 		r := o.scan
 		costRow := r
 		var sessionCost *money.Money
-		if r.costSource == CopilotReportedCostSource && r.cost.Valid {
+		if hasCopilotReportedCost(r.costSource, r.cost) {
 			v := money.Money{Microdollars: r.cost.Int64}
 			sessionCost = &v
 			costRow.cost = sql.NullInt64{}
@@ -1177,6 +1177,10 @@ type activityReportUsageCandidate struct {
 	ordinal int64
 }
 
+func hasCopilotReportedCost(source string, cost sql.NullInt64) bool {
+	return source == CopilotReportedCostSource && cost.Valid
+}
+
 func activityReportClaudePeerPredicate(candidateSessions string) string {
 	return `m.claude_message_id != ''
 		AND (m.claude_message_id, m.claude_request_id) IN (
@@ -1259,9 +1263,12 @@ func (db *DB) loadActivityReportUsageCandidatesFrom(
 		)
 		args = append(args, string(encodedIDs), string(encodedIDs), lowerBound, upperBound)
 	}
-	args = append(args, lowerBound, upperBound)
-	query := dailyUsageRowSelectFromRowsWithMachine(rowsSQL, true) + `
-			AND u.ts >= ? AND u.ts <= ?`
+	query := dailyUsageRowSelectFromRowsWithMachine(rowsSQL, true)
+	// Reporting passes two empty bounds to load a selected session's full history.
+	if !restrictToIDs || lowerBound != "" || upperBound != "" {
+		args = append(args, lowerBound, upperBound)
+		query += ` AND u.ts >= ? AND u.ts <= ?`
+	}
 
 	rows, err := source.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -1379,8 +1386,7 @@ func materializeActivityReportUsageCandidates(
 		inputTok, outputTok, cacheCrTok, cacheRdTok, _ := dailyUsageRowTokens(candidate.scan)
 		costRow := candidate.scan
 		var sessionCost *money.Money
-		if candidate.scan.costSource == CopilotReportedCostSource &&
-			candidate.scan.cost.Valid {
+		if hasCopilotReportedCost(candidate.scan.costSource, candidate.scan.cost) {
 			v := money.Money{Microdollars: candidate.scan.cost.Int64}
 			sessionCost = &v
 			costRow.cost = sql.NullInt64{}

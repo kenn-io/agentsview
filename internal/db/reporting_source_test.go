@@ -436,6 +436,6 @@ func TestReportingSourceReportedSessionPartialDay(t *testing.T) {
 	defer func() { _ = tx.Rollback() }()
 	source, err := d.loadReportingExportSource(t.Context(), tx, start, date.Add(12*time.Hour), export.ReportingSchemaVersion, nil)
 	require.NoError(t, err)
-	assert.Len(t, source.forDate(date, date.Add(12*time.Hour)).usageCandidates, 2)
-	assert.Len(t, source.forDate(date, date.Add(15*time.Hour)).usageCandidates, 3)
+	assert.Empty(t, source.forDate(date, date.Add(12*time.Hour)).reportedUsage)
+	assert.Len(t, source.forDate(date, date.Add(15*time.Hour)).reportedUsage, 2)
 }
