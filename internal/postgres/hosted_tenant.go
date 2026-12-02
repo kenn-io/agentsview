@@ -59,13 +59,25 @@ func EnsureHostedTenant(ctx context.Context, database *sql.DB, schema, tenant st
 		if err = checkHostedBinding(ctx, tx, schema, tenant); err != nil {
 			return err
 		}
+		if err = checkDataVersionCompat(ctx, tx); err != nil {
+			return err
+		}
+		if err = installAutomationAuditSchemaPG(ctx, tx); err != nil {
+			return err
+		}
 		if err = installHostedCoreUpgrade(ctx, tx, schema, tenant); err != nil {
+			return err
+		}
+		if err = migratePricingLayoutPG(ctx, tx); err != nil {
 			return err
 		}
 		if err = installRawProjectionUpgrade(ctx, tx, schema, tenant); err != nil {
 			return err
 		}
 		if err = installHostedFrictionUpgrade(ctx, tx, schema, tenant); err != nil {
+			return err
+		}
+		if err = migrateAccountUsageCountersPG(ctx, tx); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, hostedLegacyRevisionDDL); err != nil {
@@ -84,6 +96,12 @@ func EnsureHostedTenant(ctx context.Context, database *sql.DB, schema, tenant st
 			return err
 		}
 		return tx.Commit()
+	}
+	if _, err = tx.ExecContext(ctx, dropUsageChangeJournalSQL); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `DROP TABLE IF EXISTS `+quoted+`.session_frustration_counts`); err != nil {
+		return err
 	}
 	if err = preflightHostedAdoption(ctx, tx, schema, tenant); err != nil {
 		return err
@@ -107,13 +125,25 @@ func EnsureHostedTenant(ctx context.Context, database *sql.DB, schema, tenant st
 	if _, err = ensureColumns(ctx, tx, columns, migrations); err != nil {
 		return err
 	}
+	if err = migrateAccountUsageCountersPG(ctx, tx); err != nil {
+		return err
+	}
+	if err = migratePricingLayoutPG(ctx, tx); err != nil {
+		return err
+	}
 	if err = checkDataVersionCompat(ctx, tx); err != nil {
+		return err
+	}
+	if err = installAutomationAuditSchemaPG(ctx, tx); err != nil {
 		return err
 	}
 	if err = createHostedContentSearchIndexes(ctx, tx); err != nil {
 		return err
 	}
 	if err = createPartialIndexesPG(ctx, tx); err != nil {
+		return err
+	}
+	if _, err = backfillMessageUsageCountersPG(ctx, tx); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, vectorBaseDDL); err != nil {
@@ -214,6 +244,13 @@ func checkHostedInventory(ctx context.Context, q hostedQuerier, schema string) e
 	for _, t := range hostedTables {
 		expected[t.Name] = true
 	}
+	chunks, err := hostedVectorTables(ctx, q, schema)
+	if err != nil {
+		return err
+	}
+	for _, table := range chunks {
+		expected[table.Name] = true
+	}
 	rows, err := q.QueryContext(ctx, `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=$1 AND c.relkind IN ('r','p','v','m','f')`, schema)
 	if err != nil {
 		return err
@@ -245,7 +282,11 @@ func checkHostedCatalog(ctx context.Context, q hostedQuerier, schema, tenant str
 	if err := checkHostedInventory(ctx, q, schema); err != nil {
 		return err
 	}
-	for _, table := range hostedTables {
+	chunks, err := hostedVectorTables(ctx, q, schema)
+	if err != nil {
+		return err
+	}
+	for _, table := range append(append([]HostedTable(nil), hostedTables...), chunks...) {
 		var good bool
 		err := q.QueryRowContext(ctx, `SELECT c.relkind='r' AND c.relrowsecurity AND c.relforcerowsecurity
    AND EXISTS(SELECT 1 FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attname='tenant_id' AND a.attnotnull AND a.atttypid='text'::regtype)
