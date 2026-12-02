@@ -1265,7 +1265,7 @@ func (e *Engine) processProviderFile(
 	memberForceParseRequested := e.forceParse || e.forceFullParse || file.ForceParse ||
 		fileForceFullParse
 	if !forceSourceCwdParse && !incForceReplace && !memberForceParseRequested &&
-		(e.providerDBBackedWorkerSourceFresh(ctx, file, source, fingerprint) || e.providerSourceUnchangedInDB(
+		(e.providerDBBackedWorkerSourceFresh(ctx, file.Agent, source, fingerprint) || e.providerSourceUnchangedInDB(
 			ctx, source, fingerprint, providerSemantics, preParseStatHash,
 		)) {
 		return processResult{
@@ -1740,13 +1740,10 @@ func (e *Engine) processProviderFile(
 
 // DB-backed sources use their provider's mtime and hash freshness contract;
 // their fingerprints need not carry the size stored in the session row.
-func (e *Engine) providerDBBackedWorkerSourceFresh(ctx context.Context, file parser.DiscoveredFile, source parser.SourceRef, fingerprint parser.SourceFingerprint) bool {
-	if file.ProviderSource == nil {
-		return false
-	}
-	switch file.Agent {
+func (e *Engine) providerDBBackedWorkerSourceFresh(ctx context.Context, agent parser.AgentType, source parser.SourceRef, fingerprint parser.SourceFingerprint) bool {
+	switch agent {
 	case parser.AgentWarp, parser.AgentForge, parser.AgentPiebald, parser.AgentZCode, parser.AgentGoose, parser.AgentCrush:
-		return e.providerDBBackedSourceFresh(ctx, file.Agent, source, fingerprint)
+		return e.providerDBBackedSourceFresh(ctx, agent, source, fingerprint)
 	default:
 		return false
 	}

@@ -371,6 +371,7 @@ func TestFirstImportClearsMarkerAfterSourceFailure(t *testing.T) {
 type countingDBProvider struct {
 	parser.Provider
 	discovered *atomic.Int32
+	parses     *atomic.Int32
 }
 
 func (p countingDBProvider) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
@@ -382,36 +383,21 @@ func (p countingDBProvider) DiscoverEach(ctx context.Context, yield func(parser.
 	})
 }
 
-type countingDBFactory struct {
-	parser.ProviderFactory
-	discovered *atomic.Int32
-}
-
-type countingParseProvider struct {
-	parser.Provider
-	parses *atomic.Int32
-}
-
-func (p countingParseProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
-	p.parses.Add(1)
+func (p countingDBProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
+	if p.parses != nil {
+		p.parses.Add(1)
+	}
 	return p.Provider.Parse(ctx, req)
 }
 
-type countingParseFactory struct {
+type countingDBFactory struct {
 	parser.ProviderFactory
-	parses *atomic.Int32
-}
-
-func (f countingParseFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return countingParseProvider{f.ProviderFactory.NewProvider(cfg), f.parses}
-}
-
-func (p countingParseProvider) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
-	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, yield)
+	discovered *atomic.Int32
+	parses     *atomic.Int32
 }
 
 func (f countingDBFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return countingDBProvider{f.ProviderFactory.NewProvider(cfg), f.discovered}
+	return countingDBProvider{f.ProviderFactory.NewProvider(cfg), f.discovered, f.parses}
 }
 
 func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
@@ -756,7 +742,7 @@ func TestScopedUpgradeSkipsUnchangedZCode(t *testing.T) {
 	require.True(t, ok)
 	var parses atomic.Int32
 	archive := openTestDB(t)
-	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentZCode: {root}}, Machine: "local", DeferStartupMaintenance: true, ProviderFactories: []parser.ProviderFactory{countingParseFactory{factory, &parses}}}
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentZCode: {root}}, Machine: "local", DeferStartupMaintenance: true, ProviderFactories: []parser.ProviderFactory{countingDBFactory{ProviderFactory: factory, parses: &parses}}}
 	engine := NewEngine(t.Context(), archive, cfg)
 	defer engine.Close()
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
