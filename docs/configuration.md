@@ -605,9 +605,10 @@ DNS failures, and timeouts. For how SSH failures are reported, see
 If an earlier version synced a host named `local`, its sessions have IDs
 starting with `local~` and are counted as this machine's. To fix it:
 
-1. Set `host` to the remote machine's name and run `agentsview source sync`.
-   This imports the sessions still on that machine again under the new name.
-   The old copies stay.
+1. Set `host` to the remote machine's name. If the collector daemon is running,
+   restart it with `agentsview daemon restart` so it loads the new name. Then
+   run `agentsview source sync --host <name>` to import sessions still on that
+   machine under the new name. The old copies stay.
 
 1. List the old copies that now have a new one. Replace `host-a` with the new
    `host`. The `local:` path check leaves out sessions from an S3 root's
