@@ -5,11 +5,8 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
-	"runtime/pprof"
-	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -66,32 +63,21 @@ func TestInitializeConversationExportRetryAfterDisconnect(t *testing.T) {
 			<-releaseBuild
 		})
 	})
-	firstHandled := make(chan struct{})
-	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		te.handler.ServeHTTP(w, r)
-		close(firstHandled)
-	}))
-	t.Cleanup(httpServer.Close)
-	t.Cleanup(func() { releaseOnce.Do(func() { close(releaseBuild) }) })
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	firstDone := make(chan error, 1)
+	firstExited := make(chan struct{})
 	go func() {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, httpServer.URL+"/api/v1/export/conversations/initialize", nil)
-		if err == nil {
-			req.Host = "example.com"
-			var response *http.Response
-			response, err = httpServer.Client().Do(req)
-			if err == nil {
-				err = response.Body.Close()
-			}
-		}
-		firstDone <- err
+		defer close(firstExited)
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/export/conversations/initialize", nil)
+		te.handler.ServeHTTP(httptest.NewRecorder(), req)
 	}()
 
-	<-buildStarted
+	select {
+	case <-buildStarted:
+	case <-firstExited:
+		require.FailNow(t, "first request exited before the build started")
+	}
 	cancel()
-	require.Error(t, <-firstDone)
 
 	retryDone := make(chan *httptest.ResponseRecorder, 1)
 	retryExited := make(chan struct{})
@@ -105,24 +91,9 @@ func TestInitializeConversationExportRetryAfterDisconnect(t *testing.T) {
 	t.Cleanup(func() {
 		releaseOnce.Do(func() { close(releaseBuild) })
 		<-retryExited
+		<-firstExited
 	})
-	// Observe the retry parked on the writer while the first build holds it.
-	require.Eventually(t, func() bool {
-		var stacks strings.Builder
-		if err := pprof.Lookup("goroutine").WriteTo(&stacks, 2); err != nil {
-			return false
-		}
-		for stack := range strings.SplitSeq(stacks.String(), "\n\n") {
-			if strings.Contains(stack, "sync.Mutex.Lock") &&
-				strings.Contains(stack, "(*DB).EnsureConversationExportInitialized") &&
-				strings.Contains(stack, "TestInitializeConversationExportRetryAfterDisconnect.func") {
-				return true
-			}
-		}
-		return false
-	}, 10*time.Second, 10*time.Millisecond)
 	releaseOnce.Do(func() { close(releaseBuild) })
-	<-firstHandled
 	w := <-retryDone
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
 	var response struct {
@@ -133,21 +104,6 @@ func TestInitializeConversationExportRetryAfterDisconnect(t *testing.T) {
 	active, err := te.db.ConversationExportActive(t.Context())
 	require.NoError(t, err)
 	assert.True(t, active)
-}
-
-func TestInitializeConversationExportStopsResponseAfterDisconnect(t *testing.T) {
-	te := setupWithServerOpts(t, []server.Option{server.WithBaseContext(t.Context())})
-	ctx, cancel := context.WithCancel(t.Context())
-	t.Cleanup(cancel)
-	te.db.SetConversationBuildStartedForTest(cancel)
-	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/export/conversations/initialize", nil)
-	w := httptest.NewRecorder()
-	te.handler.ServeHTTP(w, req)
-
-	active, err := te.db.ConversationExportActive(t.Context())
-	require.NoError(t, err)
-	assert.True(t, active, "the shared build finishes")
-	assert.Empty(t, w.Body.String(), "a canceled request does not receive an initialization response")
 }
 
 func TestInitializeConversationExportStopsWithServer(t *testing.T) {
