@@ -1358,7 +1358,7 @@ func TestReportingFirstSeenUsesEffectiveIntervals(t *testing.T) {
 }
 
 func TestReportingExportCopilotCostAcrossDays(t *testing.T) {
-	for _, days := range []int{15} {
+	for _, days := range []int{2, 15, 40} {
 		t.Run(fmt.Sprint(days), func(t *testing.T) {
 			d := testDB(t)
 			start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
