@@ -119,7 +119,7 @@ function generatedErrorCode(err: unknown): string | undefined {
 
 function changedPayloads(err: unknown): number | undefined {
   const count = isRecord(err) ? err.changed_payloads : undefined;
-  return typeof count === "number" && Number.isSafeInteger(count) && count >= 0 ? count : undefined;
+  return typeof count === "number" ? count : undefined;
 }
 
 /** Returns a string field of a decoded JSON object, or undefined. */

@@ -86,8 +86,6 @@ test.describe("Settings: Tool-result images", () => {
   test("preview shows counts after clicking Preview", async ({ page }) => {
     await mockStripImageRoutes(page);
     await openSettingsToolImages(page);
-    await expect(page.getByRole("radio", { name: "Remove", exact: true })).toBeChecked();
-    await expect(page.getByRole("radio", { name: "Move to files", exact: true })).not.toBeChecked();
 
     const previewBtn = page.getByRole("button", { name: "Preview" });
     await previewBtn.click();

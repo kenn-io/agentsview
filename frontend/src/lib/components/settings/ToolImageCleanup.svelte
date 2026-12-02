@@ -166,8 +166,6 @@
     // Moving or removing images changes the archive's contents, so an earlier
     // compact result or error no longer describes the current archive.
     compactPhase = "idle";
-    compacted = null;
-    compactError = "";
     try {
       const report =
         applyMode === "move"
@@ -178,12 +176,7 @@
       phase = "applied";
     } catch (e) {
       if (disposed || isAbortError(e)) return;
-      const denied = deniedReason(e);
-      if (denied !== null) {
-        unavailableReason = denied;
-        preview = null;
-        phase = "idle";
-      } else if (e instanceof ApiError && e.status === 409) {
+      if (e instanceof ApiError && e.status === 409) {
         errorText = m.settings_image_cleanup_busy();
         phase = "previewed";
       } else if (e instanceof ApiError && e.status === 503 && e.changedPayloads === undefined) {
@@ -373,28 +366,22 @@
       <p class="compact-note muted">{m.settings_image_cleanup_compact_note()}</p>
 
       <div class="apply-row">
-        {#if mode === "move"}
-          <Button
-            surface="solid"
-            disabled={!canApply || compactBusy}
-            onclick={requestApply}
-          >
+        <Button
+          tone={mode === "move" ? "neutral" : "danger"}
+          surface="solid"
+          disabled={!canApply || compactBusy}
+          onclick={requestApply}
+        >
+          {#if mode === "move"}
             {phase === "applying"
               ? m.settings_image_cleanup_moving()
               : m.settings_image_cleanup_move()}
-          </Button>
-        {:else}
-          <Button
-            tone="danger"
-            surface="solid"
-            disabled={!canApply || compactBusy}
-            onclick={requestApply}
-          >
+          {:else}
             {phase === "applying"
               ? m.settings_image_cleanup_applying()
               : m.settings_image_cleanup_apply()}
-          </Button>
-        {/if}
+          {/if}
+        </Button>
       </div>
     {/if}
   {/if}

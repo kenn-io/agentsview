@@ -462,9 +462,6 @@ func (s *Server) applyImageMaintenance(
 		return nil, apiError(http.StatusConflict, "another archive maintenance operation is already running")
 	}
 	if err != nil && report.Changed > 0 && !errors.Is(err, context.Canceled) {
-		if errors.Is(err, db.ErrReadOnly) {
-			return nil, handleHumaReadOnly(err)
-		}
 		if errors.Is(err, db.ErrWriterClosed) {
 			headers := http.Header{}
 			response := writerClosedResponse(headers.Add, s.archiveStale())

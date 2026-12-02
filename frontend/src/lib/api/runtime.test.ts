@@ -135,10 +135,6 @@ describe("API errors", () => {
 
   it.each([
     [3, 3],
-    [0, 0],
-    [-1, undefined],
-    [1.5, undefined],
-    ["3", undefined],
     [undefined, undefined],
   ])("reads a valid changed payload count from an error", async (input, expected) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(

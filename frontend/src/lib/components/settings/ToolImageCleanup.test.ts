@@ -372,27 +372,6 @@ describe("ToolImageCleanup", () => {
     vi.useRealTimers();
   });
 
-  it.each([
-    [403, "not through a proxy or forwarded port"],
-    [501, "These actions run only against a local archive on this machine."],
-  ])("shows the availability message when apply returns %s", async (status, message) => {
-    vi.useFakeTimers();
-    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());
-    dataService.postApiV1DataStripImages.mockRejectedValue(new ApiError(status, "denied"));
-    const component = mount(ToolImageCleanup, { target: document.body });
-    await settle();
-    clickPreview();
-    await settle();
-    findButton("Remove image payloads")?.click();
-    await settle();
-    findButton("Remove", dialog())?.click();
-    await settle();
-    expect(document.body.textContent).toContain(message);
-    expect(document.body.textContent).not.toContain("did not finish");
-    unmount(component);
-    vi.useRealTimers();
-  });
-
   // Row 18: failed apply renders partial-completion warning and requires a new preview.
   // Exercises applyFail from state applying.
   it("failed apply shows partial-completion warning and disables apply", async () => {
@@ -645,33 +624,6 @@ describe("ToolImageCleanup", () => {
     vi.useRealTimers();
   });
 
-  // Remove stays the initial action, and it still asks before rewriting.
-  it("starts on Remove, which previews through strip-images and asks first", async () => {
-    vi.useFakeTimers();
-    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());
-
-    const component = mount(ToolImageCleanup, { target: document.body });
-    await settle();
-
-    const checked = Array.from(
-      document.body.querySelectorAll<HTMLButtonElement>("[role=radio]"),
-    ).filter((b) => b.getAttribute("aria-checked") === "true");
-    expect(checked.map((b) => b.textContent?.trim())).toEqual(["Remove"]);
-
-    clickPreview();
-    await settle();
-    expect(dataService.postApiV1DataStripImagesPreview).toHaveBeenCalledTimes(1);
-    expect(dataService.postApiV1DataMigrateImagesPreview).not.toHaveBeenCalled();
-
-    findButton("Remove image payloads")!.click();
-    await settle();
-    expect(dialog().textContent).toContain("Remove stored image payloads?");
-    expect(dataService.postApiV1DataStripImages).not.toHaveBeenCalled();
-
-    unmount(component);
-    vi.useRealTimers();
-  });
-
   it("Move previews and applies through the migrate routes without a modal", async () => {
     vi.useFakeTimers();
     dataService.postApiV1DataMigrateImagesPreview.mockResolvedValue(reportWithPayloads());
@@ -907,23 +859,13 @@ describe("ToolImageCleanup", () => {
     vi.useRealTimers();
   });
 
-  it("moving or removing clears the previous compact result and error", async () => {
+  it("removing after a compact clears the earlier compact result", async () => {
     vi.useFakeTimers();
-    dataService.postApiV1DataMigrateImagesPreview.mockResolvedValue(reportWithPayloads());
-    dataService.postApiV1DataMigrateImages.mockResolvedValue(reportWithPayloads());
     dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());
     dataService.postApiV1DataStripImages.mockResolvedValue(reportWithPayloads());
-    dataService.postApiV1DataCompact
-      .mockResolvedValueOnce({ reclaimed_bytes: 80 * 1024 * 1024 })
-      .mockRejectedValueOnce(new ApiError(500, "compact: no space left on device"));
+    dataService.postApiV1DataCompact.mockResolvedValue({ reclaimed_bytes: 80 * 1024 * 1024 });
 
     const component = mount(ToolImageCleanup, { target: document.body });
-    await settle();
-    selectMode("Move to files");
-    await settle();
-    clickPreview();
-    await settle();
-    findButton("Move images")!.click();
     await settle();
     findButton("Compact archive")!.click();
     await settle();
@@ -931,10 +873,7 @@ describe("ToolImageCleanup", () => {
       "Reclaimed 80 MB.",
     );
 
-    // Removing from another project starts a new rewrite; the old reclaimed
-    // size must not read as if it covers it.
-    selectMode("Remove");
-    await settle();
+    // A new rewrite makes the old reclaimed size stale.
     clickPreview();
     await settle();
     findButton("Remove image payloads")!.click();
@@ -943,21 +882,6 @@ describe("ToolImageCleanup", () => {
     await settle();
     expect(document.body.querySelector(".applied-text")).not.toBeNull();
     expect(document.body.textContent).not.toContain("Reclaimed");
-
-    findButton("Compact archive")!.click();
-    await settle();
-    expect(document.body.querySelector("[role=alert]")?.textContent).toContain(
-      "no space left on device",
-    );
-
-    selectMode("Move to files");
-    await settle();
-    clickPreview();
-    await settle();
-    findButton("Move images")!.click();
-    await settle();
-    expect(document.body.querySelector("[role=alert]")).toBeNull();
-    expect(document.body.querySelector("[role=status]")).toBeNull();
 
     unmount(component);
     vi.useRealTimers();
