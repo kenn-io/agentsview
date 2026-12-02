@@ -4,7 +4,10 @@ import { flushSync, mount, unmount } from "svelte";
 // @ts-ignore
 import EmbeddingsSettings from "./EmbeddingsSettings.svelte";
 import { EmbeddingsService } from "../../api/generated/index";
-import type { VectorBuildStatus } from "../../api/generated/index";
+import type {
+  GetApiV1EmbeddingsGenerationsParams,
+  VectorBuildStatus,
+} from "../../api/generated/index";
 import { ApiError } from "../../api/runtime.js";
 import { setLocale } from "../../i18n/index.js";
 
@@ -97,10 +100,12 @@ describe("EmbeddingsSettings", () => {
   it("loads generation coverage without discovering the search endpoint", async () => {
     let discoveries = 0;
     embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(runningStatus(10));
-    embeddingsService.getApiV1EmbeddingsGenerations.mockImplementation(async (params) => {
-      if (!params.omit_search_endpoint) discoveries++;
-      return { generations: [BUILDING_GENERATION] };
-    });
+    embeddingsService.getApiV1EmbeddingsGenerations.mockImplementation(
+      async (params: GetApiV1EmbeddingsGenerationsParams = {}) => {
+        if (!params.omit_search_endpoint) discoveries++;
+        return { generations: [BUILDING_GENERATION] };
+      },
+    );
     const component = mount(EmbeddingsSettings, { target: document.body });
     try {
       await settle();
