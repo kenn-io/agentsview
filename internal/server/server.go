@@ -120,8 +120,8 @@ type Server struct {
 	mu                   gosync.RWMutex
 	cfg                  config.Config
 	activeDisabledAgents []parser.AgentType
-	// ingestionReloader applies saved provider settings to the running daemon.
-	// settingsApplyMu serializes saves and their reload requests.
+	// ingestionReloader applies saved provider settings to the running
+	// daemon; settingsApplyMu keeps saves and their reloads in order.
 	ingestionReloader IngestionReloader
 	settingsApplyMu   gosync.Mutex
 	// onDemandReconfigureMu serializes source updates to onDemandEngine.

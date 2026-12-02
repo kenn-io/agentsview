@@ -128,9 +128,10 @@ func (s *Server) humaGetSettings(
 		SyncInterval:           s.cfg.SyncInterval.String(),
 		BackgroundSyncInterval: s.cfg.BackgroundSyncInterval.String(),
 		SyncIdleAfter:          s.cfg.SyncIdleAfter.String(),
-		AgentDirs:              dirs,
-		SessionProviders:       providers,
-		DisabledAgents:         append([]parser.AgentType{}, s.cfg.DisabledAgents...),
+
+		AgentDirs:        dirs,
+		SessionProviders: providers,
+		DisabledAgents:   append([]parser.AgentType{}, s.cfg.DisabledAgents...),
 		Terminal: terminalResponse{
 			Mode:       tc.Mode,
 			CustomBin:  tc.CustomBin,
@@ -257,10 +258,8 @@ func (s *Server) humaUpdateSettings(
 		if err != nil {
 			return nil, internalError("save settings", err)
 		}
-		if len(rollback) > 0 {
-			if err := s.applyIngestionSettings(ctx, rollback); err != nil {
-				return nil, err
-			}
+		if err := s.applyIngestionSettings(ctx, rollback); err != nil {
+			return nil, err
 		}
 	}
 	return s.humaGetSettings(ctx, &emptyInput{})
@@ -333,20 +332,17 @@ func checkScanFolder(ctx context.Context, agent parser.AgentType, root string) e
 func (s *Server) applyIngestionSettings(
 	ctx context.Context, rollback map[string]any,
 ) error {
-	if s.ingestionReloader == nil {
+	if s.ingestionReloader == nil || len(rollback) == 0 {
 		return nil
 	}
 	_, dirsChanged := rollback["restore_agent_dirs"]
 	_, intervalChanged := rollback["restore_sync_interval"]
 	_, backgroundChanged := rollback["restore_background_sync_interval"]
 	reloaded, err := s.ingestionReloader(ctx, !dirsChanged && !intervalChanged && !backgroundChanged)
-	locked := false
 	if err == nil && dirsChanged {
-		err = lockctx.Lock(ctx, &s.onDemandReconfigureMu)
-		locked = err == nil
-	}
-	if locked {
-		defer s.onDemandReconfigureMu.Unlock()
+		if err = lockctx.Lock(ctx, &s.onDemandReconfigureMu); err == nil {
+			defer s.onDemandReconfigureMu.Unlock()
+		}
 	}
 	s.mu.Lock()
 	onDemand := s.onDemandEngine
@@ -359,10 +355,7 @@ func (s *Server) applyIngestionSettings(
 		s.mu.Lock()
 	}
 	if err != nil {
-		var restoreErr error
-		if len(rollback) > 0 {
-			restoreErr = s.cfg.SaveSettings(rollback)
-		}
+		restoreErr := s.cfg.SaveSettings(rollback)
 		s.mu.Unlock()
 		if restoreErr != nil {
 			log.Printf("restore session provider settings: %v", restoreErr)

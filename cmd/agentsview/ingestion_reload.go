@@ -540,28 +540,24 @@ func (d *daemonIngestion) Reload(ctx context.Context) (config.Config, error) {
 
 // ReloadProviders validates saved settings now and applies the latest settings
 // in the background, so a provider-only save does not wait for a sync.
-func (d *daemonIngestion) ReloadProviders(ctx context.Context) (config.Config, error) {
-	d.mu.Lock()
-	if d.stopped {
-		d.mu.Unlock()
-		return config.Config{}, errIngestionStopped
-	}
-	d.applying.Add(1)
-	d.mu.Unlock()
+func (d *daemonIngestion) ReloadProviders(context.Context) (config.Config, error) {
 	cfg, err := d.load()
 	if err != nil {
-		d.applying.Done()
 		return config.Config{}, err
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.stopped {
+		return config.Config{}, errIngestionStopped
+	}
 	d.accepted.Store(&cfg)
-	go func() {
-		defer d.applying.Done()
+	d.applying.Go(func() {
 		d.applyMu.Lock()
 		defer d.applyMu.Unlock()
 		if err := d.applySaved(d.ctx, *d.accepted.Load()); err != nil && d.ctx.Err() == nil {
 			log.Printf("apply session provider settings: %v", err)
 		}
-	}()
+	})
 	return cfg, nil
 }
 
@@ -636,11 +632,8 @@ func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) er
 		// open watcher syncs them first. A paused one cannot, so the
 		// replacement owes a full pass when the pause ends.
 		flushOld = d.dispatchOpen && !d.paused
-		if sourcesChanged {
-			added := addedSourceRoots(prev, next)
-			if len(added) > 0 {
-				watchers.queueRetry(agentsync.WatchBatch{ReconcileRoots: added})
-			}
+		if added := addedSourceRoots(prev, next); len(added) > 0 {
+			watchers.queueRetry(agentsync.WatchBatch{ReconcileRoots: added})
 		}
 		if d.paused {
 			watchers.queueRetry(agentsync.WatchBatch{FullSync: true})

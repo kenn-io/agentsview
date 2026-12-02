@@ -189,13 +189,9 @@
     return () => button.removeEventListener("pointerdown", preventFocus);
   }
 
-  function removeScanDir(provider: SessionProvider, dir: string) {
-    void saveScanDirs(
-      provider.id,
-      provider.scan_dirs.filter((entry) => entry !== dir),
-    ).then((saved) => {
-      if (saved) clearScanDraft(scanKey(provider.id, dir));
-    });
+  async function removeScanDir(provider: SessionProvider, dir: string) {
+    const list = provider.scan_dirs.filter((entry) => entry !== dir);
+    if (await saveScanDirs(provider.id, list)) clearScanDraft(scanKey(provider.id, dir));
   }
 </script>
 
@@ -265,7 +261,7 @@
                     provider: provider.display_name,
                     dir,
                   })}
-                  onclick={() => removeScanDir(provider, dir)}
+                  onclick={() => void removeScanDir(provider, dir)}
                 >
                   <XIcon size="12" strokeWidth="2" aria-hidden="true" />
                 </IconButton>
@@ -454,17 +450,6 @@
     flex: none;
   }
 
-  /* Each folder field keeps 180px, enough for a path's tail, with its
-     remove button beside it at every width down to 320px. */
-  .provider-scan-row {
-    max-width: 420px;
-  }
-
-  .provider-scan-row > :global(.kit-text-input) {
-    flex: 1 1 180px;
-    min-width: 0;
-  }
-
   .provider-field-error {
     margin: 0;
     color: var(--accent-red);
@@ -560,6 +545,7 @@
     max-width: 420px;
   }
 
+  .provider-scan-row > :global(.kit-text-input),
   .provider-home-add > :global(.kit-text-input) {
     flex: 1 1 180px;
     min-width: 0;

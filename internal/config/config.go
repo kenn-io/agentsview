@@ -1253,7 +1253,8 @@ type Config struct {
 
 	// agentDirSource tracks how each agent's dirs were
 	// set so loadFile doesn't override env-set values.
-	agentDirSource   map[parser.AgentType]dirSource
+	agentDirSource map[parser.AgentType]dirSource
+
 	fileAgentDirs    map[parser.AgentType][]string
 	defaultAgentDirs map[parser.AgentType][]string
 	envAgentDirs     map[parser.AgentType][]string
@@ -1631,7 +1632,6 @@ func Default() (Config, error) {
 		AgentDirs:                      agentDirs,
 		agentDirSource:                 agentDirSource,
 		defaultAgentDirs:               defaultAgentDirs,
-		fileAgentDirs:                  make(map[parser.AgentType][]string),
 		envAgentDirs:                   make(map[parser.AgentType][]string),
 		SourceMachines:                 make(map[parser.AgentType]map[string]string),
 		WatchExcludePatterns:           []string{".git", "node_modules", "__pycache__", ".venv", "venv", "vendor", ".next", "*.lock*"},
@@ -2651,7 +2651,7 @@ func (c *Config) normalizeAgentDirs(values map[string][]string, restore bool) (m
 				if err != nil || u.Host == "" {
 					return nil, fmt.Errorf("scan_dirs: S3 root %q must include a bucket", dir)
 				}
-			if strings.ContainsAny(bucket, "?#") {
+				if strings.ContainsAny(bucket, "?#") {
 					return nil, fmt.Errorf("scan_dirs: S3 root %q cannot contain a query or fragment", dir)
 				}
 			}

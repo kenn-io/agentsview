@@ -9,25 +9,26 @@ import (
 
 // settingsResponse is the JSON shape returned by GET /api/v1/settings.
 type settingsResponse struct {
-	SyncInterval           string                    `json:"sync_interval"`
-	BackgroundSyncInterval string                    `json:"background_sync_interval"`
-	SyncIdleAfter          string                    `json:"sync_idle_after"`
-	AgentDirs              map[string][]string       `json:"agent_dirs"`
-	SessionProviders       []sessionProviderResponse `json:"session_providers"`
-	DisabledAgents         []parser.AgentType        `json:"disabled_agents"`
-	Terminal               terminalResponse          `json:"terminal"`
-	GithubConfigured       bool                      `json:"github_configured"`
-	Host                   string                    `json:"host"`
-	Port                   int                       `json:"port"`
-	ChartPalette           config.ChartPalette       `json:"chart_palette"`
-	ZoomLevel              *config.ZoomLevel         `json:"zoom_level,omitempty"`
-	ToolResultImages       string                    `json:"tool_result_images" enum:"keep,drop,offload" doc:"Inline tool-result image retention applied to ingestion after a daemon restart"`
-	InsightDefaultAgent    string                    `json:"insight_default_agent" doc:"Agent CLI used when an insight generation request does not choose one"`
-	AuthToken              string                    `json:"auth_token,omitempty"`
-	RequireAuth            bool                      `json:"require_auth"`
-	ReadOnly               bool                      `json:"read_only"`
-	RestartSupported       bool                      `json:"restart_supported"`
-	RestartRequired        bool                      `json:"restart_required"`
+	SyncInterval           string `json:"sync_interval"`
+	BackgroundSyncInterval string `json:"background_sync_interval"`
+	SyncIdleAfter          string `json:"sync_idle_after"`
+
+	AgentDirs           map[string][]string       `json:"agent_dirs"`
+	SessionProviders    []sessionProviderResponse `json:"session_providers"`
+	DisabledAgents      []parser.AgentType        `json:"disabled_agents"`
+	Terminal            terminalResponse          `json:"terminal"`
+	GithubConfigured    bool                      `json:"github_configured"`
+	Host                string                    `json:"host"`
+	Port                int                       `json:"port"`
+	ChartPalette        config.ChartPalette       `json:"chart_palette"`
+	ZoomLevel           *config.ZoomLevel         `json:"zoom_level,omitempty"`
+	ToolResultImages    string                    `json:"tool_result_images" enum:"keep,drop,offload" doc:"Inline tool-result image retention applied to ingestion after a daemon restart"`
+	InsightDefaultAgent string                    `json:"insight_default_agent" doc:"Agent CLI used when an insight generation request does not choose one"`
+	AuthToken           string                    `json:"auth_token,omitempty"`
+	RequireAuth         bool                      `json:"require_auth"`
+	ReadOnly            bool                      `json:"read_only"`
+	RestartSupported    bool                      `json:"restart_supported"`
+	RestartRequired     bool                      `json:"restart_required"`
 }
 
 type sessionProviderResponse struct {
@@ -62,7 +63,8 @@ type settingsUpdateRequest struct {
 	DisabledAgents   *[]string         `json:"disabled_agents,omitempty"`
 	// AgentHomes replaces the alternate home list for each listed provider.
 	// An empty list clears that provider's homes.
-	AgentHomes             *map[string][]string `json:"agent_homes,omitempty"`
+	AgentHomes *map[string][]string `json:"agent_homes,omitempty"`
+
 	ScanDirs               *map[string][]string `json:"scan_dirs,omitempty"`
 	ResetScanDirs          *[]string            `json:"reset_scan_dirs,omitempty"`
 	SyncInterval           *string              `json:"sync_interval,omitempty"`
