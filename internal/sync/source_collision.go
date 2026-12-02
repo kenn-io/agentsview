@@ -69,12 +69,8 @@ func (e *Engine) sourceCollisionID(
 		}
 		altID = parser.AltSessionID(s.ID, lookupPath)
 	}
-	// Independent Freebuff Desktop stores can share a thread ID without being
-	// continuations of one another.
-	if s.Agent != parser.AgentFreebuffDesktop {
-		s.ParentSessionID = s.ID
-		s.RelationshipType = parser.RelContinuation
-	}
+	s.ParentSessionID = s.ID
+	s.RelationshipType = parser.RelContinuation
 	s.ID = altID
 	return altID, moved, nil
 }
