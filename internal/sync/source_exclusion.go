@@ -103,6 +103,9 @@ func (e *Engine) sourceExclusionPathRoot(file parser.DiscoveredFile) (string, st
 }
 
 func (e *Engine) sourceCompanionMatches(path, root string) bool {
+	if !pathAtOrBelow(root, path) {
+		root = filepath.Dir(path)
+	}
 	if !sourceShouldExcludeForRoot(e.excludeSourcePatterns, path, root) {
 		return false
 	}

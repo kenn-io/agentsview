@@ -13,8 +13,35 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
 	"golang.org/x/sys/unix"
 )
+
+func TestExcludedCodexIndexOutsideRootIsNotRead(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "sessions")
+	dir := filepath.Join(root, "2026", "06", "21")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	id := "11111111-2222-3333-4444-555555555555"
+	path := filepath.Join(dir, "rollout-2026-06-21T18-59-38-"+id+".jsonl")
+	content := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(id, "/workspace", "user", "2026-06-21T18:59:38Z"), testjsonl.CodexMsgJSON("user", "hello", "2026-06-21T18:59:39Z"))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	index := filepath.Join(home, parser.CodexSessionIndexFilename)
+	require.NoError(t, os.WriteFile(index, []byte(`{"id":"`+id+`","thread_name":"private"}`+"\n"), 0o600))
+	info, err := os.Stat(index)
+	require.NoError(t, err)
+	require.NoError(t, os.Chtimes(index, time.Unix(1, 0), info.ModTime()))
+	var before, after unix.Stat_t
+	require.NoError(t, unix.Stat(index, &before))
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", ExcludeSourcePatterns: []string{parser.CodexSessionIndexFilename}})
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{index}))
+	require.NoError(t, unix.Stat(index, &after))
+	assert.Equal(t, before.Atim, after.Atim)
+}
 
 func TestExcludedCrushRegistryIsNotRead(t *testing.T) {
 	root := t.TempDir()
@@ -31,6 +58,33 @@ func TestExcludedCrushRegistryIsNotRead(t *testing.T) {
 	engine.SyncAll(t.Context(), nil)
 	require.NoError(t, unix.Stat(registry, &after))
 	assert.Equal(t, before.Atim, after.Atim)
+}
+
+func TestExcludedClaudePrimaryAndLineageSiblingAreNotRead(t *testing.T) {
+	for _, excludedName := range []string{"fork.jsonl", "parent.jsonl"} {
+		t.Run(excludedName, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "project")
+			require.NoError(t, os.MkdirAll(dir, 0o755))
+			parent := `{"type":"user","uuid":"u1","timestamp":"2026-01-01T10:00:00Z","sessionId":"parent","message":{"content":"hello"}}` + "\n"
+			fork := `{"type":"user","uuid":"u1","timestamp":"2026-01-01T10:00:00Z","sessionId":"fork","sessionKind":"bg","message":{"content":"hello"}}` + "\n"
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "parent.jsonl"), []byte(parent), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "fork.jsonl"), []byte(fork), 0o600))
+			path := filepath.Join(dir, excludedName)
+			info, err := os.Stat(path)
+			require.NoError(t, err)
+			require.NoError(t, os.Chtimes(path, time.Unix(1, 0), info.ModTime()))
+			var before, after unix.Stat_t
+			require.NoError(t, unix.Stat(path, &before))
+			database := dbtest.OpenTestDB(t)
+			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ExcludeSourcePatterns: []string{excludedName}})
+			t.Cleanup(engine.Close)
+			stats := engine.SyncAll(t.Context(), nil)
+			assert.Zero(t, stats.Failed)
+			require.NoError(t, unix.Stat(path, &after))
+			assert.Equal(t, before.Atim, after.Atim)
+		})
+	}
 }
 
 func TestExcludedEvenerMetadataIsNotRead(t *testing.T) {

@@ -73,6 +73,29 @@ func TestSourceExcludedDevinTranscript(t *testing.T) {
 	assert.Nil(t, session)
 }
 
+func TestSourceExcludedCodexIndexOutsideRoot(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "sessions")
+	dir := filepath.Join(root, "2026", "06", "21")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	id := "11111111-2222-3333-4444-555555555555"
+	path := filepath.Join(dir, "rollout-2026-06-21T18-59-38-"+id+".jsonl")
+	content := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(id, "/workspace", "user", "2026-06-21T18:59:38Z"), testjsonl.CodexMsgJSON("user", "hello", "2026-06-21T18:59:39Z"))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	index := filepath.Join(home, parser.CodexSessionIndexFilename)
+	require.NoError(t, os.WriteFile(index, []byte(`{"id":"`+id+`","thread_name":"private"}`+"\n"), 0o600))
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", ExcludeSourcePatterns: []string{parser.CodexSessionIndexFilename}})
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	assert.Equal(t, 1, stats.Skipped)
+	session, err := database.GetSession(t.Context(), "codex:"+id)
+	require.NoError(t, err)
+	assert.Nil(t, session)
+	assert.Empty(t, engine.classifyCodexIndexPath(t.Context(), index))
+}
+
 func TestSourceExcludedDirectoryPattern(t *testing.T) {
 	root := t.TempDir()
 	pattern := "events.jsonl" + string(filepath.Separator)

@@ -1573,6 +1573,7 @@ func (s codexSourceSet) sourceRef(
 	return SourceRef{
 		Provider:        s.agent,
 		ConfiguredRoot:  root,
+		ContentPaths:    s.contentPaths(path),
 		ContentExcluded: s.excludedParent(path),
 		Key:             codexSourceKey(s.agent, uuid),
 		DisplayPath:     path,
@@ -1602,6 +1603,7 @@ func (s codexSourceSet) directPathSource(
 	return SourceRef{
 		Provider:        s.agent,
 		ConfiguredRoot:  root,
+		ContentPaths:    s.contentPaths(path),
 		ContentExcluded: s.excludedParent(path),
 		Key:             path,
 		DisplayPath:     path,
@@ -1611,6 +1613,19 @@ func (s codexSourceSet) directPathSource(
 			Path: path,
 		},
 	}, true
+}
+
+func (s codexSourceSet) contentPaths(path string) func(context.Context) ([]string, error) {
+	if s.agent != AgentCodex {
+		return nil
+	}
+	return func(context.Context) ([]string, error) {
+		paths := s.metadata.IndexPaths(path)
+		if metadata := codexRunMetadataPath(path); metadata != "" {
+			paths = append(paths, metadata)
+		}
+		return paths, nil
+	}
 }
 
 func (s codexSourceSet) excludedParent(path string) func(context.Context, func(string) bool) (bool, error) {
