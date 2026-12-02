@@ -2392,7 +2392,7 @@
   "settings_tool_images_title": "ツール結果の画像",
   "settings_tool_images_description": "ツール結果内に保存されたインライン画像。",
   "settings_search_keywords_tool_images": "画像 ツール結果 削除 クリーンアップ ペイロード バイト ストレージ アーカイブ 内容 保持 プレースホルダー archive content images retention tool results placeholders storage 移動 移行 ファイル 圧縮 領域 解放 move migrate compact",
-  "settings_image_cleanup_intro": "保存済みの画像を別ファイルに移動すると、引き続き表示できます。削除するとプレースホルダーに置き換わります。",
+  "settings_image_cleanup_intro": "移動すると、保存済みの PNG、JPEG、WebP、GIF 画像が別ファイルに移り、引き続き表示できます。その他の形式のインライン画像はツール結果に残ります。削除するとプレースホルダーに置き換わります。",
   "settings_image_cleanup_project_label": "プロジェクトに含まれる",
   "settings_image_cleanup_project_placeholder": "すべてのプロジェクト",
   "settings_image_cleanup_before_label": "終了日（以前）",
@@ -2403,6 +2403,7 @@
   "settings_image_cleanup_unavailable": "これらの操作はこのマシンのローカルアーカイブに対してのみ実行されます。",
   "settings_image_cleanup_proxy_denied": "これらの操作は、プロキシや転送ポート経由ではなく、このマシンで直接開いた AgentsView で実行する必要があります。",
   "settings_image_cleanup_empty": "この選択内の保存済みツール結果にはインライン画像ペイロードが含まれていません。",
+  "settings_image_cleanup_move_empty": "この選択内に移動できる PNG、JPEG、WebP、GIF 画像はありません。",
   "settings_image_cleanup_sessions": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],

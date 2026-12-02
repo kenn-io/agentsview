@@ -2322,7 +2322,7 @@
   "settings_tool_images_title": "工具结果图像",
   "settings_tool_images_description": "存储在工具结果中的内联图像。",
   "settings_search_keywords_tool_images": "图像 工具结果 删除 清理 载荷 字节 存储 归档 内容 图片 保留 占位符 archive content images retention tool results placeholders storage 移动 迁移 文件 压缩 释放 空间 move migrate compact",
-  "settings_image_cleanup_intro": "将已存储的图像移到单独的文件后仍可查看。删除则会用占位符替换。",
+  "settings_image_cleanup_intro": "移动会将已存储的 PNG、JPEG、WebP 和 GIF 图像放入单独的文件，仍可查看。其他格式的内联图像保留在工具结果中。删除则会用占位符替换。",
   "settings_image_cleanup_project_label": "项目包含",
   "settings_image_cleanup_project_placeholder": "所有项目",
   "settings_image_cleanup_before_label": "结束时间早于",
@@ -2333,6 +2333,7 @@
   "settings_image_cleanup_unavailable": "这些操作仅针对此机器上的本地存档运行。",
   "settings_image_cleanup_proxy_denied": "这些操作必须在本机直接打开的 AgentsView 中运行，而不是通过代理或端口转发。",
   "settings_image_cleanup_empty": "此选择中没有存储的工具结果包含内联图像载荷。",
+  "settings_image_cleanup_move_empty": "此选择中没有可移动的 PNG、JPEG、WebP 或 GIF 图像。",
   "settings_image_cleanup_sessions": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],

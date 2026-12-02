@@ -1153,7 +1153,9 @@ ______________________________________________________________________
 Reclaim unused space in the local SQLite archive. The command writes and checks
 a compacted database before replacing the original, and truncates the
 write-ahead log, or WAL. Your stored sessions stay intact, and future imports
-keep the same retention behavior.
+keep the same retention behavior. On a local archive the window can write to,
+**Compact archive** in **Settings > Tool-result images** does the same through
+the daemon.
 
 Before shrinking the file, compaction removes deleted-message records from the
 conversation export index, except records for messages with a native source ID,
@@ -1274,9 +1276,11 @@ ______________________________________________________________________
 ### `agentsview db migrate --images`
 
 Move retained inline tool-result image payloads from currently stored archive rows into
-the asset store at `{dataDir}/assets`. AgentsView writes each payload as a
-content-addressed file named `<sha256hex><ext>`. Before updating a row, it
-verifies that any existing object matches the expected byte count and SHA-256
+the asset store at `{dataDir}/assets`. On a local archive the window can write
+to, **Move to files** in **Settings > Tool-result images** does the same
+through the daemon without stopping it; use this command for headless use.
+AgentsView writes each payload as a content-addressed file named
+`<sha256hex><ext>`. Before updating a row, it verifies that any existing object matches the expected byte count and SHA-256
 digest, replacing a missing or corrupt object while the source bytes are still
 available. It then replaces the inline `input_image` block with an
 `agentsview_image` placeholder whose `image_ref` field points to the `asset://`

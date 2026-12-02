@@ -2421,7 +2421,7 @@
   "settings_tool_images_title": "Tool-result images",
   "settings_tool_images_description": "Inline images stored inside tool results.",
   "settings_search_keywords_tool_images": "images tool results strip cleanup payloads bytes storage archive content retention placeholders size move migrate files compact compaction reclaim space",
-  "settings_image_cleanup_intro": "Moving stored images to separate files keeps them viewable. Removing replaces them with placeholders.",
+  "settings_image_cleanup_intro": "Moving puts stored PNG, JPEG, WebP, and GIF images in separate files and keeps them viewable. Inline images in other formats stay in their tool results. Removing replaces images with placeholders.",
   "settings_image_cleanup_project_label": "Project contains",
   "settings_image_cleanup_project_placeholder": "All projects",
   "settings_image_cleanup_before_label": "Ended before",
@@ -2432,6 +2432,7 @@
   "settings_image_cleanup_unavailable": "These actions run only against a local archive on this machine.",
   "settings_image_cleanup_proxy_denied": "These actions need AgentsView open directly on this machine, not through a proxy or forwarded port.",
   "settings_image_cleanup_empty": "No stored tool result in this selection holds an inline image payload.",
+  "settings_image_cleanup_move_empty": "No PNG, JPEG, WebP, or GIF images to move in this selection.",
   "settings_image_cleanup_sessions": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],

@@ -2322,7 +2322,7 @@
   "settings_tool_images_title": "도구 결과 이미지",
   "settings_tool_images_description": "도구 결과 내에 저장된 인라인 이미지.",
   "settings_search_keywords_tool_images": "이미지 도구 결과 제거 정리 페이로드 바이트 저장소 아카이브 콘텐츠 보존 플레이스홀더 저장 archive content images retention tool results placeholders storage 이동 마이그레이션 파일 압축 공간 확보 move migrate compact",
-  "settings_image_cleanup_intro": "저장된 이미지를 별도 파일로 옮기면 계속 볼 수 있습니다. 제거하면 자리 표시자로 바뀝니다.",
+  "settings_image_cleanup_intro": "옮기면 저장된 PNG, JPEG, WebP, GIF 이미지가 별도 파일로 이동하며 계속 볼 수 있습니다. 다른 형식의 인라인 이미지는 도구 결과에 남습니다. 제거하면 자리 표시자로 바뀝니다.",
   "settings_image_cleanup_project_label": "프로젝트 포함",
   "settings_image_cleanup_project_placeholder": "모든 프로젝트",
   "settings_image_cleanup_before_label": "종료 날짜 이전",
@@ -2333,6 +2333,7 @@
   "settings_image_cleanup_unavailable": "이 작업은 이 기기의 로컬 아카이브에 대해서만 실행됩니다.",
   "settings_image_cleanup_proxy_denied": "이 작업은 프록시나 포트 포워딩이 아니라 이 컴퓨터에서 직접 연 AgentsView에서 실행해야 합니다.",
   "settings_image_cleanup_empty": "이 선택 항목의 저장된 도구 결과에는 인라인 이미지 페이로드가 없습니다.",
+  "settings_image_cleanup_move_empty": "이 선택 항목에 옮길 PNG, JPEG, WebP, GIF 이미지가 없습니다.",
   "settings_image_cleanup_sessions": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],

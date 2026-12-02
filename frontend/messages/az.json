@@ -2410,7 +2410,7 @@
   "settings_tool_images_title": "Alət nəticələrindəki şəkillər",
   "settings_tool_images_description": "Alət nəticələrinin daxilində saxlanılmış şəkillər.",
   "settings_search_keywords_tool_images": "şəkillər alət nəticələri silmə təmizləmə məlumat yükləri baytlar yaddaş arxiv məzmun saxlama yer tutucular ölçü köçürmə fayllar sıxlaşdırma yer boşaltma move migrate compact",
-  "settings_image_cleanup_intro": "Saxlanılmış şəkilləri ayrıca fayllara köçürdükdə onlara baxmaq mümkün qalır. Silmək onları yer tutucularla əvəz edir.",
+  "settings_image_cleanup_intro": "Köçürmə saxlanılmış PNG, JPEG, WebP və GIF şəkillərini ayrıca fayllara qoyur və onlara baxmaq mümkün qalır. Digər formatlardakı daxili şəkillər alət nəticələrində qalır. Silmək şəkilləri yer tutucularla əvəz edir.",
   "settings_image_cleanup_project_label": "Layihə adında olan mətn",
   "settings_image_cleanup_project_placeholder": "Bütün layihələr",
   "settings_image_cleanup_before_label": "Bu tarixdən əvvəl bitmiş",
@@ -2421,6 +2421,7 @@
   "settings_image_cleanup_unavailable": "Bu əməliyyatlar yalnız bu kompüterdəki yerli arxivdə icra olunur.",
   "settings_image_cleanup_proxy_denied": "Bu əməliyyatlar üçün AgentsView proksi və ya yönləndirilmiş port vasitəsilə deyil, birbaşa bu kompüterdə açılmalıdır.",
   "settings_image_cleanup_empty": "Bu seçimdə saxlanılmış heç bir alət nəticəsinin daxilində şəkil məlumat yükü yoxdur.",
+  "settings_image_cleanup_move_empty": "Bu seçimdə köçürüləcək PNG, JPEG, WebP və ya GIF şəkli yoxdur.",
   "settings_image_cleanup_sessions": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],

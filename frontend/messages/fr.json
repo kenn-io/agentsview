@@ -2422,7 +2422,7 @@
   "settings_tool_images_title": "Images des résultats d'outils",
   "settings_tool_images_description": "Images intégrées stockées dans les résultats d'outils.",
   "settings_search_keywords_tool_images": "images résultats outils suppression nettoyage charges octets stockage archive contenu rétention substituts retention tool results placeholders storage déplacer migrer fichiers compacter compactage récupérer espace move migrate compact",
-  "settings_image_cleanup_intro": "Déplacer les images stockées vers des fichiers séparés les garde visibles. Les supprimer les remplace par des espaces réservés.",
+  "settings_image_cleanup_intro": "Déplacer place les images PNG, JPEG, WebP et GIF stockées dans des fichiers séparés et les garde visibles. Les images intégrées dans d'autres formats restent dans leurs résultats d'outil. Supprimer remplace les images par des espaces réservés.",
   "settings_image_cleanup_project_label": "Le projet contient",
   "settings_image_cleanup_project_placeholder": "Tous les projets",
   "settings_image_cleanup_before_label": "Terminé avant",
@@ -2433,6 +2433,7 @@
   "settings_image_cleanup_unavailable": "Ces actions ne s'appliquent qu'aux archives locales sur cette machine.",
   "settings_image_cleanup_proxy_denied": "Ces actions nécessitent AgentsView ouvert directement sur cette machine, et non via un proxy ou un port redirigé.",
   "settings_image_cleanup_empty": "Aucun résultat d'outil stocké dans cette sélection ne contient de charge d'image intégrée.",
+  "settings_image_cleanup_move_empty": "Aucune image PNG, JPEG, WebP ou GIF à déplacer dans cette sélection.",
   "settings_image_cleanup_sessions": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],

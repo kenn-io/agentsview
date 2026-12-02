@@ -2322,7 +2322,7 @@
   "settings_tool_images_title": "工具結果圖像",
   "settings_tool_images_description": "儲存在工具結果中的內嵌圖像。",
   "settings_search_keywords_tool_images": "圖像 工具結果 刪除 清理 有效載荷 位元組 儲存 封存 內容 圖片 影像 保留 佔位符 archive content images retention tool results placeholders storage 移動 遷移 檔案 壓縮 釋放 空間 move migrate compact",
-  "settings_image_cleanup_intro": "將已儲存的圖像移到個別檔案後仍可檢視。刪除則會以佔位符取代。",
+  "settings_image_cleanup_intro": "移動會將已儲存的 PNG、JPEG、WebP 和 GIF 圖像放入個別檔案，仍可檢視。其他格式的內嵌圖像會保留在工具結果中。刪除則會以佔位符取代。",
   "settings_image_cleanup_project_label": "專案包含",
   "settings_image_cleanup_project_placeholder": "所有專案",
   "settings_image_cleanup_before_label": "結束時間早於",
@@ -2333,6 +2333,7 @@
   "settings_image_cleanup_unavailable": "這些操作僅針對此機器上的本機封存執行。",
   "settings_image_cleanup_proxy_denied": "這些操作必須在本機直接開啟的 AgentsView 中執行，而不是透過代理或連接埠轉送。",
   "settings_image_cleanup_empty": "此選取範圍中沒有儲存的工具結果包含內嵌圖像有效載荷。",
+  "settings_image_cleanup_move_empty": "此選取範圍中沒有可移動的 PNG、JPEG、WebP 或 GIF 圖像。",
   "settings_image_cleanup_sessions": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],

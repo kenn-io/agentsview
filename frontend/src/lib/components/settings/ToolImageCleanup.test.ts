@@ -715,6 +715,29 @@ describe("ToolImageCleanup", () => {
     vi.useRealTimers();
   });
 
+  it("a Move preview with only unsupported formats names the formats that move", async () => {
+    vi.useFakeTimers();
+    // The migrate preview counts only PNG, JPEG, WebP, and GIF, so a
+    // selection holding only SVG or BMP images reports zero payloads.
+    dataService.postApiV1DataMigrateImagesPreview.mockResolvedValue(emptyReport());
+
+    const component = mount(ToolImageCleanup, { target: document.body });
+    await settle();
+    selectMode("Move to files");
+    await settle();
+    clickPreview();
+    await settle();
+
+    expect(document.body.textContent).toContain(
+      "No PNG, JPEG, WebP, or GIF images to move in this selection.",
+    );
+    expect(document.body.textContent).not.toContain("holds an inline image payload");
+    expect(findButton("Move images")).toBeUndefined();
+
+    unmount(component);
+    vi.useRealTimers();
+  });
+
   it("changing the action clears the preview", async () => {
     vi.useFakeTimers();
     dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());

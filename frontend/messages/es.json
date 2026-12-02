@@ -2425,7 +2425,7 @@
   "settings_tool_images_title": "Imágenes de resultados de herramienta",
   "settings_tool_images_description": "Imágenes incrustadas almacenadas dentro de los resultados de herramienta.",
   "settings_search_keywords_tool_images": "imágenes resultados herramientas quitar limpieza cargas bytes almacenamiento images tool results strip cleanup payloads bytes storage archivo contenido retención marcadores tamaño archive content retention placeholders size mover migrar archivos compactar compactación recuperar espacio move migrate compact reclaim",
-  "settings_image_cleanup_intro": "Mover las imágenes almacenadas a archivos aparte las mantiene visibles. Quitarlas las reemplaza con marcadores de posición.",
+  "settings_image_cleanup_intro": "Mover lleva las imágenes PNG, JPEG, WebP y GIF almacenadas a archivos aparte y las mantiene visibles. Las imágenes incrustadas en otros formatos se quedan en sus resultados de herramienta. Quitar reemplaza las imágenes con marcadores de posición.",
   "settings_image_cleanup_project_label": "El proyecto contiene",
   "settings_image_cleanup_project_placeholder": "Todos los proyectos",
   "settings_image_cleanup_before_label": "Finalizada antes de",
@@ -2436,6 +2436,7 @@
   "settings_image_cleanup_unavailable": "Estas acciones solo se ejecutan sobre un archivo local en este equipo.",
   "settings_image_cleanup_proxy_denied": "Estas acciones requieren AgentsView abierto directamente en este equipo, no a través de un proxy ni de un puerto reenviado.",
   "settings_image_cleanup_empty": "Ningún resultado de herramienta almacenado en esta selección contiene una carga útil de imagen incrustada.",
+  "settings_image_cleanup_move_empty": "No hay imágenes PNG, JPEG, WebP ni GIF que mover en esta selección.",
   "settings_image_cleanup_sessions": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],

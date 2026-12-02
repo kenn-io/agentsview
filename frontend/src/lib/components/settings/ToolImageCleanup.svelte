@@ -299,7 +299,12 @@
 
   {#if preview !== null && (phase === "previewed" || phase === "confirming" || phase === "applying")}
     {#if preview.payloads === 0}
-      <p class="msg muted">{m.settings_image_cleanup_empty()}</p>
+      <!-- The move preview counts only the formats the asset store accepts. -->
+      <p class="msg muted">
+        {mode === "move"
+          ? m.settings_image_cleanup_move_empty()
+          : m.settings_image_cleanup_empty()}
+      </p>
     {:else}
       <div class="status-grid">
         <span class="row-label">{m.settings_image_cleanup_column_sessions()}</span>
