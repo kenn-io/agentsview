@@ -136,6 +136,37 @@ func AssertDialogueSearchParity(t *testing.T, archive, mirror db.Store, modes ..
 			require.NoError(t, err)
 			assert.Empty(t, got.Matches)
 
+			// Every store marks a match on an archived system row with the
+			// row's persisted is_system flag, and leaves ordinary rows unmarked.
+			for _, store := range []struct {
+				name string
+				db.Store
+			}{{"archive", archive}, {"mirror", mirror}} {
+				for _, tc := range []struct {
+					pattern string
+					ordinal int
+					system  bool
+				}{
+					{"systemneedle", 4, true},
+					{"answerneedle", 1, false},
+				} {
+					for _, excludeSystem := range []bool{false, true} {
+						got, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
+							Pattern: tc.pattern, Mode: mode, Project: "dialogue-search",
+							Sources: []string{"messages"}, ExcludeSystem: excludeSystem,
+						})
+						require.NoError(t, err)
+						if tc.system && excludeSystem {
+							assert.Empty(t, got.Matches, "%s: %s excluded", store.name, tc.pattern)
+							continue
+						}
+						require.Len(t, got.Matches, 1, "%s: %s", store.name, tc.pattern)
+						assert.Equal(t, tc.ordinal, got.Matches[0].Ordinal, "%s: %s", store.name, tc.pattern)
+						assert.Equal(t, tc.system, got.Matches[0].System, "%s: %s is_system", store.name, tc.pattern)
+					}
+				}
+			}
+
 			if !lexical {
 				return
 			}

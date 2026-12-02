@@ -341,6 +341,7 @@ func (s *Store) enrichHybridMatches(
 			Relationship:    info.relationshipType,
 			ParentSessionID: info.parentSessionID,
 			Sidechain:       info.isSidechain,
+			System:          info.isSystem,
 			Timestamp:       info.timestamp,
 			Snippet:         snippet,
 			Score:           &score,

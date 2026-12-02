@@ -196,6 +196,7 @@ type anchorMeta struct {
 	parentSessionID string
 	role            sql.NullString
 	sidechain       sql.NullBool
+	system          sql.NullBool
 	embeddable      sql.NullBool
 	missing         bool
 }
@@ -233,6 +234,7 @@ func (s *Store) deriveLexicalUnits(
 		matches[i].Relationship = metas[i].relationship
 		matches[i].ParentSessionID = metas[i].parentSessionID
 		matches[i].Sidechain = anchors[i].Sidechain
+		matches[i].System = metas[i].system.Valid && metas[i].system.Bool
 		matches[i].Subordinate = anchors[i].Sidechain ||
 			db.SubordinateSession(metas[i].relationship, metas[i].parentSessionID)
 	}
@@ -284,7 +286,7 @@ func (s *Store) lookupAnchorMetaChunk(
 		WITH refs AS (` + strings.Join(parts, " UNION ALL ") + `)
 		SELECT r.session_id, r.ordinal,
 			s.relationship_type, COALESCE(s.parent_session_id, ''), s.machine, COALESCE(s.display_name, s.session_name),
-			m.role, m.is_sidechain,
+			m.role, m.is_sidechain, m.is_system,
 			if(m.is_system = false AND ` +
 		db.ClickHouseSystemPrefixSQL("m.content", "m.role") +
 		`, true, false)
@@ -302,7 +304,7 @@ func (s *Store) lookupAnchorMetaChunk(
 		if err := rows.Scan(&key.sessionID, &key.ordinal,
 			&meta.relationship, &meta.parentSessionID,
 			&meta.machine, &meta.displayName,
-			&meta.role, &meta.sidechain, &meta.embeddable); err != nil {
+			&meta.role, &meta.sidechain, &meta.system, &meta.embeddable); err != nil {
 			return fmt.Errorf("scanning clickhouse match anchor: %w", err)
 		}
 		out[key] = meta
