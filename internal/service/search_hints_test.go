@@ -587,3 +587,87 @@ func TestSearchContentHintsRejoiningParents(t *testing.T) {
 		{Code: "excluded_one_shot", Message: "1 match is in one-shot sessions, hidden by default", RetryWith: map[string]any{"include_one_shot": true}},
 	}, hints)
 }
+
+// An empty first page under exclude_system reruns once with system messages
+// included and reports what that rerun found. Searches that never return
+// system rows (semantic, hybrid, concepts, terms) skip the rerun.
+func TestSearchContentHintsExcludedSystem(t *testing.T) {
+	match := db.ContentMatch{SessionID: "s1", Ordinal: 2, System: true}
+	for _, tc := range []struct {
+		name     string
+		req      service.ContentSearchRequest
+		retry    service.ContentSearchResult
+		keep     func(db.ContentMatch) bool
+		searches int
+		message  string
+	}{
+		{
+			name:     "one hidden match",
+			req:      service.ContentSearchRequest{Pattern: "marker", ExcludeSystem: true},
+			retry:    service.ContentSearchResult{Matches: []db.ContentMatch{match}, ActiveFilterApplied: true},
+			searches: 1, message: "1 match is in system messages such as hook output, hidden by default",
+		},
+		{
+			name:     "more pages",
+			req:      service.ContentSearchRequest{Pattern: "marker", ExcludeSystem: true},
+			retry:    service.ContentSearchResult{Matches: []db.ContentMatch{match}, NextCursor: 1, ActiveFilterApplied: true},
+			searches: 1, message: "more than 1 matches are in system messages such as hook output, hidden by default",
+		},
+		{
+			// Caller-side activity filtering may drop every match on the
+			// later pages, so the count is only a lower bound.
+			name:     "more pages filtered by the caller",
+			req:      service.ContentSearchRequest{Pattern: "marker", ExcludeSystem: true},
+			retry:    service.ContentSearchResult{Matches: []db.ContentMatch{match}, NextCursor: 1},
+			keep:     func(db.ContentMatch) bool { return true },
+			searches: 1, message: "at least 1 match is in system messages such as hook output, hidden by default",
+		},
+		{
+			name:  "system messages already included",
+			req:   service.ContentSearchRequest{Pattern: "marker"},
+			retry: service.ContentSearchResult{Matches: []db.ContentMatch{match}},
+		},
+		{
+			name:  "semantic",
+			req:   service.ContentSearchRequest{Pattern: "marker", Mode: "semantic", ExcludeSystem: true},
+			retry: service.ContentSearchResult{Matches: []db.ContentMatch{match}},
+		},
+		{
+			name:  "hybrid",
+			req:   service.ContentSearchRequest{Pattern: "marker", Mode: "hybrid", ExcludeSystem: true},
+			retry: service.ContentSearchResult{Matches: []db.ContentMatch{match}},
+		},
+		{
+			name:  "concepts",
+			req:   service.ContentSearchRequest{Concepts: []string{"retry", "backoff"}, ExcludeSystem: true},
+			retry: service.ContentSearchResult{Matches: []db.ContentMatch{match}},
+		},
+		{
+			name:  "terms",
+			req:   service.ContentSearchRequest{Pattern: "marker", Mode: "terms", ExcludeSystem: true},
+			retry: service.ContentSearchResult{Matches: []db.ContentMatch{match}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Show the session classes so only the system probe can search.
+			tc.req.IncludeOneShot, tc.req.IncludeAutomated = true, true
+			var retries []service.ContentSearchRequest
+			svc := hintProbeService{search: func(req service.ContentSearchRequest) (*service.ContentSearchResult, error) {
+				retries = append(retries, req)
+				page := tc.retry
+				return &page, nil
+			}}
+			hints := service.SearchContentHints(t.Context(), svc, tc.req, &service.ContentSearchResult{}, false, tc.keep)
+			require.Len(t, retries, tc.searches)
+			if tc.searches == 0 {
+				assert.Empty(t, hints)
+				return
+			}
+			assert.False(t, retries[0].ExcludeSystem, "the rerun includes system messages")
+			assert.Equal(t, []service.ContentSearchHint{{
+				Code: "excluded_system", Message: tc.message,
+				RetryWith: map[string]any{"exclude_system": false},
+			}}, hints)
+		})
+	}
+}

@@ -401,6 +401,7 @@ func (s *Store) enrichHybridMatchesPG(
 			Relationship:       info.relationshipType,
 			ParentSessionID:    info.parentSessionID,
 			Sidechain:          info.isSidechain,
+			System:             info.isSystem,
 			Timestamp:          info.timestamp,
 			Snippet:            f.SemanticSnippet(content, d.snippet),
 			Score:              &score,
