@@ -244,7 +244,7 @@ func runCursorUsageWindow(ctx context.Context, cfg UsageCursorConfig, database *
 						if ctx.Err() != nil {
 							return ctx.Err()
 						}
-						attributionErr = fmt.Errorf("saved the events, but Cursor account attribution for %s to %s failed requesting the team roster: %v", start.In(loc).Format("2006-01-02"), end.In(loc).Format("2006-01-02"), err)
+						attributionErr = fmt.Errorf("saved the events, but Cursor account attribution for %s to %s failed requesting the team roster: %v", start.In(loc).Format("2006-01-02"), end.In(loc).Format("2006-01-02"), err) //nolint:errorlint // Keep the attribution context in CLI diagnostics.
 						goto imported
 					}
 					membersByWindow[index] = map[string]bool{}
@@ -272,7 +272,7 @@ func runCursorUsageWindow(ctx context.Context, cfg UsageCursorConfig, database *
 						if ctx.Err() != nil {
 							return ctx.Err()
 						}
-						attributionErr = fmt.Errorf("saved the events, but Cursor account attribution for %s to %s failed requesting usage for member %s: %v", start.In(loc).Format("2006-01-02"), end.In(loc).Format("2006-01-02"), id, err)
+						attributionErr = fmt.Errorf("saved the events, but Cursor account attribution for %s to %s failed requesting usage for member %s: %v", start.In(loc).Format("2006-01-02"), end.In(loc).Format("2006-01-02"), id, err) //nolint:errorlint // Keep the attribution context in CLI diagnostics.
 						goto imported
 					}
 					for _, ev := range memberEvents {
