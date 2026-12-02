@@ -28,7 +28,7 @@ func ConvertSessionContext(
 		TotalOutputTokens:    parsed.TotalOutputTokens,
 		PeakContextTokens:    parsed.PeakContextTokens,
 		HasTotalOutputTokens: hasTotal, HasPeakContextTokens: hasPeak,
-		Cwd: parsed.Cwd, StartCwd: parsed.StartCwd, GitBranch: parsed.GitBranch,
+		Cwd: parsed.Cwd, GitBranch: parsed.GitBranch,
 		SourceSessionID:      parsed.SourceSessionID,
 		SourceVersion:        parsed.SourceVersion,
 		GroupKey:             parsed.GroupKey,
@@ -45,6 +45,9 @@ func ConvertSessionContext(
 		FileDevice:        int64Ptr(parsed.File.Device),
 		FileHash:          stringPtr(parsed.File.Hash),
 		LaunchedRuns:      slices.Clone(parsed.LaunchedRuns),
+	}
+	if parsed.Agent == parser.AgentClaude || parsed.Agent == parser.AgentCodex {
+		session.StartCwd = parsed.StartCwd
 	}
 	db.ApplyParsedSessionIdentity(&session, parsed)
 	if parsed.FirstMessage != "" {
