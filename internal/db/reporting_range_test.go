@@ -17,6 +17,28 @@ func TestReportingRangeCoversDatedReportingSources(t *testing.T) {
 	}{
 		{name: "empty"},
 		{
+			name: "old timestamps do not hide real activity",
+			seed: `INSERT INTO sessions(id, project, machine, agent, message_count, started_at) VALUES
+				('old', 'project-a', 'local', 'agent-a', 1, '1970-01-01T00:00:00Z'),
+				('real', 'project-a', 'local', 'agent-a', 1, '2026-07-28T10:00:00Z');
+				INSERT INTO cursor_usage_events(occurred_at, model, output_tokens)
+				VALUES('1970-01-01T00:00:00Z', 'model-a', 1)`,
+			want: "2026-07-28",
+		},
+		{
+			name: "only old timestamps",
+			seed: `INSERT INTO sessions(id, project, machine, agent, message_count, started_at)
+				VALUES('old', 'project-a', 'local', 'agent-a', 1, '1970-01-01T00:00:00Z');
+				INSERT INTO cursor_usage_events(occurred_at, model, output_tokens)
+				VALUES('1970-01-01T00:00:00Z', 'model-a', 1)`,
+		},
+		{
+			name: "first accepted instant",
+			seed: `INSERT INTO cursor_usage_events(occurred_at, model, output_tokens)
+				VALUES('2000-01-01T00:00:00Z', 'model-a', 1)`,
+			want: "2000-01-01",
+		},
+		{
 			name: "subagent activity",
 			seed: `INSERT INTO sessions(id, project, machine, agent, message_count, relationship_type, started_at)
 				VALUES('child', 'project-a', 'local', 'agent-a', 1, 'subagent', '2024-01-02T10:00:00Z')`,

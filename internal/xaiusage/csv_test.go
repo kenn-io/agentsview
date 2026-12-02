@@ -40,6 +40,7 @@ func TestReadCSVRejectsInvalidRowsWithoutPartialImport(t *testing.T) {
 	for _, tc := range []struct{ name, old, replacement string }{
 		{"missing identity", "item-b,", ","},
 		{"invalid timestamp", "2026-11-04T08:00:00-05:00", "yesterday"},
+		{"time before 2000", "2026-11-04T08:00:00-05:00", "1970-01-01T00:00:00Z"},
 		{"unsupported currency", ",USD,", ",EUR,"},
 		{"unsupported product", ",grok-bot,", ",unknown-product,"},
 		{"negative tokens", `""11""`, `""-11""`},
@@ -51,6 +52,9 @@ func TestReadCSVRejectsInvalidRowsWithoutPartialImport(t *testing.T) {
 			events, err := ReadCSV(strings.NewReader(strings.Replace(sampleCSV, tc.old, tc.replacement, 1)))
 			require.Error(t, err)
 			assert.Empty(t, events)
+			if tc.name == "time before 2000" {
+				assert.ErrorContains(t, err, `xAI CSV line 3: invalid Event Time "1970-01-01T00:00:00Z": before 2000`)
+			}
 		})
 	}
 	_, err := ReadCSV(strings.NewReader("Event Time,Product\n2026-11-04T13:00:00Z,grok-build\n"))

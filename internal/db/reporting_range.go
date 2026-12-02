@@ -67,7 +67,7 @@ func (db *DB) ExportReportingRange(ctx context.Context, now time.Time) (Reportin
 				AND tre.status IN ('completed', 'errored')
 			`+standaloneUsage+`
 		)
-		SELECT MIN(ts) FROM timestamps`).Scan(&earliest)
+		SELECT MIN(ts) FROM timestamps WHERE ts >= ?`, MinPlausibleTime.UnixMicro()).Scan(&earliest)
 	if err != nil {
 		return ReportingRange{}, fmt.Errorf("query reporting range: %w", err)
 	}

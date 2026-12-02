@@ -73,6 +73,9 @@ func parseRecord(get func(string) string) (db.CursorUsageEvent, error) {
 	if err != nil {
 		return ev, fmt.Errorf("invalid Event Time: %w", err)
 	}
+	if when.Before(db.MinPlausibleTime) {
+		return ev, fmt.Errorf("invalid Event Time %q: before 2000", get("Event Time"))
+	}
 	ev.OccurredAt = when.UTC().Format(time.RFC3339Nano)
 	if get("Pricing Currency") != "USD" {
 		return ev, fmt.Errorf("unsupported Pricing Currency %q", get("Pricing Currency"))

@@ -87,6 +87,9 @@ const (
 	maxPlausibleYear = 2100
 )
 
+// MinPlausibleTime is the earliest timestamp accepted for reporting.
+var MinPlausibleTime = time.Date(minPlausibleYear, 1, 1, 0, 0, 0, 0, time.UTC)
+
 func validMessageRole(role string) bool {
 	switch role {
 	case "", validRoleUser, validRoleAssistant, validRoleSystem, validRoleTool:
