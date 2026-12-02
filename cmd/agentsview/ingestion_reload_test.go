@@ -814,6 +814,14 @@ func TestIntervalReload(t *testing.T) {
 		releaseOnce, _ := blockReloadEngine(t, engine)
 		writeReloadGeminiSession(t, root, "pending")
 		ingestion.QueueWatchRetry(agentsync.WatchBatch{Paths: []string{reloadGeminiSessionPath(root, "pending")}})
+		recovery := make(chan agentsync.WatchBatch, 1)
+		ingestion.onWatchersStarted = func(w *ingestionWatchers) {
+			queue := w.queueRetry
+			w.queueRetry = func(batch agentsync.WatchBatch) {
+				queue(batch)
+				recovery <- batch
+			}
+		}
 		flushing := make(chan struct{})
 		flush := ingestion.watchers.flushRetry
 		ingestion.watchers.flushRetry = func(ctx context.Context) error { close(flushing); return flush(ctx) }
@@ -830,6 +838,12 @@ func TestIntervalReload(t *testing.T) {
 			require.FailNow(t, "canceled reload remained blocked on watcher work")
 		}
 		assert.Equal(t, next.SyncInterval, ingestion.Config().SyncInterval)
+		select {
+		case batch := <-recovery:
+			require.True(t, batch.FullSync)
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "replacement watcher did not receive recovery work")
+		}
 		releaseOnce()
 		require.Eventually(t, func() bool { return sessionImported(t, database, "gemini:pending") }, 20*time.Second, 50*time.Millisecond)
 	})
