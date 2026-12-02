@@ -5561,7 +5561,7 @@ schemas keep their existing ordering behavior.
   conversations this restores 532 calls and fills 561 tool outputs, leaving
   35 cancelled commands with no output anywhere. A step with a body this
   decoder does not read, such as an older build's typed tool body, is filled
-  the same way. Data version 198 reparses `antigravity` and
+  the same way. Data version 199 reparses `antigravity` and
   `antigravity-cli` sources in place.
 
 - **Agentsview:** `internal/parser/antigravity.go`,

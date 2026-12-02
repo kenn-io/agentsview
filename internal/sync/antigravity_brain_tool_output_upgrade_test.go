@@ -13,13 +13,13 @@ import (
 	"go.kenn.io/agentsview/internal/sync"
 )
 
-// TestAntigravityBrainToolOutputUpgradeReparsesInPlace pins that version 198
+// TestAntigravityBrainToolOutputUpgradeReparsesInPlace pins that version 199
 // reparses Antigravity sources in place, so sessions stored before tool
 // outputs were paired with their calls gain the results without changing
 // source or session identity.
 func TestAntigravityBrainToolOutputUpgradeReparsesInPlace(t *testing.T) {
 	t.Parallel()
-	scope := db.ScopedDataVersionProviders(197, 198)
+	scope := db.ScopedDataVersionProviders(198, 199)
 	require.ElementsMatch(t, []parser.AgentType{
 		parser.AgentAntigravity,
 		parser.AgentAntigravityCLI,
@@ -27,7 +27,7 @@ func TestAntigravityBrainToolOutputUpgradeReparsesInPlace(t *testing.T) {
 
 	const (
 		id       = "dddddddd-eeee-ffff-0000-111111111111"
-		previous = 197
+		previous = 198
 	)
 	corpus := filepath.Join(
 		"..", "parser", "testdata", "data-version-corpus", "antigravity-cli",
@@ -67,7 +67,7 @@ func TestAntigravityBrainToolOutputUpgradeReparsesInPlace(t *testing.T) {
 			engine.Close()
 			require.NoError(t, database.Close())
 
-			// Reproduce version 197 rows, whose calls had no paired output,
+			// Reproduce version 198 rows, whose calls had no paired output,
 			// without changing the source.
 			archive, err := sql.Open("sqlite3", archivePath)
 			require.NoError(t, err)
@@ -79,13 +79,13 @@ func TestAntigravityBrainToolOutputUpgradeReparsesInPlace(t *testing.T) {
 				`UPDATE sessions SET data_version = ? WHERE id = ?`,
 				previous, sessionID)
 			require.NoError(t, err)
-			_, err = archive.ExecContext(t.Context(), `PRAGMA user_version = 197`)
+			_, err = archive.ExecContext(t.Context(), `PRAGMA user_version = 198`)
 			require.NoError(t, err)
 			require.NoError(t, archive.Close())
 
 			_, fullRebuild, _, err := db.ArchiveResyncState(t.Context(), archivePath)
 			require.NoError(t, err)
-			assert.False(t, fullRebuild, "version 198 must reparse Antigravity in place")
+			assert.False(t, fullRebuild, "version 199 must reparse Antigravity in place")
 
 			reopened, err := db.OpenIsolated(t.Context(), archivePath)
 			require.NoError(t, err)
