@@ -190,7 +190,8 @@ func TestToolSequencesRefuseEmptiedUntimedTranscript(t *testing.T) {
 		handler.ServeHTTP(res, req)
 		return res
 	}
-	require.Equal(t, http.StatusOK, get().Code)
+	before := get()
+	require.Equal(t, http.StatusOK, before.Code)
 
 	require.NoError(t, local.ReplaceSessionMessages(ctx, id, nil))
 	s.hooks = &pushHooks{beforeSessionRows: func([]db.Session) error { return errors.New("simulated crash") }}
@@ -198,8 +199,8 @@ func TestToolSequencesRefuseEmptiedUntimedTranscript(t *testing.T) {
 	require.NoError(t, err)
 
 	res := get()
-	assert.Equal(t, http.StatusConflict, res.Code, res.Body.String())
-	assert.Contains(t, res.Body.String(), `"code":"source_changed"`)
+	assert.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	assert.Equal(t, before.Body.String(), res.Body.String())
 }
 
 func TestToolSequencesAfterStoredCountUpgrade(t *testing.T) {
@@ -285,7 +286,7 @@ func TestToolSequencesAfterStoredCountUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, result.Full)
 	require.NotZero(t, result.Errors)
-	assert.Equal(t, http.StatusConflict, get().Code)
+	assert.Equal(t, http.StatusOK, get().Code)
 	result, err = newTestSync(t, local, target, storage.PusherOptions{}).Push(ctx, false, nil)
 	require.NoError(t, err)
 	assert.True(t, result.Full)

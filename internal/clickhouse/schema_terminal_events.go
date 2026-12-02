@@ -22,7 +22,7 @@ import (
 // The version test sits in maxIf, not the join condition, because servers
 // before inequality joins reject a non-equality ON clause.
 const terminalEventSnapshotSelect = `SELECT s.id AS session_id, s.push_version AS push_version,
- maxIf(tre.timestamp, tre.push_version = s.rows_version OR (tre.tool_call_message_ordinal <= s.kept_through_ordinal AND if(empty(s.kept_versions), tre.push_version BETWEEN s.content_version AND s.rows_version, arrayExists((v, n) -> v = tre.push_version AND tre.tool_call_message_ordinal <= n, s.kept_versions, s.kept_ordinals)))) AS last_terminal_at, %s AS revision
+ maxIf(tre.timestamp, %s) AS last_terminal_at, %s AS revision
  FROM sessions s LEFT JOIN (
   SELECT session_id, push_version, timestamp, tool_call_message_ordinal FROM tool_result_events
   WHERE session_id IN (SELECT id FROM sessions)
@@ -33,7 +33,7 @@ const terminalEventSnapshotSelect = `SELECT s.id AS session_id, s.push_version A
 var terminalEventSnapshotView = mirrorView{
 	name:    "terminal_event_snapshots_mv",
 	clauses: "TO terminal_event_snapshots",
-	query:   fmt.Sprintf(terminalEventSnapshotSelect, "toUInt128(s.push_version) * 2 + 1"),
+	query:   fmt.Sprintf(terminalEventSnapshotSelect, publishedRowPredicate("tre", "tool_call_message_ordinal"), "toUInt128(s.push_version) * 2 + 1"),
 }
 
 func ensureTerminalEventSnapshots(ctx context.Context, conn *sql.DB) error {
@@ -60,7 +60,7 @@ func ensureTerminalEventSnapshots(ctx context.Context, conn *sql.DB) error {
 	// Live inserts win over an older backfill of the same published version.
 	log.Print("ClickHouse: filling terminal event snapshots before serving; source events remain unchanged")
 	if _, err := conn.ExecContext(ctx, "INSERT INTO terminal_event_snapshots "+
-		fmt.Sprintf(terminalEventSnapshotSelect, "toUInt128(s.push_version) * 2")); err != nil {
+		fmt.Sprintf(terminalEventSnapshotSelect, publishedRowPredicate("tre", "tool_call_message_ordinal"), "toUInt128(s.push_version) * 2")); err != nil {
 		return fmt.Errorf("backfilling terminal event snapshots (startup can retry): %w", err)
 	}
 	return writeMetadata(ctx, conn, map[string]string{marker: "1"})

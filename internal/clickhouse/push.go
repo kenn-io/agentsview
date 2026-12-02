@@ -653,7 +653,6 @@ type sessionWrite struct {
 	keptContent     string
 	keptVersion     uint64
 	keptRowsVersion uint64
-	keptThrough     int64
 	keptVersions    []uint64
 	keptOrdinals    []int64
 	// keptMessageRows and keptLeadingRows are the mirror's message rows
@@ -684,7 +683,6 @@ const currentSessionRowSQL = `stored_message_count IS NOT NULL AND dashboard_fac
 type mirrorSession struct {
 	fingerprint, contentFingerprint, archiveID string
 	contentVersion, rowsVersion                uint64
-	keptThrough                                int64
 	keptVersions                               []uint64
 	keptOrdinals                               []int64
 	// messageRows is the message rows fingerprint of the storedMessages
@@ -723,7 +721,6 @@ func planSessionWrite(
 		}
 		return sessionWrite{
 			row: true, content: true, keptVersion: stored.contentVersion, keptRowsVersion: stored.rowsVersion,
-			keptThrough:  stored.keptThrough,
 			keptVersions: stored.keptVersions, keptOrdinals: stored.keptOrdinals,
 			keptMessageRows: stored.messageRows, keptLeadingRows: stored.leadingRows,
 			keepMessages: stored.storedMessages,
@@ -735,7 +732,6 @@ func planSessionWrite(
 	return sessionWrite{
 		row: true, keptContent: local.content, keptVersion: stored.contentVersion,
 		keptRowsVersion: stored.rowsVersion,
-		keptThrough:     stored.keptThrough,
 		keptVersions:    stored.keptVersions, keptOrdinals: stored.keptOrdinals,
 		keptMessageRows: stored.messageRows, keptLeadingRows: stored.leadingRows,
 	}
@@ -811,7 +807,7 @@ func (s *Sync) readMirrorSessions(ctx context.Context, ids []string) (map[string
 		if err := func() error {
 			rows, err := s.conn.QueryContext(ctx, `SELECT id, agentsview_push_fingerprint,
 					agentsview_content_fingerprint, source_archive_id, content_version, rows_version,
-					agentsview_message_rows_fingerprint, agentsview_leading_message_rows_fingerprint, kept_through_ordinal, kept_versions, kept_ordinals,
+					agentsview_message_rows_fingerprint, agentsview_leading_message_rows_fingerprint, kept_versions, kept_ordinals,
 					ifNull(stored_message_count, 0),
 					`+currentSessionRowSQL+`
 				FROM sessions WHERE id IN (`+placeholders+")",
@@ -826,7 +822,7 @@ func (s *Sync) readMirrorSessions(ctx context.Context, ids []string) (map[string
 				var rowCurrent uint8
 				var storedMessages int64
 				if err := rows.Scan(&id, &m.fingerprint, &m.contentFingerprint, &m.archiveID,
-					&m.contentVersion, &m.rowsVersion, &m.messageRows, &m.leadingRows, &m.keptThrough, &m.keptVersions, &m.keptOrdinals, &storedMessages, &rowCurrent); err != nil {
+					&m.contentVersion, &m.rowsVersion, &m.messageRows, &m.leadingRows, &m.keptVersions, &m.keptOrdinals, &storedMessages, &rowCurrent); err != nil {
 					return fmt.Errorf("scanning clickhouse session fingerprint: %w", err)
 				}
 				if len(m.keptVersions) != len(m.keptOrdinals) {
@@ -1222,7 +1218,6 @@ type sessionPublication struct {
 	rowsVersion    uint64
 	messageRows    string
 	leadingRows    string
-	keptThrough    int64
 	keptVersions   []uint64
 	keptOrdinals   []int64
 }
@@ -1293,7 +1288,7 @@ func (s *Sync) pushSessionBatch(
 				w = rewriteSession
 			}
 			if w.keepMessages > 0 {
-				kept[sess.ID] = newKeptRows(p, w.keepMessages, w.keptVersion, w.keptRowsVersion)
+				kept[sess.ID] = newKeptRows(p, w.keepMessages)
 			}
 		}
 		planned = append(planned, plannedWrite{p: p, w: w, rows: rows, leading: leading})
@@ -1341,11 +1336,9 @@ func (s *Sync) pushSessionBatch(
 			content = append(content, contentWrite{payload: p, keep: w.keepMessages})
 			publication := sessionPublication{
 				contentVersion: version, rowsVersion: version, messageRows: pw.rows, leadingRows: pw.leading,
-				keptThrough: -1,
 			}
 			if w.keepMessages > 0 {
 				publication.contentVersion = w.keptVersion
-				publication.keptThrough = int64(keptThrough[id])
 				if rows, legacy := generations[id]; len(w.keptVersions) == 0 && w.keptVersion != w.keptRowsVersion {
 					if !legacy {
 						return nil, fmt.Errorf("kept message generations disappeared for session %s", id)
@@ -1357,10 +1350,10 @@ func (s *Sync) pushSessionBatch(
 				} else {
 					for i, v := range w.keptVersions {
 						publication.keptVersions = append(publication.keptVersions, v)
-						publication.keptOrdinals = append(publication.keptOrdinals, min(w.keptOrdinals[i], publication.keptThrough))
+						publication.keptOrdinals = append(publication.keptOrdinals, min(w.keptOrdinals[i], int64(keptThrough[id])))
 					}
 					publication.keptVersions = append(publication.keptVersions, w.keptRowsVersion)
-					publication.keptOrdinals = append(publication.keptOrdinals, publication.keptThrough)
+					publication.keptOrdinals = append(publication.keptOrdinals, int64(keptThrough[id]))
 				}
 			}
 			publications[id] = publication
@@ -1369,7 +1362,6 @@ func (s *Sync) pushSessionBatch(
 			publications[id] = sessionPublication{
 				contentVersion: w.keptVersion, rowsVersion: w.keptRowsVersion,
 				messageRows: w.keptMessageRows, leadingRows: w.keptLeadingRows,
-				keptThrough:  w.keptThrough,
 				keptVersions: w.keptVersions, keptOrdinals: w.keptOrdinals,
 			}
 		}
@@ -1707,7 +1699,7 @@ func (s *Sync) sessionRow(p sessionPayload, publication sessionPublication, vers
 	}
 	row = append(row, computeDashboardFacts(p.messages).row()...)
 	return append(row, p.fingerprint.content, publication.contentVersion, publication.messageRows,
-		publication.leadingRows, publication.rowsVersion, publication.keptThrough, publication.keptVersions, publication.keptOrdinals, version)
+		publication.leadingRows, publication.rowsVersion, publication.keptVersions, publication.keptOrdinals, version)
 }
 
 func lastMessageAt(msgs []db.Message) *time.Time {

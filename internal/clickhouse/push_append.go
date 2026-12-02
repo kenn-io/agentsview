@@ -153,14 +153,11 @@ func keptOrdinalBound(column, op string, ids []string, keptThrough map[string]in
 }
 
 // keptRows describes the stored rows an append keeps for one session: those
-// of its messages through ordinal through, written from contentVersion
-// through rowsVersion. counts holds how many rows each of keptRowsTables
+// of its messages through ordinal through. counts holds how many rows each of keptRowsTables
 // should have for them.
 type keptRows struct {
-	through        int
-	contentVersion uint64
-	rowsVersion    uint64
-	counts         [len(keptRowsTables)]uint64
+	through int
+	counts  [len(keptRowsTables)]uint64
 }
 
 type keptGeneration struct {
@@ -201,10 +198,10 @@ func (s *Sync) keptGenerations(ctx context.Context, through map[string]int) (map
 var keptRowsTables = [...]string{"messages", "tool_calls", "tool_result_events", "image_text"}
 
 // newKeptRows describes the rows of the first keep messages of p, which the
-// session row published from contentVersion through rowsVersion.
-func newKeptRows(p sessionPayload, keep int, contentVersion, rowsVersion uint64) keptRows {
+// session row published.
+func newKeptRows(p sessionPayload, keep int) keptRows {
 	k := keptRows{
-		through: p.messages[keep-1].Ordinal, contentVersion: contentVersion, rowsVersion: rowsVersion,
+		through: p.messages[keep-1].Ordinal,
 	}
 	k.counts[0] = uint64(keep)
 	for _, m := range p.messages[:keep] {
@@ -221,14 +218,7 @@ func newKeptRows(p sessionPayload, keep int, contentVersion, rowsVersion uint64)
 	return k
 }
 
-// keptRowsPublished reports, for each session in kept, whether the mirror
-// still holds exactly the rows the session row published for the kept
-// messages. Another archive's push of the same session that stopped before
-// publishing its session row leaves rows at a newer version than the session
-// row's rows_version. Its deletion of the session can remove kept rows. Either
-// way the append rewrites the session instead of keeping unverified rows.
-// Pushes are versioned by start time, so this misses only a push that runs at
-// the same time as this one.
+// keptRowsPublished checks that the published view still holds the kept rows.
 func (s *Sync) keptRowsPublished(ctx context.Context, kept map[string]keptRows) (map[string]bool, error) {
 	out := make(map[string]bool, len(kept))
 	through := make(map[string]int, len(kept))
@@ -242,14 +232,13 @@ func (s *Sync) keptRowsPublished(ctx context.Context, kept map[string]keptRows) 
 		for i, table := range keptRowsTables {
 			bound, boundArgs := keptOrdinalBound(messageOrdinalColumn[table], "<=", batch, through)
 			parts = append(parts, fmt.Sprintf("SELECT %d AS t, session_id, push_version FROM %s WHERE session_id IN (%s)%s",
-				i, table, placeholders, bound))
+				i, "published_"+table, placeholders, bound))
 			args = slices.Concat(args, idArgs, boundArgs)
 		}
 		if err := func() error {
 			rows, err := s.conn.QueryContext(ctx, `SELECT session_id,
-					countIf(t = 0), countIf(t = 1), countIf(t = 2), countIf(t = 3),
-					min(push_version), max(push_version)
-				FROM (`+strings.Join(parts, " UNION ALL ")+`) GROUP BY session_id`, args...)
+					countIf(t = 0), countIf(t = 1), countIf(t = 2), countIf(t = 3)
+				FROM (`+strings.Join(parts, " UNION ALL ")+`) GROUP BY session_id SETTINGS final = 1`, args...)
 			if err != nil {
 				return fmt.Errorf("reading clickhouse kept message row versions: %w", err)
 			}
@@ -257,12 +246,11 @@ func (s *Sync) keptRowsPublished(ctx context.Context, kept map[string]keptRows) 
 			for rows.Next() {
 				var id string
 				var counts [len(keptRowsTables)]uint64
-				var oldest, newest uint64
-				if err := rows.Scan(&id, &counts[0], &counts[1], &counts[2], &counts[3], &oldest, &newest); err != nil {
+				if err := rows.Scan(&id, &counts[0], &counts[1], &counts[2], &counts[3]); err != nil {
 					return fmt.Errorf("scanning clickhouse kept message row versions: %w", err)
 				}
 				k := kept[id]
-				out[id] = counts == k.counts && oldest >= k.contentVersion && newest <= k.rowsVersion
+				out[id] = counts == k.counts
 			}
 			return rows.Err()
 		}(); err != nil {

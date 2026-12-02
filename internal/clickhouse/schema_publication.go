@@ -7,28 +7,44 @@ import (
 	"strings"
 )
 
-// publicationTable names the tables whose versions must coexist until a
-// session row publishes one of them.
+// publicationSpecs names each table whose versions coexist until publication.
+var publicationSpecs = []struct{ table, id, ordinal string }{
+	{"messages", "session_id", "ordinal"},
+	{"tool_calls", "session_id", "message_ordinal"},
+	{"tool_result_events", "session_id", "tool_call_message_ordinal"},
+	{"image_text", "session_id", "message_ordinal"},
+	{"usage_messages", "session_id", "ordinal"},
+	{"usage_events", "session_id", ""},
+	{"session_plan_usage", "session_id", ""},
+	{"session_usage_totals", "session_id", ""},
+	{usageSessionSnapshotTable, "id", ""},
+}
+
 func publicationTable(name string) bool {
-	switch name {
-	case "messages", "tool_calls", "tool_result_events", "image_text", "usage_events", "usage_messages", "session_plan_usage", "session_usage_totals", usageSessionSnapshotTable:
-		return true
-	default:
-		return false
+	for _, spec := range publicationSpecs {
+		if spec.table == name {
+			return true
+		}
 	}
+	return false
+}
+
+// publishedRowPredicate selects the rows named by a session's publication.
+func publishedRowPredicate(alias, ordinal string) string {
+	predicate := alias + ".push_version = s.rows_version"
+	if ordinal != "" {
+		column := alias + "." + ordinal
+		predicate += " OR if(empty(s.kept_versions), " + alias + ".push_version BETWEEN s.content_version AND s.rows_version, arrayExists((v, n) -> v = " + alias + ".push_version AND " + column + " <= n, s.kept_versions, s.kept_ordinals))"
+	}
+	return predicate
 }
 
 // upgradePublicationTables adds a new sorting-key column in the same ALTER
 // as the key change. ClickHouse can do this without copying the table.
 func upgradePublicationTables(ctx context.Context, conn *sql.DB, existing map[string]map[string]string) error {
-	var specs []tableSpec
-	for _, spec := range mirrorTables {
-		if publicationTable(spec.name) {
-			specs = append(specs, spec)
-		}
-	}
-	specs = append(specs, tableSpec{name: "usage_messages", orderBy: usageMessagesOrderBy}, tableSpec{name: usageSessionSnapshotTable, orderBy: []string{"id"}})
-	for _, spec := range specs {
+	for _, publication := range publicationSpecs {
+		_, key := publicationKey(publication.table)
+		spec := tableSpec{name: publication.table, orderBy: key[:len(key)-1]}
 		if _, ok := existing[spec.name]; !ok {
 			continue
 		}
@@ -49,22 +65,10 @@ func upgradePublicationTables(ctx context.Context, conn *sql.DB, existing map[st
 }
 
 func ensurePublishedViews(ctx context.Context, conn *sql.DB) error {
-	for _, view := range []struct{ table, id, rule string }{
-		{"messages", "session_id", "d.ordinal"},
-		{"tool_calls", "session_id", "d.message_ordinal"},
-		{"tool_result_events", "session_id", "d.tool_call_message_ordinal"},
-		{"image_text", "session_id", "d.message_ordinal"},
-		{"usage_messages", "session_id", "d.ordinal"},
-		{"usage_events", "session_id", ""},
-		{"session_plan_usage", "session_id", ""},
-		{"session_usage_totals", "session_id", ""},
-		{usageSessionSnapshotTable, "id", "snapshot"},
-	} {
-		predicate := "d.push_version = s.rows_version"
-		if view.rule == "snapshot" {
+	for _, view := range publicationSpecs {
+		predicate := publishedRowPredicate("d", view.ordinal)
+		if view.table == usageSessionSnapshotTable {
 			predicate = "d.push_version = s.push_version"
-		} else if view.rule != "" {
-			predicate += " OR (" + view.rule + " <= s.kept_through_ordinal AND if(empty(s.kept_versions), d.push_version BETWEEN s.content_version AND s.rows_version, arrayExists((v, n) -> v = d.push_version AND " + view.rule + " <= n, s.kept_versions, s.kept_ordinals)))"
 		}
 		columns := "d.*"
 		if view.table == usageSessionSnapshotTable {

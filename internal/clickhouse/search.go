@@ -56,7 +56,7 @@ func imageTextResultBranches(f db.ContentSearchFilter, scopeWhere, callPredicate
 				FROM published_tool_calls tc ` + imageTextCallJoin + `
 				JOIN sessions s ON s.id = tc.session_id
 				` + toolCallMessageJoin + `
-				WHERE it.source_kind = 'tool_call' AND it.push_version >= s.content_version
+				WHERE it.source_kind = 'tool_call'
 					AND ` + toolCallWithoutEvents + `
 					AND it.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` +
 			db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + callPredicate, `
@@ -70,7 +70,7 @@ func imageTextResultBranches(f db.ContentSearchFilter, scopeWhere, callPredicate
 				FROM published_tool_result_events tre ` + imageTextEventJoin + `
 				JOIN sessions s ON s.id = tre.session_id
 				` + publishedReadSQL(db.LexicalEventAnchorJoinSQL(f.Scope)) + `
-				WHERE it.source_kind = 'event' AND it.push_version >= s.content_version
+				WHERE it.source_kind = 'event'
 					AND it.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` +
 			db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + eventPredicate,
 	}
@@ -218,7 +218,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 				) AS rn
 			FROM published_image_text it
 			JOIN sessions s ON s.id = it.session_id
-			WHERE `+imageTermPredicate+` AND it.push_version >= s.content_version
+			WHERE `+imageTermPredicate+`
 				AND s.deleted_at IS NULL
 				AND (it.session_id, it.message_ordinal) IN (
 					SELECT mx.session_id, mx.ordinal FROM published_messages mx

@@ -21,6 +21,51 @@ import (
 	"go.kenn.io/agentsview/internal/storage"
 )
 
+func TestAppendAfterRefusedRewriteStaysAppend(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, s, conn := changedOnlyFixture(t)
+	store := newTestStore(t, conn, s.target)
+	before, err := local.GetAllMessages(ctx, fixtureBetaID)
+	require.NoError(t, err)
+	published, err := store.GetAllMessages(ctx, fixtureBetaID)
+	require.NoError(t, err)
+	foreign := seedFixtureArchive(t)
+	require.NoError(t, foreign.SetArchiveIdentityForTest(ctx, "foreign-archive", strings.Repeat("b", 64)))
+	foreignSync := newTestSync(t, foreign, s.target, storage.PusherOptions{})
+	session, err := foreign.GetSessionFull(ctx, fixtureBetaID)
+	require.NoError(t, err)
+	changed, err := foreign.GetAllMessages(ctx, fixtureBetaID)
+	require.NoError(t, err)
+	changed[0].Content = "refused rewrite"
+	_, err = foreign.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: *session, Messages: changed, ReplaceMessages: true, DataVersion: 1}})
+	require.NoError(t, err)
+	foreignSync.hooks = &pushHooks{
+		beforeSessionRows: func(batch []db.Session) error {
+			for _, sess := range batch {
+				if sess.ID == fixtureBetaID {
+					return errors.New("simulated refusal")
+				}
+			}
+			return nil
+		},
+		beforePublicationCleanup: func() error { return errors.New("simulated cleanup failure") },
+	}
+	result, err := foreignSync.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, result.Errors)
+	growSession(t, local, fixtureBetaID, "beta second", "2026-01-11T00:10:00.000Z")
+	result, err = s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, result.SessionsAppended)
+	require.Equal(t, 1, result.MessagesPushed)
+	got, err := store.GetAllMessages(ctx, fixtureBetaID)
+	require.NoError(t, err)
+	require.Len(t, got, len(before)+1)
+	require.Equal(t, published, got[:len(published)])
+	require.Equal(t, "beta second", got[1].Content)
+}
+
 func TestRefusedReplacementKeepsPublishedSession(t *testing.T) {
 	t.Parallel()
 	for _, afterSnapshot := range []bool{false, true} {

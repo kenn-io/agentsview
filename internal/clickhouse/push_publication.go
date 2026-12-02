@@ -10,20 +10,30 @@ import (
 
 const publicationCleanupKeyBase = "agentsview_publication_cleanup"
 
-var publicationTables = []string{
-	"messages", "tool_calls", "tool_result_events", "image_text", "usage_messages",
-	"usage_events", "session_plan_usage", "session_usage_totals", usageSessionSnapshotTable,
-}
+var publicationTables = func() []string {
+	tables := make([]string, 0, len(publicationSpecs))
+	for _, spec := range publicationSpecs {
+		tables = append(tables, spec.table)
+	}
+	return tables
+}()
 
 func publicationKey(table string) (string, []string) {
+	id := "session_id"
+	for _, spec := range publicationSpecs {
+		if spec.table == table {
+			id = spec.id
+			break
+		}
+	}
 	if table == "usage_messages" {
-		return "session_id", append(slices.Clone(usageMessagesOrderBy), "publication")
+		return id, append(slices.Clone(usageMessagesOrderBy), "publication")
 	}
 	if table == usageSessionSnapshotTable {
-		return "id", []string{"id", "publication"}
+		return id, []string{id, "publication"}
 	}
 	spec, _ := tableByName(table)
-	return "session_id", append(slices.Clone(spec.orderBy), "publication")
+	return id, append(slices.Clone(spec.orderBy), "publication")
 }
 
 // cleanupPublication keeps exactly the rows named by the current session row.

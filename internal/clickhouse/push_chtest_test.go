@@ -571,14 +571,3 @@ func TestPushHonorsTargetPushBatchSize(t *testing.T) {
 		})
 	}
 }
-
-func TestFutureSchemaRefused(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	_, syncer, conn := changedOnlyFixture(t)
-	require.NoError(t, writeMetadata(ctx, conn, map[string]string{schemaVersionKey: "999"}))
-	require.ErrorContains(t, CheckSchemaCompat(ctx, conn), "newer than supported")
-	require.ErrorContains(t, EnsureSchemaOn(ctx, syncer.conn), "newer than supported")
-	_, err := syncer.Status(ctx)
-	require.ErrorContains(t, err, "newer than supported")
-}

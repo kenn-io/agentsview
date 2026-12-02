@@ -199,7 +199,6 @@ var derivedSessionColumns = map[string]string{
 	"agentsview_content_fingerprint": "the content fingerprint itself",
 	"content_version":                "push bookkeeping",
 	"rows_version":                   "push bookkeeping",
-	"kept_through_ordinal":           "push bookkeeping",
 	"kept_versions":                  "push bookkeeping",
 	"kept_ordinals":                  "push bookkeeping",
 	// It hashes the rendered dependent rows, which the content
