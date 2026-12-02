@@ -36,6 +36,9 @@ func TestServeRestartArgsPreserveLaunchOptions(t *testing.T) {
 }
 
 func TestForegroundServeTakesOverUsageDaemon(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the agentsview binary")
+	}
 	binary := filepath.Join(t.TempDir(), "agentsview")
 	build := exec.CommandContext(t.Context(), "go", "build", "-tags", "fts5", "-o", binary, ".")
 	out, err := build.CombinedOutput()

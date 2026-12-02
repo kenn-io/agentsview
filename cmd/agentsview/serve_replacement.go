@@ -44,6 +44,7 @@ func prepareForegroundServeDaemon(ctx context.Context,
 		return false, noRelease, errors.New("nil config")
 	}
 	decision := decideServeDaemonReplacement(ctx, *cfg, opts)
+	// A missing persistence marker doesn't establish that a daemon is temporary.
 	takeover := decision.Runtime != nil && !runningAsBackgroundChild() &&
 		decision.Runtime.Record.Metadata[runtimePersistent] == "false"
 	implicitTakeover := takeover && decision.Action == serveReplacementUseExisting &&

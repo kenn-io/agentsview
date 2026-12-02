@@ -400,21 +400,27 @@ func TestPrepareForegroundServeDaemonKeepsLaunchLockThroughDBOpen(
 
 func TestPrepareForegroundServeDaemonTakesOverTemporaryDaemon(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		opts   serveReplacementOptions
-		noSync bool
+		name    string
+		version string
+		opts    serveReplacementOptions
+		noSync  bool
 	}{
 		{name: "automatic"},
+		{name: "older temporary daemon", version: "1.0.0"},
 		{name: "replace", opts: serveReplacementOptions{Replace: true}},
 		{name: "explicit no-sync", noSync: true},
 		{name: "replace and explicit no-sync", opts: serveReplacementOptions{Replace: true}, noSync: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			runtimeVersion := tc.version
+			if runtimeVersion == "" {
+				runtimeVersion = "1.1.0"
+			}
 			dir := runtimeTestDir(t)
 			t.Cleanup(func() { UnmarkDaemonStarting(dir) })
 			host, port := testPingServer(t)
 			writeRuntimeRecordFixture(t, dir, daemonRuntimeRecord(host, port,
-				withRuntimeVersion("1.1.0"), withRuntimeMetadata(runtimePersistent, "false"),
+				withRuntimeVersion(runtimeVersion), withRuntimeMetadata(runtimePersistent, "false"),
 				withRuntimeNoSync(true),
 			))
 			setTestVersion(t, "1.1.0")
