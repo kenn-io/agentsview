@@ -21,8 +21,8 @@ import (
 
 func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 	for _, tc := range []struct {
-		name, mode                                        string
-		archiveOnly, collecting, sameVersion, noAutostart bool
+		name, mode                                                           string
+		archiveOnly, collecting, sameVersion, noAutostart, legacy, badConfig bool
 	}{
 		{name: "new", collecting: true},
 		{name: "temporary", mode: "background", collecting: true},
@@ -30,6 +30,9 @@ func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 		{name: "persistent", mode: "foreground"},
 		{name: "persistent-same-version", mode: "foreground", sameVersion: true},
 		{name: "archive-only-same-version", mode: "background", archiveOnly: true, sameVersion: true},
+		{name: "archive-only-invalid-config", mode: "background", archiveOnly: true, sameVersion: true, badConfig: true},
+		{name: "legacy-same-version", mode: "foreground", sameVersion: true, legacy: true},
+		{name: "legacy-older-version", mode: "foreground", legacy: true},
 		{name: "no-autostart-same-version", mode: "background", sameVersion: true, noAutostart: true},
 		{name: "archive-only", archiveOnly: true},
 	} {
@@ -58,12 +61,21 @@ func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 			if tc.mode != "" {
 				startRestartFixture(t, dataDir, tc.mode, "--no-sync")
 				old = waitForRestartRuntime(t, dataDir)
-				if !tc.sameVersion {
+				if !tc.sameVersion || tc.legacy {
 					record := old.Record
-					record.Version = "1.0.0"
+					if !tc.sameVersion {
+						record.Version = "1.0.0"
+					}
+					if tc.legacy {
+						delete(record.Metadata, runtimePersistent)
+						delete(record.Metadata, runtimeIdleTimeout)
+					}
 					_, err = runtimeStore(dataDir).Write(record)
 					require.NoError(t, err)
 				}
+			}
+			if tc.badConfig {
+				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("host = '0.0.0.0'\nport = 0\n"), 0o600))
 			}
 			if tc.noAutostart {
 				t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
@@ -84,7 +96,7 @@ func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 			}
 			require.Equal(t, !tc.collecting, current.NoSync)
 			if !tc.collecting {
-				if tc.mode == "foreground" {
+				if tc.mode == "foreground" && !tc.legacy {
 					assert.True(t, current.Persistent)
 				}
 				return

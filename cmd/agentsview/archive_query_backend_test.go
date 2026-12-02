@@ -53,7 +53,7 @@ func TestDaemonArchiveQueryBackendDefaultsMappedLocalTimezone(t *testing.T) {
 }
 
 func TestResolveArchiveQueryBackendNoSyncStartsCollectingDaemon(t *testing.T) {
-	testDataDir(t)
+	dataDir := testDataDir(t)
 	var started bool
 	stubStartBackgroundServeForTransport(t, func(
 		_ context.Context, cfg *config.Config, _ time.Duration, _ bool,
@@ -64,7 +64,7 @@ func TestResolveArchiveQueryBackendNoSyncStartsCollectingDaemon(t *testing.T) {
 		return &DaemonRuntime{Host: "127.0.0.1", Port: 12345}, nil
 	})
 
-	backend, cleanup, err := resolveArchiveQueryBackendWithConfig(t.Context(), config.Config{DataDir: os.Getenv("AGENTSVIEW_DATA_DIR"), NoSync: true}, defaultArchiveQueryPolicy(
+	backend, cleanup, err := resolveArchiveQueryBackendWithConfig(t.Context(), config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), NoSync: true}, defaultArchiveQueryPolicy(
 		func(p *archiveQueryPolicy) { p.NoSync = true },
 	))
 	require.NoError(t, err)

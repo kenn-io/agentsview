@@ -1509,3 +1509,29 @@ func TestNewServiceDocbankConfigured(t *testing.T) {
 		})
 	}
 }
+
+func TestShouldReplaceForLookup(t *testing.T) {
+	setTestVersion(t, "1.1.0")
+	idle := time.Minute
+	for _, tc := range []struct {
+		name, daemonVersion                                string
+		collect, noSync, persistent, known, readOnly, want bool
+	}{
+		{name: "temporary", daemonVersion: "1.1.0", collect: true, noSync: true, known: true, want: true},
+		{name: "persistent", daemonVersion: "1.1.0", collect: true, noSync: true, persistent: true, known: true},
+		{name: "unknown lifetime", daemonVersion: "1.1.0", collect: true, noSync: true},
+		{name: "collecting", daemonVersion: "1.1.0", collect: true, known: true},
+		{name: "no lookup intent", daemonVersion: "1.1.0", noSync: true, known: true},
+		{name: "read only", daemonVersion: "1.1.0", collect: true, noSync: true, known: true, readOnly: true},
+		{name: "newer daemon", daemonVersion: "1.2.0", collect: true, noSync: true, known: true},
+		{name: "older daemon", daemonVersion: "1.0.0", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := &DaemonRuntime{Record: daemon.RuntimeRecord{Version: tc.daemonVersion}, NoSync: tc.noSync, Persistent: tc.persistent, ReadOnly: tc.readOnly}
+			if tc.known {
+				rt.IdleTimeout = &idle
+			}
+			assert.Equal(t, tc.want, shouldReplaceForLookup(&config.Config{CollectOnNoSync: tc.collect}, rt))
+		})
+	}
+}

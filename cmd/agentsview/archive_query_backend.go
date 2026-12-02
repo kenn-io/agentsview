@@ -156,9 +156,13 @@ func resolveArchiveQueryTransport(
 		return ensureTransportContext(ctx, cfg, transportIntentArchiveWrite, 0)
 	}
 	if policy.NoSync {
-		cfg.NoSync = false
-		cfg.SkipInitialSync = true
-		cfg.CollectOnNoSync = true
+		archiveOnly, err := db.ArchiveOnlyAt(ctx, cfg.DBPath)
+		if err != nil {
+			return transport{}, fmt.Errorf("checking archive mode: %w", err)
+		}
+		cfg.NoSync = archiveOnly
+		cfg.SkipInitialSync = !archiveOnly
+		cfg.CollectOnNoSync = !archiveOnly
 	}
 	return ensureTransportContext(ctx, cfg, transportIntentRead, 0)
 }

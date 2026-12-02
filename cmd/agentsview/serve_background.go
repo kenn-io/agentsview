@@ -446,7 +446,7 @@ func prepareAutoStartReplacement(ctx context.Context, cfg *config.Config, rt *Da
 	// NoSync adoption must reach the child arguments after validation.
 	effective.DBPath = cfg.DBPath
 	effective.AuthToken = cfg.AuthToken
-	effective.NoSync = cfg.NoSync || (rt.Persistent && rt.NoSync)
+	effective.NoSync = cfg.NoSync || (rt.NoSync && !rt.temporary())
 	effective.PersistentDaemon = cfg.PersistentDaemon
 	if err := prepareBackgroundReplacement(ctx, &effective, rt, true); err != nil {
 		return err
@@ -499,7 +499,7 @@ func ensureBackgroundServe(
 		}
 		if rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil &&
 			!rt.ReadOnly {
-			if allowReplacement && (shouldReplaceDaemonRuntime(rt, version) || shouldReplaceTemporaryNoSync(cfg, rt)) {
+			if allowReplacement && shouldReplaceForLookup(cfg, rt) {
 				return nil, errors.New("agentsview serve --background is already in progress")
 			}
 			return rt, nil
@@ -533,16 +533,7 @@ func ensureBackgroundServe(
 probeDaemon:
 	if rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil &&
 		!rt.ReadOnly {
-		if allowReplacement && (shouldReplaceDaemonRuntime(rt, version) || shouldReplaceTemporaryNoSync(cfg, rt)) {
-			if shouldReplaceTemporaryNoSync(cfg, rt) {
-				archiveOnly, err := db.ArchiveOnlyAt(ctx, cfg.DBPath)
-				if err != nil {
-					return nil, fmt.Errorf("checking archive mode: %w", err)
-				}
-				if archiveOnly {
-					return rt, nil
-				}
-			}
+		if allowReplacement && shouldReplaceForLookup(cfg, rt) {
 			if waited, err := waitForExternalServeStartupBeforeReplacement(
 				ctx, cfg.DataDir, cfg.AuthToken, waitTimeout,
 			); waited {
@@ -559,7 +550,7 @@ probeDaemon:
 			}
 			if err := stopDaemonRuntimeForUpgrade(ctx, *cfg, rt); err != nil {
 				return nil, fmt.Errorf(
-					"stopping daemon before restart: %w",
+					"stopping daemon with different version before restart: %w",
 					err,
 				)
 			}
@@ -615,9 +606,6 @@ probeDaemon:
 		}
 		if rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil &&
 			!rt.ReadOnly {
-			if allowReplacement && shouldReplaceTemporaryNoSync(cfg, rt) {
-				goto probeDaemon
-			}
 			return rt, nil
 		}
 		stoppedUpgradeable := false

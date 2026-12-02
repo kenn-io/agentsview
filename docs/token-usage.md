@@ -1384,8 +1384,8 @@ field.
 
 `--no-sync` skips source refresh. A source-backed daemon started by the query
 collects sessions in the background unless it replaces a persistent no-sync
-daemon. Archive-only daemons remain
-non-collecting.
+daemon or an older daemon whose record has no lifetime information.
+Archive-only daemons remain non-collecting.
 `--offline` reads the archive directly without starting a daemon, syncing
 sources, or fetching pricing. When daemon autostart is disabled, a direct
 online query still runs its incremental refresh before reading. Read-only

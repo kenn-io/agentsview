@@ -1443,9 +1443,11 @@ This keeps the full subagent rollup and the exit codes above; combine it with
 queries skip the sync request, so recent usage appears after the watcher or a
 separate sync indexes it, while PostgreSQL reads already use archived data. The
 local `--no-sync` path requires a compatible daemon and starts one that
-collects in the background if source sync is enabled. A lookup that replaces an
-older temporary `serve --background --no-sync` daemon also enables collection.
-A persistent daemon, such as foreground `serve --no-sync`, keeps its setting.
+collects in the background if source sync is enabled. A lookup that replaces a
+temporary `serve --background --no-sync` daemon also enables collection when
+its record identifies it as temporary. A persistent daemon, such as foreground
+`serve --no-sync`, or an older daemon without lifetime information keeps its
+setting.
 With `AGENTSVIEW_NO_DAEMON=1`, the lookup requires an existing compatible daemon.
 
 `session usage` uses a writable local daemon when one is running, or starts a

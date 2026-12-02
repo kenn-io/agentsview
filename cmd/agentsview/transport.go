@@ -291,7 +291,7 @@ func ensureTransportContext(
 		if allowReplacement && (intent == transportIntentRead ||
 			intent == transportIntentArchiveWrite) &&
 			(shouldReplaceDaemonRuntime(tr.Runtime, version) ||
-				(!autostartDisabled && shouldReplaceTemporaryNoSync(cfg, tr.Runtime))) {
+				(!autostartDisabled && shouldReplaceForLookup(cfg, tr.Runtime))) {
 			if autostartDisabled {
 				if intent == transportIntentRead {
 					return transport{}, errors.New(
@@ -457,8 +457,9 @@ func waitForBackgroundLaunchBeforeArchiveWrite(
 	return true, ctx.Err()
 }
 
-func shouldReplaceTemporaryNoSync(cfg *config.Config, rt *DaemonRuntime) bool {
-	return cfg.CollectOnNoSync && rt != nil && !rt.ReadOnly && !rt.Persistent && rt.NoSync && rt.Record.Version == version
+func shouldReplaceForLookup(cfg *config.Config, rt *DaemonRuntime) bool {
+	return shouldReplaceDaemonRuntime(rt, version) ||
+		(cfg.CollectOnNoSync && !rt.ReadOnly && rt.NoSync && rt.temporary() && rt.Record.Version == version)
 }
 
 func shouldReplaceDaemonRuntime(rt *DaemonRuntime, currentVersion string) bool {
