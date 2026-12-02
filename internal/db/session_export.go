@@ -873,7 +873,7 @@ ORDER BY last_activity_sort DESC, id ASC`
 		}
 		snapCount++
 		writeSessionExportFingerprintRow(snapHash, activitySort, activity, id)
-		if computePrefix && (activitySort > lastActivitySort || (activitySort == lastActivitySort && id <= lastID)) {
+		if prefHash != nil && (activitySort > lastActivitySort || (activitySort == lastActivitySort && id <= lastID)) {
 			prefCount++
 			writeSessionExportFingerprintRow(prefHash, activitySort, activity, id)
 		}

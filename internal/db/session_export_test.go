@@ -2610,17 +2610,36 @@ func TestSessionExportV7SinglePassFingerprintsMatchAndAvoidRescan(t *testing.T) 
 	require.NotEmpty(t, p2.NextCursor)
 	assert.Equal(t, 1, countFingerprintQueries(q2), "page 2 should run only one fingerprint scan")
 
-	// Independently verify page 2's encoded cursor digests against direct SQL queries.
+	// Independently compute page 2's expected snapshot and prefix digests from
+	// raw SQLite rows using the exact v7 wire encoding (`%.17f\x00activity\x00id\x00`)
+	// without reusing production hashing helpers.
 	c2, err := d.decodeSessionExportCursor(p2.NextCursor)
 	require.NoError(t, err)
-	where, args := buildSessionExportFilterForAlias(canonicalSessionExportFilter(SessionFilter{Project: "alpha"}), "sessions")
-	tx, err := d.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	wantSnapHash := sha256.New()
+	wantPrefHash := sha256.New()
+	wantSnapCount, wantPrefCount := 0, 0
+	rawRows, err := d.getReader().QueryContext(ctx, `
+		SELECT id, ended_at, julianday(ended_at) AS sort_val
+		FROM sessions
+		WHERE project = 'alpha' AND deleted_at IS NULL AND julianday(ended_at) <= ?
+		ORDER BY sort_val DESC, id ASC`, c2.WatermarkSort)
 	require.NoError(t, err)
-	defer func() { _ = tx.Rollback() }()
-	wantSnapCount, wantSnapDigest, err := d.sessionExportSnapshotFingerprint(ctx, tx, where, args, c2.WatermarkSort, nil)
-	require.NoError(t, err)
-	wantPrefCount, wantPrefDigest, err := d.sessionExportPrefixFingerprint(ctx, tx, where, args, c2.WatermarkSort, c2.LastActivitySort, c2.LastID)
-	require.NoError(t, err)
+	defer rawRows.Close()
+	for rawRows.Next() {
+		var id, act string
+		var sortVal float64
+		require.NoError(t, rawRows.Scan(&id, &act, &sortVal))
+		entry := fmt.Appendf(nil, "%.17f\x00%s\x00%s\x00", sortVal, act, id)
+		wantSnapHash.Write(entry)
+		wantSnapCount++
+		if wantPrefCount < 4 {
+			wantPrefHash.Write(entry)
+			wantPrefCount++
+		}
+	}
+	require.NoError(t, rawRows.Err())
+	wantSnapDigest := fmt.Sprintf("%x", wantSnapHash.Sum(nil))
+	wantPrefDigest := fmt.Sprintf("%x", wantPrefHash.Sum(nil))
 	assert.Equal(t, wantSnapCount, c2.SnapshotCount)
 	assert.Equal(t, wantSnapDigest, c2.SnapshotDigest)
 	assert.Equal(t, wantPrefCount, c2.PrefixCount)
