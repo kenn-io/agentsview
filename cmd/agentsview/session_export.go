@@ -59,7 +59,7 @@ func newSessionExportCommand() *cobra.Command {
 			for _, record := range records {
 				rt := daemonRuntimeFromRecord(record)
 				if rt.API <= daemonAPIVersion && rt.collectionOff() {
-					fmt.Fprintln(cmd.ErrOrStderr(), "Warning: "+apiclient.NotCollectingWarning)
+					fmt.Fprintln(cmd.ErrOrStderr(), apiclient.FormatArchiveWarning(apiclient.NotCollectingWarning))
 					break
 				}
 			}

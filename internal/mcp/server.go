@@ -151,7 +151,7 @@ func newServer(opts ServeOptions) *mcp.Server {
 			elapsed := time.Since(start)
 			if call, ok := result.(*mcp.CallToolResult); ok && call != nil {
 				for _, warning := range apiclient.ArchiveWarnings(ctx) {
-					call.Content = append(call.Content, &mcp.TextContent{Text: "Warning: " + warning})
+					call.Content = append(call.Content, &mcp.TextContent{Text: apiclient.FormatArchiveWarning(warning)})
 				}
 			}
 			if req, ok := request.(*mcp.CallToolRequest); ok {

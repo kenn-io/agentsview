@@ -31,7 +31,7 @@ func executeCLIWithLegacyFlagCompat(args []string, stdout, stderr io.Writer) err
 	cmd.SetArgs(normalized)
 	ctx, _ := apiclient.TrackArchiveFreshness(context.Background(), func(warning string) {
 		if warning == apiclient.NotCollectingWarning {
-			warning = "Warning: " + warning
+			warning = apiclient.FormatArchiveWarning(warning)
 		}
 		fmt.Fprintln(stderr, warning)
 	})

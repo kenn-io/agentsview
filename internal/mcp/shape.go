@@ -103,7 +103,7 @@ func responseSize(out any) int {
 func responseBudget(ctx context.Context) int {
 	budget := responseBudgetBytes
 	for _, warning := range apiclient.ArchiveWarnings(ctx) {
-		budget -= len("Warning: ") + len(warning)
+		budget -= len(apiclient.FormatArchiveWarning(warning))
 	}
 	return budget
 }

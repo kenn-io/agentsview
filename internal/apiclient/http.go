@@ -48,6 +48,11 @@ const (
 	NotCollectingWarning = "this AgentsView server isn't collecting new sessions; newer sessions may be missing from these results."
 )
 
+// FormatArchiveWarning prefixes a warning for display.
+func FormatArchiveWarning(warning string) string {
+	return "Warning: " + warning
+}
+
 type archiveFreshnessKey struct{}
 
 type archiveFreshness struct {
