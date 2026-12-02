@@ -563,6 +563,10 @@ func (s antigravitySourceSet) newSourceRef(ctx context.Context, src antigravityS
 	}
 	return SourceRef{
 		Provider:       AgentAntigravity,
+		ConfiguredRoot: src.Root,
+		ContentPaths: func(context.Context) ([]string, error) {
+			return antigravityIDECompanionPaths(src.Path), nil
+		},
 		Key:            src.Path,
 		DisplayPath:    src.Path,
 		FingerprintKey: src.Path,

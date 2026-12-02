@@ -591,7 +591,7 @@ func (s openCodeFormatSourceSet) discoverStorageEach(
 				return yield(s.newSourceRef(root, path, ""))
 			}
 			s.indexStorageSession(root, path)
-			source, ok := s.sourceRef(ctx, root, path, false)
+			source, ok := s.sourceRefFromStoragePath(root, path)
 			if !ok {
 				return nil
 			}
@@ -603,7 +603,6 @@ func (s openCodeFormatSourceSet) discoverStorageEach(
 					}
 				}
 			}
-			source.ProjectHint = openCodeSessionProject(path)
 			callbackErr = yield(source)
 			return callbackErr
 		})

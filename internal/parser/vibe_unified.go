@@ -185,6 +185,15 @@ func vibeUnifiedSessionDirFromRel(rel, root string) (string, bool) {
 // loadVibeUnifiedGeneration resolves the generation CURRENT names and reads
 // its manifest, which CURRENT pins by digest.
 func loadVibeUnifiedGeneration(sessionDir string) (vibeUnifiedGeneration, error) {
+	return loadVibeUnifiedGenerationChecked(sessionDir, nil)
+}
+
+var errVibeExcludedInput = errors.New("excluded Vibe input")
+
+func loadVibeUnifiedGenerationChecked(sessionDir string, matches func(string) bool) (vibeUnifiedGeneration, error) {
+	if matches != nil && matches(filepath.Join(sessionDir, "CURRENT")) {
+		return vibeUnifiedGeneration{}, errVibeExcludedInput
+	}
 	raw, err := os.ReadFile(filepath.Join(sessionDir, "CURRENT"))
 	if err != nil {
 		return vibeUnifiedGeneration{}, fmt.Errorf("reading Vibe unified CURRENT: %w", err)
@@ -206,6 +215,9 @@ func loadVibeUnifiedGeneration(sessionDir string) (vibeUnifiedGeneration, error)
 	gen := vibeUnifiedGeneration{
 		sessionDir: sessionDir,
 		dir:        filepath.Join(sessionDir, "generations", current.Generation),
+	}
+	if matches != nil && matches(filepath.Join(gen.dir, "manifest.json")) {
+		return vibeUnifiedGeneration{}, errVibeExcludedInput
 	}
 	raw, err = os.ReadFile(filepath.Join(gen.dir, "manifest.json"))
 	if err != nil {
@@ -841,7 +853,11 @@ func vibeUnifiedParentModel(sessionDir, parentID string) (string, error) {
 
 // vibeUnifiedParseInputs lists every file a parse of the session reads.
 func vibeUnifiedParseInputs(sessionDir string) ([]string, error) {
-	gen, err := loadVibeUnifiedGeneration(sessionDir)
+	return vibeUnifiedParseInputsChecked(sessionDir, nil)
+}
+
+func vibeUnifiedParseInputsChecked(sessionDir string, matches func(string) bool) ([]string, error) {
+	gen, err := loadVibeUnifiedGenerationChecked(sessionDir, matches)
 	if err != nil {
 		return nil, err
 	}
@@ -865,12 +881,18 @@ func vibeUnifiedParseInputs(sessionDir string) ([]string, error) {
 		paths = append(paths, journal)
 	}
 	var runtimeMeta vibeUnifiedRuntimeMetadata
+	if matches != nil && matches(filepath.Join(gen.dir, "runtime-state.json")) {
+		return nil, errVibeExcludedInput
+	}
 	if err := readVibeUnifiedDoc(gen.dir, "runtime-state.json", &runtimeMeta); err != nil {
 		return nil, err
 	}
 	if parentID := runtimeMeta.Identity.ParentSessionID; runtimeMeta.SessionMetadata.ActiveModel == "" && isSafeSinglePathComponent(parentID) {
 		parentDir := filepath.Join(filepath.Dir(sessionDir), parentID)
-		parent, err := loadVibeUnifiedGeneration(parentDir)
+		parent, err := loadVibeUnifiedGenerationChecked(parentDir, matches)
+		if errors.Is(err, errVibeExcludedInput) {
+			return nil, err
+		}
 		if errors.Is(err, errVibeUnsupportedVersion) {
 			return nil, err
 		}

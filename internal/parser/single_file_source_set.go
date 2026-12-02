@@ -60,6 +60,7 @@ type singleFileConfig struct {
 	parseFile             func(ctx context.Context, src singleFileSource, req ParseRequest) ([]ParseResult, []string, error)
 	contentPaths          func(path string) []string
 	contentPathsWithError func(context.Context, string) ([]string, error)
+	contentExcluded       func(context.Context, string, func(string) bool) (bool, error)
 	// alwaysComplete reports the result set as complete even when parseFile
 	// yields nothing, instead of emitting SkipNoSession. Providers whose parse
 	// drives session removal through exclusions (cowork) set this.
@@ -115,6 +116,10 @@ func WithFileContentPaths(fn func(string) []string) SingleFileOption {
 
 func WithFileContentPathsWithError(fn func(context.Context, string) ([]string, error)) SingleFileOption {
 	return func(c *singleFileConfig) { c.contentPathsWithError = fn }
+}
+
+func WithFileContentExcluded(fn func(context.Context, string, func(string) bool) (bool, error)) SingleFileOption {
+	return func(c *singleFileConfig) { c.contentExcluded = fn }
 }
 
 func WithFileParse(
@@ -397,14 +402,21 @@ func (s singleFileSourceSet) sourceRef(
 	if s.cfg.contentPathsWithError != nil {
 		companions = func(ctx context.Context) ([]string, error) { return s.cfg.contentPathsWithError(ctx, match.Path) }
 	}
+	var excluded func(context.Context, func(string) bool) (bool, error)
+	if s.cfg.contentExcluded != nil {
+		excluded = func(ctx context.Context, matches func(string) bool) (bool, error) {
+			return s.cfg.contentExcluded(ctx, match.Path, matches)
+		}
+	}
 	return SourceRef{
-		Provider:       s.agent,
-		ContentPaths:   companions,
-		Key:            match.Path,
-		DisplayPath:    match.Path,
-		FingerprintKey: match.Path,
-		ProjectHint:    match.ProjectHint,
-		Opaque:         match.toSource(root),
+		Provider:        s.agent,
+		ContentPaths:    companions,
+		ContentExcluded: excluded,
+		Key:             match.Path,
+		DisplayPath:     match.Path,
+		FingerprintKey:  match.Path,
+		ProjectHint:     match.ProjectHint,
+		Opaque:          match.toSource(root),
 	}
 }
 

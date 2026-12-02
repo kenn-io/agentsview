@@ -19,6 +19,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestTraeExcludedWorkspaceManifest(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "workspaceStorage", "workspace-a", traeStateDBName)
+	writeTraeDB(t, dbPath, traeFixtureValue(t), "")
+	manifest := windsurfWorkspaceManifestPath(dbPath)
+	writeSourceFile(t, manifest, "invalid JSON")
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == manifest })
+	provider, ok := NewProvider(AgentTrae, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(ctx)
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	paths, err := sources[0].ContentPaths(ctx)
+	require.NoError(t, err)
+	assert.Contains(t, paths, manifest)
+}
+
 func writeTraeDB(t *testing.T, path, value string, extraKey string) {
 	t.Helper()
 

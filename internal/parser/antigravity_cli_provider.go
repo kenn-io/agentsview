@@ -280,6 +280,9 @@ func antigravityRemoteRoot(remoteRoots map[string]bool, root string) bool {
 }
 
 func (s antigravityCLISourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
+	if hasSourcePathExclusion(ctx) {
+		return collectDiscoveredSources(ctx, s.DiscoverEach)
+	}
 	var sources []SourceRef
 	seen := make(map[string]struct{})
 	roots, expandErr := s.expandedRoots()
@@ -335,6 +338,26 @@ func (s antigravityCLISourceSet) discoverRootEach(
 	root string,
 	yield func(SourceRef) error,
 ) (rootIncomplete error, fatalErr error) {
+	history := filepath.Join(root, "history.jsonl")
+	if sourcePathExcluded(ctx, AgentAntigravityCLI, root, history) {
+		if _, err := os.Lstat(history); !os.IsNotExist(err) {
+			for _, subdir := range []string{"conversations", "implicit"} {
+				err := streamDirectoryEntries(ctx, filepath.Join(root, subdir), func(entry os.DirEntry) error {
+					id, ext, ok := antigravityCLIPathID(entry.Name())
+					if entry.IsDir() || !ok || (subdir == "implicit" && ext != ".pb") {
+						return nil
+					}
+					path := filepath.Join(root, subdir, entry.Name())
+					return yield(SourceRef{Provider: AgentAntigravityCLI, ConfiguredRoot: root, Key: id, DisplayPath: path,
+						ContentPaths: func(context.Context) ([]string, error) { return []string{history}, nil }})
+				})
+				if err != nil && !os.IsNotExist(err) {
+					return nil, err
+				}
+			}
+			return nil, nil
+		}
+	}
 	projects, err := newDiscoveryDiskMapForContext(ctx)
 	if err != nil {
 		return nil, err
@@ -627,6 +650,15 @@ func (s antigravityCLISourceSet) SourcesForChangedPath(
 		} else if req.WatchRoot != "" && !antigravityCLIWatchRootMatches(root, req.WatchRoot) {
 			continue
 		}
+		if antigravityCLIHistoryExcluded(ctx, sessionRoot) {
+			if _, ok := relUnder(sessionRoot, req.Path); !ok {
+				continue
+			}
+			if path, id, ok := antigravityCLISourcePathForEvent(sessionRoot, req.Path); ok {
+				return []SourceRef{antigravityCLIExcludedHistorySource(sessionRoot, path, id)}, nil
+			}
+			return nil, nil
+		}
 		if sources := s.sourcesForChangedPath(sessionRoot, req); len(sources) > 0 {
 			return sources, nil
 		}
@@ -657,6 +689,12 @@ func (s antigravityCLISourceSet) FindSource(
 			continue
 		}
 		for _, root := range roots {
+			if antigravityCLIHistoryExcluded(ctx, root) {
+				if id, ok := antigravityCLISessionIDForPath(root, path); ok {
+					return antigravityCLIExcludedHistorySource(root, path, id), true, nil
+				}
+				continue
+			}
 			if source, ok := s.storedSourceRef(
 				root, path, req.RawSessionID, req.RequireFreshSource,
 			); ok {
@@ -676,6 +714,9 @@ func (s antigravityCLISourceSet) FindSource(
 		if path == "" {
 			continue
 		}
+		if antigravityCLIHistoryExcluded(ctx, root) {
+			return antigravityCLIExcludedHistorySource(root, path, req.RawSessionID), true, nil
+		}
 		var project string
 		id := strings.TrimPrefix(req.RawSessionID, antigravityImplicitTag)
 		if projects[root] == nil {
@@ -687,6 +728,20 @@ func (s antigravityCLISourceSet) FindSource(
 		}
 	}
 	return notFound()
+}
+
+func antigravityCLIHistoryExcluded(ctx context.Context, root string) bool {
+	history := filepath.Join(root, "history.jsonl")
+	if !sourcePathExcluded(ctx, AgentAntigravityCLI, root, history) {
+		return false
+	}
+	_, err := os.Lstat(history)
+	return !os.IsNotExist(err)
+}
+
+func antigravityCLIExcludedHistorySource(root, path, id string) SourceRef {
+	return SourceRef{Provider: AgentAntigravityCLI, ConfiguredRoot: root, Key: id, DisplayPath: path,
+		ContentPaths: func(context.Context) ([]string, error) { return []string{filepath.Join(root, "history.jsonl")}, nil }}
 }
 
 func (s antigravityCLISourceSet) Fingerprint(
@@ -894,6 +949,10 @@ func (s antigravityCLISourceSet) newSourceRef(
 	}
 	return SourceRef{
 		Provider:       AgentAntigravityCLI,
+		ConfiguredRoot: root,
+		ContentPaths: func(context.Context) ([]string, error) {
+			return append(antigravityCLICompanionPaths(path), filepath.Join(root, "cache", "last_conversations.json")), nil
+		},
 		Key:            id,
 		DisplayPath:    path,
 		FingerprintKey: path,

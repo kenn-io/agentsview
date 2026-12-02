@@ -44,6 +44,9 @@ func zedDiscoverEach(
 		return nil
 	}
 	dbPath := containers[0]
+	if sourcePathExcluded(ctx, AgentZed, root, dbPath) {
+		return yield(multiSessionMatch{Path: dbPath, Container: dbPath})
+	}
 	conn, err := OpenZedDB(dbPath)
 	if err != nil {
 		return err

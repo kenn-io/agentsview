@@ -2266,6 +2266,25 @@ func TestOpenCodeExcludedMessageAndPart(t *testing.T) {
 	assert.True(t, excluded)
 }
 
+func TestOpenCodeDiscoveryChecksMessageOnce(t *testing.T) {
+	root := t.TempDir()
+	session := filepath.Join(root, "storage", "session", "project-a", "session-a.json")
+	message := filepath.Join(root, "storage", "message", "session-a", "message-a.json")
+	writeSourceFile(t, session, `{"id":"session-a","directory":"/project"}`)
+	writeSourceFile(t, message, `{"id":"message-a"}`)
+	checks := 0
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, candidate string) bool {
+		if candidate == message {
+			checks++
+		}
+		return false
+	})
+	set := newOpenCodeFormatSourceSet([]string{root}, openCodeProviderSpecForAgent(AgentOpenCode), nil)
+	err := set.DiscoverEach(ctx, func(SourceRef) error { return nil })
+	require.NoError(t, err)
+	assert.Equal(t, 1, checks)
+}
+
 func TestOpenCodeLookupRetainsContentPathError(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "storage", "session", "project-a", "session-a.json")

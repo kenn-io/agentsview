@@ -153,3 +153,51 @@ func TestSourceExcludedCorruptOpenCodeDatabase(t *testing.T) {
 	require.Len(t, messages, 1)
 	assert.Equal(t, archived[0].Content, messages[0].Content)
 }
+
+func TestSourceExcludedAntigravityContentLifecycle(t *testing.T) {
+	for _, agent := range []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI} {
+		t.Run(string(agent), func(t *testing.T) {
+			root := t.TempDir()
+			id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+			dbPath := filepath.Join(root, "conversations", id+".db")
+			require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
+			if agent == parser.AgentAntigravity {
+				copyAntigravityCLITestSchemaTemplate(t, dbPath)
+			} else {
+				createAntigravityCLIDisplayStepDB(t, dbPath, "prompt")
+			}
+			brain := testjsonl.WriteAntigravityBrainTranscript(t, root, id, `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"prompt"}`+"\n")
+			pattern := "transcript.jsonl"
+			if agent == parser.AgentAntigravityCLI {
+				pattern = "history.jsonl"
+				require.NoError(t, os.WriteFile(filepath.Join(root, pattern), []byte(`{"conversationId":"`+id+`","text":"prompt"}`+"\n"), 0o600))
+			}
+			database := dbtest.OpenTestDB(t)
+			config := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local", ExcludeSourcePatterns: []string{pattern}}
+			newEngine := func() *sync.Engine { e := sync.NewEngine(t.Context(), database, config); t.Cleanup(e.Close); return e }
+			excluded := newEngine()
+			stats := excluded.SyncAll(t.Context(), nil)
+			require.Zero(t, stats.Failed)
+			sessionID := string(agent) + ":" + id
+			session, err := database.GetSession(t.Context(), sessionID)
+			require.NoError(t, err)
+			assert.Nil(t, session)
+			config.ExcludeSourcePatterns = nil
+			allowed := newEngine()
+			allowed.SyncAll(t.Context(), nil)
+			before, err := database.GetAllMessages(t.Context(), sessionID)
+			require.NoError(t, err)
+			require.NotEmpty(t, before)
+			config.ExcludeSourcePatterns = []string{pattern}
+			excluded = newEngine()
+			require.NoError(t, excluded.SyncPathsContext(t.Context(), []string{brain}))
+			require.NoError(t, excluded.SyncSingleSessionContext(t.Context(), sessionID))
+			excluded.SyncAll(t.Context(), nil)
+			stats = excluded.ResyncAll(t.Context(), nil)
+			require.False(t, stats.Aborted, "%v", stats.Warnings)
+			after, err := database.GetAllMessages(t.Context(), sessionID)
+			require.NoError(t, err)
+			assert.Len(t, after, len(before))
+		})
+	}
+}

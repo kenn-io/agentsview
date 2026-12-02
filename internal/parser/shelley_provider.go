@@ -43,6 +43,9 @@ func shelleyDiscoverEach(
 	if dbPath == "" {
 		return nil
 	}
+	if sourcePathExcluded(ctx, AgentShelley, root, dbPath) {
+		return yield(multiSessionMatch{Path: dbPath, Container: dbPath})
+	}
 	conn, err := OpenShelleyDB(dbPath)
 	if err != nil {
 		return err

@@ -1,11 +1,13 @@
 package parser
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,6 +17,66 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
+
+func TestAntigravityExcludedContentSources(t *testing.T) {
+	for _, agent := range []AgentType{AgentAntigravity, AgentAntigravityCLI} {
+		t.Run(string(agent), func(t *testing.T) {
+			root := t.TempDir()
+			id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+			if agent == AgentAntigravity {
+				writeAntigravityIDEProviderFixture(t, root, id)
+			} else {
+				writeAntigravityCLIProviderFixture(t, root, id)
+			}
+			companion := antigravityBrainTranscriptPath(root, id)
+			if agent == AgentAntigravityCLI {
+				companion = filepath.Join(root, "history.jsonl")
+			}
+			writeSourceFile(t, companion, "private content")
+			ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == companion })
+			provider, ok := NewProvider(agent, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			sources, err := provider.Discover(ctx)
+			require.NoError(t, err)
+			require.NotEmpty(t, sources)
+			var found bool
+			for _, source := range sources {
+				if source.ContentPaths == nil {
+					continue
+				}
+				paths, err := source.ContentPaths(ctx)
+				require.NoError(t, err)
+				if slices.Contains(paths, companion) {
+					found = true
+				}
+			}
+			assert.True(t, found)
+		})
+	}
+}
+
+func TestExcludedSharedDatabaseDiscovery(t *testing.T) {
+	for _, tc := range []struct {
+		agent    AgentType
+		name     string
+		discover func(context.Context, string, func(multiSessionMatch) error) error
+	}{
+		{AgentZed, zedThreadsDBRelPath, zedDiscoverEach},
+		{AgentShelley, shelleyDBName, shelleyDiscoverEach},
+	} {
+		t.Run(string(tc.agent), func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, tc.name)
+			writeSourceFile(t, path, "invalid database")
+			ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, candidate string) bool { return candidate == path })
+			var matches []multiSessionMatch
+			err := tc.discover(ctx, root, func(match multiSessionMatch) error { matches = append(matches, match); return nil })
+			require.NoError(t, err)
+			require.Len(t, matches, 1)
+			assert.Equal(t, path, matches[0].Container)
+		})
+	}
+}
 
 func TestAntigravityProviderSourceMethods(t *testing.T) {
 	root := t.TempDir()

@@ -30,12 +30,23 @@ func newVibeProviderFactory(def AgentDef) ProviderFactory {
 					return vibeFindFile(root, rawID)
 				}),
 				WithFileFingerprint(vibeFingerprintSource),
-				WithFileContentPaths(func(path string) []string {
-					if vibeIsUnifiedAnchor(path) {
-						paths, _ := vibeUnifiedParseInputs(filepath.Dir(path))
-						return paths
+				WithFileContentExcluded(func(ctx context.Context, path string, matches func(string) bool) (bool, error) {
+					if !vibeIsUnifiedAnchor(path) {
+						return matches(vibeMetaPath(path)), nil
 					}
-					return []string{vibeMetaPath(path)}
+					paths, err := vibeUnifiedParseInputsChecked(filepath.Dir(path), matches)
+					if errors.Is(err, errVibeExcludedInput) {
+						return true, nil
+					}
+					if err != nil {
+						return false, err
+					}
+					for _, candidate := range paths {
+						if matches(candidate) {
+							return true, nil
+						}
+					}
+					return false, ctx.Err()
 				}),
 				WithFileParse(vibeParseFile),
 			)}
