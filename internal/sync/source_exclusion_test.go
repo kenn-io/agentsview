@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -245,6 +246,76 @@ func TestProcessFileChecksUnchangedProviderSourceOnce(t *testing.T) {
 	result := engine.processFile(t.Context(), parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path, ProviderSource: &sources[0], ProviderProcess: true})
 	require.NoError(t, result.err)
 	assert.Equal(t, 1, checks)
+}
+
+func TestSourceExclusionClaudeUnreferencedSidecar(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	path := filepath.Join(project, "session-a.jsonl")
+	sidecar := filepath.Join(project, "session-a", "tool-results", "scratch.txt")
+	require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o755))
+	require.NoError(t, os.WriteFile(sidecar, []byte("unreferenced"), 0o600))
+	content := testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "hello").AddClaudeAssistant("2024-01-01T00:00:01Z", "done").String()
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"scratch.txt"}})
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(t.Context(), nil)
+	require.Zero(t, stats.Failed)
+	session, err := database.GetSession(t.Context(), "session-a")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+}
+
+func TestSourceExclusionClaudeMappedSidecar(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	path := filepath.Join(project, "session-a.jsonl")
+	sidecar := filepath.Join(project, "session-a", "tool-results", "result.txt")
+	require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o755))
+	require.NoError(t, os.WriteFile(sidecar, []byte("saved output"), 0o600))
+	remote := "/remote/tool-results/result.txt"
+	content := `{"type":"user","sessionId":"session-a","timestamp":"2024-01-01T00:00:00Z","uuid":"u1","message":{"content":[{"type":"tool_result","content":"preview"}]},"toolUseResult":{"persistedOutputPath":"` + remote + `"}}` + "\n"
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"result.txt"}, StoredPathResolver: func(path string) (string, bool) {
+		return sidecar, path == "local:"+remote
+	}})
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(t.Context(), nil)
+	require.Zero(t, stats.Failed)
+	session, err := database.GetSession(t.Context(), "session-a")
+	require.NoError(t, err)
+	assert.Nil(t, session)
+}
+
+func TestSourceExclusionCodeBuddyCatalog(t *testing.T) {
+	home := t.TempDir()
+	catalog, err := sql.Open("sqlite3", filepath.Join(home, "codebuddy.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = catalog.Close() })
+	_, err = catalog.ExecContext(t.Context(), `CREATE TABLE conversations (id TEXT PRIMARY KEY, title TEXT, custom_title TEXT, runtime_session_id TEXT); INSERT INTO conversations VALUES ('conversation', 'private catalog title', NULL, 'run-a')`)
+	require.NoError(t, err)
+	path := filepath.Join(home, "projects", "project", "run-a.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(`{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"sessionId":"run-a","content":"Hello"}`+"\n"), 0o600))
+	database := openTestDB(t)
+	config := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodeBuddy: {home}}, Machine: "local", ExcludeSourcePatterns: []string{"codebuddy.db"}}
+	engine := NewEngine(t.Context(), database, config)
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+	session, err := database.GetSession(t.Context(), "codebuddy:run-a")
+	require.NoError(t, err)
+	assert.Nil(t, session)
+	config.ExcludeSourcePatterns = nil
+	allowed := NewEngine(t.Context(), database, config)
+	t.Cleanup(allowed.Close)
+	allowed.SyncAll(t.Context(), nil)
+	session, err = database.GetSession(t.Context(), "codebuddy:run-a")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	require.NotNil(t, session.DisplayName)
+	assert.Equal(t, "private catalog title", *session.DisplayName)
 }
 
 func TestSourceExcludedClaudeLayoutSidecar(t *testing.T) {

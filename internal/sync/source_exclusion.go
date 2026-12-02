@@ -200,6 +200,25 @@ func (e *Engine) checkSourceExcludedContent(ctx context.Context, file parser.Dis
 		return false, nil
 	}
 	_, root := e.sourceExclusionPathRoot(file)
+	if e.storedPathResolver != nil {
+		machine := file.Machine
+		if file.ProviderSource.ConfiguredRoot != "" {
+			if configured, ok := e.configuredMachineForPath(file.Agent, file.ProviderSource.ConfiguredRoot); ok {
+				machine = configured
+			}
+		} else if machine == "" {
+			machine = e.machineForProviderSource(file.Agent, *file.ProviderSource, file.Path)
+		}
+		if machine == "" {
+			machine = e.machine
+		}
+		ctx = parser.WithExcludedContentPathResolver(ctx, func(path string) (string, bool) {
+			if local, ok := e.storedPathResolver(path); ok {
+				return local, true
+			}
+			return e.storedPathResolver(machine + ":" + path)
+		})
+	}
 	return file.ProviderSource.ContentExcluded(ctx, func(companion string) bool {
 		return e.sourceCompanionMatches(companion, root)
 	})

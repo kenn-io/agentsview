@@ -2023,3 +2023,18 @@ func TestClaudeProviderParseReadsSavedToolResultOnce(t *testing.T) {
 	assert.Equal(t, len(payload), messages[2].ToolResults[0].ContentLength)
 	assert.Less(t, allocated, uint64(len(payload))*3/2)
 }
+
+func TestClaudeReferencedSidecarExcludedResolvesStoredPath(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "session.jsonl")
+	sidecar := filepath.Join(root, "session", "tool-results", "result.txt")
+	writeSourceFile(t, sidecar, "saved output")
+	remote := "/remote/tool-results/result.txt"
+	writeSourceFile(t, path, `{"message":{"content":[{"type":"tool_result","content":"preview"}]},"toolUseResult":{"persistedOutputPath":`+mustJSONString(t, remote)+`}}`+"\n")
+	ctx := WithExcludedContentPathResolver(t.Context(), func(path string) (string, bool) {
+		return sidecar, path == remote
+	})
+	excluded, err := claudeReferencedSidecarExcluded(ctx, path, func(path string) bool { return path == sidecar })
+	require.NoError(t, err)
+	assert.True(t, excluded)
+}

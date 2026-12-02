@@ -985,11 +985,17 @@ func (s claudeSourceSet) sourceRefFromPath(root, path string) (SourceRef, bool) 
 				if meta, ok := ClaudeSubagentMetaPath(transcript); ok {
 					content = append(content, meta)
 				}
-				sidecars, err := claudeLayoutSidecarFiles(ctx, transcript)
-				if err != nil {
-					return nil, err
+				if s.spec.agent != AgentClaude {
+					sidecars, err := claudeLayoutSidecarFiles(ctx, transcript)
+					if err != nil {
+						return nil, err
+					}
+					content = append(content, sidecars...)
 				}
-				content = append(content, sidecars...)
+			}
+			if s.spec.agent == AgentCodeBuddy && filepath.Base(root) == "projects" && claudeSourceIsProjectLevel(SourceRef{Opaque: claudeSource{Root: root, Path: path}}, path) {
+				catalog := filepath.Join(filepath.Dir(root), codebuddyCatalogDBName)
+				content = append(content, SQLiteDBJournalPaths(catalog)...)
 			}
 			return content, nil
 		},
@@ -1002,9 +1008,26 @@ func (s claudeSourceSet) sourceRefFromPath(root, path string) (SourceRef, bool) 
 			Path: path,
 		},
 	}
-	if s.spec.agent == AgentClaude && claudeSourceIsProjectLevel(source, path) {
+	if s.spec.agent == AgentClaude {
 		source.ContentExcluded = func(ctx context.Context, matches func(string) bool) (bool, error) {
-			return claudeLineageExcluded(ctx, path, matches)
+			if claudeSourceIsProjectLevel(source, path) {
+				excluded, err := claudeLineageExcluded(ctx, path, matches)
+				if excluded || err != nil {
+					return excluded, err
+				}
+			}
+			transcripts, err := claudeSubagentSiblingTranscriptsContext(ctx, path)
+			if err != nil {
+				return false, err
+			}
+			transcripts = append(transcripts, path)
+			for _, transcript := range transcripts {
+				excluded, err := claudeReferencedSidecarExcluded(ctx, transcript, matches)
+				if excluded || err != nil {
+					return excluded, err
+				}
+			}
+			return false, nil
 		}
 	}
 	return source, true
@@ -1155,4 +1178,48 @@ func claudeProviderCapabilities() Capabilities {
 			Snapshot: RawCaptureSnapshotNone,
 		},
 	}
+}
+
+// claudeReferencedSidecarExcluded reads a transcript only when a sidecar could match.
+func claudeReferencedSidecarExcluded(ctx context.Context, path string, matches func(string) bool) (bool, error) {
+	sidecars, err := claudeLayoutSidecarFiles(ctx, path)
+	if err != nil {
+		return false, err
+	}
+	if !slices.ContainsFunc(sidecars, matches) {
+		return false, nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	reader := newLineReaderContext(ctx, f, maxLineSize)
+	defer releaseLineReader(reader)
+	outputs := newClaudeSavedOutputs()
+	matched := false
+	check := func(ctx context.Context, sessionPath, resultPath string) (string, bool, error) {
+		if filepath.IsAbs(resultPath) {
+			for _, dir := range claudeToolResultDirs(sessionPath) {
+				if pathWithinDir(filepath.Clean(resultPath), dir) && matches(resultPath) {
+					matched = true
+					break
+				}
+			}
+		}
+		return "", false, ctx.Err()
+	}
+	for {
+		line, ok := reader.nextBytes()
+		if !ok {
+			break
+		}
+		if _, err := resolveClaudePersistedToolResultsWithReader(ctx, path, string(line), excludedContentPathResolver(ctx), outputs, check); err != nil {
+			return false, err
+		}
+		if matched {
+			return true, nil
+		}
+	}
+	return false, reader.Err()
 }
