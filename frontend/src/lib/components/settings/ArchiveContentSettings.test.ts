@@ -129,7 +129,7 @@ describe("ArchiveContentSettings", () => {
     const { container } = render(ArchiveContentSettings);
     expect(container.querySelector("code")).toBeNull();
     expect(container.querySelector(".setting-hint")?.textContent).toContain(
-      "use Move to files below",
+      "On a local archive this window can write to, Move to files",
     );
   });
 

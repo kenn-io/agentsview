@@ -2416,7 +2416,7 @@
   "settings_tool_result_images_keep": "Keep",
   "settings_tool_result_images_drop": "Drop",
   "settings_tool_result_images_offload": "Offload",
-  "settings_tool_result_images_hint": "Saved results keep the image setting they had when saved. Switching back to Keep won't restore images already removed. To move stored images to separate files, use Move to files below.",
+  "settings_tool_result_images_hint": "Saved results keep the image setting they had when saved. Switching back to Keep won't restore images already removed. On a local archive this window can write to, Move to files puts stored images in separate files.",
   "settings_tool_result_images_restart_notice": "New sessions use this setting after AgentsView restarts.",
   "settings_tool_images_title": "Tool-result images",
   "settings_tool_images_description": "Inline images stored inside tool results.",

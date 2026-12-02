@@ -2317,7 +2317,7 @@
   "settings_tool_result_images_keep": "保留",
   "settings_tool_result_images_drop": "捨棄",
   "settings_tool_result_images_offload": "另存圖片",
-  "settings_tool_result_images_hint": "已儲存的結果維持寫入時的政策，改回「保留」也無法還原已刪除的資料。如需將已儲存的圖像移到個別檔案，請使用下方的「移到檔案」。",
+  "settings_tool_result_images_hint": "已儲存的結果維持寫入時的政策，改回「保留」也無法還原已刪除的資料。在此視窗可寫入的本機封存中，可使用「移到檔案」將已儲存的圖像移到個別檔案。",
   "settings_tool_result_images_restart_notice": "重新啟動 AgentsView 後，新的對話將使用此設定。",
   "settings_tool_images_title": "工具結果圖像",
   "settings_tool_images_description": "儲存在工具結果中的內嵌圖像。",

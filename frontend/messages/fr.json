@@ -2417,7 +2417,7 @@
   "settings_tool_result_images_keep": "Conserver",
   "settings_tool_result_images_drop": "Supprimer",
   "settings_tool_result_images_offload": "Stocker séparément",
-  "settings_tool_result_images_hint": "Les résultats déjà stockés gardent la règle appliquée lors de leur écriture, et revenir à Conserver ne restaure pas les données déjà supprimées. Pour déplacer les images stockées vers des fichiers séparés, utilisez Déplacer vers des fichiers ci-dessous.",
+  "settings_tool_result_images_hint": "Les résultats déjà stockés gardent la règle appliquée lors de leur écriture, et revenir à Conserver ne restaure pas les données déjà supprimées. Sur une archive locale que cette fenêtre peut modifier, Déplacer vers des fichiers place les images stockées dans des fichiers séparés.",
   "settings_tool_result_images_restart_notice": "Les nouvelles sessions utilisent ce paramètre après le redémarrage d'AgentsView.",
   "settings_tool_images_title": "Images des résultats d'outils",
   "settings_tool_images_description": "Images intégrées stockées dans les résultats d'outils.",

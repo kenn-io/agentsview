@@ -2317,7 +2317,7 @@
   "settings_tool_result_images_keep": "保留",
   "settings_tool_result_images_drop": "丢弃",
   "settings_tool_result_images_offload": "单独存储",
-  "settings_tool_result_images_hint": "已存储的结果保持写入时的策略，改回「保留」也无法恢复已删除的数据。如需将已存储的图像移到单独的文件，请使用下方的「移到文件」。",
+  "settings_tool_result_images_hint": "已存储的结果保持写入时的策略，改回「保留」也无法恢复已删除的数据。在此窗口可写入的本地存档中，可使用「移到文件」将已存储的图像移到单独的文件。",
   "settings_tool_result_images_restart_notice": "重启 AgentsView 后，新会话将使用此设置。",
   "settings_tool_images_title": "工具结果图像",
   "settings_tool_images_description": "存储在工具结果中的内联图像。",

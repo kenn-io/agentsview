@@ -857,6 +857,62 @@ describe("ToolImageCleanup", () => {
     vi.useRealTimers();
   });
 
+  it("moving or removing clears the previous compact result and error", async () => {
+    vi.useFakeTimers();
+    dataService.postApiV1DataMigrateImagesPreview.mockResolvedValue(reportWithPayloads());
+    dataService.postApiV1DataMigrateImages.mockResolvedValue(reportWithPayloads());
+    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());
+    dataService.postApiV1DataStripImages.mockResolvedValue(reportWithPayloads());
+    dataService.postApiV1DataCompact
+      .mockResolvedValueOnce({ reclaimed_bytes: 80 * 1024 * 1024 })
+      .mockRejectedValueOnce(new ApiError(500, "compact: no space left on device"));
+
+    const component = mount(ToolImageCleanup, { target: document.body });
+    await settle();
+    selectMode("Move to files");
+    await settle();
+    clickPreview();
+    await settle();
+    findButton("Move images")!.click();
+    await settle();
+    findButton("Compact archive")!.click();
+    await settle();
+    expect(document.body.querySelector("[role=status]")?.textContent?.trim()).toBe(
+      "Reclaimed 80 MB.",
+    );
+
+    // Removing from another project starts a new rewrite; the old reclaimed
+    // size must not read as if it covers it.
+    selectMode("Remove");
+    await settle();
+    clickPreview();
+    await settle();
+    findButton("Remove image payloads")!.click();
+    await settle();
+    findButton("Remove", dialog())!.click();
+    await settle();
+    expect(document.body.querySelector(".applied-text")).not.toBeNull();
+    expect(document.body.textContent).not.toContain("Reclaimed");
+
+    findButton("Compact archive")!.click();
+    await settle();
+    expect(document.body.querySelector("[role=alert]")?.textContent).toContain(
+      "no space left on device",
+    );
+
+    selectMode("Move to files");
+    await settle();
+    clickPreview();
+    await settle();
+    findButton("Move images")!.click();
+    await settle();
+    expect(document.body.querySelector("[role=alert]")).toBeNull();
+    expect(document.body.querySelector("[role=status]")).toBeNull();
+
+    unmount(component);
+    vi.useRealTimers();
+  });
+
   it.each([
     ["read-only", () => (mockSettings.readOnly = true)],
     ["remote", () => remoteConnection.mockReturnValue(true)],

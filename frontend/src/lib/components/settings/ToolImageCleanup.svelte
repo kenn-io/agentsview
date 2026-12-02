@@ -163,6 +163,11 @@
     phase = "applying";
     errorText = "";
     mayHavePartiallyApplied = false;
+    // Moving or removing images changes the archive's contents, so an earlier
+    // compact result or error no longer describes the current archive.
+    compactPhase = "idle";
+    compacted = null;
+    compactError = "";
     try {
       const report =
         applyMode === "move"

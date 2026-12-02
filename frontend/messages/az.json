@@ -2405,7 +2405,7 @@
   "settings_tool_result_images_keep": "Saxla",
   "settings_tool_result_images_drop": "Sil",
   "settings_tool_result_images_offload": "Ayrıca saxla",
-  "settings_tool_result_images_hint": "Saxlanılmış nəticələr yazıldıqları vaxt qüvvədə olan qaydanı saxlayır və yenidən Saxla seçiminə keçmək artıq silinmiş məlumat yüklərini bərpa etmir. Saxlanılmış şəkilləri ayrıca fayllara köçürmək üçün aşağıdakı Fayllara köçür seçimindən istifadə edin.",
+  "settings_tool_result_images_hint": "Saxlanılmış nəticələr yazıldıqları vaxt qüvvədə olan qaydanı saxlayır və yenidən Saxla seçiminə keçmək artıq silinmiş məlumat yüklərini bərpa etmir. Bu pəncərənin yaza biləcəyi yerli arxivdə Fayllara köçür saxlanılmış şəkilləri ayrıca fayllara köçürür.",
   "settings_tool_result_images_restart_notice": "Yeni sessiyalar bu ayardan AgentsView yenidən başladıqdan sonra istifadə edir.",
   "settings_tool_images_title": "Alət nəticələrindəki şəkillər",
   "settings_tool_images_description": "Alət nəticələrinin daxilində saxlanılmış şəkillər.",

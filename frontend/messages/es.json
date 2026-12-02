@@ -2420,7 +2420,7 @@
   "settings_tool_result_images_keep": "Conservar",
   "settings_tool_result_images_drop": "Descartar",
   "settings_tool_result_images_offload": "Almacenar aparte",
-  "settings_tool_result_images_hint": "Los resultados almacenados conservan la política con la que se escribieron, y volver a Conservar no puede restaurar las cargas útiles ya quitadas. Para mover las imágenes almacenadas a archivos aparte, usa Mover a archivos más abajo.",
+  "settings_tool_result_images_hint": "Los resultados almacenados conservan la política con la que se escribieron, y volver a Conservar no puede restaurar las cargas útiles ya quitadas. En un archivo local en el que esta ventana pueda escribir, Mover a archivos pasa las imágenes almacenadas a archivos aparte.",
   "settings_tool_result_images_restart_notice": "Las sesiones nuevas usan este ajuste después de reiniciar AgentsView.",
   "settings_tool_images_title": "Imágenes de resultados de herramienta",
   "settings_tool_images_description": "Imágenes incrustadas almacenadas dentro de los resultados de herramienta.",
