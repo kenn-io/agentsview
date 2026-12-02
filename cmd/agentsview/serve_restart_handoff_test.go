@@ -438,10 +438,6 @@ func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
 			startRestartFixture(t, dataDir, "background", "--no-sync")
 			old := waitForRestartRuntime(t, dataDir)
 			require.True(t, old.temporary())
-			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			require.NoError(t, err)
-			port := listener.Addr().(*net.TCPAddr).Port
-			require.NoError(t, listener.Close())
 			if older {
 				record := old.Record
 				record.Version = "1.0.0"
@@ -450,7 +446,7 @@ func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 			t.Cleanup(cancel)
-			cmd := exec.CommandContext(ctx, os.Args[0], "serve", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port), "--no-browser", "--no-update-check")
+			cmd := exec.CommandContext(ctx, os.Args[0], "serve", "--host=127.0.0.1", "--port=0", "--base-path=/replacement", "--no-browser", "--no-update-check")
 			var output bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &output, &output
 			require.NoError(t, cmd.Start())
@@ -488,9 +484,11 @@ func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
 			assert.False(t, daemon.RuntimeProcessAlive(old.Record))
 			assert.True(t, current.Persistent)
 			assert.False(t, current.NoSync)
-			assert.Equal(t, port, current.Port)
+			require.NotNil(t, current.ExplicitPort)
+			assert.Zero(t, *current.ExplicitPort)
+			assert.Equal(t, "/replacement", current.BasePath)
 			writeRestartSession(t, cfg, "replacement-session")
-			base := fmt.Sprintf("http://127.0.0.1:%d", current.Port)
+			base := fmt.Sprintf("http://127.0.0.1:%d/replacement", current.Port)
 			require.Eventually(t, func() bool {
 				resp, err := restartTestRequest(t, http.MethodGet, base+"/api/v1/sessions", "", "")
 				if err != nil {

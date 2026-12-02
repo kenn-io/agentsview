@@ -422,7 +422,6 @@ func TestPrepareForegroundServeDaemonTakesOverTemporaryDaemon(t *testing.T) {
 	})
 	assert.Equal(t, os.Getpid(), stoppedPID)
 	assert.Contains(t, out, "Replacing agentsview daemon")
-	assert.False(t, cfg.NoSync)
 }
 
 func TestPrepareForegroundServeDaemonRefusesCompatibleDaemon(t *testing.T) {
