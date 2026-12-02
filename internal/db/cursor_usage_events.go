@@ -245,10 +245,7 @@ func CursorUsageFingerprint(key string) string {
 
 // CursorUsageMirrorKey identifies the same conversation across archives.
 func CursorUsageMirrorKey(ev CursorUsageEvent) string {
-	if ev.ConversationID != "" {
-		return CursorUsageFingerprint(ev.DedupKey) + ":" + ev.ConversationID
-	}
-	return ev.DedupKey
+	return CursorUsageFingerprint(ev.DedupKey) + ":" + ev.ConversationID
 }
 
 // CursorUsageMirrorPredicate drops legacy rows when a conversation is known.
