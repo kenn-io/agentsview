@@ -26,7 +26,7 @@ type hostedFixture struct {
 	schema, role, tenant, dsn string
 }
 
-func newHostedFixture(t *testing.T, tenant string) hostedFixture {
+func newHostedFixture(t *testing.T, tenant string, beforeAdoption ...func(*sql.DB)) hostedFixture {
 	t.Helper()
 	// The first fixture in a test's database uses the copy of the tenant's
 	// template; later ones, such as one per subtest, get a new schema.
@@ -41,6 +41,12 @@ func newHostedFixture(t *testing.T, tenant string) hostedFixture {
 	admin, err := Open(t.Context(), pgURL, schema, false)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, admin.Close()) })
+	if len(beforeAdoption) > 0 {
+		require.NoError(t, EnsureSchema(t.Context(), admin, schema))
+	}
+	for _, seed := range beforeAdoption {
+		seed(admin)
+	}
 	if !fresh {
 		require.NoError(t, EnsureHostedTenant(t.Context(), admin, schema, tenant))
 	}
