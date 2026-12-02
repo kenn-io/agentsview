@@ -6152,7 +6152,6 @@ func TestSettingsRollbackPreservesExistingUnsupportedS3(t *testing.T) {
 }
 
 func TestSettingsRejectsUnavailableNewScanFolder(t *testing.T) {
-	t.Parallel()
 	existing := filepath.Join(t.TempDir(), "old-missing")
 	te := setupWithServerOpts(t, nil, func(cfg *config.Config) {
 		require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": map[parser.AgentType][]string{parser.AgentGemini: {existing}}}))
