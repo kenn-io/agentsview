@@ -377,19 +377,27 @@ func (s *Server) applyIngestionSettings(
 	s.activeDisabledAgents = append(
 		[]parser.AgentType(nil), reloaded.DisabledAgents...,
 	)
-	s.mu.Unlock()
-	if onDemand != nil && !dirsChanged {
-		// A manual sync can hold the engine. Apply the latest settings in the background.
+	if onDemand != nil && !dirsChanged && !s.onDemandStopping {
+		if s.onDemandUpdateCtx == nil {
+			// Saved settings outlive the request and stop with the server.
+			s.onDemandUpdateCtx, s.stopOnDemandUpdates = context.WithCancel(context.Background())
+		}
+		updateCtx := s.onDemandUpdateCtx
+		s.onDemandUpdates.Add(1)
 		go func() {
-			s.onDemandReconfigureMu.Lock()
+			defer s.onDemandUpdates.Done()
+			if lockctx.Lock(updateCtx, &s.onDemandReconfigureMu) != nil {
+				return
+			}
 			defer s.onDemandReconfigureMu.Unlock()
 			cfg := s.ingestionConfig()
-			_ = onDemand.ReconfigureSources(context.WithoutCancel(ctx), syncpkg.SourceConfig{
+			_ = onDemand.ReconfigureSources(updateCtx, syncpkg.SourceConfig{
 				AgentDirs: cfg.AgentDirs, SourceMachines: cfg.SourceMachines,
 				ProviderMetadata: cfg.ProviderMetadata, DisabledAgents: cfg.DisabledAgents,
 			})
 		}()
 	}
+	s.mu.Unlock()
 	return nil
 }
 

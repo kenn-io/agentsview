@@ -91,6 +91,38 @@ func TestProviderSettingsReconfigureOnDemandEngine(t *testing.T) {
 		"manual syncs use the saved provider selection")
 }
 
+func TestProviderUpdateOutlivesRequestAndStopsAtShutdown(t *testing.T) {
+	root := t.TempDir()
+	engine := syncpkg.NewEngine(t.Context(), dbtest.OpenTestDB(t), syncpkg.EngineConfig{DisabledAgents: []parser.AgentType{parser.AgentGemini}})
+	s := &Server{onDemandEngine: engine, ingestionReloader: func(context.Context, bool) (config.Config, error) {
+		return config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}, nil
+	}}
+	s.onDemandReconfigureMu.Lock()
+	release := sync.OnceFunc(s.onDemandReconfigureMu.Unlock)
+	t.Cleanup(release)
+	ctx, cancel := context.WithCancel(t.Context())
+	require.NoError(t, s.applyIngestionSettings(ctx, map[string]any{"disabled_agents": []parser.AgentType{}}))
+	cancel()
+	release()
+	require.Eventually(t, func() bool {
+		return slices.Equal(engine.ReconciliationRootsForAgent(string(parser.AgentGemini)), []string{root})
+	}, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, s.Shutdown(t.Context()))
+}
+
+func TestProviderUpdateStopsWhenServerShutsDown(t *testing.T) {
+	engine := syncpkg.NewEngine(t.Context(), dbtest.OpenTestDB(t), syncpkg.EngineConfig{})
+	s := &Server{onDemandEngine: engine, ingestionReloader: func(context.Context, bool) (config.Config, error) {
+		return config.Config{}, nil
+	}}
+	s.onDemandReconfigureMu.Lock()
+	release := sync.OnceFunc(s.onDemandReconfigureMu.Unlock)
+	t.Cleanup(release)
+	require.NoError(t, s.applyIngestionSettings(t.Context(), map[string]any{"disabled_agents": []parser.AgentType{}}))
+	require.NoError(t, s.Shutdown(t.Context()))
+	release()
+}
+
 func TestScanFolderReloadDuringFirstManualSync(t *testing.T) {
 	oldRoot, newRoot := t.TempDir(), t.TempDir()
 	database := dbtest.OpenTestDB(t)
