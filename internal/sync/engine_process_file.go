@@ -685,14 +685,18 @@ func (e *Engine) processProviderFile(
 			),
 		}, failurecache.Identity{Missing: true}, e.sourcePathMissing(file)), true
 	}
-	resolvedFile := file
-	resolvedFile.ProviderSource = &source
-	excluded, err := e.checkSourceExcluded(ctx, resolvedFile)
-	if err != nil {
-		return processResult{err: err}, true
-	}
-	if excluded {
-		return processResult{skip: true, suppressPresenceSweep: true, sourceExcluded: true}, true
+	if file.ProviderSource == nil || file.ProviderSource.Provider != source.Provider ||
+		file.ProviderSource.Key != source.Key || file.ProviderSource.DisplayPath != source.DisplayPath ||
+		file.ProviderSource.FingerprintKey != source.FingerprintKey || file.ProviderSource.ConfiguredRoot != source.ConfiguredRoot {
+		resolvedFile := file
+		resolvedFile.ProviderSource = &source
+		excluded, err := e.checkSourceExcluded(ctx, resolvedFile)
+		if err != nil {
+			return processResult{err: err}, true
+		}
+		if excluded {
+			return processResult{skip: true, suppressPresenceSweep: true, sourceExcluded: true}, true
+		}
 	}
 	if source.ConfiguredRoot != "" {
 		if sourceMachine, ok := e.configuredMachineForPath(

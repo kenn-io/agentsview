@@ -55,6 +55,43 @@ func TestAntigravityExcludedContentSources(t *testing.T) {
 	}
 }
 
+func TestAntigravityExcludedSharedInputs(t *testing.T) {
+	for _, tc := range []struct {
+		agent AgentType
+		input string
+	}{
+		{AgentAntigravity, AntigravitySummariesDBName},
+		{AgentAntigravity, AntigravitySummariesDBName + "-wal"},
+		{AgentAntigravityCLI, AntigravitySummariesDBName},
+		{AgentAntigravityCLI, AntigravitySummariesDBName + "-wal"},
+		{AgentAntigravityCLI, filepath.Join("cache", "last_conversations.json")},
+	} {
+		t.Run(string(tc.agent)+"/"+tc.input, func(t *testing.T) {
+			root := t.TempDir()
+			id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+			if tc.agent == AgentAntigravity {
+				writeAntigravityIDEProviderFixture(t, root, id)
+			} else {
+				writeAntigravityCLIProviderFixture(t, root, id)
+			}
+			path := filepath.Join(root, tc.input)
+			writeSourceFile(t, path, "invalid content")
+			ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, candidate string) bool { return candidate == path })
+			provider, ok := NewProvider(tc.agent, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			sources, err := provider.Discover(ctx)
+			require.NoError(t, err)
+			require.NotEmpty(t, sources)
+			for _, source := range sources {
+				paths, err := source.ContentPaths(ctx)
+				require.NoError(t, err)
+				assert.Contains(t, paths, path)
+				assert.Empty(t, source.ProjectHint)
+			}
+		})
+	}
+}
+
 func TestExcludedSharedDatabaseDiscovery(t *testing.T) {
 	for _, tc := range []struct {
 		agent    AgentType

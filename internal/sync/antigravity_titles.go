@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -51,6 +52,12 @@ func (e *Engine) classifyAntigravitySummariesPath(
 		}
 	}
 	if !owned {
+		return nil, nil, nil, nil
+	}
+	if e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: agent, Path: store}) {
+		return nil, nil, nil, nil
+	}
+	if _, err := os.Lstat(store + "-wal"); !os.IsNotExist(err) && e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: agent, Path: store + "-wal"}) {
 		return nil, nil, nil, nil
 	}
 	parser.InvalidateAntigravitySummaries(storeRoot)

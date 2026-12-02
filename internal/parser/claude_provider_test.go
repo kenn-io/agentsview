@@ -19,6 +19,21 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
+func TestClaudeSubagentContentPathsIncludeContinuationMetadata(t *testing.T) {
+	root := t.TempDir()
+	first := filepath.Join(root, "project", "parent-a", "subagents", "agent-child.jsonl")
+	second := filepath.Join(root, "project", "parent-b", "subagents", "agent-child.jsonl")
+	writeSourceFile(t, first, "{}\n")
+	writeSourceFile(t, second, "{}\n")
+	set := newClaudeSourceSet([]string{root})
+	source, ok := set.sourceRefFromPath(root, first)
+	require.True(t, ok)
+	paths, err := source.ContentPaths(t.Context())
+	require.NoError(t, err)
+	assert.Contains(t, paths, strings.TrimSuffix(first, ".jsonl")+".meta.json")
+	assert.Contains(t, paths, strings.TrimSuffix(second, ".jsonl")+".meta.json")
+}
+
 func TestClaudeProviderScopedDiscoveryBoundsTraversal(t *testing.T) {
 	base := filepath.Clean(t.TempDir())
 	for i := range 128 {

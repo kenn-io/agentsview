@@ -982,6 +982,9 @@ func (s claudeSourceSet) sourceRefFromPath(root, path string) (SourceRef, bool) 
 			var content []string
 			for _, transcript := range paths {
 				content = append(content, transcript)
+				if meta, ok := ClaudeSubagentMetaPath(transcript); ok {
+					content = append(content, meta)
+				}
 				sidecars, err := claudeLayoutSidecarFiles(ctx, transcript)
 				if err != nil {
 					return nil, err

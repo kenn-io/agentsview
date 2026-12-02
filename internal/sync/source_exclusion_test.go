@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestSourceExcluded(t *testing.T) {
@@ -47,6 +49,65 @@ func TestSourceExcludedDirectoryPattern(t *testing.T) {
 	pattern := "events.jsonl" + string(filepath.Separator)
 	assert.False(t, shouldExcludeForRoot([]string{pattern}, filepath.Join(root, "events.jsonl"), root))
 	assert.True(t, shouldExcludeForRoot([]string{pattern}, filepath.Join(root, "events.jsonl", "child"), root))
+}
+
+func TestSourceExcludedClaudeSubagentMetadata(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "project", "parent", "subagents")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	body := testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "hello").AddClaudeAssistant("2024-01-01T00:00:01Z", "done").String()
+	for _, name := range []string{"private", "public"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "agent-"+name+".jsonl"), []byte(body), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "agent-"+name+".meta.json"), []byte(`{"description":"`+name+` title"}`), 0o600))
+	}
+	database := openTestDB(t)
+	config := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"agent-private.meta.json"}}
+	engine := NewEngine(t.Context(), database, config)
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	private, err := database.GetSession(t.Context(), "agent-private")
+	require.NoError(t, err)
+	assert.Nil(t, private)
+	public, err := database.GetSession(t.Context(), "agent-public")
+	require.NoError(t, err)
+	require.NotNil(t, public)
+	name, found, err := database.GetSessionName(t.Context(), "agent-public")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "public title", name)
+	config.ExcludeSourcePatterns = nil
+	again := NewEngine(t.Context(), database, config)
+	t.Cleanup(again.Close)
+	again.SyncAll(t.Context(), nil)
+	private, err = database.GetSession(t.Context(), "agent-private")
+	require.NoError(t, err)
+	require.NotNil(t, private)
+	name, found, err = database.GetSessionName(t.Context(), "agent-private")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "private title", name)
+}
+
+func TestProcessFileChecksUnchangedProviderSourceOnce(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "project", "session.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	content := testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "hello").String()
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	checks := 0
+	sources[0].ContentPaths = func(context.Context) ([]string, error) { checks++; return nil, nil }
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"unrelated"}})
+	t.Cleanup(engine.Close)
+	result := engine.processFile(t.Context(), parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path, ProviderSource: &sources[0], ProviderProcess: true})
+	require.NoError(t, result.err)
+	assert.Equal(t, 1, checks)
 }
 
 func TestSourceExcludedClaudeLayoutSidecar(t *testing.T) {

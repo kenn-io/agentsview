@@ -583,9 +583,22 @@ func (s openCodeFormatSourceSet) discoverStorageEach(
 				return nil
 			}
 			path := filepath.Join(projectDir, entry.Name())
+			if storageIDs != nil {
+				id := strings.TrimSuffix(entry.Name(), ".json")
+				if id != "" {
+					if err := storageIDs.put(ctx, id, id, false); err != nil {
+						return openCodeDiscoveryMapError{cause: err}
+					}
+				}
+			}
 			excluded, err := s.storageExcluded(ctx, root, path)
 			if err != nil {
-				return err
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				source := s.newSourceRef(root, path, "")
+				source.ContentExcluded = func(context.Context, func(string) bool) (bool, error) { return false, err }
+				return yield(source)
 			}
 			if excluded {
 				return yield(s.newSourceRef(root, path, ""))
@@ -594,14 +607,6 @@ func (s openCodeFormatSourceSet) discoverStorageEach(
 			source, ok := s.sourceRefFromStoragePath(root, path)
 			if !ok {
 				return nil
-			}
-			if storageIDs != nil {
-				id := strings.TrimSuffix(entry.Name(), ".json")
-				if id != "" {
-					if err := storageIDs.put(ctx, id, id, false); err != nil {
-						return openCodeDiscoveryMapError{cause: err}
-					}
-				}
 			}
 			callbackErr = yield(source)
 			return callbackErr
