@@ -69,6 +69,10 @@ describe("SyncSettings", () => {
     );
     expect(save).toHaveBeenLastCalledWith({ background_sync_interval: "0s" });
     await fireEvent.click(
+      within(group("When nobody is watching")).getByRole("radio", { name: "1 min" }),
+    );
+    expect(save).toHaveBeenLastCalledWith({ background_sync_interval: "1m0s" });
+    await fireEvent.click(
       within(group("When nobody is watching")).getByRole("radio", { name: "10 min" }),
     );
     expect(save).toHaveBeenLastCalledWith({ background_sync_interval: "10m0s" });
