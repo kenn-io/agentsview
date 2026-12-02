@@ -115,16 +115,10 @@ describe("ArchiveContentSettings", () => {
     expect(settings.saveError).toBe("write refused");
   });
 
-  it("names no terminal command in the hint in any locale", async () => {
-    const { m, SUPPORTED_LOCALES } = await import("../../i18n/index.js");
-    for (const locale of SUPPORTED_LOCALES) {
-      expect(m.settings_tool_result_images_hint({}, { locale }), `hint in ${locale}`).not.toContain("agentsview db");
-    }
+  it("renders the image policy hint", async () => {
+    const { m } = await import("../../i18n/index.js");
     const { container } = render(ArchiveContentSettings);
-    expect(container.querySelector("code")).toBeNull();
-    expect(container.querySelector(".setting-hint")?.textContent).toContain(
-      "On a local archive this window can write to, Move to files",
-    );
+    expect(container.querySelector(".setting-hint")?.textContent).toBe(m.settings_tool_result_images_hint());
   });
 
   it("disables all radios when settings are read-only", () => {

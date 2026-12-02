@@ -178,6 +178,7 @@ describe("ToolImageCleanup", () => {
       await settle();
     }
     const alert = document.body.querySelector("[role=alert]")?.textContent ?? "";
+    if (failure instanceof ApiError) expect(alert).toContain(failure.message);
     expect(alert.split("did not finish")).toHaveLength(2);
     expect(alert).toContain("Preview again before retrying");
     const applyLabel = move ? "Move images" : "Remove image payloads";

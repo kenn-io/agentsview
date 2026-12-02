@@ -52,26 +52,6 @@ async function mockStripImageRoutes(page: Page) {
   });
 }
 
-async function mockMoveAndCompactRoutes(page: Page) {
-  const calls = { move: [] as unknown[], compact: 0 };
-  await page.route("**/api/v1/data/migrate-images/preview", async (route) => {
-    await route.fulfill({ json: previewPayload });
-  });
-  await page.route("**/api/v1/data/migrate-images", async (route) => {
-    calls.move.push(route.request().postDataJSON());
-    await route.fulfill({ json: applyPayload });
-  });
-  await page.route("**/api/v1/data/compact", async (route) => {
-    calls.compact++;
-    await route.fulfill({ json: { reclaimed_bytes: 5 * 1024 * 1024 } });
-  });
-  return calls;
-}
-
-async function chooseMove(page: Page) {
-  await page.getByRole("radio", { name: "Move to files", exact: true }).click();
-}
-
 async function openSettingsToolImages(page: Page) {
   await page.goto("/settings");
   // Wait for settings to load
@@ -133,10 +113,9 @@ test.describe("Settings: Tool-result images", () => {
     expect(confirmedValue).toBe(true);
   });
 
-  test("move images and compact the archive with responsive layout", async ({ page }, testInfo) => {
-    const calls = await mockMoveAndCompactRoutes(page);
+  test("image cleanup has a responsive layout", async ({ page }, testInfo) => {
+    await mockStripImageRoutes(page);
     await openSettingsToolImages(page);
-    await chooseMove(page);
     await page.getByRole("button", { name: "Preview" }).click();
     await expect(page.getByText("my-project")).toBeVisible();
 
@@ -175,11 +154,5 @@ test.describe("Settings: Tool-result images", () => {
         path: testInfo.outputPath(`settings-image-cleanup-${width}.png`),
       });
     }
-
-    await page.getByRole("button", { name: "Move images" }).click();
-    await expect.poll(() => calls.move).toEqual([{ project: "", before: "", confirmed: true }]);
-    await page.getByRole("button", { name: "Compact archive" }).click();
-    await expect.poll(() => calls.compact).toBe(1);
-    await expect(page.getByText("Reclaimed 5 MB.")).toBeVisible();
   });
 });

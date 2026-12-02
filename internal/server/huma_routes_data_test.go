@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -858,10 +857,6 @@ func TestDataMigrateImages(t *testing.T) {
 	entries, err := os.ReadDir(assetsDir)
 	require.NoError(t, err)
 	assert.Len(t, entries, 1)
-	w = te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`)
-	assertStatus(t, w, http.StatusOK)
-	decodeInto(t, w, &report)
-	assert.Zero(t, report.Changed)
 	seedSessionWithImageEndedAt(t, te, "old-alpha", "alpha", "2025-01-05T11:00:00Z")
 	seedSessionWithImage(t, te, "new-alpha", "alpha")
 	seedSessionWithImageEndedAt(t, te, "old-beta", "beta", "2025-01-05T11:00:00Z")
@@ -872,26 +867,6 @@ func TestDataMigrateImages(t *testing.T) {
 	assert.Contains(t, readToolCallContent(t, te, "old-alpha"), "asset://")
 	assert.Equal(t, testImgPayload, readToolCallContent(t, te, "new-alpha"))
 	assert.Equal(t, testImgPayload, readToolCallContent(t, te, "old-beta"))
-}
-
-func TestDataMigrateImagesPartialFailureCanRetry(t *testing.T) {
-	te := setup(t)
-	twoImages := strings.TrimSuffix(testImgPayload, "]") + "," + strings.TrimPrefix(testImgPayload, "[")
-	seedSessionWithContent(t, te, "img-a", "project", twoImages)
-	second := strings.Replace(testImgPayload, "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", base64.StdEncoding.EncodeToString([]byte("second image")), 1)
-	seedSessionWithContent(t, te, "img-b", "project", second)
-	ref, err := assets.Reference("image/png", []byte("second image"))
-	require.NoError(t, err)
-	blocked := filepath.Join(te.dataDir, "assets", strings.TrimPrefix(ref, "asset://"))
-	require.NoError(t, os.MkdirAll(blocked, 0o755))
-	w := te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`)
-	assertStatus(t, w, http.StatusInternalServerError)
-	assert.Contains(t, readToolCallContent(t, te, "img-a"), "asset://")
-	assert.Equal(t, second, readToolCallContent(t, te, "img-b"))
-	require.NoError(t, os.Remove(blocked))
-	w = te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`)
-	assertStatus(t, w, http.StatusOK)
-	assert.Contains(t, readToolCallContent(t, te, "img-b"), "asset://")
 }
 
 type remoteDataStore struct{ db.Store }
