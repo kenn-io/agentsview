@@ -126,8 +126,12 @@ describe("ToolImageCleanup", () => {
   ] as const)("%s handles %s as unavailable", async (mode, status, message, stage) => {
     vi.useFakeTimers();
     const move = mode === "Move to files";
-    const preview = move ? dataService.postApiV1DataMigrateImagesPreview : dataService.postApiV1DataStripImagesPreview;
-    const apply = move ? dataService.postApiV1DataMigrateImages : dataService.postApiV1DataStripImages;
+    const preview = move
+      ? dataService.postApiV1DataMigrateImagesPreview
+      : dataService.postApiV1DataStripImagesPreview;
+    const apply = move
+      ? dataService.postApiV1DataMigrateImages
+      : dataService.postApiV1DataStripImages;
     if (stage === "preview") preview.mockRejectedValue(new ApiError(status, "request denied"));
     else preview.mockResolvedValue(reportWithPayloads());
     apply.mockRejectedValue(new ApiError(status, "request denied"));
@@ -147,7 +151,10 @@ describe("ToolImageCleanup", () => {
     }
     expect(findButton(move ? "Move images" : "Remove image payloads")).toBeUndefined();
     expect(document.body.textContent).toContain(message);
-    if (status === 403) expect(document.body.textContent).not.toContain("These actions run only against a local archive on this machine.");
+    if (status === 403)
+      expect(document.body.textContent).not.toContain(
+        "These actions run only against a local archive on this machine.",
+      );
     expect(document.body.textContent).not.toContain("did not finish");
     expect(document.body.textContent).not.toContain("Some sessions may already have changed");
     unmount(component);
@@ -161,8 +168,12 @@ describe("ToolImageCleanup", () => {
   ] as const)("%s failure asks for a fresh preview before retrying", async (mode, failure) => {
     vi.useFakeTimers();
     const move = mode === "Move to files";
-    const preview = move ? dataService.postApiV1DataMigrateImagesPreview : dataService.postApiV1DataStripImagesPreview;
-    const apply = move ? dataService.postApiV1DataMigrateImages : dataService.postApiV1DataStripImages;
+    const preview = move
+      ? dataService.postApiV1DataMigrateImagesPreview
+      : dataService.postApiV1DataStripImagesPreview;
+    const apply = move
+      ? dataService.postApiV1DataMigrateImages
+      : dataService.postApiV1DataStripImages;
     preview.mockResolvedValue(reportWithPayloads());
     apply.mockRejectedValue(failure);
     const component = mount(ToolImageCleanup, { target: document.body });
@@ -191,8 +202,16 @@ describe("ToolImageCleanup", () => {
   });
 
   it.each([
-    ["Remove", "No stored tool result in this selection holds an inline image payload.", "Remove image payloads"],
-    ["Move to files", "No PNG, JPEG, WebP, or GIF images to move in this selection.", "Move images"],
+    [
+      "Remove",
+      "No stored tool result in this selection holds an inline image payload.",
+      "Remove image payloads",
+    ],
+    [
+      "Move to files",
+      "No PNG, JPEG, WebP, or GIF images to move in this selection.",
+      "Move images",
+    ],
   ] as const)("%s shows its empty preview", async (mode, message, button) => {
     vi.useFakeTimers();
     dataService.postApiV1DataStripImagesPreview.mockResolvedValue(emptyReport());
@@ -209,27 +228,30 @@ describe("ToolImageCleanup", () => {
     vi.useRealTimers();
   });
 
-  it.each(["filter", "action"] as const)("changing the %s clears the preview", async (selection) => {
-    vi.useFakeTimers();
-    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());
-    const component = mount(ToolImageCleanup, { target: document.body });
-    await settle();
-    clickPreview();
-    await settle();
-    if (selection === "filter") {
-      const input = document.getElementById("tic-project") as HTMLInputElement;
-      input.value = "new-filter";
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    } else {
-      selectMode("Move to files");
-    }
-    await settle();
-    expect(document.body.querySelector(".status-grid")).toBeNull();
-    expect(findButton("Remove image payloads")).toBeUndefined();
-    expect(findButton("Move images")).toBeUndefined();
-    unmount(component);
-    vi.useRealTimers();
-  });
+  it.each(["filter", "action"] as const)(
+    "changing the %s clears the preview",
+    async (selection) => {
+      vi.useFakeTimers();
+      dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());
+      const component = mount(ToolImageCleanup, { target: document.body });
+      await settle();
+      clickPreview();
+      await settle();
+      if (selection === "filter") {
+        const input = document.getElementById("tic-project") as HTMLInputElement;
+        input.value = "new-filter";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      } else {
+        selectMode("Move to files");
+      }
+      await settle();
+      expect(document.body.querySelector(".status-grid")).toBeNull();
+      expect(findButton("Remove image payloads")).toBeUndefined();
+      expect(findButton("Move images")).toBeUndefined();
+      unmount(component);
+      vi.useRealTimers();
+    },
+  );
 
   it("sorts preview projects by payloads and stored bytes", async () => {
     vi.useFakeTimers();
@@ -441,7 +463,9 @@ describe("ToolImageCleanup", () => {
 
     rejectApply?.(new ApiError(status, "Archive maintenance is busy"));
     await settle();
-    expect(document.body.textContent).toContain(status === 409 ? "already running" : "Archive maintenance is busy");
+    expect(document.body.textContent).toContain(
+      status === 409 ? "already running" : "Archive maintenance is busy",
+    );
     expect(document.body.textContent).not.toContain("did not finish");
     expect(projectInput.disabled).toBe(false);
     expect(beforeInput.disabled).toBe(false);
@@ -534,7 +558,11 @@ describe("ToolImageCleanup", () => {
     vi.useRealTimers();
   });
 
-  it.each([[3 * 1024 * 1024, "Reclaimed 3 MB of archive space."], [2, "Reclaimed 2 bytes of archive space."], [0, "No archive space to reclaim."]] as const)("Compact reports reclaimed bytes: %s", async (bytes, message) => {
+  it.each([
+    [3 * 1024 * 1024, "Reclaimed 3 MB of archive space."],
+    [2, "Reclaimed 2 bytes of archive space."],
+    [0, "No archive space to reclaim."],
+  ] as const)("Compact reports reclaimed bytes: %s", async (bytes, message) => {
     vi.useFakeTimers();
     let resolveCompact: ((value: unknown) => void) | undefined;
     dataService.postApiV1DataCompact.mockReturnValue(
@@ -555,9 +583,7 @@ describe("ToolImageCleanup", () => {
     resolveCompact?.(Response.json({ reclaimed_bytes: bytes }));
     await settle();
 
-    expect(document.body.querySelector("[role=status]")?.textContent?.trim()).toBe(
-      message,
-    );
+    expect(document.body.querySelector("[role=status]")?.textContent?.trim()).toBe(message);
     expect(findButton("Preview")?.disabled).toBe(false);
 
     unmount(component);
@@ -585,7 +611,9 @@ describe("ToolImageCleanup", () => {
     findButton("Compact archive")!.click();
     await settle();
     expect(document.body.querySelector("[role=alert]")?.textContent).toContain("already running");
-    expect(document.body.querySelector(".applied-text")?.textContent).toContain("Moved 3 image payloads in 2 sessions");
+    expect(document.body.querySelector(".applied-text")?.textContent).toContain(
+      "Moved 3 image payloads in 2 sessions",
+    );
 
     findButton("Compact archive")!.click();
     await settle();
@@ -610,7 +638,9 @@ describe("ToolImageCleanup", () => {
     vi.useFakeTimers();
     dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());
     dataService.postApiV1DataStripImages.mockResolvedValue(reportWithPayloads());
-    dataService.postApiV1DataCompact.mockResolvedValue(Response.json({ reclaimed_bytes: 80 * 1024 * 1024 }));
+    dataService.postApiV1DataCompact.mockResolvedValue(
+      Response.json({ reclaimed_bytes: 80 * 1024 * 1024 }),
+    );
 
     const component = mount(ToolImageCleanup, { target: document.body });
     await settle();

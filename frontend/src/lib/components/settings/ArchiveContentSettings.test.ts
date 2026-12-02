@@ -118,7 +118,9 @@ describe("ArchiveContentSettings", () => {
   it("renders the image policy hint", async () => {
     const { m } = await import("../../i18n/index.js");
     const { container } = render(ArchiveContentSettings);
-    expect(container.querySelector(".setting-hint")?.textContent).toBe(m.settings_tool_result_images_hint());
+    expect(container.querySelector(".setting-hint")?.textContent).toBe(
+      m.settings_tool_result_images_hint(),
+    );
   });
 
   it("disables all radios when settings are read-only", () => {

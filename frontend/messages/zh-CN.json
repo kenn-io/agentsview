@@ -2390,7 +2390,14 @@
   "settings_image_cleanup_moving": "移动中…",
   "settings_image_cleanup_moved": [
     {
-      "declarations": ["input payloads", "input payloadsLabel", "input sessions", "input sessionsLabel", "local payloadsPlural = payloads: plural", "local sessionsPlural = sessions: plural"],
+      "declarations": [
+        "input payloads",
+        "input payloadsLabel",
+        "input sessions",
+        "input sessionsLabel",
+        "local payloadsPlural = payloads: plural",
+        "local sessionsPlural = sessions: plural"
+      ],
       "selectors": ["payloadsPlural", "sessionsPlural"],
       "match": {
         "payloadsPlural=one, sessionsPlural=one": "已在 {sessionsLabel} 个会话中移动 {payloadsLabel} 个图像",

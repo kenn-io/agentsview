@@ -2460,7 +2460,14 @@
   "settings_image_cleanup_moving": "移動中…",
   "settings_image_cleanup_moved": [
     {
-      "declarations": ["input payloads", "input payloadsLabel", "input sessions", "input sessionsLabel", "local payloadsPlural = payloads: plural", "local sessionsPlural = sessions: plural"],
+      "declarations": [
+        "input payloads",
+        "input payloadsLabel",
+        "input sessions",
+        "input sessionsLabel",
+        "local payloadsPlural = payloads: plural",
+        "local sessionsPlural = sessions: plural"
+      ],
       "selectors": ["payloadsPlural", "sessionsPlural"],
       "match": {
         "payloadsPlural=one, sessionsPlural=one": "{sessionsLabel} セッションで {payloadsLabel} 件の画像を移動しました",

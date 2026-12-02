@@ -2489,7 +2489,14 @@
   "settings_image_cleanup_moving": "Moving…",
   "settings_image_cleanup_moved": [
     {
-      "declarations": ["input payloads", "input payloadsLabel", "input sessions", "input sessionsLabel", "local payloadsPlural = payloads: plural", "local sessionsPlural = sessions: plural"],
+      "declarations": [
+        "input payloads",
+        "input payloadsLabel",
+        "input sessions",
+        "input sessionsLabel",
+        "local payloadsPlural = payloads: plural",
+        "local sessionsPlural = sessions: plural"
+      ],
       "selectors": ["payloadsPlural", "sessionsPlural"],
       "match": {
         "payloadsPlural=one, sessionsPlural=one": "Moved {payloadsLabel} image payload in {sessionsLabel} session",
