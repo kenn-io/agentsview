@@ -6174,6 +6174,19 @@ func TestSettingsScanDirsAndIntervalsRollback(t *testing.T) {
 }
 
 func TestSettingsRejectsUnavailableNewScanFolder(t *testing.T) {
+	t.Run("regular file is not a Gemini scan folder", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "sessions.json")
+		require.NoError(t, os.WriteFile(path, []byte("fixture"), 0o600))
+		te := setup(t)
+		body, err := json.Marshal(map[string]any{"scan_dirs": map[string][]string{"gemini": {path}}})
+		require.NoError(t, err)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		te.handler.ServeHTTP(w, req)
+		assertStatus(t, w, http.StatusBadRequest)
+	})
 	t.Run("provider database root", func(t *testing.T) {
 		t.Parallel()
 		path := filepath.Join(t.TempDir(), parser.GooseDBName)
