@@ -1783,7 +1783,9 @@ func parseLinear(
 		ClaudeLinearParse: &linear,
 	}
 	meta.applyTo(&sess)
-	sess.StartCwd = entries[0].cwd
+	if len(entries) > 0 {
+		sess.StartCwd = entries[0].cwd
+	}
 	sess.LaunchedRuns = launchedRuns(messages)
 	if err := accumulateMessageTokenUsageContext(ctx, &sess, messages); err != nil {
 		return nil, err

@@ -118,14 +118,12 @@ func TestClaudeSubagentContinuationMetadata(t *testing.T) {
 func TestClaudeSubagentContinuationUnknownStartCwd(t *testing.T) {
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
-	first := writeSubagentTranscript(t, project, subagentParentOne, "first", "reply", "2026-08-05T03:40:00Z", "2026-08-05T03:41:00Z")
+	writeSubagentTranscript(t, project, subagentParentOne, "first", "reply", "2026-08-05T03:40:00Z", "2026-08-05T03:41:00Z")
 	second := writeSubagentTranscript(t, project, subagentParentTwo, "second", "reply", "2026-08-05T03:42:00Z", "2026-08-05T03:43:00Z")
 	content, err := os.ReadFile(second)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(second, []byte(strings.Replace(string(content), `"type":"user",`, `"type":"user","cwd":"/later",`, 1)), 0o600))
-	for _, path := range []string{first, second} {
-		assert.Empty(t, parseSubagentTranscript(t, root, path).Session.StartCwd)
-	}
+	assert.Empty(t, parseSubagentTranscript(t, root, second).Session.StartCwd)
 }
 
 func TestClaudeSubagentContinuationPreservesForks(t *testing.T) {

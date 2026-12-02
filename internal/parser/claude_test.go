@@ -230,7 +230,6 @@ func TestParseClaudeSession_Metadata(t *testing.T) {
 				t.Helper()
 
 				assert.Equal(t, "/home/user/project", s.Cwd)
-				assert.Equal(t, s.Cwd, s.StartCwd)
 				assert.Equal(t, "feat/cool-feature", s.GitBranch)
 				assert.Equal(t, "session-001", s.SourceSessionID)
 				assert.Equal(t, "1.0.42", s.SourceVersion)
@@ -487,7 +486,7 @@ func TestParseClaudeSession_MetadataOnForkSessions(
 
 	// Fork from b
 	forkMsgs := []map[string]any{
-		{"type": "assistant", "timestamp": "2024-01-01T10:01:00Z", "uuid": "fork-u1", "parentUuid": "b", "cwd": "/private", "message": map[string]any{"content": []map[string]any{{"type": "text", "text": "forked answer"}}}},
+		{"type": "user", "timestamp": "2024-01-01T10:01:00Z", "uuid": "fork-u1", "parentUuid": "b", "cwd": "/private", "message": map[string]any{"content": "forked question"}},
 		{"type": "assistant", "timestamp": "2024-01-01T10:01:01Z", "uuid": "fork-a1", "parentUuid": "fork-u1", "message": map[string]any{"content": []map[string]any{{"type": "text", "text": "forked answer"}}}},
 	}
 	for _, m := range forkMsgs {

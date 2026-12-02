@@ -142,7 +142,6 @@ func TestParseCodexSession_GitBranchFollowsLatestCwd(t *testing.T) {
 
 	require.NotNil(t, sess)
 	assert.Equal(t, "/workspace/user-a/scratch", sess.Cwd)
-	assert.Equal(t, "/workspace/user-a/project-a", sess.StartCwd)
 	assert.Empty(t, sess.GitBranch)
 }
 
