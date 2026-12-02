@@ -131,10 +131,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_cursor_usage_conversations_dedup
 
 CREATE INDEX IF NOT EXISTS idx_cursor_usage_conversations_occurred
     ON cursor_usage_conversations (occurred_at);
-
-CREATE INDEX IF NOT EXISTS idx_cursor_usage_conversations_model
-    ON cursor_usage_conversations (model);
-
 `
 
 // coreDDL creates the tables and indexes. It uses unqualified
