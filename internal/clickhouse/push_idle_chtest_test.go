@@ -36,6 +36,8 @@ func mirrorQueriesSince(t *testing.T, conn *sql.DB, start time.Time, condition s
 	return n
 }
 
+var changeTriggered = storage.PushOptions{SkipIfUnchanged: true}
+
 func TestChangeTriggeredPushWritesNothingWhenArchiveUnchanged(t *testing.T) {
 	t.Parallel()
 	for _, content := range []config.ArchiveContent{config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
