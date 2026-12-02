@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -273,4 +274,51 @@ func TestServer_SearchContentExcludeSystem(t *testing.T) {
 	matchProperty, ok := matches.Items.Properties["is_system"]
 	require.True(t, ok, "is_system")
 	assert.Equal(t, "boolean", matchProperty.Type)
+}
+
+// An empty first page whose only matches are system messages says so, with
+// the retry that shows them. Nothing hidden means no hint.
+func TestSearchContent_ExcludedSystemHint(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		pattern string
+		exclude *bool
+		matches []int
+		hint    *service.ContentSearchHint
+	}{
+		{
+			name: "only system rows match", pattern: "hook output",
+			matches: []int{},
+			hint: &service.ContentSearchHint{
+				Code:      "excluded_system",
+				Message:   "1 match is in system messages such as hook output, hidden by default",
+				RetryWith: map[string]any{"exclude_system": false},
+			},
+		},
+		{name: "caller included system rows", pattern: "hook output", exclude: new(false), matches: []int{2}},
+		{name: "nothing matches anywhere", pattern: "absent phrase", matches: []int{}},
+	} {
+		// The session-class hints run only while a class is still hidden, so
+		// cover the system hint both with and without them.
+		for _, includeClasses := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/include classes %v", tc.name, includeClasses), func(t *testing.T) {
+				ts, d := newTestToolset(t)
+				seedSystemSession(t, d)
+
+				_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
+					Pattern: tc.pattern, Mode: "substring", ExcludeSystem: tc.exclude,
+					IncludeOneShot: includeClasses, IncludeAutomated: includeClasses,
+				})
+				require.NoError(t, err)
+				assert.Equal(t, tc.matches, matchOrdinals(out))
+				var got *service.ContentSearchHint
+				for i := range out.Hints {
+					if out.Hints[i].Code == "excluded_system" {
+						got = &out.Hints[i]
+					}
+				}
+				assert.Equal(t, tc.hint, got)
+			})
+		}
+	}
 }

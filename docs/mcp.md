@@ -297,10 +297,11 @@ Archived system messages, such as hook output and context injected at session
 start, are left out by default, as `get_messages` leaves them out. The filter is
 the same as `agentsview session search --exclude-system`; it also drops user
 messages that begin with a known system prefix but were never flagged.
-`exclusions.system` reports whether it applied. Set `exclude_system: false` to
+`exclusions.system` reports whether it applied. When it empties a first page, an
+`excluded_system` hint counts the hidden matches. Set `exclude_system: false` to
 include system messages. A match on one then reports `is_system: true`; the flag
 is omitted for ordinary conversation and for unflagged prefixed messages. With
-`--server`, `is_system` requires server API version 38 or later; an older server
+`--server`, `is_system` requires server API version 39 or later; an older server
 still applies the filter but never sets the flag.
 
 For questions about past work, prefer `search_content` with `mode: "hybrid"`,
