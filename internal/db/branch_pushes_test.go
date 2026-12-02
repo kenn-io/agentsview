@@ -409,6 +409,26 @@ func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
 	links, err = d.SessionBranchPushPRLinks(t.Context(), "push")
 	require.NoError(t, err)
 	assert.Len(t, links, 2)
+	t.Run("recent failed push", func(t *testing.T) {
+		d := testDB(t)
+		insertSession(t, d, "push", "project-a")
+		for i := range 150 {
+			seedPendingBranchPush(t, d, "push", fmt.Sprintf("old-%03d", i), tsZero, "2025-01-01T00:00:00Z")
+		}
+		seedPendingBranchPush(t, d, "push", "recent", "2025-01-03T00:00:00Z", "")
+		failure := errors.New("refused")
+		err := d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) { return nil, failure })
+		require.ErrorIs(t, err, failure)
+		var seen []string
+		err = d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+			seen = append(seen, branch)
+			return nil, failure
+		})
+		require.ErrorIs(t, err, failure)
+		require.Len(t, seen, 100)
+		assert.Contains(t, seen[0], "old-")
+		assert.Equal(t, "recent", seen[1])
+	})
 	t.Run("ordering and deadline", func(t *testing.T) {
 		d := testDB(t)
 		insertSession(t, d, "push", "project-a")
