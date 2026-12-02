@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
@@ -23,7 +25,8 @@ func (s *Server) registerDataRoutes() {
 	s.get(group, "/project-reclassification/candidates",
 		"List archive-wide reclassification candidates",
 		s.humaDataCandidates)
-	s.postLong(group, "/compact", "Compact local archive", s.humaDataCompact)
+	s.api.OpenAPI().Components.Schemas.Schema(reflect.TypeFor[db.CompactResult](), true, "")
+	s.stream(group, http.MethodPost, "/compact", "Compact local archive", s.humaDataCompact, streamJSONResponseSchema("DbCompactResult"))
 	s.postLong(group, "/strip-images/preview",
 		"Preview inline tool-result image removal", s.humaDataStripImagesPreview)
 	s.postLong(group, "/strip-images",
@@ -50,7 +53,8 @@ type dataCandidatesResponse struct {
 }
 
 type dataCompactInput struct {
-	Body dataCompactRequest
+	Accept string `header:"Accept" doc:"Use text/event-stream to stream progress"`
+	Body   dataCompactRequest
 }
 
 type dataCompactRequest struct {
@@ -226,7 +230,7 @@ func (s *Server) humaDataCandidates(
 
 func (s *Server) humaDataCompact(
 	ctx context.Context, in *dataCompactInput,
-) (*jsonOutput[db.CompactResult], error) {
+) (*huma.StreamResponse, error) {
 	if !isLocalhostContext(ctx) {
 		return nil, apiError(
 			http.StatusForbidden,
@@ -238,40 +242,99 @@ func (s *Server) humaDataCompact(
 		return nil, apiError(http.StatusNotImplemented, "not available in remote mode")
 	}
 	options := db.CompactOptions{}
-	if in != nil {
-		if in.Body.KeepBackup != nil {
-			options.KeepBackup = *in.Body.KeepBackup
-		}
+	if in.Body.KeepBackup != nil {
+		options.KeepBackup = *in.Body.KeepBackup
 	}
-	var (
-		result db.CompactResult
-		err    error
-	)
-	if s.localCompactRunner != nil {
-		result, err = s.localCompactRunner(ctx, options)
-	} else {
-		err = s.tryArchiveWrite(ctx, func() error {
+	run := func() (db.CompactResult, error) {
+		var result db.CompactResult
+		var err error
+		if s.localCompactRunner != nil {
+			result, err = s.localCompactRunner(ctx, options)
+		} else {
+			options.RunExclusive = func(work func() error) error { return s.tryArchiveWrite(ctx, work) }
 			result, err = local.Compact(ctx, options)
-			return err
-		})
+		}
+		if errors.Is(err, syncpkg.ErrSyncInProgress) || errors.Is(err, db.ErrCompactInProgress) {
+			return result, apiError(http.StatusConflict, "another archive maintenance operation is already running")
+		}
+		if errors.Is(err, db.ErrCompactRecoveryRequired) {
+			log.Printf("compact local archive error: %v", err)
+			headers := http.Header{}
+			response := writerClosedResponse(headers.Add, false)
+			response.Message = "archive compaction did not finish and saving stays paused; restart agentsview to recover the archive, then retry"
+			return result, huma.ErrorWithHeaders(response, headers)
+		}
+		if errors.Is(err, context.Canceled) {
+			return result, err
+		}
+		if handled := handleHumaReadOnly(err); handled != nil {
+			if errors.Is(handled, db.ErrWriterClosed) {
+				return result, writerClosedError(s.archiveStale())
+			}
+			return result, handled
+		}
+		if err != nil {
+			return result, internalError("compact local archive error", err)
+		}
+		return result, nil
 	}
-	if errors.Is(err, syncpkg.ErrSyncInProgress) ||
-		errors.Is(err, db.ErrCompactInProgress) {
-		return nil, apiError(
-			http.StatusConflict,
-			"another archive maintenance operation is already running",
-		)
+	if !strings.Contains(in.Accept, "text/event-stream") {
+		result, err := run()
+		if err != nil {
+			return nil, err
+		}
+		return jsonStreamResponse(result), nil
 	}
-	if handled := handleHumaContextError(err); handled != nil {
-		return nil, handled
-	}
-	if handled := handleHumaReadOnly(err); handled != nil {
-		return nil, handled
-	}
-	if err != nil {
-		return nil, internalError("compact local archive error", err)
-	}
-	return &jsonOutput[db.CompactResult]{Body: result}, nil
+	return &huma.StreamResponse{Body: func(hctx huma.Context) {
+		if _, ok := hctx.BodyWriter().(interface {
+			http.ResponseWriter
+			http.Flusher
+		}); !ok {
+			writeHumaJSON(hctx, http.StatusInternalServerError, apiResponseError{Message: "streaming not supported"})
+			return
+		}
+		var stream *SSEStream
+		options.Progress = func(progress db.CompactProgress) {
+			if stream == nil {
+				stream, _ = newHumaSSEStream(hctx)
+			}
+			if stream != nil {
+				stream.SendJSON("progress", progress)
+			}
+		}
+		result, err := run()
+		if err != nil {
+			status := http.StatusInternalServerError
+			if statusErr, ok := errors.AsType[huma.StatusError](err); ok {
+				status = statusErr.GetStatus()
+			}
+			var headers http.Header
+			if headersErr, ok := errors.AsType[huma.HeadersError](err); ok {
+				headers = headersErr.GetHeaders()
+			}
+			if stream != nil {
+				stream.SendJSON("error", struct {
+					Error   string      `json:"error"`
+					Status  int         `json:"status"`
+					Headers http.Header `json:"headers,omitempty"`
+				}{err.Error(), status, headers})
+				return
+			}
+			for name, values := range headers {
+				for _, value := range values {
+					hctx.AppendHeader(name, value)
+				}
+			}
+			writeHumaJSON(hctx, status, apiResponseError{Status: status, Message: err.Error()})
+			return
+		}
+		if stream == nil {
+			stream, _ = newHumaSSEStream(hctx)
+		}
+		if stream != nil {
+			stream.SendJSON("done", result)
+		}
+	}}, nil
 }
 
 // stripImagesTarget applies the same access gates as archive compaction and

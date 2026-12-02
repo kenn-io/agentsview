@@ -1499,13 +1499,8 @@ func newForegroundCompactRunner(
 	return func(
 		ctx context.Context, options db.CompactOptions,
 	) (db.CompactResult, error) {
-		var result db.CompactResult
-		err := engine.TryRunExclusive(func() error {
-			var err error
-			result, err = database.Compact(ctx, options)
-			return err
-		})
-		return result, err
+		options.RunExclusive = engine.TryRunExclusive
+		return database.Compact(ctx, options)
 	}
 }
 

@@ -700,23 +700,35 @@ func TestDataStripImagesReadOnlyArchive(t *testing.T) {
 }
 
 func TestDataCompactEndpointUsesDaemonRunner(t *testing.T) {
-	called := false
-	te := setupWithServerOpts(t, []server.Option{
-		server.WithLocalCompactRunner(func(
-			_ context.Context, options db.CompactOptions,
-		) (db.CompactResult, error) {
-			called = true
-			assert.Empty(t, options.StagingDir,
-				"the daemon must not accept a client-controlled staging path")
-			return db.CompactResult{ReclaimedBytes: 42}, nil
-		}),
-	})
-	w := te.post(t, "/api/v1/data/compact", `{}`)
-	assertStatus(t, w, http.StatusOK)
-	assert.True(t, called)
-	var result db.CompactResult
-	decodeInto(t, w, &result)
-	assert.Equal(t, int64(42), result.ReclaimedBytes)
+	for _, accept := range []string{"application/json", "text/event-stream"} {
+		t.Run(accept, func(t *testing.T) {
+			called := false
+			te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(_ context.Context, options db.CompactOptions) (db.CompactResult, error) {
+				called = true
+				assert.Empty(t, options.StagingDir)
+				if options.Progress != nil {
+					options.Progress(db.CompactProgress{Phase: "building", Bytes: 42, TotalBytes: 100})
+				}
+				return db.CompactResult{ReclaimedBytes: 42}, nil
+			})})
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/data/compact", strings.NewReader(`{}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", accept)
+			w := httptest.NewRecorder()
+			te.handler.ServeHTTP(w, req)
+			assertStatus(t, w, http.StatusOK)
+			assert.True(t, called)
+			if accept == "text/event-stream" {
+				assert.Contains(t, w.Body.String(), `"phase":"building","bytes":42,"total_bytes":100`)
+				assert.Contains(t, w.Body.String(), "event: done")
+				assert.Contains(t, w.Body.String(), `"reclaimed_bytes":42`)
+			} else {
+				var result db.CompactResult
+				decodeInto(t, w, &result)
+				assert.Equal(t, int64(42), result.ReclaimedBytes)
+			}
+		})
+	}
 }
 
 func TestDataCompactEndpointRejectsClientStagingDir(t *testing.T) {
@@ -732,22 +744,54 @@ func TestDataCompactEndpointRejectsClientStagingDir(t *testing.T) {
 	assertStatus(t, w, http.StatusBadRequest)
 }
 
-func TestDataCompactEndpointMapsBusyBarrierToConflict(t *testing.T) {
-	for name, busy := range map[string]error{
-		"sync in progress":    syncpkg.ErrSyncInProgress,
-		"compact in progress": db.ErrCompactInProgress,
+func TestDataCompactEndpointMapsErrors(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		failure  error
+		status   int
+		retry    string
+		message  string
+		progress bool
+		accepts  []string
+	}{
+		{name: "compact", failure: db.ErrCompactInProgress, status: http.StatusConflict, accepts: []string{"application/json"}},
+		{name: "sync", failure: syncpkg.ErrSyncInProgress, status: http.StatusConflict, accepts: []string{"application/json"}},
+		{name: "canceled", failure: context.Canceled, status: http.StatusInternalServerError, accepts: []string{"application/json"}},
+		{name: "writer closed before progress", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5", accepts: []string{"application/json", "text/event-stream"}},
+		{name: "writer closed after progress", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5", progress: true, accepts: []string{"text/event-stream"}},
+		{name: "recovery required after progress", failure: fmt.Errorf("%w: manifest kept", db.ErrCompactRecoveryRequired), status: http.StatusServiceUnavailable, retry: "5", message: "restart agentsview", progress: true, accepts: []string{"text/event-stream"}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			te := setupWithServerOpts(t, []server.Option{
-				server.WithLocalCompactRunner(func(
-					context.Context, db.CompactOptions,
-				) (db.CompactResult, error) {
-					return db.CompactResult{}, busy
-				}),
+		for _, accept := range tt.accepts {
+			t.Run(tt.name+"/"+accept, func(t *testing.T) {
+				te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(_ context.Context, options db.CompactOptions) (db.CompactResult, error) {
+					if tt.progress && options.Progress != nil {
+						options.Progress(db.CompactProgress{Phase: "pruning"})
+					}
+					return db.CompactResult{}, tt.failure
+				})})
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/data/compact", strings.NewReader(`{}`))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Accept", accept)
+				w := httptest.NewRecorder()
+				te.handler.ServeHTTP(w, req)
+				if tt.message != "" {
+					assert.Contains(t, w.Body.String(), tt.message)
+				}
+				if accept == "text/event-stream" && tt.progress {
+					assertStatus(t, w, http.StatusOK)
+					assert.Contains(t, w.Body.String(), "event: error")
+					assert.Contains(t, w.Body.String(), fmt.Sprintf(`"status":%d`, tt.status))
+					if tt.retry != "" {
+						assert.Contains(t, w.Body.String(), `"Retry-After":["`+tt.retry+`"]`)
+					}
+				} else {
+					assertStatus(t, w, tt.status)
+					if tt.retry != "" {
+						assert.Equal(t, tt.retry, w.Header().Get("Retry-After"))
+					}
+				}
 			})
-			w := te.post(t, "/api/v1/data/compact", `{}`)
-			assertStatus(t, w, http.StatusConflict)
-		})
+		}
 	}
 }
 
@@ -767,4 +811,19 @@ func TestDataCompactEndpointRejectsNonLocalhost(t *testing.T) {
 	w := httptest.NewRecorder()
 	te.srv.Handler().ServeHTTP(w, req)
 	assertStatus(t, w, http.StatusForbidden)
+}
+
+func TestDataCompactStreamWithoutFlusherDoesNotRun(t *testing.T) {
+	called := false
+	te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(context.Context, db.CompactOptions) (db.CompactResult, error) {
+		called = true
+		return db.CompactResult{}, nil
+	})})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/data/compact", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	w := httptest.NewRecorder()
+	te.handler.ServeHTTP(&noFlushWriter{w}, req)
+	assertStatus(t, w, http.StatusInternalServerError)
+	assert.False(t, called)
 }

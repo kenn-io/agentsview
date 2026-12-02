@@ -13442,6 +13442,13 @@ paths:
   /api/v1/data/compact:
     post:
       operationId: post-api-v1-data-compact
+      parameters:
+        - description: Use text/event-stream to stream progress
+          in: header
+          name: Accept
+          schema:
+            description: Use text/event-stream to stream progress
+            type: string
       requestBody:
         content:
           application/json:
@@ -13454,6 +13461,9 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DbCompactResult"
+            text/event-stream:
+              schema:
+                type: string
           description: OK
         "400":
           content:
