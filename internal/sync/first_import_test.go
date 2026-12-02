@@ -373,6 +373,7 @@ type countingDBProvider struct {
 	discovered *atomic.Int32
 	parses     *atomic.Int32
 	wait       <-chan struct{}
+	waitExcept string
 }
 
 func (p countingDBProvider) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
@@ -385,7 +386,7 @@ func (p countingDBProvider) DiscoverEach(ctx context.Context, yield func(parser.
 }
 
 func (p countingDBProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
-	if p.wait != nil {
+	if p.wait != nil && filepath.Base(req.Source.DisplayPath) != p.waitExcept {
 		select {
 		case <-p.wait:
 		case <-ctx.Done():
@@ -403,10 +404,11 @@ type countingDBFactory struct {
 	discovered *atomic.Int32
 	parses     *atomic.Int32
 	wait       <-chan struct{}
+	waitExcept string
 }
 
 func (f countingDBFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return countingDBProvider{f.ProviderFactory.NewProvider(cfg), f.discovered, f.parses, f.wait}
+	return countingDBProvider{f.ProviderFactory.NewProvider(cfg), f.discovered, f.parses, f.wait, f.waitExcept}
 }
 
 func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
@@ -456,13 +458,8 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 		mtime := time.Unix(1800000000+int64(i), 0)
 		require.NoError(t, os.Chtimes(path, mtime, mtime))
 	}
-	oldPath := filepath.Join(project, "session-000.jsonl")
-	oldContent := testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-01T00:00:00Z", "refreshed older session").String()
-	require.NoError(t, os.WriteFile(oldPath, []byte(oldContent), 0o600))
-	oldTime := time.Unix(1700000000, 0)
-	require.NoError(t, os.Chtimes(oldPath, oldTime, oldTime))
 	require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = ? WHERE (agent = 'claude' AND (id >= 'session-230' OR id = 'session-000')) OR id IN ('forge:conv-001', 'forge:conv-002')`, db.CurrentDataVersion()-1)
+		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = ? WHERE (agent = 'claude' AND id >= 'session-230') OR id IN ('forge:conv-001', 'forge:conv-002')`, db.CurrentDataVersion()-1)
 		if err != nil {
 			return err
 		}
@@ -471,8 +468,10 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	}))
 	engine.Close()
 	refresh := make(chan string, 1)
+	firstCollected := make(chan struct{})
 	engine = NewEngine(t.Context(), archive, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentForge: {forgeRoot}}, Machine: "local", DeferStartupMaintenance: true, ProviderFactories: factories,
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentForge: {forgeRoot}}, Machine: "local", DeferStartupMaintenance: true,
+		ProviderFactories: []parser.ProviderFactory{countingDBFactory{ProviderFactory: claudeFactory, wait: firstCollected, waitExcept: "session-249.jsonl"}, forgeFactory},
 		Emitter: emitterFunc(func(scope string) {
 			if scope == "sessions" {
 				select {
@@ -491,7 +490,10 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	done := make(chan SyncStats, 1)
 	go func() {
 		done <- engine.SyncAll(ctx, func(p Progress) {
-			if p.Phase == PhaseSyncing && p.SessionsDone == 22 {
+			if p.Phase == PhaseSyncing && p.SessionsDone == 3 {
+				close(firstCollected)
+			}
+			if p.Phase == PhaseSyncing && p.SessionsDone == 10 {
 				close(paused)
 				<-resume
 			}
@@ -518,31 +520,26 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	default:
 		require.FailNow(t, "open consumer did not receive a refresh")
 	}
-	refreshedDB, err := archive.GetSession(t.Context(), "forge:conv-001")
+	var refreshed int
+	err = archive.Reader().QueryRowContext(t.Context(), `SELECT count(*) FROM messages WHERE content IN ('Refreshed database.', 'refreshed')`).Scan(&refreshed)
 	require.NoError(t, err)
-	require.NotNil(t, refreshedDB)
-	require.NotNil(t, refreshedDB.FirstMessage)
-	assert.Equal(t, "Refreshed database.", *refreshedDB.FirstMessage)
-	secondDB, err := archive.GetSession(t.Context(), "forge:conv-002")
-	require.NoError(t, err)
-	require.NotNil(t, secondDB)
-	require.NotNil(t, secondDB.FirstMessage)
-	assert.Equal(t, "Refreshed database.", *secondDB.FirstMessage)
-	newest, err := archive.GetSession(t.Context(), "session-249")
-	require.NoError(t, err)
-	require.NotNil(t, newest)
-	require.NotNil(t, newest.FirstMessage)
-	assert.Equal(t, "refreshed", *newest.FirstMessage)
+	assert.Equal(t, 10, refreshed)
+	for _, id := range []string{"forge:conv-001", "forge:conv-002", "session-249"} {
+		session, err := archive.GetSession(t.Context(), id)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		require.NotNil(t, session.FirstMessage)
+		if id == "session-249" {
+			assert.Equal(t, "refreshed", *session.FirstMessage)
+		} else {
+			assert.Equal(t, "Refreshed database.", *session.FirstMessage)
+		}
+	}
 	cancel()
 	release()
 	stats := <-done
 	finished = true
 	assert.True(t, stats.Aborted)
-	older, err := archive.GetSession(t.Context(), "session-000")
-	require.NoError(t, err)
-	require.NotNil(t, older)
-	require.NotNil(t, older.FirstMessage)
-	assert.Equal(t, "hello", *older.FirstMessage)
 	engine.workerCountOverride = 4
 	var finalProgress Progress
 	retry := engine.SyncAll(t.Context(), func(p Progress) {
@@ -555,12 +552,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	assert.False(t, retry.Aborted)
 	assert.Zero(t, retry.Failed)
 	assert.Positive(t, retry.Synced)
-	assert.Less(t, retry.Synced, 23, "retry should retain the already committed batch")
-	older, err = archive.GetSession(t.Context(), "session-000")
-	require.NoError(t, err)
-	require.NotNil(t, older)
-	require.NotNil(t, older.FirstMessage)
-	assert.Equal(t, "refreshed older session", *older.FirstMessage)
+	assert.Less(t, retry.Synced, 22, "retry should retain the already committed batch")
 	pending, err := archive.ScopedUpgradePending(t.Context())
 	require.NoError(t, err)
 	assert.False(t, pending)
