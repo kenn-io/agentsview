@@ -16,7 +16,7 @@ import (
 
 func TestNativeIdentityUpgradePreservesArchiveSessions(t *testing.T) {
 	const native = "11111111-1111-4111-8111-111111111111"
-	providers := []parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentEvener}
+	providers := []parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode}
 	require.ElementsMatch(t, providers, db.ScopedDataVersionProviders(163, 164))
 	for _, agent := range providers {
 		t.Run(string(agent), func(t *testing.T) {
@@ -45,7 +45,7 @@ func TestNativeIdentityUpgradePreservesArchiveSessions(t *testing.T) {
 			reopened, err := db.OpenIsolated(t.Context(), archivePath)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-			needsSync, fullRebuild, err := db.ArchiveResyncState(t.Context(), archivePath)
+			needsSync, fullRebuild, _, err := db.ArchiveResyncState(t.Context(), archivePath)
 			require.NoError(t, err)
 			assert.True(t, needsSync)
 			assert.False(t, fullRebuild)
