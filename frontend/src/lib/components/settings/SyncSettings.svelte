@@ -173,7 +173,9 @@
     line-height: 1.4;
   }
 
+  /* Narrow enough that the English hint breaks between its two sentences. */
   .setting-hint {
+    max-width: 340px;
     color: var(--text-muted);
   }
 
