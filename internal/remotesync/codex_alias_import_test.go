@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -275,8 +274,8 @@ func TestHTTPMirrorCodexIndexChangeKeepsPendingFullReparse(t *testing.T) {
 			const otherID = "019f0000-0000-7000-8000-00000000000a"
 			other := filepath.Join(root, "rollout-2026-09-03T10-00-00-"+otherID+".jsonl")
 			meta := testjsonl.CodexSessionMetaJSON(id, "/work", "", "2026-09-03T10:00:00Z")
-			// Keep the rewritten prompt outside the checkpoint's trailing window.
-			tail := testjsonl.CodexMsgJSON("assistant", strings.Repeat("a", 150<<10), "2026-09-03T10:00:02Z")
+			// A same-length rewrite with an appended answer looks like an append without a full reparse.
+			tail := testjsonl.CodexMsgJSON("assistant", "Earlier response", "2026-09-03T10:00:02Z")
 			prompt := func(text string) string { return testjsonl.CodexMsgJSON("user", text, "2026-09-03T10:00:01Z") }
 			answer := testjsonl.CodexMsgJSON("assistant", "New response", "2026-09-03T10:00:03Z")
 			index := filepath.Join(base, parser.CodexSessionIndexFilename)
@@ -320,7 +319,7 @@ func TestHTTPMirrorCodexIndexChangeKeepsPendingFullReparse(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, messages, 3)
 			assert.Equal(t, "Modified prompt", messages[0].Content)
-			assert.Equal(t, strings.Repeat("a", 150<<10), messages[1].Content)
+			assert.Equal(t, "Earlier response", messages[1].Content)
 			assert.Equal(t, "New response", messages[2].Content)
 			stats, err = hs.Run(t.Context())
 			require.NoError(t, err)
