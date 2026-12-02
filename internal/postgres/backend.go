@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -279,7 +280,7 @@ func (b Backend) Status(
 			for _, id := range ids {
 				entry := entries[id]
 				first, _, _ := strings.Cut(entry.LastError, "\n")
-				rows = append(rows, storage.StatusRow{Label: "Set aside:", Value: fmt.Sprintf("%s (since %s): %s", id, entry.Since.Local().Format("2006-01-02 15:04"), first)})
+				rows = append(rows, storage.StatusRow{Label: "Set aside:", Value: fmt.Sprintf("%s (since %s): %s", id, entry.Since.UTC().Format(time.RFC3339Nano), first)})
 			}
 		}
 	}

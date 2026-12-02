@@ -546,7 +546,7 @@ PG messages: 47291
 | Last push   | Timestamp of last successful push ("never" if no push yet) |
 | PG sessions | Total session count in PostgreSQL (all machines)           |
 | PG messages | Total message count in PostgreSQL (all machines)           |
-| Set aside   | Session ID, time of first failure, and last error          |
+| Set aside   | Session ID, first failure time in UTC, and last error      |
 
 <a id="agentsview-pg-service"></a>
 
