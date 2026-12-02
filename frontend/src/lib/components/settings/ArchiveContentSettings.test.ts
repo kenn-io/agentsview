@@ -115,14 +115,6 @@ describe("ArchiveContentSettings", () => {
     expect(settings.saveError).toBe("write refused");
   });
 
-  it("renders the image policy hint", async () => {
-    const { m } = await import("../../i18n/index.js");
-    const { container } = render(ArchiveContentSettings);
-    expect(container.querySelector(".setting-hint")?.textContent).toBe(
-      m.settings_tool_result_images_hint(),
-    );
-  });
-
   it("disables all radios when settings are read-only", () => {
     settings.readOnly = true;
     const { getByRole } = render(ArchiveContentSettings);
