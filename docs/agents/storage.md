@@ -1143,8 +1143,8 @@ keeps immutable coordinator pointers and the cache database alive until active
 query, backfill, fill, and rollup leases drain.
 
 Mirror pushes save their latest cutoff in `mirror_clock_high_water`. A session
-write behind that time records `mirror_clock_back_at` and resets the high-water
-mark. Each mirror runs a full push when it has not seen that token, including
+write behind that time increments `mirror_clock_back_generation` and resets the
+high-water mark. Each mirror runs a full push when it has not seen that generation, including
 once after upgrading an existing archive.
 
 `sync_marker` is a fingerprint component, not a monotonic version: its trigger

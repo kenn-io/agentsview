@@ -7155,10 +7155,10 @@ func (db *DB) MirrorPushCutoff(ctx context.Context) (string, error) {
 	}
 }
 
-// MirrorClockBackAt returns the last clock rollback observed during a session write.
-func (db *DB) MirrorClockBackAt(ctx context.Context) (string, error) {
+// MirrorClockBackGeneration returns the generation of the last observed clock rollback.
+func (db *DB) MirrorClockBackGeneration(ctx context.Context) (string, error) {
 	var value string
-	err := db.getReader().QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM archive_metadata WHERE key = 'mirror_clock_back_at'), '')`).Scan(&value)
+	err := db.getReader().QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM archive_metadata WHERE key = 'mirror_clock_back_generation'), '')`).Scan(&value)
 	return value, err
 }
 

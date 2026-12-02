@@ -3865,7 +3865,7 @@ func TestPushLegacyCutoffRunsOneFullPush(t *testing.T) {
 	seedProvenanceSession(t, local, "session", "workstation", "project", "")
 	_, err := syncer.Push(ctx, false, nil)
 	require.NoError(t, err)
-	require.NoError(t, syncer.effectiveSyncState().SetSyncState(ctx, "pg_clock_back_upgrade", ""))
+	require.NoError(t, syncer.effectiveSyncState().SetSyncState(ctx, "pg_clock_back_generation_seen", ""))
 	name := "renamed"
 	require.NoError(t, local.RenameSession(ctx, "session", &name))
 	future := time.Now().UTC().Add(24 * time.Hour).Format("2006-01-02T15:04:05.000Z")
@@ -3880,4 +3880,41 @@ func TestPushLegacyCutoffRunsOneFullPush(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, result.Full)
 	assert.Zero(t, result.SessionsPushed)
+}
+
+func TestRepeatedClockRollbackGeneration(t *testing.T) {
+	t.Parallel()
+	syncer, local, pg, ctx := newSessionProvenancePushSync(t, pgPushTestSchema)
+	seedProvenanceSession(t, local, "session", "workstation", "project", "")
+	_, err := syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	future := time.Now().UTC().Add(24 * time.Hour).Format("2006-01-02T15:04:05.000Z")
+	var token string
+	for i, name := range []string{"first", "second"} {
+		require.NoError(t, local.Update(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE archive_metadata SET value = ? WHERE key = 'mirror_clock_high_water'`, future)
+			return err
+		}))
+		require.NoError(t, local.RenameSession(ctx, "session", &name))
+		// Reproduce the old timestamp marker colliding on the second correction.
+		require.NoError(t, local.Update(ctx, func(tx *sql.Tx) error {
+			if i == 0 {
+				return tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM archive_metadata WHERE key='mirror_clock_back_at'), '')`).Scan(&token)
+			}
+			_, err := tx.ExecContext(ctx, `UPDATE archive_metadata SET value=? WHERE key='mirror_clock_back_at'`, token)
+			return err
+		}))
+		require.NoError(t, syncer.effectiveSyncState().SetSyncState(ctx, "last_push_at", future))
+		result, err := syncer.Push(ctx, false, nil)
+		require.NoError(t, err)
+		require.True(t, result.Full)
+		var got string
+		require.NoError(t, pg.QueryRowContext(ctx, `SELECT display_name FROM sessions WHERE id='session'`).Scan(&got))
+		assert.Equal(t, name, got)
+	}
+	var stateRows int
+	require.NoError(t, local.Update(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `SELECT count(*) FROM pg_sync_state WHERE key LIKE 'pg_clock_back_%'`).Scan(&stateRows)
+	}))
+	assert.Equal(t, 1, stateRows)
 }

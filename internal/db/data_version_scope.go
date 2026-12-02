@@ -88,6 +88,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	197:                         {parser.AgentClaude, parser.AgentCodex}, // Observe touched repositories while checkouts exist.
 	198:                         {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	199:                         {parser.AgentAntigravity, parser.AgentAntigravityCLI},
+	200:                         {},
 }
 
 // firstScopedDataVersion is the oldest version that may be declared. Released

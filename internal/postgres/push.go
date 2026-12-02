@@ -384,18 +384,21 @@ func (s *Sync) pushWithOptions(
 		)
 		noteFull("normalizing timestamps")
 	}
-	clockBack, err := s.local.MirrorClockBackAt(ctx)
+	clockBack, err := s.local.MirrorClockBackGeneration(ctx)
 	if err != nil {
 		return result, err
 	}
-	clockBackKey := "pg_clock_back_" + clockBack
-	full, clockBackNeeded, err := applyBackfillRequirement(ctx, state, clockBackKey, full)
+	const clockBackSeenKey = "pg_clock_back_generation_seen"
+	clockBackSeen, err := state.GetSyncState(ctx, clockBackSeenKey)
 	if err != nil {
 		return result, err
 	}
+	clockBackNeeded := clockBackSeen != clockBack
 	if clockBackNeeded {
+		full = true
 		noteFull("an edit was made while the clock was behind the last push")
 	}
+	clockBackKey := "pg_clock_back_" + clockBack
 	var backfills []string
 	for key, needed := range map[string]bool{
 		externalParentBackfillStateKey:         externalParentBackfillNeeded,
@@ -764,7 +767,7 @@ func (s *Sync) pushWithOptions(
 		if err := completeBackfill(ctx, state, relationshipProvenanceBackfillStateKey, relationshipProvenanceBackfillNeeded, result); err != nil {
 			return result, err
 		}
-		if err := completeBackfill(ctx, state, clockBackKey, clockBackNeeded, result); err != nil {
+		if err := completeClockBack(ctx, state, clockBackSeenKey, clockBack, clockBackNeeded, result); err != nil {
 			return result, err
 		}
 		if err := completeBackfill(ctx, state, commitLinksBackfillStateKey, commitLinksBackfillNeeded, result); err != nil {
@@ -915,7 +918,7 @@ func (s *Sync) pushWithOptions(
 	if err := completeBackfill(ctx, state, relationshipProvenanceBackfillStateKey, relationshipProvenanceBackfillNeeded, result); err != nil {
 		return result, err
 	}
-	if err := completeBackfill(ctx, state, clockBackKey, clockBackNeeded, result); err != nil {
+	if err := completeClockBack(ctx, state, clockBackSeenKey, clockBack, clockBackNeeded, result); err != nil {
 		return result, err
 	}
 	if err := completeBackfill(ctx, state, commitLinksBackfillStateKey, commitLinksBackfillNeeded, result); err != nil {
@@ -1994,6 +1997,13 @@ func markBackfillDone(ctx context.Context, local syncStateStore, key string) err
 		)
 	}
 	return nil
+}
+
+func completeClockBack(ctx context.Context, state syncStateStore, key, generation string, needed bool, result storage.PushResult) error {
+	if !needed || result.Errors > 0 {
+		return nil
+	}
+	return state.SetSyncState(ctx, key, generation)
 }
 
 func completeBackfill(ctx context.Context,

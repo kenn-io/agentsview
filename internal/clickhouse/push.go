@@ -79,7 +79,7 @@ func (s *Sync) pushWithOptions(
 	version := newPushVersion()
 	// An edit after this read must remain pending for the next push, even if
 	// it occurs before the cutoff and the current push lists only part of it.
-	clockBack, err := s.local.MirrorClockBackAt(ctx)
+	clockBack, err := s.local.MirrorClockBackGeneration(ctx)
 	if err != nil {
 		return result, err
 	}

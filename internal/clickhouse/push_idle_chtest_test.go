@@ -370,3 +370,37 @@ func TestClockBackDuringPushIsRetried(t *testing.T) {
 	require.NoError(t, conn.QueryRowContext(ctx, `SELECT count() FROM sessions FINAL WHERE id = ? AND display_name = ?`, fixtureAlphaID, "later edit").Scan(&count))
 	assert.EqualValues(t, 1, count)
 }
+
+func TestRepeatedClockRollbackGeneration(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	s := newTestSync(t, local, target, storage.PusherOptions{})
+	_, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	conn := chtest.Open(t, target.URL, target.Database)
+	future := time.Now().UTC().Add(24 * time.Hour).Format("2006-01-02T15:04:05.000Z")
+	var token string
+	for i, name := range []string{"first", "second"} {
+		require.NoError(t, local.Update(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE archive_metadata SET value=? WHERE key='mirror_clock_high_water'`, future)
+			return err
+		}))
+		require.NoError(t, local.RenameSession(ctx, fixtureBetaID, &name))
+		// Reproduce the old timestamp marker colliding on the second correction.
+		require.NoError(t, local.Update(ctx, func(tx *sql.Tx) error {
+			if i == 0 {
+				return tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM archive_metadata WHERE key='mirror_clock_back_at'), '')`).Scan(&token)
+			}
+			_, err := tx.ExecContext(ctx, `UPDATE archive_metadata SET value=? WHERE key='mirror_clock_back_at'`, token)
+			return err
+		}))
+		require.NoError(t, writeMetadata(ctx, conn, map[string]string{s.archiveKey(lastPushCutoffKeyBase): future}))
+		result, err := s.PushWithOptions(ctx, changeTriggered, nil)
+		require.NoError(t, err)
+		require.True(t, result.Full)
+		var count uint64
+		require.NoError(t, conn.QueryRowContext(ctx, `SELECT count() FROM sessions FINAL WHERE id = ? AND display_name = ?`, fixtureBetaID, name).Scan(&count))
+		assert.EqualValues(t, 1, count)
+	}
+}
