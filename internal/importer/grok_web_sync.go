@@ -6,7 +6,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -113,11 +112,7 @@ func syncGrokWeb(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch
 			}
 			seen[chat.ConversationID] = struct{}{}
 			err := runner.conversation(ctx, "grok-web:"+chat.ConversationID, browserConversation{
-				noListTime: updatedAt.IsZero(),
-				freshness: func(session *db.Session) uint64 {
-					marker := strconv.FormatInt(updatedAt.UnixNano(), 10)
-					return browserFreshness(marker, session)
-				},
+				freshness: browserTimeFreshness(updatedAt),
 				fetch: func(ctx context.Context) ([]byte, error) {
 					return fetchGrokConversation(ctx, platform, fetch, chat)
 				},

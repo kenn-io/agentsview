@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math/rand/v2"
+	"strconv"
 	"strings"
 	"time"
 
@@ -258,17 +259,26 @@ func newBrowserSync(store BrowserSyncStore, platform BrowserPlatform, stats *Imp
 }
 
 type browserConversation struct {
-	noListTime bool // A stored hash cannot establish freshness without a list time.
-	freshness  func(*db.Session) uint64
-	fetch      func(context.Context) ([]byte, error)
-	parse      func([]byte) (parser.ParseResult, error) // an empty session ID means nothing to import
-	write      func(context.Context, db.Store, parser.ParseResult) (importStatus, error)
+	// A nil freshness function means the list cannot establish freshness.
+	freshness func(*db.Session) uint64
+	fetch     func(context.Context) ([]byte, error)
+	parse     func([]byte) (parser.ParseResult, error) // an empty session ID means nothing to import
+	write     func(context.Context, db.Store, parser.ParseResult) (importStatus, error)
 	// matches, when set, reports whether the detail still describes the
 	// listed version; freshness is recorded only when it does.
 	matches func([]byte, parser.ParseResult) bool
 	// pending, when set, reports a reply still being written. The result is
 	// written but freshness is not recorded, so the next Sync fetches it again.
 	pending func([]byte) bool
+}
+
+// browserTimeFreshness returns nil when the list has no readable update time.
+func browserTimeFreshness(updatedAt time.Time) func(*db.Session) uint64 {
+	if updatedAt.IsZero() {
+		return nil
+	}
+	marker := strconv.FormatInt(updatedAt.UnixNano(), 10)
+	return func(session *db.Session) uint64 { return browserFreshness(marker, session) }
 }
 
 // stops reports errors that end the run instead of one conversation.
@@ -297,7 +307,7 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 	if err != nil {
 		return err
 	}
-	if fresh && !chat.noListTime && storedHash == chat.freshness(before) {
+	if fresh && chat.freshness != nil && storedHash == chat.freshness(before) {
 		s.failures = 0
 		s.stats.record(id, importSkipped, nil)
 		return nil
@@ -344,7 +354,7 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 			// The chat has nothing to import yet. Record freshness only when no
 			// reply is being written and the list time is readable.
 			s.stats.record(id, importSkipped, nil)
-			if pending || chat.noListTime {
+			if pending || chat.freshness == nil {
 				return nil
 			}
 			stored, err := s.store.GetSessionFull(ctx, id)
@@ -381,7 +391,7 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 					s.stats.Updated++
 				}
 				// The chat can change between list and detail; cache only what was imported.
-				if !chat.noListTime && (chat.matches == nil || chat.matches(detail, result)) && !pending {
+				if chat.freshness != nil && (chat.matches == nil || chat.matches(detail, result)) && !pending {
 					err = s.store.UpsertProviderStatHash(ctx, s.agent, id, chat.freshness(stored))
 				}
 			}

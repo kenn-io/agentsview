@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -181,11 +180,7 @@ func syncGeminiApps(ctx context.Context, store BrowserSyncStore, fetch BrowserFe
 			}
 			seen[chat.id] = struct{}{}
 			err := runner.conversation(ctx, "gemini-apps:"+chat.id, browserConversation{
-				noListTime: chat.updatedAt.IsZero(),
-				freshness: func(session *db.Session) uint64 {
-					marker := strconv.FormatInt(chat.updatedAt.UnixNano(), 10)
-					return browserFreshness(marker, session)
-				},
+				freshness: browserTimeFreshness(chat.updatedAt),
 				fetch: func(ctx context.Context) ([]byte, error) {
 					return fetchGeminiConversation(ctx, platform, fetch, chat)
 				},
