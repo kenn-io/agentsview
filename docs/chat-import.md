@@ -354,8 +354,9 @@ What Sync fetches:
   Sync fetches every listed chat. Chats with unreadable times are fetched on
   every Sync, which can make later runs take longer.
 - One turn page about every 3 seconds. Each page holds up to 20 turns, so a
-  long chat takes several requests. Chat list pages are not paced; Sync
-  requests the next one as soon as it finishes the previous one.
+  long chat takes several requests. For example, 500 chats with unreadable times
+  and one page each can add roughly 25 minutes to a Sync. Chat list pages are
+  not paced; Sync requests the next one as soon as it finishes the previous one.
 - If a chat's newest reply has no text yet, such as while Gemini is still
   writing it, Sync stores the chat as it is. For chats with a readable list
   update time, Sync fetches it again until the reply has text or the list
