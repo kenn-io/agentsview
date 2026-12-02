@@ -502,7 +502,7 @@ func (s *Sync) pushWithOptions(
 			// watermark and boundary state so the next
 			// unfiltered push also starts from scratch.
 			if s.isFiltered() && !pushStateCleared {
-				if err := clearPushState(ctx, state); err != nil {
+				if err := clearPushIdentityState(ctx, state); err != nil {
 					return result, err
 				}
 			}
@@ -694,6 +694,7 @@ func (s *Sync) pushWithOptions(
 	}
 	reportPrepare(prepared)
 
+	hadSetAside := len(setAside) > 0
 	if err := setAside.prune(ctx, s.local, s.projects, s.excludeProjects); err != nil {
 		return result, err
 	}
@@ -743,15 +744,15 @@ func (s *Sync) pushWithOptions(
 	}
 
 	if len(sessions) == 0 {
+		if result.Errors == 0 && (full || hadSetAside) {
+			if err := s.reconcilePushDeletions(ctx, full, markerID, legacyMarkerMachines, failedSessions); err != nil {
+				return result, err
+			}
+		}
 		if err := s.savePushState(ctx, state, lastPush, cutoff, runCommitted,
 			priorFingerprints, sessionFingerprints, result.Errors, setAside,
 		); err != nil {
 			return result, err
-		}
-		if full && result.Errors == 0 {
-			if err := s.reconcilePGMissingSessions(ctx, markerID, legacyMarkerMachines); err != nil {
-				return result, err
-			}
 		}
 		if err := s.writePushMarker(
 			ctx, markerID, markerMachine, markerMachineAliases,
@@ -859,7 +860,7 @@ func (s *Sync) pushWithOptions(
 					result.SkippedConflicts += sr.skippedConflicts
 				} else {
 					result.Errors++
-					if isSessionRefusal(sr.failure) {
+					if isSessionRefusal(sr.failure) || errors.Is(sr.failure, errCodexPageRefusal) {
 						setAside.recordFailure(sess.ID, sessionFingerprints[sess.ID], sr.failure, time.Now())
 					}
 					failedSessions[sess.ID] = struct{}{}
@@ -889,16 +890,16 @@ func (s *Sync) pushWithOptions(
 		}
 	}
 
+	if result.Errors == 0 && (full || hadSetAside) {
+		if err := s.reconcilePushDeletions(ctx, full, markerID, legacyMarkerMachines, failedSessions); err != nil {
+			return result, err
+		}
+	}
 	if err := s.savePushState(ctx, state, lastPush, cutoff,
 		append(pushed, runCommitted...), priorFingerprints, sessionFingerprints,
 		result.Errors, setAside,
 	); err != nil {
 		return result, err
-	}
-	if full && result.Errors == 0 {
-		if err := s.reconcilePGMissingSessions(ctx, markerID, legacyMarkerMachines); err != nil {
-			return result, err
-		}
 	}
 	// Write the push marker only after the push and local finalization
 	// succeed. A reset-recovery push that fails before this point leaves
@@ -1511,6 +1512,13 @@ func (s *Sync) pushBatchAttempt(
 	defer func() { _ = tx.Rollback() }()
 	if err := s.migrateCodexPages(ctx, tx, batch, markerID, legacyMarkerMachines); err != nil {
 		_ = tx.Rollback()
+		if err.Error() == errCodexPageRefusal.Error() || isSessionRefusal(err) {
+			log.Printf("pgsync: migrating Codex pages: %v", err)
+			if err.Error() == errCodexPageRefusal.Error() {
+				err = errCodexPageRefusal
+			}
+			return batchResult{failure: err}, nil
+		}
 		return batchResult{}, err
 	}
 
@@ -2348,10 +2356,36 @@ func purgePGExcludedPushSessions(
 	return deletePGExcludedSessionRows(ctx, pg, purgeIDs)
 }
 
+var errCodexPageRefusal = errors.New("cannot migrate Codex pages from another source archive")
+
+// Incremental pushes use the deletion journal while a refusal remains set aside.
+func (s *Sync) reconcilePushDeletions(ctx context.Context, full bool, markerID string, legacyMarkerMachines []string, failed map[string]struct{}) error {
+	if full {
+		return s.reconcilePGMissingSessionIDs(ctx, markerID, legacyMarkerMachines, nil, failed)
+	}
+	revision, err := s.local.SessionDeletionPublicationRevision(ctx)
+	if err != nil {
+		return err
+	}
+	deleted, err := s.local.LoadSessionDeletionDelta(ctx, 0, revision, nil, nil)
+	if err != nil || len(deleted) == 0 {
+		return err
+	}
+	ids := make([]string, 0, len(deleted))
+	for _, item := range deleted {
+		ids = append(ids, item.SessionID)
+	}
+	return s.reconcilePGMissingSessionIDs(ctx, markerID, legacyMarkerMachines, ids, failed)
+}
+
+func (s *Sync) reconcilePGMissingSessions(ctx context.Context, ownerMarker string, legacyMarkerMachines []string) error {
+	return s.reconcilePGMissingSessionIDs(ctx, ownerMarker, legacyMarkerMachines, nil, nil)
+}
+
 // Reconcile after publishing sessions so Codex page curation transfers finish
 // before deletion cascades. The unfinished full run keeps failed cleanup retryable.
-func (s *Sync) reconcilePGMissingSessions(
-	ctx context.Context, ownerMarker string, legacyMarkerMachines []string,
+func (s *Sync) reconcilePGMissingSessionIDs(
+	ctx context.Context, ownerMarker string, legacyMarkerMachines []string, candidates []string, failed map[string]struct{},
 ) error {
 	// Empty Codex thread anchors still own remote restore/purge scope.
 	where := "owner_marker = $1 AND NOT (trash_includes_codex_pages AND deleted_at IS NOT NULL)"
@@ -2363,6 +2397,10 @@ func (s *Sync) reconcilePGMissingSessions(
 	if len(s.excludeProjects) > 0 {
 		args = append(args, s.excludeProjects)
 		where += fmt.Sprintf(" AND project <> ALL($%d)", len(args))
+	}
+	if candidates != nil {
+		args = append(args, candidates)
+		where += fmt.Sprintf(" AND id = ANY($%d)", len(args))
 	}
 	rows, err := s.pg.QueryContext(ctx,
 		"SELECT id, agent, COALESCE(file_path, '') FROM sessions WHERE "+where, args...)
@@ -2407,10 +2445,10 @@ func (s *Sync) reconcilePGMissingSessions(
 			if _, exists := present[id]; exists {
 				continue
 			}
-			missing = append(missing, id)
 			path, ok := codexPaths[id]
 			key := parser.CodexSessionUUIDFromPath(path)
 			if !ok || key == "" {
+				missing = append(missing, id)
 				continue
 			}
 			page, err := s.local.GetArtifactExportSession(ctx, id[:strings.LastIndex(id, ":")+1]+key)
@@ -2418,8 +2456,13 @@ func (s *Sync) reconcilePGMissingSessions(
 				return fmt.Errorf("reading retained Codex page: %w", err)
 			}
 			if page == nil {
+				missing = append(missing, id)
 				continue
 			}
+			if _, held := failed[page.ID]; held {
+				continue
+			}
+			missing = append(missing, id)
 			paged = append(paged, id)
 			if projectFailsFilter(page.Project, s.projects, s.excludeProjects) {
 				excluded[id] = *page

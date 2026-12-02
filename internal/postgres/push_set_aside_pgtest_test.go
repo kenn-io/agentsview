@@ -3,11 +3,103 @@
 package postgres
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 )
+
+func TestFilteredResetClearsSetAsideBeforeAbort(t *testing.T) {
+	f := newResumeFixture(t)
+	s := f.sync()
+	s.projects = []string{"proj"}
+	scope := pushSyncStateScope("", s.projects, nil)
+	s.syncState = newScopedSyncStateStore(handoffSyncState{f.local}, scope, false)
+	s.syncStateTarget = scope
+	installRefusal(t, f, "NEW.id = 'mid'")
+	pushUntilSetAside(t, s, 1)
+	_, err := f.pg.ExecContext(t.Context(), `DELETE FROM sync_metadata WHERE key LIKE 'push_marker:%'`)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s.afterPushBatch = cancel
+	_, err = s.Push(ctx, false, nil)
+	require.ErrorIs(t, err, context.Canceled)
+	entries, err := readSetAsideSessions(t.Context(), s.syncState)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+	_, err = f.pg.ExecContext(t.Context(), `DROP TRIGGER refuse_session ON sessions`)
+	require.NoError(t, err)
+	s.afterPushBatch = nil
+	_, err = s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	require.Contains(t, f.sessionIDs(t), "mid")
+}
+
+func TestDeletedAfterProjectMoveWithSetAside(t *testing.T) {
+	f := newResumeFixture(t)
+	s := f.sync()
+	s.projects = []string{"proj"}
+	scope := pushSyncStateScope("", s.projects, nil)
+	s.syncState = newScopedSyncStateStore(handoffSyncState{f.local}, scope, false)
+	s.syncStateTarget = scope
+	_, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	installRefusal(t, f, "NEW.id = 'mid'")
+	name := "changed"
+	require.NoError(t, f.local.RefreshSessionName(t.Context(), "mid", &name))
+	pushUntilSetAside(t, s, 1)
+	sess, err := f.local.GetSession(t.Context(), "old")
+	require.NoError(t, err)
+	sess.Project = "other"
+	require.NoError(t, f.local.UpsertSession(t.Context(), *sess))
+	require.NoError(t, f.local.DeleteSession(t.Context(), "old"))
+	_, err = s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	require.NotContains(t, f.sessionIDs(t), "old")
+}
+
+func TestPushSetsAsideRefusedCodexPageMigration(t *testing.T) {
+	f := newResumeFixture(t)
+	ctx := t.Context()
+	const thread = "codex:11111111-1111-4111-8111-111111111111"
+	const page = thread + "_22222222-2222-4222-8222-222222222222"
+	path := "/example/rollout-2026-09-25T12-00-00-11111111-1111-4111-8111-111111111111_22222222-2222-4222-8222-222222222222.jsonl"
+	old := db.Session{ID: thread, Agent: "codex", Project: "proj", Machine: "machine", FilePath: &path}
+	require.NoError(t, f.local.UpsertSession(ctx, old))
+	require.NoError(t, f.local.SetSessionDataVersion(ctx, thread, 130))
+	_, err := f.sync().Push(ctx, false, nil)
+	require.NoError(t, err)
+	_, err = f.pg.ExecContext(ctx, `UPDATE sessions SET source_archive_id = 'another-archive' WHERE id = $1`, thread)
+	require.NoError(t, err)
+	require.NoError(t, f.local.DeleteSession(ctx, thread))
+	old.ID = page
+	old.ParentSessionID = new(thread)
+	old.RelationshipType = "continuation"
+	require.NoError(t, f.local.UpsertSession(ctx, old))
+	require.NoError(t, f.local.UpsertSession(ctx, db.Session{ID: "healthy", Agent: "claude", Project: "proj", Machine: "machine"}))
+	pushUntilSetAside(t, f.sync(), 1)
+	require.Contains(t, f.sessionIDs(t), "healthy")
+	require.NoError(t, f.local.SetSyncState(ctx, transcriptRevisionBackfillStateKey, ""))
+	result, err := f.sync().Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.True(t, result.Full)
+	require.Zero(t, result.Errors)
+	require.Contains(t, f.sessionIDs(t), thread)
+	entries, err := readSetAsideSessions(ctx, f.local)
+	require.NoError(t, err)
+	require.Contains(t, entries[page].LastError, "cannot migrate Codex pages from another source archive")
+	_, err = f.pg.ExecContext(ctx, `UPDATE sessions SET source_archive_id = '' WHERE id = $1`, thread)
+	require.NoError(t, err)
+	name := "updated page"
+	require.NoError(t, f.local.RefreshSessionName(ctx, page, &name))
+	result, err = f.sync().Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Zero(t, result.Errors)
+	require.Contains(t, f.sessionIDs(t), page)
+}
 
 func filteredRefusalEventuallyAdvances(t *testing.T) {
 	f := newResumeFixture(t)
