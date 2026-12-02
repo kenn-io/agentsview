@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/sync"
 )
 
 const maxReportingDigestDays = 31
@@ -317,13 +318,31 @@ func syncReportingArchive(ctx context.Context, cfg config.Config) error {
 		return nil
 	}
 	stats, err := runDaemonSync(ctx, transportFromRuntime(rt), cfg.AuthToken, false, false, nil)
-	if err == nil && !stats.ProcessingComplete() {
-		err = errors.New("daemon source sync did not finish successfully")
+	if err == nil {
+		err = reportingSyncComplete(ctx, cfg, stats)
 	}
 	if err != nil {
 		return cliUnavailableError(fmt.Errorf("local archive %s is not current: %w", cfg.DBPath, err), "retry the export shortly")
 	}
 	return nil
+}
+
+// reportingSyncComplete rejects a pass that failed or that skipped a source whose
+// failed parse is cached, since the archive lacks that source's sessions.
+func reportingSyncComplete(ctx context.Context, cfg config.Config, stats sync.SyncStats) error {
+	if !stats.ProcessingComplete() {
+		return errors.New("daemon source sync did not finish successfully")
+	}
+	database, err := openExportReadOnlyDB(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+	failures, err := database.LoadSourceFailures(ctx)
+	if err == nil && len(failures) > 0 {
+		err = fmt.Errorf("%d source files failed to parse and were skipped", len(failures))
+	}
+	return err
 }
 
 func writeCanonicalReportingDocument(
