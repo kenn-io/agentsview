@@ -33,6 +33,34 @@ func TestExcludedCrushRegistryIsNotRead(t *testing.T) {
 	assert.Equal(t, before.Atim, after.Atim)
 }
 
+func TestExcludedEvenerMetadataIsNotRead(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "sessions")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	for _, id := range []string{"skip", "keep"} {
+		transcript := `{"kind":"header","format_version":2,"session_id":"` + id + `","created_at":"2026-01-01T00:00:00Z"}` + "\n" + `{"kind":"entry","seq":0,"turn":{"kind":"USER_INPUT","timestamp":"2026-01-01T00:01:00Z","message":{"role":"user","content":[{"kind":"text","text":"hello"}]}}}` + "\n"
+		require.NoError(t, os.WriteFile(filepath.Join(dir, id+".transcript.jsonl"), []byte(transcript), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, id+".meta.json"), []byte(`{"id":"`+id+`"}`), 0o600))
+	}
+	metadata := filepath.Join(dir, "skip.meta.json")
+	info, err := os.Stat(metadata)
+	require.NoError(t, err)
+	require.NoError(t, os.Chtimes(metadata, time.Unix(1, 0), info.ModTime()))
+	var before, after unix.Stat_t
+	require.NoError(t, unix.Stat(metadata, &before))
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentEvener: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"skip.meta.json"}})
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	assertSessionMessageCount(t, database, "evener:keep", 1)
+	session, err := database.GetSession(t.Context(), "evener:skip")
+	require.NoError(t, err)
+	assert.Nil(t, session)
+	require.NoError(t, unix.Stat(metadata, &after))
+	assert.Equal(t, before.Atim, after.Atim)
+}
+
 func TestExcludedOpenCodePollingDoesNotReadDatabase(t *testing.T) {
 	root := t.TempDir()
 	oc := createOpenCodeDB(t, root)

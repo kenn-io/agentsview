@@ -22,11 +22,14 @@ func newEvenerProviderFactory(def AgentDef) ProviderFactory {
 			WithFileLookup(evenerFindFile),
 			WithFileFingerprint(evenerFingerprintSource),
 			WithFileContentPaths(func(path string) []string {
-				paths := []string{evenerMetadataPath(path)}
-				if parent, _ := evenerParentTranscriptPath(path); parent != "" {
-					paths = append(paths, parent, evenerMetadataPath(parent))
+				return []string{evenerMetadataPath(path)}
+			}),
+			WithFileContentExcluded(func(_ context.Context, path string, matches func(string) bool) (bool, error) {
+				parent, err := evenerParentTranscriptPath(path)
+				if err != nil || parent == "" {
+					return false, nil
 				}
-				return paths
+				return matches(parent) || matches(evenerMetadataPath(parent)), nil
 			}),
 			WithFileParse(evenerParseFile),
 		), remote: cfg.PathRewriter != nil}
