@@ -39,8 +39,7 @@ func executeCLIWithLegacyFlagCompat(args []string, stdout, stderr io.Writer) err
 	if executed == nil {
 		executed = cmd
 	}
-	err = contextualizeCLIError(executed, err, requestedErrorJSON(executed, normalized))
-	return err
+	return contextualizeCLIError(executed, err, requestedErrorJSON(executed, normalized))
 }
 
 func collectLongFlags(root *cobra.Command) map[string]struct{} {

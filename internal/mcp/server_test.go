@@ -633,3 +633,18 @@ func TestServerCollectionOffBudget(t *testing.T) {
 	assert.Contains(t, result.Content[1].(*mcp.TextContent).Text, apiclient.ArchiveStaleWarning)
 	assert.Contains(t, result.Content[2].(*mcp.TextContent).Text, apiclient.NotCollectingWarning)
 }
+
+func TestCollectingMCPKeepsFullMessage(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	body := strings.Repeat("x", 11750)
+	dbtest.SeedSessionWithMessages(t, d, "codex:budget", "project", []db.Message{dbtest.UserMsg("codex:budget", 0, body)}, dbtest.WithMessageCounts(1, 1))
+	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: service.NewDirectBackend(d, nil)}))
+	defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
+	result, err := ct.CallTool(t.Context(), callParams(ToolGetMessages, map[string]any{"session_id": "codex:budget", "max_chars_per_message": 20000}))
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	require.Len(t, result.Content, 1)
+	content := result.Content[0].(*mcp.TextContent).Text
+	assert.Contains(t, content, body)
+	assert.NotContains(t, content, "body_cursor")
+}

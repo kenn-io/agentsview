@@ -55,6 +55,9 @@ func newSessionExportCommand() *cobra.Command {
 			if cfg.ArchiveContent.UsageOnly() {
 				return errors.New("session export is unavailable with archive_content=usage")
 			}
+			if rt, compatErr := findIncompatibleWritableDaemonRuntime(cmd.Context(), cfg.DataDir, cfg.AuthToken); rt != nil && rt.API > daemonAPIVersion {
+				return compatErr
+			}
 			if rt := FindDaemonRuntime(cmd.Context(), cfg.DataDir, cfg.AuthToken); rt.collectionOff() {
 				fmt.Fprintln(cmd.ErrOrStderr(), "Warning: "+apiclient.NotCollectingWarning)
 			}

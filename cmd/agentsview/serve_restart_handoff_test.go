@@ -1021,3 +1021,19 @@ func TestNoSyncCollectionWarningEndToEnd(t *testing.T) {
 	require.NoError(t, json.UnmarshalRead(resp.Body, &status))
 	assert.True(t, status.CollectionOff)
 }
+
+func TestSessionExportRejectsNewerDaemon(t *testing.T) {
+	_, dataDir := isolateServeTestHome(t)
+	source := filepath.Join(t.TempDir(), "session.jsonl")
+	require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
+	seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
+	startRestartFixture(t, dataDir, "foreground", "--no-sync", "--require-auth=false")
+	rt := waitForRestartRuntime(t, dataDir)
+	rt.Record.Metadata[runtimeAPIVersion] = strconv.Itoa(daemonAPIVersion + 1)
+	_, err := runtimeStore(dataDir).Write(rt.Record)
+	require.NoError(t, err)
+	var stdout, stderr bytes.Buffer
+	err = executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr)
+	require.ErrorContains(t, err, "daemon API version")
+	assert.Empty(t, stdout.String())
+}

@@ -4,6 +4,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"slices"
@@ -15,7 +16,7 @@ import (
 )
 
 const (
-	responseBudgetBytes = 12_000 - len("Warning: ")*2 - len(apiclient.ArchiveStaleWarning) - len(apiclient.NotCollectingWarning)
+	responseBudgetBytes = 12_000
 
 	// activeExclusionWindow is how recently a session must have been
 	// active for search tools to exclude it by default. This keeps an
@@ -98,9 +99,18 @@ func responseSize(out any) int {
 	return len(data)
 }
 
+// responseBudget reserves space for warnings already observed on the call.
+func responseBudget(ctx context.Context) int {
+	budget := responseBudgetBytes
+	for _, warning := range apiclient.ArchiveWarnings(ctx) {
+		budget -= len("Warning: ") + len(warning)
+	}
+	return budget
+}
+
 // fitsResponse reports whether the encoded response fits the byte budget.
-func fitsResponse(out any) bool {
-	return responseSize(out) <= responseBudgetBytes
+func fitsResponse(ctx context.Context, out any) bool {
+	return responseSize(out) <= responseBudget(ctx)
 }
 
 // fitPrefix selects the largest fitting prefix and leaves it built.
