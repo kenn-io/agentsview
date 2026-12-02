@@ -314,8 +314,8 @@ func FindDaemonRuntime(ctx context.Context, dataDir string, authToken ...string)
 	return rt
 }
 
-// findDaemonRuntime also returns a newer writable daemon that cannot be interpreted.
-func findDaemonRuntime(ctx context.Context, dataDir string, includeFuture bool, authToken ...string) (*DaemonRuntime, *DaemonRuntime) {
+// findDaemonRuntime classifies live compatible and incompatible daemon records.
+func findDaemonRuntime(ctx context.Context, dataDir string, includeIncompatible bool, authToken ...string) (*DaemonRuntime, *DaemonRuntime) {
 	migrateLegacyDaemonRuntimes(ctx, dataDir, authToken...)
 	store := runtimeStore(dataDir)
 	_, _ = store.CleanupDead()
@@ -326,13 +326,10 @@ func findDaemonRuntime(ctx context.Context, dataDir string, includeFuture bool, 
 		if daemonRuntimeCompatibilityError(rt) == nil {
 			return rt, nil
 		}
-		if rt != nil && !rt.ReadOnly && rt.API > daemonAPIVersion {
-			return nil, rt
-		}
-		return nil, nil
+		return nil, rt
 	}
 
-	var compatible, future *DaemonRuntime
+	var compatible, incompatible *DaemonRuntime
 	writableRecordSeen := false
 	for _, rec := range records {
 		if (rec.Service != "" && rec.Service != daemonService) || !daemon.RuntimeProcessAlive(rec) || runtimeRecordHasMismatchedIdentity(store, rec) {
@@ -348,27 +345,27 @@ func findDaemonRuntime(ctx context.Context, dataDir string, includeFuture bool, 
 		}
 		rt.BackfillError = info.BackfillError
 		if daemonRuntimeCompatibilityError(rt) != nil {
-			if !rt.ReadOnly && rt.API > daemonAPIVersion && future == nil {
-				future = rt
+			if incompatible == nil || (incompatible.ReadOnly && !rt.ReadOnly) {
+				incompatible = rt
 			}
 			continue
 		}
 		if compatible == nil || (compatible.ReadOnly && !rt.ReadOnly) {
 			compatible = rt
 		}
-		if !includeFuture && !rt.ReadOnly {
+		if !includeIncompatible && !rt.ReadOnly {
 			return rt, nil
 		}
 	}
 	if !writableRecordSeen {
 		if rt := findStartupStateFallback(ctx, dataDir, token); rt != nil {
 			if daemonRuntimeCompatibilityError(rt) != nil {
-				return nil, nil
+				return nil, rt
 			}
-			return rt, future
+			return rt, incompatible
 		}
 	}
-	return compatible, future
+	return compatible, incompatible
 }
 
 // FindWritableDaemonRuntime resolves the writable daemon used by lifecycle
@@ -487,7 +484,7 @@ func findStartupStateFallback(ctx context.Context, dataDir, authToken string) *D
 func FindIncompatibleDaemonRuntime(
 	ctx context.Context, dataDir string, authToken ...string,
 ) (*DaemonRuntime, error) {
-	rt := findIncompatibleDaemonRuntime(ctx, dataDir, firstAuthToken(authToken))
+	_, rt := findDaemonRuntime(ctx, dataDir, true, authToken...)
 	if rt == nil {
 		return nil, nil
 	}
@@ -502,64 +499,6 @@ func findIncompatibleWritableDaemonRuntime(
 		return nil, nil
 	}
 	return rt, err
-}
-
-func findIncompatibleDaemonRuntime(
-	ctx context.Context, dataDir string, token string,
-) *DaemonRuntime {
-	migrateLegacyDaemonRuntimes(ctx, dataDir, token)
-
-	store := runtimeStore(dataDir)
-	_, _ = store.CleanupDead()
-	records, err := listDaemonRuntimeRecords(store)
-	if err != nil {
-		rt := findStartupStateFallback(ctx, dataDir, token)
-		if rt != nil && daemonRuntimeCompatibilityError(rt) != nil {
-			return rt
-		}
-		return nil
-	}
-
-	var readOnly *DaemonRuntime
-	writableRecordSeen := false
-	for _, rec := range records {
-		if rec.Service != "" && rec.Service != daemonService {
-			continue
-		}
-		if !daemon.RuntimeProcessAlive(rec) {
-			continue
-		}
-		if runtimeRecordHasMismatchedIdentity(store, rec) {
-			continue
-		}
-		if !daemonRuntimeFromRecord(rec).ReadOnly {
-			writableRecordSeen = true
-		}
-		info, err := probeRuntime(ctx, rec, token, daemon.ProbeOptions{
-			ExpectedService: daemonService,
-			Timeout:         500 * time.Millisecond,
-		})
-		if err != nil || info.PID != rec.PID {
-			continue
-		}
-		rt := daemonRuntimeFromRecord(rec)
-		if daemonRuntimeCompatibilityError(rt) == nil {
-			continue
-		}
-		if !rt.ReadOnly {
-			return rt
-		}
-		if readOnly == nil {
-			readOnly = rt
-		}
-	}
-	if !writableRecordSeen {
-		if rt := findStartupStateFallback(ctx, dataDir, token); rt != nil &&
-			daemonRuntimeCompatibilityError(rt) != nil {
-			return rt
-		}
-	}
-	return readOnly
 }
 
 func firstAuthToken(tokens []string) string {

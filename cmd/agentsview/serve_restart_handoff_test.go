@@ -1037,3 +1037,24 @@ func TestSessionExportRejectsNewerDaemon(t *testing.T) {
 	require.ErrorContains(t, err, "daemon API version")
 	assert.Empty(t, stdout.String())
 }
+
+func TestSessionExportRejectsNewerStartupFallback(t *testing.T) {
+	_, dataDir := isolateServeTestHome(t)
+	source := filepath.Join(t.TempDir(), "session.jsonl")
+	require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
+	seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
+	host, port := testPingServer(t)
+	createTime, ok := processCreateTimeMillis(os.Getpid())
+	require.True(t, ok)
+	writeStartupFallbackFixture(t, dataDir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
+	state := readStartupState(dataDir)
+	require.NotNil(t, state)
+	state.APIVersion = daemonAPIVersion + 1
+	data, err := json.Marshal(state)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(startupStatePath(dataDir), data, 0o600))
+	var stdout, stderr bytes.Buffer
+	err = executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr)
+	require.ErrorContains(t, err, "daemon API version")
+	assert.Empty(t, stdout.String())
+}

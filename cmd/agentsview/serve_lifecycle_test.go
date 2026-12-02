@@ -835,3 +835,12 @@ func TestServeStatusCollectionOff(t *testing.T) {
 		assert.Equal(t, tc.want, strings.Contains(strings.Join(serveStatusLines(rt), "\n"), "  sync:    off"))
 	}
 }
+
+func TestServeStatusOmitsFutureCollectionState(t *testing.T) {
+	dir := runtimeTestDir(t)
+	host, port := testPingServer(t)
+	writeRuntimeRecordFixture(t, dir, daemonRuntimeRecord(host, port, withRuntimeAPIVersion(daemonAPIVersion+1), withRuntimeNoSync(true)))
+	out := captureStdout(t, func() { runServeStatus(t.Context(), config.Config{DataDir: dir}) })
+	assert.Contains(t, out, "incompatible")
+	assert.NotContains(t, out, "sync:    off")
+}
