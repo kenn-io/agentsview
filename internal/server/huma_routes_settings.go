@@ -340,6 +340,10 @@ func (s *Server) applyIngestionSettings(
 		if restoreErr != nil {
 			log.Printf("restore session provider settings: %v", restoreErr)
 		}
+		// The reload only waits on a running sync, so a deadline means one is still going.
+		if errors.Is(err, context.DeadlineExceeded) {
+			return apiError(http.StatusConflict, "A sync is still running. Save again when it finishes.")
+		}
 		return internalError("apply session provider settings", err)
 	}
 	s.mu.Lock()

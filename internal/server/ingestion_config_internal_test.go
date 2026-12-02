@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -87,4 +88,21 @@ func TestProviderSettingsReconfigureOnDemandEngine(t *testing.T) {
 		)
 	}, 5*time.Second, 10*time.Millisecond,
 		"manual syncs use the saved provider selection")
+}
+
+func TestProviderSettingsTimeoutDuringSyncSaysSyncIsRunning(t *testing.T) {
+	s := &Server{
+		ingestionReloader: func(context.Context) (config.Config, error) {
+			return config.Config{}, context.DeadlineExceeded
+		},
+	}
+	s.cfg.DataDir = t.TempDir()
+
+	err := s.applyIngestionSettings(t.Context(),
+		map[string]any{"disabled_agents": []parser.AgentType{}})
+
+	var apiErr *apiResponseError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, http.StatusConflict, apiErr.Status)
+	assert.Equal(t, "A sync is still running. Save again when it finishes.", apiErr.Message)
 }
