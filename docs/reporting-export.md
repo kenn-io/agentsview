@@ -690,11 +690,13 @@ pass over the local session folders, including folders the daemon polls. It
 waits up to two seconds for that pass. If the pass cannot finish in time, the
 command exits with code 69, prints no JSON, and reports that the local archive is not
 current; retry a few seconds later for a large backlog. Attached archives import
-in the same pass, and an unreachable one makes the export fail. A starting
-daemon also makes the export fail with a hint to retry shortly. A daemon on
-another version makes it fail with a hint to restart an older daemon or upgrade
-an older client. With automatic collection disabled or no writable daemon
-running, the export reads the saved archive.
+in the same pass, and an unreachable one makes the export fail. If a source
+failed to parse and has not changed, check the daemon log and resolve the
+failing source before retrying. A starting daemon also makes the export fail
+with a hint to retry shortly. A daemon on another version makes it fail with a
+hint to restart an older daemon or upgrade an older client. With automatic
+collection disabled or no writable daemon running, the export reads the saved
+archive.
 
 Costs use reported charges when available and catalog estimates otherwise.
 Estimates come from the pricing catalog visible at export time, not the catalog

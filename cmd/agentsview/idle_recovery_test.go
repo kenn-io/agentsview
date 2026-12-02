@@ -193,6 +193,9 @@ func TestExportReportingIncompleteSync(t *testing.T) {
 			require.NoError(t, daemon.publish())
 			stdout, err := exportReportingHour(t.Context())
 			requireReportingArchiveNotCurrent(t, dataDir, stdout, err)
+			var diagnostic *cliDiagnosticError
+			require.ErrorAs(t, err, &diagnostic)
+			assert.Equal(t, "retry the export shortly", diagnostic.hint)
 			assert.EqualValues(t, 1, runs.Load())
 			daemon.requireFullSyncs(t, 1)
 		})
@@ -225,9 +228,14 @@ func TestExportReportingCachedFailureKeepsArchiveStale(t *testing.T) {
 	runner := workerSyncRunner(t, cfg, engine, database, lock)
 	daemon := newReportingDaemon(t, cfg, database, engine, server.WithIngestionFreshness(ingestion), server.WithLocalSyncRunner(ingestion.foregroundSync(runner)))
 	require.NoError(t, daemon.publish())
-	for range 2 {
+	for attempt := range 2 {
 		stdout, err := exportReportingHour(t.Context())
 		requireReportingArchiveNotCurrent(t, dataDir, stdout, err)
+		if attempt == 1 {
+			var diagnostic *cliDiagnosticError
+			require.ErrorAs(t, err, &diagnostic)
+			assert.Equal(t, "check the daemon log and resolve the failing source before retrying", diagnostic.hint)
+		}
 	}
 	stats, err := runDaemonSync(t.Context(), transportFromRuntime(FindWritableDaemonRuntime(t.Context(), dataDir, cfg.AuthToken)), cfg.AuthToken, false, false, nil)
 	require.NoError(t, err)
