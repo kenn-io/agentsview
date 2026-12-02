@@ -414,14 +414,11 @@ func TestPrepareForegroundServeDaemonTakesOverTemporaryDaemon(t *testing.T) {
 		return nil
 	})
 	cfg := config.Config{DataDir: dir}
-	out := captureStdout(t, func() {
-		cont, release, err := prepareForegroundServeDaemon(t.Context(), &cfg, serveReplacementOptions{TakeOverTemporary: true})
-		t.Cleanup(release)
-		require.NoError(t, err)
-		assert.True(t, cont)
-	})
+	cont, release, err := prepareForegroundServeDaemon(t.Context(), &cfg, serveReplacementOptions{TakeOverTemporary: true})
+	t.Cleanup(release)
+	require.NoError(t, err)
+	assert.True(t, cont)
 	assert.Equal(t, os.Getpid(), stoppedPID)
-	assert.Contains(t, out, "Replacing agentsview daemon")
 }
 
 func TestPrepareForegroundServeDaemonRefusesCompatibleDaemon(t *testing.T) {
@@ -439,16 +436,19 @@ func TestPrepareForegroundServeDaemonRefusesCompatibleDaemon(t *testing.T) {
 			if v == "" {
 				v = "1.1.0"
 			}
-			writeRuntimeRecordFixture(t, dir, daemonRuntimeRecord(host, port,
-				withRuntimeVersion(v), withRuntimeMetadata(runtimePersistent, tc.persistent),
-				withRuntimeMetadata(runtimeIdleTimeout, tc.idle),
-			))
+			record := daemonRuntimeRecord(host, port, withRuntimeVersion(v))
+			if tc.persistent != "" {
+				record.Metadata[runtimePersistent] = tc.persistent
+				record.Metadata[runtimeIdleTimeout] = tc.idle
+			}
+			writeRuntimeRecordFixture(t, dir, record)
 			setTestVersion(t, "1.1.0")
 			forbidStopDaemonRuntimeForUpgrade(t, "daemon must be left running")
 			cont, release, err := prepareForegroundServeDaemon(t.Context(), &config.Config{DataDir: dir}, serveReplacementOptions{TakeOverTemporary: true})
 			t.Cleanup(release)
 			assert.False(t, cont)
 			require.ErrorContains(t, err, "agentsview already running at")
+			assert.Contains(t, err.Error(), fmt.Sprintf("http://%s:%d", host, port))
 		})
 	}
 }

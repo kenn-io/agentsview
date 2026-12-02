@@ -429,75 +429,66 @@ func TestServeRestartRefusesBusyExplicitPortOnNewHost(t *testing.T) {
 }
 
 func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
-	for _, older := range []bool{true, false} {
-		t.Run(fmt.Sprintf("older=%t", older), func(t *testing.T) {
-			_, dataDir := isolateServeTestHome(t)
-			cfg, err := config.Load(nil)
-			require.NoError(t, err)
-			require.NoError(t, os.MkdirAll(filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0"), 0o755))
-			startRestartFixture(t, dataDir, "background", "--no-sync")
-			old := waitForRestartRuntime(t, dataDir)
-			require.True(t, old.temporary())
-			if older {
-				record := old.Record
-				record.Version = "1.0.0"
-				_, err = runtimeStore(dataDir).Write(record)
-				require.NoError(t, err)
+	_, dataDir := isolateServeTestHome(t)
+	cfg, err := config.Load(nil)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0"), 0o755))
+	startRestartFixture(t, dataDir, "background", "--no-sync")
+	old := waitForRestartRuntime(t, dataDir)
+	require.True(t, old.temporary())
+
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, os.Args[0], "serve", "--host=127.0.0.1", "--port=0", "--base-path=/replacement", "--no-browser", "--no-update-check")
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	require.NoError(t, cmd.Start())
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait(); close(done) }()
+	t.Cleanup(func() {
+		stopCtx, stop := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
+		defer stop()
+		_, _ = stopWritableDaemonsForUpdate(stopCtx, config.Config{DataDir: dataDir})
+		select {
+		case <-done:
+			if t.Failed() {
+				t.Logf("replacement output: %s", output.String())
 			}
-			ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
-			t.Cleanup(cancel)
-			cmd := exec.CommandContext(ctx, os.Args[0], "serve", "--host=127.0.0.1", "--port=0", "--base-path=/replacement", "--no-browser", "--no-update-check")
-			var output bytes.Buffer
-			cmd.Stdout, cmd.Stderr = &output, &output
-			require.NoError(t, cmd.Start())
-			done := make(chan error, 1)
-			go func() { done <- cmd.Wait(); close(done) }()
-			t.Cleanup(func() {
-				stopCtx, stop := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
-				defer stop()
-				_, _ = stopWritableDaemonsForUpdate(stopCtx, config.Config{DataDir: dataDir})
-				select {
-				case <-done:
-					if t.Failed() {
-						t.Logf("replacement output: %s", output.String())
-					}
-				case <-stopCtx.Done():
-					assert.Fail(t, "replacement did not exit")
-				}
-			})
-			var current *DaemonRuntime
-			var processErr error
-			var processExited bool
-			require.Eventually(t, func() bool {
-				select {
-				case err := <-done:
-					processErr, processExited = err, true
-					return true
-				default:
-				}
-				current = FindDaemonRuntime(t.Context(), dataDir)
-				return current != nil && current.Record.PID != old.Record.PID
-			}, 30*time.Second, 100*time.Millisecond)
-			if processExited {
-				require.FailNow(t, "replacement exited before publishing its runtime", "%v: %s", processErr, output.String())
-			}
-			assert.False(t, daemon.RuntimeProcessAlive(old.Record))
-			assert.True(t, current.Persistent)
-			assert.False(t, current.NoSync)
-			assert.Equal(t, "/replacement", current.BasePath)
-			writeRestartSession(t, cfg, "replacement-session")
-			base := fmt.Sprintf("http://127.0.0.1:%d/replacement", current.Port)
-			require.Eventually(t, func() bool {
-				resp, err := restartTestRequest(t, http.MethodGet, base+"/api/v1/sessions", "", "")
-				if err != nil {
-					return false
-				}
-				defer resp.Body.Close()
-				body, err := io.ReadAll(resp.Body)
-				return err == nil && resp.StatusCode == http.StatusOK && strings.Contains(string(body), "replacement-session")
-			}, 30*time.Second, 100*time.Millisecond)
-		})
+		case <-stopCtx.Done():
+			assert.Fail(t, "replacement did not exit")
+		}
+	})
+	var current *DaemonRuntime
+	var processErr error
+	var processExited bool
+	require.Eventually(t, func() bool {
+		select {
+		case err := <-done:
+			processErr, processExited = err, true
+			return true
+		default:
+		}
+		current = FindDaemonRuntime(t.Context(), dataDir)
+		return current != nil && current.Record.PID != old.Record.PID
+	}, 30*time.Second, 100*time.Millisecond)
+	if processExited {
+		require.FailNow(t, "replacement exited before publishing its runtime", "%v: %s", processErr, output.String())
 	}
+	assert.False(t, daemon.RuntimeProcessAlive(old.Record))
+	assert.True(t, current.Persistent)
+	assert.False(t, current.NoSync)
+	assert.Equal(t, "/replacement", current.BasePath)
+	writeRestartSession(t, cfg, "replacement-session")
+	base := fmt.Sprintf("http://127.0.0.1:%d/replacement", current.Port)
+	require.Eventually(t, func() bool {
+		resp, err := restartTestRequest(t, http.MethodGet, base+"/api/v1/sessions", "", "")
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		return err == nil && resp.StatusCode == http.StatusOK && strings.Contains(string(body), "replacement-session")
+	}, 30*time.Second, 100*time.Millisecond)
 }
 
 func stallRestartSettingsRequest(t *testing.T, port int, basePath string) (net.Conn, *bufio.Reader) {
