@@ -243,6 +243,26 @@ func TestPreparedHTTPSyncDeferredRebuildIsNotCommitReady(t *testing.T) {
 	assert.NotEmpty(t, statuses[hs.Host].LastError)
 }
 
+func TestPreparedHTTPSyncRebuildFailureSurvivesCleanupFailure(t *testing.T) {
+	remote := newMirrorTestRemote(t)
+	remote.writeSession(t, "session.jsonl", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "session")
+	database, hs := newMirrorSync(t, remote, t.TempDir())
+	prepared, err := hs.Prepare(t.Context())
+	require.NoError(t, err)
+	release := prepared.releaseLock
+	t.Cleanup(func() { prepared.releaseLock = release; require.NoError(t, prepared.Close()) })
+	contributor, err := prepared.RebuildContributor(t.Context())
+	require.NoError(t, err)
+	contributor.Finished(syncpkg.SyncStats{}, &StatusError{Code: http.StatusUpgradeRequired})
+	prepared.releaseLock = func(*MirrorLockHandle) error { return os.ErrPermission }
+	group := &PreparedRemoteSyncs{sources: []*PreparedRemote{prepared}}
+	require.Error(t, group.Close())
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.Contains(t, statuses[hs.Host].LastError, "incompatible")
+	assert.Contains(t, statuses[hs.Host].LastError, "cleanup failed")
+}
+
 func TestPreparedHTTPSyncRebuildRetirementFailureRecordsDuration(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	remote.writeSession(t, "session.jsonl",

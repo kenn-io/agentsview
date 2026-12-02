@@ -210,7 +210,7 @@ func (s *Server) humaSyncStatus(
 	_ *emptyInput,
 ) (*jsonOutput[syncStatusResponse], error) {
 	remoteHosts := make([]remoteHostStatus, 0, len(s.cfg.RemoteHosts))
-	if local, ok := s.db.(*db.DB); ok {
+	if local, ok := s.db.(*db.DB); ok && len(s.cfg.RemoteHosts) > 0 {
 		statuses, err := local.RemoteSyncStatuses(ctx)
 		if err != nil {
 			return nil, internalError("reading remote sync status", err)

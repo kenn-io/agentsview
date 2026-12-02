@@ -750,8 +750,16 @@ func (p *PreparedRemote) RebuildContributor(
 		contributor.Started = p.sync.Lifecycle.RebuildStarted
 	}
 	contributor.Finished = func(stats syncpkg.SyncStats, err error) {
-		p.recordRebuildOutcome = func(err error) { p.sync.recordOutcome(ctx, err) }
-		if outcome := cmp.Or(err, requireCompleteProcessing(stats)); outcome != nil {
+		outcome := cmp.Or(err, requireCompleteProcessing(stats))
+		p.recordRebuildOutcome = func(err error) {
+			if cleanup, ok := errors.AsType[*PreparedCleanupError](err); ok {
+				cleanup.primary = outcome
+			} else {
+				outcome = err
+			}
+			p.sync.recordOutcome(ctx, err)
+		}
+		if outcome != nil {
 			p.recordRebuildOutcome(outcome)
 		}
 		p.commitReady = err == nil && stats.ProcessingComplete()
