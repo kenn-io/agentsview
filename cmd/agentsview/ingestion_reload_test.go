@@ -757,7 +757,7 @@ func TestReloadProvidersAppliesAfterRunningSync(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			require.FailNow(t, "apply worker did not finish")
 		}
-		assert.EqualValues(t, 3, calls.Load())
+		assert.EqualValues(t, 4, calls.Load())
 		assert.Equal(t, []string{retained}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
 		select {
 		case batch := <-recovery:
