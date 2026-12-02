@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -25,25 +26,20 @@ func (db *DB) RecordRemoteSyncOutcome(ctx context.Context, host string, at time.
 	}
 	okKey := remoteSyncOKPrefix + host
 	errorKey := remoteSyncErrorPrefix + host
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	key, value := errorKey, summary
-	if summary == "" {
-		key, value = okKey, at.UTC().Format(time.RFC3339)
-		if _, err := tx.ExecContext(ctx, `DELETE FROM archive_metadata WHERE key = ?`, errorKey); err != nil {
-			return err
+	return db.Update(ctx, func(tx *sql.Tx) error {
+		key, value := errorKey, summary
+		if summary == "" {
+			key, value = okKey, at.UTC().Format(time.RFC3339)
+			if _, err := tx.ExecContext(ctx, `DELETE FROM archive_metadata WHERE key = ?`, errorKey); err != nil {
+				return err
+			}
 		}
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO archive_metadata (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`, key, value)
-	if err != nil {
-		return fmt.Errorf("recording remote sync status: %w", err)
-	}
-	return tx.Commit()
+		_, err := tx.ExecContext(ctx, `INSERT INTO archive_metadata (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`, key, value)
+		if err != nil {
+			return fmt.Errorf("recording remote sync status: %w", err)
+		}
+		return nil
+	})
 }
 
 // RemoteSyncStatuses returns all recorded remote host states.

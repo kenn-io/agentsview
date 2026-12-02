@@ -197,6 +197,14 @@ func TestRemoteSyncRecordsFailuresAndIgnoresCancellation(t *testing.T) {
 	statuses, err = database.RemoteSyncStatuses(t.Context())
 	require.NoError(t, err)
 	assert.NotContains(t, statuses, hs.Host)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	hs.Host = "host-killed"
+	hs.runPrepare = func(context.Context) (*PreparedRemote, error) { return nil, errors.New("signal: killed") }
+	_, _ = hs.Run(ctx)
+	statuses, err = database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.NotContains(t, statuses, hs.Host)
 }
 
 func TestRequestArchivePreservesEmptyDeltaSelection(t *testing.T) {

@@ -226,6 +226,7 @@ func prepareRemoteSyncsWithUnavailable(
 		source, err := prepare(workCtx, hs)
 		result := preparationResult{source: source}
 		if err != nil {
+			canceled := errors.Is(workCtx.Err(), context.Canceled)
 			result.err = &HostError{Host: hs.Host, Operation: "prepare", Err: err}
 			result.unavailable = skipUnavailable && source == nil &&
 				workCtx.Err() == nil && IsHostUnavailable(err)
@@ -237,7 +238,9 @@ func prepareRemoteSyncsWithUnavailable(
 				}
 				failureMu.Unlock()
 			}
-			hs.recordOutcome(ctx, err)
+			if !canceled || len(cleanupRetriers(err)) > 0 {
+				hs.recordOutcome(ctx, err)
+			}
 		}
 		if hs.Lifecycle != nil && hs.Lifecycle.PrepareFinished != nil {
 			callbacks.Lock()

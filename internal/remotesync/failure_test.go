@@ -43,6 +43,16 @@ func TestFailureSummary(t *testing.T) {
 		want string
 	}{
 		{
+			name: "network permission is not a local archive failure",
+			err:  &net.OpError{Op: "dial", Net: "tcp", Err: syscall.EPERM},
+			want: "remote sync failed",
+		},
+		{
+			name: "cleanup preserves protocol failure",
+			err:  &PreparedCleanupError{cause: errors.Join(&StatusError{Code: http.StatusUpgradeRequired}, os.ErrPermission), primary: &StatusError{Code: http.StatusUpgradeRequired}},
+			want: "HTTP remote sync failed: collector and remote daemon use incompatible remote-sync protocol versions; upgrade agentsview on both hosts; remote sync cleanup failed",
+		},
+		{
 			name: "nil error",
 			err:  nil,
 			want: "remote sync failed",

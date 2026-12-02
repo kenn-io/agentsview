@@ -3005,7 +3005,7 @@ func TestUsageRefreshValidationPrecedesStartupGate(t *testing.T) {
 }
 
 func TestSyncStatusRemoteHosts(t *testing.T) {
-	f := newSyncRouteFixture(t, withRemoteHosts(config.RemoteHost{Host: "alpha"}, config.RemoteHost{Host: "beta"}, config.RemoteHost{Host: ""}))
+	f := newSyncRouteFixture(t, withRemoteHosts(config.RemoteHost{Host: "alpha"}, config.RemoteHost{Host: "beta"}, config.RemoteHost{Host: "alpha"}, config.RemoteHost{Host: ""}))
 	last := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	require.NoError(t, f.db.RecordRemoteSyncOutcome(t.Context(), "alpha", last, ""))
 	require.NoError(t, f.db.RecordRemoteSyncOutcome(t.Context(), "alpha", last, "failed"))

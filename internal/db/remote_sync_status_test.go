@@ -1,12 +1,33 @@
 package db
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestRemoteSyncStatusHonorsCanceledWriter(t *testing.T) {
+	database, err := Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	database.mu.Lock()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	done := make(chan error, 1)
+	go func() { done <- database.RecordRemoteSyncOutcome(ctx, "host-a", time.Now(), "failed") }()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(time.Second):
+		database.mu.Unlock()
+		<-done
+		t.Fatal("status write waited on the lock after cancellation")
+	}
+	database.mu.Unlock()
+}
 
 func TestRemoteSyncStatusPersistsAndRecovers(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "archive.db")
