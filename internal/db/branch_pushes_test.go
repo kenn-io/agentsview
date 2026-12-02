@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -377,7 +378,7 @@ func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
 		seedPendingBranchPush(t, d, "push", fmt.Sprintf("old-%03d", i), tsZero, "")
 	}
 	seedPendingBranchPush(t, d, "other", "old-000", tsZero, "")
-	failure := fmt.Errorf("refused")
+	failure := errors.New("refused")
 	for range 3 {
 		err := d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) { return nil, failure })
 		require.ErrorIs(t, err, failure)
