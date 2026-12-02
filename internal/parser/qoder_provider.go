@@ -26,6 +26,13 @@ func newQoderSourceSet(roots []string) JSONLSourceSet {
 		WithParseFile(qoderParseFile),
 		WithForceReplace(),
 		WithCompanionFiles(qoderCompanionFiles),
+		WithAdditionalContentPaths(func(_ context.Context, path string) ([]string, error) {
+			_, store, ok := qoderSessionTitleStore(path)
+			if !ok {
+				return nil, nil
+			}
+			return SQLiteDBJournalPaths(store), nil
+		}),
 		WithCompanionTranscript(qoderCompanionTranscript),
 	)
 }
