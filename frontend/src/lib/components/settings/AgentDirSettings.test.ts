@@ -121,11 +121,15 @@ describe("AgentDirSettings", () => {
     const component = mount(AgentDirSettings, { target: document.body });
     await tick();
     const rows = document.body.querySelectorAll(".provider-row");
-    expect(rows[0]?.textContent).toContain("S3 folders sync every 15 minutes while collection is active.");
+    expect(rows[0]?.textContent).toContain(
+      "S3 folders sync every 15 minutes while collection is active.",
+    );
     expect(rows[1]?.textContent).not.toContain("S3 folders sync");
     settings.sessionProviders[0]!.scan_dirs_state = "env";
     await tick();
-    expect(rows[0]?.textContent).toContain("S3 folders sync every 15 minutes while collection is active.");
+    expect(rows[0]?.textContent).toContain(
+      "S3 folders sync every 15 minutes while collection is active.",
+    );
     await unmount(component);
   });
 
