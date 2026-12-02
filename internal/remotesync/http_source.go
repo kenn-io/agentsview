@@ -94,7 +94,7 @@ func (t idleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if err == nil && req.URL.Scheme == "https" {
 		conn.setActive(false)
-		resp.Body = &idleBody{ReadCloser: resp.Body, conn: conn}
+		resp.Body = &idleBody{ReadCloser: resp.Body, conn: conn} //nolint:nilaway // A successful transport returns a response.
 	}
 	return resp, err
 }
@@ -123,7 +123,7 @@ func (c *idleConn) Read(p []byte) (int, error) {
 }
 
 func (c *idleConn) setActive(active bool) {
-	c.mu.Lock()
+	c.mu.Lock() //nolint:nilaway // Successful HTTP transport requests invoke GotConn before setActive.
 	defer c.mu.Unlock()
 	c.paused = !active
 	if active {
