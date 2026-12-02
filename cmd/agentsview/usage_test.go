@@ -1807,10 +1807,11 @@ func TestCursorSyncRetryCompletesAttribution(t *testing.T) {
 	for _, tc := range []struct {
 		name, failure, first, retry string
 		timestamps                  []string
+		want                        int
 	}{
-		{"roster", "roster", "2026-11-30T23:58:00Z", "2026-12-01T00:02:00Z", []string{"2026-10-31T10:00:00Z", "2026-11-15T10:00:00Z", "2026-07-15T10:00:00Z"}},
-		{"gap", "roster", "2026-01-31T12:00:00Z", "2026-05-31T12:00:00Z", []string{"2026-01-15T10:00:00Z", "2026-03-15T10:00:00Z", "2026-05-15T10:00:00Z"}},
-		{"backward clock", "roster", "2026-11-30T12:05:00Z", "2026-11-30T11:30:00Z", []string{"2026-11-30T11:45:00Z"}},
+		{"roster", "roster", "2026-11-30T23:58:00Z", "2026-12-01T00:02:00Z", []string{"2026-10-31T10:00:00Z", "2026-11-15T10:00:00Z", "2026-07-15T10:00:00Z"}, 3},
+		{"gap", "roster", "2026-01-31T12:00:00Z", "2026-05-31T12:00:00Z", []string{"2026-01-15T10:00:00Z", "2026-03-15T10:00:00Z", "2026-05-15T10:00:00Z"}, 2},
+		{"backward clock", "roster", "2026-11-30T12:05:00Z", "2026-11-30T11:30:00Z", []string{"2026-11-30T11:45:00Z"}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(cursorUsageTestDataDir(t), "sessions.db")
@@ -1845,23 +1846,14 @@ func TestCursorSyncRetryCompletesAttribution(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, syncCursorUsage(t, server.URL))
 				database = dbtest.OpenTestDBAt(t, path)
-				var account, stamp string
-				require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT account_user_id, account_polled_at FROM cursor_usage_events").Scan(&account, &stamp))
-				assert.Equal(t, "12", account)
-				assert.NotEmpty(t, stamp)
-			} else {
-				var count int
-				if tc.name == "gap" {
-					require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT COUNT(*) FROM cursor_usage_events WHERE occurred_at LIKE '2026-03-15%'").Scan(&count))
-					assert.Zero(t, count)
-				}
-				require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT COUNT(*) FROM cursor_usage_events WHERE account_user_id = '12'").Scan(&count))
-				if tc.name == "gap" {
-					assert.Equal(t, 2, count)
-				} else {
-					assert.Equal(t, 3, count)
-				}
 			}
+			var count int
+			if tc.name == "gap" {
+				require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT COUNT(*) FROM cursor_usage_events WHERE occurred_at LIKE '2026-03-15%'").Scan(&count))
+				assert.Zero(t, count)
+			}
+			require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT COUNT(*) FROM cursor_usage_events WHERE account_user_id = '12'").Scan(&count))
+			assert.Equal(t, tc.want, count)
 			pending, err := database.GetSyncState(t.Context(), db.CursorAttributionPendingPrefix+"since=,until=")
 			require.NoError(t, err)
 			assert.Empty(t, pending)

@@ -59,12 +59,9 @@ var cursorUsageNow = time.Now
 
 // applyCursorPending merges overlapping windows and returns a separate older window when they are disjoint.
 func applyCursorPending(pending string, start, end time.Time) (time.Time, time.Time, time.Time, time.Time, time.Time) {
-	parts := strings.Split(pending, ",")
-	if len(parts) != 2 {
-		return start, end, time.Time{}, time.Time{}, time.Time{}
-	}
-	pendingStart, startErr := time.Parse(time.RFC3339Nano, parts[0])
-	pendingEnd, endErr := time.Parse(time.RFC3339Nano, parts[1])
+	first, last, _ := strings.Cut(pending, ",")
+	pendingStart, startErr := time.Parse(time.RFC3339Nano, first)
+	pendingEnd, endErr := time.Parse(time.RFC3339Nano, last)
 	if startErr != nil || endErr != nil {
 		return start, end, time.Time{}, time.Time{}, time.Time{}
 	}
@@ -80,20 +77,16 @@ func applyCursorPending(pending string, start, end time.Time) (time.Time, time.T
 	return start, end, time.Time{}, time.Time{}, pendingEnd.Add(time.Millisecond)
 }
 
-func cursorPendingValue(start, end time.Time) string {
-	return start.UTC().Format(time.RFC3339Nano) + "," + end.Add(-time.Millisecond).UTC().Format(time.RFC3339Nano)
-}
-
 func saveCursorPending(ctx context.Context, database *db.DB, key string, start, end, pendingEnd time.Time) error {
 	if pendingEnd.After(end) {
 		end = pendingEnd
 	}
-	return database.SetSyncState(ctx, key, cursorPendingValue(start, end))
+	return database.SetSyncState(ctx, key, start.UTC().Format(time.RFC3339Nano)+","+end.Add(-time.Millisecond).UTC().Format(time.RFC3339Nano))
 }
 
 func finishCursorPending(ctx context.Context, database *db.DB, key string, end, pendingEnd time.Time) error {
 	if pendingEnd.After(end) {
-		return database.SetSyncState(ctx, key, cursorPendingValue(end, pendingEnd))
+		return saveCursorPending(ctx, database, key, end, pendingEnd, pendingEnd)
 	}
 	return database.DeleteSyncState(ctx, key)
 }
