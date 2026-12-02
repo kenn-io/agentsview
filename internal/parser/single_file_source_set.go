@@ -422,6 +422,7 @@ func (s singleFileSourceSet) sourceRef(
 	}
 	return SourceRef{
 		Provider:        s.agent,
+		ConfiguredRoot:  root,
 		ContentPaths:    companions,
 		ContentExcluded: excluded,
 		Key:             match.Path,

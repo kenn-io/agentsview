@@ -895,6 +895,7 @@ func (s JSONLSourceSet) sourceRefFromPath(
 	}
 	return SourceRef{
 		Provider:        s.provider,
+		ConfiguredRoot:  root,
 		ContentPaths:    companions,
 		ContentExcluded: excluded,
 		Key:             key,

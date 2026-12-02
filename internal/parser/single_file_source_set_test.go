@@ -84,6 +84,32 @@ func TestSingleFileFindSourceRejectsStaleStoredPath(t *testing.T) {
 		"without RequireFreshSource the stored-path hint is honored unchanged")
 }
 
+func TestSingleFileNestedRootProvenance(t *testing.T) {
+	outer := t.TempDir()
+	root := filepath.Join(outer, "nested")
+	path := filepath.Join(root, "session.jsonl")
+	writeSourceFile(t, path, "{}")
+	s := newShapeOnlyTestSingleFileSourceSet(root, path)
+	s.roots = []string{outer, root}
+	s.cfg.discoverFiles = func(candidate string) []singleFileMatch {
+		if candidate == root {
+			return []singleFileMatch{{Path: path}}
+		}
+		return nil
+	}
+	s.cfg.classifyPath = func(candidate, path string, _ bool) (singleFileMatch, bool) {
+		return singleFileMatch{Path: path}, candidate == root
+	}
+	sources, err := s.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	assert.Equal(t, root, sources[0].ConfiguredRoot)
+	found, ok, err := s.FindSource(t.Context(), FindSourceRequest{StoredFilePath: path})
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, root, found.ConfiguredRoot)
+}
+
 func TestSingleFileWatchRootsDropsParserOnlyGlobs(t *testing.T) {
 	root := t.TempDir()
 	want := WatchRoot{

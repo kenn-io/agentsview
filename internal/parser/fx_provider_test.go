@@ -92,6 +92,25 @@ func TestFxProviderDiscoveryAndParse(t *testing.T) {
 	assert.NotEmpty(t, fingerprint.Hash)
 }
 
+func TestFxNestedRootProvenance(t *testing.T) {
+	outer := t.TempDir()
+	root := filepath.Join(outer, "nested")
+	path := filepath.Join(root, "session.a", "events.jsonl")
+	writeSourceFile(t, path, `{"schema_version":3,"event":{"user":{"text":"Hello"}}}`)
+	provider, ok := NewProvider(AgentFx, ProviderConfig{Roots: []string{outer, root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	assert.Equal(t, root, sources[0].ConfiguredRoot)
+	for _, req := range []FindSourceRequest{{StoredFilePath: path}, {FullSessionID: "fx:session.a"}} {
+		found, ok, err := provider.FindSource(t.Context(), req)
+		require.NoError(t, err)
+		require.True(t, ok)
+		assert.Equal(t, root, found.ConfiguredRoot)
+	}
+}
+
 func TestFxCompanionEqualLengthRewrites(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root, "session.a", "events.jsonl")
