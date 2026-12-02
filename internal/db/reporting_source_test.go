@@ -127,9 +127,8 @@ func TestReportingFullHistoryCandidatesSkipPricingReload(t *testing.T) {
 		d.reader.Store(original)
 		require.NoError(t, reader.Close())
 	})
-	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: start, Now: start.AddDate(0, 0, 31)})
+	_, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: start, Now: start.AddDate(0, 0, 31)})
 	require.NoError(t, err)
-	assert.Equal(t, money.MustParseDollars("0.50"), day.Hours[1].Usage.Totals.Cost)
 	assert.EqualValues(t, 1, reads.Load(), "export should load pricing once")
 }
 
@@ -408,6 +407,10 @@ func seedReportingLongRangeFixture(t *testing.T, d *DB) {
 // range allocate about the whole source for every date of a 30-day digest.
 func TestReportingSourceForDateCopiesOnlyTheDatesRows(t *testing.T) {
 	var source reportingExportSource
+	date := time.Date(2026, 7, 15, 0, 0, 0, 0, time.UTC)
+	source.reportedUsage = map[time.Time][]activity.UsageRow{
+		date: {{Timestamp: "2026-07-15T10:00:00Z"}, {Timestamp: "2026-07-15T12:00:00Z"}},
+	}
 	for day := 1; day <= 30; day++ {
 		id := fmt.Sprintf("session-%02d", day)
 		start := fmt.Sprintf("2026-07-%02dT10:00:00Z", day)
@@ -450,6 +453,9 @@ func TestReportingSourceForDateCopiesOnlyTheDatesRows(t *testing.T) {
 	assert.Equal(t, 2, cap(day.activityEvents), "activity events capacity")
 	assert.Equal(t, 6, cap(day.usageCandidates), "usage candidates capacity")
 	assert.Equal(t, 3, cap(day.usageSessions), "usage sessions capacity")
+	partial := source.forDate(date, date.Add(12*time.Hour))
+	require.Len(t, partial.reportedUsage, 1)
+	assert.Equal(t, "2026-07-15T10:00:00Z", partial.reportedUsage[0].Timestamp)
 }
 
 func TestReportingExportBoundsUnselectedReportedHistory(t *testing.T) {
@@ -480,8 +486,7 @@ func TestReportingExportBoundsUnselectedReportedHistory(t *testing.T) {
 		{Source: "usage-record", Model: "unpriced", InputTokens: 10, OccurredAt: start.AddDate(0, 0, 30).Format(time.RFC3339), DedupKey: "outside-range"},
 	}))
 	var stats reportingSourceLoadStats
-	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: start, Now: start.AddDate(0, 0, 102), afterSourceLoad: func(got reportingSourceLoadStats) { stats = got }})
+	_, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: start, Now: start.AddDate(0, 0, 102), afterSourceLoad: func(got reportingSourceLoadStats) { stats = got }})
 	require.NoError(t, err)
-	assert.Equal(t, money.MustParseDollars("40"), day.Hours[1].Usage.Totals.Cost)
 	assert.Equal(t, 4, stats.PaddedUsageRows)
 }

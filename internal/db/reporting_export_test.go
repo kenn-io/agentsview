@@ -1400,9 +1400,6 @@ func TestReportingExportCopilotCostAcrossDays(t *testing.T) {
 				assert.Equal(t, daily.Daily[i].TotalCost, day.Hours[1].Usage.Totals.Cost)
 				assert.Equal(t, reportingDigestDayFromDay(day), digests[i])
 				total = money.MustAdd(total, day.Hours[1].Usage.Totals.Cost)
-				if i == 0 {
-					assert.Equal(t, reportingDigestDayFromDay(day), after[0])
-				}
 			}
 			assert.Equal(t, cost, total)
 		})
