@@ -98,14 +98,14 @@ func TestProviderUpdateLifetime(t *testing.T) {
 func TestScanFolderReloadDuringFirstManualSync(t *testing.T) {
 	oldRoot, newRoot := t.TempDir(), t.TempDir()
 	database := dbtest.OpenTestDB(t)
-	reloaded := make(chan struct{})
+	reloaded, proceed := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(proceed) })
+	t.Cleanup(release)
 	s := &Server{db: database, cfg: config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {oldRoot}}}, ingestionReloader: func(context.Context, bool) (config.Config, error) {
 		close(reloaded)
+		<-proceed
 		return config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {newRoot}}}, nil
 	}}
-	s.onDemandReconfigureMu.Lock()
-	release := sync.OnceFunc(s.onDemandReconfigureMu.Unlock)
-	t.Cleanup(release)
 	result := make(chan error, 1)
 	go func() {
 		result <- s.applyIngestionSettings(t.Context(), map[string]any{"restore_agent_dirs": map[parser.AgentType][]string{}})
@@ -129,6 +129,24 @@ func TestProviderOnlySaveUsesAsyncReload(t *testing.T) {
 	_, err := s.humaUpdateSettings(t.Context(), &settingsInput{Body: settingsUpdateRequest{DisabledAgents: &disabled}})
 	require.NoError(t, err)
 	assert.True(t, async)
+}
+
+func TestScanFolderSaveAfterBackgroundReloadCancellation(t *testing.T) {
+	dataDir, root := t.TempDir(), t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s := &Server{db: dbtest.OpenTestDB(t), cfg: config.Config{DataDir: dataDir}, ingestionReloader: func(context.Context, bool) (config.Config, error) {
+		cfg, err := config.LoadReadOnlyAt(dataDir)
+		cancel()
+		return cfg, err
+	}}
+	dirs := map[string][]string{"gemini": {root}}
+	response, err := s.humaUpdateSettings(ctx, &settingsInput{Body: settingsUpdateRequest{ScanDirs: &dirs}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{root}, response.Body.AgentDirs["gemini"])
+	saved, err := config.LoadReadOnlyAt(dataDir)
+	require.NoError(t, err)
+	assert.Equal(t, []string{root}, saved.SavedAgentDirs(parser.AgentGemini))
 }
 
 func TestProviderSettingsTimeoutDuringSyncSaysSyncIsRunning(t *testing.T) {

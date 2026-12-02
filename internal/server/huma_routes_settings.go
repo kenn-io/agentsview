@@ -339,19 +339,17 @@ func (s *Server) applyIngestionSettings(
 	_, intervalChanged := rollback["restore_sync_interval"]
 	_, backgroundChanged := rollback["restore_background_sync_interval"]
 	reloaded, err := s.ingestionReloader(ctx, !dirsChanged && !intervalChanged && !backgroundChanged)
-	if err == nil && dirsChanged {
-		if err = lockctx.Lock(ctx, &s.onDemandReconfigureMu); err == nil {
-			defer s.onDemandReconfigureMu.Unlock()
-		}
-	}
 	s.mu.Lock()
 	onDemand := s.onDemandEngine
 	if err == nil && dirsChanged && onDemand != nil {
 		s.mu.Unlock()
-		err = onDemand.ReconfigureSources(ctx, syncpkg.SourceConfig{
-			AgentDirs: reloaded.AgentDirs, SourceMachines: reloaded.SourceMachines,
-			ProviderMetadata: reloaded.ProviderMetadata, DisabledAgents: reloaded.DisabledAgents,
-		})
+		if err = lockctx.Lock(ctx, &s.onDemandReconfigureMu); err == nil {
+			defer s.onDemandReconfigureMu.Unlock()
+			err = onDemand.ReconfigureSources(ctx, syncpkg.SourceConfig{
+				AgentDirs: reloaded.AgentDirs, SourceMachines: reloaded.SourceMachines,
+				ProviderMetadata: reloaded.ProviderMetadata, DisabledAgents: reloaded.DisabledAgents,
+			})
+		}
 		s.mu.Lock()
 	}
 	if err != nil {
