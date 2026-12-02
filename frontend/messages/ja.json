@@ -2432,12 +2432,12 @@
   "settings_image_cleanup_column_decoded": "デコード済み",
   "settings_image_cleanup_apply": "画像ペイロードを削除",
   "settings_image_cleanup_applying": "削除中…",
-  "settings_image_cleanup_apply_failed": "画像の削除が完了しませんでした。一部のセッションはすでに変更されている可能性があります。再試行する前にもう一度プレビューしてください。",
+  "settings_image_cleanup_apply_failed": "画像の整理が完了しませんでした。一部のセッションはすでに変更されている可能性があります。再試行する前にもう一度プレビューしてください。",
   "settings_image_cleanup_busy": "別のアーカイブメンテナンス操作が実行中です。完了してから再試行してください。",
   "settings_image_cleanup_confirm_title": "保存された画像ペイロードを削除しますか？",
   "settings_image_cleanup_confirm_close": "閉じる",
   "settings_image_cleanup_confirm_scope": "クリーンアップは開始時にこれらのフィルターに一致するすべてのセッションを対象とするため、このプレビュー後に新しい一致コンテンツが追加される場合があります。",
-  "settings_image_cleanup_confirm_body": "これにより、選択した保存済みツール結果がその場で書き換えられ、元に戻すことはできません。プロバイダーのトランスクリプトとスタンドアロン画像ファイルは変更されません。",
+  "settings_image_cleanup_confirm_body": "選択した保存済みツール結果を書き換えます。この操作は元に戻せません。プロバイダーのトランスクリプトは変わりません。以前移動した画像ファイルはディスクに残ります。",
   "settings_image_cleanup_confirm_action": "削除",
   "settings_image_cleanup_cancel": "キャンセル",
   "settings_image_cleanup_applied": "画像の削除が完了しました。",
@@ -2468,7 +2468,6 @@
       }
     }
   ],
-  "settings_image_cleanup_move_failed": "画像の移動が完了しませんでした。まだ移動していない画像はアーカイブに残っています。再試行する前にもう一度プレビューしてください。",
   "settings_image_cleanup_partial_changed": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],

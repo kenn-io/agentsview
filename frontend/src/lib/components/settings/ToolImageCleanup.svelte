@@ -176,7 +176,12 @@
       phase = "applied";
     } catch (e) {
       if (disposed || isAbortError(e)) return;
-      if (e instanceof ApiError && e.status === 409) {
+      const denied = deniedReason(e);
+      if (denied !== null) {
+        unavailableReason = denied;
+        preview = null;
+        phase = "idle";
+      } else if (e instanceof ApiError && e.status === 409) {
         errorText = m.settings_image_cleanup_busy();
         phase = "previewed";
       } else if (e instanceof ApiError && e.status === 503 && e.changedPayloads === undefined) {
@@ -294,9 +299,7 @@
     <p class="msg error" role="alert">
       {#if errorText}{errorText}{/if}
       {#if mayHavePartiallyApplied}
-        {errorText ? " " : ""}{mode === "move"
-          ? m.settings_image_cleanup_move_failed()
-          : m.settings_image_cleanup_apply_failed()}
+        {errorText ? " " : ""}{m.settings_image_cleanup_apply_failed()}
       {/if}
     </p>
   {/if}

@@ -2461,12 +2461,12 @@
   "settings_image_cleanup_column_decoded": "Decoded",
   "settings_image_cleanup_apply": "Remove image payloads",
   "settings_image_cleanup_applying": "Removing…",
-  "settings_image_cleanup_apply_failed": "Image removal did not finish. Some sessions may already have changed. Preview again before retrying.",
+  "settings_image_cleanup_apply_failed": "Image cleanup did not finish. Some sessions may already have changed. Preview again before retrying.",
   "settings_image_cleanup_busy": "Another archive maintenance operation is already running. Try again once it finishes.",
   "settings_image_cleanup_confirm_title": "Remove stored image payloads?",
   "settings_image_cleanup_confirm_close": "Close",
   "settings_image_cleanup_confirm_scope": "Cleanup covers every session matching these filters when it starts, so new matching content can join it after this preview.",
-  "settings_image_cleanup_confirm_body": "This rewrites the selected stored tool results in place and cannot be undone. Provider transcripts and standalone image files are not touched.",
+  "settings_image_cleanup_confirm_body": "This rewrites the selected stored tool results and cannot be undone. Provider transcripts are unchanged. Previously moved image files remain on disk.",
   "settings_image_cleanup_confirm_action": "Remove",
   "settings_image_cleanup_cancel": "Cancel",
   "settings_image_cleanup_applied": "Image removal completed.",
@@ -2497,7 +2497,6 @@
       }
     }
   ],
-  "settings_image_cleanup_move_failed": "Moving images did not finish. Images not yet moved stay in the archive. Preview again before retrying.",
   "settings_image_cleanup_partial_changed": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],

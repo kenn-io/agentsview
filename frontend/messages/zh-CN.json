@@ -2362,12 +2362,12 @@
   "settings_image_cleanup_column_decoded": "已解码",
   "settings_image_cleanup_apply": "删除图像载荷",
   "settings_image_cleanup_applying": "删除中…",
-  "settings_image_cleanup_apply_failed": "图像删除未完成。某些会话可能已更改。重试前请再次预览。",
+  "settings_image_cleanup_apply_failed": "图像清理未完成。某些会话可能已更改。重试前请再次预览。",
   "settings_image_cleanup_busy": "另一个存档维护操作已在运行。完成后请重试。",
   "settings_image_cleanup_confirm_title": "删除存储的图像载荷？",
   "settings_image_cleanup_confirm_close": "关闭",
   "settings_image_cleanup_confirm_scope": "清理在开始时覆盖与这些过滤器匹配的所有会话，因此在此预览后可能会有新的匹配内容加入。",
-  "settings_image_cleanup_confirm_body": "这将就地重写所选的已存储工具结果，且无法撤销。提供商转录和独立图像文件不受影响。",
+  "settings_image_cleanup_confirm_body": "这会重写选定的已存储工具结果，且无法撤销。提供商转录不会更改。之前移走的图像文件仍保留在磁盘上。",
   "settings_image_cleanup_confirm_action": "删除",
   "settings_image_cleanup_cancel": "取消",
   "settings_image_cleanup_applied": "图像删除已完成。",
@@ -2398,7 +2398,6 @@
       }
     }
   ],
-  "settings_image_cleanup_move_failed": "图像移动未完成。尚未移动的图像仍保留在存档中。重试前请再次预览。",
   "settings_image_cleanup_partial_changed": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],

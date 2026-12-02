@@ -2450,12 +2450,12 @@
   "settings_image_cleanup_column_decoded": "Kodu açılmış",
   "settings_image_cleanup_apply": "Şəkil məlumat yüklərini sil",
   "settings_image_cleanup_applying": "Silinir…",
-  "settings_image_cleanup_apply_failed": "Şəkillərin silinməsi tamamlanmadı. Bəzi sessiyalar artıq dəyişmiş ola bilər. Yenidən cəhd etməzdən əvvəl önbaxışı təkrarlayın.",
+  "settings_image_cleanup_apply_failed": "Şəkillərin təmizlənməsi tamamlanmadı. Bəzi sessiyalar artıq dəyişmiş ola bilər. Yenidən cəhd etməzdən əvvəl önbaxışı təkrarlayın.",
   "settings_image_cleanup_busy": "Arxivə texniki xidmət üzrə başqa əməliyyat artıq icra olunur. Əməliyyat bitdikdən sonra yenidən cəhd edin.",
   "settings_image_cleanup_confirm_title": "Saxlanılmış şəkil məlumat yükləri silinsin?",
   "settings_image_cleanup_confirm_close": "Bağla",
   "settings_image_cleanup_confirm_scope": "Təmizləmə başladığı anda bu süzgəclərə uyğun gələn bütün sessiyaları əhatə edir, buna görə bu önbaxışdan sonra əlavə olunan uyğun məzmun da təmizləməyə daxil ola bilər.",
-  "settings_image_cleanup_confirm_body": "Bu əməliyyat seçilmiş saxlanılmış alət nəticələrini yerində yenidən yazır və geri qaytarıla bilməz. Provayderin yazışma mətnləri və ayrıca şəkil faylları dəyişdirilmir.",
+  "settings_image_cleanup_confirm_body": "Bu əməliyyat seçilmiş saxlanılmış alət nəticələrini yenidən yazır və geri qaytarıla bilməz. Provayderin yazışma mətnləri dəyişmir. Əvvəllər köçürülmüş şəkil faylları diskdə qalır.",
   "settings_image_cleanup_confirm_action": "Sil",
   "settings_image_cleanup_cancel": "Ləğv et",
   "settings_image_cleanup_applied": "Şəkillərin silinməsi tamamlandı.",
@@ -2486,7 +2486,6 @@
       }
     }
   ],
-  "settings_image_cleanup_move_failed": "Şəkillərin köçürülməsi tamamlanmadı. Hələ köçürülməmiş şəkillər arxivdə qalır. Yenidən cəhd etməzdən əvvəl önbaxışı təkrarlayın.",
   "settings_image_cleanup_partial_changed": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],

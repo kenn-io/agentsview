@@ -2462,12 +2462,12 @@
   "settings_image_cleanup_column_decoded": "Décodé",
   "settings_image_cleanup_apply": "Supprimer les charges d'images",
   "settings_image_cleanup_applying": "Suppression…",
-  "settings_image_cleanup_apply_failed": "La suppression des images ne s'est pas terminée. Certaines sessions ont peut-être déjà été modifiées. Prévisualisez à nouveau avant de réessayer.",
+  "settings_image_cleanup_apply_failed": "Le nettoyage des images ne s'est pas terminé. Certaines sessions ont peut-être déjà été modifiées. Prévisualisez à nouveau avant de réessayer.",
   "settings_image_cleanup_busy": "Une autre opération de maintenance des archives est déjà en cours. Réessayez une fois qu'elle sera terminée.",
   "settings_image_cleanup_confirm_title": "Supprimer les charges d'images stockées ?",
   "settings_image_cleanup_confirm_close": "Fermer",
   "settings_image_cleanup_confirm_scope": "Le nettoyage couvre toutes les sessions correspondant à ces filtres au démarrage, de sorte que de nouveaux contenus correspondants peuvent s'y ajouter après cette prévisualisation.",
-  "settings_image_cleanup_confirm_body": "Ceci réécrit les résultats d'outils stockés sélectionnés en place et ne peut pas être annulé. Les transcriptions des fournisseurs et les fichiers image autonomes ne sont pas touchés.",
+  "settings_image_cleanup_confirm_body": "Cette action réécrit les résultats d'outils stockés sélectionnés et ne peut pas être annulée. Les transcriptions des fournisseurs restent inchangées. Les fichiers image précédemment déplacés restent sur le disque.",
   "settings_image_cleanup_confirm_action": "Supprimer",
   "settings_image_cleanup_cancel": "Annuler",
   "settings_image_cleanup_applied": "Suppression des images terminée.",
@@ -2498,7 +2498,6 @@
       }
     }
   ],
-  "settings_image_cleanup_move_failed": "Le déplacement des images ne s'est pas terminé. Les images pas encore déplacées restent dans l'archive. Prévisualisez à nouveau avant de réessayer.",
   "settings_image_cleanup_partial_changed": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],

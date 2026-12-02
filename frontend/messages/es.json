@@ -2465,12 +2465,12 @@
   "settings_image_cleanup_column_decoded": "Decodificado",
   "settings_image_cleanup_apply": "Quitar cargas útiles de imagen",
   "settings_image_cleanup_applying": "Quitando…",
-  "settings_image_cleanup_apply_failed": "La eliminación de imágenes no terminó. Es posible que algunas sesiones ya hayan cambiado. Vuelve a previsualizar antes de reintentar.",
+  "settings_image_cleanup_apply_failed": "La limpieza de imágenes no terminó. Es posible que algunas sesiones ya hayan cambiado. Vuelve a previsualizar antes de reintentar.",
   "settings_image_cleanup_busy": "Ya se está ejecutando otra operación de mantenimiento del archivo. Inténtalo de nuevo cuando termine.",
   "settings_image_cleanup_confirm_title": "¿Quitar las cargas útiles de imagen almacenadas?",
   "settings_image_cleanup_confirm_close": "Cerrar",
   "settings_image_cleanup_confirm_scope": "La limpieza abarca todas las sesiones que coincidan con estos filtros en el momento de iniciarse, por lo que contenido coincidente nuevo puede incluirse después de esta vista previa.",
-  "settings_image_cleanup_confirm_body": "Esto reescribe en el lugar los resultados de herramienta almacenados que seleccionaste y no se puede deshacer. Las transcripciones del proveedor y los archivos de imagen independientes no se modifican.",
+  "settings_image_cleanup_confirm_body": "Esto reescribe los resultados de herramienta almacenados seleccionados y no se puede deshacer. Las transcripciones del proveedor no cambian. Los archivos de imagen movidos anteriormente permanecen en el disco.",
   "settings_image_cleanup_confirm_action": "Quitar",
   "settings_image_cleanup_cancel": "Cancelar",
   "settings_image_cleanup_applied": "La eliminación de imágenes se completó.",
@@ -2501,7 +2501,6 @@
       }
     }
   ],
-  "settings_image_cleanup_move_failed": "El movimiento de imágenes no terminó. Las imágenes aún no movidas siguen en el archivo. Vuelve a previsualizar antes de reintentar.",
   "settings_image_cleanup_partial_changed": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],

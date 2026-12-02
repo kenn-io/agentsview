@@ -2362,12 +2362,12 @@
   "settings_image_cleanup_column_decoded": "已解碼",
   "settings_image_cleanup_apply": "刪除圖像有效載荷",
   "settings_image_cleanup_applying": "刪除中…",
-  "settings_image_cleanup_apply_failed": "圖像刪除未完成。某些工作階段可能已變更。重試前請再次預覽。",
+  "settings_image_cleanup_apply_failed": "圖像清理未完成。某些工作階段可能已變更。重試前請再次預覽。",
   "settings_image_cleanup_busy": "另一個封存維護作業已在執行中。完成後請重試。",
   "settings_image_cleanup_confirm_title": "刪除儲存的圖像有效載荷？",
   "settings_image_cleanup_confirm_close": "關閉",
   "settings_image_cleanup_confirm_scope": "清理在開始時涵蓋符合這些篩選條件的所有工作階段，因此在此預覽後可能會有新的符合內容加入。",
-  "settings_image_cleanup_confirm_body": "這將就地改寫所選的已儲存工具結果，且無法復原。提供者的逐字稿和獨立圖像檔案不受影響。",
+  "settings_image_cleanup_confirm_body": "這會改寫選取的已儲存工具結果，且無法復原。提供者的逐字稿不會變更。先前移動的圖像檔案仍保留在磁碟上。",
   "settings_image_cleanup_confirm_action": "刪除",
   "settings_image_cleanup_cancel": "取消",
   "settings_image_cleanup_applied": "圖像刪除已完成。",
@@ -2398,7 +2398,6 @@
       }
     }
   ],
-  "settings_image_cleanup_move_failed": "圖像移動未完成。尚未移動的圖像仍保留在封存中。重試前請再次預覽。",
   "settings_image_cleanup_partial_changed": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
