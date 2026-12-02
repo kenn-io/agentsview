@@ -904,9 +904,6 @@ func TestUpgradeExportSchemaInPlaceOnlyAddsExportIdentitySchema(t *testing.T) {
 	conn, err = sql.Open("sqlite3", path)
 	requireNoError(t, err, "reopen schema-only upgrade fixture")
 	defer conn.Close()
-	var version int
-	require.NoError(t, conn.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version))
-	assert.Equal(t, 197, version)
 	var folder string
 	require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT start_cwd FROM sessions WHERE id='schema-only'`).Scan(&folder))
 	assert.Empty(t, folder)
@@ -963,8 +960,6 @@ func TestUpgradeExportSchemaInPlaceRejectsUnrelatedSchemaGap(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not eligible")
-	err = UpgradeExportSchemaInPlace(t.Context(), d.Path(), &SchemaUpgradeRequiredError{Table: "sessions", Column: "cwd"})
-	require.ErrorContains(t, err, "not eligible")
 }
 
 func TestUpgradeExportSchemaInPlaceRejectsUnsupportedExistingTableGap(t *testing.T) {

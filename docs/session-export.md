@@ -29,8 +29,7 @@ is unknown, the session originated elsewhere, the agent is unsupported, or the
 archive has no local installation ID yet. Older Claude Code and Codex rows
 gain this evidence when a writable sync reparses their available sources. Keep
 these paths on the computer; conversation exports do not include them. Repeat
-`--start-folders` on each page when resuming with a cursor. Starting folders
-are available under every archive content policy.
+`--start-folders` on each page when resuming with a cursor.
 
 ## Output shapes
 

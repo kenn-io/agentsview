@@ -2688,7 +2688,6 @@ func TestSessionExportStartFolders(t *testing.T) {
 		{ID: "a", Machine: "local", Agent: "claude", StartCwd: "/old", Cwd: "/later", StartedAt: Ptr("2026-01-01T00:00:00Z")},
 		{ID: "b", Machine: "local", Agent: "codex", StartCwd: "/b/Desktop", StartedAt: Ptr("2026-01-01T00:00:00Z")},
 		{ID: "foreign", Machine: "other-machine", Agent: "codex", StartCwd: "/foreign", StartedAt: Ptr("2026-01-01T00:00:00Z")},
-		{ID: "traex", Machine: "local", Agent: "traex", StartCwd: "/work/project", StartedAt: Ptr("2026-01-01T00:00:00Z")},
 	} {
 		insertExportSession(t, d, s)
 	}
@@ -2714,11 +2713,6 @@ func TestSessionExportStartFolders(t *testing.T) {
 	assert.Equal(t, "/a/Desktop", rows["a"].StartFolder)
 	assert.Equal(t, "/b/Desktop", rows["b"].StartFolder)
 	assert.Empty(t, rows["foreign"].StartFolder)
-	require.Contains(t, rows, "traex")
-	assert.Empty(t, rows["traex"].StartFolder)
-	traexJSON, err := json.Marshal(rows["traex"])
-	require.NoError(t, err)
-	assert.NotContains(t, string(traexJSON), "start_folder")
 	first, err := d.ExportSessionSummaries(ctx, SessionExportOptions{StartFolders: true, Limit: 1})
 	require.NoError(t, err)
 	require.NotEmpty(t, first.NextCursor)

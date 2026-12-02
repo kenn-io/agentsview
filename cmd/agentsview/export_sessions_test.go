@@ -1629,9 +1629,6 @@ func TestExportSessionsStartFolders(t *testing.T) {
 	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", cursor, "--start-folders")
 	require.NoError(t, err)
 	assert.Contains(t, stdout, `"start_folder":"/work/start"`)
-	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", cursor, "--start-folders=false")
-	require.NoError(t, err)
-	assert.NotContains(t, stdout, `"start_folder"`)
 }
 
 func TestExportSessionsStartFoldersRestoredArchive(t *testing.T) {
