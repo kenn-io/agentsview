@@ -1,0 +1,82 @@
+package sync_test
+
+import (
+	"os"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
+)
+
+func TestSourceExclusionSyncLifecycle(t *testing.T) {
+	t.Parallel()
+	env := &testEnv{db: dbtest.OpenTestDB(t), claudeDir: t.TempDir()}
+	newEngine := func(patterns []string) *sync.Engine {
+		e := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}}, Machine: "local", ExcludeSourcePatterns: patterns})
+		t.Cleanup(e.Close)
+		return e
+	}
+	content := testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "First", "/workspace").AddClaudeAssistant(tsEarlyS5, "ok").String()
+	grown := testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "First", "/workspace").AddClaudeAssistant(tsEarlyS5, "ok").AddClaudeUser(tsEarlyS5, "Next", "/workspace").String()
+	path := env.writeClaudeSessionForProject(t, "/workspace", "old.jsonl", content)
+	env.engine = newEngine(nil)
+	env.engine.SyncAll(t.Context(), nil)
+	assertSessionMessageCount(t, env.db, "old", 2)
+	env.writeClaudeSessionForProject(t, "/workspace", "new.jsonl", content)
+	require.NoError(t, os.WriteFile(path, []byte(grown), 0o644))
+	env.engine = newEngine([]string{"*.jsonl"})
+	env.engine.SyncAll(t.Context(), nil)
+	_, err := env.engine.SyncChangedPathPlanContext(t.Context(), sync.ChangedPathPlan{Files: []parser.DiscoveredFile{{Path: path, Agent: parser.AgentClaude}}}, nil)
+	require.NoError(t, err)
+	require.NoError(t, env.engine.ReconcileWatchRootsAfterLostEvents(t.Context(), []string{env.claudeDir}, false))
+	require.NoError(t, env.engine.SyncSingleSessionContext(t.Context(), "old"))
+	assertSessionMessageCount(t, env.db, "old", 2)
+	sess, err := env.db.GetSession(t.Context(), "new")
+	require.NoError(t, err)
+	assert.Nil(t, sess)
+	stats := env.engine.ResyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted, "%v", stats.Warnings)
+	assertSessionMessageCount(t, env.db, "old", 2)
+	env.engine = newEngine(nil)
+	env.engine.SyncAll(t.Context(), nil)
+	assertSessionMessageCount(t, env.db, "old", 3)
+	assertSessionMessageCount(t, env.db, "new", 2)
+}
+
+func TestSourceExclusionSharedContainer(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	oc := createOpenCodeDB(t, root)
+	oc.addProject(t, "project-a", "/workspace/project-a")
+	oc.addSession(t, "session-a", "project-a", 1700000000000, 1700000001000)
+	oc.addMessage(t, "message-a", "session-a", "user", 1700000000000)
+	oc.addTextPart(t, "part-a", "session-a", "message-a", "hello", 1700000000000)
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"opencode.db"}})
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted)
+	session, err := database.GetSession(t.Context(), "opencode:session-a")
+	require.NoError(t, err)
+	assert.Nil(t, session)
+}
+
+func TestSourceExclusionMixedInitialSync(t *testing.T) {
+	t.Parallel()
+	env := &testEnv{db: dbtest.OpenTestDB(t), claudeDir: t.TempDir()}
+	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}}, Machine: "local", ExcludeSourcePatterns: []string{"skip.jsonl"}})
+	t.Cleanup(env.engine.Close)
+	content := testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "Hello", "/workspace").AddClaudeAssistant(tsEarlyS5, "ok").String()
+	env.writeClaudeSessionForProject(t, "/workspace", "keep.jsonl", content)
+	env.writeClaudeSessionForProject(t, "/workspace", "skip.jsonl", content)
+	stats := env.engine.SyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted)
+	assertSessionMessageCount(t, env.db, "keep", 2)
+	session, err := env.db.GetSession(t.Context(), "skip")
+	require.NoError(t, err)
+	assert.Nil(t, session)
+}

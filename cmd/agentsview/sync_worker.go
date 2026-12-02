@@ -477,6 +477,7 @@ func workerEngineConfig(cfg config.Config) sync.EngineConfig {
 		ProviderMetadata:        cfg.ProviderMetadata,
 		DisabledAgents:          cfg.DisabledAgents,
 		IncludeCwdPrefixes:      cfg.SyncIncludeCwdPrefixes,
+		ExcludeSourcePatterns:   cfg.SyncExcludeSourcePatterns,
 		ScanProtectedPaths:      cfg.ScanProtectedPaths,
 		Machine:                 cfg.InstallationID,
 		BlockedResultCategories: cfg.ResultContentBlockedCategories,

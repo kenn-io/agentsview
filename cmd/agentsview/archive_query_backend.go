@@ -351,6 +351,7 @@ func (b localArchiveQueryBackend) SessionUsage(
 			ProviderMetadata:        b.cfg.ProviderMetadata,
 			DisabledAgents:          b.cfg.DisabledAgents,
 			IncludeCwdPrefixes:      b.cfg.SyncIncludeCwdPrefixes,
+			ExcludeSourcePatterns:   b.cfg.SyncExcludeSourcePatterns,
 			ScanProtectedPaths:      b.cfg.ScanProtectedPaths,
 			Machine:                 b.cfg.InstallationID,
 			BlockedResultCategories: b.cfg.ResultContentBlockedCategories,

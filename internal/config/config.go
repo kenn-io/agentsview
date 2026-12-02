@@ -1271,6 +1271,9 @@ type Config struct {
 	// paths.
 	SyncIncludeCwdPrefixes []string `json:"-" toml:"sync_include_cwd_prefixes"`
 
+	// SyncExcludeSourcePatterns skips matching local session source paths.
+	SyncExcludeSourcePatterns []string `json:"-" toml:"sync_exclude_source_patterns"`
+
 	// ScanProtectedPaths allows local Git and skill metadata discovery to
 	// read paths inside macOS locations guarded by a TCC consent prompt
 	// (Documents, Downloads, Desktop, iCloud Drive, cloud-provider folders
@@ -2094,6 +2097,7 @@ func (c *Config) applyConfigTOML(data string) error {
 		WatchExcludePatterns           []string               `toml:"watch_exclude_patterns"`
 		DisabledAgents                 []string               `toml:"disabled_agents"`
 		SyncIncludeCwdPrefixes         []string               `toml:"sync_include_cwd_prefixes"`
+		SyncExcludeSourcePatterns      []string               `toml:"sync_exclude_source_patterns"`
 		ScanProtectedPaths             bool                   `toml:"scan_protected_paths"`
 		ResultContentBlockedCategories []string               `toml:"result_content_blocked_categories"`
 		ToolResultImages               string                 `toml:"tool_result_images"`
@@ -2253,6 +2257,16 @@ func (c *Config) applyConfigTOML(data string) error {
 	}
 	if file.SyncIncludeCwdPrefixes != nil {
 		c.SyncIncludeCwdPrefixes = file.SyncIncludeCwdPrefixes
+	}
+	for _, pattern := range file.SyncExcludeSourcePatterns {
+		pattern = strings.TrimSpace(pattern)
+		if pattern == "" {
+			continue
+		}
+		if _, err := filepath.Match(pattern, ""); err != nil {
+			return fmt.Errorf("sync_exclude_source_patterns: invalid pattern %q: %w", pattern, err)
+		}
+		c.SyncExcludeSourcePatterns = append(c.SyncExcludeSourcePatterns, pattern)
 	}
 	if file.ScanProtectedPaths {
 		c.ScanProtectedPaths = true

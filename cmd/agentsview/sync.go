@@ -961,6 +961,7 @@ func localSyncEngineConfig(appCfg config.Config) sync.EngineConfig {
 		ProviderMetadata:        appCfg.ProviderMetadata,
 		DisabledAgents:          appCfg.DisabledAgents,
 		IncludeCwdPrefixes:      appCfg.SyncIncludeCwdPrefixes,
+		ExcludeSourcePatterns:   appCfg.SyncExcludeSourcePatterns,
 		ScanProtectedPaths:      appCfg.ScanProtectedPaths,
 		Machine:                 appCfg.InstallationID,
 		BlockedResultCategories: appCfg.ResultContentBlockedCategories,

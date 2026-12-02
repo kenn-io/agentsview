@@ -2278,6 +2278,13 @@ func orphanSessionCols(ctx context.Context, tx *sql.Tx) string {
 		"file_mtime", "file_hash", "parent_session_id",
 		"relationship_type",
 	)
+	// Keep the append cursor with the copied file offset so a returning
+	// source resumes after the messages already in the archive.
+	for _, c := range []string{"next_ordinal", "last_entry_uuid", "claude_linear_parse"} {
+		if oldDBHasColumn(ctx, tx, "sessions", c) {
+			cols = append(cols, c)
+		}
+	}
 	if oldDBHasColumn(ctx, tx, "sessions", "parser_parent_session_id") {
 		cols = append(cols, "parser_parent_session_id")
 	}

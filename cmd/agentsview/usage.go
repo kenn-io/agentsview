@@ -442,14 +442,15 @@ func ensureFreshData(
 
 	if database.NeedsResync() {
 		engine := sync.NewEngine(ctx, database, sync.EngineConfig{
-			AgentDirs:          appCfg.AgentDirs,
-			SourceMachines:     appCfg.SourceMachines,
-			ProviderMetadata:   appCfg.ProviderMetadata,
-			DisabledAgents:     appCfg.DisabledAgents,
-			IncludeCwdPrefixes: appCfg.SyncIncludeCwdPrefixes,
-			ScanProtectedPaths: appCfg.ScanProtectedPaths,
-			Machine:            appCfg.InstallationID,
-			ArchiveContent:     appCfg.ArchiveContent,
+			AgentDirs:             appCfg.AgentDirs,
+			SourceMachines:        appCfg.SourceMachines,
+			ProviderMetadata:      appCfg.ProviderMetadata,
+			DisabledAgents:        appCfg.DisabledAgents,
+			IncludeCwdPrefixes:    appCfg.SyncIncludeCwdPrefixes,
+			ExcludeSourcePatterns: appCfg.SyncExcludeSourcePatterns,
+			ScanProtectedPaths:    appCfg.ScanProtectedPaths,
+			Machine:               appCfg.InstallationID,
+			ArchiveContent:        appCfg.ArchiveContent,
 		})
 		defer engine.Close()
 		fmt.Fprintln(os.Stderr,
@@ -481,14 +482,15 @@ func ensureFreshData(
 	}
 
 	engine := sync.NewEngine(ctx, database, sync.EngineConfig{
-		AgentDirs:          appCfg.AgentDirs,
-		SourceMachines:     appCfg.SourceMachines,
-		ProviderMetadata:   appCfg.ProviderMetadata,
-		DisabledAgents:     appCfg.DisabledAgents,
-		IncludeCwdPrefixes: appCfg.SyncIncludeCwdPrefixes,
-		ScanProtectedPaths: appCfg.ScanProtectedPaths,
-		Machine:            appCfg.InstallationID,
-		ArchiveContent:     appCfg.ArchiveContent,
+		AgentDirs:             appCfg.AgentDirs,
+		SourceMachines:        appCfg.SourceMachines,
+		ProviderMetadata:      appCfg.ProviderMetadata,
+		DisabledAgents:        appCfg.DisabledAgents,
+		IncludeCwdPrefixes:    appCfg.SyncIncludeCwdPrefixes,
+		ExcludeSourcePatterns: appCfg.SyncExcludeSourcePatterns,
+		ScanProtectedPaths:    appCfg.ScanProtectedPaths,
+		Machine:               appCfg.InstallationID,
+		ArchiveContent:        appCfg.ArchiveContent,
 	})
 	defer engine.Close()
 

@@ -57,8 +57,9 @@ type processResult struct {
 	// parse-diff (forceParse) surfaces them as DiffParseError report
 	// entries so --fail-on-change cannot pass over a session the
 	// current binary failed to parse.
-	sessionErrs []sessionParseError
-	skip        bool
+	sessionErrs    []sessionParseError
+	skip           bool
+	sourceExcluded bool
 	// contentVerified marks a skip that proved the source bytes equal the
 	// stored row, so the caller may record stat trust for them.
 	contentVerified  bool
@@ -241,6 +242,9 @@ func (e *Engine) processFile(
 ) processResult {
 	if e.sourceSyncErr != nil {
 		return processResult{err: e.sourceSyncErr}
+	}
+	if e.sourceExcluded(file) {
+		return processResult{skip: true, suppressPresenceSweep: true, sourceExcluded: true}
 	}
 	if res, ok := e.processProviderFile(ctx, file); ok {
 		return res

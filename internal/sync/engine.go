@@ -258,6 +258,8 @@ type EngineConfig struct {
 	// remote sync leaves it empty because the prefixes describe
 	// local paths.
 	IncludeCwdPrefixes []string
+	// ExcludeSourcePatterns skips matching local source paths.
+	ExcludeSourcePatterns []string
 	// ScanProtectedPaths lets local Git discovery read working directories
 	// inside macOS TCC-protected locations (Documents, Downloads, Desktop,
 	// iCloud Drive, cloud-provider folders, and volumes under /Volumes). It
@@ -384,9 +386,10 @@ type Engine struct {
 	// sources take the staged streaming path.
 	stagedCodexMin int64
 	// stagedCodexDir is the scratch directory for staged Codex parses.
-	stagedCodexDir   string
-	toolResultImages config.ToolResultImages
-	cwdFilter        cwdPrefixFilter
+	stagedCodexDir        string
+	toolResultImages      config.ToolResultImages
+	cwdFilter             cwdPrefixFilter
+	excludeSourcePatterns []string
 	// scanProtectedPaths, homeDir, and goos gate passive probing of macOS
 	// TCC-protected locations. homeDir is empty when the home directory
 	// cannot be resolved, which disables the gate rather than guessing.
@@ -829,6 +832,7 @@ func NewEngine(ctx context.Context,
 		stagedCodexDir:          stagedCodexDir,
 		toolResultImages:        toolResultImages,
 		cwdFilter:               newCwdPrefixFilter(cfg.IncludeCwdPrefixes),
+		excludeSourcePatterns:   append([]string(nil), cfg.ExcludeSourcePatterns...),
 		scanProtectedPaths:      cfg.ScanProtectedPaths,
 		homeDir:                 userHomeDirOrEmpty(),
 		goos:                    runtime.GOOS,
@@ -8758,6 +8762,19 @@ func (e *Engine) collectAndBatchWithOptions(
 			}
 		}
 		if r.skip {
+			if r.sourceExcluded {
+				if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
+					tracker.addNonAuthoritativeScope(r.agent, r.path)
+				}
+				stats.filesOK++
+				stats.parserExcludedFiles++
+				stats.RecordSkip()
+				progress.SessionsDone++
+				e.reportProgress(onProgress, progress)
+				r.releaseAll()
+				maybeLogProgress(i + 1)
+				continue
+			}
 			cwdChanged, err := e.reconcileSkippedSourceCwd(ctx, r)
 			if err != nil {
 				log.Printf("reconcile skipped source cwd: %v", err)
@@ -13775,6 +13792,9 @@ func (e *Engine) processAndWriteSessionFile(
 			e.cacheSkip(res.skipCacheKey(path), res.mtime, res.sourceFingerprint)
 		}
 		return false, sessionsChanged, res.err
+	}
+	if res.sourceExcluded {
+		return false, false, nil
 	}
 	if err := e.validateSourceSessionOwnership(ctx, res); err != nil {
 		return false, sessionsChanged, err

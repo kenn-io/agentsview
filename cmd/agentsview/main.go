@@ -407,6 +407,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			ProviderMetadata:        cfg.ProviderMetadata,
 			DisabledAgents:          cfg.DisabledAgents,
 			IncludeCwdPrefixes:      cfg.SyncIncludeCwdPrefixes,
+			ExcludeSourcePatterns:   cfg.SyncExcludeSourcePatterns,
 			ScanProtectedPaths:      cfg.ScanProtectedPaths,
 			Machine:                 cfg.InstallationID,
 			BlockedResultCategories: cfg.ResultContentBlockedCategories,

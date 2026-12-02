@@ -3334,3 +3334,12 @@ func TestResolvePushLinksConfig(t *testing.T) {
 	require.NoError(t, cfg.applyConfigTOML("resolve_push_links = true"))
 	assert.True(t, cfg.ResolvePushLinks)
 }
+
+func TestLoadFile_SyncExcludeSourcePatterns(t *testing.T) {
+	f := newConfigFixture(t)
+	assert.Empty(t, f.LoadMinimal(t).SyncExcludeSourcePatterns)
+	f.WriteConfigText(t, `sync_exclude_source_patterns = [" *.tmp.jsonl ", " ", "scratch"]`)
+	assert.Equal(t, []string{"*.tmp.jsonl", "scratch"}, f.LoadMinimal(t).SyncExcludeSourcePatterns)
+	f.WriteConfigText(t, `sync_exclude_source_patterns = ["["]`)
+	assert.ErrorContains(t, f.LoadMinimalErr(t), "sync_exclude_source_patterns")
+}

@@ -3000,3 +3000,13 @@ and enabling it again extracts images from scratch. The endpoint must be an
 results; otherwise it stays off and logs a warning. See
 [search text in images](commands.md#search-text-in-images) for supported images
 and search modes.
+
+### Excluding local source files
+
+Set `sync_exclude_source_patterns` in `~/.agentsview/config.toml` to skip local session files during sync:
+
+```toml
+sync_exclude_source_patterns = ["*.tmp.jsonl", "scratch"]
+```
+
+A pattern without a path separator matches any component below the session root. A pattern with a separator matches the whole path relative to that root. Use the operating system's separator, including `\` on Windows. Changes take effect after restart. Existing archived sessions remain in the archive; removing a pattern allows the file to sync again. This setting does not affect remote-host sync, hosted raw sync, or native-title refresh of archived sessions. `watch_exclude_patterns` separately controls file watcher events.
