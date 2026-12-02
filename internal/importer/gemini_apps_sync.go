@@ -122,16 +122,14 @@ const (
 
 func geminiListEntry(raw jsontext.Value) (geminiChat, bool) {
 	var fields []jsontext.Value
-	if json.Unmarshal(raw, &fields) != nil || len(fields) <= geminiChatID {
+	if json.Unmarshal(raw, &fields) != nil || len(fields) <= geminiChatTitle {
 		return geminiChat{}, false
 	}
 	var chat geminiChat
 	if json.Unmarshal(fields[geminiChatID], &chat.id) != nil || !parser.ValidGeminiAppsChatID(chat.id) {
 		return geminiChat{}, false
 	}
-	if len(fields) > geminiChatTitle {
-		_ = json.Unmarshal(fields[geminiChatTitle], &chat.title)
-	}
+	_ = json.Unmarshal(fields[geminiChatTitle], &chat.title)
 	// An unreadable update time leaves updatedAt zero instead of dropping the
 	// chat: Sync fetches it on every run.
 	if len(fields) > geminiChatUpdated {
@@ -185,10 +183,7 @@ func syncGeminiApps(ctx context.Context, store BrowserSyncStore, fetch BrowserFe
 			err := runner.conversation(ctx, "gemini-apps:"+chat.id, browserConversation{
 				noListTime: chat.updatedAt.IsZero(),
 				freshness: func(session *db.Session) uint64 {
-					marker := ""
-					if !chat.updatedAt.IsZero() {
-						marker = strconv.FormatInt(chat.updatedAt.UnixNano(), 10)
-					}
+					marker := strconv.FormatInt(chat.updatedAt.UnixNano(), 10)
 					return browserFreshness(marker, session)
 				},
 				fetch: func(ctx context.Context) ([]byte, error) {

@@ -351,7 +351,8 @@ What Sync fetches:
 
 - Chats whose readable list update time differs from the last Sync, whose stored
   copy changed since then, or whose list update time cannot be read. The first
-  Sync fetches every listed chat.
+  Sync fetches every listed chat. Chats with unreadable times are fetched on
+  every Sync, which can make later runs take longer.
 - One turn page about every 3 seconds. Each page holds up to 20 turns, so a
   long chat takes several requests. Chat list pages are not paced; Sync
   requests the next one as soon as it finishes the previous one.
@@ -424,7 +425,8 @@ What Sync fetches:
 
 - Chats whose readable list update time differs from the last Sync, whose stored
   copy changed since then, or whose list update time cannot be read. The first
-  Sync fetches every listed chat.
+  Sync fetches every listed chat. Chats with unreadable times are fetched on
+  every Sync, which can make later runs take longer.
 - One chat about every 3 seconds; its responses arrive in one request. Chat
   list pages are not paced.
 - If Grok is still writing a reply, Sync stores the chat as it is and fetches

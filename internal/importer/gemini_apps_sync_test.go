@@ -738,6 +738,18 @@ func TestFetchGeminiConversationStopsOnEmptyPage(t *testing.T) {
 	assert.Equal(t, []string{"Question", "Answer"}, contents)
 }
 
+func TestSyncGeminiSkipsIDOnlyListEntry(t *testing.T) {
+	fake := &geminiFake{t: t, pages: map[string][]byte{
+		geminiRequest(geminiListRequest, "", ""): geminiRPCBody(t, geminiListRPC, []any{nil, nil, []any{
+			[]any{geminiTestChat},
+		}}),
+	}}
+	stats, err := syncGeminiApps(t.Context(), testDB(t), fake.fetch, geminiTestOptions, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Errors)
+	assert.Zero(t, fake.details)
+}
+
 // TestSyncGeminiUnreadableListTime checks that a chat whose list update time
 // cannot be read is fetched on every Sync, including after a reply finishes.
 func TestSyncGeminiUnreadableListTime(t *testing.T) {

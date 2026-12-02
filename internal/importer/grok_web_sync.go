@@ -115,10 +115,7 @@ func syncGrokWeb(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch
 			err := runner.conversation(ctx, "grok-web:"+chat.ConversationID, browserConversation{
 				noListTime: updatedAt.IsZero(),
 				freshness: func(session *db.Session) uint64 {
-					marker := ""
-					if !updatedAt.IsZero() {
-						marker = strconv.FormatInt(updatedAt.UnixNano(), 10)
-					}
+					marker := strconv.FormatInt(updatedAt.UnixNano(), 10)
 					return browserFreshness(marker, session)
 				},
 				fetch: func(ctx context.Context) ([]byte, error) {
