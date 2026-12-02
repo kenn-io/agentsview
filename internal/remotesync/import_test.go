@@ -96,6 +96,8 @@ func TestPreparedHTTPSyncRebuildContributor(t *testing.T) {
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "active.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), "devbox", time.Now(), "old failure"))
+	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), "other", time.Now(), "other failure"))
 	require.NoError(t, database.ReplaceRemoteSkippedFiles(t.Context(), "devbox", map[string]int64{
 		remoteFile: mtime.UnixNano(),
 	}))
@@ -122,7 +124,8 @@ func TestPreparedHTTPSyncRebuildContributor(t *testing.T) {
 		"AfterSync runs before swap and must retain the journal")
 	require.NotNil(t, prepared.mirrorImport)
 	assert.Equal(t, JournalPendingSwap, prepared.mirrorImport.outcome)
-	require.NoError(t, prepared.Commit())
+	group := &PreparedRemoteSyncs{sources: []*PreparedRemote{prepared}}
+	require.NoError(t, group.Commit())
 	assert.NoFileExists(t, journalPath)
 	require.NoError(t, prepared.Commit(), "post-swap commit is idempotent")
 
@@ -163,6 +166,12 @@ func TestPreparedHTTPSyncRebuildContributor(t *testing.T) {
 	assert.Equal(t, 0, activeStats.Failed)
 	assert.Equal(t, 0, activeStats.Skipped,
 		"reusing a prepared bootstrap import must preserve its full-parse scope")
+	require.NoError(t, group.Close())
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, statuses["devbox"].LastError)
+	assert.NotEmpty(t, statuses["devbox"].LastSync)
+	assert.Equal(t, "other failure", statuses["other"].LastError)
 }
 
 func TestPreparedHTTPSyncRebuildOutcomeClassification(t *testing.T) {
@@ -198,6 +207,13 @@ func TestPreparedHTTPSyncRebuildOutcomeClassification(t *testing.T) {
 				require.Error(t, outcomeErr)
 			}
 			contributor.Finished(syncpkg.SyncStats{}, outcomeErr)
+			statuses, statusErr := database.RemoteSyncStatuses(t.Context())
+			require.NoError(t, statusErr)
+			if tc.err == context.Canceled {
+				assert.NotContains(t, statuses, hs.Host)
+			} else {
+				assert.NotEmpty(t, statuses[hs.Host].LastError)
+			}
 			assert.Equal(t, tc.want, prepared.mirrorImport.outcome)
 			assert.Equal(t, tc.want, prepared.mirrorImport.pending.Stats.JournalOutcome)
 		})
@@ -208,7 +224,7 @@ func TestPreparedHTTPSyncDeferredRebuildIsNotCommitReady(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	remote.writeSession(t, "session.jsonl",
 		time.Date(2026, 8, 14, 10, 0, 0, 0, time.UTC), "deferred rebuild")
-	_, hs := newMirrorSync(t, remote, t.TempDir())
+	database, hs := newMirrorSync(t, remote, t.TempDir())
 	prepared, err := hs.Prepare(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, prepared.Close()) })
@@ -216,6 +232,9 @@ func TestPreparedHTTPSyncDeferredRebuildIsNotCommitReady(t *testing.T) {
 	require.NoError(t, err)
 
 	contributor.Finished(syncpkg.SyncStats{Deferred: 1}, nil)
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.Contains(t, statuses[hs.Host].LastError, "processing incomplete")
 	assert.False(t, prepared.commitReady)
 	assert.Equal(t, JournalProcessingFailures, prepared.mirrorImport.outcome)
 	require.ErrorContains(t, prepared.Commit(), "not ready to commit")
@@ -241,6 +260,36 @@ func TestPreparedHTTPSyncRebuildRetirementFailureRecordsDuration(t *testing.T) {
 		assert.Equal(t, JournalRetirementFailed, prepared.mirrorImport.outcome)
 		assert.Equal(t, time.Second, prepared.mirrorImport.pending.Stats.RetirementDuration)
 	})
+}
+
+func TestPreparedRebuildRecordsCommitAndCleanupFailures(t *testing.T) {
+	for _, stage := range []string{"commit", "cleanup"} {
+		t.Run(stage, func(t *testing.T) {
+			remote := newMirrorTestRemote(t)
+			remote.writeSession(t, "session.jsonl", time.Date(2026, 8, 14, 10, 0, 0, 0, time.UTC), "rebuild")
+			database, hs := newMirrorSync(t, remote, t.TempDir())
+			prepared, err := hs.Prepare(t.Context())
+			require.NoError(t, err)
+			contributor, err := prepared.RebuildContributor(t.Context())
+			require.NoError(t, err)
+			contributor.Finished(syncpkg.SyncStats{}, nil)
+			group := &PreparedRemoteSyncs{sources: []*PreparedRemote{prepared}}
+			if stage == "commit" {
+				prepared.retireJournal = func(string) error { return os.ErrPermission }
+				require.ErrorIs(t, group.Commit(), os.ErrPermission)
+			} else {
+				require.NoError(t, group.Commit())
+				release := prepared.releaseLock
+				prepared.releaseLock = func(*MirrorLockHandle) error { return os.ErrPermission }
+				require.ErrorIs(t, group.Close(), os.ErrPermission)
+				prepared.releaseLock = release
+			}
+			statuses, err := database.RemoteSyncStatuses(t.Context())
+			require.NoError(t, err)
+			assert.Contains(t, statuses[hs.Host].LastError, "permission denied")
+			require.NoError(t, group.Close())
+		})
+	}
 }
 
 func TestPreparedHTTPSyncImportActiveImportsPreparedRoot(t *testing.T) {

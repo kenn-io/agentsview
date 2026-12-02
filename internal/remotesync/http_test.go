@@ -223,7 +223,6 @@ func TestRemoteSyncRecordsFailuresAndIgnoresCancellation(t *testing.T) {
 		{context.DeadlineExceeded, "timed out"},
 		{os.ErrPermission, "permission denied"},
 		{syscall.ENOSPC, "disk is full"},
-		{context.Canceled, "disk is full"},
 	} {
 		hs := RemoteSync{Host: "host-a", DB: database}
 		hs.runPrepare = func(context.Context) (*PreparedRemote, error) { return nil, tc.err }
@@ -233,6 +232,13 @@ func TestRemoteSyncRecordsFailuresAndIgnoresCancellation(t *testing.T) {
 		require.NoError(t, err)
 		require.Contains(t, statuses["host-a"].LastError, tc.want)
 	}
+	hs := RemoteSync{Host: "host-canceled", DB: database}
+	hs.runPrepare = func(context.Context) (*PreparedRemote, error) { return nil, context.Canceled }
+	_, err = hs.Run(t.Context())
+	require.ErrorIs(t, err, context.Canceled)
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.NotContains(t, statuses, hs.Host)
 }
 
 func TestRequestArchivePreservesEmptyDeltaSelection(t *testing.T) {
@@ -1440,6 +1446,9 @@ func TestHTTPUnchangedMirrorBackfillsAntigravityTitles(t *testing.T) {
 				require.NoError(t, os.Remove(sidecar))
 				unreadable, err := hs.Run(t.Context())
 				require.ErrorContains(t, err, "remote import processing incomplete")
+				statuses, statusErr := database.RemoteSyncStatuses(t.Context())
+				require.NoError(t, statusErr)
+				assert.Contains(t, statuses[hs.Host].LastError, "processing incomplete")
 				assert.Equal(t, 1, unreadable.Failed)
 				requests := len(remote.archiveRequests)
 				journalWrites = 0

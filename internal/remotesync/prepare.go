@@ -348,6 +348,7 @@ func (p *PreparedRemoteSyncs) BorrowRebuildOptions(ctx context.Context) (
 		}
 		contributor, err := source.RebuildContributor(ctx)
 		if err != nil {
+			source.sync.recordOutcome(ctx, err)
 			return syncpkg.RebuildOptions{}, nil, &HostError{
 				Host: source.sync.Host, Operation: "build rebuild contributor", Err: err,
 			}
@@ -385,10 +386,16 @@ func (p *PreparedRemoteSyncs) Close() error {
 			continue
 		}
 		if err := source.Close(); err != nil {
+			if source.recordRebuildOutcome != nil {
+				source.recordRebuildOutcome(err)
+			}
 			cleanupErr = errors.Join(cleanupErr, &HostError{
 				Host: source.sync.Host, Operation: "cleanup prepared source", Err: err,
 			})
 			continue
+		}
+		if source.rebuildCommitted && source.recordRebuildOutcome != nil {
+			source.recordRebuildOutcome(nil)
 		}
 		p.sources[i] = nil
 	}
@@ -408,8 +415,12 @@ func (p *PreparedRemoteSyncs) Commit() error {
 			continue
 		}
 		if err := source.Commit(); err != nil {
+			if source.recordRebuildOutcome != nil {
+				source.recordRebuildOutcome(err)
+			}
 			return &HostError{Host: source.sync.Host, Operation: "commit rebuild", Err: err}
 		}
+		source.rebuildCommitted = true
 	}
 	return nil
 }
@@ -435,6 +446,8 @@ type PreparedRemote struct {
 	applyRemoteSkippedChanges func(context.Context, string, []string, map[string]int64) error
 	commitReady               bool
 	committed                 bool
+	rebuildCommitted          bool
+	recordRebuildOutcome      func(error)
 }
 
 type preparedMirrorImport struct {
@@ -736,6 +749,13 @@ func (p *PreparedRemote) RebuildContributor(
 		contributor.Started = p.sync.Lifecycle.RebuildStarted
 	}
 	contributor.Finished = func(stats syncpkg.SyncStats, err error) {
+		p.recordRebuildOutcome = func(err error) { p.sync.recordOutcome(ctx, err) }
+		if err == nil && !stats.ProcessingComplete() {
+			err = requireCompleteProcessing(stats)
+		}
+		if err != nil {
+			p.recordRebuildOutcome(err)
+		}
 		p.commitReady = err == nil && stats.ProcessingComplete()
 		if p.mirrorImport != nil {
 			pendingStats := &p.mirrorImport.pending.Stats

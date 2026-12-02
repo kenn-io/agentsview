@@ -330,10 +330,7 @@ func (pending *PreparedDeltaImport) Execute(
 	case deltaImportOutcome(engineStats) != JournalRetired:
 		stats.JournalOutcome = deltaImportOutcome(engineStats)
 		if processErr == nil {
-			processErr = fmt.Errorf(
-				"remote import processing incomplete: aborted=%t failed=%d deferred=%d",
-				engineStats.Aborted, engineStats.Failed, engineStats.Deferred,
-			)
+			processErr = requireCompleteProcessing(engineStats)
 		}
 	default:
 		if err := ctx.Err(); err != nil {

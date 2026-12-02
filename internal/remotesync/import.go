@@ -76,10 +76,20 @@ func requireCompleteProcessing(stats syncpkg.SyncStats) error {
 	if stats.ProcessingComplete() {
 		return nil
 	}
-	return fmt.Errorf(
+	return incompleteImportError{stats}
+}
+
+type incompleteImportError struct{ stats syncpkg.SyncStats }
+
+func (e incompleteImportError) Error() string {
+	return fmt.Sprintf(
 		"remote import processing incomplete: aborted=%t failed=%d deferred=%d",
-		stats.Aborted, stats.Failed, stats.Deferred,
+		e.stats.Aborted, e.stats.Failed, e.stats.Deferred,
 	)
+}
+
+func (incompleteImportError) FailureSummary() string {
+	return "remote import processing incomplete; some sessions were not imported"
 }
 
 // importLayout maps stable remote paths to one prepared source root. Keeping
