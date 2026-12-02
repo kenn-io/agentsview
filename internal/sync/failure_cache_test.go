@@ -1003,7 +1003,12 @@ func TestReconcileVanishedSource(t *testing.T) {
 			engine := NewEngine(t.Context(), database, cfg)
 			t.Cleanup(engine.Close)
 			if tc.entry == "startup" {
-				require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root}, false))
+				require.False(t, engine.StartupReconciled())
+				stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
+				require.NoError(t, err)
+				require.Zero(t, stats.Failed)
+				engine.RecordStartupReconciled(stats, err)
+				assert.True(t, engine.StartupReconciled())
 			} else {
 				var stats SyncStats
 				if tc.entry == "resync" {
