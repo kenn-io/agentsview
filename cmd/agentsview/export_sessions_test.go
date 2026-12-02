@@ -28,8 +28,10 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pricing"
 	agentsync "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/kit/daemon"
 )
 
@@ -1611,6 +1613,33 @@ func TestExportDayDuringLockedSchemaUpgradeSaysToWait(t *testing.T) {
 	assert.Contains(t, err.Error(), "database is locked")
 	assert.Contains(t, err.Error(), "AgentsView is starting and upgrading this archive")
 	assert.NotContains(t, err.Error(), "daemon restart")
+}
+
+func TestExportSessionsSyncedStartFolders(t *testing.T) {
+	isolateServeTestHome(t)
+	cfg := testConfigWithClaudeFixture(t)
+	t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
+	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, "telemetry-install-id"), []byte(cfg.InstallationID), 0o600))
+	folders := map[string]string{"folder-a": "/work/a/Desktop", "folder-b": "/work/b/Desktop"}
+	for id, folder := range folders {
+		content := testjsonl.NewSessionBuilder().
+			AddClaudeUser("2026-01-02T00:00:00Z", "hello", folder).
+			AddClaudeAssistant("2026-01-02T00:00:01Z", "reply").
+			AddClaudeUser("2026-01-02T00:00:02Z", "follow up").String()
+		path := filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0", id+".jsonl")
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	}
+	var out bytes.Buffer
+	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &out))
+	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--start-folders", "--all")
+	require.NoError(t, err)
+	var got []string
+	for _, row := range decodeExportSessionsDocument(t, stdout).Sessions {
+		if row.StartFolder != "" {
+			got = append(got, row.StartFolder)
+		}
+	}
+	assert.ElementsMatch(t, []string{folders["folder-a"], folders["folder-b"]}, got)
 }
 
 func TestExportSessionsStartFolders(t *testing.T) {
