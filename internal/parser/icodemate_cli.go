@@ -47,6 +47,7 @@ func claudeLayoutSpecIcodemateCLI() claudeLayoutSpec {
 		dirLabel:       "IcodeMate CLI project directory",
 		debounceScope:  "cli-projects",
 		listFiles:      IcodemateCLIProjectSessionFiles,
+		s3Scanner:      icodemateCLIS3Scanner,
 		sidecarSources: true,
 	}
 }

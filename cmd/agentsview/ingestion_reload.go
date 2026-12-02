@@ -718,6 +718,9 @@ func (d *daemonIngestion) syncRemoteRootsThenBatch(
 	remote := slices.DeleteFunc(slices.Clone(batch.ReconcileRoots), func(root string) bool {
 		return !isRemoteSourceRoot(root)
 	})
+	if batch.FullSync {
+		remote = remoteSourceSyncRoots(d.Config())
+	}
 	if len(remote) == 0 {
 		return d.syncWatchBatch(ctx, batch)
 	}
@@ -725,14 +728,36 @@ func (d *daemonIngestion) syncRemoteRootsThenBatch(
 	if !ok {
 		return context.Canceled
 	}
-	runRemoteSourceSyncPass(d.ctx, d.engine, remote)
+	complete := runRemoteSourceSyncPass(d.ctx, d.engine, remote)
 	done()
 	batch.ReconcileRoots = slices.DeleteFunc(slices.Clone(batch.ReconcileRoots), isRemoteSourceRoot)
-	if len(batch.Paths)+len(batch.Renames)+len(batch.ReconcileRoots) == 0 {
-		return nil
+	var err error
+	if batch.FullSync || len(batch.Paths)+len(batch.Renames)+len(batch.ReconcileRoots) > 0 {
+		err = d.syncWatchBatch(ctx, batch)
 	}
-	return d.syncWatchBatch(ctx, batch)
+	if complete {
+		return err
+	}
+	retry := agentsync.WatchBatch{ReconcileRoots: remote}
+	if err != nil {
+		if local, ok := errors.AsType[agentsync.WatchRetryError](err); ok {
+			retry = local.WatchRetryBatch()
+		} else {
+			retry = batch
+		}
+		retry.ReconcileRoots = append(retry.ReconcileRoots, remote...)
+	}
+	return &remoteWatchRetryError{cause: err, retry: retry}
 }
+
+type remoteWatchRetryError struct {
+	cause error
+	retry agentsync.WatchBatch
+}
+
+func (e *remoteWatchRetryError) Error() string                         { return "remote source sync incomplete" }
+func (e *remoteWatchRetryError) Unwrap() error                         { return e.cause }
+func (e *remoteWatchRetryError) WatchRetryBatch() agentsync.WatchBatch { return e.retry }
 
 func (d *daemonIngestion) syncWatchBatch(
 	_ context.Context, batch agentsync.WatchBatch,

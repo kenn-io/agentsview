@@ -346,15 +346,18 @@ func (s *Server) applyIngestionSettings(
 	onDemand := s.onDemandEngine
 	s.mu.Unlock()
 	if onDemand != nil {
-		s.onDemandReconfigureMu.Lock()
-		cfg := s.ingestionConfig()
-		onDemand.ReconfigureSources(syncpkg.SourceConfig{
-			AgentDirs:        cfg.AgentDirs,
-			SourceMachines:   cfg.SourceMachines,
-			ProviderMetadata: cfg.ProviderMetadata,
-			DisabledAgents:   cfg.DisabledAgents,
-		})
-		s.onDemandReconfigureMu.Unlock()
+		// A manual sync can hold the engine. Apply the latest settings in the background.
+		go func() {
+			s.onDemandReconfigureMu.Lock()
+			defer s.onDemandReconfigureMu.Unlock()
+			cfg := s.ingestionConfig()
+			onDemand.ReconfigureSources(syncpkg.SourceConfig{
+				AgentDirs:        cfg.AgentDirs,
+				SourceMachines:   cfg.SourceMachines,
+				ProviderMetadata: cfg.ProviderMetadata,
+				DisabledAgents:   cfg.DisabledAgents,
+			})
+		}()
 	}
 	return nil
 }

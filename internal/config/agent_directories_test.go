@@ -218,6 +218,7 @@ func TestScanDirsSaveResetAndValidation(t *testing.T) {
 
 func TestScanDirsPreservesSourcesAndEnvOverride(t *testing.T) {
 	dir := setupTestEnv(t)
+	newDir := filepath.Join(t.TempDir(), "new")
 	t.Setenv("CLAUDE_PROJECTS_DIR", "/env/projects")
 	original := "[agents.claude]\ndirs = [\"relative-old\"]\nhomes = [\"~/work\"]\nextra = \"keep\"\n\n[[session_sources]]\nagent = \"claude\"\ndir = \"/other\"\nmachine = \"host-a\"\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(original), 0o600))
@@ -226,12 +227,12 @@ func TestScanDirsPreservesSourcesAndEnvOverride(t *testing.T) {
 	dirs, state := cfg.ScanDirs(parser.AgentClaude)
 	assert.Equal(t, "env", state)
 	assert.Equal(t, []string{"/env/projects"}, dirs)
-	_, err = cfg.NormalizeAgentDirs(map[string][]string{"claude": {"/new"}})
+	_, err = cfg.NormalizeAgentDirs(map[string][]string{"claude": {newDir}})
 	require.ErrorContains(t, err, "environment variable")
 	t.Setenv("CLAUDE_PROJECTS_DIR", "")
 	cfg, err = LoadMinimal()
 	require.NoError(t, err)
-	normalized, err := cfg.NormalizeAgentDirs(map[string][]string{"claude": {"relative-old", "/new"}})
+	normalized, err := cfg.NormalizeAgentDirs(map[string][]string{"claude": {"relative-old", newDir}})
 	require.NoError(t, err)
 	require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": normalized}))
 	raw, err := os.ReadFile(filepath.Join(dir, "config.toml"))
@@ -247,7 +248,7 @@ func TestScanDirsPreservesSourcesAndEnvOverride(t *testing.T) {
 	require.Len(t, sources, 1)
 	assert.Equal(t, "host-a", sources[0]["machine"])
 	// A failed apply restores the hand-edited folder after saving a new one.
-	require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": map[parser.AgentType][]string{parser.AgentClaude: {"/new"}}}))
+	require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": map[parser.AgentType][]string{parser.AgentClaude: {newDir}}}))
 	require.NoError(t, cfg.SaveSettings(map[string]any{"restore_agent_dirs": map[parser.AgentType][]string{parser.AgentClaude: {"relative-old"}}}))
 	cfg, err = LoadMinimal()
 	require.NoError(t, err)
