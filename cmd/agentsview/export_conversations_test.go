@@ -296,4 +296,10 @@ func TestExportConversationsPagesBodiesAndCorrections(t *testing.T) {
 	require.Error(t, err)
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, `"error":"reconciliation_required"`)
+	require.NoError(t, database.Close())
+	promoteScopedUpgradeForTest(t, path)
+	whole, wholeErr, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "conversation-a")
+	require.NoError(t, err)
+	assert.Empty(t, wholeErr)
+	assert.Contains(t, whole, "αβγ")
 }

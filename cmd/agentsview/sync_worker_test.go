@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -98,6 +99,43 @@ func TestSyncWorkerStartupModeSyncsAndEmitsTerminalResult(t *testing.T) {
 		"the terminal result must carry the full SyncStats payload")
 	assert.Equal(t, 3, results[0].Stats.TotalSessions,
 		"public SyncStats fields must survive the NDJSON protocol")
+}
+
+func TestPrepareScopedConversationExport(t *testing.T) {
+	for _, pending := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pending=%v", pending), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			database := dbtest.OpenTestDBAt(t, path)
+			require.NoError(t, database.Close())
+			if pending {
+				promoteScopedUpgradeForTest(t, path)
+			}
+			database, err := db.Open(t.Context(), path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			require.NoError(t, prepareScopedConversationExport(t.Context(), database))
+			active, err := database.ConversationExportActive(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, pending, active)
+		})
+	}
+	t.Run("full rebuild", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "sessions.db")
+		database := dbtest.OpenTestDBAt(t, path)
+		require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), "PRAGMA user_version = 133; INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 133)")
+			return err
+		}))
+		require.NoError(t, database.Close())
+		database, err := db.OpenIsolated(t.Context(), path)
+		require.NoError(t, err)
+		defer database.Close()
+		require.True(t, database.NeedsResync())
+		require.NoError(t, prepareScopedConversationExport(t.Context(), database))
+		active, err := database.ConversationExportActive(t.Context())
+		require.NoError(t, err)
+		assert.False(t, active)
+	})
 }
 
 func TestSyncWorkerRepairsMessageFTSExceptAtStartup(t *testing.T) {

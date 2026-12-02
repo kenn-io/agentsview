@@ -1469,9 +1469,9 @@ endpoint. `usage statusline` still waits for initial sync, including when it
 reuses a daemon started by daily usage, and caps the combined wait and report
 request at 30 seconds.
 
-Offline reads require an archive at the current data version. If an upgrade
-needs a resync, run `agentsview daemon restart` and wait for the resync to
-finish before retrying the offline command.
+Offline reports can read saved rows during a scoped parser upgrade and warn
+when those rows may be stale. If the archive needs a full rebuild or schema
+upgrade, run `agentsview daemon restart` and wait before retrying.
 
 ```bash
 agentsview report usage daily [flags]
@@ -2120,6 +2120,8 @@ ______________________________________________________________________
 Export content-free session summaries from the local archive. See
 [Session Export](/docs/session-export/) for the full JSON/NDJSON contract,
 cursor semantics, pricing provenance, and project identity rules.
+Exports can read saved rows during a scoped parser upgrade. A full rebuild or
+schema upgrade must finish first.
 
 ```bash
 agentsview export sessions [flags]
@@ -2202,6 +2204,10 @@ List conversation changes without message text, then fetch selected visible
 user and assistant messages in bounded chunks. For identity, content,
 checkpoint, and coverage rules, see
 [Conversation Export](/docs/conversation-export/).
+These exports can read an initialized index during a scoped parser upgrade.
+The daemon initializes a cold index before handing the archive to the upgrade
+worker; a large archive can delay the reparse. A first export without a daemon
+still needs writable access.
 
 ```bash
 agentsview export conversations changes
@@ -2231,6 +2237,9 @@ Export hourly activity and usage, complete days, or digests that identify
 changed hours from your local SQLite archive. A digest is a checksum of the
 exported content. For JSON fields, version rules, and the correction workflow,
 see [Reporting Export](/docs/reporting-export/).
+These exports can read saved rows during a scoped parser upgrade. A full rebuild
+or schema upgrade must finish first. When rows may be stale, the command writes
+a warning to stderr.
 
 ```bash
 agentsview export range
@@ -2288,6 +2297,9 @@ agentsview session usage-batch <id>...   # ordered usage results for several ses
 agentsview session label <id> k=v ...    # add or remove labels
 agentsview session parent <id> <parent>  # record the launching session
 ```
+
+`session export` can locate the source through saved rows during a scoped
+parser upgrade. It reads the current source file.
 
 In `session compactions`, `--limit` counts sessions per page rather than
 response bytes, and `--limit 0` uses the default of 20. Keep the same

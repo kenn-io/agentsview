@@ -260,7 +260,7 @@ func openConversationExportDB(command *cobra.Command) (*db.DB, error) {
 	}
 	// Exports read without migrating or reparsing the archive. The first
 	// changes call builds a cold archive's index through the writer owner.
-	database, err := openReadOnlyDB(command.Context(), appConfig)
+	database, err := openReadOnlyDBAllowScoped(command.Context(), appConfig)
 	if err != nil {
 		return nil, fmt.Errorf("open local archive: %w", err)
 	}
