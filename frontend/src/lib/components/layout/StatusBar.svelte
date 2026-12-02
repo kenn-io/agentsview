@@ -414,11 +414,13 @@
     scrollbar-width: none;
   }
 
-  /* A remote failure is the only right-group item that shrinks; its host
-     stays visible and the rest is one focus or tap away in the tooltip. */
+  /* A remote failure is the only right-group item that shrinks. Its width
+     is capped so a long reason ellipsizes on one line after the host
+     instead of filling the bar; the full text opens in the panel. */
   .remote-sync-trigger {
     display: inline-flex;
     min-width: 5.5em;
+    max-width: min(28rem, 40vw);
   }
 
   .remote-sync-trigger:hover {
@@ -433,6 +435,7 @@
     .remote-sync-trigger {
       gap: var(--space-2);
       min-width: 14em;
+      max-width: none;
     }
 
     .remote-sync-label {
