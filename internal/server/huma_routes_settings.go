@@ -325,10 +325,10 @@ func checkScanFolder(ctx context.Context, agent parser.AgentType, root string) e
 	return err
 }
 
-// applyIngestionSettings hands saved provider settings to the running daemon
-// so enabling a provider or adding a home takes effect without a restart. If
-// the daemon cannot apply them, it restores the previous provider settings so
-// the saved file, the response, and the running engine agree.
+// applyIngestionSettings loads saved settings and asks the daemon to apply
+// them. Folder and interval changes apply before it returns; provider-only
+// changes apply in the background. A load or synchronous apply error restores
+// the previous settings.
 func (s *Server) applyIngestionSettings(
 	ctx context.Context, rollback map[string]any,
 ) error {

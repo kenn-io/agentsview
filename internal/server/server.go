@@ -121,7 +121,7 @@ type Server struct {
 	cfg                  config.Config
 	activeDisabledAgents []parser.AgentType
 	// ingestionReloader applies saved provider settings to the running daemon.
-	// The mutexes serialize saves and reloads separately.
+	// settingsApplyMu serializes saves and their reload requests.
 	ingestionReloader IngestionReloader
 	settingsApplyMu   gosync.Mutex
 	// onDemandReconfigureMu serializes source updates to onDemandEngine.
@@ -414,10 +414,10 @@ func (s *Server) ingestionConfig() config.Config {
 // Option configures a Server.
 type Option func(*Server)
 
-// IngestionReloader reloads the saved session provider settings and applies
-// them to the running daemon's sync engine, watchers, and polling. It returns
-// the reloaded configuration once accepted; applying it to the engine may
-// finish in the background.
+// IngestionReloader loads saved session settings and applies them to the
+// daemon's sync engine, watchers, and polling. When async is true, it loads
+// the settings before returning and applies them in the background. Otherwise,
+// it waits for the settings to take effect before returning.
 type IngestionReloader func(ctx context.Context, async bool) (config.Config, error)
 
 // WithIngestionReloader applies provider settings changes without a daemon
