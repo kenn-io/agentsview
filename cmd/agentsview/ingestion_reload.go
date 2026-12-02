@@ -628,20 +628,12 @@ func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) er
 		flushOld := old != nil && d.dispatchOpen && !d.paused
 		d.mu.Unlock()
 		if flushOld {
-			if err := old.flushRetry(ctx); err != nil {
-				if ctx.Err() != nil || d.drainFailures < 2 {
-					if ctx.Err() == nil {
-						d.drainFailures++
-					}
-					if watchers != nil {
-						d.applying.Go(watchers.stop)
-					}
-					return err
+			var err error
+			if abandonedDrain, err = d.drainBeforeSwitch(ctx, old); err != nil {
+				if watchers != nil {
+					d.applying.Go(watchers.stop)
 				}
-				log.Printf("abandoning old watcher drain after three failures: %v", err)
-				abandonedDrain = true
-			} else {
-				d.drainFailures = 0
+				return err
 			}
 		}
 		if err := d.engine.ReconfigureSources(ctx, engineSourceConfig(next)); err != nil {
@@ -697,6 +689,37 @@ func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) er
 	log.Printf("applied session provider settings: disabled=%v",
 		next.DisabledAgents)
 	return nil
+}
+
+// oldDrainAttempts is how many consecutive failed drains of the old watcher
+// block a source change: the first drain plus three retries. Past that, the
+// change applies anyway, so one failing path cannot stop a person from removing
+// a folder. Work still held for a removed root is then dropped, because the
+// engine no longer owns that root.
+const oldDrainAttempts = 4
+
+// drainBeforeSwitch syncs what the old watcher holds while the engine still
+// owns every old root. A second pass picks up writes that landed during a long
+// first drain, so only a short window remains before the engine switches. It
+// reports abandoned when the drain failed oldDrainAttempts times in a row.
+func (d *daemonIngestion) drainBeforeSwitch(ctx context.Context, old *ingestionWatchers) (abandoned bool, err error) {
+	err = old.flushRetry(ctx)
+	if err == nil {
+		err = old.flushRetry(ctx)
+	}
+	if err == nil {
+		d.drainFailures = 0
+		return false, nil
+	}
+	if ctx.Err() != nil {
+		return false, err
+	}
+	d.drainFailures++
+	if d.drainFailures < oldDrainAttempts {
+		return false, err
+	}
+	log.Printf("abandoning old watcher drain after %d failures: %v", d.drainFailures, err)
+	return true, nil
 }
 
 // addedSourceRoots lists the roots of enabled providers that next scans and

@@ -951,3 +951,88 @@ func TestAddedSourceRootsExcludesS3(t *testing.T) {
 	next := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {"s3://bucket/sessions", "/local"}}}
 	assert.Equal(t, []string{"/local"}, addedSourceRoots(prev, next))
 }
+
+func TestReviewRemovedRootRetriesMustPreservePendingChanges(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	removed, retained := t.TempDir(), t.TempDir()
+	writeReloadGeminiSession(t, removed, "pending")
+	writeReloadGeminiSession(t, retained, "retained")
+	startup := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {removed, retained}}}
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: startup.AgentDirs, Machine: "test-machine"})
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+	next := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {retained}}}
+	ingestion := newDaemonIngestion(t.Context(), startup, engine, database, nil, func() (config.Config, error) { return next, nil })
+	t.Cleanup(ingestion.Stop)
+	ingestion.OpenWatcherDispatch()
+	old := ingestion.watchers
+	old.pauseDispatch()
+	path := reloadGeminiSessionPath(removed, "pending")
+	contents, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, []byte(strings.ReplaceAll(string(contents), "hello from pending", "unsynced latest")), 0600))
+	old.queueRetry(agentsync.WatchBatch{Paths: []string{path}})
+	var calls atomic.Int32
+	flush := old.flushRetry
+	old.flushRetry = func(ctx context.Context) error {
+		if calls.Add(1) <= 3 {
+			return errors.New("temporary archive failure")
+		}
+		old.openDispatch()
+		return flush(ctx)
+	}
+	_, err = ingestion.ReloadProviders(t.Context())
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		return slices.Equal(engine.ReconciliationRootsForAgent(string(parser.AgentGemini)), []string{retained})
+	}, 10*time.Second, 20*time.Millisecond)
+	stored, err := database.GetSessionFull(t.Context(), "gemini:pending")
+	require.NoError(t, err)
+	require.NotNil(t, stored.FirstMessage)
+	require.Equal(t, "unsynced latest", *stored.FirstMessage)
+	assert.GreaterOrEqual(t, calls.Load(), int32(4))
+}
+
+func TestReviewRemovedRootWriteBetweenDrains(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	removed, retained := t.TempDir(), t.TempDir()
+	writeReloadGeminiSession(t, removed, "gap")
+	writeReloadGeminiSession(t, retained, "gap-retained")
+	startup := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {removed, retained}}}
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: startup.AgentDirs, Machine: "test-machine"})
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+	next := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {retained}}}
+	ingestion := newDaemonIngestion(t.Context(), startup, engine, database, nil, func() (config.Config, error) { return next, nil })
+	t.Cleanup(ingestion.Stop)
+	ingestion.OpenWatcherDispatch()
+	old := ingestion.watchers
+	old.pauseDispatch()
+	flush := old.flushRetry
+	calls := 0
+	old.flushRetry = func(ctx context.Context) error {
+		old.openDispatch()
+		err := flush(ctx)
+		calls++
+		if calls == 1 && err == nil {
+			old.pauseDispatch()
+			path := reloadGeminiSessionPath(removed, "gap")
+			contents, e := os.ReadFile(path)
+			if e != nil {
+				return e
+			}
+			if e = os.WriteFile(path, []byte(strings.ReplaceAll(string(contents), "hello from gap", "gap latest")), 0600); e != nil {
+				return e
+			}
+			old.queueRetry(agentsync.WatchBatch{Paths: []string{path}})
+		}
+		return err
+	}
+	_, err := ingestion.ReloadProviders(t.Context())
+	require.NoError(t, err)
+	ingestion.applying.Wait()
+	stored, err := database.GetSessionFull(t.Context(), "gemini:gap")
+	require.NoError(t, err)
+	require.NotNil(t, stored.FirstMessage)
+	require.Equal(t, "gap latest", *stored.FirstMessage)
+}
