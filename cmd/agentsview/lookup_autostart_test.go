@@ -1,0 +1,96 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
+)
+
+func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode              string
+		archiveOnly, collecting bool
+	}{
+		{name: "new", collecting: true},
+		{name: "temporary", mode: "background", collecting: true},
+		{name: "persistent", mode: "foreground"},
+		{name: "archive-only", archiveOnly: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, dataDir := isolateServeTestHome(t)
+			t.Setenv("AGENTSVIEW_NO_DAEMON", "")
+			require.NoError(t, os.MkdirAll(dataDir, 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("host = '127.0.0.1'\nport = 0\nno_browser = true\n"), 0o600))
+			cfg, err := config.Load(nil)
+			require.NoError(t, err)
+			require.NoError(t, os.MkdirAll(filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0"), 0o700))
+			database, err := db.Open(t.Context(), cfg.DBPath)
+			require.NoError(t, err)
+			seedUsageSession(t, database, "stored", "project", "claude", 42)
+			if tc.archiveOnly {
+				require.NoError(t, database.EnableArchiveOnly(t.Context()))
+			}
+			require.NoError(t, database.Close())
+			t.Cleanup(func() {
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
+				defer cancel()
+				_, err := stopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir})
+				assert.NoError(t, err)
+			})
+			var old *DaemonRuntime
+			if tc.mode != "" {
+				startRestartFixture(t, dataDir, tc.mode, "--no-sync")
+				old = waitForRestartRuntime(t, dataDir)
+				record := old.Record
+				record.Version = "1.0.0"
+				_, err = runtimeStore(dataDir).Write(record)
+				require.NoError(t, err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, os.Args[0], "session", "usage", "stored", "--format", "json", "--no-sync").CombinedOutput()
+			require.NoError(t, err, "%s", out)
+			require.Contains(t, string(out), "stored")
+			current := waitForRestartRuntime(t, dataDir)
+			waitForBackgroundLaunchLock(t, dataDir)
+			if old != nil {
+				assert.NotEqual(t, old.Record.PID, current.Record.PID)
+			}
+			assert.Equal(t, !tc.collecting, current.NoSync)
+			if !tc.collecting {
+				if tc.mode == "foreground" {
+					assert.True(t, current.Persistent)
+				}
+				return
+			}
+			writeRestartSession(t, cfg, "later-session")
+			base := fmt.Sprintf("http://127.0.0.1:%d", current.Port)
+			require.Eventually(t, func() bool {
+				rt := FindDaemonRuntime(t.Context(), dataDir)
+				if rt == nil || rt.Record.PID != current.Record.PID {
+					return false
+				}
+				resp, err := restartTestRequest(t, http.MethodGet, base+"/api/v1/sessions", "", "")
+				if err != nil {
+					return false
+				}
+				defer resp.Body.Close()
+				body, err := io.ReadAll(resp.Body)
+				return err == nil && resp.StatusCode == http.StatusOK && strings.Contains(string(body), "later-session")
+			}, 60*time.Second, time.Second)
+		})
+	}
+}
