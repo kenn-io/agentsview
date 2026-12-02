@@ -108,6 +108,8 @@ const AgentDeepSeekHarness AgentType = "deepseek-harness"
 
 const AgentCodexCloud AgentType = "codex-cloud"
 
+const AgentFreebuffDesktop AgentType = "freebuff-desktop"
+
 // AgentDef describes a supported coding agent's filesystem
 // layout, configuration keys, and session ID conventions.
 type AgentDef struct {
@@ -1272,6 +1274,20 @@ var Registry = []AgentDef{
 		Usage: UsageCapabilities{
 			NoPerMessageTokenData: true,
 		},
+	},
+	{
+		// Freebuff Desktop keeps one WAL-mode SQLite store per project under
+		// ~/.config/freebuff-desktop/projects/<project>/desktop-v2.db. The root
+		// is the projects directory so auth material in state.json one level up
+		// stays outside discovery and raw capture.
+		Type:              AgentFreebuffDesktop,
+		DisplayName:       "Freebuff Desktop",
+		EnvVar:            "FREEBUFF_DESKTOP_DIR",
+		ConfigKey:         "freebuff_desktop_dirs",
+		DefaultDirs:       []string{".config/freebuff-desktop/projects"},
+		IDPrefix:          "freebuff-desktop:",
+		FileBased:         false,
+		PeriodicReconcile: true,
 	},
 	{
 		// Charm Crush keeps one SQLite store per project at

@@ -6524,6 +6524,47 @@ schemas keep their existing ordering behavior.
   `tool_call_pending` or `clean`. Watch events on `log.jsonl`, `trace.jsonl`,
   and `.tmp` siblings are ignored.
 
+## Freebuff Desktop (`freebuff-desktop`)
+
+- **Format:** One WAL-mode SQLite store per project at
+  `<config-root>/freebuff-desktop/projects/<project-slug>-<project-uuid>/desktop-v2.db`,
+  beside an optional `project.json` carrying `projectPath`. Tables:
+  `projects` (`id`, `root_path`, `default_branch`, `created_at`), `threads`
+  (`id`, `project_id`, `title`, `status`, `model`, `branch`,
+  `last_turn_finished_at`, `last_turn_outcome`, `created_at`, `updated_at`,
+  `harness_state`), and `messages` (`seq`, `thread_id`, `role`, `parts_json`,
+  `attachments_json`, `metrics_json`, `ts`). Timestamps are epoch
+  milliseconds. The app rewrites `threads.updated_at` when opening or
+  migrating a store without a new turn. `parts_json` kinds are `text`,
+  `reasoning`, `tool`, `changes`, `compaction`, `notice`, and `ad` (dropped).
+- **Evidence:** `no-public-source`.
+- **Upstream:** Observed from a local install of `com.freebuff.desktop` v0.0.156
+  (`Freebuff.app/Contents/Resources/orchestrator/orchestrator.js`, checked
+  2026-10-04). Re-inspect an installed build before assuming schema stability.
+- **Usage and cost:** Assistant `metrics_json.usage` records per-turn
+  `inputTokens` (inclusive of `cachedInputTokens`), `cachedInputTokens`,
+  `cacheCreationInputTokens`, `outputTokens`, and `reasoningOutputTokens`,
+  plus top-level `costUsd` and integer/boolean `usageIncomplete`.
+  `metrics_json.context.usedTokens` is window occupancy, not billed tokens.
+  Incomplete turns emit no token usage.
+- **Tool results:** `messages` has no tool-result parts; results exist only in
+  `threads.harness_state` under `sessionState.mainAgentState.messageHistory`
+  (`role: "tool"` keyed by `toolCallId`), which is a pruned recent window.
+- **Subagents:** No parent thread column observed; no relationships recorded.
+- **Agentsview:** `internal/parser/freebuff_desktop.go` and
+  `internal/parser/freebuff_desktop_provider.go`. Roots default to the
+  `projects` directory so `state.json` auth material one level up stays out of
+  discovery and raw capture. Per-turn tokens and optional `costUsd` are stored
+  in `ParsedMessage.TokenUsage` (with `recorded_cost_microdollars` via
+  `SetRecordedCost`, so catalog pricing applies to known models and non-zero
+  recorded costs act as fallback) and rolled up with
+  `accumulateMessageTokenUsageContext`. `EndedAt` uses the newest
+  `messages.ts` (or `created_at` when empty). Model resolution checks
+  `threads.model`, BYOK `harness_state.inference.model`, and
+  `agentTemplates[agentType].model`, skipping `fbm1.*` ciphertext blobs and
+  reporting opaque `m-<hex>` keys verbatim (fallback `agentType`). Deleted
+  threads remain archived (`ExplicitDeletionOnly`).
+
 ## Evener (`evener`)
 
 - **Format:** newline-framed semantic transcript v2; header followed by entries

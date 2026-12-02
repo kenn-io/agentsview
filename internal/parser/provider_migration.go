@@ -99,6 +99,7 @@ var providerMigrationModes = map[AgentType]ProviderMigrationMode{
 
 	AgentDeepSeekHarness: ProviderMigrationProviderAuthoritative,
 	AgentCodexCloud:      ProviderMigrationProviderAuthoritative,
+	AgentFreebuffDesktop: ProviderMigrationProviderAuthoritative,
 }
 
 // ProviderMigrationModes returns the current provider migration manifest.
