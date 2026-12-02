@@ -2348,7 +2348,9 @@ func TestCursorSyncCollisionMemberOwnership(t *testing.T) {
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var body map[string]any
-				require.NoError(t, json.UnmarshalRead(r.Body, &body))
+				if !assert.NoError(t, json.UnmarshalRead(r.Body, &body)) {
+					return
+				}
 				if r.URL.Path == "/teams/daily-usage-data" {
 					_, _ = w.Write([]byte(`{"data":[{"userId":12},{"userId":34}],"pagination":{"hasNextPage":false}}`))
 					return
@@ -2357,7 +2359,9 @@ func TestCursorSyncCollisionMemberOwnership(t *testing.T) {
 				ids := map[float64]string{0: tc.team, 12: tc.member12, 34: tc.member34}[id]
 				var conversations []string
 				if ids != "" {
-					require.NoError(t, json.Unmarshal([]byte("["+ids+"]"), &conversations))
+					if !assert.NoError(t, json.Unmarshal([]byte("["+ids+"]"), &conversations)) {
+						return
+					}
 				}
 				var events []string
 				for _, conversation := range conversations {
