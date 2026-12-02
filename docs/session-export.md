@@ -23,12 +23,14 @@ The command reads your local SQLite archive directly. You do not need a running
 daemon, and the command does not stream source transcript files.
 
 Pass `--start-folders` to include `start_folder` for local Claude Code and Codex
-sessions. It is the first folder recorded by the session, even if its working
-folder changes later. An absent field means the folder is unknown, the session
-originated elsewhere, or the agent is unsupported. Keep these paths on the
-computer; conversation exports do not include them. Repeat `--start-folders`
-on each page when resuming with a cursor. Starting folders are available under
-every archive content policy.
+sessions when their first entry or accepted session metadata records a folder.
+Later working folder changes do not replace it. An absent field means the folder
+is unknown, the session originated elsewhere, the agent is unsupported, or the
+archive has no local installation ID yet. Older Claude Code and Codex rows
+gain this evidence when a writable sync reparses their available sources. Keep
+these paths on the computer; conversation exports do not include them. Repeat
+`--start-folders` on each page when resuming with a cursor. Starting folders
+are available under every archive content policy.
 
 ## Output shapes
 
