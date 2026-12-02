@@ -47,7 +47,7 @@ func newSessionUsageCommand() *cobra.Command {
 			"Claude subagent transcripts beside the named session. " +
 			"--own-only reports the named transcript's usage.\n\n" +
 			"Missing daemon IDs return a retry error while startup ingestion or an archive rebuild is pending; " +
-			"otherwise they return exit 2. --wait retries missing IDs for 30 seconds after daemon discovery; an active scoped parser upgrade extends the wait. At the deadline, a confirmed absence with clear status returns exit 2, and an incomplete check returns a retry error. Known sessions can refresh during catch-up. Direct and --pg reads do not wait. " +
+			"otherwise they return exit 2. --wait retries missing IDs for 30 seconds after daemon discovery; scoped upgrade preparation and reparse of missing sessions extend the wait. At the deadline, a confirmed absence with clear status returns exit 2, and an incomplete check returns a retry error. Known sessions can refresh during catch-up. Direct and --pg reads do not wait. " +
 			"HTTP --own-only reads archived usage and can start deferred ingestion with --wait. --no-sync answers from the archive without waiting for source sync. " +
 			"If refresh is refused or fails, the command shows archived usage with a warning; " +
 			"JSON sets refresh_incomplete. Direct mode keeps its targeted source lookup.\n\n" +
@@ -61,7 +61,7 @@ func newSessionUsageCommand() *cobra.Command {
 			return runSessionUsage(cmd, args[0], outputFormat(cmd))
 		},
 	}
-	cmd.Flags().Bool("wait", false, "Wait 30 seconds for ingestion and refresh; scoped upgrades can take longer")
+	cmd.Flags().Bool("wait", false, "Wait for ingestion and refresh; scoped upgrades can extend the 30-second limit")
 	cmd.Flags().Bool("no-sync", false,
 		"Use archived usage without synchronizing source transcripts")
 	cmd.Flags().Bool("own-only", false,
@@ -296,7 +296,7 @@ func httpSessionUsageData(
 		extend = func() { timer.Reset(sessionUsageWaitTimeout) }
 		defer func() { timer.Stop(); cancel(nil) }()
 	}
-	resolvedID, err := resolveServiceSessionID(waitCtx, backend, sessionID)
+	resolvedID, err := resolveSessionUsageID(waitCtx, baseURL, token, backend, sessionID, query.Wait, extend)
 	missing := errors.Is(err, errSessionNotFound)
 	if err != nil && !missing && !query.Wait && waitCtx.Err() == nil {
 		return nil, tokenUseExitErr, err
@@ -370,6 +370,36 @@ func sessionUsageRetryError(wait bool, err error) error {
 	return err
 }
 
+func resolveSessionUsageID(ctx context.Context, baseURL, token string, backend service.SessionService, sessionID string, wait bool, extend func()) (string, error) {
+	if !wait {
+		return resolveServiceSessionID(ctx, backend, sessionID)
+	}
+	type lookupResult struct {
+		id  string
+		err error
+	}
+	result := make(chan lookupResult, 1)
+	go func() {
+		id, err := resolveServiceSessionID(ctx, backend, sessionID)
+		result <- lookupResult{id, err}
+	}()
+	ticker := time.NewTicker(sessionUsagePollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case lookup := <-result:
+			return lookup.id, lookup.err
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-ticker.C:
+			_, _, pending, _, preparing, syncing, err := httpSessionSyncStatus(ctx, baseURL, token)
+			if err == nil && pending && (preparing || syncing) {
+				extend()
+			}
+		}
+	}
+}
+
 func waitSessionUsageReady(ctx context.Context, baseURL, token string, backend service.SessionService, sessionID, resolvedID string, wait, allowSync, refresh bool, extend func()) (string, error) {
 	started := false
 	var startErr error
@@ -393,18 +423,18 @@ func waitSessionUsageReady(ctx context.Context, baseURL, token string, backend s
 	}
 	id, err := backoff.Retry(ctx, func() (string, error) {
 		collectStart()
-		startup, stale, upgradePending, pending, active, statusErr := httpSessionSyncStatus(ctx, baseURL, token)
+		startup, stale, upgradePending, pending, preparing, syncing, statusErr := httpSessionSyncStatus(ctx, baseURL, token)
 		if statusErr != nil {
 			return resolvedID, sessionUsageRetryError(wait, fmt.Errorf("checking sync status: %w", statusErr))
 		}
-		if upgradePending && active {
+		if upgradePending && (preparing || (syncing && resolvedID == "")) {
 			extend()
 		}
 		if !wait && (startup || stale || upgradePending || pending) {
 			return resolvedID, backoff.Permanent(errors.New("session usage is not ready; wait for syncing, parser upgrades, or rebuilding to finish, then retry"))
 		}
 		if !startup && !stale && !upgradePending && resolvedID == "" {
-			found, lookupErr := resolveServiceSessionID(ctx, backend, sessionID)
+			found, lookupErr := resolveSessionUsageID(ctx, baseURL, token, backend, sessionID, wait, extend)
 			if lookupErr == nil {
 				resolvedID = found
 			} else if !errors.Is(lookupErr, errSessionNotFound) {
@@ -462,25 +492,25 @@ func refreshSessionUsage(ctx context.Context, backend service.SessionService, id
 
 func httpSessionSyncStatus(
 	ctx context.Context, baseURL, token string,
-) (startupPending, archiveStale, upgradePending, syncPending, active bool, err error) {
+) (startupPending, archiveStale, upgradePending, syncPending, preparing, syncing bool, err error) {
 	api, err := apiclient.NewHTTPClient(baseURL, token, sessionUsageHTTPClient)
 	if err != nil {
-		return false, false, false, false, false, err
+		return false, false, false, false, false, false, err
 	}
 	response, err := api.GetAPIV1SyncStatusWithResponse(ctx)
 	if err != nil {
-		return false, false, false, false, false, err
+		return false, false, false, false, false, false, err
 	}
 	if response == nil {
-		return false, false, false, false, false, io.ErrUnexpectedEOF
+		return false, false, false, false, false, false, io.ErrUnexpectedEOF
 	}
 	if response.JSON200 == nil {
-		return false, false, false, false, false, fmt.Errorf(
+		return false, false, false, false, false, false, fmt.Errorf(
 			"sync status: HTTP %d: %s", response.StatusCode, response.Body,
 		)
 	}
 	return response.JSON200.StartupPending, response.JSON200.ArchiveStale,
-		response.JSON200.UpgradePending, response.JSON200.SyncPending, response.JSON200.Progress != nil, nil
+		response.JSON200.UpgradePending, response.JSON200.SyncPending, response.JSON200.Progress != nil && response.JSON200.Progress.Phase == string(sync.PhasePreparingResync), response.JSON200.Progress != nil && response.JSON200.Progress.Phase == string(sync.PhaseSyncing), nil
 }
 
 func storeSessionUsageData(

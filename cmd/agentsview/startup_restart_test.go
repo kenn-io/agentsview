@@ -262,6 +262,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 					require.FailNow(t, "index removal did not start")
 				}
 				require.Contains(t, restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages"), "old transcript")
+				require.Contains(t, restartGet(t, base+"/api/v1/search/content?pattern=old-tool-needle&mode=substring&in=tool_result&include_one_shot=true"), sessionID)
 				releaseDrop.Do(func() { close(finishDrop) })
 			}
 			found := false

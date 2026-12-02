@@ -1389,10 +1389,13 @@ func TestToolSubstringRemovalRollback(t *testing.T) {
 			require.NoError(t, d.SetSessionDataVersion(ctx, "s", 193))
 			_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index) VALUES('s',0,'','stdout','success','needle',6,0)`)
 			require.NoError(t, err)
+			_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index) SELECT 's',0,'','stdout','success','unrelated',9,i FROM (SELECT 1 AS i UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4)`)
+			require.NoError(t, err)
 			_, err = d.getWriter().ExecContext(ctx, `INSERT INTO stats(key,value) VALUES(?,?)`, scopedUpgradePendingKey, dataVersion)
 			require.NoError(t, err)
 			var clearFailure func()
 			var denied atomic.Bool
+			var indexedDuringDrop atomic.Bool
 			if tc.dropFailure {
 				conn, err := d.rawWriter().Conn(ctx)
 				require.NoError(t, err)
@@ -1401,6 +1404,9 @@ func TestToolSubstringRemovalRollback(t *testing.T) {
 					sqlite = raw.(*sqlite3.SQLiteConn)
 					sqlite.RegisterAuthorizer(func(op int, table, _, _ string) int {
 						if op == sqlite3.SQLITE_DROP_VTABLE && table == "tool_result_trigram_fts" {
+							filter := ContentSearchFilter{Pattern: "needle", Sources: []string{"tool_result"}, Limit: 10}
+							candidates, err := d.substringCandidates(ctx, filter, []string{filter.Pattern})
+							indexedDuringDrop.Store(err == nil && candidates.toolEvent.sql != "")
 							denied.Store(true)
 							return sqlite3.SQLITE_DENY
 						}
@@ -1424,11 +1430,12 @@ func TestToolSubstringRemovalRollback(t *testing.T) {
 			require.Error(t, err)
 			if tc.dropFailure {
 				assert.True(t, denied.Load())
+				assert.True(t, indexedDuringDrop.Load())
 				assert.Equal(t, 1, progress)
-				assert.False(t, hasToolSubstringIndex(ctx, d.getReader()))
+				assert.True(t, hasToolSubstringIndex(ctx, d.getReader()))
 			} else {
 				assert.ErrorContains(t, err, "injected")
-				assert.Zero(t, progress)
+				assert.Equal(t, 1, progress)
 				assert.True(t, hasToolSubstringIndex(ctx, d.getReader()))
 			}
 			requireToolSubstringTables(t, d, 3)
@@ -1436,9 +1443,15 @@ func TestToolSubstringRemovalRollback(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, pending)
 			filter := ContentSearchFilter{Pattern: "needle", Sources: []string{"tool_result"}, Limit: 10}
+			candidates, err := d.substringCandidates(ctx, filter, []string{filter.Pattern})
+			require.NoError(t, err)
+			assert.NotEmpty(t, candidates.toolEvent.sql)
 			require.Len(t, substringHits(t, d, filter), 1)
 			clearFailure()
 			require.NoError(t, d.RemoveRetiredToolSubstringIndex(ctx, nil))
+			progress = 0
+			require.NoError(t, d.RemoveRetiredToolSubstringIndex(ctx, func() { progress++ }))
+			assert.Zero(t, progress)
 			requireToolSubstringRetired(t, d)
 			requireToolSubstringTables(t, d, 0)
 			assert.Len(t, substringHits(t, d, filter), 1)

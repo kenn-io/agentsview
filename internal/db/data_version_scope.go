@@ -319,23 +319,21 @@ func (db *DB) RemoveRetiredToolSubstringIndex(ctx context.Context, onPending fun
 	if err != nil || !pending {
 		return err
 	}
-	var affected bool
-	err = db.Update(ctx, func(tx *sql.Tx) error {
-		var err error
-		affected, err = pendingToolSubstringReparse(ctx, tx)
+	return db.Update(ctx, func(tx *sql.Tx) error {
+		affected, err := pendingToolSubstringReparse(ctx, tx)
 		if err != nil || !affected {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey)
-		return err
-	})
-	if err != nil || !affected {
-		return err
-	}
-	if onPending != nil {
-		onPending()
-	}
-	return db.Update(ctx, func(tx *sql.Tx) error {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM stats WHERE key=? UNION ALL SELECT 1 FROM sqlite_master WHERE name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts'))`, toolSubstringStateKey).Scan(&exists); err != nil || !exists {
+			return err
+		}
+		if onPending != nil {
+			onPending()
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey); err != nil {
+			return err
+		}
 		for _, stmt := range dropToolSubstringSQL() {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
 				return err

@@ -1397,7 +1397,8 @@ returns a retry error; once all four are clear, it returns exit 2 without
 remains pending until a successful authoritative pass clears the marker.
 
 Pass `--wait` to give HTTP lookup, ingestion, and refresh a shared 30-second
-budget after daemon discovery. When startup is deferred, combined usage
+budget after daemon discovery. Scoped upgrade preparation extends this budget;
+reparsing extends it only while the session remains missing. When startup is deferred, combined usage
 requests it once and keeps watching status if that request fails, without
 starting an archive rebuild. Once startup and rebuild are clear, a known
 session may refresh while catch-up is pending, and a missing ID is looked up

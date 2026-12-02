@@ -1373,6 +1373,8 @@ warning.
 By default, `session usage` (and its `token-use` alias) tries to refresh known
 sessions without waiting. To wait for startup or a rebuild before refreshing,
 pass `session usage --wait` (known sessions can still refresh during catch-up).
+The wait has a 30-second budget after daemon discovery, extended during scoped
+upgrade preparation and while a missing session is being reparsed.
 Missing sessions are retried until the wait expires: a confirmed missing ID
 exits with code 2 when status is clear, while an incomplete lookup, pending
 work, or unavailable status returns a retry error. Passing `--own-only --wait`
