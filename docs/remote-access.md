@@ -273,10 +273,6 @@ stops answering for about a minute, `ssh` exits with
 `Timeout, server ... not responding.` Because the sync had already started,
 AgentsView reports that as a failure instead of skipping the host.
 
-A remote command that sends nothing for three minutes is stopped and reported
-the same way, even while the host still answers. During requests and installs,
-the remote reports the bytes it has received, so a slow upload keeps going.
-
 ### Limits
 
 - Remotes must run Linux or macOS on amd64 or arm64. Windows remotes are not

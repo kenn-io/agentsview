@@ -3,7 +3,6 @@
 package sshremote
 
 import (
-	"context"
 	"errors"
 	"io"
 	"os"
@@ -306,96 +305,4 @@ func TestValidateScriptRejectsShellHazards(t *testing.T) {
 		require.Error(t, validateScript(script), script)
 	}
 	assert.NoError(t, validateScript(`echo "os=$(uname -s)"`))
-}
-
-const testSSHIdle = 500 * time.Millisecond
-
-func TestRunnerIdleTimeout(t *testing.T) {
-	tests := []struct {
-		name   string
-		script string
-	}{
-		{name: "silent command", script: "exec sleep 30 2>/dev/null"},
-		{name: "output closed but command running", script: "echo partial; exec sleep 30 >&- 2>/dev/null"},
-	}
-	// Each sleep drops stderr: killing the fake ssh leaves it running, and an
-	// open stderr would hold Wait for WaitDelay, which real ssh never does.
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ssh := newFakeSSH(t)
-			runner := Runner{Destination: "devbox", SSHPath: ssh.Path, idleTimeout: testSSHIdle} //nolint:kennlint // deadlinetest: the remote command stalls
-			// The caller's own deadline keeps a broken limit from hanging the test.
-			ctx, cancel := context.WithTimeout(t.Context(), 10*testSSHIdle)
-			defer cancel()
-			start := time.Now()
-
-			_, err := runner.Output(ctx, tt.script, nil)
-
-			require.NoError(t, ctx.Err(), "the idle limit, not the caller, must end the command")
-			assert.Less(t, time.Since(start), 5*testSSHIdle)
-			_, ok := errors.AsType[idleError](err)
-			require.True(t, ok, "got %v", err)
-			assert.False(t, remotesync.IsHostUnavailable(err))
-			assert.Equal(t, "SSH remote sync failed: remote command sent nothing for 500ms",
-				remotesync.FailureSummary(err))
-		})
-	}
-}
-
-func TestRunnerIdleTimeoutAllowsActiveOutput(t *testing.T) {
-	ssh := newFakeSSH(t)
-	runner := Runner{Destination: "devbox", SSHPath: ssh.Path, idleTimeout: testSSHIdle} //nolint:kennlint // deadlinetest: output keeps arriving within the limit
-	ctx, cancel := context.WithTimeout(t.Context(), 20*testSSHIdle)
-	defer cancel()
-	// Output keeps arriving for over three idle limits, each gap under one.
-	stream, err := runner.Stream(ctx, "for i in 1 2 3 4 5 6 7 8; do echo $i; sleep 0.2; done", nil)
-	require.NoError(t, err)
-	first := make([]byte, 2)
-	_, err = io.ReadFull(stream, first)
-	require.NoError(t, err)
-	// The caller's own work between reads is not remote silence.
-	time.Sleep(2 * testSSHIdle)
-
-	rest, err := io.ReadAll(stream)
-
-	require.NoError(t, err)
-	require.NoError(t, stream.Close())
-	assert.Equal(t, "1\n2\n3\n4\n5\n6\n7\n8\n", string(first)+string(rest))
-}
-
-func TestRunnerCallerCancelIsNotIdle(t *testing.T) {
-	ssh := newFakeSSH(t)
-	runner := Runner{Destination: "devbox", SSHPath: ssh.Path, idleTimeout: time.Hour}
-	ctx, cancel := context.WithCancel(t.Context())
-	time.AfterFunc(100*time.Millisecond, cancel)
-
-	_, err := runner.Output(ctx, "exec sleep 2 2>/dev/null", nil)
-
-	require.Error(t, err)
-	_, ok := errors.AsType[idleError](err)
-	assert.False(t, ok, "a caller's cancellation is not remote silence: %v", err)
-}
-
-func TestRunnerSlowServeRequest(t *testing.T) {
-	ssh := newFakeSSH(t)
-	runner := Runner{Destination: "devbox", SSHPath: ssh.Path, idleTimeout: 1500 * time.Millisecond}
-	reader, writer := io.Pipe()
-	defer reader.Close()
-	go func() {
-		defer writer.Close()
-		for range 12 {
-			if _, err := writer.Write([]byte(" ")); err != nil {
-				return
-			}
-			time.Sleep(400 * time.Millisecond) //nolint:kennlint // sleeptest: keep the request moving over the idle limit
-		}
-		_, _ = writer.Write([]byte(`{"protocol_version":2}`))
-	}()
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
-	stream, err := runner.Stream(ctx, os.Args[0]+" remote-sync serve --op targets", reader)
-	require.NoError(t, err)
-	checked := newZstdChecked(stream)
-	_ = decodeServeResponse(t, checked)
-	require.NoError(t, checked.Close())
 }

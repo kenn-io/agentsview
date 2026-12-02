@@ -252,16 +252,12 @@ func (c *zstdChecked) Read(p []byte) (int, error) {
 		// bytes and error, and an empty stream lets Close report the remote's
 		// failure.
 		head, _ := c.r.Peek(len(zstdMagic))
-		if len(head) == len(zstdMagic) && !bytes.Equal(head, zstdMagic) && !isSkippableZstd(head) {
+		if len(head) == len(zstdMagic) && !bytes.Equal(head, zstdMagic) {
 			c.err = errShellOutput
 			return 0, c.err
 		}
 	}
 	return c.r.Read(p)
-}
-
-func isSkippableZstd(head []byte) bool {
-	return head[0]&0xf0 == 0x50 && bytes.Equal(head[1:], []byte{0x2a, 0x4d, 0x18})
 }
 
 func (c *zstdChecked) Close() error { return c.closer.Close() }

@@ -6,12 +6,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
-	"context"
-	"crypto/rand"
 	"encoding/json/v2"
-	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -29,7 +25,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/remotesync"
-	"go.kenn.io/agentsview/internal/shellquote"
 )
 
 // fakeAgentsviewScript answers `remote-sync probe` like agentsview, so these
@@ -78,7 +73,6 @@ func remoteToolDir(t *testing.T) string {
 	dir := t.TempDir()
 	for _, tool := range []string{
 		"sh", "uname", "tar", "gzip", "mktemp", "chmod", "mkdir", "mv", "touch", "find", "rm",
-		"cat", "wc", "sleep",
 	} {
 		path, err := exec.LookPath(tool)
 		require.NoError(t, err)
@@ -710,90 +704,4 @@ func TestProvisionUnreachableHostStaysOffline(t *testing.T) {
 
 	require.Error(t, err)
 	assert.True(t, remotesync.IsHostUnavailable(err))
-}
-
-// slowReader hands out data one chunk per interval, like a slow link
-// carrying an upload.
-type slowReader struct {
-	data  []byte
-	chunk int
-	every time.Duration
-}
-
-func (r *slowReader) Read(p []byte) (int, error) {
-	if len(r.data) == 0 {
-		return 0, io.EOF
-	}
-	time.Sleep(r.every)
-	n := copy(p[:min(len(p), r.chunk)], r.data)
-	r.data = r.data[n:]
-	return n, nil
-}
-
-// paddedTarball holds a working agentsview plus incompressible padding, so
-// the upload is size bytes or more after gzip.
-func paddedTarball(t *testing.T, size int) []byte {
-	t.Helper()
-	padding := make([]byte, size)
-	_, _ = rand.Read(padding)
-	return gzipTarball(t,
-		tarEntry{"agentsview", fakeAgentsviewScript}, tarEntry{"padding", string(padding)})
-}
-
-func TestProvisionSlowUploadStillMoves(t *testing.T) {
-	env := newProvisionEnv(t)
-	p := env.provisioner(LocalBuild{Version: "dev"}, "", t.TempDir())
-	const idle = 2 * time.Second
-	p.Runner.idleTimeout = idle //nolint:kennlint // deadlinetest: the upload outlasts the limit
-	tarball := paddedTarball(t, 32<<10)
-	// The upload takes over twice the limit; only the remote's reports of
-	// bytes received can keep it going.
-	const every = 100 * time.Millisecond
-	upload := &slowReader{data: tarball, chunk: len(tarball)/45 + 1, every: every}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*idle)
-	defer cancel()
-	start := time.Now()
-
-	bin, err := p.runInstall(ctx, "dev-0123456789abcdef", upload)
-
-	require.NoError(t, err)
-	assert.Greater(t, time.Since(start), 2*idle)
-	assert.Equal(t, remotesync.ProtocolVersion, probeThrough(t, p, bin).ProtocolVersion)
-}
-
-func TestProvisionStalledUploadTimesOut(t *testing.T) {
-	env := newProvisionEnv(t)
-	head, err := exec.LookPath("head")
-	require.NoError(t, err)
-	cat, err := exec.LookPath("cat")
-	require.NoError(t, err)
-	sleep, err := exec.LookPath("sleep")
-	require.NoError(t, err)
-	// The remote stores the first 4 KiB, drops the rest, and then hangs
-	// before finishing, like a stuck disk write.
-	stall := t.TempDir()
-	writeExecutable(t, stall, "cat", "#!/bin/sh\n"+shellquote.POSIX(head)+" -c 4096\n"+
-		shellquote.POSIX(cat)+" >/dev/null\n"+
-		"exec "+shellquote.POSIX(sleep)+" 30 2>/dev/null\n")
-	env.setRemotePath(t, stall)
-	// Killing the fake ssh leaves the remote script running, unlike real ssh;
-	// sending its stderr elsewhere keeps it from holding Wait for WaitDelay.
-	writeExecutable(t, filepath.Dir(env.fake.Path), "ssh",
-		strings.Replace(fakeSSHScript, `-c "$*"`, `-c "$*" 2>/dev/null`, 1))
-	p := env.provisioner(LocalBuild{Version: "dev"}, "", t.TempDir())
-	const idle = time.Second
-	p.Runner.idleTimeout = idle //nolint:kennlint // deadlinetest: the remote stalls the upload
-	tarball := paddedTarball(t, 32<<10)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*idle)
-	defer cancel()
-	start := time.Now()
-
-	_, err = p.runInstall(ctx, "dev-0123456789abcdef", bytes.NewReader(tarball))
-
-	require.NoError(t, ctx.Err(), "the idle limit, not the caller, must end the upload")
-	assert.Less(t, time.Since(start), 5*idle)
-	_, ok := errors.AsType[idleError](err)
-	require.True(t, ok, "got %v", err)
-	assert.False(t, remotesync.IsHostUnavailable(err))
-	assert.NoFileExists(t, filepath.Join(env.binDir(), "dev-0123456789abcdef", "agentsview"))
 }

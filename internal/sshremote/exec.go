@@ -2,7 +2,6 @@ package sshremote
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -19,21 +18,12 @@ import (
 // kept, because ssh and the serve command report their errors last.
 const maxCapturedStderr = 32 << 10
 
-// remoteIdleTimeout ends a remote command that sends nothing for this long.
-// A scheduled sync holds the local sync lock while it waits, and sshd can keep
-// answering ServerAlive probes while the remote agentsview is stuck. Healthy
-// remotes report before this: serve streams as it reads, and an install
-// reports its upload progress. It matches the HTTP remote's limit.
-const remoteIdleTimeout = 3 * time.Minute
-
 // Runner runs fixed scripts on a remote host through the system ssh client.
 type Runner struct {
 	// Destination is the ssh destination argument.
 	Destination string
 	// SSHPath is the ssh executable. Empty means "ssh" on PATH.
 	SSHPath string
-	// idleTimeout replaces remoteIdleTimeout when set.
-	idleTimeout time.Duration
 }
 
 // validateScript enforces the shape every remote script must have. The
@@ -88,15 +78,7 @@ func (r Runner) Output(ctx context.Context, script string, stdin io.Reader) ([]b
 
 // Stream starts script and returns its stdout. Close waits for ssh and
 // returns a *CommandError when it failed.
-func (r Runner) Stream(
-	ctx context.Context, script string, stdin io.Reader,
-) (_ io.ReadCloser, err error) {
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer func() {
-		if err != nil {
-			cancel(nil)
-		}
-	}()
+func (r Runner) Stream(ctx context.Context, script string, stdin io.Reader) (io.ReadCloser, error) {
 	cmd, err := r.command(ctx, script)
 	if err != nil {
 		return nil, err
@@ -118,21 +100,8 @@ func (r Runner) Stream(
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start ssh: %w", err)
 	}
-	return &commandStream{
-		ReadCloser: stdout, cmd: cmd, stderr: stderr,
-		ctx: ctx, cancel: cancel, idle: cmp.Or(r.idleTimeout, remoteIdleTimeout),
-	}, nil
+	return &commandStream{ReadCloser: stdout, cmd: cmd, stderr: stderr}, nil
 }
-
-// idleError reports a remote command that sent nothing for the idle limit.
-// ssh had reached the host, so it is a failure, not an offline host.
-type idleError struct{ idle time.Duration }
-
-func (e idleError) Error() string {
-	return fmt.Sprintf("remote command sent nothing for %v", e.idle)
-}
-
-func (e idleError) FailureSummary() string { return "SSH remote sync failed: " + e.Error() }
 
 // errStreamAbandoned reports a Close before the remote output ended. The
 // caller already stopped for its own reason, so this says nothing about the
@@ -147,38 +116,10 @@ type commandStream struct {
 	eof       atomic.Bool
 	closeOnce sync.Once
 	closeErr  error
-	ctx       context.Context
-	cancel    context.CancelCauseFunc
-	idle      time.Duration
-}
-
-// watchIdle stops ssh if the remote stays silent for the idle limit; call the
-// returned func once it answers. Only time spent waiting on the remote
-// counts, so a caller busy between reads never trips it. Closing stdout
-// releases a Read even when something besides ssh still holds the pipe.
-func (s *commandStream) watchIdle() func() bool {
-	return time.AfterFunc(s.idle, func() {
-		s.cancel(idleError{s.idle})
-		_ = s.ReadCloser.Close()
-	}).Stop
-}
-
-// idleErr returns the idle error once the idle limit stopped ssh, or nil. A
-// caller's own cancellation keeps its own error.
-func (s *commandStream) idleErr() error {
-	if err, ok := errors.AsType[idleError](context.Cause(s.ctx)); ok {
-		return err
-	}
-	return nil
 }
 
 func (s *commandStream) Read(p []byte) (int, error) {
-	stop := s.watchIdle()
 	n, err := s.ReadCloser.Read(p)
-	stop()
-	if idleErr := s.idleErr(); idleErr != nil && err != nil {
-		return n, idleErr
-	}
 	if errors.Is(err, io.EOF) {
 		s.eof.Store(true)
 	}
@@ -189,23 +130,16 @@ func (s *commandStream) Read(p []byte) (int, error) {
 // pipe nobody reads, so Close stops ssh first instead of waiting on it.
 func (s *commandStream) Close() error {
 	s.closeOnce.Do(func() {
-		defer s.cancel(nil)
 		if s.eof.Load() {
-			// A remote that closed its output may still never exit.
-			stop := s.watchIdle()
 			s.closeErr = s.wait()
-			stop()
-		} else {
-			// Closing our end fails the remote's blocked write; killing ssh
-			// ends the session even when the remote ignores that.
-			_ = s.ReadCloser.Close()
-			_ = s.cmd.Process.Kill()
-			_ = s.cmd.Wait()
-			s.closeErr = errStreamAbandoned
+			return
 		}
-		if idleErr := s.idleErr(); idleErr != nil {
-			s.closeErr = idleErr
-		}
+		// Closing our end fails the remote's blocked write; killing ssh ends
+		// the session even when the remote ignores that.
+		_ = s.ReadCloser.Close()
+		_ = s.cmd.Process.Kill()
+		_ = s.cmd.Wait()
+		s.closeErr = errStreamAbandoned
 	})
 	return s.closeErr
 }
