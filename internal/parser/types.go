@@ -1621,6 +1621,9 @@ type ParsedSession struct {
 	MessageCount     int
 	UserMessageCount int
 	File             FileInfo
+	// LaunchedRuns lists the stored IDs of the codex exec and claude -p runs
+	// whose starting shell call in this transcript shows the run's own ID.
+	LaunchedRuns []string
 
 	// TerminationStatus describes how the session appears to have
 	// ended. Empty string = unknown (parser did not classify, or

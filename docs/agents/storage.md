@@ -245,14 +245,15 @@ every message.
 
 Message IDs are opaque archive identities, not row IDs, ordinals, timestamps, or
 text hashes. Preserve them through verified appends, unchanged complete
-reparses, and unambiguous native source IDs, including retained tombstones. A
-full-session write reconciles only from the first ordinal an in-place diff would
-write, so the rows below it keep their IDs. This holds for writers that delete
-and reinsert message rows too, comparing rows without their tool calls. Changed
-no-ID replacements must report identity ambiguity. Rebuilds retain these IDs and
-tombstones but use the new database generation for revisions and cursors.
+reparses, and unambiguous native source IDs, including retained tombstones.
+A message without a native ID keeps its ID while its ordinal, role, timestamp,
+and text are unchanged. Identical messages at the same position keep that ID.
+A message gaining a unique native ID keeps its ID if no stored row or tombstone
+already holds that source ID. Changed or moved rows report identity ambiguity.
+Rebuilds retain these IDs and tombstones but use the new database generation for
+revisions and cursors.
 
-Conversation tombstones that have no native source ID are pruned two ways.
+Conversation tombstones that have no native source ID are pruned three ways.
 Tombstones with a source ID stay, because they map a returning message back to
 its export ID.
 
@@ -261,15 +262,25 @@ its export ID.
   recorded. Once the mark is `ConversationTombstoneRetention` (7 days) old,
   the job prunes tombstones at or below the mark's revision and restarts the
   clock at the current head. Each tombstone survives one to two retention
-  periods, so a reader that reads at least weekly never restarts. Freed pages
-  are reused by later writes; the file shrinks only on `db compact`.
+  periods unless the session is pruned early due to churn. Freed pages are
+  reused by later writes; the file shrinks only on `db compact`.
+- The same job prunes a session early when it has live messages and at least
+  ten times as many source-less tombstones. It saves progress and any
+  unfinished session in `conversation_churn_scan`. The first run records the
+  current revision. Later runs scan up to a revision saved on an earlier run
+  in bounded pages and revisit sessions with new tombstones, including those
+  with native source IDs.
+  Each run limits pages and delete batches; unfinished work resumes next run.
+  Each delete batch raises the reader restart floor to the newest revision it
+  removes in the same transaction.
 - `db compact` prunes every such tombstone before it vacuums. It stops the
   usage-cache backfill first, so no long read snapshot pins the WAL.
 
-Both raise `conversation_pruned_revision` in `archive_metadata` to the newest
-pruned tombstone's revision before deleting anything. The scan for that revision
-runs on a reader, and the deletes run in rowid batches, so the writer is held
-only briefly, the WAL stays small, and tombstones written meanwhile survive.
+All three raise `conversation_pruned_revision` in `archive_metadata` to the
+newest removed revision. Retention and compaction scan on a reader and raise
+the floor before deleting. The churn path raises it with each batch's delete.
+Deletes run in rowid batches, so the writer is held only briefly, the WAL stays
+small, and tombstones written meanwhile survive.
 
 Every change-stream cursor and export position records the floor it was issued
 under. A position restarts (`reset` or `ErrConversationReconciliationRequired`)

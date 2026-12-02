@@ -44,6 +44,7 @@ func ConvertSessionContext(
 		FileInode:         int64Ptr(parsed.File.Inode),
 		FileDevice:        int64Ptr(parsed.File.Device),
 		FileHash:          stringPtr(parsed.File.Hash),
+		LaunchedRuns:      slices.Clone(parsed.LaunchedRuns),
 	}
 	db.ApplyParsedSessionIdentity(&session, parsed)
 	if parsed.FirstMessage != "" {

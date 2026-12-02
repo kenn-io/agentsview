@@ -359,9 +359,14 @@ test-frontend:
 
 # Run the cacheable unit/integration suite. The external-service lanes below
 # intentionally retain `-count=1` because they require fresh state.
+TEST_PACKAGES ?= ./...
 test: pricing-snapshot ensure-embed-dir
-	go test $(GO_TEST_P_FLAG) -tags "fts5" ./... -skip '^TestActiveAppendGrowth$$' -v
+ifeq ($(origin TEST_PACKAGES):$(origin TEST_ARGS),file:undefined)
+	go test $(GO_TEST_P_FLAG) -tags "fts5" $(TEST_PACKAGES) -skip '^TestActiveAppendGrowth$$' -v
 	go test -tags "fts5" ./cmd/perfsim -run '^TestActiveAppendGrowth$$' -v
+else
+	go test $(GO_TEST_P_FLAG) -tags "fts5" $(TEST_PACKAGES) $(TEST_ARGS) -v
+endif
 
 .PHONY: test-message-usage-counters
 test-message-usage-counters: pricing-snapshot ensure-embed-dir
@@ -503,7 +508,7 @@ test-postgres: pricing-snapshot
 
 test-postgres-run: ensure-embed-dir
 	CGO_ENABLED=1 go test -tags "fts5,pgtest" -v ./cmd/agentsview \
-		-run 'TestRawSync.*CleanUploads|TestPGServeKataHubConnection|TestRawSyncBackfill|TestRawProjectionDialogueRolloutRequeuesCompletedProductionVersion|TestHostedRuntimeHealthRequiresStatusToken|TestReplicaRecipeQueryWithoutConfig|TestReplicaServeWatchPublication|TestPGToolSearchIndexCommand' -count=1
+		-run 'TestHostedRuntimePreparation|TestHostedPricing|TestRawSync.*CleanUploads|TestPGServeKataHubConnection|TestRawSyncBackfill|TestRawProjectionDialogueRolloutRequeuesCompletedProductionVersion|TestHostedRuntimeHealthRequiresStatusToken|TestReplicaRecipeQueryWithoutConfig|TestReplicaServeWatchPublication|TestPGToolSearchIndexCommand' -count=1
 	CGO_ENABLED=1 go test -p 1 -tags "fts5,pgtest" -v ./internal/postgres/... ./internal/activity/... -count=1 -timeout=20m
 	CGO_ENABLED=1 go test -tags "fts5,pgtest" -v ./internal/service -run '^TestPlanUsageCountsParity$$' -count=1
 
@@ -515,7 +520,7 @@ test-postgres-ci:
 
 test-postgres-raw-sync-ci: pricing-snapshot ensure-embed-dir
 	CGO_ENABLED=1 $(call gotestsum,postgres-raw-sync,./cmd/agentsview) -tags "fts5,pgtest" \
-		-run 'TestRawSync.*CleanUploads|TestPGServeKataHubConnection|TestRawSyncBackfill|TestRawProjectionDialogueRolloutRequeuesCompletedProductionVersion|TestHostedRuntimeHealthRequiresStatusToken|TestReplicaRecipeQueryWithoutConfig|TestReplicaServeWatchPublication|TestPGToolSearchIndexCommand' -count=1
+		-run 'TestHostedRuntimePreparation|TestHostedPricing|TestRawSync.*CleanUploads|TestPGServeKataHubConnection|TestRawSyncBackfill|TestRawProjectionDialogueRolloutRequeuesCompletedProductionVersion|TestHostedRuntimeHealthRequiresStatusToken|TestReplicaRecipeQueryWithoutConfig|TestReplicaServeWatchPublication|TestPGToolSearchIndexCommand' -count=1
 
 test-postgres-core-ci:
 	$(MAKE) -j1 test-postgres-core-fast-ci test-postgres-core-heavy-ci
@@ -582,7 +587,7 @@ PROJECT_MAPPING_WORKSPACE_E2E_ENABLED ?= $(if $(E2E_PREBUILT_SERVER),,true)
 e2e:
 	cd frontend && \
 		PROJECT_MAPPING_WORKSPACE_E2E_ENABLED="$(PROJECT_MAPPING_WORKSPACE_E2E_ENABLED)" \
-		npx playwright test
+		npx playwright test $(E2E_ARGS)
 
 # Run the opt-in native-client conversation-memory release gate. This uses the
 # caller's authenticated Claude Code and Codex installations and writes traces

@@ -104,7 +104,7 @@ var deepSeekHarnessKnownEvents = map[string]struct{}{
 	"subagent/catalog": {}, "subagent/descriptor": {},
 	"subagent/model-selection-policy": {}, "system/message": {},
 	"team/member": {}, "team/message/delivered": {},
-	"team/message/queued": {}, "team/task": {}, "todo/write": {},
+	"team/message/queued": {}, "team/mode": {}, "team/task": {}, "todo/write": {},
 	"tool-workflow/agent-end": {}, "tool-workflow/agent-start": {},
 	"tool-workflow/run-end": {}, "tool-workflow/run-start": {},
 	"tool/call": {}, "tool/code-dispatch": {},

@@ -728,7 +728,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // description fields when the transcript has no title of its own. Re-parse
 // Claude sources in place; source and session identities are unchanged.)
 // (197: capture repository touches for Claude and Codex sessions.)
-const dataVersion = 197
+// (198: record the codex exec and claude -p runs a transcript's shell calls
+// started, so archived runs link to their launcher. Re-parse the Claude and
+// Codex parsers' providers in place; identities are unchanged.)
+const dataVersion = 198
 
 const archiveOnlyVersionBase = 1 << 20
 

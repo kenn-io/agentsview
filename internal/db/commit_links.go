@@ -37,8 +37,8 @@ var (
 	ErrInvalidCommitOrigin    = errors.New("commit origin must be a valid Git remote URL or host/path")
 	ErrCommitLinksUnavailable = errors.New("commit links are unavailable from this backend")
 	commitSHARE               = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
-	commitCommandRE           = regexp.MustCompile(`["']?(?:cmd|command)["']?\s*:\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60)`)
-	commitToolCallRE          = regexp.MustCompile(`\btools\.\w+\s*\(`)
+	commitCommandRE           = parser.CodeModeCommandRE
+	commitToolCallRE          = parser.CodeModeToolCallRE
 	commitPollRE              = regexp.MustCompile(`\btools\.write_stdin\s*\(\s*\{[^{}]*["']?session_id["']?\s*:\s*([0-9]+)`)
 	commitRunningRE           = regexp.MustCompile(`(?m)^Process running with session ID ([0-9]+)\r?$`)
 	commitCellRE              = regexp.MustCompile(`(?m)^Script running with cell ID (\S+)\r?$`)
@@ -124,37 +124,11 @@ func commitCommandText(input string) string {
 	if len(commitToolCallRE.FindAllStringIndex(input, -1)) != 1 || len(commitCommandRE.FindAllStringIndex(input, -1)) != 1 {
 		return ""
 	}
-	commands := literalCommands(input)
+	commands := parser.LiteralCommands(input)
 	if len(commands) != 1 {
 		return ""
 	}
 	return commands[0]
-}
-
-func literalCommands(input string) []string {
-	var commands []string
-	for _, match := range commitCommandRE.FindAllStringSubmatchIndex(input, -1) {
-		after := strings.TrimLeft(input[match[1]:], " \t\r\n")
-		literal := input[match[2]:match[3]]
-		if len(after) == 0 || (after[0] != ',' && after[0] != '}') || strings.Contains(literal, "${") {
-			continue
-		}
-		var decoded strings.Builder
-		valid := true
-		for rest := literal[1 : len(literal)-1]; rest != ""; {
-			r, _, tail, err := strconv.UnquoteChar(rest, literal[0])
-			if err != nil {
-				valid = false
-				break
-			}
-			decoded.WriteRune(r)
-			rest = tail
-		}
-		if valid {
-			commands = append(commands, decoded.String())
-		}
-	}
-	return commands
 }
 
 type commitCall struct {

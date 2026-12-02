@@ -24,7 +24,7 @@ const conversationPruneMarkKey = "conversation_prune_mark"
 
 // ConversationTombstoneRetention is how long a deletion stays readable by
 // change-stream and export readers before automatic pruning may remove it.
-// Each tombstone survives between one and two retention periods.
+// Churned sessions can be pruned earlier.
 const ConversationTombstoneRetention = 7 * 24 * time.Hour
 
 // conversationPruneRowidBatch bounds each delete transaction, so pruning an
@@ -46,8 +46,7 @@ func (db *DB) PruneConversationTombstones(ctx context.Context) (int64, error) {
 // retention clock last started, once that start is at least retention old,
 // and then restarts the clock at the revision head read with the old mark.
 // Deletions committed while it runs are newer than that head, so they wait a
-// full period. A reader that reads at least once per retention period never
-// needs to restart.
+// full period, unless the session is pruned early due to churn.
 func (db *DB) PruneExpiredConversationTombstones(ctx context.Context, now time.Time, retention time.Duration) (int64, error) {
 	active, err := db.ConversationExportActive(ctx)
 	if err != nil || !active {
@@ -132,10 +131,7 @@ func (db *DB) pruneConversationTombstonesThrough(ctx context.Context, through in
 		if err := requireConversationGenerationTx(ctx, tx, generation); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO archive_metadata(key, value) VALUES (?, ?)
-		 ON CONFLICT(key) DO UPDATE SET value = CAST(MAX(CAST(value AS INTEGER), CAST(excluded.value AS INTEGER)) AS TEXT)`,
-			conversationPrunedRevisionKey, floor)
-		return err
+		return raiseConversationPrunedFloorTx(ctx, tx, floor)
 	}); err != nil {
 		return 0, err
 	}
@@ -159,6 +155,13 @@ func (db *DB) pruneConversationTombstonesThrough(ctx context.Context, through in
 		}
 	}
 	return pruned, nil
+}
+
+func raiseConversationPrunedFloorTx(ctx context.Context, tx *sql.Tx, floor int64) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO archive_metadata(key, value) VALUES (?, ?)
+	 ON CONFLICT(key) DO UPDATE SET value = CAST(MAX(CAST(value AS INTEGER), CAST(excluded.value AS INTEGER)) AS TEXT)`,
+		conversationPrunedRevisionKey, floor)
+	return err
 }
 
 // scanConversationTombstones finds the newest prunable revision and the

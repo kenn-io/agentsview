@@ -145,7 +145,7 @@ func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.S
 		if err := rows.Close(); err != nil {
 			return err
 		}
-		rows, err = tx.QueryContext(ctx, `SELECT t.session_id,m.ordinal,COALESCE(m.timestamp,''),t.repository_touches FROM tool_calls t JOIN messages m ON m.id=t.message_id WHERE t.session_id IN (SELECT value FROM json_each(?)) AND t.repository_touches IS NOT NULL ORDER BY t.session_id,m.ordinal,COALESCE(t.call_index,0),t.id`, string(encoded))
+		rows, err = tx.QueryContext(ctx, `SELECT t.session_id,m.ordinal,COALESCE(m.timestamp,''),t.repository_touches FROM tool_calls t JOIN messages m ON m.id=t.message_id WHERE t.session_id IN (SELECT value FROM json_each(?)) AND t.repository_touches IS NOT NULL ORDER BY `+repositoryTouchOrderSQL("t"), string(encoded))
 		if err != nil {
 			return err
 		}
