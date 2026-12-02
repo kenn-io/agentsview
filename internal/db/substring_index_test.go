@@ -1434,7 +1434,7 @@ func TestToolSubstringRemovalRollback(t *testing.T) {
 				assert.Equal(t, 1, progress)
 				assert.True(t, hasToolSubstringIndex(ctx, d.getReader()))
 			} else {
-				assert.ErrorContains(t, err, "injected")
+				require.ErrorContains(t, err, "injected")
 				assert.Equal(t, 1, progress)
 				assert.True(t, hasToolSubstringIndex(ctx, d.getReader()))
 			}
