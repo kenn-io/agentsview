@@ -13667,13 +13667,15 @@ func TestIncrementalSync_ClaudeOrdinalDriftRebuildsSession(t *testing.T) {
 				require.NoError(t, err)
 				query := "UPDATE sessions SET next_ordinal = 1 WHERE id = ?"
 				if tc.drift == "zero" {
+					_, err = conn.ExecContext(ctx, "DELETE FROM messages WHERE session_id = ?", "drift")
+					require.NoError(t, err)
 					query = "UPDATE sessions SET message_count = 0, next_ordinal = 0 WHERE id = ?"
 				}
 				_, err = conn.ExecContext(ctx, query, "drift")
 				require.NoError(t, err)
 				require.NoError(t, conn.Close())
 				if tc.drift == "zero" {
-					require.NoError(t, env.db.InsertMessages(ctx, []db.Message{{SessionID: "drift", Ordinal: 2, Role: "user", Content: "stray 2"}}))
+					require.NoError(t, env.db.InsertMessages(ctx, []db.Message{{SessionID: "drift", Ordinal: 0, Role: "user", Content: "stray 0"}}))
 				}
 			}
 			for i := 2; i < 7; i++ {
