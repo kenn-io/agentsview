@@ -736,6 +736,50 @@ func TestReloadIntervalDoesNotDiscoverRoots(t *testing.T) {
 	require.Eventually(t, func() bool { return sessionImported(t, database, "gemini:waiting") }, 20*time.Second, 50*time.Millisecond)
 }
 
+func TestCanceledIntervalReloadRetainsWatcherWork(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	startup := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, SyncInterval: time.Second}
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: startup.AgentDirs, Machine: "test-machine"})
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+	next := startup
+	next.SyncInterval = 30 * time.Second
+	ingestion := newDaemonIngestion(t.Context(), startup, engine, database, server.NewIdleTracker(0, func() {}), func() (config.Config, error) { return next, nil })
+	t.Cleanup(ingestion.Stop)
+	ingestion.OpenWatcherDispatch()
+	entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }); <-finished })
+	go func() {
+		defer close(finished)
+		_ = engine.RunExclusive(func() error { close(entered); <-release; return nil })
+	}()
+	<-entered
+	writeReloadGeminiSession(t, root, "pending")
+	ingestion.QueueWatchRetry(agentsync.WatchBatch{Paths: []string{reloadGeminiSessionPath(root, "pending")}})
+	flushing := make(chan struct{})
+	flush := ingestion.watchers.flushRetry
+	ingestion.watchers.flushRetry = func(ctx context.Context) error { close(flushing); return flush(ctx) }
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { _, err := ingestion.Reload(ctx); result <- err }()
+	<-flushing
+	cancel()
+	select {
+	case err := <-result:
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("canceled reload remained blocked on watcher work")
+	}
+	assert.Equal(t, next.SyncInterval, ingestion.Config().SyncInterval)
+	_, err := ingestion.Reload(t.Context())
+	require.NoError(t, err)
+	releaseOnce.Do(func() { close(release) })
+	require.Eventually(t, func() bool { return sessionImported(t, database, "gemini:pending") }, 20*time.Second, 50*time.Millisecond)
+}
+
 type reloadRetryError struct{ batch agentsync.WatchBatch }
 
 func (e reloadRetryError) Error() string                         { return "retry discovery" }

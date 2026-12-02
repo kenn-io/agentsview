@@ -622,7 +622,7 @@ func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) er
 	}
 	if old != nil {
 		if flushOld {
-			if err := old.flushRetry(d.ctx); err != nil && d.ctx.Err() == nil {
+			if err := old.flushRetry(ctx); err != nil && d.ctx.Err() == nil {
 				batch := agentsync.WatchBatch{FullSync: true}
 				if retry, ok := errors.AsType[agentsync.WatchRetryError](err); ok {
 					batch = retry.WatchRetryBatch()
@@ -630,6 +630,19 @@ func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) er
 				d.QueueWatchRetry(batch)
 				log.Printf("syncing changes held before provider settings changed: %v", err)
 			}
+		}
+		if ctx.Err() != nil {
+			// The engine may still hold a sync lock. Keep shutdown responsible
+			// for retirement without making a canceled save wait for that lock.
+			d.applying.Add(1)
+			go func() {
+				defer d.applying.Done()
+				old.stop()
+				if oldLive != nil {
+					oldLive.stop()
+				}
+			}()
+			return nil
 		}
 		old.stop()
 	}
@@ -710,16 +723,18 @@ func (d *daemonIngestion) startWatchers(cfg config.Config) *ingestionWatchers {
 }
 
 func (d *daemonIngestion) syncWatchBatch(
-	_ context.Context, batch agentsync.WatchBatch,
+	ctx context.Context, batch agentsync.WatchBatch,
 ) error {
 	done, ok := d.idleTracker.BeginWork()
 	if !ok {
 		return context.Canceled
 	}
 	defer done()
-	// The serve ctx reaches watcher-driven syncs so SIGTERM can interrupt
-	// database reconciliation before Stop waits for it.
-	return syncWatchBatch(d.ctx, d.engine, batch, func() watchRecoveryScope {
+	// Either watcher retirement or daemon shutdown interrupts reconciliation.
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(d.ctx, cancel)
+	defer func() { stop(); cancel() }()
+	return syncWatchBatch(ctx, d.engine, batch, func() watchRecoveryScope {
 		return probeWatchRecoveryScope(d.Config())
 	})
 }
