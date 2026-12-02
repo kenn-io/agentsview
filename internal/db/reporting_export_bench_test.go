@@ -86,18 +86,32 @@ func BenchmarkExportReportingDayLargeArchive(b *testing.B) {
 	}
 }
 
-func BenchmarkExportReportingDayPaddedReportedSession(b *testing.B) {
+// BenchmarkExportReportingDayReportedSession loads a long selected session and
+// nearby usage from two unrelated sessions.
+func BenchmarkExportReportingDayReportedSession(b *testing.B) {
 	d := testDB(b)
 	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 	cost := money.MustParseDollars("40")
-	require.NoError(b, d.UpsertSession(b.Context(), Session{ID: "padded", Project: "project-a", Agent: "copilot", StartedAt: Ptr(start.Format(time.RFC3339))}))
-	events := make([]UsageEvent, 5000)
-	for i := range events {
-		events[i] = UsageEvent{Source: "usage-record", Model: "model-a", InputTokens: 1, OccurredAt: start.AddDate(0, 0, i%40+1).Format(time.RFC3339), DedupKey: fmt.Sprint(i)}
+	for _, id := range []string{"selected", "other-a", "other-b"} {
+		require.NoError(b, d.UpsertSession(b.Context(), Session{ID: id, Project: "project-a", Agent: "copilot", StartedAt: Ptr(start.Format(time.RFC3339))}))
+		events := make([]UsageEvent, 5000)
+		for i := range events {
+			day := i % 40
+			if id != "selected" {
+				day++
+			}
+			events[i] = UsageEvent{Source: "usage-record", Model: "model-a", InputTokens: 1, OccurredAt: start.AddDate(0, 0, day).Add(time.Hour).Format(time.RFC3339), DedupKey: fmt.Sprint(i)}
+		}
+		events = append(events, UsageEvent{Source: "shutdown", Model: "copilot", Cost: &cost, CostStatus: "exact", CostSource: CopilotReportedCostSource, OccurredAt: start.AddDate(0, 0, 41).Format(time.RFC3339), DedupKey: "total"})
+		require.NoError(b, d.ReplaceSessionUsageEvents(b.Context(), id, events))
 	}
-	events = append(events, UsageEvent{Source: "shutdown", Model: "copilot", Cost: &cost, CostStatus: "exact", CostSource: CopilotReportedCostSource, OccurredAt: start.AddDate(0, 0, 41).Format(time.RFC3339), DedupKey: "total"})
-	require.NoError(b, d.ReplaceSessionUsageEvents(b.Context(), "padded", events))
 	options := ReportingExportOptions{Date: start, Now: start.AddDate(0, 0, 42)}
+	var stats reportingSourceLoadStats
+	options.afterSourceLoad = func(got reportingSourceLoadStats) { stats = got }
+	_, err := d.ExportReportingDay(b.Context(), options)
+	require.NoError(b, err)
+	require.Equal(b, 5251, stats.PaddedUsageRows)
+	options.afterSourceLoad = nil
 	b.ReportAllocs()
 	for b.Loop() {
 		_, err := d.ExportReportingDay(b.Context(), options)

@@ -559,8 +559,8 @@ messages, usage rows, pricing, and project identity reflect a single coherent
 snapshot even while a sync writes concurrently. Usage deduplication and
 authoritative session-cost allocation run before rows split into hours. For a
 Copilot session with a reported total, allocation covers the whole session,
-including usage on other days and shared usage deduplication with other
-sessions. A newly reported total changes the digests of earlier affected days.
+including usage on other days. A newly reported total changes the digests of
+earlier affected days.
 All dates in one `digest` call share that read transaction, while each date
 selects its own usage.
 

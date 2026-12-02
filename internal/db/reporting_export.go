@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -807,7 +806,7 @@ func (db *DB) loadReportingAccountUsage(ctx context.Context, tx *sql.Tx, start, 
 func (db *DB) reportingStandaloneUsageCandidatesFrom(
 	ctx context.Context,
 	tx *sql.Tx,
-	query activity.Query, schemaVersion int, ledger *reportingExportSource, contextKeys []string,
+	query activity.Query, schemaVersion int, ledger *reportingExportSource,
 ) ([]activity.UsageRow, error) {
 	var tableExists int
 	err := tx.QueryRowContext(
@@ -837,20 +836,10 @@ func (db *DB) reportingStandaloneUsageCandidatesFrom(
 	upperBound := PaddedUTCBound(
 		query.RangeEnd.UTC().Format(time.RFC3339), 14,
 	)
-	where := `(occurred_at >= ? AND occurred_at <= ?)`
-	args := []any{lowerBound, upperBound}
-	if len(contextKeys) > 0 {
-		encoded, err := json.Marshal(contextKeys)
-		if err != nil {
-			return nil, fmt.Errorf("encoding reporting usage keys: %w", err)
-		}
-		where += ` OR (dedup_key != '' AND dedup_key IN (SELECT value FROM json_each(?)))`
-		args = append(args, string(encoded))
-	}
-	source := `SELECT * FROM cursor_usage_events WHERE ` + where
+	source := `SELECT * FROM cursor_usage_events WHERE occurred_at >= ? AND occurred_at <= ?`
 	accountFilter := ""
 	if schemaVersion == export.ReportingAccountSchemaVersion {
-		source = `SELECT *, max(account_polled_at) OVER (` + reportingCursorPollWindow + `) AS latest_poll FROM cursor_usage_events WHERE ` + where
+		source = `SELECT *, max(account_polled_at) OVER (` + reportingCursorPollWindow + `) AS latest_poll FROM cursor_usage_events WHERE occurred_at >= ? AND occurred_at <= ?`
 		accountFilter = " WHERE NOT (agent = 'cursor' AND account_user_id != '' AND account_polled_at != '' AND account_polled_at = latest_poll AND account_polled_at >= COALESCE((SELECT polled_at FROM cursor_account_polls WHERE account_user_id = event.account_user_id AND hour_start = " + reportingCursorHour + "),''))"
 	}
 	ledgerColumns := ""
@@ -863,7 +852,7 @@ func (db *DB) reportingStandaloneUsageCandidatesFrom(
 			cache_write_tokens, cache_read_tokens,
 			charged_microdollars, dedup_key`+ledgerColumns+`
 		FROM (`+source+`) AS event`+accountFilter,
-		args...,
+		lowerBound, upperBound,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("querying standalone reporting usage: %w", err)
