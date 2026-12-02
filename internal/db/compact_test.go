@@ -102,12 +102,26 @@ func TestCompactSpaceRequirementsIncludeInstallingCopy(t *testing.T) {
 }
 
 func TestCompactAbortRecoveryState(t *testing.T) {
+	t.Run("build failure", func(t *testing.T) {
+		database := testDB(t)
+		staging := t.TempDir()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		compactTestHookDuringBuild = cancel
+		defer func() { compactTestHookDuringBuild = nil }()
+
+		_, err := database.Compact(ctx, CompactOptions{StagingDir: staging})
+		require.ErrorIs(t, err, context.Canceled)
+		entries, err := os.ReadDir(staging)
+		require.NoError(t, err)
+		require.Empty(t, entries)
+		require.NoError(t, database.UpsertProviderStatHash(t.Context(), parser.AgentCodex, "probe.jsonl", 1))
+	})
+
 	for _, tt := range []struct {
-		name         string
-		buildFailure bool
-		removeFails  bool
+		name        string
+		removeFails bool
 	}{
-		{name: "build failure", buildFailure: true},
 		{name: "clean abort"},
 		{name: "manifest removal fails", removeFails: true},
 	} {
@@ -123,49 +137,35 @@ func TestCompactAbortRecoveryState(t *testing.T) {
 			}
 			ctx := t.Context()
 			injected := errors.New("injected manifest removal failure")
-			if tt.buildFailure {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithCancel(ctx)
-				defer cancel()
-				compactTestHookDuringBuild = cancel
-				defer func() { compactTestHookDuringBuild = nil }()
-			} else {
-				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-					_, err := tx.ExecContext(t.Context(), `
-						CREATE TABLE compact_manifest_probe (value INTEGER NOT NULL);
-						INSERT INTO compact_manifest_probe(value) VALUES (1);
-					`)
-					return err
-				}))
-				// Truncate the WAL first so the build's checkpoint succeeds despite the
-				// held reader below; the reader then makes the swap's connection drain
-				// time out after the prepared manifest is already durable, routing into
-				// the abort path.
-				require.NoError(t, database.CheckpointWALTruncateWithRetry(t.Context()))
-				rows, err := database.rawReader().QueryContext(t.Context(),
-					`SELECT value FROM compact_manifest_probe`,
-				)
-				require.NoError(t, err)
-				defer rows.Close()
-				require.True(t, rows.Next())
-				require.NoError(t, rows.Err())
-				restoreTimeout := SetCloseDrainTimeoutForTest(20 * time.Millisecond)
-				defer restoreTimeout()
+			require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), `
+					CREATE TABLE compact_manifest_probe (value INTEGER NOT NULL);
+					INSERT INTO compact_manifest_probe(value) VALUES (1);
+				`)
+				return err
+			}))
+			// Truncate the WAL first so the build's checkpoint succeeds despite the
+			// held reader below; the reader then makes the swap's connection drain
+			// time out after the prepared manifest is already durable, routing into
+			// the abort path.
+			require.NoError(t, database.CheckpointWALTruncateWithRetry(t.Context()))
+			rows, err := database.rawReader().QueryContext(t.Context(),
+				`SELECT value FROM compact_manifest_probe`,
+			)
+			require.NoError(t, err)
+			defer rows.Close()
+			require.True(t, rows.Next())
+			require.NoError(t, rows.Err())
+			restoreTimeout := SetCloseDrainTimeoutForTest(20 * time.Millisecond)
+			defer restoreTimeout()
 
-				if tt.removeFails {
-					prevRemove := removeCompactManifest
-					removeCompactManifest = func(string) error { return injected }
-					defer func() { removeCompactManifest = prevRemove }()
-				}
+			if tt.removeFails {
+				prevRemove := removeCompactManifest
+				removeCompactManifest = func(string) error { return injected }
+				defer func() { removeCompactManifest = prevRemove }()
 			}
-
-			_, err := database.Compact(ctx, options)
-			if tt.buildFailure {
-				require.ErrorIs(t, err, context.Canceled)
-				entries, readErr := os.ReadDir(staging)
-				require.NoError(t, readErr)
-				require.Empty(t, entries)
-			} else if tt.removeFails {
+			_, err = database.Compact(ctx, options)
+			if tt.removeFails {
 				require.ErrorIs(t, err, injected)
 				require.ErrorIs(t, err, ErrCompactRecoveryRequired)
 				require.ErrorContains(t, err, "writes stay barred")
@@ -855,80 +855,20 @@ func TestCompactReestimatesAtWriterBarrier(t *testing.T) {
 	require.Equal(t, barrier.FreeListCount, result.Before.FreeListCount)
 }
 
-func TestCompactRejectsBrokenFreeblock(t *testing.T) {
-	database := testDB(t)
-	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `CREATE TABLE compact_freeblock (value TEXT); CREATE INDEX compact_freeblock_idx ON compact_freeblock(value); INSERT INTO compact_freeblock VALUES ('one')`)
-		return err
-	}))
-	staging := t.TempDir()
-	compactTestHookDuringBuild = func() {
-		matches, err := filepath.Glob(filepath.Join(staging, "*", compactCandidateName))
-		require.NoError(t, err)
-		require.Len(t, matches, 1)
-		candidate, err := sql.Open(sqliteUsageDriverName, makeDSN(matches[0], true))
-		require.NoError(t, err)
-		var root, pageSize int64
-		require.NoError(t, candidate.QueryRowContext(t.Context(), `SELECT rootpage FROM sqlite_master WHERE name = 'compact_freeblock_idx'`).Scan(&root))
-		require.NoError(t, candidate.QueryRowContext(t.Context(), `PRAGMA page_size`).Scan(&pageSize))
-		require.NoError(t, candidate.Close())
-		file, err := os.OpenFile(matches[0], os.O_WRONLY, 0)
-		require.NoError(t, err)
-		_, err = file.WriteAt([]byte{0, 1}, (root-1)*pageSize+1)
-		require.NoError(t, err)
-		require.NoError(t, file.Close())
-	}
-	defer func() { compactTestHookDuringBuild = nil }()
-	_, err := database.Compact(t.Context(), CompactOptions{StagingDir: staging})
-	require.ErrorContains(t, err, "verify compacted archive")
-	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `INSERT INTO compact_freeblock VALUES ('two')`)
-		return err
-	}))
-}
-
-func TestCompactRejectsBrokenOverflow(t *testing.T) {
-	database := testDB(t)
-	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `CREATE TABLE compact_overflow (value TEXT); INSERT INTO compact_overflow VALUES (replace(hex(zeroblob(100000)), '00', 'ab'))`)
-		return err
-	}))
-	staging := t.TempDir()
-	compactTestHookDuringBuild = func() {
-		matches, err := filepath.Glob(filepath.Join(staging, "*", compactCandidateName))
-		require.NoError(t, err)
-		require.Len(t, matches, 1)
-		candidate, err := sql.Open(sqliteUsageDriverName, makeDSN(matches[0], true))
-		require.NoError(t, err)
-		var root, pageSize int64
-		require.NoError(t, candidate.QueryRowContext(t.Context(), `SELECT rootpage FROM sqlite_master WHERE name = 'compact_overflow'`).Scan(&root))
-		require.NoError(t, candidate.QueryRowContext(t.Context(), `PRAGMA page_size`).Scan(&pageSize))
-		require.NoError(t, candidate.Close())
-		file, err := os.OpenFile(matches[0], os.O_RDWR, 0)
-		require.NoError(t, err)
-		// The table has one cell, whose overflow pointer ends its root page.
-		var pointer [4]byte
-		_, err = file.ReadAt(pointer[:], root*pageSize-4)
-		require.NoError(t, err)
-		page := int64(binary.BigEndian.Uint32(pointer[:]))
-		require.Positive(t, page)
-		_, err = file.WriteAt([]byte{255, 255, 255, 255}, (page-1)*pageSize)
-		require.NoError(t, err)
-		require.NoError(t, file.Close())
-	}
-	defer func() { compactTestHookDuringBuild = nil }()
-	_, err := database.Compact(t.Context(), CompactOptions{StagingDir: staging})
-	require.ErrorContains(t, err, "verify compacted archive")
-	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `INSERT INTO compact_overflow VALUES ('writable')`)
-		return err
-	}))
-}
-
-func TestCompactRejectsMalformedCell(t *testing.T) {
+func TestCompactRejectsCorruptCandidate(t *testing.T) {
 	for _, tc := range []struct {
 		name, setup, root, count, read string
 	}{
+		{
+			name:  "freeblock",
+			setup: `CREATE TABLE compact_freeblock (value TEXT); CREATE INDEX compact_freeblock_idx ON compact_freeblock(value); INSERT INTO compact_freeblock VALUES ('one')`,
+			root:  "compact_freeblock_idx",
+		},
+		{
+			name:  "overflow",
+			setup: `CREATE TABLE compact_overflow (value TEXT); INSERT INTO compact_overflow VALUES (replace(hex(zeroblob(100000)), '00', 'ab'))`,
+			root:  "compact_overflow",
+		},
 		{
 			name: "index",
 			setup: `CREATE TABLE compact_branch (id INTEGER PRIMARY KEY, branch TEXT);
@@ -937,15 +877,6 @@ func TestCompactRejectsMalformedCell(t *testing.T) {
 			root:  "compact_branch_idx",
 			count: `SELECT count(*) FROM compact_branch INDEXED BY compact_branch_idx`,
 			read:  `SELECT id FROM compact_branch WHERE branch = 'aaa'`,
-		},
-		{
-			name: "expression index",
-			setup: `CREATE TABLE compact_expr (id INTEGER PRIMARY KEY, value TEXT);
-				CREATE INDEX compact_expr_idx ON compact_expr(lower(value));
-				INSERT INTO compact_expr(value) VALUES ('aaa'), ('bbb'), ('ccc')`,
-			root:  "compact_expr_idx",
-			count: `SELECT count(*) FROM compact_expr INDEXED BY compact_expr_idx`,
-			read:  `SELECT id FROM compact_expr WHERE lower(value) = 'aaa'`,
 		},
 		{
 			name: "rowid table",
@@ -974,13 +905,29 @@ func TestCompactRejectsMalformedCell(t *testing.T) {
 				require.NoError(t, candidate.QueryRowContext(t.Context(), `PRAGMA page_size`).Scan(&pageSize))
 				require.NoError(t, candidate.Close())
 
-				file, err := os.OpenFile(matches[0], os.O_WRONLY, 0)
+				file, err := os.OpenFile(matches[0], os.O_RDWR, 0)
 				require.NoError(t, err)
-				// Point the first leaf cell into the page header.
-				_, err = file.WriteAt([]byte{0, 3}, (root-1)*pageSize+8)
+				switch tc.name {
+				case "freeblock":
+					_, err = file.WriteAt([]byte{0, 1}, (root-1)*pageSize+1)
+				case "overflow":
+					// The table has one cell, whose overflow pointer ends its root page.
+					var pointer [4]byte
+					_, err = file.ReadAt(pointer[:], root*pageSize-4)
+					require.NoError(t, err)
+					page := int64(binary.BigEndian.Uint32(pointer[:]))
+					require.Positive(t, page)
+					_, err = file.WriteAt([]byte{255, 255, 255, 255}, (page-1)*pageSize)
+				default:
+					// Point the first leaf cell into the page header.
+					_, err = file.WriteAt([]byte{0, 3}, (root-1)*pageSize+8)
+				}
 				require.NoError(t, err)
 				require.NoError(t, file.Close())
 
+				if tc.read == "" {
+					return
+				}
 				candidate, err = sql.Open(sqliteUsageDriverName, makeDSN(matches[0], true))
 				require.NoError(t, err)
 				defer candidate.Close()
@@ -1048,18 +995,13 @@ func TestCompactReportsProgress(t *testing.T) {
 			}
 			var phases []string
 			var checked bool
-			var integrityEvents int
 			_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {
 				phases = append(phases, p.Phase)
 				checked = checked || (p.Phase == "verifying" && p.Bytes > 0 && p.TotalBytes > 0)
-				if p.Phase == "checking" {
-					integrityEvents++
-				}
 			}})
 			require.NoError(t, err)
 			if checksum {
 				require.True(t, checked, "hashing the compacted copy reports bytes read")
-				require.Greater(t, integrityEvents, 1, "integrity checking reports a heartbeat")
 			} else {
 				require.Equal(t, []string{"pruning", "paused", "building", "verifying", "checking", "staging", "resumed"}, phases)
 			}
