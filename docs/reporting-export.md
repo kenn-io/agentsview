@@ -111,9 +111,10 @@ not treat it as a machine identity or merge it into a named machine.
 
 Schema 6 reports matched Cursor usage under `cursor-account:<user_id>` and sets
 `polled_at` to the completion time of the unfiltered event fetch. If the machine
-clock moves backward, future poll stamps are lowered while preserving their order,
-so they no longer record the original fetch completion time. An unfiltered
-sync lists the team roster and fetches usage for each member, which adds
+clock moves backward, future poll stamps are lowered to the correction time, or
+to the hour end for an open hour. Superseded snapshots return to archive
+billing. Adjusted stamps no longer record the original fetch completion time.
+An unfiltered sync lists the team roster and fetches usage for each member, which adds
 requests for each roster page and member. A member's account receives only the
 events returned by that member's fetch for a fully closed hour. Filtered syncs
 do not establish account coverage, and events without a match from an unfiltered

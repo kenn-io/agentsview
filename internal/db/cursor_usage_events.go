@@ -123,84 +123,55 @@ func (db *DB) CursorAccountHours(ctx context.Context, start, end time.Time) ([]C
 	return hours, rows.Err()
 }
 
-// A refresh stamped by a clock that ran ahead can't outrank this one; keep those stamps' order, below it.
-func rebaseCursorPollStamps(ctx context.Context, tx *sql.Tx, polledAt time.Time) error {
-	stamp := polledAt.Format(cursorPollLayout)
-	query := `SELECT account_polled_at FROM cursor_usage_events WHERE account_polled_at >= ? UNION SELECT polled_at FROM cursor_account_polls WHERE polled_at >= ? ORDER BY 1 DESC`
-	rows, err := tx.QueryContext(ctx, query, stamp, stamp)
-	if err != nil {
-		return err
-	}
-	stamps, err := scanStrings(rows)
-	if err != nil || len(stamps) == 0 {
-		return err
-	}
-
-	// Include older stamps occupying the slots the future stamps will use.
-	lower := stamp
-	for {
-		next := polledAt.Add(-time.Duration(len(stamps)) * time.Microsecond).Format(cursorPollLayout)
-		rows, err = tx.QueryContext(ctx, `SELECT account_polled_at FROM cursor_usage_events WHERE account_polled_at >= ? AND account_polled_at < ? UNION SELECT polled_at FROM cursor_account_polls WHERE polled_at >= ? AND polled_at < ? ORDER BY 1 DESC`, next, lower, next, lower)
-		if err != nil {
-			return err
-		}
-		older, err := scanStrings(rows)
-		if err != nil {
-			return err
-		}
-		if len(older) == 0 {
-			break
-		}
-		stamps = append(stamps, older...)
-		lower = next
-	}
-	mapping := make(map[string]string, len(stamps))
-	for i, old := range stamps {
-		mapping[old] = polledAt.Add(-time.Duration(i+1) * time.Microsecond).Format(cursorPollLayout)
-	}
-	encoded, err := json.Marshal(mapping)
-	if err != nil {
-		return err
-	}
-	for _, query := range []string{
-		`UPDATE cursor_usage_events SET account_polled_at = (SELECT value FROM json_each(?) WHERE key = account_polled_at) WHERE account_polled_at IN (SELECT key FROM json_each(?))`,
-		`UPDATE cursor_account_polls SET polled_at = (SELECT value FROM json_each(?) WHERE key = polled_at) WHERE polled_at IN (SELECT key FROM json_each(?))`,
-	} {
-		if _, err := tx.ExecContext(ctx, query, string(encoded), string(encoded)); err != nil {
-			return fmt.Errorf("rebasing Cursor poll stamps: %w", err)
-		}
-	}
-	return nil
-}
-
 const (
 	cursorPollLayout               = "2006-01-02T15:04:05.000000Z"
-	cursorAccountPreviousPollQuery = `INSERT INTO cursor_account_polls(account_user_id,hour_start,polled_at) SELECT account_user_id, ` + reportingCursorHour + `, ? FROM cursor_usage_events WHERE account_user_id != '' AND account_user_id != ? AND dedup_key != '' AND dedup_key IN (SELECT value FROM json_each(?)) AND account_polled_at < ? ON CONFLICT(account_user_id,hour_start) DO UPDATE SET polled_at = max(polled_at,excluded.polled_at)`
-	cursorAccountAssignQuery       = `UPDATE cursor_usage_events SET account_user_id = ?, account_polled_at = ? WHERE dedup_key != '' AND dedup_key IN (SELECT value FROM json_each(?)) AND account_polled_at < ?`
+	cursorAccountPreviousPollQuery = `INSERT INTO cursor_account_polls(account_user_id,hour_start,polled_at) SELECT account_user_id, ` + reportingCursorHour + `, ? FROM cursor_usage_events WHERE account_user_id != '' AND account_user_id != ? AND dedup_key != '' AND dedup_key IN (SELECT value FROM json_each(?)) ON CONFLICT(account_user_id,hour_start) DO UPDATE SET polled_at = excluded.polled_at`
+	cursorAccountAssignQuery       = `UPDATE cursor_usage_events SET account_user_id = ?, account_polled_at = ? WHERE dedup_key != '' AND dedup_key IN (SELECT value FROM json_each(?))`
 )
 
 // RecordCursorAccountPoll commits matched events and completed prior hours together.
 func (db *DB) RecordCursorAccountPoll(ctx context.Context, assignments map[string][]string, polledAt time.Time, hours []CursorAccountHour) error {
 	stamp := polledAt.UTC().Format(cursorPollLayout)
 	return db.Update(ctx, func(tx *sql.Tx) error {
-		if err := rebaseCursorPollStamps(ctx, tx, polledAt.UTC().Truncate(time.Microsecond)); err != nil {
-			return err
+		// A covered hour replaces earlier snapshots, including equal-stamped ones.
+		for _, hour := range hours {
+			if _, err := tx.ExecContext(ctx, `UPDATE cursor_usage_events SET account_user_id='', account_polled_at='' WHERE account_user_id=? AND `+reportingCursorHour+`=? AND account_polled_at>=?`, hour.UserID, hour.Start.Unix(), stamp); err != nil {
+				return fmt.Errorf("clearing previous Cursor snapshot: %w", err)
+			}
 		}
 		for id, keys := range assignments {
 			encoded, err := json.Marshal(keys)
 			if err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, cursorAccountPreviousPollQuery, stamp, id, string(encoded), stamp); err != nil {
+			if _, err := tx.ExecContext(ctx, cursorAccountPreviousPollQuery, stamp, id, string(encoded)); err != nil {
 				return fmt.Errorf("recording previous Cursor account poll: %w", err)
 			}
-			if _, err := tx.ExecContext(ctx, cursorAccountAssignQuery, id, stamp, string(encoded), stamp); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE cursor_usage_events SET account_user_id='', account_polled_at='' WHERE account_polled_at>=? AND (account_user_id, `+reportingCursorHour+`) IN (SELECT account_user_id, `+reportingCursorHour+` FROM cursor_usage_events WHERE account_user_id != '' AND account_user_id != ? AND dedup_key IN (SELECT value FROM json_each(?)))`, stamp, id, string(encoded)); err != nil {
+				return fmt.Errorf("clearing previous Cursor account snapshot: %w", err)
+			}
+			if _, err := tx.ExecContext(ctx, cursorAccountAssignQuery, id, stamp, string(encoded)); err != nil {
 				return fmt.Errorf("assigning Cursor usage account: %w", err)
 			}
 		}
 		for _, hour := range hours {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO cursor_account_polls(account_user_id,hour_start,polled_at) VALUES (?,?,?) ON CONFLICT(account_user_id,hour_start) DO UPDATE SET polled_at = max(polled_at,excluded.polled_at)`, hour.UserID, hour.Start.Unix(), stamp); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO cursor_account_polls(account_user_id,hour_start,polled_at) VALUES (?,?,?) ON CONFLICT(account_user_id,hour_start) DO UPDATE SET polled_at = excluded.polled_at`, hour.UserID, hour.Start.Unix(), stamp); err != nil {
 				return fmt.Errorf("recording Cursor account poll: %w", err)
+			}
+		}
+		// Keep only the latest snapshot in each account-hour before lowering future stamps.
+		queries := []string{
+			`UPDATE cursor_usage_events AS event SET account_user_id='', account_polled_at='' WHERE account_polled_at > ? AND account_polled_at < max(COALESCE((SELECT polled_at FROM cursor_account_polls AS poll WHERE poll.account_user_id=event.account_user_id AND poll.hour_start=` + strings.ReplaceAll(reportingCursorHour, "occurred_at", "event.occurred_at") + `), ''), COALESCE((SELECT max(other.account_polled_at) FROM cursor_usage_events AS other WHERE other.agent=event.agent AND other.account_user_id=event.account_user_id AND ` + strings.ReplaceAll(reportingCursorHour, "occurred_at", "other.occurred_at") + `=` + strings.ReplaceAll(reportingCursorHour, "occurred_at", "event.occurred_at") + `), ''))`,
+			`UPDATE cursor_usage_events SET account_polled_at=max(?, strftime('%Y-%m-%dT%H:%M:%S.000000Z', ` + reportingCursorHour + ` + 3600, 'unixepoch')) WHERE account_polled_at > ?`,
+			`UPDATE cursor_account_polls SET polled_at=max(?, strftime('%Y-%m-%dT%H:%M:%S.000000Z', hour_start + 3600, 'unixepoch')) WHERE polled_at > ?`,
+		}
+		for i, query := range queries {
+			args := []any{stamp, stamp}
+			if i == 0 {
+				args = args[:1]
+			}
+			if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+				return fmt.Errorf("repairing Cursor poll stamps: %w", err)
 			}
 		}
 		return nil

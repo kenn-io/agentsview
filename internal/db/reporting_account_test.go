@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"strings"
 	"testing"
 	"time"
@@ -374,7 +375,7 @@ func TestCursorAccountRefreshAfterClockSetBack(t *testing.T) {
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "local"))
 	start := time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)
-	now := start.Add(2 * time.Hour)
+	now := start.Add(time.Hour)
 	future := now.Add(24 * time.Hour)
 	events := []CursorUsageEvent{
 		{OccurredAt: "2026-07-28T10:01:00Z", Model: "event", OutputTokens: 7},
@@ -385,24 +386,24 @@ func TestCursorAccountRefreshAfterClockSetBack(t *testing.T) {
 		{OccurredAt: "2026-07-28T08:01:00Z", Model: "collision-old", OutputTokens: 13},
 		{OccurredAt: "2026-07-28T08:02:00Z", Model: "collision-new", OutputTokens: 17},
 		{OccurredAt: "2026-07-28T07:01:00Z", Model: "equal", OutputTokens: 7},
-		{OccurredAt: "2026-07-28T08:03:00Z", Model: "equal-old", OutputTokens: 3},
-		{OccurredAt: "2026-07-28T08:04:00Z", Model: "equal-new", OutputTokens: 19},
+		{OccurredAt: "2026-07-28T11:01:00Z", Model: "open", OutputTokens: 19},
 	}
 	require.NoError(t, d.InsertCursorUsageEvents(ctx, events))
 	key := func(i int) string { return CursorUsageEventDedupKey(events[i]) }
 	require.NoError(t, d.RecordCursorAccountPoll(ctx, map[string][]string{"78": {key(5)}}, now.Add(-time.Microsecond), []CursorAccountHour{{UserID: "78", Start: start.Add(-2 * time.Hour)}}))
-	require.NoError(t, d.RecordCursorAccountPoll(ctx, map[string][]string{"79": {key(8)}}, now, []CursorAccountHour{{UserID: "79", Start: start.Add(-2 * time.Hour)}}))
 	require.NoError(t, d.RecordCursorAccountPoll(ctx, map[string][]string{"12": {key(7)}}, now, []CursorAccountHour{{UserID: "12", Start: start.Add(-3 * time.Hour)}}))
-	require.NoError(t, d.RecordCursorAccountPoll(ctx, map[string][]string{"12": {key(0), key(1)}, "56": {key(2), key(3)}, "78": {key(6)}, "79": {key(9)}}, future, []CursorAccountHour{{UserID: "12", Start: start}, {UserID: "56", Start: start}, {UserID: "56", Start: start.Add(-time.Hour)}, {UserID: "78", Start: start.Add(-2 * time.Hour)}, {UserID: "79", Start: start.Add(-2 * time.Hour)}}))
+	require.NoError(t, d.RecordCursorAccountPoll(ctx, map[string][]string{"12": {key(0), key(1)}, "56": {key(2), key(3)}, "78": {key(6)}, "90": {key(8)}}, future, []CursorAccountHour{{UserID: "12", Start: start}, {UserID: "56", Start: start}, {UserID: "56", Start: start.Add(-time.Hour)}, {UserID: "78", Start: start.Add(-2 * time.Hour)}, {UserID: "90", Start: start.Add(time.Hour)}}))
 	require.NoError(t, d.RecordCursorAccountPoll(ctx, map[string][]string{"56": {key(4)}}, future.Add(time.Hour), []CursorAccountHour{{UserID: "56", Start: start.Add(-time.Hour)}}))
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE cursor_account_polls SET polled_at=? WHERE account_user_id='78' AND hour_start=?`, now.Format(cursorPollLayout), start.Add(-2*time.Hour).Unix())
+		return err
+	}))
 	require.NoError(t, d.RecordCursorAccountPoll(ctx, map[string][]string{"34": {key(0), key(7)}}, now, []CursorAccountHour{{UserID: "34", Start: start}, {UserID: "12", Start: start.Add(-3 * time.Hour)}, {UserID: "34", Start: start.Add(-3 * time.Hour)}}))
 	var older, newer string
 	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT account_polled_at FROM cursor_usage_events WHERE dedup_key=?`, key(5)).Scan(&older))
 	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT account_polled_at FROM cursor_usage_events WHERE dedup_key=?`, key(6)).Scan(&newer))
-	assert.Less(t, older, newer)
-	assert.Less(t, newer, now.Format(cursorPollLayout))
-	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT account_polled_at FROM cursor_usage_events WHERE dedup_key=?`, key(8)).Scan(&older))
-	assert.Less(t, older, now.Format(cursorPollLayout))
+	assert.Equal(t, now.Add(-time.Microsecond).Format(cursorPollLayout), older)
+	assert.Equal(t, now.Format(cursorPollLayout), newer)
 	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: start.Truncate(24 * time.Hour), Now: now, SchemaVersion: 6, ByMachine: true})
 	require.NoError(t, err)
 
@@ -411,7 +412,6 @@ func TestCursorAccountRefreshAfterClockSetBack(t *testing.T) {
 	assert.EqualValues(t, 5, day.Hours[10].Machines["cursor-account:56"].Usage.Totals.OutputTokens)
 	assert.EqualValues(t, 5, day.Hours[9].Machines["cursor-account:56"].Usage.Totals.OutputTokens)
 	assert.EqualValues(t, 17, day.Hours[8].Machines["cursor-account:78"].Usage.Totals.OutputTokens)
-	assert.EqualValues(t, 19, day.Hours[8].Machines["cursor-account:79"].Usage.Totals.OutputTokens)
 	var archiveTokens int64
 	for id, machine := range day.Hours[10].Machines {
 		if strings.HasPrefix(id, "archive:") {
@@ -421,18 +421,33 @@ func TestCursorAccountRefreshAfterClockSetBack(t *testing.T) {
 	assert.EqualValues(t, 11, archiveTokens)
 	assert.EqualValues(t, 7, day.Hours[7].Machines["cursor-account:34"].Usage.Totals.OutputTokens)
 	for _, version := range []int{6, 7} {
-		day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: start.Truncate(24 * time.Hour), Now: now, SchemaVersion: version, ByMachine: true})
+		day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: start.Truncate(24 * time.Hour), Now: now.Add(time.Hour), SchemaVersion: version, ByMachine: true})
 		require.NoError(t, err)
+		if version == 6 {
+			assert.EqualValues(t, 19, day.Hours[11].Machines["cursor-account:90"].Usage.Totals.OutputTokens)
+		}
 		limit := now.Format("2006-01-02T15:04:05.000000Z")
-		for _, hour := range []int{9, 10} {
+		for _, hour := range []int{9, 10, 11} {
+			lower := time.Date(2026, 7, 28, hour+1, 0, 0, 0, time.UTC).Format(cursorPollLayout)
+			upper := limit
+			if hour == 11 {
+				upper = lower
+			}
 			for _, machine := range day.Hours[hour].Machines {
-				assert.LessOrEqual(t, machine.PolledAt, limit)
+				if machine.PolledAt != "" {
+					assert.GreaterOrEqual(t, machine.PolledAt, lower)
+					assert.LessOrEqual(t, machine.PolledAt, upper)
+				}
 			}
 			for _, event := range day.Hours[hour].CursorEvents {
-				assert.LessOrEqual(t, event.PolledAt, limit)
+				if event.PolledAt != "" {
+					assert.GreaterOrEqual(t, event.PolledAt, lower)
+					assert.LessOrEqual(t, event.PolledAt, upper)
+				}
 			}
 			for _, poll := range day.Hours[hour].CursorPolls {
-				assert.LessOrEqual(t, poll.PolledAt, limit)
+				assert.GreaterOrEqual(t, poll.PolledAt, lower)
+				assert.LessOrEqual(t, poll.PolledAt, upper)
 			}
 		}
 	}
