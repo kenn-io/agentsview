@@ -13317,9 +13317,6 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 	}
 	rawSessionID := strings.TrimPrefix(rawID, def.IDPrefix)
 	storedPath := e.db.GetSessionFilePath(ctx, sessionID)
-	if storedPath != "" && e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: def.Type, Path: storedPath}) {
-		return 0
-	}
 	checkedSourcePath := ""
 	if len(e.excludeSourcePatterns) > 0 && e.isProviderAuthoritative(def.Type) {
 		_, source, allowed := e.providerSessionSourceAllowed(ctx, def, sessionID, rawSessionID, storedPath)

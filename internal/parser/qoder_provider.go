@@ -33,7 +33,7 @@ func newQoderSourceSet(roots []string) JSONLSourceSet {
 			}
 			return SQLiteDBJournalPaths(store), nil
 		}),
-		WithJSONLContentExcluded(claudeLocalReferencedSidecarExcluded),
+		WithJSONLContentExcluded(claudeReferencedSidecarExcluded),
 		WithCompanionTranscript(qoderCompanionTranscript),
 	)
 }

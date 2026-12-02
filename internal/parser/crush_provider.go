@@ -181,8 +181,7 @@ func (p *crushProvider) DiscoverRawCaptureSourcesEach(
 	ctx context.Context, yield func(SourceRef) error,
 ) (bool, error) {
 	provider, _ := p.currentRawCaptureProvider()
-	complete, err := provider.DiscoverRawCaptureSourcesEach(ctx, yield)
-	return complete && !p.excludedRegistry, err
+	return provider.DiscoverRawCaptureSourcesEach(ctx, yield)
 }
 
 func (p *crushProvider) PlanRawCapture(

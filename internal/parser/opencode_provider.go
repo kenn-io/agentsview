@@ -382,9 +382,7 @@ func (s openCodeFormatSourceSet) Discover(ctx context.Context) ([]SourceRef, err
 		storageIDs := map[string]struct{}{}
 		if src.Mode == OpenCodeSourceStorage {
 			for _, file := range s.spec.discover(root) {
-				if !sourcePathExcluded(ctx, s.spec.agent, root, file.Path) {
-					s.indexStorageSession(root, file.Path)
-				}
+				s.indexStorageSession(root, file.Path)
 				source, ok := s.sourceRef(ctx, root, file.Path, false)
 				if !ok {
 					continue
@@ -1919,8 +1917,8 @@ func (s openCodeFormatSourceSet) ensureProjectMetadataIndex(
 // Project changes only affect sessions that need project metadata for cwd.
 // Keep unreadable or malformed sessions so their parse errors stay visible.
 func openCodeStorageSessionUsesProjectMetadata(path string) bool {
-	usesProject, malformed := openCodeStorageSessionIndexState(path)
-	return usesProject || malformed
+	usesProject, _ := openCodeStorageSessionIndexState(path)
+	return usesProject
 }
 
 func openCodeStorageSessionIndexState(path string) (usesProject, malformed bool) {
@@ -2129,8 +2127,7 @@ func (s openCodeFormatSourceSet) newSourceRef(
 			if hasSourcePathExclusion(ctx) && !sourcePathExcluded(ctx, s.spec.agent, root, project) {
 				return nil, nil
 			}
-			usesProject, malformed := openCodeStorageSessionIndexState(path)
-			if usesProject || malformed {
+			if openCodeStorageSessionUsesProjectMetadata(path) {
 				return []string{project}, nil
 			}
 			return nil, nil

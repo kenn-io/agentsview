@@ -268,28 +268,6 @@ func TestSourceExclusionClaudeUnreferencedSidecar(t *testing.T) {
 	require.NotNil(t, session)
 }
 
-func TestSourceExclusionClaudeMappedSidecar(t *testing.T) {
-	root := t.TempDir()
-	project := filepath.Join(root, "project")
-	path := filepath.Join(project, "session-a.jsonl")
-	sidecar := filepath.Join(project, "session-a", "tool-results", "result.txt")
-	require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o755))
-	require.NoError(t, os.WriteFile(sidecar, []byte("saved output"), 0o600))
-	remote := "/remote/tool-results/result.txt"
-	content := `{"type":"user","sessionId":"session-a","timestamp":"2024-01-01T00:00:00Z","uuid":"u1","message":{"content":[{"type":"tool_result","content":"preview"}]},"toolUseResult":{"persistedOutputPath":"` + remote + `"}}` + "\n"
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"result.txt"}, StoredPathResolver: func(path string) (string, bool) {
-		return sidecar, path == "local:"+remote
-	}})
-	t.Cleanup(engine.Close)
-	stats := engine.SyncAll(t.Context(), nil)
-	require.Zero(t, stats.Failed)
-	session, err := database.GetSession(t.Context(), "session-a")
-	require.NoError(t, err)
-	assert.Nil(t, session)
-}
-
 func TestSourceExclusionCodeBuddyCatalog(t *testing.T) {
 	home := t.TempDir()
 	catalog, err := sql.Open("sqlite3", filepath.Join(home, "codebuddy.db"))

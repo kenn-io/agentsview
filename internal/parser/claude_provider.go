@@ -1201,7 +1201,7 @@ func claudeReferencedSidecarExcluded(ctx context.Context, path string, matches f
 		if !ok {
 			break
 		}
-		if _, err := resolveClaudePersistedToolResultsWithReader(ctx, path, string(line), excludedContentPathResolver(ctx), outputs, check); err != nil {
+		if _, err := resolveClaudePersistedToolResultsWithReader(ctx, path, string(line), nil, outputs, check); err != nil {
 			return false, err
 		}
 		if matched {
@@ -1209,11 +1209,6 @@ func claudeReferencedSidecarExcluded(ctx context.Context, path string, matches f
 		}
 	}
 	return false, reader.Err()
-}
-
-// Providers that parse local paths directly do not apply the stored-path mapping.
-func claudeLocalReferencedSidecarExcluded(ctx context.Context, path string, matches func(string) bool) (bool, error) {
-	return claudeReferencedSidecarExcluded(WithExcludedContentPathResolver(ctx, nil), path, matches)
 }
 
 // A symlink can lead to a file the parser reads, including through a directory.

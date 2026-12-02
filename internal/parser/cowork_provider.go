@@ -34,7 +34,7 @@ func newCoworkProviderFactory(def AgentDef) ProviderFactory {
 					}
 					return []string{coworkMetaPathForTranscript(path)}, nil
 				}),
-				WithFileContentExcluded(claudeLocalReferencedSidecarExcluded),
+				WithFileContentExcluded(claudeReferencedSidecarExcluded),
 				WithFileFingerprint(coworkFingerprintSource),
 				WithFileParse(coworkParseFile),
 				// Parse removes stale subagents via exclusions, so an empty

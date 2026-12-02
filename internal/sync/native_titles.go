@@ -101,7 +101,7 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 					continue
 				}
 				seen[store] = true
-				if e.pathRewriter == nil && e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: source.agent, Path: store}) {
+				if e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: source.agent, Path: store}) {
 					delete(e.appliedNativeTitles, store)
 					continue
 				}
@@ -186,7 +186,7 @@ func (e *Engine) invalidateNativeTitleCache(paths []string) {
 			if !owned {
 				continue
 			}
-			if e.pathRewriter == nil && e.sourceExcluded(context.Background(), parser.DiscoveredFile{Agent: source.agent, Path: store}) {
+			if e.sourceExcluded(context.Background(), parser.DiscoveredFile{Agent: source.agent, Path: store}) {
 				continue
 			}
 			if source.ignoreFramelessWAL {
@@ -220,7 +220,7 @@ func (e *Engine) applyNativeStoreTitles(ctx context.Context, source nativeTitleS
 		return 0, nil
 	}
 	var provider parser.Provider
-	if e.pathRewriter == nil && len(e.excludeSourcePatterns) > 0 {
+	if len(e.excludeSourcePatterns) > 0 {
 		if factory := e.sources().providerFactories[source.agent]; factory != nil {
 			provider = factory.NewProvider(parser.ProviderConfig{Roots: e.sources().agentDirs[source.agent], Machine: e.machine, SourceMachines: e.sources().sourceMachines[source.agent]})
 			ctx = e.parsePolicyContext(ctx)
@@ -263,7 +263,7 @@ func (e *Engine) applyNativeStoreTitles(ctx context.Context, source nativeTitleS
 		if !e.nativeRootOwns(source, root, session.FilePath) || !e.cwdFilter.allows(session.Cwd) {
 			continue
 		}
-		if e.pathRewriter == nil && e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: source.agent, Path: session.FilePath}) {
+		if e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: source.agent, Path: session.FilePath}) {
 			continue
 		}
 		if provider != nil {

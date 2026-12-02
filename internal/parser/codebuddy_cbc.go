@@ -1654,11 +1654,6 @@ func codebuddyReferencedSidecarExcluded(ctx context.Context, path string, matche
 		}
 		item := codebuddyCBCItem{raw: raw}
 		resultPath := codebuddyPersistedPath(codebuddyCBCToolOutput(item), item.providerData())
-		if resolve := excludedContentPathResolver(ctx); resolve != nil && resultPath != "" {
-			if local, ok := resolve(resultPath); ok {
-				resultPath = local
-			}
-		}
 		if claudeSidecarPathMatches(path, resultPath, matches) {
 			return true, nil
 		}

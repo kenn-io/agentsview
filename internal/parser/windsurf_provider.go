@@ -459,9 +459,6 @@ func (s windsurfSourceSet) FindSource(
 	}
 	for _, root := range s.roots {
 		for _, db := range s.workspaceDBs(ctx, root) {
-			if s.excluded(ctx, root, db.DBPath) {
-				continue
-			}
 			exists, err := windsurfDBHasSession(ctx, db.DBPath, req.RawSessionID)
 			if err != nil {
 				return SourceRef{}, false, err
