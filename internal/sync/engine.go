@@ -4325,12 +4325,6 @@ func (e *Engine) ReconcileWatchRoots(
 	return e.reconcileWatchRoots(ctx, roots, full, false)
 }
 
-// ReconcileStartupWatchRoots closes the startup worker's event gap.
-func (e *Engine) ReconcileStartupWatchRoots(ctx context.Context, roots []string, full bool) error {
-	_, _, err := e.reconcileScopedWatchRoots(ctx, "", roots, full, false, nil)
-	return err
-}
-
 // ReconcileWatchRootsWithStats is ReconcileWatchRoots plus the pass outcome and
 // progress callback: the archive-audit worker uses it so progress and synced or
 // tombstoned counts reach the daemon through the worker protocol.
@@ -4558,15 +4552,7 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		ctx, plans, fullCoverage, force, onProgress,
 	)
 	if len(stats.vanishedSources) > 0 && err == nil && !stats.Aborted && stats.Failed == 0 {
-		members, memberErr := e.vanishedSourceMembers(ctx, stats.vanishedSources)
-		if memberErr == nil {
-			var deferred []sourceMissingMember
-			var marked int
-			marked, deferred, memberErr = e.reconcileSourceMissingMembers(ctx, members, nil, nil)
-			stats.Tombstoned += marked
-			stats.sourceMissingArchiveMembers = append(stats.sourceMissingArchiveMembers, deferred...)
-		}
-		if memberErr != nil {
+		if memberErr := e.markVanishedSourcesMissing(ctx, stats.vanishedSources, &stats); memberErr != nil {
 			stats.RecordFailed()
 			return stats, tombstoned, eligibility, memberErr
 		}
@@ -6007,13 +5993,13 @@ func reconciliationWatchRoot(
 	return best
 }
 
-func (e *Engine) vanishedSourceMembers(ctx context.Context, paths []db.SessionSourcePath) ([]sourceMissingMember, error) {
+func (e *Engine) markVanishedSourcesMissing(ctx context.Context, paths []db.SessionSourcePath, stats *SyncStats) error {
 	archive := e.db
 	if e.archiveStore != nil {
 		var ok bool
 		archive, ok = e.archiveStore.(*db.DB)
 		if !ok {
-			return nil, errors.New("cannot list vanished source members")
+			return errors.New("cannot list vanished source members")
 		}
 	}
 	var members []sourceMissingMember
@@ -6021,17 +6007,20 @@ func (e *Engine) vanishedSourceMembers(ctx context.Context, paths []db.SessionSo
 		path := e.effectiveSourcePath(source.FilePath)
 		ids, err := archive.ListSessionIDsByFilePath(ctx, path, source.Agent)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		machines, err := archive.ListSessionMachinesByID(ctx, ids)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for _, id := range ids {
 			members = append(members, sourceMissingMember{sessionID: id, filePath: path, machine: machines[id], agent: parser.AgentType(source.Agent)})
 		}
 	}
-	return members, nil
+	marked, deferred, err := e.reconcileSourceMissingMembers(ctx, members, nil, nil)
+	stats.Tombstoned += marked
+	stats.sourceMissingArchiveMembers = append(stats.sourceMissingArchiveMembers, deferred...)
+	return err
 }
 
 func (e *Engine) rehydrateReconciliationPage(
@@ -6945,16 +6934,7 @@ func (e *Engine) syncAllLocked(
 			group.after = snapshot
 		}
 	}
-	previousFailed, previousDeferred := stats.Failed, stats.Deferred
-	members, memberErr := e.vanishedSourceMembers(ctx, vanishedPaths)
-	if memberErr == nil {
-		var marked int
-		var deferred []sourceMissingMember
-		marked, deferred, memberErr = e.reconcileSourceMissingMembers(ctx, members, nil, nil)
-		stats.Tombstoned += marked
-		stats.sourceMissingArchiveMembers = append(stats.sourceMissingArchiveMembers, deferred...)
-	}
-	if memberErr != nil {
+	if err := e.markVanishedSourcesMissing(ctx, vanishedPaths, &stats); err != nil {
 		stats.RecordFailed()
 	}
 	for agent := range vanishedAgents {
@@ -6969,10 +6949,6 @@ func (e *Engine) syncAllLocked(
 		if err != nil && recovered.Failed == 0 {
 			stats.RecordFailed()
 		}
-	}
-	if e.archiveStore != nil && (stats.Aborted || stats.Failed > previousFailed || stats.Deferred > previousDeferred || stats.providerFailures > providerFailures) {
-		stats.Aborted = true
-		return stats
 	}
 
 	dbProgress := Progress{

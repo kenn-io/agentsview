@@ -512,7 +512,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 					reconcileRootPaths(ingestion.Config()),
 					statsFromWorkerResult(workerStartupResult),
 					engine.RetainSubagentLinkRetry,
-					engine.ReconcileStartupWatchRoots,
+					engine.ReconcileWatchRoots,
 					ingestion.QueueWatchRetry,
 					engine.RecordStartupReconciled,
 				)
