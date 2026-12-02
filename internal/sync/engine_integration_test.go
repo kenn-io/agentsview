@@ -13813,12 +13813,13 @@ func TestClaudeOrdinalDriftFailedReplacementRetries(t *testing.T) {
 			assert.Equal(t, version, env.db.GetSessionDataVersion(ctx, "drift-retry"))
 			_, err = conn.ExecContext(ctx, `DROP TRIGGER fail_drift_insert`)
 			require.NoError(t, err)
-			if mode == "first import" {
+			switch mode {
+			case "first import":
 				_, _, err = env.engine.RunFirstImport(ctx, nil)
 				require.NoError(t, err)
-			} else if mode == "single session" {
+			case "single session":
 				require.NoError(t, env.engine.SyncSingleSessionContext(ctx, "drift-retry"))
-			} else {
+			default:
 				require.Equal(t, 0, env.engine.SyncAll(ctx, nil).Failed)
 			}
 			appendMessage("message 3")
