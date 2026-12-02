@@ -438,7 +438,10 @@ describe("AgentDirSettings", () => {
     await unmount(component);
   });
 
-  it("shows the server's reason and keeps the draft when a save is refused", async () => {
+  it.each([
+    { action: "an edit", label: "Claude Code scan folder /sessions/claude" },
+    { action: "an add", label: "New Claude Code scan folder" },
+  ])("shows a refusal of $action beside its field and keeps the draft", async ({ label }) => {
     const reason = "scan folder must be an absolute path or start with ~/";
     vi.spyOn(settings, "save").mockImplementation(async () => {
       settings.saveError = reason;
@@ -447,14 +450,19 @@ describe("AgentDirSettings", () => {
     const component = mount(AgentDirSettings, { target: document.body });
     await tick();
 
-    const add = field("New Claude Code scan folder");
-    type(add, "relative/dir");
-    press(add, "Enter");
+    const input = field(label);
+    type(input, "relative/dir");
+    press(input, "Enter");
     await tick();
     await tick();
 
-    expect(document.body.querySelector('[role="alert"]')?.textContent).toBe(reason);
-    expect(field("New Claude Code scan folder").value).toBe("relative/dir");
+    expect(field(label).value).toBe("relative/dir");
+    // The reason sits directly under the folder's row, not after the whole
+    // provider list, and is shown only once.
+    const row = field(label).closest(".provider-scan > *");
+    expect(row?.nextElementSibling?.textContent?.trim()).toBe(reason);
+    expect(document.body.textContent?.split(reason)).toHaveLength(2);
+    expect(field(label).getAttribute("aria-invalid")).toBe("true");
     await unmount(component);
   });
 
