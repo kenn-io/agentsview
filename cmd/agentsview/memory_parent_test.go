@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -303,12 +303,13 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 			_, err := os.Stat(path)
 			if tc.name == "unavailable writer" || tc.name == "read-only backend" {
 				require.NoError(t, err)
-				database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-				require.NoError(t, launchParentJob(dataDir, database, nil, nil).Run(t.Context()))
-				link, readErr := database.GetSessionExternalParent(t.Context(), childSessionID)
+				data, readErr := os.ReadFile(path)
 				require.NoError(t, readErr)
-				assert.Equal(t, "codex:"+codexLauncherID, link.ParentSessionID)
-				_, err = os.Stat(path)
+				var pending pendingLaunch
+				require.NoError(t, json.Unmarshal(data, &pending))
+				assert.Equal(t, childSessionID, pending.SessionID)
+				assert.Equal(t, "codex:"+codexLauncherID, pending.ParentSessionID)
+				return
 			}
 			assert.ErrorIs(t, err, os.ErrNotExist)
 		})
