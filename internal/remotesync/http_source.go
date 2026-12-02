@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -82,6 +83,15 @@ func (t idleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		conn.setActive(true)
 	}}
 	resp, err := transport.RoundTrip(req.Clone(httptrace.WithClientTrace(req.Context(), trace)))
+	// A read timeout can close the connection while the upload is still writing.
+	// In that case net/http may return the resulting write error instead.
+	if err != nil && conn != nil && req.Context().Err() == nil && errors.Is(err, net.ErrClosed) {
+		conn.mu.Lock()
+		if conn.readErr != nil {
+			err = conn.readErr
+		}
+		conn.mu.Unlock()
+	}
 	if err == nil && req.URL.Scheme == "https" {
 		conn.setActive(false)
 		resp.Body = &idleBody{ReadCloser: resp.Body, conn: conn}
@@ -91,9 +101,10 @@ func (t idleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 type idleConn struct {
 	net.Conn
-	idle   time.Duration
-	mu     sync.Mutex
-	paused bool
+	idle    time.Duration
+	mu      sync.Mutex
+	paused  bool
+	readErr error
 }
 
 func (c *idleConn) Read(p []byte) (int, error) {
@@ -102,13 +113,23 @@ func (c *idleConn) Read(p []byte) (int, error) {
 		_ = c.SetReadDeadline(time.Now().Add(c.idle))
 	}
 	c.mu.Unlock()
-	return c.Conn.Read(p)
+	n, err := c.Conn.Read(p)
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		c.mu.Lock()
+		c.readErr = err
+		c.mu.Unlock()
+	}
+	return n, err
 }
 
 func (c *idleConn) setActive(active bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.paused = !active
+	if active {
+		c.readErr = nil
+	}
 	deadline := time.Time{}
 	if active {
 		deadline = time.Now().Add(c.idle)
