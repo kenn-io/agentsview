@@ -1,12 +1,15 @@
 package server_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -14,6 +17,18 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/server"
 )
+
+type conversationRetryLog struct {
+	arrived chan struct{}
+	once    sync.Once
+}
+
+func (w *conversationRetryLog) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte("POST /api/v1/export/conversations/initialize")) {
+		w.once.Do(func() { close(w.arrived) })
+	}
+	return len(p), nil
+}
 
 func TestInitializeConversationExportBuildsProjectionOnce(t *testing.T) {
 	te := setup(t)
@@ -81,6 +96,10 @@ func TestInitializeConversationExportRetryAfterDisconnect(t *testing.T) {
 
 	retryDone := make(chan *httptest.ResponseRecorder, 1)
 	retryExited := make(chan struct{})
+	retryLog := &conversationRetryLog{arrived: make(chan struct{})}
+	previousLog := log.Writer()
+	log.SetOutput(retryLog)
+	t.Cleanup(func() { log.SetOutput(previousLog) })
 	go func() {
 		defer close(retryExited)
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/export/conversations/initialize", nil)
@@ -93,6 +112,16 @@ func TestInitializeConversationExportRetryAfterDisconnect(t *testing.T) {
 		<-retryExited
 		<-firstExited
 	})
+	select {
+	case <-retryLog.arrived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("retry did not reach the server")
+	}
+	select {
+	case w := <-retryDone:
+		t.Fatalf("retry finished while the first build was paused: %s", w.Body.String())
+	case <-time.After(100 * time.Millisecond):
+	}
 	releaseOnce.Do(func() { close(releaseBuild) })
 	w := <-retryDone
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
@@ -101,9 +130,16 @@ func TestInitializeConversationExportRetryAfterDisconnect(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
 	assert.False(t, response.Initialized, "retry must reuse the first build")
-	active, err := te.db.ConversationExportActive(t.Context())
+	page, err := te.db.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
 	require.NoError(t, err)
-	assert.True(t, active)
+	require.Len(t, page.Changes, 1)
+	change := page.Changes[0]
+	body, err := te.db.GetConversationMessage(t.Context(), db.ConversationMessageOptions{
+		DatabaseID: page.DatabaseID, SessionID: "chat", MessageID: change.MessageID, Revision: change.Revision,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, body.Text)
+	assert.Equal(t, "Saved reply", *body.Text)
 }
 
 func TestInitializeConversationExportStopsWithServer(t *testing.T) {
