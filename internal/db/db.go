@@ -740,7 +740,9 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (200: drop skill names that came from unexpanded shell variables, version
 // folders, and Nix store hashes. Re-parse every provider that infers skills
 // from SKILL.md reads in place; source and session identities are unchanged.)
-const dataVersion = 200
+// (201: reparse Codex-format sessions to count unmirrored usage records and
+// retain reasoning tokens.)
+const dataVersion = 201
 
 const archiveOnlyVersionBase = 1 << 20
 
