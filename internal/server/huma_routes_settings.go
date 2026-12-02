@@ -303,16 +303,14 @@ func checkScanFolder(ctx context.Context, root string) error {
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() && !info.Mode().IsRegular() {
-		return errors.New("not a directory or regular file")
+	if !info.IsDir() {
+		return errors.New("not a directory")
 	}
 	file, err := os.Open(path)
 	if err != nil {
 		return err
 	}
-	if info.IsDir() {
-		_, err = file.Readdirnames(1)
-	}
+	_, err = file.Readdirnames(1)
 	_ = file.Close()
 	if errors.Is(err, io.EOF) {
 		return nil

@@ -6171,6 +6171,11 @@ func TestSettingsRejectsUnavailableNewScanFolder(t *testing.T) {
 	assertStatus(t, w, http.StatusBadRequest)
 	assertBodyContains(t, w, "scan folder")
 	assertBodyContains(t, w, missing)
+	file := filepath.Join(t.TempDir(), "session.json")
+	require.NoError(t, os.WriteFile(file, []byte("{}"), 0o600))
+	w = put([]string{existing, file})
+	assertStatus(t, w, http.StatusBadRequest)
+	assertBodyContains(t, w, "not a directory")
 	t.Run("unreadable", func(t *testing.T) {
 		unreadable := t.TempDir()
 		require.NoError(t, os.Chmod(unreadable, 0))
