@@ -147,9 +147,9 @@ func browserFreshness(marker string, session *db.Session) uint64 {
 const pendingWindow = 24 * time.Hour
 
 // recentlyUpdated reports whether a list update time is within pendingWindow
-// of now. A zero or future time counts as recent.
+// of now. A future time counts as recent.
 func recentlyUpdated(updatedAt, now time.Time) bool {
-	return updatedAt.IsZero() || now.Sub(updatedAt) < pendingWindow
+	return now.Sub(updatedAt) < pendingWindow
 }
 
 // waitBrowserGap paces detail requests: it waits gap with up to 400 ms of

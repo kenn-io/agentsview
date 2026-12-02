@@ -750,6 +750,16 @@ func TestSyncGeminiSkipsIDOnlyListEntry(t *testing.T) {
 	assert.Zero(t, fake.details)
 }
 
+func TestGeminiListEntryWithoutTime(t *testing.T) {
+	raw, err := json.Marshal([]any{geminiTestChat, "Trip plan"})
+	require.NoError(t, err)
+	chat, ok := geminiListEntry(raw)
+	require.True(t, ok)
+	assert.Equal(t, geminiTestChat, chat.id)
+	assert.Equal(t, "Trip plan", chat.title)
+	assert.True(t, chat.updatedAt.IsZero())
+}
+
 // TestSyncGeminiUnreadableListTime checks that a chat whose list update time
 // cannot be read is fetched on every Sync, including after a reply finishes.
 func TestSyncGeminiUnreadableListTime(t *testing.T) {
