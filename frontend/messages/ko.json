@@ -2317,12 +2317,12 @@
   "settings_tool_result_images_keep": "유지",
   "settings_tool_result_images_drop": "삭제",
   "settings_tool_result_images_offload": "별도 저장",
-  "settings_tool_result_images_hint": "이미 저장된 결과는 기록될 당시의 정책을 유지하며, 유지로 되돌려도 이미 삭제된 데이터는 복원되지 않습니다. 기존 행은 agentsview db migrate --images 로 처리합니다.",
+  "settings_tool_result_images_hint": "이미 저장된 결과는 기록될 당시의 정책을 유지하며, 유지로 되돌려도 이미 삭제된 데이터는 복원되지 않습니다. 저장된 이미지를 별도 파일로 옮기려면 아래의 파일로 이동을 사용하세요.",
   "settings_tool_result_images_restart_notice": "AgentsView를 다시 시작하면 새 세션에 이 설정이 적용됩니다.",
   "settings_tool_images_title": "도구 결과 이미지",
   "settings_tool_images_description": "도구 결과 내에 저장된 인라인 이미지.",
-  "settings_search_keywords_tool_images": "이미지 도구 결과 제거 정리 페이로드 바이트 저장소 아카이브 콘텐츠 보존 플레이스홀더 저장 archive content images retention tool results placeholders storage",
-  "settings_image_cleanup_intro": "인라인 이미지 페이로드가 포함된 저장된 도구 결과를 미리 보고, 해당 페이로드를 읽기 쉬운 자리 표시자로 교체합니다.",
+  "settings_search_keywords_tool_images": "이미지 도구 결과 제거 정리 페이로드 바이트 저장소 아카이브 콘텐츠 보존 플레이스홀더 저장 archive content images retention tool results placeholders storage 이동 마이그레이션 파일 압축 공간 확보 move migrate compact",
+  "settings_image_cleanup_intro": "저장된 이미지를 별도 파일로 옮기면 계속 볼 수 있습니다. 제거하면 자리 표시자로 바뀝니다.",
   "settings_image_cleanup_project_label": "프로젝트 포함",
   "settings_image_cleanup_project_placeholder": "모든 프로젝트",
   "settings_image_cleanup_before_label": "종료 날짜 이전",
@@ -2330,9 +2330,8 @@
   "settings_image_cleanup_preview": "미리 보기",
   "settings_image_cleanup_previewing": "미리 보는 중…",
   "settings_image_cleanup_preview_failed": "미리 보기에 실패했습니다.",
-  "settings_image_cleanup_unavailable": "이미지 제거는 이 기기의 로컬 아카이브에 대해서만 실행됩니다.",
-  "settings_image_cleanup_proxy_denied": "이미지 제거는 프록시나 포트 포워딩이 아니라 이 컴퓨터에서 직접 연 AgentsView에서 실행해야 합니다.",
-  "settings_image_cleanup_read_only": "이 아카이브는 읽기 전용이므로 저장된 행을 변경할 수 없습니다.",
+  "settings_image_cleanup_unavailable": "이 작업은 이 기기의 로컬 아카이브에 대해서만 실행됩니다.",
+  "settings_image_cleanup_proxy_denied": "이 작업은 프록시나 포트 포워딩이 아니라 이 컴퓨터에서 직접 연 AgentsView에서 실행해야 합니다.",
   "settings_image_cleanup_empty": "이 선택 항목의 저장된 도구 결과에는 인라인 이미지 페이로드가 없습니다.",
   "settings_image_cleanup_sessions": [
     {
@@ -2381,7 +2380,30 @@
       }
     }
   ],
-  "settings_image_cleanup_compact_note": "페이로드를 제거하면 저장된 행이 다시 작성됩니다. agentsview db compact를 실행할 때까지 아카이브 파일 크기는 유지됩니다.",
+  "settings_image_cleanup_compact_note": "압축하기 전까지 아카이브 파일 크기는 유지됩니다.",
+  "settings_image_cleanup_needs_local": "이동, 제거, 압축에는 이 창에서 쓸 수 있는 로컬 아카이브가 필요합니다.",
+  "settings_image_cleanup_action_label": "이미지 작업",
+  "settings_image_cleanup_mode_move": "파일로 이동",
+  "settings_image_cleanup_mode_remove": "제거",
+  "settings_image_cleanup_move": "이미지 이동",
+  "settings_image_cleanup_moving": "이동 중…",
+  "settings_image_cleanup_moved": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel}개 세션 이동됨",
+        "countPlural=other": "{countLabel}개 세션 이동됨"
+      }
+    }
+  ],
+  "settings_image_cleanup_move_failed": "이미지 이동이 완료되지 않았습니다. 아직 이동하지 않은 이미지는 아카이브에 남아 있습니다. 다시 시도하기 전에 미리 보기를 다시 실행하세요.",
+  "settings_image_cleanup_compact_label": "아카이브 파일",
+  "settings_image_cleanup_compact": "아카이브 압축",
+  "settings_image_cleanup_compacting": "압축 중…",
+  "settings_image_cleanup_compacted": "{size} 확보됨.",
+  "settings_image_cleanup_compacted_none": "확보할 공간이 없습니다.",
+  "settings_image_cleanup_compact_failed": "압축하지 못했습니다.",
   "appearance_render_unknown_xml_blocks": "알 수 없는 XML 블록을 미리 서식이 지정된 텍스트로 표시",
   "go_to_session_title": "세션으로 이동",
   "go_to_session_input_label": "세션 ID 또는 UUID",

@@ -2420,12 +2420,12 @@
   "settings_tool_result_images_keep": "Conservar",
   "settings_tool_result_images_drop": "Descartar",
   "settings_tool_result_images_offload": "Almacenar aparte",
-  "settings_tool_result_images_hint": "Los resultados almacenados conservan la política con la que se escribieron, y volver a Conservar no puede restaurar las cargas útiles ya quitadas. Ejecuta agentsview db migrate --images para proyectar las filas existentes.",
+  "settings_tool_result_images_hint": "Los resultados almacenados conservan la política con la que se escribieron, y volver a Conservar no puede restaurar las cargas útiles ya quitadas. Para mover las imágenes almacenadas a archivos aparte, usa Mover a archivos más abajo.",
   "settings_tool_result_images_restart_notice": "Las sesiones nuevas usan este ajuste después de reiniciar AgentsView.",
   "settings_tool_images_title": "Imágenes de resultados de herramienta",
   "settings_tool_images_description": "Imágenes incrustadas almacenadas dentro de los resultados de herramienta.",
-  "settings_search_keywords_tool_images": "imágenes resultados herramientas quitar limpieza cargas bytes almacenamiento images tool results strip cleanup payloads bytes storage archivo contenido retención marcadores tamaño archive content retention placeholders size",
-  "settings_image_cleanup_intro": "Previsualiza qué resultados de herramienta almacenados aún contienen cargas útiles de imagen incrustadas y luego reemplaza esas cargas con marcadores de posición legibles.",
+  "settings_search_keywords_tool_images": "imágenes resultados herramientas quitar limpieza cargas bytes almacenamiento images tool results strip cleanup payloads bytes storage archivo contenido retención marcadores tamaño archive content retention placeholders size mover migrar archivos compactar compactación recuperar espacio move migrate compact reclaim",
+  "settings_image_cleanup_intro": "Mover las imágenes almacenadas a archivos aparte las mantiene visibles. Quitarlas las reemplaza con marcadores de posición.",
   "settings_image_cleanup_project_label": "El proyecto contiene",
   "settings_image_cleanup_project_placeholder": "Todos los proyectos",
   "settings_image_cleanup_before_label": "Finalizada antes de",
@@ -2433,9 +2433,8 @@
   "settings_image_cleanup_preview": "Previsualizar",
   "settings_image_cleanup_previewing": "Previsualizando…",
   "settings_image_cleanup_preview_failed": "La vista previa falló.",
-  "settings_image_cleanup_unavailable": "La eliminación de imágenes solo se ejecuta sobre un archivo local en este equipo.",
-  "settings_image_cleanup_proxy_denied": "La eliminación de imágenes debe ejecutarse con AgentsView abierto directamente en este equipo, no a través de un proxy ni de un puerto reenviado.",
-  "settings_image_cleanup_read_only": "Este archivo es de solo lectura, así que las filas almacenadas no se pueden cambiar.",
+  "settings_image_cleanup_unavailable": "Estas acciones solo se ejecutan sobre un archivo local en este equipo.",
+  "settings_image_cleanup_proxy_denied": "Estas acciones requieren AgentsView abierto directamente en este equipo, no a través de un proxy ni de un puerto reenviado.",
   "settings_image_cleanup_empty": "Ningún resultado de herramienta almacenado en esta selección contiene una carga útil de imagen incrustada.",
   "settings_image_cleanup_sessions": [
     {
@@ -2484,7 +2483,30 @@
       }
     }
   ],
-  "settings_image_cleanup_compact_note": "Quitar las cargas útiles reescribe las filas almacenadas. El archivo de almacenamiento conserva su tamaño hasta que ejecutes agentsview db compact.",
+  "settings_image_cleanup_compact_note": "El archivo de almacenamiento conserva su tamaño hasta que lo compactes.",
+  "settings_image_cleanup_needs_local": "Mover, quitar y compactar requieren un archivo local en el que esta ventana pueda escribir.",
+  "settings_image_cleanup_action_label": "Acción de imágenes",
+  "settings_image_cleanup_mode_move": "Mover a archivos",
+  "settings_image_cleanup_mode_remove": "Quitar",
+  "settings_image_cleanup_move": "Mover imágenes",
+  "settings_image_cleanup_moving": "Moviendo…",
+  "settings_image_cleanup_moved": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} sesión movida",
+        "countPlural=other": "{countLabel} sesiones movidas"
+      }
+    }
+  ],
+  "settings_image_cleanup_move_failed": "El movimiento de imágenes no terminó. Las imágenes aún no movidas siguen en el archivo. Vuelve a previsualizar antes de reintentar.",
+  "settings_image_cleanup_compact_label": "Archivo de almacenamiento",
+  "settings_image_cleanup_compact": "Compactar archivo",
+  "settings_image_cleanup_compacting": "Compactando…",
+  "settings_image_cleanup_compacted": "Se recuperaron {size}.",
+  "settings_image_cleanup_compacted_none": "No hay espacio que recuperar.",
+  "settings_image_cleanup_compact_failed": "La compactación falló.",
   "appearance_render_unknown_xml_blocks": "Mostrar los bloques XML desconocidos como texto preformateado",
   "go_to_session_title": "Ir a sesión",
   "go_to_session_input_label": "ID o UUID de sesión",

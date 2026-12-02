@@ -1,14 +1,24 @@
 <script lang="ts">
   import { formatCount } from "../../utils/format.js";
-  import { Button, Modal, TableHeaderCell, TableSort, TextInput } from "@kenn-io/kit-ui";
+  import {
+    Button,
+    Modal,
+    SegmentedControl,
+    TableHeaderCell,
+    TableSort,
+    TextInput,
+  } from "@kenn-io/kit-ui";
   import { onDestroy } from "svelte";
   import { getLocale, m } from "../../i18n/index.js";
   import { DataService } from "../../api/generated/index";
-  import type { DbStripImagesReport } from "../../api/generated/index";
-  import { ApiError, isAbortError } from "../../api/runtime.js";
+  import type { DbCompactResult, DbStripImagesReport } from "../../api/generated/index";
+  import { ApiError, isAbortError, isRemoteConnection } from "../../api/runtime.js";
   import { LatestRead } from "../../utils/latest-read.js";
   import { settings } from "../../stores/settings.svelte.js";
 
+  type Mode = "move" | "remove";
+
+  let mode = $state<Mode>("remove");
   let phase = $state<
     "idle" | "previewing" | "previewed" | "confirming" | "applying" | "applied" | "failed"
   >("idle");
@@ -16,10 +26,13 @@
   let beforeFilter = $state("");
   let frozenFilter = $state<{ project: string; before: string } | null>(null);
   let preview = $state<DbStripImagesReport | null>(null);
-  let applied = $state<DbStripImagesReport | null>(null);
+  let applied = $state<{ mode: Mode; report: DbStripImagesReport } | null>(null);
   let errorText = $state("");
   let mayHavePartiallyApplied = $state(false);
   let unavailableReason = $state<string | null>(null);
+  let compactPhase = $state<"idle" | "compacting" | "compacted" | "failed">("idle");
+  let compacted = $state<DbCompactResult | null>(null);
+  let compactError = $state("");
   const sort = new TableSort<NonNullable<DbStripImagesReport["projects"]>[number]>({
     project: row => row.project || m.shared_none(),
     sessions: { value: row => row.sessions, firstDirection: "desc" },
@@ -29,6 +42,15 @@
   });
   const previewRead = new LatestRead();
   let disposed = false;
+
+  // Moving, removing, and compacting all rewrite the local archive file, so a
+  // window that cannot write to one gets no actions at all.
+  const writable = $derived(!settings.readOnly && !isRemoteConnection());
+
+  const MODE_OPTIONS: { value: Mode; label: string }[] = $derived([
+    { value: "move", label: m.settings_image_cleanup_mode_move() },
+    { value: "remove", label: m.settings_image_cleanup_mode_remove() },
+  ]);
 
   onDestroy(() => {
     disposed = true;
@@ -57,6 +79,17 @@
     }).format(0);
   }
 
+  // A 403 or 501 means the server will not run archive maintenance for this
+  // window; returns the line to show, or null for any other error.
+  function deniedReason(e: unknown): string | null {
+    if (!(e instanceof ApiError)) return null;
+    // The archive is local; the request reached the server through a proxy
+    // or forwarded port, so name that rather than the remote-backend case.
+    if (e.status === 403) return m.settings_image_cleanup_proxy_denied();
+    if (e.status === 501) return m.settings_image_cleanup_unavailable();
+    return null;
+  }
+
   function onFilterInput() {
     // A rewrite in flight owns the frozen filter it was confirmed with, so an
     // edit must not reopen the panel underneath it.
@@ -70,30 +103,34 @@
     if (phase !== "idle") phase = "idle";
   }
 
+  function onModeChange(value: string) {
+    if ((value !== "move" && value !== "remove") || value === mode) return;
+    if (phase === "applying" || phase === "confirming") return;
+    mode = value;
+    onFilterInput();
+  }
+
   async function runPreview() {
-    if (phase === "previewing" || phase === "applying" || phase === "confirming") return;
+    if (previewBusy || compactPhase === "compacting") return;
     phase = "previewing";
     unavailableReason = null;
     errorText = "";
     mayHavePartiallyApplied = false;
     const signal = previewRead.begin();
+    const filter = { project: projectFilter, before: beforeFilter };
     try {
-      const report = await DataService.postApiV1DataStripImagesPreview(
-            { project: projectFilter, before: beforeFilter },
-            { signal },
-          );
+      const report =
+        mode === "move"
+          ? await DataService.postApiV1DataMigrateImagesPreview(filter, { signal })
+          : await DataService.postApiV1DataStripImagesPreview(filter, { signal });
       if (disposed || !previewRead.isCurrent(signal)) return;
       preview = report;
       phase = "previewed";
     } catch (e) {
       if (disposed || isAbortError(e) || !previewRead.isCurrent(signal)) return;
-      if (e instanceof ApiError && e.status === 403) {
-        // The archive is local; the request reached the server through a proxy
-        // or forwarded port, so name that rather than the remote-backend case.
-        unavailableReason = m.settings_image_cleanup_proxy_denied();
-        phase = "idle";
-      } else if (e instanceof ApiError && e.status === 501) {
-        unavailableReason = m.settings_image_cleanup_unavailable();
+      const denied = deniedReason(e);
+      if (denied !== null) {
+        unavailableReason = denied;
         phase = "idle";
       } else {
         errorText =
@@ -107,35 +144,41 @@
     }
   }
 
-  function openConfirm() {
+  function requestApply() {
     frozenFilter = { project: projectFilter, before: beforeFilter };
-    phase = "confirming";
+    // Moving keeps every image, so it runs straight from the preview; removal
+    // cannot be undone and asks first.
+    if (mode === "move") void apply();
+    else phase = "confirming";
   }
 
   function cancelConfirm() {
     phase = "previewed";
   }
 
-  async function confirmApply() {
+  async function apply() {
     if (!frozenFilter) return;
+    const applyMode = mode;
+    const body = { project: frozenFilter.project, before: frozenFilter.before, confirmed: true };
     phase = "applying";
     errorText = "";
     mayHavePartiallyApplied = false;
     try {
-      const report = await DataService.postApiV1DataStripImages(
-          {
-            project: frozenFilter!.project,
-            before: frozenFilter!.before,
-            confirmed: true,
-          },
-          undefined,
-        );
+      const report =
+        applyMode === "move"
+          ? await DataService.postApiV1DataMigrateImages(body, undefined)
+          : await DataService.postApiV1DataStripImages(body, undefined);
       if (disposed) return;
-      applied = report;
+      applied = { mode: applyMode, report };
       phase = "applied";
     } catch (e) {
       if (disposed || isAbortError(e)) return;
-      if (e instanceof ApiError && e.status === 409) {
+      const denied = deniedReason(e);
+      if (denied !== null) {
+        unavailableReason = denied;
+        preview = null;
+        phase = "idle";
+      } else if (e instanceof ApiError && e.status === 409) {
         errorText = m.settings_image_cleanup_busy();
         phase = "previewed";
       } else if (e instanceof ApiError && e.status === 503) {
@@ -152,19 +195,52 @@
     }
   }
 
+  async function runCompact() {
+    if (compactPhase === "compacting" || previewBusy) return;
+    compactPhase = "compacting";
+    compactError = "";
+    try {
+      const result = await DataService.postApiV1DataCompact({});
+      if (disposed) return;
+      compacted = result;
+      compactPhase = "compacted";
+    } catch (e) {
+      if (disposed || isAbortError(e)) return;
+      const denied = deniedReason(e);
+      if (denied !== null) compactError = denied;
+      else if (e instanceof ApiError && e.status === 409)
+        compactError = m.settings_image_cleanup_busy();
+      else
+        compactError =
+          e instanceof ApiError && e.message
+            ? e.message
+            : m.settings_image_cleanup_compact_failed();
+      compactPhase = "failed";
+    }
+  }
+
   const previewBusy = $derived(
     phase === "previewing" || phase === "applying" || phase === "confirming",
   );
-  const canApply = $derived(
-    phase === "previewed" &&
-      preview !== null &&
-      preview.payloads > 0 &&
-      !settings.readOnly,
-  );
+  const canApply = $derived(phase === "previewed" && preview !== null && preview.payloads > 0);
+  const compactBusy = $derived(compactPhase === "compacting");
 </script>
 
+{#if !writable}
+  <p class="msg muted unavailable">{m.settings_image_cleanup_needs_local()}</p>
+{:else}
 <div class="tool-image-cleanup">
   <p class="intro">{m.settings_image_cleanup_intro()}</p>
+
+  <div class="control-offset">
+    <SegmentedControl
+      options={MODE_OPTIONS}
+      value={mode}
+      ariaLabel={m.settings_image_cleanup_action_label()}
+      disabled={phase === "applying" || compactBusy}
+      onchange={onModeChange}
+    />
+  </div>
 
   <div class="filter-rows">
     <div class="setting-row">
@@ -194,7 +270,7 @@
   </div>
 
   <div class="action-row control-offset">
-    <Button onclick={runPreview} disabled={previewBusy}>
+    <Button onclick={runPreview} disabled={previewBusy || compactBusy}>
       {phase === "previewing"
         ? m.settings_image_cleanup_previewing()
         : m.settings_image_cleanup_preview()}
@@ -205,15 +281,13 @@
     <p class="msg muted">{unavailableReason}</p>
   {/if}
 
-  {#if settings.readOnly && phase !== "idle"}
-    <p class="msg muted">{m.settings_image_cleanup_read_only()}</p>
-  {/if}
-
   {#if errorText || mayHavePartiallyApplied}
     <p class="msg error" role="alert">
       {#if errorText}{errorText}{/if}
       {#if mayHavePartiallyApplied}
-        {errorText ? " " : ""}{m.settings_image_cleanup_apply_failed()}
+        {errorText ? " " : ""}{mode === "move"
+          ? m.settings_image_cleanup_move_failed()
+          : m.settings_image_cleanup_apply_failed()}
       {/if}
     </p>
   {/if}
@@ -245,7 +319,11 @@
 
       {#if preview.projects && preview.projects.length > 0}
         <div class="by-project">
-          <p class="subsection-title">{m.settings_image_cleanup_by_project()}</p>
+          <p class="subsection-title" id="tic-by-project">{m.settings_image_cleanup_by_project()}</p>
+          <!-- Narrow panels scroll the table sideways here instead of
+               pushing the whole settings panel wider. -->
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <div class="table-scroll" role="region" aria-labelledby="tic-by-project" tabindex="0">
           <table class="project-table">
             <thead>
               <tr>
@@ -268,22 +346,35 @@
               {/each}
             </tbody>
           </table>
+          </div>
         </div>
       {/if}
 
       <p class="compact-note muted">{m.settings_image_cleanup_compact_note()}</p>
 
       <div class="apply-row">
-        <Button
-          tone="danger"
-          surface="solid"
-          disabled={!canApply || phase === "applying"}
-          onclick={openConfirm}
-        >
-          {phase === "applying"
-            ? m.settings_image_cleanup_applying()
-            : m.settings_image_cleanup_apply()}
-        </Button>
+        {#if mode === "move"}
+          <Button
+            surface="solid"
+            disabled={!canApply || compactBusy}
+            onclick={requestApply}
+          >
+            {phase === "applying"
+              ? m.settings_image_cleanup_moving()
+              : m.settings_image_cleanup_move()}
+          </Button>
+        {:else}
+          <Button
+            tone="danger"
+            surface="solid"
+            disabled={!canApply || compactBusy}
+            onclick={requestApply}
+          >
+            {phase === "applying"
+              ? m.settings_image_cleanup_applying()
+              : m.settings_image_cleanup_apply()}
+          </Button>
+        {/if}
       </div>
     {/if}
   {/if}
@@ -291,16 +382,46 @@
   {#if phase === "applied" && applied !== null}
     <div class="applied-summary">
       <p class="applied-text">
-        {m.settings_image_cleanup_applied()}
-        {" "}
-        {m.settings_image_cleanup_changed({
-          count: applied.changed,
-          countLabel: formatCount(applied.changed),
-        })}
+        {#if applied.mode === "move"}
+          {m.settings_image_cleanup_moved({
+            count: applied.report.changed,
+            countLabel: formatCount(applied.report.changed),
+          })}
+        {:else}
+          {m.settings_image_cleanup_applied()}
+          {" "}
+          {m.settings_image_cleanup_changed({
+            count: applied.report.changed,
+            countLabel: formatCount(applied.report.changed),
+          })}
+        {/if}
       </p>
     </div>
   {/if}
+
+  <div class="setting-row compact-row">
+    <span class="setting-label">{m.settings_image_cleanup_compact_label()}</span>
+    <div class="compact-stack">
+      <Button onclick={runCompact} disabled={compactBusy || previewBusy}>
+        {compactBusy
+          ? m.settings_image_cleanup_compacting()
+          : m.settings_image_cleanup_compact()}
+      </Button>
+      {#if compactPhase === "compacted" && compacted !== null}
+        <p class="msg" role="status">
+          {compacted.reclaimed_bytes > 0
+            ? m.settings_image_cleanup_compacted({
+                size: formatBytes(Number(compacted.reclaimed_bytes)),
+              })
+            : m.settings_image_cleanup_compacted_none()}
+        </p>
+      {:else if compactPhase === "failed" && compactError}
+        <p class="msg error" role="alert">{compactError}</p>
+      {/if}
+    </div>
+  </div>
 </div>
+{/if}
 
 {#if phase === "confirming"}
   {#snippet confirmActions()}
@@ -309,7 +430,7 @@
       label={m.settings_image_cleanup_confirm_action()}
       tone="danger"
       surface="solid"
-      onclick={confirmApply}
+      onclick={apply}
     />
   {/snippet}
   <Modal
@@ -380,6 +501,7 @@
 
   .msg {
     font-size: 11px;
+    color: var(--text-primary);
     margin: 0;
   }
 
@@ -398,6 +520,20 @@
     column-gap: 12px;
     row-gap: 6px;
     align-items: start;
+  }
+
+  /* Phones: the four short labels keep their own width, so values sit one
+     gap after them instead of past a 222px column. Long translations wrap
+     within half the row. */
+  @media (max-width: 640px) {
+    .status-grid {
+      grid-template-columns: fit-content(50%) minmax(0, 1fr);
+      column-gap: var(--space-6);
+    }
+
+    .row-label {
+      overflow-wrap: anywhere;
+    }
   }
 
   .row-label {
@@ -422,6 +558,11 @@
     font-size: 12px;
     font-weight: 600;
     color: var(--text-secondary);
+  }
+
+  .table-scroll {
+    overflow-x: auto;
+    max-width: 100%;
   }
 
   .project-table {
@@ -465,6 +606,21 @@
     font-size: 11px;
     color: var(--text-muted);
     margin: 0;
+  }
+
+  /* The label sits level with the button, not centred on the result line
+     below it. */
+  .compact-row > .setting-label,
+  .compact-stack {
+    align-self: baseline;
+  }
+
+  .compact-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+    min-width: 0;
   }
 
   .apply-row {

@@ -5,10 +5,12 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/db"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 
@@ -27,6 +29,10 @@ func (s *Server) registerDataRoutes() {
 		s.humaDataCandidates)
 	s.api.OpenAPI().Components.Schemas.Schema(reflect.TypeFor[db.CompactResult](), true, "")
 	s.stream(group, http.MethodPost, "/compact", "Compact local archive", s.humaDataCompact, streamJSONResponseSchema("DbCompactResult"))
+	s.postLong(group, "/migrate-images/preview",
+		"Preview inline tool-result image migration", s.humaDataMigrateImagesPreview)
+	s.postLong(group, "/migrate-images",
+		"Move retained inline tool-result images to files", s.humaDataMigrateImages)
 	s.postLong(group, "/strip-images/preview",
 		"Preview inline tool-result image removal", s.humaDataStripImagesPreview)
 	s.postLong(group, "/strip-images",
@@ -346,7 +352,7 @@ func (s *Server) stripImagesTarget(
 	if !isLocalhostContext(ctx) {
 		return nil, db.StripImagesFilter{}, apiError(
 			http.StatusForbidden,
-			"tool-result image removal is only permitted from localhost",
+			"tool-result image maintenance is only permitted from localhost",
 		)
 	}
 	local, ok := s.db.(*db.DB)
@@ -400,28 +406,70 @@ func (s *Server) humaDataStripImages(
 	if err != nil {
 		return nil, err
 	}
-	var report db.StripImagesReport
-	// StripToolImages documents that the caller owns the archive write lock;
-	// the daemon's foreground exclusive boundary is that ownership, not the
-	// CLI flock, and it refuses rather than queues behind a worker pass.
-	err = s.tryArchiveWrite(ctx, func() error {
-		var stripErr error
-		report, stripErr = local.StripToolImages(ctx, filter)
-		// An error can follow per-session commits, even with an empty report.
-		if stripErr != nil || report.Changed > 0 {
-			s.notifySessionMutation()
-		}
-		if report.Changed > 0 && s.broadcaster != nil {
-			s.broadcaster.Emit("sessions")
-		}
-		return stripErr
+	return s.applyImageMaintenance(ctx, "strip tool result images error", func() (db.StripImagesReport, error) {
+		return local.StripToolImages(ctx, filter)
 	})
-	if errors.Is(err, syncpkg.ErrSyncInProgress) ||
-		errors.Is(err, db.ErrCompactInProgress) {
-		return nil, apiError(
-			http.StatusConflict,
-			"another archive maintenance operation is already running",
-		)
+}
+
+func (s *Server) humaDataMigrateImagesPreview(
+	ctx context.Context, in *dataStripImagesPreviewInput,
+) (*jsonOutput[db.StripImagesReport], error) {
+	var project, before string
+	if in != nil {
+		project, before = in.Body.Project, in.Body.Before
+	}
+	local, filter, err := s.stripImagesTarget(ctx, project, before)
+	if err != nil {
+		return nil, err
+	}
+	report, err := local.PreviewMigrateToolImages(ctx, filter)
+	if handled := handleHumaContextError(err); handled != nil {
+		return nil, handled
+	}
+	if handled := handleHumaReadOnly(err); handled != nil {
+		return nil, handled
+	}
+	if err != nil {
+		return nil, internalError("preview tool result image migration error", err)
+	}
+	return &jsonOutput[db.StripImagesReport]{Body: report}, nil
+}
+
+func (s *Server) humaDataMigrateImages(
+	ctx context.Context, in *dataStripImagesInput,
+) (*jsonOutput[db.StripImagesReport], error) {
+	if in == nil || in.Body.Confirmed == nil || !*in.Body.Confirmed {
+		return nil, apiError(http.StatusBadRequest, "confirmed must be true to move stored image payloads")
+	}
+	local, filter, err := s.stripImagesTarget(ctx, in.Body.Project, in.Body.Before)
+	if err != nil {
+		return nil, err
+	}
+	return s.applyImageMaintenance(ctx, "migrate tool result images error", func() (db.StripImagesReport, error) {
+		return local.MigrateToolImages(ctx, filter, func(mediaType string, body []byte) (string, bool, error) {
+			return assets.Put(filepath.Join(s.cfg.DataDir, "assets"), mediaType, body)
+		})
+	})
+}
+
+func (s *Server) applyImageMaintenance(
+	ctx context.Context, message string, apply func() (db.StripImagesReport, error),
+) (*jsonOutput[db.StripImagesReport], error) {
+	var report db.StripImagesReport
+	err := s.tryArchiveWrite(ctx, func() error {
+		var applyErr error
+		report, applyErr = apply()
+		// An error can follow per-session commits, even with an empty report.
+		if applyErr != nil || report.Changed > 0 {
+			s.notifySessionMutation()
+			if s.broadcaster != nil {
+				s.broadcaster.Emit("sessions")
+			}
+		}
+		return applyErr
+	})
+	if errors.Is(err, syncpkg.ErrSyncInProgress) || errors.Is(err, db.ErrCompactInProgress) {
+		return nil, apiError(http.StatusConflict, "another archive maintenance operation is already running")
 	}
 	if handled := handleHumaContextError(err); handled != nil {
 		return nil, handled
@@ -430,7 +478,7 @@ func (s *Server) humaDataStripImages(
 		return nil, handled
 	}
 	if err != nil {
-		return nil, internalError("strip tool result images error", err)
+		return nil, internalError(message, err)
 	}
 	return &jsonOutput[db.StripImagesReport]{Body: report}, nil
 }

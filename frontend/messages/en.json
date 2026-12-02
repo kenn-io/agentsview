@@ -2416,12 +2416,12 @@
   "settings_tool_result_images_keep": "Keep",
   "settings_tool_result_images_drop": "Drop",
   "settings_tool_result_images_offload": "Offload",
-  "settings_tool_result_images_hint": "Saved results keep the image setting they had when saved. Switching back to Keep won't restore images already removed. Run agentsview db migrate --images to move stored images to separate files.",
+  "settings_tool_result_images_hint": "Saved results keep the image setting they had when saved. Switching back to Keep won't restore images already removed. To move stored images to separate files, use Move to files below.",
   "settings_tool_result_images_restart_notice": "New sessions use this setting after AgentsView restarts.",
   "settings_tool_images_title": "Tool-result images",
   "settings_tool_images_description": "Inline images stored inside tool results.",
-  "settings_search_keywords_tool_images": "images tool results strip cleanup payloads bytes storage archive content retention placeholders size",
-  "settings_image_cleanup_intro": "Preview which stored tool results still hold inline image payloads, then replace those payloads with readable placeholders.",
+  "settings_search_keywords_tool_images": "images tool results strip cleanup payloads bytes storage archive content retention placeholders size move migrate files compact compaction reclaim space",
+  "settings_image_cleanup_intro": "Moving stored images to separate files keeps them viewable. Removing replaces them with placeholders.",
   "settings_image_cleanup_project_label": "Project contains",
   "settings_image_cleanup_project_placeholder": "All projects",
   "settings_image_cleanup_before_label": "Ended before",
@@ -2429,9 +2429,8 @@
   "settings_image_cleanup_preview": "Preview",
   "settings_image_cleanup_previewing": "Previewing…",
   "settings_image_cleanup_preview_failed": "Preview failed.",
-  "settings_image_cleanup_unavailable": "Image removal runs only against a local archive on this machine.",
-  "settings_image_cleanup_proxy_denied": "Image removal must run with AgentsView open directly on this machine, not through a proxy or forwarded port.",
-  "settings_image_cleanup_read_only": "This archive is read-only, so stored rows cannot be changed.",
+  "settings_image_cleanup_unavailable": "These actions run only against a local archive on this machine.",
+  "settings_image_cleanup_proxy_denied": "These actions need AgentsView open directly on this machine, not through a proxy or forwarded port.",
   "settings_image_cleanup_empty": "No stored tool result in this selection holds an inline image payload.",
   "settings_image_cleanup_sessions": [
     {
@@ -2480,7 +2479,30 @@
       }
     }
   ],
-  "settings_image_cleanup_compact_note": "Removing payloads rewrites the stored rows. The archive file keeps its size until you run agentsview db compact.",
+  "settings_image_cleanup_compact_note": "The archive file keeps its size until you compact it.",
+  "settings_image_cleanup_needs_local": "Moving, removing, and compacting need a local archive this window can write to.",
+  "settings_image_cleanup_action_label": "Image action",
+  "settings_image_cleanup_mode_move": "Move to files",
+  "settings_image_cleanup_mode_remove": "Remove",
+  "settings_image_cleanup_move": "Move images",
+  "settings_image_cleanup_moving": "Moving…",
+  "settings_image_cleanup_moved": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Moved {countLabel} session",
+        "countPlural=other": "Moved {countLabel} sessions"
+      }
+    }
+  ],
+  "settings_image_cleanup_move_failed": "Moving images did not finish. Images not yet moved stay in the archive. Preview again before retrying.",
+  "settings_image_cleanup_compact_label": "Archive file",
+  "settings_image_cleanup_compact": "Compact archive",
+  "settings_image_cleanup_compacting": "Compacting…",
+  "settings_image_cleanup_compacted": "Reclaimed {size}.",
+  "settings_image_cleanup_compacted_none": "No space to reclaim.",
+  "settings_image_cleanup_compact_failed": "Compaction failed.",
   "appearance_render_unknown_xml_blocks": "Render unknown XML blocks as preformatted text",
   "go_to_session_title": "Go to session",
   "go_to_session_input_label": "Session ID or UUID",

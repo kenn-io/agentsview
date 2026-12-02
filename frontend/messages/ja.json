@@ -2387,12 +2387,12 @@
   "settings_tool_result_images_keep": "保持",
   "settings_tool_result_images_drop": "破棄",
   "settings_tool_result_images_offload": "外部保存",
-  "settings_tool_result_images_hint": "保存済みの結果は書き込み時のポリシーを保ち、保持に戻しても削除済みのデータは復元できません。既存の行は agentsview db migrate --images で処理してください。",
+  "settings_tool_result_images_hint": "保存済みの結果は書き込み時のポリシーを保ち、保持に戻しても削除済みのデータは復元できません。保存済みの画像を別ファイルに移すには、下の「ファイルに移動」を使用してください。",
   "settings_tool_result_images_restart_notice": "AgentsView の再起動後、新しいセッションにこの設定が適用されます。",
   "settings_tool_images_title": "ツール結果の画像",
   "settings_tool_images_description": "ツール結果内に保存されたインライン画像。",
-  "settings_search_keywords_tool_images": "画像 ツール結果 削除 クリーンアップ ペイロード バイト ストレージ アーカイブ 内容 保持 プレースホルダー archive content images retention tool results placeholders storage",
-  "settings_image_cleanup_intro": "インライン画像ペイロードを保持している保存済みツール結果をプレビューし、それらのペイロードを読み取り可能なプレースホルダーに置き換えます。",
+  "settings_search_keywords_tool_images": "画像 ツール結果 削除 クリーンアップ ペイロード バイト ストレージ アーカイブ 内容 保持 プレースホルダー archive content images retention tool results placeholders storage 移動 移行 ファイル 圧縮 領域 解放 move migrate compact",
+  "settings_image_cleanup_intro": "保存済みの画像を別ファイルに移動すると、引き続き表示できます。削除するとプレースホルダーに置き換わります。",
   "settings_image_cleanup_project_label": "プロジェクトに含まれる",
   "settings_image_cleanup_project_placeholder": "すべてのプロジェクト",
   "settings_image_cleanup_before_label": "終了日（以前）",
@@ -2400,9 +2400,8 @@
   "settings_image_cleanup_preview": "プレビュー",
   "settings_image_cleanup_previewing": "プレビュー中…",
   "settings_image_cleanup_preview_failed": "プレビューに失敗しました。",
-  "settings_image_cleanup_unavailable": "画像の削除はこのマシンのローカルアーカイブに対してのみ実行されます。",
-  "settings_image_cleanup_proxy_denied": "画像の削除は、プロキシや転送ポート経由ではなく、このマシンで直接開いた AgentsView で実行する必要があります。",
-  "settings_image_cleanup_read_only": "このアーカイブは読み取り専用のため、保存された行を変更できません。",
+  "settings_image_cleanup_unavailable": "これらの操作はこのマシンのローカルアーカイブに対してのみ実行されます。",
+  "settings_image_cleanup_proxy_denied": "これらの操作は、プロキシや転送ポート経由ではなく、このマシンで直接開いた AgentsView で実行する必要があります。",
   "settings_image_cleanup_empty": "この選択内の保存済みツール結果にはインライン画像ペイロードが含まれていません。",
   "settings_image_cleanup_sessions": [
     {
@@ -2451,7 +2450,30 @@
       }
     }
   ],
-  "settings_image_cleanup_compact_note": "ペイロードの削除は保存済み行を書き換えます。agentsview db compact を実行するまでアーカイブファイルのサイズは変わりません。",
+  "settings_image_cleanup_compact_note": "アーカイブファイルのサイズは圧縮するまで変わりません。",
+  "settings_image_cleanup_needs_local": "移動、削除、圧縮には、このウィンドウから書き込めるローカルアーカイブが必要です。",
+  "settings_image_cleanup_action_label": "画像の操作",
+  "settings_image_cleanup_mode_move": "ファイルに移動",
+  "settings_image_cleanup_mode_remove": "削除",
+  "settings_image_cleanup_move": "画像を移動",
+  "settings_image_cleanup_moving": "移動中…",
+  "settings_image_cleanup_moved": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} セッションを移動しました",
+        "countPlural=other": "{countLabel} セッションを移動しました"
+      }
+    }
+  ],
+  "settings_image_cleanup_move_failed": "画像の移動が完了しませんでした。まだ移動していない画像はアーカイブに残っています。再試行する前にもう一度プレビューしてください。",
+  "settings_image_cleanup_compact_label": "アーカイブファイル",
+  "settings_image_cleanup_compact": "アーカイブを圧縮",
+  "settings_image_cleanup_compacting": "圧縮中…",
+  "settings_image_cleanup_compacted": "{size} を解放しました。",
+  "settings_image_cleanup_compacted_none": "解放できる領域はありません。",
+  "settings_image_cleanup_compact_failed": "圧縮に失敗しました。",
   "appearance_render_unknown_xml_blocks": "不明なXMLブロックを整形済みテキストとして表示",
   "go_to_session_title": "セッションへ移動",
   "go_to_session_input_label": "セッションIDまたはUUID",

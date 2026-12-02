@@ -2405,12 +2405,12 @@
   "settings_tool_result_images_keep": "Saxla",
   "settings_tool_result_images_drop": "Sil",
   "settings_tool_result_images_offload": "Ayrıca saxla",
-  "settings_tool_result_images_hint": "Saxlanılmış nəticələr yazıldıqları vaxt qüvvədə olan qaydanı saxlayır və yenidən Saxla seçiminə keçmək artıq silinmiş məlumat yüklərini bərpa etmir. Mövcud sətirlərə qaydanı tətbiq etmək üçün agentsview db migrate --images əmrini icra edin.",
+  "settings_tool_result_images_hint": "Saxlanılmış nəticələr yazıldıqları vaxt qüvvədə olan qaydanı saxlayır və yenidən Saxla seçiminə keçmək artıq silinmiş məlumat yüklərini bərpa etmir. Saxlanılmış şəkilləri ayrıca fayllara köçürmək üçün aşağıdakı Fayllara köçür seçimindən istifadə edin.",
   "settings_tool_result_images_restart_notice": "Yeni sessiyalar bu ayardan AgentsView yenidən başladıqdan sonra istifadə edir.",
   "settings_tool_images_title": "Alət nəticələrindəki şəkillər",
   "settings_tool_images_description": "Alət nəticələrinin daxilində saxlanılmış şəkillər.",
-  "settings_search_keywords_tool_images": "şəkillər alət nəticələri silmə təmizləmə məlumat yükləri baytlar yaddaş arxiv məzmun saxlama yer tutucular ölçü",
-  "settings_image_cleanup_intro": "Saxlanılmış alət nəticələrindən hansılarında hələ də şəkil məlumat yükləri olduğunu önbaxışda yoxlayın, sonra həmin məlumat yüklərini oxunaqlı yer tutucularla əvəz edin.",
+  "settings_search_keywords_tool_images": "şəkillər alət nəticələri silmə təmizləmə məlumat yükləri baytlar yaddaş arxiv məzmun saxlama yer tutucular ölçü köçürmə fayllar sıxlaşdırma yer boşaltma move migrate compact",
+  "settings_image_cleanup_intro": "Saxlanılmış şəkilləri ayrıca fayllara köçürdükdə onlara baxmaq mümkün qalır. Silmək onları yer tutucularla əvəz edir.",
   "settings_image_cleanup_project_label": "Layihə adında olan mətn",
   "settings_image_cleanup_project_placeholder": "Bütün layihələr",
   "settings_image_cleanup_before_label": "Bu tarixdən əvvəl bitmiş",
@@ -2418,9 +2418,8 @@
   "settings_image_cleanup_preview": "Önbaxış",
   "settings_image_cleanup_previewing": "Önbaxış hazırlanır…",
   "settings_image_cleanup_preview_failed": "Önbaxış uğursuz oldu.",
-  "settings_image_cleanup_unavailable": "Şəkillərin silinməsi yalnız bu kompüterdəki yerli arxivdə icra olunur.",
-  "settings_image_cleanup_proxy_denied": "Şəkilləri silmək üçün AgentsView proksi və ya yönləndirilmiş port vasitəsilə deyil, birbaşa bu kompüterdə açılmalıdır.",
-  "settings_image_cleanup_read_only": "Bu arxiv yalnız oxumaq üçündür, buna görə saxlanılmış sətirlər dəyişdirilə bilməz.",
+  "settings_image_cleanup_unavailable": "Bu əməliyyatlar yalnız bu kompüterdəki yerli arxivdə icra olunur.",
+  "settings_image_cleanup_proxy_denied": "Bu əməliyyatlar üçün AgentsView proksi və ya yönləndirilmiş port vasitəsilə deyil, birbaşa bu kompüterdə açılmalıdır.",
   "settings_image_cleanup_empty": "Bu seçimdə saxlanılmış heç bir alət nəticəsinin daxilində şəkil məlumat yükü yoxdur.",
   "settings_image_cleanup_sessions": [
     {
@@ -2469,7 +2468,30 @@
       }
     }
   ],
-  "settings_image_cleanup_compact_note": "Məlumat yüklərinin silinməsi saxlanılmış sətirləri yenidən yazır. Arxiv faylının ölçüsü agentsview db compact əmrini icra edənədək dəyişmir.",
+  "settings_image_cleanup_compact_note": "Arxiv faylının ölçüsü onu sıxlaşdırana qədər dəyişmir.",
+  "settings_image_cleanup_needs_local": "Köçürmə, silmə və sıxlaşdırma üçün bu pəncərənin yaza biləcəyi yerli arxiv lazımdır.",
+  "settings_image_cleanup_action_label": "Şəkil əməliyyatı",
+  "settings_image_cleanup_mode_move": "Fayllara köçür",
+  "settings_image_cleanup_mode_remove": "Sil",
+  "settings_image_cleanup_move": "Şəkilləri köçür",
+  "settings_image_cleanup_moving": "Köçürülür…",
+  "settings_image_cleanup_moved": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} sessiya köçürüldü",
+        "countPlural=other": "{countLabel} sessiya köçürüldü"
+      }
+    }
+  ],
+  "settings_image_cleanup_move_failed": "Şəkillərin köçürülməsi tamamlanmadı. Hələ köçürülməmiş şəkillər arxivdə qalır. Yenidən cəhd etməzdən əvvəl önbaxışı təkrarlayın.",
+  "settings_image_cleanup_compact_label": "Arxiv faylı",
+  "settings_image_cleanup_compact": "Arxivi sıxlaşdır",
+  "settings_image_cleanup_compacting": "Sıxlaşdırılır…",
+  "settings_image_cleanup_compacted": "{size} yer boşaldıldı.",
+  "settings_image_cleanup_compacted_none": "Boşaldılacaq yer yoxdur.",
+  "settings_image_cleanup_compact_failed": "Sıxlaşdırma alınmadı.",
   "appearance_render_unknown_xml_blocks": "Naməlum XML bloklarını əvvəlcədən formatlanmış mətn kimi göstər",
   "go_to_session_title": "Sessiyaya keç",
   "go_to_session_input_label": "Sessiya ID-si və ya UUID",

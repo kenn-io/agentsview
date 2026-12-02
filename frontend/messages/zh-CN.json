@@ -2317,12 +2317,12 @@
   "settings_tool_result_images_keep": "保留",
   "settings_tool_result_images_drop": "丢弃",
   "settings_tool_result_images_offload": "单独存储",
-  "settings_tool_result_images_hint": "已存储的结果保持写入时的策略，改回「保留」也无法恢复已删除的数据。运行 agentsview db migrate --images 可处理已有记录。",
+  "settings_tool_result_images_hint": "已存储的结果保持写入时的策略，改回「保留」也无法恢复已删除的数据。如需将已存储的图像移到单独的文件，请使用下方的「移到文件」。",
   "settings_tool_result_images_restart_notice": "重启 AgentsView 后，新会话将使用此设置。",
   "settings_tool_images_title": "工具结果图像",
   "settings_tool_images_description": "存储在工具结果中的内联图像。",
-  "settings_search_keywords_tool_images": "图像 工具结果 删除 清理 载荷 字节 存储 归档 内容 图片 保留 占位符 archive content images retention tool results placeholders storage",
-  "settings_image_cleanup_intro": "预览仍包含内联图像载荷的已存储工具结果，然后用可读占位符替换这些载荷。",
+  "settings_search_keywords_tool_images": "图像 工具结果 删除 清理 载荷 字节 存储 归档 内容 图片 保留 占位符 archive content images retention tool results placeholders storage 移动 迁移 文件 压缩 释放 空间 move migrate compact",
+  "settings_image_cleanup_intro": "将已存储的图像移到单独的文件后仍可查看。删除则会用占位符替换。",
   "settings_image_cleanup_project_label": "项目包含",
   "settings_image_cleanup_project_placeholder": "所有项目",
   "settings_image_cleanup_before_label": "结束时间早于",
@@ -2330,9 +2330,8 @@
   "settings_image_cleanup_preview": "预览",
   "settings_image_cleanup_previewing": "预览中…",
   "settings_image_cleanup_preview_failed": "预览失败。",
-  "settings_image_cleanup_unavailable": "图像删除仅针对此机器上的本地存档运行。",
-  "settings_image_cleanup_proxy_denied": "移除图像必须在本机直接打开的 AgentsView 中运行，而不是通过代理或端口转发。",
-  "settings_image_cleanup_read_only": "此存档为只读，无法更改存储的行。",
+  "settings_image_cleanup_unavailable": "这些操作仅针对此机器上的本地存档运行。",
+  "settings_image_cleanup_proxy_denied": "这些操作必须在本机直接打开的 AgentsView 中运行，而不是通过代理或端口转发。",
   "settings_image_cleanup_empty": "此选择中没有存储的工具结果包含内联图像载荷。",
   "settings_image_cleanup_sessions": [
     {
@@ -2381,7 +2380,30 @@
       }
     }
   ],
-  "settings_image_cleanup_compact_note": "删除载荷会重写存储的行。在运行 agentsview db compact 之前，存档文件大小保持不变。",
+  "settings_image_cleanup_compact_note": "在压缩之前，存档文件大小保持不变。",
+  "settings_image_cleanup_needs_local": "移动、删除和压缩需要此窗口可写入的本地存档。",
+  "settings_image_cleanup_action_label": "图像操作",
+  "settings_image_cleanup_mode_move": "移到文件",
+  "settings_image_cleanup_mode_remove": "删除",
+  "settings_image_cleanup_move": "移动图像",
+  "settings_image_cleanup_moving": "移动中…",
+  "settings_image_cleanup_moved": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "已移动 {countLabel} 个会话",
+        "countPlural=other": "已移动 {countLabel} 个会话"
+      }
+    }
+  ],
+  "settings_image_cleanup_move_failed": "图像移动未完成。尚未移动的图像仍保留在存档中。重试前请再次预览。",
+  "settings_image_cleanup_compact_label": "存档文件",
+  "settings_image_cleanup_compact": "压缩存档",
+  "settings_image_cleanup_compacting": "压缩中…",
+  "settings_image_cleanup_compacted": "已释放 {size}。",
+  "settings_image_cleanup_compacted_none": "没有可释放的空间。",
+  "settings_image_cleanup_compact_failed": "压缩失败。",
   "appearance_render_unknown_xml_blocks": "将未知 XML 块渲染为预格式化文本",
   "go_to_session_title": "跳转到会话",
   "go_to_session_input_label": "会话 ID 或 UUID",

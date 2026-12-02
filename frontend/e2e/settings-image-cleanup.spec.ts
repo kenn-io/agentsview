@@ -52,6 +52,26 @@ async function mockStripImageRoutes(page: Page) {
   });
 }
 
+async function mockMoveAndCompactRoutes(page: Page) {
+  const calls = { move: [] as unknown[], compact: 0 };
+  await page.route("**/api/v1/data/migrate-images/preview", async (route) => {
+    await route.fulfill({ json: previewPayload });
+  });
+  await page.route("**/api/v1/data/migrate-images", async (route) => {
+    calls.move.push(route.request().postDataJSON());
+    await route.fulfill({ json: applyPayload });
+  });
+  await page.route("**/api/v1/data/compact", async (route) => {
+    calls.compact++;
+    await route.fulfill({ json: { reclaimed_bytes: 5 * 1024 * 1024 } });
+  });
+  return calls;
+}
+
+async function chooseMove(page: Page) {
+  await page.getByRole("radio", { name: "Move to files", exact: true }).click();
+}
+
 async function openSettingsToolImages(page: Page) {
   await page.goto("/settings");
   // Wait for settings to load
@@ -66,6 +86,8 @@ test.describe("Settings: Tool-result images", () => {
   test("preview shows counts after clicking Preview", async ({ page }) => {
     await mockStripImageRoutes(page);
     await openSettingsToolImages(page);
+    await expect(page.getByRole("radio", { name: "Remove", exact: true })).toBeChecked();
+    await expect(page.getByRole("radio", { name: "Move to files", exact: true })).not.toBeChecked();
 
     const previewBtn = page.getByRole("button", { name: "Preview" });
     await previewBtn.click();
@@ -113,11 +135,34 @@ test.describe("Settings: Tool-result images", () => {
     expect(confirmedValue).toBe(true);
   });
 
-  test("screenshots at 1280, 768, and 400 widths show no overflow", async ({ page }, testInfo) => {
-    await mockStripImageRoutes(page);
+  test("move images, then compact the archive, with no terminal command", async ({ page }) => {
+    const calls = await mockMoveAndCompactRoutes(page);
     await openSettingsToolImages(page);
+    await expect(page.getByText("agentsview db")).toHaveCount(0);
+    await chooseMove(page);
+
+    await page.getByRole("button", { name: "Preview" }).click();
+    await expect(page.getByText("5 image payloads", { exact: true })).toBeVisible();
+
+    await page.getByRole("button", { name: "Move images" }).click();
+    await expect(page.getByText("Moved 3 sessions")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(calls.move).toEqual([{ project: "", before: "", confirmed: true }]);
+
+    await page.getByRole("button", { name: "Compact archive" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Reclaimed 5 MB." })).toBeVisible();
+    await expect(page.getByText("Moved 3 sessions")).toBeVisible();
+    expect(calls.compact).toBe(1);
+  });
+
+  test("screenshots at 1280, 768, and 400 widths show no overflow", async ({ page }, testInfo) => {
+    await mockMoveAndCompactRoutes(page);
+    await openSettingsToolImages(page);
+    await chooseMove(page);
     await page.getByRole("button", { name: "Preview" }).click();
     await expect(page.getByText("my-project")).toBeVisible();
+    await page.getByRole("button", { name: "Compact archive" }).click();
+    await expect(page.getByText("Reclaimed 5 MB.")).toBeVisible();
 
     for (const width of [1280, 768, 400]) {
       await page.setViewportSize({ width, height: 800 });
@@ -128,6 +173,29 @@ test.describe("Settings: Tool-result images", () => {
       );
       expect(noOverflow, `overflow at width=${width}`).toBe(true);
 
+      if (width === 400) {
+        const fit = await page.evaluate(() => {
+          const box = (sel: string) => document.querySelector(sel)!.getBoundingClientRect();
+          const panel = box(".tool-image-cleanup");
+          const grid = box(".status-grid");
+          return {
+            panelRight: panel.right,
+            valueOffset: box(".status-grid .row-value").left - grid.left,
+            gridWidth: grid.width,
+            tableRight: box(".table-scroll").right,
+            compactRight: box(".compact-row").right,
+          };
+        });
+        // Summary values follow their short labels, not a 222px column.
+        expect(fit.valueOffset).toBeLessThan(fit.gridWidth / 2);
+        // The table scrolls inside its own box; the Compact row stays in.
+        expect(fit.tableRight).toBeLessThanOrEqual(fit.panelRight + 0.5);
+        expect(fit.compactRight).toBeLessThanOrEqual(fit.panelRight + 0.5);
+      }
+
+      // The settings panel scrolls on its own; bring the Compact row and
+      // its result into the frame.
+      await page.getByText("Reclaimed 5 MB.").scrollIntoViewIfNeeded();
       await page.screenshot({
         path: testInfo.outputPath(`settings-image-cleanup-${width}.png`),
       });

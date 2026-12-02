@@ -115,16 +115,21 @@ describe("ArchiveContentSettings", () => {
     expect(settings.saveError).toBe("write refused");
   });
 
-  it("sets the migrate command in the hint as code without losing any of the sentence", () => {
-    const { getByText } = render(ArchiveContentSettings);
-
-    const command = getByText("agentsview db migrate --images");
-    expect(command.tagName).toBe("CODE");
-    const hint = command.closest("p");
-    expect(hint?.textContent?.replace(/\s+/g, " ").trim()).toBe(
-      "Saved results keep the image setting they had when saved. Switching back to " +
-        "Keep won't restore images already removed. Run agentsview db migrate " +
-        "--images to move stored images to separate files.",
+  it("names no terminal command in the hint in any locale", async () => {
+    const { m, SUPPORTED_LOCALES } = await import("../../i18n/index.js");
+    for (const locale of SUPPORTED_LOCALES) {
+      for (const key of [
+        "settings_tool_result_images_hint",
+        "settings_image_cleanup_intro",
+        "settings_image_cleanup_compact_note",
+      ] as const) {
+        expect(m[key]({}, { locale }), `${key} in ${locale}`).not.toContain("agentsview db");
+      }
+    }
+    const { container } = render(ArchiveContentSettings);
+    expect(container.querySelector("code")).toBeNull();
+    expect(container.querySelector(".setting-hint")?.textContent).toContain(
+      "use Move to files below",
     );
   });
 

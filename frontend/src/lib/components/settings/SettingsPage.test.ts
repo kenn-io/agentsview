@@ -382,6 +382,14 @@ describe("SettingsPage", () => {
     expect(nav.querySelectorAll("button")).toHaveLength(1);
     expect(nav.textContent).toContain("Embeddings");
 
+    for (const word of ["compact", "migrate"]) {
+      search!.value = word;
+      search!.dispatchEvent(new Event("input", { bubbles: true }));
+      await tick();
+      expect(nav.querySelectorAll("button")).toHaveLength(1);
+      expect(nav.textContent).toContain("Tool-result images");
+    }
+
     search!.value = "no such setting";
     search!.dispatchEvent(new Event("input", { bubbles: true }));
     await tick();

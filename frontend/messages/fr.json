@@ -2417,12 +2417,12 @@
   "settings_tool_result_images_keep": "Conserver",
   "settings_tool_result_images_drop": "Supprimer",
   "settings_tool_result_images_offload": "Stocker séparément",
-  "settings_tool_result_images_hint": "Les résultats déjà stockés gardent la règle appliquée lors de leur écriture, et revenir à Conserver ne restaure pas les données déjà supprimées. Lancez agentsview db migrate --images pour traiter les lignes existantes.",
+  "settings_tool_result_images_hint": "Les résultats déjà stockés gardent la règle appliquée lors de leur écriture, et revenir à Conserver ne restaure pas les données déjà supprimées. Pour déplacer les images stockées vers des fichiers séparés, utilisez Déplacer vers des fichiers ci-dessous.",
   "settings_tool_result_images_restart_notice": "Les nouvelles sessions utilisent ce paramètre après le redémarrage d'AgentsView.",
   "settings_tool_images_title": "Images des résultats d'outils",
   "settings_tool_images_description": "Images intégrées stockées dans les résultats d'outils.",
-  "settings_search_keywords_tool_images": "images résultats outils suppression nettoyage charges octets stockage archive contenu rétention substituts retention tool results placeholders storage",
-  "settings_image_cleanup_intro": "Prévisualisez les résultats d'outils stockés qui contiennent encore des charges d'images intégrées, puis remplacez ces charges par des espaces réservés lisibles.",
+  "settings_search_keywords_tool_images": "images résultats outils suppression nettoyage charges octets stockage archive contenu rétention substituts retention tool results placeholders storage déplacer migrer fichiers compacter compactage récupérer espace move migrate compact",
+  "settings_image_cleanup_intro": "Déplacer les images stockées vers des fichiers séparés les garde visibles. Les supprimer les remplace par des espaces réservés.",
   "settings_image_cleanup_project_label": "Le projet contient",
   "settings_image_cleanup_project_placeholder": "Tous les projets",
   "settings_image_cleanup_before_label": "Terminé avant",
@@ -2430,9 +2430,8 @@
   "settings_image_cleanup_preview": "Prévisualiser",
   "settings_image_cleanup_previewing": "Prévisualisation…",
   "settings_image_cleanup_preview_failed": "La prévisualisation a échoué.",
-  "settings_image_cleanup_unavailable": "La suppression des images ne s'applique qu'aux archives locales sur cette machine.",
-  "settings_image_cleanup_proxy_denied": "La suppression des images doit s'exécuter avec AgentsView ouvert directement sur cette machine, et non via un proxy ou un port redirigé.",
-  "settings_image_cleanup_read_only": "Cette archive est en lecture seule, les lignes stockées ne peuvent pas être modifiées.",
+  "settings_image_cleanup_unavailable": "Ces actions ne s'appliquent qu'aux archives locales sur cette machine.",
+  "settings_image_cleanup_proxy_denied": "Ces actions nécessitent AgentsView ouvert directement sur cette machine, et non via un proxy ou un port redirigé.",
   "settings_image_cleanup_empty": "Aucun résultat d'outil stocké dans cette sélection ne contient de charge d'image intégrée.",
   "settings_image_cleanup_sessions": [
     {
@@ -2481,7 +2480,30 @@
       }
     }
   ],
-  "settings_image_cleanup_compact_note": "La suppression des charges réécrit les lignes stockées. La taille du fichier d'archive reste inchangée jusqu'à ce que vous exécutiez agentsview db compact.",
+  "settings_image_cleanup_compact_note": "La taille du fichier d'archive reste inchangée jusqu'à ce que vous le compactiez.",
+  "settings_image_cleanup_needs_local": "Le déplacement, la suppression et le compactage nécessitent une archive locale que cette fenêtre peut modifier.",
+  "settings_image_cleanup_action_label": "Action sur les images",
+  "settings_image_cleanup_mode_move": "Déplacer vers des fichiers",
+  "settings_image_cleanup_mode_remove": "Supprimer",
+  "settings_image_cleanup_move": "Déplacer les images",
+  "settings_image_cleanup_moving": "Déplacement…",
+  "settings_image_cleanup_moved": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} session déplacée",
+        "countPlural=other": "{countLabel} sessions déplacées"
+      }
+    }
+  ],
+  "settings_image_cleanup_move_failed": "Le déplacement des images ne s'est pas terminé. Les images pas encore déplacées restent dans l'archive. Prévisualisez à nouveau avant de réessayer.",
+  "settings_image_cleanup_compact_label": "Fichier d'archive",
+  "settings_image_cleanup_compact": "Compacter l'archive",
+  "settings_image_cleanup_compacting": "Compactage…",
+  "settings_image_cleanup_compacted": "{size} récupérés.",
+  "settings_image_cleanup_compacted_none": "Aucun espace à récupérer.",
+  "settings_image_cleanup_compact_failed": "Le compactage a échoué.",
   "appearance_render_unknown_xml_blocks": "Afficher les blocs XML inconnus en texte préformaté",
   "go_to_session_title": "Accéder à une session",
   "go_to_session_input_label": "ID ou UUID de session",

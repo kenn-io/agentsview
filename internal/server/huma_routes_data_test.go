@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -826,4 +828,84 @@ func TestDataCompactStreamWithoutFlusherDoesNotRun(t *testing.T) {
 	te.handler.ServeHTTP(&noFlushWriter{w}, req)
 	assertStatus(t, w, http.StatusInternalServerError)
 	assert.False(t, called)
+}
+
+func TestDataMigrateImages(t *testing.T) {
+	te := setup(t)
+	seedSessionWithImage(t, te, "img-a", "project")
+	original := readToolCallContent(t, te, "img-a")
+	assetsDir := filepath.Join(te.dataDir, "assets")
+	w := te.post(t, "/api/v1/data/migrate-images/preview", `{}`)
+	assertStatus(t, w, http.StatusOK)
+	var preview db.StripImagesReport
+	decodeInto(t, w, &preview)
+	assert.Equal(t, 1, preview.Sessions)
+	assert.Equal(t, original, readToolCallContent(t, te, "img-a"))
+	_, err := os.Stat(assetsDir)
+	assert.True(t, os.IsNotExist(err))
+	for _, body := range []string{`{}`, `{"confirmed":false}`} {
+		assertStatus(t, te.post(t, "/api/v1/data/migrate-images", body), http.StatusBadRequest)
+	}
+	w = te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`)
+	assertStatus(t, w, http.StatusOK)
+	var report db.StripImagesReport
+	decodeInto(t, w, &report)
+	assert.Equal(t, 1, report.Changed)
+	assert.Contains(t, readToolCallContent(t, te, "img-a"), "asset://")
+	entries, err := os.ReadDir(assetsDir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1)
+	w = te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`)
+	assertStatus(t, w, http.StatusOK)
+	decodeInto(t, w, &report)
+	assert.Zero(t, report.Changed)
+}
+
+func TestDataMigrateImagesPartialFailureCanRetry(t *testing.T) {
+	te := setup(t)
+	seedSessionWithImage(t, te, "img-a", "project")
+	second := strings.Replace(testImgPayload, "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", base64.StdEncoding.EncodeToString([]byte("second image")), 1)
+	seedSessionWithContent(t, te, "img-b", "project", second)
+	ref, err := assets.Reference("image/png", []byte("second image"))
+	require.NoError(t, err)
+	blocked := filepath.Join(te.dataDir, "assets", strings.TrimPrefix(ref, "asset://"))
+	require.NoError(t, os.MkdirAll(blocked, 0o755))
+	w := te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`)
+	assertStatus(t, w, http.StatusInternalServerError)
+	assert.Contains(t, readToolCallContent(t, te, "img-a"), "asset://")
+	assert.Equal(t, second, readToolCallContent(t, te, "img-b"))
+	require.NoError(t, os.Remove(blocked))
+	w = te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`)
+	assertStatus(t, w, http.StatusOK)
+	assert.Contains(t, readToolCallContent(t, te, "img-b"), "asset://")
+}
+
+func TestDataMigrateImagesGates(t *testing.T) {
+	te := setup(t)
+	for _, path := range []string{"/api/v1/data/migrate-images/preview", "/api/v1/data/migrate-images"} {
+		for _, forwarded := range []bool{false, true} {
+			body := `{}`
+			if !strings.HasSuffix(path, "/preview") {
+				body = `{"confirmed":true}`
+			}
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.RemoteAddr = "198.51.100.7:5555"
+			if forwarded {
+				req.RemoteAddr = "127.0.0.1:5555"
+				req.Header.Set("X-Forwarded-For", "10.0.0.1")
+			}
+			w := httptest.NewRecorder()
+			te.handler.ServeHTTP(w, req)
+			assertStatus(t, w, http.StatusForbidden)
+		}
+	}
+	lockAcquired, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = te.engine.RunExclusive(func() error { close(lockAcquired); <-release; return nil })
+	}()
+	<-lockAcquired
+	defer func() { close(release); <-done }()
+	assertStatus(t, te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`), http.StatusConflict)
 }
