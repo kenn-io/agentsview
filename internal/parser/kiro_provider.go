@@ -863,6 +863,9 @@ func (s kiroSourceSet) changedPathTombstones(ctx context.Context,
 	if !ok || src.Kind != kiroSourceSQLiteDB || !IsRegularFile(src.DBPath) {
 		return nil, nil
 	}
+	if sourcePathExcluded(ctx, AgentKiro, root, src.DBPath) {
+		return nil, nil
+	}
 	var tombstones []SourceRef
 	seen := make(map[string]struct{})
 	for _, stored := range storedPaths {

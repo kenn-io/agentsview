@@ -36,6 +36,9 @@ func TestKiroExcludedCorruptDatabaseDiscovery(t *testing.T) {
 	require.NoError(t, err)
 	_, err = provider.SourcesForChangedPath(ctx, ChangedPathRequest{Path: legacy, EventKind: "write", WatchRoot: root})
 	require.NoError(t, err)
+	changed, err := provider.SourcesForChangedPath(ctx, ChangedPathRequest{Path: dbPath, EventKind: "write", WatchRoot: root, StoredSourcePaths: []string{VirtualSourcePath(dbPath, "archived")}})
+	require.NoError(t, err)
+	requireSourcePathsMatch(t, changed, []string{dbPath})
 }
 
 func TestKiroExcludedLegacyMetadataDiscovery(t *testing.T) {

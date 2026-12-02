@@ -27,7 +27,7 @@ func TestGeminiExcludedProjectMetadata(t *testing.T) {
 	sources, err := provider.Discover(ctx)
 	require.NoError(t, err)
 	require.Len(t, sources, 1)
-	assert.NotEqual(t, "alias", sources[0].ProjectHint)
+	assert.Equal(t, "unknown", sources[0].ProjectHint)
 	require.NotNil(t, sources[0].ContentPaths)
 	paths, err := sources[0].ContentPaths(ctx)
 	require.NoError(t, err)

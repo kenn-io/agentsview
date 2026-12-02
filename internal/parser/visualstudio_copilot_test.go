@@ -38,8 +38,11 @@ func TestVisualStudioCopilotExcludedSiblingPreservesConversation(t *testing.T) {
 	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == first })
 	var matches []multiSessionMatch
 	require.NoError(t, vsCopilotDiscoverEach(ctx, root, func(match multiSessionMatch) error { matches = append(matches, match); return nil }))
+	require.Len(t, matches, 2)
+	assert.ElementsMatch(t, []string{first, second}, []string{matches[0].Path, matches[1].Path})
 	for _, match := range matches {
 		assert.Empty(t, match.MemberID)
+		assert.Equal(t, match.Path, match.Container)
 	}
 }
 
