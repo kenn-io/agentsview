@@ -770,17 +770,20 @@ func TestReloadProvidersAppliesAfterRunningSync(t *testing.T) {
 	t.Run("shutdown stops retrying", func(t *testing.T) {
 		f := newIngestionLifecycleFixture(t)
 		f.ingestion.OpenWatcherDispatch()
-		attempted := make(chan struct{}, 1)
+		attempted := make(chan struct{})
+		var calls atomic.Int32
 		f.ingestion.watchers.flushRetry = func(context.Context) error {
-			select {
-			case attempted <- struct{}{}:
-			default:
+			if calls.Add(1) == 1 {
+				close(attempted)
 			}
 			return errors.New("temporary drain failure")
 		}
 		_, err := f.ingestion.ReloadProviders(t.Context())
 		require.NoError(t, err)
 		<-attempted
+		// Wait until the failed drain returns and the apply worker releases its lock.
+		f.ingestion.applyMu.Lock()
+		f.ingestion.applyMu.Unlock()
 		stopped := make(chan struct{})
 		go func() { f.ingestion.Stop(); close(stopped) }()
 		select {
@@ -788,6 +791,9 @@ func TestReloadProvidersAppliesAfterRunningSync(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			require.FailNow(t, "shutdown waited for retry backoff")
 		}
+		assert.EqualValues(t, 1, calls.Load())
+		assert.Empty(t, f.ingestion.Config().DisabledAgents)
+		assert.Equal(t, []string{f.root}, f.engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
 	})
 	t.Run("returns without waiting for sync", func(t *testing.T) {
 		f := newIngestionLifecycleFixture(t)
