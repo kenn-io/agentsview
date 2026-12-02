@@ -4,10 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/binary"
+	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -27,10 +27,6 @@ import (
 // per-session JSON). Each row of `steps` becomes one ParsedMessage.
 
 const antigravityIDPrefix = "antigravity:"
-
-var antigravityUUIDLikeRE = regexp.MustCompile(
-	`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`,
-)
 
 // AntigravityFileInfo returns the effective file info for an IDE
 // session .db, combining the main file with its -wal sidecar,
@@ -125,6 +121,20 @@ func (p *antigravityProvider) parseSession(ctx context.Context,
 		// failed files.
 		return nil, nil, nil, err
 	}
+	// The brain transcript fills steps the database left empty. A read error
+	// matters only when the transcript must stand in for the database, so it
+	// is held until then.
+	brainPath := antigravityBrainTranscriptPath(root, id)
+	brainEntries, brainErr := readAntigravityBrainTranscript(brainPath)
+	if os.IsNotExist(brainErr) {
+		brainErr = nil
+	}
+	// Fills patch gaps in a database that decodes; a database that yields
+	// nothing of its own is replaced by a copy below instead.
+	dbOK := hasDisplayableAntigravityCLITrajectoryMessage(dbResult.messages)
+	if dbOK && brainErr == nil {
+		dbResult = fillAntigravityDBStepsFromBrain(dbResult, brainEntries)
+	}
 	messages := dbResult.messages
 	// gen_metadata token usage describes the session's actual
 	// consumption no matter which transcript source wins below. The
@@ -134,19 +144,13 @@ func (p *antigravityProvider) parseSession(ctx context.Context,
 	// counted twice -- mirroring the CLI path's merge behavior.
 	usageEvents := dbResult.usageEvents
 	hasGenMetadata := dbResult.hasGenMetadata
-	// TranscriptFidelity is left empty (treated as full) for the heuristic
+	// TranscriptFidelity is left empty (treated as full) for the database
 	// decode, matching prior IDE behavior; a covering sidecar sets it to
 	// TranscriptFidelityFull explicitly below.
 	transcriptFidelity := ""
 
-	// Prefer the agy-reader trajectory sidecar: it is the daemon's own
-	// decode, with structured tool calls/results and thinking, where the
-	// heuristic DB decode only recovers loose strings. Selection is
-	// content-based, not mtime-based: the sidecar wins only when it covers
-	// at least as many steps as the raw DB decode, so a sidecar lagging
-	// behind a live session loses until agy-reader catches up. When the
-	// sidecar is absent, malformed, or fails the coverage gate the parser
-	// falls back to the heuristic decode exactly as before.
+	// A trajectory sidecar can stand in for an empty decode if it covers
+	// every database step. A sidecar can lag behind a live session.
 	sidecarPath := strings.TrimSuffix(path, ".db") + ".trajectory.json"
 	tRes, tErr := parseAntigravityCLITrajectory(
 		sidecarPath, dbResult.executors,
@@ -155,7 +159,8 @@ func (p *antigravityProvider) parseSession(ctx context.Context,
 		hasDisplayableAntigravityCLITrajectoryMessage(tRes.messages)
 	sidecarCovers := dbResult.rawStepCount == 0 ||
 		tRes.rawSteps >= dbResult.rawStepCount
-	if sidecarOK && sidecarCovers {
+	sidecarWins := !dbOK && sidecarOK && sidecarCovers
+	if sidecarWins {
 		messages = tRes.messages
 		transcriptFidelity = TranscriptFidelityFull
 	}
@@ -173,16 +178,18 @@ func (p *antigravityProvider) parseSession(ctx context.Context,
 			filepath.Join(root, "brain", id),
 		)...,
 	)
-	// The brain's own transcript of this conversation, when it wrote one. It is
-	// folded in here rather than stored as a second session so one conversation
-	// stays one session.
-	brainMessages, err := collectAntigravityBrainTranscriptMessages(
-		antigravityBrainTranscriptPath(root, id),
-	)
-	if err != nil && !os.IsNotExist(err) {
-		return nil, nil, nil, err
+	// The brain's own transcript of this conversation is a lossy copy of the
+	// database. It is read only when neither the database nor the sidecar
+	// yielded a transcript, and is folded in here rather than stored as a
+	// second session so one conversation stays one session.
+	if !dbOK && !sidecarWins {
+		if brainErr != nil {
+			return nil, nil, nil, brainErr
+		}
+		for _, step := range renderAntigravityBrainTranscriptSteps(brainEntries) {
+			messages = append(messages, step.msg)
+		}
 	}
-	messages = append(messages, brainMessages...)
 
 	sort.SliceStable(messages, func(i, j int) bool {
 		return messages[i].Timestamp.Before(messages[j].Timestamp)
@@ -195,7 +202,7 @@ func (p *antigravityProvider) parseSession(ctx context.Context,
 	var userCount int
 	var startedAt, endedAt time.Time
 	for _, m := range messages {
-		if m.Role == RoleUser {
+		if isAntigravityUserTurn(m) {
 			userCount++
 			if firstMessage == "" && m.Content != "" {
 				firstMessage = truncate(
@@ -332,7 +339,6 @@ type antigravityStep struct {
 	kind      antigravityStepKind
 	fields    []agProtoField
 	timestamp time.Time
-	role      RoleType
 }
 
 func newAntigravityStep(
@@ -347,35 +353,22 @@ func newAntigravityStep(
 	}
 
 	kind := antigravityStepKindFromProto(fields, stepType)
-	role := roleForAntigravityStepKind(kind)
 
 	return antigravityStep{
 		idx:       idx,
 		kind:      kind,
 		fields:    fields,
-		timestamp: earliestAntigravityTimestamp(fields),
-		role:      role,
+		timestamp: antigravityStepCreatedAt(fields),
 	}, true
 }
 
 func antigravityStepKindFromProto(
 	fields []agProtoField, fallbackStepType int,
 ) antigravityStepKind {
-	if f, ok := agProtoFind(fields, 1); ok && f.Wire == pbWireVarint {
+	if f, ok := agProtoFind(fields, agStepTypeField); ok && f.Wire == pbWireVarint {
 		return antigravityStepKind(f.Varint)
 	}
 	return antigravityStepKind(fallbackStepType)
-}
-
-func roleForAntigravityStepKind(kind antigravityStepKind) RoleType {
-	switch kind {
-	case antigravityStepKindUserInput:
-		return RoleUser
-	case antigravityStepKindPlannerResponse:
-		return RoleAssistant
-	default:
-		return RoleAssistant
-	}
 }
 
 func loadAntigravityStepsWithRawCount(ctx context.Context,
@@ -409,20 +402,26 @@ func loadAntigravityStepsWithRawCount(ctx context.Context,
 		parsedStep, parsed := newAntigravityStep(idx, stepType, payload)
 		var msg ParsedMessage
 		var decoded bool
+		var ranCall ParsedToolCall
+		var createdAt time.Time
 		kind := antigravityStepKind(stepType)
 		if parsed {
 			kind = parsedStep.kind
+			createdAt = parsedStep.timestamp
 			msg, decoded = decodeAntigravityParsedStep(parsedStep)
+			ranCall = antigravityStepRanCall(parsedStep.fields)
 		}
 		stepPositions[idx] = len(steps)
 		steps = append(steps, antigravityLoadedStep{
 			idx: idx, kind: kind, msg: msg, decoded: decoded,
+			ranCall: ranCall, createdAt: createdAt,
 		})
 		result.rawStepCount++
 	}
 	if err := rows.Err(); err != nil {
 		return result, fmt.Errorf("iterate steps: %w", err)
 	}
+	restoreAntigravityClearedToolCalls(steps)
 
 	for _, generation := range generations {
 		position, found := generationPlannerStep(
@@ -457,13 +456,20 @@ func loadAntigravityStepsWithRawCount(ctx context.Context,
 			step.idx, generation.data, step.msg, step.decoded, executorModel,
 		)
 	}
+	result.steps = steps
+	result.messages = decodedAntigravityMessages(steps)
+	return result, nil
+}
+
+// decodedAntigravityMessages lists the decoded steps' messages in step order.
+func decodedAntigravityMessages(steps []antigravityLoadedStep) []ParsedMessage {
+	messages := make([]ParsedMessage, 0, len(steps))
 	for _, step := range steps {
 		if step.decoded {
-			result.messages = append(result.messages, step.msg)
+			messages = append(messages, step.msg)
 		}
 	}
-	result.steps = steps
-	return result, nil
+	return messages
 }
 
 type antigravityLoadedStep struct {
@@ -471,6 +477,88 @@ type antigravityLoadedStep struct {
 	kind    antigravityStepKind
 	msg     ParsedMessage
 	decoded bool
+	// ranCall is the call a tool step ran, from its metadata.tool_call.
+	ranCall   ParsedToolCall
+	createdAt time.Time
+}
+
+// restoreAntigravityClearedToolCalls puts back calls that a cleared planner
+// step lost. When Antigravity clears steps it drops each planner step's
+// tool_calls, while the steps that ran those calls keep a full copy of the
+// call in metadata.tool_call. Each such call returns to the latest planner
+// step of the same turn, so its output still has a call to pair with.
+func restoreAntigravityClearedToolCalls(steps []antigravityLoadedStep) {
+	known := make(map[string]bool)
+	for _, step := range steps {
+		for _, call := range step.msg.ToolCalls {
+			known[call.ToolUseID] = true
+		}
+	}
+	planner := -1
+	for i := range steps {
+		switch steps[i].kind {
+		case antigravityStepKindPlannerResponse:
+			planner = i
+			continue
+		case antigravityStepKindUserInput:
+			planner = -1
+			continue
+		}
+		call := steps[i].ranCall
+		if planner < 0 || call.ToolUseID == "" || call.ToolName == "" || known[call.ToolUseID] {
+			continue
+		}
+		known[call.ToolUseID] = true
+		p := &steps[planner]
+		if !p.decoded {
+			// A cleared planner whose body is gone shows its calls again.
+			p.msg = ParsedMessage{Role: RoleAssistant, Timestamp: p.createdAt}
+			p.decoded = true
+		}
+		// A turn without prose shows its call headers as its text, and only
+		// then does a call carry the header it contributes.
+		headersOnly := p.msg.Content == antigravityToolHeaders(p.msg.ToolCalls)
+		if headersOnly {
+			call.Rendering = formatToolHeader(
+				call.Category, agyToolDetail(call.ToolName, call.InputJSON),
+			)
+		}
+		p.msg.ToolCalls = append(p.msg.ToolCalls, call)
+		p.msg.HasToolUse = true
+		if headersOnly {
+			p.msg.Content = antigravityToolHeaders(p.msg.ToolCalls)
+			p.msg.ContentLength = len(p.msg.Content)
+		}
+	}
+}
+
+// antigravityToolHeaders joins the call headers a turn without prose shows.
+func antigravityToolHeaders(calls []ParsedToolCall) string {
+	headers := make([]string, len(calls))
+	for i := range calls {
+		headers[i] = calls[i].Rendering
+	}
+	return strings.Join(headers, "\n")
+}
+
+// antigravityStepRanCall returns the call a tool step ran, from its
+// metadata.tool_call. The ID is set even when the call has no name.
+func antigravityStepRanCall(fields []agProtoField) ParsedToolCall {
+	metadata, ok := agProtoFind(fields, agStepMetadataField)
+	if !ok {
+		return ParsedToolCall{}
+	}
+	call, ok := agProtoFind(metadata.Nested, agStepMetadataToolCallField)
+	if !ok {
+		return ParsedToolCall{}
+	}
+	name := agProtoNestedString(call, agChatToolCallNameField)
+	return ParsedToolCall{
+		ToolUseID: agProtoNestedString(call, agChatToolCallIDField),
+		ToolName:  name,
+		Category:  NormalizeToolCategory(name),
+		InputJSON: agProtoNestedString(call, agChatToolCallArgumentsField),
+	}
 }
 
 type antigravityGenerationMetadata struct {
@@ -685,7 +773,7 @@ func executorModelForStep(
 // appendGenMetadataUsage records a usage event from one gen_metadata
 // payload and attaches token counts and the model name to the returned
 // message copy. Usage extraction is deliberately independent of message
-// decoding: a step the heuristic cannot render can still be rescued by
+// decoding: a step the decoder cannot render can still be rescued by
 // the CLI trajectory sidecar or brain transcript, and its usage must not
 // be dropped.
 func (r *antigravityStepLoadResult) appendGenMetadataUsage(
@@ -1226,20 +1314,62 @@ func isPlausibleModelName(s string) bool {
 	return hasLetter
 }
 
-// decodeAntigravityStep extracts a ParsedMessage from one step's
-// protobuf payload. Without an upstream .proto we use heuristics:
-//   - role: protobuf field 1 carries CortexStepType when present;
-//     USER_INPUT (14) is user, and PLANNER_RESPONSE (15) plus other
-//     non-user step kinds are assistant.
-//   - content: structured user-input text when available, otherwise
-//     best-effort human-facing strings found in the
-//     payload tree. Internal ids, local Antigravity config paths,
-//     model placeholders, and duplicate payload echoes are filtered
-//     out. User-input steps prefer a single prompt-like string.
-//   - timestamp: earliest google.protobuf.Timestamp-shaped field.
-//   - tool calls: assistant steps whose payloads contain known tool
-//     name strings emit structured ParsedToolCall entries so that
-//     the timing panel can compute turns, categories, and counts.
+// A step payload is a gemini_coder.Step. Its type and status sit beside a
+// oneof that holds the body for that step type. The field numbers below come
+// from the descriptors embedded in the Antigravity CLI 1.5.15 binary; the
+// names are the producer's own. Steps whose body this decoder does not read
+// produce no message, rather than text guessed from the payload.
+const (
+	agStepTypeField            = 1
+	agStepMetadataField        = 5
+	agStepUserInputField       = 19
+	agStepPlannerResponseField = 20
+	agStepErrorMessageField    = 24
+	agStepCheckpointField      = 30
+	agStepErrorField           = 31
+	agStepSystemMessageField   = 114
+	agStepGenericField         = 140
+
+	agStepMetadataCreatedAtField = 1
+	agStepMetadataToolCallField  = 4
+
+	agUserInputResponseField   = 2
+	agUserInputItemsField      = 3
+	agTextOrScopeItemTextField = 1
+	agTextOrScopeItemItemField = 2
+
+	// ContextScopeItem.slash_command -> SlashCommandScopeItem.info ->
+	// SlashCommandInfo.name.
+	agContextScopeItemSlashCommandField = 27
+	agSlashCommandScopeItemInfoField    = 1
+	agSlashCommandInfoNameField         = 1
+
+	agCheckpointSessionSummaryField       = 5
+	agCheckpointCapturedUserRequestsField = 30
+	agCapturedUserRequestTextField        = 1
+
+	agPlannerResponseTextField         = 1
+	agPlannerResponseThinkingField     = 3
+	agPlannerResponseToolCallsField    = 7
+	agPlannerResponseModifiedTextField = 8
+
+	agChatToolCallIDField        = 1
+	agChatToolCallNameField      = 2
+	agChatToolCallArgumentsField = 3
+
+	agErrorMessageErrorField = 3
+
+	agErrorDetailsUserMessageField  = 1
+	agErrorDetailsShortErrorField   = 2
+	agErrorDetailsModelMessageField = 9
+
+	agSystemMessageTextField = 1
+
+	agGenericResultField     = 2
+	agGenericResultTextField = 1
+)
+
+// decodeAntigravityStep decodes one step's payload into a message.
 func decodeAntigravityStep(
 	idx, stepType int, payload []byte,
 ) (ParsedMessage, bool) {
@@ -1250,453 +1380,274 @@ func decodeAntigravityStep(
 	return decodeAntigravityParsedStep(step)
 }
 
+// decodeAntigravityParsedStep renders a step by its body:
+//   - user_input: a user message with the typed prompt.
+//   - planner_response: an assistant message with the reply, thinking, and
+//     tool calls.
+//   - a step that ran a tool call (metadata.tool_call): a result-only user
+//     message the sync engine pairs with that call, as for the trajectory
+//     sidecar.
+//   - error_message, system_message, and checkpoint (a compaction summary):
+//     a system row.
+//
+// It reports false for a step with nothing to show.
 func decodeAntigravityParsedStep(
 	step antigravityStep,
 ) (ParsedMessage, bool) {
-	// Extract tool calls for assistant steps before the content guard
-	// so that tool-only steps (no displayable text) are not silently
-	// dropped.
-	var calls []ParsedToolCall
-	if step.role == RoleAssistant {
-		calls = extractAntigravityToolCalls(step.idx, step.fields)
+	fields := step.fields
+	if input, ok := agProtoFind(fields, agStepUserInputField); ok {
+		text := antigravityUserInputText(fields)
+		typed := text != ""
+		if !typed {
+			text = strings.TrimSpace(agProtoNestedString(input, agUserInputResponseField))
+		}
+		if text == "" {
+			return ParsedMessage{}, false
+		}
+		msg := ParsedMessage{
+			Role:          RoleUser,
+			Content:       text,
+			ContentLength: len(text),
+			Timestamp:     step.timestamp,
+		}
+		msg.antigravityTypedPrompt = typed
+		return msg, true
 	}
-
-	var typedPrompt string
-	if step.role == RoleUser {
-		typedPrompt = antigravityUserInputText(step.fields)
+	if planner, ok := agProtoFind(fields, agStepPlannerResponseField); ok {
+		return decodeAntigravityPlannerResponse(step, planner)
 	}
-	var strs, urlOnly []string
-	if typedPrompt != "" {
-		strs = []string{typedPrompt}
-	} else {
-		strs, urlOnly = cleanAntigravityStepStrings(step)
+	if callID := antigravityStepRanCall(fields).ToolUseID; callID != "" {
+		output := antigravityStepToolOutput(fields)
+		raw, err := json.Marshal(output)
+		if err != nil {
+			return ParsedMessage{}, false
+		}
+		return ParsedMessage{
+			Role:      RoleUser,
+			Timestamp: step.timestamp,
+			ToolResults: []ParsedToolResult{{
+				ToolUseID:     callID,
+				ContentRaw:    string(raw),
+				ContentLength: len(output),
+			}},
+		}, true
 	}
-
-	// A non-user step whose only displayable content is a URL would
-	// otherwise vanish: the URL noise filter drops it and there are no
-	// tool calls to carry the step. Keep the URL rather than losing the
-	// message. Steps with other prose or a tool call keep the URL
-	// suppressed, since the noise filter still applies there.
-	if len(strs) == 0 && len(calls) == 0 {
-		strs = urlOnly
+	var text string
+	if errMsg, ok := agProtoFind(fields, agStepErrorMessageField); ok {
+		text = antigravityErrorMessageText(errMsg)
+	} else if system, ok := agProtoFind(fields, agStepSystemMessageField); ok {
+		text = agProtoNestedString(system, agSystemMessageTextField)
+	} else if checkpoint, ok := agProtoFind(fields, agStepCheckpointField); ok {
+		text = antigravityCheckpointText(checkpoint)
 	}
-
-	// Emit the message if it has displayable content OR tool calls.
-	// Tool-only assistant steps (empty prose) are valid.
-	if len(strs) == 0 && len(calls) == 0 {
+	text = strings.TrimSpace(text)
+	if text == "" {
 		return ParsedMessage{}, false
 	}
-
-	content := strings.Join(strs, "\n\n")
-	msg := ParsedMessage{
-		Role:          step.role,
-		Content:       content,
-		ContentLength: len(content),
+	return ParsedMessage{
+		Role:          RoleUser,
+		IsSystem:      true,
+		Content:       text,
+		ContentLength: len(text),
 		Timestamp:     step.timestamp,
-	}
-	msg.antigravityTypedPrompt = typedPrompt != ""
-	if len(calls) > 0 {
-		msg.ToolCalls = calls
-		msg.HasToolUse = true
-	}
-	return msg, true
+	}, true
 }
 
-// antigravityUserInputText returns the typed text of a user-input step
-// from field 19 -> first field 3 -> field 1, trimmed, or "" when absent.
-func antigravityUserInputText(fields []agProtoField) string {
-	input, ok := agProtoFind(fields, 19)
-	if !ok || input.Nested == nil {
-		return ""
+// decodeAntigravityPlannerResponse renders a model turn. A turn that only
+// calls tools shows the call headers as its text, as the trajectory reader
+// does.
+func decodeAntigravityPlannerResponse(
+	step antigravityStep, planner agProtoField,
+) (ParsedMessage, bool) {
+	response := agProtoNestedString(planner, agPlannerResponseTextField)
+	if response == "" {
+		response = agProtoNestedString(planner, agPlannerResponseModifiedTextField)
 	}
-	item, ok := agProtoFind(input.Nested, 3)
-	if !ok || item.Nested == nil {
-		return ""
-	}
-	field, ok := agProtoFind(item.Nested, 1)
-	if !ok {
-		return ""
-	}
-	text, ok := agProtoString(field)
-	if !ok {
-		return ""
-	}
-	return strings.TrimSpace(text)
-}
-
-// knownAntigravityToolNames is the set of tool names that Antigravity
-// actually uses. Only strings present in this set are accepted as tool
-// calls; generic taxonomy matches without a known Antigravity name
-// are rejected. This prevents generic strings like "read", "write",
-// "message", or "process" from being falsely matched.
-var knownAntigravityToolNames = map[string]bool{
-	// Antigravity-specific tools
-	"view_file":                  true,
-	"read_url_content":           true,
-	"replace_file_content":       true,
-	"multi_replace_file_content": true,
-	"write_to_file":              true,
-	"define_subagent":            true,
-	"invoke_subagent":            true,
-	"manage_subagents":           true,
-	"send_message":               true,
-	"manage_task":                true,
-	"ask_permission":             true,
-	"ask_question":               true,
-	"schedule":                   true,
-	"search_web":                 true,
-	"generate_image":             true,
-	// Gemini/Antigravity shared tools (also appear in CLI variant)
-	"run_command":       true,
-	"execute_command":   true,
-	"run_shell_command": true,
-	"grep_search":       true,
-	"search_files":      true,
-	"list_directory":    true,
-	// Known CLI JSON structure tool names
-	"edit_file":  true,
-	"read_file":  true,
-	"write_file": true,
-}
-
-// isAntigravityToolName reports whether s is a known Antigravity tool
-// name. Only strings present in knownAntigravityToolNames are accepted;
-// generic taxonomy matches are rejected.
-func isAntigravityToolName(s string) bool {
-	return knownAntigravityToolNames[s]
-}
-
-// extractAntigravityToolCalls walks the decoded protobuf field tree
-// and returns one ParsedToolCall per tool invocation found. Uses the
-// same heuristic-walker approach as extractTokenUsage / extractModelName:
-// we identify strings that exactly match known tool names, collect any
-// adjacent UUID-like string as the ToolUseID, and any adjacent JSON
-// object string as the InputJSON.
-//
-// When no UUID-like ID is found, a synthetic deterministic ID is
-// generated so the timing pipeline still has a stable key per call.
-//
-// Only strings matching Antigravity-known tool names are accepted.
-func extractAntigravityToolCalls(
-	stepIdx int, fields []agProtoField,
-) []ParsedToolCall {
-	// Collect all string values reachable from this step's field tree.
-	// minLen=1 so we catch even short tool names like "Bash" or "Read".
-	all := agProtoCollectStrings(fields, 1)
-
+	thinking := agProtoNestedString(planner, agPlannerResponseThinkingField)
 	var calls []ParsedToolCall
-	seen := map[string]bool{}
-	for i, s := range all {
-		// Reject generic taxonomy matches that are not known Antigravity tools.
-		if !isAntigravityToolName(s) {
+	for _, call := range planner.Nested {
+		if call.Number != agPlannerResponseToolCallsField {
 			continue
 		}
-		cat := NormalizeToolCategory(s)
-
-		// Look for an adjacent UUID-like string to use as ToolUseID.
-		// We scan the neighbouring strings (within a small window on
-		// either side) since the proto walker returns siblings in
-		// encounter order. Prefer following siblings so a flat sequence
-		// of tools doesn't mistakenly pick up previous IDs.
-		toolUseID := ""
-		for _, offset := range []int{1, 2, -1, -2} {
-			j := i + offset
-			if j < 0 || j >= len(all) {
-				continue
-			}
-			// Check for intervening tool names to avoid stealing UUID of another tool call
-			interveningTool := false
-			if offset > 0 {
-				for k := i + 1; k < j; k++ {
-					if isAntigravityToolName(all[k]) {
-						interveningTool = true
-						break
-					}
-				}
-			} else {
-				for k := j + 1; k < i; k++ {
-					if isAntigravityToolName(all[k]) {
-						interveningTool = true
-						break
-					}
-				}
-			}
-			if interveningTool {
-				continue
-			}
-
-			if antigravityUUIDLikeRE.MatchString(all[j]) {
-				toolUseID = all[j]
-				break
-			}
-		}
-
-		// Look for an adjacent JSON-object string to use as InputJSON.
-		inputJSON := ""
-		for _, offset := range []int{1, 2, -1} {
-			j := i + offset
-			if j < 0 || j >= len(all) {
-				continue
-			}
-			// Check for intervening tool names to avoid stealing InputJSON of another tool call
-			interveningTool := false
-			if offset > 0 {
-				for k := i + 1; k < j; k++ {
-					if isAntigravityToolName(all[k]) {
-						interveningTool = true
-						break
-					}
-				}
-			} else {
-				for k := j + 1; k < i; k++ {
-					if isAntigravityToolName(all[k]) {
-						interveningTool = true
-						break
-					}
-				}
-			}
-			if interveningTool {
-				continue
-			}
-
-			if strings.HasPrefix(strings.TrimSpace(all[j]), "{") {
-				inputJSON = all[j]
-				break
-			}
-		}
-
-		// Assign a synthetic ID when no UUID was found in the payload,
-		// using the string index to make each invocation unique.
-		if toolUseID == "" {
-			toolUseID = fmt.Sprintf("ag-step-%d-%d", stepIdx, i)
-		}
-
-		// Avoid emitting duplicate tool hits from the same payload
-		// (the walker may surface the same string via multiple paths).
-		// We deduplicate by tool name + ID + Input JSON to avoid collapsing
-		// multiple distinct invocations of the same tool in one step.
-		// This runs after synthetic-ID assignment so that calls without
-		// adjacent UUIDs still get position-unique keys.
-		dedupKey := s + ":" + toolUseID + ":" + inputJSON
-		if seen[dedupKey] {
+		name := agProtoNestedString(call, agChatToolCallNameField)
+		if name == "" {
 			continue
 		}
-		seen[dedupKey] = true
-
+		id := agProtoNestedString(call, agChatToolCallIDField)
+		if id == "" {
+			id = fmt.Sprintf("ag-step-%d-%d", step.idx, len(calls))
+		}
 		calls = append(calls, ParsedToolCall{
-			ToolUseID: toolUseID,
-			ToolName:  s,
-			Category:  cat,
-			InputJSON: inputJSON,
+			ToolUseID: id,
+			ToolName:  name,
+			Category:  NormalizeToolCategory(name),
+			InputJSON: agProtoNestedString(call, agChatToolCallArgumentsField),
 		})
 	}
-	return calls
-}
-
-func dedupeStrings(in []string) []string {
-	seen := make(map[string]struct{}, len(in))
-	out := make([]string, 0, len(in))
-	for _, s := range in {
-		if _, ok := seen[s]; ok {
-			continue
+	content := response
+	if content == "" && len(calls) > 0 {
+		for i := range calls {
+			calls[i].Rendering = formatToolHeader(
+				calls[i].Category,
+				agyToolDetail(calls[i].ToolName, calls[i].InputJSON),
+			)
 		}
-		seen[s] = struct{}{}
-		out = append(out, s)
+		content = antigravityToolHeaders(calls)
 	}
-	return out
+	if content == "" && thinking == "" {
+		return ParsedMessage{}, false
+	}
+	return ParsedMessage{
+		Role:          RoleAssistant,
+		Content:       content,
+		ContentLength: len(content),
+		ThinkingText:  thinking,
+		HasThinking:   thinking != "",
+		ToolCalls:     calls,
+		HasToolUse:    len(calls) > 0,
+		Timestamp:     step.timestamp,
+	}, true
 }
 
-// cleanAntigravityStepStrings returns the displayable strings for a step
-// and, separately, any bare-URL strings that the non-user noise filter
-// removed. Callers fall back to urlOnly when a step would otherwise have
-// no content, so URL-only assistant messages are not silently dropped.
-func cleanAntigravityStepStrings(step antigravityStep) (cleaned, urlOnly []string) {
-	for _, s := range dedupeStrings(agProtoCollectStrings(step.fields, 20)) {
-		s = strings.TrimSpace(s)
-		if isNoisyAntigravityStepString(s) {
-			continue
-		}
-		if step.role != RoleUser && isNoisyAntigravityNonUserStepString(s) {
-			continue
-		}
-		cleaned = append(cleaned, s)
-	}
-	cleaned = dedupeStrings(cleaned)
-	bareURLs := collectAntigravityBareURLs(step.fields)
-	if step.role == RoleUser {
-		// A short URL-only prompt (e.g. "https://go.dev") falls below the
-		// 20-rune prose threshold, so include bare URLs as prompt
-		// candidates; prose, when present, still outscores a bare link.
-		candidates := append(append([]string{}, cleaned...), bareURLs...)
-		if prompt := bestAntigravityUserPrompt(candidates); prompt != "" {
-			return []string{prompt}, nil
-		}
-		return cleaned, nil
-	}
-	return cleaned, bareURLs
-}
-
-// collectAntigravityBareURLs returns bare-URL strings from the step
-// tree regardless of the 20-rune prose threshold used for general
-// content. Short links such as "https://go.dev" fall below that
-// threshold yet are real assistant content, so a URL-only step needs a
-// dedicated low-threshold pass to survive the content guard.
-func collectAntigravityBareURLs(fields []agProtoField) []string {
-	var out []string
-	for _, s := range agProtoCollectStrings(fields, 1) {
-		s = strings.TrimSpace(s)
-		if isNoisyAntigravityNonUserStepString(s) {
-			out = append(out, s)
-		}
-	}
-	return dedupeStrings(out)
-}
-
-func isNoisyAntigravityStepString(s string) bool {
-	if s == "" {
-		return true
-	}
-	if antigravityUUIDLikeRE.MatchString(s) {
-		return true
-	}
-	if strings.HasPrefix(s, "MODEL_PLACEHOLDER_") {
-		return true
-	}
-	if strings.HasPrefix(s, "{") &&
-		(strings.Contains(s, `"toolAction"`) ||
-			strings.Contains(s, `"toolSummary"`) ||
-			strings.Contains(s, `"DirectoryPath"`)) {
-		return true
-	}
-	if looksLikeAntigravityOpaqueID(s) {
-		return true
-	}
-	if strings.HasPrefix(s, "file:///home/") {
-		return true
-	}
-	if strings.HasPrefix(s, "/home/") &&
-		strings.Contains(s, "/.gemini/") {
-		return true
-	}
-	if strings.HasPrefix(s, "/Users/") &&
-		strings.Contains(s, "/.gemini/") {
-		return true
-	}
-	if strings.HasPrefix(s, `C:\Users\`) &&
-		strings.Contains(s, `\.gemini\`) {
-		return true
-	}
-	if strings.HasPrefix(s, "command(") ||
-		strings.HasPrefix(s, "execute_url(") ||
-		strings.HasPrefix(s, "read_url(") ||
-		strings.HasPrefix(s, "mcp(") {
-		return true
-	}
-	return false
-}
-
-func isNoisyAntigravityNonUserStepString(s string) bool {
-	if !strings.HasPrefix(s, "http://") &&
-		!strings.HasPrefix(s, "https://") {
-		return false
-	}
-	// Only a bare URL is metadata noise (the target echoed by tool
-	// actions). Assistant prose that merely begins with a link, which
-	// always contains whitespace, is real content and must be kept.
-	return !strings.ContainsAny(s, " \t\n")
-}
-
-func looksLikeAntigravityOpaqueID(s string) bool {
-	if strings.ContainsAny(s, " \n\t") {
-		return false
-	}
-	if len(s) < 16 || len(s) > 128 {
-		return false
-	}
-	var alpha, digit, symbol int
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z':
-			alpha++
-		case r >= '0' && r <= '9':
-			digit++
-		case r == '_' || r == '-' || r == '.':
-			symbol++
-		default:
-			return false
-		}
-	}
-	if alpha+digit+symbol != len(s) {
-		return false
-	}
-	if digit == len(s) || digit+symbol == len(s) {
-		return true
-	}
-	return alpha > 0 && digit > 0
-}
-
-func bestAntigravityUserPrompt(strs []string) string {
-	var best string
-	bestScore := -1
-	for _, s := range strs {
-		score := antigravityPromptScore(s)
-		if score > bestScore {
-			best = s
-			bestScore = score
-		}
-	}
-	if bestScore <= 0 {
-		return ""
-	}
-	return best
-}
-
-func antigravityPromptScore(s string) int {
-	trimmed := strings.TrimSpace(s)
-	if trimmed == "" || isNoisyAntigravityStepString(trimmed) {
-		return -1
-	}
-	score := len(trimmed)
-	if strings.ContainsAny(trimmed, " \n\t") {
-		score += 50
-	}
-	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
-		score -= 100
-	}
-	if strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "file://") {
-		score -= 100
-	}
-	if !strings.ContainsAny(trimmed, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") {
-		score -= 100
-	}
-	return score
-}
-
-// earliestAntigravityTimestamp walks the field tree and returns
-// the earliest plausible google.protobuf.Timestamp value.
-// Plausible = seconds field in the year 2000..2100 range.
-func earliestAntigravityTimestamp(
-	fields []agProtoField,
-) time.Time {
-	var best time.Time
-	var walk func([]agProtoField)
-	walk = func(fs []agProtoField) {
-		for _, f := range fs {
-			if f.Nested != nil {
-				if sec, nanos, ok := agProtoTimestamp(f.Nested); ok {
-					if sec > 946_684_800 && sec < 4_102_444_800 {
-						t := time.Unix(sec, int64(nanos))
-						if best.IsZero() || t.Before(best) {
-							best = t
-						}
-					}
-				}
-				walk(f.Nested)
+// antigravityStepToolOutput returns what a tool returned: the generic step's
+// result text, or the step's error when it has no result.
+func antigravityStepToolOutput(fields []agProtoField) string {
+	if generic, ok := agProtoFind(fields, agStepGenericField); ok {
+		if result, ok := agProtoFind(generic.Nested, agGenericResultField); ok {
+			if text := antigravityToolOutputText(
+				agProtoNestedString(result, agGenericResultTextField),
+			); text != "" {
+				return text
 			}
 		}
 	}
-	walk(fields)
-	return best
+	if details, ok := agProtoFind(fields, agStepErrorField); ok {
+		return antigravityErrorText(details)
+	}
+	return ""
+}
+
+// antigravityErrorMessageText returns an error_message body's text.
+func antigravityErrorMessageText(errMsg agProtoField) string {
+	details, ok := agProtoFind(errMsg.Nested, agErrorMessageErrorField)
+	if !ok {
+		return ""
+	}
+	return antigravityErrorText(details)
+}
+
+// antigravityCheckpointText renders the captured requests and compaction summary.
+func antigravityCheckpointText(checkpoint agProtoField) string {
+	var requests []string
+	for _, f := range checkpoint.Nested {
+		if f.Number != agCheckpointCapturedUserRequestsField {
+			continue
+		}
+		if text := agProtoNestedString(f, agCapturedUserRequestTextField); text != "" {
+			requests = append(requests, text)
+		}
+	}
+	var parts []string
+	if len(requests) > 0 {
+		parts = append(parts, "User Requests: "+strings.Join(requests, ", "))
+	}
+	if summary := agProtoNestedString(checkpoint, agCheckpointSessionSummaryField); summary != "" {
+		parts = append(parts, summary)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "[Checkpoint]\n" + strings.Join(parts, "\n")
+}
+
+// antigravityErrorText returns a CortexErrorDetails message's text, preferring
+// the message written for the user.
+func antigravityErrorText(details agProtoField) string {
+	for _, field := range []int{
+		agErrorDetailsUserMessageField,
+		agErrorDetailsModelMessageField,
+		agErrorDetailsShortErrorField,
+	} {
+		if text := agProtoNestedString(details, field); text != "" {
+			return text
+		}
+	}
+	return ""
+}
+
+// agProtoNestedString returns the UTF-8 string at field number of a nested
+// message, or "" when it is absent. NUL runes are replaced, as in
+// agProtoCollectStrings, so stored text stays valid for PostgreSQL.
+func agProtoNestedString(msg agProtoField, number int) string {
+	field, ok := agProtoFind(msg.Nested, number)
+	if !ok {
+		return ""
+	}
+	s, ok := agProtoString(field)
+	if !ok {
+		return ""
+	}
+	return strings.ReplaceAll(s, "\x00", "\uFFFD")
+}
+
+// antigravityUserInputText prefixes the first text item with its slash commands.
+// Later items can contain harness metadata.
+func antigravityUserInputText(fields []agProtoField) string {
+	input, ok := agProtoFind(fields, agStepUserInputField)
+	if !ok {
+		return ""
+	}
+	var prefix strings.Builder
+	for _, item := range input.Nested {
+		if item.Number != agUserInputItemsField {
+			continue
+		}
+		if name := antigravitySlashCommandName(item); name != "" {
+			prefix.WriteString("/" + name)
+			continue
+		}
+		if text := agProtoNestedString(item, agTextOrScopeItemTextField); strings.TrimSpace(text) != "" {
+			return strings.TrimSpace(prefix.String() + text)
+		}
+	}
+	return ""
+}
+
+// antigravitySlashCommandName returns the slash command a TextOrScopeItem
+// names, or "".
+func antigravitySlashCommandName(item agProtoField) string {
+	scope, ok := agProtoFind(item.Nested, agTextOrScopeItemItemField)
+	if !ok {
+		return ""
+	}
+	slash, ok := agProtoFind(scope.Nested, agContextScopeItemSlashCommandField)
+	if !ok {
+		return ""
+	}
+	info, ok := agProtoFind(slash.Nested, agSlashCommandScopeItemInfoField)
+	if !ok {
+		return ""
+	}
+	return agProtoNestedString(info, agSlashCommandInfoNameField)
+}
+
+// antigravityStepCreatedAt returns metadata.created_at, or the zero time when
+// it is missing or outside the years 2000 to 2100, which a malformed payload
+// can produce.
+func antigravityStepCreatedAt(fields []agProtoField) time.Time {
+	metadata, ok := agProtoFind(fields, agStepMetadataField)
+	if !ok {
+		return time.Time{}
+	}
+	created, ok := agProtoFind(metadata.Nested, agStepMetadataCreatedAtField)
+	if !ok {
+		return time.Time{}
+	}
+	sec, nanos, ok := agProtoTimestamp(created.Nested)
+	if !ok || sec <= 946_684_800 || sec >= 4_102_444_800 {
+		return time.Time{}
+	}
+	return time.Unix(sec, int64(nanos))
 }
 
 // readAntigravityAnnotation parses last_user_view_time from a

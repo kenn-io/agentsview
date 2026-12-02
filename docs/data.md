@@ -188,11 +188,11 @@ the SQLite file are separate steps.
 
 | What you want                                | What to use                                                                                                                                       |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Keep images outside SQLite                   | Set `tool_result_images = "offload"` for future imports. Run `db migrate --images` for stored images. Back up `assets/` with the archive.         |
+| Keep images outside SQLite                   | Set `tool_result_images = "offload"` for future imports. Move stored images in Settings or with `db migrate --images`. Back up `assets/`.         |
 | Keep image descriptions without image access | Set `tool_result_images = "drop"` for future imports. Run `db strip --images` for stored results. Neither deletes asset files.                    |
 | Omit results from selected tool categories   | Set `result_content_blocked_categories`, then run `sync --full`. This needs the source files.                                                     |
 | Keep transcripts or reporting metadata only  | Set `archive_content`, restart the daemon, then run `sync --full`. The rebuild also applies the policy to copied sessions whose sources are gone. |
-| Reclaim SQLite free space after cleanup      | Run `db compact`. It preserves stored sessions and messages and does not change retention settings.                                               |
+| Reclaim SQLite free space after cleanup      | Use **Compact archive** in Settings or run `db compact`. It keeps stored sessions and messages and does not change retention settings.            |
 
 Change these settings in `config.toml`, or choose the image policy in **Settings
 \> Tool-result images**. Restart the daemon to apply a changed policy to new
@@ -244,7 +244,16 @@ daemon. Supported formats are PNG, JPEG, WebP, and GIF. Unsupported media and
 malformed data stay inline, and archives that omit tool content write no image
 assets.
 
-To move images already in the archive, use
+To move images already in the archive, choose **Move to files** in
+**Settings > Tool-result images**, preview the selection, then select
+**Move images**. This needs a local archive the window can write to and runs
+through the daemon without stopping it. Only PNG, JPEG, WebP, and GIF images
+move; inline images in other formats stay in their tool results. The daemon
+exposes preview and apply at `POST /api/v1/data/migrate-images/preview` and
+`POST /api/v1/data/migrate-images`, with the same localhost and selection rules
+as the removal routes.
+
+For headless use, run
 [`agentsview db migrate --images`](/docs/commands/#agentsview-db-migrate-images):
 
 1. Preview the migration first.
@@ -262,9 +271,10 @@ blocks use `image_ref` for the `asset://` reference.
 
 If an asset write fails during ingestion or copied-session resync, AgentsView
 keeps the original inline content. Restore access to the asset directory, then
-retry with `db migrate --images`. A failed database transaction can leave
-complete unreferenced assets on disk, and a retry reuses matching files. There
-is no automatic cleanup of unreferenced assets. Both CLI image commands report
+move the images again from Settings or with `db migrate --images`. A failed
+database transaction can leave complete unreferenced assets on disk, and a
+retry reuses matching files. There is no automatic cleanup of unreferenced
+assets. Both CLI image commands report
 sessions committed before a later failure.
 
 Back up `assets/` alongside the database. A separate local serving host needs
@@ -285,9 +295,11 @@ policy. Evicting a cache entry never changes the durable asset or its backup.
 ### Reclaim free space
 
 Image cleanup reports stored-content and decoded-image byte counts. Those are
-content measurements, not reclaimed disk space. Run
-[`agentsview db compact`](/docs/commands/#agentsview-db-compact) afterward to
-reclaim free SQLite pages and truncate the write-ahead log (WAL).
+content measurements, not reclaimed disk space. Afterward, select
+**Compact archive** in **Settings > Tool-result images** on a local archive
+the window can write to, or run
+[`agentsview db compact`](/docs/commands/#agentsview-db-compact) for headless
+use, to reclaim free SQLite pages and truncate the write-ahead log (WAL).
 
 Compaction reports database, WAL, SHM, free-page, staging, and reclaimed sizes
 separately. Do not add its reported savings to the content byte counts. If you

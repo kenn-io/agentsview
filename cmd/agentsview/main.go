@@ -1499,13 +1499,8 @@ func newForegroundCompactRunner(
 	return func(
 		ctx context.Context, options db.CompactOptions,
 	) (db.CompactResult, error) {
-		var result db.CompactResult
-		err := engine.TryRunExclusive(func() error {
-			var err error
-			result, err = database.Compact(ctx, options)
-			return err
-		})
-		return result, err
+		options.RunExclusive = engine.TryRunExclusive
+		return database.Compact(ctx, options)
 	}
 }
 
@@ -2003,6 +1998,14 @@ func adoptLocalInstallation(cfg config.Config) func(context.Context, *db.DB) err
 }
 
 func openReadOnlyDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
+	return openReadOnlyDBWithScopedUpgrade(ctx, cfg, false)
+}
+
+func openReadOnlyDBAllowScoped(ctx context.Context, cfg config.Config) (*db.DB, error) {
+	return openReadOnlyDBWithScopedUpgrade(ctx, cfg, true)
+}
+
+func openReadOnlyDBWithScopedUpgrade(ctx context.Context, cfg config.Config, allowScoped bool) (*db.DB, error) {
 	applyClassifierConfig(cfg)
 	database, err := db.OpenReadOnly(ctx, cfg.DBPath)
 	if err != nil {
@@ -2014,9 +2017,11 @@ func openReadOnlyDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
 		return nil, err
 	}
 	if database.NeedsResync() {
-		database.Close()
-		return nil, appendDaemonRestartUpgradeHint(
-			errors.New("opening read-only database: archive data needs resync"))
+		if !allowScoped || !database.ScopedUpgradeReadable() {
+			database.Close()
+			return nil, appendDaemonRestartUpgradeHint(
+				errors.New("opening read-only database: archive data needs resync"))
+		}
 	}
 	applyCustomPricing(database, cfg)
 	if err := applyCursorSecret(database, cfg); err != nil {

@@ -95,11 +95,16 @@ version, so ordinary sync reparses them and retries failures. Rows already below
 the archive version are retry markers and also stay stale. Sessions whose
 sources are gone keep their old parser version.
 
+During a scoped upgrade, a full sync refreshes recent affected sources first and
+notifies open views after each committed batch.
+
 The open also sets the `scoped_upgrade_pending` key in the `stats` table. While
-that key is set, startup runs its initial sync and read-only opens report that
-the archive needs a resync. A full, authoritative sync pass deletes the key,
-even when individual sources failed to parse. Incremental passes, aborted
-passes, and passes with provider failures or deferred sources leave it in place.
+that key is set, startup runs its initial sync and direct exports and offline
+reports can read saved rows and warn that those rows may be stale. Before
+handing a scoped upgrade to a worker, the daemon initializes a cold conversation
+export index so reads can use it during the pass. A full, authoritative sync
+pass deletes the key, even when individual sources failed to parse. Incremental passes, aborted passes, and passes with
+provider failures or deferred sources leave it in place.
 Writable servers keep serving saved rows while affected sources reparse and mark
 archive-data API responses with `X-Agentsview-Archive-Stale: true`. This header
 warns that some rows may be old; it does not set `archive_stale` or request a
@@ -294,8 +299,9 @@ neither.
 An archive is cold until its first conversation export: sync writes no message
 projection rows, and the first `export conversations changes` builds the index
 from stored messages in one writer transaction, through the daemon when one owns
-the archive. From then on the archive is active and message writes maintain the
-index in their own transactions. A rebuild copies the source's cold or active
+the archive. Before a scoped upgrade, the daemon also initializes a cold index
+before handing the archive to the worker. From then on the archive is active,
+and message writes maintain the index in their own transactions. A rebuild copies the source's cold or active
 state with the archive identity before any other copy, and copies between
 archives in different states fail. Session-level records (policy gaps, deletion,
 project changes) stay transactional in both states. Copied orphans and trash use

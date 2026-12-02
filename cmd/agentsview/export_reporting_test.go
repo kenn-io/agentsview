@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
@@ -284,17 +285,21 @@ func TestExportReportingRunsWhileWriteOwnerLockHeld(t *testing.T) {
 	dataDir := testDataDir(t)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	require.NoError(t, database.Close())
+	promoteScopedUpgradeForTest(t, filepath.Join(dataDir, "sessions.db"))
 	holdWriteOwnerLockForTest(t, dataDir)
 
-	stdout, stderr, err := executeExportSessionsCommand(
-		newExportReportingTestRoot(
-			time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC),
-		),
-		"export", "day", "2026-07-28",
-	)
-	require.NoError(t, err)
-	assert.NotEmpty(t, stdout)
-	assert.Empty(t, stderr)
+	for _, args := range [][]string{
+		{"export", "day", "2026-07-28"},
+		{"export", "range"},
+	} {
+		stdout, stderr, err := executeExportSessionsCommand(
+			newExportReportingTestRoot(time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)), args...,
+		)
+		require.NoError(t, err)
+		var output any
+		require.NoError(t, json.Unmarshal([]byte(stdout), &output))
+		assert.Equal(t, apiclient.ArchiveStaleWarning+"\n", stderr)
+	}
 }
 
 func TestExportReportingFallbackPricingOnUnseededArchive(t *testing.T) {

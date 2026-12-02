@@ -1450,6 +1450,9 @@ func (s openCodeFormatSourceSet) sqliteSourceRefFromMeta(
 		return SourceRef{}, false
 	}
 	ref := s.newSourceRef(root, path, "")
+	if !meta.WatermarkOnly {
+		ref.DiscoveryMTimeNS = meta.FileMtime
+	}
 	if src, ok := ref.Opaque.(openCodeFormatSource); ok {
 		src.MTimeNS = meta.FileMtime
 		src.CompositeMTime = meta.CompositeMtime

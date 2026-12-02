@@ -54,7 +54,7 @@ func newSessionExportCommand() *cobra.Command {
 			if cfg.ArchiveContent.UsageOnly() {
 				return errors.New("session export is unavailable with archive_content=usage")
 			}
-			d, err := openReadOnlyDB(cmd.Context(), cfg)
+			d, err := openReadOnlyDBAllowScoped(cmd.Context(), cfg)
 			if err != nil {
 				if errors.Is(err, os.ErrNotExist) {
 					return fmt.Errorf(

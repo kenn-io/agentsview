@@ -129,6 +129,10 @@ func (db *DB) EnsureConversationExportInitialized(ctx context.Context) (bool, er
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	if db.writerClosed.Load() {
+		active, err := db.ConversationExportActive(ctx)
+		if err != nil || active {
+			return false, err
+		}
 		return false, ErrWriterClosed
 	}
 	tx, err := db.getWriter().BeginTx(ctx, nil)
