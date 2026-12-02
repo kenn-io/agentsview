@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,9 @@ import (
 // The command boundary owns endpoint, filter and credential handoff. Lower-layer
 // report tests cover aggregation and formatting against seeded archives.
 func TestRemoteArchiveCommandsReadOnlyServer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("secret-file permission policy is not available on Windows")
+	}
 	localDir := t.TempDir()
 	isolateAgentHomes(t, localDir)
 	t.Setenv("HOME", localDir)
