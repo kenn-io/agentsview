@@ -305,7 +305,11 @@ func syncReportingArchive(ctx context.Context, cfg config.Config) error {
 	if rt.NoSync {
 		return nil
 	}
-	if _, err := runDaemonSync(ctx, transportFromRuntime(rt), cfg.AuthToken, false, false, nil); err != nil {
+	stats, err := runDaemonSync(ctx, transportFromRuntime(rt), cfg.AuthToken, false, false, nil)
+	if err == nil && stats.CachedFailures > 0 {
+		err = errors.New("some session sources could not be read")
+	}
+	if err != nil {
 		return cliUnavailableError(fmt.Errorf("local archive %s is not current: %w", cfg.DBPath, err), "retry the export shortly")
 	}
 	return nil

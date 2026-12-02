@@ -799,6 +799,7 @@ func TestFailureCacheMissingGrokSummary(t *testing.T) {
 	cached := run()
 	require.True(t, cached.ProcessingComplete())
 	require.Equal(t, 1, cached.Skipped)
+	require.Equal(t, 1, cached.CachedFailures)
 	require.NoError(t, os.WriteFile(path, []byte(`{"broken":?}`), 0o600))
 	recreated := run()
 	require.Equal(t, 1, recreated.Failed, "creating the summary must invalidate the missing-file entry")

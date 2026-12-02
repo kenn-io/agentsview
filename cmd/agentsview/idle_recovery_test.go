@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -195,6 +196,46 @@ func TestExportReportingIncompleteSync(t *testing.T) {
 			daemon.requireFullSyncs(t, 1)
 		})
 	}
+}
+
+func TestExportReportingCachedFailureKeepsArchiveStale(t *testing.T) {
+	dataDir := testDataDir(t)
+	t.Setenv(syncWorkerChildEnvVar, "1")
+	geminiRoot, piebaldRoot := t.TempDir(), t.TempDir()
+	cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), Host: "127.0.0.1", AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {geminiRoot}, parser.AgentPiebald: {piebaldRoot}}}
+	database, lock := openTestWriteDB(t, cfg)
+	engine := agentsync.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+	ingestion := newDaemonIngestion(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
+	t.Cleanup(ingestion.Stop)
+	pauseAfterStartup(t, ingestion)
+
+	path := filepath.Join(piebaldRoot, parser.PiebaldDBFilename)
+	source, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = source.ExecContext(t.Context(), `CREATE TABLE chats (id INTEGER PRIMARY KEY, created_at TEXT, updated_at TEXT, is_deleted INTEGER, message_count INTEGER);
+		INSERT INTO chats VALUES (1, '2026-08-09T10:00:00Z', '2026-08-09T10:01:00Z', 0, 1)`)
+	require.NoError(t, err)
+	require.NoError(t, source.Close())
+	writeReportingGeminiSession(t, geminiRoot, "first")
+	writeReportingGeminiSession(t, geminiRoot, "second")
+
+	runner := workerSyncRunner(t, cfg, engine, database, lock)
+	daemon := newReportingDaemon(t, cfg, database, engine, server.WithIngestionFreshness(ingestion), server.WithLocalSyncRunner(ingestion.foregroundSync(runner)))
+	require.NoError(t, daemon.publish())
+	for range 2 {
+		stdout, err := exportReportingHour(t.Context())
+		requireReportingArchiveNotCurrent(t, dataDir, stdout, err)
+	}
+	stats, err := runDaemonSync(t.Context(), transportFromRuntime(FindWritableDaemonRuntime(t.Context(), dataDir, cfg.AuthToken)), cfg.AuthToken, false, false, nil)
+	require.NoError(t, err)
+	assert.Zero(t, stats.Failed)
+	assert.Equal(t, 1, stats.CachedFailures)
+	require.NoError(t, os.Remove(path))
+	stdout, err := exportReportingHour(t.Context())
+	require.NoError(t, err)
+	requireReportingInputTokens(t, stdout, 1400)
 }
 
 func TestExportReportingStartingDaemon(t *testing.T) {

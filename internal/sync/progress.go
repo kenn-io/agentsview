@@ -71,6 +71,8 @@ type SyncStats struct {
 	Synced        int `json:"synced"`
 	Skipped       int `json:"skipped"`
 	Failed        int `json:"failed"`
+	// CachedFailures counts discovered sources skipped after an earlier parse failure.
+	CachedFailures int `json:"cached_failures,omitempty"`
 	// Deferred counts provider results retained for a later retry. It is
 	// run-local completion state, not a durable or API field.
 	Deferred       int      `json:"-"`
