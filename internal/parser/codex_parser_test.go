@@ -134,14 +134,14 @@ func TestParseCodexSession_GitBranchFromSessionMeta(t *testing.T) {
 }
 
 func TestParseCodexSession_GitBranchFollowsLatestCwd(t *testing.T) {
-	content := `{"payload":{"cwd":"/workspace/user-a/project-a","git":{"branch":"feat/123-rate-limit"},"id":"abc-123","originator":"user"},"timestamp":"2024-01-01T10:00:00Z","type":"session_meta"}
+	content := `{"payload":{"cwd":"/Users/alice/code/my-api","git":{"branch":"feat/123-rate-limit"},"id":"abc-123","originator":"user"},"timestamp":"2024-01-01T10:00:00Z","type":"session_meta"}
 {"payload":{"content":[{"text":"Add rate limiting","type":"input_text"}],"role":"user"},"timestamp":"2024-01-01T10:00:01Z","type":"response_item"}
-{"payload":{"cwd":"/workspace/user-a/scratch","id":"abc-123","originator":"user"},"timestamp":"2024-01-01T11:00:00Z","type":"session_meta"}
+{"payload":{"cwd":"/Users/alice/scratch","id":"abc-123","originator":"user"},"timestamp":"2024-01-01T11:00:00Z","type":"session_meta"}
 `
 	sess, _ := runCodexParserTest(t, "test.jsonl", content, false)
 
 	require.NotNil(t, sess)
-	assert.Equal(t, "/workspace/user-a/scratch", sess.Cwd)
+	assert.Equal(t, "/Users/alice/scratch", sess.Cwd)
 	assert.Empty(t, sess.GitBranch)
 }
 

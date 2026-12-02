@@ -26,12 +26,11 @@ Pass `--start-folders` to include `start_folder` for local Claude Code and Codex
 sessions when their first entry or accepted session metadata records a folder.
 Later working folder changes do not replace it. An absent field means the folder
 is unknown, the session originated elsewhere, the agent is unsupported, or the
-archive has no local installation ID yet. Older Claude Code and Codex rows
-gain this evidence when a writable sync reparses their available sources. Keep
-these paths on the computer; conversation exports do not include them. Repeat
-`--start-folders` on each page when resuming with a cursor.
-After a writable sync reparses older sessions, run
-`agentsview export sessions --all --start-folders` to collect their folders.
+archive has no local installation ID yet. Keep these paths on the computer;
+conversation exports do not include them. Repeat `--start-folders` on each page
+when resuming with a cursor. After a writable sync reparses older sessions from
+their available sources, run `agentsview export sessions --all --start-folders`
+to collect their folders.
 `--active-since` filters by session activity time, which the reparse does not
 change.
 

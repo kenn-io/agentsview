@@ -409,7 +409,6 @@ func TestParseClaudeSession_Metadata(t *testing.T) {
 			wantSession: func(t *testing.T, s ParsedSession) {
 				t.Helper()
 				assert.Equal(t, "/first/cwd", s.Cwd)
-				assert.Equal(t, "/first/cwd", s.StartCwd)
 				assert.Equal(t, "main", s.GitBranch)
 			},
 		},

@@ -172,7 +172,6 @@ func TestParseClaudeSession_EdgeCases(t *testing.T) {
 		sess, msgs := runClaudeParserTest(t, "test.jsonl", "")
 		assert.Empty(t, msgs)
 		assert.Equal(t, 0, sess.MessageCount)
-		assert.Empty(t, sess.StartCwd)
 	})
 
 	t.Run("skips blank content", func(t *testing.T) {

@@ -880,7 +880,6 @@ func TestUpgradeExportSchemaInPlaceOnlyAddsExportIdentitySchema(t *testing.T) {
 			user_message_count = 1,
 			is_automated = 1
 		WHERE id = 'schema-only';
-		PRAGMA user_version=197;
 		ALTER TABLE sessions DROP COLUMN start_cwd;
 		DELETE FROM archive_metadata;
 		ALTER TABLE project_identity_observations DROP COLUMN checkout_state;
