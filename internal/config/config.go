@@ -2598,7 +2598,7 @@ func (c *Config) SavedAgentDirs(agent parser.AgentType) []string {
 // NormalizeAgentDirs validates editable roots while retaining their spelling,
 // except that an S3 scheme is lowercased to the form discovery recognizes.
 func (c *Config) NormalizeAgentDirs(values map[string][]string) (map[parser.AgentType][]string, error) {
-	return c.normalizeAgentDirs(values, false)
+	return c.normalizeAgentDirs(values)
 }
 
 // canonicalS3Scheme lowercases an S3 root's scheme, leaving the bucket and
@@ -2610,9 +2610,8 @@ func canonicalS3Scheme(dir string) string {
 	return dir
 }
 
-// normalizeAgentDirs validates roots. A restore re-saves roots that were
-// already in effect, so it keeps a hand-edited relative path.
-func (c *Config) normalizeAgentDirs(values map[string][]string, restore bool) (map[parser.AgentType][]string, error) {
+// normalizeAgentDirs validates roots.
+func (c *Config) normalizeAgentDirs(values map[string][]string) (map[parser.AgentType][]string, error) {
 	out := make(map[parser.AgentType][]string, len(values))
 	for name, dirs := range values {
 		agent := parser.AgentType(strings.ToLower(strings.TrimSpace(name)))
@@ -2637,15 +2636,12 @@ func (c *Config) normalizeAgentDirs(values map[string][]string, restore bool) (m
 				continue
 			}
 			if containsSessionRoot(cleaned, dir) {
-				if restore {
-					continue
-				}
 				return nil, fmt.Errorf("scan_dirs: folder %q is already listed", dir)
 			}
 			if _, _, err := normalizeRuntimeSessionRoot(agent, dir); err != nil {
 				return nil, fmt.Errorf("scan_dirs: %s: %w", agent, err)
 			}
-			if !restore && strings.HasPrefix(dir, "s3://") {
+			if strings.HasPrefix(dir, "s3://") {
 				bucket, _, _ := strings.Cut(strings.TrimPrefix(dir, "s3://"), "/")
 				u, err := url.Parse("s3://" + bucket)
 				if err != nil || u.Host == "" {
@@ -2655,7 +2651,7 @@ func (c *Config) normalizeAgentDirs(values map[string][]string, restore bool) (m
 					return nil, fmt.Errorf("scan_dirs: S3 root %q cannot contain a query or fragment", dir)
 				}
 			}
-			if !filepath.IsAbs(dir) && !strings.HasPrefix(dir, "~/") && !strings.HasPrefix(dir, "s3://") && !restore && !slices.Contains(c.fileAgentDirs[agent], dir) {
+			if !filepath.IsAbs(dir) && !strings.HasPrefix(dir, "~/") && !strings.HasPrefix(dir, "s3://") && !slices.Contains(c.fileAgentDirs[agent], dir) {
 				return nil, fmt.Errorf("scan_dirs: %q: use an absolute path or a path starting with ~/", dir)
 			}
 			cleaned = append(cleaned, dir)
@@ -4451,12 +4447,16 @@ func (c *Config) agentDirsFromPatch(patch map[string]any) (map[parser.AgentType]
 	if !ok {
 		return nil, fmt.Errorf("%s must use typed session provider values", key)
 	}
+	delete(patch, key)
+	if key == "restore_agent_dirs" {
+		// Restore saved values even when their paths are no longer accessible.
+		return dirs, nil
+	}
 	raw := make(map[string][]string, len(dirs))
 	for agent, list := range dirs {
 		raw[string(agent)] = list
 	}
-	delete(patch, key)
-	return c.normalizeAgentDirs(raw, key == "restore_agent_dirs")
+	return c.normalizeAgentDirs(raw)
 }
 
 // EnsureAuthToken generates and persists an auth token if one does

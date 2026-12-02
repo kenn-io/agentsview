@@ -278,3 +278,25 @@ func TestScanDirsPreservesSourcesAndEnvOverride(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"relative-old"}, cfg.SavedAgentDirs(parser.AgentClaude))
 }
+
+func TestRestoreScanDirsWithInaccessibleAncestor(t *testing.T) {
+	skipIfNotUnix(t)
+	setupTestEnv(t)
+	t.Setenv("GEMINI_DIR", "")
+	ancestor := t.TempDir()
+	oldRoot := filepath.Join(ancestor, "sessions")
+	require.NoError(t, os.Mkdir(oldRoot, 0o700))
+	cfg, err := LoadMinimal()
+	require.NoError(t, err)
+	require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": map[parser.AgentType][]string{parser.AgentGemini: {oldRoot}}}))
+	previous := cfg.SavedAgentDirs(parser.AgentGemini)
+	require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": map[parser.AgentType][]string{parser.AgentGemini: {t.TempDir()}}}))
+	require.NoError(t, os.Chmod(ancestor, 0o000))
+	t.Cleanup(func() { assert.NoError(t, os.Chmod(ancestor, 0o700)) })
+	require.NoError(t, cfg.SaveSettings(map[string]any{"restore_agent_dirs": map[parser.AgentType][]string{parser.AgentGemini: previous}}))
+	assert.Equal(t, previous, cfg.SavedAgentDirs(parser.AgentGemini))
+	require.NoError(t, os.Chmod(ancestor, 0o700))
+	loaded, err := LoadMinimal()
+	require.NoError(t, err)
+	assert.Equal(t, previous, loaded.SavedAgentDirs(parser.AgentGemini))
+}
