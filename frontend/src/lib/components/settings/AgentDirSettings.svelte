@@ -218,6 +218,7 @@
             {#if provider.scan_dirs_state === "saved"}
               <Button
                 size="sm"
+                surface="soft"
                 disabled={busy()}
                 onclick={() => void saveScanDirs(provider.id, null)}
               >
@@ -433,7 +434,7 @@
   .provider-scan {
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
+    gap: var(--space-2);
     min-width: 0;
   }
 
@@ -520,6 +521,7 @@
     justify-content: space-between;
     gap: var(--space-2);
     min-width: 0;
+    max-width: 420px;
   }
 
   .provider-home > .provider-path {
@@ -558,6 +560,10 @@
   .provider-home-add > :global(.kit-text-input) {
     flex: 1 1 180px;
     min-width: 0;
+  }
+
+  .provider-home-add > :global(.kit-button) {
+    min-width: 90px;
   }
 
   .provider-homes-hint,
