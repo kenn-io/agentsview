@@ -1668,6 +1668,69 @@ func TestCursorSyncImportsBillingWhileRebuildPending(t *testing.T) {
 	assert.Empty(t, stamp)
 }
 
+func TestCursorSyncLaterRefreshWinsAfterClockSetBack(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	dataDir := cursorUsageTestDataDir(t)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+	event := db.CursorUsageEvent{OccurredAt: "2026-07-28T10:03:00Z", Model: "model-a", OutputTokens: 7}
+	require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{event}))
+	hour := time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)
+	require.NoError(t, database.RecordCursorAccountPoll(t.Context(), map[string][]string{"12": {db.CursorUsageEventDedupKey(event)}}, time.Now().Add(24*time.Hour), []db.CursorAccountHour{{UserID: "12", Start: hour}}))
+	require.NoError(t, database.Close())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/teams/daily-usage-data" {
+			_, _ = w.Write([]byte(`{"data":[{"userId":34}],"pagination":{"hasNextPage":false}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"totalUsageEventsCount":1,"usageEvents":[{"timestamp":"2026-07-28T10:03:00Z","model":"model-a","tokenUsage":{"outputTokens":7}}]}`))
+	}))
+	defer server.Close()
+	require.NoError(t, syncCursorUsage(t, server.URL, "--since", "2026-07-28", "--until", "2026-07-28"))
+	database = dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+	var account string
+	require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT account_user_id FROM cursor_usage_events WHERE model='model-a'`).Scan(&account))
+	assert.Equal(t, "34", account)
+	require.NoError(t, database.Close())
+	for _, version := range []string{"6", "7"} {
+		t.Run(version, func(t *testing.T) {
+			out, _, err := executeExportSessionsCommand(newExportReportingTestRoot(time.Now()), "export", "hour", "--schema-version", version, "--by-machine", "2026-07-28-10")
+			require.NoError(t, err)
+			var report struct {
+				Machines map[string]struct {
+					PolledAt string `json:"polled_at"`
+				} `json:"machines"`
+				CursorEvents []export.ReportingCursorEvent `json:"cursor_events"`
+				CursorPolls  []export.ReportingCursorPoll  `json:"cursor_polls"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(out), &report))
+			if version == "6" {
+				require.Contains(t, report.Machines, "cursor-account:34")
+			}
+			for _, machine := range report.Machines {
+				if machine.PolledAt != "" {
+					stamp, err := time.Parse(time.RFC3339Nano, machine.PolledAt)
+					require.NoError(t, err)
+					assert.False(t, stamp.After(time.Now()))
+				}
+			}
+			if version == "7" {
+				require.Len(t, report.CursorEvents, 1)
+				assert.Equal(t, "34", report.CursorEvents[0].Account)
+				require.NotEmpty(t, report.CursorPolls)
+				stamps := []string{report.CursorEvents[0].PolledAt}
+				for _, poll := range report.CursorPolls {
+					stamps = append(stamps, poll.PolledAt)
+				}
+				for _, stamp := range stamps {
+					polledAt, err := time.Parse(time.RFC3339Nano, stamp)
+					require.NoError(t, err)
+					assert.False(t, polledAt.After(time.Now()))
+				}
+			}
+		})
+	}
+}
+
 func TestCursorSyncMatchesMembers(t *testing.T) {
 	t.Setenv("TZ", "UTC")
 	for _, tc := range []struct {
