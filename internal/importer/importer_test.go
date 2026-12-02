@@ -2108,6 +2108,13 @@ func TestImportClaudeAIFailedMessageWrite(t *testing.T) {
 			require.NoError(t, err)
 			messages, err := d.GetAllMessages(ctx, id)
 			require.NoError(t, err)
+			if tc.existing {
+				require.NotEmpty(t, messages)
+				_, err = d.PinMessage(ctx, id, messages[0].ID, nil)
+				require.NoError(t, err)
+			}
+			pins, err := d.GetPinnedMessageIDs(ctx, id)
+			require.NoError(t, err)
 			failMessageWrites(t, d)
 			indexing := 0
 			stats, err := ImportClaudeAI(ctx, d, strings.NewReader(tc.input), &ImportCallbacks{OnIndexing: func() { indexing++ }})
@@ -2122,6 +2129,9 @@ func TestImportClaudeAIFailedMessageWrite(t *testing.T) {
 			afterMessages, err := d.GetAllMessages(ctx, id)
 			require.NoError(t, err)
 			assert.Equal(t, messages, afterMessages)
+			afterPins, err := d.GetPinnedMessageIDs(ctx, id)
+			require.NoError(t, err)
+			assert.Equal(t, pins, afterPins)
 		})
 	}
 }
