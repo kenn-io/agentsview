@@ -24,7 +24,6 @@ func TestClockBackTriggerFires(t *testing.T) {
 		{"rename", func() { name := "renamed"; require.NoError(t, d.RenameSession(ctx, "one", &name)) }},
 		{"label", func() { _, err := d.SetSessionLabels(ctx, "one", []string{"label"}); require.NoError(t, err) }},
 		{"external parent", func() { _, err := d.SetSessionExternalParent(ctx, "one", "parent"); require.NoError(t, err) }},
-		{"unchanged upsert", func() { insertSession(t, d, "one", "project") }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -45,6 +44,36 @@ func TestClockBackTriggerFires(t *testing.T) {
 			assert.Equal(t, "1", token)
 		})
 	}
+}
+
+func TestClockBackUnchangedUpsert(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "one", "project")
+	_, err := d.getWriter().Exec(ctx, `INSERT INTO archive_metadata(key,value) VALUES ('mirror_clock_high_water', '9999-01-01T00:00:00.000Z')`)
+	require.NoError(t, err)
+	before, err := d.MirrorClockBackGeneration(ctx)
+	require.NoError(t, err)
+	insertSession(t, d, "one", "project")
+	after, err := d.MirrorClockBackGeneration(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+}
+
+func TestClockBackChangedSessionKeepsEqualMarker(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "one", "project")
+	_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET file_mtime = 4102444800000000000 WHERE id = 'one'`)
+	require.NoError(t, err)
+	_, err = d.getWriter().Exec(ctx, `INSERT INTO archive_metadata(key,value) VALUES ('mirror_clock_high_water', '9999-01-01T00:00:00.000Z')`)
+	require.NoError(t, err)
+	before, err := d.MirrorClockBackGeneration(ctx)
+	require.NoError(t, err)
+	insertSession(t, d, "one", "project", func(s *Session) { s.MessageCount = 2; s.FileMtime = new(int64(4102444800000000000)) })
+	after, err := d.MirrorClockBackGeneration(ctx)
+	require.NoError(t, err)
+	assert.NotEqual(t, before, after)
 }
 
 func TestClockBackQuietOnNormalClock(t *testing.T) {

@@ -1688,6 +1688,31 @@ const upsertSessionBaseSQL = insertSessionSQL + `
 const upsertSessionSQL = upsertSessionBaseSQL + `,
 			source_missing_at = NULL`
 
+// Keep this list in step with upsertSessionBaseSQL. A redundant update fires
+// the mirror clock trigger even when a scan found no session changes.
+var upsertSessionChangedSQL = func() string {
+	columns := []string{
+		"project", "machine", "agent", "agent_label", "entrypoint", "session_kind", "first_message", "session_name",
+		"started_at", "ended_at", "message_count", "user_message_count", "parent_session_id", "parser_parent_session_id",
+		"relationship_type", "parser_relationship_type", "relationship_inferred", "total_output_tokens", "peak_context_tokens",
+		"has_total_output_tokens", "has_peak_context_tokens", "is_automated", "termination_status", "cwd", "git_branch",
+		"source_session_id", "source_version", "group_key", "transcript_fidelity", "parser_malformed_lines", "is_truncated",
+		"file_path", "file_size", "file_mtime", "next_ordinal", "last_entry_uuid", "file_inode", "file_device", "file_hash", "structured_pr_links",
+	}
+	changes := make([]string, len(columns))
+	for i, column := range columns {
+		changes[i] = "sessions." + column + " IS NOT excluded." + column
+	}
+	return " WHERE " + strings.Join(changes, " OR ") + `
+		OR sessions.claude_linear_parse IS NOT COALESCE(excluded.claude_linear_parse, sessions.claude_linear_parse)
+		OR sessions.sync_marker IS NOT MAX(
+			COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', sessions.created_at), ''),
+			COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', sessions.local_modified_at), ''),
+			COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', excluded.ended_at), ''),
+			COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', excluded.started_at), ''),
+			COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', excluded.file_mtime / 1000000000.0, 'unixepoch'), ''))`
+}()
+
 func sessionIsAutomated(s Session) bool {
 	return s.IsAutomated ||
 		IsAutomatedSessionMetadata(s.SessionKind, s.Entrypoint) ||
@@ -2001,6 +2026,10 @@ func upsertSessionExec(
 	query := upsertSessionBaseSQL
 	if reviveSourceMissing {
 		query = upsertSessionSQL
+	}
+	query += upsertSessionChangedSQL
+	if reviveSourceMissing {
+		query += " OR sessions.source_missing_at IS NOT NULL"
 	}
 	_, err = exec(ctx,
 		query,

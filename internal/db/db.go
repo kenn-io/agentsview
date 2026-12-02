@@ -4289,8 +4289,7 @@ DROP TRIGGER IF EXISTS trg_sessions_clock_back;
 CREATE TRIGGER trg_sessions_clock_back AFTER UPDATE OF sync_marker ON sessions
 WHEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') < (SELECT value FROM archive_metadata WHERE key = 'mirror_clock_high_water')
 BEGIN
-    INSERT INTO archive_metadata(key, value) VALUES ('mirror_clock_back_generation', '1')
-    ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1;
+    {{clock_counter}}
     INSERT INTO archive_metadata(key, value) VALUES ('mirror_clock_high_water', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     ON CONFLICT(key) DO UPDATE SET value = excluded.value;
 END;
@@ -4375,7 +4374,8 @@ func installSyncMarkerSchemaLocked(ctx context.Context, w *writerHandle) error {
 		return fmt.Errorf("beginning sync_marker schema transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, syncMarkerSchemaSQL); err != nil {
+	schema := strings.ReplaceAll(syncMarkerSchemaSQL, "{{clock_counter}}", strings.ReplaceAll(counterTemplate, "{{counter}}", "mirror_clock_back_generation"))
+	if _, err := tx.ExecContext(ctx, schema); err != nil {
 		return fmt.Errorf("creating sync_marker index and triggers: %w", err)
 	}
 	// Install column-dependent triggers after migrations in the same transaction.

@@ -3778,6 +3778,30 @@ func TestPushKeepsExternalParentFromPreparation(t *testing.T) {
 	assert.Empty(t, parent)
 }
 
+func TestUnchangedUpsertAfterClockBackStaysIncremental(t *testing.T) {
+	t.Parallel()
+	syncer, local, _, ctx := newSessionProvenancePushSync(t, pgPushTestSchema)
+	seedProvenanceSession(t, local, "session", "workstation", "project", "")
+	_, err := syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	before, err := local.GetSessionFull(ctx, "session")
+	require.NoError(t, err)
+	future := time.Now().UTC().Add(24 * time.Hour).Format("2006-01-02T15:04:05.000Z")
+	require.NoError(t, local.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE archive_metadata SET value = ? WHERE key = 'mirror_clock_high_water'`, future)
+		return err
+	}))
+	require.NoError(t, syncer.effectiveSyncState().SetSyncState(ctx, "last_push_at", future))
+	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "session", Project: "project", Machine: "workstation", Agent: "claude", MessageCount: 1, CreatedAt: "2026-01-01T00:00:00Z"}))
+	after, err := local.GetSessionFull(ctx, "session")
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+	result, err := syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.False(t, result.Full)
+	assert.Zero(t, result.SessionsPushed)
+}
+
 func TestPushAfterClockBack(t *testing.T) {
 	t.Parallel()
 	first, local, firstPG, ctx := newSessionProvenancePushSync(t, pgPushTestSchema)
@@ -3889,21 +3913,12 @@ func TestRepeatedClockRollbackGeneration(t *testing.T) {
 	_, err := syncer.Push(ctx, false, nil)
 	require.NoError(t, err)
 	future := time.Now().UTC().Add(24 * time.Hour).Format("2006-01-02T15:04:05.000Z")
-	var token string
-	for i, name := range []string{"first", "second"} {
+	for _, name := range []string{"first", "second"} {
 		require.NoError(t, local.Update(ctx, func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `UPDATE archive_metadata SET value = ? WHERE key = 'mirror_clock_high_water'`, future)
 			return err
 		}))
 		require.NoError(t, local.RenameSession(ctx, "session", &name))
-		// Reproduce the old timestamp marker colliding on the second correction.
-		require.NoError(t, local.Update(ctx, func(tx *sql.Tx) error {
-			if i == 0 {
-				return tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM archive_metadata WHERE key='mirror_clock_back_at'), '')`).Scan(&token)
-			}
-			_, err := tx.ExecContext(ctx, `UPDATE archive_metadata SET value=? WHERE key='mirror_clock_back_at'`, token)
-			return err
-		}))
 		require.NoError(t, syncer.effectiveSyncState().SetSyncState(ctx, "last_push_at", future))
 		result, err := syncer.Push(ctx, false, nil)
 		require.NoError(t, err)

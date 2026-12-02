@@ -450,7 +450,6 @@ func (s *Sync) pushWithOptions(
 			pushed[s.archiveKey(storedCountRepairKeyBase)] = ""
 		}
 		if full {
-			pushed[s.archiveKey(clockBackSeenKeyBase)] = clockBack
 			pushed[s.archiveKey(launcherRowsReadyKeyBase)] = cutoff
 			pushed[s.archiveKey(messageDialogueReadyKeyBase)] = cutoff
 			pushed[s.archiveKey(commitLinksReadyKeyBase)] = cutoff
@@ -458,6 +457,16 @@ func (s *Sync) pushWithOptions(
 		}
 		if err := writeMetadata(ctx, conn, pushed); err != nil {
 			return result, err
+		}
+		if full {
+			key := s.archiveKey(clockBackSeenKeyBase)
+			var previous uint64
+			if err := conn.QueryRowContext(ctx, `SELECT max(push_version) FROM sync_metadata WHERE key = ? SETTINGS final = 0`, key).Scan(&previous); err != nil {
+				return result, fmt.Errorf("reading clock rollback metadata version: %w", err)
+			}
+			if err := writeMetadataVersion(ctx, conn, map[string]string{key: clockBack}, max(newPushVersion(), previous+1)); err != nil {
+				return result, err
+			}
 		}
 		// Reads prepare the rows of the sessions pushed since the last
 		// refresh themselves, so refresh prepared usage now once that
