@@ -210,41 +210,48 @@ func TestExportReportingCachedFailureKeepsArchiveStale(t *testing.T) {
 	engine := agentsync.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
 	t.Cleanup(engine.Close)
 	engine.SyncAll(t.Context(), nil)
-	ingestion := newDaemonIngestion(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
-	t.Cleanup(ingestion.Stop)
-	pauseAfterStartup(t, ingestion)
-
 	source, err := sql.Open("sqlite3", filepath.Join(piebaldRoot, parser.PiebaldDBFilename))
 	require.NoError(t, err)
 	_, err = source.ExecContext(t.Context(), `CREATE TABLE chats (id INTEGER PRIMARY KEY, created_at TEXT, updated_at TEXT, is_deleted INTEGER, message_count INTEGER);
 		INSERT INTO chats VALUES (1, '2026-08-09T10:00:00Z', '2026-08-09T10:01:00Z', 0, 1)`)
 	require.NoError(t, err)
 	require.NoError(t, source.Close())
-	stats := make(chan agentsync.SyncStats, 2)
 	worker := workerSyncRunner(t, cfg, engine, database, lock)
-	runner := func(ctx context.Context, progress func(agentsync.Progress)) (agentsync.SyncStats, error) {
-		result, err := worker(ctx, progress)
-		stats <- result
-		return result, err
+	type workerOutcome struct {
+		stats agentsync.SyncStats
+		err   error
 	}
-	daemon := newReportingDaemon(t, cfg, database, engine, server.WithIngestionFreshness(ingestion), server.WithLocalSyncRunner(ingestion.foregroundSync(runner)))
+	results := make(chan workerOutcome, 1)
+	runner := func(context.Context, func(agentsync.Progress)) (agentsync.SyncStats, error) {
+		result := <-results
+		return result.stats, result.err
+	}
+	daemon := newReportingDaemon(t, cfg, database, engine, server.WithLocalSyncRunner(runner))
 	require.NoError(t, daemon.publish())
+	first, err := worker(t.Context(), nil)
+	require.Error(t, err)
+	results <- workerOutcome{first, err}
 	stdout, err := exportReportingHour(t.Context())
 	requireReportingArchiveNotCurrent(t, dataDir, stdout, err)
-	stdout, err = exportReportingHour(t.Context())
-	require.Len(t, stats, 2)
-	<-stats
-	second := <-stats
+	second, err := worker(t.Context(), nil)
+	require.NoError(t, err)
 	assert.True(t, second.ProcessingComplete(), "the second pass skips the cached failure")
-	daemon.requireFullSyncs(t, 2)
+	assert.Positive(t, second.CachedFailures)
+	results <- workerOutcome{stats: second}
+	stdout, err = exportReportingHour(t.Context())
 	requireReportingArchiveNotCurrent(t, dataDir, stdout, err)
 	for _, id := range []string{"one", "two", "three"} {
 		writeReportingGeminiSession(t, geminiRoot, id)
 	}
 	require.NoError(t, os.Remove(filepath.Join(piebaldRoot, parser.PiebaldDBFilename)))
+	third, err := worker(t.Context(), nil)
+	require.NoError(t, err)
+	assert.Zero(t, third.CachedFailures)
+	results <- workerOutcome{stats: third}
 	stdout, err = exportReportingHour(t.Context())
 	require.NoError(t, err)
 	requireReportingInputTokens(t, stdout, 2100)
+	daemon.requireFullSyncs(t, 3)
 }
 
 func TestExportReportingWaitsForStartingDaemon(t *testing.T) {
