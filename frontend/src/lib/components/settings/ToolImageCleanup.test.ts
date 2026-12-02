@@ -532,7 +532,7 @@ describe("ToolImageCleanup", () => {
     vi.useRealTimers();
   });
 
-  it.each([[3 * 1024 * 1024, "Reclaimed 3 MB."], [0, "No space to reclaim."]] as const)("Compact reports reclaimed bytes: %s", async (bytes, message) => {
+  it.each([[3 * 1024 * 1024, "Reclaimed 3 MB of archive space."], [1, "Reclaimed 1 byte of archive space."], [2, "Reclaimed 2 bytes of archive space."], [0, "No archive space to reclaim."]] as const)("Compact reports reclaimed bytes: %s", async (bytes, message) => {
     vi.useFakeTimers();
     let resolveCompact: ((value: unknown) => void) | undefined;
     dataService.postApiV1DataCompact.mockReturnValue(
@@ -596,7 +596,7 @@ describe("ToolImageCleanup", () => {
     await settle();
     expect(document.body.querySelector("[role=alert]")).toBeNull();
     expect(document.body.querySelector("[role=status]")?.textContent?.trim()).toBe(
-      "Reclaimed 2 kB.",
+      "Reclaimed 2 kB of archive space.",
     );
     expect(dataService.postApiV1DataCompact).toHaveBeenCalledTimes(3);
 
@@ -615,7 +615,7 @@ describe("ToolImageCleanup", () => {
     findButton("Compact archive")!.click();
     await settle();
     expect(document.body.querySelector("[role=status]")?.textContent?.trim()).toBe(
-      "Reclaimed 80 MB.",
+      "Reclaimed 80 MB of archive space.",
     );
 
     // A new rewrite makes the old reclaimed size stale.

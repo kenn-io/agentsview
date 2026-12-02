@@ -66,7 +66,7 @@
         return new Intl.NumberFormat(getLocale(), {
           style: "unit",
           unit: units[i]!,
-          unitDisplay: "short",
+          unitDisplay: threshold === 1 ? "long" : "short",
           maximumFractionDigits: 1,
         }).format(value / threshold);
       }
@@ -74,7 +74,7 @@
     return new Intl.NumberFormat(getLocale(), {
       style: "unit",
       unit: "byte",
-      unitDisplay: "short",
+      unitDisplay: "long",
       maximumFractionDigits: 0,
     }).format(0);
   }
@@ -381,7 +381,7 @@
   {/if}
 
   {#if phase === "applied" && applied !== null}
-    <div class="applied-summary">
+    <div class="applied-summary control-offset">
       <p class="applied-text">
         {#if applied.mode === "move"}
           {m.settings_image_cleanup_moved({
