@@ -1,13 +1,19 @@
 package db
 
 import (
+	"context"
 	"crypto/sha256"
+	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"fmt"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
@@ -66,6 +72,60 @@ func TestReportingDigestMatchesPerDateExport(t *testing.T) {
 			}
 		})
 	}
+}
+
+type reportingPricingConnector struct {
+	base  driver.Driver
+	dsn   string
+	reads atomic.Int64
+}
+
+func (c *reportingPricingConnector) Driver() driver.Driver { return c.base }
+
+func (c *reportingPricingConnector) Connect(_ context.Context) (driver.Conn, error) {
+	conn, err := c.base.Open(c.dsn)
+	if err != nil {
+		return nil, err
+	}
+	return &reportingPricingConn{SQLiteConn: conn.(*sqlite3.SQLiteConn), recorder: c}, nil
+}
+
+type reportingPricingConn struct {
+	*sqlite3.SQLiteConn
+	recorder *reportingPricingConnector
+}
+
+func (c *reportingPricingConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	if strings.Contains(query, "FROM model_pricing p") {
+		c.recorder.reads.Add(1)
+	}
+	return c.SQLiteConn.QueryContext(ctx, query, args)
+}
+
+func TestReportingFullHistoryCandidatesSkipPricingReload(t *testing.T) {
+	d := testDB(t)
+	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	insertSession(t, d, "reported", "project-a", func(s *Session) {
+		s.Agent = "copilot"
+		s.StartedAt = Ptr(start.Format(time.RFC3339))
+	})
+	cost := money.MustParseDollars("1")
+	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "reported", []UsageEvent{
+		{Source: "usage-record", Model: "model-a", InputTokens: 10, OccurredAt: start.Add(time.Hour).Format(time.RFC3339), DedupKey: "in-range"},
+		{Source: "shutdown", Model: "copilot", Cost: &cost, CostSource: CopilotReportedCostSource, OccurredAt: start.AddDate(0, 0, 30).Format(time.RFC3339), DedupKey: "total"},
+	}))
+	original := d.rawReader()
+	recorder := &reportingPricingConnector{base: original.Driver(), dsn: makeDSN(d.Path(), true)}
+	reader := sql.OpenDB(recorder)
+	d.reader.Store(reader)
+	t.Cleanup(func() {
+		d.reader.Store(original)
+		require.NoError(t, reader.Close())
+	})
+	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: start, Now: start.AddDate(0, 0, 31)})
+	require.NoError(t, err)
+	assert.Equal(t, money.MustParseDollars("0.50"), day.Hours[1].Usage.Totals.Cost)
+	assert.EqualValues(t, 1, recorder.reads.Load(), "export should load pricing once")
 }
 
 func TestReportingDigestUsesOneReadSnapshot(t *testing.T) {
