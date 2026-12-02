@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -434,6 +435,7 @@ type PreparedRemote struct {
 	applyRemoteSkippedChanges func(context.Context, string, []string, map[string]int64) error
 	commitReady               bool
 	committed                 bool
+	success                   bool
 }
 
 type preparedMirrorImport struct {
@@ -591,25 +593,30 @@ func (p *PreparedRemote) ImportActive(ctx context.Context) (SyncStats, error) {
 	if p == nil || p.closing || p.closed {
 		return SyncStats{}, errors.New("prepared remote source is closed")
 	}
+	p.success = false
 	if p.mirrorImport == nil {
 		if p.legacy {
 			stats, err := p.sync.importRoot(ctx, p.targets, p.root)
-			p.sync.recordOutcome(ctx, err)
+			if err != nil {
+				p.sync.recordOutcome(ctx, err)
+			} else {
+				p.success = true
+			}
 			return stats, err
 		}
-		p.sync.recordOutcome(ctx, nil)
+		p.success = true
 		return SyncStats{}, nil
 	}
 	stats, err := p.mirrorImport.pending.Execute(ctx)
 	p.mirrorImport.outcome = stats.JournalOutcome
 	if err != nil || !stats.ProcessingComplete() {
-		p.reportDeltaImport(stats)
+		p.reportDeltaImport(stats, err)
 		return stats, err
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		stats.JournalOutcome = JournalCancelled
 		p.mirrorImport.outcome = stats.JournalOutcome
-		p.reportDeltaImport(stats)
+		p.reportDeltaImport(stats, ctxErr)
 		return stats, ctxErr
 	}
 	retireStart := time.Now()
@@ -620,28 +627,40 @@ func (p *PreparedRemote) ImportActive(ctx context.Context) (SyncStats, error) {
 		stats.RetirementDuration = time.Since(retireStart)
 		stats.JournalOutcome = JournalRetirementFailed
 		p.mirrorImport.outcome = stats.JournalOutcome
-		p.reportDeltaImport(stats)
+		p.reportDeltaImport(stats, err)
 		return stats, fmt.Errorf("retire mirror change journal: %w", err)
 	}
 	stats.RetirementDuration = time.Since(retireStart)
 	stats.JournalOutcome = JournalRetired
 	p.mirrorImport.outcome = stats.JournalOutcome
-	p.reportDeltaImport(stats)
+	p.reportDeltaImport(stats, nil)
 	return stats, nil
 }
 
-type incompleteImportError struct{ outcome JournalOutcome }
+type incompleteImportError struct {
+	outcome JournalOutcome
+	cause   error
+}
 
-func (e incompleteImportError) Error() string          { return "import incomplete: " + string(e.outcome) }
+func (e incompleteImportError) Error() string {
+	message := "import incomplete: " + string(e.outcome)
+	var errno syscall.Errno
+	if errors.Is(e.cause, os.ErrPermission) {
+		message += ": permission denied"
+	} else if errors.As(e.cause, &errno) {
+		message += ": " + errno.Error()
+	}
+	return message
+}
 func (e incompleteImportError) FailureSummary() string { return e.Error() }
 
-func (p *PreparedRemote) reportDeltaImport(stats SyncStats) {
+func (p *PreparedRemote) reportDeltaImport(stats SyncStats, err error) {
 	switch stats.JournalOutcome {
 	case JournalRetired:
-		p.sync.recordOutcome(context.Background(), nil)
-	case JournalCancelled, JournalPendingSwap:
+		p.success = true
+	case JournalCancelled, JournalPendingSwap, JournalAbortedBeforeProcessing:
 	default:
-		p.sync.recordOutcome(context.Background(), incompleteImportError{stats.JournalOutcome})
+		p.sync.recordOutcome(context.Background(), incompleteImportError{stats.JournalOutcome, err})
 	}
 	if p.mirrorImport != nil {
 		p.mirrorImport.reported = true
@@ -780,7 +799,7 @@ func (p *PreparedRemote) RebuildContributor(
 			}
 		}
 		if p.mirrorImport == nil && !p.commitReady && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-			p.sync.recordOutcome(ctx, incompleteImportError{JournalProcessingFailures})
+			p.sync.recordOutcome(ctx, incompleteImportError{JournalProcessingFailures, err})
 		}
 		if p.sync.Lifecycle != nil && p.sync.Lifecycle.RebuildFinished != nil {
 			p.sync.Lifecycle.RebuildFinished(stats, err)
@@ -796,7 +815,7 @@ func (p *PreparedRemote) Commit() error {
 	}
 	if p.mirrorImport == nil {
 		if p.commitReady {
-			p.sync.recordOutcome(context.Background(), nil)
+			p.success = true
 			p.committed = true
 		}
 		return nil
@@ -812,14 +831,14 @@ func (p *PreparedRemote) Commit() error {
 		p.mirrorImport.pending.Stats.RetirementDuration = time.Since(start)
 		p.mirrorImport.outcome = JournalRetirementFailed
 		p.mirrorImport.pending.Stats.JournalOutcome = JournalRetirementFailed
-		p.reportDeltaImport(p.mirrorImport.pending.Stats)
+		p.reportDeltaImport(p.mirrorImport.pending.Stats, err)
 		return fmt.Errorf("retire mirror change journal after rebuild: %w", err)
 	}
 	p.committed = true
 	p.mirrorImport.outcome = JournalRetired
 	p.mirrorImport.pending.Stats.JournalOutcome = JournalRetired
 	p.mirrorImport.pending.Stats.RetirementDuration = time.Since(start)
-	p.reportDeltaImport(p.mirrorImport.pending.Stats)
+	p.reportDeltaImport(p.mirrorImport.pending.Stats, nil)
 	return nil
 }
 
@@ -832,7 +851,7 @@ func (p *PreparedRemote) Close() error {
 	if p.mirrorImport != nil && !p.mirrorImport.reported && p.mirrorImport.outcome != JournalRetired {
 		stats := p.mirrorImport.pending.Stats
 		stats.JournalOutcome = p.mirrorImport.outcome
-		p.reportDeltaImport(stats)
+		p.reportDeltaImport(stats, nil)
 	}
 	p.closing = true
 	var cleanupErr, lockErr error
@@ -851,7 +870,13 @@ func (p *PreparedRemote) Close() error {
 		}
 	}
 	p.closed = !p.cleanupRoot && p.lock == nil
-	return errors.Join(cleanupErr, lockErr)
+	err := errors.Join(cleanupErr, lockErr)
+	if err != nil {
+		p.sync.recordOutcome(context.Background(), err)
+	} else if p.success {
+		p.sync.recordOutcome(context.Background(), nil)
+	}
+	return err
 }
 
 func (hs RemoteSync) reportProgressResolvingTargets() {

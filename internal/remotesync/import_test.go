@@ -246,7 +246,7 @@ func TestPreparedHTTPSyncUnsetOutcomeRecordsFailure(t *testing.T) {
 	last := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), "host-a", last, ""))
 	prepared := PreparedRemote{sync: RemoteSync{Host: "host-a", DB: database}}
-	prepared.reportDeltaImport(SyncStats{})
+	prepared.reportDeltaImport(SyncStats{}, nil)
 	statuses, err := database.RemoteSyncStatuses(t.Context(), []string{"host-a"})
 	require.NoError(t, err)
 	assert.Equal(t, last.Format(time.RFC3339), statuses["host-a"].LastSync)

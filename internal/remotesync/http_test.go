@@ -164,6 +164,56 @@ func TestHTTPSyncRejectsMismatchedRemoteProtocol(t *testing.T) {
 	}
 }
 
+func TestRemotePreparationFailureDoesNotBlameHealthyHost(t *testing.T) {
+	remote := newMirrorTestRemote(t)
+	remote.writeSession(t, "session.jsonl", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "session")
+	database, healthy := newMirrorSync(t, remote, t.TempDir())
+	ready := make(chan struct{})
+	healthy.Lifecycle = &RemoteSyncLifecycle{PrepareFinished: func(err error) {
+		if err == nil {
+			close(ready)
+		}
+	}}
+	mismatch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-ready:
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set(ProtocolHeader, strconv.Itoa(ProtocolVersion+1))
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(mismatch.Close)
+	bad := healthy
+	bad.Host, bad.Lifecycle, bad.Source = "host-b", nil, HTTPSource{URL: mismatch.URL}
+	_, err := PrepareAvailableRemoteSyncs(t.Context(), []RemoteSync{healthy, bad})
+	require.ErrorContains(t, err, "incompatible")
+	statuses, err := database.RemoteSyncStatuses(t.Context(), []string{healthy.Host, bad.Host})
+	require.NoError(t, err)
+	assert.Contains(t, statuses[bad.Host].LastError, "incompatible")
+	assert.Empty(t, statuses[healthy.Host].LastError)
+}
+
+func TestRemoteCleanupFailureRecordsStatus(t *testing.T) {
+	remote := newMirrorTestRemote(t)
+	remote.writeSession(t, "session.jsonl", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "session")
+	database, hs := newMirrorSync(t, remote, t.TempDir())
+	last := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), hs.Host, last, ""))
+	prepared, err := hs.Prepare(t.Context())
+	require.NoError(t, err)
+	release := prepared.releaseLock
+	prepared.releaseLock = func(*MirrorLockHandle) error { return os.ErrPermission }
+	t.Cleanup(func() { prepared.releaseLock = release; require.NoError(t, prepared.Close()) })
+	hs.runPrepare = func(context.Context) (*PreparedRemote, error) { return prepared, nil }
+	_, err = hs.Run(t.Context())
+	require.ErrorIs(t, err, os.ErrPermission)
+	statuses, err := database.RemoteSyncStatuses(t.Context(), []string{hs.Host})
+	require.NoError(t, err)
+	assert.NotEmpty(t, statuses[hs.Host].LastError)
+	assert.Equal(t, last.Format(time.RFC3339), statuses[hs.Host].LastSync)
+}
+
 func TestRebuildRecordsRemoteStatus(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	remote.writeSession(t, "session.jsonl", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "session")
@@ -189,7 +239,6 @@ func TestRebuildRecordsRemoteStatus(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, prepared.Close()) })
 	options, release, err := prepared.BorrowRebuildOptions(t.Context())
 	require.NoError(t, err)
-	defer release()
 	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{})
 	t.Cleanup(engine.Close)
 	stats, err := engine.ResyncAllWithOptions(t.Context(), nil, options)
@@ -200,6 +249,8 @@ func TestRebuildRecordsRemoteStatus(t *testing.T) {
 	require.Equal(t, last.Format(time.RFC3339), statuses[hs.Host].LastSync)
 	require.Contains(t, statuses[hs.Host].LastError, "incompatible")
 	require.NoError(t, prepared.Commit())
+	release()
+	require.NoError(t, prepared.Close())
 	statuses, err = database.RemoteSyncStatuses(t.Context(), []string{hs.Host})
 	require.NoError(t, err)
 	require.Empty(t, statuses[hs.Host].LastError)
@@ -1821,17 +1872,20 @@ func TestHTTPMirrorJournalRetirementFailureIsObservable(t *testing.T) {
 	remote.writeSession(t, "session.jsonl",
 		time.Date(2026, 8, 14, 10, 0, 0, 0, time.UTC), "retirement")
 	dataDir := t.TempDir()
-	_, hs := newMirrorSync(t, remote, dataDir)
+	database, hs := newMirrorSync(t, remote, dataDir)
 	prepared, err := hs.Prepare(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, prepared.Close()) })
-	retireErr := errors.New("retirement sentinel")
+	retireErr := os.ErrPermission
 	prepared.retireJournal = func(string) error { return retireErr }
 
 	stats, err := prepared.ImportActive(t.Context())
 	require.ErrorIs(t, err, retireErr)
 	assert.Equal(t, JournalRetirementFailed, stats.JournalOutcome)
 	assert.FileExists(t, mirrorJournalPath(MirrorDir(dataDir, hs.Host)))
+	statuses, err := database.RemoteSyncStatuses(t.Context(), []string{hs.Host})
+	require.NoError(t, err)
+	assert.Contains(t, statuses[hs.Host].LastError, "permission denied")
 }
 
 func TestHTTPMirrorJournalCancellationIsObservable(t *testing.T) {
@@ -4787,7 +4841,7 @@ func TestPrepareHTTPSyncSameMtimeSizeChangeRecoversAfterAbortedRebuild(t *testin
 	require.NoError(t, prepared.Close(), "simulate rebuild abort before import")
 	statuses, err := database.RemoteSyncStatuses(t.Context(), []string{hs.Host})
 	require.NoError(t, err)
-	assert.Contains(t, statuses[hs.Host].LastError, string(JournalAbortedBeforeProcessing))
+	assert.Empty(t, statuses[hs.Host].LastError)
 
 	stats, err = hs.Run(t.Context())
 	require.NoError(t, err)

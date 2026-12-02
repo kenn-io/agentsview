@@ -26,10 +26,7 @@ func (db *DB) RecordRemoteSyncOutcome(ctx context.Context, host string, at time.
 	if err != nil {
 		return err
 	}
-	errorKey, err := remoteHostMetadataKey(remoteSyncErrorPrefix, host, "remote sync host is empty")
-	if err != nil {
-		return err
-	}
+	errorKey := remoteSyncErrorPrefix + strings.TrimPrefix(okKey, remoteSyncOKPrefix)
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	tx, err := db.getWriter().BeginTx(ctx, nil)
@@ -57,11 +54,11 @@ func (db *DB) RemoteSyncStatuses(ctx context.Context, hosts []string) (map[strin
 	keys := make([]string, 0, len(hosts)*2)
 	keyHosts := make(map[string][]string, len(hosts)*2)
 	for _, host := range hosts {
-		for _, prefix := range []string{remoteSyncOKPrefix, remoteSyncErrorPrefix} {
-			key, err := remoteHostMetadataKey(prefix, host, "remote sync host is empty")
-			if err != nil {
-				return nil, err
-			}
+		okKey, err := remoteHostMetadataKey(remoteSyncOKPrefix, host, "remote sync host is empty")
+		if err != nil {
+			return nil, err
+		}
+		for _, key := range []string{okKey, remoteSyncErrorPrefix + strings.TrimPrefix(okKey, remoteSyncOKPrefix)} {
 			keys = append(keys, key)
 			keyHosts[key] = append(keyHosts[key], host)
 		}

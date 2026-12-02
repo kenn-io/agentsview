@@ -217,12 +217,11 @@ func (s *Server) humaSyncStatus(
 		}
 		statuses, err := local.RemoteSyncStatuses(ctx, hosts)
 		if err != nil {
-			log.Printf("reading remote sync status: %v", err)
-		} else {
-			for _, host := range hosts {
-				status := statuses[host]
-				remoteHosts = append(remoteHosts, remoteHostStatus{Host: host, LastSync: status.LastSync, LastError: status.LastError})
-			}
+			return nil, internalError("reading remote sync status", err)
+		}
+		for _, host := range hosts {
+			status := statuses[host]
+			remoteHosts = append(remoteHosts, remoteHostStatus{Host: host, LastSync: status.LastSync, LastError: status.LastError})
 		}
 	}
 	engine := s.syncStatusEngine()
