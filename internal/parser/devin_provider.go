@@ -150,6 +150,15 @@ type devinSourceSet struct {
 	roots []string
 }
 
+func devinDBExcluded(ctx context.Context, root, path string) bool {
+	for _, candidate := range SQLiteDBJournalPaths(path) {
+		if sourcePathExcluded(ctx, AgentDevin, root, candidate) && (candidate == path || IsRegularFile(candidate)) {
+			return true
+		}
+	}
+	return false
+}
+
 func newDevinSourceSet(roots []string) devinSourceSet {
 	return devinSourceSet{roots: cleanJSONLRoots(roots)}
 }
@@ -163,6 +172,10 @@ func (s devinSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
 		}
 		dbPath := devinDBPath(root)
 		if dbPath == "" {
+			continue
+		}
+		if devinDBExcluded(ctx, root, dbPath) {
+			addJSONLSource(s.excludedDBRef(root, dbPath), &sources, seen)
 			continue
 		}
 		metas, err := ListDevinSessionMeta(ctx, dbPath)
@@ -184,6 +197,12 @@ func (s devinSourceSet) DiscoverEach(ctx context.Context, yield func(SourceRef) 
 		}
 		dbPath := devinDBPath(root)
 		if dbPath == "" {
+			continue
+		}
+		if devinDBExcluded(ctx, root, dbPath) {
+			if err := yield(s.excludedDBRef(root, dbPath)); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := ForEachDevinSessionMeta(ctx, dbPath, func(meta DevinSessionMeta) error {
@@ -232,6 +251,15 @@ func (s devinSourceSet) SourcesForChangedPath(
 			return []SourceRef{ref}, nil
 		}
 		if dbPath, ok := s.dbPathForEvent(root, req.Path); ok {
+			if devinDBExcluded(ctx, root, dbPath) {
+				var sources []SourceRef
+				for _, path := range req.StoredSourcePaths {
+					if ref, ok := s.sourceRef(root, path, true); ok && samePath(ref.Opaque.(devinSource).DBPath, dbPath) {
+						sources = append(sources, ref)
+					}
+				}
+				return sources, nil
+			}
 			metas, err := ListDevinSessionMeta(ctx, dbPath)
 			if err != nil {
 				return nil, err
@@ -575,6 +603,9 @@ func (s devinSourceSet) transcriptSessionIDForEvent(root, path string) (string, 
 }
 
 func (s devinSourceSet) sourceExists(ctx context.Context, src devinSource) (bool, error) {
+	if devinDBExcluded(ctx, src.Root, src.DBPath) {
+		return true, nil
+	}
 	if !IsRegularFile(src.DBPath) {
 		return false, nil
 	}
@@ -592,6 +623,9 @@ func (s devinSourceSet) findByRawSessionID(ctx context.Context, root, rawID stri
 	dbPath := devinDBPath(root)
 	if dbPath == "" {
 		return SourceRef{}, false, nil
+	}
+	if devinDBExcluded(ctx, root, dbPath) {
+		return s.newSourceRefWithMTime(root, dbPath, rawID, 0), true, nil
 	}
 	meta, err := getDevinSessionMeta(ctx, dbPath, rawID)
 	if err != nil {
@@ -615,6 +649,12 @@ func (s devinSourceSet) findByRawSessionID(ctx context.Context, root, rawID stri
 
 func (s devinSourceSet) newSourceRef(root, dbPath, sessionID string) SourceRef {
 	return s.newSourceRefWithMTime(root, dbPath, sessionID, 0)
+}
+
+func (s devinSourceSet) excludedDBRef(root, dbPath string) SourceRef {
+	return SourceRef{Provider: AgentDevin, ConfiguredRoot: root, Key: dbPath, DisplayPath: dbPath, ContentPaths: func(context.Context) ([]string, error) {
+		return SQLiteDBJournalPaths(dbPath), nil
+	}}
 }
 
 func (s devinSourceSet) newSourceRefWithMTime(root, dbPath, sessionID string, mtimeNS int64) SourceRef {

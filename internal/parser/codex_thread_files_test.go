@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,49 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
+
+func TestCodexExcludedParentCacheTracksArrivalAndChildChanges(t *testing.T) {
+	root := t.TempDir()
+	child := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+revertOther+".jsonl")
+	parent := filepath.Join(root, "rollout-2026-09-01T10-00-00-"+revertThread+".jsonl")
+	fork := testjsonl.CodexForkedSessionMetaJSON(revertOther, revertThread, "/work/project", "user", tsEarly)
+	require.NoError(t, os.WriteFile(child, []byte(fork+"\n"), 0o600))
+	cache := &codexThreadFileCache{}
+	t.Cleanup(func() { cache.invalidate([]string{root}) })
+	sources := newCodexSourceSet(AgentCodex, []string{root})
+	sources.threadFiles = cache
+	check := sources.excludedParent(child)
+	matches := func(path string) bool { return path == parent }
+	excluded, err := check(t.Context(), matches)
+	require.NoError(t, err)
+	assert.False(t, excluded)
+	assert.Len(t, cache.parents, 1)
+	require.NoError(t, os.WriteFile(parent, []byte("{}\n"), 0o600))
+	excluded, err = check(t.Context(), matches)
+	require.NoError(t, err)
+	assert.True(t, excluded)
+	require.NoError(t, os.WriteFile(child, []byte(testjsonl.CodexSessionMetaJSON(revertOther, "/work/project", "user", tsEarly)+"\n"), 0o600))
+	excluded, err = check(t.Context(), matches)
+	require.NoError(t, err)
+	assert.False(t, excluded)
+}
+
+func TestCodexReplayParentCacheAvoidsUnchangedReads(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "child.jsonl")
+	writeSourceFile(t, path, "{}\n")
+	cache := &codexThreadFileCache{}
+	reads := 0
+	read := func(ctx context.Context, path string) (string, bool, error) {
+		reads++
+		return codexReplayParentIDRead(ctx, path)
+	}
+	cache.replayParent(t.Context(), path, read)
+	cache.replayParent(t.Context(), path, read)
+	assert.Equal(t, 1, reads)
+	writeSourceFile(t, path, "{}\n{}\n")
+	cache.replayParent(t.Context(), path, read)
+	assert.Equal(t, 2, reads)
+}
 
 // A new provider for each parse matches the sync engine's factory lifetime.
 func codexForkInventoryFixture(tb testing.TB, files int) (ProviderFactory, ProviderConfig, SourceRef) {

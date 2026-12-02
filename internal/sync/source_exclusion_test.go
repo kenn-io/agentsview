@@ -59,6 +59,17 @@ func TestSourceExcludedFileRoot(t *testing.T) {
 	assert.True(t, engine.sourceExcluded(t.Context(), parser.DiscoveredFile{Path: path + "#session", Agent: parser.AgentCrush}))
 }
 
+func TestSourceExcludedExpandedRoot(t *testing.T) {
+	root := t.TempDir()
+	leaf := filepath.Join(root, "scratch", "conversations")
+	path := filepath.Join(leaf, "session.jsonl")
+	engine := &Engine{excludeSourcePatterns: []string{"scratch"}}
+	engine.sourceSet.Store(newEngineSources(nil, SourceConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {root}}}, nil))
+	source := parser.SourceRef{ConfiguredRoot: leaf}
+	assert.True(t, engine.sourceExcluded(t.Context(), parser.DiscoveredFile{Path: path, Agent: parser.AgentAntigravityCLI, ProviderSource: &source}))
+	assert.True(t, engine.constructionSourceExcluded(parser.AgentAntigravityCLI, leaf, path))
+}
+
 func TestSourceExcludedLiteralHashDirectory(t *testing.T) {
 	root := t.TempDir()
 	engine := &Engine{excludeSourcePatterns: []string{"*.jsonl"}}
@@ -80,6 +91,30 @@ func TestSourceExcludedDevinTranscript(t *testing.T) {
 	session, err := database.GetSession(t.Context(), "devin:session-001")
 	require.NoError(t, err)
 	assert.Nil(t, session)
+}
+
+func TestSourceExcludedDevinDatabasePreservesArchive(t *testing.T) {
+	blocked, healthy := t.TempDir(), t.TempDir()
+	writeProcessProviderDevinFixture(t, blocked, "session-001", "old", 1700000000, 1700000005)
+	writeProcessProviderDevinFixture(t, healthy, "session-002", "healthy", 1700000000, 1700000005)
+	database := openTestDB(t)
+	config := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentDevin: {blocked, healthy}}, Machine: "local"}
+	initial := NewEngine(t.Context(), database, config)
+	t.Cleanup(initial.Close)
+	assert.Zero(t, initial.SyncAll(t.Context(), nil).Failed)
+	dbPath := filepath.Join(blocked, "cli", "sessions.db")
+	require.NoError(t, os.WriteFile(dbPath, []byte("corrupt"), 0o600))
+	require.NoError(t, os.WriteFile(dbPath+"-wal", []byte("corrupt"), 0o600))
+	config.ExcludeSourcePatterns = []string{"sessions.db-wal"}
+	excluded := NewEngine(t.Context(), database, config)
+	t.Cleanup(excluded.Close)
+	stats := excluded.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	for _, id := range []string{"devin:session-001", "devin:session-002"} {
+		session, err := database.GetSession(t.Context(), id)
+		require.NoError(t, err)
+		assert.NotNil(t, session)
+	}
 }
 
 func TestSourceExcludedCodexIndexOutsideRoot(t *testing.T) {

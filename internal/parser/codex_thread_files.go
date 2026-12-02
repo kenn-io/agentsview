@@ -15,10 +15,54 @@ import (
 // Providers are constructed per source. Share the inventory on their factory,
 // and bound its roots because S3 parses use short-lived materialization roots.
 type codexThreadFileCache struct {
-	mu     sync.Mutex
-	roots  map[string]*list.Element
-	recent list.List
-	watch  codexThreadWatchCache
+	mu       sync.Mutex
+	roots    map[string]*list.Element
+	recent   list.List
+	watch    codexThreadWatchCache
+	parentMu sync.Mutex
+	parents  map[string]codexReplayParent
+}
+
+type codexReplayParent struct {
+	info       os.FileInfo
+	changeTime int64
+	id         string
+	needed     bool
+}
+
+func (c *codexThreadFileCache) replayParent(ctx context.Context, path string, read func(context.Context, string) (string, bool, error)) (string, bool) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return codexReplayParentIDContext(ctx, path)
+	}
+	changeTime, _ := codexIndexChangeTime(path, info)
+	c.parentMu.Lock()
+	entry, ok := c.parents[path]
+	c.parentMu.Unlock()
+	if ok && os.SameFile(info, entry.info) && info.Size() == entry.info.Size() && info.ModTime().Equal(entry.info.ModTime()) && changeTime == entry.changeTime {
+		return entry.id, entry.needed
+	}
+	id, needed, err := read(ctx, path)
+	if err != nil {
+		return id, needed
+	}
+	after, err := os.Stat(path)
+	if err == nil {
+		afterChangeTime, _ := codexIndexChangeTime(path, after)
+		if !os.SameFile(info, after) || info.Size() != after.Size() || !info.ModTime().Equal(after.ModTime()) || changeTime != afterChangeTime {
+			return id, needed
+		}
+		c.parentMu.Lock()
+		if len(c.parents) >= 1024 {
+			clear(c.parents)
+		}
+		if c.parents == nil {
+			c.parents = make(map[string]codexReplayParent)
+		}
+		c.parents[path] = codexReplayParent{info: after, changeTime: afterChangeTime, id: id, needed: needed}
+		c.parentMu.Unlock()
+	}
+	return id, needed
 }
 
 type codexThreadDirectory struct {

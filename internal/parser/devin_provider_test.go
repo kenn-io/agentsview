@@ -19,6 +19,28 @@ func assertDevinErrorRedacted(t *testing.T, err error, secretFragments ...string
 	}
 }
 
+func TestDevinExcludedDatabaseDiscoveryAndLookup(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "cli", devinDBFilename)
+	writeSourceFile(t, dbPath, "corrupt")
+	writeSourceFile(t, dbPath+"-wal", "corrupt")
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == dbPath+"-wal" })
+	provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(ctx)
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	assert.Equal(t, dbPath, sources[0].DisplayPath)
+	virtual := VirtualSourcePath(dbPath, "session-123")
+	sources, err = provider.SourcesForChangedPath(ctx, ChangedPathRequest{Path: dbPath, StoredSourcePaths: []string{virtual}})
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	assert.Equal(t, virtual, sources[0].DisplayPath)
+	_, ok, err = provider.FindSource(ctx, FindSourceRequest{StoredFilePath: virtual, RawSessionID: "session-123", RequireFreshSource: true})
+	require.NoError(t, err)
+	assert.True(t, ok)
+}
+
 func TestDevinProviderDiscoverFindParse(t *testing.T) {
 	const sessionID = "session-123"
 	dbPath, _ := newDevinSessionFixture(t, devinSessionRow{

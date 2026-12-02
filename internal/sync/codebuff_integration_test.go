@@ -1536,7 +1536,9 @@ func TestSourceMtimeCodebuffWithUnrelatedExclusion(t *testing.T) {
 	baseline := engine.SourceMtime(t.Context(), id)
 	require.NotZero(t, baseline)
 	require.NoError(t, os.Remove(filepath.Join(filepath.Dir(chatPath), "chat-meta.json")))
-	assert.NotEqual(t, baseline, engine.SourceMtime(t.Context(), id))
+	changed := engine.SourceMtime(t.Context(), id)
+	assert.NotZero(t, changed)
+	assert.NotEqual(t, baseline, changed)
 }
 
 func TestSourceMtimeCodebuffUsesPerFileHash(t *testing.T) {

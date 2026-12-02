@@ -28,7 +28,10 @@ func newCoworkProviderFactory(def AgentDef) ProviderFactory {
 				WithFileWatchRoots(coworkWatchRoots),
 				WithContextFileChangedPathClassifier(coworkClassifyPathContext),
 				WithFileLookup(coworkFindFile),
-				WithFileContentPaths(func(path string) []string { return []string{coworkMetaPathForTranscript(path)} }),
+				WithFileContentPathsWithError(func(ctx context.Context, path string) ([]string, error) {
+					paths, err := claudeLayoutSidecarFiles(ctx, path)
+					return append(paths, coworkMetaPathForTranscript(path)), err
+				}),
 				WithFileFingerprint(coworkFingerprintSource),
 				WithFileParse(coworkParseFile),
 				// Parse removes stale subagents via exclusions, so an empty

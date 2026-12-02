@@ -17,6 +17,8 @@ func TestCoworkExcludedMetadataDiscovery(t *testing.T) {
 	meta, transcript := writeCoworkSession(t, root, coworkFixture{org: "org", workspace: "ws", sessionUUID: "50000000-0000-4000-8000-000000000101", cliSessionID: cli, encodedProject: "project", transcriptLines: coworkTranscriptLines(cli)})
 	subagent := filepath.Join(filepath.Dir(transcript), cli, "subagents", "agent-worker.jsonl")
 	writeSourceFile(t, subagent, "{}\n")
+	sidecar := filepath.Join(filepath.Dir(transcript), cli, "tool-results", "secret.txt")
+	writeSourceFile(t, sidecar, "saved output")
 	writeSourceFile(t, meta, "invalid metadata")
 	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == meta })
 	provider := coworkProviderForRoot(t, root, "local")
@@ -28,6 +30,7 @@ func TestCoworkExcludedMetadataDiscovery(t *testing.T) {
 		paths, err := source.ContentPaths(ctx)
 		require.NoError(t, err)
 		assert.Contains(t, paths, meta)
+		assert.Contains(t, paths, sidecar)
 	}
 	found, ok, err := provider.FindSource(ctx, FindSourceRequest{RawSessionID: cli, StoredFilePath: transcript})
 	require.NoError(t, err)

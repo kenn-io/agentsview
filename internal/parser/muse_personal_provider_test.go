@@ -31,6 +31,15 @@ func TestMusePersonalExcludesSessionIndex(t *testing.T) {
 	assert.Contains(t, paths, index)
 }
 
+func TestMusePersonalExcludedTranscriptDiscovery(t *testing.T) {
+	p, path := musePersonalTestProvider(t, "invalid")
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, candidate string) bool { return candidate == path })
+	sources, err := p.Discover(ctx)
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	assert.Equal(t, path, sources[0].DisplayPath)
+}
+
 func TestMusePersonalRawSourceIdentityAndCompanions(t *testing.T) {
 	p, path := musePersonalTestProvider(t, musePersonalTestItem(0, `{"type":"message","role":"user","text":"hello"}`))
 	index := filepath.Join(filepath.Dir(path), "sessions.json")

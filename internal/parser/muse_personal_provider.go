@@ -160,7 +160,7 @@ func musePersonalScanSessions(ctx context.Context, root, dir string, yield func(
 			return nil
 		}
 		path := filepath.Join(dir, entry.Name())
-		if sourcePathExcluded(ctx, AgentMusePersonal, root, filepath.Join(dir, "sessions.json")) {
+		if sourcePathExcluded(ctx, AgentMusePersonal, root, path) || sourcePathExcluded(ctx, AgentMusePersonal, root, filepath.Join(dir, "sessions.json")) {
 			if rel, ok := relUnder(root, path); ok && MusePersonalSessionFileShape(rel) && entry.Name() != "sessions.json" {
 				return yield(singleFileMatch{Path: path})
 			}

@@ -1630,7 +1630,11 @@ func (s codexSourceSet) contentPaths(path string) func(context.Context) ([]strin
 
 func (s codexSourceSet) excludedParent(path string) func(context.Context, func(string) bool) (bool, error) {
 	return func(ctx context.Context, matches func(string) bool) (bool, error) {
-		parentID, needed := codexReplayParentIDContext(ctx, path)
+		cache := s.threadFiles
+		if cache == nil {
+			cache = &codexThreadFileCache{}
+		}
+		parentID, needed := cache.replayParent(ctx, path, codexReplayParentIDRead)
 		if !needed {
 			return false, ctx.Err()
 		}
@@ -1640,10 +1644,6 @@ func (s codexSourceSet) excludedParent(path string) func(context.Context, func(s
 				roots = append(roots, sessions)
 				break
 			}
-		}
-		cache := s.threadFiles
-		if cache == nil {
-			cache = &codexThreadFileCache{}
 		}
 		for _, root := range roots {
 			if isS3URI(root) {

@@ -4,12 +4,14 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-func (e *Engine) constructionSourceExcluded(_ parser.AgentType, root, path string) bool {
+func (e *Engine) constructionSourceExcluded(agent parser.AgentType, root, path string) bool {
+	_, root = e.sourceExclusionPathRoot(parser.DiscoveredFile{Agent: agent, Path: path, ProviderSource: &parser.SourceRef{ConfiguredRoot: root}})
 	return sourceShouldExcludeForRoot(e.excludeSourcePatterns, path, root)
 }
 
@@ -151,6 +153,14 @@ func (e *Engine) sourceExclusionPathRoot(file parser.DiscoveredFile) (string, st
 	root := ""
 	if file.ProviderSource != nil {
 		root = file.ProviderSource.ConfiguredRoot
+	}
+	if root != "" && !slices.ContainsFunc(e.sources().agentDirs[file.Agent], func(candidate string) bool { return filepath.Clean(candidate) == filepath.Clean(root) }) {
+		for _, candidate := range e.sources().agentDirs[file.Agent] {
+			if samePathOrDescendant(root, candidate) && samePathOrDescendant(path, candidate) {
+				root = candidate
+				break
+			}
+		}
 	}
 	if root == "" {
 		for _, candidate := range e.sources().agentDirs[file.Agent] {

@@ -26,12 +26,16 @@ func newQoderSourceSet(roots []string) JSONLSourceSet {
 		WithParseFile(qoderParseFile),
 		WithForceReplace(),
 		WithCompanionFiles(qoderCompanionFiles),
-		WithAdditionalContentPaths(func(_ context.Context, path string) ([]string, error) {
+		WithAdditionalContentPaths(func(ctx context.Context, path string) ([]string, error) {
+			paths, err := claudeLayoutSidecarFiles(ctx, path)
+			if err != nil {
+				return nil, err
+			}
 			_, store, ok := qoderSessionTitleStore(path)
 			if !ok {
-				return nil, nil
+				return paths, nil
 			}
-			return SQLiteDBJournalPaths(store), nil
+			return append(paths, SQLiteDBJournalPaths(store)...), nil
 		}),
 		WithCompanionTranscript(qoderCompanionTranscript),
 	)
