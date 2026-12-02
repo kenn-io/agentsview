@@ -259,7 +259,10 @@ func TestPreparedHTTPSyncRebuildRetirementFailureRecordsDuration(t *testing.T) {
 }
 
 func TestPreparedRebuildRecordsCommitAndCleanupFailures(t *testing.T) {
-	for _, stage := range []string{"commit", "cleanup"} {
+	for stage, want := range map[string]string{
+		"commit":  "remote sync failed: permission denied writing the local archive",
+		"cleanup": "remote sync cleanup failed",
+	} {
 		t.Run(stage, func(t *testing.T) {
 			remote := newMirrorTestRemote(t)
 			remote.writeSession(t, "session.jsonl", time.Date(2026, 8, 14, 10, 0, 0, 0, time.UTC), "rebuild")
@@ -282,7 +285,7 @@ func TestPreparedRebuildRecordsCommitAndCleanupFailures(t *testing.T) {
 			}
 			statuses, err := database.RemoteSyncStatuses(t.Context())
 			require.NoError(t, err)
-			assert.Contains(t, statuses[hs.Host].LastError, "permission denied")
+			assert.Equal(t, want, statuses[hs.Host].LastError)
 			require.NoError(t, group.Close())
 		})
 	}

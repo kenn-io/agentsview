@@ -388,7 +388,7 @@ func (p *PreparedRemoteSyncs) Close() error {
 		}
 		if err := source.Close(); err != nil {
 			if source.recordRebuildOutcome != nil {
-				source.recordRebuildOutcome(err)
+				source.recordRebuildOutcome(&PreparedCleanupError{cause: err, prepared: source})
 			}
 			cleanupErr = errors.Join(cleanupErr, &HostError{
 				Host: source.sync.Host, Operation: "cleanup prepared source", Err: err,
