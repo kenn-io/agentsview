@@ -6,8 +6,10 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-type handoffPassKey struct{}
-type discoveryHandoffKey struct{}
+type (
+	handoffPassKey      struct{}
+	discoveryHandoffKey struct{}
+)
 
 func (e *Engine) yieldDuringDiscovery(ctx context.Context) {
 	if allowed, _ := ctx.Value(discoveryHandoffKey{}).(bool); allowed && e.syncMu.liveWaiting() {

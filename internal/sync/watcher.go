@@ -74,6 +74,12 @@ type WatchBatch struct {
 	preparedRecovery *Engine
 }
 
+func watchBatchAllowsLiveHandoff(batch WatchBatch) bool {
+	return len(batch.Paths) > 0 && len(batch.Renames) == 0 &&
+		len(batch.ReconcileRoots) == 0 && !batch.FullSync && !batch.LostEvents &&
+		len(batch.lifecycleTokens) == 0 && batch.preparedRecovery == nil
+}
+
 type WatchCallback func(context.Context, WatchBatch) error
 
 // PollingScope identifies one configured provider root within a polling obligation.
@@ -699,7 +705,7 @@ func visitWatchPathPrefixes(path string, visit func(string)) {
 		return
 	}
 	visit(path)
-	for i := 0; i < len(path); i++ {
+	for i := range len(path) {
 		if path[i] != byte(filepath.Separator) && path[i] != '#' {
 			continue
 		}
@@ -712,6 +718,7 @@ func visitWatchPathPrefixes(path string, visit func(string)) {
 		}
 	}
 }
+
 func (index *watchPathIndex) add(path string) {
 	path = filepath.Clean(path)
 	if path == "." || path == "" {
@@ -720,6 +727,7 @@ func (index *watchPathIndex) add(path string) {
 	index.scopes[path] = struct{}{}
 	visitWatchPathPrefixes(path, func(prefix string) { index.ancestors[prefix] = struct{}{} })
 }
+
 func (index *watchPathIndex) overlaps(path string) bool {
 	path = filepath.Clean(path)
 	if _, ok := index.ancestors[path]; ok {
@@ -1440,9 +1448,18 @@ func (w *Watcher) loop() {
 	var timerC <-chan time.Time
 	callbackBusy := false
 	liveBusy := 0
-	immediatePending := false
 	// retryDueAt gates the sink's retained retry; fresh work keeps its own delay.
 	var retryDueAt time.Time
+	var callbackBatch WatchBatch
+	callbackRetry := false
+	liveHandoffAllowed := func() bool {
+		if !w.livePathHandoffs || !callbackBusy || liveBusy > 0 ||
+			!watchBatchAllowsLiveHandoff(callbackBatch) || callbackRetry {
+			return false
+		}
+		return w.eventSink.RetryEmpty() || time.Now().Before(retryDueAt)
+	}
+	immediatePending := false
 	var flush chan error
 	// flushRetry marks a flush batch that carries the retained retry.
 	flushRetry := false
@@ -1484,7 +1501,7 @@ func (w *Watcher) loop() {
 		}
 		var deadline time.Time
 		if callbackBusy || liveBusy > 0 {
-			if !w.livePathHandoffs {
+			if !liveHandoffAllowed() {
 				return
 			}
 			if !w.eventSink.PathsOnlyPending() {
@@ -1527,7 +1544,8 @@ func (w *Watcher) loop() {
 			return false
 		}
 		if callbackBusy || liveBusy > 0 {
-			if !w.livePathHandoffs {
+			if !liveHandoffAllowed() {
+				firstLivePendingAt = time.Time{}
 				return true
 			}
 			batch, ok := w.eventSink.TakePathsOnly(w.agentsForRoot)
@@ -1564,6 +1582,8 @@ func (w *Watcher) loop() {
 		pendingDelay = w.batchDelay
 		immediatePending = false
 		callbackBusy = true
+		callbackBatch = batch
+		callbackRetry = dispatchedRetry
 		startCallback(batch, false, dispatchedRetry)
 		return true
 	}
@@ -1582,6 +1602,8 @@ func (w *Watcher) loop() {
 					return
 				}
 				callbackBusy, flushStarted = true, true
+				callbackBatch = flushBatch
+				callbackRetry = flushRetry
 				startCallback(flushBatch, false, flushRetry)
 				w.dispatchMu.Unlock()
 			}
@@ -1692,6 +1714,8 @@ func (w *Watcher) loop() {
 				liveBusy--
 			} else {
 				callbackBusy = false
+				callbackBatch = WatchBatch{}
+				callbackRetry = false
 			}
 			if flush != nil {
 				flushErr = errors.Join(flushErr, result.err)

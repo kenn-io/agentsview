@@ -133,15 +133,18 @@ func TestEngineSyncLockLiveYieldKeepsMaintenanceOut(t *testing.T) {
 	var lock engineSyncLock
 	lock.Lock()
 	done := make(chan struct{})
+	ran := false
 	go func() {
 		defer close(done)
 		lock.Lock()
+		ran = true
 		lock.Unlock()
 	}()
 	require.Eventually(t, func() bool { return lock.waiting() == 1 }, 10*time.Second, time.Millisecond)
 	assert.False(t, lock.yieldLive(nil))
 	lock.Unlock()
 	requireReceiveWithin(t, done, 10*time.Second)
+	assert.True(t, ran)
 }
 
 func TestEngineSyncLockLiveYieldAheadOfMaintenance(t *testing.T) {
