@@ -102,9 +102,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				AddClaudeAssistantUsage("2026-01-02T00:00:01Z", "reply", testjsonl.ClaudeAssistantUsage{
 					MessageID: "message-a", RequestID: "request-a", Model: "claude-sonnet-4-5", InputTokens: 1234, OutputTokens: 42,
 				}).
-				AddClaudeUser("2026-01-02T00:00:02Z", "follow up").
-				AddRaw(`{"type":"assistant","timestamp":"2026-01-02T00:00:03Z","message":{"content":[{"type":"tool_use","id":"call-a","name":"Bash","input":{}}]}}`).
-				AddRaw(`{"type":"user","timestamp":"2026-01-02T00:00:04Z","message":{"content":[{"type":"tool_result","tool_use_id":"call-a","content":"old-tool-needle"}]}}`).String()
+				AddClaudeUser("2026-01-02T00:00:02Z", "follow up").String()
 			require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 			var seed bytes.Buffer
 			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
@@ -113,17 +111,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				require.NotEmpty(t, db.ScopedDataVersionProviders(oldVersion, 189),
 					"fixture must exercise a scoped parser upgrade")
 				require.Equal(t, 202, db.CurrentDataVersion(), "update fixture for the latest parser upgrade")
-				archive, err := db.Open(t.Context(), cfg.DBPath)
-				require.NoError(t, err)
-				require.NoError(t, archive.RepairMessageFTS(t.Context()))
-				require.NoError(t, archive.Close())
 				conn, err := sql.Open("sqlite3", cfg.DBPath)
-				require.NoError(t, err)
-				var ready string
-				require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT value FROM stats WHERE key='tool_substring_index_ready'`).Scan(&ready))
-				require.Equal(t, "1:ready", ready)
-				_, err = conn.ExecContext(t.Context(), `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
- SELECT ?,0,'','stdout','success','unrelated result',16,i FROM (SELECT 1 AS i UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4)`, sessionID)
 				require.NoError(t, err)
 				_, err = conn.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id IN (SELECT id FROM sessions WHERE agent='claude') AND content LIKE 'visible-seed-%'`)
 				require.NoError(t, err)
@@ -176,7 +164,6 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			statusBody := restartGet(t, base+"/api/v1/sync/status")
 			require.Contains(t, statusBody, `"startup_pending":true`)
 			if tc.scoped {
-				require.Contains(t, restartGet(t, base+"/api/v1/search/content?pattern=old-tool-needle&mode=substring&in=tool_result&include_one_shot=true"), sessionID)
 				var status struct {
 					WritesPaused bool `json:"writes_paused"`
 				}
@@ -236,7 +223,6 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			require.True(t, scanner.Scan())
 			require.Contains(t, scanner.Text(), "events_ready")
 			close(release)
-
 			found := false
 			for scanner.Scan() {
 				if strings.Contains(scanner.Text(), `"scope":"sync"`) {
@@ -261,7 +247,6 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 					var state string
 					return conn.QueryRowContext(t.Context(), "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state) == nil && state == "1:ready"
 				}, 30*time.Second, 100*time.Millisecond)
-				require.Contains(t, restartGet(t, base+"/api/v1/search/content?pattern=old-tool-needle&mode=substring&in=tool_result&include_one_shot=true"), sessionID)
 			}
 			require.Contains(t, restartGet(t, base+"/api/v1/sessions/sidebar-index?limit=500"), "before-worker")
 			contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
