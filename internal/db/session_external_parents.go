@@ -85,15 +85,6 @@ func (db *DB) WithSessionParentWriter(ctx context.Context, fn func(*SessionParen
 // SessionParentWriter writes parent links while the archive writer is held.
 type SessionParentWriter struct{ db *DB }
 
-// Get returns the stored link while the archive writer is held.
-func (w *SessionParentWriter) Get(ctx context.Context, sessionID string) (SessionExternalParent, error) {
-	writer, err := w.db.getWriter().current()
-	if err != nil {
-		return SessionExternalParent{}, err
-	}
-	return loadSessionExternalParent(ctx, writer, strings.TrimSpace(sessionID))
-}
-
 // Set records a parent link while the archive writer is held.
 func (w *SessionParentWriter) Set(ctx context.Context, sessionID, parentID string) (SessionExternalParent, error) {
 	return w.db.setSessionExternalParentLocked(ctx, sessionID, parentID)

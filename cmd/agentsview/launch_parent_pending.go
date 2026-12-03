@@ -22,20 +22,18 @@ import (
 )
 
 type pendingLaunch struct {
-	Version         int       `json:"version"`
-	SessionID       string    `json:"session_id"`
-	ParentSessionID string    `json:"parent_session_id"`
-	StartedAt       time.Time `json:"started_at"`
+	SessionID       string `json:"session_id"`
+	ParentSessionID string `json:"parent_session_id"`
 }
 
 var launchParentPollInterval = time.Minute
 
-func savePendingLaunchStarted(dataDir, child, parent string, started time.Time) error {
+func savePendingLaunch(dataDir, child, parent string) error {
 	path := service.PendingLauncherPath(dataDir, child)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	data, err := json.Marshal(pendingLaunch{Version: 1, SessionID: child, ParentSessionID: parent, StartedAt: started})
+	data, err := json.Marshal(pendingLaunch{SessionID: child, ParentSessionID: parent})
 	if err != nil {
 		return err
 	}
@@ -78,12 +76,12 @@ func launchParentJob(dataDir string, database *db.DB, emitter sync.Emitter, idle
 
 func replayPendingLaunch(ctx context.Context, path string, database *db.DB, emitter sync.Emitter) error {
 	err := database.WithSessionParentWriter(ctx, func(writer *db.SessionParentWriter) error {
-		return replayPendingLaunchLocked(ctx, path, writer, emitter)
+		return replayPendingLaunchLocked(ctx, path, database, writer, emitter)
 	})
-	return pendingReplayError(path, time.Now(), err)
+	return pendingReplayError(path, err)
 }
 
-func replayPendingLaunchLocked(ctx context.Context, path string, writer *db.SessionParentWriter, emitter sync.Emitter) error {
+func replayPendingLaunchLocked(ctx context.Context, path string, database *db.DB, writer *db.SessionParentWriter, emitter sync.Emitter) error {
 	info, err := os.Stat(path)
 	if os.IsNotExist(err) {
 		return nil
@@ -96,30 +94,18 @@ func replayPendingLaunchLocked(ctx context.Context, path string, writer *db.Sess
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return pendingReplayError(path, info.ModTime(), err)
-	}
-	var header struct {
-		Version int `json:"version"`
-	}
-	if err := json.Unmarshal(data, &header); err != nil {
-		return discardPendingLaunch(path, "invalid", err)
-	}
-	if header.Version != 1 {
-		return fmt.Errorf("unsupported launcher link version %d in %q", header.Version, path)
+		return pendingReplayError(path, err)
 	}
 	var pending pendingLaunch
 	if err := json.Unmarshal(data, &pending); err != nil {
 		return discardPendingLaunch(path, "invalid", err)
 	}
-	if time.Since(pending.StartedAt) > service.PendingLauncherLifetime {
-		return discardPendingLaunch(path, "expired", nil)
-	}
-	_, err = writer.Get(ctx, pending.SessionID)
+	_, err = database.GetSessionExternalParent(ctx, pending.SessionID)
 	if err == nil {
 		return removePendingLaunch(path)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return pendingReplayError(path, pending.StartedAt, err)
+		return pendingReplayError(path, err)
 	}
 	link, err := writer.Set(ctx, pending.SessionID, pending.ParentSessionID)
 	if errors.Is(err, db.ErrSessionExternalParentInvalid) {
@@ -127,7 +113,7 @@ func replayPendingLaunchLocked(ctx context.Context, path string, writer *db.Sess
 		return removePendingLaunch(path)
 	}
 	if err != nil {
-		return pendingReplayError(path, pending.StartedAt, err)
+		return pendingReplayError(path, err)
 	}
 	if link.Changed && emitter != nil {
 		emitter.Emit("sessions")
@@ -135,12 +121,9 @@ func replayPendingLaunchLocked(ctx context.Context, path string, writer *db.Sess
 	return removePendingLaunch(path)
 }
 
-func pendingReplayError(path string, modified time.Time, err error) error {
+func pendingReplayError(path string, err error) error {
 	if err == nil {
 		return nil
-	}
-	if time.Since(modified) > service.PendingLauncherLifetime {
-		return discardPendingLaunch(path, "expired", err)
 	}
 	if errors.Is(err, db.ErrWriterClosed) || errors.Is(err, context.DeadlineExceeded) {
 		return nil

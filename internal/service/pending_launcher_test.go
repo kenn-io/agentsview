@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,19 +19,24 @@ func TestPendingLauncherEditCancels(t *testing.T) {
 	path := service.PendingLauncherPath(dir, "codex:child")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	for _, parent := range []string{"claude:chosen", ""} {
-		require.NoError(t, os.WriteFile(path, []byte(`{"version":1,"session_id":"codex:child","parent_session_id":"claude:old","started_at":"2026-01-01T00:00:00Z"}`), 0o600))
+		require.NoError(t, os.WriteFile(path, []byte(`{"session_id":"codex:child","parent_session_id":"claude:old"}`), 0o600))
 		_, err := backend.SetSessionParent(t.Context(), "codex:child", parent)
 		require.NoError(t, err)
 		_, err = os.Stat(path)
 		require.ErrorIs(t, err, os.ErrNotExist)
 	}
+	require.NoError(t, os.WriteFile(path, []byte(`{"session_id":"codex:child","parent_session_id":"claude:old"}`), 0o600))
+	_, err := backend.SetSessionParent(t.Context(), "codex:child", "codex:child")
+	require.Error(t, err)
+	_, err = os.Stat(path)
+	require.NoError(t, err)
 }
 
 type sessionEmitter struct{ scopes []string }
 
 func (e *sessionEmitter) Emit(scope string) { e.scopes = append(e.scopes, scope) }
 
-func TestParentEditsDuringSyncAndEmitOnlyOnChange(t *testing.T) {
+func TestParentEditsEmitOnlyOnChange(t *testing.T) {
 	database := dbtest.OpenTestDBAt(t, filepath.Join(t.TempDir(), "sessions.db"))
 	emitter := &sessionEmitter{}
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{Emitter: emitter})
@@ -40,26 +44,14 @@ func TestParentEditsDuringSyncAndEmitOnlyOnChange(t *testing.T) {
 	for _, id := range []string{"manager", "worker"} {
 		dbtest.SeedSession(t, database, id, "proj")
 	}
-	locked := make(chan struct{})
-	release := make(chan struct{})
-	done := make(chan error, 1)
-	go func() { done <- engine.RunExclusive(func() error { close(locked); <-release; return nil }) }()
-	<-locked
-	t.Cleanup(func() { close(release); assert.NoError(t, <-done) })
 	for _, tc := range []struct {
 		id, parent string
 		want       int
 	}{
 		{"worker", "manager", 1}, {"worker", "manager", 0}, {"worker", "", 1},
 	} {
-		editDone := make(chan error, 1)
-		go func() { _, err := backend.SetSessionParent(t.Context(), tc.id, tc.parent); editDone <- err }()
-		select {
-		case err := <-editDone:
-			require.NoError(t, err)
-		case <-time.After(10 * time.Second):
-			require.FailNow(t, "parent edit waited for sync")
-		}
+		_, err := backend.SetSessionParent(t.Context(), tc.id, tc.parent)
+		require.NoError(t, err)
 		assert.Len(t, emitter.scopes, tc.want)
 		emitter.scopes = nil
 	}

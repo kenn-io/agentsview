@@ -249,7 +249,6 @@ func captureLaunchParent(ctx context.Context, cmd *cobra.Command) error {
 
 // recordLaunchParent queues a link when the archive cannot accept it.
 func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentID string) error {
-	started := time.Now()
 	cfg, cfgErr := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
 	dataDir := ""
 	if cfgErr == nil {
@@ -269,12 +268,12 @@ func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parent
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return errIfSaveFails(dataDir, cfgErr, childID, parentID, started, err)
+			return errIfSaveFails(dataDir, cfgErr, childID, parentID, err)
 		case <-timer.C:
 		}
 		delay = min(2*delay, launchParentRetryMaxDelay)
 	}
-	return errIfSaveFails(dataDir, cfgErr, childID, parentID, started, err)
+	return errIfSaveFails(dataDir, cfgErr, childID, parentID, err)
 }
 
 func writeLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentID string) error {
@@ -289,12 +288,9 @@ func writeLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentI
 	return nil
 }
 
-func errIfSaveFails(dataDir string, cfgErr error, childID, parentID string, started time.Time, writeErr error) error {
+func errIfSaveFails(dataDir string, cfgErr error, childID, parentID string, writeErr error) error {
 	if cfgErr == nil {
-		cfgErr = os.MkdirAll(dataDir, 0o700)
-		if cfgErr == nil {
-			cfgErr = savePendingLaunchStarted(dataDir, childID, parentID, started)
-		}
+		cfgErr = savePendingLaunch(dataDir, childID, parentID)
 	}
 	if cfgErr != nil {
 		return errors.Join(writeErr, cfgErr)

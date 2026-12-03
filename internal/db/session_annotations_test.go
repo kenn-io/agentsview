@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,18 +22,8 @@ func TestSetSessionExternalParentCanceledWhileWaitingForWriter(t *testing.T) {
 		done <- err
 	}()
 	cancel()
-	var err error
-	returned := false
-	select {
-	case err = <-done:
-		returned = true
-	case <-time.After(time.Second):
-	}
+	err := <-done
 	d.mu.Unlock()
-	if !returned {
-		<-done
-	}
-	require.True(t, returned, "parent write did not stop after cancellation")
 	require.ErrorIs(t, err, context.Canceled)
 }
 

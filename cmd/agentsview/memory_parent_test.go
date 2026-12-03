@@ -14,7 +14,6 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -239,26 +238,6 @@ type flakyAnnotator struct {
 	child, parent   string
 }
 
-func TestCaptureLaunchParentDaemonRejection(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "invalid parent", http.StatusBadRequest)
-	}))
-	t.Cleanup(srv.Close)
-	backend := servicehttp.NewHTTPBackendForServer(srv.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: service.SessionAnnotationsAPIVersion}).(service.SessionAnnotator)
-	original := resolveLaunchAnnotator
-	t.Cleanup(func() { resolveLaunchAnnotator = original })
-	resolveLaunchAnnotator = func(context.Context, *cobra.Command) (service.SessionAnnotator, func(), error) {
-		return backend, func() {}, nil
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	require.Error(t, recordLaunchParent(ctx, &cobra.Command{}, childSessionID, "codex:"+codexLauncherID))
-	_, err := os.Stat(service.PendingLauncherPath(dir, childSessionID))
-	assert.ErrorIs(t, err, os.ErrNotExist)
-}
-
 func (a *flakyAnnotator) SetSessionParent(_ context.Context, id, parentID string) (*db.SessionExternalParent, error) {
 	a.calls++
 	if a.calls <= a.failures {
@@ -278,6 +257,11 @@ func stubFlakyLaunchArchive(t *testing.T, annotator *flakyAnnotator) {
 }
 
 func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "invalid parent", http.StatusBadRequest) }))
+	defer srv.Close()
+	backend := servicehttp.NewHTTPBackendForServer(srv.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: service.SessionAnnotationsAPIVersion}).(service.SessionAnnotator)
+	_, rejected := backend.SetSessionParent(t.Context(), childSessionID, "codex:"+codexLauncherID)
+	require.Error(t, rejected)
 	for _, tc := range []struct {
 		name      string
 		err       error
@@ -287,6 +271,7 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 	}{
 		{"recovers", errors.New("database is locked"), 2, 3, false},
 		{"unavailable writer", errors.New("connection refused"), 1 << 30, 0, true},
+		{"daemon rejection", rejected, 1 << 30, 1, false},
 		{"rejected link", fmt.Errorf("%w: cycle", db.ErrSessionExternalParentInvalid), 1 << 30, 1, false},
 		{"read-only backend", db.ErrReadOnly, 1 << 30, 1, true},
 	} {
@@ -294,7 +279,6 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 			dataDir := t.TempDir()
 			t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 			synctest.Test(t, func(t *testing.T) {
-				started := time.Now()
 				annotator := &flakyAnnotator{failures: tc.failures, err: tc.err}
 				stubFlakyLaunchArchive(t, annotator)
 				stubLaunchProcesses(t,
@@ -332,7 +316,6 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 				require.NoError(t, json.Unmarshal(data, &pending))
 				assert.Equal(t, childSessionID, pending.SessionID)
 				assert.Equal(t, "codex:"+codexLauncherID, pending.ParentSessionID)
-				assert.True(t, pending.StartedAt.Equal(started))
 			})
 		})
 	}
