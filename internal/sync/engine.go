@@ -4730,6 +4730,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 	}
 	ctx = e.parsePolicyContext(ctx)
 	ctx = context.WithValue(ctx, handoffPassKey{}, &handoffPassState{})
+	ctx = context.WithValue(ctx, discoveryHandoffKey{}, !force && !e.forceParse && !e.forceFullParse)
 	if force {
 		preparation, _ := ctx.Value(recoveryCachePreparationKey{}).(*recoveryCachePreparation)
 		if preparation == nil || !preparation.prepared {
@@ -5017,12 +5018,32 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			stats.RecordLinksUpdated(repaired)
 		}
 	}
+	handoffState, _ := ctx.Value(handoffPassKey{}).(*handoffPassState)
+	if handoffState != nil && len(handoffState.sources) > 0 {
+		authority := newReconciliationAuthority(authoritativeProviders, providers, completedScopes, spool)
+		withheld := make([]reconciliationSourceScope, 0, len(handoffState.sources))
+		relevant := make(map[reconciliationSourceScope]struct{})
+		for source := range handoffState.sources {
+			source.Path = authority.physicalPath(source.Provider, source.Path)
+			for _, scope := range completedScopes {
+				if scope.agent == source.Provider && db.StoredSourcePathHintScopesContain(source.Path, storedSourceDBHintScopes(scope.proofScopes)) {
+					withheld = append(withheld, source)
+					relevant[source] = struct{}{}
+					break
+				}
+			}
+		}
+		handoffState.sources = relevant
+		if err := spool.AddNonAuthoritativeScopes(ctx, withheld); err != nil {
+			retErr = errors.Join(retErr, err)
+		}
+	}
 	canTombstoneCompletedScopes :=
 		retErr == nil && (failures > 0 || stats.Deferred > 0) &&
 			stats.Failed == 0 && !stats.Aborted
 	if failures > 0 || stats.Deferred > 0 {
 		retryRoots := append([]string(nil), failedRoots...)
-		if retErr != nil || stats.deferredRetryOverflow {
+		if retErr != nil || stats.deferredRetryOverflow || (handoffState != nil && len(handoffState.sources) > 0) {
 			for _, completed := range completedScopes {
 				retryRoots = append(retryRoots, completed.roots...)
 			}
@@ -5046,6 +5067,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			retErr = errors.Join(incomplete, retErr)
 		}
 	}
+
 	if retErr == nil && stats.Failed > 0 {
 		stats.Aborted = true
 		retErr = fmt.Errorf(
@@ -5079,6 +5101,15 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 				retErr = tombstoneErr
 			}
 		}
+	}
+	if retErr == nil && handoffState != nil && len(handoffState.sources) > 0 {
+		var retryRoots []string
+		for _, scope := range completedScopes {
+			retryRoots = append(retryRoots, scope.roots...)
+		}
+		slices.Sort(retryRoots)
+		retryRoots = slices.Compact(retryRoots)
+		retErr = &incompleteReconciliationError{roots: retryRoots, completed: completedScopes, cause: errors.New("reconciliation changed during handoff")}
 	}
 	if ctx.Err() == nil && !passEpilogueDeferred(ctx) {
 		e.flushFailureCache(ctx)
@@ -5478,6 +5509,7 @@ func (e *Engine) streamReconciliationCandidates(
 				}
 			}
 			err = discover(ctx, func(source parser.SourceRef) error {
+				e.yieldDuringDiscovery(ctx)
 				emitted = true
 				candidate, ok := e.reconciliationCandidate(ctx,
 					provider, source, rankingRoots, watchRoots,
@@ -5537,6 +5569,7 @@ func (e *Engine) streamReconciliationCandidates(
 				}
 				return spoolErr
 			})
+			e.yieldDuringDiscovery(ctx)
 			if err == nil && agent == parser.AgentKiro {
 				for _, identity := range slices.Sorted(maps.Keys(kiroWinners)) {
 					candidate := kiroWinners[identity]
@@ -6564,6 +6597,8 @@ func (e *Engine) syncAllLocked(
 		}
 	}()
 	ctx = e.parsePolicyContext(ctx)
+	ctx = context.WithValue(ctx, handoffPassKey{}, &handoffPassState{})
+	ctx = context.WithValue(ctx, discoveryHandoffKey{}, writeMode == syncWriteDefault && !e.forceParse && !e.forceFullParse && !forceDiscoveredFiles && firstImportFromContext(ctx) == nil)
 	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
 	ctx = parser.WithCodexParentInventoryBatch(ctx)
@@ -6644,6 +6679,9 @@ func (e *Engine) syncAllLocked(
 	// needs a completion for every discovered session, so a cutoff-filtered
 	// pass must stay unpromotable (see opencode_container_gate.go).
 	e.beginSQLiteContainerPass(providerFound, preContainerStates)
+	if state, _ := ctx.Value(handoffPassKey{}).(*handoffPassState); state != nil && state.yielded {
+		e.poisonSQLiteContainerPass()
+	}
 
 	quickSyncCutoff := !since.IsZero()
 	if wave != nil && wave.partial {
@@ -7999,7 +8037,7 @@ func (e *Engine) syncProviderDBBacked(
 	}
 	visit := func(source parser.SourceRef) error {
 		err := visitSource(source)
-		if err != nil || !allowHandoff || e.handoffActive || e.forceParse || e.forceFullParse || firstImportFromContext(ctx) != nil || e.syncMu.waiting() == 0 {
+		if err != nil || !allowHandoff || e.forceParse || e.forceFullParse || firstImportFromContext(ctx) != nil || e.syncMu.waiting() == 0 {
 			return err
 		}
 		if err := flushBaselines(); err != nil {
@@ -8835,21 +8873,22 @@ func (e *Engine) collectAndBatchWithOptions(
 	for i := range total {
 		turn.drop()
 		if gate != nil {
-			if err := turn.hold(ctx); err != nil {
-				turnFailed = true
-				stats.Aborted = true
-				drainResults(results, total-i)
-				goto flush
-			}
-			flushPending()
 			if pauseAt >= 0 && i >= pauseAt {
+				if err := turn.hold(ctx); err != nil {
+					turnFailed = true
+					stats.Aborted = true
+					drainResults(results, total-i)
+					goto flush
+				}
+				flushPending()
+				flushBaselineSources()
 				e.handoffLive(ctx)
 				if paused {
 					gate.resumeAll()
 				}
 				pauseAt, paused = -1, false
+				turn.drop()
 			}
-			turn.drop()
 		}
 		var r syncJob
 		for {
@@ -8876,6 +8915,7 @@ func (e *Engine) collectAndBatchWithOptions(
 				}
 				if i >= pauseAt {
 					flushPending()
+					flushBaselineSources()
 					e.handoffLive(ctx)
 					if paused {
 						gate.resumeAll()
@@ -8916,6 +8956,15 @@ func (e *Engine) collectAndBatchWithOptions(
 			goto flush
 		}
 		e.noteHandoffSource(r.agent, r.path)
+		if e.handoffTouchedSource(ctx, r.agent, r.path) {
+			if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
+				tracker.addNonAuthoritativeScope(r.agent, r.path)
+			}
+			r.sourceMissingMembers = nil
+			r.excludedSessionIDs = nil
+			r.needsRetry = true
+			r.noCacheSkip = true
+		}
 		scannedSinceFlush++
 		if options.observeResult != nil {
 			options.observeResult(r)
@@ -9486,6 +9535,11 @@ func (e *Engine) collectAndBatchWithOptions(
 	}
 
 flush:
+	if gate != nil && ctx.Err() == nil {
+		flushPending()
+		flushBaselineSources()
+		e.handoffLive(ctx)
+	}
 	resumeGate()
 	if turnFailed || turn.hold(ctx) != nil {
 		stats.Aborted = true
@@ -10294,7 +10348,7 @@ func (e *Engine) claudeSubagentMetaTitleChanged(
 		currentDigest = parser.ClaudeSubagentMetaStatHash(ctx, path)
 	}
 	if currentDigest != 0 && lookupMetaPath != "" {
-		storedDigest, hasStored := sourceFreshnessSnapshotFrom(ctx).StatHash(
+		storedDigest, hasStored := sourceFreshnessSnapshotFor(ctx, lookupMetaPath).StatHash(
 			string(parser.AgentClaude), lookupMetaPath,
 		)
 		var hashErr error
@@ -10676,7 +10730,7 @@ func (e *Engine) providerFreshDigestSourceCurrentInDB(ctx context.Context,
 	agent parser.AgentType, lookupPath string,
 ) bool {
 	rowFound := false
-	snap := sourceFreshnessSnapshotFrom(ctx)
+	snap := sourceFreshnessSnapshotFor(ctx, lookupPath)
 	for _, owned := range parser.ProviderStoredAgents(agent) {
 		project, dataVersion, active, ok := snap.State(string(owned), lookupPath)
 		if !ok {
@@ -10762,7 +10816,7 @@ func (e *Engine) providerSourceFreshBeforeFingerprint(
 		if preParseStatHash.digest == 0 {
 			return 0, false
 		}
-		stored, hasStored := sourceFreshnessSnapshotFrom(ctx).StatHash(string(file.Agent), lookupPath)
+		stored, hasStored := sourceFreshnessSnapshotFor(ctx, lookupPath).StatHash(string(file.Agent), lookupPath)
 		var hashErr error
 		if !hasStored {
 			stored, hasStored, hashErr = e.db.GetProviderStatHash(ctx, file.Agent, lookupPath)

@@ -460,7 +460,11 @@ func (e *Engine) SyncWatchBatchThenRun(
 	ctx = context.WithValue(ctx, recoveryCachePreparationKey{}, preparation)
 	var titleRetry WatchBatch
 	ctx = context.WithValue(ctx, nativeTitleRetryContextKey{}, &titleRetry)
-	e.syncMu.Lock()
+	if len(batch.Paths) > 0 && !batch.FullSync && len(batch.Renames) == 0 && len(batch.ReconcileRoots) == 0 && len(batch.lifecycleTokens) == 0 && work == nil {
+		e.syncMu.LockLive()
+	} else {
+		e.syncMu.Lock()
+	}
 	defer func() {
 		if len(titleRetry.Paths) > 0 {
 			err = composeWatchBatchErrors(err, &watchBatchApplyError{cause: errors.New("native title reconciliation failed"), retry: titleRetry})

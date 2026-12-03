@@ -19,11 +19,11 @@ type passGate struct {
 }
 
 func (e *Engine) withPassGate(ctx context.Context, files []parser.DiscoveredFile, mode syncWriteMode) context.Context {
-	if e.handoffActive || e.forceParse || e.forceFullParse || mode != syncWriteDefault || firstImportFromContext(ctx) != nil {
+	if e.forceParse || e.forceFullParse || mode != syncWriteDefault || firstImportFromContext(ctx) != nil {
 		return ctx
 	}
 	for _, file := range files {
-		if file.ForceParse || file.ForceFullParse {
+		if file.ForceFullParse {
 			return ctx
 		}
 	}
@@ -38,13 +38,7 @@ func passGateFrom(ctx context.Context) *passGate {
 func (g *passGate) admit(ctx context.Context, lock *engineSyncLock) bool {
 	for {
 		lock.state.Lock()
-		live := len(lock.queue) > 0
-		for _, waiter := range lock.queue {
-			if !waiter.live {
-				live = false
-				break
-			}
-		}
+		live := len(lock.queue) > 0 && lock.queue[0].live
 		g.mu.Lock()
 		if !g.paused && !live {
 			g.started++
