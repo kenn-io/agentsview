@@ -128,3 +128,38 @@ func TestEngineSyncLockOverlappingYieldsAllResume(t *testing.T) {
 	assert.True(t, lock.TryLock(), "the lock is free once both passes finish")
 	lock.Unlock()
 }
+
+func TestEngineSyncLockLiveYield(t *testing.T) {
+	var lock engineSyncLock
+	lock.Lock()
+	arrivals := lock.liveArrivals()
+	order := make(chan string, 2)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		lock.LockLive()
+		order <- "live"
+		lock.Unlock()
+	}()
+	requireReceiveWithin(t, arrivals, 10*time.Second)
+	assert.True(t, lock.yieldLive(nil))
+	order <- "holder"
+	lock.Unlock()
+	requireReceiveWithin(t, done, 10*time.Second)
+	assert.Equal(t, []string{"live", "holder"}, []string{<-order, <-order})
+}
+
+func TestEngineSyncLockLiveYieldKeepsMaintenanceOut(t *testing.T) {
+	var lock engineSyncLock
+	lock.Lock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		lock.Lock()
+		lock.Unlock()
+	}()
+	require.Eventually(t, func() bool { return lock.waiting() == 1 }, 10*time.Second, time.Millisecond)
+	assert.False(t, lock.yieldLive(nil))
+	lock.Unlock()
+	requireReceiveWithin(t, done, 10*time.Second)
+}
