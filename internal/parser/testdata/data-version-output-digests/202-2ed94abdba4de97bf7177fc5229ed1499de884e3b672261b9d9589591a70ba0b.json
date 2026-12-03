@@ -1,6 +1,5 @@
 {
-  "version": 203,
-  "bump": true,
+  "version": 202,
   "digest": "2ed94abdba4de97bf7177fc5229ed1499de884e3b672261b9d9589591a70ba0b",
   "providers": {
     "aider": {
