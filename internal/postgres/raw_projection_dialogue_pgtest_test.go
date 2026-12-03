@@ -95,7 +95,7 @@ func TestRawProjectionRefreshesDialogueWithoutNewContent(t *testing.T) {
 		assert.JSONEq(t, `{"1":false,"2":false,"3":true}`, string(retainedCopies))
 		var version int
 		require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT data_version FROM sessions WHERE id=$1`, after.SessionID).Scan(&version))
-		assert.Equal(t, db.CurrentMirrorDataVersion(), version)
+		assert.Equal(t, db.CurrentDataVersion(), version)
 		var savedPayload []byte
 		require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT payload FROM raw_content_revisions WHERE session_id=$1`, after.SessionID).Scan(&savedPayload))
 		assert.Equal(t, originalPayload, savedPayload, "reparse keeps immutable content unchanged")
@@ -167,7 +167,7 @@ func TestRawProjectionDialogueUpgradeRefreshesRetainedRevision(t *testing.T) {
 	var version int
 	var dialogue sql.NullString
 	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT s.data_version,m.dialogue_text FROM sessions s JOIN messages m ON m.session_id=s.id WHERE s.id=$1 AND m.ordinal=0`, prefix.SessionID).Scan(&version, &dialogue))
-	assert.Equal(t, db.CurrentMirrorDataVersion(), version)
+	assert.Equal(t, db.CurrentDataVersion(), version)
 	assert.Equal(t, sql.NullString{Valid: true}, dialogue)
 }
 

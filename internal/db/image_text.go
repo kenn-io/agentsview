@@ -15,18 +15,11 @@ const ImageTextDataVersion = 173
 
 // MirrorDataVersion marks mirror rows carrying image text for older binaries.
 func MirrorDataVersion(version int, hasImageText bool) int {
-	// Version 207 changes archive exports only; mirror sessions retain version 206.
-	if version == 207 {
-		version = 206
-	}
 	if hasImageText {
 		return max(version, ImageTextDataVersion)
 	}
 	return version
 }
-
-// CurrentMirrorDataVersion is the version mirror sessions written now carry.
-func CurrentMirrorDataVersion() int { return MirrorDataVersion(dataVersion, false) }
 
 type ImageTextOccurrence struct {
 	CallID, EventID int64

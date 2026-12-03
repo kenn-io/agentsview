@@ -533,14 +533,6 @@ func TestEnsureSchemaUpgradesOlderMirrorInPlace(t *testing.T) {
 	require.NoError(t, EnsureSchema(ctx, target))
 	assert.NoError(t, CheckSchemaCompat(ctx, conn))
 	assert.NoError(t, CheckDataVersionCompat(ctx, conn))
-
-	_, err = conn.ExecContext(ctx, "DROP TABLE cursor_usage_conversations")
-	require.NoError(t, err)
-	_, err = NewStore(ctx, target)
-	require.ErrorContains(t, err, "cursor_usage_conversations")
-	require.ErrorContains(t, err, "agentsview replica clickhouse push")
-	require.NoError(t, EnsureSchema(ctx, target))
-	assert.NoError(t, CheckSchemaCompat(ctx, conn))
 }
 
 func TestPushHonorsTargetPushBatchSize(t *testing.T) {

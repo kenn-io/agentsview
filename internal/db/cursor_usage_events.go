@@ -245,18 +245,14 @@ func CursorUsageFingerprint(key string) string {
 	return key
 }
 
-// CursorUsageMirrorKey identifies the same conversation across archives.
-func CursorUsageMirrorKey(ev CursorUsageEvent) string {
-	return CursorUsageFingerprint(ev.DedupKey) + ":" + ev.ConversationID
-}
-
 // CursorUsageMirrorRow selects and keys an event for the requested mirror table.
 func CursorUsageMirrorRow(ev CursorUsageEvent, conversations bool) (CursorUsageEvent, bool) {
 	if conversations {
 		if ev.ConversationID == "" {
 			return ev, false
 		}
-		ev.DedupKey = CursorUsageMirrorKey(ev)
+		// The same conversation keeps one key across archives.
+		ev.DedupKey = CursorUsageFingerprint(ev.DedupKey) + ":" + ev.ConversationID
 	} else if ev.DedupKey != CursorUsageFingerprint(ev.DedupKey) {
 		return ev, false
 	}
