@@ -125,6 +125,10 @@ func replayPendingLaunchLocked(ctx context.Context, path string, database *db.DB
 	if err != nil {
 		return err
 	}
+	if time.Since(info.ModTime()) > service.PendingLauncherLifetime {
+		log.Printf("discarding expired launcher link %q", path)
+		return removePendingLaunch(path)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return pendingReplayError(path, info.ModTime(), err)
@@ -143,10 +147,6 @@ func replayPendingLaunchLocked(ctx context.Context, path string, database *db.DB
 	var pending pendingLaunch
 	if err := json.Unmarshal(data, &pending); err != nil {
 		log.Printf("discarding invalid launcher link %q: %v", path, err)
-		return removePendingLaunch(path)
-	}
-	if time.Since(info.ModTime()) > service.PendingLauncherLifetime {
-		log.Printf("discarding expired launcher link %q for %q to %q", path, pending.SessionID, pending.ParentSessionID)
 		return removePendingLaunch(path)
 	}
 	edited, err := service.PendingLauncherEditedAfter(filepath.Dir(filepath.Dir(path)), pending.SessionID, pending.StartedAt)

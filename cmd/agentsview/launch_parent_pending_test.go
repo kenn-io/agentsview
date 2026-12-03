@@ -118,13 +118,16 @@ func TestPendingLauncherPreservesUnknownVersion(t *testing.T) {
 	require.NoError(t, savePendingLaunch(dir, "codex:child", "claude:parent"))
 	path := service.PendingLauncherPath(dir, "codex:child")
 	require.NoError(t, os.WriteFile(path, []byte(`{"version":2,"session_id":"codex:child","parent_session_id":{"id":"claude:parent"}}`), 0o600))
-	old := time.Now().Add(-8 * 24 * time.Hour)
-	require.NoError(t, os.Chtimes(path, old, old))
 	assert.ErrorContains(t, launchParentJob(dir, database, nil, nil).Run(t.Context()), "unsupported launcher link version")
 	_, err := database.GetSessionExternalParent(t.Context(), "codex:child")
 	assert.ErrorIs(t, err, sql.ErrNoRows)
 	_, err = os.Stat(path)
 	assert.NoError(t, err)
+	old := time.Now().Add(-8 * 24 * time.Hour)
+	require.NoError(t, os.Chtimes(path, old, old))
+	require.NoError(t, launchParentJob(dir, database, nil, nil).Run(t.Context()))
+	_, err = os.Stat(path)
+	assert.True(t, os.IsNotExist(err))
 }
 
 func TestPendingLauncherReplaysOnDirectWrite(t *testing.T) {
