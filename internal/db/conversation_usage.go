@@ -25,30 +25,29 @@ func conversationUsageKeyExpr(alias string) string {
 	}, "||char(31)||")
 }
 
-// A live projection row whose fingerprint was never recorded only takes one
-// when it was created after the usage_key migration. Pre-upgrade rows waiting
-// on deferred usage_key backfill (revision <= cutoff stored in
-// archive_metadata.conversation_usage_key_backfill_pending) publish a usage
-// revision so change-stream consumers do not miss updates before maintenance
-// completes.
+// A live projection row inserted after the usage_key migration takes either its
+// message's fingerprint (always containing six char(31) separators) or the empty
+// sentinel ” when its message row does not exist yet, so first-time
+// initialization of a new row never publishes a usage revision. Pre-upgrade rows
+// waiting on deferred usage_key backfill remain usage_key IS NULL regardless of
+// subsequent revision bumps (such as trash restore) and publish a usage revision
+// when updated before maintenance completes.
 const conversationUsageMarkSQL = `
  INSERT INTO archive_metadata(key,value) SELECT 'conversation_usage_revision','1'
   WHERE EXISTS(SELECT 1 FROM conversation_messages WHERE session_id={{session}} AND ordinal={{ordinal}} AND removed=0
    AND (
-     (usage_key IS NOT NULL AND usage_key IS NOT ({{key}}))
+     (usage_key IS NOT NULL AND usage_key != '' AND usage_key IS NOT ({{key}}))
      OR (usage_key IS NULL AND EXISTS(
        SELECT 1 FROM archive_metadata
        WHERE key='conversation_usage_key_backfill_pending'
-         AND conversation_messages.revision <= CAST(value AS INTEGER)
      ))
    ))
  ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1;
  UPDATE conversation_messages SET usage_revision=CASE
-    WHEN usage_key IS NULL AND NOT EXISTS(
+    WHEN usage_key = '' OR (usage_key IS NULL AND NOT EXISTS(
       SELECT 1 FROM archive_metadata
       WHERE key='conversation_usage_key_backfill_pending'
-        AND conversation_messages.revision <= CAST(value AS INTEGER)
-    ) THEN usage_revision
+    )) THEN usage_revision
     ELSE (SELECT CAST(value AS INTEGER) FROM archive_metadata WHERE key='conversation_usage_revision') END,
   usage_key=({{key}})
   WHERE session_id={{session}} AND ordinal={{ordinal}} AND removed=0 AND usage_key IS NOT ({{key}});`
@@ -90,15 +89,19 @@ func conversationUsageSchemaSQL() string {
 		"NEW.message_ordinal IS NOT NULL AND (OLD.session_id IS NOT NEW.session_id OR OLD.message_ordinal IS NOT NEW.message_ordinal)",
 		fill(conversationUsageEventMarkSQL, "NEW", "message_ordinal"))
 	// A projection row that starts at, or moves to, an ordinal takes that
-	// message's fingerprint without a usage revision; the row itself
-	// publishes a conversation revision.
+	// message's fingerprint without a usage revision (or '' when the message row
+	// does not exist yet, distinguishing new post-upgrade rows from unbackfilled
+	// legacy NULL rows). Also initialize usage_key when a pre-upgrade row is
+	// restored from trash so a subsequent token-only update publishes a usage
+	// revision while an unchanged resync does not.
 	initKey := `
- UPDATE conversation_messages SET usage_key=(SELECT ` + conversationUsageKeyExpr("m") + ` FROM messages m
-  WHERE m.session_id=NEW.session_id AND m.ordinal=NEW.ordinal)
+ UPDATE conversation_messages SET usage_key=COALESCE((SELECT ` + conversationUsageKeyExpr("m") + ` FROM messages m
+  WHERE m.session_id=NEW.session_id AND m.ordinal=NEW.ordinal), '')
   WHERE session_id=NEW.session_id AND message_id=NEW.message_id;`
 	trigger("conversation_usage_key_insert", "INSERT", "conversation_messages", "NEW.removed=0", initKey)
-	trigger("conversation_usage_key_move", "UPDATE OF ordinal,removed", "conversation_messages",
-		"NEW.removed=0 AND (OLD.ordinal IS NOT NEW.ordinal OR OLD.removed IS NOT NEW.removed)", initKey)
+	trigger("conversation_usage_key_move", "UPDATE OF ordinal,removed,deleted", "conversation_messages",
+		"NEW.removed=0 AND (OLD.ordinal IS NOT NEW.ordinal OR OLD.removed IS NOT NEW.removed OR (OLD.deleted IS NOT NEW.deleted AND NEW.usage_key IS NULL))",
+		initKey)
 	sb.WriteString(`CREATE INDEX IF NOT EXISTS idx_conversation_messages_usage_revision
  ON conversation_messages(usage_revision) WHERE usage_revision > 0;`)
 	return sb.String()
@@ -126,14 +129,14 @@ func ensureConversationUsageSchema(ctx context.Context, tx *sql.Tx, deferBackfil
 	}
 	if !present {
 		if deferBackfills {
-			var cutoff int64
-			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(revision), 0) FROM conversation_messages`).Scan(&cutoff); err != nil {
+			var hasLive bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM conversation_messages WHERE removed=0)`).Scan(&hasLive); err != nil {
 				return err
 			}
-			if cutoff > 0 {
+			if hasLive {
 				if _, err := tx.ExecContext(ctx,
-					`INSERT OR IGNORE INTO archive_metadata(key, value) VALUES (?, ?)`,
-					conversationUsageKeyBackfillPendingKey, strconv.FormatInt(cutoff, 10),
+					`INSERT OR IGNORE INTO archive_metadata(key, value) VALUES (?, '1')`,
+					conversationUsageKeyBackfillPendingKey,
 				); err != nil {
 					return err
 				}

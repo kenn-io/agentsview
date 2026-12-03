@@ -153,13 +153,14 @@ func TestCreateServeIndexesRecoversInvalidIndex(t *testing.T) {
 func TestCreateServeIndexesSkipsWhenAdvisoryLockBusy(t *testing.T) {
 	pg, state := newSchemaProbeDB(t, map[string][]string{})
 	state.advisoryLockBusy = true
-	require.NoError(t, createServeBTreeIndexesPG(t.Context(), pg, "agentsview"))
-	require.NoError(t, createServeTrigramIndexesPG(t.Context(), pg, "agentsview"))
+	require.ErrorIs(t, createServeBTreeIndexesPG(t.Context(), pg, "agentsview"), errServeIndexLockBusy)
+	require.ErrorIs(t, createServeTrigramIndexesPG(t.Context(), pg, "agentsview"), errServeIndexLockBusy)
+	require.ErrorIs(t, RunServeMaintenance(t.Context(), pg, "agentsview", serveBaseSchemaResult{}), errServeIndexLockBusy)
 
 	state.mu.Lock()
 	execs := append([]string(nil), state.execs...)
 	state.mu.Unlock()
-	assert.Empty(t, execs, "index pass must be skipped without error when advisory lock is held")
+	assert.Empty(t, execs, "maintenance must defer without running index or automation-audit DDL when advisory lock is held")
 }
 
 func TestRunServeMaintenanceRunsDataRepairsBeforeTrigramIndexes(t *testing.T) {
@@ -208,4 +209,59 @@ func TestPGStoreGuardsUsageAndActivityWhileCountersPending(t *testing.T) {
 	require.ErrorIs(t, err, db.ErrDataPreparing)
 	_, err = store.BuildActivityReportArtifacts(ctx, db.AnalyticsFilter{}, activity.Query{}, nil)
 	require.ErrorIs(t, err, db.ErrDataPreparing)
+}
+
+func TestSplitServeDDLPreservesCommentsAndLiterals(t *testing.T) {
+	sample := `
+CREATE TABLE IF NOT EXISTS example (
+	-- comment with semicolon; '' when none.
+	id TEXT PRIMARY KEY,
+	/* block /* nested ; */ comment */
+	sep TEXT NOT NULL DEFAULT 'a;b',
+	"col;name" TEXT NOT NULL DEFAULT $$x;y$$
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_example_unique ON example(id);
+-- leading comment; still an index
+CREATE INDEX IF NOT EXISTS idx_example_secondary ON example(sep);
+`
+	baseDDL, indexes := splitServeDDL(sample)
+	require.Len(t, indexes, 1)
+	assert.Equal(t, "idx_example_secondary", indexes[0].name)
+	assert.Contains(t, indexes[0].ddl, "CREATE INDEX IF NOT EXISTS idx_example_secondary ON example(sep)")
+
+	baseStmts := splitSQLStatementsPG(baseDDL)
+	var nonEmpty []string
+	for _, s := range baseStmts {
+		if trimmed := strings.TrimSpace(s); trimmed != "" {
+			nonEmpty = append(nonEmpty, trimmed)
+		}
+	}
+	require.Len(t, nonEmpty, 2)
+	assert.Contains(t, nonEmpty[0], "-- comment with semicolon; '' when none.")
+	assert.Contains(t, nonEmpty[0], "DEFAULT 'a;b'")
+	assert.Contains(t, nonEmpty[0], "DEFAULT $$x;y$$")
+	assert.Equal(t, "CREATE UNIQUE INDEX IF NOT EXISTS idx_example_unique ON example(id)", nonEmpty[1])
+
+	// Verify production DDL splits cleanly without breaking comments or table statements.
+	for name, ddl := range map[string]string{
+		"coreDDL":           serveCoreBaseDDL,
+		"frictionDDL":       serveFrictionBaseDDL,
+		"frictionReviewDDL": serveFrictionReviewBaseDDL,
+	} {
+		stmts := splitSQLStatementsPG(ddl)
+		count := 0
+		for _, raw := range stmts {
+			header := strings.ToUpper(stripLeadingSQLComments(raw))
+			if header == "" {
+				continue
+			}
+			count++
+			assert.True(t,
+				strings.HasPrefix(header, "CREATE TABLE ") ||
+					strings.HasPrefix(header, "CREATE UNIQUE INDEX "),
+				"%s emitted unexpected base DDL fragment: %q", name, header,
+			)
+		}
+		assert.Positive(t, count, "%s must contain base DDL statements", name)
+	}
 }

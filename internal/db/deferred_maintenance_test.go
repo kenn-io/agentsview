@@ -541,20 +541,105 @@ func TestDeferredConversationUsageKeyBackfillPublishesUpdates(t *testing.T) {
 	}))
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "conv-1", []Message{
 		{SessionID: "conv-1", Ordinal: 0, Role: "assistant", Content: "legacy"},
-		{SessionID: "conv-1", Ordinal: 1, Role: "assistant", Content: "fresh"},
 	}))
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO conversation_messages(session_id, message_id, ordinal, role, revision, usage_key)
-			 VALUES ('conv-1', 'm0', 0, 'assistant', 10, NULL),
-			        ('conv-1', 'm1', 1, 'assistant', 20, NULL)`,
+			 VALUES ('conv-1', 'm0', 0, 'assistant', 10, NULL)`,
 		); err != nil {
 			return err
 		}
-		// Clear usage_key populated by the AFTER INSERT trigger to simulate
-		// rows whose fingerprint has not yet been recorded.
+		// Clear usage_key on m0 to simulate a legacy pre-upgrade row waiting on
+		// deferred backfill.
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE conversation_messages SET usage_key = NULL, usage_revision = 0 WHERE session_id = 'conv-1'`,
+			`UPDATE conversation_messages SET usage_key = NULL, usage_revision = 0 WHERE session_id = 'conv-1' AND message_id = 'm0'`,
+		); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO archive_metadata(key, value) VALUES (?, '1')
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+			conversationUsageKeyBackfillPendingKey,
+		)
+		return err
+	}))
+	require.NoError(t, d.Close())
+
+	daemonDB, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, daemonDB.Close()) })
+
+	// Insert a genuinely new post-upgrade projection row before its message row
+	// arrives; the trigger must stamp usage_key = '' so inserting its message
+	// initializes usage_key without publishing a usage_revision.
+	require.NoError(t, daemonDB.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO conversation_messages(session_id, message_id, ordinal, role)
+			 VALUES ('conv-1', 'm1', 1, 'assistant')`,
+		); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO messages(session_id, ordinal, role, content, token_usage)
+			 VALUES ('conv-1', 1, 'assistant', 'fresh', '{"input_tokens":7}')`,
+		); err != nil {
+			return err
+		}
+		// Before deferred backfill completes, updating the message for a legacy
+		// row (usage_key IS NULL) must publish a usage_revision.
+		_, err := tx.ExecContext(ctx,
+			`UPDATE messages SET token_usage = '{"input_tokens":42}' WHERE session_id = 'conv-1' AND ordinal = 0`,
+		)
+		return err
+	}))
+
+	var legacyRev, freshRev int64
+	require.NoError(t, daemonDB.getReader().QueryRowContext(ctx,
+		`SELECT usage_revision FROM conversation_messages WHERE session_id = 'conv-1' AND message_id = 'm0'`,
+	).Scan(&legacyRev))
+	require.NoError(t, daemonDB.getReader().QueryRowContext(ctx,
+		`SELECT usage_revision FROM conversation_messages WHERE session_id = 'conv-1' AND message_id = 'm1'`,
+	).Scan(&freshRev))
+	assert.Positive(t, legacyRev, "updating a legacy row with NULL usage_key must publish a usage_revision")
+	assert.Zero(t, freshRev, "initializing a newly inserted post-upgrade row must not publish a usage_revision")
+}
+
+func TestDeferredConversationUsageKeyRestoreThenTokenUpdatePublishesRevision(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+
+	d, err := OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	deletedAt := "2026-01-01T00:00:00Z"
+	require.NoError(t, d.UpsertSession(ctx, Session{
+		ID:      "conv-restore-1",
+		Project: "demo",
+		Machine: "local",
+		Agent:   "claude",
+	}))
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "conv-restore-1", []Message{
+		{SessionID: "conv-restore-1", Ordinal: 0, Role: "assistant", Content: "trashed"},
+	}))
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE sessions SET deleted_at = ? WHERE id = 'conv-restore-1'`, deletedAt,
+		); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO conversation_messages(session_id, message_id, ordinal, role, deleted, revision, usage_key)
+			 VALUES ('conv-restore-1', 'm0', 0, 'assistant', 1, 10, NULL)`,
+		); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE conversation_messages SET usage_key = NULL, usage_revision = 0 WHERE session_id = 'conv-restore-1'`,
+		); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO archive_metadata(key, value) VALUES ('conversation_publication_revision', '10')
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 		); err != nil {
 			return err
 		}
@@ -571,26 +656,30 @@ func TestDeferredConversationUsageKeyBackfillPublishesUpdates(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, daemonDB.Close()) })
 
-	// Before deferred backfill completes, updating the message for a legacy
-	// pre-cutoff row (revision <= 10) with NULL usage_key must publish a
-	// usage_revision, while updating a post-cutoff row (revision > 10) with
-	// NULL usage_key takes its first key without publishing a usage_revision.
+	// Restoring the trashed session advances conversation_messages.revision past
+	// the migration cutoff (10). Its usage_key must initialize on restore so a
+	// subsequent token-only update still publishes a usage_revision.
+	require.NoError(t, daemonDB.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE sessions SET deleted_at = NULL WHERE id = 'conv-restore-1'`)
+		return err
+	}))
+	var revAfterRestore int64
+	require.NoError(t, daemonDB.getReader().QueryRowContext(ctx,
+		`SELECT revision FROM conversation_messages WHERE session_id = 'conv-restore-1' AND message_id = 'm0'`,
+	).Scan(&revAfterRestore))
+	assert.Greater(t, revAfterRestore, int64(10), "restoring trash must advance revision past the cutoff")
+
 	require.NoError(t, daemonDB.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
-			`UPDATE messages SET token_usage = '{"input_tokens":42}' WHERE session_id = 'conv-1'`,
+			`UPDATE messages SET token_usage = '{"input_tokens":99}' WHERE session_id = 'conv-restore-1'`,
 		)
 		return err
 	}))
-
-	var legacyRev, freshRev int64
+	var usageRev int64
 	require.NoError(t, daemonDB.getReader().QueryRowContext(ctx,
-		`SELECT usage_revision FROM conversation_messages WHERE session_id = 'conv-1' AND message_id = 'm0'`,
-	).Scan(&legacyRev))
-	require.NoError(t, daemonDB.getReader().QueryRowContext(ctx,
-		`SELECT usage_revision FROM conversation_messages WHERE session_id = 'conv-1' AND message_id = 'm1'`,
-	).Scan(&freshRev))
-	assert.Positive(t, legacyRev, "updating a pre-cutoff row with NULL usage_key must publish a usage_revision")
-	assert.Zero(t, freshRev, "updating a post-cutoff row with NULL usage_key must not publish a usage_revision")
+		`SELECT usage_revision FROM conversation_messages WHERE session_id = 'conv-restore-1' AND message_id = 'm0'`,
+	).Scan(&usageRev))
+	assert.Positive(t, usageRev, "token-only update after trash restore must publish a usage_revision")
 }
 
 func TestVectorUnavailableErrorSurfacesOnSemanticAndHybridSearch(t *testing.T) {

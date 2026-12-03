@@ -828,6 +828,17 @@ func sessionUsageQueryError(err error) error {
 	if handled := handleHumaContextError(err); handled != nil {
 		return handled
 	}
+	if errors.Is(err, db.ErrDataPreparing) {
+		headers := http.Header{}
+		headers.Add("Retry-After", writerClosedRetryAfterSeconds)
+		return huma.ErrorWithHeaders(&sessionUsageError{
+			Status: http.StatusServiceUnavailable,
+			Body: sessionUsageErrorBody{
+				Code:    "data_preparing",
+				Message: err.Error(),
+			},
+		}, headers)
+	}
 	if identity, ok := errors.AsType[*db.SessionIdentityError](err); ok && identity.State == "ambiguous" {
 		return &sessionUsageError{Status: http.StatusConflict, Body: sessionUsageErrorBody{
 			Code: "ambiguous_session_id", Message: "multiple sessions match; retry with a canonical candidate ID",

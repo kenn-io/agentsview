@@ -52,12 +52,15 @@ var (
 func splitServeDDL(ddl string) (string, []namedIndexPG) {
 	var baseStmts []string
 	var indexes []namedIndexPG
-	for raw := range strings.SplitSeq(ddl, ";") {
+	for _, raw := range splitSQLStatementsPG(ddl) {
 		stmt := strings.TrimSpace(raw)
 		if stmt == "" {
 			continue
 		}
 		header := stripLeadingSQLComments(stmt)
+		if header == "" {
+			continue
+		}
 		if name, ok := extractNonUniqueCreateIndexName(header); ok {
 			indexes = append(indexes, namedIndexPG{name: name, ddl: stmt})
 			continue
@@ -67,16 +70,134 @@ func splitServeDDL(ddl string) (string, []namedIndexPG) {
 	return strings.Join(baseStmts, "\n\n"), indexes
 }
 
+// splitSQLStatementsPG splits a PostgreSQL DDL script on top-level semicolons,
+// ignoring semicolons inside single-line comments, nested block comments,
+// single-quoted literals, double-quoted identifiers, and dollar-quoted strings.
+func splitSQLStatementsPG(ddl string) []string {
+	var stmts []string
+	start := 0
+	for i := 0; i < len(ddl); {
+		switch {
+		case ddl[i] == '-' && i+1 < len(ddl) && ddl[i+1] == '-':
+			i += 2
+			for i < len(ddl) && ddl[i] != '\n' {
+				i++
+			}
+		case ddl[i] == '/' && i+1 < len(ddl) && ddl[i+1] == '*':
+			i = skipPGBlockComment(ddl, i)
+		case ddl[i] == '\'':
+			i++
+			for i < len(ddl) {
+				if ddl[i] == '\'' {
+					i++
+					if i < len(ddl) && ddl[i] == '\'' {
+						i++
+						continue
+					}
+					break
+				}
+				i++
+			}
+		case ddl[i] == '"':
+			i++
+			for i < len(ddl) {
+				if ddl[i] == '"' {
+					i++
+					if i < len(ddl) && ddl[i] == '"' {
+						i++
+						continue
+					}
+					break
+				}
+				i++
+			}
+		case ddl[i] == '$':
+			if tag, ok := parsePGDollarTag(ddl, i); ok {
+				i += len(tag)
+				if end := strings.Index(ddl[i:], tag); end >= 0 {
+					i += end + len(tag)
+				} else {
+					i = len(ddl)
+				}
+				continue
+			}
+			i++
+		case ddl[i] == ';':
+			stmts = append(stmts, ddl[start:i])
+			i++
+			start = i
+		default:
+			i++
+		}
+	}
+	if start < len(ddl) {
+		stmts = append(stmts, ddl[start:])
+	}
+	return stmts
+}
+
+func skipPGBlockComment(s string, start int) int {
+	depth := 1
+	i := start + 2
+	for i < len(s) && depth > 0 {
+		if s[i] == '/' && i+1 < len(s) && s[i+1] == '*' {
+			depth++
+			i += 2
+			continue
+		}
+		if s[i] == '*' && i+1 < len(s) && s[i+1] == '/' {
+			depth--
+			i += 2
+			continue
+		}
+		i++
+	}
+	return i
+}
+
+func parsePGDollarTag(s string, start int) (string, bool) {
+	if start >= len(s) || s[start] != '$' {
+		return "", false
+	}
+	j := start + 1
+	if j < len(s) && s[j] == '$' {
+		return "$$", true
+	}
+	if j >= len(s) || !isPGIdentStart(s[j]) {
+		return "", false
+	}
+	j++
+	for j < len(s) && isPGIdentPart(s[j]) {
+		j++
+	}
+	if j < len(s) && s[j] == '$' {
+		return s[start : j+1], true
+	}
+	return "", false
+}
+
+func isPGIdentStart(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+}
+
+func isPGIdentPart(b byte) bool {
+	return isPGIdentStart(b) || (b >= '0' && b <= '9')
+}
+
 func stripLeadingSQLComments(stmt string) string {
 	for {
 		stmt = strings.TrimSpace(stmt)
-		if !strings.HasPrefix(stmt, "--") {
+		switch {
+		case strings.HasPrefix(stmt, "--"):
+			if idx := strings.IndexByte(stmt, '\n'); idx >= 0 {
+				stmt = stmt[idx+1:]
+			} else {
+				return ""
+			}
+		case strings.HasPrefix(stmt, "/*"):
+			stmt = stmt[skipPGBlockComment(stmt, 0):]
+		default:
 			return stmt
-		}
-		if idx := strings.IndexByte(stmt, '\n'); idx >= 0 {
-			stmt = stmt[idx+1:]
-		} else {
-			return ""
 		}
 	}
 }
@@ -337,6 +458,8 @@ func pgServeIndexState(ctx context.Context, q hostedQuerier, schema, name string
 	return true, valid, nil
 }
 
+var errServeIndexLockBusy = errors.New("serve index advisory lock busy")
+
 func withServeIndexAdvisoryLockPG(
 	ctx context.Context, pg *sql.DB, schema string,
 	fn func(conn *sql.Conn, quotedSchema string) error,
@@ -357,8 +480,8 @@ func withServeIndexAdvisoryLockPG(
 		return fmt.Errorf("acquiring serve index advisory lock: %w", err)
 	}
 	if !locked {
-		log.Printf("pg serve: another process is building indexes for schema %q; skipping duplicate index pass", schema)
-		return nil
+		log.Printf("pg serve: another process is building indexes for schema %q; deferring maintenance retry", schema)
+		return errServeIndexLockBusy
 	}
 	defer func() {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -570,13 +693,17 @@ func (s *Store) StartBackground(ctx context.Context) {
 				return
 			}
 			if IsReadOnlyError(err) {
-				fmt.Fprintf(os.Stderr, "warning: PostgreSQL background maintenance stopped (%v); run `agentsview pg push` with a writable role to finish schema maintenance\n", err)
+				fmt.Fprintf(os.Stderr, "warning: PostgreSQL background maintenance stopped (%v); run `agentsview pg push` with a writable role and restart agentsview to finish schema maintenance\n", err)
 				return
 			}
-			log.Printf("pg serve: background schema maintenance failed (retrying in %s): %v", backoff, err)
-			if !warned {
-				warned = true
-				fmt.Fprintf(os.Stderr, "warning: PostgreSQL background maintenance failed (%v); retrying in background\n", err)
+			if errors.Is(err, errServeIndexLockBusy) {
+				log.Printf("pg serve: background schema maintenance waiting for index lock (retrying in %s)", backoff)
+			} else {
+				log.Printf("pg serve: background schema maintenance failed (retrying in %s): %v", backoff, err)
+				if !warned {
+					warned = true
+					fmt.Fprintf(os.Stderr, "warning: PostgreSQL background maintenance failed (%v); retrying in background\n", err)
+				}
 			}
 			timer := time.NewTimer(backoff)
 			select {

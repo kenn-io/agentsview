@@ -114,10 +114,8 @@ func newDeferredLiveVectorServing(ctx context.Context, cfg config.Config, databa
 	}
 	if !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
 		v.startupPending = true
-		v.done = make(chan struct{})
-		v.startupDone = v.done
+		v.startupDone = make(chan struct{})
 		if cfg.Vector.Enabled {
-			v.setup.Busy = true
 			const startingMsg = "search by meaning is still starting; try again in a few seconds"
 			v.unavailableReason = startingMsg
 			database.SetVectorUnavailableError(fmt.Errorf("%w: %s", db.ErrSemanticTransient, startingMsg))
@@ -144,7 +142,6 @@ func (v *liveVectorServing) Start() {
 		if v.ctx.Err() != nil {
 			v.mu.Lock()
 			v.startupPending = false
-			v.setup.Busy = false
 			v.mu.Unlock()
 			return
 		}
@@ -153,7 +150,6 @@ func (v *liveVectorServing) Start() {
 		v.mu.Lock()
 		defer v.mu.Unlock()
 		v.startupPending = false
-		v.setup.Busy = false
 		if err != nil {
 			if v.ctx.Err() == nil {
 				reason := fmt.Sprintf("search by meaning could not start: %v. Fix the cause, then restart agentsview", err)
@@ -181,7 +177,7 @@ func (v *liveVectorServing) Start() {
 				"held vectors.write.lock at startup; wait for it to finish, " +
 				"then restart agentsview"
 			v.database.SetVectorUnavailableError(db.NewSemanticUnavailableError(v.unavailableReason))
-		} else if serving.manager == nil {
+		} else {
 			v.database.SetVectorUnavailableError(nil)
 		}
 		v.startSchedulers()
@@ -241,21 +237,23 @@ func (v *liveVectorServing) stopBuilders() {
 func (v *liveVectorServing) Close() error {
 	v.cancel()
 	v.mu.Lock()
-	done := v.done
-	if done != nil && done == v.startupDone && !v.startupStarted {
+	startupDone := v.startupDone
+	if startupDone != nil && !v.startupStarted {
 		// Deferred startup was never launched (e.g., startup exited early before
 		// HTTP listen); close the channel ourselves so Close never hangs.
 		v.startupPending = false
-		v.setup.Busy = false
 		v.database.SetVectorUnavailableError(nil)
-		close(done)
+		close(startupDone)
 		v.startupDone = nil
-		v.done = nil
-		done = nil
+		startupDone = nil
 	}
+	setupDone := v.done
 	v.mu.Unlock()
-	if done != nil {
-		<-done
+	if startupDone != nil {
+		<-startupDone
+	}
+	if setupDone != nil {
+		<-setupDone
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -329,6 +327,9 @@ func (v *liveVectorServing) SetupStatus(ctx context.Context) (server.EmbeddingsS
 	v.mu.Unlock()
 	if status.Busy || startupPending {
 		status.Enabled = cfg.Vector.Enabled
+		if startupPending && cfg.Vector.Enabled {
+			status.Busy = true
+		}
 		if !status.Enabled && cfg.DeploymentEmbeddings == nil {
 			status.Action = "turn-on"
 		}
@@ -393,14 +394,40 @@ func setupRequestError(err error) error {
 	return err
 }
 
+func (v *liveVectorServing) waitStartupBeforeOp(ctx context.Context, onWait func()) error {
+	v.mu.Lock()
+	pending := v.startupPending
+	started := v.startupStarted
+	done := v.startupDone
+	v.mu.Unlock()
+	if !pending {
+		return nil
+	}
+	if !started || done == nil {
+		return vector.ErrBuildRunning
+	}
+	if onWait != nil {
+		onWait()
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (v *liveVectorServing) Setup(approvedBytes int64) error {
+	if err := v.waitStartupBeforeOp(v.ctx, nil); err != nil {
+		return err
+	}
 	status, err := v.SetupStatus(v.ctx)
 	if err != nil {
 		return err
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.setup.Busy || v.paused {
+	if v.startupPending || v.setup.Busy || v.paused {
 		return vector.ErrBuildRunning
 	}
 	embeddings := v.cfg.Vector.Embeddings
@@ -425,7 +452,8 @@ func (v *liveVectorServing) Setup(approvedBytes int64) error {
 		return errors.New("server is shutting down")
 	}
 	v.setup = server.EmbeddingsSetupStatus{Busy: true, Action: "turn-on"}
-	v.done = make(chan struct{})
+	done := make(chan struct{})
+	v.done = done
 	go func() {
 		defer release()
 		err := v.activate(deployment, approvedBytes, status.Provider == "built-in")
@@ -437,7 +465,7 @@ func (v *liveVectorServing) Setup(approvedBytes int64) error {
 			v.setup.Action = ""
 		}
 		manager := v.serving.manager
-		close(v.done)
+		close(done)
 		v.mu.Unlock()
 		if err == nil && manager != nil {
 			manager.Wait()
@@ -453,6 +481,23 @@ func (v *liveVectorServing) PauseBuilds(ctx context.Context, onWait func()) (fun
 		if v.paused {
 			v.mu.Unlock()
 			return nil, nil, vector.ErrBuildRunning
+		}
+		if v.startupPending {
+			if !v.startupStarted || v.startupDone == nil {
+				v.mu.Unlock()
+				return nil, nil, vector.ErrBuildRunning
+			}
+			startupDone := v.startupDone
+			v.mu.Unlock()
+			if onWait != nil {
+				onWait()
+			}
+			select {
+			case <-startupDone:
+				continue
+			case <-ctx.Done():
+				return nil, nil, ctx.Err()
+			}
 		}
 		if !v.setup.Busy {
 			v.paused = true

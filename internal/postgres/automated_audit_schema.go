@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"database/sql"
-	"errors"
 )
 
 const automationAuditIndexDDL = `CREATE INDEX IF NOT EXISTS idx_sessions_automation_audit ON sessions(automation_audit_hash, id)`
@@ -67,17 +66,18 @@ func installAutomationAuditSchemaPG(ctx context.Context, tx *sql.Tx) error {
 	if err != nil || current {
 		return err
 	}
-	var hasIndex int
-	err = tx.QueryRowContext(ctx,
-		`SELECT 1 FROM pg_indexes
-		 WHERE schemaname = current_schema() AND indexname = $1`,
+	var hasIndex bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS (
+			SELECT 1 FROM pg_indexes
+			WHERE schemaname = current_schema() AND indexname = $1
+		)`,
 		"idx_sessions_automation_audit",
-	).Scan(&hasIndex)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	).Scan(&hasIndex); err != nil {
 		return err
 	}
 	ddl := automationAuditDDL
-	if err == nil && hasIndex == 1 {
+	if hasIndex {
 		ddl = automationAuditColumnAndTriggerDDL
 	}
 	_, err = tx.ExecContext(ctx, ddl)

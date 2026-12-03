@@ -223,6 +223,12 @@ func (c *schemaProbeConn) QueryContext(
 				name = v
 			}
 		}
+		if strings.HasPrefix(normalized, "select exists") {
+			return &schemaProbeRows{
+				columns: []string{"exists"},
+				values:  [][]driver.Value{{c.state.existingIndexes[name]}},
+			}, nil
+		}
 		if c.state.existingIndexes[name] {
 			return &schemaProbeRows{
 				columns: []string{"exists"},

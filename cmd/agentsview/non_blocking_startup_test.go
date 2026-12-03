@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/vector"
 	"go.kenn.io/kit/embedlocal"
 )
 
@@ -78,6 +79,90 @@ func TestDeferredLiveVectorServingDoesNotBlockStartup(t *testing.T) {
 	status, err = owner.SetupStatus(t.Context())
 	require.NoError(t, err)
 	assert.False(t, status.Busy)
+}
+
+func TestDeferredLiveVectorServingSerializesPauseAndSetupWithStartup(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	dir := testDataDir(t)
+	require.NoError(t, embedlocal.RecordChoice())
+	cfg, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+
+	inspectEntered := make(chan struct{})
+	inspectRelease := make(chan struct{})
+	var enteredOnce, releaseOnce sync.Once
+	releaseInspect := func() { releaseOnce.Do(func() { close(inspectRelease) }) }
+	t.Cleanup(releaseInspect)
+
+	oldInspect := inspectLocalEmbeddings
+	t.Cleanup(func() { inspectLocalEmbeddings = oldInspect })
+	inspectLocalEmbeddings = func(ctx context.Context, _ embedlocal.Options) (embedlocal.Status, error) {
+		enteredOnce.Do(func() { close(inspectEntered) })
+		select {
+		case <-inspectRelease:
+			return embedlocal.Status{DownloadBytes: 1024}, nil
+		case <-ctx.Done():
+			return embedlocal.Status{}, ctx.Err()
+		}
+	}
+
+	owner, err := newDeferredLiveVectorServing(t.Context(), cfg, database, server.NewIdleTracker(0, func() {}), config.LoadReadOnly)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, owner.Close()) }()
+
+	// Calling Setup before Start runs must not race or overwrite startupDone.
+	require.ErrorIs(t, owner.Setup(0), vector.ErrBuildRunning)
+
+	owner.Start()
+	select {
+	case <-inspectEntered:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "deferred vector startup did not begin")
+	}
+
+	// PauseBuilds must wait for deferred startup to finish before acquiring locks.
+	waited := make(chan struct{})
+	paused := make(chan func(), 1)
+	pauseErr := make(chan error, 1)
+	go func() {
+		rel, _, pErr := owner.PauseBuilds(t.Context(), func() {
+			select {
+			case <-waited:
+			default:
+				close(waited)
+			}
+		})
+		if pErr != nil {
+			pauseErr <- pErr
+			return
+		}
+		paused <- rel
+	}()
+
+	select {
+	case <-waited:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "PauseBuilds did not wait on pending deferred startup")
+	}
+	select {
+	case rel := <-paused:
+		rel()
+		require.FailNow(t, "PauseBuilds returned before deferred startup completed")
+	case pErr := <-pauseErr:
+		require.FailNowf(t, "PauseBuilds failed early", "err=%v", pErr)
+	default:
+	}
+
+	releaseInspect()
+	select {
+	case rel := <-paused:
+		rel()
+	case pErr := <-pauseErr:
+		require.NoError(t, pErr)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "PauseBuilds did not resume after deferred startup finished")
+	}
 }
 
 func TestDeferredLiveVectorServingReplaysEarlyNotifyToScheduler(t *testing.T) {
@@ -232,7 +317,6 @@ func TestDeferredWatcherInstallCatchesFilesWrittenAfterStartupSync(t *testing.T)
 
 			watchEntered := make(chan struct{})
 			watchRelease := make(chan struct{})
-			watchInstalled := make(chan struct{})
 			var releaseOnce sync.Once
 			releaseWatch := func() { releaseOnce.Do(func() { close(watchRelease) }) }
 			t.Cleanup(releaseWatch)
@@ -240,9 +324,7 @@ func TestDeferredWatcherInstallCatchesFilesWrittenAfterStartupSync(t *testing.T)
 			ingestion.startWatchersFn = func(c config.Config) *ingestionWatchers {
 				close(watchEntered)
 				<-watchRelease
-				w := ingestion.startWatchers(c)
-				close(watchInstalled)
-				return w
+				return ingestion.startWatchers(c)
 			}
 
 			ingestion.StartWatchers()
@@ -263,7 +345,9 @@ func TestDeferredWatcherInstallCatchesFilesWrittenAfterStartupSync(t *testing.T)
 			require.False(t, sessionImported(t, database, "gemini:"+tc.sessionID))
 
 			releaseWatch()
-			<-watchInstalled
+			// Wait until StartWatchers finishes installWatchersLocked so the
+			// openDispatchBefore=false subtest always exercises delayed catch-up.
+			ingestion.applying.Wait()
 			if !tc.openDispatchBefore {
 				ingestion.OpenWatcherDispatch()
 			}

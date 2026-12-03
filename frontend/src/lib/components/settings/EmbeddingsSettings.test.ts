@@ -527,10 +527,7 @@ describe("EmbeddingsSettings", () => {
         generations: [{ ...BUILDING_GENERATION, state: "active", embedded: 100, missing: 0 }],
       });
       current = {
-        running: false,
-        done: 0,
-        total: 0,
-        eta_milliseconds: 0,
+        ...current,
         setup: {
           ...current.setup!,
           busy: false,
