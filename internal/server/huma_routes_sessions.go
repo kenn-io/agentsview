@@ -439,6 +439,11 @@ func (s *Server) humaGetMessages(
 		}
 		return nil, serverError(err)
 	}
+	// The transcript names models the way Usage and Activity do, so a gateway
+	// key configured in [model_aliases] reads as the model it selects.
+	for i := range list.Messages {
+		list.Messages[i].Model = s.modelGroups.Name(list.Messages[i].Model)
+	}
 	return &jsonOutput[*service.MessageList]{Body: list}, nil
 }
 
@@ -863,6 +868,7 @@ func (s *Server) exactSessionUsage(
 		}
 		body.HasRollupCost = &rollup.HasCost
 		body.RollupSubagentCount = &rollup.SubagentCount
+		aliasSessionUsageNames(&body, s.modelGroups)
 		return &jsonOutput[sessionUsageResponse]{Body: body}, nil
 	}
 	// `subagents` is additive: it changes the totals, models and breakdown
@@ -894,9 +900,9 @@ func (s *Server) exactSessionUsage(
 			},
 		}
 	}
-	return &jsonOutput[sessionUsageResponse]{
-		Body: newSessionUsageHumaResponse(usage),
-	}, nil
+	body := newSessionUsageHumaResponse(usage)
+	aliasSessionUsageNames(&body, s.modelGroups)
+	return &jsonOutput[sessionUsageResponse]{Body: body}, nil
 }
 
 func (s *Server) humaSearchSession(

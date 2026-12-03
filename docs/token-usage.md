@@ -682,6 +682,11 @@ table and model breakdown show a group name rather than the gateway key behind
 it. Breakdown rows that land in one group merge, and their agent minutes and
 costs add up under it. The **Models** total counts those groups.
 
+A session page names models the same way: its header badge, the chip that marks
+a message from another model, and each row of its usage breakdown show the
+group. The archive keeps the reported model name, and session exports,
+`report usage daily`, and MCP still return it.
+
 A saved filter naming one model variant keeps its one-variant meaning after you
 configure an alias, and the picker reflects that selection on the group row.
 The selected variant names appear on hover and are available to screen readers.
