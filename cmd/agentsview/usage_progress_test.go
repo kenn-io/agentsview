@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"net"
 	"net/http"
@@ -17,11 +19,12 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 )
 
-func TestUsageCommandsDeferStartupSyncExceptStatusline(t *testing.T) {
+func TestUsageCommandsDeferStartupSync(t *testing.T) {
 	for _, command := range []string{"daily", "statusline", "session usage", "token-use"} {
 		t.Run(command, func(t *testing.T) {
 			newAgentDataDir(t)
@@ -41,13 +44,10 @@ func TestUsageCommandsDeferStartupSyncExceptStatusline(t *testing.T) {
 			stubStartBackgroundServeForTransport(t, func(ctx context.Context, cfg *config.Config, _ time.Duration, _ bool) (*DaemonRuntime, error) {
 				started = true
 				if command == "statusline" {
-					deadline, ok := ctx.Deadline()
+					_, ok := ctx.Deadline()
 					assert.True(t, ok, "prompt refresh must have a deadline")
-					if ok {
-						assert.InDelta(t, 30, time.Until(deadline).Seconds(), 1)
-					}
 				}
-				assert.Equal(t, command != "statusline", cfg.SkipInitialSync)
+				assert.True(t, cfg.SkipInitialSync)
 				assert.False(t, cfg.NoSync)
 				return daemonRuntimeFromTestURL(t, ts.URL), nil
 			})
@@ -69,6 +69,43 @@ func TestUsageCommandsDeferStartupSyncExceptStatusline(t *testing.T) {
 			assert.True(t, started, "exercise daemon startup rather than an existing daemon")
 		})
 	}
+}
+
+func TestStatuslineReturnsSavedTotalsDuringStartupSync(t *testing.T) {
+	newAgentDataDir(t)
+	cfg, err := config.LoadMinimalFor(config.ScopeLocal)
+	require.NoError(t, err)
+	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	loc, err := time.LoadLocation(localTimezone())
+	require.NoError(t, err)
+	today := time.Now().In(loc)
+	noon := time.Date(today.Year(), today.Month(), today.Day(), 12, 0, 0, 0, loc).UTC().Format(time.RFC3339)
+	seedGoldenExportSession(t, database, goldenExportSessionSpec{
+		id: "saved", project: "project-a", agent: "claude", model: "model-a",
+		startedAt: noon, endedAt: noon, costUSD: dbtest.Ptr(money.MustParseDollars("0.42")),
+	})
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{DeferStartupMaintenance: true})
+	t.Cleanup(engine.Close)
+	ingestion := newDaemonIngestionDeferred(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
+	t.Cleanup(ingestion.Stop)
+	ts := serveIngestionArchive(t, cfg, database, engine, ingestion)
+	held, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(finished)
+		_ = engine.RunExclusive(func() error { close(held); <-release; return nil })
+	}()
+	<-held
+	defer func() { close(release); <-finished }()
+	stubStartBackgroundServeForTransport(t, func(_ context.Context, _ *config.Config, _ time.Duration, _ bool) (*DaemonRuntime, error) {
+		return daemonRuntimeFromTestURL(t, ts.URL), nil
+	})
+	var output bytes.Buffer
+	err = runUsageStatusline(t.Context(), UsageStatuslineConfig{JSON: true, OutputWriter: &output})
+	require.NoError(t, err)
+	var report usageStatuslineReport
+	require.NoError(t, json.Unmarshal(output.Bytes(), &report))
+	assert.Equal(t, money.MustParseDollars("0.42"), report.Cost)
+	assert.False(t, engine.StartupReconciled())
 }
 
 func TestDailyUsageDefersReconciliationUntilFreshQuery(t *testing.T) {
