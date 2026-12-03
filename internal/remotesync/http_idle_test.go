@@ -246,8 +246,8 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 	t.Run("slow upload", func(t *testing.T) {
 		srv := newCurrentProtocolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.Copy(io.Discard, r.Body); <-r.Context().Done() }))
 		defer srv.Close()
-		idle := 100 * time.Millisecond
-		client := newHTTPClient(idle)
+		client := newHTTPClient(testHTTPIdle / 4)
+		upload := &slowUploadConn{}
 		dial := client.Transport.(idleTransport).transport.DialContext
 		client.Transport.(idleTransport).transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			c, err := dial(ctx, network, addr)
@@ -255,30 +255,45 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 				return nil, err
 			}
 			conn := c.(*idleConn)
-			conn.Conn = slowUploadConn{conn.Conn}
+			upload.Conn = conn.Conn
+			conn.Conn = upload
 			return conn, nil
 		}
-		files := make([]string, 10000)
+		files := make([]string, 40)
 		for i := range files {
 			files[i] = fmt.Sprintf("/session/%05d/", i) + strings.Repeat("a", 95)
 		}
 		source := HTTPSource{URL: srv.URL, Client: client}
-		start := time.Now()
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
 		_, err := source.Archive(ctx, ArchiveRequest{DeltaFiles: files})
 		require.NoError(t, ctx.Err())
-		elapsed := time.Since(start)
 		var netErr net.Error
 		require.ErrorAs(t, err, &netErr)
 		require.True(t, netErr.Timeout(), "%v", err)
-		require.Less(t, elapsed, time.Second, "silent remote retained the request for %s", elapsed)
+		assert.True(t, upload.cutOff.Load(), "upload finished before the silent remote timed out")
 	})
 }
 
-type slowUploadConn struct{ net.Conn }
+// slowUploadConn dribbles writes out in small pieces so an upload outlasts
+// the idle timeout while the remote stays silent.
+type slowUploadConn struct {
+	net.Conn
+	cutOff atomic.Bool
+}
 
-func (c slowUploadConn) Write(p []byte) (int, error) {
-	time.Sleep(25 * time.Millisecond) //nolint:kennlint // sleeptest: slow the upload while the response stays silent
-	return c.Conn.Write(p)
+func (c *slowUploadConn) Write(p []byte) (int, error) {
+	const piece = 32
+	written := 0
+	for written < len(p) {
+		end := min(written+piece, len(p))
+		n, err := c.Conn.Write(p[written:end])
+		written += n
+		if err != nil {
+			c.cutOff.Store(true)
+			return written, err
+		}
+		time.Sleep(5 * time.Millisecond) //nolint:kennlint // sleeptest: stretch the upload past the idle timeout while the response stays silent
+	}
+	return written, nil
 }
