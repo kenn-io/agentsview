@@ -661,6 +661,10 @@ func TestSyncEnsureSchemaSkipsLegacyDDLWhenSchemaCompatible(t *testing.T) {
 func TestEnsureSchemaScrubsProjectIdentityGitRemoteCredentials(t *testing.T) {
 	pg, state := newSchemaProbeDB(t, nil)
 	setPushSchemaProbeCurrent(state)
+	state.syncMetadataKeys = map[string]bool{
+		sourceCurationBackfillMetadataKey: true,
+		tokenCoverageRepairMetadataKey:    true,
+	}
 	syncer := &Sync{pg: pg, schema: "agentsview"}
 
 	require.NoError(t, syncer.EnsureSchema(t.Context()))
