@@ -956,9 +956,8 @@ func finalizeReportingUsage(
 		query.RangeStart, query.RangeEnd, query.EffectiveEnd, rows,
 	)
 	survivors := make([]activity.UsageRow, 0, len(rows))
-	for i, keep := range mask {
-		if keep {
-			row := rows[i]
+	for i, row := range rows {
+		if mask[i] {
 			row.SessionID = attribution[i]
 			if row.CostSource == export.CostSourceComputed &&
 				webSearchRequests[i] > row.WebSearchRequests {
