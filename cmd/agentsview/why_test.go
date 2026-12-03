@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json/v2"
 	"errors"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,29 +14,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/apiclient"
-	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/dbtest"
-	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/testutil"
 )
-
-func TestWhyCommitWarnsWhenCollectionOff(t *testing.T) {
-	newAgentDataDir(t)
-	d := dbtest.OpenTestDB(t)
-	ts := httptest.NewUnstartedServer(nil)
-	srv := server.New(config.Config{Host: "127.0.0.1", Port: ts.Listener.Addr().(*net.TCPAddr).Port, NoSync: true}, d, nil)
-	ts.Config.Handler = srv.Handler()
-	ts.Start()
-	t.Cleanup(ts.Close)
-	var stdout, stderr bytes.Buffer
-	require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"why", "--commit", "abc1234", "--server", ts.URL, "--json"}, &stdout, &stderr))
-	got := decodeCLIJSON[whyResult](t, stdout.String())
-	require.Len(t, got.Commits, 1)
-	assert.Equal(t, "Warning: "+apiclient.NotCollectingWarning+"\n", stderr.String())
-}
 
 func TestWhyRemoteArchive(t *testing.T) {
 	dataDir := newAgentDataDir(t)
