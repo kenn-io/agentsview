@@ -13,6 +13,109 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 )
 
+func TestWarmDaemonOpenSkipsSettledMaintenance(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "a", []Message{{SessionID: "a", Ordinal: 0, Role: "user", Content: "hi"}}))
+	require.NoError(t, d.Close())
+	for i := range 2 {
+		daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+		require.NoError(t, err)
+		pending := daemon.DeferredMaintenancePending()
+		require.NoError(t, daemon.RunDeferredMaintenance(ctx))
+		require.NoError(t, daemon.Close())
+		assert.False(t, pending, "restart %d queued maintenance on a settled archive", i)
+	}
+}
+
+func TestDaemonOpenRunsMaintenanceOnceAfterUpgrade(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key = ?`, deferredMaintenanceStatsKey); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DROP INDEX idx_sessions_cwd`)
+		return err
+	}))
+	require.NoError(t, d.Close())
+
+	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	assert.True(t, daemon.DeferredMaintenancePending())
+	require.NoError(t, daemon.RunDeferredMaintenance(ctx))
+	var indexExists bool
+	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_sessions_cwd')`).Scan(&indexExists))
+	assert.True(t, indexExists)
+	require.NoError(t, daemon.Close())
+
+	daemon, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	assert.False(t, daemon.DeferredMaintenancePending())
+	require.NoError(t, daemon.Close())
+}
+
+func TestSettledDaemonAuditsChangedSessions(t *testing.T) {
+	for _, staleHash := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stale_hash_%t", staleHash), func(t *testing.T) {
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			d, err := Open(ctx, path)
+			require.NoError(t, err)
+			require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+			if staleHash {
+				_, err = d.getWriter().ExecContext(ctx, `UPDATE stats SET value = 'stale' WHERE key = ?`, ClassifierHashKey)
+				require.NoError(t, err)
+			}
+			require.NoError(t, d.Close())
+			daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+			require.NoError(t, err)
+			assert.False(t, daemon.DeferredMaintenancePending())
+			require.NoError(t, daemon.RunDeferredAutomationAudit(ctx))
+			var audit int
+			var hash string
+			require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT automation_audit FROM sessions WHERE id = 'a'`).Scan(&audit))
+			require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT value FROM stats WHERE key = ?`, ClassifierHashKey).Scan(&hash))
+			assert.Zero(t, audit)
+			assert.Equal(t, ClassifierHash(), hash)
+			require.NoError(t, daemon.Close())
+		})
+	}
+}
+
+func TestInterruptedDeferredMaintenanceRetries(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key = 'repository_projects_repaired';
+		CREATE TRIGGER reject_maintenance_marker BEFORE INSERT ON stats
+		WHEN NEW.key = 'deferred_maintenance_v1' BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+
+	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	require.True(t, daemon.DeferredMaintenancePending())
+	require.ErrorContains(t, daemon.RunDeferredMaintenance(ctx), "interrupted")
+	_, err = daemon.getWriter().ExecContext(ctx, `DROP TRIGGER reject_maintenance_marker`)
+	require.NoError(t, err)
+	require.NoError(t, daemon.Close())
+
+	daemon, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	assert.True(t, daemon.DeferredMaintenancePending())
+	require.NoError(t, daemon.RunDeferredMaintenance(ctx))
+	require.NoError(t, daemon.Close())
+}
+
 func TestDaemonOpenDefersPushLinksScan(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
@@ -101,6 +204,7 @@ func TestDaemonOpenDefersMaintenanceAndDrains(t *testing.T) {
 			return err
 		}
 		for _, stmt := range []string{
+			`DELETE FROM stats WHERE key = 'deferred_maintenance_v1'`,
 			`DROP TRIGGER IF EXISTS recall_entries_ai`,
 			`DROP TRIGGER IF EXISTS recall_entries_ad`,
 			`DROP TRIGGER IF EXISTS recall_entries_au`,

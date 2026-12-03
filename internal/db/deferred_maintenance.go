@@ -205,6 +205,14 @@ func (db *DB) runDeferredWriterStep(ctx context.Context, fn func(w *writerHandle
 	return err
 }
 
+// RunDeferredAutomationAudit checks sessions changed since the last audit and
+// reclassifies all sessions when the classifier changes.
+func (db *DB) RunDeferredAutomationAudit(ctx context.Context) error {
+	return db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+		return db.backfillIsAutomatedLocked(ctx, w)
+	})
+}
+
 // RunDeferredMaintenance drains secondary index builds, index widenings,
 // statistics optimization, and O(N) backfills that OpenDaemonWithProgress
 // deferred so daemon HTTP startup never blocks on archive-scale work.
@@ -213,6 +221,14 @@ func (db *DB) runDeferredWriterStep(ctx context.Context, fn func(w *writerHandle
 func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	if !db.deferredMaintenancePending.Load() {
 		return nil
+	}
+	// A previously completed pass may be queued again for repository repair.
+	// Clear its marker before any work so an interrupted pass is retried.
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+		_, err := w.Exec(ctx, `DELETE FROM stats WHERE key = ?`, deferredMaintenanceStatsKey)
+		return err
+	}); err != nil {
+		return err
 	}
 
 	// 1. Drop legacy Claude snapshot index and build missing secondary indexes
@@ -334,6 +350,11 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	// deferred indexes exist so competing indexes are analyzed together.
 	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		return ensureAnalyticsIndexLocked(ctx, w)
+	}); err != nil {
+		return err
+	}
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+		return db.markDeferredMaintenanceDoneLocked(ctx, w)
 	}); err != nil {
 		return err
 	}

@@ -756,6 +756,9 @@ const tokenCoverageRepairStatsKey = "token_coverage_repair_v1"
 
 const toolCallFieldBackfillStatsKey = "tool_call_field_backfill_v1"
 
+// Bump this key when new work is added to deferred archive maintenance.
+const deferredMaintenanceStatsKey = "deferred_maintenance_v1"
+
 const (
 	walJournalSizeLimitBytes = 256 * 1024 * 1024
 	walCheckpointThreshold   = 512 * 1024 * 1024
@@ -1880,8 +1883,16 @@ func open(
 	if !unboundRules {
 		if options.deferRepositoryProjectRepair {
 			if options.deferMaintenance {
-				d.deferredRepositoryProjects.Store(true)
-				d.deferredMaintenancePending.Store(true)
+				var done bool
+				if err := d.getWriter().QueryRowContext(ctx, `SELECT EXISTS (
+					SELECT 1 FROM stats WHERE key = 'repository_projects_repaired' AND value = 1
+				)`).Scan(&done); err != nil {
+					return closeOnError(fmt.Errorf("probing repository project repair: %w", err))
+				}
+				if !done {
+					d.deferredRepositoryProjects.Store(true)
+					d.deferredMaintenancePending.Store(true)
+				}
 			}
 		} else if err := d.migrateRepositoryProjects(ctx, progress); err != nil {
 			return closeOnError(fmt.Errorf("repairing repository project names: %w", err))
@@ -3907,7 +3918,11 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		if err := ensureUsageIndexesLocked(ctx, w); err != nil {
 			return err
 		}
-		db.deferredMaintenancePending.Store(true)
+		needed, err := db.deferredMaintenanceNeededLocked(ctx, w)
+		if err != nil {
+			return err
+		}
+		db.deferredMaintenancePending.Store(needed)
 	} else {
 		if err := db.createPartialIndexesLocked(ctx, w); err != nil {
 			return err
@@ -4134,16 +4149,15 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err != nil {
 		return err
 	}
-	if !runRepair {
-		return nil
+	if runRepair {
+		if err := db.backfillTokenCoverageFlagsLocked(ctx, w); err != nil {
+			return err
+		}
+		if err := db.markTokenCoverageRepairDoneLocked(ctx, w); err != nil {
+			return err
+		}
 	}
-	if err := db.backfillTokenCoverageFlagsLocked(ctx, w); err != nil {
-		return err
-	}
-	if err := db.markTokenCoverageRepairDoneLocked(ctx, w); err != nil {
-		return err
-	}
-	return nil
+	return db.markDeferredMaintenanceDoneLocked(ctx, w)
 }
 
 const modelPricingBandsSchemaSQL = `
@@ -5143,6 +5157,23 @@ func loadAutomatedSignalRefreshesTx(
 		return nil, fmt.Errorf("reading changed sessions for signal refresh: %w", err)
 	}
 	return updates, nil
+}
+
+func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHandle) (bool, error) {
+	var needed bool
+	if err := w.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1)`,
+		deferredMaintenanceStatsKey).Scan(&needed); err != nil {
+		return false, fmt.Errorf("probing deferred maintenance: %w", err)
+	}
+	return needed, nil
+}
+
+func (db *DB) markDeferredMaintenanceDoneLocked(ctx context.Context, w *writerHandle) error {
+	if _, err := w.Exec(ctx, `INSERT INTO stats (key, value) VALUES (?, 1)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, deferredMaintenanceStatsKey); err != nil {
+		return fmt.Errorf("storing deferred maintenance marker: %w", err)
+	}
+	return nil
 }
 
 func (db *DB) shouldRunTokenCoverageRepairLocked(ctx context.Context,
