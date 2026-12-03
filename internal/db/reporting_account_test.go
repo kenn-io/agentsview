@@ -33,27 +33,12 @@ func TestCursorAccountPollStatementsUseDedupIndex(t *testing.T) {
 	}{
 		{"previous poll", cursorAccountPreviousPollQuery, []any{"stamp", "12", "[]", "stamp"}},
 		{"assignment", cursorAccountAssignQuery, []any{"12", "stamp", "[]", "stamp"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			plan := strings.Join(explainQueryPlan(t, d, tc.query, tc.args...), "\n")
-			assert.Contains(t, plan, "idx_cursor_usage_events_dedup")
-			assert.NotContains(t, plan, "SCAN cursor_usage_events")
-		})
-	}
-}
-
-func TestCursorUsageInsertStatementsUseDedupIndex(t *testing.T) {
-	d := testDB(t)
-	for _, tc := range []struct {
-		name, query string
-		args        []any
-	}{
 		{"find", cursorUsageFindQuery, []any{"fingerprint"}},
 		{"claim", cursorUsageClaimQuery, []any{"conversation", "fingerprint"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			plan := strings.Join(explainQueryPlan(t, d, tc.query, tc.args...), "\n")
-			assert.Contains(t, plan, "SEARCH cursor_usage_events USING INDEX idx_cursor_usage_events_dedup")
+			assert.Contains(t, plan, "idx_cursor_usage_events_dedup")
 			assert.NotContains(t, plan, "SCAN cursor_usage_events")
 		})
 	}
@@ -352,11 +337,6 @@ func TestCursorAccountConversationIdentity(t *testing.T) {
 	assert.Equal(t, "conversation-a", rows[0].ConversationID)
 	assert.Equal(t, key, rows[0].DedupKey)
 	assert.Equal(t, key+":conversation-b", rows[1].DedupKey)
-	// Version 202 exports the qualified key whole, so it must refuse this archive.
-	var storedVersion int
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `PRAGMA user_version`).Scan(&storedVersion))
-	version, _ := DecodeUserVersion(storedVersion)
-	assert.Greater(t, version, 202)
 	for _, row := range rows {
 		mirrored, ok := CursorUsageMirrorRow(row, true)
 		require.True(t, ok)

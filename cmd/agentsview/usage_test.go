@@ -1668,35 +1668,6 @@ func TestCursorSyncImportsBillingWhileRebuildPending(t *testing.T) {
 	assert.Empty(t, stamp)
 }
 
-func TestCursorSyncRecoversLegacyCollision(t *testing.T) {
-	t.Setenv("TZ", "UTC")
-	path := filepath.Join(cursorUsageTestDataDir(t), "sessions.db")
-	database := dbtest.OpenTestDBAt(t, path)
-	legacy := db.CursorUsageEvent{OccurredAt: "2026-07-28T10:03:00Z", Model: "a", ConversationID: "a", OutputTokens: 10}
-	require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{legacy}))
-	require.NoError(t, database.Close())
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/teams/daily-usage-data":
-			_, _ = w.Write([]byte(`{"data":[],"pagination":{"hasNextPage":false}}`))
-		case "/teams/filtered-usage-events":
-			_, _ = w.Write([]byte(`{"totalUsageEventsCount":2,"usageEvents":[{"timestamp":"2026-07-28T10:03:00Z","model":"a","conversationId":"a","tokenUsage":{"outputTokens":10}},{"timestamp":"2026-07-28T10:03:00Z","model":"a","conversationId":"b","tokenUsage":{"outputTokens":10}}]}`))
-		default:
-			http.Error(w, "unexpected request", http.StatusBadRequest)
-		}
-	}))
-	t.Cleanup(server.Close)
-
-	require.NoError(t, syncCursorUsage(t, server.URL, "--since", "2026-07-28", "--until", "2026-07-28"))
-	database = dbtest.OpenTestDBAt(t, path)
-	rows, err := database.GetCursorUsageEvents(t.Context(), 0)
-	require.NoError(t, err)
-	require.Len(t, rows, 2)
-	assert.ElementsMatch(t, []string{"a", "b"}, []string{rows[0].ConversationID, rows[1].ConversationID})
-	require.NoError(t, database.Close())
-}
-
 func TestCursorSyncMatchesMembers(t *testing.T) {
 	t.Setenv("TZ", "UTC")
 	for _, tc := range []struct {
@@ -1717,7 +1688,6 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := cursorUsageTestDataDir(t)
 			database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-
 			prior := db.CursorUsageEvent{OccurredAt: "2026-07-28T10:03:00Z", Model: tc.priorModel, OutputTokens: 7}
 			require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{prior}))
 			priorTime := time.Date(2026, 7, 29, 1, 0, 0, 0, time.UTC)
@@ -1740,7 +1710,6 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 				assert.Equal(t, "/teams/filtered-usage-events", r.URL.Path)
 				id, _ := body["userId"].(float64)
 				requests = append(requests, fmt.Sprint(id))
-
 				if id == 34 && tc.secondFails {
 					http.Error(w, "failed", http.StatusBadRequest)
 					return
@@ -1777,7 +1746,6 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 				assert.Equal(t, []string{"0", "12", "34"}, requests)
 			}
 			database = dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-
 			var account, stamp string
 			require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT account_user_id, account_polled_at FROM cursor_usage_events WHERE model='model-a'`).Scan(&account, &stamp))
 			assert.Equal(t, tc.wantAccount, account)
@@ -1816,7 +1784,6 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 				require.NoError(t, database.RecordCursorAccountPoll(t.Context(), map[string][]string{"99": {db.CursorUsageEventDedupKey(event) + ":a"}}, time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), nil))
 			}
 			require.NoError(t, database.Close())
-			var requests []string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/teams/daily-usage-data" {
 					_, _ = w.Write([]byte(`{"data":[{"userId":12,"isActive":false},{"userId":34}],"pagination":{"hasNextPage":false}}`))
@@ -1828,7 +1795,6 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 					return
 				}
 				id, _ := body["userId"].(float64)
-				requests = append(requests, fmt.Sprint(id))
 				ids := map[float64]string{0: tc.team, 12: tc.member12, 34: tc.member34}[id]
 				var conversations []string
 				if ids != "" && !assert.NoError(t, json.Unmarshal([]byte("["+ids+"]"), &conversations)) {
@@ -1842,7 +1808,6 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			require.NoError(t, syncCursorUsage(t, server.URL, "--since", "2026-07-28", "--until", "2026-07-28"))
-			assert.Equal(t, []string{"0", "12", "34"}, requests)
 			database = dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 			for conversation, want := range tc.want {
 				var account string

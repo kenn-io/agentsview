@@ -3246,7 +3246,7 @@ func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
 		version                        int
 	}{
 		{"strict promoted", false, true, true, 0},
-		{"scoped unpromoted version 198", true, false, true, scopedUpgradeFixtureVersion},
+		{"scoped unpromoted version 188", true, false, true, scopedUpgradeFixtureVersion},
 		{"scoped unpromoted version 204", true, false, true, db.CurrentDataVersion() - 3},
 		{"scoped unpromoted version 206", true, false, false, db.CurrentDataVersion() - 1},
 		{"scoped promoted", true, true, false, 0},

@@ -444,7 +444,7 @@ func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
 		wantResync      bool
 	}{
 		{"full rebuild with marker", 133, 133, true},
-		{"unpromoted version 198", 198, 0, true},
+		{"unpromoted version 188", 188, 0, true},
 		{"unpromoted version 204", db.CurrentDataVersion() - 3, 0, true},
 		{"unpromoted version 206", db.CurrentDataVersion() - 1, 0, false}, // Version 207 has an empty scope.
 	} {

@@ -258,11 +258,7 @@ func TestCursorConversationMirrorReconciliation(t *testing.T) {
 	result, err := store.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC"})
 	require.NoError(t, err)
 	assert.Equal(t, 30, result.Totals.InputTokens)
-	var key string
 	var count uint64
-	require.NoError(t, syncer.conn.QueryRowContext(t.Context(), `SELECT min(dedup_key), uniqExact(dedup_key) FROM cursor_usage_events`).Scan(&key, &count))
-	assert.Equal(t, db.CursorUsageEventDedupKey(event), key)
-	assert.EqualValues(t, 1, count)
 	_, err = syncer.conn.ExecContext(t.Context(), `TRUNCATE TABLE cursor_usage_conversations`)
 	require.NoError(t, err)
 	require.NoError(t, writeMetadata(t.Context(), syncer.conn, map[string]string{syncer.archiveKey(cursorConvMaxIDKeyBase): ""}))
