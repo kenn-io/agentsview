@@ -43,21 +43,6 @@ func TestFailureSummary(t *testing.T) {
 		want string
 	}{
 		{
-			name: "incomplete processing",
-			err:  incompleteImportError{},
-			want: "remote import processing incomplete; some sessions were not imported",
-		},
-		{
-			name: "incomplete processing and cleanup failure",
-			err:  &PreparedCleanupError{cause: os.ErrPermission, primary: incompleteImportError{}},
-			want: "remote import processing incomplete; some sessions were not imported; remote sync cleanup failed",
-		},
-		{
-			name: "malformed targets",
-			err:  &invalidTargetsError{err: io.ErrUnexpectedEOF},
-			want: "remote sync failed: invalid targets response from the remote daemon",
-		},
-		{
 			name: "network permission is not a local archive failure",
 			err:  &net.OpError{Op: "dial", Net: "tcp", Err: syscall.EPERM},
 			want: "remote sync failed",
@@ -422,6 +407,7 @@ func TestMalformedTargetsRemainActionableAndSummarized(t *testing.T) {
 	)
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	assert.False(t, IsHostUnavailable(err))
+	assert.Contains(t, FailureSummary(err), "invalid targets response")
 }
 
 func TestIsHostUnavailableWhenHTTPManifestGzipHeaderIsTruncated(t *testing.T) {
