@@ -5461,9 +5461,7 @@ func (e *Engine) streamReconciliationCandidates(
 					return err
 				}
 				if excluded {
-					if container, _, ok := parser.ParseVirtualSourcePath(path); ok {
-						path = container
-					}
+					path = parser.SourcePhysicalPath(agent, path)
 					spoolErr = appendReconciliationExclusion(ctx, spool, &incompleteScopes, reconciliationSourceScope{Provider: agent, Path: path})
 					return spoolErr
 				}

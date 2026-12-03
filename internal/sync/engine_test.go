@@ -1772,6 +1772,34 @@ func testIssue1476MissingParentForkDoesNotStarveLaterPages(
 		engine.LastReconciliationResult().Metrics.MaxNonAuthoritativeScopeRows)
 }
 
+func TestReconcileExcludedHermesSourceInHashDirectory(t *testing.T) {
+	database := openTestDB(t)
+	root := filepath.Join(t.TempDir(), "project#scratch")
+	require.NoError(t, os.MkdirAll(root, 0o700))
+	path := filepath.Join(root, "state.db")
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	storedPath := parser.VirtualSourcePath(path, "session")
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "hermes:session", Agent: "hermes", Project: "project", Machine: "local", FilePath: &storedPath}))
+	provider := &manyStreamingProvider{Def: parser.AgentDef{Type: parser.AgentHermes, FileBased: true}, Caps: parser.Capabilities{Source: parser.SourceCapabilities{DiscoverSources: parser.CapabilitySupported, StreamingDiscovery: parser.CapabilitySupported, WatchSources: parser.CapabilitySupported}}, sources: []parser.SourceRef{{Provider: parser.AgentHermes, Key: path, DisplayPath: path, FingerprintKey: path}}}
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentHermes: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"state.db"}, ProviderFactories: []parser.ProviderFactory{manyStreamingFactory{provider}}, ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{parser.AgentHermes: parser.ProviderMigrationProviderAuthoritative}})
+	t.Cleanup(engine.Close)
+	plans, _ := engine.resolveReconciliationPlans(t.Context(), parser.AgentHermes, []string{root}, false, false)
+	spool, err := newReconciliationSpool(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, spool.CloseAndRemove(context.WithoutCancel(t.Context()))) })
+	_, _, _, _, discoveryErr, err := engine.streamReconciliationCandidates(t.Context(), plans, spool, nil)
+	require.NoError(t, err)
+	require.NoError(t, discoveryErr)
+	protected, err := spool.ContainsNonAuthoritativeScope(t.Context(), parser.AgentHermes, path)
+	require.NoError(t, err)
+	assert.True(t, protected)
+	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root}, false))
+	session, err := database.GetSession(t.Context(), "hermes:session")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Nil(t, session.SourceMissingAt)
+}
+
 func TestReconcileExcludedSourcesStayPageBounded(t *testing.T) {
 	database := openTestDB(t)
 	root := t.TempDir()
