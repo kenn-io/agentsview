@@ -972,7 +972,7 @@ agentsview report usage daily [flags]
 | `--agent`     |               | Filter by agent name (e.g. `claude`, `codex`)                            |
 | `--breakdown` | `false`       | Show indented per-model sub-rows under each day                          |
 | `--offline`   | `false`       | Read the archive directly without sync or pricing fetches                |
-| `--no-sync`   | `false`       | Skip source refresh; a new daemon starts without automatic sync          |
+| `--no-sync`   | `false`       | Skip source refresh; daemon may collect in the background                |
 | `--timezone`  | system        | IANA timezone name used for date bucketing                               |
 
 The default 30-day window applies only when you omit `--since`, `--until`, and
@@ -1382,8 +1382,8 @@ and combined totals include archived descendants. See the
 refresh behavior, missing-session exit codes, and the `refresh_incomplete` JSON
 field.
 
-`--no-sync` skips source refresh and starts any new daemon without automatic
-sync, though it does not disable sync on a daemon that is already running.
+`--no-sync` skips source refresh. A daemon started by the query may collect
+sessions in the background.
 `--offline` reads the archive directly without starting a daemon, syncing
 sources, or fetching pricing. When daemon autostart is disabled, a direct
 online query still runs its incremental refresh before reading. Read-only

@@ -446,7 +446,7 @@ func prepareAutoStartReplacement(ctx context.Context, cfg *config.Config, rt *Da
 	// NoSync adoption must reach the child arguments after validation.
 	effective.DBPath = cfg.DBPath
 	effective.AuthToken = cfg.AuthToken
-	effective.NoSync = cfg.NoSync || rt.NoSync
+	effective.NoSync = cfg.NoSync || (rt.NoSync && !rt.temporary())
 	effective.PersistentDaemon = cfg.PersistentDaemon
 	if err := prepareBackgroundReplacement(ctx, &effective, rt, true); err != nil {
 		return err
@@ -533,7 +533,7 @@ func ensureBackgroundServe(
 probeDaemon:
 	if rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil &&
 		!rt.ReadOnly {
-		if allowReplacement && shouldReplaceDaemonRuntime(rt, version) {
+		if allowReplacement && shouldReplaceForLookup(ctx, cfg, rt) {
 			if waited, err := waitForExternalServeStartupBeforeReplacement(
 				ctx, cfg.DataDir, cfg.AuthToken, waitTimeout,
 			); waited {

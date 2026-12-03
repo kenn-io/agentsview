@@ -100,6 +100,7 @@ func TestMain(m *testing.M) {
 	// Match the default daemon fixtures; replacement tests set their own versions.
 	version = "test"
 	if os.Getenv("AGENTSVIEW_TEST_REAL_CLI") == "1" {
+		startBackgroundServeForTransport = ensureBackgroundServe
 		disableExternalNetworkForRealCLITest()
 		if os.Getenv("AGENTSVIEW_TEST_FIXED_PRICING") == "1" {
 			// Restart fixtures exercise real syncs, which share a lock with

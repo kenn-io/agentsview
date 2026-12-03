@@ -2139,7 +2139,11 @@ func testEnsureBackgroundServePreservesLaunchOptions(t *testing.T, persistent bo
 	t.Helper()
 	dir := runtimeTestDir(t)
 	host, port := testPingServer(t)
-	_, err := WriteDaemonRuntimeWithAuthAndNoSync(&daemonLifetime{Persistent: persistent},
+	idleTimeout := time.Minute
+	if persistent {
+		idleTimeout = 0
+	}
+	_, err := WriteDaemonRuntimeWithAuthAndNoSync(&daemonLifetime{Persistent: persistent, IdleTimeout: idleTimeout},
 		dir, host, port, "1.0.0", "", false, false, true, nil,
 	)
 	require.NoError(t, err)
@@ -2188,7 +2192,11 @@ func testEnsureBackgroundServePreservesLaunchOptions(t *testing.T, persistent bo
 	require.NoError(t, err)
 	require.NotNil(t, rt)
 	assert.Equal(t, newPort, rt.Port)
-	assert.Equal(t, []string{"serve", "--no-sync"}, gotArgs)
+	if persistent {
+		assert.Equal(t, []string{"serve", "--no-sync"}, gotArgs)
+	} else {
+		assert.Equal(t, []string{"serve"}, gotArgs)
+	}
 }
 
 func TestRunServeBackgroundAdoptsPersistenceWithoutNoSyncWhenReplacingOlderDaemon(t *testing.T) {

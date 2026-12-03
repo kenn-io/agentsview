@@ -620,8 +620,11 @@ while an explicitly chosen port must be free.
 `config.toml` and supported environment variables. They take no serve-specific
 flags because persistent daemon settings belong in configuration. `--no-sync`
 is runtime-only and is not a `config.toml` setting. For a one-off detached
-server with sync disabled, run `agentsview serve --background --no-sync`. In
-the same way, run `agentsview serve --background --host <address>` for a
+server with sync disabled, run `agentsview serve --background --no-sync`. If
+a lookup replaces that daemon and its record identifies it as temporary, the
+replacement collects sessions on writable source-backed data. Run foreground
+`agentsview serve --no-sync` to keep collection disabled across lookup
+replacements. In the same way, run `agentsview serve --background --host <address>` for a
 one-off unauthenticated non-loopback bind; a persistent non-loopback `host` in
 `config.toml` requires `require_auth = true`.
 
@@ -833,8 +836,11 @@ To replace a daemon on purpose, including for a release downgrade, run
 `serve --replace` or `agentsview daemon restart`. When `serve` replaces a
 daemon, with or without `--background`, the new daemon syncs sessions unless
 you pass `--no-sync`, even if the old daemon ran with `--no-sync`. When an
-ordinary CLI command replaces a daemon that ran with `--no-sync`, the new daemon
-also runs without sync. Every replacement path checks archive compatibility
+ordinary CLI command replaces a persistent daemon that ran with `--no-sync`,
+the new daemon also runs without sync. A lookup replacement of an identified
+temporary daemon enables collection on writable source-backed data. Older
+records without lifetime information keep their collection setting. Every
+replacement path checks archive compatibility
 before stopping the daemon, so an older binary cannot replace a daemon whose
 SQLite data version it cannot open. When a live daemon is incompatible,
 `serve status` prints both the daemon and binary versions along with
@@ -1500,7 +1506,7 @@ agentsview report usage daily [flags]
 | `--agent`     |               | Filter by agent name                                                     |
 | `--breakdown` | `false`       | Show per-model rows and populate detailed JSON breakdown arrays          |
 | `--offline`   | `false`       | Read the archive directly without sync or pricing fetches                |
-| `--no-sync`   | `false`       | Skip source refresh; a new daemon starts without automatic sync          |
+| `--no-sync`   | `false`       | Skip source refresh; daemon may collect in the background                |
 | `--timezone`  | system        | IANA timezone name for date bucketing                                    |
 
 When the window includes Codex Cloud sessions that have only plan usage, the

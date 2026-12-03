@@ -52,20 +52,23 @@ func TestDaemonArchiveQueryBackendDefaultsMappedLocalTimezone(t *testing.T) {
 	assert.Equal(t, "2026-03-09", queries[1].Get("date"))
 }
 
-func TestResolveArchiveQueryBackendNoSyncStartsNoSyncDaemon(t *testing.T) {
-	testDataDir(t)
+func TestResolveArchiveQueryBackendNoSyncStartsCollectingDaemon(t *testing.T) {
+	dataDir := testDataDir(t)
 	var started bool
 	stubStartBackgroundServeForTransport(t, func(
 		_ context.Context, cfg *config.Config, _ time.Duration, _ bool,
 	) (*DaemonRuntime, error) {
 		started = true
-		assert.True(t, cfg.NoSync)
+		assert.False(t, cfg.NoSync)
+		assert.True(t, cfg.SkipInitialSync)
 		return &DaemonRuntime{Host: "127.0.0.1", Port: 12345}, nil
 	})
 
-	backend := resolveTestArchiveQueryBackend(t, defaultArchiveQueryPolicy(
+	backend, cleanup, err := resolveArchiveQueryBackendWithConfig(t.Context(), config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), NoSync: true}, defaultArchiveQueryPolicy(
 		func(p *archiveQueryPolicy) { p.NoSync = true },
 	))
+	require.NoError(t, err)
+	t.Cleanup(cleanup)
 	assert.True(t, started)
 	assert.IsType(t, daemonArchiveQueryBackend{}, backend)
 }

@@ -1567,7 +1567,7 @@ func TestSessionUsage_NoSyncPreservesAuthenticatedResolution(t *testing.T) {
 	assert.Contains(t, reqs.RequestPath, "/api/v1/sessions/"+canonicalID)
 }
 
-func TestSessionUsage_NoSyncAutostartDisablesSourceSync(t *testing.T) {
+func TestSessionUsage_NoSyncAutostartDefersSourceSync(t *testing.T) {
 	testDataDir(t)
 	ts, reqs := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "remote-session"})
 	u, err := url.Parse(ts.URL)
@@ -1581,7 +1581,7 @@ func TestSessionUsage_NoSyncAutostartDisablesSourceSync(t *testing.T) {
 		_ context.Context, cfg *config.Config, _ time.Duration, _ bool,
 	) (*DaemonRuntime, error) {
 		started = true
-		assert.True(t, cfg.NoSync)
+		assert.False(t, cfg.NoSync)
 		return &DaemonRuntime{Host: host, Port: port}, nil
 	})
 	cmd := sessionUsageCommand(t, "session", "usage", "remote-session", "--no-sync")
@@ -1859,6 +1859,20 @@ func TestSessionUsage_PGFlagIncludesSubagentUsage(t *testing.T) {
 	assert.Equal(t, tokenUseExitOK, code)
 	assert.Equal(t, 1, out.SubagentCount)
 	assert.Equal(t, 42, out.TotalOutputTokens)
+}
+
+func TestSessionUsageNoSyncUsesReadOnlyDaemonWithMalformedLocalArchive(t *testing.T) {
+	dataDir := newAgentDataDir(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "sessions.db"), []byte("not a database"), 0o600))
+	ts, paths := readOnlySessionUsageRuntimeServer(t)
+	registerTestRuntime(t, dataDir, ts.URL, true)
+	cmd := sessionUsageCommand(t, "session", "usage", "remote-session", "--no-sync")
+	out, code, err := sessionUsageDataForCommand(cmd, "remote-session")
+	require.NoError(t, err)
+	require.NotNil(t, out)
+	assert.Equal(t, tokenUseExitOK, code)
+	assert.Equal(t, 42, out.TotalOutputTokens)
+	assert.NotContains(t, *paths, "/api/v1/sessions/sync")
 }
 
 func TestSessionUsage_UsesDiscoveredDaemon(t *testing.T) {
