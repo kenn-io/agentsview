@@ -379,13 +379,14 @@ func TestPlanUsageCountSummaryModelSets(t *testing.T) {
 }
 
 func TestPlanUsageCountSummaryRetainedMemory(t *testing.T) {
+	const sessions = 5_000
 	runtime.GC()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	compact := func() *PlanUsageCountSummary {
 		tally := NewPlanUsageCountTally(UsageFilter{})
-		model := ("model-a" + strings.Repeat("x", 8<<20))[:len("model-a")]
-		for i := range 350_000 {
+		model := ("model-a" + strings.Repeat("x", 16<<20))[:len("model-a")]
+		for i := range sessions {
 			require.NoError(t, tally.Add(PlanUsageCountKindPlanOnly, fmt.Sprintf("session-%036d", i), model, ""))
 		}
 		return tally.Compact()
@@ -394,7 +395,7 @@ func TestPlanUsageCountSummaryRetainedMemory(t *testing.T) {
 	runtime.ReadMemStats(&after)
 	runtime.KeepAlive(compact)
 	// Repeated model sets must release the per-session maps, IDs, and model backing buffer.
-	require.Less(t, int64(after.HeapAlloc)-int64(before.HeapAlloc), int64(1<<20))
+	require.Less(t, int64(after.HeapAlloc)-int64(before.HeapAlloc), int64(256<<10))
 	require.Less(t, compact.Bytes(), int64(1024))
-	require.Equal(t, PlanUsageSessionCounts{PlanOnly: 350_000, PlanOnlyByModel: map[string]int{"model-a": 350_000}}, compact.CountsFor(nil))
+	require.Equal(t, PlanUsageSessionCounts{PlanOnly: sessions, PlanOnlyByModel: map[string]int{"model-a": sessions}}, compact.CountsFor(nil))
 }
