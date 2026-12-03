@@ -158,6 +158,54 @@ func TestEmbedSchedulerContinuousNotificationsAreEmbedded(t *testing.T) {
 	})
 }
 
+func TestEmbedSchedulerContinuousNotificationsBecomeSearchable(t *testing.T) {
+	dataDir := t.TempDir()
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+	dbtest.SeedSessionWithMessages(t, database, "session", "project",
+		[]db.Message{dbtest.UserMsg("session", 0, "initial message")},
+		func(s *db.Session) { s.EndedAt = new("2024-01-01T00:00:00Z") })
+	cfg := vectorTestConfig(dataDir)
+	ix, err := vector.OpenSpec(t.Context(), cfg.Vector.ResolvedDBPath(dataDir), vector.MessageIndexSpec(), false, cfg.Vector.Embeddings.MaxInputChars)
+	require.NoError(t, err)
+	defer ix.Close()
+	enc := func(_ context.Context, texts []string) ([][]float32, error) {
+		out := make([][]float32, len(texts))
+		for i, text := range texts {
+			if strings.Contains(text, "fresh topic") {
+				out[i] = []float32{1, 0, 0}
+			} else {
+				out[i] = []float32{0, 1, 0}
+			}
+		}
+		return out, nil
+	}
+	encoders := vector.EncoderSet{Default: "test", ByName: map[string]vector.ManagedEncoder{"test": {Encode: enc, Settings: vector.EncodeSettings{BatchSize: 10}}}}
+	mgr := embeddingManager(ix, database, encoders, cfg, vector.MessageIndexSpec().Name, nil)
+	synctest.Test(t, func(t *testing.T) {
+		s := newEmbedScheduler(mgr, 30*time.Second, 0, false, nil)
+		go s.Run(t.Context())
+		defer s.Stop()
+		for i := 1; i <= 7; i++ {
+			text := fmt.Sprintf("message %d", i)
+			if i == 1 {
+				text = "fresh topic in the active session"
+			}
+			dbtest.SeedMessages(t, database, dbtest.UserMsg("session", i, text))
+			dbtest.SeedSession(t, database, "session", "project", func(s *db.Session) {
+				s.EndedAt = new(fmt.Sprintf("2024-01-01T00:00:%02dZ", i))
+			})
+			s.Notify()
+			synctest.Sleep(5 * time.Second)
+		}
+		synctest.Wait()
+		mgr.Wait()
+		hits, err := ix.Search(t.Context(), enc, "fresh topic", 10)
+		require.NoError(t, err)
+		require.NotEmpty(t, hits)
+		assert.Contains(t, hits[0].Snippet, "fresh topic")
+	})
+}
+
 func TestEmbedSchedulerFollowsOwnBuildImmediately(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		mgr := &timedEmbedManager{}
@@ -173,6 +221,63 @@ func TestEmbedSchedulerFollowsOwnBuildImmediately(t *testing.T) {
 		defer mgr.mu.Unlock()
 		require.Len(t, mgr.starts, 2)
 		assert.Equal(t, 5*time.Second, mgr.starts[1].Sub(mgr.starts[0]))
+	})
+}
+
+type handoffEmbedManager struct {
+	busy     atomic.Bool
+	count    atomic.Int32
+	done     chan struct{}
+	observed chan struct{}
+	release  chan struct{}
+	finished chan struct{}
+	calls    chan time.Time
+}
+
+func (m *handoffEmbedManager) TryBuild(_ context.Context, _ vector.BuildRequest) (bool, error) {
+	first := m.count.Add(1) == 1
+	if first {
+		m.busy.Store(true)
+	}
+	m.calls <- time.Now()
+	if first {
+		<-m.release
+		m.busy.Store(false)
+		close(m.done)
+		close(m.finished)
+	}
+	return true, nil
+}
+
+func (m *handoffEmbedManager) BuildState() (<-chan struct{}, bool) {
+	if m.busy.Load() {
+		close(m.observed)
+		return m.done, false
+	}
+	return nil, false
+}
+
+func TestEmbedSchedulerNotificationHandoffDuringBuildCompletion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mgr := &handoffEmbedManager{done: make(chan struct{}), observed: make(chan struct{}), release: make(chan struct{}), finished: make(chan struct{}), calls: make(chan time.Time, 2)}
+		s := newEmbedScheduler(mgr, 30*time.Second, 0, false, nil)
+		go s.Run(t.Context())
+		defer s.Stop()
+		s.Notify()
+		<-mgr.calls
+		s.dirtyMu.Lock()
+		notified := make(chan struct{})
+		go func() {
+			s.Notify()
+			close(notified)
+		}()
+		<-mgr.observed
+		close(mgr.release)
+		<-mgr.finished
+		finished := time.Now()
+		s.dirtyMu.Unlock()
+		<-notified
+		assert.Equal(t, finished, <-mgr.calls)
 	})
 }
 

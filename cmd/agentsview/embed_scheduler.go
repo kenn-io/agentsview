@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"sync/atomic"
+	stdsync "sync"
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
@@ -106,8 +106,10 @@ type embedScheduler struct {
 	onBattery           func() bool
 	batteryDeferredPath string
 
-	dirty       chan func()
-	duringBuild atomic.Bool
+	dirty chan func()
+	// dirtyMu keeps a notification's build state and queued lease together.
+	dirtyMu     stdsync.Mutex
+	duringBuild bool
 	stop        chan struct{}
 	done        chan struct{}
 }
@@ -141,9 +143,10 @@ func (s *embedScheduler) Notify() {
 	if !ok {
 		return
 	}
-	if done, _ := s.mgr.BuildState(); done != nil {
-		s.duringBuild.Store(true)
-	}
+	done, _ := s.mgr.BuildState()
+	s.dirtyMu.Lock()
+	defer s.dirtyMu.Unlock()
+	s.duringBuild = s.duringBuild || done != nil
 	select {
 	case s.dirty <- release:
 	default:
@@ -213,7 +216,9 @@ func (s *embedScheduler) run(
 		}
 	}
 	followUp := func() {
-		s.duringBuild.Store(false)
+		s.dirtyMu.Lock()
+		defer s.dirtyMu.Unlock()
+		s.duringBuild = false
 		select {
 		case release := <-s.dirty:
 			pendingRelease = release
@@ -254,7 +259,11 @@ func (s *embedScheduler) run(
 				// coalesced work.
 				release()
 			}
-			if s.duringBuild.Swap(false) && waitC == nil {
+			s.dirtyMu.Lock()
+			duringBuild := s.duringBuild
+			s.duringBuild = false
+			s.dirtyMu.Unlock()
+			if duringBuild && waitC == nil {
 				stopTimer(debounceTimer)
 				armed = false
 				batteryWaiting = false
