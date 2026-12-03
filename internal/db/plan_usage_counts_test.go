@@ -421,5 +421,4 @@ func BenchmarkPlanUsageCountSummaryCompact(b *testing.B) {
 		PlanOnlyByModel: map[string]int{"model-a": sessions},
 	}, compact.CountsFor(nil))
 	b.ReportMetric(float64(compact.Bytes()), "summary-B/op")
->>>>>>> 4534d05d5 (test: move smuggled benchmarks and memory gates to Benchmark functions)
 }
