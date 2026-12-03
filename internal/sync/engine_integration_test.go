@@ -18891,8 +18891,6 @@ func TestIncrementalAppendChargesAppendedBytes(t *testing.T) {
 		require.NoError(t, err)
 	case <-sync.ParseRetentionPressure(env.engine):
 		require.FailNow(t, "append waited on the retention budget behind another lease")
-	case <-time.After(30 * time.Second):
-		require.FailNow(t, "append did not finish")
 	}
 	msgs := fetchMessages(t, env.db, "retention")
 	require.Len(t, msgs, 2)

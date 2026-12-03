@@ -299,9 +299,10 @@ func (e *Engine) tryProviderIncrementalAppend(
 		fingerprint.MTimeNS == info.ModTime().UnixNano() {
 		currentHash = fingerprint.Hash
 	}
+	rebuildsPrefix := isCodexFormatAgent(file.Agent) && len(seed) == 0
 	return e.tryIncrementalJSONL(
 		ctx, file, info, file.Agent, parseFn,
-		checkpoint, fullHash, hashState, currentHash, metaTitleChanged,
+		checkpoint, fullHash, hashState, currentHash, metaTitleChanged, rebuildsPrefix,
 	)
 }
 
@@ -360,6 +361,7 @@ func (e *Engine) tryIncrementalJSONL(
 	hashState []byte,
 	currentHash string,
 	metaTitleChanged bool,
+	rebuildsPrefix bool,
 ) (processResult, bool) {
 	if e.forceParse || e.forceFullParse || file.ForceFullParse {
 		// Parse-diff and explicit full imports never produce append deltas.
@@ -494,6 +496,9 @@ func (e *Engine) tryIncrementalJSONL(
 	if agent == parser.AgentClaude {
 		// The same reservation covers a bounded split scan and suffix reparse.
 		retentionBytes += parser.ClaudeSplitScanWindow
+	}
+	if rebuildsPrefix {
+		retentionBytes = currentSize
 	}
 	lease, leaseErr := e.retentionBudget().acquire(
 		ctx, retentionBytes,

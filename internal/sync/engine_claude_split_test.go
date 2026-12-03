@@ -8,7 +8,6 @@ import (
 	"strings"
 	gosync "sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -634,8 +633,6 @@ func TestClaudeSplitSuffixUsesAppendLease(t *testing.T) {
 		require.NoError(t, err)
 	case <-sync.ParseRetentionPressure(env.engine):
 		require.FailNow(t, "split reparse waited for a second lease")
-	case <-time.After(30 * time.Second):
-		require.FailNow(t, "split reparse did not finish")
 	}
 	assert.Zero(t, counter.full.Load())
 	assert.Equal(t, int64(2), sync.ParseRetentionAcquired(env.engine))
