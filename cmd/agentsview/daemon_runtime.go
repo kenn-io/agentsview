@@ -83,6 +83,10 @@ type DaemonRuntime struct {
 	RuntimeError     string
 }
 
+func (rt *DaemonRuntime) temporary() bool {
+	return !rt.Persistent && rt.IdleTimeout != nil && *rt.IdleTimeout > 0
+}
+
 type daemonRuntimeStore struct {
 	daemon.RuntimeStore
 	legacyDir string

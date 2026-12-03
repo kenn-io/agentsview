@@ -6,6 +6,8 @@ import (
 	"log"
 	"math"
 	"reflect"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -45,8 +47,7 @@ type daemonIngestion struct {
 	// load rebuilds the configuration the same way daemon startup and the
 	// sync workers do: defaults, config file, environment, then serve flags.
 	load func() (config.Config, error)
-
-	cfg atomic.Pointer[config.Config]
+	cfg  atomic.Pointer[config.Config]
 	// syncInterval is shared by every watcher generation, so a shorter
 	// interval requested by the server survives provider reloads. While
 	// nothing holds it, the watcher syncs at the background interval.
@@ -57,8 +58,7 @@ type daemonIngestion struct {
 	// one runs it when the pause ends.
 	scheduled func(context.Context)
 
-	// applyMu serializes reloads. Each reload reads the saved configuration
-	// under it, so the last one to run applies the latest settings.
+	// applyMu serializes applications of saved settings.
 	applyMu sync.Mutex
 	// mu guards the fields below.
 	mu           sync.Mutex
@@ -506,11 +506,9 @@ func (d *daemonIngestion) fullPassCovers(ctx context.Context, changedAt time.Tim
 		!d.engine.LastSyncFinishedAt(ctx).Before(started)
 }
 
-// Reload reads the saved configuration and applies it in the background. It
-// returns once the configuration loads; applying it waits for any in-flight
-// sync pass. Reload does not sync: sessions already on disk under newly
-// enabled roots are picked up by the next sync.
-func (d *daemonIngestion) Reload(context.Context) (config.Config, error) {
+// ReloadProviders validates saved settings now and applies the latest settings
+// in the background, so a save does not wait for a sync.
+func (d *daemonIngestion) ReloadProviders(context.Context) (config.Config, error) {
 	cfg, err := d.load()
 	if err != nil {
 		return config.Config{}, err
@@ -557,9 +555,12 @@ func (d *daemonIngestion) applySaved() {
 		log.Printf("reload session provider settings: %v", err)
 		return
 	}
+	ctx := d.ctx
 	prev := d.Config()
-	d.cfg.Store(&next)
-	if reflect.DeepEqual(engineSourceConfig(prev), engineSourceConfig(next)) {
+	sourcesChanged := !reflect.DeepEqual(engineSourceConfig(prev), engineSourceConfig(next))
+	intervalsChanged := prev.SyncInterval != next.SyncInterval || prev.BackgroundSyncInterval != next.BackgroundSyncInterval
+	if !sourcesChanged && !intervalsChanged {
+		d.cfg.Store(&next)
 		return
 	}
 	// Register the replacement watcher before the engine switches, so once
@@ -577,17 +578,36 @@ func (d *daemonIngestion) applySaved() {
 	if active {
 		watchers = d.startWatchers(next)
 	}
-	d.engine.ReconfigureSources(engineSourceConfig(next))
+	if sourcesChanged {
+		d.mu.Lock()
+		old := d.watchers
+		flushOld := old != nil && d.dispatchOpen && !d.paused
+		d.mu.Unlock()
+		if flushOld {
+			if err := old.flushRetry(ctx); err != nil {
+				log.Printf("syncing changes held before provider settings changed: %v", err)
+			}
+		}
+		d.engine.ReconfigureSources(engineSourceConfig(next))
+	}
+	d.cfg.Store(&next)
 	d.mu.Lock()
-	d.sourcesChangedAt = time.Now()
+	if sourcesChanged {
+		d.sourcesChangedAt = time.Now()
+	}
 	old, oldLive := d.watchers, d.live
 	flushOld := false
 	if watchers != nil && !d.stopped {
 		// Stopping the old watcher discards the changes it still holds. An
-		// open watcher syncs them first. A paused one cannot, so the
-		// replacement owes a full pass when the pause ends.
+		// open watcher syncs them first. Otherwise the replacement owes a
+		// full pass when dispatch opens.
 		flushOld = d.dispatchOpen && !d.paused
-		if d.paused {
+		if len(addedSourceRoots(prev, next)) > 0 {
+			// Full batches probe available roots at dispatch, including missing
+			// provider subtrees and overlapping configured directories.
+			watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
+		}
+		if !flushOld {
 			watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
 		}
 		d.installWatchersLocked(watchers, oldLive != nil)
@@ -601,18 +621,38 @@ func (d *daemonIngestion) applySaved() {
 	}
 	if old != nil {
 		if flushOld {
-			if err := old.flushPending(d.ctx); err != nil && d.ctx.Err() == nil {
+			if err := old.flushRetry(ctx); err != nil && d.ctx.Err() == nil {
+				d.QueueWatchRetry(agentsync.WatchBatch{FullSync: true})
 				log.Printf("syncing changes held before provider settings changed: %v", err)
 			}
 		}
-		old.stop()
-	}
-	if oldLive != nil {
-		oldLive.stop()
+		d.applying.Go(func() {
+			old.stop()
+			if oldLive != nil {
+				oldLive.stop()
+			}
+		})
 	}
 
 	log.Printf("applied session provider settings: disabled=%v",
 		next.DisabledAgents)
+}
+
+// addedSourceRoots lists the roots of enabled providers that next scans and
+// prev did not, including every root of a provider that was disabled.
+func addedSourceRoots(prev, next config.Config) []string {
+	var added []string
+	for agent, dirs := range next.AgentDirs {
+		if slices.Contains(next.DisabledAgents, agent) {
+			continue
+		}
+		for _, dir := range dirs {
+			if !strings.HasPrefix(strings.ToLower(dir), "s3://") && (slices.Contains(prev.DisabledAgents, agent) || !slices.Contains(prev.AgentDirs[agent], dir)) {
+				added = append(added, dir)
+			}
+		}
+	}
+	return added
 }
 
 // installWatchersLocked makes watchers current. Dispatch opens only once

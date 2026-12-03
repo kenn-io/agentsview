@@ -71,21 +71,21 @@ func refreshSessionBranchPushesTx(tx transactionQueries, id string, calls []comm
 	return nil
 }
 
-// restoreBranchPushLinksTx keeps a resolved lookup from the attached old
+// restoreBranchPushLinksTx keeps lookup results and attempts from the attached old
 // archive for each push evidence key (session, repo, branch, call time) that
 // the reparsed archive also holds, then refreshes the affected sessions.
 func restoreBranchPushLinksTx(ctx context.Context, tx *sql.Tx) error {
 	if !oldDBHasColumn(ctx, tx, "branch_pushes", "pr_links") {
 		return nil
 	}
-	rows, err := tx.QueryContext(ctx, `UPDATE main.branch_pushes SET pr_links=o.pr_links
+	rows, err := tx.QueryContext(ctx, `UPDATE main.branch_pushes SET pr_links=o.pr_links,attempted_at=o.attempted_at
 FROM old_db.branch_pushes o
 LEFT JOIN _codex_page_metadata mapped ON mapped.source_id=o.session_id
   AND NOT EXISTS (SELECT 1 FROM main.sessions WHERE id=o.session_id)
 WHERE main.branch_pushes.session_id=COALESCE(mapped.target_id,o.session_id)
   AND main.branch_pushes.repo=o.repo AND main.branch_pushes.branch=o.branch
   AND main.branch_pushes.call_at=o.call_at AND main.branch_pushes.pr_links IS NULL
-  AND o.pr_links IS NOT NULL RETURNING session_id`)
+  AND (o.pr_links IS NOT NULL OR o.attempted_at<>'') RETURNING session_id`)
 	if err != nil {
 		return fmt.Errorf("restoring push links: %w", err)
 	}
@@ -155,12 +155,36 @@ type BranchPushLookup func(context.Context, string, string, []time.Time) ([]gitl
 
 type branchPushPending struct{ id, at string }
 
-// ResolveBranchPushes resolves up to 100 pending branch groups, ordered by last attempt or call time.
-func (d *DB) ResolveBranchPushes(ctx context.Context, lookup BranchPushLookup) error {
+// ResolveBranchPushes resolves up to 100 pending branches, reserving one retry before new pushes.
+func (d *DB) ResolveBranchPushes(ctx context.Context, lookup BranchPushLookup) (result error) {
+	defer func() {
+		if result == nil {
+			return
+		}
+		// Count after a deadline so the error still describes the pending work.
+		countCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		var waiting, failed int
+		err := d.getReader().QueryRowContext(countCtx, `SELECT COUNT(*),COALESCE(SUM(failed),0) FROM
+(SELECT MAX(attempted_at<>'') AS failed FROM branch_pushes WHERE pr_links IS NULL GROUP BY repo,branch)`).Scan(&waiting, &failed)
+		if err == nil {
+			result = fmt.Errorf("%d branches wait for a link, %d have failed a lookup: %w", waiting, failed, result)
+		}
+	}()
 	type group struct{ repo, branch string }
 	var groups []group
 	if err := func() error {
-		rows, err := d.getReader().QueryContext(ctx, `SELECT repo,branch FROM branch_pushes WHERE pr_links IS NULL GROUP BY repo,branch ORDER BY MIN(COALESCE(NULLIF(attempted_at,''),call_at)),repo,branch LIMIT 100`)
+		rows, err := d.getReader().QueryContext(ctx, `SELECT repo,branch FROM branch_pushes WHERE pr_links IS NULL GROUP BY repo,branch
+ORDER BY CASE
+    WHEN MIN(attempted_at)<>'' AND ROW_NUMBER() OVER (PARTITION BY MIN(attempted_at)=''
+      ORDER BY MIN(attempted_at),repo,branch)=1 THEN 0
+    WHEN MIN(attempted_at)='' AND ROW_NUMBER() OVER (PARTITION BY MIN(attempted_at)=''
+      ORDER BY MIN(CASE WHEN attempted_at='' THEN call_at END),repo,branch)=1 THEN 1
+    WHEN MIN(attempted_at)='' AND ROW_NUMBER() OVER (PARTITION BY MIN(attempted_at)=''
+      ORDER BY MAX(CASE WHEN attempted_at='' THEN julianday(call_at) END) DESC,repo,branch)=1 THEN 2
+    WHEN MIN(attempted_at)='' THEN 3 ELSE 4 END,
+  MIN(CASE WHEN attempted_at='' THEN call_at END),
+  MAX(julianday(call_at)) DESC, MIN(attempted_at),repo,branch LIMIT 100`)
 		if err != nil {
 			return err
 		}

@@ -318,6 +318,9 @@ func workerWritePassLocked(
 	); err != nil {
 		return result, err
 	}
+	if err := database.QueueToolIndexRepair(recoveryCtx); err != nil {
+		log.Printf("queue tool search index repair: %v", err)
+	}
 	// Any worker that actually launched may have rewritten the durable skip
 	// cache (new entries for synced files, deleted hash-qualified keys for
 	// tombstoned sources) — even a failed or lost-result run can have
