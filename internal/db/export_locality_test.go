@@ -249,42 +249,37 @@ func TestLocalityConversationCursorBinding(t *testing.T) {
 	}
 }
 
-func TestLocalityConversationUnrelatedOriginDuringWalk(t *testing.T) {
+func TestLocalityConversationOriginDuringWalk(t *testing.T) {
 	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const remote = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	d := testSessionExportDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
-	d.SetReportingMachine(host)
-	insertExportSession(t, d, Session{ID: "a", Machine: "peer", Agent: "claude"})
-	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "a", Role: "user", Content: "one", SourceUUID: "one"}, {SessionID: "a", Ordinal: 1, Role: "assistant", Content: "two", SourceUUID: "two"}}))
-	page, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Limit: 1})
-	require.NoError(t, err)
-	require.NotEmpty(t, page.NextCursor)
-	complete, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true})
-	require.NoError(t, err)
-	require.NoError(t, d.RecordRemoteMachineOrigin(ctx, "unrelated", remote))
-	_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Limit: 1, Cursor: page.NextCursor})
-	require.NoError(t, err)
-	_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Checkpoint: complete.Checkpoint})
-	require.NoError(t, err)
-}
-
-func TestLocalityConversationRelevantOriginDuringWalk(t *testing.T) {
-	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	const remote = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	d := testSessionExportDB(t)
-	ctx := t.Context()
-	d.SetReportingMachine(host)
-	insertExportSession(t, d, Session{ID: "a", Machine: "peer", Agent: "claude"})
-	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "a", Role: "user", Content: "one", SourceUUID: "one"}, {SessionID: "a", Ordinal: 1, Role: "assistant", Content: "two", SourceUUID: "two"}}))
-	page, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Limit: 1})
-	require.NoError(t, err)
-	require.NotEmpty(t, page.NextCursor)
-	require.Equal(t, "unknown", page.Changes[0].Locality)
-	require.NoError(t, d.RecordRemoteMachineOrigin(ctx, "peer", remote))
-	_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Limit: 1, Cursor: page.NextCursor})
-	require.ErrorIs(t, err, ErrConversationReconciliationRequired)
+	for _, tc := range []struct {
+		name, machine string
+		wantReset     bool
+	}{{"relevant", "peer", true}, {"unrelated", "other", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testSessionExportDB(t)
+			ctx := t.Context()
+			require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
+			d.SetReportingMachine(host)
+			insertExportSession(t, d, Session{ID: "a", Machine: "peer", Agent: "claude"})
+			require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "a", Role: "user", Content: "one", SourceUUID: "one"}, {SessionID: "a", Ordinal: 1, Role: "assistant", Content: "two", SourceUUID: "two"}}))
+			page, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Limit: 1})
+			require.NoError(t, err)
+			require.NotEmpty(t, page.NextCursor)
+			require.Equal(t, "unknown", page.Changes[0].Locality)
+			complete, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true})
+			require.NoError(t, err)
+			require.NoError(t, d.RecordRemoteMachineOrigin(ctx, tc.machine, remote))
+			_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Limit: 1, Cursor: page.NextCursor})
+			if tc.wantReset {
+				require.ErrorIs(t, err, ErrConversationReconciliationRequired)
+			} else {
+				require.NoError(t, err)
+			}
+			_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Checkpoint: complete.Checkpoint})
+			require.NoError(t, err)
+		})
+	}
 }
 
 func TestExportLocalityMixedFamilies(t *testing.T) {
