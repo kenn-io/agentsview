@@ -290,6 +290,50 @@ func TestCodexCompressedRolloutThatGrewAddsMessages(t *testing.T) {
 		compressedRolloutTexts(t, database, compressedRolloutSession))
 }
 
+func TestCodexRepresentationChangeFullParseCause(t *testing.T) {
+	root := t.TempDir()
+	one := codexUserEntryJSON("2026-09-01T10:00:01Z", "one")
+	two := codexAssistantEntryJSON("2026-09-01T10:00:02Z", "two")
+	three := codexUserEntryJSON("2026-09-01T10:00:03Z", "three")
+	plain := writeCodexRollout(t, root, "01", compressedRolloutPlain, compressedRolloutContent(one))
+	database := openTestDB(t)
+	e := newCompressedRolloutEngine(t, database, root, EngineConfig{})
+	require.Equal(t, 1, e.SyncAll(t.Context(), nil).Synced)
+	logs := captureCompressedRolloutLog(t)
+	compressed := writeCompressedCodexRollout(t, root, "01", codexCompressedName, compressedRolloutContent(one, two))
+	require.NoError(t, os.Remove(plain))
+	e.SyncAll(t.Context(), nil)
+	assert.Equal(t, []string{"one", "two"}, compressedRolloutTexts(t, database, compressedRolloutSession))
+	assert.Equal(t, 1, strings.Count(logs.String(), "full parse codex "+compressed+": compressed transcript"))
+	plain = writeCodexRollout(t, root, "01", compressedRolloutPlain, compressedRolloutContent(one, two, three))
+	require.NoError(t, os.Remove(compressed))
+	e.SyncAll(t.Context(), nil)
+	assert.Equal(t, []string{"one", "two", "three"}, compressedRolloutTexts(t, database, compressedRolloutSession))
+	assert.Equal(t, 1, strings.Count(logs.String(), "full parse codex "+plain+": restored plain transcript"))
+}
+
+func TestRebuildExistingSourcesFullParseCause(t *testing.T) {
+	claudeRoot := t.TempDir()
+	codexRoot := t.TempDir()
+	project := filepath.Join(claudeRoot, "proj")
+	require.NoError(t, os.MkdirAll(project, 0o755))
+	claude := filepath.Join(project, "existing.jsonl")
+	require.NoError(t, os.WriteFile(claude, []byte(testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("first", "2024-01-01T00:00:00Z"))), 0o600))
+	codex := writeCodexRollout(t, codexRoot, "01", compressedRolloutPlain, compressedRolloutContent(codexUserEntryJSON("2026-09-01T10:00:01Z", "one")))
+	database := openTestDB(t)
+	e := NewEngine(t.Context(), database, EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {claudeRoot}, parser.AgentCodex: {codexRoot}}})
+	t.Cleanup(e.Close)
+	require.Equal(t, 2, e.SyncAll(t.Context(), nil).Synced)
+	first := filepath.Join(project, "new.jsonl")
+	require.NoError(t, os.WriteFile(first, []byte(testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("new", "2024-01-01T00:00:00Z"))), 0o600))
+	logs := captureCompressedRolloutLog(t)
+	stats := e.ResyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted)
+	assert.Equal(t, 1, strings.Count(logs.String(), "full parse claude "+claude+": archive rebuild"))
+	assert.Equal(t, 1, strings.Count(logs.String(), "full parse codex "+codex+": archive rebuild"))
+	assert.NotContains(t, logs.String(), "full parse claude "+first)
+}
+
 func TestCodexCompressedRolloutFullParseCause(t *testing.T) {
 	root := t.TempDir()
 	one := codexUserEntryJSON("2026-09-01T10:00:01Z", "one")

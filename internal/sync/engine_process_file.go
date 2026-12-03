@@ -16,6 +16,34 @@ import (
 	"go.kenn.io/agentsview/internal/sync/failurecache"
 )
 
+// storedFullParseSource reports whether this exact source, or its Codex
+// representation sibling, belongs to the archive already.
+func (e *Engine) storedFullParseSource(ctx context.Context, agent parser.AgentType, path string, archive bool) (stored, sibling bool) {
+	exists := func(candidate string) bool {
+		if e.pathRewriter != nil {
+			candidate = e.pathRewriter(candidate)
+		}
+		if archive && e.archiveRebuildIndex != nil {
+			_, ok := e.archiveRebuildIndex.sourcePaths[agent][candidate]
+			return ok
+		}
+		_, ok := e.db.GetCwdByAgentPath(ctx, candidate, string(agent))
+		return ok
+	}
+	if exists(path) {
+		return true, false
+	}
+	if isCodexFormatAgent(agent) {
+		switch {
+		case strings.HasSuffix(path, ".jsonl.zst"):
+			return exists(strings.TrimSuffix(path, ".zst")), true
+		case strings.HasSuffix(path, ".jsonl"):
+			return exists(path + ".zst"), true
+		}
+	}
+	return false, false
+}
+
 // sessionParseError is a per-session parse failure inside a shared
 // SQLite store (OpenCode, Zed, Kiro), where one file path fans out to
 // many sessions and a single bad payload must not fail the whole db.
@@ -1398,13 +1426,24 @@ func (e *Engine) processProviderFile(
 			reason = "subagent title changed"
 		}
 		if reason != "" {
-			lookupPath := file.Path
-			logPath := file.Path
-			if e.pathRewriter != nil {
-				lookupPath = e.pathRewriter(file.Path)
-				logPath = "remote source"
-			}
-			if _, ok := e.db.GetCwdByAgentPath(ctx, lookupPath, string(file.Agent)); ok {
+			stored, sibling := e.storedFullParseSource(ctx, file.Agent, file.Path, true)
+			if stored {
+				if e.archiveRebuildIndex != nil && reason == "source missing or ambiguous" {
+					if current, _ := e.storedFullParseSource(ctx, file.Agent, file.Path, false); !current {
+						reason = "archive rebuild"
+					}
+				}
+				if sibling && reason == "source missing or ambiguous" {
+					if strings.HasSuffix(file.Path, ".jsonl.zst") {
+						reason = "compressed transcript"
+					} else {
+						reason = "restored plain transcript"
+					}
+				}
+				logPath := file.Path
+				if e.pathRewriter != nil {
+					logPath = "remote source"
+				}
 				log.Printf("full parse %s %s: %s", file.Agent, logPath, reason)
 			}
 		}
