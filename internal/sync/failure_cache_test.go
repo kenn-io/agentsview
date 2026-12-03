@@ -870,15 +870,33 @@ func (p vanishedSourceProvider) WatchRoots(ctx context.Context) ([]parser.WatchR
 }
 
 func (p vanishedSourceProvider) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
-	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, yield)
+	if provider, ok := p.Provider.(parser.StreamingDiscoverer); ok {
+		return provider.DiscoverEach(ctx, yield)
+	}
+	sources, err := p.Provider.Discover(ctx)
+	if err != nil {
+		return err
+	}
+	for _, source := range sources {
+		if err := yield(source); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (p vanishedSourceProvider) DiscoverScopesEach(ctx context.Context, scopes []parser.ReconciliationScope, yield func(parser.SourceRef) error) error {
-	return p.Provider.(parser.ScopedStreamingDiscoverer).DiscoverScopesEach(ctx, scopes, yield)
+	if provider, ok := p.Provider.(parser.ScopedStreamingDiscoverer); ok {
+		return provider.DiscoverScopesEach(ctx, scopes, yield)
+	}
+	return parser.UnsupportedProviderFeatureError{Provider: p.Provider.Definition().Type, Feature: parser.ProviderFeatureScopedDiscovery}
 }
 
 func (p vanishedSourceProvider) ComputeMultiFileStatHash(path string) uint64 {
-	return p.Provider.(parser.MultiFileStatHasher).ComputeMultiFileStatHash(path)
+	if provider, ok := p.Provider.(parser.MultiFileStatHasher); ok {
+		return provider.ComputeMultiFileStatHash(path)
+	}
+	return 0
 }
 
 func (p vanishedSourceProvider) removeAt(stage string, source parser.SourceRef) error {
@@ -913,7 +931,6 @@ func TestReconcileVanishedSource(t *testing.T) {
 		duplicate, freebuff bool
 	}{
 		{name: "startup/sole", entry: "startup"},
-		{name: "watch/sole", entry: "watch"},
 		{name: "sync/duplicate", entry: "sync", duplicate: true},
 		{name: "resync/sole", entry: "resync"},
 		{name: "resync/freebuff", entry: "resync", freebuff: true},
@@ -976,13 +993,6 @@ func TestReconcileVanishedSource(t *testing.T) {
 			switch tc.entry {
 			case "startup":
 				require.NoError(t, engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false))
-			case "watch":
-				stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
-				require.Error(t, err)
-				assert.Equal(t, 1, stats.Failed)
-				_, err = os.Stat(path)
-				require.ErrorIs(t, err, os.ErrNotExist)
-				return
 			default:
 				var stats SyncStats
 				if tc.entry == "resync" {
@@ -1020,6 +1030,22 @@ func TestReconcileVanishedSource(t *testing.T) {
 	}
 }
 
+func TestVanishedSourceWatchStillFails(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := writeClaudeProjectSession(t, root, "project-a", "session")
+	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	require.True(t, ok)
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{factory, path, "fingerprint"}}}
+	engine := NewEngine(t.Context(), openTestDB(t), cfg)
+	t.Cleanup(engine.Close)
+	stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
+	require.Error(t, err)
+	assert.Equal(t, 1, stats.Failed)
+	_, err = os.Stat(path)
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
 func TestVanishedCompanionStillFails(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -1036,4 +1062,67 @@ func TestVanishedCompanionStillFails(t *testing.T) {
 	assert.Equal(t, 1, stats.Failed)
 	assert.Zero(t, stats.Skipped)
 	assert.False(t, stats.ProcessingComplete())
+}
+
+type vanishedCodexFactory struct {
+	parser.ProviderFactory
+	path string
+}
+
+func (f vanishedCodexFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
+	return vanishedCodexProvider{Provider: f.ProviderFactory.NewProvider(cfg), path: f.path}
+}
+
+type vanishedCodexProvider struct {
+	parser.Provider
+	path string
+}
+
+func (p vanishedCodexProvider) WatchRoots(ctx context.Context) ([]parser.WatchRoot, error) {
+	return parser.ResolveWatchRoots(ctx, p.Provider)
+}
+
+func (p vanishedCodexProvider) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
+	provider, ok := p.Provider.(parser.StreamingDiscoverer)
+	if !ok {
+		return fmt.Errorf("codex provider lacks streaming discovery")
+	}
+	return provider.DiscoverEach(ctx, yield)
+}
+
+func (p vanishedCodexProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
+	if req.Source.DisplayPath == p.path {
+		if err := os.Remove(p.path); err != nil {
+			return parser.ParseOutcome{}, err
+		}
+	}
+	return p.Provider.Parse(ctx, req)
+}
+
+func TestStartupVanishedSourceKeepsDeferredForkRetry(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	const parent = "11111111-1111-4111-8111-111111111111"
+	const child = "22222222-2222-4222-8222-222222222222"
+	const other = "33333333-3333-4333-8333-333333333333"
+	fork := writeOrphanCodexFork(t, root, child, parent)
+	vanished := writeOrphanCodexFork(t, root, other, parent)
+	factory, ok := parser.ProviderFactoryByType(parser.AgentCodex)
+	require.True(t, ok)
+	var retry WatchBatch
+	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local",
+		DisableFilesystemProjectDiscovery: true,
+		ProviderFactories:                 []parser.ProviderFactory{vanishedCodexFactory{factory, vanished}},
+		ProviderMigrationModes:            map[parser.AgentType]parser.ProviderMigrationMode{parser.AgentCodex: parser.ProviderMigrationProviderAuthoritative},
+		OnRebuildDeferred:                 func(batch WatchBatch) { retry = batch },
+	})
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(t.Context(), nil)
+	_, err := os.Stat(vanished)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.True(t, stats.AuthoritativeDiscoveryComplete())
+	assert.Zero(t, stats.Failed)
+	assert.Contains(t, retry.Paths, fork)
+	assert.True(t, engine.StartupReconciled())
 }
