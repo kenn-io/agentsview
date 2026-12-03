@@ -1009,6 +1009,15 @@ func TestShouldAbortResyncSwap(t *testing.T) {
 			want:            true,
 		},
 		{
+			name: "vanished and deferred files proceed",
+			stats: SyncStats{
+				TotalSessions: 2, filesOK: 1, nonContainerDiscovered: 2,
+				deferredPreservedIDs: []string{"child"},
+				vanishedSources:      []db.SessionSourcePath{{Agent: "claude", FilePath: "session.jsonl"}},
+			},
+			oldFileSessions: 2,
+		},
+		{
 			name: "preserved fallback failure proceeds",
 			stats: SyncStats{
 				TotalSessions: 1, filesOK: 1, filesDiscovered: 1, Failed: 1, deferredPreservedFiles: 1,
