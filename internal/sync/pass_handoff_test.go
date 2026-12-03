@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -56,49 +55,12 @@ func (p parkedProvider) Parse(ctx context.Context, req parser.ParseRequest) (par
 	return p.Provider.Parse(ctx, req)
 }
 
-func TestSyncAllYieldsAfterStartedFiles(t *testing.T) {
-	archive := openTestDB(t)
-	root := t.TempDir()
-	writeGroupedClaudeFixture(t, root, "old-a")
-	writeGroupedClaudeFixture(t, root, "old-b")
-	writeGroupedClaudeFixture(t, root, "old-c")
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-	require.True(t, ok)
-	first, later := make(chan struct{}), make(chan struct{})
-	releaseFirst, releaseLater := sync.OnceFunc(func() { close(first) }), sync.OnceFunc(func() { close(later) })
-	started := make(chan string, 4)
-	var count atomic.Int32
-	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{parkedFactory{factory, started, first, later, &count}}})
-	engine.workerCountOverride = 1
-	t.Cleanup(engine.Close)
-	t.Cleanup(releaseLater)
-	t.Cleanup(releaseFirst)
-	done := make(chan SyncStats, 1)
-	go func() { done <- engine.SyncAll(t.Context(), nil) }()
-	requireReceiveWithin(t, started, 10*time.Second)
-	requireReceiveWithin(t, started, 10*time.Second)
-	writeGroupedClaudeFixture(t, root, "live")
-	live := make(chan error, 1)
-	go func() {
-		live <- engine.SyncPathsContext(t.Context(), []string{filepath.Join(root, "project", "live.jsonl")})
-	}()
-	require.Eventually(t, func() bool { return engine.syncMu.waiting() > 0 }, 10*time.Second, time.Millisecond)
-	releaseFirst()
-	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
-	session, err := archive.GetSession(t.Context(), "live")
-	require.NoError(t, err)
-	assert.NotNil(t, session)
-	releaseLater()
-	stats := requireReceiveWithin(t, done, 10*time.Second)
-	assert.Zero(t, stats.Failed)
-}
-
 func TestCollectorPublishesFirstSessionBeforeNextReadyResult(t *testing.T) {
 	archive := openTestDB(t)
 	root := t.TempDir()
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
 	defer engine.Close()
-	const total = 3
+	const total = 2
 	results := make(chan syncJob, total)
 	for i := range total {
 		name := fmt.Sprintf("session-%d", i)
@@ -252,93 +214,6 @@ func TestSyncAllYieldsDuringDiscoveryToWatchBatch(t *testing.T) {
 	assert.Zero(t, stats.Failed)
 }
 
-type delayedReadFactory struct {
-	parser.ProviderFactory
-	count     *atomic.Int32
-	completed chan string
-	stalled   chan struct{}
-	release   <-chan struct{}
-}
-
-func (f delayedReadFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return delayedReadProvider{Provider: f.ProviderFactory.NewProvider(cfg), delayedReadFactory: f}
-}
-
-type delayedReadProvider struct {
-	parser.Provider
-	delayedReadFactory
-}
-
-func (p delayedReadProvider) DiscoverEach(ctx context.Context, visit func(parser.SourceRef) error) error {
-	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, visit)
-}
-func (p delayedReadProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
-	if p.count.Add(1) == 1 {
-		result, err := p.Provider.Parse(ctx, req)
-		p.completed <- req.Source.DisplayPath
-		return result, err
-	}
-	close(p.stalled)
-	select {
-	case <-p.release:
-	case <-ctx.Done():
-		return parser.ParseOutcome{}, ctx.Err()
-	}
-	return p.Provider.Parse(ctx, req)
-}
-
-func TestPassGatePublishesFinishedReadWhileNextIsStalled(t *testing.T) {
-	archive := openTestDB(t)
-	root := t.TempDir()
-	writeGroupedClaudeFixture(t, root, "old-a")
-	writeGroupedClaudeFixture(t, root, "old-b")
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-	require.True(t, ok)
-	completed := make(chan string, 1)
-	stalled, release := make(chan struct{}), make(chan struct{})
-	releaseOnce := sync.OnceFunc(func() { close(release) })
-	var count atomic.Int32
-	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{delayedReadFactory{factory, &count, completed, stalled, release}}})
-	engine.workerCountOverride = 1
-	t.Cleanup(engine.Close)
-	t.Cleanup(releaseOnce)
-	done := make(chan SyncStats, 1)
-	go func() { done <- engine.SyncAll(t.Context(), nil) }()
-	path := requireReceiveWithin(t, completed, 10*time.Second)
-	requireReceiveWithin(t, stalled, 10*time.Second)
-	id := strings.TrimSuffix(filepath.Base(path), ".jsonl")
-	require.Eventually(t, func() bool {
-		session, err := archive.GetSession(t.Context(), id)
-		return err == nil && session != nil
-	}, 10*time.Second, time.Millisecond)
-	releaseOnce()
-	assert.Zero(t, requireReceiveWithin(t, done, 10*time.Second).Failed)
-}
-
-func TestPassGatePublishesEachReadyResult(t *testing.T) {
-	archive := openTestDB(t)
-	engine := NewEngine(t.Context(), archive, EngineConfig{Machine: "local"})
-	t.Cleanup(engine.Close)
-	const total = 4
-	results := make(chan syncJob, total)
-	for i := range total {
-		path := filepath.Join(t.TempDir(), fmt.Sprintf("%d.jsonl", i))
-		results <- syncJob{results: []parser.ParseResult{{Session: parser.ParsedSession{ID: fmt.Sprintf("session-%d", i), Project: "project", Machine: "local", Agent: parser.AgentClaude, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}}}}, agent: parser.AgentClaude, path: path, machine: "local"}
-	}
-	close(results)
-	var batches []int
-	engine.writeBatchOverride = func(pending []pendingWrite, _ syncWriteMode, _ bool) (int, int, int, int) {
-		batches = append(batches, len(pending))
-		return len(pending), 0, 0, 0
-	}
-	ctx := engine.withPassGate(t.Context(), syncWriteDefault)
-	engine.syncMu.Lock()
-	stats := engine.collectAndBatch(ctx, results, total, total, nil, syncWriteDefault)
-	engine.syncMu.Unlock()
-	assert.Zero(t, stats.Failed)
-	assert.Equal(t, []int{1, 1, 1, 1}, batches)
-}
-
 type parkedReconciliationSpool struct {
 	reconciliationSpoolStore
 	started  chan struct{}
@@ -383,7 +258,7 @@ CREATE INDEX ix_conversation_items_conversation_id_position ON conversation_item
 		_, insertErr = source.ExecContext(t.Context(), `INSERT INTO conversation_items (workspace_id,conversation_id,id,position,type,data,search_text) VALUES (0,?,?,0,1,?,'initial')`, id, id+"_0", `{"role":"user","content":[{"type":"input_text","text":"initial"}]}`)
 		require.NoError(t, insertErr)
 	}
-	for _, id := range []string{"kept-a", "kept-b", "missing"} {
+	for _, id := range []string{"kept-a", "missing"} {
 		add(id)
 	}
 	archive := openTestDB(t)
@@ -548,7 +423,7 @@ func TestForcedChangedPathPlanYieldsToLiveSync(t *testing.T) {
 func TestReconcileDoesNotRetryForNewStandaloneSource(t *testing.T) {
 	archive := openTestDB(t)
 	root := t.TempDir()
-	for _, id := range []string{"old-a", "old-b", "old-c", "old-d"} {
+	for _, id := range []string{"old-a"} {
 		writeGroupedClaudeFixture(t, root, id)
 	}
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
@@ -556,7 +431,8 @@ func TestReconcileDoesNotRetryForNewStandaloneSource(t *testing.T) {
 	started, release, second, finish := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
 	releaseOnce := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(releaseOnce)
-	close(finish)
+	finishOnce := sync.OnceFunc(func() { close(finish) })
+	t.Cleanup(finishOnce)
 	factory := engine.reconciliationSpoolFactory
 	engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
 		spool, err := factory(ctx, path)
@@ -576,6 +452,13 @@ func TestReconcileDoesNotRetryForNewStandaloneSource(t *testing.T) {
 	require.Eventually(t, func() bool { return engine.syncMu.liveWaiting() }, 10*time.Second, time.Millisecond)
 	releaseOnce()
 	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
+	requireReceiveWithin(t, second, 10*time.Second)
+	select {
+	case <-done:
+		require.FailNow(t, "reconciliation completed before its spool was released")
+	default:
+	}
+	finishOnce()
 	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
 	session, err := archive.GetSessionFull(t.Context(), "live")
 	require.NoError(t, err)

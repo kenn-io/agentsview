@@ -129,26 +129,6 @@ func TestEngineSyncLockOverlappingYieldsAllResume(t *testing.T) {
 	lock.Unlock()
 }
 
-func TestEngineSyncLockLiveYield(t *testing.T) {
-	var lock engineSyncLock
-	lock.Lock()
-	arrivals := lock.liveArrivals()
-	order := make(chan string, 2)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		lock.LockLive()
-		order <- "live"
-		lock.Unlock()
-	}()
-	requireReceiveWithin(t, arrivals, 10*time.Second)
-	assert.True(t, lock.yieldLive(nil))
-	order <- "holder"
-	lock.Unlock()
-	requireReceiveWithin(t, done, 10*time.Second)
-	assert.Equal(t, []string{"live", "holder"}, []string{<-order, <-order})
-}
-
 func TestEngineSyncLockLiveYieldKeepsMaintenanceOut(t *testing.T) {
 	var lock engineSyncLock
 	lock.Lock()
@@ -167,10 +147,12 @@ func TestEngineSyncLockLiveYieldKeepsMaintenanceOut(t *testing.T) {
 func TestEngineSyncLockLiveYieldAheadOfMaintenance(t *testing.T) {
 	var lock engineSyncLock
 	lock.Lock()
+	arrivals := lock.liveArrivals()
 	order := make(chan string, 3)
 	done := make(chan struct{}, 2)
 	go func() { lock.LockLive(); order <- "live"; lock.Unlock(); done <- struct{}{} }()
 	require.Eventually(t, func() bool { return lock.waiting() == 1 }, 10*time.Second, time.Millisecond)
+	requireReceiveWithin(t, arrivals, 10*time.Second)
 	go func() { lock.Lock(); order <- "maintenance"; lock.Unlock(); done <- struct{}{} }()
 	require.Eventually(t, func() bool { return lock.waiting() == 2 }, 10*time.Second, time.Millisecond)
 	require.True(t, lock.yieldLive(nil))

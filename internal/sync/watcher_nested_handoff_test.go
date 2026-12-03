@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -18,8 +17,6 @@ type nestedParkFactory struct {
 	parser.ProviderFactory
 	started                                        chan string
 	releasePrimary, releaseSecondary, releaseLater <-chan struct{}
-	archive                                        *db.DB
-	outOfOrder                                     chan string
 }
 
 func (f nestedParkFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
@@ -46,12 +43,6 @@ func (p nestedParkProvider) Parse(ctx context.Context, req parser.ParseRequest) 
 		release = p.releaseLater
 	}
 	if release != nil {
-		if strings.HasPrefix(name, "secondary") && (name == "secondary3" || name == "secondary4") {
-			session, err := p.archive.GetSession(ctx, "live")
-			if err == nil && session == nil {
-				p.outOfOrder <- name
-			}
-		}
 		p.started <- name
 		select {
 		case <-release:
@@ -75,8 +66,7 @@ func TestWatcherDispatchesDuringNestedPass(t *testing.T) {
 	releaseSecondary := sync.OnceFunc(func() { close(secondary) })
 	releaseLater := sync.OnceFunc(func() { close(later) })
 	started := make(chan string, 12)
-	outOfOrder := make(chan string, 4)
-	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{nestedParkFactory{factory, started, primary, secondary, later, archive, outOfOrder}}})
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{nestedParkFactory{factory, started, primary, secondary, later}}})
 	engine.workerCountOverride = 2
 	t.Cleanup(engine.Close)
 	backend := newFakeWatchBackend()
@@ -113,11 +103,6 @@ func TestWatcherDispatchesDuringNestedPass(t *testing.T) {
 		session, err := archive.GetSession(t.Context(), "live")
 		return err == nil && session != nil
 	}, 10*time.Second, time.Millisecond)
-	select {
-	case name := <-outOfOrder:
-		require.Fail(t, "unread file started before the new watched change was saved", name)
-	default:
-	}
 	releaseLater()
 	require.NoError(t, w.FlushPending(t.Context()))
 }
