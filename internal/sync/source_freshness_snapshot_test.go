@@ -135,3 +135,13 @@ func TestSourceFreshnessSnapshotProviderSelection(t *testing.T) {
 	require.Nil(t, sourceFreshnessSnapshotFrom(fx.engine.withSourceFreshnessSnapshot(ctx, []parser.DiscoveredFile{{Agent: parser.AgentVibe}})))
 	require.NotNil(t, sourceFreshnessSnapshotFrom(fx.engine.withSourceFreshnessSnapshot(ctx, []parser.DiscoveredFile{{Agent: parser.AgentClaude}})))
 }
+
+func TestSourceFreshnessSnapshotRetired(t *testing.T) {
+	fx := newEngineFixture(t)
+	path := fx.writeClaudeSession(t, "proj", "warm.jsonl", "hello")
+	ctx := fx.engine.withSourceFreshnessSnapshot(t.Context(), []parser.DiscoveredFile{{Agent: parser.AgentClaude, Path: path}})
+	require.NotNil(t, sourceFreshnessSnapshotFrom(ctx))
+	retireSourceFreshnessSnapshot(ctx)
+	require.Nil(t, sourceFreshnessSnapshotFrom(ctx))
+	retireSourceFreshnessSnapshot(t.Context())
+}
