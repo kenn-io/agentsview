@@ -61,6 +61,7 @@ type exportSessionsConfig struct {
 	JSON               bool
 	All                bool
 	StartFolders       bool
+	Locality           bool
 	Wait               bool
 	MinToolFailuresSet bool
 }
@@ -261,6 +262,7 @@ func newExportSessionsCommand() *cobra.Command {
 	flags.BoolVar(&cfg.Wait, "wait", false, "Wait for project identification")
 	flags.BoolVar(&cfg.StartFolders, "start-folders", false,
 		"Include local Claude Code and Codex starting folders")
+	flags.BoolVar(&cfg.Locality, "include-locality", false, "Include each session's locality")
 	flags.BoolVar(&cfg.All, "all", false,
 		"Export every page as one output stream")
 	return cmd
@@ -570,6 +572,7 @@ func collectExportSessionPages(
 		SchemaVersion:   cfg.SchemaVersion,
 		Filter:          exportSessionsFilter(cfg),
 		StartFolders:    cfg.StartFolders,
+		Locality:        cfg.Locality,
 		Cursor:          cfg.Cursor,
 		UseCursorFilter: cfg.Cursor != "",
 		Limit:           cfg.Limit,
@@ -937,3 +940,4 @@ func writeExportSessionsCursorReset(
 		sessionExportCursorResetExitCode,
 	)
 }
+

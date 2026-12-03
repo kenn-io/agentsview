@@ -392,6 +392,11 @@ func TestExportConversationsPagesBodiesAndCorrections(t *testing.T) {
 	require.Error(t, err)
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, `"error":"reconciliation_required"`)
+	assert.Contains(t, stderr, `conversation checkpoint belongs to another archive generation or predates pruned deletions; reconcile from a new changes walk`)
+	_, stderr, err = executeExportSessionsCommand(newRootCommand(),
+		"export", "conversations", "changes", "--checkpoint", page.Checkpoint, "--include-locality")
+	require.Error(t, err)
+	assert.Contains(t, stderr, `conversation checkpoint belongs to another archive generation or predates pruned deletions; reconcile from a new changes walk`)
 	stdout, stderr, err = executeExportSessionsCommand(newRootCommand(),
 		"export", "conversations", "message", first.SessionID, first.MessageID,
 		"--revision", page.Changes[0].Revision, "--database-id", previousDatabaseID)

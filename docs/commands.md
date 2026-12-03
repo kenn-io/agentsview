@@ -2156,6 +2156,7 @@ agentsview export sessions [flags]
 | `--all`               | `false` | Export every eligible page as one output stream (schema 7 only) |
 | `--wait`              | `false` | Wait for project identification                           |
 | `--start-folders`     | `false` | Include known local starting folders                      |
+| `--include-locality`  | `false` | Include each session's locality                          |
 | `--project`           |         | Filter by exact project name                              |
 | `--exclude-project`   |         | Exclude sessions from the given project                   |
 | `--machine`           |         | ID, alias, ID/alias list, or unique display name          |
@@ -2243,7 +2244,9 @@ agentsview export conversations session SESSION_ID --text-mode visible
 lines; see
 [Read one whole session](/docs/conversation-export/#read-one-whole-session).
 These commands read the local archive and do not send content to another
-system. Pass `--tool-summaries` to include each session's tool call totals and
+system. Pass `--include-locality` to `changes` or `session` to report each
+session as local, foreign, or unknown. Repeat it on each cursor continuation.
+Pass `--tool-summaries` to include each session's tool call totals and
 skills in the listing; see
 [Session tool summaries](/docs/conversation-export/#session-tool-summaries).
 `message` and `session` mask detected secrets by default and mark redacted

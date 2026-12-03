@@ -34,6 +34,12 @@ to collect their folders.
 `--active-since` filters by session activity time, which the reparse does not
 change.
 
+Pass `--include-locality` to add `locality` to each session: `local` for this
+installation, `foreign` for another known installation, or `unknown` when its
+origin cannot be determined. Account-hosted conversations report `unknown`
+because the fetching machine does not establish their origin. Each page uses the
+identities recorded when it is read.
+
 ## Output shapes
 
 With `--format json`, the command writes one document:
@@ -358,7 +364,7 @@ complete offline artifacts.
 Each cursor embeds the archive `database_id`, filter parameters, ordering,
 watermark, last keyset position, and limit. Version 7 cursors also carry snapshot and prefix digests.
 Combining `--cursor` with any query-affecting flag is an error. You can pair
-`--cursor` only with `--format`, `--json`, `--limit`, `--start-folders`, and
+`--cursor` only with `--format`, `--json`, `--limit`, `--start-folders`, `--include-locality`, and
 `--wait`. You cannot pair it with `--project`, `--exclude-project`, `--machine`,
 `--git-branch`,
 `--agent`, date filters, `--active-since`, message-count filters,

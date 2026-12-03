@@ -9,7 +9,9 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 const (
@@ -76,6 +78,23 @@ func (m machineIdentities) origin(machine, archiveID string) string {
 		return canonical
 	}
 	return machine
+}
+
+func (m machineIdentities) locality(agent, machine, archiveID, host string) string {
+	if parser.IsAccountHostedAgent(parser.AgentType(agent)) {
+		return "unknown"
+	}
+	if host == "" {
+		return "unknown"
+	}
+	origin := m.origin(machine, archiveID)
+	if strings.EqualFold(origin, host) {
+		return "local"
+	}
+	if config.ValidateInstallationID(origin) == nil {
+		return "foreign"
+	}
+	return "unknown"
 }
 
 func loadReportingMachineIdentity(ctx context.Context, tx *sql.Tx, schema int, reporting string, s *reportingExportSource) error {

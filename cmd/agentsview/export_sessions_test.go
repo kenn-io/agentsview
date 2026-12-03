@@ -1689,3 +1689,67 @@ func TestExportSessionsStartFoldersRestoredArchive(t *testing.T) {
 		})
 	}
 }
+
+func TestExportLocalityCLI(t *testing.T) {
+	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	database := seedExportSessionsArchive(t)
+	require.NoError(t, database.SetSyncState(t.Context(), "artifact_local_installation_id", host))
+	dataDir := os.Getenv("AGENTSVIEW_DATA_DIR")
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "telemetry-install-id"), []byte(host), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("reporting_machine_id = \""+host+"\"\n"), 0o600))
+	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "alpha-new", Role: "user", Content: "hello", SourceUUID: "ask"}}))
+	for _, format := range []string{"json", "ndjson"} {
+		stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--format", format, "--limit", "1", "--include-locality")
+		require.NoError(t, err)
+		assert.Contains(t, stdout, `"locality":"local"`)
+		if format == "json" {
+			page := decodeExportSessionsDocument(t, stdout)
+			require.NotEmpty(t, page.Cursor.Next)
+			stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", page.Cursor.Next, "--include-locality")
+			require.NoError(t, err)
+			assert.Contains(t, stdout, `"locality":"local"`)
+		}
+	}
+	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--limit", "1", "--include-locality")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, `"locality":"local"`)
+	var page db.ConversationExportResult
+	require.NoError(t, json.Unmarshal([]byte(stdout), &page))
+	if page.NextCursor != "" {
+		stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--cursor", page.NextCursor, "--include-locality")
+		require.NoError(t, err)
+		assert.Contains(t, stdout, `"locality":"local"`)
+	}
+	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "alpha-new", "--include-locality")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, `"locality":"local"`)
+}
+
+func TestExportLocalityCLIMixed(t *testing.T) {
+	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const remote = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	database := seedExportSessionsArchive(t)
+	ctx := t.Context()
+	require.NoError(t, database.SetSyncState(ctx, "artifact_local_installation_id", host))
+	dataDir := os.Getenv("AGENTSVIEW_DATA_DIR")
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "telemetry-install-id"), []byte(host), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("reporting_machine_id = \""+host+"\"\n"), 0o600))
+	for _, session := range []db.Session{{ID: "foreign", Project: "alpha", Machine: remote, Agent: "codex", StartedAt: dbtest.Ptr("2026-06-01T08:00:00Z"), MessageCount: 2, UserMessageCount: 2}, {ID: "unknown", Project: "alpha", Machine: "old-host", Agent: "codex", StartedAt: dbtest.Ptr("2026-06-01T07:00:00Z"), MessageCount: 2, UserMessageCount: 2}} {
+		insertExportSessionsTestSession(t, database, session)
+	}
+	for _, id := range []string{"alpha-new", "foreign", "unknown"} {
+		require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: id, Role: "user", Content: "hello", SourceUUID: "ask"}}))
+	}
+	for _, args := range [][]string{{"export", "sessions", "--include-locality"}, {"export", "conversations", "changes", "--include-locality"}} {
+		stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
+		require.NoError(t, err)
+		for _, value := range []string{"local", "foreign", "unknown"} {
+			assert.Contains(t, stdout, `"locality":"`+value+`"`)
+		}
+	}
+	for id, value := range map[string]string{"alpha-new": "local", "foreign": "foreign", "unknown": "unknown"} {
+		stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", id, "--include-locality")
+		require.NoError(t, err)
+		assert.Contains(t, stdout, `"locality":"`+value+`"`)
+	}
+}

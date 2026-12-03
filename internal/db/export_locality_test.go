@@ -1,0 +1,218 @@
+package db
+
+import (
+	"encoding/json/v2"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestExportLocality(t *testing.T) {
+	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const foreign = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state(key,value) VALUES ('artifact_local_installation_id',?),('machine_origin:remote',?)`, host, foreign)
+	require.NoError(t, err)
+	d.SetReportingMachine(host)
+	expected := map[string]string{"a": "local", "b": "foreign", "c": "unknown", "d": "unknown", "cloud": "unknown"}
+	for _, s := range []Session{
+		{ID: "a", Machine: "local", Agent: "claude"},
+		{ID: "b", Machine: "remote", Agent: "claude"},
+		{ID: "c", Machine: "old-host", Agent: "claude"},
+		{ID: "d", Machine: "", Agent: "claude"},
+		{ID: "cloud", Machine: "local", Agent: "codex-cloud"},
+	} {
+		insertExportSession(t, d, s)
+		require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: s.ID, Role: "user", Content: "hello", SourceUUID: "message"}}))
+	}
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET machine = '' WHERE id = 'd'`)
+	require.NoError(t, err)
+	pages, err := d.ExportAllSessionSummaries(ctx, SessionExportOptions{Locality: true, Limit: 1})
+	require.NoError(t, err)
+	for _, page := range pages {
+		for _, row := range page.Rows {
+			assert.Equal(t, expected[row.ID], row.Locality)
+		}
+	}
+	plain, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Limit: 1})
+	require.NoError(t, err)
+	with, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Limit: 1, Locality: true})
+	require.NoError(t, err)
+	assert.Equal(t, plain.NextCursor, with.NextCursor)
+	encoded, err := json.Marshal(plain)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), `"locality"`)
+	seen := map[string]bool{}
+	for {
+		for _, change := range with.Changes {
+			assert.Equal(t, expected[change.SessionID], change.Locality)
+			seen[change.SessionID] = true
+		}
+		if with.NextCursor == "" {
+			break
+		}
+		with, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Limit: 1, Cursor: with.NextCursor, Locality: true})
+		require.NoError(t, err)
+	}
+	assert.Len(t, seen, 5)
+	for id, want := range expected {
+		stream, err := streamSession(t, d, ConversationSessionOptions{SessionID: id, Locality: true})
+		require.NoError(t, err)
+		assert.Equal(t, want, stream.header.Locality)
+	}
+	require.NoError(t, d.SoftDeleteSession(ctx, "a"))
+	require.NoError(t, d.DeleteSession(ctx, "b"))
+	changes, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: with.Checkpoint, Locality: true})
+	require.NoError(t, err)
+	require.NotEmpty(t, changes.Changes)
+	for _, change := range changes.Changes {
+		assert.Equal(t, "unknown", change.Locality)
+	}
+	for _, id := range []string{"a", "b"} {
+		stream, err := streamSession(t, d, ConversationSessionOptions{SessionID: id, Locality: true})
+		require.NoError(t, err)
+		assert.Equal(t, "unknown", stream.header.Locality)
+	}
+}
+
+func TestMachineLocality(t *testing.T) {
+	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	ids := machineIdentities{local: host, aliases: map[string]string{"remote": other, "adopted": host}}
+	for _, tc := range []struct{ machine, host, want string }{
+		{"local", host, "local"},
+		{host, host, "local"},
+		{"adopted", host, "local"},
+		{"local", strings.ToUpper(host), "local"},
+		{strings.ToUpper(host), host, "local"},
+		{strings.ToUpper(other), host, "foreign"},
+		{"remote", host, "foreign"},
+		{"old-host", host, "unknown"},
+		{"", host, "unknown"},
+		{"local", "", "unknown"},
+	} {
+		t.Run(tc.machine+"/"+tc.want, func(t *testing.T) { assert.Equal(t, tc.want, ids.locality("claude", tc.machine, "archive", tc.host)) })
+	}
+	assert.Equal(t, "unknown", (machineIdentities{}).locality("claude", "local", "archive", host))
+	for _, agent := range []string{"codex-cloud", "chatgpt", "claude-ai", "gemini-apps", "grok-web"} {
+		assert.Equal(t, "unknown", ids.locality(agent, "local", "archive", host), agent)
+	}
+}
+
+func TestLocalityPositions(t *testing.T) {
+	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
+	d.SetReportingMachine(host)
+	for _, id := range []string{"a", "b"} {
+		insertExportSession(t, d, Session{ID: id, Machine: "local", Agent: "claude"})
+		require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: id, Role: "user", Content: "hello", SourceUUID: "message"}}))
+	}
+	plain, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 1})
+	require.NoError(t, err)
+	with, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Locality: true, Limit: 1})
+	require.NoError(t, err)
+	assert.Equal(t, plain.NextCursor, with.NextCursor)
+	plainChanges, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Limit: 1})
+	require.NoError(t, err)
+	withChanges, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Limit: 1})
+	require.NoError(t, err)
+	assert.Equal(t, plainChanges.NextCursor, withChanges.NextCursor)
+	d.SetReportingMachine(other)
+	next, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Locality: true, Cursor: plain.NextCursor})
+	require.NoError(t, err)
+	assert.Equal(t, "foreign", next.Rows[0].Locality)
+	nextChanges, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Cursor: plainChanges.NextCursor})
+	require.NoError(t, err)
+	require.NotEmpty(t, nextChanges.Changes)
+	assert.Equal(t, "foreign", nextChanges.Changes[0].Locality)
+}
+
+func TestLocalityStartFoldersCase(t *testing.T) {
+	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	d := testSessionExportDB(t)
+	d.SetReportingMachine(host)
+	insertExportSession(t, d, Session{ID: "session", Machine: strings.ToUpper(host), Agent: "claude", StartCwd: "/work"})
+	page, err := d.ExportSessionSummaries(t.Context(), SessionExportOptions{StartFolders: true})
+	require.NoError(t, err)
+	require.Len(t, page.Rows, 1)
+	assert.Empty(t, page.Rows[0].StartFolder)
+}
+
+func TestExportLocalityMixedFamilies(t *testing.T) {
+	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
+	d.SetReportingMachine(host)
+	for _, session := range []Session{
+		{ID: "local-parent", Machine: host, Agent: "claude"},
+		{ID: "foreign-child", Machine: other, Agent: "claude", ParentSessionID: Ptr("local-parent"), RelationshipType: "subagent"},
+		{ID: "foreign-parent", Machine: other, Agent: "claude"},
+		{ID: "local-child", Machine: host, Agent: "claude", ParentSessionID: Ptr("foreign-parent"), RelationshipType: "subagent"},
+	} {
+		insertExportSession(t, d, session)
+	}
+	pages, err := d.ExportAllSessionSummaries(ctx, SessionExportOptions{Locality: true, Filter: SessionFilter{IncludeChildren: true}, Limit: 1})
+	require.NoError(t, err)
+	got := map[string]string{}
+	for _, page := range pages {
+		for _, row := range page.Rows {
+			got[row.ID] = row.Locality
+		}
+	}
+	assert.Equal(t, map[string]string{"local-parent": "local", "foreign-child": "foreign", "foreign-parent": "foreign", "local-child": "local"}, got)
+}
+
+func TestConversationToolSummaryLocality(t *testing.T) {
+	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	d := testDB(t)
+	require.NoError(t, d.SetSyncState(t.Context(), "artifact_local_installation_id", host))
+	d.SetReportingMachine(host)
+	toolSession(t, d, "chat", timedCall("Bash", "call", "2026-03-01T10:01:00Z", "2026-03-01T10:01:40Z"))
+	cursor := ""
+	found := false
+	for {
+		page, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{Locality: true, ToolSummaries: true, Limit: 1, Cursor: cursor})
+		require.NoError(t, err)
+		for _, change := range page.Changes {
+			assert.Equal(t, "local", change.Locality)
+			if change.Type == conversationToolChangeType {
+				found = true
+			}
+		}
+		cursor = page.NextCursor
+		if cursor == "" {
+			break
+		}
+	}
+	assert.True(t, found)
+}
+
+func TestLocalityRemoteOriginRepublished(t *testing.T) {
+	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const remote = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	d.SetReportingMachine(host)
+	insertExportSession(t, d, Session{ID: "remote-session", Machine: "remote", Agent: "claude"})
+	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "remote-session", Role: "user", Content: "hello", SourceUUID: "message"}}))
+	first, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true})
+	require.NoError(t, err)
+	require.NotEmpty(t, first.Changes)
+	assert.Equal(t, "unknown", first.Changes[0].Locality)
+	require.NoError(t, d.RecordRemoteMachineOrigin(ctx, "remote", remote))
+	next, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Checkpoint: first.Checkpoint})
+	require.NoError(t, err)
+	require.NotEmpty(t, next.Changes)
+	for _, change := range next.Changes {
+		assert.Equal(t, "remote-session", change.SessionID)
+		assert.Equal(t, "foreign", change.Locality)
+	}
+}
