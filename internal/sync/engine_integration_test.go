@@ -14800,7 +14800,7 @@ func TestIncrementalSync_ClaudeRefreshFullParseCause(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(string(content), "hello", "other", 1)), 0o644))
 	require.NoError(t, env.engine.SyncSingleSessionContext(t.Context(), "refresh"))
-	assert.Contains(t, logs.String(), "full parse claude "+path+": refresh requested")
+	assert.Contains(t, logs.String(), "full parse claude "+path+": rewritten in place")
 }
 
 func TestIncrementalSync_CodexLateTokenCountFullParseCause(t *testing.T) {
