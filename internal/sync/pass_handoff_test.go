@@ -110,7 +110,7 @@ func TestCollectorPublishesFirstSessionBeforeNextReadyResult(t *testing.T) {
 		results <- syncJob{processResult: job, agent: parser.AgentClaude, path: path, machine: "local", retentionLease: job.retentionLease}
 	}
 	close(results)
-	ctx := engine.withPassGate(t.Context(), nil, syncWriteDefault)
+	ctx := engine.withPassGate(t.Context(), syncWriteDefault)
 	seen := 0
 	engine.collectAndBatchWithOptions(ctx, results, total, total, nil, syncWriteDefault, collectAndBatchOptions{
 		observeResult: func(syncJob) {
@@ -151,7 +151,7 @@ func TestPassGateCancellationResumesProducer(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	ctx = engine.withPassGate(ctx, files, syncWriteDefault)
+	ctx = engine.withPassGate(ctx, syncWriteDefault)
 	gate := passGateFrom(ctx)
 	done := make(chan SyncStats, 1)
 	go func() {
@@ -331,7 +331,7 @@ func TestPassGatePublishesEachReadyResult(t *testing.T) {
 		batches = append(batches, len(pending))
 		return len(pending), 0, 0, 0
 	}
-	ctx := engine.withPassGate(t.Context(), nil, syncWriteDefault)
+	ctx := engine.withPassGate(t.Context(), syncWriteDefault)
 	engine.syncMu.Lock()
 	stats := engine.collectAndBatch(ctx, results, total, total, nil, syncWriteDefault)
 	engine.syncMu.Unlock()

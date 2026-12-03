@@ -1857,7 +1857,7 @@ func (e *Engine) applyChangedPathSyncLocked(
 		SessionsTotal: len(prepared.files),
 	})
 	processingCtx := context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
-	processingCtx = e.withPassGate(processingCtx, prepared.files, syncWriteDefault)
+	processingCtx = e.withPassGate(processingCtx, syncWriteDefault)
 	results := e.startWorkers(processingCtx, prepared.files)
 	affectedSessionIDs := make(changedSessionLinks)
 	stats := e.collectAndBatchWithOptions(
@@ -4881,7 +4881,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		pageCtx := context.WithValue(
 			ctx, reconciliationBaselineContextKey{}, baselineTracker,
 		)
-		pageCtx = e.withPassGate(pageCtx, files, syncWriteDefault)
+		pageCtx = e.withPassGate(pageCtx, syncWriteDefault)
 		pageStats := e.collectAndBatch(
 			pageCtx, e.startWorkers(pageCtx, files), len(files), len(files), onProgress,
 			syncWriteDefault,
@@ -5074,7 +5074,6 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			retErr = errors.Join(incomplete, retErr)
 		}
 	}
-
 	if retErr == nil && stats.Failed > 0 {
 		stats.Aborted = true
 		retErr = fmt.Errorf(
@@ -6840,7 +6839,7 @@ func (e *Engine) syncAllLocked(
 		options.afterWrite = func() { e.emit("sessions") }
 		options.flushOnNoWrite = true
 	}
-	ctx = e.withPassGate(ctx, all, writeMode)
+	ctx = e.withPassGate(ctx, writeMode)
 	stats = e.collectAndBatchWithOptions(ctx, e.startWorkers(ctx, all), len(all), progressTotal, onProgress, writeMode, options)
 	stats.filesDiscovered = fileCount
 	postFilesTurn, err := HoldWriteTurn(context.WithoutCancel(ctx))
@@ -8877,10 +8876,28 @@ func (e *Engine) collectAndBatchWithOptions(
 			paused = false
 		}
 	}
+	handoff := func() {
+		flushPending()
+		flushBaselineSources()
+		e.handoffLive(ctx)
+		resumeGate()
+		pauseAt = -1
+	}
 	for i := range total {
 		turn.drop()
-		if gate != nil {
-			if pauseAt >= 0 && i >= pauseAt {
+		if pauseAt >= 0 && i >= pauseAt {
+			if err := turn.hold(ctx); err != nil {
+				turnFailed = true
+				stats.Aborted = true
+				drainResults(results, total-i)
+				goto flush
+			}
+			handoff()
+			turn.drop()
+		}
+		var r syncJob
+		for {
+			if gate != nil && len(pending) > 0 {
 				if err := turn.hold(ctx); err != nil {
 					turnFailed = true
 					stats.Aborted = true
@@ -8888,19 +8905,7 @@ func (e *Engine) collectAndBatchWithOptions(
 					goto flush
 				}
 				flushPending()
-				flushBaselineSources()
-				e.handoffLive(ctx)
-				if paused {
-					gate.resumeAll()
-				}
-				pauseAt, paused = -1, false
 				turn.drop()
-			}
-		}
-		var r syncJob
-		for {
-			if gate != nil && len(pending) > 0 {
-				flushPending()
 			}
 			var pressure <-chan struct{}
 			if !archiveRetention && len(pending) > 0 {
@@ -8919,25 +8924,22 @@ func (e *Engine) collectAndBatchWithOptions(
 					<-reply
 				case <-gate.done:
 				case <-ctx.Done():
-					gate.resumeAll()
-					paused = false
+					resumeGate()
 					continue
 				}
 				if i >= pauseAt {
-					flushPending()
-					flushBaselineSources()
-					e.handoffLive(ctx)
-					if paused {
-						gate.resumeAll()
+					if err := turn.hold(ctx); err != nil {
+						turnFailed = true
+						stats.Aborted = true
+						drainResults(results, total-i)
+						goto flush
 					}
-					pauseAt, paused = -1, false
+					handoff()
+					turn.drop()
 				}
 				continue
 			case <-ctx.Done():
-				if paused {
-					gate.resumeAll()
-					paused = false
-				}
+				resumeGate()
 				stats.Aborted = true
 				drainResults(results, total-i)
 				goto flush
@@ -9546,9 +9548,7 @@ func (e *Engine) collectAndBatchWithOptions(
 
 flush:
 	if gate != nil && ctx.Err() == nil {
-		flushPending()
-		flushBaselineSources()
-		e.handoffLive(ctx)
+		handoff()
 	}
 	resumeGate()
 	if turnFailed || turn.hold(ctx) != nil {
