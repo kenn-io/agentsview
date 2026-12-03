@@ -20,8 +20,9 @@ type engineSyncLock struct {
 }
 
 type syncLockWaiter struct {
-	turn chan struct{}
-	live bool
+	turn      chan struct{}
+	live      bool
+	suspended bool
 }
 
 func (l *engineSyncLock) Lock() { l.lock(false) }
@@ -36,7 +37,21 @@ func (l *engineSyncLock) lock(live bool) {
 		return
 	}
 	turn := make(chan struct{})
-	l.queue = append(l.queue, syncLockWaiter{turn: turn, live: live})
+	waiter := syncLockWaiter{turn: turn, live: live}
+	if live {
+		index := len(l.queue)
+		for i, queued := range l.queue {
+			if queued.suspended {
+				index = i
+				break
+			}
+		}
+		l.queue = append(l.queue, syncLockWaiter{})
+		copy(l.queue[index+1:], l.queue[index:])
+		l.queue[index] = waiter
+	} else {
+		l.queue = append(l.queue, waiter)
+	}
 	if live && l.arrival != nil {
 		select {
 		case l.arrival <- struct{}{}:
@@ -121,25 +136,29 @@ func (l *engineSyncLock) liveArrivals() <-chan struct{} {
 	return l.arrival
 }
 
-// yieldLive hands ownership over only when every already queued caller can
-// run while the current pass is suspended.
+// yieldLive runs the leading live waiters, then resumes the suspended pass
+// before any maintenance waiter. Nested live work queues ahead of suspended passes.
 func (l *engineSyncLock) yieldLive(beforeRelease func()) bool {
 	l.state.Lock()
 	if len(l.queue) == 0 {
 		l.state.Unlock()
 		return false
 	}
-	for _, waiter := range l.queue {
-		if !waiter.live {
-			l.state.Unlock()
-			return false
-		}
+	if !l.queue[0].live {
+		l.state.Unlock()
+		return false
+	}
+	boundary := 0
+	for boundary < len(l.queue) && l.queue[boundary].live {
+		boundary++
 	}
 	if beforeRelease != nil {
 		beforeRelease()
 	}
 	turn := make(chan struct{})
-	l.queue = append(l.queue, syncLockWaiter{turn: turn})
+	l.queue = append(l.queue, syncLockWaiter{})
+	copy(l.queue[boundary+1:], l.queue[boundary:])
+	l.queue[boundary] = syncLockWaiter{turn: turn, suspended: true}
 	next := l.queue[0]
 	l.queue[0] = syncLockWaiter{}
 	l.queue = l.queue[1:]

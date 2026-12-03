@@ -177,7 +177,20 @@ func (e *Engine) discoverProviderSources(
 			continue
 		}
 		tDiscover := time.Now()
-		sources, err := provider.Discover(ctx)
+		var sources []parser.SourceRef
+		var err error
+		stream, ok := provider.(parser.StreamingDiscoverer)
+		allowed, _ := ctx.Value(discoveryHandoffKey{}).(bool)
+		if allowed && ok && provider.Capabilities().Source.StreamingDiscovery == parser.CapabilitySupported {
+			err = stream.DiscoverEach(ctx, func(source parser.SourceRef) error {
+				e.yieldDuringDiscovery(ctx)
+				sources = append(sources, source)
+				return ctx.Err()
+			})
+		} else {
+			sources, err = provider.Discover(ctx)
+		}
+		e.yieldDuringDiscovery(ctx)
 		// Log only providers whose discovery is slow enough to matter, so a
 		// single pathological provider (e.g. a per-source map rebuild) stands
 		// out instead of hiding inside the aggregate discovery timing.

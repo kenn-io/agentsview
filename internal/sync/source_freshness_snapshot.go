@@ -3,7 +3,7 @@ package sync
 import (
 	"context"
 	"log"
-	"sync/atomic"
+	"sync"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -12,7 +12,8 @@ import (
 type sourceFreshnessSnapshotKey struct{}
 
 type passSourceFreshness struct {
-	snapshot atomic.Pointer[db.SourceFreshnessSnapshot]
+	snapshot *db.SourceFreshnessSnapshot
+	invalid  sync.Map
 }
 
 // withSourceFreshnessSnapshot loads the pass's per-source freshness state once
@@ -29,8 +30,7 @@ func (e *Engine) withSourceFreshnessSnapshot(
 	if snap == nil {
 		return ctx
 	}
-	holder := &passSourceFreshness{}
-	holder.snapshot.Store(snap)
+	holder := &passSourceFreshness{snapshot: snap}
 	return context.WithValue(ctx, sourceFreshnessSnapshotKey{}, holder)
 }
 
@@ -68,13 +68,23 @@ func sourceFreshnessSnapshotFrom(ctx context.Context) *db.SourceFreshnessSnapsho
 	if holder == nil {
 		return nil
 	}
-	return holder.snapshot.Load()
+	return holder.snapshot
 }
 
-// retireSourceFreshnessSnapshot forces live queries after another writer runs.
-func retireSourceFreshnessSnapshot(ctx context.Context) {
+// sourceFreshnessSnapshotFor falls back to live queries for sources changed by a handoff.
+func sourceFreshnessSnapshotFor(ctx context.Context, path string) *db.SourceFreshnessSnapshot {
+	holder, _ := ctx.Value(sourceFreshnessSnapshotKey{}).(*passSourceFreshness)
+	if holder == nil {
+		return nil
+	}
+	if _, invalid := holder.invalid.Load(parser.ResolveSourceFilePath(path)); invalid {
+		return nil
+	}
+	return holder.snapshot
+}
+func invalidateSourceFreshnessSnapshot(ctx context.Context, path string) {
 	holder, _ := ctx.Value(sourceFreshnessSnapshotKey{}).(*passSourceFreshness)
 	if holder != nil {
-		holder.snapshot.Store(nil)
+		holder.invalid.Store(parser.ResolveSourceFilePath(path), struct{}{})
 	}
 }
