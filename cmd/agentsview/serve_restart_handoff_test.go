@@ -1056,6 +1056,7 @@ func TestSessionExportCollectionOffAuthenticatedStartupFallback(t *testing.T) {
 	stderr.Reset()
 	require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr))
 	assert.Contains(t, stdout.String(), "example")
+	assert.Contains(t, stderr.String(), apiclient.NotCollectingWarning)
 }
 
 func TestSessionExportUsesRuntimeWithoutNetworkProbe(t *testing.T) {

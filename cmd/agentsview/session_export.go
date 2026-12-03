@@ -45,15 +45,12 @@ func exportCollectionWarning(ctx context.Context, cfg config.Config) string {
 	if writable {
 		return warning
 	}
-	if err := cfg.ApplyDeploymentAuth(); err != nil {
-		return ""
-	}
-	rt := findStartupStateFallback(ctx, cfg.DataDir, cfg.AuthToken)
-	if rt != nil {
-		if rt.API > daemonAPIVersion {
+	st := validatedStartupFallback(ctx, cfg.DataDir)
+	if st != nil {
+		if st.APIVersion > daemonAPIVersion {
 			return unknown
 		}
-		if rt.collectionOff() {
+		if st.NoSyncKnown && st.NoSync {
 			return apiclient.NotCollectingWarning
 		}
 	}

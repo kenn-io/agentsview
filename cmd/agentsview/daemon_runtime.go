@@ -423,7 +423,7 @@ func localWritableDaemonRecordsWithFallback(
 	)
 }
 
-func findStartupStateFallback(ctx context.Context, dataDir, authToken string) *DaemonRuntime {
+func validatedStartupFallback(ctx context.Context, dataDir string) *startupState {
 	if !IsDaemonStarting(ctx, dataDir) {
 		return nil
 	}
@@ -432,6 +432,14 @@ func findStartupStateFallback(ctx context.Context, dataDir, authToken string) *D
 		st.RuntimeError == "" || st.CreateTime == "" ||
 		!daemon.ProcessAlive(st.PID) ||
 		!processCreateTimeMatches(st.PID, st.CreateTime) {
+		return nil
+	}
+	return st
+}
+
+func findStartupStateFallback(ctx context.Context, dataDir, authToken string) *DaemonRuntime {
+	st := validatedStartupFallback(ctx, dataDir)
+	if st == nil {
 		return nil
 	}
 	rec := daemon.NewRuntimeRecord(daemonService, "", daemon.Endpoint{
