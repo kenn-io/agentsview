@@ -165,27 +165,8 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 			return result, fmt.Errorf("%w: invalid conversation position", ErrInvalidCursor)
 		}
 	}
-	// The first export pays for the projection instead of every sync write.
-	// Only writable handles (embedders and tests) build it here; the CLI reads
-	// read-only and builds through the writer owner on
-	// ErrConversationInitializationRequired.
-	if !db.readOnly {
-		active, err := db.ConversationExportActive(ctx)
-		if err != nil {
-			return result, err
-		}
-		pending := false
-		if active && mode == "visible" {
-			pending, err = conversationVisiblePending(ctx, db.getReader())
-			if err != nil {
-				return result, err
-			}
-		}
-		if !active || pending {
-			if _, err := db.EnsureConversationExportInitialized(ctx); err != nil {
-				return result, err
-			}
-		}
+	if err := db.prepareConversationExport(ctx, mode); err != nil {
+		return result, err
 	}
 	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -311,6 +292,35 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 		return result, err
 	}
 	return result, nil
+}
+
+// prepareConversationExport builds the index on demand and asks read-only
+// callers to initialize a pending visible projection through the writer owner.
+func (db *DB) prepareConversationExport(ctx context.Context, mode string) error {
+	if db.readOnly && mode != "visible" {
+		return nil
+	}
+	active, err := db.ConversationExportActive(ctx)
+	if err != nil {
+		return err
+	}
+	pending := false
+	if active && mode == "visible" {
+		pending, err = conversationVisiblePending(ctx, db.getReader())
+		if err != nil {
+			return err
+		}
+	}
+	if db.readOnly {
+		if pending {
+			return ErrConversationInitializationRequired
+		}
+		return nil
+	}
+	if !active || pending {
+		_, err = db.EnsureConversationExportInitialized(ctx)
+	}
+	return err
 }
 
 func conversationArchiveIdentity(ctx context.Context, tx *sql.Tx) (string, string, error) {

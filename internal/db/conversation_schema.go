@@ -167,8 +167,14 @@ func (db *DB) EnsureConversationExportInitialized(ctx context.Context) (bool, er
 	defer db.mu.Unlock()
 	if db.writerClosed.Load() {
 		active, err := db.ConversationExportActive(ctx)
-		if err != nil || active {
+		if err != nil {
 			return false, err
+		}
+		if active {
+			pending, err := conversationVisiblePending(ctx, db.getReader())
+			if err != nil || !pending {
+				return false, err
+			}
 		}
 		return false, ErrWriterClosed
 	}

@@ -107,13 +107,6 @@ func requireConversationTextSchema(ctx context.Context, tx *sql.Tx, mode string)
 			return &SchemaUpgradeRequiredError{Table: "conversation_messages", Column: column}
 		}
 	}
-	pending, err := conversationVisiblePending(ctx, tx)
-	if err != nil {
-		return err
-	}
-	if pending {
-		return ErrConversationInitializationRequired
-	}
 	return nil
 }
 
