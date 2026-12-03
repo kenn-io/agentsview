@@ -794,11 +794,12 @@ When a writable local daemon is running, `build`, `activate`, and `retire` proxy
 to it over HTTP so the daemon stays the sole writer of `vectors.db`. Without a
 daemon, the CLI takes a dedicated `vectors.write.lock` in the data directory and
 runs an enabled build in-process. Initial setup still requires the daemon. If
-[`run_after_sync`](#enabling-vector) is enabled, the daemon starts a build about
-30 seconds after the first sync notification in a burst. Changes announced
-during a build trigger another as soon as it finishes. If changes keep arriving
-during each build, builds can run back-to-back. You mainly run a manual `build`
-for the initial index or a `--full-rebuild`.
+[`run_after_sync`](#enabling-vector) is enabled, on AC power with no other build
+running, the daemon starts a build within 30 seconds of the first sync
+notification in a burst; encoding and updated search results can take longer.
+Changes announced during a build trigger another as soon as it finishes. If
+changes keep arriving during each build, builds can run back-to-back. You mainly
+run a manual `build` for the initial index or a `--full-rebuild`.
 
 ```bash
 agentsview index embeddings list
