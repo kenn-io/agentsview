@@ -55,6 +55,10 @@ func (e *Engine) projectIdentityObservation(
 		return export.ProjectIdentityObservation{}, false
 	}
 
+	if obs, ok := e.originProjectIdentityObservation(s, project, machine, rootPath); ok {
+		return obs, true
+	}
+
 	cached := e.cachedProjectIdentity(machine, rootPath)
 	obs := export.ProjectIdentityObservation{
 		SessionID:  s.ID,

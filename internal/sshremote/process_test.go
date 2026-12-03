@@ -101,6 +101,8 @@ func requestFor(t *testing.T, home string, op Op) serveRequest {
 	case OpManifest:
 		targets := childTargets(t, home)
 		request.Targets = &targets
+	case OpOriginMetadata:
+		request.OriginMetadata = &remotesync.OriginMetadataRequest{}
 	case OpArchive:
 		request.Archive = &remotesync.ArchiveRequest{TargetSet: childTargets(t, home)}
 	}
@@ -228,7 +230,7 @@ func waitForSnapshotDir(t *testing.T, created <-chan struct{}) {
 }
 
 func TestServeProcessLeavesNoState(t *testing.T) {
-	for _, op := range []Op{OpTargets, OpManifest, OpArchive} {
+	for _, op := range []Op{OpTargets, OpManifest, OpOriginMetadata, OpArchive} {
 		t.Run(string(op), func(t *testing.T) {
 			home := hermesFixtureHome(t)
 			tmpdir := t.TempDir()

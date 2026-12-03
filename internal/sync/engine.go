@@ -308,6 +308,11 @@ type EngineConfig struct {
 	// touching working directories recorded in imported transcripts. Bounded
 	// capture uses lexical metadata instead.
 	DisableFilesystemProjectDiscovery bool
+	// OriginMetadata, when non-nil, supplies originating-machine repository,
+	// worktree, and tool-call touch identity captured on a remote host so
+	// remote imports preserve them while DisableFilesystemProjectDiscovery
+	// remains enabled.
+	OriginMetadata OriginMetadataProvider
 	// StableSourceSnapshots reports that configured source files are immutable
 	// for this engine. Bounded capture sets it after copying quiescent sources.
 	StableSourceSnapshots bool
@@ -446,6 +451,7 @@ type Engine struct {
 	discardWritesOnCancel   bool
 	disableSignalRecompute  bool
 	disableProjectDiscovery bool
+	originMetadata          OriginMetadataProvider
 	stableSourceSnapshots   bool
 	archiveSessionPolicy    func(context.Context, *db.Session, string) (bool, error)
 	archiveWriteProvenance  func(*db.Session, string) (db.ArchiveSessionProvenance, error)
@@ -843,6 +849,7 @@ func NewEngine(ctx context.Context,
 		disableSignalRecompute: cfg.DisableSignalRecomputation ||
 			database.ArchiveContent().UsageOnly(),
 		disableProjectDiscovery: cfg.DisableFilesystemProjectDiscovery,
+		originMetadata:          cfg.OriginMetadata,
 		frictionEnabled:         cfg.FrictionEnabled,
 		stableSourceSnapshots:   cfg.StableSourceSnapshots,
 		idPrefix:                cfg.IDPrefix,
@@ -11981,6 +11988,15 @@ func (e *Engine) prepareSessionNormalizedContext(
 	applySourceCwdResolution(
 		&s, pw.sourceCwdResolution, pw.sourceCwdStored, pw.sourceCwdStoredOK,
 	)
+	if !pw.sourceIdentityUnverified && e.originMetadata != nil {
+		origProject, origCwd := e.originProjectAndCwd(pw.sess.ID, s.Cwd)
+		if s.Cwd == "" && origCwd != "" {
+			s.Cwd = origCwd
+		}
+		if origProject != "" {
+			s.Project = origProject
+		}
+	}
 	if !pw.sourceIdentityUnverified &&
 		s.Cwd != "" && resolveWorktreeProject != nil {
 		if mapped, ok := resolveWorktreeProject(
@@ -12600,7 +12616,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			}
 			e.phaseStats.ScanNanos.Add(int64(time.Since(tScan)))
 		}
-		snapshotProject := pw.sess.Project
+		snapshotProject := e.snapshotProjectForWrite(pw, s)
 		var checkpoint *db.ParserCheckpoint
 		var checkpointBlobs *db.ParserCheckpointBlobs
 		if isCodexFormatAgent(pw.sess.Agent) && pw.sess.CodexFork == nil {
@@ -12682,7 +12698,7 @@ func (e *Engine) upsertSessionPendingContentForWrite(ctx context.Context,
 		return e.db.UpsertSessionPendingContent(ctx, s)
 	}
 	return e.db.UpsertSessionPendingContentWithProjectIdentity(ctx,
-		s, obs, pw.sess.Project,
+		s, obs, e.snapshotProjectForWrite(pw, s),
 	)
 }
 

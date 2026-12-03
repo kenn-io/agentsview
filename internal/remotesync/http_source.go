@@ -244,6 +244,64 @@ func (s HTTPSource) Manifest(
 	return true, nil
 }
 
+func (s HTTPSource) OriginMetadata(
+	ctx context.Context, req OriginMetadataRequest,
+) (OriginMetadataResponse, error) {
+	body := apiclient.RemotesyncOriginMetadataRequest{
+		Paths: req.Paths,
+	}
+	if req.DatabaseID != "" {
+		body.DatabaseID = new(req.DatabaseID)
+	}
+	if req.AfterSnapshotRevision != 0 {
+		body.AfterSnapshotRevision = new(req.AfterSnapshotRevision)
+	}
+	if req.AfterObservationRevision != 0 {
+		body.AfterObservationRevision = new(req.AfterObservationRevision)
+	}
+	if req.AfterTouchID != 0 {
+		body.AfterTouchID = new(req.AfterTouchID)
+	}
+	if req.AfterTouchChangeRevision != 0 {
+		body.AfterTouchChangeRevision = new(req.AfterTouchChangeRevision)
+	}
+	resp, err := apiclient.RawRequest(s.URL, s.client(), func(api *apiclient.Client) error {
+		_, err := api.PostAPIV1RemoteSyncOriginMetadataWithResponse(ctx, &apiclient.PostAPIV1RemoteSyncOriginMetadataRequestOptions{Body: &body})
+		return err
+	}, s.transferHeaders)
+	if err != nil {
+		return OriginMetadataResponse{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return OriginMetadataResponse{}, httpStatusError(resp)
+	}
+	if err := ValidateProtocolHeader(resp.Header); err != nil {
+		return OriginMetadataResponse{}, err
+	}
+	bodyReader := &httpBodyReader{r: resp.Body}
+	reader := io.Reader(bodyReader)
+	if resp.Header.Get("Content-Encoding") == "gzip" {
+		gz, err := gzip.NewReader(bodyReader)
+		if err != nil {
+			if bodyReader.err != nil {
+				err = bodyReader.err
+			}
+			return OriginMetadataResponse{}, fmt.Errorf("decode origin metadata gzip: %w", err)
+		}
+		defer gz.Close()
+		reader = gz
+	}
+	var out OriginMetadataResponse
+	if err := json.UnmarshalRead(reader, &out); err != nil {
+		if bodyReader.err != nil {
+			err = bodyReader.err
+		}
+		return OriginMetadataResponse{}, fmt.Errorf("decode remote origin metadata: %w", err)
+	}
+	return out, nil
+}
+
 func (s HTTPSource) Targets(
 	ctx context.Context,
 ) (TargetSet, error) {

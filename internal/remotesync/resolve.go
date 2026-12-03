@@ -189,6 +189,7 @@ func ResolveTargets(ctx context.Context, cfg config.Config) (TargetSet, error) {
 		CodexIndexFiles: codexIndexFiles,
 		ForbiddenRoots:  forbiddenRoots,
 		InstallationID:  cfg.InstallationID,
+		OriginMetadata:  true,
 	}), nil
 }
 

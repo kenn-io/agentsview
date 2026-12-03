@@ -20,6 +20,7 @@ func (s *Server) describeTransferRoutes() {
 		handler                          http.HandlerFunc
 	}{
 		{"/api/v1/remote-sync/manifest", "Read remote source manifest", "RemoteSync", "application/json", reflect.TypeFor[remotesync.TargetSet](), reflect.TypeFor[remotesync.Manifest](), s.remoteSyncManifestHTTP},
+		{"/api/v1/remote-sync/origin-metadata", "Read originating-machine project metadata", "RemoteSync", "application/json", reflect.TypeFor[remotesync.OriginMetadataRequest](), reflect.TypeFor[remotesync.OriginMetadataResponse](), s.remoteSyncOriginMetadataHTTP},
 		{"/api/v1/remote-sync/archive", "Download remote source archive", "RemoteSync", "application/x-tar", reflect.TypeFor[remotesync.ArchiveRequest](), reflect.TypeFor[string](), s.remoteSyncArchiveHTTP},
 		{"/api/v1/artifacts/exchange", "Exchange artifacts with a local folder", "Artifacts", "application/json", reflect.TypeFor[ArtifactExchangeRequest](), reflect.TypeFor[artifact.SyncResult](), s.handleArtifactExchange},
 	} {

@@ -2595,6 +2595,102 @@ components:
         - files
         - has_more
       type: object
+    DbRemoteOriginPathIdentity:
+      additionalProperties: false
+      properties:
+        checkout_state:
+          type: string
+        git_branch:
+          type: string
+        git_remote:
+          type: string
+        git_remote_name:
+          type: string
+        is_git_repo:
+          type: boolean
+        path:
+          type: string
+        project:
+          type: string
+        remote_candidate_count:
+          format: int64
+          type: integer
+        remote_resolution:
+          type: string
+        repository_path:
+          type: string
+        root_path:
+          type: string
+        worktree_name:
+          type: string
+        worktree_relationship:
+          type: string
+        worktree_root_path:
+          type: string
+      required:
+        - path
+      type: object
+    DbRemoteOriginRepositoryTouch:
+      additionalProperties: false
+      properties:
+        call_index:
+          format: int64
+          type: integer
+        message_ordinal:
+          format: int64
+          type: integer
+        repository_touches:
+          items:
+            $ref: "#/components/schemas/ExportProjectReference"
+          type: array
+        session_id:
+          type: string
+        tool_use_id:
+          type: string
+      required:
+        - session_id
+        - message_ordinal
+        - call_index
+        - repository_touches
+      type: object
+    DbRemoteOriginSessionIdentity:
+      additionalProperties: false
+      properties:
+        checkout_state:
+          type: string
+        cwd:
+          type: string
+        git_branch:
+          type: string
+        git_remote:
+          type: string
+        git_remote_name:
+          type: string
+        observed_at:
+          type: string
+        project:
+          type: string
+        remote_candidate_count:
+          format: int64
+          type: integer
+        remote_resolution:
+          type: string
+        repository_path:
+          type: string
+        root_path:
+          type: string
+        session_id:
+          type: string
+        worktree_name:
+          type: string
+        worktree_relationship:
+          type: string
+        worktree_root_path:
+          type: string
+      required:
+        - session_id
+        - project
+      type: object
     DbScopedDistribution:
       additionalProperties: false
       properties:
@@ -5089,6 +5185,16 @@ components:
         - above_input_tokens
         - request_count
       type: object
+    ExportCheckoutReference:
+      additionalProperties: false
+      properties:
+        branch:
+          type: string
+        state:
+          type: string
+      required:
+        - state
+      type: object
     ExportEffectiveModelRate:
       additionalProperties: false
       properties:
@@ -5265,6 +5371,44 @@ components:
       required:
         - display_label
         - resolution
+      type: object
+    ExportProjectReference:
+      additionalProperties: false
+      properties:
+        checkout:
+          $ref: "#/components/schemas/ExportCheckoutReference"
+        display_label:
+          type: string
+        identity:
+          $ref: "#/components/schemas/ExportProjectIdentity"
+        local_ancestor_root_keys:
+          items:
+            type: string
+          type: array
+        project_key:
+          type: string
+        resolution:
+          type: string
+        worktree:
+          $ref: "#/components/schemas/ExportWorktreeReference"
+      required:
+        - project_key
+        - display_label
+        - resolution
+        - worktree
+        - checkout
+      type: object
+    ExportWorktreeReference:
+      additionalProperties: false
+      properties:
+        relationship:
+          type: string
+        repository_key:
+          type: string
+        worktree_key:
+          type: string
+      required:
+        - relationship
       type: object
     FillStats:
       additionalProperties: false
@@ -7009,6 +7153,8 @@ components:
           type: array
         installation_id:
           type: string
+        origin_metadata:
+          type: boolean
         provider_extra_files:
           additionalProperties:
             items:
@@ -7059,6 +7205,66 @@ components:
         - size
         - mtime_ns
       type: object
+    RemotesyncOriginMetadataRequest:
+      additionalProperties: false
+      properties:
+        after_observation_revision:
+          format: int64
+          type: integer
+        after_snapshot_revision:
+          format: int64
+          type: integer
+        after_touch_change_revision:
+          format: int64
+          type: integer
+        after_touch_id:
+          format: int64
+          type: integer
+        database_id:
+          type: string
+        paths:
+          items:
+            type: string
+          type: array
+      type: object
+    RemotesyncOriginMetadataResponse:
+      additionalProperties: false
+      properties:
+        database_id:
+          type: string
+        full:
+          type: boolean
+        has_db:
+          type: boolean
+        observation_revision:
+          format: int64
+          type: integer
+        path_identities:
+          items:
+            $ref: "#/components/schemas/DbRemoteOriginPathIdentity"
+          type: array
+        repository_touches:
+          items:
+            $ref: "#/components/schemas/DbRemoteOriginRepositoryTouch"
+          type: array
+        session_deletes:
+          items:
+            type: string
+          type: array
+        sessions:
+          items:
+            $ref: "#/components/schemas/DbRemoteOriginSessionIdentity"
+          type: array
+        snapshot_revision:
+          format: int64
+          type: integer
+        touch_change_revision:
+          format: int64
+          type: integer
+        touch_id:
+          format: int64
+          type: integer
+      type: object
     RemotesyncTargetSet:
       additionalProperties: false
       properties:
@@ -7090,6 +7296,8 @@ components:
           type: array
         installation_id:
           type: string
+        origin_metadata:
+          type: boolean
         provider_extra_files:
           additionalProperties:
             items:
@@ -19785,6 +19993,101 @@ paths:
                 type: string
           description: Request failed
       summary: Read remote source manifest
+      tags:
+        - RemoteSync
+  /api/v1/remote-sync/origin-metadata:
+    post:
+      operationId: post-api-v1-remote-sync-origin-metadata
+      parameters:
+        - in: header
+          name: X-AgentsView-Remote-Sync-Version
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RemotesyncOriginMetadataRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RemotesyncOriginMetadataResponse"
+          description: OK
+          headers:
+            X-AgentsView-Remote-Sync-Version:
+              schema:
+                type: string
+        "400":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Request failed
+        "401":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Request failed
+        "403":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Request failed
+        "404":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Request failed
+        "405":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Request failed
+        "413":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Request failed
+        "426":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Request failed
+        "500":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Request failed
+        "501":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Request failed
+        "502":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Request failed
+        "503":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Request failed
+      summary: Read originating-machine project metadata
       tags:
         - RemoteSync
   /api/v1/remote-sync/targets:

@@ -58,14 +58,28 @@ func (o repositoryTouchObserver) observe(session db.Session, msgs []db.Message) 
 	}
 	for i := range msgs {
 		for j := range msgs[i].ToolCalls {
-			o.observeCall(session, &msgs[i].ToolCalls[j])
+			o.observeCall(session, msgs[i].Ordinal, &msgs[i].ToolCalls[j])
 		}
 	}
 }
 
-func (o repositoryTouchObserver) observeCall(session db.Session, call *db.ToolCall) {
+func (o repositoryTouchObserver) observeCall(session db.Session, ordinal int, call *db.ToolCall) {
 	saved := call.RepositoryTouches
 	call.RepositoryTouches = nil
+	if o.e.originMetadata != nil {
+		rawID := o.e.rawSessionID(session.ID)
+		if refs, ok := o.e.originMetadata.ToolCallTouches(rawID, ordinal, call.CallIndex, call.ToolUseID); ok && len(refs) > 0 {
+			sanitized := db.SanitizeRemoteRepositoryTouches(refs)
+			if o.e.db.ArchiveContent().UsageOnly() {
+				o.prepareUsageTouch(call, session.ID)
+			}
+			call.RepositoryTouches = sanitized
+			if len(saved) > 0 {
+				call.RepositoryTouches = db.MergeRepositoryTouchEvidence(saved, call.RepositoryTouches)
+			}
+			return
+		}
+	}
 	locations := repositoryTouchLocations(session.Cwd, *call)
 	if len(locations) > 0 && o.e.db.ArchiveContent().UsageOnly() {
 		o.prepareUsageTouch(call, session.ID)
@@ -90,11 +104,41 @@ func (o repositoryTouchObserver) observeCall(session db.Session, call *db.ToolCa
 	}
 }
 
+func (o repositoryTouchObserver) originReference(session db.Session, path string) (export.ProjectReference, bool) {
+	pathID, ok := o.e.originMetadata.PathIdentity(path)
+	if !ok || !pathID.IsGitRepo {
+		return export.ProjectReference{}, false
+	}
+	project := strings.TrimSpace(pathID.Project)
+	if project == "" {
+		project = parser.ExtractProjectFromCwdWithBranchContext(
+			parser.WithoutFilesystemProjectDiscovery(context.Background()),
+			pathID.RootPath, pathID.GitBranch,
+		)
+	}
+	if mapped, ok := o.resolve(session.Machine, pathID.RootPath, project); ok {
+		project = mapped
+	}
+	obs := observationFromOriginPath(session, project, session.Machine, pathID.RootPath, pathID)
+	ref, ok := repositoryTouchReferenceWithRoot(obs, o.scope)
+	if ok && ref.Identity != nil {
+		ref.Identity = export.ProjectCatalogIdentity(ref.Identity)
+	}
+	return ref, ok
+}
+
 func (o repositoryTouchObserver) prepareUsageTouch(call *db.ToolCall, sessionID string) {
 	db.PrepareUsageRepositoryTouchKey(call, sessionID, o.scope.ArchiveSalt)
 	if o.e.archiveRebuildIndex != nil {
 		db.KeepUsageRebuildTouch(call)
 	}
+}
+
+// RepositoryTouchLocations lists a call's explicit working directory before
+// its file target, resolving a relative target against that directory. Free
+// text such as a shell command is never inspected.
+func RepositoryTouchLocations(sessionCwd string, call db.ToolCall) []string {
+	return repositoryTouchLocations(sessionCwd, call)
 }
 
 // repositoryTouchLocations lists a call's explicit working directory before
@@ -137,6 +181,9 @@ func isWindowsTouchPath(path string) bool {
 }
 
 func (o repositoryTouchObserver) reference(session db.Session, path string) (export.ProjectReference, bool) {
+	if o.e.originMetadata != nil {
+		return o.originReference(session, path)
+	}
 	if runtime.GOOS != "windows" && isWindowsTouchPath(path) {
 		return export.ProjectReference{}, false
 	}

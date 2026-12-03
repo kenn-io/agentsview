@@ -82,6 +82,10 @@ type TargetSet struct {
 	// collector reports the host's sessions under it, so both archives name
 	// the same originating machine. Older remotes omit it.
 	InstallationID string `json:"installation_id,omitempty"`
+	// OriginMetadata reports that the serving remote supports the
+	// origin-metadata operation for transferring originating-machine project
+	// identity, worktree attribution, and tool-call repository touches.
+	OriginMetadata bool `json:"origin_metadata,omitempty"`
 }
 
 // AllExtraFiles returns shared and provider-owned curated files without
@@ -372,6 +376,7 @@ type Importer struct {
 	DB                       *db.DB
 	BlockedResultCategories  []string
 	Progress                 syncpkg.ProgressFunc
+	OriginMetadata           syncpkg.OriginMetadataProvider
 	Targets                  TargetSet
 	Root                     string
 	// Only HTTP preparation establishes complete export coverage. Full and
