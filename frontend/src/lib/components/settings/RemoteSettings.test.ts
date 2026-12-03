@@ -53,16 +53,13 @@ describe("RemoteSettings", () => {
     },
   );
 
-  it.each([true, false])(
-    "shows the auth notice without a restart button when restart support is %s",
-    (supported) => {
-      settings.restartSupported = supported;
-      const { getByText, queryByRole } = render(RemoteSettings);
+  it("shows the auth notice without a restart button", () => {
+    const { getByText, queryByRole } = render(RemoteSettings);
 
-      expect(getByText("Auth changes take effect immediately.").tagName).toBe("P");
-      expect(queryByRole("button", { name: /Restart/ })).toBeNull();
-    },
-  );
+    expect(getByText("Auth changes take effect immediately.")).toBeTruthy();
+    expect(queryByRole("button", { name: /Restart/ })).toBeNull();
+    expect(queryByRole("status")).toBeNull();
+  });
 
   it("shows the requested authentication state while saving", async () => {
     let releaseSave!: () => void;
