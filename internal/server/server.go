@@ -882,17 +882,19 @@ func (s *Server) routes() {
 
 func (s *Server) declareCollectionWarningHeader() {
 	for path, item := range s.api.OpenAPI().Paths {
-		if item.Get == nil || !archiveSessionRead(&http.Request{Method: http.MethodGet, URL: &url.URL{Path: path}}) {
-			continue
-		}
-		for code, response := range item.Get.Responses {
-			if code != "200" && code != "404" {
+		for method, operation := range map[string]*huma.Operation{http.MethodGet: item.Get, http.MethodPost: item.Post} {
+			if operation == nil || !archiveSessionRead(&http.Request{Method: method, URL: &url.URL{Path: path}}) {
 				continue
 			}
-			if response.Headers == nil {
-				response.Headers = make(map[string]*huma.Param)
+			for code, response := range operation.Responses {
+				if code != "200" && code != "404" {
+					continue
+				}
+				if response.Headers == nil {
+					response.Headers = make(map[string]*huma.Param)
+				}
+				response.Headers[apiclient.NotCollectingHeader] = &huma.Param{Description: "Local session collection is off", Schema: &huma.Schema{Type: "string"}}
 			}
-			response.Headers[apiclient.NotCollectingHeader] = &huma.Param{Description: "Local session collection is off", Schema: &huma.Schema{Type: "string"}}
 		}
 	}
 }
@@ -1082,6 +1084,9 @@ func archiveFreshnessExempt(r *http.Request) bool {
 }
 
 func archiveSessionRead(r *http.Request) bool {
+	if r.Method == http.MethodPost && r.URL.Path == "/api/v1/commits/sessions" {
+		return true
+	}
 	return r.Method == http.MethodGet && (r.URL.Path == "/api/v1/recent-edits" || r.URL.Path == "/api/v1/session-ids/resolve" || r.URL.Path == "/api/v1/session-stats" || r.URL.Path == "/api/v1/sessions" || strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") || r.URL.Path == "/api/v1/search" || strings.HasPrefix(r.URL.Path, "/api/v1/search/"))
 }
 

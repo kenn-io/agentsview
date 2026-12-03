@@ -13005,6 +13005,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/DbCommitSessionList"
           description: OK
+          headers:
+            X-Agentsview-Not-Collecting:
+              description: Local session collection is off
+              schema:
+                type: string
         "400":
           content:
             application/json:
@@ -13029,6 +13034,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
+          headers:
+            X-Agentsview-Not-Collecting:
+              description: Local session collection is off
+              schema:
+                type: string
         "409":
           content:
             application/json:

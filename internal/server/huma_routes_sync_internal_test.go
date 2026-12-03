@@ -3058,6 +3058,13 @@ func TestCollectionOffStatusAndHeaders(t *testing.T) {
 			assert.Equal(t, off, status["collection_off"])
 		}
 		checkStatus()
+		commitSearch := serveJSON(t, f.handler, http.MethodPost, "/api/v1/commits/sessions", map[string]any{"shas": []string{"abc1234"}})
+		require.Equal(t, http.StatusOK, commitSearch.Code)
+		if off {
+			assert.Equal(t, "true", commitSearch.Header().Get(apiclient.NotCollectingHeader))
+		} else {
+			assert.Empty(t, commitSearch.Header().Get(apiclient.NotCollectingHeader))
+		}
 		for _, request := range []struct{ method, path string }{{http.MethodPost, "/api/v1/sync"}, {http.MethodGet, "/api/v1/settings"}, {http.MethodGet, "/api/v1/codex-cloud/status"}, {http.MethodPost, "/api/v1/sessions/sync"}} {
 			w := serveJSON(t, f.handler, request.method, request.path, nil)
 			assert.Empty(t, w.Header().Get(apiclient.NotCollectingHeader))
@@ -3074,6 +3081,9 @@ func TestCollectionOffStatusAndHeaders(t *testing.T) {
 
 func TestCollectionOffOpenAPIHeaders(t *testing.T) {
 	spec := OpenAPISpec(VersionInfo{})
+	post := spec.Paths["/api/v1/commits/sessions"].Post
+	require.NotNil(t, post)
+	assert.Contains(t, post.Responses["200"].Headers, apiclient.NotCollectingHeader)
 	for _, path := range []string{"/api/v1/sessions", "/api/v1/sessions/{id}", "/api/v1/session-stats", "/api/v1/search/content", "/api/v1/recent-edits", "/api/v1/session-ids/resolve"} {
 		item := spec.Paths[path]
 		require.NotNil(t, item, path)

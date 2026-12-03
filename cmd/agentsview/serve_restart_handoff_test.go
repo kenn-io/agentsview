@@ -1028,6 +1028,36 @@ func TestSessionExportCollectionOffStartupFallback(t *testing.T) {
 	}
 }
 
+func TestSessionExportCollectionOffAuthenticatedStartupFallback(t *testing.T) {
+	_, dataDir := isolateServeTestHome(t)
+	source := filepath.Join(t.TempDir(), "session.jsonl")
+	require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
+	seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(tokenFile, []byte("test-token\n"), 0o600))
+	t.Setenv("AGENTSVIEW_MODE", "serve")
+	t.Setenv("AGENTSVIEW_AUTH_TOKEN_FILE", tokenFile)
+	host, port := testAuthenticatedPingServer(t, "test-token")
+	createTime, ok := processCreateTimeMillis(os.Getpid())
+	require.True(t, ok)
+	writeStartupFallbackFixture(t, dataDir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
+	state := readStartupState(dataDir)
+	require.NotNil(t, state)
+	state.NoSync, state.NoSyncKnown = true, true
+	data, err := json.Marshal(state)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(startupStatePath(dataDir), data, 0o600))
+	var stdout, stderr bytes.Buffer
+	require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr))
+	assert.Contains(t, stdout.String(), "example")
+	assert.Contains(t, stderr.String(), apiclient.NotCollectingWarning)
+	t.Setenv("AGENTSVIEW_AUTH_TOKEN_FILE", filepath.Join(t.TempDir(), "missing-token"))
+	stdout.Reset()
+	stderr.Reset()
+	require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr))
+	assert.Contains(t, stdout.String(), "example")
+}
+
 func TestSessionExportUsesRuntimeWithoutNetworkProbe(t *testing.T) {
 	for _, tc := range []struct {
 		name                    string
