@@ -1668,6 +1668,40 @@ func TestCursorSyncImportsBillingWhileRebuildPending(t *testing.T) {
 	assert.Empty(t, stamp)
 }
 
+func TestCursorSyncRecoversLegacyCollision(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	path := filepath.Join(cursorUsageTestDataDir(t), "sessions.db")
+	database := dbtest.OpenTestDBAt(t, path)
+	legacy := db.CursorUsageEvent{OccurredAt: "2026-07-28T10:03:00Z", Model: "a", ConversationID: "a", OutputTokens: 10}
+	require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{legacy}))
+	require.NoError(t, database.Close())
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/teams/daily-usage-data":
+			_, _ = w.Write([]byte(`{"data":[],"pagination":{"hasNextPage":false}}`))
+		case "/teams/filtered-usage-events":
+			_, _ = w.Write([]byte(`{"totalUsageEventsCount":2,"usageEvents":[{"timestamp":"2026-07-28T10:03:00Z","model":"a","conversationId":"a","tokenUsage":{"outputTokens":10}},{"timestamp":"2026-07-28T10:03:00Z","model":"a","conversationId":"b","tokenUsage":{"outputTokens":10}}]}`))
+		default:
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	for range 2 {
+		require.NoError(t, syncCursorUsage(t, server.URL, "--since", "2026-07-28", "--until", "2026-07-28"))
+		database = dbtest.OpenTestDBAt(t, path)
+		rows, err := database.GetCursorUsageEvents(t.Context(), 0)
+		require.NoError(t, err)
+		require.Len(t, rows, 2)
+		assert.ElementsMatch(t, []string{"a", "b"}, []string{rows[0].ConversationID, rows[1].ConversationID})
+		daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-07-28", To: "2026-07-28", Timezone: "UTC"})
+		require.NoError(t, err)
+		assert.Equal(t, 20, daily.Totals.OutputTokens)
+		require.NoError(t, database.Close())
+	}
+}
+
 func TestCursorSyncMatchesMembers(t *testing.T) {
 	t.Setenv("TZ", "UTC")
 	for _, tc := range []struct {
