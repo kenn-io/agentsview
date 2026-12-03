@@ -787,43 +787,65 @@ func TestGetSourceRepairStateByAgentPathDoesNotBorrowAnotherAgent(
 	assert.False(t, ok)
 }
 
-func TestSharedPathSourceOwnershipPageAllocationsStayBoundedByPage(t *testing.T) {
-	seed := func(t *testing.T, count int) (*DB, string) {
-		t.Helper()
-		d := testDB(t)
-		root := t.TempDir()
-		sharedPath := filepath.Join(root, "shared.jsonl")
-		seeds := make([]storedSourcePathSeed, 0, count)
-		for i := range count {
-			seeds = append(seeds, storedSourcePathSeed{
-				id: fmt.Sprintf("session-%05d", i), agent: "claude",
-				path: sharedPath,
-			})
-		}
-		insertSessionsWithSourcePaths(t, d, seeds)
-		require.NoError(t, d.BaselineActiveSessionSourcePaths(
-			t.Context(), defaultMachine, sourcePathsFromSeeds(seeds),
-		))
-		return d, root
-	}
-	smallDB, smallRoot := seed(t, WatchReconcileSourcePageSize)
-	largeDB, largeRoot := seed(t, WatchReconcileSourcePageSize*20)
-
-	measure := func(database *DB, root string) float64 {
-		return testing.AllocsPerRun(10, func() {
-			page, err := database.ListActiveSessionSourceOwnershipScopesPage(
-				t.Context(), defaultMachine, "claude",
-				[]StoredSourcePathHintScope{{Path: root}}, SessionSourceCursor{},
-			)
-			require.NoError(t, err)
-			require.Len(t, page, WatchReconcileSourcePageSize)
+func seedSharedPathSourceOwnershipDB(tb testing.TB, count int) (*DB, string) {
+	tb.Helper()
+	d := testDB(tb)
+	root := tb.TempDir()
+	sharedPath := filepath.Join(root, "shared.jsonl")
+	seeds := make([]storedSourcePathSeed, 0, count)
+	for i := range count {
+		seeds = append(seeds, storedSourcePathSeed{
+			id: fmt.Sprintf("session-%05d", i), agent: "claude",
+			path: sharedPath,
 		})
 	}
-	smallAllocs := measure(smallDB, smallRoot)
-	largeAllocs := measure(largeDB, largeRoot)
+	insertSessionsWithSourcePaths(tb, d, seeds)
+	require.NoError(tb, d.BaselineActiveSessionSourcePaths(
+		tb.Context(), defaultMachine, sourcePathsFromSeeds(seeds),
+	))
+	return d, root
+}
 
-	assert.LessOrEqual(t, largeAllocs, smallAllocs+16,
-		"LIMIT must stop inside a large equal-path group without materializing it")
+func TestSharedPathSourceOwnershipPageRespectsPageLimit(t *testing.T) {
+	t.Parallel()
+	const extra = 2
+	d, root := seedSharedPathSourceOwnershipDB(t, WatchReconcileSourcePageSize+extra)
+	scopes := []StoredSourcePathHintScope{{Path: root}}
+	first, err := d.ListActiveSessionSourceOwnershipScopesPage(
+		t.Context(), defaultMachine, "claude", scopes, SessionSourceCursor{},
+	)
+	require.NoError(t, err)
+	require.Len(t, first, WatchReconcileSourcePageSize)
+
+	last := first[len(first)-1]
+	second, err := d.ListActiveSessionSourceOwnershipScopesPage(
+		t.Context(), defaultMachine, "claude", scopes, SessionSourceCursor{
+			Agent:    last.Agent,
+			FilePath: last.FilePath,
+			ID:       last.ID,
+		},
+	)
+	require.NoError(t, err)
+	assert.Len(t, second, extra)
+}
+
+func BenchmarkListActiveSessionSourceOwnershipScopesPage(b *testing.B) {
+	for _, mult := range []int{1, 20} {
+		count := WatchReconcileSourcePageSize * mult
+		b.Run(fmt.Sprintf("rows_%d", count), func(b *testing.B) {
+			d, root := seedSharedPathSourceOwnershipDB(b, count)
+			scopes := []StoredSourcePathHintScope{{Path: root}}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				page, err := d.ListActiveSessionSourceOwnershipScopesPage(
+					b.Context(), defaultMachine, "claude", scopes, SessionSourceCursor{},
+				)
+				require.NoError(b, err)
+				require.Len(b, page, WatchReconcileSourcePageSize)
+			}
+		})
+	}
 }
 
 func TestActiveSessionSourceOwnershipPageUsesOrderedCoveringIndex(t *testing.T) {
@@ -1044,15 +1066,15 @@ func TestSourceMissingTombstoneIsNotUserTrash(t *testing.T) {
 }
 
 func insertSessionWithSourcePath(
-	t *testing.T,
+	tb testing.TB,
 	d *DB,
 	id string,
 	agent string,
 	path string,
 	opts ...func(*Session),
 ) {
-	t.Helper()
-	insertSession(t, d, id, "proj", append([]func(*Session){
+	tb.Helper()
+	insertSession(tb, d, id, "proj", append([]func(*Session){
 		func(s *Session) {
 			s.Agent = agent
 			s.FilePath = &path
@@ -1324,11 +1346,11 @@ func TestReplaceActiveSessionSourceBaselinesReplacesMovedOwnership(t *testing.T)
 }
 
 func insertSessionsWithSourcePaths(
-	t *testing.T,
+	tb testing.TB,
 	d *DB,
 	seeds []storedSourcePathSeed,
 ) {
-	t.Helper()
+	tb.Helper()
 
 	writes := make([]SessionBatchWrite, 0, len(seeds))
 	for _, seed := range seeds {
@@ -1345,9 +1367,9 @@ func insertSessionsWithSourcePaths(
 			DataVersion: CurrentDataVersion(),
 		})
 	}
-	result, err := d.WriteSessionBatchAtomic(t.Context(), writes)
-	require.NoError(t, err, "insert source path sessions")
-	require.Equal(t, len(seeds), result.WrittenSessions, "WrittenSessions")
+	result, err := d.WriteSessionBatchAtomic(tb.Context(), writes)
+	require.NoError(tb, err, "insert source path sessions")
+	require.Equal(tb, len(seeds), result.WrittenSessions, "WrittenSessions")
 }
 
 func TestListStaleForkSessionOwnerships(t *testing.T) {

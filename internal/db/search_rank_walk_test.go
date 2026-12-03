@@ -78,12 +78,16 @@ func TestSearchRankWalkMatchesFullRanking(t *testing.T) {
 }
 
 func TestSearchRankWalkTiers(t *testing.T) {
+	origTier := searchTierMatches
+	searchTierMatches = 16
+	t.Cleanup(func() { searchTierMatches = origTier })
+
 	d := testDB(t)
 	ctx := t.Context()
 	tx, err := d.getWriter().BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, fmt.Sprintf(`
 	INSERT INTO sessions(id,project) VALUES ('session-0','proj'),('session-1','proj'),('session-2','proj'),('session-3','proj'),('session-4','proj'),('session-5','proj'),('session-6','proj'),('title','proj'),('boundary','proj'),('eligible','proj'),('eligible-old','proj'),('eligible-edge','proj'),('deleted','proj'),('image','proj'),('message-0','proj'),('message-1','proj'),('message-2','proj');
  UPDATE sessions SET first_message='tiers title' WHERE id='title';
  UPDATE sessions SET started_at='2026-06-15T00:00:00Z', ended_at='2026-06-15T01:00:00Z';
@@ -93,7 +97,7 @@ func TestSearchRankWalkTiers(t *testing.T) {
  ('session-0',0,'user','boundaryword tiers tiers tiers tiers tiers tiers tiers tiers tiers tiers tiers tiers tiers tiers tiers tiers tiers tiers tiers tiers'),
  ('session-1',0,'user','boundaryword tiers tiers tiers tiers tiers tiers tiers tiers tiers tiers tiers tiers tiers tiers tiers tiers tiers tiers tiers tiers'),
  ('session-2',0,'user','boundaryword tiers filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler');
- WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<65532)
+ WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<%[1]d)
  INSERT INTO messages(session_id,ordinal,role,content) SELECT 'session-6',i,'user','boundaryword tiers filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler' FROM n;
  INSERT INTO messages(session_id,ordinal,role,content) VALUES
  ('session-3',0,'user','boundaryword tiers filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler'),
@@ -105,17 +109,18 @@ func TestSearchRankWalkTiers(t *testing.T) {
 	WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<4)
  INSERT INTO messages(session_id,ordinal,role,content) SELECT 'eligible',i,'user','eligibleword' FROM n;
 	INSERT INTO messages(session_id,ordinal,role,content) VALUES ('eligible-edge',0,'user','eligibleword eligibleword eligibleword eligibleword eligibleword');
-	WITH RECURSIVE n(i) AS (SELECT 5 UNION ALL SELECT i+1 FROM n WHERE i<65536)
+	WITH RECURSIVE n(i) AS (SELECT 5 UNION ALL SELECT i+1 FROM n WHERE i<%[2]d)
 	INSERT INTO messages(session_id,ordinal,role,content) SELECT 'eligible',i,'user','eligibleword' FROM n;
  WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<5)
- INSERT INTO messages(session_id,ordinal,role,content,is_system) SELECT CASE WHEN i<2 THEN 'deleted' ELSE 'eligible' END,65537+i,'user','eligibleword',CASE WHEN i>=2 THEN 1 ELSE 0 END FROM n;
+ INSERT INTO messages(session_id,ordinal,role,content,is_system) SELECT CASE WHEN i<2 THEN 'deleted' ELSE 'eligible' END,%[3]d+i,'user','eligibleword',CASE WHEN i>=2 THEN 1 ELSE 0 END FROM n;
  INSERT INTO messages(session_id,ordinal,role,content) VALUES ('image',0,'user','other'),('message-0',0,'user','imageword');
- WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<65534)
+ WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<%[4]d)
  INSERT INTO messages(session_id,ordinal,role,content) SELECT 'message-2',i,'user','imageword' FROM n;
  INSERT INTO messages(session_id,ordinal,role,content) VALUES ('message-1',0,'user','imageword'),('message-2',0,'user','imageword');
  INSERT INTO tool_calls(message_id,session_id,tool_name,category) SELECT id,'image','tool','other' FROM messages WHERE session_id='image';
  INSERT INTO image_text_cache(id,image_hash,processor,provider,model,revision,text,succeeded) VALUES(-1,'hash','processor','provider','model','revision','imageword imageword imageword',1);
- INSERT INTO image_text_occurrences(session_id,call_id,image_index,image_hash) SELECT 'image',id,0,'hash' FROM tool_calls WHERE session_id='image';`)
+ INSERT INTO image_text_occurrences(session_id,call_id,image_index,image_hash) SELECT 'image',id,0,'hash' FROM tool_calls WHERE session_id='image';`,
+		searchTierMatches-4, searchTierMatches, searchTierMatches+1, searchTierMatches-2))
 	require.NoError(t, err)
 	require.NoError(t, tx.Commit())
 

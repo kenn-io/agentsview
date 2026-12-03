@@ -1866,10 +1866,10 @@ func TestResolveClaudePersistedToolResultsPreservesUntouchedNumbers(t *testing.T
 	assert.Equal(t, []string{"full output"}, outputs.texts)
 }
 
-func mustJSONString(t *testing.T, value string) string {
-	t.Helper()
+func mustJSONString(tb testing.TB, value string) string {
+	tb.Helper()
 	encoded, err := json.Marshal(value)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	return string(encoded)
 }
 

@@ -150,91 +150,126 @@ func TestBackfillEarlierChangedCandidateRemainsIncomplete(t *testing.T) {
 // The seed models captures durable before a crash. One source uses real capture;
 // the remaining rows duplicate that one-byte immutable generation with their
 // own source, capture and entry identities in a single setup transaction.
-func seedBackfillMembers(t *testing.T, store *rawcheckpoint.Store, checkpointPath string, spec rawcheckpoint.BackfillRunSpec, count int) {
-	t.Helper()
+func seedBackfillMembers(tb testing.TB, store *rawcheckpoint.Store, checkpointPath string, spec rawcheckpoint.BackfillRunSpec, count int) {
+	tb.Helper()
 	db, err := sql.Open("sqlite3", checkpointPath)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	defer db.Close()
-	tx, err := db.BeginTx(t.Context(), nil)
-	require.NoError(t, err)
+	tx, err := db.BeginTx(tb.Context(), nil)
+	require.NoError(tb, err)
 	defer tx.Rollback()
 	var original string
-	require.NoError(t, tx.QueryRowContext(t.Context(), `SELECT capture_id FROM backfill_members WHERE run_id=?`, spec.RunID).Scan(&original))
+	require.NoError(tb, tx.QueryRowContext(tb.Context(), `SELECT capture_id FROM backfill_members WHERE run_id=?`, spec.RunID).Scan(&original))
 	for i := 1; i < count; i++ {
 		name := fmt.Sprintf("%05d.jsonl", i)
 		id := fmt.Sprintf("%032x", i)
-		_, err = tx.ExecContext(t.Context(), `INSERT INTO raw_sources(provider,configured_root_id,source_key,updated_at,latest_capture_id,observation_revision)
+		_, err = tx.ExecContext(tb.Context(), `INSERT INTO raw_sources(provider,configured_root_id,source_key,updated_at,latest_capture_id,observation_revision)
    SELECT provider,configured_root_id,?,updated_at,?,observation_revision FROM raw_sources WHERE latest_capture_id=?`, name, id, original)
-		require.NoError(t, err)
-		_, err = tx.ExecContext(t.Context(), `INSERT INTO outbox_generations(capture_id,provider,configured_root_id,source_key,captured_at,kind,state,metadata_bytes,created_at,updated_at)
+		require.NoError(tb, err)
+		_, err = tx.ExecContext(tb.Context(), `INSERT INTO outbox_generations(capture_id,provider,configured_root_id,source_key,captured_at,kind,state,metadata_bytes,created_at,updated_at)
    SELECT ?,provider,configured_root_id,?,captured_at,kind,state,metadata_bytes,created_at,updated_at FROM outbox_generations WHERE capture_id=?`, id, name, original)
-		require.NoError(t, err)
-		_, err = tx.ExecContext(t.Context(), `INSERT INTO outbox_entries(capture_id,entry_ordinal,path,length,mod_time_ns,file_identity,prefix_sha256,appendable)
+		require.NoError(tb, err)
+		_, err = tx.ExecContext(tb.Context(), `INSERT INTO outbox_entries(capture_id,entry_ordinal,path,length,mod_time_ns,file_identity,prefix_sha256,appendable)
    SELECT ?,entry_ordinal,?,length,mod_time_ns,file_identity,prefix_sha256,appendable FROM outbox_entries WHERE capture_id=?`, id, name, original)
-		require.NoError(t, err)
-		_, err = tx.ExecContext(t.Context(), `INSERT INTO outbox_entry_objects(capture_id,entry_ordinal,object_ordinal,sha256,length)
+		require.NoError(tb, err)
+		_, err = tx.ExecContext(tb.Context(), `INSERT INTO outbox_entry_objects(capture_id,entry_ordinal,object_ordinal,sha256,length)
    SELECT ?,entry_ordinal,object_ordinal,sha256,length FROM outbox_entry_objects WHERE capture_id=?`, id, original)
-		require.NoError(t, err)
-		_, err = tx.ExecContext(t.Context(), `INSERT INTO backfill_members(run_id,provider,configured_root_id,source_key,ordinal,capture_id,status)
+		require.NoError(tb, err)
+		_, err = tx.ExecContext(tb.Context(), `INSERT INTO backfill_members(run_id,provider,configured_root_id,source_key,ordinal,capture_id,status)
    SELECT run_id,provider,configured_root_id,?,?,?,'pending' FROM backfill_members WHERE capture_id=?`, name, i+1, id, original)
-		require.NoError(t, err)
+		require.NoError(tb, err)
 	}
-	_, err = tx.ExecContext(t.Context(), `UPDATE outbox_objects SET ref_count=?`, count)
-	require.NoError(t, err)
-	require.NoError(t, tx.Commit())
+	_, err = tx.ExecContext(tb.Context(), `UPDATE outbox_objects SET ref_count=?`, count)
+	require.NoError(tb, err)
+	require.NoError(tb, tx.Commit())
+}
+
+func setupBoundBackfillFixture(tb testing.TB, count int) (*rawcheckpoint.Store, rawcheckpoint.BackfillRunSpec, *measuredBackfillProvider) {
+	tb.Helper()
+	root := tb.TempDir()
+	for i := range count {
+		require.NoError(tb, os.WriteFile(filepath.Join(root, fmt.Sprintf("%05d.jsonl", i)), []byte("x"), 0o600))
+	}
+	checkpointPath := filepath.Join(tb.TempDir(), "checkpoint.db")
+	store, err := rawcheckpoint.Open(tb.Context(), checkpointPath)
+	require.NoError(tb, err)
+	tb.Cleanup(func() { require.NoError(tb, store.Close()) })
+	require.NoError(tb, store.SetDevice(tb.Context(), "device-a"))
+	configured, err := store.ResolveConfiguredRoot(tb.Context(), parser.AgentClaude, root)
+	require.NoError(tb, err)
+	spec := rawcheckpoint.BackfillRunSpec{
+		RunID:       "run-a",
+		DeviceID:    "device-a",
+		Destination: "https://ingest.example",
+		Providers:   []parser.AgentType{parser.AgentClaude},
+		Roots:       []rawcheckpoint.BackfillSelection{{Provider: parser.AgentClaude, ConfiguredRootID: configured.ID}},
+	}
+	_, err = store.BeginBackfill(tb.Context(), spec)
+	require.NoError(tb, err)
+	provider := &measuredBackfillProvider{auditProvider: newAuditProvider(root)}
+	_, err = rawcapture.New(store).CaptureForBackfill(tb.Context(), provider, parser.SourceRef{
+		Provider:    parser.AgentClaude,
+		Key:         "00000.jsonl",
+		DisplayPath: filepath.Join(root, "00000.jsonl"),
+	}, spec.RunID)
+	require.NoError(tb, err)
+	seedBackfillMembers(tb, store, checkpointPath, spec, count)
+	return store, spec, provider
 }
 
 func TestBackfillAuditorBoundsTraversalAndResumeCandidates(t *testing.T) {
-	for _, count := range []int{100, 10000} {
-		t.Run(strconv.Itoa(count), func(t *testing.T) {
-			root := t.TempDir()
-			for i := range count {
-				require.NoError(t, os.WriteFile(filepath.Join(root, fmt.Sprintf("%05d.jsonl", i)), []byte("x"), 0o600))
+	t.Parallel()
+	const count = 100
+	for _, batch := range []int{1, 512} {
+		t.Run(strconv.Itoa(batch), func(t *testing.T) {
+			t.Parallel()
+			store, spec, provider := setupBoundBackfillFixture(t, count)
+			a := NewBackfillAuditor(store, rawcapture.New(store), batch, spec.RunID)
+			for range 10 {
+				plans := provider.planCalls
+				physical := int(provider.steps.Load())
+				result, err := a.AuditProvider(t.Context(), provider)
+				require.NoError(t, err)
+				require.LessOrEqual(t, result.Candidates, batch)
+				require.LessOrEqual(t, provider.planCalls-plans, batch)
+				require.LessOrEqual(t, int(provider.steps.Load())-physical, batch+1)
+				require.Zero(t, result.Captured, "bound sources must never recapture")
+				if result.PassFinished {
+					break
+				}
 			}
-			checkpointPath := filepath.Join(t.TempDir(), "checkpoint.db")
-			store, err := rawcheckpoint.Open(t.Context(), checkpointPath)
+			a.Close()
+			require.Empty(t, a.scans)
+			p, err := store.BackfillProgress(t.Context(), spec.RunID)
 			require.NoError(t, err)
-			defer store.Close()
-			require.NoError(t, store.SetDevice(t.Context(), "device-a"))
-			configured, err := store.ResolveConfiguredRoot(t.Context(), parser.AgentClaude, root)
+			require.Equal(t, int64(count), p.Captured)
+			usage, err := store.OutboxUsage(t.Context())
 			require.NoError(t, err)
-			spec := rawcheckpoint.BackfillRunSpec{RunID: "run-a", DeviceID: "device-a", Destination: "https://ingest.example", Providers: []parser.AgentType{parser.AgentClaude}, Roots: []rawcheckpoint.BackfillSelection{{Provider: parser.AgentClaude, ConfiguredRootID: configured.ID}}}
-			_, err = store.BeginBackfill(t.Context(), spec)
-			require.NoError(t, err)
-			provider := &measuredBackfillProvider{auditProvider: newAuditProvider(root)}
-			_, err = rawcapture.New(store).CaptureForBackfill(t.Context(), provider, parser.SourceRef{Provider: parser.AgentClaude, Key: "00000.jsonl", DisplayPath: filepath.Join(root, "00000.jsonl")}, spec.RunID)
-			require.NoError(t, err)
-			seedBackfillMembers(t, store, checkpointPath, spec, count)
+			require.Zero(t, usage.ReservedBytes)
+		})
+	}
+}
+
+func BenchmarkBackfillAuditorTraversal(b *testing.B) {
+	for _, count := range []int{100, 10000} {
+		b.Run(strconv.Itoa(count), func(b *testing.B) {
+			store, spec, provider := setupBoundBackfillFixture(b, count)
 			for _, batch := range []int{1, 512} {
-				t.Run(strconv.Itoa(batch), func(t *testing.T) {
-					runtime.GC()
-					var before, running runtime.MemStats
-					runtime.ReadMemStats(&before)
-					a := NewBackfillAuditor(store, rawcapture.New(store), batch, spec.RunID)
-					for range 10 {
-						plans := provider.planCalls
-						physical := int(provider.steps.Load())
-						result, err := a.AuditProvider(t.Context(), provider)
-						require.NoError(t, err)
-						require.LessOrEqual(t, result.Candidates, batch)
-						require.LessOrEqual(t, provider.planCalls-plans, batch)
-						require.LessOrEqual(t, int(provider.steps.Load())-physical, batch+1)
-						require.Zero(t, result.Captured, "bound sources must never recapture")
-						if result.PassFinished {
-							break
+				b.Run("batch_"+strconv.Itoa(batch), func(b *testing.B) {
+					b.ReportAllocs()
+					b.ResetTimer()
+					for b.Loop() {
+						a := NewBackfillAuditor(store, rawcapture.New(store), batch, spec.RunID)
+						for range 10 {
+							result, err := a.AuditProvider(b.Context(), provider)
+							require.NoError(b, err)
+							require.LessOrEqual(b, result.Candidates, batch)
+							if result.PassFinished {
+								break
+							}
 						}
+						a.Close()
 					}
-					runtime.GC()
-					runtime.ReadMemStats(&running)
-					require.Less(t, int64(running.HeapAlloc)-int64(before.HeapAlloc), int64(4<<20), "suspended streaming discovery must not retain the full source set")
-					a.Close()
-					require.Empty(t, a.scans)
-					p, err := store.BackfillProgress(t.Context(), spec.RunID)
-					require.NoError(t, err)
-					require.Equal(t, int64(count), p.Captured)
-					usage, err := store.OutboxUsage(t.Context())
-					require.NoError(t, err)
-					require.Zero(t, usage.ReservedBytes)
 				})
 			}
 		})

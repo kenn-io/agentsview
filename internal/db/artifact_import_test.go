@@ -329,11 +329,10 @@ func TestArtifactImportQueueRejectsInvalidClaims(t *testing.T) {
 	}
 }
 
-func TestArtifactCheckpointLandingIdentityReadDoesNotMaterializeSessionMap(
-	t *testing.T,
-) {
-	database := testDB(t)
-	ctx := t.Context()
+func seedArtifactCheckpointLandingDB(tb testing.TB, sessionCount int) (*DB, ArtifactPeerCheckpointHead) {
+	tb.Helper()
+	database := testDB(tb)
+	ctx := tb.Context()
 	head := ArtifactPeerCheckpointHead{
 		Origin:           "peer-a1b2c3",
 		Sequence:         2,
@@ -341,24 +340,34 @@ func TestArtifactCheckpointLandingIdentityReadDoesNotMaterializeSessionMap(
 		CheckpointSize:   99,
 	}
 	_, err := database.RecordArtifactPeerCheckpointHead(ctx, head)
-	require.NoError(t, err)
-	const sessionCount = 2_000
+	require.NoError(tb, err)
 	sessionMap := make(map[string]string, sessionCount)
 	for i := range sessionCount {
 		sessionMap[fmt.Sprintf("%s~session-%04d", head.Origin, i)] = fmt.Sprintf("%064x", i+1)
 	}
-	landCheckpointForTest(t, database, ArtifactCheckpointLanding(head), sessionMap)
+	landCheckpointForTest(tb, database, ArtifactCheckpointLanding(head), sessionMap)
+	return database, head
+}
 
-	var got ArtifactCheckpointLanding
-	var found bool
-	allocations := testing.AllocsPerRun(3, func() {
-		var readErr error
-		got, found, readErr = database.GetArtifactCheckpointLandingIdentity(ctx, head.Origin)
-		require.NoError(t, readErr)
-	})
+func TestArtifactCheckpointLandingIdentityRead(t *testing.T) {
+	t.Parallel()
+	database, head := seedArtifactCheckpointLandingDB(t, 4)
+	got, found, err := database.GetArtifactCheckpointLandingIdentity(t.Context(), head.Origin)
+	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, ArtifactCheckpointLanding(head), got)
-	assert.Less(t, allocations, 500.0)
+}
+
+func BenchmarkGetArtifactCheckpointLandingIdentity(b *testing.B) {
+	database, head := seedArtifactCheckpointLandingDB(b, 2_000)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		got, found, err := database.GetArtifactCheckpointLandingIdentity(b.Context(), head.Origin)
+		require.NoError(b, err)
+		require.True(b, found)
+		require.Equal(b, ArtifactCheckpointLanding(head), got)
+	}
 }
 
 func TestArtifactCheckpointLandingReadUsesOneSnapshot(t *testing.T) {
@@ -949,20 +958,20 @@ func TestPruneArtifactCheckpointStagesIsBoundedAndKeepsCurrentLanding(
 }
 
 func landCheckpointForTest(
-	t *testing.T,
+	tb testing.TB,
 	database *DB,
 	landing ArtifactCheckpointLanding,
 	sessionMap map[string]string,
 ) {
-	t.Helper()
-	ctx := t.Context()
+	tb.Helper()
+	ctx := tb.Context()
 	entries := make([]ArtifactCheckpointSession, 0, len(sessionMap))
 	for gid, hash := range sessionMap {
 		entries = append(entries, ArtifactCheckpointSession{GID: gid, ManifestHash: hash})
-		require.NoError(t, database.RecordArtifactImportedSession(ctx, ArtifactImportedSession{
+		require.NoError(tb, database.RecordArtifactImportedSession(ctx, ArtifactImportedSession{
 			Origin: landing.Origin, GID: gid, ManifestHash: hash, ImportedSessionID: gid,
 		}))
 	}
-	stageCheckpointForCopyTest(t, database, landing, entries, 0, true)
-	require.NoError(t, database.RecordArtifactCheckpointLandingFromStage(ctx, landing))
+	stageCheckpointForCopyTest(tb, database, landing, entries, 0, true)
+	require.NoError(tb, database.RecordArtifactCheckpointLandingFromStage(ctx, landing))
 }

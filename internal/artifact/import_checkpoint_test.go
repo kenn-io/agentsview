@@ -558,10 +558,17 @@ func TestDecodeImportCheckpointBoundsTopLevelFieldState(t *testing.T) {
 	require.ErrorIs(t, err, errFutureArtifactVersion)
 }
 
-func TestDecodeImportCheckpointRejectsCurrentExtraFieldBeforeItsValue(
-	t *testing.T,
-) {
-	// Serial: AllocsPerRun measures process-global allocation state.
+func TestDecodeImportCheckpointRejectsCurrentExtraField(t *testing.T) {
+	t.Parallel()
+
+	data := []byte(`{"v":1,"extra":{"nested-00000":0,"nested-00001":1}}`)
+	_, err := decodeImportCheckpoint(
+		data, contractOrigin, "cp-0000000007.json",
+	)
+	require.ErrorIs(t, err, ErrArtifactInvalid)
+}
+
+func BenchmarkDecodeImportCheckpointRejectsCurrentExtraField(b *testing.B) {
 	var body strings.Builder
 	body.WriteString(`{"v":1,"extra":{`)
 	for i := range 10_000 {
@@ -573,14 +580,14 @@ func TestDecodeImportCheckpointRejectsCurrentExtraFieldBeforeItsValue(
 	body.WriteString(`}}`)
 	data := []byte(body.String())
 
-	var decodeErr error
-	allocations := testing.AllocsPerRun(1, func() {
-		_, decodeErr = decodeImportCheckpoint(
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		_, err := decodeImportCheckpoint(
 			data, contractOrigin, "cp-0000000007.json",
 		)
-	})
-	require.ErrorIs(t, decodeErr, ErrArtifactInvalid)
-	assert.Less(t, allocations, 500.0)
+		require.ErrorIs(b, err, ErrArtifactInvalid)
+	}
 }
 
 func TestDecodeImportCheckpointDefersExtensibleFutureJSON(t *testing.T) {

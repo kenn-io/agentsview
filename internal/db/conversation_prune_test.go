@@ -337,12 +337,16 @@ func TestPruneChurnedConversationTombstonesHoldback(t *testing.T) {
 }
 
 func TestConversationChurnPageCountsLiveRevisions(t *testing.T) {
+	origPage := conversationChurnPage
+	conversationChurnPage = 64
+	t.Cleanup(func() { conversationChurnPage = origPage })
+
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
 	_, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<10001) INSERT INTO conversation_messages(session_id,message_id,ordinal,role,removed) SELECT 'chat',printf('live-%d',i),i,'user',0 FROM n`)
+	_, err = d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?) INSERT INTO conversation_messages(session_id,message_id,ordinal,role,removed) SELECT 'chat',printf('live-%d',i),i,'user',0 FROM n`, conversationChurnPage+1)
 	require.NoError(t, err)
 	_, _, captured, err := d.readConversationChurnState(ctx)
 	require.NoError(t, err)

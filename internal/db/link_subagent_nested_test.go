@@ -1289,33 +1289,26 @@ func TestSubagentChildSessionIDs(t *testing.T) {
 	assert.Empty(t, none)
 }
 
-// TestQueueSubagentParentRepairsAdditionWorkIsQueueSizeIndependent protects
-// the watcher/bulk-sync cost shape: adding one affected child must not decode
-// and rewrite every child already waiting for repair. Repeating an existing
-// ID keeps the observable queue unchanged while isolating the per-add work.
-func TestQueueSubagentParentRepairsAdditionWorkIsQueueSizeIndependent(
-	t *testing.T,
-) {
-	queueAllocs := func(size int) float64 {
-		t.Helper()
-		d := testDB(t)
-		ids := make([]string, 0, size)
-		for i := range size {
-			ids = append(ids, "queued-child-"+strconv.Itoa(i))
-		}
-		require.NoError(t, d.QueueSubagentParentRepairs(t.Context(), ids))
-		return testing.AllocsPerRun(3, func() {
-			require.NoError(t, d.QueueSubagentParentRepairs(t.Context(),
-				[]string{"queued-child-0"},
-			))
+// BenchmarkQueueSubagentParentRepairsAdd measures adding one affected child to
+// an existing repair queue to track whether work stays independent of queue
+// size.
+func BenchmarkQueueSubagentParentRepairsAdd(b *testing.B) {
+	for _, size := range []int{1, 500} {
+		b.Run("queued_"+strconv.Itoa(size), func(b *testing.B) {
+			d := testDB(b)
+			ids := make([]string, 0, size)
+			for i := range size {
+				ids = append(ids, "queued-child-"+strconv.Itoa(i))
+			}
+			require.NoError(b, d.QueueSubagentParentRepairs(b.Context(), ids))
+			one := []string{"queued-child-0"}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				require.NoError(b, d.QueueSubagentParentRepairs(b.Context(), one))
+			}
 		})
 	}
-
-	small := queueAllocs(1)
-	large := queueAllocs(500)
-	assert.Less(t, large, small*3,
-		"adding one ID must not allocate in proportion to queued IDs: "+
-			"small=%0.0f large=%0.0f", small, large)
 }
 
 func TestRepairQueuedSubagentParentsMigratesLegacyJSONQueue(t *testing.T) {

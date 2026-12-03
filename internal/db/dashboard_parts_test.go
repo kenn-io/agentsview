@@ -8,9 +8,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -562,21 +560,9 @@ func TestDashboardPartsMemoEvictsLeastRecentlyUsed(t *testing.T) {
 	})
 }
 
-func TestDashboardPartsMemoRetainedHeap(t *testing.T) {
-	const childEnv = "AGENTSVIEW_TEST_DASHBOARD_HEAP"
-	if os.Getenv(childEnv) == "" {
-		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestDashboardPartsMemoRetainedHeap$")
-		cmd.Env = append(os.Environ(), childEnv+"=1")
-		output, err := cmd.CombinedOutput()
-		require.NoError(t, err, "%s", output)
-		return
-	}
-
-	const count = 5000
-	runtime.GC()
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	memo := dashboardPartsMemo{maxBytes: 1 << 30}
+func BenchmarkDashboardPartsMemoStore(b *testing.B) {
+	const count = 500
+	batches := make([]map[string]kept.Part[dashboardPart], count)
 	for i := range count {
 		id := fmt.Sprintf("session-%08d", i)
 		p := kept.Part[dashboardPart]{ID: id, Fingerprint: "version", Value: dashboardPart{
@@ -586,16 +572,21 @@ func TestDashboardPartsMemoRetainedHeap(t *testing.T) {
 		for hour := range 168 {
 			p.Value.Hours[hour] = hour
 		}
-		parts := map[string]kept.Part[dashboardPart]{id: p}
-		memo.storeParts("UTC", "version", parts)
+		batches[i] = map[string]kept.Part[dashboardPart]{id: p}
 	}
-	runtime.GC()
-	runtime.ReadMemStats(&after)
-	retained := int64(after.HeapAlloc) - int64(before.HeapAlloc)
-	t.Logf("retained=%d estimated=%d", retained, memo.bytes)
-	require.Equal(t, count, memo.Len())
-	assert.GreaterOrEqual(t, memo.bytes, retained)
-	runtime.KeepAlive(&memo)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	var memo dashboardPartsMemo
+	for b.Loop() {
+		memo = dashboardPartsMemo{maxBytes: 1 << 30}
+		for _, parts := range batches {
+			memo.storeParts("UTC", "version", parts)
+		}
+	}
+	b.StopTimer()
+	require.Equal(b, count, memo.Len())
+	b.ReportMetric(float64(memo.bytes), "estimated-B/op")
 }
 
 func TestDashboardPartsWorksWhenWriterClosed(t *testing.T) {

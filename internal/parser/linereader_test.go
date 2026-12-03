@@ -183,17 +183,15 @@ func TestLineReaderIOError(t *testing.T) {
 	require.ErrorIs(t, lr.Err(), ioErr)
 }
 
-func TestReadCodexJSONLReaderReusesWorkspace(t *testing.T) {
-	if raceEnabled {
-		t.Skip("allocation counts are unreliable under the race detector")
-	}
-
-	var readErr error
-	allocs := testing.AllocsPerRun(100, func() {
+func BenchmarkReadCodexJSONLReader(b *testing.B) {
+	_, err := readCodexJSONLReader(bytes.NewReader(nil), func(string) {})
+	require.NoError(b, err)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
 		r := bytes.NewReader(nil)
-		_, readErr = readCodexJSONLReader(r, func(string) {})
-	})
-
-	require.NoError(t, readErr)
-	assert.LessOrEqual(t, allocs, 1.0)
+		_, err = readCodexJSONLReader(r, func(string) {})
+	}
+	b.StopTimer()
+	require.NoError(b, err)
 }

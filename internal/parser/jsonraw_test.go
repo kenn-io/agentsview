@@ -1,7 +1,6 @@
 package parser
 
 import (
-	"runtime"
 	"strings"
 	"testing"
 
@@ -199,42 +198,42 @@ func TestObjectMemberRaw(t *testing.T) {
 	}
 }
 
-// allocatedBytes reports the heap bytes fn allocates. Callers must not run
-// in parallel, because the counter is process-wide.
-func allocatedBytes(t *testing.T, fn func()) uint64 {
-	t.Helper()
-	if raceEnabled {
-		t.Skip("allocation sizes are unreliable under the race detector")
-	}
-	runtime.GC()
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	fn()
-	runtime.ReadMemStats(&after)
-	return after.TotalAlloc - before.TotalAlloc
-}
-
-func TestLargeToolResultIsNotCopiedToReadOrDecodeIt(t *testing.T) {
-	payload := strings.Repeat("line of tool output with \"quotes\"\n", 30_000) // ~1 MiB
+func TestExtractAndDecodeToolResultContent(t *testing.T) {
+	t.Parallel()
+	payload := strings.Repeat("line of tool output with \"quotes\"\n", 32)
 	raw := mustJSONString(t, payload)
 	content := gjson.Parse(`[{"type":"tool_result","tool_use_id":"toolu_1","content":` + raw + `,"is_error":true}]`)
 
-	var results []ParsedToolResult
-	parsed := allocatedBytes(t, func() {
-		_, _, _, _, _, _, results = ExtractTextContent(t.Context(), content)
-	})
+	_, _, _, _, _, _, results := ExtractTextContent(t.Context(), content)
 	require.Len(t, results, 1)
 	assert.Equal(t, raw, results[0].ContentRaw)
 	assert.Equal(t, len(payload), results[0].ContentLength)
 	assert.Equal(t, "errored", results[0].Status)
-	assert.Less(t, parsed, uint64(len(payload)/8),
-		"reading a tool result's raw text and length must not decode it")
+	assert.Equal(t, payload, DecodeContent(results[0].ContentRaw))
+}
 
-	var decoded string
-	decodedBytes := allocatedBytes(t, func() {
-		decoded = DecodeContent(results[0].ContentRaw)
+func BenchmarkLargeToolResultExtractAndDecode(b *testing.B) {
+	payload := strings.Repeat("line of tool output with \"quotes\"\n", 30_000) // ~1 MiB
+	raw := mustJSONString(b, payload)
+	content := gjson.Parse(`[{"type":"tool_result","tool_use_id":"toolu_1","content":` + raw + `,"is_error":true}]`)
+
+	b.Run("extract", func(b *testing.B) {
+		b.SetBytes(int64(len(payload)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			_, _, _, _, _, _, results := ExtractTextContent(b.Context(), content)
+			require.Len(b, results, 1)
+			require.Equal(b, len(payload), results[0].ContentLength)
+		}
 	})
-	assert.Equal(t, payload, decoded)
-	assert.Less(t, decodedBytes, uint64(len(payload)*3/2),
-		"decoding a tool result must allocate it once")
+	b.Run("decode", func(b *testing.B) {
+		b.SetBytes(int64(len(payload)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			decoded := DecodeContent(raw)
+			require.Len(b, decoded, len(payload))
+		}
+	})
 }

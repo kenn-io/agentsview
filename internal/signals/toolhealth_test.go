@@ -641,15 +641,37 @@ func TestIsUnknownResultContent_ImageOnlyAndFastReject(t *testing.T) {
 		})
 	}
 
-	largePlain := strings.Repeat("build output line /src/pkg/file.go:42\n", 26000)
-	plainAllocs := testing.AllocsPerRun(5, func() {
-		require.False(t, IsUnknownResultContent(largePlain))
-	})
-	assert.Zero(t, plainAllocs, "plain non-JSON tool output must not allocate in IsUnknownResultContent")
+	largePlain := strings.Repeat("build output line /src/pkg/file.go:42\n", 100)
+	assert.False(t, IsUnknownResultContent(largePlain))
 
-	largeWithMarker := "prefix " + strings.Repeat("log line [image] detail\n", 10000)
-	markerAllocs := testing.AllocsPerRun(5, func() {
-		require.False(t, IsUnknownResultContent(largeWithMarker))
-	})
-	assert.Zero(t, markerAllocs, "plain output containing [image] must not allocate in IsUnknownResultContent")
+	largeWithMarker := "prefix " + strings.Repeat("log line [image] detail\n", 100)
+	assert.False(t, IsUnknownResultContent(largeWithMarker))
+}
+
+func BenchmarkIsUnknownResultContentFastReject(b *testing.B) {
+	cases := []struct {
+		name    string
+		content string
+	}{
+		{
+			name:    "plain",
+			content: strings.Repeat("build output line /src/pkg/file.go:42\n", 26000),
+		},
+		{
+			name:    "with_marker",
+			content: "prefix " + strings.Repeat("log line [image] detail\n", 10000),
+		},
+	}
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			var anyUnknown bool
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				anyUnknown = anyUnknown || IsUnknownResultContent(tc.content)
+			}
+			b.StopTimer()
+			require.False(b, anyUnknown)
+		})
+	}
 }

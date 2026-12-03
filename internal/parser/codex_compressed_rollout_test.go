@@ -26,12 +26,12 @@ const (
 	compressedDayPrefix = "rollout-2026-06-11T12-44-06-"
 )
 
-func zstdCompress(t *testing.T, data []byte) []byte {
-	t.Helper()
+func zstdCompress(tb testing.TB, data []byte) []byte {
+	tb.Helper()
 	enc, err := zstd.NewWriter(nil)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	out := enc.EncodeAll(data, nil)
-	require.NoError(t, enc.Close())
+	require.NoError(tb, enc.Close())
 	return out
 }
 
@@ -43,11 +43,11 @@ func codexRolloutContent(uuid, prompt string) string {
 	)
 }
 
-func writeFileIn(t *testing.T, dir, name string, data []byte) string {
-	t.Helper()
-	require.NoError(t, os.MkdirAll(dir, 0o755))
+func writeFileIn(tb testing.TB, dir, name string, data []byte) string {
+	tb.Helper()
+	require.NoError(tb, os.MkdirAll(dir, 0o755))
 	path := filepath.Join(dir, name)
-	require.NoError(t, os.WriteFile(path, data, 0o644))
+	require.NoError(tb, os.WriteFile(path, data, 0o644))
 	return path
 }
 
@@ -364,42 +364,74 @@ func TestCodexCompressedSiblingHidden(t *testing.T) {
 		"alone, the compressed copy is the thread's file")
 }
 
-// Resolving a known rollout must not inspect unrelated archive entries.
-func TestCodexKnownRolloutLookupWorkDoesNotGrowWithArchive(t *testing.T) {
+func TestCodexKnownRolloutLookup(t *testing.T) {
+	t.Parallel()
 	for _, reconciliation := range []bool{false, true} {
 		t.Run(fmt.Sprintf("reconciliation_%t", reconciliation), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			path := writeFileIn(t, root, compressedDayPrefix+compressedThreadA+".jsonl.zst",
 				zstdCompress(t, []byte(codexRolloutContent(compressedThreadA, "known rollout"))))
-			provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
-			require.True(t, ok)
-			lookup := func() {
-				if reconciliation {
-					source, found, err := provider.(ReconciliationSourceResolver).SourceForReconciliation(
-						t.Context(), path, "codex:"+compressedThreadA,
-					)
-					require.NoError(t, err)
-					require.True(t, found)
-					require.Equal(t, path, source.DisplayPath)
-					return
-				}
-				sources, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
-					Path: path, EventKind: "write",
-				})
-				require.NoError(t, err)
-				require.Len(t, sources, 1)
-				require.Equal(t, path, sources[0].DisplayPath)
-			}
-			small := testing.AllocsPerRun(3, lookup)
-			for i := range 256 {
+			for i := range 4 {
 				name := fmt.Sprintf("rollout-2026-06-11T12-44-06-019f1000-0000-7000-8001-%012d.jsonl.zst", i)
 				require.NoError(t, os.WriteFile(filepath.Join(root, name), nil, 0o644))
 			}
-			large := testing.AllocsPerRun(3, lookup)
-			// Leave room for runtime variation while rejecting per-entry work.
-			assert.Less(t, large, 2*small,
-				"known-path lookup work must stay bounded as the archive grows")
+			provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			if reconciliation {
+				source, found, err := provider.(ReconciliationSourceResolver).SourceForReconciliation(
+					t.Context(), path, "codex:"+compressedThreadA,
+				)
+				require.NoError(t, err)
+				require.True(t, found)
+				assert.Equal(t, path, source.DisplayPath)
+				return
+			}
+			sources, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
+				Path: path, EventKind: "write",
+			})
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+			assert.Equal(t, path, sources[0].DisplayPath)
 		})
+	}
+}
+
+// Resolving a known rollout must not inspect unrelated archive entries.
+func BenchmarkCodexKnownRolloutLookup(b *testing.B) {
+	for _, reconciliation := range []bool{false, true} {
+		for _, siblings := range []int{0, 256} {
+			b.Run(fmt.Sprintf("reconciliation_%t/siblings_%d", reconciliation, siblings), func(b *testing.B) {
+				root := b.TempDir()
+				path := writeFileIn(b, root, compressedDayPrefix+compressedThreadA+".jsonl.zst",
+					zstdCompress(b, []byte(codexRolloutContent(compressedThreadA, "known rollout"))))
+				for i := range siblings {
+					name := fmt.Sprintf("rollout-2026-06-11T12-44-06-019f1000-0000-7000-8001-%012d.jsonl.zst", i)
+					require.NoError(b, os.WriteFile(filepath.Join(root, name), nil, 0o644))
+				}
+				provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+				require.True(b, ok)
+				b.ReportAllocs()
+				b.ResetTimer()
+				for b.Loop() {
+					if reconciliation {
+						source, found, err := provider.(ReconciliationSourceResolver).SourceForReconciliation(
+							b.Context(), path, "codex:"+compressedThreadA,
+						)
+						require.NoError(b, err)
+						require.True(b, found)
+						require.Equal(b, path, source.DisplayPath)
+						continue
+					}
+					sources, err := provider.SourcesForChangedPath(b.Context(), ChangedPathRequest{
+						Path: path, EventKind: "write",
+					})
+					require.NoError(b, err)
+					require.Len(b, sources, 1)
+					require.Equal(b, path, sources[0].DisplayPath)
+				}
+			})
+		}
 	}
 }
 

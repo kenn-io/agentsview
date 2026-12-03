@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-const searchTierMatches = 1 << 16
+var searchTierMatches = 1 << 16
 
 // searchTierFloor returns the lowest rowid of the newest searchTierMatches
 // eligible matches when older ones exist. Smaller result sets keep one tier.

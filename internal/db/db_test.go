@@ -541,10 +541,10 @@ func TestCloseWriterKeepsReadersServing(t *testing.T) {
 }
 
 func insertSession(
-	t *testing.T, d *DB, id, project string,
+	tb testing.TB, d *DB, id, project string,
 	opts ...func(*Session),
 ) {
-	t.Helper()
+	tb.Helper()
 	s := Session{
 		ID:           id,
 		Project:      project,
@@ -555,7 +555,7 @@ func insertSession(
 	for _, opt := range opts {
 		opt(&s)
 	}
-	require.NoError(t, d.UpsertSession(t.Context(), s), "insertSession %s", id)
+	require.NoError(tb, d.UpsertSession(tb.Context(), s), "insertSession %s", id)
 }
 
 // updateSignals is a helper that updates session signal columns

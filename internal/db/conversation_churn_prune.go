@@ -11,11 +11,12 @@ import (
 const (
 	conversationChurnScanKey    = "conversation_churn_scan"
 	conversationChurnRatio      = 10
-	conversationChurnPage       = 10_000
 	conversationChurnPageLimit  = 1_000
 	conversationChurnBatchLimit = 1_000
 	conversationChurnVersion    = 1
 )
+
+var conversationChurnPage = 10_000
 
 type conversationChurnScan struct {
 	Version int    `json:"version"`
