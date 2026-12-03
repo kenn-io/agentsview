@@ -4569,10 +4569,6 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		stats.retryCauses, stats.retryCauseCount = nil, 0
 		accumulated := new(SyncStats)
 		*accumulated = stats
-		if memberErr := e.markVanishedSourcesMissing(ctx, stats.vanishedSources, accumulated); memberErr != nil {
-			accumulated.RecordFailed()
-			return *accumulated, tombstoned, eligibility, memberErr
-		}
 		retry, retryMetrics, retryTombstoned, retryEligibility, retryWakePaths, retryErr := e.reconcileWatchRootsStreamedLocked(ctx, plans, fullCoverage, force, onProgress)
 		mergeReconciliationSyncStats(accumulated, retry)
 		stats = *accumulated
@@ -5068,7 +5064,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 	handoffState, _ := ctx.Value(handoffPassKey{}).(*handoffPassState)
 	yielded := handoffState != nil && handoffState.yielded.Load()
 	canTombstoneCompletedScopes :=
-		!yielded && retErr == nil && len(stats.vanishedSources) == 0 && (failures > 0 || stats.Deferred > 0) &&
+		!yielded && retErr == nil && (failures > 0 || stats.Deferred > 0) &&
 			stats.Failed == 0 && !stats.Aborted
 	if failures > 0 || stats.Deferred > 0 || yielded {
 		retryRoots := append([]string(nil), failedRoots...)
@@ -5116,7 +5112,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		e.lastSyncStats = stats
 		e.mu.Unlock()
 	}
-	if !yielded && retErr == nil && len(stats.vanishedSources) == 0 && ctx.Err() == nil && stats.ProcessingComplete() {
+	if !yielded && retErr == nil && ctx.Err() == nil && stats.ProcessingComplete() {
 		tombstoned, retErr = e.tombstoneMissingWatchSourceScopesLocked(
 			ctx, completedScopes, spool,
 		)
@@ -6946,7 +6942,7 @@ func (e *Engine) syncAllLocked(
 		recovered, _, _, err := e.reconcileScopedWatchRootsLocked(ctx, parser.AgentType(source.Agent), e.ReconciliationRootsForAgent(source.Agent), false, false, nil)
 		mergeReconciliationSyncStats(&stats, recovered)
 		stats.providerFailures += recovered.providerFailures
-		if err != nil && recovered.Failed == 0 {
+		if incomplete, ok := err.(*incompleteReconciliationError); err != nil && recovered.Failed == 0 && (!ok || !incomplete.deferOnly) {
 			stats.RecordFailed()
 		}
 	}
