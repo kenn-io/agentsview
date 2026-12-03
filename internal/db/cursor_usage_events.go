@@ -153,6 +153,9 @@ func (db *DB) RecordCursorAccountPoll(ctx context.Context, assignments map[strin
 	})
 }
 
+const cursorUsageFindQuery = `SELECT conversation_id FROM cursor_usage_events WHERE dedup_key != '' AND dedup_key=?`
+const cursorUsageClaimQuery = `UPDATE cursor_usage_events SET conversation_id=?, id=(SELECT MAX(id)+1 FROM cursor_usage_events) WHERE dedup_key != '' AND dedup_key=?`
+
 // InsertCursorUsageEvents appends account usage rows and ignores duplicates
 // with the same billing identity or stable fingerprint.
 func (db *DB) InsertCursorUsageEvents(ctx context.Context,
@@ -187,7 +190,7 @@ func (db *DB) InsertCursorUsageEvents(ctx context.Context,
 
 		conversationID := SanitizeUTF8(strings.TrimSpace(ev.ConversationID))
 		var storedConversation string
-		err := tx.QueryRowContext(ctx, `SELECT conversation_id FROM cursor_usage_events WHERE dedup_key=?`, ev.DedupKey).Scan(&storedConversation)
+		err := tx.QueryRowContext(ctx, cursorUsageFindQuery, ev.DedupKey).Scan(&storedConversation)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("querying cursor usage event: %w", err)
 		}
@@ -196,7 +199,7 @@ func (db *DB) InsertCursorUsageEvents(ctx context.Context,
 				continue
 			}
 			if storedConversation == "" {
-				if _, err := tx.ExecContext(ctx, `UPDATE cursor_usage_events SET conversation_id=?, id=(SELECT MAX(id)+1 FROM cursor_usage_events) WHERE dedup_key=?`, conversationID, ev.DedupKey); err != nil {
+				if _, err := tx.ExecContext(ctx, cursorUsageClaimQuery, conversationID, ev.DedupKey); err != nil {
 					return fmt.Errorf("updating Cursor conversation ID: %w", err)
 				}
 				continue

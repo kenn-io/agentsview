@@ -42,6 +42,23 @@ func TestCursorAccountPollStatementsUseDedupIndex(t *testing.T) {
 	}
 }
 
+func TestCursorUsageInsertStatementsUseDedupIndex(t *testing.T) {
+	d := testDB(t)
+	for _, tc := range []struct {
+		name, query string
+		args        []any
+	}{
+		{"find", cursorUsageFindQuery, []any{"fingerprint"}},
+		{"claim", cursorUsageClaimQuery, []any{"conversation", "fingerprint"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := strings.Join(explainQueryPlan(t, d, tc.query, tc.args...), "\n")
+			assert.Contains(t, plan, "SEARCH cursor_usage_events USING INDEX idx_cursor_usage_events_dedup")
+			assert.NotContains(t, plan, "SCAN cursor_usage_events")
+		})
+	}
+}
+
 func TestCursorAccountReassignmentAndClearing(t *testing.T) {
 	for _, owner := range []string{"", "34"} {
 		t.Run("new owner "+owner, func(t *testing.T) {
