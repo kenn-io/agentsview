@@ -61,12 +61,14 @@ func vsCopilotTraceExcluded(ctx context.Context, root, path string) (bool, error
 	})
 }
 
-type vsCopilotExclusionCacheKey struct{}
-type vsCopilotExclusionKey struct{ root, dir string }
-type vsCopilotExclusionResult struct {
-	excluded bool
-	err      error
-}
+type (
+	vsCopilotExclusionCacheKey struct{}
+	vsCopilotExclusionKey      struct{ root, dir string }
+	vsCopilotExclusionResult   struct {
+		excluded bool
+		err      error
+	}
+)
 type vsCopilotExclusionCache struct {
 	mu      sync.Mutex
 	results map[vsCopilotExclusionKey]vsCopilotExclusionResult
