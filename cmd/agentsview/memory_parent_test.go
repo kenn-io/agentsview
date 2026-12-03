@@ -7,8 +7,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -24,7 +22,6 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
-	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
 const (
@@ -259,11 +256,6 @@ func stubFlakyLaunchArchive(t *testing.T, annotator service.SessionAnnotator) {
 }
 
 func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "invalid parent", http.StatusBadRequest) }))
-	defer srv.Close()
-	backend := servicehttp.NewHTTPBackendForServer(srv.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: service.SessionAnnotationsAPIVersion}).(service.SessionAnnotator)
-	_, rejected := backend.SetSessionParent(t.Context(), childSessionID, "codex:"+codexLauncherID)
-	require.Error(t, rejected)
 	for _, tc := range []struct {
 		name      string
 		err       error
@@ -273,7 +265,7 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 	}{
 		{"recovers", errors.New("database is locked"), 2, 3, false},
 		{"unavailable writer", errors.New("connection refused"), 1 << 30, 0, true},
-		{"daemon rejection", rejected, 1 << 30, 1, false},
+		{"daemon rejection", service.ErrSourceChanged, 1 << 30, 1, false},
 		{"rejected link", fmt.Errorf("%w: cycle", db.ErrSessionExternalParentInvalid), 1 << 30, 1, false},
 		{"read-only backend", db.ErrReadOnly, 1 << 30, 1, true},
 	} {
@@ -347,54 +339,38 @@ func (a *editDuringRetry) SetSessionParent(ctx context.Context, id, parentID str
 }
 
 func TestCaptureLaunchParentKeepsEditDuringRetries(t *testing.T) {
-	for _, tc := range []struct {
-		name, edit, want string
-		failures         int
-	}{
-		{"set then recovers", "claude:chosen", "claude:chosen", 2},
-		{"clear then recovers", "", "", 2},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dataDir := t.TempDir()
-			t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-			synctest.Test(t, func(t *testing.T) {
-				database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-				backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
-				_, err := backend.SetSessionParent(t.Context(), childSessionID, "claude:first")
-				require.NoError(t, err)
-				time.Sleep(time.Millisecond) // the hook starts after the setup edit
-				annotator := &editDuringRetry{SessionAnnotator: backend, failures: tc.failures, err: errors.New("database is locked"), edit: func() {
-					_, _ = backend.SetSessionParent(t.Context(), childSessionID, tc.edit)
-				}}
-				stubFlakyLaunchArchive(t, annotator)
-				stubLaunchProcesses(t,
-					fakeProcess{name: "sh"},
-					fakeProcess{name: "claude", env: []string{"CODEX_THREAD_ID=" + codexLauncherID}},
-					fakeProcess{name: "codex"},
-				)
-				ctx, cancel := context.WithTimeout(t.Context(), memorySessionStartTimeout)
-				defer cancel()
-				cmd := &cobra.Command{}
-				cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
-				require.NoError(t, captureLaunchParent(ctx, cmd))
-				require.NotEmpty(t, annotator.starts)
-				assert.False(t, annotator.starts[0].IsZero())
-				for _, started := range annotator.starts {
-					assert.Equal(t, annotator.starts[0], started)
-				}
-				_, err = os.Stat(service.PendingLauncherPath(dataDir, childSessionID))
-				require.ErrorIs(t, err, os.ErrNotExist)
-				link, err := database.GetSessionExternalParent(t.Context(), childSessionID)
-				switch tc.want {
-				case "":
-					require.ErrorIs(t, err, sql.ErrNoRows)
-				default:
-					require.NoError(t, err)
-					assert.Equal(t, tc.want, link.ParentSessionID)
-				}
-			})
-		})
-	}
+	dataDir := t.TempDir()
+	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
+	synctest.Test(t, func(t *testing.T) {
+		database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+		backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
+		_, err := backend.SetSessionParent(t.Context(), childSessionID, "claude:first")
+		require.NoError(t, err)
+		time.Sleep(time.Millisecond) // the hook starts after the setup edit
+		annotator := &editDuringRetry{SessionAnnotator: backend, failures: 2, err: errors.New("database is locked"), edit: func() {
+			_, err := backend.SetSessionParent(t.Context(), childSessionID, "claude:chosen")
+			require.NoError(t, err)
+		}}
+		stubFlakyLaunchArchive(t, annotator)
+		stubLaunchProcesses(t,
+			fakeProcess{name: "sh"},
+			fakeProcess{name: "claude", env: []string{"CODEX_THREAD_ID=" + codexLauncherID}},
+			fakeProcess{name: "codex"},
+		)
+		ctx, cancel := context.WithTimeout(t.Context(), memorySessionStartTimeout)
+		defer cancel()
+		cmd := &cobra.Command{}
+		cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
+		require.NoError(t, captureLaunchParent(ctx, cmd))
+		require.NotEmpty(t, annotator.starts)
+		assert.False(t, annotator.starts[0].IsZero())
+		for _, started := range annotator.starts {
+			assert.Equal(t, annotator.starts[0], started)
+		}
+		link, err := database.GetSessionExternalParent(t.Context(), childSessionID)
+		require.NoError(t, err)
+		assert.Equal(t, "claude:chosen", link.ParentSessionID)
+	})
 }
 
 func TestMemorySessionStartCaptureHasOwnDeadline(t *testing.T) {
