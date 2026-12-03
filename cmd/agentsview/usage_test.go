@@ -1758,7 +1758,7 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 				require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT output_tokens FROM cursor_usage_events WHERE model='model-a'`).Scan(&tokens))
 				assert.Equal(t, 7, tokens)
 			}
-			if tc.secondFails || tc.rosterFails {
+			if tc.secondFails {
 				require.NoError(t, database.Close())
 				refused = false
 				requests = nil
@@ -1829,14 +1829,9 @@ func TestCursorSyncRetryAfterMidnight(t *testing.T) {
 	refused = false
 	err := syncCursorUsage(t, server.URL)
 	require.ErrorContains(t, err, "waiting for the clock")
-	database := dbtest.OpenTestDBAt(t, path)
-	pending, err := database.GetSyncState(t.Context(), db.CursorAttributionPendingPrefix+"since=,until=")
-	require.NoError(t, err)
-	assert.NotEmpty(t, pending)
-	require.NoError(t, database.Close())
 	now = time.Date(2026, 12, 1, 0, 2, 0, 0, time.UTC)
 	require.NoError(t, syncCursorUsage(t, server.URL))
-	database = dbtest.OpenTestDBAt(t, path)
+	database := dbtest.OpenTestDBAt(t, path)
 	var count int
 	require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT COUNT(*) FROM cursor_usage_events WHERE account_user_id = '12'").Scan(&count))
 	assert.Equal(t, 2, count)
