@@ -201,16 +201,25 @@ func (db *DB) loadReportingExportSource(
 	}
 	var complete []activityReportUsageCandidate
 	if len(reportedIDs) > 0 {
-		complete, err = db.queryActivityReportUsageCandidatesFrom(ctx, tx, SortedKeys(reportedIDs), "", "9999", true)
+		complete, _, _, err = db.loadActivityReportUsageCandidatesFrom(ctx, tx, SortedKeys(reportedIDs), "", "9999", true)
 		if err != nil {
 			return source, err
 		}
 		var first, last time.Time
+		spans := make(map[string][2]time.Time)
 		for _, candidate := range complete {
 			if !candidate.validTS {
 				continue
 			}
 			day := candidate.ts.UTC().Truncate(24 * time.Hour)
+			span := spans[candidate.scan.sessionID]
+			if span[0].IsZero() || day.Before(span[0]) {
+				span[0] = day
+			}
+			if day.After(span[1]) {
+				span[1] = day
+			}
+			spans[candidate.scan.sessionID] = span
 			if first.IsZero() || day.Before(first) {
 				first = day
 			}
@@ -245,7 +254,7 @@ func (db *DB) loadReportingExportSource(
 			if err != nil {
 				return source, err
 			}
-			peerRows, err := db.queryActivityReportUsageCandidatesFrom(ctx, tx, SortedKeys(peerIDs), lower, upper, true)
+			peerRows, _, _, err := db.loadActivityReportUsageCandidatesFrom(ctx, tx, SortedKeys(peerIDs), lower, upper, true)
 			if err != nil {
 				return source, err
 			}
@@ -258,25 +267,38 @@ func (db *DB) loadReportingExportSource(
 		if err != nil {
 			return source, err
 		}
-		// Select against competing sessions before allocating the reported total.
-		end := last.Add(24 * time.Hour)
-		rows, err = finalizeReportingUsage(activity.Query{RangeStart: first, RangeEnd: end, EffectiveEnd: end}, rows, nil)
-		if err != nil {
-			return source, err
-		}
-		rows = slices.DeleteFunc(rows, func(row activity.UsageRow) bool { return !reportedIDs[row.SessionID] })
-		rows, err = allocateReportingUsageCosts(rows)
-		if err != nil {
-			return source, err
-		}
 		source.reportedUsage = make(map[time.Time][]activity.UsageRow)
-		for _, row := range rows {
-			at, err := parseTimestamp(row.Timestamp)
+		if !first.IsZero() {
+			var ledger reportingExportSource
+			standalone, err := db.reportingStandaloneUsageCandidatesFrom(ctx, tx, activity.Query{RangeStart: first, RangeEnd: last.Add(24 * time.Hour)}, schemaVersion, &ledger)
 			if err != nil {
-				return source, fmt.Errorf("parsing selected reported usage timestamp: %w", err)
+				return source, err
 			}
-			day := at.UTC().Truncate(24 * time.Hour)
-			source.reportedUsage[day] = append(source.reportedUsage[day], row)
+			rows = append(rows, standalone...)
+		}
+		for _, id := range SortedKeys(reportedIDs) {
+			span, ok := spans[id]
+			if !ok {
+				continue
+			}
+			end := span[1].Add(24 * time.Hour)
+			selected, err := finalizeReportingUsage(activity.Query{RangeStart: span[0], RangeEnd: end, EffectiveEnd: end}, slices.Clone(rows), nil)
+			if err != nil {
+				return source, err
+			}
+			selected = slices.DeleteFunc(selected, func(row activity.UsageRow) bool { return row.SessionID != id })
+			selected, err = allocateReportingUsageCosts(selected)
+			if err != nil {
+				return source, err
+			}
+			for _, row := range selected {
+				at, err := parseTimestamp(row.Timestamp)
+				if err != nil {
+					return source, fmt.Errorf("parsing selected reported usage timestamp: %w", err)
+				}
+				day := at.UTC().Truncate(24 * time.Hour)
+				source.reportedUsage[day] = append(source.reportedUsage[day], row)
+			}
 		}
 	}
 	standaloneUsage, err := db.reportingStandaloneUsageCandidatesFrom(
@@ -379,7 +401,7 @@ func (db *DB) loadReportingExportSource(
 		ActivitySessions:    len(activitySessions),
 		ActivityHistoryRows: len(events),
 		UsageSessions:       len(usageSessions),
-		PaddedUsageRows:     len(usageCandidates) + len(complete) + len(standaloneUsage),
+		PaddedUsageRows:     len(usageCandidates) + len(standaloneUsage),
 		ReplySessions:       len(source.replies),
 	}
 	return source, nil
@@ -412,10 +434,7 @@ func (src reportingExportSource) forDate(
 	usageCandidates := filterReportingRows(src.usageCandidates, func(candidate *activityReportUsageCandidate) bool {
 		return candidate.scan.ts >= lowerBound && candidate.scan.ts <= upperBound
 	})
-	reportedUsage := filterReportingRows(src.reportedUsage[date], func(row *activity.UsageRow) bool {
-		at, _ := parseTimestamp(row.Timestamp) // Validated when the source was built.
-		return at.Before(end)
-	})
+	reportedUsage := src.reportedUsage[date]
 	usageIDs := make(map[string]struct{}, len(usageCandidates))
 	for i := range usageCandidates {
 		if id := usageCandidates[i].scan.sessionID; id != "" {

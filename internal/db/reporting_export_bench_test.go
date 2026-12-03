@@ -2,12 +2,10 @@ package db
 
 import (
 	"fmt"
-	"strconv"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/money"
 )
 
 // BenchmarkExportReportingDayLongSessions measures a day export where 32
@@ -84,59 +82,5 @@ func BenchmarkExportReportingDayLargeArchive(b *testing.B) {
 		require.NoError(b, err)
 		require.Len(b, day.Hours, 24)
 		require.True(b, day.Hours[12].HasData)
-	}
-}
-
-// BenchmarkExportReportingDayReportedSession loads a long selected session and
-// nearby usage from two unrelated sessions.
-func BenchmarkExportReportingDayReportedSession(b *testing.B) {
-	d := testDB(b)
-	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
-	cost := money.MustParseDollars("40")
-	for _, id := range []string{"selected", "other-a", "other-b"} {
-		require.NoError(b, d.UpsertSession(b.Context(), Session{ID: id, Project: "project-a", Agent: "copilot", StartedAt: Ptr(start.Format(time.RFC3339))}))
-		events := make([]UsageEvent, 0, 5001)
-		for i := range 5000 {
-			day := i % 40
-			if id != "selected" {
-				day++
-			}
-			events = append(events, UsageEvent{Source: "usage-record", Model: "model-a", InputTokens: 1, OccurredAt: start.AddDate(0, 0, day).Add(time.Hour).Format(time.RFC3339), DedupKey: strconv.Itoa(i)})
-		}
-		events = append(events, UsageEvent{Source: "shutdown", Model: "copilot", Cost: &cost, CostStatus: "exact", CostSource: CopilotReportedCostSource, OccurredAt: start.AddDate(0, 0, 41).Format(time.RFC3339), DedupKey: "total"})
-		require.NoError(b, d.ReplaceSessionUsageEvents(b.Context(), id, events))
-	}
-	options := ReportingExportOptions{Date: start, Now: start.AddDate(0, 0, 42)}
-	b.ReportAllocs()
-	for b.Loop() {
-		_, err := d.ExportReportingDay(b.Context(), options)
-		require.NoError(b, err)
-	}
-}
-
-func BenchmarkReportingDigestReportedSessions(b *testing.B) {
-	d := testDB(b)
-	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
-	cost := money.MustParseDollars("40")
-	for i := range 5 {
-		id := fmt.Sprintf("session-%d", i)
-		require.NoError(b, d.UpsertSession(b.Context(), Session{ID: id, Project: "project-a", Agent: "copilot", StartedAt: Ptr(start.Format(time.RFC3339))}))
-		events := make([]UsageEvent, 0, 501)
-		for j := range 500 {
-			events = append(events, UsageEvent{Source: "usage-record", Model: "model-a", InputTokens: 10, OccurredAt: start.AddDate(0, 0, j%14).Add(time.Hour).Format(time.RFC3339), DedupKey: strconv.Itoa(j)})
-		}
-		events = append(events, UsageEvent{Source: "shutdown", Model: "copilot", Cost: &cost, CostStatus: "exact", CostSource: CopilotReportedCostSource, OccurredAt: start.AddDate(0, 0, 13).Add(2 * time.Hour).Format(time.RFC3339), DedupKey: "total"})
-		require.NoError(b, d.ReplaceSessionUsageEvents(b.Context(), id, events))
-	}
-	for _, count := range []int{1, 14} {
-		b.Run(fmt.Sprintf("days-%d", count), func(b *testing.B) {
-			opts := ReportingDigestExportOptions{From: start, To: start.AddDate(0, 0, count-1), Now: start.AddDate(0, 0, 15)}
-			b.ReportAllocs()
-			for b.Loop() {
-				days, err := d.ExportReportingDigest(b.Context(), opts)
-				require.NoError(b, err)
-				require.Len(b, days, count)
-			}
-		})
 	}
 }

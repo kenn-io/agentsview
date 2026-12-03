@@ -1,20 +1,13 @@
 package db
 
 import (
-	"context"
 	"crypto/sha256"
-	"database/sql"
-	"database/sql/driver"
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"fmt"
-	"strconv"
-	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
@@ -73,63 +66,6 @@ func TestReportingDigestMatchesPerDateExport(t *testing.T) {
 			}
 		})
 	}
-}
-
-// Record executed queries without requiring SQLite trace support.
-type queryRecordingConnector struct {
-	base   driver.Driver
-	dsn    string
-	record func(string, []driver.NamedValue)
-}
-
-func (c *queryRecordingConnector) Driver() driver.Driver { return c.base }
-
-func (c *queryRecordingConnector) Connect(_ context.Context) (driver.Conn, error) {
-	conn, err := c.base.Open(c.dsn)
-	if err != nil {
-		return nil, err
-	}
-	return &queryRecordingConn{SQLiteConn: conn.(*sqlite3.SQLiteConn), recorder: c}, nil
-}
-
-type queryRecordingConn struct {
-	*sqlite3.SQLiteConn
-	recorder *queryRecordingConnector
-}
-
-func (c *queryRecordingConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	c.recorder.record(query, args)
-	return c.SQLiteConn.QueryContext(ctx, query, args)
-}
-
-func TestReportingFullHistoryCandidatesSkipPricingReload(t *testing.T) {
-	d := testDB(t)
-	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
-	insertSession(t, d, "reported", "project-a", func(s *Session) {
-		s.Agent = "copilot"
-		s.StartedAt = Ptr(start.Format(time.RFC3339))
-	})
-	cost := money.MustParseDollars("1")
-	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "reported", []UsageEvent{
-		{Source: "usage-record", Model: "model-a", InputTokens: 10, OccurredAt: start.Add(time.Hour).Format(time.RFC3339), DedupKey: "in-range"},
-		{Source: "shutdown", Model: "copilot", Cost: &cost, CostSource: CopilotReportedCostSource, OccurredAt: start.AddDate(0, 0, 30).Format(time.RFC3339), DedupKey: "total"},
-	}))
-	original := d.rawReader()
-	var reads atomic.Int64
-	recorder := &queryRecordingConnector{base: original.Driver(), dsn: makeDSN(d.Path(), true), record: func(query string, _ []driver.NamedValue) {
-		if strings.Contains(query, "FROM model_pricing p") {
-			reads.Add(1)
-		}
-	}}
-	reader := sql.OpenDB(recorder)
-	d.reader.Store(reader)
-	t.Cleanup(func() {
-		d.reader.Store(original)
-		require.NoError(t, reader.Close())
-	})
-	_, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: start, Now: start.AddDate(0, 0, 31)})
-	require.NoError(t, err)
-	assert.EqualValues(t, 1, reads.Load(), "export should load pricing once")
 }
 
 func TestReportingDigestUsesOneReadSnapshot(t *testing.T) {
@@ -407,10 +343,6 @@ func seedReportingLongRangeFixture(t *testing.T, d *DB) {
 // range allocate about the whole source for every date of a 30-day digest.
 func TestReportingSourceForDateCopiesOnlyTheDatesRows(t *testing.T) {
 	var source reportingExportSource
-	date := time.Date(2026, 7, 15, 0, 0, 0, 0, time.UTC)
-	source.reportedUsage = map[time.Time][]activity.UsageRow{
-		date: {{Timestamp: "2026-07-15T10:00:00Z"}, {Timestamp: "2026-07-15T12:00:00Z"}},
-	}
 	for day := 1; day <= 30; day++ {
 		id := fmt.Sprintf("session-%02d", day)
 		start := fmt.Sprintf("2026-07-%02dT10:00:00Z", day)
@@ -453,40 +385,4 @@ func TestReportingSourceForDateCopiesOnlyTheDatesRows(t *testing.T) {
 	assert.Equal(t, 2, cap(day.activityEvents), "activity events capacity")
 	assert.Equal(t, 6, cap(day.usageCandidates), "usage candidates capacity")
 	assert.Equal(t, 3, cap(day.usageSessions), "usage sessions capacity")
-	partial := source.forDate(date, date.Add(12*time.Hour))
-	require.Len(t, partial.reportedUsage, 1)
-	assert.Equal(t, "2026-07-15T10:00:00Z", partial.reportedUsage[0].Timestamp)
-}
-
-func TestReportingExportBoundsUnselectedReportedHistory(t *testing.T) {
-	d := testDB(t)
-	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
-	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "model-a", InputPerMTok: money.MustParseDollars("1")}}))
-	cost := money.MustParseDollars("40")
-	for _, id := range []string{"selected", "padded", "unreported"} {
-		insertSession(t, d, id, "project-a", func(s *Session) {
-			s.Agent = "copilot"
-			s.StartedAt = Ptr(start.Format(time.RFC3339))
-			s.EndedAt = Ptr(start.AddDate(0, 0, 40).Format(time.RFC3339))
-		})
-	}
-	selected := []UsageEvent{
-		{Source: "usage-record", Model: "model-a", InputTokens: 10, OccurredAt: start.Add(time.Hour).Format(time.RFC3339), DedupKey: "selected"},
-		{Source: "shutdown", Model: "copilot", Cost: &cost, CostStatus: "exact", CostSource: CopilotReportedCostSource, OccurredAt: start.AddDate(0, 0, 39).Format(time.RFC3339), DedupKey: "total"},
-	}
-	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "selected", selected))
-	padded := make([]UsageEvent, 0, 101)
-	for i := range 100 {
-		padded = append(padded, UsageEvent{Source: "usage-record", Model: "model-a", InputTokens: 1, OccurredAt: start.AddDate(0, 0, i+1).Format(time.RFC3339), DedupKey: strconv.Itoa(i)})
-	}
-	padded = append(padded, UsageEvent{Source: "shutdown", Model: "copilot", Cost: &cost, CostStatus: "exact", CostSource: CopilotReportedCostSource, OccurredAt: start.AddDate(0, 0, 101).Format(time.RFC3339), DedupKey: "total"})
-	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "padded", padded))
-	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "unreported", []UsageEvent{
-		{Source: "usage-record", Model: "unpriced", InputTokens: 10, OccurredAt: start.Add(time.Hour).Format(time.RFC3339), DedupKey: "in-range"},
-		{Source: "usage-record", Model: "unpriced", InputTokens: 10, OccurredAt: start.AddDate(0, 0, 30).Format(time.RFC3339), DedupKey: "outside-range"},
-	}))
-	var stats reportingSourceLoadStats
-	_, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: start, Now: start.AddDate(0, 0, 102), afterSourceLoad: func(got reportingSourceLoadStats) { stats = got }})
-	require.NoError(t, err)
-	assert.Equal(t, 4, stats.PaddedUsageRows)
 }

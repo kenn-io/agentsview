@@ -561,8 +561,8 @@ authoritative session-cost allocation run before rows split into hours. For a
 Copilot session with a reported total, allocation covers the whole session,
 including usage on other days. A newly reported total changes the digests of
 earlier affected days.
-All dates in one `digest` call share that read transaction, while each date
-selects its own usage.
+All dates in one `digest` call share that read transaction. Each session with a
+reported total selects duplicates across its own full history.
 
 Before generic deduplication, usage picks the snapshot with the most output
 tokens for each Claude message or request identity, keeps the earliest session
