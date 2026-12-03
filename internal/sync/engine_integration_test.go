@@ -18871,3 +18871,30 @@ func TestImageTextSurvivesFullResync(t *testing.T) {
 		})
 	}
 }
+
+func TestIncrementalAppendChargesAppendedBytes(t *testing.T) {
+	env := setupTestEnv(t)
+	sync.SetParseRetentionCapacity(env.engine, 1<<20)
+	initial := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON(strings.Repeat("x", 300<<10), tsZero))
+	path := env.writeClaudeSession(t, "proj", "retention.jsonl", initial)
+	env.engine.SyncAll(t.Context(), nil)
+	release, err := sync.HoldParseRetention(t.Context(), env.engine, 1)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	appendClaudeSplitLines(t, path, testjsonl.ClaudeUserJSON("new message", tsZeroS5))
+	t.Cleanup(func() { cancel(); release(); <-done })
+	go func() { done <- env.engine.SyncPathsContext(ctx, []string{path}) }()
+	select {
+	case err := <-done:
+		done <- err
+		require.NoError(t, err)
+	case <-sync.ParseRetentionPressure(env.engine):
+		require.FailNow(t, "append waited on the retention budget behind another lease")
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "append did not finish")
+	}
+	msgs := fetchMessages(t, env.db, "retention")
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "new message", msgs[1].Content)
+}

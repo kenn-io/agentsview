@@ -8,6 +8,7 @@ import (
 	"strings"
 	gosync "sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -606,4 +607,55 @@ func TestClaudeIncrementalSplitPropagatesReParseFailure(t *testing.T) {
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "Hello", msgs[1].Content,
 		"a failed re-parse must not advance the stored run")
+}
+
+func TestClaudeSplitSuffixChargesSpanAndReleasesAppendLease(t *testing.T) {
+	counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
+	env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
+	sync.SetParseRetentionCapacity(env.engine, 1<<20)
+	shape := claudeSplitShapes["cumulative_text"]
+	lines := append([]string(nil), shape.lines...)
+	lines[2] = strings.ReplaceAll(lines[2], "Hello", strings.Repeat("x", 300<<10))
+	path := filepath.Join(dir, "proj", "split.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines[:3], "\n")+"\n"), 0o644))
+	env.engine.SyncAll(t.Context(), nil)
+	counter.full.Store(0)
+	release, err := sync.HoldParseRetention(t.Context(), env.engine, 1)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	appendClaudeSplitLines(t, path, lines[3])
+	t.Cleanup(func() { cancel(); release(); <-done })
+	go func() { done <- env.engine.SyncPathsContext(ctx, []string{path}) }()
+	select {
+	case <-sync.ParseRetentionPressure(env.engine):
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "suffix did not wait for the retention budget")
+	}
+	assert.Equal(t, int64(2), sync.ParseRetentionAcquired(env.engine))
+	select {
+	case err := <-done:
+		done <- err
+		require.FailNow(t, "suffix returned while the budget was held")
+	default:
+	}
+	release()
+	select {
+	case err := <-done:
+		done <- err
+		require.NoError(t, err)
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "suffix did not finish after the budget was released")
+	}
+	assert.Zero(t, counter.full.Load())
+	assert.Equal(t, int64(3), sync.ParseRetentionAcquired(env.engine))
+	msgs := fetchMessages(t, env.db, "split")
+	require.Len(t, msgs, 2)
+	assert.Contains(t, msgs[1].Content, "Hello world")
+	cancelled, cancelNow := context.WithCancel(t.Context())
+	cancelNow()
+	releaseAll, err := sync.HoldParseRetention(cancelled, env.engine, -1)
+	require.NoError(t, err)
+	releaseAll()
 }

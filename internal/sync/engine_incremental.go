@@ -483,7 +483,7 @@ func (e *Engine) tryIncrementalJSONL(
 	// retention lease that bounds the parsed payload. It is attached to the
 	// incremental results below and released on every decline (fall-through to
 	// a full parse re-acquires at the provider parse seam) or skip return.
-	sourceBytes := e.parseRetentionSourceBytes(file)
+	sourceBytes := currentSize - inc.FileSize
 	lease, leaseErr := e.retentionBudget().acquire(
 		ctx, sourceBytes,
 	)
@@ -743,15 +743,20 @@ func (e *Engine) tryIncrementalJSONL(
 			)
 			var update *incrementalUpdate
 			if verdict == parser.ClaudeSplitFound {
+				messageID := first.ClaudeMessageID
+				newMsgs, links, toolCallUpdates, messageUsageUpdates = nil, nil, nil, nil
+				// The suffix can need the whole budget, so release the append
+				// before acquiring its replacement to avoid waiting on itself.
+				lease.Release()
 				var err error
-				update, err = e.tryClaudeSplitSuffixUpdate(
-					ctx, file, inc, first.ClaudeMessageID, runStart,
+				update, lease, err = e.tryClaudeSplitSuffixUpdate(
+					ctx, file, inc, messageID, runStart,
 					newOffset, incMtime, incHash, parseFn,
 				)
 				if err != nil {
-					lease.Release()
 					return processResult{err: err}, true
 				}
+				sourceBytes = newOffset - runStart
 			}
 			switch {
 			case update != nil:
@@ -861,16 +866,16 @@ func (e *Engine) tryClaudeSplitSuffixUpdate(
 	incMtime int64,
 	incHash string,
 	parseFn incrementalParseFunc,
-) (*incrementalUpdate, error) {
+) (*incrementalUpdate, *parseRetentionLease, error) {
 	// The ranged write recounts the session from stored rows. Usage-only
 	// storage drops most user rows while message counts still follow the
 	// source transcript, so those archives keep the full parse.
 	if e.db.ArchiveContent().UsageOnly() {
-		return nil, nil
+		return nil, nil, nil
 	}
 	runOrdinal, ok := e.db.LastClaudeAssistantOrdinal(ctx, inc.ID)
 	if !ok {
-		return nil, nil
+		return nil, nil, nil
 	}
 	// Timestamp ordering can place a hook after this assistant even
 	// when its source bytes precede the run. Replacing the stored suffix
@@ -886,15 +891,25 @@ func (e *Engine) tryClaudeSplitSuffixUpdate(
 			inc.ID, runOrdinal+1, inc.NextOrdinal,
 		).Scan(&hasHook)
 		if err != nil {
-			return nil, fmt.Errorf("read trailing Claude hook rows: %w", err)
+			return nil, nil, fmt.Errorf("read trailing Claude hook rows: %w", err)
 		}
 		if hasHook {
-			return nil, nil
+			return nil, nil, nil
 		}
 	}
 	scanInc := *inc
 	scanInc.FileSize = runStart
 	scanInc.NextOrdinal = runOrdinal
+	lease, err := e.retentionBudget().acquire(ctx, newOffset-runStart)
+	if err != nil {
+		return nil, nil, err
+	}
+	keepLease := false
+	defer func() {
+		if !keepLease {
+			lease.Release()
+		}
+	}()
 	suffix, links, toolCallUpdates, messageUsageUpdates, endedAt, consumed,
 		terminationStatus, _, err := parseFn(file.Path, &scanInc)
 	if err != nil {
@@ -906,9 +921,9 @@ func (e *Engine) tryClaudeSplitSuffixUpdate(
 		// database failure and propagates.
 		if parser.IsIncrementalFullParseFallback(err) ||
 			errors.Is(err, parser.ErrDAGDetected) {
-			return nil, nil
+			return nil, nil, nil
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	// The re-parse must reproduce the stored commit boundary exactly and
 	// place the merged run on its existing ordinal. Anything else means
@@ -920,11 +935,12 @@ func (e *Engine) tryClaudeSplitSuffixUpdate(
 		suffix[0].Ordinal != runOrdinal ||
 		suffix[0].ClaudeMessageID != messageID ||
 		len(toolCallUpdates) > 0 || len(messageUsageUpdates) > 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if inc.FirstMessage == "" && chunkHasRealUserPrompt(suffix) {
-		return nil, nil
+		return nil, nil, nil
 	}
+	keepLease = true
 	return &incrementalUpdate{
 		agent:              file.Agent,
 		sessionID:          inc.ID,
@@ -944,5 +960,5 @@ func (e *Engine) tryClaudeSplitSuffixUpdate(
 		lastEntryUUID:      lastParsedSourceUUID(inc.LastEntryUUID, suffix),
 		suffixReplace:      true,
 		replaceFromOrdinal: runOrdinal,
-	}, nil
+	}, lease, nil
 }

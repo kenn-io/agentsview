@@ -1,5 +1,7 @@
 package sync
 
+import "context"
+
 // CodexExecMigrationKey exposes the pg_sync_state key used to
 // gate the one-time codex_exec skip cache migration so tests
 // can reset it between engine instantiations.
@@ -17,3 +19,23 @@ func SetParseAdmissionObserver(e *Engine, fn func(yielded, retained int)) {
 func SetChangedPathListedHook(e *Engine, fn func(path string)) {
 	e.changedPathListedHook = fn
 }
+
+// SetParseRetentionCapacity sets the admission budget before sync starts.
+func SetParseRetentionCapacity(e *Engine, n int64) {
+	e.parseRetentionBudget = newParseRetentionBudget(n)
+}
+
+// HoldParseRetention holds a parse admission lease for integration tests.
+func HoldParseRetention(ctx context.Context, e *Engine, n int64) (func(), error) {
+	lease, err := e.retentionBudget().acquire(ctx, n)
+	if err != nil {
+		return nil, err
+	}
+	return lease.Release, nil
+}
+
+// ParseRetentionPressure reports a waiting admission.
+func ParseRetentionPressure(e *Engine) <-chan struct{} { return e.retentionBudget().pressureSignal() }
+
+// ParseRetentionAcquired reports the number of successful admissions.
+func ParseRetentionAcquired(e *Engine) int64 { return e.retentionBudget().acquired.Load() }
