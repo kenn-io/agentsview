@@ -385,8 +385,8 @@ func TestCaptureLaunchParentKeepsEditDuringRetries(t *testing.T) {
 				_, err = os.Stat(service.PendingLauncherPath(dataDir, childSessionID))
 				require.ErrorIs(t, err, os.ErrNotExist)
 				link, err := database.GetSessionExternalParent(t.Context(), childSessionID)
-				switch {
-				case tc.want == "":
+				switch tc.want {
+				case "":
 					require.ErrorIs(t, err, sql.ErrNoRows)
 				default:
 					require.NoError(t, err)
