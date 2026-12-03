@@ -1755,7 +1755,6 @@ func missingParentReconciliationFixture(t *testing.T, agent parser.AgentType) (*
 	})
 	t.Cleanup(engine.Close)
 	return database, root, sources, deferredPath, provider, engine
-
 }
 
 func TestIssue1476MissingParentForkDoesNotStarveLaterPages(t *testing.T) {

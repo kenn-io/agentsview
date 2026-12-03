@@ -6942,7 +6942,7 @@ func (e *Engine) syncAllLocked(
 		recovered, _, _, err := e.reconcileScopedWatchRootsLocked(ctx, parser.AgentType(source.Agent), e.ReconciliationRootsForAgent(source.Agent), false, false, nil)
 		mergeReconciliationSyncStats(&stats, recovered)
 		stats.providerFailures += recovered.providerFailures
-		if incomplete, ok := err.(*incompleteReconciliationError); err != nil && recovered.Failed == 0 && (!ok || !incomplete.deferOnly) {
+		if incomplete, ok := errors.AsType[*incompleteReconciliationError](err); err != nil && recovered.Failed == 0 && (!ok || err != error(incomplete) || !incomplete.deferOnly) { //nolint:errorlint // Only a direct deferred error is retryable here.
 			stats.RecordFailed()
 		}
 	}
