@@ -16,6 +16,18 @@ func isAntigravitySummariesEventPath(agent parser.AgentType, path string) bool {
 		strings.TrimSuffix(filepath.Base(path), "-wal") == parser.AntigravitySummariesDBName
 }
 
+func isAntigravityCLIAnnotationEventPath(agent parser.AgentType, roots []string, path string) bool {
+	if agent != parser.AgentAntigravityCLI {
+		return false
+	}
+	for _, root := range roots {
+		if _, ok := parser.AntigravityAnnotationTitleStore(agent, root, path); ok {
+			return true
+		}
+	}
+	return false
+}
+
 // classifyAntigravitySummariesPath maps a conversation_summaries.db (or -wal)
 // change to only the stored sessions under that store whose non-title summary
 // fingerprint digest (workspace or parent) no longer matches. Title-only edits
@@ -197,7 +209,7 @@ func (e *Engine) SnapshotAntigravityTitleStates() map[string]parser.SQLiteContai
 	for _, agent := range []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI} {
 		for _, root := range antigravityTitleRoots(agent, e.sources().agentDirs[agent]) {
 			path := filepath.Join(root, parser.AntigravitySummariesDBName)
-			if applied, ok := e.appliedNativeTitles[path]; ok {
+			if applied, ok := e.appliedNativeTitles[path]; ok && applied.primaryExists {
 				states[path] = applied.state
 			}
 		}
@@ -218,7 +230,12 @@ func (e *Engine) InjectAntigravityTitleStates(states map[string]parser.SQLiteCon
 			path := filepath.Join(root, parser.AntigravitySummariesDBName)
 			delete(e.appliedNativeTitles, path)
 			if state, ok := states[path]; ok {
-				e.appliedNativeTitles[path] = appliedNativeTitleStore{state: state, readAt: now}
+				e.appliedNativeTitles[path] = appliedNativeTitleStore{
+					state:         state,
+					primaryExists: true,
+					annState:      parser.StatAntigravityAnnotationsState(root),
+					readAt:        now,
+				}
 			}
 		}
 	}

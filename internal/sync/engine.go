@@ -2205,6 +2205,10 @@ func (e *Engine) classifyProviderChangedPathWithSummaryFailures(
 			}
 			continue
 		}
+		if isAntigravityCLIAnnotationEventPath(agentType, roots, path) {
+			// Antigravity CLI annotations carry only titles, reconciled in syncChangedPathsLocked.
+			continue
+		}
 		// Capture the shared container's state before any watermark-only
 		// listing below: the provider-side freshness merge may trust the
 		// caller's stored authority only while the container provably has

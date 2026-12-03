@@ -143,6 +143,10 @@ func (e *Engine) planOneChangedPath(
 			}
 			continue
 		}
+		if isAntigravityCLIAnnotationEventPath(agent, roots, path) {
+			// Antigravity CLI annotations carry only titles, reconciled after the plan runs.
+			continue
+		}
 		matchingWatchRoots := matchingChangedPathRoots(path, watchRoots)
 		if len(matchingWatchRoots) == 0 {
 			matchingWatchRoots = matchingChangedPathRoots(path, roots)

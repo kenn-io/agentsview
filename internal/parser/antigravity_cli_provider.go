@@ -214,6 +214,7 @@ var antigravityCLIContainerSpec = InstanceContainerSpec{
 	DirectMarkers: []string{"conversations", "implicit"},
 	AppDataDirs:   []string{"antigravity-acp", "antigravity-cli"},
 	SessionRootEntries: []string{
+		"annotations",
 		"conversations",
 		"implicit",
 		"brain",
@@ -502,13 +503,19 @@ func (s antigravityCLISourceSet) findSourceFile(root, id string) string {
 }
 
 func (s antigravityCLISourceSet) WatchPlan(context.Context) (WatchPlan, error) {
-	roots := make([]WatchRoot, 0, len(s.roots)*5)
+	roots := make([]WatchRoot, 0, len(s.roots)*6)
 	for _, root := range s.roots {
 		if antigravityCLIContainerSpec.IsContainer(root) {
 			roots = append(roots, antigravityCLIContainerWatchRoot(root))
 			continue
 		}
 		roots = append(roots,
+			WatchRoot{
+				Path:         filepath.Join(root, "annotations"),
+				Recursive:    false,
+				IncludeGlobs: []string{"*.pbtxt"},
+				DebounceKey:  string(AgentAntigravityCLI) + ":annotations:" + root,
+			},
 			// brain/<id>/*.md and the plaintext transcript at
 			// brain/<id>/.system_generated/logs/transcript.jsonl are parsed.
 			WatchRoot{
@@ -575,6 +582,7 @@ func antigravityCLIContainerWatchRoot(root string) WatchRoot {
 		ExtraDirectories: []string{
 			// Single-profile (<root>/antigravity-{acp,cli}/...) and
 			// direct-instance (<root>/<instance>/...) containers:
+			"*/annotations",
 			"*/conversations",
 			"*/implicit",
 			"*/cache",
@@ -582,12 +590,14 @@ func antigravityCLIContainerWatchRoot(root string) WatchRoot {
 			"*/" + brainLogsSuffix,
 			// Nested-instance (<root>/<instance>/antigravity-{acp,cli}/...) containers:
 			"*/antigravity-acp",
+			"*/antigravity-acp/annotations",
 			"*/antigravity-acp/conversations",
 			"*/antigravity-acp/implicit",
 			"*/antigravity-acp/cache",
 			"*/antigravity-acp/brain/*",
 			"*/antigravity-acp/" + brainLogsSuffix,
 			"*/antigravity-cli",
+			"*/antigravity-cli/annotations",
 			"*/antigravity-cli/conversations",
 			"*/antigravity-cli/implicit",
 			"*/antigravity-cli/cache",
@@ -598,6 +608,7 @@ func antigravityCLIContainerWatchRoot(root string) WatchRoot {
 			"*.db",
 			"*.db-wal",
 			"*.pb",
+			"*.pbtxt",
 			"*.trajectory.json",
 			"*.md",
 			"*.md.metadata.json",
@@ -1007,7 +1018,7 @@ func antigravityCLISessionIDForPath(root, path string) (string, bool) {
 
 func antigravityCLIWatchRootMatches(root, watchRoot string) bool {
 	watchRoot = filepath.Clean(watchRoot)
-	for _, subdir := range []string{"brain", "cache", "conversations", "implicit"} {
+	for _, subdir := range []string{"annotations", "brain", "cache", "conversations", "implicit"} {
 		if samePath(watchRoot, filepath.Join(root, subdir)) {
 			return true
 		}

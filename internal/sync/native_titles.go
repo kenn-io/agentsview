@@ -14,8 +14,13 @@ import (
 )
 
 type appliedNativeTitleStore struct {
-	state  parser.SQLiteContainerState
-	readAt time.Time
+	state         parser.SQLiteContainerState
+	primaryExists bool
+	annState      parser.AntigravityAnnotationsState
+	t3State       parser.SQLiteContainerState
+	t3Exists      bool
+	t3ReadAt      time.Time
+	readAt        time.Time
 }
 
 type nativeTitleRetryContextKey struct{}
@@ -25,8 +30,10 @@ type nativeTitleSource struct {
 	expandRoots         func(string) ([]string, error)
 	storePath           func(string) (string, bool)
 	ownsStore           func(configuredRoot, store string) bool
-	read                func(context.Context, string) (map[string]string, parser.SQLiteContainerState, error)
+	read                func(context.Context, string) (map[string]string, parser.SQLiteContainerState, error, error)
 	sessionRoot         func(string) (string, bool)
+	t3StatePath         func(string) (string, bool)
+	hasAnnotations      bool
 	blankClears         bool
 	ignoreFramelessWAL  bool
 	outsideWatchedRoots bool
@@ -38,8 +45,11 @@ var nativeTitleSources = []nativeTitleSource{
 		storePath: func(root string) (string, bool) {
 			return filepath.Join(root, parser.AntigravitySummariesDBName), true
 		},
-		read:                parser.AntigravityStoreTitles,
+		read: func(ctx context.Context, path string) (map[string]string, parser.SQLiteContainerState, error, error) {
+			return parser.AntigravityResolvedTitles(ctx, parser.AgentAntigravity, path)
+		},
 		sessionRoot:         parser.AntigravitySessionRoot,
+		hasAnnotations:      true,
 		blankClears:         true,
 		ignoreFramelessWAL:  true,
 		outsideWatchedRoots: false,
@@ -50,17 +60,24 @@ var nativeTitleSources = []nativeTitleSource{
 		storePath: func(root string) (string, bool) {
 			return filepath.Join(root, parser.AntigravitySummariesDBName), true
 		},
-		ownsStore:           parser.AntigravityCLITitleStoreOwner,
-		read:                parser.AntigravityStoreTitles,
+		ownsStore: parser.AntigravityCLITitleStoreOwner,
+		read: func(ctx context.Context, path string) (map[string]string, parser.SQLiteContainerState, error, error) {
+			return parser.AntigravityResolvedTitles(ctx, parser.AgentAntigravityCLI, path)
+		},
 		sessionRoot:         parser.AntigravityCLISessionRoot,
+		t3StatePath:         parser.T3CodeStateDBForAntigravityCLIRoot,
+		hasAnnotations:      true,
 		blankClears:         true,
 		ignoreFramelessWAL:  true,
 		outsideWatchedRoots: false,
 	},
 	{
-		agent:               parser.AgentQoder,
-		storePath:           parser.QoderTitleDatabase,
-		read:                parser.QoderStoreTitles,
+		agent:     parser.AgentQoder,
+		storePath: parser.QoderTitleDatabase,
+		read: func(ctx context.Context, path string) (map[string]string, parser.SQLiteContainerState, error, error) {
+			titles, state, err := parser.QoderStoreTitles(ctx, path)
+			return titles, state, nil, err
+		},
 		sessionRoot:         parser.QoderSessionRoot,
 		blankClears:         false,
 		outsideWatchedRoots: true,
@@ -102,13 +119,34 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 				}
 				seen[store] = true
 				state, exists := parser.StatSQLiteContainerState(store)
+				var annState parser.AntigravityAnnotationsState
+				if source.hasAnnotations {
+					annState = parser.StatAntigravityAnnotationsState(root)
+				}
+				var t3Path string
+				var t3State parser.SQLiteContainerState
+				var t3Exists bool
+				if source.t3StatePath != nil {
+					if p, ok := source.t3StatePath(root); ok {
+						t3Path = p
+						t3State, t3Exists = parser.StatSQLiteContainerState(p)
+					}
+				}
 				now := time.Now()
-				if prior, ok := e.appliedNativeTitles[store]; ok && exists && prior.state == state && now.Sub(prior.readAt) < parser.SQLiteContainerDigestVerifyInterval {
-					continue
+				if prior, ok := e.appliedNativeTitles[store]; ok {
+					primaryOK := (exists && prior.primaryExists && prior.state == state && now.Sub(prior.readAt) < parser.SQLiteContainerDigestVerifyInterval) ||
+						(!exists && !prior.primaryExists && (annState.Exists || t3Exists) && now.Sub(prior.readAt) < parser.SQLiteContainerDigestVerifyInterval)
+					annOK := !source.hasAnnotations || prior.annState == annState
+					t3OK := t3Path == "" ||
+						(!t3Exists && !prior.t3Exists) ||
+						(t3Exists && prior.t3Exists && (prior.t3State == t3State || now.Sub(prior.t3ReadAt) < parser.T3CodeTitleCacheMinRefreshInterval))
+					if primaryOK && annOK && t3OK {
+						continue
+					}
 				}
 				delete(e.appliedNativeTitles, store)
 				parser.InvalidateSQLiteTitles(store)
-				titles, state, err := source.read(ctx, store)
+				titles, state, fallbackErr, err := source.read(ctx, store)
 				if err == nil {
 					var n int
 					n, err = e.applyNativeStoreTitles(ctx, source, root, titles)
@@ -128,8 +166,21 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 					log.Printf("%s titles %s: %v", source.agent, store, err)
 					continue
 				}
-				if state != (parser.SQLiteContainerState{}) {
-					e.appliedNativeTitles[store] = appliedNativeTitleStore{state: state, readAt: now}
+				if fallbackErr != nil {
+					log.Printf("%s fallback titles %s: %v", source.agent, store, fallbackErr)
+					continue
+				}
+				primaryExists := state != (parser.SQLiteContainerState{})
+				if primaryExists || annState.Exists || t3Exists {
+					e.appliedNativeTitles[store] = appliedNativeTitleStore{
+						state:         state,
+						primaryExists: primaryExists,
+						annState:      annState,
+						t3State:       t3State,
+						t3Exists:      t3Exists,
+						t3ReadAt:      now,
+						readAt:        now,
+					}
 				}
 			}
 		}
@@ -140,6 +191,7 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 func (e *Engine) invalidateNativeTitleCache(paths []string) {
 	if paths == nil {
 		clear(e.appliedNativeTitles)
+		parser.InvalidateT3CodeTitles("")
 	}
 	for _, source := range nativeTitleSources {
 		configuredRoots := e.sources().agentDirs[source.agent]
@@ -167,6 +219,14 @@ func (e *Engine) invalidateNativeTitleCache(paths []string) {
 			}
 		}
 		for _, path := range paths {
+			if source.hasAnnotations {
+				for _, root := range configuredRoots {
+					if store, ok := parser.AntigravityAnnotationTitleStore(source.agent, root, path); ok {
+						delete(e.appliedNativeTitles, store)
+						break
+					}
+				}
+			}
 			store := strings.TrimSuffix(filepath.Clean(path), "-wal")
 			owned := false
 			if source.ownsStore != nil {
