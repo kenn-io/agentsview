@@ -1697,13 +1697,13 @@ func TestIssue1476MissingParentForkDoesNotStarveLaterPages(t *testing.T) {
 	for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentTraeX} {
 		t.Run(string(agent), func(t *testing.T) {
 			t.Parallel()
-			testIssue1476MissingParentForkDoesNotStarveLaterPages(t, agent, false)
+			testIssue1476MissingParentForkDoesNotStarveLaterPages(t, agent)
 		})
 	}
 }
 
 func testIssue1476MissingParentForkDoesNotStarveLaterPages(
-	t *testing.T, agent parser.AgentType, vanish bool,
+	t *testing.T, agent parser.AgentType,
 ) {
 	t.Helper()
 
@@ -1746,9 +1746,6 @@ func testIssue1476MissingParentForkDoesNotStarveLaterPages(
 		}},
 		sources: sources, parseOutcomes: outcomes,
 	}
-	if vanish {
-		provider.vanishPath = sources[deferredIndex-1].DisplayPath
-	}
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local",
 		ProviderFactories: []parser.ProviderFactory{manyStreamingFactory{provider}},
@@ -1758,13 +1755,7 @@ func testIssue1476MissingParentForkDoesNotStarveLaterPages(
 	})
 	t.Cleanup(engine.Close)
 
-	var err error
-	if vanish {
-		err = engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false)
-		require.True(t, provider.vanished.Load())
-	} else {
-		err = engine.ReconcileWatchRoots(t.Context(), []string{root}, false)
-	}
+	err := engine.ReconcileWatchRoots(t.Context(), []string{root}, false)
 	var retry interface{ ReconciliationRetryPaths() []string }
 	require.ErrorAs(t, err, &retry)
 	assert.Equal(t, []string{deferredPath}, retry.ReconciliationRetryPaths())
@@ -1774,9 +1765,7 @@ func testIssue1476MissingParentForkDoesNotStarveLaterPages(
 	)
 	healthySamePage, getErr := database.GetSession(t.Context(), healthySamePageID)
 	require.NoError(t, getErr)
-	if !vanish {
-		require.NotNil(t, healthySamePage, "healthy session on the deferred page must be included")
-	}
+	require.NotNil(t, healthySamePage, "healthy session on the deferred page must be included")
 	laterSessionID := strings.TrimSuffix(
 		filepath.Base(sources[len(sources)-1].DisplayPath),
 		filepath.Ext(sources[len(sources)-1].DisplayPath),
@@ -1851,7 +1840,55 @@ func (*manyStreamingProvider) Fingerprint(
 
 func TestStartupVanishedSourceWithDeferredResultReachesLaterPages(t *testing.T) {
 	t.Parallel()
-	testIssue1476MissingParentForkDoesNotStarveLaterPages(t, parser.AgentCodex, true)
+	database := openTestDB(t)
+	root := t.TempDir()
+	const agent = parser.AgentCodex
+	const deferredIndex = 8
+	sources := make([]parser.SourceRef, reconciliationPageSize+1)
+	for i := range sources {
+		path := filepath.Join(root, fmt.Sprintf("session-%03d.jsonl", i))
+		require.NoError(t, os.WriteFile(path, []byte("session"), 0o600))
+		sources[i] = parser.SourceRef{Provider: agent, Key: path, DisplayPath: path, FingerprintKey: path}
+	}
+	deferredPath := sources[deferredIndex].Key
+	provider := &manyStreamingProvider{
+		Def: parser.AgentDef{Type: agent, FileBased: true},
+		Caps: parser.Capabilities{Source: parser.SourceCapabilities{
+			StreamingDiscovery: parser.CapabilitySupported,
+			WatchSources:       parser.CapabilitySupported,
+		}},
+		sources:    sources,
+		vanishPath: sources[deferredIndex-1].DisplayPath,
+		parseOutcomes: map[string]parser.ParseOutcome{deferredPath: {
+			Results: []parser.ParseResultOutcome{{
+				Result: parser.ParseResult{Session: parser.ParsedSession{
+					ID: "forked-child", Agent: agent, Project: "project", Machine: "local",
+					ParentSessionID: "codex:missing-parent", File: parser.FileInfo{Path: deferredPath},
+				}},
+				DataVersion: parser.DataVersionNeedsRetry,
+			}}, ResultSetComplete: true,
+		}},
+	}
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local",
+		ProviderFactories: []parser.ProviderFactory{manyStreamingFactory{provider}},
+		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
+			agent: parser.ProviderMigrationProviderAuthoritative,
+		},
+	})
+	t.Cleanup(engine.Close)
+	err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false)
+	require.True(t, provider.vanished.Load())
+	var retry interface{ ReconciliationRetryPaths() []string }
+	require.ErrorAs(t, err, &retry)
+	assert.Equal(t, []string{deferredPath}, retry.ReconciliationRetryPaths())
+	var incomplete *incompleteReconciliationError
+	require.ErrorAs(t, err, &incomplete)
+	assert.Zero(t, incomplete.failures)
+	laterID := strings.TrimSuffix(filepath.Base(sources[len(sources)-1].DisplayPath), ".jsonl")
+	later, getErr := database.GetSession(t.Context(), laterID)
+	require.NoError(t, getErr)
+	require.NotNil(t, later, "cursor must advance beyond the deferred page")
 }
 
 type manyStreamingFactory struct{ provider *manyStreamingProvider }
