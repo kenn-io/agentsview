@@ -1043,7 +1043,7 @@ func TestSessionToolCallsVariants(t *testing.T) {
 	})
 }
 
-// Version 199 reparses Antigravity sources; version 200 does not reparse any provider.
+// Version 199 reparses Antigravity sources; the latest version has an empty scope.
 const scopedUpgradeFixtureVersion = 198
 
 func promoteScopedUpgradeForTest(t *testing.T, path string) {

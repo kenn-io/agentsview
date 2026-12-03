@@ -1568,7 +1568,7 @@ func TestUsageCacheFillTokenCoverageRepairIsByteEquivalent(t *testing.T) {
 	assert.Equal(t, before, dumpCachedFacts(t, cache, "repair"))
 }
 
-func TestUsageCursorFactsResumeAtRequestedHighWater(t *testing.T) {
+func TestUsageCursorFactsResumeAndReplaceClaimedConversation(t *testing.T) {
 	database := usageCandidateFixture(t)
 	event := CursorUsageEvent{
 		OccurredAt: "2026-08-11T00:00:00Z", Model: "cursor-2",
