@@ -165,7 +165,7 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 			return nil
 		}
 		if pendingCutoff.After(closedThrough) {
-			attributionErr = errors.New("saved the events, but Cursor account attribution is waiting for the clock to reach the original sync time")
+			attributionErr = errors.New("saved the events, but Cursor account attribution is waiting for the clock to reach the last sync time")
 			goto imported
 		}
 		windowEnd := end.Add(time.Millisecond)
