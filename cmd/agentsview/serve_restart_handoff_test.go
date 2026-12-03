@@ -989,26 +989,6 @@ func TestServeHandoffPortArgsWithoutKnownPort(t *testing.T) {
 	assert.Empty(t, serveHandoffPortArgs(0, nil))
 }
 
-func TestSessionExportNewerDaemonAPI(t *testing.T) {
-	for _, noSync := range []bool{false, true} {
-		t.Run(strconv.FormatBool(noSync), func(t *testing.T) {
-			_, dataDir := isolateServeTestHome(t)
-			source := filepath.Join(t.TempDir(), "session.jsonl")
-			require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
-			seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
-			host, port := testPingServer(t)
-			writeRuntimeRecordFixture(t, dataDir, daemonRuntimeRecord(host, port, withRuntimeAPIVersion(daemonAPIVersion+1), withRuntimeNoSync(noSync)))
-			var stdout, stderr bytes.Buffer
-			err := executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr)
-			require.NoError(t, err)
-			assert.Contains(t, stdout.String(), "example")
-			assert.Contains(t, stderr.String(), "cannot determine whether the daemon is collecting new sessions")
-			assert.Contains(t, stderr.String(), "upgrade AgentsView")
-			assert.NotContains(t, stderr.String(), apiclient.NotCollectingWarning)
-		})
-	}
-}
-
 func TestSessionExportCollectionOffStartupFallback(t *testing.T) {
 	for _, newer := range []bool{false, true} {
 		for _, noSync := range []bool{false, true} {
@@ -1050,13 +1030,16 @@ func TestSessionExportCollectionOffStartupFallback(t *testing.T) {
 
 func TestSessionExportUsesRuntimeWithoutNetworkProbe(t *testing.T) {
 	for _, tc := range []struct {
-		name                             string
-		noSync, readOnly, newer, warning bool
+		name                    string
+		noSync, readOnly, newer bool
+		warning                 string
 	}{
-		{"collection off", true, false, false, true},
-		{"collecting", false, false, false, false},
-		{"read only", true, true, false, false},
-		{"newer read only", true, true, true, false},
+		{"collection off", true, false, false, apiclient.NotCollectingWarning},
+		{"collecting", false, false, false, ""},
+		{"read only", true, true, false, ""},
+		{"newer read only", true, true, true, ""},
+		{"newer collecting", false, false, true, "cannot determine whether the daemon is collecting new sessions; upgrade AgentsView to check"},
+		{"newer collection off", true, false, true, "cannot determine whether the daemon is collecting new sessions; upgrade AgentsView to check"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, dataDir := isolateServeTestHome(t)
@@ -1080,8 +1063,8 @@ func TestSessionExportUsesRuntimeWithoutNetworkProbe(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr))
 			assert.Contains(t, stdout.String(), "example")
-			if tc.warning {
-				assert.Contains(t, stderr.String(), apiclient.NotCollectingWarning)
+			if tc.warning != "" {
+				assert.Equal(t, "Warning: "+tc.warning+"\n", stderr.String())
 			} else {
 				assert.Empty(t, stderr.String())
 			}

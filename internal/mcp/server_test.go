@@ -669,11 +669,19 @@ func TestRecentEditsWarnsWhenCollectionOff(t *testing.T) {
 
 func TestCollectingMCPKeepsFullMessage(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
-	body := strings.Repeat("x", 11750)
-	dbtest.SeedSessionWithMessages(t, d, "codex:budget", "project", []db.Message{dbtest.UserMsg("codex:budget", 0, body)}, dbtest.WithMessageCounts(1, 1))
+	dbtest.SeedSessionWithMessages(t, d, "codex:budget", "project", []db.Message{dbtest.UserMsg("codex:budget", 0, "x")}, dbtest.WithMessageCounts(1, 1))
 	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: service.NewDirectBackend(d, nil)}))
 	defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
 	result, err := ct.CallTool(t.Context(), callParams(ToolGetMessages, map[string]any{"session_id": "codex:budget", "max_chars_per_message": 20000}))
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	baseline := decodeStructured[getMessagesOut](t, result)
+	require.Len(t, baseline.Messages, 1)
+	baseline.Messages[0].Content = ""
+	warningBytes := len(apiclient.FormatArchiveWarning(apiclient.NotCollectingWarning))
+	body := strings.Repeat("x", responseBudgetBytes-responseSize(baseline)-warningBytes/2)
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "codex:budget", []db.Message{dbtest.UserMsg("codex:budget", 0, body)}))
+	result, err = ct.CallTool(t.Context(), callParams(ToolGetMessages, map[string]any{"session_id": "codex:budget", "max_chars_per_message": 20000}))
 	require.NoError(t, err)
 	require.False(t, result.IsError)
 	require.Len(t, result.Content, 1)
