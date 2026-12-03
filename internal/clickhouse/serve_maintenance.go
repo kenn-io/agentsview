@@ -12,47 +12,54 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 )
 
+// serveBaseResult records which newly added snapshot materialized columns need
+// asynchronous MATERIALIZE COLUMN mutations in RunServeMaintenanceOn.
+type serveBaseResult struct {
+	materializePreparesUsage bool
+	materializeRecordedCosts bool
+}
+
 // EnsureServeBaseSchema prepares only the minimal database, table, column, and
 // view DDL required before clickhouse serve opens NewStore and binds HTTP.
 // Heavy mutations, LowCardinality conversions, skipping index materializations,
-// snapshot table rebuilds (EXCHANGE TABLES), prepared-usage view waits, and
-// dialogue deduplication run asynchronously in RunServeMaintenanceOn after HTTP
-// readiness.
-func EnsureServeBaseSchema(ctx context.Context, t Target) error {
+// snapshot table rebuilds (EXCHANGE TABLES), usage/terminal backfills,
+// prepared-usage view waits, and dialogue deduplication run asynchronously in
+// RunServeMaintenanceOn after HTTP readiness.
+func EnsureServeBaseSchema(ctx context.Context, t Target) (serveBaseResult, error) {
 	database, err := t.DatabaseName()
 	if err != nil {
-		return err
+		return serveBaseResult{}, err
 	}
 	admin, err := OpenForAdmin(ctx, t)
 	if err != nil {
-		return err
+		return serveBaseResult{}, err
 	}
 	_, err = admin.ExecContext(ctx, "CREATE DATABASE IF NOT EXISTS "+database)
 	admin.Close()
 	if err != nil {
-		return fmt.Errorf("creating clickhouse database %s: %w", database, err)
+		return serveBaseResult{}, fmt.Errorf("creating clickhouse database %s: %w", database, err)
 	}
 	conn, err := Open(ctx, t)
 	if err != nil {
-		return err
+		return serveBaseResult{}, err
 	}
 	defer conn.Close()
 	return EnsureServeBaseSchemaOn(ctx, conn)
 }
 
 // EnsureServeBaseSchemaOn runs fast base DDL on an open mirror connection so
-// CheckSchemaCompat passes without running heavy mutations or full-table copies
-// before HTTP readiness.
-func EnsureServeBaseSchemaOn(ctx context.Context, conn *sql.DB) error {
+// clickhouse serve can bind HTTP without running heavy mutations or full-table
+// copies before readiness.
+func EnsureServeBaseSchemaOn(ctx context.Context, conn *sql.DB) (serveBaseResult, error) {
 	existing, err := readColumns(ctx, conn)
 	if err != nil {
-		return err
+		return serveBaseResult{}, err
 	}
 	for _, t := range mirrorTables {
 		cols, ok := existing[t.name]
 		if !ok {
 			if _, err := conn.ExecContext(ctx, t.createSQL()); err != nil {
-				return fmt.Errorf("creating clickhouse table %s: %w", t.name, err)
+				return serveBaseResult{}, fmt.Errorf("creating clickhouse table %s: %w", t.name, err)
 			}
 			continue
 		}
@@ -61,21 +68,21 @@ func EnsureServeBaseSchemaOn(ctx context.Context, conn *sql.DB) error {
 				continue
 			}
 			if _, err := conn.ExecContext(ctx, t.addColumnSQL(c)); err != nil {
-				return fmt.Errorf("adding clickhouse column %s.%s: %w", t.name, c.name, err)
+				return serveBaseResult{}, fmt.Errorf("adding clickhouse column %s.%s: %w", t.name, c.name, err)
 			}
 		}
 	}
 	if err := ensureUsageMessagesBase(ctx, conn); err != nil {
-		return err
+		return serveBaseResult{}, err
 	}
 	if err := movePricingMeta(ctx, conn); err != nil {
-		return err
+		return serveBaseResult{}, err
 	}
 	if err := typePricingTimes(ctx, conn); err != nil {
-		return err
+		return serveBaseResult{}, err
 	}
 	if err := ensureTerminalEventSnapshotsBase(ctx, conn); err != nil {
-		return err
+		return serveBaseResult{}, err
 	}
 	return ensureUsageSessionSnapshotsBase(ctx, conn)
 }
@@ -120,8 +127,9 @@ func ensureUsageMessagesBase(ctx context.Context, conn *sql.DB) error {
 		return nil
 	}
 	// Mark empty fresh mirrors complete immediately without a full-table scan.
-	// Populated legacy mirrors that still lack this marker fail CheckSchemaCompat
-	// with instructions to run `clickhouse push` instead of blocking serve startup.
+	// Populated legacy mirrors missing this marker finish the backfill in
+	// RunServeMaintenanceOn after HTTP readiness (while read-only serve roles
+	// still reject incomplete mirrors in CheckSchemaCompat).
 	var hasMessages uint8
 	if err := conn.QueryRowContext(ctx, "SELECT count() > 0 FROM (SELECT 1 FROM messages LIMIT 1)").Scan(&hasMessages); err != nil {
 		return fmt.Errorf("checking clickhouse messages for usage backfill: %w", err)
@@ -161,10 +169,11 @@ func ensureTerminalEventSnapshotsBase(ctx context.Context, conn *sql.DB) error {
 	return nil
 }
 
-func ensureUsageSessionSnapshotsBase(ctx context.Context, conn *sql.DB) error {
+func ensureUsageSessionSnapshotsBase(ctx context.Context, conn *sql.DB) (serveBaseResult, error) {
+	var result serveBaseResult
 	spec, err := usageSessionSnapshotSpec()
 	if err != nil {
-		return err
+		return result, err
 	}
 	var columns []string
 	for _, column := range spec.columns {
@@ -195,40 +204,43 @@ func ensureUsageSessionSnapshotsBase(ctx context.Context, conn *sql.DB) error {
 	_, err = conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS "+spec.name+" ("+
 		strings.Join(columns, ",")+") ENGINE=ReplacingMergeTree(revision) ORDER BY id")
 	if err != nil {
-		return fmt.Errorf("creating complete usage snapshots: %w", err)
+		return result, fmt.Errorf("creating complete usage snapshots: %w", err)
 	}
 	existing, err := readColumns(ctx, conn)
 	if err != nil {
-		return err
+		return result, err
 	}
 	for _, c := range spec.columns {
 		if _, has := existing[spec.name][c.name]; has {
 			continue
 		}
 		if _, err := conn.ExecContext(ctx, spec.addColumnSQL(c)); err != nil {
-			return fmt.Errorf("adding clickhouse column %s.%s: %w", spec.name, c.name, err)
+			return result, fmt.Errorf("adding clickhouse column %s.%s: %w", spec.name, c.name, err)
 		}
 	}
 	// Add materialized columns without blocking on MATERIALIZE COLUMN;
-	// background maintenance schedules materialization after HTTP readiness.
+	// RunServeMaintenanceOn schedules MATERIALIZE COLUMN after HTTP readiness.
 	if _, has := existing[spec.name][chSnapshotPreparesUsage]; !has {
 		if _, err := conn.ExecContext(ctx, "ALTER TABLE "+usageSessionSnapshotTable+" ADD COLUMN IF NOT EXISTS "+chSnapshotPreparesUsageColumn); err != nil {
-			return fmt.Errorf("adding %s.%s: %w", usageSessionSnapshotTable, chSnapshotPreparesUsage, err)
+			return result, fmt.Errorf("adding %s.%s: %w", usageSessionSnapshotTable, chSnapshotPreparesUsage, err)
 		}
+		result.materializePreparesUsage = true
 	}
 	if _, has := existing[spec.name][usageRecordedCostsColumn]; !has {
 		if _, err := conn.ExecContext(ctx, "ALTER TABLE "+usageSessionSnapshotTable+" ADD COLUMN IF NOT EXISTS "+chSnapshotRecordedCostsColumn); err != nil {
-			return fmt.Errorf("adding %s.%s: %w", usageSessionSnapshotTable, usageRecordedCostsColumn, err)
+			return result, fmt.Errorf("adding %s.%s: %w", usageSessionSnapshotTable, usageRecordedCostsColumn, err)
 		}
+		result.materializeRecordedCosts = true
 	}
-	return nil
+	return result, nil
 }
 
 // RunServeMaintenanceOn executes deferred ClickHouse schema maintenance
-// (repartitioning, LowCardinality conversions, skipping indexes, snapshot
-// table rebuilds, prepared-usage refresh/projections, rollup checks, and
-// dialogue deduplication) asynchronously after clickhouse serve is ready.
-func RunServeMaintenanceOn(ctx context.Context, conn *sql.DB) error {
+// (repartitioning, LowCardinality conversions, skipping indexes, pending
+// usage/terminal backfills, snapshot column materialization and table
+// rebuilds, prepared-usage refresh/projections, rollup checks, and dialogue
+// deduplication) asynchronously after clickhouse serve is ready.
+func RunServeMaintenanceOn(ctx context.Context, conn *sql.DB, base serveBaseResult) error {
 	start := time.Now()
 	log.Print("clickhouse serve: background schema maintenance started")
 	if err := repartitionCacheTables(ctx, conn); err != nil {
@@ -259,7 +271,10 @@ func RunServeMaintenanceOn(ctx context.Context, conn *sql.DB) error {
 			}
 		}
 	}
-	if err := convertToLowCardinality(ctx, conn, "usage_messages", existing["usage_messages"], usageMessageLowCardinality); err != nil {
+	if err := ensureUsageMessages(ctx, conn, existing["usage_messages"]); err != nil {
+		return err
+	}
+	if err := ensureTerminalEventSnapshots(ctx, conn); err != nil {
 		return err
 	}
 	for _, i := range retiredSkipIndexes {
@@ -274,6 +289,16 @@ func RunServeMaintenanceOn(ctx context.Context, conn *sql.DB) error {
 		return err
 	} else if err := convertToLowCardinality(ctx, conn, spec.name, existing[spec.name], spec.columns); err != nil {
 		return err
+	}
+	if base.materializePreparesUsage {
+		if _, err := conn.ExecContext(ctx, "ALTER TABLE "+usageSessionSnapshotTable+" MATERIALIZE COLUMN "+chSnapshotPreparesUsage); err != nil {
+			return fmt.Errorf("materializing %s.%s: %w", usageSessionSnapshotTable, chSnapshotPreparesUsage, err)
+		}
+	}
+	if base.materializeRecordedCosts {
+		if _, err := conn.ExecContext(ctx, "ALTER TABLE "+usageSessionSnapshotTable+" MATERIALIZE COLUMN "+usageRecordedCostsColumn); err != nil {
+			return fmt.Errorf("materializing %s.%s: %w", usageSessionSnapshotTable, usageRecordedCostsColumn, err)
+		}
 	}
 	if err := rebuildUsageSnapshots(ctx, conn, usageSnapshotRebuildStale); err != nil {
 		return err

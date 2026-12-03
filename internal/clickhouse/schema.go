@@ -1096,6 +1096,10 @@ func convertToLowCardinality(
 // what is missing so an operator knows to run `clickhouse push` (which runs
 // EnsureSchema) with a role that may create tables.
 func CheckSchemaCompat(ctx context.Context, conn *sql.DB) error {
+	return checkSchemaCompatOptions(ctx, conn, false)
+}
+
+func checkSchemaCompatOptions(ctx context.Context, conn *sql.DB, allowDeferredBackfills bool) error {
 	existing, err := readColumns(ctx, conn)
 	if err != nil {
 		return err
@@ -1142,6 +1146,9 @@ func CheckSchemaCompat(ctx context.Context, conn *sql.DB) error {
 		}
 	}
 	if len(missing) == 0 {
+		if allowDeferredBackfills {
+			return nil
+		}
 		metadata, err := readMetadata(ctx, conn, "usage_messages_backfill", "terminal_event_snapshots_backfill")
 		if err != nil {
 			return err

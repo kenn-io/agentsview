@@ -90,6 +90,9 @@ type daemonIngestion struct {
 	readHoldUntil   time.Time
 	readHoldTimer   *time.Timer
 	readHoldRelease func()
+	// startWatchersFn overrides startWatchers in tests to synchronize watcher
+	// installation with concurrent startup or foreground syncs.
+	startWatchersFn func(config.Config) *ingestionWatchers
 }
 
 // ingestionWatchers is one generation of change detection for a fixed
@@ -166,12 +169,23 @@ func (d *daemonIngestion) StartWatchers() {
 			return
 		}
 		d.mu.Unlock()
-		watchers := d.startWatchers(d.Config())
+		startFn := d.startWatchers
+		if d.startWatchersFn != nil {
+			startFn = d.startWatchersFn
+		}
+		watchers := startFn(d.Config())
 		d.mu.Lock()
 		if d.stopped || d.watchers != nil {
 			d.mu.Unlock()
 			watchers.stop()
 			return
+		}
+		// If startup reconciliation or a foreground sync already opened
+		// dispatch before recursive watch registration finished, files written
+		// during that window were neither reconciled nor watched. Queue a
+		// catch-up pass so they are synced once watches are live.
+		if d.dispatchOpen {
+			watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
 		}
 		d.installWatchersLocked(watchers, false)
 		d.mu.Unlock()

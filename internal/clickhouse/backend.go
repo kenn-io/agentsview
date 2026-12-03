@@ -144,18 +144,19 @@ func (Backend) OpenServeStore(
 		return nil, err
 	}
 	writableSchema := true
-	if err := EnsureServeBaseSchema(ctx, target(t)); err != nil {
+	base, err := EnsureServeBaseSchema(ctx, target(t))
+	if err != nil {
 		if !IsPermissionError(err) {
 			return nil, fmt.Errorf("schema migration failed: %w", err)
 		}
 		writableSchema = false
 	}
-	store, err := NewStore(ctx, target(t))
+	store, err := newStoreWithOptions(ctx, target(t), writableSchema)
 	if err != nil {
 		return nil, err
 	}
 	if writableSchema {
-		store.scheduleServeMaintenance()
+		store.scheduleServeMaintenance(base)
 	}
 	// The kept reports only save work; without them every report is built
 	// on request, so serve starts anyway.

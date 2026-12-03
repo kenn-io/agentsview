@@ -288,7 +288,11 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		skipInitialSync = false
 	}
 	if !startupRebuild && !cfg.NoSync && !archiveOnly && skipInitialSync {
-		if pending, pendingErr := database.ScopedUpgradePending(ctx); pendingErr == nil && pending {
+		pending, pendingErr := database.ScopedUpgradePending(ctx)
+		if pendingErr != nil {
+			fatal("checking scoped upgrade before startup: %v", pendingErr)
+		}
+		if pending {
 			skipInitialSync = false
 		}
 	}
@@ -323,7 +327,10 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 
 	broadcaster := server.NewBroadcaster(cfg.EventsCoalesceInterval)
 
-	vectorServe := newDeferredLiveVectorServing(ctx, cfg, database, idleTracker, opts.ReloadConfig)
+	vectorServe, err := newDeferredLiveVectorServing(ctx, cfg, database, idleTracker, opts.ReloadConfig)
+	if err != nil {
+		fatal("setting up vector index: %v", err)
+	}
 	defer func() {
 		if cerr := vectorServe.Close(); cerr != nil {
 			log.Printf("close vectors.db: %v", cerr)

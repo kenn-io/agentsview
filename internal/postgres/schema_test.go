@@ -45,6 +45,8 @@ type schemaProbeState struct {
 	existingColumnNames    map[string][]string
 	existingTables         map[string]bool
 	existingIndexes        map[string]bool
+	invalidIndexes         map[string]bool
+	advisoryLockBusy       bool
 	syncMetadataKeys       map[string]bool
 	hasLegacySourceMissing bool
 	maxDataVersion         int
@@ -177,11 +179,23 @@ func (c *schemaProbeConn) QueryContext(
 			ver = "PostgreSQL 18"
 		}
 		return &schemaProbeRows{columns: []string{"version"}, values: [][]driver.Value{{ver}}}, nil
-	case strings.Contains(normalized, "pg_try_advisory_lock") || strings.Contains(normalized, "pg_advisory_unlock"):
+	case strings.Contains(normalized, "pg_try_advisory_lock"):
+		return &schemaProbeRows{columns: []string{"ok"}, values: [][]driver.Value{{!c.state.advisoryLockBusy}}}, nil
+	case strings.Contains(normalized, "pg_advisory_unlock"):
 		return &schemaProbeRows{columns: []string{"ok"}, values: [][]driver.Value{{true}}}, nil
 	case strings.Contains(normalized, "from pg_extension") && strings.Contains(normalized, "pg_trgm"):
 		return &schemaProbeRows{columns: []string{"nspname"}, values: [][]driver.Value{{"public"}}}, nil
 	case strings.Contains(normalized, "from pg_index i"):
+		if len(args) >= 2 {
+			if name, ok := args[1].Value.(string); ok {
+				if c.state.invalidIndexes[name] {
+					return &schemaProbeRows{columns: []string{"indisvalid"}, values: [][]driver.Value{{false}}}, nil
+				}
+				if c.state.existingIndexes[name] {
+					return &schemaProbeRows{columns: []string{"indisvalid"}, values: [][]driver.Value{{true}}}, nil
+				}
+			}
+		}
 		return &schemaProbeRows{columns: []string{"indisvalid"}}, nil
 	case strings.Contains(normalized, "deletion_cause = 'source_missing'"):
 		return &schemaProbeRows{

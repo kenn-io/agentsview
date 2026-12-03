@@ -139,7 +139,9 @@ func (db *DB) HasImageTextData(ctx context.Context) (bool, error) {
 }
 
 // ClearImageText removes the active index and published matches. Cached text
-// is removed when image text is disabled.
+// is removed when image text is disabled. Retries across a writer handoff so
+// deferred post-listen cleanup runs immediately once a startup rebuild reopens
+// the writer instead of waiting on task backoff.
 func (db *DB) ClearImageText(ctx context.Context) error {
 	has, err := db.HasImageTextData(ctx)
 	if err != nil {
@@ -148,29 +150,34 @@ func (db *DB) ClearImageText(ctx context.Context) error {
 	if !has {
 		return nil
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	if db.writerClosed.Load() {
-		return ErrWriterClosed
-	}
-	tx, err := db.getWriter().BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err = markImageTextSessionsModifiedTx(ctx, tx); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM image_text_occurrences`); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM stats WHERE key=?`, imageTextBackfillKey); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM image_text_cache`); err != nil {
-		return err
-	}
-	return tx.Commit()
+	_, err = RetryAcrossHandoff(ctx, db, func() (struct{}, error) {
+		if err := db.lockWriterCtx(ctx); err != nil {
+			return struct{}{}, err
+		}
+		defer db.mu.Unlock()
+		if db.writerClosed.Load() {
+			return struct{}{}, ErrWriterClosed
+		}
+		tx, err := db.getWriter().BeginTx(ctx, nil)
+		if err != nil {
+			return struct{}{}, err
+		}
+		defer func() { _ = tx.Rollback() }()
+		if err = markImageTextSessionsModifiedTx(ctx, tx); err != nil {
+			return struct{}{}, err
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM image_text_occurrences`); err != nil {
+			return struct{}{}, err
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM stats WHERE key=?`, imageTextBackfillKey); err != nil {
+			return struct{}{}, err
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM image_text_cache`); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, tx.Commit()
+	})
+	return err
 }
 
 func (db *DB) CopyImageTextFrom(ctx context.Context, sourcePath string) (bool, error) {

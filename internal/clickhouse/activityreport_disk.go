@@ -28,16 +28,17 @@ func (s *Store) openActivityReportDisk(t Target) error {
 	return s.usageDisk.Open("clickhouse-usage", id, 128<<20, 256<<20)
 }
 
-func (s *Store) scheduleServeMaintenance() {
+func (s *Store) scheduleServeMaintenance(base serveBaseResult) {
 	s.bgMu.Lock()
 	s.serveMaintenanceNeeded = true
+	s.serveMaintenanceBase = base
 	s.serveMaintenancePending.Store(true)
 	s.bgMu.Unlock()
 }
 
-// ServeMaintenancePending reports whether deferred ClickHouse schema
+// serveMaintenancePending reports whether deferred ClickHouse schema
 // maintenance queued at startup is still pending or running.
-func (s *Store) ServeMaintenancePending() bool {
+func (s *Store) serveMaintenancePendingState() bool {
 	return s.serveMaintenancePending.Load()
 }
 
@@ -52,6 +53,7 @@ func (s *Store) StartBackground(ctx context.Context) {
 	}
 	s.bgStarted = true
 	runMaintenance := s.serveMaintenanceNeeded
+	base := s.serveMaintenanceBase
 	maintFn := s.backgroundMaintenanceFn
 	if maintFn == nil {
 		maintFn = RunServeMaintenanceOn
@@ -72,7 +74,7 @@ func (s *Store) StartBackground(ctx context.Context) {
 		defer s.bgWG.Done()
 		defer cancel()
 		if runMaintenance {
-			if err := maintFn(bgCtx, s.conn); err != nil && bgCtx.Err() == nil {
+			if err := maintFn(bgCtx, s.conn, base); err != nil && bgCtx.Err() == nil {
 				if !IsPermissionError(err) {
 					log.Printf("clickhouse serve: background schema maintenance failed: %v", err)
 				}
@@ -89,8 +91,8 @@ func (s *Store) StartBackground(ctx context.Context) {
 	s.reports.StartSweep(ctx, s.usageDisk.Sweep)
 }
 
-// WaitBackground blocks until the background startup goroutine completes.
-func (s *Store) WaitBackground() {
+// waitBackground blocks until the background startup goroutine completes.
+func (s *Store) waitBackground() {
 	s.bgWG.Wait()
 }
 

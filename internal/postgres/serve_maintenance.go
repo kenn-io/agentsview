@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -27,7 +26,6 @@ type serveMaintenanceState struct {
 	base    serveBaseSchemaResult
 	started bool
 	closed  bool
-	pending atomic.Bool
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
 }
@@ -167,13 +165,16 @@ func EnsureServeBaseSchema(
 
 // RunServeMaintenance builds non-blocking indexes (CONCURRENTLY on PostgreSQL,
 // online CREATE INDEX on CockroachDB) and executes O(N) data repairs and
-// backfills off the pg serve startup critical path.
+// backfills off the pg serve startup critical path. Preparation and partial
+// B-tree indexes run first, followed by data repairs (so usage counters and
+// automated flags converge promptly), followed by the slow GIN trigram search
+// indexes.
 func RunServeMaintenance(
 	ctx context.Context, pg *sql.DB, schema string, base serveBaseSchemaResult,
 ) error {
 	start := time.Now()
 	log.Printf("pg serve: background schema maintenance started for schema %q", schema)
-	if err := createServeIndexesPG(ctx, pg, schema); err != nil {
+	if err := createServeBTreeIndexesPG(ctx, pg, schema); err != nil {
 		return err
 	}
 	if base.hasIncludeCodexPages {
@@ -212,6 +213,9 @@ func RunServeMaintenance(
 		}
 	}
 	_ = ensureUsageChangeJournalPG(ctx, pg)
+	if err := createServeTrigramIndexesPG(ctx, pg, schema); err != nil {
+		return err
+	}
 	log.Printf("pg serve: background schema maintenance completed in %s", time.Since(start).Round(time.Millisecond))
 	return nil
 }
@@ -240,34 +244,20 @@ func pgServeIndexState(ctx context.Context, q hostedQuerier, schema, name string
 // createServeIndexesPG installs missing preparation, partial, and content
 // search indexes without taking table-wide write locks on PostgreSQL.
 func createServeIndexesPG(ctx context.Context, pg *sql.DB, schema string) error {
+	if err := createServeBTreeIndexesPG(ctx, pg, schema); err != nil {
+		return err
+	}
+	return createServeTrigramIndexesPG(ctx, pg, schema)
+}
+
+func withServeIndexAdvisoryLockPG(
+	ctx context.Context, pg *sql.DB, schema string,
+	fn func(conn *sql.Conn, quotedSchema string) error,
+) error {
 	quotedSchema, err := quoteIdentifier(schema)
 	if err != nil {
 		return fmt.Errorf("invalid schema name: %w", err)
 	}
-	version, err := sessionVersionColumnPG(ctx, pg)
-	if err != nil {
-		return err
-	}
-	isCockroach := version == "crdb_internal_mvcc_timestamp"
-
-	allIndexes := make([]namedIndexPG, 0, len(preparationIndexesPG)+len(partialIndexesPG))
-	for _, idx := range preparationIndexesPG {
-		allIndexes = append(allIndexes, namedIndexPG{name: idx.name, ddl: idx.ddl})
-	}
-	allIndexes = append(allIndexes, partialIndexesPG...)
-
-	if isCockroach {
-		for _, idx := range allIndexes {
-			if _, err := pg.ExecContext(ctx, idx.ddl); err != nil {
-				return fmt.Errorf("creating CockroachDB index %s: %w", idx.name, err)
-			}
-		}
-		if _, err := pg.ExecContext(ctx, `DROP INDEX IF EXISTS idx_messages_usage_timestamp`); err != nil {
-			return fmt.Errorf("dropping legacy PG usage index: %w", err)
-		}
-		return nil
-	}
-
 	conn, err := pg.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("acquiring connection for concurrent PG index build: %w", err)
@@ -292,19 +282,61 @@ func createServeIndexesPG(ctx context.Context, pg *sql.DB, schema string) error 
 			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		}
 	}()
+	return fn(conn, quotedSchema)
+}
 
-	for _, idx := range allIndexes {
-		if err := ensureConcurrentIndexPG(ctx, conn, schema, quotedSchema, idx.name, concurrentCreateIndexSQL(idx.ddl)); err != nil {
-			return fmt.Errorf("creating PG index %s concurrently: %w", idx.name, err)
+func createServeBTreeIndexesPG(ctx context.Context, pg *sql.DB, schema string) error {
+	version, err := sessionVersionColumnPG(ctx, pg)
+	if err != nil {
+		return err
+	}
+	isCockroach := version == "crdb_internal_mvcc_timestamp"
+
+	allIndexes := make([]namedIndexPG, 0, len(preparationIndexesPG)+len(partialIndexesPG))
+	for _, idx := range preparationIndexesPG {
+		allIndexes = append(allIndexes, namedIndexPG{name: idx.name, ddl: idx.ddl})
+	}
+	allIndexes = append(allIndexes, partialIndexesPG...)
+
+	if isCockroach {
+		for _, idx := range allIndexes {
+			if _, err := pg.ExecContext(ctx, idx.ddl); err != nil {
+				return fmt.Errorf("creating CockroachDB index %s: %w", idx.name, err)
+			}
 		}
+		if _, err := pg.ExecContext(ctx, `DROP INDEX IF EXISTS idx_messages_usage_timestamp`); err != nil {
+			return fmt.Errorf("dropping legacy PG usage index: %w", err)
+		}
+		return nil
 	}
-	if _, err := conn.ExecContext(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+quotedSchema+`.idx_messages_usage_timestamp`); err != nil {
-		return fmt.Errorf("dropping legacy PG usage index concurrently: %w", err)
+
+	return withServeIndexAdvisoryLockPG(ctx, pg, schema, func(conn *sql.Conn, quotedSchema string) error {
+		for _, idx := range allIndexes {
+			if err := ensureConcurrentIndexPG(ctx, conn, schema, quotedSchema, idx.name, concurrentCreateIndexSQL(idx.ddl)); err != nil {
+				return fmt.Errorf("creating PG index %s concurrently: %w", idx.name, err)
+			}
+		}
+		if _, err := conn.ExecContext(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+quotedSchema+`.idx_messages_usage_timestamp`); err != nil {
+			return fmt.Errorf("dropping legacy PG usage index concurrently: %w", err)
+		}
+		return nil
+	})
+}
+
+func createServeTrigramIndexesPG(ctx context.Context, pg *sql.DB, schema string) error {
+	version, err := sessionVersionColumnPG(ctx, pg)
+	if err != nil {
+		return err
 	}
-	if err := createContentSearchIndexesConcurrentPG(ctx, conn, schema, quotedSchema); err != nil {
-		log.Printf("pg serve: concurrent content search indexes unavailable, search will scan: %v", err)
+	if version == "crdb_internal_mvcc_timestamp" {
+		return nil
 	}
-	return nil
+	return withServeIndexAdvisoryLockPG(ctx, pg, schema, func(conn *sql.Conn, quotedSchema string) error {
+		if err := createContentSearchIndexesConcurrentPG(ctx, conn, schema, quotedSchema); err != nil {
+			log.Printf("pg serve: concurrent content search indexes unavailable, search will scan: %v", err)
+		}
+		return nil
+	})
 }
 
 func ensureConcurrentIndexPG(ctx context.Context, conn *sql.Conn, schema, quotedSchema, name, createSQL string) error {
@@ -371,18 +403,12 @@ func (s *Store) scheduleServeMaintenance(schema string, base serveBaseSchemaResu
 	state.needed = true
 	state.schema = schema
 	state.base = base
-	state.pending.Store(true)
 	state.mu.Unlock()
 }
 
-// ServeMaintenancePending reports whether deferred background schema
-// maintenance queued at pg serve startup is still pending or running.
-func (s *Store) ServeMaintenancePending() bool {
-	return s.runtimeState().serveMaintenance.pending.Load()
-}
-
 // StartBackground runs deferred PostgreSQL schema maintenance (concurrent index
-// builds and O(N) backfills) asynchronously after the HTTP server is ready.
+// builds and O(N) backfills) asynchronously after the HTTP server is ready,
+// retrying transient failures with bounded exponential backoff.
 func (s *Store) StartBackground(ctx context.Context) {
 	pool := s.DB()
 	if pool == nil {
@@ -404,11 +430,22 @@ func (s *Store) StartBackground(ctx context.Context) {
 	go func() {
 		defer state.wg.Done()
 		defer cancel()
-		defer state.pending.Store(false)
-		if err := RunServeMaintenance(bgCtx, pool, schema, base); err != nil && bgCtx.Err() == nil {
-			if !IsReadOnlyError(err) {
-				log.Printf("pg serve: background schema maintenance failed: %v", err)
+		backoff := 5 * time.Second
+		const maxBackoff = 5 * time.Minute
+		for {
+			err := RunServeMaintenance(bgCtx, pool, schema, base)
+			if err == nil || bgCtx.Err() != nil || IsReadOnlyError(err) {
+				return
 			}
+			log.Printf("pg serve: background schema maintenance failed (retrying in %s): %v", backoff, err)
+			timer := time.NewTimer(backoff)
+			select {
+			case <-bgCtx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			backoff = min(backoff*2, maxBackoff)
 		}
 	}()
 }

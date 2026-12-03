@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/url"
 	"sync"
+	"time"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -23,22 +24,24 @@ var (
 
 // liveVectorServing enables browser setup over the daemon's open indexes.
 type liveVectorServing struct {
-	mu                sync.Mutex
-	serving           vectorServing
-	cfg               config.Config
-	database          *db.DB
-	ctx               context.Context
-	idle              *server.IdleTracker
-	cancel            context.CancelFunc
-	done              chan struct{}
-	startupDone       chan struct{}
-	startupStarted    bool
-	unavailableReason string
-	setup             server.EmbeddingsSetupStatus
-	paused            bool
-	switchLockRelease func()
-	reload            func() (config.Config, error)
-	push              *vectorPushSource
+	mu                  sync.Mutex
+	serving             vectorServing
+	cfg                 config.Config
+	database            *db.DB
+	ctx                 context.Context
+	idle                *server.IdleTracker
+	cancel              context.CancelFunc
+	done                chan struct{}
+	startupDone         chan struct{}
+	startupStarted      bool
+	pendingSyncNotify   bool
+	pendingRecallNotify bool
+	unavailableReason   string
+	setup               server.EmbeddingsSetupStatus
+	paused              bool
+	switchLockRelease   func()
+	reload              func() (config.Config, error)
+	push                *vectorPushSource
 }
 
 func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database *db.DB) (config.Config, bool) {
@@ -86,8 +89,17 @@ func newLiveVectorServing(ctx context.Context, cfg config.Config, database *db.D
 
 // newDeferredLiveVectorServing creates a liveVectorServing without touching
 // vectors.db, acquiring vectors.write.lock, or probing local embedding files
-// before HTTP listen. Call Start after the HTTP server is ready.
-func newDeferredLiveVectorServing(ctx context.Context, cfg config.Config, database *db.DB, idle *server.IdleTracker, reload func() (config.Config, error)) *liveVectorServing {
+// before HTTP listen. Pure config validation (such as backstop_interval) still
+// fails fast here. Call Start after the HTTP server is ready.
+func newDeferredLiveVectorServing(ctx context.Context, cfg config.Config, database *db.DB, idle *server.IdleTracker, reload func() (config.Config, error)) (*liveVectorServing, error) {
+	if cfg.Vector.Enabled && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
+		if _, err := time.ParseDuration(cfg.Vector.Embed.BackstopInterval); err != nil {
+			return nil, fmt.Errorf(
+				"parsing [vector.embed] backstop_interval %q: %w",
+				cfg.Vector.Embed.BackstopInterval, err,
+			)
+		}
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	v := &liveVectorServing{
 		cfg:      cfg,
@@ -106,7 +118,7 @@ func newDeferredLiveVectorServing(ctx context.Context, cfg config.Config, databa
 			v.unavailableReason = "vector index is initializing; retry shortly"
 		}
 	}
-	return v
+	return v, nil
 }
 
 // Start opens vectors.db and starts background embedding schedulers off the
@@ -160,14 +172,21 @@ func (v *liveVectorServing) Start() {
 				"then restart the daemon"
 		}
 		v.startSchedulers()
-		if automatic && serving.Scheduler != nil {
+		pendingSync := v.pendingSyncNotify
+		pendingRecall := v.pendingRecallNotify
+		v.pendingSyncNotify = false
+		v.pendingRecallNotify = false
+		if serving.Scheduler != nil && (automatic || (pendingSync && resolvedCfg.Vector.Embed.RunAfterSyncEnabled())) {
 			serving.Scheduler.Notify()
+		}
+		if pendingRecall && serving.RecallMutationNotify != nil {
+			serving.RecallMutationNotify()
 		}
 	}()
 }
 
-// WaitStartup blocks until asynchronous startup initialization finishes, if any.
-func (v *liveVectorServing) WaitStartup() {
+// waitStartup blocks until asynchronous startup initialization finishes, if any.
+func (v *liveVectorServing) waitStartup() {
 	v.mu.Lock()
 	done := v.startupDone
 	started := v.startupStarted
@@ -243,9 +262,15 @@ func (v *liveVectorServing) Notify(recall bool) {
 	if recall {
 		if v.serving.RecallMutationNotify != nil {
 			v.serving.RecallMutationNotify()
+		} else if v.setup.Busy {
+			v.pendingRecallNotify = true
 		}
-	} else if v.serving.Scheduler != nil && v.cfg.Vector.Embed.RunAfterSyncEnabled() {
-		v.serving.Scheduler.Notify()
+	} else if v.serving.Scheduler != nil {
+		if v.cfg.Vector.Embed.RunAfterSyncEnabled() {
+			v.serving.Scheduler.Notify()
+		}
+	} else if v.setup.Busy {
+		v.pendingSyncNotify = true
 	}
 }
 

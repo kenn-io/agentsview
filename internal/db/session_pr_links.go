@@ -342,7 +342,6 @@ func parsePRLinksBackfillState(raw string) (scope, cursor string, known bool) {
 
 const (
 	prLinksPushBackfillCursorKey = "pr_links_push_backfill_cursor"
-	prLinksStructuredCopyKey     = "pr_links_structured_copy_pending"
 )
 
 // upgradePRLinksTx updates PR-link and push-link metadata synchronously before
@@ -397,12 +396,16 @@ func (db *DB) upgradePRLinksOptionsTx(ctx context.Context, tx *sql.Tx, deferBack
 	if !needToolPRLinks {
 		return nil
 	}
+	// Copy legacy structured PR links atomically before user_version advances
+	// so no post-upgrade writer can store derived links that a deferred copy
+	// would mistakenly promote into structured_pr_links.
 	if version < promptPRLinksDataVersion {
 		if _, err := tx.ExecContext(ctx,
-			`INSERT OR IGNORE INTO stats(key, value) VALUES (?, '1')`,
-			prLinksStructuredCopyKey,
+			`UPDATE sessions
+			 SET structured_pr_links = pr_links
+			 WHERE structured_pr_links IS NOT pr_links`,
 		); err != nil {
-			return fmt.Errorf("queueing structured PR links copy: %w", err)
+			return fmt.Errorf("copying structured PR links: %w", err)
 		}
 	}
 	if db.usageOnlyStorage() {
@@ -428,9 +431,12 @@ func (db *DB) upgradePRLinksOptionsTx(ctx context.Context, tx *sql.Tx, deferBack
 
 func pushLinkBackfillSessionIDsTx(ctx context.Context, tx *sql.Tx) ([]string, error) {
 	rows, err := tx.QueryContext(ctx,
-		`SELECT DISTINCT session_id FROM tool_calls
-		 WHERE category = 'Bash'
-		   AND instr(lower(COALESCE(input_json, '')), 'push') > 0`,
+		`SELECT DISTINCT t.session_id
+		 FROM tool_calls t
+		 JOIN sessions s ON s.id = t.session_id
+		 WHERE t.category = 'Bash'
+		   AND t.input_json LIKE '%git%'
+		   AND t.input_json LIKE '%push%'`,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("finding push link backfill sessions: %w", err)
@@ -470,14 +476,14 @@ func (db *DB) preparePRLinksBackfill(ctx context.Context, progress OpenProgressF
 		return fmt.Errorf("reading PR link backfill state: %w", err)
 	}
 	if !pending {
-		var extraPending bool
+		var pushPending bool
 		if err := db.getReader().QueryRowContext(ctx,
-			`SELECT EXISTS(SELECT 1 FROM stats WHERE key IN (?, ?))`,
-			prLinksStructuredCopyKey, prLinksPushBackfillCursorKey,
-		).Scan(&extraPending); err != nil {
-			return fmt.Errorf("checking pending PR link upgrades: %w", err)
+			`SELECT EXISTS(SELECT 1 FROM stats WHERE key = ?)`,
+			prLinksPushBackfillCursorKey,
+		).Scan(&pushPending); err != nil {
+			return fmt.Errorf("checking pending push link backfill: %w", err)
 		}
-		pending = extraPending
+		pending = pushPending
 	}
 	if !pending {
 		return nil
@@ -517,38 +523,7 @@ func (db *DB) backfillPRLinksBatch(ctx context.Context) (bool, error) {
 		}
 		defer func() { _ = tx.Rollback() }()
 
-		// Step 1: copy legacy structured PR links before deriving prompt/tool links.
-		var structuredPending bool
-		if err := tx.QueryRowContext(ctx,
-			`SELECT EXISTS(SELECT 1 FROM stats WHERE key = ?)`,
-			prLinksStructuredCopyKey,
-		).Scan(&structuredPending); err != nil {
-			return false, fmt.Errorf("reading structured PR links copy state: %w", err)
-		}
-		if structuredPending {
-			res, err := tx.ExecContext(ctx, `UPDATE sessions
-				SET structured_pr_links = pr_links
-				WHERE id IN (
-					SELECT id FROM sessions
-					WHERE structured_pr_links IS NOT pr_links
-					LIMIT ?
-				)`, prLinksBackfillBatchSize)
-			if err != nil {
-				return false, fmt.Errorf("copying structured PR links: %w", err)
-			}
-			updated, err := res.RowsAffected()
-			if err != nil {
-				return false, fmt.Errorf("counting copied structured PR links: %w", err)
-			}
-			if updated < prLinksBackfillBatchSize {
-				if _, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key = ?`, prLinksStructuredCopyKey); err != nil {
-					return false, fmt.Errorf("clearing structured PR links copy state: %w", err)
-				}
-			}
-			return false, tx.Commit()
-		}
-
-		// Step 2: derive prompt and tool-call PR links.
+		// Step 1: derive prompt and tool-call PR links.
 		if !db.usageOnlyStorage() {
 			// Lock before reading the cursor, as buildToolSubstringBatch does.
 			if _, err := tx.ExecContext(ctx, `UPDATE stats SET value = value WHERE key = ?`, prLinksBackfillStateKey); err != nil {

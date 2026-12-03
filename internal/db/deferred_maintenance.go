@@ -183,8 +183,8 @@ func (db *DB) runDeferredWriterStep(ctx context.Context, detail string, fn func(
 // RunDeferredMaintenance drains secondary index builds, index widenings,
 // statistics optimization, and O(N) backfills that OpenDaemonWithProgress
 // deferred so daemon HTTP startup never blocks on archive-scale work.
-// Each step releases the writer lock between passes so foreground requests stay
-// responsive.
+// Each step acquires the writer lock for its own work and releases it between
+// steps so other writers can interleave between passes.
 func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	if !db.deferredMaintenancePending.Load() {
 		return nil

@@ -3,6 +3,9 @@ package clickhouse
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"io"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,7 +16,7 @@ import (
 
 func TestStoreStartBackgroundDoesNotBlockCaller(t *testing.T) {
 	store := NewStoreFromDB(nil, nil)
-	store.scheduleServeMaintenance()
+	store.scheduleServeMaintenance(serveBaseResult{materializePreparesUsage: true})
 
 	maintStarted := make(chan struct{})
 	maintRelease := make(chan struct{})
@@ -22,6 +25,7 @@ func TestStoreStartBackgroundDoesNotBlockCaller(t *testing.T) {
 
 	var mu sync.Mutex
 	var order []string
+	var gotBase serveBaseResult
 	var releaseOnce sync.Once
 	releaseAll := func() {
 		releaseOnce.Do(func() {
@@ -31,9 +35,10 @@ func TestStoreStartBackgroundDoesNotBlockCaller(t *testing.T) {
 	}
 	t.Cleanup(releaseAll)
 
-	store.backgroundMaintenanceFn = func(ctx context.Context, _ *sql.DB) error {
+	store.backgroundMaintenanceFn = func(ctx context.Context, _ *sql.DB, base serveBaseResult) error {
 		mu.Lock()
 		order = append(order, "maintenance")
+		gotBase = base
 		mu.Unlock()
 		close(maintStarted)
 		select {
@@ -56,7 +61,7 @@ func TestStoreStartBackgroundDoesNotBlockCaller(t *testing.T) {
 		}
 	}
 
-	assert.True(t, store.ServeMaintenancePending())
+	assert.True(t, store.serveMaintenancePendingState())
 	store.StartBackground(t.Context())
 
 	// StartBackground must return immediately while background maintenance is still blocked.
@@ -65,7 +70,7 @@ func TestStoreStartBackgroundDoesNotBlockCaller(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "background maintenance did not start asynchronously")
 	}
-	assert.True(t, store.ServeMaintenancePending(), "maintenance must remain pending until released")
+	assert.True(t, store.serveMaintenancePendingState(), "maintenance must remain pending until released")
 
 	releaseAll()
 	select {
@@ -74,12 +79,292 @@ func TestStoreStartBackgroundDoesNotBlockCaller(t *testing.T) {
 		require.FailNow(t, "usage warm-up did not start after maintenance")
 	}
 
-	store.WaitBackground()
-	assert.False(t, store.ServeMaintenancePending())
+	store.waitBackground()
+	assert.False(t, store.serveMaintenancePendingState())
 
 	mu.Lock()
 	gotOrder := append([]string(nil), order...)
+	base := gotBase
 	mu.Unlock()
 	assert.Equal(t, []string{"maintenance", "warm"}, gotOrder)
+	assert.True(t, base.materializePreparesUsage)
 	store.stopBackground()
+}
+
+type chSchemaProbeDriver struct{}
+
+type chSchemaProbeConn struct {
+	state *chSchemaProbeState
+}
+
+type chSchemaProbeRows struct {
+	columns []string
+	values  [][]driver.Value
+	next    int
+}
+
+type chSchemaProbeState struct {
+	mu          sync.Mutex
+	execs       []string
+	queries     []string
+	columns     map[string]map[string]string
+	metadata    map[string]string
+	hasMessages bool
+	hasSessions bool
+	views       map[string]string
+	skipIndexes map[string]map[string]string
+}
+
+var (
+	chSchemaProbeOnce     sync.Once
+	chSchemaProbeStatesMu sync.Mutex
+	chSchemaProbeStates   = map[string]*chSchemaProbeState{}
+)
+
+func newCHSchemaProbeDB(t *testing.T, state *chSchemaProbeState) *sql.DB {
+	t.Helper()
+	chSchemaProbeOnce.Do(func() {
+		sql.Register("agentsview_ch_schema_probe", chSchemaProbeDriver{})
+	})
+	if state.columns == nil {
+		state.columns = map[string]map[string]string{}
+	}
+	if state.metadata == nil {
+		state.metadata = map[string]string{}
+	}
+	if state.views == nil {
+		state.views = map[string]string{}
+	}
+	if state.skipIndexes == nil {
+		state.skipIndexes = map[string]map[string]string{}
+	}
+	name := t.Name()
+	chSchemaProbeStatesMu.Lock()
+	chSchemaProbeStates[name] = state
+	chSchemaProbeStatesMu.Unlock()
+	t.Cleanup(func() {
+		chSchemaProbeStatesMu.Lock()
+		delete(chSchemaProbeStates, name)
+		chSchemaProbeStatesMu.Unlock()
+	})
+	conn, err := sql.Open("agentsview_ch_schema_probe", name)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}
+
+func (chSchemaProbeDriver) Open(name string) (driver.Conn, error) {
+	chSchemaProbeStatesMu.Lock()
+	state := chSchemaProbeStates[name]
+	chSchemaProbeStatesMu.Unlock()
+	return &chSchemaProbeConn{state: state}, nil
+}
+
+type chSchemaProbeTx struct{}
+
+func (chSchemaProbeTx) Commit() error   { return nil }
+func (chSchemaProbeTx) Rollback() error { return nil }
+
+type chSchemaProbeStmt struct {
+	conn  *chSchemaProbeConn
+	query string
+}
+
+func (s *chSchemaProbeStmt) Close() error  { return nil }
+func (s *chSchemaProbeStmt) NumInput() int { return -1 }
+
+func (s *chSchemaProbeStmt) Exec(args []driver.Value) (driver.Result, error) {
+	s.conn.state.mu.Lock()
+	s.conn.state.execs = append(s.conn.state.execs, s.query)
+	s.conn.state.mu.Unlock()
+	return driver.RowsAffected(0), nil
+}
+
+func (s *chSchemaProbeStmt) Query([]driver.Value) (driver.Rows, error) {
+	return &chSchemaProbeRows{}, nil
+}
+
+func (c *chSchemaProbeConn) Prepare(query string) (driver.Stmt, error) {
+	return &chSchemaProbeStmt{conn: c, query: query}, nil
+}
+
+func (c *chSchemaProbeConn) Close() error              { return nil }
+func (c *chSchemaProbeConn) Begin() (driver.Tx, error) { return chSchemaProbeTx{}, nil }
+
+func (c *chSchemaProbeConn) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
+	c.state.mu.Lock()
+	c.state.execs = append(c.state.execs, query)
+	c.state.mu.Unlock()
+	return driver.RowsAffected(0), nil
+}
+
+func (c *chSchemaProbeConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+	lower := strings.ToLower(query)
+	c.state.mu.Lock()
+	c.state.queries = append(c.state.queries, query)
+	c.state.mu.Unlock()
+	switch {
+	case strings.Contains(lower, "from system.columns"):
+		var vals [][]driver.Value
+		for table, cols := range c.state.columns {
+			for colName, typ := range cols {
+				vals = append(vals, []driver.Value{table, colName, typ})
+			}
+		}
+		return &chSchemaProbeRows{columns: []string{"table", "name", "type"}, values: vals}, nil
+	case strings.Contains(lower, "from system.data_skipping_indices"):
+		var vals [][]driver.Value
+		for table, idxs := range c.state.skipIndexes {
+			for name, expr := range idxs {
+				vals = append(vals, []driver.Value{table, name, expr})
+			}
+		}
+		return &chSchemaProbeRows{columns: []string{"table", "name", "expr"}, values: vals}, nil
+	case strings.Contains(lower, "from system.tables"):
+		if strings.Contains(lower, "argmax(") {
+			return &chSchemaProbeRows{
+				columns: []string{"locks", "newest", "comment"},
+				values:  [][]driver.Value{{int64(0), int64(0), ""}},
+			}, nil
+		}
+		if strings.Contains(lower, "count()") {
+			return &chSchemaProbeRows{columns: []string{"has"}, values: [][]driver.Value{{int64(0)}}}, nil
+		}
+		if strings.Contains(lower, "as_select") {
+			return &chSchemaProbeRows{columns: []string{"as_select"}}, nil
+		}
+		return &chSchemaProbeRows{columns: []string{"name", "engine", "sorting_key", "partition_key"}}, nil
+	case strings.Contains(lower, "from system.projections"):
+		return &chSchemaProbeRows{columns: []string{"name"}}, nil
+	case strings.Contains(lower, "from sync_metadata"):
+		var vals [][]driver.Value
+		for k, v := range c.state.metadata {
+			vals = append(vals, []driver.Value{k, v})
+		}
+		return &chSchemaProbeRows{columns: []string{"key", "value"}, values: vals}, nil
+	case strings.Contains(lower, "from messages limit 1"):
+		var v uint8
+		if c.state.hasMessages {
+			v = 1
+		}
+		return &chSchemaProbeRows{columns: []string{"has"}, values: [][]driver.Value{{int64(v)}}}, nil
+	case strings.Contains(lower, "from sessions limit 1"):
+		var v uint8
+		if c.state.hasSessions {
+			v = 1
+		}
+		return &chSchemaProbeRows{columns: []string{"has"}, values: [][]driver.Value{{int64(v)}}}, nil
+	case strings.Contains(lower, "tounixtimestamp(now())") && strings.Contains(lower, "serveruuid"):
+		return &chSchemaProbeRows{
+			columns: []string{"t", "started", "server"},
+			values:  [][]driver.Value{{int64(1700000100), int64(1700000000), "test-server-uuid"}},
+		}, nil
+	case strings.Contains(lower, "tounixtimestamp(now())"):
+		return &chSchemaProbeRows{
+			columns: []string{"t"},
+			values:  [][]driver.Value{{int64(1700000100)}},
+		}, nil
+	case strings.Contains(lower, "from pricing_meta"):
+		return &chSchemaProbeRows{columns: []string{"key", "value"}}, nil
+	default:
+		return &chSchemaProbeRows{columns: []string{"ok"}, values: [][]driver.Value{{int64(0)}}}, nil
+	}
+}
+
+func (r *chSchemaProbeRows) Columns() []string { return r.columns }
+func (r *chSchemaProbeRows) Close() error      { return nil }
+func (r *chSchemaProbeRows) Next(dest []driver.Value) error {
+	if r.next >= len(r.values) {
+		return io.EOF
+	}
+	copy(dest, r.values[r.next])
+	r.next++
+	return nil
+}
+
+func fullMirrorColumns() map[string]map[string]string {
+	cols := map[string]map[string]string{}
+	for _, t := range mirrorTables {
+		m := map[string]string{pushVersionCol: tVersion}
+		for _, c := range t.columns {
+			m[c.name] = c.typ
+		}
+		cols[t.name] = m
+	}
+	cols["usage_messages"] = map[string]string{
+		"session_id":            "String",
+		usageRecordedCostColumn: "Nullable(Int64)",
+	}
+	cols["terminal_event_snapshots"] = map[string]string{"session_id": "String"}
+	return cols
+}
+
+func TestEnsureServeBaseSchemaOnSkipsHeavyMutationsAndMarksMaterialize(t *testing.T) {
+	cols := fullMirrorColumns()
+	// Simulate an existing snapshot table missing the two new materialized columns.
+	cols[usageSessionSnapshotTable] = map[string]string{"id": "String"}
+	state := &chSchemaProbeState{
+		columns:     cols,
+		hasMessages: true,
+		hasSessions: true,
+	}
+	conn := newCHSchemaProbeDB(t, state)
+
+	base, err := EnsureServeBaseSchemaOn(t.Context(), conn)
+	require.NoError(t, err)
+
+	assert.True(t, base.materializePreparesUsage)
+	assert.True(t, base.materializeRecordedCosts)
+
+	state.mu.Lock()
+	joined := strings.ToLower(strings.Join(state.execs, "\n"))
+	state.mu.Unlock()
+
+	assert.NotContains(t, joined, "materialize column", "base schema must not run MATERIALIZE COLUMN pre-listen")
+	assert.NotContains(t, joined, "materialize index", "base schema must not run MATERIALIZE INDEX pre-listen")
+	assert.NotContains(t, joined, "modify column", "base schema must not run LowCardinality MODIFY COLUMN pre-listen")
+	assert.NotContains(t, joined, "exchange tables", "base schema must not rebuild snapshot tables pre-listen")
+	assert.NotContains(t, joined, "insert into usage_messages", "base schema must not backfill usage_messages pre-listen")
+	assert.NotContains(t, joined, "insert into terminal_event_snapshots", "base schema must not backfill terminal_event_snapshots pre-listen")
+}
+
+func TestCheckSchemaCompatAllowsDeferredBackfillsForWritableServe(t *testing.T) {
+	state := &chSchemaProbeState{
+		columns:  fullMirrorColumns(),
+		metadata: map[string]string{}, // both backfill markers absent
+	}
+	conn := newCHSchemaProbeDB(t, state)
+
+	// Read-only CheckSchemaCompat must still reject missing backfill markers.
+	err := CheckSchemaCompat(t.Context(), conn)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "backfill is incomplete")
+
+	// Writable OpenServeStore allows startup to proceed so RunServeMaintenanceOn finishes them.
+	require.NoError(t, checkSchemaCompatOptions(t.Context(), conn, true))
+}
+
+func TestRunServeMaintenanceOnRunsDeferredBackfillsAndMaterializesColumns(t *testing.T) {
+	state := &chSchemaProbeState{
+		columns:     fullMirrorColumns(),
+		metadata:    map[string]string{"dialogue_dedupe_v1": "1"},
+		hasMessages: true,
+		hasSessions: true,
+	}
+	conn := newCHSchemaProbeDB(t, state)
+
+	err := RunServeMaintenanceOn(t.Context(), conn, serveBaseResult{
+		materializePreparesUsage: true,
+		materializeRecordedCosts: true,
+	})
+	require.NoError(t, err)
+
+	state.mu.Lock()
+	joined := strings.ToLower(strings.Join(state.execs, "\n"))
+	state.mu.Unlock()
+
+	assert.Contains(t, joined, "insert into usage_messages", "RunServeMaintenanceOn must finish missing usage_messages backfill")
+	assert.Contains(t, joined, "insert into terminal_event_snapshots", "RunServeMaintenanceOn must finish missing terminal_event_snapshots backfill")
+	assert.Contains(t, joined, "materialize column "+strings.ToLower(chSnapshotPreparesUsage))
+	assert.Contains(t, joined, "materialize column "+strings.ToLower(usageRecordedCostsColumn))
 }
