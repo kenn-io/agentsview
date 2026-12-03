@@ -2,8 +2,10 @@ package parser
 
 import "context"
 
-type sourcePathExcludedKey struct{}
-type sourcePathCheckOnlyKey struct{}
+type (
+	sourcePathExcludedKey  struct{}
+	sourcePathCheckOnlyKey struct{}
+)
 
 // WithSourcePathCheckOnly classifies a source without consuming change-tracker state.
 func WithSourcePathCheckOnly(ctx context.Context) context.Context {
