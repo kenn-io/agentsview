@@ -1368,8 +1368,10 @@ fixtures retain this field; missing identities remain source-local.
   `TestCodexForkOfRevertedThreadDropsReplayedPageTurns`,
   `TestCodexForkWithOnlyParentPageNeedsRetry`,
   `TestCodexForkInventoryFindsNewAndMovedPages`,
-  `TestCodexForkInventoryDoesNotAllocatePerUnchangedFile`,
-  `TestCodexForkParentTurnsReuseCombinedSet`,
+  `TestCodexForkInventoryParsesAndValidatesBatch`,
+  `BenchmarkCodexForkParentInventory`,
+  `TestCodexForkParentTurnsCombinesPages`,
+  `BenchmarkCodexForkParentTurns`,
   `TestCodexRevertPageRebuildPreservesDeletionState`,
   `TestProviderParserHostedParseMatchesLocalCodexForkLineage`.
 

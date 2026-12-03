@@ -422,20 +422,20 @@ func TestProcessFileWindsurfSameMtimeHashChangeReparses(t *testing.T) {
 	}
 }
 
-func writeSyncWindsurfStateDB(t *testing.T, dbPath, payload string) {
-	t.Helper()
+func writeSyncWindsurfStateDB(tb testing.TB, dbPath, payload string) {
+	tb.Helper()
 
 	conn, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	defer conn.Close()
-	_, err = conn.ExecContext(t.Context(), `CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)`)
-	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(),
+	_, err = conn.ExecContext(tb.Context(), `CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)`)
+	require.NoError(tb, err)
+	_, err = conn.ExecContext(tb.Context(),
 		`INSERT INTO ItemTable (key, value) VALUES (?, ?)`,
 		"workbench.panel.aichat.view.aichat.chatdata",
 		payload,
 	)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 }
 
 func updateSyncWindsurfStateDB(t *testing.T, dbPath, payload string) {

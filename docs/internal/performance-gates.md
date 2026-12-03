@@ -107,23 +107,27 @@ runner noise and fail loudly:
 - `TestCodexCursorCache`, `TestCodexCursorWarmColdParity`, and the cursor
   boundary tests in `internal/parser` — continuation state stays bounded and
   warm/cold parsing remains equivalent at safe offsets.
-- `TestCodexForkInventoryDoesNotAllocatePerUnchangedFile` (`internal/parser`) —
-  parsing another fork through the same provider factory must not enumerate
-  all unchanged rollout filenames again. Page creation and archival moves
-  still refresh the inventory through directory identity and modification
-  time.
-- `TestCodexForkInventoryFreshBatchDoesNotAllocatePerUnchangedFile`
-  (`internal/parser`) — each new sync batch reuses the thread index, including
-  its completion check. Allocations stay bounded as unrelated filenames grow.
-- `TestCodexForkParentTurnsReuseCombinedSet` (`internal/parser`) — parsing
-  another fork reuses the combined turn IDs from unchanged parent rollouts.
-  Allocation growth stays bounded as turns increase, including a parent with
-  more than 64 rollouts. `BenchmarkCodexForkParentTurns` measures that parse.
-- `TestCodexForkInventoryBatchDoesNotAllocatePerUnchangedDirectory`
-  (`internal/parser`) — warm forks in a sync batch must not walk unrelated
-  dated directories. `BenchmarkCodexForkParentDatedDirectories` compares 10
-  and 1,000 directories; parent file changes still invalidate cached turns,
-  and batch completion detects new pages.
+- `TestCodexForkInventoryFindsNewAndMovedPages` and
+  `TestCodexForkInventoryChangedDayTracksAddedAndRemovedPage`
+  (`internal/parser`) — page creation and archival moves refresh the inventory
+  through directory identity and modification time.
+  `BenchmarkCodexForkParentInventory` and `BenchmarkCodexForkInventoryChangedDay`
+  measure unchanged-file allocations (measured manually, outside
+  `BENCH_GATE_PACKAGES`).
+- `TestCodexForkInventoryParsesAndValidatesBatch` and
+  `TestCodexForkInventoryCompletionChecksOnlyUsedParents` (`internal/parser`) —
+  each new sync batch reuses the thread index, including its completion check.
+  `BenchmarkCodexForkInventoryFreshBatch` measures fresh-batch allocations as
+  unrelated filenames grow (measured manually).
+- `TestCodexForkParentTurnsCombinesPages` (`internal/parser`) — parsing another
+  fork combines turn IDs from unchanged parent rollouts, including a parent with
+  more than 64 rollouts. `BenchmarkCodexForkParentTurns` measures that parse and
+  combined-set reuse allocations.
+- `TestCodexForkInventoryBatchRechecksParentFiles` (`internal/parser`) — parent
+  file changes invalidate cached turns and batch completion detects new pages.
+  `BenchmarkCodexForkInventoryBatchDatedDirectories` and
+  `BenchmarkCodexForkParentDatedDirectories` measure dated-directory scaling
+  between 10 and 1,000 directories.
 - `TestCodexParentInventoryBatchRetriesUnchangedForks` (`internal/sync`) — a
   page restored during parsing leaves affected forks eligible for retry. A
   second sync after restart removes copied history even when the fork files
@@ -136,9 +140,11 @@ runner noise and fail loudly:
   Codex growth appends only new rows, late tool results update stored calls in
   place, and lifecycle metadata, incomplete records, title changes, and other
   retroactive updates preserve full-parse behavior.
-- `TestCountDuplicatePromptsAllocationGrowthStaysNearLinear`
-  (`internal/signals/heuristics_test.go`) — session-quality analysis must not
-  rebuild token sets for every pair of user prompts.
+- `TestCountDuplicatePromptsDistinctSharedPrefix` and
+  `TestCountDuplicatePromptsMatchesPairwiseReference`
+  (`internal/signals/heuristics_test.go`) — verify duplicate-prompt counting
+  against the pairwise reference. `BenchmarkCountDuplicatePromptsDistinct` (in
+  `BENCH_GATE_PACKAGES`) measures scaling as prompts grow.
 
 When you fix a performance bug, prefer adding a gate at this layer: expose or
 reuse a counter (`SyncStats`, `PhaseStats`, `AnomalyStats`, a swappable
@@ -428,5 +434,7 @@ also run as deterministic tests in the regular suite.
 
 The simulator's `--source-format opencode` mode covers SQLite metadata and
 full-digest scans, active-session polling, container events, and child-only part
-edits. `TestOpenCodeVirtualEventDoesNotRecheckUnrelatedMembers` bounds unchanged
-virtual-event work as the archive grows and checks deletion behavior.
+edits. `TestOpenCodeVirtualEventReconcilesRemovedMember` checks deletion
+reconciliation, and `BenchmarkOpenCodeVirtualEventSyncPath` (in
+`BENCH_GATE_PACKAGES`) measures unchanged virtual-event work as the archive
+grows.

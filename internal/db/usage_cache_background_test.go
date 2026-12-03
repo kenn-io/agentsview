@@ -413,19 +413,18 @@ func TestUsageCacheIncrementalVacuumThreshold(t *testing.T) {
 		t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 
-	ran, err := cache.incrementalVacuum(t.Context(), 4096, 256)
+	ran, err := cache.incrementalVacuum(t.Context(), 16, 8)
 	require.NoError(t, err)
 	assert.False(t, ran)
 	_, err = cache.db.ExecContext(t.Context(), `CREATE TABLE vacuum_fixture(value BLOB)`)
 	require.NoError(t, err)
-	for range 4200 {
-		_, err = cache.db.ExecContext(t.Context(),
-			`INSERT INTO vacuum_fixture VALUES (zeroblob(4096))`)
-		require.NoError(t, err)
-	}
+	_, err = cache.db.ExecContext(t.Context(),
+		`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 24)
+		 INSERT INTO vacuum_fixture SELECT zeroblob(4096) FROM n`)
+	require.NoError(t, err)
 	_, err = cache.db.ExecContext(t.Context(), `DELETE FROM vacuum_fixture`)
 	require.NoError(t, err)
-	ran, err = cache.incrementalVacuum(t.Context(), 4096, 256)
+	ran, err = cache.incrementalVacuum(t.Context(), 16, 8)
 	require.NoError(t, err)
 	assert.True(t, ran)
 }

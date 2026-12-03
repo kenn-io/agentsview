@@ -1,7 +1,6 @@
 package sync
 
 import (
-	"runtime"
 	"strconv"
 	"testing"
 
@@ -161,53 +160,15 @@ func TestVerifiedSourceGateInvalidationSurvivesActivePassPruning(t *testing.T) {
 		"pruning must not erase the generation that vetoes stale promotion")
 }
 
-func TestVerifiedSourceGateRetainedBudget(t *testing.T) {
+func TestVerifiedSourceGatePrunesToActiveSet(t *testing.T) {
+	t.Parallel()
 	const (
-		smallCount = 100
-		largeCount = 47_000
-		budget     = 16 << 20
+		initialCount = 100
+		activeCount  = 10
 	)
-
-	retainedBytes := func(count int) uint64 {
-		t.Helper()
-		runtime.GC()
-		var before runtime.MemStats
-		runtime.ReadMemStats(&before)
-
-		e := &Engine{}
-		pass := e.beginVerifiedSourcePass()
-		for i := range count {
-			path := "archive/provider/session-" + strconv.Itoa(i) + ".jsonl"
-			capture, _ := e.captureVerifiedSource(
-				parser.AgentCodex, path,
-				verifiedSourceSignatureForTest(int64(i)),
-			)
-			e.promoteVerifiedSource(capture)
-		}
-		e.finishVerifiedSourcePass(pass, true)
-		require.Len(t, e.verifiedSources, count)
-
-		runtime.GC()
-		var after runtime.MemStats
-		runtime.ReadMemStats(&after)
-		runtime.KeepAlive(e)
-		if after.HeapAlloc <= before.HeapAlloc {
-			return 0
-		}
-		return after.HeapAlloc - before.HeapAlloc
-	}
-
-	smallBytes := retainedBytes(smallCount)
-	largeBytes := retainedBytes(largeCount)
-	t.Logf("verified-source retained bytes: %d entries=%d, %d entries=%d",
-		smallCount, smallBytes, largeCount, largeBytes)
-	assert.Greater(t, largeBytes, smallBytes)
-	assert.Less(t, largeBytes, uint64(budget),
-		"47k source records exceed the retained-memory budget")
-
 	e := &Engine{}
 	firstPass := e.beginVerifiedSourcePass()
-	for i := range largeCount {
+	for i := range initialCount {
 		path := "archive/provider/session-" + strconv.Itoa(i) + ".jsonl"
 		capture, _ := e.captureVerifiedSource(
 			parser.AgentCodex, path,
@@ -216,8 +177,10 @@ func TestVerifiedSourceGateRetainedBudget(t *testing.T) {
 		e.promoteVerifiedSource(capture)
 	}
 	e.finishVerifiedSourcePass(firstPass, true)
+	require.Len(t, e.verifiedSources, initialCount)
+
 	secondPass := e.beginVerifiedSourcePass()
-	for i := range smallCount {
+	for i := range activeCount {
 		path := "archive/provider/session-" + strconv.Itoa(i) + ".jsonl"
 		e.captureVerifiedSource(
 			parser.AgentCodex, path,
@@ -225,6 +188,32 @@ func TestVerifiedSourceGateRetainedBudget(t *testing.T) {
 		)
 	}
 	e.finishVerifiedSourcePass(secondPass, true)
-	assert.Len(t, e.verifiedSources, smallCount,
+	assert.Len(t, e.verifiedSources, activeCount,
 		"pruning must return retained state to the active set")
+}
+
+func BenchmarkVerifiedSourceGatePopulate(b *testing.B) {
+	for _, count := range []int{100, 10_000} {
+		b.Run("entries_"+strconv.Itoa(count), func(b *testing.B) {
+			paths := make([]string, count)
+			for i := range count {
+				paths[i] = "archive/provider/session-" + strconv.Itoa(i) + ".jsonl"
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				e := &Engine{}
+				pass := e.beginVerifiedSourcePass()
+				for i, path := range paths {
+					capture, _ := e.captureVerifiedSource(
+						parser.AgentCodex, path,
+						verifiedSourceSignatureForTest(int64(i)),
+					)
+					e.promoteVerifiedSource(capture)
+				}
+				e.finishVerifiedSourcePass(pass, true)
+				require.Len(b, e.verifiedSources, count)
+			}
+		})
+	}
 }

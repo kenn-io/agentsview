@@ -2073,10 +2073,8 @@ func (p *codexProvider) parentTurnResolver(
 		turnIDs := make(map[string]struct{})
 		for _, path := range paths {
 			_, err := readCodexJSONLFromContext(ctx, path, 0, func(line string) {
-				if gjson.Get(line, "type").Str == codexTypeTurnContext {
-					// Clone the turn ID so the cached set does not pin the full
-					// turn_context line (which can hold large developer instructions).
-					turnIDs[strings.Clone(gjson.Get(line, "payload.turn_id").Str)] = struct{}{}
+				if turnID, ok := codexTurnContextID(line); ok {
+					turnIDs[turnID] = struct{}{}
 				}
 			})
 			if err != nil && !errors.Is(err, errCodexIncrementalNeedsFullParse) {
@@ -2086,6 +2084,15 @@ func (p *codexProvider) parentTurnResolver(
 		p.parentTurnCache.Put(files, turnIDs)
 		return turnIDs, true
 	}
+}
+
+func codexTurnContextID(line string) (string, bool) {
+	if gjson.Get(line, "type").Str != codexTypeTurnContext {
+		return "", false
+	}
+	// Clone the turn ID so the cached set does not pin the full
+	// turn_context line (which can hold large developer instructions).
+	return strings.Clone(gjson.Get(line, "payload.turn_id").Str), true
 }
 
 func (p *codexProvider) parentInventoryContext(ctx context.Context) context.Context {

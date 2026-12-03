@@ -86,7 +86,6 @@ const (
 	toolSubstringStateKey         = "tool_substring_index_ready"
 	toolSubstringVersion          = "1"
 	toolSubstringReady            = toolSubstringVersion + ":ready"
-	toolSubstringBatchRows        = 1024
 	toolSubstringSmallBatchBytes  = 1 << 20
 	toolSubstringPackedBatchBytes = toolSubstringSmallBatchBytes
 	toolSubstringPackMinBytes     = 8 << 10
@@ -97,12 +96,14 @@ const (
 	toolSubstringDefaultAutomerge = 4
 )
 
-// toolSubstringLargeBatchBytes bounds raw bytes of large (>= 8 KiB) rows a
-// batch selects. Packing then ends the batch once it has queued
-// toolSubstringPackedBatchBytes for SQLite, so rows that barely shrink keep
-// each writer hold near the 1 MiB of text a small-row batch indexes. Tests
-// shrink it.
-var toolSubstringLargeBatchBytes int64 = 64 << 20
+// toolSubstringBatchRows and toolSubstringLargeBatchBytes bound rows and raw
+// bytes of large (>= 8 KiB) rows per build batch. Packing then ends the batch
+// once it has queued toolSubstringPackedBatchBytes for SQLite. Serial unit
+// tests shrink them and must not call t.Parallel().
+var (
+	toolSubstringBatchRows             = 1024
+	toolSubstringLargeBatchBytes int64 = 64 << 20
+)
 
 type toolSubstringField struct{ index, source, column string }
 

@@ -541,10 +541,10 @@ func TestCloseWriterKeepsReadersServing(t *testing.T) {
 }
 
 func insertSession(
-	t *testing.T, d *DB, id, project string,
+	tb testing.TB, d *DB, id, project string,
 	opts ...func(*Session),
 ) {
-	t.Helper()
+	tb.Helper()
 	s := Session{
 		ID:           id,
 		Project:      project,
@@ -555,7 +555,7 @@ func insertSession(
 	for _, opt := range opts {
 		opt(&s)
 	}
-	require.NoError(t, d.UpsertSession(t.Context(), s), "insertSession %s", id)
+	require.NoError(tb, d.UpsertSession(tb.Context(), s), "insertSession %s", id)
 }
 
 // updateSignals is a helper that updates session signal columns
@@ -570,9 +570,9 @@ func updateSignals(
 
 // insertMessages is a helper that inserts messages and fails
 // the test on error.
-func insertMessages(t *testing.T, d *DB, msgs ...Message) {
-	t.Helper()
-	require.NoError(t, d.InsertMessages(t.Context(), msgs), "insertMessages")
+func insertMessages(tb testing.TB, d *DB, msgs ...Message) {
+	tb.Helper()
+	require.NoError(tb, d.InsertMessages(tb.Context(), msgs), "insertMessages")
 }
 
 // userMsg creates a user message with the given content.
@@ -650,10 +650,10 @@ func requireCanceledErr(t *testing.T, err error) {
 }
 
 // requireFTS skips the test if FTS is not available.
-func requireFTS(t *testing.T, d *DB) {
-	t.Helper()
-	if !d.HasFTS(t.Context()) {
-		t.Skip("no FTS support")
+func requireFTS(tb testing.TB, d *DB) {
+	tb.Helper()
+	if !d.HasFTS(tb.Context()) {
+		tb.Skip("no FTS support")
 	}
 }
 
@@ -667,11 +667,11 @@ func requireSessionExists(t *testing.T, d *DB, id string) *Session {
 }
 
 // requireSessionGone asserts that a session does not exist.
-func requireSessionGone(t *testing.T, d *DB, id string) {
-	t.Helper()
-	s, err := d.GetSession(t.Context(), id)
-	require.NoError(t, err, "GetSession %q", id)
-	require.Nil(t, s, "session %q should be gone", id)
+func requireSessionGone(tb testing.TB, d *DB, id string) {
+	tb.Helper()
+	s, err := d.GetSession(tb.Context(), id)
+	require.NoError(tb, err, "GetSession %q", id)
+	require.Nil(tb, s, "session %q should be gone", id)
 }
 
 func TestOpenCreatesFile(t *testing.T) {

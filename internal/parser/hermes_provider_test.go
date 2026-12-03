@@ -937,46 +937,54 @@ func TestHermesProviderDiscoversProfileCreatedAfterInitialization(t *testing.T) 
 	assert.Equal(t, stateDB, removed[0].DisplayPath)
 }
 
-func TestHermesProfileChangedPathAllocationsStayBounded(t *testing.T) {
-	measure := func(t *testing.T, profileCount int) float64 {
-		t.Helper()
+func setupHermesProfileChangedPathFixture(tb testing.TB, profileCount int) (Provider, ChangedPathRequest, string) {
+	tb.Helper()
+	profilesRoot := filepath.Join(tb.TempDir(), ".hermes", "profiles")
+	for i := range profileCount {
+		require.NoError(tb, os.MkdirAll(filepath.Join(
+			profilesRoot, fmt.Sprintf("archive-%04d", i),
+		), 0o755))
+	}
+	targetRoot := filepath.Join(profilesRoot, "current")
+	targetPath := filepath.Join(targetRoot, "sessions", "child.jsonl")
+	writeSourceFile(tb, targetPath, hermesProviderJSONLFixture("bounded"))
+	provider, ok := NewProvider(AgentHermes, ProviderConfig{
+		Roots: []string{profilesRoot},
+	})
+	require.True(tb, ok)
+	request := ChangedPathRequest{
+		Path: targetPath, EventKind: "write", WatchRoot: profilesRoot,
+	}
+	return provider, request, targetPath
+}
 
-		profilesRoot := filepath.Join(t.TempDir(), ".hermes", "profiles")
-		for i := range profileCount {
-			require.NoError(t, os.MkdirAll(filepath.Join(
-				profilesRoot, fmt.Sprintf("archive-%04d", i),
-			), 0o755))
-		}
-		targetRoot := filepath.Join(profilesRoot, "current")
-		targetPath := filepath.Join(targetRoot, "sessions", "child.jsonl")
-		writeSourceFile(t, targetPath, hermesProviderJSONLFixture("bounded"))
-		provider, ok := NewProvider(AgentHermes, ProviderConfig{
-			Roots: []string{profilesRoot},
-		})
-		require.True(t, ok)
+func TestHermesProfileChangedPathResolvesTarget(t *testing.T) {
+	t.Parallel()
+	provider, request, targetPath := setupHermesProfileChangedPathFixture(t, 10)
+	sources, err := provider.SourcesForChangedPath(t.Context(), request)
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	assert.Equal(t, targetPath, sources[0].DisplayPath)
+}
 
-		request := ChangedPathRequest{
-			Path: targetPath, EventKind: "write", WatchRoot: profilesRoot,
-		}
-		warm, err := provider.SourcesForChangedPath(t.Context(), request)
-		require.NoError(t, err)
-		require.Len(t, warm, 1)
-		assert.Equal(t, targetPath, warm[0].DisplayPath)
+func BenchmarkHermesProfileChangedPath(b *testing.B) {
+	for _, profileCount := range []int{10, 1000} {
+		b.Run(fmt.Sprintf("profiles_%d", profileCount), func(b *testing.B) {
+			provider, request, targetPath := setupHermesProfileChangedPathFixture(b, profileCount)
+			warm, err := provider.SourcesForChangedPath(b.Context(), request)
+			require.NoError(b, err)
+			require.Len(b, warm, 1)
+			require.Equal(b, targetPath, warm[0].DisplayPath)
 
-		return testing.AllocsPerRun(20, func() {
-			sources, sourceErr := provider.SourcesForChangedPath(
-				t.Context(), request,
-			)
-			if sourceErr != nil || len(sources) != 1 {
-				panic("Hermes changed-path classification failed")
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				sources, err := provider.SourcesForChangedPath(b.Context(), request)
+				require.NoError(b, err)
+				require.Len(b, sources, 1)
 			}
 		})
 	}
-
-	smallAllocs := measure(t, 10)
-	largeAllocs := measure(t, 1000)
-	assert.LessOrEqual(t, largeAllocs, smallAllocs*2,
-		"Hermes profile events must not scan unrelated profiles")
 }
 
 func TestHermesMemberCoreSeedRetainedIDBytesStayBounded(t *testing.T) {

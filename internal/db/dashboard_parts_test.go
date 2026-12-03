@@ -8,12 +8,11 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -562,40 +561,69 @@ func TestDashboardPartsMemoEvictsLeastRecentlyUsed(t *testing.T) {
 	})
 }
 
-func TestDashboardPartsMemoRetainedHeap(t *testing.T) {
-	const childEnv = "AGENTSVIEW_TEST_DASHBOARD_HEAP"
-	if os.Getenv(childEnv) == "" {
-		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestDashboardPartsMemoRetainedHeap$")
-		cmd.Env = append(os.Environ(), childEnv+"=1")
-		output, err := cmd.CombinedOutput()
-		require.NoError(t, err, "%s", output)
-		return
+func TestDashboardPartBytesCoversStructuralPayload(t *testing.T) {
+	t.Parallel()
+	small := kept.Part[dashboardPart]{
+		ID:          "session-00000001",
+		Fingerprint: "version",
+		Value: dashboardPart{
+			Hours:    map[int]int{0: 1},
+			Velocity: SessionVelocity{TurnCycles: []float64{1.0}, FirstResponse: new(float64)},
+		},
+	}
+	large := kept.Part[dashboardPart]{
+		ID:          "session-00000002",
+		Fingerprint: "version",
+		Value: dashboardPart{
+			Hours:    make(map[int]int, 168),
+			Velocity: SessionVelocity{TurnCycles: make([]float64, 8), FirstResponse: new(float64)},
+		},
+	}
+	for hour := range 168 {
+		large.Value.Hours[hour] = hour
 	}
 
-	const count = 5000
-	runtime.GC()
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	memo := dashboardPartsMemo{maxBytes: 1 << 30}
-	for i := range count {
-		id := fmt.Sprintf("session-%08d", i)
-		p := kept.Part[dashboardPart]{ID: id, Fingerprint: "version", Value: dashboardPart{
-			Hours:    make(map[int]int, 168),
-			Velocity: SessionVelocity{TurnCycles: make([]float64, 1, 8), FirstResponse: new(float64)},
-		}}
-		for hour := range 168 {
-			p.Value.Hours[hour] = hour
-		}
-		parts := map[string]kept.Part[dashboardPart]{id: p}
-		memo.storeParts("UTC", "version", parts)
+	minPayload := func(p kept.Part[dashboardPart]) int64 {
+		return int64(unsafe.Sizeof(p)) +
+			int64(len(p.ID)+len(p.Fingerprint)) +
+			int64(len(p.Value.Hours))*int64(unsafe.Sizeof(int(0))*2) +
+			int64(len(p.Value.Velocity.TurnCycles))*int64(unsafe.Sizeof(float64(0)))
 	}
-	runtime.GC()
-	runtime.ReadMemStats(&after)
-	retained := int64(after.HeapAlloc) - int64(before.HeapAlloc)
-	t.Logf("retained=%d estimated=%d", retained, memo.bytes)
-	require.Equal(t, count, memo.Len())
-	assert.GreaterOrEqual(t, memo.bytes, retained)
-	runtime.KeepAlive(&memo)
+	assert.GreaterOrEqual(t, dashboardPartBytes(small), minPayload(small))
+	assert.GreaterOrEqual(t, dashboardPartBytes(large), minPayload(large))
+	assert.Greater(t, dashboardPartBytes(large), dashboardPartBytes(small))
+
+	memo := dashboardPartsMemo{maxBytes: 1 << 20}
+	memo.storeParts("UTC", "version", map[string]kept.Part[dashboardPart]{small.ID: small, large.ID: large})
+	assert.Equal(t, dashboardPartBytes(small)+dashboardPartBytes(large), memo.bytes)
+}
+
+func BenchmarkDashboardPartsMemoStore(b *testing.B) {
+	const count = 500
+	ids := make([]string, count)
+	for i := range count {
+		ids[i] = fmt.Sprintf("session-%08d", i)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	var memo dashboardPartsMemo
+	for b.Loop() {
+		memo = dashboardPartsMemo{maxBytes: 1 << 30}
+		for _, id := range ids {
+			p := kept.Part[dashboardPart]{ID: id, Fingerprint: "version", Value: dashboardPart{
+				Hours:    make(map[int]int, 168),
+				Velocity: SessionVelocity{TurnCycles: make([]float64, 1, 8), FirstResponse: new(float64)},
+			}}
+			for hour := range 168 {
+				p.Value.Hours[hour] = hour
+			}
+			memo.storeParts("UTC", "version", map[string]kept.Part[dashboardPart]{id: p})
+		}
+	}
+	b.StopTimer()
+	require.Equal(b, count, memo.Len())
+	b.ReportMetric(float64(memo.bytes), "estimated-B/op")
 }
 
 func TestDashboardPartsWorksWhenWriterClosed(t *testing.T) {

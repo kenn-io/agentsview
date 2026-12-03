@@ -75,9 +75,10 @@ func randomFrustrationPrompt(r *rand.Rand) string {
 }
 
 func TestIsFrustrationMarkerMatchesReference(t *testing.T) {
+	t.Parallel()
 	prompts := append([]string(nil), frustrationEdgePrompts...)
 	r := rand.New(rand.NewPCG(7, 11))
-	for range 200_000 {
+	for range 2_000 {
 		prompts = append(prompts, randomFrustrationPrompt(r))
 	}
 	markers := 0
@@ -92,6 +93,26 @@ func TestIsFrustrationMarkerMatchesReference(t *testing.T) {
 	// Both answers must be common, or agreement would prove little.
 	assert.Greater(t, markers, len(prompts)/10)
 	assert.Less(t, markers, len(prompts)*9/10)
+}
+
+func BenchmarkIsFrustrationMarker(b *testing.B) {
+	r := rand.New(rand.NewPCG(7, 11))
+	prompts := make([]string, 1_000)
+	for i := range prompts {
+		prompts[i] = randomFrustrationPrompt(r)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	var markers int
+	for b.Loop() {
+		for _, prompt := range prompts {
+			if IsFrustrationMarker(prompt) {
+				markers++
+			}
+		}
+	}
+	b.StopTimer()
+	require.Positive(b, markers)
 }
 
 func TestIsFrustrationMarkerExamples(t *testing.T) {

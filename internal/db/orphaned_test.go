@@ -468,30 +468,30 @@ func TestCopySyncStateMergesCompatibleCheckpointStagePrefix(t *testing.T) {
 }
 
 func stageCheckpointForCopyTest(
-	t *testing.T,
+	tb testing.TB,
 	database *DB,
 	landing ArtifactCheckpointLanding,
 	entries []ArtifactCheckpointSession,
 	offset int64,
 	complete bool,
 ) {
-	t.Helper()
+	tb.Helper()
 
-	ctx := t.Context()
-	require.NoError(t, database.BeginArtifactCheckpointStage(ctx, landing, 1))
+	ctx := tb.Context()
+	require.NoError(tb, database.BeginArtifactCheckpointStage(ctx, landing, 1))
 	if complete {
 		for start := 0; start < len(entries); start += maxArtifactImportSessionPageSize {
 			end := min(start+maxArtifactImportSessionPageSize, len(entries))
-			require.NoError(t, database.StageArtifactCheckpointSessions(
+			require.NoError(tb, database.StageArtifactCheckpointSessions(
 				ctx, landing, entries[start:end],
 			))
 		}
-		require.NoError(t, database.CompleteArtifactCheckpointStage(
+		require.NoError(tb, database.CompleteArtifactCheckpointStage(
 			ctx, landing, len(entries),
 		))
 		return
 	}
-	require.NoError(t, database.StageArtifactCheckpointSessionPage(
+	require.NoError(tb, database.StageArtifactCheckpointSessionPage(
 		ctx, landing, entries, 0, offset,
 	))
 }
