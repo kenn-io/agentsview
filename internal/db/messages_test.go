@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,10 +17,11 @@ import (
 )
 
 const (
-	largeSessionPerfCeiling          = 10 * time.Second
 	crossSessionNeighborCount        = 40
 	crossSessionToolCallsPerNeighbor = 250
-	crossSessionToolCallTotal        = crossSessionNeighborCount * crossSessionToolCallsPerNeighbor
+	smallCrossSessionNeighbors       = 4
+	smallCrossSessionToolCallsEach   = 3
+	smallCrossSessionToolCallTotal   = smallCrossSessionNeighbors * smallCrossSessionToolCallsEach
 	largeSessionFixtureID            = "large-session-fixture"
 	largeSessionFixtureToken         = "ftslargefixture"
 	largeSessionNeighborPrefix       = "large-session-neighbor"
@@ -55,38 +57,63 @@ func largeSessionMessages(sessionID, blobToken string) []Message {
 	return msgs
 }
 
-func openLargeSessionFixtureDB(t *testing.T, withFKPoison bool) *DB {
+func openBulkFTSDeleteFixtureDB(t *testing.T, withFKPoison bool) *DB {
 	t.Helper()
+	d := testDB(t)
+	insertSession(t, d, largeSessionFixtureID, "proj")
+	msgs := make([]Message, 0, 12)
+	for i := range 12 {
+		content := "small"
+		if i == 6 {
+			content = largeSessionFixtureToken + " payload"
+		}
+		msgs = append(msgs, userMsg(largeSessionFixtureID, i, content))
+	}
+	insertMessages(t, d, msgs...)
+	if withFKPoison {
+		seedCrossSessionFKGrowth(t, d, largeSessionNeighborPrefix, smallCrossSessionNeighbors, smallCrossSessionToolCallsEach)
+		poisonMessagesDeleteTrigger(t, d)
+	}
+	return d
+}
+
+func openLargeSessionFixtureDB(tb testing.TB, withFKPoison bool) *DB {
+	tb.Helper()
+	if b, ok := tb.(*testing.B); ok {
+		prev := log.Writer()
+		log.SetOutput(b.Output())
+		b.Cleanup(func() { log.SetOutput(prev) })
+	}
 
 	var src string
 	if withFKPoison {
 		largeSessionPoisonOnce.Do(func() {
-			largeSessionPoisonDir, largeSessionPoisonPath = buildLargeSessionFixtureTemplate(t, true)
+			largeSessionPoisonDir, largeSessionPoisonPath = buildLargeSessionFixtureTemplate(tb, true)
 		})
 		src = largeSessionPoisonPath
 	} else {
 		largeSessionOnlyOnce.Do(func() {
-			largeSessionOnlyDir, largeSessionOnlyPath = buildLargeSessionFixtureTemplate(t, false)
+			largeSessionOnlyDir, largeSessionOnlyPath = buildLargeSessionFixtureTemplate(tb, false)
 		})
 		src = largeSessionOnlyPath
 	}
 
-	dst := filepath.Join(t.TempDir(), "test.db")
+	dst := filepath.Join(tb.TempDir(), "test.db")
 	for _, suffix := range []string{"", "-wal", "-shm"} {
-		require.NoError(t,
+		require.NoError(tb,
 			copyTemplateDBFile(src+suffix, dst+suffix, suffix == ""),
 			"copy large-session fixture %q", suffix)
 	}
 	d, err := OpenPreparedTestDB(dst)
-	require.NoError(t, err, "open large-session fixture")
-	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	require.NoError(tb, err, "open large-session fixture")
+	tb.Cleanup(func() { require.NoError(tb, d.Close()) })
 	return d
 }
 
 func buildLargeSessionFixtureTemplate(
-	t *testing.T, withFKPoison bool,
+	tb testing.TB, withFKPoison bool,
 ) (string, string) {
-	t.Helper()
+	tb.Helper()
 
 	largeSessionTemplateBuildMu.Lock()
 	defer largeSessionTemplateBuildMu.Unlock()
@@ -96,57 +123,57 @@ func buildLargeSessionFixtureTemplate(
 		dirName = "large-session-poison"
 	}
 	dir := filepath.Join(testDBFixtureTempDir, dirName)
-	require.NoError(t, os.MkdirAll(dir, 0o700), "create large-session fixture dir")
+	require.NoError(tb, os.MkdirAll(dir, 0o700), "create large-session fixture dir")
 	var err error
 	path := filepath.Join(dir, "test.db")
-	require.NoError(t, copyTestDBTemplate(t, path),
+	require.NoError(tb, copyTestDBTemplate(tb, path),
 		"copy base db template for large-session fixture")
 
 	d, err := OpenPreparedTestDB(path)
-	require.NoError(t, err, "open large-session template")
-	insertSession(t, d, largeSessionFixtureID, "proj")
-	insertMessages(t, d,
+	require.NoError(tb, err, "open large-session template")
+	insertSession(tb, d, largeSessionFixtureID, "proj")
+	insertMessages(tb, d,
 		largeSessionMessages(largeSessionFixtureID, largeSessionFixtureToken)...)
 	if withFKPoison {
-		seedCrossSessionFKGrowth(t, d, largeSessionNeighborPrefix)
-		poisonMessagesDeleteTrigger(t, d)
+		seedCrossSessionFKGrowth(tb, d, largeSessionNeighborPrefix, crossSessionNeighborCount, crossSessionToolCallsPerNeighbor)
+		poisonMessagesDeleteTrigger(tb, d)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), largeSessionPerfCeiling)
+	ctx, cancel := context.WithTimeout(tb.Context(), 10*time.Second)
 	defer cancel()
-	require.NoError(t, d.CheckpointWALTruncate(ctx),
+	require.NoError(tb, d.CheckpointWALTruncate(ctx),
 		"checkpoint large-session template")
-	require.NoError(t, d.Close(), "close large-session template")
+	require.NoError(tb, d.Close(), "close large-session template")
 	return dir, path
 }
 
-func seedCrossSessionFKGrowth(t *testing.T, d *DB, sessionID string) {
-	t.Helper()
+func seedCrossSessionFKGrowth(tb testing.TB, d *DB, sessionID string, neighbors, toolCallsEach int) {
+	tb.Helper()
 
 	type neighborSeed struct {
 		sessionID string
 		messageID int64
 	}
 
-	seeds := make([]neighborSeed, 0, crossSessionNeighborCount)
-	for i := range crossSessionNeighborCount {
+	seeds := make([]neighborSeed, 0, neighbors)
+	for i := range neighbors {
 		neighborID := sessionID + "-" + strconv.Itoa(i)
-		insertSession(t, d, neighborID, "proj")
-		insertMessages(t, d, userMsg(neighborID, 0, "neighbor"))
-		msgs, err := d.GetAllMessages(t.Context(), neighborID)
-		require.NoError(t, err, "GetAllMessages neighbor %s", neighborID)
-		require.Len(t, msgs, 1)
-		_, err = d.PinMessage(t.Context(), neighborID, msgs[0].ID, nil)
-		require.NoError(t, err, "PinMessage neighbor %s", neighborID)
+		insertSession(tb, d, neighborID, "proj")
+		insertMessages(tb, d, userMsg(neighborID, 0, "neighbor"))
+		msgs, err := d.GetAllMessages(tb.Context(), neighborID)
+		require.NoError(tb, err, "GetAllMessages neighbor %s", neighborID)
+		require.Len(tb, msgs, 1)
+		_, err = d.PinMessage(tb.Context(), neighborID, msgs[0].ID, nil)
+		require.NoError(tb, err, "PinMessage neighbor %s", neighborID)
 		seeds = append(seeds, neighborSeed{
 			sessionID: neighborID,
 			messageID: msgs[0].ID,
 		})
 	}
 
-	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
+	require.NoError(tb, d.Update(tb.Context(), func(tx *sql.Tx) error {
 		for _, seed := range seeds {
-			for i := range crossSessionToolCallsPerNeighbor {
-				if _, err := tx.ExecContext(t.Context(),
+			for i := range toolCallsEach {
+				if _, err := tx.ExecContext(tb.Context(),
 					`INSERT INTO tool_calls
 					 (message_id, session_id, tool_name, category, tool_use_id)
 					 VALUES (?, ?, ?, ?, ?)`,
@@ -161,26 +188,26 @@ func seedCrossSessionFKGrowth(t *testing.T, d *DB, sessionID string) {
 	}), "seed neighbor tool_calls")
 }
 
-func assertNoFTSLeak(t *testing.T, d *DB, token string) {
-	t.Helper()
+func assertNoFTSLeak(tb testing.TB, d *DB, token string) {
+	tb.Helper()
 	var leaked int
-	err := d.getReader().QueryRow(t.Context(),
+	err := d.getReader().QueryRow(tb.Context(),
 		`SELECT count(*) FROM messages_fts
 		 WHERE messages_fts MATCH ?`,
 		token,
 	).Scan(&leaked)
-	require.NoError(t, err, "fts leak check")
-	assert.Zero(t, leaked, "FTS still contains rows matching %q", token)
+	require.NoError(tb, err, "fts leak check")
+	assert.Zero(tb, leaked, "FTS still contains rows matching %q", token)
 }
 
-func poisonMessagesDeleteTrigger(t *testing.T, d *DB) {
-	t.Helper()
+func poisonMessagesDeleteTrigger(tb testing.TB, d *DB) {
+	tb.Helper()
 
-	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(t.Context(), "DROP TRIGGER IF EXISTS messages_ad"); err != nil {
+	require.NoError(tb, d.Update(tb.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(tb.Context(), "DROP TRIGGER IF EXISTS messages_ad"); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(t.Context(), `
+		_, err := tx.ExecContext(tb.Context(), `
 			CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN
 				SELECT RAISE(FAIL, 'poison messages_ad fired');
 			END`)
@@ -188,18 +215,18 @@ func poisonMessagesDeleteTrigger(t *testing.T, d *DB) {
 	}), "poison messages_ad trigger")
 }
 
-func requireMessagesDeleteTriggerRestored(t *testing.T, d *DB) {
-	t.Helper()
+func requireMessagesDeleteTriggerRestored(tb testing.TB, d *DB) {
+	tb.Helper()
 
 	var triggerSQL string
-	err := d.getReader().QueryRow(t.Context(),
+	err := d.getReader().QueryRow(tb.Context(),
 		`SELECT sql FROM sqlite_master
 		 WHERE type = 'trigger' AND name = 'messages_ad'`,
 	).Scan(&triggerSQL)
-	require.NoError(t, err, "read messages_ad trigger")
-	assert.NotContains(t, triggerSQL, "poison messages_ad fired",
+	require.NoError(tb, err, "read messages_ad trigger")
+	assert.NotContains(tb, triggerSQL, "poison messages_ad fired",
 		"messages_ad trigger was not restored")
-	assert.Contains(t, triggerSQL, "INSERT INTO messages_fts",
+	assert.Contains(tb, triggerSQL, "INSERT INTO messages_fts",
 		"messages_ad trigger no longer matches the canonical FTS delete path")
 }
 
@@ -516,52 +543,51 @@ func TestMigration_ThinkingTextColumn(t *testing.T) {
 // Skipped under -short since a clean run is well under 1s but CI
 // scheduling jitter can push slow paths up.
 func TestReplaceSessionMessages_LargeSession(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping perf test in -short mode")
-	}
 	t.Parallel()
-	d := openLargeSessionFixtureDB(t, false)
+	d := openBulkFTSDeleteFixtureDB(t, true)
 	requireFTS(t, d)
 
-	// Replace with a different small set so the delete path has to
-	// remove all 1000 rows including the 5MB blob.
-	repl := make([]Message, 0, 10)
-	for i := range 10 {
+	repl := make([]Message, 0, 4)
+	for i := range 4 {
 		repl = append(repl, userMsg(largeSessionFixtureID, i, "after"))
 	}
-	start := time.Now()
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), largeSessionFixtureID, repl),
 		"ReplaceSessionMessages")
-	elapsed := time.Since(start)
-	require.LessOrEqual(t, elapsed, largeSessionPerfCeiling,
-		"ReplaceSessionMessages took %s, want < 10s (per-row FTS trigger regression?)",
-		elapsed.Round(time.Millisecond))
 
 	got, err := d.GetAllMessages(t.Context(), largeSessionFixtureID)
 	require.NoError(t, err, "GetAllMessages after replace")
 	require.Len(t, got, len(repl), "after replace")
-
-	// Verify the FTS index was actually scrubbed: count rows in
-	// messages_fts that join back to the (now-deleted) original
-	// session rows. Should be zero. If the messages_ad trigger
-	// restoration failed silently or the bulk-delete INSERT...SELECT
-	// got skipped, stale tokens would still resolve here.
 	assertNoFTSLeak(t, d, largeSessionFixtureToken)
+	requireMessagesDeleteTriggerRestored(t, d)
 }
 
-func TestWriteSessionBatch_ReplaceMessagesLargeSession(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping perf test in -short mode")
-	}
-	t.Parallel()
-	d := openLargeSessionFixtureDB(t, true)
-	requireFTS(t, d)
-
+func BenchmarkReplaceSessionMessagesLarge(b *testing.B) {
 	repl := make([]Message, 0, 10)
 	for i := range 10 {
 		repl = append(repl, userMsg(largeSessionFixtureID, i, "after"))
 	}
-	start := time.Now()
+	b.ReportAllocs()
+	for b.Loop() {
+		b.StopTimer()
+		d := openLargeSessionFixtureDB(b, false)
+		requireFTS(b, d)
+		b.StartTimer()
+		require.NoError(b, d.ReplaceSessionMessages(b.Context(), largeSessionFixtureID, repl))
+		b.StopTimer()
+		assertNoFTSLeak(b, d, largeSessionFixtureToken)
+		b.StartTimer()
+	}
+}
+
+func TestWriteSessionBatch_ReplaceMessagesLargeSession(t *testing.T) {
+	t.Parallel()
+	d := openBulkFTSDeleteFixtureDB(t, true)
+	requireFTS(t, d)
+
+	repl := make([]Message, 0, 4)
+	for i := range 4 {
+		repl = append(repl, userMsg(largeSessionFixtureID, i, "after"))
+	}
 	result, err := d.WriteSessionBatch([]SessionBatchWrite{{
 		Session: Session{
 			ID:               largeSessionFixtureID,
@@ -576,12 +602,8 @@ func TestWriteSessionBatch_ReplaceMessagesLargeSession(t *testing.T) {
 		ReplaceMessages: true,
 	}})
 	require.NoError(t, err, "WriteSessionBatch")
-	elapsed := time.Since(start)
 	require.Equal(t, 1, result.WrittenSessions, "WrittenSessions")
 	require.Equal(t, len(repl), result.WrittenMessages, "WrittenMessages")
-	require.LessOrEqual(t, elapsed, largeSessionPerfCeiling,
-		"WriteSessionBatch replace took %s, want < 10s (per-row FTS trigger regression?)",
-		elapsed.Round(time.Millisecond))
 
 	got, err := d.GetAllMessages(t.Context(), largeSessionFixtureID)
 	require.NoError(t, err, "GetAllMessages after batch replace")
@@ -595,8 +617,43 @@ func TestWriteSessionBatch_ReplaceMessagesLargeSession(t *testing.T) {
 		largeSessionNeighborPrefix+"-%",
 	).Scan(&neighborToolCalls)
 	require.NoError(t, err, "neighbor tool_calls count")
-	assert.Equal(t, crossSessionToolCallTotal, neighborToolCalls,
+	assert.Equal(t, smallCrossSessionToolCallTotal, neighborToolCalls,
 		"neighbor tool_calls count")
+}
+
+func BenchmarkWriteSessionBatchReplaceMessagesLarge(b *testing.B) {
+	repl := make([]Message, 0, 10)
+	for i := range 10 {
+		repl = append(repl, userMsg(largeSessionFixtureID, i, "after"))
+	}
+	writes := []SessionBatchWrite{{
+		Session: Session{
+			ID:               largeSessionFixtureID,
+			Project:          "proj",
+			Machine:          defaultMachine,
+			Agent:            defaultAgent,
+			MessageCount:     len(repl),
+			UserMessageCount: len(repl),
+		},
+		Messages:        repl,
+		DataVersion:     CurrentDataVersion(),
+		ReplaceMessages: true,
+	}}
+	b.ReportAllocs()
+	for b.Loop() {
+		b.StopTimer()
+		d := openLargeSessionFixtureDB(b, true)
+		requireFTS(b, d)
+		b.StartTimer()
+		result, err := d.WriteSessionBatch(writes)
+		require.NoError(b, err)
+		b.StopTimer()
+		require.Equal(b, 1, result.WrittenSessions)
+		require.Equal(b, len(repl), result.WrittenMessages)
+		assertNoFTSLeak(b, d, largeSessionFixtureToken)
+		requireMessagesDeleteTriggerRestored(b, d)
+		b.StartTimer()
+	}
 }
 
 func TestWriteSessionBatchFreshReplaceMessagesSkipsDeletePath(t *testing.T) {

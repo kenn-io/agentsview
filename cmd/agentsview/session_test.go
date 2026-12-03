@@ -2168,14 +2168,14 @@ func TestSessionUsage_ServerHTTPClientHasTimeout(t *testing.T) {
 	cmd := sessionUsageCommand(t,
 		"session", "usage", "remote-session", "--server", ts.URL)
 
-	start := time.Now()
 	out, code, err := sessionUsageDataForCommand(cmd, "remote-session")
-	elapsed := time.Since(start)
 
 	require.Error(t, err)
+	var netErr net.Error
+	require.ErrorAs(t, err, &netErr)
+	assert.True(t, netErr.Timeout(), "expected client timeout error, got %v", err)
 	assert.Nil(t, out)
 	assert.Equal(t, tokenUseExitErr, code)
-	assert.Less(t, elapsed, 150*time.Millisecond)
 }
 
 func TestSessionUsage_ConfiguredPGWithoutFlagUsesSQLite(t *testing.T) {

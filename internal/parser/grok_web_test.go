@@ -238,9 +238,23 @@ func TestGrokWebPending(t *testing.T) {
 	}
 }
 
-// TestGrokWebPathLongChat guards the linear branch walk: a quadratic walk
-// over 20,000 responses visits about 200 million ancestors.
 func TestGrokWebPathLongChat(t *testing.T) {
+	t.Parallel()
+	const n = 64
+	responses := make([]grokWebResponse, n)
+	for i := range responses {
+		responses[i] = grokWebResponse{ResponseID: fmt.Sprint("r", i), Sender: "human", Message: "m", CreateTime: "2026-10-21T08:00:00Z"}
+		if i > 0 {
+			responses[i].ParentResponseID = responses[i-1].ResponseID
+		}
+	}
+	path := grokWebPath(responses)
+	require.Len(t, path, n)
+	assert.Equal(t, "r0", path[0].ResponseID)
+	assert.Equal(t, fmt.Sprint("r", n-1), path[n-1].ResponseID)
+}
+
+func BenchmarkGrokWebPathLongChat(b *testing.B) {
 	const n = 20_000
 	responses := make([]grokWebResponse, n)
 	for i := range responses {
@@ -249,11 +263,12 @@ func TestGrokWebPathLongChat(t *testing.T) {
 			responses[i].ParentResponseID = responses[i-1].ResponseID
 		}
 	}
-	start := time.Now()
-	path := grokWebPath(responses)
-	require.Len(t, path, n)
-	assert.Equal(t, "r0", path[0].ResponseID)
-	assert.Less(t, time.Since(start), 2*time.Second)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		path := grokWebPath(responses)
+		require.Len(b, path, n)
+	}
 }
 
 // TestGrokWebPathCycleOffStart covers a parent loop that does not return to

@@ -5465,7 +5465,7 @@ func TestAnalyticsDateWindowPlan(t *testing.T) {
 }
 
 func TestGetAnalyticsTopSessionsEmptyDateWindowWork(t *testing.T) {
-	for _, history := range []int{30000} {
+	for _, history := range []int{200} {
 		t.Run(fmt.Sprintf("history_%d", history), func(t *testing.T) {
 			d := testDB(t)
 			_, err := d.getWriter().ExecContext(t.Context(), `

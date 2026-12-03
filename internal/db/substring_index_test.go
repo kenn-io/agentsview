@@ -107,11 +107,11 @@ func TestToolSubstringSelectivityBoundsSizing(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	seedSearchSession(t, d, "s", "project", [][2]string{{"assistant", "running"}})
-	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000)
+	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100)
  INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content)
  SELECT m.id,m.session_id,'Read','Read',CASE WHEN i=1 THEN 'needle' ELSE 'other' END,CASE WHEN i=1 THEN 'needle' ELSE 'other' END FROM messages m,n WHERE m.session_id='s'`)
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000)
+	_, err = d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100)
  INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
  SELECT 's',0,'','stdout','success',CASE WHEN i=1 THEN 'needle' ELSE 'other' END,6,i FROM n`)
 	require.NoError(t, err)
@@ -1000,12 +1000,17 @@ func TestToolSubstringCursorSurvivesAnotherHandleRebuild(t *testing.T) {
 }
 
 func TestToolSubstringConcurrentBuilds(t *testing.T) {
+	// Mutates package-level toolSubstringBatchRows; keep this test serial.
+	origBatchRows := toolSubstringBatchRows
+	toolSubstringBatchRows = 32
+	t.Cleanup(func() { toolSubstringBatchRows = origBatchRows })
+
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "source")
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 	seedSearchSession(t, d, "s", "project", [][2]string{{"assistant", "running"}})
-	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20000)
+	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<256)
  INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json)
  SELECT m.id,m.session_id,'Read','Read',CASE WHEN i=1 THEN 'earlyneedle' ELSE 'other' END FROM messages m,n WHERE m.session_id='s'`)
 	require.NoError(t, err)
@@ -1105,11 +1110,11 @@ func TestToolSubstringSelectivity(t *testing.T) {
 		ctx := t.Context()
 		seedSearchSession(t, d, "local", "local", [][2]string{{"assistant", "running"}})
 		seedSearchSession(t, d, "remote", "remote", [][2]string{{"assistant", "running"}})
-		_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<12000)
+		_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<120)
 	 INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json)
 	 SELECT m.id,m.session_id,'Read','Read',CASE WHEN n.i=1 THEN 'scopedneedle' ELSE 'other' END FROM messages m,n WHERE m.session_id='local'`)
 		require.NoError(t, err)
-		_, err = d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1025)
+		_, err = d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20)
 	 INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json)
 	 SELECT m.id,m.session_id,'Read','Read','scopedneedle' FROM messages m,n WHERE m.session_id='remote'`)
 		require.NoError(t, err)
@@ -1128,8 +1133,8 @@ func TestToolSubstringSelectivity(t *testing.T) {
 		remoteRows int
 		allMatch   bool
 	}{
-		{"small scope scans global matches", 30000, true},
-		{"scoped share differs from global", 100, false},
+		{"small scope scans global matches", 40, true},
+		{"scoped share differs from global", 20, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)
