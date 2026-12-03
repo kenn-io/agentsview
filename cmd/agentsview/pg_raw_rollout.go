@@ -30,7 +30,7 @@ func newPGRawRolloutCommand() *cobra.Command {
 			if pg.RawTenant == "" {
 				return errors.New("raw-rollout requires raw_tenant in the selected owner target")
 			}
-			database, err := postgres.Open(pg.URL, pg.Schema, pg.AllowInsecure)
+			database, err := postgres.Open(cmd.Context(), pg.URL, pg.Schema, pg.AllowInsecure)
 			if err != nil {
 				return errors.New("opening hosted owner connection failed")
 			}
