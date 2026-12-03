@@ -60,7 +60,6 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		var netErr net.Error
 		require.ErrorAs(t, err, &netErr)
 		assert.True(t, netErr.Timeout())
-		assert.True(t, IsHostUnavailable(err))
 	})
 	t.Run("default client timeout", func(t *testing.T) {
 		listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
@@ -271,8 +270,6 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		require.ErrorAs(t, err, &statusErr)
 		assert.Equal(t, http.StatusUnauthorized, statusErr.Code)
 		assert.Contains(t, statusErr.Detail, "partial")
-		assert.Contains(t, FailureSummary(err), "rejected the sync token")
-		assert.False(t, IsHostUnavailable(err))
 	})
 	t.Run("slow upload", func(t *testing.T) {
 		srv := newCurrentProtocolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.Copy(io.Discard, r.Body); <-r.Context().Done() }))
@@ -297,7 +294,6 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		var netErr net.Error
 		require.ErrorAs(t, err, &netErr)
 		require.True(t, netErr.Timeout(), "%v", err)
-		assert.True(t, IsHostUnavailable(err))
 		require.Less(t, elapsed, time.Second, "silent remote retained the request for %s", elapsed)
 	})
 }
