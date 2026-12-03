@@ -162,6 +162,7 @@ func mergeSyncStats(dst *SyncStats, src SyncStats) {
 	dst.messagesIndexed += src.messagesIndexed
 	dst.parserExcludedFiles += src.parserExcludedFiles
 	dst.parserExcludedIDs = append(dst.parserExcludedIDs, src.parserExcludedIDs...)
+	dst.vanishedSources = append(dst.vanishedSources, src.vanishedSources...)
 	dst.sourceMissingArchiveMembers = append(
 		dst.sourceMissingArchiveMembers, src.sourceMissingArchiveMembers...,
 	)

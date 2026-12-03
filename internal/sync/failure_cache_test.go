@@ -932,7 +932,9 @@ func TestReconcileVanishedSource(t *testing.T) {
 			} else {
 				path = writeClaudeProjectSession(t, root, "project-a", "session")
 			}
-			writeClaudeProjectSession(t, root, "project-c", "unrelated")
+			if tc.entry != "resync" {
+				writeClaudeProjectSession(t, root, "project-c", "unrelated")
+			}
 			if tc.duplicate {
 				survivor := writeClaudeProjectSession(t, root, "project-b", "session")
 				contents, err := os.ReadFile(survivor)
@@ -996,12 +998,43 @@ func TestReconcileVanishedSource(t *testing.T) {
 					assertSourceMissingState(t, session)
 				}
 			}
-			if tc.stage != "companion" && tc.entry != "watch" {
+			if tc.stage != "companion" && tc.entry != "watch" && tc.entry != "resync" {
 				unrelated, err := database.GetSessionFull(t.Context(), "unrelated")
 				require.NoError(t, err)
 				require.NotNil(t, unrelated)
 				assert.Nil(t, unrelated.SourceMissingAt)
 			}
 		})
+	}
+}
+
+func TestResyncVanishedFreebuffSource(t *testing.T) {
+	t.Parallel()
+	root, path := seedCodebuffSingleSession(t)
+	claudeRoot := t.TempDir()
+	writeClaudeProjectSession(t, claudeRoot, "project", "survivor")
+	factory, ok := parser.ProviderFactoryByType(parser.AgentCodebuff)
+	require.True(t, ok)
+	database := openTestDB(t)
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodebuff: {root}, parser.AgentClaude: {claudeRoot}}, Machine: "local"}
+	initial := NewEngine(t.Context(), database, cfg)
+	initialStats := initial.SyncAll(t.Context(), nil)
+	require.True(t, initialStats.ProcessingComplete())
+	initial.Close()
+	ids, err := database.ListSessionIDsByFilePath(t.Context(), path, string(parser.AgentFreebuff))
+	require.NoError(t, err)
+	require.NotEmpty(t, ids)
+	claudeFactory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	require.True(t, ok)
+	cfg.ProviderFactories = []parser.ProviderFactory{vanishedSourceFactory{factory, path, "fingerprint"}, claudeFactory}
+	engine := NewEngine(t.Context(), database, cfg)
+	t.Cleanup(engine.Close)
+	stats := engine.ResyncAll(t.Context(), nil)
+	require.True(t, stats.ArchiveRebuilt, "%+v", stats)
+	for _, id := range ids {
+		session, err := database.GetSessionFull(t.Context(), id)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assertSourceMissingState(t, session)
 	}
 }
