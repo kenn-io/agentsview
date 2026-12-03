@@ -48,7 +48,7 @@ func TestCLIArchiveStaleWarning(t *testing.T) {
 			assert.NotContains(t, stdout.String(), apiclient.ArchiveStaleWarning)
 			wantWarning := ""
 			if stale {
-				wantWarning = "Warning: Archive results may be stale.\n"
+				wantWarning = "Archive results may be stale.\n"
 			}
 			assert.Equal(t, wantWarning, stderr.String())
 		})
