@@ -190,6 +190,25 @@ func TestLocalityConversationCursorBinding(t *testing.T) {
 	with, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Limit: 1})
 	require.NoError(t, err)
 	require.NotEmpty(t, with.NextCursor)
+	data, err = base64.RawURLEncoding.DecodeString(with.NextCursor)
+	require.NoError(t, err)
+	var position conversationPosition
+	require.NoError(t, json.Unmarshal(data, &position))
+	assert.Equal(t, 2, position.Version)
+	plainCheckpoint, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
+	require.NoError(t, err)
+	withCheckpoint, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		encoded string
+		version int
+	}{{plainCheckpoint.Checkpoint, 1}, {withCheckpoint.Checkpoint, 2}} {
+		data, err := base64.RawURLEncoding.DecodeString(tc.encoded)
+		require.NoError(t, err)
+		var position conversationPosition
+		require.NoError(t, json.Unmarshal(data, &position))
+		assert.Equal(t, tc.version, position.Version)
+	}
 
 	tests := []struct {
 		name     string
