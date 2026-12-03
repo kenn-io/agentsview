@@ -25,12 +25,6 @@ func newMuseSourceSet(roots []string) JSONLSourceSet {
 		WithDescendPath(isMuseDescendPath),
 		WithIncludePath(isMuseSourcePath),
 		WithProjectHint(func(root, path string) string { return "" }),
-		WithAdditionalContentPaths(func(_ context.Context, path string) ([]string, error) {
-			if parent := museParentLogPath(path); parent != "" {
-				return []string{parent}, nil
-			}
-			return nil, nil
-		}),
 		WithSessionIDFromPath(func(root, path string) string {
 			if !isMuseSourcePath(root, path) {
 				return ""

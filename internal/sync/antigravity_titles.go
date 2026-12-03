@@ -53,9 +53,6 @@ func (e *Engine) classifyAntigravitySummariesPath(
 	if !owned {
 		return nil, nil, nil, nil
 	}
-	if e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: agent, Path: store}) {
-		return nil, nil, nil, nil
-	}
 	parser.InvalidateAntigravitySummaries(storeRoot)
 	readDigests := e.antigravitySummaryDigests
 	if readDigests == nil {

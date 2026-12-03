@@ -47,8 +47,7 @@ type singleFileConfig struct {
 	// classifyPath maps a stored or changed path (including a sidecar event) to
 	// its source. allowMissing relaxes existence checks for changed-path
 	// tombstones.
-	classifyPath        func(root, path string, allowMissing bool) (singleFileMatch, bool)
-	classifyPathContext func(context.Context, string, string, bool) (singleFileMatch, bool)
+	classifyPath func(root, path string, allowMissing bool) (singleFileMatch, bool)
 	// findFile resolves a raw session ID to its source under one root.
 	findFile func(ctx context.Context, root, rawID string) (singleFileMatch, bool)
 	// fingerprint returns the source freshness fingerprint (Size/MTime/Hash);
@@ -58,10 +57,7 @@ type singleFileConfig struct {
 	// of any sessions to exclude (remove). Empty results with no exclusions is a
 	// clean no-session. The full ParseRequest is passed so the closure can apply
 	// its own fingerprint stamping and project-hint fallback.
-	parseFile             func(ctx context.Context, src singleFileSource, req ParseRequest) ([]ParseResult, []string, error)
-	contentPaths          func(path string) []string
-	contentPathsWithError func(context.Context, string) ([]string, error)
-	contentExcluded       func(context.Context, string, func(string) bool) (bool, error)
+	parseFile func(ctx context.Context, src singleFileSource, req ParseRequest) ([]ParseResult, []string, error)
 	// alwaysComplete reports the result set as complete even when parseFile
 	// yields nothing, instead of emitting SkipNoSession. Providers whose parse
 	// drives session removal through exclusions (cowork) set this.
@@ -99,10 +95,6 @@ func WithFileChangedPathClassifier(
 	return func(c *singleFileConfig) { c.classifyPath = fn }
 }
 
-func WithContextFileChangedPathClassifier(fn func(context.Context, string, string, bool) (singleFileMatch, bool)) SingleFileOption {
-	return func(c *singleFileConfig) { c.classifyPathContext = fn }
-}
-
 func WithFileLookup(
 	fn func(ctx context.Context, root, rawID string) (singleFileMatch, bool),
 ) SingleFileOption {
@@ -113,18 +105,6 @@ func WithFileFingerprint(
 	fn func(ctx context.Context, src singleFileSource) (SourceFingerprint, error),
 ) SingleFileOption {
 	return func(c *singleFileConfig) { c.fingerprint = fn }
-}
-
-func WithFileContentPaths(fn func(string) []string) SingleFileOption {
-	return func(c *singleFileConfig) { c.contentPaths = fn }
-}
-
-func WithFileContentPathsWithError(fn func(context.Context, string) ([]string, error)) SingleFileOption {
-	return func(c *singleFileConfig) { c.contentPathsWithError = fn }
-}
-
-func WithFileContentExcluded(fn func(context.Context, string, func(string) bool) (bool, error)) SingleFileOption {
-	return func(c *singleFileConfig) { c.contentExcluded = fn }
 }
 
 func WithFileParse(
@@ -165,7 +145,7 @@ func NewSingleFileSourceSet(
 		panic("single-file source set: missing WithFileDiscovery")
 	case cfg.watchRoots == nil:
 		panic("single-file source set: missing WithFileWatchRoots")
-	case cfg.classifyPath == nil && cfg.classifyPathContext == nil:
+	case cfg.classifyPath == nil:
 		panic("single-file source set: missing WithFileChangedPathClassifier")
 	case cfg.findFile == nil:
 		panic("single-file source set: missing WithFileLookup")
@@ -274,7 +254,7 @@ func (s singleFileSourceSet) SourcesForChangedPath(
 		for _, configured := range s.roots {
 			if watchRoot == configured || samePath(watchRoot, configured) ||
 				pathUnderRoot(configured, watchRoot) {
-				if match, ok := s.classifyPath(ctx, configured, req.Path, allowMissing); ok {
+				if match, ok := s.cfg.classifyPath(configured, req.Path, allowMissing); ok {
 					return []SourceRef{s.sourceRef(configured, match)}, nil
 				}
 				return nil, nil
@@ -283,7 +263,7 @@ func (s singleFileSourceSet) SourcesForChangedPath(
 		return nil, nil
 	}
 	for _, root := range s.roots {
-		if match, ok := s.classifyPath(ctx, root, req.Path, allowMissing); ok {
+		if match, ok := s.cfg.classifyPath(root, req.Path, allowMissing); ok {
 			return []SourceRef{s.sourceRef(root, match)}, nil
 		}
 	}
@@ -302,7 +282,7 @@ func (s singleFileSourceSet) FindSource(
 			continue
 		}
 		for _, root := range s.roots {
-			match, ok := s.classifyPath(ctx, root, path, false)
+			match, ok := s.cfg.classifyPath(root, path, false)
 			if !ok {
 				continue
 			}
@@ -332,13 +312,6 @@ func (s singleFileSourceSet) FindSource(
 	return SourceRef{}, false, nil
 }
 
-func (s singleFileSourceSet) classifyPath(ctx context.Context, root, path string, allowMissing bool) (singleFileMatch, bool) {
-	if s.cfg.classifyPathContext != nil {
-		return s.cfg.classifyPathContext(ctx, root, path, allowMissing)
-	}
-	return s.cfg.classifyPath(root, path, allowMissing)
-}
-
 func (s singleFileSourceSet) Fingerprint(
 	ctx context.Context,
 	source SourceRef,
@@ -346,7 +319,7 @@ func (s singleFileSourceSet) Fingerprint(
 	if err := ctx.Err(); err != nil {
 		return SourceFingerprint{}, err
 	}
-	src, ok := s.sourceFromRef(ctx, source)
+	src, ok := s.sourceFromRef(source)
 	if !ok {
 		return SourceFingerprint{}, fmt.Errorf(
 			"%s source path unavailable", s.agent,
@@ -373,7 +346,7 @@ func (s singleFileSourceSet) Parse(
 	if err := ctx.Err(); err != nil {
 		return ParseOutcome{}, err
 	}
-	src, ok := s.sourceFromRef(ctx, req.Source)
+	src, ok := s.sourceFromRef(req.Source)
 	if !ok {
 		return ParseOutcome{}, fmt.Errorf("%s source path unavailable", s.agent)
 	}
@@ -407,34 +380,19 @@ func (s singleFileSourceSet) Parse(
 func (s singleFileSourceSet) sourceRef(
 	root string, match singleFileMatch,
 ) SourceRef {
-	var companions func(context.Context) ([]string, error)
-	if s.cfg.contentPaths != nil {
-		companions = func(context.Context) ([]string, error) { return s.cfg.contentPaths(match.Path), nil }
-	}
-	if s.cfg.contentPathsWithError != nil {
-		companions = func(ctx context.Context) ([]string, error) { return s.cfg.contentPathsWithError(ctx, match.Path) }
-	}
-	var excluded func(context.Context, func(string) bool) (bool, error)
-	if s.cfg.contentExcluded != nil {
-		excluded = func(ctx context.Context, matches func(string) bool) (bool, error) {
-			return s.cfg.contentExcluded(ctx, match.Path, matches)
-		}
-	}
 	return SourceRef{
-		Provider:        s.agent,
-		ConfiguredRoot:  root,
-		ContentPaths:    companions,
-		ContentExcluded: excluded,
-		Key:             match.Path,
-		DisplayPath:     match.Path,
-		FingerprintKey:  match.Path,
-		ProjectHint:     match.ProjectHint,
-		Opaque:          match.toSource(root),
+		ConfiguredRoot: root,
+		Provider:       s.agent,
+		Key:            match.Path,
+		DisplayPath:    match.Path,
+		FingerprintKey: match.Path,
+		ProjectHint:    match.ProjectHint,
+		Opaque:         match.toSource(root),
 	}
 }
 
 func (s singleFileSourceSet) sourceFromRef(
-	ctx context.Context, source SourceRef,
+	source SourceRef,
 ) (singleFileSource, bool) {
 	switch src := source.Opaque.(type) {
 	case singleFileSource:
@@ -451,7 +409,7 @@ func (s singleFileSourceSet) sourceFromRef(
 			continue
 		}
 		for _, root := range s.roots {
-			if match, ok := s.classifyPath(ctx, root, candidate, false); ok {
+			if match, ok := s.cfg.classifyPath(root, candidate, false); ok {
 				return match.toSource(root), true
 			}
 		}

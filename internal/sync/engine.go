@@ -879,7 +879,7 @@ func NewEngine(ctx context.Context,
 		SourceMachines:   cfg.SourceMachines,
 		ProviderMetadata: cfg.ProviderMetadata,
 		DisabledAgents:   cfg.DisabledAgents,
-	}, e.constructionSourceExcluded))
+	}))
 	if !cfg.Ephemeral {
 		if err := e.failures.Load(ctx, database); err != nil {
 			log.Printf("%v", err)
@@ -1947,6 +1947,10 @@ func (e *Engine) parsePolicyContext(ctx context.Context) context.Context {
 	if len(e.excludeSourcePatterns) > 0 {
 		ctx = parser.WithSourcePathExcluded(ctx, func(agent parser.AgentType, root, path string) bool {
 			source := parser.SourceRef{ConfiguredRoot: root}
+			if agent == parser.AgentVSCopilot {
+				physical, configured := e.sourceExclusionPathRoot(parser.DiscoveredFile{Agent: agent, Path: path, ProviderSource: &source})
+				return sourceShouldExcludeForRoot(e.excludeSourcePatterns, physical, configured)
+			}
 			return e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: agent, Path: path, ProviderSource: &source})
 		})
 	}
@@ -13101,13 +13105,6 @@ func (e *Engine) findProviderSourceFile(
 	if !found {
 		return ""
 	}
-	file := parser.DiscoveredFile{Agent: def.Type, Path: providerDiscoveredPath(source), ProviderSource: &source}
-	if excluded, err := e.checkSourceExcludedCheap(ctx, file); excluded || err != nil {
-		return file.Path
-	}
-	if excluded, err := e.checkLookupSourceExcludedContent(ctx, file); excluded || err != nil {
-		return file.Path
-	}
 	// A fork session ID (Piebald piebald:<chat>-<row>) resolves to its base
 	// chat source. Confirm the requested fork is actually produced before
 	// treating the chat source as a hit, mirroring the legacy parse-verify.
@@ -13124,24 +13121,21 @@ func (e *Engine) findProviderSourceFile(
 	return providerDiscoveredPath(source)
 }
 
-// providerSessionSourceAllowed resolves and checks a session's provider inputs.
-func (e *Engine) providerSessionSourceAllowed(
+// providerSessionSourceMtime returns the provider's source change token.
+func (e *Engine) providerSessionSourceMtime(
 	ctx context.Context,
 	def parser.AgentDef,
 	sessionID string,
 	rawSessionID string,
 	storedPath string,
-) (parser.Provider, parser.SourceRef, bool) {
+) int64 {
 	ctx = e.parsePolicyContext(ctx)
-	if storedPath == "" {
-		storedPath = e.db.GetSessionFilePath(ctx, sessionID)
-	}
 	if storedPath != "" && e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: def.Type, Path: storedPath}) {
-		return nil, parser.SourceRef{}, false
+		return 0
 	}
 	factory, ok := e.sources().providerFactories[def.Type]
 	if !ok || factory == nil {
-		return nil, parser.SourceRef{}, false
+		return 0
 	}
 	provider := factory.NewProvider(parser.ProviderConfig{
 		Roots:          e.sources().agentDirs[def.Type],
@@ -13159,32 +13153,9 @@ func (e *Engine) providerSessionSourceAllowed(
 	})
 	if err != nil {
 		log.Printf("%s provider source mtime lookup: %v", def.Type, err)
-		return nil, parser.SourceRef{}, false
+		return 0
 	}
 	if !found {
-		return nil, parser.SourceRef{}, false
-	}
-	file := parser.DiscoveredFile{Agent: def.Type, Path: providerDiscoveredPath(source), ProviderSource: &source}
-	if excluded, err := e.checkSourceExcludedCheap(ctx, file); excluded || err != nil {
-		return nil, parser.SourceRef{}, false
-	}
-	if excluded, err := e.checkLookupSourceExcludedContent(ctx, file); excluded || err != nil {
-		return nil, parser.SourceRef{}, false
-	}
-	return provider, source, true
-}
-
-// providerSessionSourceMtime returns the provider's source change token.
-func (e *Engine) providerSessionSourceMtime(
-	ctx context.Context,
-	def parser.AgentDef,
-	sessionID string,
-	rawSessionID string,
-	storedPath string,
-) int64 {
-	ctx = e.parsePolicyContext(ctx)
-	provider, source, ok := e.providerSessionSourceAllowed(ctx, def, sessionID, rawSessionID, storedPath)
-	if !ok {
 		return 0
 	}
 	fingerprint, err := e.providerFingerprint(ctx, provider, source)
@@ -13317,13 +13288,8 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 	}
 	rawSessionID := strings.TrimPrefix(rawID, def.IDPrefix)
 	storedPath := e.db.GetSessionFilePath(ctx, sessionID)
-	checkedSourcePath := ""
-	if len(e.excludeSourcePatterns) > 0 && e.isProviderAuthoritative(def.Type) {
-		_, source, allowed := e.providerSessionSourceAllowed(ctx, def, sessionID, rawSessionID, storedPath)
-		if !allowed {
-			return 0
-		}
-		checkedSourcePath = providerDiscoveredPath(source)
+	if storedPath != "" && e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: def.Type, Path: storedPath}) {
+		return 0
 	}
 	if !def.FileBased {
 		// Crush, Forge, Piebald, Warp, and ZCode are DB-backed providers:
@@ -13338,10 +13304,7 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		return 0
 	}
 
-	path := checkedSourcePath
-	if path == "" {
-		path = e.FindSourceFile(ctx, sessionID)
-	}
+	path := e.FindSourceFile(ctx, sessionID)
 	if path == "" {
 		return 0
 	}

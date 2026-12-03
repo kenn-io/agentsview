@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -31,22 +30,6 @@ func newVibeProviderFactory(def AgentDef) ProviderFactory {
 					return vibeFindFile(root, rawID)
 				}),
 				WithFileFingerprint(vibeFingerprintSource),
-				WithFileContentExcluded(func(ctx context.Context, path string, matches func(string) bool) (bool, error) {
-					if !vibeIsUnifiedAnchor(path) {
-						return matches(vibeMetaPath(path)), nil
-					}
-					paths, err := vibeUnifiedParseInputsChecked(filepath.Dir(path), matches)
-					if errors.Is(err, errVibeExcludedInput) {
-						return true, nil
-					}
-					if err != nil {
-						return false, err
-					}
-					if slices.ContainsFunc(paths, matches) {
-						return true, nil
-					}
-					return false, ctx.Err()
-				}),
 				WithFileParse(vibeParseFile),
 			)}
 		},
@@ -62,7 +45,7 @@ func (f vibeProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 type vibeProvider struct{ *SourceSetProvider }
 
 func (p *vibeProvider) ParseSourceSize(ctx context.Context, source SourceRef) (int64, error) {
-	src, ok := p.sources.(vibeSourceSet).sourceFromRef(ctx, source)
+	src, ok := p.sources.(vibeSourceSet).sourceFromRef(source)
 	if !ok {
 		return 0, errors.New("vibe source path unavailable")
 	}

@@ -1334,20 +1334,6 @@ func (s kiroSourceSet) newSourceRef(
 			Kind:      kind,
 		},
 	}
-	switch kind {
-	case kiroSourceLegacyJSONL:
-		source.ContentPaths = func(context.Context) ([]string, error) {
-			return []string{strings.TrimSuffix(path, ".jsonl") + ".json"}, nil
-		}
-	case kiroSourceCurrentJSONL, kiroSourceSubagentJSONL:
-		src, _ := s.sourceFromRef(source)
-		transcript := kiroSessionTranscript(src)
-		source.ContentPaths = func(context.Context) ([]string, error) {
-			return []string{filepath.Join(filepath.Dir(transcript), "session.json")}, nil
-		}
-	case kiroSourceSQLiteDB, kiroSourceSQLiteSession:
-		// SQLite journals are checked by the shared source gate.
-	}
 	return source
 }
 
@@ -1747,8 +1733,7 @@ func (s kiroSourceSet) discoverLegacyJSONLEach(ctx context.Context, root string,
 			if !regular {
 				return nil
 			}
-			meta := strings.TrimSuffix(path, ".jsonl") + ".json"
-			if !sourcePathExcluded(ctx, AgentKiro, root, meta) {
+			if !sourcePathExcluded(ctx, AgentKiro, root, path) {
 				if _, err := loadKiroMetaStrict(path); err != nil {
 					return err
 				}

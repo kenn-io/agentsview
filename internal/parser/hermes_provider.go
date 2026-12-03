@@ -1737,18 +1737,6 @@ func (s hermesSourceSet) archiveSourceRef(
 	return SourceRef{
 		Provider:       s.agent,
 		ConfiguredRoot: root,
-		ContentPaths: func(ctx context.Context) ([]string, error) {
-			sessions := filepath.Join(filepath.Dir(stateDB), "sessions")
-			var paths []string
-			err := streamDirectoryEntries(ctx, sessions, func(entry os.DirEntry) error {
-				name := entry.Name()
-				if !entry.IsDir() && (strings.HasSuffix(name, ".jsonl") || strings.HasPrefix(name, "session_") && strings.HasSuffix(name, ".json")) {
-					paths = append(paths, filepath.Join(sessions, name))
-				}
-				return nil
-			})
-			return paths, err
-		},
 		Key:            stateDB,
 		DisplayPath:    stateDB,
 		FingerprintKey: stateDB,
@@ -1766,10 +1754,6 @@ func (s hermesSourceSet) stateMemberSourceRef(
 	return SourceRef{
 		Provider:       s.agent,
 		ConfiguredRoot: filepath.Clean(root),
-		ContentPaths: func(context.Context) ([]string, error) {
-			sessions := filepath.Join(filepath.Dir(stateDB), "sessions")
-			return []string{filepath.Join(sessions, "session_"+sessionID+".json"), filepath.Join(sessions, sessionID+".jsonl")}, nil
-		},
 		Key:            path,
 		DisplayPath:    path,
 		FingerprintKey: path,

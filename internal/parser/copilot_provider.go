@@ -482,14 +482,6 @@ func (s copilotSourceSet) sourceRefForPath(
 func (s copilotSourceSet) newSourceRef(root, path string) SourceRef {
 	return SourceRef{
 		Provider:       AgentCopilot,
-		ConfiguredRoot: root,
-		ContentPaths: func(context.Context) ([]string, error) {
-			paths := []string{copilotWorkspacePath(path)}
-			if storeRoot := copilotRootForEventsPath(path); storeRoot != "" {
-				paths = append(paths, SQLiteDBJournalPaths(filepath.Join(storeRoot, "session-store.db"))...)
-			}
-			return paths, nil
-		},
 		Key:            path,
 		DisplayPath:    path,
 		FingerprintKey: path,

@@ -75,26 +75,3 @@ func TestKiroIDEFilePathNativeSet(t *testing.T) {
 	assert.Equal(t, "Write", writeCall.ToolName, "write ToolName")
 	assert.Equal(t, writeFile, writeCall.FilePath, "write FilePath")
 }
-
-func TestKiroIDEExcludedExecutionLog(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "workspace-sessions", "workspace", "session.json")
-	writeSourceFile(t, path, `{}`)
-	writeSourceFile(t, filepath.Join(filepath.Dir(path), "sessions.json"), `[{"workspaceDirectory":"/workspace"}]`)
-	dir := kiroIDEExecLogDir(path)
-	require.NotEmpty(t, dir)
-	logPath := filepath.Join(dir, "execution.json")
-	writeSourceFile(t, logPath, `{"executionId":"example"}`)
-	set := newKiroIDESourceSet([]string{root})
-	sources, err := set.Discover(t.Context())
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	require.NotNil(t, sources[0].ContentPaths)
-	paths, err := sources[0].ContentPaths(t.Context())
-	require.NoError(t, err)
-	assert.Contains(t, paths, filepath.Join(filepath.Dir(path), "sessions.json"))
-	require.NotNil(t, sources[0].ContentExcluded)
-	excluded, err := sources[0].ContentExcluded(t.Context(), func(candidate string) bool { return candidate == logPath })
-	require.NoError(t, err)
-	assert.True(t, excluded)
-}

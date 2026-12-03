@@ -28,21 +28,6 @@ func copyMuseFixture(t *testing.T) (root, parentLog string) {
 	return root, parentLog
 }
 
-func TestMuseExcludedParentSkipsSubagent(t *testing.T) {
-	root, parent := copyMuseFixture(t)
-	database := openTestDB(t)
-	pattern, err := filepath.Rel(root, parent)
-	require.NoError(t, err)
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentMuse: {root}}, Machine: "local", ExcludeSourcePatterns: []string{pattern}})
-	t.Cleanup(engine.Close)
-	stats := engine.SyncAll(t.Context(), nil)
-	assert.Zero(t, stats.Failed)
-	assert.GreaterOrEqual(t, stats.Skipped, 2)
-	child, err := database.GetSession(t.Context(), "muse:"+museSyncChildID)
-	require.NoError(t, err)
-	assert.Nil(t, child)
-}
-
 func TestMuseSyncStoresSessionsSubagentsAndUsage(t *testing.T) {
 	t.Parallel()
 	root, parentLog := copyMuseFixture(t)

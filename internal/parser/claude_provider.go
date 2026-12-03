@@ -970,28 +970,9 @@ func (s claudeSourceSet) sourceRefFromPath(root, path string) (SourceRef, bool) 
 	if !ok {
 		return SourceRef{}, false
 	}
-	source := SourceRef{
-		Provider:       s.spec.agent,
+	return SourceRef{
 		ConfiguredRoot: root,
-		ContentPaths: func(ctx context.Context) ([]string, error) {
-			paths, err := claudeSubagentSiblingTranscriptsContext(ctx, path)
-			if err != nil {
-				return nil, err
-			}
-			paths = append(paths, path)
-			var content []string
-			for _, transcript := range paths {
-				content = append(content, transcript)
-				if meta, ok := ClaudeSubagentMetaPath(transcript); ok {
-					content = append(content, meta)
-				}
-			}
-			if s.spec.agent == AgentCodeBuddy && filepath.Base(root) == "projects" && claudeSourceIsProjectLevel(SourceRef{Opaque: claudeSource{Root: root, Path: path}}, path) {
-				catalog := filepath.Join(filepath.Dir(root), codebuddyCatalogDBName)
-				content = append(content, SQLiteDBJournalPaths(catalog)...)
-			}
-			return content, nil
-		},
+		Provider:       s.spec.agent,
 		Key:            path,
 		DisplayPath:    path,
 		FingerprintKey: path,
@@ -1000,34 +981,7 @@ func (s claudeSourceSet) sourceRefFromPath(root, path string) (SourceRef, bool) 
 			Root: root,
 			Path: path,
 		},
-	}
-	if s.spec.agent == AgentClaude || s.spec.sidecarSources {
-		source.ContentExcluded = func(ctx context.Context, matches func(string) bool) (bool, error) {
-			if s.spec.agent == AgentClaude && claudeSourceIsProjectLevel(source, path) {
-				excluded, err := claudeLineageExcluded(ctx, path, matches)
-				if excluded || err != nil {
-					return excluded, err
-				}
-			}
-			transcripts, err := claudeSubagentSiblingTranscriptsContext(ctx, path)
-			if err != nil {
-				return false, err
-			}
-			transcripts = append(transcripts, path)
-			for _, transcript := range transcripts {
-				check := claudeReferencedSidecarExcluded
-				if s.spec.agent == AgentCodeBuddy {
-					check = codebuddyReferencedSidecarExcluded
-				}
-				excluded, err := check(ctx, transcript, matches)
-				if excluded || err != nil {
-					return excluded, err
-				}
-			}
-			return false, nil
-		}
-	}
-	return source, true
+	}, true
 }
 
 func (s claudeSourceSet) hasRoot(root string) bool {
@@ -1175,81 +1129,4 @@ func claudeProviderCapabilities() Capabilities {
 			Snapshot: RawCaptureSnapshotNone,
 		},
 	}
-}
-
-// claudeReferencedSidecarExcluded reads a transcript only when a sidecar could match.
-func claudeReferencedSidecarExcluded(ctx context.Context, path string, matches func(string) bool) (bool, error) {
-	possible, err := claudeSidecarMayMatch(ctx, path, matches)
-	if err != nil || !possible {
-		return false, err
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return false, err
-	}
-	defer f.Close()
-	reader := newLineReaderContext(ctx, f, maxLineSize)
-	defer releaseLineReader(reader)
-	outputs := newClaudeSavedOutputs()
-	matched := false
-	check := func(ctx context.Context, sessionPath, resultPath string) (string, bool, error) {
-		matched = matched || claudeSidecarPathMatches(sessionPath, resultPath, matches)
-		return "", false, ctx.Err()
-	}
-	for {
-		line, ok := reader.nextBytes()
-		if !ok {
-			break
-		}
-		if _, err := resolveClaudePersistedToolResultsWithReader(ctx, path, string(line), nil, outputs, check); err != nil {
-			return false, err
-		}
-		if matched {
-			return true, nil
-		}
-	}
-	return false, reader.Err()
-}
-
-// A symlink can lead to a file the parser reads, including through a directory.
-// Scan the transcript when one is present; the reference check decides whether it matches.
-func claudeSidecarMayMatch(ctx context.Context, path string, matches func(string) bool) (bool, error) {
-	for _, dir := range claudeToolResultDirs(path) {
-		possible := false
-		err := filepath.WalkDir(dir, func(candidate string, entry fs.DirEntry, err error) error {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if err != nil {
-				return err
-			}
-			if entry.Type()&os.ModeSymlink != 0 || (!entry.IsDir() && matches(candidate)) {
-				possible = true
-				return fs.SkipAll
-			}
-			return nil
-		})
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			if ctx.Err() != nil {
-				return false, ctx.Err()
-			}
-			return true, nil
-		}
-		if possible {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-func claudeSidecarPathMatches(sessionPath, resultPath string, matches func(string) bool) bool {
-	if !filepath.IsAbs(resultPath) {
-		return false
-	}
-	for _, dir := range claudeToolResultDirs(sessionPath) {
-		if pathWithinDir(filepath.Clean(resultPath), dir) && matches(resultPath) {
-			return true
-		}
-	}
-	return false
 }

@@ -37,45 +37,6 @@ func writeAntigravitySummaryRow(t *testing.T, root, id, workspacePath string) {
 	require.NoError(t, err)
 }
 
-func TestAntigravityCLIOverlappingConfiguredRoots(t *testing.T) {
-	const id = "11111111-2222-3333-4444-555555555551"
-	outer := t.TempDir()
-	inner := filepath.Join(outer, "profile")
-	leaf := filepath.Join(inner, "antigravity-acp")
-	writeAntigravityCLIProviderFixture(t, leaf, id)
-	path := filepath.Join(leaf, "conversations", id+".db")
-	history := filepath.Join(leaf, "history.jsonl")
-	for _, roots := range [][]string{{outer, inner}, {inner, outer}} {
-		provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: roots})
-		require.True(t, ok)
-		checkedHistory := false
-		ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, root, candidate string) bool {
-			if root == inner && candidate == history {
-				checkedHistory = true
-			}
-			return root == inner && candidate == history
-		})
-		sources, err := provider.Discover(ctx)
-		require.NoError(t, err)
-		assert.True(t, checkedHistory)
-		require.NotEmpty(t, sources)
-		for _, source := range sources {
-			assert.Equal(t, inner, source.ConfiguredRoot)
-			assert.Equal(t, leaf, source.Opaque.(antigravityCLISource).Root)
-		}
-		source, found, err := provider.FindSource(ctx, FindSourceRequest{StoredFilePath: path, RawSessionID: id})
-		require.NoError(t, err)
-		require.True(t, found)
-		assert.Equal(t, inner, source.ConfiguredRoot)
-		assert.Equal(t, leaf, source.Opaque.(antigravityCLISource).Root)
-		changed, err := provider.SourcesForChangedPath(ctx, ChangedPathRequest{Path: path})
-		require.NoError(t, err)
-		require.Len(t, changed, 1)
-		assert.Equal(t, inner, changed[0].ConfiguredRoot)
-		assert.Equal(t, leaf, changed[0].Opaque.(antigravityCLISource).Root)
-	}
-}
-
 func TestAntigravityCLIProviderExpandsMetaHarnessContainers(t *testing.T) {
 	const (
 		idA = "11111111-2222-3333-4444-555555555551"

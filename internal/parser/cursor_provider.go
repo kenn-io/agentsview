@@ -1061,14 +1061,6 @@ func (s cursorSourceSet) sourceRefWithCache(
 	s.storeIndex.rememberTranscript(root, path)
 	return SourceRef{
 		Provider:       AgentCursor,
-		ConfiguredRoot: root,
-		ContentPaths: func(context.Context) ([]string, error) {
-			store, err := s.storePathForRawID(root, loc.RawID)
-			if err != nil || store == "" {
-				return nil, err
-			}
-			return SQLiteDBJournalPaths(store), nil
-		},
 		Key:            path,
 		DisplayPath:    path,
 		FingerprintKey: path,

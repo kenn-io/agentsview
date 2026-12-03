@@ -263,20 +263,6 @@ func (s antigravityCLISourceSet) expandedRoots() ([]string, error) {
 	return roots, expandErr
 }
 
-func (s antigravityCLISourceSet) configuredRoot(root string) string {
-	best := ""
-	for _, candidate := range s.roots {
-		instance, ok := antigravityCLIContainerSpec.InstanceRootForPath(candidate, filepath.Join(root, "conversations", "source.db"))
-		if (samePath(candidate, root) || ok && samePath(instance, root)) && len(candidate) > len(best) {
-			best = candidate
-		}
-	}
-	if best == "" {
-		return root
-	}
-	return best
-}
-
 func antigravityRemoteRoot(remoteRoots map[string]bool, root string) bool {
 	clean := filepath.Clean(root)
 	if remoteRoots[clean] {
@@ -294,9 +280,6 @@ func antigravityRemoteRoot(remoteRoots map[string]bool, root string) bool {
 }
 
 func (s antigravityCLISourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
-	if hasSourcePathExclusion(ctx) {
-		return collectDiscoveredSources(ctx, s.DiscoverEach)
-	}
 	var sources []SourceRef
 	seen := make(map[string]struct{})
 	roots, expandErr := s.expandedRoots()
@@ -352,22 +335,6 @@ func (s antigravityCLISourceSet) discoverRootEach(
 	root string,
 	yield func(SourceRef) error,
 ) (rootIncomplete error, fatalErr error) {
-	if s.sharedInputExcluded(ctx, root) {
-		for _, subdir := range []string{"conversations", "implicit"} {
-			err := streamDirectoryEntries(ctx, filepath.Join(root, subdir), func(entry os.DirEntry) error {
-				id, ext, ok := antigravityCLIPathID(entry.Name())
-				if entry.IsDir() || !ok || (subdir == "implicit" && ext != ".pb") {
-					return nil
-				}
-				path := filepath.Join(root, subdir, entry.Name())
-				return yield(s.excludedSharedSource(root, path, id))
-			})
-			if err != nil && !os.IsNotExist(err) {
-				return nil, err
-			}
-		}
-		return nil, nil
-	}
 	projects, err := newDiscoveryDiskMapForContext(ctx)
 	if err != nil {
 		return nil, err
@@ -660,15 +627,6 @@ func (s antigravityCLISourceSet) SourcesForChangedPath(
 		} else if req.WatchRoot != "" && !antigravityCLIWatchRootMatches(root, req.WatchRoot) {
 			continue
 		}
-		if s.sharedInputExcluded(ctx, sessionRoot) {
-			if _, ok := relUnder(sessionRoot, req.Path); !ok {
-				continue
-			}
-			if path, id, ok := antigravityCLISourcePathForEvent(sessionRoot, req.Path); ok {
-				return []SourceRef{s.excludedSharedSource(sessionRoot, path, id)}, nil
-			}
-			return nil, nil
-		}
 		if sources := s.sourcesForChangedPath(sessionRoot, req); len(sources) > 0 {
 			return sources, nil
 		}
@@ -699,12 +657,6 @@ func (s antigravityCLISourceSet) FindSource(
 			continue
 		}
 		for _, root := range roots {
-			if s.sharedInputExcluded(ctx, root) {
-				if id, ok := antigravityCLISessionIDForPath(root, path); ok {
-					return s.excludedSharedSource(root, path, id), true, nil
-				}
-				continue
-			}
 			if source, ok := s.storedSourceRef(
 				root, path, req.RawSessionID, req.RequireFreshSource,
 			); ok {
@@ -724,9 +676,6 @@ func (s antigravityCLISourceSet) FindSource(
 		if path == "" {
 			continue
 		}
-		if s.sharedInputExcluded(ctx, root) {
-			return s.excludedSharedSource(root, path, req.RawSessionID), true, nil
-		}
 		var project string
 		id := strings.TrimPrefix(req.RawSessionID, antigravityImplicitTag)
 		if projects[root] == nil {
@@ -738,23 +687,6 @@ func (s antigravityCLISourceSet) FindSource(
 		}
 	}
 	return notFound()
-}
-
-func (s antigravityCLISourceSet) sharedInputExcluded(ctx context.Context, root string) bool {
-	return antigravityExcludedSharedInputAtRoot(ctx, AgentAntigravityCLI, root, s.configuredRoot(root)) != ""
-}
-
-func (s antigravityCLISourceSet) excludedSharedSource(root, path, id string) SourceRef {
-	return SourceRef{
-		Provider: AgentAntigravityCLI, ConfiguredRoot: s.configuredRoot(root), Key: id, DisplayPath: path,
-		ContentPaths: func(context.Context) ([]string, error) { return antigravityCLISharedInputs(root), nil },
-		Opaque:       antigravityCLISource{Root: root, Path: path, ID: id},
-	}
-}
-
-func antigravityCLISharedInputs(root string) []string {
-	store := filepath.Join(root, AntigravitySummariesDBName)
-	return []string{filepath.Join(root, "history.jsonl"), filepath.Join(root, "cache", "last_conversations.json"), store, store + "-wal"}
 }
 
 func (s antigravityCLISourceSet) Fingerprint(
@@ -962,10 +894,6 @@ func (s antigravityCLISourceSet) newSourceRef(
 	}
 	return SourceRef{
 		Provider:       AgentAntigravityCLI,
-		ConfiguredRoot: s.configuredRoot(root),
-		ContentPaths: func(context.Context) ([]string, error) {
-			return append(antigravityCLICompanionPaths(path), antigravityCLISharedInputs(root)...), nil
-		},
 		Key:            id,
 		DisplayPath:    path,
 		FingerprintKey: path,

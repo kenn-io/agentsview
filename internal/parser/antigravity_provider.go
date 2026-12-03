@@ -554,12 +554,6 @@ func (s antigravitySourceSet) resolveSource(
 // that workspace only as a project hint, because it names a folder on
 // another machine.
 func (s antigravitySourceSet) newSourceRef(ctx context.Context, src antigravitySource) SourceRef {
-	if excluded := antigravityExcludedSharedInput(ctx, AgentAntigravity, src.Root); excluded != "" {
-		return SourceRef{
-			Provider: AgentAntigravity, ConfiguredRoot: src.Root, Key: src.Path, DisplayPath: src.Path,
-			ContentPaths: func(context.Context) ([]string, error) { return []string{excluded}, nil }, Opaque: src,
-		}
-	}
 	summaries := loadAntigravitySummaries(ctx, src.Root)
 	resolution := summaries.cwdResolution(src.ID)
 	project := resolution.Path
@@ -569,11 +563,6 @@ func (s antigravitySourceSet) newSourceRef(ctx context.Context, src antigravityS
 	}
 	return SourceRef{
 		Provider:       AgentAntigravity,
-		ConfiguredRoot: src.Root,
-		ContentPaths: func(context.Context) ([]string, error) {
-			store := filepath.Join(src.Root, AntigravitySummariesDBName)
-			return append(antigravityIDECompanionPaths(src.Path), store, store+"-wal"), nil
-		},
 		Key:            src.Path,
 		DisplayPath:    src.Path,
 		FingerprintKey: src.Path,

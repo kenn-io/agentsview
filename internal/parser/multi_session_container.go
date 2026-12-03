@@ -453,14 +453,27 @@ func (s multiSessionContainerSourceSet) StoredMemberFreshnessContainer(
 func (s multiSessionContainerSourceSet) Discover(
 	ctx context.Context,
 ) ([]SourceRef, error) {
-	if hasSourcePathExclusion(ctx) && s.cfg.discoverEach != nil {
-		return collectDiscoveredSources(ctx, s.DiscoverEach)
-	}
 	var sources []SourceRef
 	seen := make(map[string]struct{})
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if s.agent == AgentVSCopilot {
+			excluded, err := vsCopilotRootTraceExcluded(ctx, root)
+			if err != nil {
+				return nil, err
+			}
+			if excluded {
+				err = s.cfg.discoverEach(ctx, root, func(match multiSessionMatch) error {
+					addJSONLSource(s.sourceRef(root, match), &sources, seen)
+					return nil
+				})
+				if err != nil {
+					return nil, err
+				}
+				continue
+			}
 		}
 		for _, match := range s.discoverMatches(root) {
 			if match.Path != "" {
@@ -540,15 +553,6 @@ func (s multiSessionContainerSourceSet) SourcesForChangedPath(
 		return nil, err
 	}
 	for _, root := range s.roots {
-		if s.agent == AgentTrae {
-			dbPath, _, virtual := splitTraeVirtualPath(req.Path)
-			if !virtual {
-				dbPath, _ = traeDBPathForEvent(root, req.Path)
-			}
-			if dbPath != "" && traeManifestExcluded(ctx, root, dbPath) {
-				return []SourceRef{s.sourceRef(root, multiSessionMatch{Path: dbPath, Container: dbPath})}, nil
-			}
-		}
 		match, ok := s.cfg.classifyPath(root, req.Path, true)
 		if !ok {
 			continue
@@ -855,15 +859,6 @@ func (s multiSessionContainerSourceSet) FindSource(
 			continue
 		}
 		for _, root := range s.roots {
-			if s.agent == AgentTrae {
-				dbPath, _, virtual := splitTraeVirtualPath(path)
-				if !virtual {
-					dbPath, _ = traeDBPathForEvent(root, path)
-				}
-				if dbPath != "" && traeManifestExcluded(ctx, root, dbPath) {
-					return s.sourceRef(root, multiSessionMatch{Path: path, Container: dbPath}), true, nil
-				}
-			}
 			match, ok := s.cfg.classifyPath(root, path, false)
 			if !ok {
 				continue
@@ -1156,15 +1151,6 @@ func (s multiSessionContainerSourceSet) sourceRef(
 		ProjectHint:            match.ProjectHint,
 		DiscoveryMTimeNS:       match.DiscoveryMTimeNS,
 		Opaque:                 match.toSource(root),
-	}
-	if s.agent == AgentTrae && filepath.Base(filepath.Dir(match.Container)) != "globalStorage" {
-		source.ContentPaths = func(context.Context) ([]string, error) {
-			return []string{windsurfWorkspaceManifestPath(match.Container)}, nil
-		}
-	} else if s.agent == AgentVSCopilot && isVisualStudioCopilotTraceFileName(filepath.Base(match.Container)) {
-		source.ContentPaths = func(context.Context) ([]string, error) {
-			return visualStudioCopilotSiblingTraceFiles(match.Container)
-		}
 	}
 	return source
 }

@@ -199,9 +199,6 @@ func (s geminiSourceSet) DiscoverEach(ctx context.Context, yield func(SourceRef)
 		}
 		var projects *discoveryDiskMap
 		resolveProject := func(projectDir string) (string, error) {
-			if geminiMetadataExcluded(ctx, root) {
-				return ResolveGeminiProject(projectDir, nil), nil
-			}
 			if projects == nil {
 				var err error
 				projects, err = newGeminiDiscoveryMap(ctx)
@@ -290,10 +287,7 @@ func (s geminiSourceSet) discoverRoot(
 	// BuildGeminiProjectMap re-reads and SHA-256-hashes projects.json on every
 	// call, so resolving it per source path made discovery scale with session
 	// count (the dominant cost on large archives).
-	projectMap := map[string]string{}
-	if !geminiMetadataExcluded(ctx, root) {
-		projectMap = buildGeminiProjectMap(root)
-	}
+	projectMap := buildGeminiProjectMap(root)
 	for _, path := range paths {
 		source, ok := s.sourceRefForPathWithProjectMap(root, path, true, projectMap)
 		if !ok {
@@ -377,12 +371,12 @@ func (s geminiSourceSet) SourcesForChangedPath(
 		if geminiProjectMetadataPath(root, req.Path) {
 			return s.discoverRoot(ctx, root)
 		}
-		source, ok := s.sourceRefWithPolicy(ctx, root, req.Path, true)
+		source, ok := s.sourceRef(root, req.Path)
 		if ok {
 			return []SourceRef{source}, nil
 		}
 		if jsonlMissingPathFallbackAllowed(req) {
-			source, ok = s.sourceRefWithPolicy(ctx, root, req.Path, false)
+			source, ok = s.sourceRefForPath(root, req.Path, false)
 			if ok {
 				return []SourceRef{source}, nil
 			}
@@ -403,7 +397,7 @@ func (s geminiSourceSet) FindSource(
 			continue
 		}
 		for _, root := range s.roots {
-			if source, ok := s.sourceRefWithPolicy(ctx, root, path, true); ok {
+			if source, ok := s.sourceRef(root, path); ok {
 				return source, true, nil
 			}
 		}
@@ -416,7 +410,7 @@ func (s geminiSourceSet) FindSource(
 		if path == "" {
 			continue
 		}
-		if source, ok := s.sourceRefWithPolicy(ctx, root, path, true); ok {
+		if source, ok := s.sourceRef(root, path); ok {
 			return source, true, nil
 		}
 	}
@@ -574,23 +568,6 @@ func (s geminiSourceSet) sourceRef(root, path string) (SourceRef, bool) {
 	return s.sourceRefForPath(root, path, true)
 }
 
-func geminiMetadataExcluded(ctx context.Context, root string) bool {
-	for _, name := range []string{"projects.json", "trustedFolders.json"} {
-		path := filepath.Join(root, name)
-		if _, err := os.Lstat(path); !os.IsNotExist(err) && sourcePathExcluded(ctx, AgentGemini, root, path) {
-			return true
-		}
-	}
-	return false
-}
-
-func (s geminiSourceSet) sourceRefWithPolicy(ctx context.Context, root, path string, requireRegular bool) (SourceRef, bool) {
-	if geminiMetadataExcluded(ctx, root) {
-		return s.sourceRefForPathWithProjectMap(root, path, requireRegular, map[string]string{})
-	}
-	return s.sourceRefForPath(root, path, requireRegular)
-}
-
 // SourceForReconciliation rebuilds an exact source already admitted by
 // streaming discovery. The discovered project hint is authoritative here, so
 // rehydration must not rebuild root-wide Gemini project metadata per source.
@@ -649,10 +626,6 @@ func (s geminiSourceSet) sourceRefForPathWithProjectMap(
 	project := ResolveGeminiProject(sepParts[1], projectMap)
 	return SourceRef{
 		Provider:       AgentGemini,
-		ConfiguredRoot: root,
-		ContentPaths: func(context.Context) ([]string, error) {
-			return []string{filepath.Join(root, "projects.json"), filepath.Join(root, "trustedFolders.json")}, nil
-		},
 		Key:            path,
 		DisplayPath:    path,
 		FingerprintKey: path,

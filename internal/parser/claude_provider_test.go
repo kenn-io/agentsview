@@ -19,36 +19,6 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-func TestClaudeForkExcludedSibling(t *testing.T) {
-	root := t.TempDir()
-	parent := filepath.Join(root, "project", "orig-1111.jsonl")
-	child := filepath.Join(root, "project", "fork-2222.jsonl")
-	writeSourceFile(t, parent, lineageOriginalContent())
-	writeSourceFile(t, child, lineageForkContent())
-	set := newClaudeSourceSet([]string{root})
-	source, ok := set.sourceRefFromPath(root, child)
-	require.True(t, ok)
-	require.NotNil(t, source.ContentExcluded)
-	excluded, err := source.ContentExcluded(t.Context(), func(path string) bool { return path == parent })
-	require.NoError(t, err)
-	assert.True(t, excluded)
-}
-
-func TestClaudeSubagentContentPathsIncludeContinuationMetadata(t *testing.T) {
-	root := t.TempDir()
-	first := filepath.Join(root, "project", "parent-a", "subagents", "agent-child.jsonl")
-	second := filepath.Join(root, "project", "parent-b", "subagents", "agent-child.jsonl")
-	writeSourceFile(t, first, "{}\n")
-	writeSourceFile(t, second, "{}\n")
-	set := newClaudeSourceSet([]string{root})
-	source, ok := set.sourceRefFromPath(root, first)
-	require.True(t, ok)
-	paths, err := source.ContentPaths(t.Context())
-	require.NoError(t, err)
-	assert.Contains(t, paths, strings.TrimSuffix(first, ".jsonl")+".meta.json")
-	assert.Contains(t, paths, strings.TrimSuffix(second, ".jsonl")+".meta.json")
-}
-
 func TestClaudeProviderScopedDiscoveryBoundsTraversal(t *testing.T) {
 	base := filepath.Clean(t.TempDir())
 	for i := range 128 {
@@ -2022,21 +1992,4 @@ func TestClaudeProviderParseReadsSavedToolResultOnce(t *testing.T) {
 	assert.Equal(t, payload, messages[2].ToolResults[0].DecodedContent())
 	assert.Equal(t, len(payload), messages[2].ToolResults[0].ContentLength)
 	assert.Less(t, allocated, uint64(len(payload))*3/2)
-}
-
-func TestClaudeExcludedSidecarWithUnreadableDirectory(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "session.jsonl")
-	dir := filepath.Join(root, "session", "tool-results")
-	sidecar := filepath.Join(dir, "result.txt")
-	writeSourceFile(t, sidecar, "full output")
-	writeSourceFile(t, path, `{"message":{"content":[{"type":"tool_result","content":"preview"}]},"toolUseResult":{"persistedOutputPath":`+mustJSONString(t, sidecar)+`}}`+"\n")
-	require.NoError(t, os.Chmod(dir, 0))
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	if _, err := os.ReadDir(dir); err == nil {
-		t.Skip("directory permissions are ineffective")
-	}
-	excluded, err := claudeReferencedSidecarExcluded(t.Context(), path, func(candidate string) bool { return candidate == sidecar })
-	require.NoError(t, err)
-	assert.True(t, excluded)
 }

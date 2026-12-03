@@ -26,15 +26,8 @@ func newCoworkProviderFactory(def AgentDef) ProviderFactory {
 				cfg.Roots,
 				WithStreamingFileDiscovery(coworkDiscoverEach),
 				WithFileWatchRoots(coworkWatchRoots),
-				WithContextFileChangedPathClassifier(coworkClassifyPathContext),
+				WithFileChangedPathClassifier(coworkClassifyPath),
 				WithFileLookup(coworkFindFile),
-				WithFileContentPathsWithError(func(ctx context.Context, path string) ([]string, error) {
-					if err := ctx.Err(); err != nil {
-						return nil, err
-					}
-					return []string{coworkMetaPathForTranscript(path)}, nil
-				}),
-				WithFileContentExcluded(claudeReferencedSidecarExcluded),
 				WithFileFingerprint(coworkFingerprintSource),
 				WithFileParse(coworkParseFile),
 				// Parse removes stale subagents via exclusions, so an empty
@@ -62,15 +55,6 @@ func coworkDiscoverEach(
 			}
 			if !isCoworkMetaFileName(entry.Name()) {
 				return nil
-			}
-			if sourcePathExcluded(ctx, AgentCowork, root, path) {
-				projects := filepath.Join(strings.TrimSuffix(path, ".json"), ".claude", "projects")
-				return streamDirectoryTree(ctx, projects, func(transcript string, entry os.DirEntry) error {
-					if !entry.IsDir() && isCoworkTranscriptPath(root, transcript) {
-						return yield(singleFileMatch{Path: transcript})
-					}
-					return nil
-				})
 			}
 			meta, err := readCoworkMetaStrict(path)
 			if err != nil {
@@ -205,31 +189,7 @@ func coworkClassifyPath(
 	return coworkTranscriptMatch(root, transcript)
 }
 
-func coworkClassifyPathContext(ctx context.Context, root, path string, allowMissing bool) (singleFileMatch, bool) {
-	meta := coworkMetaPathForTranscript(path)
-	if isCoworkMetaFileName(filepath.Base(path)) {
-		meta = path
-		if sourcePathExcluded(ctx, AgentCowork, root, meta) {
-			transcript, ok := coworkTranscriptForMetadataPath(root, path)
-			return singleFileMatch{Path: transcript}, ok
-		}
-	} else if meta != "" && sourcePathExcluded(ctx, AgentCowork, root, meta) && isCoworkTranscriptPath(root, path) {
-		return singleFileMatch{Path: path}, true
-	}
-	return coworkClassifyPath(root, path, allowMissing)
-}
-
-func coworkFindFile(ctx context.Context, root, rawID string) (singleFileMatch, bool) {
-	if hasSourcePathExclusion(ctx) {
-		var found singleFileMatch
-		_ = coworkDiscoverEach(ctx, root, func(match singleFileMatch) error {
-			if strings.TrimSuffix(filepath.Base(match.Path), ".jsonl") == rawID {
-				found = match
-			}
-			return nil
-		})
-		return found, found.Path != ""
-	}
+func coworkFindFile(_ context.Context, root, rawID string) (singleFileMatch, bool) {
 	path := coworkFindSourceFile(root, rawID)
 	if path == "" {
 		return singleFileMatch{}, false

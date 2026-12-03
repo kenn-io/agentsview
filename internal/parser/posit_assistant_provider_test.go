@@ -33,28 +33,6 @@ func positAssistantTestConvPath(root string, elem ...string) string {
 	return filepath.Join(append([]string{root}, elem...)...)
 }
 
-func TestPositAssistantExcludedWorkspaceAndCompanions(t *testing.T) {
-	root := t.TempDir()
-	workspace := filepath.Join(root, "a1b2c3d4")
-	manifest := filepath.Join(workspace, "workspace.json")
-	conversation := filepath.Join(workspace, positAssistantTestMainID, "conversation.json")
-	writeSourceFile(t, manifest, `{"path":"/private/project"}`)
-	writeSourceFile(t, conversation, `{}`)
-	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == manifest })
-	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	sources, err := provider.Discover(ctx)
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	assert.NotEqual(t, "project", sources[0].ProjectHint)
-	require.NotNil(t, sources[0].ContentPaths)
-	paths, err := sources[0].ContentPaths(ctx)
-	require.NoError(t, err)
-	assert.Contains(t, paths, manifest)
-	assert.Contains(t, paths, filepath.Join(filepath.Dir(conversation), "lm-messages.jsonl"))
-	assert.Contains(t, paths, filepath.Join(filepath.Dir(conversation), "usage-events.jsonl"))
-}
-
 func TestPositAssistantProviderDiscoverAndWatch(t *testing.T) {
 	root := positAssistantTestRoot(t)
 	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{

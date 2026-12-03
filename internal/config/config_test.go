@@ -3350,7 +3350,7 @@ func TestLoadFile_SyncExcludeSourcePatterns(t *testing.T) {
 		require.ErrorContains(t, f.LoadMinimalErr(t), "sync_exclude_source_patterns")
 	}
 	f.WriteConfigText(t, fmt.Sprintf("sync_exclude_source_patterns = [%q]", "project"+string(filepath.Separator)))
-	assert.Equal(t, []string{"project" + string(filepath.Separator)}, f.LoadMinimal(t).SyncExcludeSourcePatterns)
+	assert.Equal(t, []string{"project"}, f.LoadMinimal(t).SyncExcludeSourcePatterns)
 	patterns, err := NormalizeSourcePatterns([]string{filepath.Join(".", "private", "session.jsonl"), "project/../private/session.jsonl"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{filepath.Join("private", "session.jsonl")}, patterns)

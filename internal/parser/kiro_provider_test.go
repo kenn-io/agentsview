@@ -41,26 +41,24 @@ func TestKiroExcludedCorruptDatabaseDiscovery(t *testing.T) {
 	requireSourcePathsMatch(t, changed, []string{dbPath})
 }
 
-func TestKiroExcludedLegacyMetadataDiscovery(t *testing.T) {
+func TestKiroExcludedLegacyTranscriptDiscovery(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "legacy-session.jsonl")
-	meta := filepath.Join(root, "legacy-session.json")
 	writeSourceFile(t, path, kiroProviderJSONLFixture("question"))
-	writeSourceFile(t, meta, "invalid metadata")
-	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == meta })
+	writeSourceFile(t, filepath.Join(root, "legacy-session.json"), "invalid metadata")
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, candidate string) bool { return candidate == path })
 	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
-	discovered, err := provider.Discover(ctx)
-	require.NoError(t, err)
-	requireSourcePathsMatch(t, discovered, []string{path})
-	var sources []SourceRef
-	err = provider.(StreamingDiscoverer).DiscoverEach(ctx, func(source SourceRef) error { sources = append(sources, source); return nil })
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	require.NotNil(t, sources[0].ContentPaths)
-	paths, err := sources[0].ContentPaths(ctx)
-	require.NoError(t, err)
-	assert.Contains(t, paths, meta)
+	for _, discover := range []func() ([]SourceRef, error){
+		func() ([]SourceRef, error) { return provider.Discover(ctx) },
+		func() ([]SourceRef, error) {
+			return collectDiscoveredSources(ctx, provider.(StreamingDiscoverer).DiscoverEach)
+		},
+	} {
+		sources, err := discover()
+		require.NoError(t, err)
+		requireSourcePathsMatch(t, sources, []string{path})
+	}
 }
 
 func TestKiroProviderSourceMethods(t *testing.T) {

@@ -137,9 +137,6 @@ func newVSCodeCopilotSourceSet(roots []string) vscodeCopilotSourceSet {
 }
 
 func (s vscodeCopilotSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
-	if hasSourcePathExclusion(ctx) {
-		return collectDiscoveredSources(ctx, s.DiscoverEach)
-	}
 	var sources []SourceRef
 	seen := make(map[string]struct{})
 	for _, root := range s.roots {
@@ -183,7 +180,7 @@ func (s vscodeCopilotSourceSet) DiscoverEach(ctx context.Context, yield func(Sou
 				return nil
 			}
 			hashPath := filepath.Join(workspaceRoot, entry.Name())
-			project := ideWorkspaceProject(ctx, AgentVSCodeCopilot, root, hashPath)
+			project := readVSCodeWorkspaceManifest(hashPath)
 			if project == "" {
 				project = "unknown"
 			}
@@ -334,11 +331,11 @@ func (s vscodeCopilotSourceSet) SourcesForChangedPath(
 		return nil, err
 	}
 	for _, root := range s.roots {
-		sources := s.sourcesForWorkspaceManifest(ctx, root, req.Path)
+		sources := s.sourcesForWorkspaceManifest(root, req.Path)
 		if len(sources) > 0 {
 			return sources, nil
 		}
-		source, ok := s.sourceRefForChangedPath(ctx, root, req)
+		source, ok := s.sourceRefForChangedPath(root, req)
 		if ok {
 			return []SourceRef{source}, nil
 		}
@@ -358,7 +355,7 @@ func (s vscodeCopilotSourceSet) FindSource(
 			continue
 		}
 		for _, root := range s.roots {
-			if source, ok := s.sourceRefWithPolicy(ctx, root, path); ok {
+			if source, ok := s.sourceRef(root, path); ok {
 				return source, true, nil
 			}
 		}
@@ -371,7 +368,7 @@ func (s vscodeCopilotSourceSet) FindSource(
 		if path == "" {
 			continue
 		}
-		if source, ok := s.sourceRefWithPolicy(ctx, root, path); ok {
+		if source, ok := s.sourceRef(root, path); ok {
 			return source, true, nil
 		}
 	}
@@ -490,14 +487,6 @@ func (s vscodeCopilotSourceSet) sourceRef(root, path string) (SourceRef, bool) {
 	return s.sourceRefWithProject(root, path, "")
 }
 
-func (s vscodeCopilotSourceSet) sourceRefWithPolicy(ctx context.Context, root, path string) (SourceRef, bool) {
-	manifest := s.workspaceManifestForSource(path)
-	if manifest != "" && sourcePathExcluded(ctx, AgentVSCodeCopilot, root, manifest) {
-		return s.sourceRefWithProject(root, path, "unknown")
-	}
-	return s.sourceRef(root, path)
-}
-
 // sourceRefWithProject builds a SourceRef using a caller-supplied workspace
 // project. Discovery resolves the project once per workspace dir and threads it
 // for every session under that dir; single-path callers pass "" and the
@@ -548,21 +537,21 @@ func (s vscodeCopilotSourceSet) sourceRefWithProject(
 }
 
 func (s vscodeCopilotSourceSet) sourceRefForChangedPath(
-	ctx context.Context, root string,
+	root string,
 	req ChangedPathRequest,
 ) (SourceRef, bool) {
 	path := req.Path
 	if req.EventKind != "remove" && vscodeCopilotJSONLPreferredOver(path) {
 		return SourceRef{}, false
 	}
-	if source, ok := s.sourceRefWithPolicy(ctx, root, path); ok {
+	if source, ok := s.sourceRef(root, path); ok {
 		return source, true
 	}
-	return s.syntheticSourceRef(ctx, root, path)
+	return s.syntheticSourceRef(root, path)
 }
 
 func (s vscodeCopilotSourceSet) syntheticSourceRef(
-	ctx context.Context, root, path string,
+	root, path string,
 ) (SourceRef, bool) {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
@@ -579,7 +568,7 @@ func (s vscodeCopilotSourceSet) syntheticSourceRef(
 			path = promoted
 		}
 		hashDir := filepath.Join(root, "workspaceStorage", parts[1])
-		project := ideWorkspaceProject(ctx, AgentVSCodeCopilot, root, hashDir)
+		project := ReadVSCodeWorkspaceManifest(hashDir)
 		if project == "" {
 			project = "unknown"
 		}
@@ -599,7 +588,7 @@ func (s vscodeCopilotSourceSet) syntheticSourceRef(
 }
 
 func (s vscodeCopilotSourceSet) sourcesForWorkspaceManifest(
-	ctx context.Context, root, path string,
+	root, path string,
 ) []SourceRef {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
@@ -619,7 +608,7 @@ func (s vscodeCopilotSourceSet) sourcesForWorkspaceManifest(
 	if err != nil {
 		return nil
 	}
-	project := ideWorkspaceProject(ctx, AgentVSCodeCopilot, root, hashDir)
+	project := ReadVSCodeWorkspaceManifest(hashDir)
 	if project == "" {
 		project = "unknown"
 	}
@@ -629,7 +618,7 @@ func (s vscodeCopilotSourceSet) sourcesForWorkspaceManifest(
 	sources := make([]SourceRef, 0, len(files))
 	seen := make(map[string]struct{}, len(files))
 	for _, file := range files {
-		source, ok := s.sourceRefWithProject(root, file.Path, project)
+		source, ok := s.sourceRef(root, file.Path)
 		if !ok {
 			continue
 		}
@@ -669,8 +658,6 @@ func (s vscodeCopilotSourceSet) workspaceManifestForSource(path string) string {
 func (s vscodeCopilotSourceSet) newSourceRef(root, path, project string) SourceRef {
 	return SourceRef{
 		Provider:       AgentVSCodeCopilot,
-		ConfiguredRoot: root,
-		ContentPaths:   func(context.Context) ([]string, error) { return []string{s.workspaceManifestForSource(path)}, nil },
 		Key:            path,
 		DisplayPath:    path,
 		FingerprintKey: path,
@@ -681,13 +668,6 @@ func (s vscodeCopilotSourceSet) newSourceRef(root, path, project string) SourceR
 			Project: project,
 		},
 	}
-}
-
-func ideWorkspaceProject(ctx context.Context, agent AgentType, root, dir string) string {
-	if sourcePathExcluded(ctx, agent, root, filepath.Join(dir, "workspace.json")) {
-		return "unknown"
-	}
-	return readVSCodeWorkspaceManifest(dir)
 }
 
 func isVSCodeCopilotSessionPath(name string) bool {

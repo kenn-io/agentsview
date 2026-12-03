@@ -39,24 +39,6 @@ func TestHermesExcludedCorruptDatabaseDiscovery(t *testing.T) {
 	assert.Equal(t, VirtualSourcePath(dbPath, "child"), found.DisplayPath)
 }
 
-func TestHermesArchiveSourceIncludesTranscriptCandidates(t *testing.T) {
-	root := t.TempDir()
-	dbPath := filepath.Join(root, "state.db")
-	writeSourceFile(t, dbPath, "database")
-	jsonPath := filepath.Join(root, "sessions", "session_child.json")
-	jsonlPath := filepath.Join(root, "sessions", "child.jsonl")
-	writeSourceFile(t, jsonPath, "{}")
-	writeSourceFile(t, jsonlPath, "{}")
-	set := newHermesSourceSet(AgentHermes, []string{root})
-	source, ok := set.archiveSourceRef(root, dbPath)
-	require.True(t, ok)
-	require.NotNil(t, source.ContentPaths)
-	paths, err := source.ContentPaths(t.Context())
-	require.NoError(t, err)
-	assert.Contains(t, paths, jsonPath)
-	assert.Contains(t, paths, jsonlPath)
-}
-
 func TestHermesProviderTranscriptSourceMethods(t *testing.T) {
 	root := t.TempDir()
 	jsonlPath := filepath.Join(root, "child.jsonl")

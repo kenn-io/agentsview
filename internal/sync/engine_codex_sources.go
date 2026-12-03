@@ -199,9 +199,6 @@ func (e *Engine) classifyCodexIndexPath(ctx context.Context,
 	if filepath.Base(path) != parser.CodexSessionIndexFilename {
 		return nil
 	}
-	if e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: parser.AgentCodex, Path: path}) {
-		return nil
-	}
 	var sessionRoots []string
 	for _, agDir := range e.sources().agentDirs[parser.AgentCodex] {
 		if agDir == "" {

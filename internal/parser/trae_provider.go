@@ -40,7 +40,7 @@ func newTraeProviderFactory(def AgentDef) ProviderFactory {
 	})
 }
 
-type traeDB struct{ path string }
+type traeDB struct{ path, project string }
 
 func traeDiscoverEach(
 	ctx context.Context, root string, yield func(multiSessionMatch) error,
@@ -58,7 +58,7 @@ func traeDiscoverEach(
 		if !regular {
 			return nil
 		}
-		if traeManifestExcluded(ctx, root, path) {
+		if sourcePathExcluded(ctx, AgentTrae, root, path) {
 			return yield(multiSessionMatch{Path: path, Container: path})
 		}
 		return yield(traeMatch(path, ""))
@@ -95,13 +95,13 @@ func traeDBs(root string) []traeDB {
 			}
 			path := filepath.Join(workspace, entry.Name(), traeStateDBName)
 			if info, err := os.Stat(path); err == nil && !info.IsDir() {
-				dbs = append(dbs, traeDB{path})
+				dbs = append(dbs, traeDB{path, traeWorkspaceProject(path)})
 			}
 		}
 	}
 	global := filepath.Join(filepath.Clean(root), "globalStorage", traeStateDBName)
 	if info, err := os.Stat(global); err == nil && !info.IsDir() {
-		dbs = append(dbs, traeDB{global})
+		dbs = append(dbs, traeDB{global, "unknown"})
 	}
 	sort.Slice(dbs, func(i, j int) bool { return dbs[i].path < dbs[j].path })
 	return dbs
@@ -156,7 +156,7 @@ func traeMatch(dbPath, id string) multiSessionMatch {
 
 func traeFindMember(ctx context.Context, root, rawID string) (multiSessionMatch, bool) {
 	for _, db := range traeDBs(root) {
-		if sourcePathExcluded(ctx, AgentTrae, root, db.path) || traeManifestExcluded(ctx, root, db.path) {
+		if sourcePathExcluded(ctx, AgentTrae, root, db.path) {
 			continue
 		}
 		snapshot, err := traeLoadSessionSnapshot(ctx, db.path)
@@ -168,18 +168,6 @@ func traeFindMember(ctx context.Context, root, rawID string) (multiSessionMatch,
 		}
 	}
 	return multiSessionMatch{}, false
-}
-
-func traeManifestExcluded(ctx context.Context, root, dbPath string) bool {
-	if filepath.Base(filepath.Dir(dbPath)) == "globalStorage" {
-		return false
-	}
-	manifest := windsurfWorkspaceManifestPath(dbPath)
-	if !sourcePathExcluded(ctx, AgentTrae, root, manifest) {
-		return false
-	}
-	_, err := os.Lstat(manifest)
-	return !os.IsNotExist(err)
 }
 
 func traeFingerprintSource(ctx context.Context, src multiSessionSource) (SourceFingerprint, error) {

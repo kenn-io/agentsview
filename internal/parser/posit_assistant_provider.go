@@ -120,7 +120,7 @@ func (p *positAssistantProvider) Parse(
 	if err := ctx.Err(); err != nil {
 		return ParseOutcome{}, err
 	}
-	src, ok := p.sources.sourceFromRef(ctx, req.Source)
+	src, ok := p.sources.sourceFromRef(req.Source)
 	if !ok {
 		return ParseOutcome{}, errors.New("posit-assistant source path unavailable")
 	}
@@ -191,7 +191,7 @@ func (s positAssistantSourceSet) Discover(ctx context.Context) ([]SourceRef, err
 				continue
 			}
 			wsDir := filepath.Join(root, workspace.Name())
-			project, cwd := positAssistantWorkspaceProject(ctx, root, wsDir)
+			project, cwd := positAssistantWorkspaceProject(wsDir)
 			entries, err := os.ReadDir(wsDir)
 			if err != nil {
 				continue
@@ -227,7 +227,7 @@ func (s positAssistantSourceSet) DiscoverEach(
 				return nil
 			}
 			wsDir := filepath.Join(root, workspace.Name())
-			project, cwd := positAssistantWorkspaceProject(ctx, root, wsDir)
+			project, cwd := positAssistantWorkspaceProject(wsDir)
 			return streamDirectoryEntries(ctx, wsDir, func(entry os.DirEntry) error {
 				if entry.IsDir() {
 					return s.yieldConversationSources(ctx, root, filepath.Join(wsDir, entry.Name()), project, cwd, yield)
@@ -321,11 +321,11 @@ func (s positAssistantSourceSet) SourcesForChangedPath(
 		return nil, err
 	}
 	for _, root := range s.roots {
-		sources := s.sourcesForWorkspaceManifest(ctx, root, req.Path)
+		sources := s.sourcesForWorkspaceManifest(root, req.Path)
 		if len(sources) > 0 {
 			return sources, nil
 		}
-		source, ok := s.sourceRefForChangedPath(ctx, root, req.Path)
+		source, ok := s.sourceRefForChangedPath(root, req.Path)
 		if ok {
 			return []SourceRef{source}, nil
 		}
@@ -345,7 +345,7 @@ func (s positAssistantSourceSet) FindSource(
 			continue
 		}
 		for _, root := range s.roots {
-			if source, ok := s.sourceRef(ctx, root, path); ok {
+			if source, ok := s.sourceRef(root, path); ok {
 				return source, true, nil
 			}
 		}
@@ -358,7 +358,7 @@ func (s positAssistantSourceSet) FindSource(
 		if path == "" {
 			continue
 		}
-		if source, ok := s.sourceRef(ctx, root, path); ok {
+		if source, ok := s.sourceRef(root, path); ok {
 			return source, true, nil
 		}
 	}
@@ -434,7 +434,7 @@ func (s positAssistantSourceSet) Fingerprint(
 	if err := ctx.Err(); err != nil {
 		return SourceFingerprint{}, err
 	}
-	src, ok := s.sourceFromRef(ctx, source)
+	src, ok := s.sourceFromRef(source)
 	if !ok {
 		return SourceFingerprint{}, errors.New("posit-assistant source path unavailable")
 	}
@@ -548,7 +548,7 @@ func positAssistantSourceHash(ctx context.Context, convPath, lmPath, uePath, wsP
 }
 
 func (s positAssistantSourceSet) sourceFromRef(
-	ctx context.Context, source SourceRef,
+	source SourceRef,
 ) (positAssistantSource, bool) {
 	switch src := source.Opaque.(type) {
 	case positAssistantSource:
@@ -567,7 +567,7 @@ func (s positAssistantSourceSet) sourceFromRef(
 			continue
 		}
 		for _, root := range s.roots {
-			if ref, ok := s.sourceRef(ctx, root, candidate); ok {
+			if ref, ok := s.sourceRef(root, candidate); ok {
 				return ref.Opaque.(positAssistantSource), true
 			}
 		}
@@ -575,8 +575,8 @@ func (s positAssistantSourceSet) sourceFromRef(
 	return positAssistantSource{}, false
 }
 
-func (s positAssistantSourceSet) sourceRef(ctx context.Context, root, path string) (SourceRef, bool) {
-	source, ok := s.validatedSourceRef(ctx, root, path)
+func (s positAssistantSourceSet) sourceRef(root, path string) (SourceRef, bool) {
+	source, ok := s.validatedSourceRef(root, path)
 	if !ok || !IsRegularFile(source.DisplayPath) {
 		return SourceRef{}, false
 	}
@@ -584,7 +584,7 @@ func (s positAssistantSourceSet) sourceRef(ctx context.Context, root, path strin
 }
 
 func (s positAssistantSourceSet) sourceRefForChangedPath(
-	ctx context.Context, root, path string,
+	root, path string,
 ) (SourceRef, bool) {
 	switch filepath.Base(filepath.Clean(path)) {
 	case positAssistantConversationFile,
@@ -602,7 +602,7 @@ func (s positAssistantSourceSet) sourceRefForChangedPath(
 	// deleted, the engine drops the source and the stored session stays
 	// archived, matching the persistent-archive policy shared by all
 	// file-based providers.
-	return s.validatedSourceRef(ctx, root, convPath)
+	return s.validatedSourceRef(root, convPath)
 }
 
 // validatedSourceRef builds a SourceRef for a conversation.json path when the
@@ -610,7 +610,7 @@ func (s positAssistantSourceSet) sourceRefForChangedPath(
 // <workspaceId>/<conversationId>(/subagents/<id>)*/conversation.json. It does
 // not require the file to exist.
 func (s positAssistantSourceSet) validatedSourceRef(
-	ctx context.Context, root, path string,
+	root, path string,
 ) (SourceRef, bool) {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
@@ -624,7 +624,7 @@ func (s positAssistantSourceSet) validatedSourceRef(
 		!positAssistantConversationDirParts(parts[:len(parts)-1]) {
 		return SourceRef{}, false
 	}
-	project, cwd := positAssistantWorkspaceProject(ctx, root, filepath.Join(root, parts[0]))
+	project, cwd := positAssistantWorkspaceProject(filepath.Join(root, parts[0]))
 	return s.newSourceRef(root, path, project, cwd), true
 }
 
@@ -649,7 +649,7 @@ func positAssistantConversationDirParts(parts []string) bool {
 }
 
 func (s positAssistantSourceSet) sourcesForWorkspaceManifest(
-	ctx context.Context, root, path string,
+	root, path string,
 ) []SourceRef {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
@@ -662,7 +662,7 @@ func (s positAssistantSourceSet) sourcesForWorkspaceManifest(
 		return nil
 	}
 	wsDir := filepath.Join(root, parts[0])
-	project, cwd := positAssistantWorkspaceProject(ctx, root, wsDir)
+	project, cwd := positAssistantWorkspaceProject(wsDir)
 	entries, err := os.ReadDir(wsDir)
 	if err != nil {
 		return nil
@@ -686,11 +686,6 @@ func (s positAssistantSourceSet) newSourceRef(
 ) SourceRef {
 	return SourceRef{
 		Provider:       AgentPositAssistant,
-		ConfiguredRoot: root,
-		ContentPaths: func(context.Context) ([]string, error) {
-			src := positAssistantSource{Root: root, Path: path}
-			return []string{s.workspaceManifestForSource(src), filepath.Join(filepath.Dir(path), positAssistantLMMessagesFile), filepath.Join(filepath.Dir(path), positAssistantUsageEventsFile)}, nil
-		},
 		Key:            path,
 		DisplayPath:    path,
 		FingerprintKey: path,
@@ -706,10 +701,7 @@ func (s positAssistantSourceSet) newSourceRef(
 
 // positAssistantWorkspaceProject reads a workspace.json manifest and returns
 // the project display name (folder basename) and the workspace folder path.
-func positAssistantWorkspaceProject(ctx context.Context, root, wsDir string) (string, string) {
-	if sourcePathExcluded(ctx, AgentPositAssistant, root, filepath.Join(wsDir, positAssistantWorkspaceFile)) {
-		return "unknown", ""
-	}
+func positAssistantWorkspaceProject(wsDir string) (string, string) {
 	data, err := os.ReadFile(filepath.Join(wsDir, positAssistantWorkspaceFile))
 	if err != nil {
 		return "unknown", ""

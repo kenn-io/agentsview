@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,33 +26,6 @@ func newGrokProviderFactory(def AgentDef) ProviderFactory {
 					return grokFindFile(root, rawID)
 				}),
 				WithFileFingerprint(grokFingerprintSource),
-				WithFileContentPaths(func(path string) []string {
-					var paths []string
-					for _, companion := range grokCompanionFiles(path) {
-						paths = append(paths, companion)
-					}
-					if meta := grokParentSubagentMetaPath(path); meta != "" {
-						paths = append(paths, meta)
-					}
-					return paths
-				}),
-				WithFileContentExcluded(func(ctx context.Context, path string, matches func(string) bool) (bool, error) {
-					dir := filepath.Dir(path)
-					updates, err := parseGrokUpdateTimestampAnchors(ctx, filepath.Join(dir, "updates.jsonl"))
-					if errors.Is(err, os.ErrNotExist) {
-						return false, nil
-					}
-					if err != nil {
-						return false, err
-					}
-					for _, checkpoint := range updates.checkpoints {
-						rel := filepath.FromSlash(strings.TrimSpace(checkpoint.file))
-						if rel != "" && filepath.IsLocal(rel) && matches(filepath.Join(dir, rel)) {
-							return true, nil
-						}
-					}
-					return false, nil
-				}),
 				WithFileParse(grokParseFile),
 			)
 		},

@@ -4795,16 +4795,12 @@ func NormalizeSourcePatterns(patterns []string) ([]string, error) {
 		if err := validateSourcePattern(pattern); err != nil {
 			return nil, fmt.Errorf("invalid pattern %q: %w", original, err)
 		}
-		directory := strings.HasSuffix(pattern, string(filepath.Separator))
 		pattern = filepath.Clean(pattern)
 		if pattern == "." || pattern == ".." || strings.HasPrefix(pattern, ".."+string(filepath.Separator)) {
 			return nil, fmt.Errorf("invalid relative pattern %q", original)
 		}
 		if err := validateSourcePattern(pattern); err != nil {
 			return nil, fmt.Errorf("invalid pattern %q: %w", original, err)
-		}
-		if directory {
-			pattern += string(filepath.Separator)
 		}
 		if _, ok := seen[pattern]; ok {
 			continue

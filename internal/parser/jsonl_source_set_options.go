@@ -165,16 +165,6 @@ func WithCompanionFiles(fn func(transcriptPath string) []string) JSONLOption {
 	return func(o *JSONLSourceSetOptions) { o.CompanionFiles = fn }
 }
 
-// WithAdditionalContentPaths identifies content files outside the freshness companions.
-func WithAdditionalContentPaths(fn func(context.Context, string) ([]string, error)) JSONLOption {
-	return func(o *JSONLSourceSetOptions) { o.AdditionalContentPaths = fn }
-}
-
-// WithJSONLContentExcluded checks inputs discovered by reading the transcript.
-func WithJSONLContentExcluded(fn func(context.Context, string, func(string) bool) (bool, error)) JSONLOption {
-	return func(o *JSONLSourceSetOptions) { o.ContentExcluded = fn }
-}
-
 // WithOptionalCompanion folds an "unreadable" marker into the fingerprint on companion read failures.
 // directoryNames opts named companion directories into entry metadata hashing.
 func WithOptionalCompanion(fn func(companionPath string) bool, directoryNames ...string) JSONLOption {

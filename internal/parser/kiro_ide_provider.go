@@ -30,31 +30,6 @@ func newKiroIDESourceSet(roots []string) JSONLSourceSet {
 		WithContentHashing(),
 		WithIncludePath(isKiroIDESourcePath),
 		WithSessionIDFromPath(kiroIDESessionIDFromPath),
-		WithAdditionalContentPaths(func(_ context.Context, path string) ([]string, error) {
-			if strings.HasSuffix(path, ".chat") {
-				return nil, nil
-			}
-			return []string{filepath.Join(filepath.Dir(path), "sessions.json")}, nil
-		}),
-		WithJSONLContentExcluded(func(ctx context.Context, path string, matches func(string) bool) (bool, error) {
-			if strings.HasSuffix(path, ".chat") {
-				return false, nil
-			}
-			dir := kiroIDEExecLogDir(path)
-			if dir == "" {
-				return false, nil
-			}
-			entries, err := os.ReadDir(dir)
-			if err != nil {
-				return false, ctx.Err()
-			}
-			for _, entry := range entries {
-				if !entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") && matches(filepath.Join(dir, entry.Name())) {
-					return true, nil
-				}
-			}
-			return false, ctx.Err()
-		}),
 		WithRawSessionIDSourceFiles(kiroIDERawSessionIDSourceFiles),
 		WithParseFile(kiroIDEParseFile),
 	)

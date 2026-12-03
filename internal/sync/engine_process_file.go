@@ -697,9 +697,18 @@ func (e *Engine) processProviderFile(
 			return processResult{skip: true, suppressPresenceSweep: true, sourceExcluded: true}, true
 		}
 	}
-	if file.Agent == parser.AgentKiro && !parser.IsKiroSQLiteSource(source) && source.Key != "" {
+	if len(e.excludeSourcePatterns) > 0 && file.Agent == parser.AgentKiro && !parser.IsKiroSQLiteSource(source) && source.Key != "" {
 		id := applyIDPrefixToID(e.idPrefix, "kiro:"+source.Key)
 		stored := e.db.GetSessionFilePath(ctx, id)
+		if e.archiveStore != nil {
+			session, err := e.archiveStore.GetSessionFull(ctx, id)
+			if err != nil {
+				return processResult{err: err}, true
+			}
+			if session != nil && session.FilePath != nil {
+				stored = *session.FilePath
+			}
+		}
 		if _, _, ok := parseKiroSQLiteVirtualPath(stored); ok && e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: file.Agent, Path: stored}) {
 			return processResult{skip: true, suppressPresenceSweep: true, sourceExcluded: true}, true
 		}
@@ -797,13 +806,6 @@ func (e *Engine) processProviderFile(
 		// if the row disappeared, the Codex cold-parse path can derive its
 		// fingerprint from the parse instead of paying for a redundant read.
 		verifiedFresh = false
-	}
-	excluded, err := e.checkSourceExcludedContent(ctx, resolvedFile)
-	if err != nil {
-		return processResult{err: err}, true
-	}
-	if excluded {
-		return processResult{skip: true, suppressPresenceSweep: true, sourceExcluded: true}, true
 	}
 
 	// Capture the per-component stat digest from the same pre-parse

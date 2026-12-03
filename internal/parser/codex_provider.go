@@ -1571,13 +1571,10 @@ func (s codexSourceSet) sourceRef(
 		root = labelRoot
 	}
 	return SourceRef{
-		Provider:        s.agent,
-		ConfiguredRoot:  root,
-		ContentPaths:    s.contentPaths(path),
-		ContentExcluded: s.excludedParent(path),
-		Key:             codexSourceKey(s.agent, uuid),
-		DisplayPath:     path,
-		FingerprintKey:  path,
+		Provider:       s.agent,
+		Key:            codexSourceKey(s.agent, uuid),
+		DisplayPath:    path,
+		FingerprintKey: path,
 		Opaque: codexSource{
 			Root:   root,
 			Path:   path,
@@ -1601,66 +1598,15 @@ func (s codexSourceSet) directPathSource(
 		return SourceRef{}, false
 	}
 	return SourceRef{
-		Provider:        s.agent,
-		ConfiguredRoot:  root,
-		ContentPaths:    s.contentPaths(path),
-		ContentExcluded: s.excludedParent(path),
-		Key:             path,
-		DisplayPath:     path,
-		FingerprintKey:  path,
+		Provider:       s.agent,
+		Key:            path,
+		DisplayPath:    path,
+		FingerprintKey: path,
 		Opaque: codexSource{
 			Root: root,
 			Path: path,
 		},
 	}, true
-}
-
-func (s codexSourceSet) contentPaths(path string) func(context.Context) ([]string, error) {
-	if s.agent != AgentCodex {
-		return nil
-	}
-	return func(context.Context) ([]string, error) {
-		paths := s.metadata.IndexPaths(path)
-		if metadata := codexRunMetadataPath(path); metadata != "" {
-			paths = append(paths, metadata)
-		}
-		return paths, nil
-	}
-}
-
-func (s codexSourceSet) excludedParent(path string) func(context.Context, func(string) bool) (bool, error) {
-	return func(ctx context.Context, matches func(string) bool) (bool, error) {
-		cache := s.threadFiles
-		if cache == nil {
-			cache = &codexThreadFileCache{}
-		}
-		parentID, needed := cache.replayParent(ctx, path, codexReplayParentIDRead)
-		if !needed {
-			return false, ctx.Err()
-		}
-		roots := slices.Clone(s.roots)
-		for _, root := range s.roots {
-			if _, sessions := codexLabeledSession(root, path); sessions != "" {
-				roots = append(roots, sessions)
-				break
-			}
-		}
-		for _, root := range roots {
-			if isS3URI(root) {
-				continue
-			}
-			parents, err := cache.find(ctx, root, parentID)
-			if err != nil {
-				return false, err
-			}
-			for _, parent := range parents {
-				if filepath.Clean(parent) != filepath.Clean(path) && (matches(parent) || sourcePathExcluded(ctx, s.agent, root, parent)) {
-					return true, nil
-				}
-			}
-		}
-		return false, nil
-	}
 }
 
 // preferredKnownRolloutSource checks the known filename in each supported

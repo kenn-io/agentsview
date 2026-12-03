@@ -234,20 +234,6 @@ func TestParseCopilotSession_AssistantReasoningEvent(t *testing.T) {
 	assert.True(t, msgs[1].HasThinking, "expected HasThinking set by assistant.reasoning event")
 }
 
-func TestCopilotSourceIncludesWorkspaceAndStore(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, copilotStateDir, "session", "events.jsonl")
-	writeSourceFile(t, path, "{}\n")
-	source, ok := newCopilotTestProvider(t, root).sources.sourceRef(root, path)
-	require.True(t, ok)
-	require.NotNil(t, source.ContentPaths)
-	paths, err := source.ContentPaths(t.Context())
-	require.NoError(t, err)
-	assert.Contains(t, paths, filepath.Join(filepath.Dir(path), "workspace.yaml"))
-	assert.Contains(t, paths, filepath.Join(root, "session-store.db"))
-	assert.Contains(t, paths, filepath.Join(root, "session-store.db-wal"))
-}
-
 func TestParseCopilotSession_DirectoryFormat(t *testing.T) {
 	dir := t.TempDir()
 	sessDir := filepath.Join(dir, "abc-456")

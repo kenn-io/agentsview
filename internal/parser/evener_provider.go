@@ -21,22 +21,6 @@ func newEvenerProviderFactory(def AgentDef) ProviderFactory {
 			WithFileChangedPathClassifier(evenerClassifyPath),
 			WithFileLookup(evenerFindFile),
 			WithFileFingerprint(evenerFingerprintSource),
-			WithFileContentPaths(func(path string) []string {
-				return []string{evenerMetadataPath(path)}
-			}),
-			WithFileContentExcluded(func(_ context.Context, path string, matches func(string) bool) (bool, error) {
-				if matches(evenerMetadataPath(path)) {
-					return true, nil
-				}
-				parent, err := evenerParentTranscriptPath(path)
-				if err != nil {
-					return false, err
-				}
-				if parent == "" {
-					return false, nil
-				}
-				return matches(parent) || matches(evenerMetadataPath(parent)), nil
-			}),
 			WithFileParse(evenerParseFile),
 		), remote: cfg.PathRewriter != nil}
 	})}

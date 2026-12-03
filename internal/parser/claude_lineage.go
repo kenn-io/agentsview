@@ -363,37 +363,6 @@ func claudeScanUUIDs(
 	return lr.Err() == nil, nil
 }
 
-func claudeLineageCandidate(entry os.DirEntry, base string) bool {
-	name := entry.Name()
-	return !entry.IsDir() && name != base && strings.HasSuffix(name, ".jsonl") && !strings.HasPrefix(name, "agent-")
-}
-
-// claudeLineageExcluded checks potential lineage inputs before reading them.
-func claudeLineageExcluded(ctx context.Context, path string, matches func(string) bool) (bool, error) {
-	self, err := claudeSniffHead(ctx, path)
-	if err != nil {
-		return false, err
-	}
-	if parentID := claudeRecordedForkParent(path, self); parentID != "" {
-		parent := claudeFindForkParentTranscript(path, parentID)
-		return parent != "" && matches(parent), nil
-	}
-	if !self.ok || !self.rootIsBG {
-		return false, nil
-	}
-	entries, err := os.ReadDir(filepath.Dir(path))
-	if err != nil {
-		return false, err
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if claudeLineageCandidate(entry, filepath.Base(path)) && matches(filepath.Join(filepath.Dir(path), name)) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 // claudeLineageCaptureSiblings returns the sibling transcripts the lineage
 // parser must be able to read for path: when path is a top-level project
 // transcript whose head is a bg-marked fork, every sibling .jsonl in the same
@@ -430,7 +399,9 @@ func claudeLineageCaptureSiblings(ctx context.Context, path string) ([]string, e
 			return nil, err
 		}
 		name := entry.Name()
-		if !claudeLineageCandidate(entry, base) {
+		if entry.IsDir() || name == base ||
+			!strings.HasSuffix(name, ".jsonl") ||
+			strings.HasPrefix(name, "agent-") {
 			continue
 		}
 		siblingPath := filepath.Join(dir, name)
@@ -484,7 +455,9 @@ func claudeResolveSiblingLineage(
 			return nil, err
 		}
 		name := de.Name()
-		if !claudeLineageCandidate(de, base) {
+		if de.IsDir() || name == base ||
+			!strings.HasSuffix(name, ".jsonl") ||
+			strings.HasPrefix(name, "agent-") {
 			continue
 		}
 		sibling, err := claudeSniffHead(ctx, filepath.Join(dir, name))

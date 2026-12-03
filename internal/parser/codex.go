@@ -2106,17 +2106,12 @@ func CodexReplayParentID(childPath string) (string, bool) {
 func codexReplayParentIDContext(
 	ctx context.Context, childPath string,
 ) (string, bool) {
-	id, needed, _ := codexReplayParentIDRead(ctx, childPath)
-	return id, needed
-}
-
-func codexReplayParentIDRead(ctx context.Context, childPath string) (string, bool, error) {
 	if ctx.Err() != nil {
-		return "", false, ctx.Err()
+		return "", false
 	}
 	f, err := openCodexRolloutLines(childPath)
 	if err != nil {
-		return "", false, err
+		return "", false
 	}
 	defer f.Close()
 
@@ -2127,7 +2122,7 @@ func codexReplayParentIDRead(ctx context.Context, childPath string) (string, boo
 	scanner.Buffer(make([]byte, 0, 64*1024), maxLineSize)
 	for scanner.Scan() {
 		if ctx.Err() != nil {
-			return "", false, ctx.Err()
+			return "", false
 		}
 		line := strings.TrimSpace(scanner.Text())
 		if !gjson.Valid(line) {
@@ -2157,13 +2152,10 @@ func codexReplayParentIDRead(ctx context.Context, childPath string) (string, boo
 			continue
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return "", false, err
+	if scanner.Err() != nil || parentID == "" || !resolutionNeeded {
+		return "", false
 	}
-	if parentID == "" || !resolutionNeeded {
-		return "", false, nil
-	}
-	return strings.Clone(parentID), true, nil
+	return strings.Clone(parentID), true
 }
 
 // parseSessionSnapshot parses exactly the raw-size snapshot captured from f.

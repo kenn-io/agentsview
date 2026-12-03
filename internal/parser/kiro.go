@@ -47,8 +47,7 @@ func (s kiroSourceSet) discoverLegacyJSONL(ctx context.Context, sessionsDir stri
 				continue
 			}
 			path := filepath.Join(dir, e.Name())
-			meta := strings.TrimSuffix(path, ".jsonl") + ".json"
-			if !sourcePathExcluded(ctx, AgentKiro, sessionsDir, meta) {
+			if !sourcePathExcluded(ctx, AgentKiro, sessionsDir, path) {
 				if _, err := loadKiroMetaStrict(path); err != nil {
 					return nil, err
 				}

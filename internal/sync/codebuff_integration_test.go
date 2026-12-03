@@ -1522,7 +1522,6 @@ func TestSyncEngineProviderStatHashersRegistrationIsCapabilityGated(t *testing.T
 // mtime is detected. A max-mtime-only reduction would miss (a) and
 // (b); a sum-of-sizes reduction would miss (a). The watcher polls
 // SourceMtime continuously, so the lookup must stay stat-only.
-
 func TestSourceMtimeCodebuffUsesPerFileHash(t *testing.T) {
 	t.Parallel()
 	database := dbtest.OpenTestDB(t)

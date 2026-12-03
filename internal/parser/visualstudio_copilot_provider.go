@@ -52,16 +52,38 @@ type vsCopilotDiskCandidate struct {
 }
 
 func vsCopilotTraceExcluded(ctx context.Context, root, path string) (bool, error) {
-	if !hasSourcePathExclusion(ctx) || !isVisualStudioCopilotTraceFileName(filepath.Base(path)) {
+	if !hasSourcePathExclusion(ctx) {
+		return false, nil
+	}
+	return VisualStudioCopilotTraceExcluded(path, func(path string) bool {
+		return sourcePathExcluded(ctx, AgentVSCopilot, root, path)
+	})
+}
+
+// VisualStudioCopilotTraceExcluded checks the trace files sharing a conversation.
+func VisualStudioCopilotTraceExcluded(path string, matches func(string) bool) (bool, error) {
+	if !isVisualStudioCopilotTraceFileName(filepath.Base(path)) {
 		return false, nil
 	}
 	paths, err := visualStudioCopilotSiblingTraceFiles(path)
 	if err != nil {
 		return false, err
 	}
-	return slices.ContainsFunc(paths, func(path string) bool {
-		return sourcePathExcluded(ctx, AgentVSCopilot, root, path)
-	}), nil
+	return slices.ContainsFunc(paths, matches), nil
+}
+
+func vsCopilotRootTraceExcluded(ctx context.Context, root string) (bool, error) {
+	if !hasSourcePathExclusion(ctx) {
+		return false, nil
+	}
+	excluded := false
+	err := streamDirectoryEntries(ctx, root, func(entry os.DirEntry) error {
+		if !entry.IsDir() && isVisualStudioCopilotTraceFileName(entry.Name()) && sourcePathExcluded(ctx, AgentVSCopilot, root, filepath.Join(root, entry.Name())) {
+			excluded = true
+		}
+		return nil
+	})
+	return excluded, err
 }
 
 // vsCopilotRootComposite memoizes the shared sibling trace fingerprint for
@@ -120,16 +142,9 @@ func vsCopilotDiscoverEach(
 		return index.put(ctx, id, string(encoded), true)
 	}
 	root = filepath.Clean(root)
-	excludedTrace := false
-	if hasSourcePathExclusion(ctx) {
-		if err := streamDirectoryEntries(ctx, root, func(entry os.DirEntry) error {
-			if !entry.IsDir() && isVisualStudioCopilotTraceFileName(entry.Name()) && sourcePathExcluded(ctx, AgentVSCopilot, root, filepath.Join(root, entry.Name())) {
-				excludedTrace = true
-			}
-			return nil
-		}); err != nil {
-			return err
-		}
+	excludedTrace, err := vsCopilotRootTraceExcluded(ctx, root)
+	if err != nil {
+		return err
 	}
 	var composite vsCopilotRootComposite
 	err = streamDirectoryEntries(ctx, root, func(entry os.DirEntry) error {

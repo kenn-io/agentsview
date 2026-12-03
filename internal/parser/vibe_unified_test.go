@@ -16,26 +16,6 @@ import (
 
 const vibeUnifiedSessionID = "0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9"
 
-func TestVibeUnifiedExcludedMetadataBeforeRead(t *testing.T) {
-	for _, name := range []string{"manifest.json", "runtime-state.json"} {
-		t.Run(name, func(t *testing.T) {
-			root := t.TempDir()
-			dir := writeVibeUnifiedSession(t, root, vibeUnifiedSessionID)
-			excludedPath := filepath.Join(dir, "generations", vibeUnifiedTestGeneration, name)
-			writeSourceFile(t, excludedPath, "invalid JSON")
-			provider, ok := NewProvider(AgentVibe, ProviderConfig{Roots: []string{root}})
-			require.True(t, ok)
-			sources, err := provider.Discover(t.Context())
-			require.NoError(t, err)
-			require.Len(t, sources, 1)
-			require.NotNil(t, sources[0].ContentExcluded)
-			excluded, err := sources[0].ContentExcluded(t.Context(), func(path string) bool { return path == excludedPath })
-			require.NoError(t, err)
-			assert.True(t, excluded)
-		})
-	}
-}
-
 func vibeUnifiedChunkFixture() string {
 	return `[
   {"content":[{"text":"unified question","type":"text"}],"createdAt":1790601805237,"id":"e1","role":"user","source":"turn_start","turnId":"turn-1","type":"message"},

@@ -50,27 +50,6 @@ func newFxProviderFactory(def AgentDef) ProviderFactory {
 			WithSessionIDFromPath(func(_, path string) string { return filepath.Base(filepath.Dir(path)) }),
 			WithProjectHint(func(_, _ string) string { return "" }),
 			WithCompanionFiles(fxCompanionFiles),
-			WithJSONLContentExcluded(func(ctx context.Context, path string, matches func(string) bool) (bool, error) {
-				dir := filepath.Join(filepath.Dir(path), "tool-results")
-				entries, err := os.ReadDir(dir)
-				if os.IsNotExist(err) {
-					return false, nil
-				}
-				if err != nil {
-					return fxArtifactExcluded(ctx, path, matches)
-				}
-				possible := false
-				for _, entry := range entries {
-					if !entry.IsDir() && matches(filepath.Join(dir, entry.Name())) {
-						possible = true
-						break
-					}
-				}
-				if !possible {
-					return false, nil
-				}
-				return fxArtifactExcluded(ctx, path, matches)
-			}),
 			WithOptionalCompanion(func(path string) bool {
 				return filepath.Base(path) == "usage-v2.json" || filepath.Base(path) == "tool-results"
 			}, "tool-results"),
@@ -121,13 +100,31 @@ func (p *fxSessionProvider) ParseSourceSize(ctx context.Context, source SourceRe
 		if info.Mode().IsRegular() {
 			size += info.Size()
 		} else if info.Mode().Type() == os.ModeDir && filepath.Base(companion) == "tool-results" {
-			err := fxForEachArtifactRef(ctx, path, func(ref fxArtifactRef) {
-				info, err := os.Lstat(filepath.Join(companion, ref.name))
+			f, err := os.Open(path)
+			if err != nil {
+				return 0, err
+			}
+			defer f.Close()
+			reader := newLineReaderContext(ctx, f, maxLineSize)
+			defer releaseLineReader(reader)
+			for {
+				line, ok := reader.nextBytes()
+				if !ok {
+					break
+				}
+				if err := ctx.Err(); err != nil {
+					return 0, err
+				}
+				ref := gjson.GetBytes(line, "event.tool_result.artifact_ref").Str
+				if !fxArtifactRefValid(ref) {
+					continue
+				}
+				info, err := os.Lstat(filepath.Join(companion, ref))
 				if err == nil && info != nil && info.Mode().IsRegular() {
 					size += min(info.Size(), int64(maxPersistedToolResultSize))
 				}
-			})
-			if err != nil {
+			}
+			if err := reader.Err(); err != nil {
 				return 0, err
 			}
 		}
@@ -165,48 +162,4 @@ func fxParseFile(ctx context.Context, path string, req ParseRequest) ([]ParseRes
 	}
 	session.File.Hash = req.Fingerprint.Hash
 	return []ParseResult{{Session: *session, Messages: messages, UsageEvents: session.UsageEvents}}, nil, nil
-}
-
-func fxArtifactExcluded(ctx context.Context, path string, matches func(string) bool) (bool, error) {
-	matched := false
-	err := fxForEachArtifactRef(ctx, path, func(ref fxArtifactRef) {
-		if ref.used && matches(filepath.Join(filepath.Dir(path), "tool-results", ref.name)) {
-			matched = true
-		}
-	})
-	if os.IsNotExist(err) {
-		return false, nil
-	}
-	return matched, err
-}
-
-type fxArtifactRef struct {
-	name string
-	used bool
-}
-
-func fxForEachArtifactRef(ctx context.Context, path string, visit func(fxArtifactRef)) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	reader := newLineReaderContext(ctx, f, maxLineSize)
-	defer releaseLineReader(reader)
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		line, ok := reader.nextBytes()
-		if !ok {
-			break
-		}
-		result := gjson.GetBytes(line, "event.tool_result")
-		ref := result.Get("artifact_ref").Str
-		preview := result.Get("preview")
-		if fxArtifactRefValid(ref) {
-			visit(fxArtifactRef{name: ref, used: result.Get("stored_bytes").Int() > int64(len(preview.Str))})
-		}
-	}
-	return reader.Err()
 }

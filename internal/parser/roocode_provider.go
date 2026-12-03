@@ -34,7 +34,6 @@ func newRooCodeProviderFactory(def AgentDef) ProviderFactory {
 				WithFileFingerprint(func(ctx context.Context, src singleFileSource) (SourceFingerprint, error) {
 					return rooCodeFingerprintSource(ctx, src.Path)
 				}),
-				WithFileContentPaths(func(path string) []string { return []string{filepath.Join(filepath.Dir(path), "ui_messages.json")} }),
 				WithFileParse(func(ctx context.Context, src singleFileSource, req ParseRequest) ([]ParseResult, []string, error) {
 					return rooCodeParseFile(ctx, src, req)
 				}),

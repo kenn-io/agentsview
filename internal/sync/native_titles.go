@@ -101,10 +101,6 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 					continue
 				}
 				seen[store] = true
-				if e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: source.agent, Path: store}) {
-					delete(e.appliedNativeTitles, store)
-					continue
-				}
 				state, exists := parser.StatSQLiteContainerState(store)
 				now := time.Now()
 				if prior, ok := e.appliedNativeTitles[store]; ok && exists && prior.state == state && now.Sub(prior.readAt) < parser.SQLiteContainerDigestVerifyInterval {
@@ -186,9 +182,6 @@ func (e *Engine) invalidateNativeTitleCache(paths []string) {
 			if !owned {
 				continue
 			}
-			if e.sourceExcluded(context.Background(), parser.DiscoveredFile{Agent: source.agent, Path: store}) {
-				continue
-			}
 			if source.ignoreFramelessWAL {
 				if _, ok := parser.SQLiteContainerPathForEvent(filepath.Dir(store), path, parser.AntigravitySummariesDBName, true); !ok {
 					continue
@@ -218,13 +211,6 @@ func (e *Engine) recordNativeTitleUpdates(stats SyncStats) {
 func (e *Engine) applyNativeStoreTitles(ctx context.Context, source nativeTitleSource, root string, titles map[string]string) (updated int, err error) {
 	if len(titles) == 0 {
 		return 0, nil
-	}
-	var provider parser.Provider
-	if len(e.excludeSourcePatterns) > 0 {
-		if factory := e.sources().providerFactories[source.agent]; factory != nil {
-			provider = factory.NewProvider(parser.ProviderConfig{Roots: e.sources().agentDirs[source.agent], Machine: e.machine, SourceMachines: e.sources().sourceMachines[source.agent]})
-			ctx = e.parsePolicyContext(ctx)
-		}
 	}
 	prefix := e.idPrefix + string(source.agent) + ":"
 	ids := make([]string, 0, len(titles))
@@ -265,29 +251,6 @@ func (e *Engine) applyNativeStoreTitles(ctx context.Context, source nativeTitleS
 		}
 		if e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: source.agent, Path: session.FilePath}) {
 			continue
-		}
-		if provider != nil {
-			ref, found, lookupErr := provider.FindSource(ctx, parser.FindSourceRequest{StoredFilePath: session.FilePath, RawSessionID: strings.TrimPrefix(id, prefix), PreferStoredSource: true})
-			if lookupErr != nil {
-				return updated, lookupErr
-			}
-			if found {
-				file := parser.DiscoveredFile{Agent: source.agent, Path: providerDiscoveredPath(ref), ProviderSource: &ref}
-				excluded, checkErr := e.checkSourceExcludedCheap(ctx, file)
-				if checkErr != nil {
-					return updated, checkErr
-				}
-				if excluded {
-					continue
-				}
-				excluded, checkErr = e.checkSourceExcludedContent(ctx, file)
-				if checkErr != nil {
-					return updated, checkErr
-				}
-				if excluded {
-					continue
-				}
-			}
 		}
 		var name *string
 		if title != "" {

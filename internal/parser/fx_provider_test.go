@@ -92,25 +92,6 @@ func TestFxProviderDiscoveryAndParse(t *testing.T) {
 	assert.NotEmpty(t, fingerprint.Hash)
 }
 
-func TestFxNestedRootProvenance(t *testing.T) {
-	outer := t.TempDir()
-	root := filepath.Join(outer, "nested")
-	path := filepath.Join(root, "session.a", "events.jsonl")
-	writeSourceFile(t, path, `{"schema_version":3,"event":{"user":{"text":"Hello"}}}`)
-	provider, ok := NewProvider(AgentFx, ProviderConfig{Roots: []string{outer, root}})
-	require.True(t, ok)
-	sources, err := provider.Discover(t.Context())
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	assert.Equal(t, root, sources[0].ConfiguredRoot)
-	for _, req := range []FindSourceRequest{{StoredFilePath: path}, {FullSessionID: "fx:session.a"}} {
-		found, ok, err := provider.FindSource(t.Context(), req)
-		require.NoError(t, err)
-		require.True(t, ok)
-		assert.Equal(t, root, found.ConfiguredRoot)
-	}
-}
-
 func TestFxCompanionEqualLengthRewrites(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root, "session.a", "events.jsonl")
@@ -175,28 +156,4 @@ func TestFxParseSourceSize(t *testing.T) {
 			assert.Equal(t, int64(len(metadata)+len(test.refs))+test.want, size)
 		})
 	}
-}
-
-func TestFxExcludedArtifactWithUnreadableDirectory(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "session", "events.jsonl")
-	writeSourceFile(t, path, `{"event":{"tool_result":{"artifact_ref":"output.txt","stored_bytes":100,"preview":"preview"}}}`)
-	dir := filepath.Join(filepath.Dir(path), "tool-results")
-	writeSourceFile(t, filepath.Join(dir, "output.txt"), "full output")
-	require.NoError(t, os.Chmod(dir, 0))
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	if _, err := os.ReadDir(dir); err == nil {
-		t.Skip("directory permissions are ineffective")
-	}
-	provider, ok := NewProvider(AgentFx, ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	sources, err := provider.Discover(t.Context())
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	excluded, err := sources[0].ContentExcluded(t.Context(), func(path string) bool { return filepath.Base(path) == "unrelated" })
-	require.NoError(t, err)
-	assert.False(t, excluded)
-	excluded, err = sources[0].ContentExcluded(t.Context(), func(path string) bool { return filepath.Base(path) == "output.txt" })
-	require.NoError(t, err)
-	assert.True(t, excluded)
 }

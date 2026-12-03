@@ -186,9 +186,6 @@ func newWindsurfSourceSet(roots []string) windsurfSourceSet {
 }
 
 func (s windsurfSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
-	if hasSourcePathExclusion(ctx) {
-		return collectDiscoveredSources(ctx, s.DiscoverEach)
-	}
 	var sources []SourceRef
 	seen := make(map[string]struct{})
 	for _, root := range s.roots {
@@ -197,6 +194,10 @@ func (s windsurfSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
 		}
 		dbs := s.workspaceDBs(ctx, root)
 		for _, db := range dbs {
+			if s.excluded(ctx, root, db.DBPath) {
+				addJSONLSource(s.excludedSource(root, db.DBPath), &sources, seen)
+				continue
+			}
 			records, err := listWindsurfSessionRecords(ctx, db.DBPath)
 			if err != nil {
 				return nil, err
@@ -459,6 +460,9 @@ func (s windsurfSourceSet) FindSource(
 	}
 	for _, root := range s.roots {
 		for _, db := range s.workspaceDBs(ctx, root) {
+			if s.excluded(ctx, root, db.DBPath) {
+				continue
+			}
 			exists, err := windsurfDBHasSession(ctx, db.DBPath, req.RawSessionID)
 			if err != nil {
 				return SourceRef{}, false, err
@@ -591,9 +595,6 @@ func (s windsurfSourceSet) newSourceRef(
 	return SourceRef{
 		Provider:       AgentWindsurf,
 		ConfiguredRoot: root,
-		ContentPaths: func(context.Context) ([]string, error) {
-			return []string{windsurfWorkspaceManifestPath(dbPath)}, nil
-		},
 		Key:            virtualPath,
 		DisplayPath:    virtualPath,
 		FingerprintKey: virtualPath,
@@ -609,21 +610,12 @@ func (s windsurfSourceSet) newSourceRef(
 }
 
 func (s windsurfSourceSet) excluded(ctx context.Context, root, dbPath string) bool {
-	if sourcePathExcluded(ctx, AgentWindsurf, root, dbPath) {
-		return true
-	}
-	manifest := windsurfWorkspaceManifestPath(dbPath)
-	if !sourcePathExcluded(ctx, AgentWindsurf, root, manifest) {
-		return false
-	}
-	_, err := os.Lstat(manifest)
-	return !os.IsNotExist(err)
+	return sourcePathExcluded(ctx, AgentWindsurf, root, dbPath)
 }
 
 func (s windsurfSourceSet) excludedSource(root, dbPath string) SourceRef {
 	return SourceRef{
 		Provider: AgentWindsurf, ConfiguredRoot: root, Key: dbPath, DisplayPath: dbPath,
-		ContentPaths: func(context.Context) ([]string, error) { return []string{windsurfWorkspaceManifestPath(dbPath)}, nil },
 	}
 }
 
@@ -702,6 +694,7 @@ func (s windsurfSourceSet) workspaceDBs(ctx context.Context, root string) []wind
 		}
 		dbPath := filepath.Join(workspaceRoot, entry.Name(), windsurfStateDBName)
 		if s.excluded(ctx, root, dbPath) {
+			dbs = append(dbs, windsurfWorkspaceDB{DBPath: dbPath})
 			continue
 		}
 		info, err := os.Stat(dbPath)

@@ -311,21 +311,6 @@ func TestAntigravityMatchingMarkersExpireOrRefreshOnRequest(t *testing.T) {
 	}
 }
 
-func TestExcludedAntigravitySummarySkipsChangedPathRead(t *testing.T) {
-	root := t.TempDir()
-	store := testjsonl.WriteAntigravitySummaries(t, root, map[string]testjsonl.AntigravitySummary{})
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravity: {root}}, ExcludeSourcePatterns: []string{parser.AntigravitySummariesDBName}})
-	t.Cleanup(engine.Close)
-	reads := 0
-	engine.antigravitySummaryDigests = func(context.Context, string) (map[string]string, error) { reads++; return nil, nil }
-	_, summaryErr, fallbackErr, err := engine.classifyAntigravitySummariesPath(t.Context(), parser.AgentAntigravity, nil, []string{root}, store)
-	require.NoError(t, err)
-	require.NoError(t, summaryErr)
-	require.NoError(t, fallbackErr)
-	assert.Zero(t, reads)
-}
-
 func TestAntigravitySummaryReadFailureRetriesWatchBatchWhenTitlesSucceed(t *testing.T) {
 	t.Parallel()
 	const (

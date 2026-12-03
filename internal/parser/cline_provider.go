@@ -42,7 +42,6 @@ func newClineProviderFactory(def AgentDef) ProviderFactory {
 					return clineFingerprintSource(ctx, src.Path)
 				}),
 				WithFileStoredSourceHintScope(clineStoredSourceHintScope),
-				WithFileContentPathsWithError(clineContentPaths),
 				WithFileParse(func(ctx context.Context, src singleFileSource, req ParseRequest) ([]ParseResult, []string, error) {
 					return clineParseFile(ctx, src, req)
 				}),

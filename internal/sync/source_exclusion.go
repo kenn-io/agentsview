@@ -9,20 +9,9 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-func (e *Engine) constructionSourceExcluded(agent parser.AgentType, root, path string) bool {
-	_, root = e.sourceExclusionPathRoot(parser.DiscoveredFile{Agent: agent, Path: path, ProviderSource: &parser.SourceRef{ConfiguredRoot: root}})
-	return sourceShouldExcludeForRoot(e.excludeSourcePatterns, path, root)
-}
-
 func sourceShouldExcludeForRoot(patterns []string, path, root string) bool {
 	for _, pattern := range patterns {
 		candidate := filepath.Clean(path)
-		if trimmed, directoryOnly := strings.CutSuffix(pattern, string(filepath.Separator)); directoryOnly {
-			pattern = trimmed
-			if info, err := os.Stat(candidate); err != nil || !info.IsDir() {
-				candidate = filepath.Dir(candidate)
-			}
-		}
 		for pathAtOrBelow(root, candidate) {
 			rel, err := filepath.Rel(root, candidate)
 			if err != nil || rel == "." {
@@ -42,12 +31,12 @@ func (e *Engine) sourceExcluded(ctx context.Context, file parser.DiscoveredFile)
 	return excluded || err != nil
 }
 
-// CheckSessionSourceExcluded checks the archived source and its provider inputs.
+// CheckSessionSourceExcluded checks the archived source path.
 func (e *Engine) CheckSessionSourceExcluded(ctx context.Context, sessionID string) (bool, error) {
 	if len(e.excludeSourcePatterns) == 0 {
 		return false, nil
 	}
-	host, raw := parser.StripHostPrefix(sessionID)
+	host, _ := parser.StripHostPrefix(sessionID)
 	if host != "" {
 		return false, nil
 	}
@@ -60,27 +49,10 @@ func (e *Engine) CheckSessionSourceExcluded(ctx context.Context, sessionID strin
 	if path == "" || strings.HasPrefix(path, "s3://") {
 		return false, nil
 	}
-	if excluded, err := e.checkSourceExcludedCheap(ctx, file); excluded || err != nil {
-		return excluded, err
-	}
-	factory := e.sources().providerFactories[def.Type]
-	if factory == nil {
-		return false, nil
-	}
-	provider := factory.NewProvider(parser.ProviderConfig{Roots: e.sources().agentDirs[def.Type], Machine: e.machine, SourceMachines: e.sources().sourceMachines[def.Type], PathRewriter: e.pathRewriter})
-	source, found, err := provider.FindSource(e.parsePolicyContext(ctx), parser.FindSourceRequest{RawSessionID: strings.TrimPrefix(raw, def.IDPrefix), FullSessionID: sessionID, StoredFilePath: path, FingerprintKey: path, RequireFreshSource: true, PreferStoredSource: true})
-	if err != nil || !found {
-		return false, err
-	}
-	file.Path = providerDiscoveredPath(source)
-	file.ProviderSource = &source
-	if excluded, err := e.checkSourceExcludedCheap(ctx, file); excluded || err != nil {
-		return excluded, err
-	}
-	return e.checkSourceExcludedContent(ctx, file)
+	return e.checkSourceExcludedCheap(ctx, file)
 }
 
-// CheckPathSourceExcluded checks a local path and the inputs of its sources.
+// CheckPathSourceExcluded checks a local source path.
 func (e *Engine) CheckPathSourceExcluded(ctx context.Context, path string) (bool, error) {
 	if len(e.excludeSourcePatterns) == 0 || !filepath.IsAbs(path) {
 		return false, nil
@@ -92,26 +64,7 @@ func (e *Engine) CheckPathSourceExcluded(ctx context.Context, path string) (bool
 			}
 		}
 	}
-	plan, err := e.PlanChangedPathsContext(e.parsePolicyContext(ctx), []string{path})
-	if err != nil || len(plan.Files) == 0 || len(plan.FallbackProviders) > 0 {
-		return false, err
-	}
-	for _, file := range plan.Files {
-		excluded, err := e.checkSourceExcludedCheap(ctx, file)
-		if err != nil {
-			return false, err
-		}
-		if !excluded {
-			excluded, err = e.checkSourceExcludedContent(ctx, file)
-			if err != nil {
-				return false, err
-			}
-		}
-		if !excluded {
-			return false, nil
-		}
-	}
-	return true, nil
+	return false, nil
 }
 
 func (e *Engine) checkSourceExcludedCheap(ctx context.Context, file parser.DiscoveredFile) (bool, error) {
@@ -125,6 +78,11 @@ func (e *Engine) checkSourceExcludedCheap(ctx context.Context, file parser.Disco
 	if sourceShouldExcludeForRoot(e.excludeSourcePatterns, path, root) {
 		return true, nil
 	}
+	if file.Agent == parser.AgentVSCopilot {
+		return parser.VisualStudioCopilotTraceExcluded(path, func(sibling string) bool {
+			return sourceShouldExcludeForRoot(e.excludeSourcePatterns, sibling, root)
+		})
+	}
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".db", ".sqlite", ".sqlite3", ".vscdb":
 		for _, sibling := range parser.SQLiteDBJournalPaths(path)[1:] {
@@ -133,20 +91,7 @@ func (e *Engine) checkSourceExcludedCheap(ctx context.Context, file parser.Disco
 			}
 		}
 	}
-	if file.ProviderSource == nil {
-		return false, nil
-	}
-	if file.ProviderSource.ContentPaths != nil {
-		paths, err := file.ProviderSource.ContentPaths(ctx)
-		if err != nil {
-			return false, err
-		}
-		for _, path := range paths {
-			if e.sourceCompanionMatches(path, root) {
-				return true, nil
-			}
-		}
-	}
+
 	return false, nil
 }
 
@@ -178,25 +123,4 @@ func (e *Engine) sourceCompanionMatches(path, root string) bool {
 	}
 	_, err := os.Lstat(path)
 	return !os.IsNotExist(err)
-}
-
-func (e *Engine) checkSourceExcludedContent(ctx context.Context, file parser.DiscoveredFile) (bool, error) {
-	if len(e.excludeSourcePatterns) == 0 || strings.HasPrefix(file.Path, "s3://") || file.ProviderSource == nil || file.ProviderSource.ContentExcluded == nil {
-		return false, nil
-	}
-	_, root := e.sourceExclusionPathRoot(file)
-	return file.ProviderSource.ContentExcluded(ctx, func(companion string) bool {
-		return e.sourceCompanionMatches(companion, root)
-	})
-}
-
-func (e *Engine) checkLookupSourceExcludedContent(ctx context.Context, file parser.DiscoveredFile) (bool, error) {
-	if len(e.excludeSourcePatterns) == 0 {
-		return false, nil
-	}
-	state, _, ok := e.openCodeStorageSessionGateState(file)
-	if ok && e.openCodeStorageSessionFresh(file.Path, state) {
-		return false, nil
-	}
-	return e.checkSourceExcludedContent(ctx, file)
 }

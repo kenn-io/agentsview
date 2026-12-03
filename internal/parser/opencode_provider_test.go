@@ -15,6 +15,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestOpenCodeExcludedDatabaseKeepsStorageSources(t *testing.T) {
+	root := t.TempDir()
+	session := filepath.Join(root, "storage", "session", "project-a", "session-a.json")
+	database := filepath.Join(root, "opencode.db")
+	writeSourceFile(t, session, `{"id":"session-a","directory":"/project"}`)
+	writeSourceFile(t, database, "corrupt")
+	set := newOpenCodeFormatSourceSet([]string{root}, openCodeProviderSpecForAgent(AgentOpenCode), nil)
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == database })
+	for _, discover := range []func() ([]SourceRef, error){
+		func() ([]SourceRef, error) { return set.Discover(ctx) },
+		func() ([]SourceRef, error) { return collectDiscoveredSources(ctx, set.DiscoverEach) },
+	} {
+		sources, err := discover()
+		require.NoError(t, err)
+		var paths []string
+		for _, source := range sources {
+			paths = append(paths, source.DisplayPath)
+		}
+		assert.Contains(t, paths, session)
+		assert.Contains(t, paths, database)
+	}
+}
+
 func TestOpenCodeHybridStreamingDiscoveryReportsIncompleteSQLiteFailure(
 	t *testing.T,
 ) {
@@ -44,10 +67,6 @@ func TestOpenCodeHybridStreamingDiscoveryReportsIncompleteSQLiteFailure(
 	assert.Equal(t, AgentOpenCode, incomplete.Provider)
 	require.ErrorContains(t, err, "SQLite")
 	requireSourcePathsMatch(t, streamed, []string{storagePath})
-	for i := range discovered {
-		discovered[i].ContentPaths, discovered[i].ContentExcluded = nil, nil
-		streamed[i].ContentPaths, streamed[i].ContentExcluded = nil, nil
-	}
 	assert.Equal(t, discovered, streamed,
 		"incomplete streaming discovery must still expose valid storage sources")
 }
@@ -2209,128 +2228,4 @@ func TestOpenCodeFamilyVariantsHonorWatermarkListing(t *testing.T) {
 		require.Len(t, sources, 1)
 		assert.Zero(t, calls)
 	})
-}
-
-func TestOpenCodeExcludedProjectAndDatabaseDiscovery(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "storage", "session", "project-a", "session-a.json")
-	project := filepath.Join(root, "storage", "project", "project-a.json")
-	database := filepath.Join(root, "opencode.db")
-	writeSourceFile(t, path, `{}`)
-	writeSourceFile(t, project, `invalid project`)
-	writeSourceFile(t, database, `invalid database`)
-	set := newOpenCodeFormatSourceSet([]string{root}, openCodeProviderSpecForAgent(AgentOpenCode), nil)
-	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, candidate string) bool {
-		return candidate == project || candidate == database
-	})
-	var paths []string
-	err := set.DiscoverEach(ctx, func(source SourceRef) error {
-		paths = append(paths, source.DisplayPath)
-		return nil
-	})
-	require.NoError(t, err)
-	assert.Contains(t, paths, path)
-	assert.Contains(t, paths, database)
-	assert.Empty(t, set.projectMetadataErrors)
-	t.Run("OpenCodeExcludedSourceStillDiscoveredWithoutIndexing", func(t *testing.T) {
-		root := t.TempDir()
-		path := filepath.Join(root, "storage", "session", "project-a", "session-a.json")
-		writeSourceFile(t, path, "invalid json")
-		set := newOpenCodeFormatSourceSet([]string{root}, openCodeProviderSpecForAgent(AgentOpenCode), nil)
-		ctx := WithSourcePathExcluded(t.Context(), func(agent AgentType, configuredRoot, candidate string) bool {
-			return agent == AgentOpenCode && configuredRoot == root && candidate == path
-		})
-		var discovered []SourceRef
-		err := set.DiscoverEach(ctx, func(source SourceRef) error {
-			discovered = append(discovered, source)
-			return nil
-		})
-		require.NoError(t, err)
-		require.Len(t, discovered, 1)
-		assert.Equal(t, path, discovered[0].DisplayPath)
-		assert.Empty(t, set.projectMetadataErrors)
-	})
-}
-
-func TestOpenCodeExcludedMessageAndPart(t *testing.T) {
-	root := t.TempDir()
-	session := filepath.Join(root, "storage", "session", "project-a", "session-a.json")
-	message := filepath.Join(root, "storage", "message", "session-a", "file.json")
-	part := filepath.Join(root, "storage", "part", "actual-id", "secret.json")
-	writeSourceFile(t, session, `{"id":"session-a","directory":"/project"}`)
-	writeSourceFile(t, message, `invalid json`)
-	writeSourceFile(t, part, `private secret`)
-	excluded, err := openCodeStorageContentExcluded(t.Context(), session, func(path string) bool { return path == message })
-	require.NoError(t, err)
-	assert.True(t, excluded)
-	writeSourceFile(t, message, `{"id":"actual-id"}`)
-	excluded, err = openCodeStorageContentExcluded(t.Context(), session, func(path string) bool { return path == part })
-	require.NoError(t, err)
-	assert.True(t, excluded)
-	t.Run("OpenCodeLookupRetainsContentPathError", func(t *testing.T) {
-		root := t.TempDir()
-		path := filepath.Join(root, "storage", "session", "project-a", "session-a.json")
-		writeSourceFile(t, path, `invalid json`)
-		set := newOpenCodeFormatSourceSet([]string{root}, openCodeProviderSpecForAgent(AgentOpenCode), nil)
-		ctx := WithSourcePathExcluded(t.Context(), func(AgentType, string, string) bool { return false })
-		source, ok := set.sourceRef(ctx, root, path, false)
-		require.True(t, ok)
-		require.NotNil(t, source.ContentExcluded)
-		_, err := source.ContentExcluded(ctx, func(string) bool { return false })
-		require.Error(t, err)
-	})
-}
-
-func TestOpenCodeExcludedStorageKeepsPrecedenceAndContinues(t *testing.T) {
-	root := t.TempDir()
-	dbPath := filepath.Join(root, "opencode.db")
-	copyOpenCodeSchemaTemplate(t, dbPath)
-	db, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	seed := &OpenCodeSeeder{db: db, t: t}
-	seed.AddProject("project-a", "/project")
-	seed.AddSession("session-a", "project-a", "", "", 1000, 1000)
-	seed.AddSession("session-db", "project-a", "", "", 1000, 1000)
-	storage := filepath.Join(root, "storage", "session", "project-a", "session-a.json")
-	bad := filepath.Join(root, "storage", "session", "project-a", "session-b.json")
-	good := filepath.Join(root, "storage", "session", "project-a", "session-c.json")
-	message := filepath.Join(root, "storage", "message", "session-b", "message.json")
-	writeSourceFile(t, storage, `{"id":"session-a","directory":"/project"}`)
-	writeSourceFile(t, bad, `{"id":"session-b","directory":"/project"}`)
-	writeSourceFile(t, good, `{"id":"session-c","directory":"/project"}`)
-	writeSourceFile(t, message, `invalid JSON`)
-	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, candidate string) bool { return candidate == storage })
-	set := newOpenCodeFormatSourceSet([]string{root}, openCodeProviderSpecForAgent(AgentOpenCode), nil)
-	var sources []SourceRef
-	err = set.DiscoverEach(ctx, func(source SourceRef) error { sources = append(sources, source); return nil })
-	require.NoError(t, err)
-	var paths []string
-	for _, source := range sources {
-		paths = append(paths, source.DisplayPath)
-	}
-	assert.Contains(t, paths, storage)
-	assert.Contains(t, paths, bad)
-	assert.Contains(t, paths, good)
-	assert.Contains(t, paths, dbPath+"#session-db")
-	assert.NotContains(t, paths, dbPath+"#session-a")
-	for _, source := range sources {
-		if source.DisplayPath == bad {
-			_, err := source.ContentExcluded(ctx, func(string) bool { return false })
-			require.Error(t, err)
-		}
-	}
-	part := filepath.Join(root, "storage", "part", "message-a", "private.json")
-	writeSourceFile(t, filepath.Join(root, "storage", "message", "session-a", "message-a.json"), `{"id":"message-a"}`)
-	writeSourceFile(t, part, `{"id":"private"}`)
-	ctx = WithSourcePathExcluded(t.Context(), func(_ AgentType, _, candidate string) bool { return candidate == part })
-	sources = nil
-	err = set.DiscoverEach(ctx, func(source SourceRef) error { sources = append(sources, source); return nil })
-	require.NoError(t, err)
-	paths = nil
-	for _, source := range sources {
-		paths = append(paths, source.DisplayPath)
-	}
-	assert.Contains(t, paths, storage)
-	assert.NotContains(t, paths, dbPath+"#session-a")
 }

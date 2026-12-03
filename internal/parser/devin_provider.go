@@ -652,19 +652,14 @@ func (s devinSourceSet) newSourceRef(root, dbPath, sessionID string) SourceRef {
 }
 
 func (s devinSourceSet) excludedDBRef(root, dbPath string) SourceRef {
-	return SourceRef{Provider: AgentDevin, ConfiguredRoot: root, Key: dbPath, DisplayPath: dbPath, ContentPaths: func(context.Context) ([]string, error) {
-		return SQLiteDBJournalPaths(dbPath), nil
-	}}
+	return SourceRef{Provider: AgentDevin, ConfiguredRoot: root, Key: dbPath, DisplayPath: dbPath}
 }
 
 func (s devinSourceSet) newSourceRefWithMTime(root, dbPath, sessionID string, mtimeNS int64) SourceRef {
 	virtualPath := VirtualSourcePath(dbPath, sessionID)
 	return SourceRef{
-		Provider:       AgentDevin,
-		ConfiguredRoot: root,
-		ContentPaths: func(context.Context) ([]string, error) {
-			return []string{filepath.Join(filepath.Dir(dbPath), "transcripts", sessionID+".json")}, nil
-		},
+		Provider:         AgentDevin,
+		ConfiguredRoot:   root,
 		Key:              virtualPath,
 		DisplayPath:      virtualPath,
 		FingerprintKey:   virtualPath,
