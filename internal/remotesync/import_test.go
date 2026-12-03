@@ -184,10 +184,11 @@ func TestPreparedHTTPSyncRebuildOutcomeClassification(t *testing.T) {
 		err          error
 		cachePersist bool
 		want         JournalOutcome
+		wantFailure  bool
 	}{
 		{name: "cancelled", err: context.Canceled, want: JournalCancelled},
 		{name: "cache persistence", cachePersist: true, want: JournalCachePersistFailed},
-		{name: "processing", err: errors.New("processing sentinel"), want: JournalProcessingFailures},
+		{name: "processing", err: errors.New("processing sentinel"), want: JournalProcessingFailures, wantFailure: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			remote := newMirrorTestRemote(t)
@@ -213,7 +214,7 @@ func TestPreparedHTTPSyncRebuildOutcomeClassification(t *testing.T) {
 			contributor.Finished(syncpkg.SyncStats{}, outcomeErr)
 			assert.Equal(t, tc.want, prepared.mirrorImport.outcome)
 			assert.Equal(t, tc.want, prepared.mirrorImport.pending.Stats.JournalOutcome)
-			if tc.name == "processing" {
+			if tc.wantFailure {
 				statuses, err := database.RemoteSyncStatuses(t.Context())
 				require.NoError(t, err)
 				assert.NotEmpty(t, statuses[hs.Host].LastError)

@@ -408,7 +408,7 @@ func TestIsHostUnavailableWhenHTTPJSONBodyIsTruncated(t *testing.T) {
 	}
 }
 
-func TestIsHostUnavailableKeepsCompleteMalformedJSONActionable(t *testing.T) {
+func TestMalformedTargetsRemainActionableAndSummarized(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(
 		writer http.ResponseWriter, _ *http.Request,
 	) {

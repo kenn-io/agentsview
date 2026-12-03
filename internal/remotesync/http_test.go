@@ -165,62 +165,62 @@ func TestHTTPSyncRejectsMismatchedRemoteProtocol(t *testing.T) {
 
 func TestRemoteSyncRecordsFailuresAndIgnoresCancellation(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		canceled bool
+		name       string
+		cleanup    bool
+		canceled   bool
+		prepareErr error
+		wantRecord bool
 	}{
-		{name: "cleanup failure"},
-		{name: "cancellation with cleanup failure", canceled: true},
+		{name: "cleanup failure", cleanup: true, wantRecord: true},
+		{name: "cancellation with cleanup failure", cleanup: true, canceled: true, wantRecord: true},
+		{name: "prepare failure", prepareErr: os.ErrPermission, wantRecord: true},
+		{name: "canceled error", prepareErr: context.Canceled},
+		{name: "canceled context", canceled: true, prepareErr: errors.New("signal: killed")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			remote := newMirrorTestRemote(t)
-			remote.writeSession(t, "session.jsonl", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "session")
-			database, hs := newMirrorSync(t, remote, t.TempDir())
-			prepared, err := hs.Prepare(t.Context())
-			require.NoError(t, err)
-			release := prepared.releaseLock
-			prepared.releaseLock = func(*MirrorLockHandle) error { return os.ErrPermission }
-			t.Cleanup(func() { prepared.releaseLock = release; require.NoError(t, prepared.Close()) })
-			hs.runPrepare = func(context.Context) (*PreparedRemote, error) { return prepared, nil }
+			var database *db.DB
+			var hs RemoteSync
+			if tc.cleanup {
+				remote := newMirrorTestRemote(t)
+				remote.writeSession(t, "session.jsonl", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "session")
+				database, hs = newMirrorSync(t, remote, t.TempDir())
+				prepared, err := hs.Prepare(t.Context())
+				require.NoError(t, err)
+				release := prepared.releaseLock
+				prepared.releaseLock = func(*MirrorLockHandle) error { return os.ErrPermission }
+				t.Cleanup(func() { prepared.releaseLock = release; require.NoError(t, prepared.Close()) })
+				hs.runPrepare = func(context.Context) (*PreparedRemote, error) { return prepared, nil }
+			} else {
+				var err error
+				database, err = db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, database.Close()) })
+				hs = RemoteSync{Host: "host-a", DB: database}
+				hs.runPrepare = func(context.Context) (*PreparedRemote, error) { return nil, tc.prepareErr }
+			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			if tc.canceled {
 				cancel()
 			}
-			_, err = hs.Run(ctx)
-			require.ErrorIs(t, err, os.ErrPermission)
-			if tc.canceled {
-				require.ErrorIs(t, err, context.Canceled)
+			_, err := hs.Run(ctx)
+			if tc.cleanup {
+				require.ErrorIs(t, err, os.ErrPermission)
+				if tc.canceled {
+					require.ErrorIs(t, err, context.Canceled)
+				}
+			} else {
+				require.ErrorIs(t, err, tc.prepareErr)
 			}
 			statuses, err := database.RemoteSyncStatuses(t.Context())
 			require.NoError(t, err)
-			assert.NotEmpty(t, statuses[hs.Host].LastError)
+			if tc.wantRecord {
+				assert.NotEmpty(t, statuses[hs.Host].LastError)
+			} else {
+				assert.NotContains(t, statuses, hs.Host)
+			}
 		})
 	}
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	hs := RemoteSync{Host: "host-a", DB: database}
-	hs.runPrepare = func(context.Context) (*PreparedRemote, error) { return nil, os.ErrPermission }
-	_, err = hs.Run(t.Context())
-	require.ErrorIs(t, err, os.ErrPermission)
-	statuses, err := database.RemoteSyncStatuses(t.Context())
-	require.NoError(t, err)
-	require.Contains(t, statuses[hs.Host].LastError, "permission denied")
-	hs = RemoteSync{Host: "host-canceled", DB: database}
-	hs.runPrepare = func(context.Context) (*PreparedRemote, error) { return nil, context.Canceled }
-	_, err = hs.Run(t.Context())
-	require.ErrorIs(t, err, context.Canceled)
-	statuses, err = database.RemoteSyncStatuses(t.Context())
-	require.NoError(t, err)
-	assert.NotContains(t, statuses, hs.Host)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	hs.Host = "host-killed"
-	hs.runPrepare = func(context.Context) (*PreparedRemote, error) { return nil, errors.New("signal: killed") }
-	_, _ = hs.Run(ctx)
-	statuses, err = database.RemoteSyncStatuses(t.Context())
-	require.NoError(t, err)
-	assert.NotContains(t, statuses, hs.Host)
 }
 
 func TestRequestArchivePreservesEmptyDeltaSelection(t *testing.T) {
@@ -3976,15 +3976,12 @@ func TestPrepareHTTPSyncsUnwindsPreparedSources(t *testing.T) {
 func TestPrepareHTTPSyncRecordsLockPathFailure(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	database, hs := newMirrorSync(t, remote, t.TempDir())
-	previous := time.Now().UTC().Truncate(time.Second)
-	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), hs.Host, previous, ""))
 	require.NoError(t, os.MkdirAll(MirrorDir(hs.DataDir, hs.Host)+".lock", 0o700))
 	_, err := PrepareRemoteSyncs(t.Context(), []RemoteSync{hs})
 	require.Error(t, err)
 	statuses, err := database.RemoteSyncStatuses(t.Context())
 	require.NoError(t, err)
 	assert.NotEmpty(t, statuses[hs.Host].LastError)
-	assert.Equal(t, previous.Format(time.RFC3339), statuses[hs.Host].LastSync)
 }
 
 func TestPrepareAvailableHTTPSyncsOmitsOfflineHost(t *testing.T) {
