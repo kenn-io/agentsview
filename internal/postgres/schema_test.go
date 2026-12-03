@@ -660,36 +660,7 @@ func TestSyncEnsureSchemaSkipsLegacyDDLWhenSchemaCompatible(t *testing.T) {
 
 func TestEnsureSchemaScrubsProjectIdentityGitRemoteCredentials(t *testing.T) {
 	pg, state := newSchemaProbeDB(t, nil)
-	state.existingTables = map[string]bool{
-		"retained_commit_links":                           true,
-		"commit_links":                                    true,
-		"model_pricing":                                   true,
-		"model_pricing_bands":                             true,
-		"genai_pricing":                                   true,
-		"source_archives":                                 true,
-		"source_project_identity_observations":            true,
-		"source_project_identity_observation_scopes":      true,
-		"source_session_project_identity_snapshots":       true,
-		"source_session_project_identity_snapshot_scopes": true,
-		"source_worktree_project_mappings":                true,
-		"source_worktree_project_mapping_scopes":          true,
-		"cursor_usage_events":                             true,
-		"friction_findings":                               true,
-		"friction_digests":                                true,
-		"friction_digest_sessions":                        true,
-		"friction_patterns":                               true,
-		"friction_issue_links":                            true,
-		"friction_filing_state":                           true,
-		"diagnostic_events":                               true,
-	}
-	state.existingIndexes = map[string]bool{
-		"idx_cursor_usage_events_dedup":   true,
-		"idx_tool_result_events_terminal": true,
-	}
-	state.syncMetadataKeys = map[string]bool{
-		sourceCurationBackfillMetadataKey: true,
-		tokenCoverageRepairMetadataKey:    true,
-	}
+	setPushSchemaProbeCurrent(state)
 	syncer := &Sync{pg: pg, schema: "agentsview"}
 
 	require.NoError(t, syncer.EnsureSchema(t.Context()))

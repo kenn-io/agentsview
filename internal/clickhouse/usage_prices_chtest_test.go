@@ -174,14 +174,12 @@ func seedUsagePriceFixture(t *testing.T) (*db.DB, Target) {
 	}
 	_, err := local.WriteSessionBatchAtomic(t.Context(), writes)
 	require.NoError(t, err)
-	cursorEvent := db.CursorUsageEvent{
-		OccurredAt: at(50), Model: "claude-test", Kind: "usage",
-		InputTokens: 40, OutputTokens: 4, CacheReadTokens: 8,
-		Charged: money.MustParseDollars("0.02"), ConversationID: "conversation-1",
-	}
-	cursorEvent.DedupKey = db.CursorUsageEventDedupKey(cursorEvent)
 	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{
-		cursorEvent,
+		{
+			OccurredAt: at(50), Model: "claude-test", Kind: "usage",
+			InputTokens: 40, OutputTokens: 4, CacheReadTokens: 8,
+			Charged: money.MustParseDollars("0.02"), DedupKey: "cursor-1",
+		},
 		{
 			OccurredAt: at(51), Model: "claude-test", Kind: "usage",
 			InputTokens: 41, OutputTokens: 5, IsHeadless: true,

@@ -173,8 +173,9 @@ func TestAccountUsageRebuildResendsLateEvents(t *testing.T) {
 			key := s.archiveKey(cursorUsageMaxIDKeyBase)
 			old, err := readMetadata(ctx, conn, key)
 			require.NoError(t, err)
-			late := db.CursorUsageEvent{OccurredAt: "2026-11-04T02:00:00Z", InputTokens: 11, DedupKey: "cursor:b"}
-			require.NoError(t, local.InsertCursorUsageEvents(ctx, []db.CursorUsageEvent{late}))
+			require.NoError(t, local.InsertCursorUsageEvents(ctx, []db.CursorUsageEvent{
+				{OccurredAt: "2026-11-04T02:00:00Z", InputTokens: 11, DedupKey: "cursor:b"},
+			}))
 			rebuilt := dbtest.OpenTestDB(t)
 			require.NoError(t, rebuilt.SetDatabaseIDForTest(ctx, "rebuilt-generation"))
 			require.NoError(t, rebuilt.CopySessionMetadataFrom(ctx, local.Path()))
