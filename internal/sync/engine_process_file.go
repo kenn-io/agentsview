@@ -1388,8 +1388,10 @@ func (e *Engine) processProviderFile(
 	if !e.forceParse && (file.Agent == parser.AgentClaude || isCodexFormatAgent(file.Agent)) {
 		reason := incRes.fullParseReason
 		switch {
-		case e.forceFullParse || file.ForceFullParse:
+		case e.forceFullParse:
 			reason = "forced full sync"
+		case file.ForceFullParse:
+			reason = "source refresh"
 		case forceSourceCwdParse:
 			reason = "cwd filter changed"
 		case sourceForceReplace:

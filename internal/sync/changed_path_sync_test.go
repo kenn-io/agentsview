@@ -18,6 +18,28 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
+func TestSyncChangedPathPlanSourceRefreshFullParseCause(t *testing.T) {
+	fx := newEngineFixture(t)
+	t.Cleanup(fx.engine.Close)
+	path := fx.writeClaudeSession(t, "proj", "source-refresh.jsonl", "first")
+	require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(testjsonl.ClaudeUserJSON("second", "2024-01-01T00:00:02Z") + "\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	plan, err := fx.engine.PlanChangedPathsContext(t.Context(), []string{path})
+	require.NoError(t, err)
+	require.Len(t, plan.Files, 1)
+	scope := plan.PruneScope(map[string]struct{}{path: {}})
+	require.Len(t, scope.Files, 1)
+	logs := captureCompressedRolloutLog(t)
+	result, err := fx.engine.SyncChangedPathPlanWithOptionsContext(t.Context(), plan, ChangedPathSyncOptions{ForceFullParse: scope}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, result.Stats.Synced)
+	assert.Contains(t, logs.String(), "full parse claude "+path+": source refresh")
+}
+
 func TestSyncChangedPathPlanDoesNotTombstonePendingDeletion(t *testing.T) {
 	t.Parallel()
 	database := dbtest.OpenTestDB(t)
