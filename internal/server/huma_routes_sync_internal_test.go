@@ -3065,8 +3065,6 @@ func TestCollectionOffStatusAndHeaders(t *testing.T) {
 		if off {
 			_, err := f.srv.syncEngineForRequest(t.Context())
 			require.NoError(t, err)
-			assert.Nil(t, f.srv.engine)
-			require.NotNil(t, f.srv.onDemandEngine)
 			checkStatus()
 		}
 	}

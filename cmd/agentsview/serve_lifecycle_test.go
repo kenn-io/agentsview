@@ -830,14 +830,13 @@ func TestServeStatusLinesLifetime(t *testing.T) {
 func TestServeStatusCollectionOff(t *testing.T) {
 	for _, tc := range []struct {
 		noSync, readOnly bool
-		api              int
 		want             bool
 	}{
-		{true, false, daemonAPIVersion, true},
-		{false, false, daemonAPIVersion, false},
-		{true, true, daemonAPIVersion, false},
+		{true, false, true},
+		{false, false, false},
+		{true, true, false},
 	} {
-		rt := &DaemonRuntime{NoSync: tc.noSync, ReadOnly: tc.readOnly, API: tc.api}
+		rt := &DaemonRuntime{NoSync: tc.noSync, ReadOnly: tc.readOnly}
 		assert.Equal(t, tc.want, strings.Contains(strings.Join(serveStatusLines(rt), "\n"), "  sync:    off"))
 	}
 }

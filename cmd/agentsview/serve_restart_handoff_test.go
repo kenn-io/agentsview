@@ -1049,26 +1049,47 @@ func TestSessionExportCollectionOffStartupFallback(t *testing.T) {
 }
 
 func TestSessionExportUsesRuntimeWithoutNetworkProbe(t *testing.T) {
-	_, dataDir := isolateServeTestHome(t)
-	source := filepath.Join(t.TempDir(), "session.jsonl")
-	require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
-	seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
-	pinged := make(chan struct{}, 1)
-	release := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		pinged <- struct{}{}
-		<-release
-	}))
-	t.Cleanup(server.Close)
-	defer close(release)
-	ep := serverEndpoint(t, server)
-	writeRuntimeRecordFixture(t, dataDir, daemonRuntimeRecord(ep.Host, ep.Port, withRuntimeNoSync(true)))
-	var stdout, stderr bytes.Buffer
-	require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr))
-	assert.Contains(t, stderr.String(), apiclient.NotCollectingWarning)
-	select {
-	case <-pinged:
-		assert.Fail(t, "export probed the daemon")
-	default:
+	for _, tc := range []struct {
+		name                             string
+		noSync, readOnly, newer, warning bool
+	}{
+		{"collection off", true, false, false, true},
+		{"collecting", false, false, false, false},
+		{"read only", true, true, false, false},
+		{"newer read only", true, true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, dataDir := isolateServeTestHome(t)
+			source := filepath.Join(t.TempDir(), "session.jsonl")
+			require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
+			seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
+			pinged := make(chan struct{}, 1)
+			release := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				pinged <- struct{}{}
+				<-release
+			}))
+			t.Cleanup(server.Close)
+			defer close(release)
+			ep := serverEndpoint(t, server)
+			api := daemonAPIVersion
+			if tc.newer {
+				api++
+			}
+			writeRuntimeRecordFixture(t, dataDir, daemonRuntimeRecord(ep.Host, ep.Port, withRuntimeNoSync(tc.noSync), withRuntimeReadOnly(tc.readOnly), withRuntimeAPIVersion(api)))
+			var stdout, stderr bytes.Buffer
+			require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr))
+			assert.Contains(t, stdout.String(), "example")
+			if tc.warning {
+				assert.Contains(t, stderr.String(), apiclient.NotCollectingWarning)
+			} else {
+				assert.Empty(t, stderr.String())
+			}
+			select {
+			case <-pinged:
+				assert.Fail(t, "export probed the daemon")
+			default:
+			}
+		})
 	}
 }

@@ -46,11 +46,11 @@ func TestCLIArchiveStaleWarning(t *testing.T) {
 			require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "list", "--server", ts.URL, "--json"}, &stdout, &stderr))
 			decodeCLIJSON[cliSessionList](t, stdout.String())
 			assert.NotContains(t, stdout.String(), apiclient.ArchiveStaleWarning)
-			wantWarnings := 0
+			wantWarning := ""
 			if stale {
-				wantWarnings = 1
+				wantWarning = "Warning: Archive results may be stale.\n"
 			}
-			assert.Equal(t, wantWarnings, strings.Count(stderr.String(), apiclient.FormatArchiveWarning(apiclient.ArchiveStaleWarning)))
+			assert.Equal(t, wantWarning, stderr.String())
 		})
 	}
 }
