@@ -2888,7 +2888,7 @@ func TestSessionUsageWaitUpgradeProgress(t *testing.T) {
 				}
 				out, _, err := httpSessionUsageData(ctx, "http://usage.test", "", sessionUsageQuery{SessionID: "remote-session", Wait: true, NoSync: true})
 				if tc.cancel {
-					assert.ErrorIs(t, err, context.Canceled)
+					require.ErrorIs(t, err, context.Canceled)
 					assert.Nil(t, out)
 					return
 				}
