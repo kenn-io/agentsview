@@ -740,10 +740,8 @@ func (s *Sync) pushWithOptions(
 		); err != nil {
 			return result, err
 		}
-		if full {
-			if err := s.reconcilePGMissingSessions(ctx, markerID, legacyMarkerMachines, failedSessions); err != nil {
-				return result, err
-			}
+		if err := s.reconcilePGDeletedSessions(ctx, full, markerID, legacyMarkerMachines, failedSessions); err != nil {
+			return result, err
 		}
 		if err := s.writePushMarker(
 			ctx, markerID, markerMachine, markerMachineAliases,
@@ -871,7 +869,6 @@ func (s *Sync) pushWithOptions(
 			}
 		}
 		for _, sess := range pushed[committedBefore:] {
-			delete(setAside, sess.ID)
 			delete(failedSessions, sess.ID)
 		}
 		if err := run.recordSessions(
@@ -899,8 +896,8 @@ func (s *Sync) pushWithOptions(
 	); err != nil {
 		return result, err
 	}
-	if full && result.Errors == heldErrors {
-		if err := s.reconcilePGMissingSessions(ctx, markerID, legacyMarkerMachines, failedSessions); err != nil {
+	if !full || result.Errors == heldErrors {
+		if err := s.reconcilePGDeletedSessions(ctx, full, markerID, legacyMarkerMachines, failedSessions); err != nil {
 			return result, err
 		}
 	}
@@ -1515,10 +1512,6 @@ func (s *Sync) pushBatchAttempt(
 	defer func() { _ = tx.Rollback() }()
 	if err := s.migrateCodexPages(ctx, tx, batch, markerID, legacyMarkerMachines); err != nil {
 		_ = tx.Rollback()
-		if errors.Is(err, errSessionOwnershipConflict) {
-			log.Printf("pgsync: migrating Codex pages: %v", err)
-			return batchResult{failure: codexMigrationError{err}}, nil
-		}
 		isRefusal, refusalErr := s.isSessionRefusal(ctx, err)
 		if refusalErr != nil {
 			return batchResult{}, refusalErr
@@ -2360,10 +2353,35 @@ func purgePGExcludedPushSessions(
 	return deletePGExcludedSessionRows(ctx, pg, purgeIDs)
 }
 
+// reconcilePGDeletedSessions checks every owned row on a full push, and only
+// the rows the local deletion journal names on any other push.
+func (s *Sync) reconcilePGDeletedSessions(
+	ctx context.Context, full bool, ownerMarker string, legacyMarkerMachines []string, failed map[string]struct{},
+) error {
+	if full {
+		return s.reconcilePGMissingSessions(ctx, ownerMarker, legacyMarkerMachines, failed)
+	}
+	revision, err := s.local.SessionDeletionPublicationRevision(ctx)
+	if err != nil {
+		return err
+	}
+	// Read the whole journal so a failed or deferred removal is retried.
+	tombstones, err := s.local.LoadSessionDeletionDelta(ctx, 0, revision, nil, nil)
+	if err != nil || len(tombstones) == 0 {
+		return err
+	}
+	ids := make([]string, len(tombstones))
+	for i, tombstone := range tombstones {
+		ids[i] = tombstone.SessionID
+	}
+	return s.reconcilePGMissingSessions(ctx, ownerMarker, legacyMarkerMachines, failed, ids...)
+}
+
 // Reconcile after publishing sessions so Codex page curation transfers finish
 // before deletion cascades. The unfinished full run keeps failed cleanup retryable.
+// Any IDs in only limit the check to those session IDs.
 func (s *Sync) reconcilePGMissingSessions(
-	ctx context.Context, ownerMarker string, legacyMarkerMachines []string, failed map[string]struct{},
+	ctx context.Context, ownerMarker string, legacyMarkerMachines []string, failed map[string]struct{}, only ...string,
 ) error {
 	// Empty Codex thread anchors still own remote restore/purge scope.
 	where := "owner_marker = $1 AND NOT (trash_includes_codex_pages AND deleted_at IS NOT NULL)"
@@ -2375,6 +2393,10 @@ func (s *Sync) reconcilePGMissingSessions(
 	if len(s.excludeProjects) > 0 {
 		args = append(args, s.excludeProjects)
 		where += fmt.Sprintf(" AND project <> ALL($%d)", len(args))
+	}
+	if len(only) > 0 {
+		args = append(args, only)
+		where += fmt.Sprintf(" AND id = ANY($%d)", len(args))
 	}
 	rows, err := s.pg.QueryContext(ctx,
 		"SELECT id, agent, COALESCE(file_path, '') FROM sessions WHERE "+where, args...)

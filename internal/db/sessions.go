@@ -1268,7 +1268,7 @@ func (db *DB) GetSession(
 func (db *DB) GetSessionFull(
 	ctx context.Context, id string,
 ) (*Session, error) {
-	s, err := db.getSessionFullUncoalesced(ctx, id)
+	s, err := db.GetSessionForMirror(ctx, id)
 	if err != nil || s == nil {
 		return s, err
 	}
@@ -1322,7 +1322,8 @@ func (db *DB) GetArtifactExportSession(
 	return s, nil
 }
 
-func (db *DB) getSessionFullUncoalesced(
+// GetSessionForMirror returns the stored session fields used by mirror pushes.
+func (db *DB) GetSessionForMirror(
 	ctx context.Context, id string,
 ) (*Session, error) {
 	row := db.getReader().QueryRowContext(

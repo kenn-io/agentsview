@@ -15,22 +15,26 @@ import (
 
 func TestCodexPageUpgradePreservesPostgresPins(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ name, prefix, agent string }{
-		{"full_push", "codex:", "codex"},
-		{"head_first", "host~traex:", "traex"},
-		{"page_first", "augure-code:", "augure-code"},
-		{"page_only", "codex:", "codex"},
-		{"other_owner", "codex:", "codex"},
-		{"changed_page", "codex:", "codex"},
-		{"filtered_page", "codex:", "codex"},
-		{"filtered_head", "codex:", "codex"},
-		{"excluded_head", "codex:", "codex"},
-		{"filtered_head_excluded_page", "codex:", "codex"},
-		{"excluded_page", "codex:", "codex"},
-		{"foreign_page", "codex:", "codex"},
-		{"missing_page", "codex:", "codex"},
-		{"missing_unpinned_page", "codex:", "codex"},
-		{"filtered_unpinned_page", "codex:", "codex"},
+	for _, tc := range []struct {
+		name, prefix, agent string
+		wantPushError       bool
+		wantSessionErrors   bool
+	}{
+		{name: "full_push", prefix: "codex:", agent: "codex"},
+		{name: "head_first", prefix: "host~traex:", agent: "traex"},
+		{name: "page_first", prefix: "augure-code:", agent: "augure-code"},
+		{name: "page_only", prefix: "codex:", agent: "codex"},
+		{name: "other_owner", prefix: "codex:", agent: "codex"},
+		{name: "changed_page", prefix: "codex:", agent: "codex"},
+		{name: "filtered_page", prefix: "codex:", agent: "codex", wantPushError: true},
+		{name: "filtered_head", prefix: "codex:", agent: "codex"},
+		{name: "excluded_head", prefix: "codex:", agent: "codex"},
+		{name: "filtered_head_excluded_page", prefix: "codex:", agent: "codex", wantPushError: true},
+		{name: "excluded_page", prefix: "codex:", agent: "codex", wantPushError: true},
+		{name: "foreign_page", prefix: "codex:", agent: "codex", wantSessionErrors: true},
+		{name: "missing_page", prefix: "codex:", agent: "codex", wantPushError: true},
+		{name: "missing_unpinned_page", prefix: "codex:", agent: "codex"},
+		{name: "filtered_unpinned_page", prefix: "codex:", agent: "codex"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const threadUUID = "11111111-1111-4111-8111-111111111111"
@@ -173,11 +177,15 @@ func TestCodexPageUpgradePreservesPostgresPins(t *testing.T) {
 			}
 			result, err = upgraded.Push(ctx, true, nil)
 			if blocked {
-				if tc.name == "foreign_page" {
+				if tc.wantPushError {
+					require.Error(t, err)
+				} else {
 					require.NoError(t, err)
+				}
+				if tc.wantSessionErrors {
 					require.Positive(t, result.Errors)
 				} else {
-					require.Error(t, err)
+					require.Zero(t, result.Errors)
 				}
 				retained, err := store.ListPinnedMessages(ctx, "", "")
 				require.NoError(t, err)

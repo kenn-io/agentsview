@@ -26,7 +26,7 @@ func SortSessionsNewestFirst(sessions []Session) {
 	keys := make(map[string]orderKey, len(sessions))
 	groupRecency := make(map[string]time.Time, len(sessions))
 	for _, sess := range sessions {
-		k := orderKey{group: codexThreadSessionID(sess), recency: sessionRecency(sess)}
+		k := orderKey{group: CodexThreadSessionID(sess), recency: sessionRecency(sess)}
 		keys[sess.ID] = k
 		if k.recency.After(groupRecency[k.group]) {
 			groupRecency[k.group] = k.recency
@@ -49,9 +49,9 @@ func SortSessionsNewestFirst(sessions []Session) {
 	})
 }
 
-// codexThreadSessionID returns the session ID of the thread a Codex revert
+// CodexThreadSessionID returns the session ID of the thread a Codex revert
 // page belongs to, and the session's own ID for any other session.
-func codexThreadSessionID(sess Session) string {
+func CodexThreadSessionID(sess Session) string {
 	if !parser.IsCodexFormatAgent(parser.AgentType(sess.Agent)) {
 		return sess.ID
 	}

@@ -1,7 +1,6 @@
 package postgres
 
 import (
-	"encoding/json/v2"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -19,11 +18,13 @@ func TestWatermarkResetPreservesSetAside(t *testing.T) {
 	entries := make(setAsideSessions)
 	entries.recordFailure("session", "fingerprint", errors.New("refused"), time.Now())
 	entries.recordFailure("session", "fingerprint", errors.New("refused"), time.Now())
-	raw, err := json.Marshal(entries)
-	require.NoError(t, err)
-	require.NoError(t, local.SetSyncState(t.Context(), setAsideStateKey, string(raw)))
+	require.NoError(t, writeSetAsideSessions(t.Context(), local, entries))
 	require.NoError(t, clearPushState(t.Context(), local))
 	entries, err = readSetAsideSessions(t.Context(), local)
 	require.NoError(t, err)
 	require.Equal(t, 2, entries["session"].Failures)
+	require.NoError(t, clearPushIdentityState(t.Context(), local))
+	entries, err = readSetAsideSessions(t.Context(), local)
+	require.NoError(t, err)
+	require.Empty(t, entries)
 }

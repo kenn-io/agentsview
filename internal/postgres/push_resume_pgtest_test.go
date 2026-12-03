@@ -204,14 +204,6 @@ func TestFullPushResumeClearsRefusalAndPublishesPendingVectors(t *testing.T) {
 	entries, err = readSetAsideSessions(t.Context(), local)
 	require.NoError(t, err)
 	require.Empty(t, entries)
-	status, err := (Backend{}).Status(t.Context(), local, storage.ConfiguredReplica{Target: storage.ReplicaTarget{
-		URL: testPGSchemaURL(t, vectorPushTestSchema), Schema: vectorPushTestSchema,
-		MachineName: "test-machine", AllowInsecure: true,
-	}}, nil, nil)
-	require.NoError(t, err)
-	for _, row := range status.Rows {
-		assert.NotEqual(t, "Set aside:", row.Label)
-	}
 	require.Equal(t, 1, resumed.Vectors.SessionsPushed)
 	require.Empty(t, resumed.Vectors.DeferredSessionIDs)
 
@@ -467,10 +459,6 @@ func TestErroredFullPushRunDroppedWhenNoFullPushRequired(t *testing.T) {
 }
 
 func TestPushSetsAsideRefusedSession(t *testing.T) {
-	t.Run("status and retry", pushSetsAsideRefusedSession)
-}
-
-func pushSetsAsideRefusedSession(t *testing.T) {
 	f := newResumeFixture(t)
 	require.NoError(t, f.local.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{
 		SessionID: "new", Project: "proj", Machine: "machine", RootPath: "/workspace/proj",
@@ -510,7 +498,7 @@ func pushSetsAsideRefusedSession(t *testing.T) {
 	}}, nil, nil)
 	require.NoError(t, err)
 	require.Len(t, status.Rows, 5)
-	assert.Equal(t, "Set aside:", status.Rows[4].Label)
+	assert.Equal(t, "Last refusal:", status.Rows[4].Label)
 	assert.Equal(t, "mid (since "+entries["mid"].Since.UTC().Format(time.RFC3339Nano)+"): "+entries["mid"].LastError, status.Rows[4].Value)
 	result, err = s.Push(t.Context(), true, nil)
 	require.NoError(t, err)
@@ -522,6 +510,11 @@ func pushSetsAsideRefusedSession(t *testing.T) {
 	require.NotNil(t, sess)
 	sess.Project = "changed"
 	require.NoError(t, f.local.UpsertSession(t.Context(), *sess))
+	status, err = (Backend{}).Status(t.Context(), f.local, storage.ConfiguredReplica{Target: storage.ReplicaTarget{
+		URL: testPGSchemaURL(t, f.schema), Schema: f.schema, MachineName: "machine", AllowInsecure: true,
+	}}, nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "Last refusal:", status.Rows[4].Label)
 	result, err = s.Push(t.Context(), false, nil)
 	require.NoError(t, err)
 	assert.Zero(t, result.Errors)

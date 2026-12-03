@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -66,4 +67,46 @@ func TestSessionRefusal(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, isSessionRefusal(tc.err)) })
 	}
+}
+
+func TestHeldCodexSiblingLookupPreservesMirrorFieldsAndProjectFilter(t *testing.T) {
+	ctx := t.Context()
+	local, err := db.Open(ctx, filepath.Join(t.TempDir(), "local.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, local.Close()) })
+	conn, err := sql.Open("sqlite3", local.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	const thread = "codex:11111111-1111-4111-8111-111111111111"
+	const pageA = thread + "_22222222-2222-4222-8222-222222222222"
+	const pageB = thread + "_33333333-3333-4333-8333-333333333333"
+	_, err = conn.ExecContext(ctx, `INSERT INTO sessions(id,project,machine,agent,local_modified_at) VALUES
+		(?, 'proj', 'machine', 'codex', '2099-01-01T00:00:00Z'),
+		(?, 'proj', 'machine', 'codex', '2000-01-01T00:00:00Z')`, pageA, pageB)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx, `UPDATE sessions SET session_name = 'parser name' WHERE id = ?`, pageB)
+	require.NoError(t, err)
+	s := &Sync{local: local}
+	entries := setAsideSessions{pageB: {Failures: setAsideLimit, CodexThread: thread}}
+	sessions, err := s.listPushWindow(ctx, "2050-01-01T00:00:00Z", entries)
+	require.NoError(t, err)
+	require.Len(t, sessions, 2)
+	all, err := local.ListSessionsForMirrorWindow(ctx, "", nil, nil)
+	require.NoError(t, err)
+	var held *db.Session
+	for _, session := range all {
+		if session.ID == pageB {
+			held = &session
+			break
+		}
+	}
+	require.NotNil(t, held)
+	assert.Contains(t, sessions, *held, "the point lookup must produce the same fingerprint inputs as the window listing")
+	_, err = conn.ExecContext(ctx, `UPDATE sessions SET project = 'other' WHERE id = ?`, pageA)
+	require.NoError(t, err)
+	s.projects = []string{"other"}
+	sessions, err = s.listPushWindow(ctx, "2050-01-01T00:00:00Z", entries)
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	require.Equal(t, pageA, sessions[0].ID)
 }

@@ -12,7 +12,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 const (
@@ -34,11 +33,6 @@ type setAsideSession struct {
 type codexMigrationError struct{ error }
 
 func (e codexMigrationError) Unwrap() error { return e.error }
-
-func codexThreadID(id string) string {
-	prefixEnd := strings.LastIndex(id, ":") + 1
-	return id[:prefixEnd] + parser.CodexThreadIDFromSessionKey(id[prefixEnd:])
-}
 
 type setAsideSessions map[string]setAsideSession
 
@@ -81,7 +75,7 @@ func (entries setAsideSessions) recordFailure(id, fingerprint string, failure er
 	entry.LastError = failure.Error()
 	entry.CodexThread = ""
 	if _, ok := errors.AsType[codexMigrationError](failure); ok {
-		entry.CodexThread = codexThreadID(id)
+		entry.CodexThread = db.CodexThreadSessionID(db.Session{ID: id, Agent: "codex"})
 	}
 	entries[id] = entry
 }
@@ -96,9 +90,9 @@ func (entries setAsideSessions) isSetAside(id, fingerprint string) bool {
 // itself set aside, since that change may have removed the cause.
 func (entries setAsideSessions) skipHeld(sessions map[string]db.Session, fingerprints map[string]string) {
 	retryThreads := make(map[string]bool)
-	for id := range sessions {
+	for id, sess := range sessions {
 		if !entries.isSetAside(id, fingerprints[id]) {
-			retryThreads[codexThreadID(id)] = true
+			retryThreads[db.CodexThreadSessionID(sess)] = true
 		}
 	}
 	for id := range sessions {
@@ -111,7 +105,7 @@ func (entries setAsideSessions) skipHeld(sessions map[string]db.Session, fingerp
 
 // listPushWindow lists the push window, adding sessions set aside during a Codex
 // migration whose thread has another session in it, so skipHeld can retry them.
-// They come from the same listing so their fingerprints stay comparable.
+// GetSessionForMirror reads the listing's columns, so fingerprints stay comparable.
 func (s *Sync) listPushWindow(ctx context.Context, since string, entries setAsideSessions) ([]db.Session, error) {
 	window, err := s.local.ListSessionsForMirrorWindow(ctx, since, s.projects, s.excludeProjects)
 	if err != nil {
@@ -121,24 +115,18 @@ func (s *Sync) listPushWindow(ctx context.Context, since string, entries setAsid
 	threads := make(map[string]bool, len(window))
 	for _, sess := range window {
 		listed[sess.ID] = true
-		threads[codexThreadID(sess.ID)] = true
+		threads[db.CodexThreadSessionID(sess)] = true
 	}
-	siblings := make(map[string]bool)
 	for id, entry := range entries {
-		if entry.Failures >= setAsideLimit && !listed[id] && threads[entry.CodexThread] {
-			siblings[id] = true
+		if entry.Failures < setAsideLimit || listed[id] || !threads[entry.CodexThread] {
+			continue
 		}
-	}
-	if len(siblings) == 0 {
-		return window, nil
-	}
-	all, err := s.local.ListSessionsForMirrorWindow(ctx, "", s.projects, s.excludeProjects)
-	if err != nil {
-		return nil, err
-	}
-	for _, sess := range all {
-		if siblings[sess.ID] {
-			window = append(window, sess)
+		sess, err := s.local.GetSessionForMirror(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if sess != nil && !projectFailsFilter(sess.Project, s.projects, s.excludeProjects) {
+			window = append(window, *sess)
 		}
 	}
 	return window, nil
@@ -158,7 +146,7 @@ func isSessionRefusal(err error) bool {
 		return false
 	}
 	if pgErr.Code == "54000" {
-		return pgErr.ConstraintName == "idx_sessions_cwd"
+		return pgErr.ConstraintName == "idx_sessions_cwd" || pgErr.ConstraintName == "idx_sessions_project_git_branch"
 	}
 	if pgErr.Code == "23514" {
 		return pgErr.ColumnName != ""

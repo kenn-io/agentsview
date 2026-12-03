@@ -277,7 +277,7 @@ func (b Backend) Status(
 			for _, id := range ids {
 				entry := entries[id]
 				first, _, _ := strings.Cut(entry.LastError, "\n")
-				rows = append(rows, storage.StatusRow{Label: "Set aside:", Value: fmt.Sprintf("%s (since %s): %s", id, entry.Since.UTC().Format(time.RFC3339Nano), first)})
+				rows = append(rows, storage.StatusRow{Label: "Last refusal:", Value: fmt.Sprintf("%s (since %s): %s", id, entry.Since.UTC().Format(time.RFC3339Nano), first)})
 			}
 		}
 	}
