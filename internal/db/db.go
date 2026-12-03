@@ -1927,7 +1927,16 @@ func (db *DB) SearchRepairQueued() <-chan struct{} { return db.searchRepairQueue
 
 // QueueToolIndexRepair discovers tool index work left by a worker.
 func (db *DB) QueueToolIndexRepair(ctx context.Context) error {
-	return db.prepareToolIndexLocked(ctx, nil, true)
+	return db.retryToolIndexRepairOnError(db.prepareToolIndexLocked(ctx, nil, true))
+}
+
+// retryToolIndexRepairOnError hands failed discovery to the repair loop, which
+// retries it with backoff.
+func (db *DB) retryToolIndexRepairOnError(err error) error {
+	if err != nil {
+		db.queueToolIndexRepair()
+	}
+	return err
 }
 
 const projectIdentityRevisionSchemaSQL = `

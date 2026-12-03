@@ -212,6 +212,28 @@ func prepareToolSubstringIndexTx(ctx context.Context, tx *sql.Tx) (bool, error) 
 	return true, nil
 }
 
+// discoverToolSubstringBuilder runs discovery for a repair that has no builder,
+// because a queued repair can follow a discovery that failed before it created
+// the index. It sets the builder only when discovery succeeds with work pending.
+func discoverToolSubstringBuilder(ctx context.Context, w *writerHandle, builder **toolSubstringBuilder) error {
+	if *builder != nil {
+		return nil
+	}
+	pending, err := prepareToolSubstringIndex(ctx, w)
+	if err == nil && pending {
+		*builder = newToolSubstringBuilder()
+	}
+	return err
+}
+
+// repairToolSubstringBatch builds one batch, reusing an earlier discovery.
+func repairToolSubstringBatch(ctx context.Context, w *writerHandle, builder **toolSubstringBuilder) (bool, error) {
+	if err := discoverToolSubstringBuilder(ctx, w, builder); err != nil || *builder == nil {
+		return err == nil, err
+	}
+	return buildToolSubstringBatch(ctx, w, *builder)
+}
+
 type toolSubstringCursor struct {
 	field int
 	id    int64

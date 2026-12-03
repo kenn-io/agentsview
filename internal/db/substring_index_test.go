@@ -1396,6 +1396,34 @@ func TestToolSubstringUpgradePreparationRetry(t *testing.T) {
 	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "needle", Sources: []string{"tool_result"}, Limit: 10}), 1)
 }
 
+func TestToolSubstringDiscoveryFailureRetries(t *testing.T) {
+	ctx := t.Context()
+	d, err := Open(ctx, filepath.Join(t.TempDir(), "archive.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "running"}})
+	seedToolSubstringRows(t, d, "needle input", "needle result", "needle event")
+	for _, stmt := range dropToolSubstringSQL() {
+		_, err := d.getWriter().ExecContext(ctx, stmt)
+		require.NoError(t, err)
+	}
+	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key='tool_substring_index_ready';
+		CREATE TRIGGER fail_tool_state BEFORE INSERT ON stats WHEN new.key='tool_substring_index_ready' BEGIN SELECT RAISE(FAIL,'injected'); END`)
+	require.NoError(t, err)
+	require.ErrorContains(t, d.QueueToolIndexRepair(ctx), "injected")
+	select {
+	case <-d.SearchRepairQueued():
+	default:
+		require.FailNow(t, "failed discovery did not queue repair")
+	}
+	require.ErrorContains(t, d.RepairMessageFTS(ctx), "injected")
+	_, err = d.getWriter().ExecContext(ctx, "DROP TRIGGER fail_tool_state")
+	require.NoError(t, err)
+	require.NoError(t, d.RepairMessageFTS(ctx))
+	assert.True(t, hasToolSubstringIndex(ctx, d.getReader()))
+	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "needle event", Sources: []string{"tool_result"}, Limit: 10}), 1)
+}
+
 func TestToolSubstringUpgradeUnaffectedSessions(t *testing.T) {
 	ctx := t.Context()
 	d := testDB(t)
