@@ -352,3 +352,35 @@ func TestSourceExcludedMixedDatabases(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, goose)
 }
+
+func TestExcludedFreebuffStoredSourceUsesCodebuffRoots(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "project", "hidden.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	database := openTestDB(t)
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "session-a", Agent: string(parser.AgentFreebuff), Machine: "local", Project: "project", FilePath: &path}))
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodebuff: {root}}, Machine: "local", ExcludeSourcePatterns: []string{filepath.Join("project", "hidden.jsonl")}})
+	t.Cleanup(engine.Close)
+	_, _, verdict, err := engine.prepareSessionWriteContext(t.Context(), pendingWrite{sess: parser.ParsedSession{ID: "session-a", Agent: parser.AgentFreebuff, Machine: "local", Project: "project"}}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, sessionWritePreserved, verdict)
+}
+
+func TestDedupeClaudeIgnoresExcludedDuplicates(t *testing.T) {
+	root := t.TempDir()
+	included := filepath.Join(root, "a", "shared.jsonl")
+	excluded := filepath.Join(root, "scratch", "shared.jsonl")
+	for path, body := range map[string]string{included: "{}\n", excluded: "{}\n{}\n{}\n{}\n"} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	}
+	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"scratch"}})
+	t.Cleanup(engine.Close)
+	got := engine.dedupeClaudeDiscoveredFiles(t.Context(), []parser.DiscoveredFile{
+		{Agent: parser.AgentClaude, Path: excluded},
+		{Agent: parser.AgentClaude, Path: included},
+	})
+	require.Len(t, got, 1)
+	assert.Equal(t, included, got[0].Path)
+}

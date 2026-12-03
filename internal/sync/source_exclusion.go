@@ -105,7 +105,11 @@ func (e *Engine) checkSourceExcludedCheap(ctx context.Context, file parser.Disco
 func (e *Engine) sourceExclusionPathRoot(file parser.DiscoveredFile) (string, string) {
 	path := parser.SourcePhysicalPath(file.Agent, file.Path)
 	root := ""
-	for _, candidate := range e.sources().agentDirs[file.Agent] {
+	rootAgent := file.Agent
+	if rootAgent == parser.AgentFreebuff {
+		rootAgent = parser.AgentCodebuff
+	}
+	for _, candidate := range e.sources().agentDirs[rootAgent] {
 		if samePathOrDescendant(path, candidate) && (root == "" || len(filepath.Clean(candidate)) > len(filepath.Clean(root))) {
 			root = candidate
 		}

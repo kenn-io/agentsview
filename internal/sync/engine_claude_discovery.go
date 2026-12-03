@@ -90,6 +90,17 @@ func (e *Engine) dedupeClaudeDiscoveredFiles(ctx context.Context,
 
 	preferred := make(map[string]parser.DiscoveredFile, len(byKey))
 	for key, candidates := range byKey {
+		// Excluded copies must not win ranking over an included one; when
+		// every copy is excluded, processFile skips the winner as before.
+		included := candidates[:0:0]
+		for _, candidate := range candidates {
+			if !e.sourceExcluded(ctx, candidate) {
+				included = append(included, candidate)
+			}
+		}
+		if len(included) > 0 {
+			candidates = included
+		}
 		preferred[key] = e.pickPreferredClaudeDiscoveredFile(ctx,
 			sessionIDByKey[key], candidates,
 		)
