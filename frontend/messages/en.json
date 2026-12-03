@@ -104,6 +104,8 @@
   "status_bar_writes_paused": "Archive changes are paused.",
   "status_bar_archive_rebuilding": "Some session results may be out of date. Changes are paused until rebuilding finishes.",
   "status_bar_archive_stale_rebuild": "Some session results may be out of date. Click to rebuild.",
+  "status_bar_remote_sync_failed": "{host}: {reason}, last synced {time}",
+  "status_bar_remote_sync_failed_never": "{host}: {reason}, never synced",
   "status_bar_sync_failed": "Sync failed",
   "status_bar_sessions": [
     {

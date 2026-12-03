@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
@@ -56,6 +57,12 @@ func FailureSummary(err error) string {
 	if _, ok := errors.AsType[*PendingCleanupError](err); ok {
 		return "remote sync blocked: cleanup from an earlier sync " +
 			"still owns resources"
+	}
+	if len(cleanupRetriers(err)) > 0 {
+		if cleanup, ok := errors.AsType[*PreparedCleanupError](err); ok && cleanup.primary != nil && !errors.Is(cleanup.primary, context.Canceled) {
+			return FailureSummary(cleanup.primary) + "; remote sync cleanup failed"
+		}
+		return "remote sync cleanup failed"
 	}
 	if summary, ok := errors.AsType[failureSummaryError](err); ok {
 		return summary.FailureSummary()
@@ -113,6 +120,12 @@ func FailureSummary(err error) string {
 			"that the remote host is reachable and the url is correct"
 	}
 
+	if _, networkError := errors.AsType[*net.OpError](err); !networkError && errors.Is(err, fs.ErrPermission) {
+		return "remote sync failed: permission denied writing the local archive"
+	}
+	if errors.Is(err, syscall.ENOSPC) {
+		return "remote sync failed: disk is full"
+	}
 	return generic
 }
 

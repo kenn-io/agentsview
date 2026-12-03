@@ -104,6 +104,8 @@
   "status_bar_writes_paused": "Les modifications de l’archive sont en pause.",
   "status_bar_archive_rebuilding": "Les résultats des archives peuvent être obsolètes. Les modifications sont suspendues jusqu'à la fin de la reconstruction.",
   "status_bar_archive_stale_rebuild": "Les résultats des archives peuvent être obsolètes. Cliquez pour reconstruire.",
+  "status_bar_remote_sync_failed": "{host} : {reason}, dernière synchronisation {time}",
+  "status_bar_remote_sync_failed_never": "{host} : {reason}, jamais synchronisé",
   "status_bar_sync_failed": "Échec de la synchronisation",
   "status_bar_sessions": [
     {

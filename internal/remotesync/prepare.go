@@ -1,6 +1,7 @@
 package remotesync
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -127,6 +128,7 @@ func prepareRemoteSyncsWithUnavailable(
 		}
 		lockPath, err := canonicalMirrorLockPath(MirrorDir(hs.DataDir, hs.Host))
 		if err != nil {
+			hs.recordOutcome(ctx, err)
 			return nil, nil, &HostError{
 				Host: hs.Host, Operation: "resolve mirror lock", Err: err,
 			}
@@ -136,6 +138,7 @@ func prepareRemoteSyncsWithUnavailable(
 				"%w: hosts %q and %q use %q",
 				ErrDuplicateMirrorLock, previous.Host, hs.Host, lockPath,
 			)
+			hs.recordOutcome(ctx, cause)
 			return nil, nil, &HostError{
 				Host: hs.Host, Operation: "resolve mirror lock", Err: cause,
 			}
@@ -223,8 +226,17 @@ func prepareRemoteSyncsWithUnavailable(
 			callbacks.Unlock()
 		}
 		source, err := prepare(workCtx, hs)
+		if source != nil {
+			source.recordRebuildOutcome = func(cleanupErr error) {
+				if cleanup, ok := errors.AsType[*PreparedCleanupError](cleanupErr); ok {
+					cleanup.primary = err
+				}
+				hs.recordOutcome(ctx, cleanupErr)
+			}
+		}
 		result := preparationResult{source: source}
 		if err != nil {
+			canceled := errors.Is(workCtx.Err(), context.Canceled)
 			result.err = &HostError{Host: hs.Host, Operation: "prepare", Err: err}
 			result.unavailable = skipUnavailable && source == nil &&
 				workCtx.Err() == nil && IsHostUnavailable(err)
@@ -235,6 +247,9 @@ func prepareRemoteSyncsWithUnavailable(
 					cancel()
 				}
 				failureMu.Unlock()
+			}
+			if !canceled || len(cleanupRetriers(err)) > 0 {
+				hs.recordOutcome(ctx, err)
 			}
 		}
 		if hs.Lifecycle != nil && hs.Lifecycle.PrepareFinished != nil {
@@ -347,6 +362,7 @@ func (p *PreparedRemoteSyncs) BorrowRebuildOptions(ctx context.Context) (
 		}
 		contributor, err := source.RebuildContributor(ctx)
 		if err != nil {
+			source.sync.recordOutcome(ctx, err)
 			return syncpkg.RebuildOptions{}, nil, &HostError{
 				Host: source.sync.Host, Operation: "build rebuild contributor", Err: err,
 			}
@@ -384,10 +400,16 @@ func (p *PreparedRemoteSyncs) Close() error {
 			continue
 		}
 		if err := source.Close(); err != nil {
+			if source.recordRebuildOutcome != nil {
+				source.recordRebuildOutcome(&PreparedCleanupError{cause: err, prepared: source})
+			}
 			cleanupErr = errors.Join(cleanupErr, &HostError{
 				Host: source.sync.Host, Operation: "cleanup prepared source", Err: err,
 			})
 			continue
+		}
+		if source.committed {
+			source.recordRebuildOutcome(nil)
 		}
 		p.sources[i] = nil
 	}
@@ -407,8 +429,10 @@ func (p *PreparedRemoteSyncs) Commit() error {
 			continue
 		}
 		if err := source.Commit(); err != nil {
+			source.recordRebuildOutcome(err)
 			return &HostError{Host: source.sync.Host, Operation: "commit rebuild", Err: err}
 		}
+		source.committed = true
 	}
 	return nil
 }
@@ -434,6 +458,7 @@ type PreparedRemote struct {
 	applyRemoteSkippedChanges func(context.Context, string, []string, map[string]int64) error
 	commitReady               bool
 	committed                 bool
+	recordRebuildOutcome      func(error)
 }
 
 type preparedMirrorImport struct {
@@ -735,6 +760,18 @@ func (p *PreparedRemote) RebuildContributor(
 		contributor.Started = p.sync.Lifecycle.RebuildStarted
 	}
 	contributor.Finished = func(stats syncpkg.SyncStats, err error) {
+		outcome := cmp.Or(err, requireCompleteProcessing(stats))
+		p.recordRebuildOutcome = func(err error) {
+			if cleanup, ok := errors.AsType[*PreparedCleanupError](err); ok {
+				cleanup.primary = outcome
+			} else {
+				outcome = err
+			}
+			p.sync.recordOutcome(ctx, err)
+		}
+		if outcome != nil {
+			p.recordRebuildOutcome(outcome)
+		}
 		p.commitReady = err == nil && stats.ProcessingComplete()
 		if p.mirrorImport != nil {
 			pendingStats := &p.mirrorImport.pending.Stats

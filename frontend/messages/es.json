@@ -106,6 +106,8 @@
   "status_bar_writes_paused": "Los cambios en el archivo están en pausa.",
   "status_bar_archive_rebuilding": "Los resultados del archivo pueden estar desactualizados. Los cambios están pausados hasta que termine la reconstrucción.",
   "status_bar_archive_stale_rebuild": "Los resultados del archivo pueden estar desactualizados. Haz clic para reconstruir.",
+  "status_bar_remote_sync_failed": "{host}: {reason}, última sincronización {time}",
+  "status_bar_remote_sync_failed_never": "{host}: {reason}, nunca sincronizado",
   "status_bar_sync_failed": "La sincronización falló",
   "status_bar_sessions": [
     {

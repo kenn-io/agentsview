@@ -149,9 +149,76 @@ func TestHTTPSyncRejectsMismatchedRemoteProtocol(t *testing.T) {
 			}))
 			t.Cleanup(ts.Close)
 
-			_, err := RemoteSync{Host: "devbox", Source: HTTPSource{URL: ts.URL}}.Prepare(t.Context())
-
+			database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			_, err = PrepareAvailableRemoteSyncs(t.Context(), []RemoteSync{
+				{Host: "devbox", DB: database, Source: HTTPSource{URL: ts.URL}},
+			})
 			require.ErrorContains(t, err, "incompatible")
+			statuses, err := database.RemoteSyncStatuses(t.Context())
+			require.NoError(t, err)
+			assert.Contains(t, statuses["devbox"].LastError, "incompatible")
+		})
+	}
+}
+
+func TestRemoteSyncRecordsFailuresAndIgnoresCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		cleanup    bool
+		canceled   bool
+		prepareErr error
+		wantRecord bool
+	}{
+		{name: "cleanup failure", cleanup: true, wantRecord: true},
+		{name: "cancellation with cleanup failure", cleanup: true, canceled: true, wantRecord: true},
+		{name: "prepare failure", prepareErr: os.ErrPermission, wantRecord: true},
+		{name: "canceled error", prepareErr: context.Canceled},
+		{name: "canceled context", canceled: true, prepareErr: errors.New("signal: killed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var database *db.DB
+			var hs RemoteSync
+			if tc.cleanup {
+				remote := newMirrorTestRemote(t)
+				remote.writeSession(t, "session.jsonl", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "session")
+				database, hs = newMirrorSync(t, remote, t.TempDir())
+				prepared, err := hs.Prepare(t.Context())
+				require.NoError(t, err)
+				release := prepared.releaseLock
+				prepared.releaseLock = func(*MirrorLockHandle) error { return os.ErrPermission }
+				t.Cleanup(func() { prepared.releaseLock = release; require.NoError(t, prepared.Close()) })
+				hs.runPrepare = func(context.Context) (*PreparedRemote, error) { return prepared, nil }
+			} else {
+				var err error
+				database, err = db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, database.Close()) })
+				hs = RemoteSync{Host: "host-a", DB: database}
+				hs.runPrepare = func(context.Context) (*PreparedRemote, error) { return nil, tc.prepareErr }
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.canceled {
+				cancel()
+			}
+			_, err := hs.Run(ctx)
+			if tc.cleanup {
+				require.ErrorIs(t, err, os.ErrPermission)
+				if tc.canceled {
+					require.ErrorIs(t, err, context.Canceled)
+				}
+			} else {
+				require.ErrorIs(t, err, tc.prepareErr)
+			}
+			statuses, err := database.RemoteSyncStatuses(t.Context())
+			require.NoError(t, err)
+			if tc.wantRecord {
+				assert.NotEmpty(t, statuses[hs.Host].LastError)
+			} else {
+				assert.NotContains(t, statuses, hs.Host)
+			}
 		})
 	}
 }
@@ -208,6 +275,9 @@ func TestHTTPSyncDownloadsArchiveAndImports(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.SessionsSynced)
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	require.NotEmpty(t, statuses["devbox"].LastSync)
 }
 
 func TestHTTPSyncReportsDownloadAndImportProgress(t *testing.T) {
@@ -2006,11 +2076,14 @@ func TestHTTPFullImportFailureReturnsErrorAndRetainsJournal(t *testing.T) {
 	}}
 
 	dataDir := t.TempDir()
-	_, hs := newMirrorSync(t, remote, dataDir)
+	database, hs := newMirrorSync(t, remote, dataDir)
 	hs.Full = true
 	stats, err := hs.Run(t.Context())
 
 	require.Error(t, err)
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.Contains(t, statuses[hs.Host].LastError, "processing incomplete")
 	assert.Positive(t, stats.Failed)
 	assert.Equal(t, JournalProcessingFailures, stats.JournalOutcome)
 	assert.FileExists(t, mirrorJournalPath(MirrorDir(dataDir, hs.Host)))
@@ -3884,6 +3957,9 @@ func TestPrepareHTTPSyncsUnwindsPreparedSources(t *testing.T) {
 				"failed cleanup ownership must be returned with the preparation error")
 			require.ErrorIs(t, err, removeErr)
 			require.ErrorIs(t, err, unlockErr)
+			statuses, statusErr := database.RemoteSyncStatuses(t.Context())
+			require.NoError(t, statusErr)
+			assert.NotEmpty(t, statuses["host-a"].LastError)
 			assert.Equal(t, "prepare", primary.Operation)
 			assert.Contains(t, err.Error(), `remote host "host-a" cleanup prepared source`)
 			assert.DirExists(t, ownedRoot)
@@ -3895,6 +3971,17 @@ func TestPrepareHTTPSyncsUnwindsPreparedSources(t *testing.T) {
 			require.NoError(t, prepared.Close(), "cleanup retry must remain idempotent")
 		})
 	}
+}
+
+func TestPrepareHTTPSyncRecordsLockPathFailure(t *testing.T) {
+	remote := newMirrorTestRemote(t)
+	database, hs := newMirrorSync(t, remote, t.TempDir())
+	require.NoError(t, os.MkdirAll(MirrorDir(hs.DataDir, hs.Host)+".lock", 0o700))
+	_, err := PrepareRemoteSyncs(t.Context(), []RemoteSync{hs})
+	require.Error(t, err)
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.NotEmpty(t, statuses[hs.Host].LastError)
 }
 
 func TestPrepareAvailableHTTPSyncsOmitsOfflineHost(t *testing.T) {

@@ -6912,6 +6912,20 @@ components:
         - base_score
         - total
       type: object
+    RemoteHostStatus:
+      additionalProperties: false
+      properties:
+        host:
+          type: string
+        last_error:
+          type: string
+        last_sync:
+          type: string
+      required:
+        - host
+        - last_sync
+        - last_error
+      type: object
     RemoteSyncFailure:
       additionalProperties: false
       properties:
@@ -8798,6 +8812,10 @@ components:
           type: string
         progress:
           $ref: "#/components/schemas/SyncProgress"
+        remote_hosts:
+          items:
+            $ref: "#/components/schemas/RemoteHostStatus"
+          type: array
         startup_pending:
           description: Startup ingestion has not completed successfully
           type: boolean
@@ -8813,6 +8831,7 @@ components:
           description: Archive changes are paused during a maintenance pass
           type: boolean
       required:
+        - remote_hosts
         - sync_pending
         - archive_stale
         - upgrade_pending

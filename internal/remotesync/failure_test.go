@@ -43,9 +43,24 @@ func TestFailureSummary(t *testing.T) {
 		want string
 	}{
 		{
+			name: "network permission is not a local archive failure",
+			err:  &net.OpError{Op: "dial", Net: "tcp", Err: syscall.EPERM},
+			want: "remote sync failed",
+		},
+		{
+			name: "cleanup preserves protocol failure",
+			err:  &PreparedCleanupError{cause: errors.Join(&StatusError{Code: http.StatusUpgradeRequired}, os.ErrPermission), primary: &StatusError{Code: http.StatusUpgradeRequired}},
+			want: "HTTP remote sync failed: collector and remote daemon use incompatible remote-sync protocol versions; upgrade agentsview on both hosts; remote sync cleanup failed",
+		},
+		{
 			name: "nil error",
 			err:  nil,
 			want: "remote sync failed",
+		},
+		{
+			name: "cleanup failure",
+			err:  &PreparedCleanupError{cause: os.ErrPermission},
+			want: "remote sync cleanup failed",
 		},
 		{
 			name: "pending cleanup takes precedence over retained status",
@@ -161,6 +176,16 @@ func TestFailureSummary(t *testing.T) {
 			want: "HTTP remote sync failed: connection timed out; " +
 				"check that the remote host is reachable and the " +
 				"url is correct",
+		},
+		{
+			name: "permission denied",
+			err:  os.ErrPermission,
+			want: "remote sync failed: permission denied writing the local archive",
+		},
+		{
+			name: "disk full",
+			err:  syscall.ENOSPC,
+			want: "remote sync failed: disk is full",
 		},
 		{
 			name: "unknown error stays generic",
@@ -368,7 +393,7 @@ func TestIsHostUnavailableWhenHTTPJSONBodyIsTruncated(t *testing.T) {
 	}
 }
 
-func TestIsHostUnavailableKeepsCompleteMalformedJSONActionable(t *testing.T) {
+func TestMalformedTargetsRemainActionableAndSummarized(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(
 		writer http.ResponseWriter, _ *http.Request,
 	) {
@@ -382,6 +407,7 @@ func TestIsHostUnavailableKeepsCompleteMalformedJSONActionable(t *testing.T) {
 	)
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	assert.False(t, IsHostUnavailable(err))
+	assert.Contains(t, FailureSummary(err), "invalid targets response")
 }
 
 func TestIsHostUnavailableWhenHTTPManifestGzipHeaderIsTruncated(t *testing.T) {
