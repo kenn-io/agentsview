@@ -5024,17 +5024,23 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		authority := newReconciliationAuthority(authoritativeProviders, providers, completedScopes, spool)
 		withheld := make([]reconciliationSourceScope, 0, len(handoffState.sources))
 		relevant := make(map[reconciliationSourceScope]struct{})
+		shared := make(map[reconciliationSourceScope]struct{})
 		for source := range handoffState.sources {
+			_, wasShared := handoffState.shared[source]
 			source.Path = authority.physicalPath(source.Provider, source.Path)
 			for _, scope := range completedScopes {
 				if scope.agent == source.Provider && db.StoredSourcePathHintScopesContain(source.Path, storedSourceDBHintScopes(scope.proofScopes)) {
 					withheld = append(withheld, source)
 					relevant[source] = struct{}{}
+					if wasShared {
+						shared[source] = struct{}{}
+					}
 					break
 				}
 			}
 		}
 		handoffState.sources = relevant
+		handoffState.shared = shared
 		if err := spool.AddNonAuthoritativeScopes(ctx, withheld); err != nil {
 			retErr = errors.Join(retErr, err)
 		}
@@ -5044,7 +5050,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			stats.Failed == 0 && !stats.Aborted
 	if failures > 0 || stats.Deferred > 0 {
 		retryRoots := append([]string(nil), failedRoots...)
-		if retErr != nil || stats.deferredRetryOverflow || (handoffState != nil && len(handoffState.sources) > 0) {
+		if retErr != nil || stats.deferredRetryOverflow || (handoffState != nil && len(handoffState.shared) > 0) {
 			for _, completed := range completedScopes {
 				retryRoots = append(retryRoots, completed.roots...)
 			}
@@ -5103,7 +5109,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			}
 		}
 	}
-	if retErr == nil && handoffState != nil && len(handoffState.sources) > 0 {
+	if retErr == nil && handoffState != nil && len(handoffState.shared) > 0 {
 		var retryRoots []string
 		for _, scope := range completedScopes {
 			retryRoots = append(retryRoots, scope.roots...)

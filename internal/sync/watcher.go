@@ -682,46 +682,75 @@ func (s *watchEventSink) take(
 	return s.pending.TakeWithRootAgents(agentsForRoot)
 }
 
+// watchPathIndex answers whether a path overlaps an ordered scope without
+// comparing every pending path against every scope.
+type watchPathIndex struct {
+	scopes    map[string]struct{}
+	ancestors map[string]struct{}
+}
+
+func visitWatchPathPrefixes(path string, visit func(string)) {
+	path = filepath.Clean(path)
+	if path == "." || path == "" {
+		return
+	}
+	visit(path)
+	for i := 0; i < len(path); i++ {
+		if path[i] != byte(filepath.Separator) && path[i] != '#' {
+			continue
+		}
+		prefix := path[:i]
+		if i == 0 && path[i] == byte(filepath.Separator) {
+			prefix = string(filepath.Separator)
+		}
+		if prefix != "" && prefix != "." && filepath.Clean(prefix) == prefix {
+			visit(prefix)
+		}
+	}
+}
+func (index *watchPathIndex) add(path string) {
+	path = filepath.Clean(path)
+	if path == "." || path == "" {
+		return
+	}
+	index.scopes[path] = struct{}{}
+	visitWatchPathPrefixes(path, func(prefix string) { index.ancestors[prefix] = struct{}{} })
+}
+func (index *watchPathIndex) overlaps(path string) bool {
+	path = filepath.Clean(path)
+	if _, ok := index.ancestors[path]; ok {
+		return true
+	}
+	found := false
+	visitWatchPathPrefixes(path, func(prefix string) {
+		if _, ok := index.scopes[prefix]; ok {
+			found = true
+		}
+	})
+	return found
+}
+
 // independentPaths returns fresh paths outside pending ordered work.
 func (p *pendingWatchBatch) independentPaths() []string {
-	if p.fullSync || (len(p.lifecycle) > 0 && len(p.roots) == 0 && len(p.renames) == 0 && len(p.backendRenames) == 0) {
+	if !p.fullSync && len(p.lifecycle) > 0 && len(p.roots) == 0 && len(p.renames) == 0 && len(p.backendRenames) == 0 {
 		return nil
 	}
-	var paths []string
-	overlaps := func(path, scope string) bool {
-		return scope != "" && (changedPathWithinRoot(path, scope) || changedPathWithinRoot(scope, path))
+	index := watchPathIndex{scopes: make(map[string]struct{}), ancestors: make(map[string]struct{})}
+	for path := range p.orderedPaths {
+		index.add(path)
 	}
+	for root := range p.roots {
+		index.add(root)
+	}
+	for rename := range p.renames {
+		index.add(rename.Path)
+	}
+	for rename := range p.backendRenames {
+		index.add(rename.Path)
+	}
+	var paths []string
 	for path := range p.paths {
-		blocked := false
-		for ordered := range p.orderedPaths {
-			if overlaps(path, ordered) {
-				blocked = true
-				break
-			}
-		}
-		for root := range p.roots {
-			if overlaps(path, root) {
-				blocked = true
-				break
-			}
-		}
-		if !blocked {
-			for rename := range p.renames {
-				if overlaps(path, rename.Path) {
-					blocked = true
-					break
-				}
-			}
-		}
-		if !blocked {
-			for rename := range p.backendRenames {
-				if overlaps(path, rename.Path) {
-					blocked = true
-					break
-				}
-			}
-		}
-		if !blocked {
+		if !index.overlaps(path) {
 			paths = append(paths, path)
 		}
 	}
@@ -1390,7 +1419,10 @@ func (w *Watcher) loop() {
 				log.Printf("watcher: %d file(s) changed, triggering sync", len(batch.Paths))
 			}
 			err := w.onChange(w.callbackCtx, batch)
-			callbackDone <- callbackResult{batch: batch, startedAt: startedAt, err: err, secondary: secondary, retry: retry}
+			select {
+			case callbackDone <- callbackResult{batch: batch, startedAt: startedAt, err: err, secondary: secondary, retry: retry}:
+			case <-w.stop:
+			}
 		})
 	}
 
@@ -1401,7 +1433,7 @@ func (w *Watcher) loop() {
 	var timer *time.Timer
 	var timerC <-chan time.Time
 	callbackBusy := false
-	liveBusy := false
+	liveBusy := 0
 	immediatePending := false
 	// retryDueAt gates the sink's retained retry; fresh work keeps its own delay.
 	var retryDueAt time.Time
@@ -1441,11 +1473,11 @@ func (w *Watcher) loop() {
 	}()
 
 	schedule := func() {
-		if !w.dispatchEnabled.Load() || timerC != nil || flush != nil || liveBusy {
+		if !w.dispatchEnabled.Load() || timerC != nil || flush != nil {
 			return
 		}
 		var deadline time.Time
-		if callbackBusy {
+		if callbackBusy || liveBusy > 0 {
 			if !w.eventSink.PathsOnlyPending() {
 				firstLivePendingAt = time.Time{}
 				return
@@ -1477,7 +1509,7 @@ func (w *Watcher) loop() {
 	}
 
 	dispatch := func() bool {
-		if !w.dispatchEnabled.Load() || liveBusy || w.eventSink.Empty() || flush != nil {
+		if !w.dispatchEnabled.Load() || w.eventSink.Empty() || flush != nil {
 			return true
 		}
 		w.dispatchMu.Lock()
@@ -1485,7 +1517,7 @@ func (w *Watcher) loop() {
 		if w.stopping {
 			return false
 		}
-		if callbackBusy {
+		if callbackBusy || liveBusy > 0 {
 			batch, ok := w.eventSink.TakePathsOnly(w.agentsForRoot)
 			if !ok {
 				firstLivePendingAt = time.Time{}
@@ -1498,7 +1530,7 @@ func (w *Watcher) loop() {
 				pendingDelay = w.batchDelay
 				immediatePending = false
 			}
-			liveBusy = true
+			liveBusy++
 			startCallback(batch, true, false)
 			return true
 		}
@@ -1525,7 +1557,7 @@ func (w *Watcher) loop() {
 	}
 
 	for {
-		if flush != nil && !callbackBusy && !liveBusy {
+		if flush != nil && !callbackBusy && liveBusy == 0 {
 			if flushStarted || !flushHasBatch {
 				flush <- flushErr
 				flush, flushErr = nil, nil
@@ -1645,7 +1677,7 @@ func (w *Watcher) loop() {
 
 		case result := <-callbackDone:
 			if result.secondary {
-				liveBusy = false
+				liveBusy--
 			} else {
 				callbackBusy = false
 			}

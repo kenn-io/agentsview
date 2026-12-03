@@ -510,3 +510,41 @@ func TestForcedChangedPathPlanYieldsToLiveSync(t *testing.T) {
 	releaseLater()
 	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
 }
+
+func TestReconcileDoesNotRetryForNewStandaloneSource(t *testing.T) {
+	archive := openTestDB(t)
+	root := t.TempDir()
+	for _, id := range []string{"old-a", "old-b", "old-c", "old-d"} {
+		writeGroupedClaudeFixture(t, root, id)
+	}
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	started, release, second, finish := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseOnce)
+	close(finish)
+	factory := engine.reconciliationSpoolFactory
+	engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
+		spool, err := factory(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		return &parkedReconciliationSpool{reconciliationSpoolStore: spool, started: started, release: release, second: second, finish: finish}, nil
+	}
+	done := make(chan error, 1)
+	go func() { done <- engine.ReconcileProviderRoots(t.Context(), parser.AgentClaude, []string{root}) }()
+	requireReceiveWithin(t, started, 10*time.Second)
+	writeGroupedClaudeFixture(t, root, "live")
+	live := make(chan error, 1)
+	go func() {
+		live <- engine.SyncPathsContext(t.Context(), []string{filepath.Join(root, "project", "live.jsonl")})
+	}()
+	require.Eventually(t, func() bool { return engine.syncMu.liveWaiting() }, 10*time.Second, time.Millisecond)
+	releaseOnce()
+	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
+	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
+	session, err := archive.GetSessionFull(t.Context(), "live")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Nil(t, session.SourceMissingAt)
+}

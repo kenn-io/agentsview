@@ -1117,40 +1117,43 @@ func TestWatcherOverflowCollapsesPathAndByteLimitsToOneFullSync(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			firstRelease := make(chan struct{})
-			var releaseOnce sync.Once
-			release := func() { releaseOnce.Do(func() { close(firstRelease) }) }
-			calls := make(chan WatchBatch, 4)
-			var callCount atomic.Int32
-			backend := newFakeWatchBackend()
-			w := startFakeWatcherWithLimits(t, backend, func(batch WatchBatch) {
-				call := callCount.Add(1)
-				calls <- batch
-				if call == 1 {
-					<-firstRelease
+			synctest.Test(t, func(t *testing.T) {
+				firstRelease := make(chan struct{})
+				var releaseOnce sync.Once
+				release := func() { releaseOnce.Do(func() { close(firstRelease) }) }
+				calls := make(chan WatchBatch, 4)
+				var callCount atomic.Int32
+				backend := newFakeWatchBackend()
+				w, err := newWatcherWithBackend(10*time.Millisecond, 0, func(_ context.Context, batch WatchBatch) error {
+					call := callCount.Add(1)
+					calls <- batch
+					if call == 1 {
+						<-firstRelease
+					}
+					return nil
+				}, backend, tt.maxEntries, tt.maxPathBytes)
+				require.NoError(t, err)
+				w.Start()
+				defer w.Stop()
+				defer release()
+
+				backend.sendEvent(t, "/r")
+				first := receiveWatchBatch(t, calls)
+				assert.Equal(t, []string{"/r"}, first.Paths)
+
+				for _, path := range tt.paths {
+					backend.sendEvent(t, path)
 				}
-			}, tt.maxEntries, tt.maxPathBytes)
-			t.Cleanup(func() {
+				assert.Equal(t, int32(1), callCount.Load(),
+					"worker handoff must not queue another callback while one executes")
+
 				release()
-				w.Stop()
+				overflow := receiveWatchBatch(t, calls)
+				assert.True(t, overflow.FullSync)
+				assert.Empty(t, overflow.Paths)
+				assert.Equal(t, int32(2), callCount.Load(),
+					"one overflow marker should replace all retained paths")
 			})
-
-			backend.sendEvent(t, "/r")
-			first := receiveWatchBatch(t, calls)
-			assert.Equal(t, []string{"/r"}, first.Paths)
-
-			for _, path := range tt.paths {
-				backend.sendEvent(t, path)
-			}
-			assert.Equal(t, int32(1), callCount.Load(),
-				"worker handoff must not queue another callback while one executes")
-
-			release()
-			overflow := receiveWatchBatch(t, calls)
-			assert.True(t, overflow.FullSync)
-			assert.Empty(t, overflow.Paths)
-			assert.Equal(t, int32(2), callCount.Load(),
-				"one overflow marker should replace all retained paths")
 		})
 	}
 }
@@ -2794,4 +2797,16 @@ func TestWatchEventSinkSplitPreservesCapacityAndOrderedWork(t *testing.T) {
 	assert.False(t, ordered.FullSync)
 	assert.Equal(t, []string{"/affected/held", "/new"}, ordered.Paths)
 	assert.Equal(t, []string{"/affected"}, ordered.ReconcileRoots)
+}
+
+func TestWatchPathIndexMatchesContainment(t *testing.T) {
+	paths := []string{"", ".", "/", "/a", "/a/b", "/a/b/c", "/a/b#member", "/a#member", "/a-b", "relative", "relative/child", "relative#member"}
+	for _, scope := range paths {
+		index := watchPathIndex{scopes: make(map[string]struct{}), ancestors: make(map[string]struct{})}
+		index.add(scope)
+		for _, path := range paths {
+			want := changedPathWithinRoot(path, scope) || changedPathWithinRoot(scope, path)
+			assert.Equal(t, want, index.overlaps(path), "path %q and scope %q", path, scope)
+		}
+	}
 }
