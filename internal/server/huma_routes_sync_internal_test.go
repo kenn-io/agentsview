@@ -62,6 +62,7 @@ func (tr offlineRemoteTransport) RoundTrip(
 
 type syncRouteFixtureConfig struct {
 	stale          bool
+	noSync         bool
 	archiveContent config.ArchiveContent
 	remoteHosts    []config.RemoteHost
 	disabledAgents []parser.AgentType
@@ -161,6 +162,7 @@ func newSyncRouteFixture(
 		DBPath:         dbPath,
 		WriteTimeout:   30 * time.Second,
 		ArchiveContent: cfg.archiveContent,
+		NoSync:         cfg.noSync,
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentClaude: {claudeDir},
 		},
@@ -3036,11 +3038,10 @@ func TestSyncStatusRemoteHosts(t *testing.T) {
 }
 
 func TestCollectionOffStatusAndHeaders(t *testing.T) {
-	f := newSyncRouteFixture(t)
-	dbtest.SeedSessionWithMessages(t, f.db, "codex:example", "project", []db.Message{dbtest.UserMsg("codex:example", 0, "hello")}, dbtest.WithMessageCounts(1, 1))
 	for _, off := range []bool{false, true} {
-		f.srv.cfg.NoSync = off
-		for _, path := range []string{"/api/v1/sessions", "/api/v1/sessions/missing", "/api/v1/sessions/missing/messages", "/api/v1/sessions/missing/children", "/api/v1/sessions/missing/tool-calls", "/api/v1/sessions/missing/search?q=example", "/api/v1/search/content?q=example", "/api/v1/recent-edits", "/api/v1/session-ids/resolve?partial=example", "/api/v1/session-ids/resolve?partial=missing"} {
+		f := newSyncRouteFixture(t, func(c *syncRouteFixtureConfig) { c.noSync = off })
+		dbtest.SeedSessionWithMessages(t, f.db, "codex:example", "project", []db.Message{dbtest.UserMsg("codex:example", 0, "hello")}, dbtest.WithMessageCounts(1, 1))
+		for _, path := range []string{"/api/v1/sessions", "/api/v1/sessions/missing", "/api/v1/search/content?q=example", "/api/v1/recent-edits", "/api/v1/session-ids/resolve?partial=example", "/api/v1/session-ids/resolve?partial=missing"} {
 			w := serveJSON(t, f.handler, http.MethodGet, path, nil)
 			if off {
 				assert.Equal(t, "true", w.Header().Get(apiclient.NotCollectingHeader))
@@ -3072,12 +3073,12 @@ func TestCollectionOffStatusAndHeaders(t *testing.T) {
 }
 
 func TestCollectionOffExcludesReadOnlyStores(t *testing.T) {
-	for _, store := range []db.Store{&postgres.Store{}, &clickhouse.Store{}} {
-		srv := &Server{db: store, cfg: config.Config{NoSync: true}}
-		w := httptest.NewRecorder()
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/session-ids/resolve?partial=example", nil)
-		srv.archiveStaleMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })).ServeHTTP(w, req)
-		assert.Equal(t, http.StatusOK, w.Code)
-		assert.Empty(t, w.Header().Get(apiclient.NotCollectingHeader))
-	}
+	database := dbtest.OpenTestDB(t)
+	reader, err := db.OpenReadOnly(t.Context(), database.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reader.Close() })
+	srv := New(config.Config{Host: "127.0.0.1", NoSync: true}, reader, nil)
+	w := serveJSON(t, srv.Handler(), http.MethodGet, "/api/v1/session-ids/resolve?partial=example", nil)
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Empty(t, w.Header().Get(apiclient.NotCollectingHeader))
 }

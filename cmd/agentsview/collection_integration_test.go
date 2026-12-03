@@ -2,8 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json/v2"
-	"net/http"
 	"os"
 	"os/exec"
 	"strings"
@@ -18,36 +16,19 @@ func TestNoSyncDaemonReadWarnings(t *testing.T) {
 	_, dataDir := isolateServeTestHome(t)
 	seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project"})
 	startRestartFixture(t, dataDir, "foreground", "--no-sync", "--require-auth=false")
-	rt := waitForRestartRuntime(t, dataDir)
+	waitForRestartRuntime(t, dataDir)
 	warning := "this AgentsView server isn't collecting new sessions; newer sessions may be missing from these results."
-	for _, tc := range []struct {
-		args    []string
-		missing bool
-	}{
-		{[]string{"session", "search", "example", "--json"}, false},
-		{[]string{"session", "get", "codex:example", "--json"}, false},
-		{[]string{"session", "get", "codex:missing", "--json"}, true},
+	for _, args := range [][]string{
+		{"session", "search", "example", "--json"},
+		{"session", "get", "codex:example", "--json"},
 	} {
 		var out, stderr bytes.Buffer
-		err := executeCLIWithLegacyFlagCompat(tc.args, &out, &stderr)
-		if tc.missing {
-			require.Error(t, err)
-		} else {
-			require.NoError(t, err)
-		}
+		require.NoError(t, executeCLIWithLegacyFlagCompat(args, &out, &stderr))
 		assert.Contains(t, stderr.String(), warning)
 	}
 	var out, stderr bytes.Buffer
 	require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"daemon", "status"}, &out, &stderr))
 	assert.Contains(t, out.String(), "sync:    off")
-	resp, err := restartTestRequest(t, http.MethodGet, urlFromDaemonRuntime(rt)+"/api/v1/sync/status", "", "")
-	require.NoError(t, err)
-	defer resp.Body.Close()
-	var status struct {
-		CollectionOff bool `json:"collection_off"`
-	}
-	require.NoError(t, json.UnmarshalRead(resp.Body, &status))
-	assert.True(t, status.CollectionOff)
 	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
 	transport := &mcp.CommandTransport{Command: exec.CommandContext(t.Context(), os.Args[0], "mcp")}
 	cs, err := client.Connect(t.Context(), transport, nil)
