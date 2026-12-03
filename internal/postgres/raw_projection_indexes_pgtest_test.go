@@ -50,8 +50,10 @@ func TestRawProjectionProofLookupsStayBounded(t *testing.T) {
 							}
 						}
 					}
-					visit(plan)
-					assert.True(t, indexed, "missing selective index predicate: %v", plan)
+					if size == 8192 {
+						visit(plan)
+						assert.True(t, indexed, "missing selective index predicate: %v", plan)
+					}
 					// Heap/index work stays bounded even with 256x more unrelated proof.
 					blocks, _ := plan["Shared Hit Blocks"].(float64)
 					reads, _ := plan["Shared Read Blocks"].(float64)
@@ -99,8 +101,8 @@ func rawLookupPlan(t *testing.T, pg *sql.DB, mode, query, arg string, small bool
 	_, err = tx.ExecContext(t.Context(), `SET LOCAL plan_cache_mode=`+mode)
 	require.NoError(t, err)
 	if small {
-		// A sequential scan is reasonable on the tiny fixture. Prove an index
-		// path exists there, but let the large fixture choose its normal plan.
+		// The tiny fixture may use a broad tenant index; selectivity is checked
+		// on the large fixture, which chooses its normal plan.
 		_, err = tx.ExecContext(t.Context(), `SET LOCAL enable_seqscan=off`)
 		require.NoError(t, err)
 	}
