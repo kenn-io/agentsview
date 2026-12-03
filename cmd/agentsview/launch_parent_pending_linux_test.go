@@ -70,16 +70,16 @@ func TestPendingLauncherExpiresDuringArchiveWrite(t *testing.T) {
 				var events [4096]byte
 				n, err := unix.Read(fd, events[:])
 				return err == nil && n > 0
-			}, 10*time.Second, 50*time.Millisecond) //nolint:kennlint // deadlinetest: wait for replay to read the pending link
+			}, 10*time.Second, 50*time.Millisecond)
 			if read {
 				<-time.After(time.Until(expires) + time.Second)
 			}
 			release()
 			require.NoError(t, <-done)
 			_, err = database.GetSessionExternalParent(t.Context(), "codex:child")
-			assert.ErrorIs(t, err, sql.ErrNoRows)
+			require.ErrorIs(t, err, sql.ErrNoRows)
 			_, err = os.Stat(path)
-			assert.ErrorIs(t, err, os.ErrNotExist)
+			require.ErrorIs(t, err, os.ErrNotExist)
 			assert.Contains(t, output.String(), "expired")
 		})
 	}

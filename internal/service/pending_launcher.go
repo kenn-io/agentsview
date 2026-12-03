@@ -66,6 +66,6 @@ func WithPendingLauncherLock(ctx context.Context, dataDir string, fn func() erro
 	if !ok {
 		return ctx.Err()
 	}
-	defer lock.Unlock()
+	defer func() { _ = lock.Unlock() }()
 	return fn()
 }

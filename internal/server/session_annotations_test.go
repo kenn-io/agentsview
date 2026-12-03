@@ -60,7 +60,7 @@ func TestSessionParentAPI(t *testing.T) {
 		`{"parent_session_id":"manager"}`)
 	assertStatus(t, w, http.StatusOK)
 	_, err := os.Stat(path)
-	assert.ErrorIs(t, err, os.ErrNotExist)
+	require.ErrorIs(t, err, os.ErrNotExist)
 
 	w = te.put(t, "/api/v1/sessions/manager/parent",
 		`{"parent_session_id":"worker"}`)

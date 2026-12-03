@@ -28,7 +28,7 @@ func TestPendingLauncherEditCancels(t *testing.T) {
 		_, err := backend.SetSessionParent(t.Context(), "codex:child", parent)
 		require.NoError(t, err)
 		_, err = os.Stat(path)
-		assert.ErrorIs(t, err, os.ErrNotExist)
+		require.ErrorIs(t, err, os.ErrNotExist)
 	}
 	_, err := backend.SetSessionParent(t.Context(), strings.Repeat("a", 260), "parent")
 	require.NoError(t, err)
@@ -87,7 +87,7 @@ func TestParentEditsDuringSyncAndEmitOnlyOnChange(t *testing.T) {
 		case err := <-editDone:
 			require.NoError(t, err)
 		case <-time.After(10 * time.Second):
-			t.Fatal("parent edit waited for sync")
+			require.FailNow(t, "parent edit waited for sync")
 		}
 		assert.Len(t, emitter.scopes, tc.want)
 		emitter.scopes = nil

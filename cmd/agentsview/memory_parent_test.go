@@ -350,14 +350,15 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 				cmd := &cobra.Command{}
 				cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
 				err := captureLaunchParent(ctx, cmd)
-				if tc.name == "writes" {
+				switch tc.name {
+				case "writes":
 					require.NoError(t, err)
 					assert.Equal(t, 1, annotator.calls)
 					assert.Equal(t, childSessionID, annotator.child)
 					assert.Equal(t, "codex:"+codexLauncherID, annotator.parent)
-				} else if tc.name == "rejected link" {
+				case "rejected link":
 					require.ErrorIs(t, err, tc.err)
-				} else {
+				default:
 					require.NoError(t, err)
 				}
 				assert.Equal(t, 1, annotator.calls)

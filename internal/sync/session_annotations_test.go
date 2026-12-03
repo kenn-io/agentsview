@@ -176,5 +176,4 @@ func TestSessionAnnotationWritesEmitOnlyOnChange(t *testing.T) {
 	_, err = fx.engine.SetSessionLabels(ctx, "not-synced", []string{"ticket=A"})
 	require.NoError(t, err)
 	expectEmits(t, 0, "labeling a session that has not synced")
-
 }

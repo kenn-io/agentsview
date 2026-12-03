@@ -38,14 +38,14 @@ func TestPendingLauncherReplay(t *testing.T) {
 	require.NoError(t, os.Chtimes(edit, oldEdit, oldEdit))
 	require.NoError(t, job.Run(t.Context()))
 	_, err := os.Stat(edit)
-	assert.ErrorIs(t, err, os.ErrNotExist)
+	require.ErrorIs(t, err, os.ErrNotExist)
 	require.NoError(t, savePendingLaunch(dir, "codex:child", "claude:parent"))
 	require.NoError(t, job.Run(t.Context()))
 	link, err := database.GetSessionExternalParent(t.Context(), "codex:child")
 	require.NoError(t, err)
 	assert.Equal(t, "claude:parent", link.ParentSessionID)
 	_, err = os.Stat(service.PendingLauncherPath(dir, "codex:child"))
-	assert.ErrorIs(t, err, os.ErrNotExist)
+	require.ErrorIs(t, err, os.ErrNotExist)
 
 	_, err = database.SetSessionExternalParent(t.Context(), "codex:existing", "claude:chosen")
 	require.NoError(t, err)
@@ -70,7 +70,7 @@ func TestPendingLauncherReplay(t *testing.T) {
 	assert.Equal(t, "claude:chosen", link.ParentSessionID)
 	for _, id := range []string{"codex:existing", "codex:cycle", "codex:expired", "codex:bad"} {
 		_, err := os.Stat(service.PendingLauncherPath(dir, id))
-		assert.ErrorIs(t, err, os.ErrNotExist)
+		require.ErrorIs(t, err, os.ErrNotExist)
 	}
 	_, err = database.GetSessionExternalParent(t.Context(), "codex:expired")
 	assert.ErrorIs(t, err, sql.ErrNoRows)
@@ -88,10 +88,10 @@ func TestPendingLauncherClosedWriter(t *testing.T) {
 	select {
 	case err := <-done:
 		require.NoError(t, err)
-	case <-time.After(time.Second): //nolint:kennlint // deadlinetest: replay must not wait for the closed writer
+	case <-time.After(time.Second):
 		cancel()
 		<-done
-		t.Fatal("replay waited for the closed writer")
+		require.FailNow(t, "replay waited for the closed writer")
 	}
 	cancel()
 	_, err := os.Stat(service.PendingLauncherPath(dir, "codex:child"))
@@ -109,11 +109,11 @@ func TestPendingLauncherPreservesUnknownVersion(t *testing.T) {
 	require.NoError(t, savePendingLaunch(dir, "codex:child", "claude:parent"))
 	path := service.PendingLauncherPath(dir, "codex:child")
 	require.NoError(t, os.WriteFile(path, []byte(`{"version":2,"session_id":"codex:child","parent_session_id":{"id":"claude:parent"}}`), 0o600))
-	assert.ErrorContains(t, launchParentJob(dir, database, nil, nil).Run(t.Context()), "unsupported launcher link version")
+	require.ErrorContains(t, launchParentJob(dir, database, nil, nil).Run(t.Context()), "unsupported launcher link version")
 	_, err := database.GetSessionExternalParent(t.Context(), "codex:child")
-	assert.ErrorIs(t, err, sql.ErrNoRows)
+	require.ErrorIs(t, err, sql.ErrNoRows)
 	_, err = os.Stat(path)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	old := time.Now().Add(-8 * 24 * time.Hour)
 	require.NoError(t, os.Chtimes(path, old, old))
 	require.NoError(t, launchParentJob(dir, database, nil, nil).Run(t.Context()))
