@@ -99,6 +99,12 @@ func (db *DB) SearchRepairPending() bool {
 	return db.BlockingSearchRepairPending() || db.toolSubstringRepairPending.Load()
 }
 
+// SetRepairBatchHookForTest observes RepairMessageFTS after each committed
+// batch, outside the writer lock. Call before starting RepairMessageFTS.
+func (db *DB) SetRepairBatchHookForTest(afterBatch func()) {
+	db.repairBatchHook = afterBatch
+}
+
 // RepairMessageFTS rebuilds deferred search indexes. Writers wait while it holds db.mu.
 func (db *DB) RepairMessageFTS(ctx context.Context) error {
 	pending, err := usageCounterFillPending(db.getReader().QueryRowContext(ctx, usageCounterFillPendingSQL))
@@ -173,6 +179,9 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 		}
 		if done {
 			return nil
+		}
+		if db.repairBatchHook != nil {
+			db.repairBatchHook()
 		}
 	}
 }

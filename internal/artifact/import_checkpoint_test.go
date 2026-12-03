@@ -561,11 +561,22 @@ func TestDecodeImportCheckpointBoundsTopLevelFieldState(t *testing.T) {
 func TestDecodeImportCheckpointRejectsCurrentExtraField(t *testing.T) {
 	t.Parallel()
 
-	data := []byte(`{"v":1,"extra":{"nested-00000":0,"nested-00001":1}}`)
+	valid := fmt.Appendf(nil, `{"v":1,"origin":%q,"seq":7,"sessions":{}}`, contractOrigin)
 	_, err := decodeImportCheckpoint(
-		data, contractOrigin, "cp-0000000007.json",
+		valid, contractOrigin, "cp-0000000007.json",
+	)
+	require.NoError(t, err)
+
+	withExtra := fmt.Appendf(
+		nil,
+		`{"v":1,"extra":{"nested-00000":0,"nested-00001":1},"origin":%q,"seq":7,"sessions":{}}`,
+		contractOrigin,
+	)
+	_, err = decodeImportCheckpoint(
+		withExtra, contractOrigin, "cp-0000000007.json",
 	)
 	require.ErrorIs(t, err, ErrArtifactInvalid)
+	assert.ErrorContains(t, err, "current-version fields are not exact")
 }
 
 func BenchmarkDecodeImportCheckpointRejectsCurrentExtraField(b *testing.B) {
@@ -577,7 +588,7 @@ func BenchmarkDecodeImportCheckpointRejectsCurrentExtraField(b *testing.B) {
 		}
 		fmt.Fprintf(&body, "%q:0", fmt.Sprintf("nested-%05d", i))
 	}
-	body.WriteString(`}}`)
+	fmt.Fprintf(&body, `},"origin":%q,"seq":7,"sessions":{}}`, contractOrigin)
 	data := []byte(body.String())
 
 	b.ReportAllocs()
@@ -587,6 +598,7 @@ func BenchmarkDecodeImportCheckpointRejectsCurrentExtraField(b *testing.B) {
 			data, contractOrigin, "cp-0000000007.json",
 		)
 		require.ErrorIs(b, err, ErrArtifactInvalid)
+		require.ErrorContains(b, err, "current-version fields are not exact")
 	}
 }
 

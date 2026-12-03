@@ -1503,31 +1503,57 @@ func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 	require.NoError(t, reader.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state))
 	require.NotEqual(t, "1:ready", state)
 	require.True(t, database.SearchRepairPending())
-	// Pause after the first committed batch so we can verify writes and reads
-	// succeed mid-repair deterministically without racing on a huge fixture.
-	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `CREATE TRIGGER pause_after_first_tool_batch
-			BEFORE UPDATE ON stats
-			WHEN new.key = 'tool_substring_index_ready' AND old.value != '1:0:0'
-			BEGIN
-				SELECT RAISE(ABORT, 'pause after first batch');
-			END`)
-		return err
-	}))
-	require.ErrorContains(t, database.RepairMessageFTS(ctx), "pause after first batch")
-	require.NoError(t, reader.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state))
-	require.True(t, strings.HasPrefix(state, "1:0:") && state != "1:0:0", "repair must commit a batch, got %q", state)
+	batchCommitted := make(chan struct{})
+	resumeRepair := make(chan struct{})
+	paused := false
+	repairCtx, cancelRepair := context.WithCancel(ctx)
+	database.SetRepairBatchHookForTest(func() {
+		if paused {
+			return
+		}
+		var progress string
+		if err := reader.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&progress); err != nil {
+			return
+		}
+		if !strings.HasPrefix(progress, "1:0:") || progress == "1:0:0" {
+			return
+		}
+		paused = true
+		close(batchCommitted)
+		select {
+		case <-resumeRepair:
+		case <-repairCtx.Done():
+		}
+	})
+	repairDone := make(chan error, 1)
+	go func() { repairDone <- database.RepairMessageFTS(repairCtx) }()
+	defer func() {
+		cancelRepair()
+		<-repairDone
+		database.SetRepairBatchHookForTest(nil)
+	}()
+	select {
+	case <-batchCommitted:
+	case err := <-repairDone:
+		repairDone <- err
+		require.FailNowf(t, "repair exited before committing a batch", "err=%v", err)
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "repair did not commit a batch")
+	}
 	require.NoError(t, writeOneSession(ctx, database))
 	written, err := database.GetSession(ctx, "worker-pass-write")
 	require.NoError(t, err)
 	require.NotNil(t, written)
 	require.True(t, database.SearchRepairPending(), "the session must be readable before repair finishes")
-	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DROP TRIGGER pause_after_first_tool_batch`)
-		return err
-	}))
 	require.NoError(t, database.SetSessionDataVersion(ctx, "saved", db.CurrentDataVersion()))
-	require.NoError(t, database.RepairMessageFTS(ctx))
+	close(resumeRepair)
+	select {
+	case err := <-repairDone:
+		repairDone <- err
+		require.NoError(t, err)
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "search repair did not finish")
+	}
 	assert.False(t, database.SearchRepairPending())
 	filters := []db.ContentSearchFilter{
 		{Pattern: "needle input", Sources: []string{"tool_input"}, IncludeOneShot: true, Limit: 10},
