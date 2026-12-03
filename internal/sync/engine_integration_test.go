@@ -13685,6 +13685,25 @@ func TestIncrementalSync_ClaudeOrdinalDriftRebuildsSession(t *testing.T) {
 	assert.Equal(t, 3, stored.NextOrdinal)
 }
 
+func TestClaudeIncrementalCausePrecedesSubagentTitleChange(t *testing.T) {
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	path := env.writeSession(t, env.claudeDir, filepath.Join("proj", "parent", "subagents", "agent-precedence.jsonl"), testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("first", tsZero),
+		testjsonl.ClaudeAssistantJSON("answer", tsZeroS1),
+	))
+	require.Zero(t, env.engine.SyncAll(t.Context(), nil).Failed)
+	require.NoError(t, env.db.InsertMessages(t.Context(), []db.Message{{SessionID: "agent-precedence", Ordinal: 2, Role: "user", Content: "stray"}}))
+	require.NoError(t, os.WriteFile(strings.TrimSuffix(path, ".jsonl")+".meta.json", []byte(`{"description":"Updated task"}`), 0o644))
+	appendClaudeSplitLines(t, path, testjsonl.ClaudeUserJSON("continued", tsZeroS5))
+	var logs lockedLogBuffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	env.engine.SyncPaths([]string{path})
+	assert.Contains(t, logs.String(), "full parse claude "+path+": stored ordinals drifted")
+	assert.NotContains(t, logs.String(), "full parse claude "+path+": subagent title changed")
+}
+
 func TestClaudeOrdinalDriftKeepsAmbiguousPinnedNote(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
