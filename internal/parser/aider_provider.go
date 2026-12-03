@@ -38,15 +38,10 @@ func newAiderProviderFactory(def AgentDef) ProviderFactory {
 				WithContainerDiscovery(aiderDiscoverContainers),
 				WithStreamingSourceDiscovery(
 					func(ctx context.Context, root string, yield func(multiSessionMatch) error) error {
-						if hasSourcePathExclusion(ctx) {
-							for _, container := range aiderDiscoverContainers(root) {
-								if err := yield(multiSessionMatch{Path: container, Container: container}); err != nil {
-									return err
-								}
-							}
-							return ctx.Err()
-						}
 						return streamAiderContainers(ctx, root, func(container string) error {
+							if sourcePathExcluded(ctx, AgentAider, root, container) {
+								return yield(multiSessionMatch{Path: container, Container: container})
+							}
 							idPath := aiderIdentityForPath(container, identity)
 							if err := streamAiderRunIndexes(ctx, container, idPath, func(idx int, rawID string) error {
 								return yield(multiSessionMatch{
