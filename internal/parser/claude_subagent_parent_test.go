@@ -71,11 +71,13 @@ func TestClaudeSubagentContinuationMetadata(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, earlier, later, title string
+		unknownStart                bool
 	}{
-		{"rename beats later AI title", `{"type":"custom-title","customTitle":"Review"}`, `{"type":"ai-title","aiTitle":"Generated"}`, "Review"},
-		{"later rename clears title", `{"type":"custom-title","customTitle":"Review"}`, "{\"type\":\"system\",\"content\":\"<command-name>/rename</command-name><command-args></command-args>\"}\n{\"type\":\"ai-title\",\"aiTitle\":\"Generated\"}", ""},
-		{"later rename replaces AI title", `{"type":"ai-title","aiTitle":"Generated"}`, `{"type":"custom-title","customTitle":"Review"}`, "Review"},
-		{"latest AI title", `{"type":"ai-title","aiTitle":"Early"}`, `{"type":"ai-title","aiTitle":"Late"}`, "Late"},
+		{"rename beats later AI title", `{"type":"custom-title","customTitle":"Review"}`, `{"type":"ai-title","aiTitle":"Generated"}`, "Review", false},
+		{"later rename clears title", `{"type":"custom-title","customTitle":"Review"}`, "{\"type\":\"system\",\"content\":\"<command-name>/rename</command-name><command-args></command-args>\"}\n{\"type\":\"ai-title\",\"aiTitle\":\"Generated\"}", "", false},
+		{"later rename replaces AI title", `{"type":"ai-title","aiTitle":"Generated"}`, `{"type":"custom-title","customTitle":"Review"}`, "Review", false},
+		{"latest AI title", `{"type":"ai-title","aiTitle":"Early"}`, `{"type":"ai-title","aiTitle":"Late"}`, "Late", false},
+		{"unknown starting folder", `{"type":"ai-title","aiTitle":"Early"}`, `{"type":"ai-title","aiTitle":"Late"}`, "Late", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -89,6 +91,9 @@ func TestClaudeSubagentContinuationMetadata(t *testing.T) {
 				content, err := os.ReadFile(path)
 				require.NoError(t, err)
 				fields, title := `"agentSetting":"reviewer","cwd":"/project/early",`, tc.earlier
+				if tc.unknownStart {
+					fields = `"agentSetting":"reviewer",`
+				}
 				parent, stamp, run := subagentParentOne, "2026-08-05T03:41:00Z", launchedOther
 				if i == 1 {
 					fields, title = `"agentSetting":"later","entrypoint":"cli","sessionKind":"bg","cwd":"/project/late","gitBranch":"feature",`, tc.later
@@ -104,7 +109,13 @@ func TestClaudeSubagentContinuationMetadata(t *testing.T) {
 				assert.Equal(t, "reviewer", result.Session.AgentLabel)
 				assert.Equal(t, "cli", result.Session.Entrypoint)
 				assert.Equal(t, "bg", result.Session.SessionKind)
-				assert.Equal(t, "/project/early", result.Session.Cwd)
+				if tc.unknownStart {
+					assert.Equal(t, "/project/late", result.Session.Cwd)
+					assert.Empty(t, result.Session.StartCwd)
+				} else {
+					assert.Equal(t, "/project/early", result.Session.Cwd)
+					assert.Equal(t, "/project/early", result.Session.StartCwd)
+				}
 				assert.Equal(t, "feature", result.Session.GitBranch)
 				assert.Equal(t, []string{launchedID, launchedOther}, result.Session.LaunchedRuns)
 				assert.Equal(t, path, result.Session.File.Path)

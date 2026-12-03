@@ -4342,3 +4342,21 @@ func TestCodexUsageOnlyRowAfterReasoningKeepsResumeOrdinals(t *testing.T) {
 	assert.Equal(t, 4, cold.toolCallUpdates[0].MessageOrdinal)
 	assert.True(t, cold.toolCallUpdates[0].TargetKnown)
 }
+
+func TestCodexStartCwdFirstOwnerRecord(t *testing.T) {
+	for _, tc := range []struct{ name, first, want string }{
+		{"known", `"cwd":"/private",`, "/private"},
+		{"unknown", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			content := `{"type":"session_meta","payload":{` + tc.first + `"id":"owner"}}` + "\n" +
+				`{"type":"session_meta","payload":{"id":"foreign","cwd":"/foreign"}}` + "\n" +
+				`{"type":"session_meta","payload":{"id":"owner","cwd":"/shared"}}` + "\n" +
+				`{"type":"response_item","payload":{"role":"user","content":[{"type":"input_text","text":"hello"}]}}` + "\n"
+			sess, _ := runCodexParserTest(t, "test.jsonl", content, false)
+			require.NotNil(t, sess)
+			assert.Equal(t, tc.want, sess.StartCwd)
+			assert.Equal(t, "/shared", sess.Cwd)
+		})
+	}
+}

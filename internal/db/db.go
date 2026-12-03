@@ -742,7 +742,8 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // from SKILL.md reads in place; source and session identities are unchanged.)
 // (201: reparse Codex-format sessions to count unmirrored usage records and
 // retain reasoning tokens.)
-const dataVersion = 201
+// (202: record the first starting folder for Claude and Codex.)
+const dataVersion = 202
 
 const archiveOnlyVersionBase = 1 << 20
 
@@ -2123,7 +2124,10 @@ CREATE TABLE IF NOT EXISTS background_migrations (
 );` + projectIdentityRevisionSchemaSQL + projectIdentitySnapshotInvariantSchemaSQL + cursorAccountPollsSchemaSQL + `
 CREATE INDEX IF NOT EXISTS idx_cursor_account_polls_hour ON cursor_account_polls(hour_start);`
 
+const sessionStartCwdMigrationSQL = "ALTER TABLE sessions ADD COLUMN start_cwd TEXT NOT NULL DEFAULT ''"
+
 var exportIdentityColumnMigrations = []schemaColumnMigration{
+	{"sessions", "start_cwd", sessionStartCwdMigrationSQL},
 	{"cursor_usage_events", "account_user_id", "ALTER TABLE cursor_usage_events ADD COLUMN account_user_id TEXT NOT NULL DEFAULT ''"},
 	{"cursor_usage_events", "account_polled_at", "ALTER TABLE cursor_usage_events ADD COLUMN account_polled_at TEXT NOT NULL DEFAULT ''"},
 	{"cursor_usage_events", "conversation_id", "ALTER TABLE cursor_usage_events ADD COLUMN conversation_id TEXT NOT NULL DEFAULT ''"},
@@ -2140,6 +2144,7 @@ var exportIdentityColumnMigrations = []schemaColumnMigration{
 }
 
 var exportIdentityUpgradeTables = map[string]struct{}{
+	"sessions":                           {},
 	"cursor_usage_events":                {},
 	"cursor_account_polls":               {},
 	"archive_metadata":                   {},
@@ -3121,6 +3126,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 		{
 			"sessions", "mid_task_compaction_count",
 			"ALTER TABLE sessions ADD COLUMN mid_task_compaction_count INTEGER NOT NULL DEFAULT 0",
+		},
+		{
+			"sessions", "start_cwd",
+			sessionStartCwdMigrationSQL,
 		},
 		{
 			"sessions", "cwd",

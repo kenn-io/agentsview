@@ -587,6 +587,11 @@ func (e *Engine) parseMaterializedS3Source(
 	}
 	for i := range res.results {
 		res.results[i].Session.File.Path = file.Path
+		// An unscoped object has no proven machine of origin, even though
+		// parsing uses the host's machine as a fallback.
+		if file.Machine == "" {
+			res.results[i].Session.StartCwd = ""
+		}
 	}
 	if collisionPolicyApplies(provider) {
 		e.applyProviderFilePathPolicies(ctx, provider, file.Agent, file.Path, &res, s3SessionIDPrefix(file.Machine))

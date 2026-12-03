@@ -155,6 +155,14 @@ evidence; they do not establish whether a tool helped the task.
 
 ## Claude Code (`claude`)
 
+- **Starting folder:** Claude-format transcript records can carry a top-level
+  `cwd`, as in `internal/parser/testdata/claude/valid_session.jsonl`. The
+  producer format has no public source; the fixture records the shape the
+  parser accepts. AgentsView takes the `cwd` of the first parsed entry in each
+  session or fork. If that entry has no `cwd`, the starting folder is unknown;
+  a later entry does not fill it. `TestClaudeSubagentContinuationMetadata`
+  covers continuation handling.
+
 - **Tool paths (rechecked 2026-11-29):** The
   [hooks reference](https://code.claude.com/docs/en/hooks#pretooluse-input)
   describes `file_path` as an absolute path for Read, Write, and Edit. The
@@ -1011,7 +1019,13 @@ fixtures retain this field; missing identities remain source-local.
   [issue #2248](https://github.com/kenn-io/agentsview/issues/2248); the
   particular file's history remains unverified.
   `TestCodexMisfiledPageUpgradeRetainsTranscriptMetadata` verifies that a
-  proven page correction preserves transcript metadata during upgrade.
+  proven page correction preserves transcript metadata during upgrade. For the
+  starting folder, AgentsView keeps the `cwd` from the first accepted
+  `session_meta`, even when it is empty. The pinned
+  [session metadata schema](https://github.com/openai/codex/blob/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/codex-rs/protocol/src/protocol.rs#L3040-L3055)
+  includes `cwd`. The
+  `internal/parser/testdata/codex/standard_session.jsonl` fixture shows the
+  metadata shape, and `TestCodexStartCwdFirstOwnerRecord` covers selection.
 
 - **Ordinary fork lineage (checked 2026-10-27 at
   `6b9826e3aa83b1a5947db50f4332cb9c65f1b340`):** Current Codex

@@ -53,6 +53,7 @@ var (
 type SessionExportOptions struct {
 	SchemaVersion int
 	Filter        SessionFilter
+	StartFolders  bool
 	Cursor        string
 	// UseCursorFilter resumes with the cursor's embedded filter instead of
 	// requiring Filter to repeat it. CLI callers set this after flag validation.
@@ -80,6 +81,7 @@ type SessionSummaryRow struct {
 	Machine               string                       `json:"-"`
 	Agent                 string                       `json:"agent"`
 	Cwd                   string                       `json:"-"`
+	StartFolder           string                       `json:"start_folder,omitempty"`
 	GitBranch             string                       `json:"-"`
 	StartedAt             *string                      `json:"started_at"`
 	EndedAt               *string                      `json:"ended_at"`
@@ -511,6 +513,19 @@ func (db *DB) exportSessionSummariesTx(
 			PrefixCount:      prefixCount,
 			PrefixDigest:     prefixDigest,
 		})
+	}
+	var ids machineIdentities
+	if opts.StartFolders {
+		if ids, err = loadMachineIdentities(ctx, tx); err != nil {
+			return SessionExportResult{}, err
+		}
+	}
+	local := db.reportingMachine
+	for i := range resultRows {
+		row := &resultRows[i]
+		if !opts.StartFolders || local == "" || ids.origin(row.Machine, archiveID) != local {
+			row.StartFolder = ""
+		}
 	}
 	pricing, err := db.attachSessionExportUsage(ctx, tx, resultRows)
 	if err != nil {
@@ -986,6 +1001,7 @@ SELECT
 	sessions.machine,
 	sessions.agent,
 	sessions.cwd,
+	sessions.start_cwd,
 	sessions.git_branch,
 	sessions.started_at,
 	sessions.ended_at,
@@ -1050,6 +1066,7 @@ func (db *DB) querySessionExportRowsFrom(
 			&row.Machine,
 			&row.Agent,
 			&row.Cwd,
+			&row.StartFolder,
 			&row.GitBranch,
 			&startedAt,
 			&endedAt,

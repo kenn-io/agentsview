@@ -2678,3 +2678,41 @@ func TestSessionExportV7SinglePassFingerprintsMatchAndAvoidRescan(t *testing.T) 
 	})
 	require.ErrorIs(t, err, ErrSessionExportCursorReset)
 }
+
+func TestSessionExportStartFolders(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
+	require.NoError(t, err)
+	for _, s := range []Session{
+		{ID: "a", Machine: "local", Agent: "claude", StartCwd: "/old", Cwd: "/later", StartedAt: Ptr("2026-01-01T00:00:00Z")},
+		{ID: "b", Machine: "local", Agent: "codex", StartCwd: "/b/Desktop", StartedAt: Ptr("2026-01-01T00:00:00Z")},
+		{ID: "foreign", Machine: "other-machine", Agent: "codex", StartCwd: "/foreign", StartedAt: Ptr("2026-01-01T00:00:00Z")},
+	} {
+		insertExportSession(t, d, s)
+	}
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Machine: "local", Agent: "claude", StartCwd: "/a/Desktop", Cwd: "/new", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1}))
+	unknownHost, err := d.ExportSessionSummaries(ctx, SessionExportOptions{StartFolders: true})
+	require.NoError(t, err)
+	for _, row := range unknownHost.Rows {
+		assert.Empty(t, row.StartFolder)
+	}
+	d.SetReportingMachine("this-machine")
+	pages, err := d.ExportAllSessionSummaries(ctx, SessionExportOptions{StartFolders: true, Limit: 1})
+	require.NoError(t, err)
+	rows := map[string]SessionSummaryRow{}
+	for _, page := range pages {
+		for _, row := range page.Rows {
+			rows[row.ID] = row
+		}
+	}
+	assert.Equal(t, "/a/Desktop", rows["a"].StartFolder)
+	assert.Equal(t, "/b/Desktop", rows["b"].StartFolder)
+	assert.Empty(t, rows["foreign"].StartFolder)
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "origin-a"))
+	restored, err := d.ExportSessionSummaries(ctx, SessionExportOptions{StartFolders: true})
+	require.NoError(t, err)
+	for _, row := range restored.Rows {
+		assert.Empty(t, row.StartFolder)
+	}
+}

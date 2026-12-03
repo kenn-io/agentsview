@@ -524,6 +524,7 @@ func (p *claudeProvider) joinClaudeSubagentContinuations(
 		if accepted == 0 {
 			joined.Session.StartedAt = member.result.Session.StartedAt
 			joined.Session.FirstMessage = member.result.Session.FirstMessage
+			joined.Session.StartCwd = member.result.Session.StartCwd
 		}
 		meta := member.result.Session
 		joined.Session.ClaudeSubagentSources = append(joined.Session.ClaudeSubagentSources, member.path)

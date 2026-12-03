@@ -22,6 +22,18 @@ agentsview export sessions --format ndjson
 The command reads your local SQLite archive directly. You do not need a running
 daemon, and the command does not stream source transcript files.
 
+Pass `--start-folders` to include `start_folder` for local Claude Code and Codex
+sessions when their first entry or accepted session metadata records a folder.
+Later working folder changes do not replace it. An absent field means the folder
+is unknown, the session originated elsewhere, the agent is unsupported, or the
+archive has no local installation ID yet. Keep these paths on the computer;
+conversation exports do not include them. Repeat `--start-folders` on each page
+when resuming with a cursor. After a writable sync reparses older sessions from
+their available sources, run `agentsview export sessions --all --start-folders`
+to collect their folders.
+`--active-since` filters by session activity time, which the reparse does not
+change.
+
 ## Output shapes
 
 With `--format json`, the command writes one document:
@@ -262,7 +274,8 @@ filters by activity time and does not catch every correction to older sessions.
 Session summary exports leave out transcript text, first-message text, thinking
 text, tool input, tool output, and raw transcript bytes. They can include
 session metadata such as sanitized project labels, branch names, model names,
-token totals, and cost totals, and they never emit raw working-directory paths.
+token totals, and cost totals. With `--start-folders`, they also include known
+local starting folders.
 Because no message text leaves the archive, this command has no secret masking
 and no `--reveal` flag. Exports that return message text, such as
 [conversation export](conversation-export.md#secrets-are-masked-by-default),
@@ -345,8 +358,9 @@ complete offline artifacts.
 Each cursor embeds the archive `database_id`, filter parameters, ordering,
 watermark, last keyset position, and limit. Version 7 cursors also carry snapshot and prefix digests.
 Combining `--cursor` with any query-affecting flag is an error. You can pair
-`--cursor` only with `--format`, `--json`, `--limit`, and `--wait`. You cannot
-pair it with `--project`, `--exclude-project`, `--machine`, `--git-branch`,
+`--cursor` only with `--format`, `--json`, `--limit`, `--start-folders`, and
+`--wait`. You cannot pair it with `--project`, `--exclude-project`, `--machine`,
+`--git-branch`,
 `--agent`, date filters, `--active-since`, message-count filters,
 `--include-one-shot`, `--include-automated`, `--include-children`, `--outcome`,
 `--health-grade`, `--min-tool-failures`, `--has-secret`, `--schema-version`, or `--all`.
@@ -370,8 +384,9 @@ typed missing-schema error, the command can create `archive_metadata`,
 `project_identity_observations`, and `session_project_identity_snapshots` when
 they are missing. It can also add an explicitly supported column to an existing
 `project_identity_observations`, `session_project_identity_snapshots`, or
-`cursor_usage_events` table. Both happen in one transaction, and then the
-command reopens the archive read-only. It never creates a missing
+`cursor_usage_events` table, or add `sessions.start_cwd` to an existing
+`sessions` table. Both happen in one transaction, and then the command reopens
+the archive read-only. It never creates a missing
 `cursor_usage_events` table. An existing table with any other missing column is
 not eligible. The command does not initialize unrelated tables, run data
 repairs, or reclassify sessions. Any other missing core schema still requires

@@ -65,6 +65,7 @@ type dagEntry struct {
 	uuid       string
 	parentUuid string
 	entryType  string // "user" or "assistant"
+	cwd        string
 	lineIndex  int
 	line       string
 	timestamp  time.Time
@@ -455,6 +456,7 @@ func claudeParseFile(
 			uuid:       uuid,
 			parentUuid: parentUuid,
 			entryType:  strings.Clone(entryType),
+			cwd:        strings.Clone(gjson.GetBytes(lineBytes, "cwd").Str),
 			lineIndex:  lineIndex,
 			line:       line,
 			timestamp:  ts,
@@ -1781,6 +1783,9 @@ func parseLinear(
 		ClaudeLinearParse: &linear,
 	}
 	meta.applyTo(&sess)
+	if len(entries) > 0 {
+		sess.StartCwd = entries[0].cwd
+	}
 	sess.LaunchedRuns = launchedRuns(messages)
 	if err := accumulateMessageTokenUsageContext(ctx, &sess, messages); err != nil {
 		return nil, err
@@ -2014,6 +2019,7 @@ func parseDAG(
 		}
 		meta.applyTo(&sess)
 		sess.LaunchedRuns = launchedRuns(messages)
+		sess.StartCwd = entries[b.indices[0]].cwd
 		if err := accumulateMessageTokenUsageContext(
 			ctx, &sess, messages,
 		); err != nil {
@@ -2381,6 +2387,7 @@ func mergeClaudeAssistantRunContext(
 	ctx context.Context, run []dagEntry,
 ) (dagEntry, error) {
 	base := run[len(run)-1]
+	base.cwd = run[0].cwd
 	var merged []gjson.Result
 	// Once a snapshot in the run has stop_reason="end_turn" the
 	// message has terminated. Any further same-message.id entries
