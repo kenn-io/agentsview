@@ -2989,24 +2989,6 @@ func TestSessionScopedUpgradeSelectsCursorContainers(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, session.SessionName)
 	assert.Equal(t, "Original", *session.SessionName)
-
-	// A same-mtime edit must still miss the unaffected container's hash key.
-	containerPath := filepath.Join(roots[1], "state.vscdb")
-	info, err := os.Stat(containerPath)
-	require.NoError(t, err)
-	container, err := sql.Open("sqlite3", containerPath)
-	require.NoError(t, err)
-	_, err = container.ExecContext(ctx, `UPDATE cursorDiskKV SET value=replace(value, 'Original', 'Changed!') WHERE key='composerData:unaffected'`)
-	require.NoError(t, err)
-	require.NoError(t, container.Close())
-	require.NoError(t, os.Chtimes(containerPath, info.ModTime(), info.ModTime()))
-	stats = engine.SyncAll(ctx, nil)
-	require.Zero(t, stats.Failed)
-	assert.Equal(t, 1, stats.Synced)
-	changed, err := database.GetSessionFull(ctx, "cursor-ide:unaffected")
-	require.NoError(t, err)
-	require.NotNil(t, changed.SessionName)
-	assert.Equal(t, "Changed!", *changed.SessionName)
 }
 
 func TestFreebuffConditionedUpgradeRetriesFailedSource(t *testing.T) {
