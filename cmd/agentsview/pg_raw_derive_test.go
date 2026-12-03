@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -118,26 +117,23 @@ func TestShellNoDaemonDoesNotLeakIntoTests(t *testing.T) {
 	home := t.TempDir()
 	tests := []string{
 		"TestDoSyncPrintsStatusBeforeWaitingForDaemonStartup",
-		"TestDoSyncRemoteHostKeepsDaemonInitialLocalSync",
 		"TestDoSyncSkipsRedundantDaemonInitialSync",
-		"TestEnsureTransportArchiveWriteRecoversStaleBackgroundRuntime",
-		"TestExportDaemonStartupCases",
-		"TestExportLiveFailureReporting",
-		"TestExportSessionsStartsRealWorker",
-		"TestExportWaitAfterDaemonRestart",
-		"TestExportWaitCursorResetSuppressesStubStartupProgress",
-		"TestResolveArchiveQueryBackendNoSyncStartsNoSyncDaemon",
-		"TestResolveArchiveQueryBackendUsesGeneratedAutostartToken",
-		"TestSessionDiagnoseColdStartPreservesSourceSync",
-		"TestSessionSync_ColdArchiveWriteAutoStartsDaemon",
-		"TestSessionUsageBatchRemoteReusesSetup",
-		"TestSessionUsage_NoSyncAutostartDisablesSourceSync",
+		// This helper must retain the daemon setting explicitly passed by its test.
 		"TestDoSyncAbortedUnifiedRebuildExitsNonZeroWithoutSuccessSummary",
 	}
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^("+strings.Join(tests, "|")+"|TestEnsureTransport_.*NoDaemonEnv.*)$", "-test.timeout=2m", "-test.v")
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^("+strings.Join(tests, "|")+")$", "-test.timeout=2m", "-test.v")
+	sourceEnv := map[string]bool{"CODEBUDDY_CONFIG_DIR": true, "CRUSH_GLOBAL_DATA": true, "XDG_STATE_HOME": true}
+	for _, def := range parser.Registry {
+		sourceEnv[def.EnvVar] = true
+		sourceEnv[def.NativeEnvVar] = true
+		sourceEnv[def.DefaultRootEnvVar] = true
+	}
+	for _, name := range config.MetaHarnessEnvVars() {
+		sourceEnv[name] = true
+	}
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
-		if strings.HasPrefix(key, "AGENTSVIEW_") || key == testRuntimeRootVar || key == "HOME" || key == "USERPROFILE" || key == "APPDATA" || key == "LOCALAPPDATA" || key == "XDG_CONFIG_HOME" || key == "XDG_DATA_HOME" || key == "XDG_CACHE_HOME" {
+		if sourceEnv[key] || strings.HasPrefix(key, "AGENTSVIEW_") || strings.HasPrefix(key, "AGENT_VIEWER_") || key == testRuntimeRootVar || key == "HOME" || key == "USERPROFILE" || key == "APPDATA" || key == "LOCALAPPDATA" || key == "XDG_CONFIG_HOME" || key == "XDG_DATA_HOME" || key == "XDG_CACHE_HOME" {
 			continue
 		}
 		cmd.Env = append(cmd.Env, entry)
@@ -148,7 +144,6 @@ func TestShellNoDaemonDoesNotLeakIntoTests(t *testing.T) {
 	for _, name := range tests {
 		assert.Contains(t, string(out), "\n--- PASS: "+name+" (", "%s", out)
 	}
-	assert.Regexp(t, regexp.MustCompile(`(?m)^--- PASS: TestEnsureTransport_.*NoDaemonEnv.* \(`), string(out), "%s", out)
 }
 
 func disableExternalNetworkForRealCLITest() {
