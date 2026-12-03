@@ -166,7 +166,6 @@ func mergeSyncStats(dst *SyncStats, src SyncStats) {
 	dst.preservedRetryFailures += src.preservedRetryFailures
 	dst.deferredPreservedIDs = append(dst.deferredPreservedIDs, src.deferredPreservedIDs...)
 	dst.parserExcludedIDs = append(dst.parserExcludedIDs, src.parserExcludedIDs...)
-	dst.vanishedSources = append(dst.vanishedSources, src.vanishedSources...)
 	dst.sourceMissingArchiveMembers = append(
 		dst.sourceMissingArchiveMembers, src.sourceMissingArchiveMembers...,
 	)
