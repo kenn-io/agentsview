@@ -4,12 +4,18 @@ import type { DbMessage as Message } from "../api/generated/index.js";
  * Compute the most frequently used model across assistant messages.
  * Returns empty string if no model data is present.
  * Tie-break: alphabetically first model wins.
+ * With aliases, messages count toward their model's group, and the result
+ * is the group name.
  */
-export function computeMainModel(messages: Message[]): string {
+export function computeMainModel(
+  messages: Message[],
+  aliases: Record<string, string> = {},
+): string {
   const counts = new Map<string, number>();
   for (const m of messages) {
     if (m.role === "assistant" && m.model && m.model !== "<synthetic>") {
-      counts.set(m.model, (counts.get(m.model) ?? 0) + 1);
+      const model = aliases[m.model] ?? m.model;
+      counts.set(model, (counts.get(model) ?? 0) + 1);
     }
   }
   let best = "";
@@ -28,15 +34,22 @@ export interface ModelEffort {
   reasoningEffort: string;
 }
 
-export function computeMainModelInfo(messages: Message[]): ModelEffort {
-  const model = computeMainModel(messages);
+export function computeMainModelInfo(
+  messages: Message[],
+  aliases: Record<string, string> = {},
+): ModelEffort {
+  const model = computeMainModel(messages, aliases);
   if (!model) {
     return { model: "", reasoningEffort: "" };
   }
 
   const counts = new Map<string, number>();
   for (const message of messages) {
-    if (message.role === "assistant" && message.model === model) {
+    if (
+      message.role === "assistant" &&
+      message.model &&
+      (aliases[message.model] ?? message.model) === model
+    ) {
       const effort = message.reasoning_effort ?? "";
       counts.set(effort, (counts.get(effort) ?? 0) + 1);
     }

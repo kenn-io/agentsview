@@ -684,8 +684,10 @@ costs add up under it. The **Models** total counts those groups.
 
 A session page names models the same way: its header badge, the chip that marks
 a message from another model, and each row of its usage breakdown show the
-group. The archive keeps the reported model name, and session exports,
-`report usage daily`, and MCP still return it.
+group. Only the displayed name changes. The archive, the session messages and
+usage API, session exports, `report usage daily`, MCP, and the Resume command
+keep the reported model name. The session usage API also returns the
+`model_aliases` map, which the page uses to show group names.
 
 A saved filter naming one model variant keeps its one-variant meaning after you
 configure an alias, and the picker reflects that selection on the group row.

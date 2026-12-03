@@ -7,6 +7,7 @@ import {
 import { isAbortError } from "../../api/runtime.js";
 import { m } from "../../i18n/index.js";
 import type { Money } from "../../money.js";
+import { modelAliases } from "../../stores/modelAliases.svelte.js";
 import { sessions } from "../../stores/sessions.svelte.js";
 import { formatCost, formatCount, formatTokenUsage } from "../../utils/format.js";
 import { LatestRead } from "../../utils/latest-read.js";
@@ -260,6 +261,7 @@ export class SessionUsage {
         this.breakdownCount = res.breakdown_count ?? 0;
         this.planUsage = res.plan_usage ?? null;
         this.captureCoverage = res.capture_coverage ?? null;
+        modelAliases.set(res.model_aliases);
         this.loaded = true;
       })
       .catch((e) => {

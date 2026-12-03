@@ -12,8 +12,8 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 )
 
-// aliasSessionModels configures a gateway key and its group, the way an
-// operator maps a Freebuff Desktop model hash to the model it selects.
+// aliasSessionConfig configures two gateway keys and their group, the way an
+// operator maps a gateway's model key to the model it selects.
 func aliasSessionConfig(c *config.Config) {
 	c.ModelAliases = map[string]string{
 		"m-00000000a1": "vendor/group",
@@ -21,7 +21,10 @@ func aliasSessionConfig(c *config.Config) {
 	}
 }
 
-func TestSessionTranscriptShowsModelAliases(t *testing.T) {
+// The transcript API keeps the model a source reported. The CLI and MCP read
+// it over --server, and the Resume command passes it to --model, so a group
+// name there would differ from local reads and could name no real model.
+func TestSessionTranscriptKeepsReportedModels(t *testing.T) {
 	te := setup(t, aliasSessionConfig)
 	te.seedSession(t, "alias-transcript", "alpha", 2,
 		func(s *db.Session) { s.Agent = "claude" })
@@ -41,13 +44,13 @@ func TestSessionTranscriptShowsModelAliases(t *testing.T) {
 	}](t, w)
 
 	require.Len(t, list.Messages, 2)
-	for _, message := range list.Messages {
-		assert.Equal(t, "vendor/group", message.Model,
-			"message %d must name its model group", message.Ordinal)
-	}
+	assert.Equal(t, "m-00000000a1", list.Messages[0].Model)
+	assert.Equal(t, "m-00000000a2", list.Messages[1].Model)
 }
 
-func TestSessionUsageShowsModelAliases(t *testing.T) {
+// Session usage keeps reported model names and sends the alias map, so the
+// web UI can show group names while API callers still see what was recorded.
+func TestSessionUsageSendsModelAliases(t *testing.T) {
 	te := setup(t, aliasSessionConfig)
 	te.seedSession(t, "alias-usage", "alpha", 2,
 		func(s *db.Session) { s.Agent = "claude" })
@@ -70,9 +73,14 @@ func TestSessionUsageShowsModelAliases(t *testing.T) {
 		Breakdown []struct {
 			Model string `json:"model"`
 		} `json:"breakdown"`
+		ModelAliases map[string]string `json:"model_aliases"`
 	}](t, w)
 
-	assert.Equal(t, []string{"vendor/group"}, usage.Models)
+	assert.Equal(t, []string{"m-00000000a1"}, usage.Models)
 	require.Len(t, usage.Breakdown, 1)
-	assert.Equal(t, "vendor/group", usage.Breakdown[0].Model)
+	assert.Equal(t, "m-00000000a1", usage.Breakdown[0].Model)
+	assert.Equal(t, map[string]string{
+		"m-00000000a1": "vendor/group",
+		"m-00000000a2": "vendor/group",
+	}, usage.ModelAliases)
 }

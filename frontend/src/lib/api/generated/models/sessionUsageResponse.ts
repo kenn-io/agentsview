@@ -7,6 +7,7 @@ import type { DbSessionRecordedCost } from "./dbSessionRecordedCost.ts";
 import type { DbSessionUsageTotal } from "./dbSessionUsageTotal.ts";
 import type { MoneyMoney } from "./moneyMoney.ts";
 import type { SessionUsageBreakdownResponse } from "./sessionUsageBreakdownResponse.ts";
+import type { SessionUsageResponseModelAliases } from "./sessionUsageResponseModelAliases.ts";
 
 export interface SessionUsageResponse {
   agent: string;
@@ -20,6 +21,7 @@ export interface SessionUsageResponse {
   has_cost: boolean;
   has_rollup_cost?: boolean;
   has_token_data: boolean;
+  model_aliases?: SessionUsageResponseModelAliases;
   models: string[];
   peak_context_tokens: number;
   plan_usage?: DbPlanUsageView;

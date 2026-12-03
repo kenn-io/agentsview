@@ -4,6 +4,7 @@ import { ApiError, isAbortError, isTransient } from "../api/runtime.js";
 import { clearContentCaches } from "../utils/content-parser.js";
 import { failureMessage } from "../utils/failure.js";
 import { computeMainModelInfo, type ModelEffort } from "../utils/model.js";
+import { modelAliases } from "./modelAliases.svelte.js";
 import { buildReadProgressToken, readProgress } from "./read-progress.svelte.js";
 import { sessions } from "./sessions.svelte.js";
 
@@ -71,6 +72,20 @@ export class MessagesStore {
     this.loading ? this._stableMainModelInfo : computeMainModelInfo(this.messages),
   );
   mainModel: string = $derived(this.mainModelInfo.model);
+  /**
+   * The main model grouped through [model_aliases], for display. Resume uses
+   * mainModel instead, because a group name may not be a model the agent's
+   * CLI accepts.
+   */
+  displayMainModelInfo: ModelEffort = $derived(
+    this.loading
+      ? {
+          model: modelAliases.name(this._stableMainModelInfo.model),
+          reasoningEffort: this._stableMainModelInfo.reasoningEffort,
+        }
+      : computeMainModelInfo(this.messages, modelAliases.map),
+  );
+  displayMainModel: string = $derived(this.displayMainModelInfo.model);
   private abortController: AbortController | null = null;
   private cancelledSessionId: string | null = null;
   // The session id alone cannot tell a stale load's late 404 apart

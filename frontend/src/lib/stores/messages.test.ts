@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
 import { messages } from "./messages.svelte.js";
+import { modelAliases } from "./modelAliases.svelte.js";
 import { readProgress } from "./read-progress.svelte.js";
 import { parseContent } from "../utils/content-parser.js";
 import type { Session } from "../api/types.js";
@@ -712,6 +713,19 @@ describe("MessagesStore", () => {
     await p;
 
     expect(messages.mainModel).toBe("claude-3-opus");
+  });
+
+  it("groups the displayed main model but resumes with the reported one", async () => {
+    modelAliases.set({ "m-00000000a1": "vendor/group" });
+    try {
+      await setupSession("s1", 2, [makeMessage(0), { ...makeMessage(1), model: "m-00000000a1" }]);
+
+      expect(messages.displayMainModel).toBe("vendor/group");
+      expect(messages.mainModel).toBe("m-00000000a1");
+      expect(messages.resumeModelFor("s1")).toBe("m-00000000a1");
+    } finally {
+      modelAliases.set(undefined);
+    }
   });
 
   it("gates resume models through an in-flight, failed, and recovered reload", async () => {

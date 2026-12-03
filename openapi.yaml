@@ -8422,6 +8422,10 @@ components:
           type: boolean
         has_token_data:
           type: boolean
+        model_aliases:
+          additionalProperties:
+            type: string
+          type: object
         models:
           items:
             type: string

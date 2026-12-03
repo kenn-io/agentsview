@@ -122,6 +122,29 @@ describe("computeMainModelInfo", () => {
     ).toEqual({ model: "model", reasoningEffort: "" });
   });
 
+  it("counts gateway keys toward their model group", () => {
+    const aliases = { "m-00000000a1": "vendor/group", "m-00000000a2": "vendor/group" };
+    expect(
+      computeMainModelInfo(
+        [
+          msg("assistant", "m-00000000a1", "high"),
+          msg("assistant", "m-00000000a2", "high"),
+          msg("assistant", "other", "low"),
+        ],
+        aliases,
+      ),
+    ).toEqual({ model: "vendor/group", reasoningEffort: "high" });
+    // Without the map, the single "other" message wins the alphabetical tie
+    // against each one-message key.
+    expect(
+      computeMainModel([
+        msg("assistant", "m-00000000a1"),
+        msg("assistant", "m-00000000a2"),
+        msg("assistant", "other"),
+      ]),
+    ).toBe("m-00000000a1");
+  });
+
   it("formats absent effort as model only", () => {
     expect(formatModelEffort({ model: "model", reasoningEffort: "" })).toBe("model");
     expect(formatModelEffort({ model: "model", reasoningEffort: "high" })).toBe("model high");
