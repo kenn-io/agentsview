@@ -84,16 +84,23 @@ Declare it in `dataVersionScopes` in `internal/db/data_version_scope.go`:
 - List every provider whose stored output changes, including each provider that
   shares the changed parser. A provider left out keeps stale output marked as
   current.
+- To reparse only some sessions, add a SQL condition over stored rows to
+  `dataVersionSessionScopes`. Add a regression test proving sessions outside
+  the condition cannot change.
 - Declare only versions from 131. Released binaries treated earlier versions as
   full rebuilds, and their retry rows cannot be told apart from complete rows.
   `TestValidateDataVersionScopes` enforces these limits.
 
 When a writable open applies a declared upgrade, one transaction stamps
-unaffected sessions with the new version and deletes the affected providers'
-skip and failure cache entries. Rows of affected providers stay at their old
-version, so ordinary sync reparses them and retries failures. Rows already below
-the archive version are retry markers and also stay stale. Sessions whose
-sources are gone keep their old parser version.
+unaffected sessions with the new version. Provider-wide scopes delete their
+providers' skip and failure cache entries. A session condition deletes skip
+entries for sources holding stale sessions and retries failed sources. Skipped
+files with no stored session remain skipped; use a provider-wide scope when a
+parser change can create a session from one.
+Rows already below the archive version are retry markers and also stay stale.
+Matching sessions whose sources are gone keep their old parser version.
+Session conditions apply to local sources; attached archive targets and remote
+mirror imports continue to reparse affected providers in full.
 
 During a scoped upgrade, a full sync refreshes recent affected sources first and
 notifies open views after each committed batch.

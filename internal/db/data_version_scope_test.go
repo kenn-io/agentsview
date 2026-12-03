@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -123,6 +124,13 @@ func TestValidateDataVersionScopes(t *testing.T) {
 	}
 }
 
+func TestAgentDataVersionConditionedScope(t *testing.T) {
+	version := dataVersion
+	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: {parser.AgentCursorIDE}, version - 1: {parser.AgentCursorIDE}}))
+	t.Cleanup(InstallDataVersionSessionScopesForTest(map[int]string{version: "1"}))
+	assert.Equal(t, version, AgentDataVersion(parser.AgentCursorIDE))
+}
+
 func TestAdvanceScopedDataVersion(t *testing.T) {
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{131: {parser.AgentCodebuff}}))
 	for _, rollback := range []bool{false, true} {
@@ -184,6 +192,77 @@ func TestAdvanceScopedDataVersion(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConditionedUpgradeInvalidatesStaleSourceCaches(t *testing.T) {
+	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{131: {parser.AgentCursorIDE, parser.AgentCodebuff}, 132: {parser.AgentCodex}}))
+	t.Cleanup(InstallDataVersionSessionScopesForTest(map[int]string{131: "id IN ('matched', 'file-matched', 'lookalike')"}))
+	ctx := t.Context()
+	d := testDB(t)
+	for id, path := range map[string]string{"matched": "/a/state.vscdb#match", "unmatched": "/b/state.vscdb#other", "lookalike": "/boundary/state.vscdb2/state.vscdb#x"} {
+		insertSession(t, d, id, "example", func(s *Session) { s.Agent = string(parser.AgentCursorIDE); s.FilePath = &path })
+		require.NoError(t, d.SetSessionDataVersion(ctx, id, 130))
+	}
+	for id, path := range map[string]string{"file-matched": "/transcript", "file-unmatched": "/other"} {
+		insertSession(t, d, id, "example", func(s *Session) { s.Agent = string(parser.AgentFreebuff); s.FilePath = &path })
+		require.NoError(t, d.SetSessionDataVersion(ctx, id, 130))
+	}
+	skips := map[string]int64{"/a/state.vscdb?agent=cursor-ide?source_hash=abc&data_version=1": 1, "/b/state.vscdb?agent=cursor-ide?source_hash=def&data_version=1": 1, "/transcript?agent=codebuff": 1, "/other?agent=codebuff": 1, "/codex?agent=codex": 1, "/boundary/state.vscdb?agent=cursor-ide": 1}
+	failures := make(map[string]SourceFailure)
+	for key := range skips {
+		failures[key] = SourceFailure{MTimeNS: 1}
+	}
+	failures["/no-session?agent=codebuff"] = SourceFailure{MTimeNS: 1}
+	require.NoError(t, d.ReplaceSkippedFiles(ctx, skips))
+	require.NoError(t, d.ReplaceSourceFailures(ctx, failures))
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if err := writeUserVersion(ctx, tx, 130); err != nil {
+			return err
+		}
+		return advanceDataVersion(ctx, tx, 132)
+	}))
+	delete(skips, "/a/state.vscdb?agent=cursor-ide?source_hash=abc&data_version=1")
+	delete(skips, "/transcript?agent=codebuff")
+	delete(skips, "/codex?agent=codex")
+	for key := range failures {
+		if strings.Contains(key, "?agent=cursor-ide") || strings.Contains(key, "?agent=codebuff") || strings.Contains(key, "?agent=codex") {
+			delete(failures, key)
+		}
+	}
+	got, err := d.LoadSkippedFiles(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, skips, got)
+	gotFailures, err := d.LoadSourceFailures(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, failures, gotFailures)
+}
+
+func TestAdvanceScopedDataVersionSessionConditions(t *testing.T) {
+	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{131: {parser.AgentClaude}, 132: {parser.AgentCodex}}))
+	t.Cleanup(InstallDataVersionSessionScopesForTest(map[int]string{131: "first_message = 'matched'"}))
+	d := testDB(t)
+	ctx := t.Context()
+	for _, id := range []string{"matched", "unmatched", "codex"} {
+		insertSession(t, d, id, "example", func(s *Session) {
+			s.Agent = "claude"
+			if id == "codex" {
+				s.Agent = "codex"
+			}
+			if id == "matched" {
+				s.FirstMessage = &id
+			}
+		})
+		require.NoError(t, d.SetSessionDataVersion(ctx, id, 130))
+	}
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if err := writeUserVersion(ctx, tx, 130); err != nil {
+			return err
+		}
+		return advanceDataVersion(ctx, tx, 132)
+	}))
+	assert.Equal(t, 130, d.GetSessionDataVersion(ctx, "matched"))
+	assert.Equal(t, 132, d.GetSessionDataVersion(ctx, "unmatched"))
+	assert.Equal(t, 130, d.GetSessionDataVersion(ctx, "codex"))
 }
 
 func TestScopedUpgradePending(t *testing.T) {

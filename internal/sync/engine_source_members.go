@@ -677,7 +677,7 @@ func (e *Engine) claudeRowlessFreshnessCacheKey(
 	filterHash := sha256.Sum256([]byte(strings.Join(prefixes, "\x00")))
 	return providerAgentSkipCacheKey(path, parser.AgentClaude) +
 		sourceHashSkipMarker + contentHash +
-		"&data_version=" + strconv.Itoa(db.AgentDataVersion(parser.AgentClaude)) +
+		"&data_version=" + strconv.Itoa(db.AgentCacheDataVersion(parser.AgentClaude)) +
 		"&cwd_filter=" + hex.EncodeToString(filterHash[:])
 }
 
