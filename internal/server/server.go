@@ -59,6 +59,7 @@ type VersionInfo struct {
 	InsightGenerationAvailable bool   `json:"insight_generation_available"`
 	SessionStatsAvailable      bool   `json:"session_stats_available"`
 	FrictionAvailable          bool   `json:"friction_available"`
+	FrictionCanEnable          bool   `json:"friction_can_enable,omitempty"`
 	// FrictionReadable reports that this store serves the Friction Log
 	// read routes; mirrors without friction tables omit it.
 	FrictionReadable bool `json:"friction_readable,omitempty"`
@@ -77,7 +78,7 @@ type VersionInfo struct {
 // Bump it when a client-visible contract cannot be decoded safely by an older
 // CLI or daemon.
 const (
-	APIVersion = 42
+	APIVersion = 43
 	// SyncPendingAPIVersion reports catch-up in sync status.
 	SyncPendingAPIVersion = 15
 	// UsageWaitAPIVersion supports bounded usage waits and safe refresh retries.

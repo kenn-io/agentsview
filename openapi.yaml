@@ -8608,6 +8608,10 @@ components:
           items:
             type: string
           type: array
+        friction_enabled:
+          enum:
+            - true
+          type: boolean
         require_auth:
           type: boolean
         reset_scan_dirs:
@@ -9308,6 +9312,8 @@ components:
         friction_available:
           type: boolean
         friction_build_allowed:
+          type: boolean
+        friction_can_enable:
           type: boolean
         friction_readable:
           type: boolean

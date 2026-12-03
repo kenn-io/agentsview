@@ -13,6 +13,7 @@ export interface SettingsUpdateRequest {
   background_sync_interval?: string;
   chart_palette?: string;
   disabled_agents?: string[];
+  friction_enabled?: true;
   require_auth?: boolean;
   reset_scan_dirs?: string[];
   scan_dirs?: SettingsUpdateRequestScanDirs;
