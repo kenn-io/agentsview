@@ -1849,62 +1849,16 @@ func (*manyStreamingProvider) Fingerprint(
 	return parser.SourceFingerprint{Hash: "stable"}, nil
 }
 
-func TestStartupVanishedSourceWithDeferredResultReachesLaterPages(t *testing.T) {
-	t.Parallel()
-	database := openTestDB(t)
-	root := t.TempDir()
-	const agent = parser.AgentCodex
-	const deferredIndex = 8
-	sources := make([]parser.SourceRef, reconciliationPageSize+1)
-	for i := range sources {
-		path := filepath.Join(root, fmt.Sprintf("session-%03d.jsonl", i))
-		require.NoError(t, os.WriteFile(path, []byte("session"), 0o600))
-		sources[i] = parser.SourceRef{Provider: agent, Key: path, DisplayPath: path, FingerprintKey: path}
-	}
-	deferredPath := sources[deferredIndex].Key
-	provider := &manyStreamingProvider{
-		Def: parser.AgentDef{Type: agent, FileBased: true},
-		Caps: parser.Capabilities{Source: parser.SourceCapabilities{
-			StreamingDiscovery: parser.CapabilitySupported,
-			WatchSources:       parser.CapabilitySupported,
-		}},
-		sources:    sources,
-		vanishPath: sources[deferredIndex-1].DisplayPath,
-		parseOutcomes: map[string]parser.ParseOutcome{deferredPath: {
-			Results: []parser.ParseResultOutcome{{
-				Result: parser.ParseResult{Session: parser.ParsedSession{
-					ID: "forked-child", Agent: agent, Project: "project", Machine: "local",
-					ParentSessionID: "codex:missing-parent", File: parser.FileInfo{Path: deferredPath},
-				}},
-				DataVersion: parser.DataVersionNeedsRetry,
-			}}, ResultSetComplete: true,
-		}},
-	}
-	engine := NewEngine(t.Context(), database, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local",
-		ProviderFactories: []parser.ProviderFactory{manyStreamingFactory{provider}},
-		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
-			agent: parser.ProviderMigrationProviderAuthoritative,
-		},
-	})
-	t.Cleanup(engine.Close)
-	err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false)
-	require.True(t, provider.vanished.Load())
-	var retry interface{ ReconciliationRetryPaths() []string }
-	require.ErrorAs(t, err, &retry)
-	assert.Equal(t, []string{deferredPath}, retry.ReconciliationRetryPaths())
-	var incomplete *incompleteReconciliationError
-	require.ErrorAs(t, err, &incomplete)
-	assert.Zero(t, incomplete.failures)
-	laterID := strings.TrimSuffix(filepath.Base(sources[len(sources)-1].DisplayPath), ".jsonl")
-	later, getErr := database.GetSession(t.Context(), laterID)
-	require.NoError(t, getErr)
-	require.NotNil(t, later, "cursor must advance beyond the deferred page")
-}
-
 func TestStartupVanishedSourceRetryCompletion(t *testing.T) {
-	for _, secondVanish := range []bool{false, true} {
-		t.Run(fmt.Sprintf("second-vanish-%t", secondVanish), func(t *testing.T) {
+	for _, tc := range []struct {
+		name                          string
+		recoverDeferred, secondVanish bool
+	}{
+		{name: "deferral retained"},
+		{name: "deferral recovered", recoverDeferred: true},
+		{name: "second vanish", secondVanish: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			database := openTestDB(t)
 			root := t.TempDir()
 			const agent = parser.AgentCodex
@@ -1926,9 +1880,10 @@ func TestStartupVanishedSourceRetryCompletion(t *testing.T) {
 					}}, DataVersion: parser.DataVersionNeedsRetry}}, ResultSetComplete: true,
 				}},
 			}
-			if secondVanish {
+			if tc.secondVanish {
 				provider.secondVanishPath = sources[9].Key
-			} else {
+			}
+			if tc.recoverDeferred {
 				provider.recoverDeferredPath = deferredPath
 			}
 			engine := NewEngine(t.Context(), database, EngineConfig{
@@ -1938,18 +1893,27 @@ func TestStartupVanishedSourceRetryCompletion(t *testing.T) {
 			})
 			t.Cleanup(engine.Close)
 			err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false)
-			if secondVanish {
+			require.True(t, provider.vanished.Load())
+			switch {
+			case tc.secondVanish:
 				require.Error(t, err)
 				assert.False(t, engine.LastReconciliationResult().Complete)
-				if retry, ok := errors.AsType[interface {
-					error
-					ReconciliationRetryDeferOnly() bool
-				}](err); ok {
-					assert.False(t, retry.ReconciliationRetryDeferOnly())
-				}
-			} else {
+				var retry interface{ ReconciliationRetryPaths() []string }
+				assert.False(t, errors.As(err, &retry))
+			case tc.recoverDeferred:
 				require.NoError(t, err)
 				assert.True(t, engine.LastReconciliationResult().Complete)
+			default:
+				var retry interface{ ReconciliationRetryPaths() []string }
+				require.ErrorAs(t, err, &retry)
+				assert.Equal(t, []string{deferredPath}, retry.ReconciliationRetryPaths())
+				var incomplete *incompleteReconciliationError
+				require.ErrorAs(t, err, &incomplete)
+				assert.Zero(t, incomplete.failures)
+				laterID := strings.TrimSuffix(filepath.Base(sources[len(sources)-1].DisplayPath), ".jsonl")
+				later, getErr := database.GetSession(t.Context(), laterID)
+				require.NoError(t, getErr)
+				require.NotNil(t, later, "cursor must advance beyond the deferred page")
 			}
 		})
 	}
