@@ -88,7 +88,7 @@ func (m machineIdentities) locality(agent, machine, archiveID, host string) stri
 		return "unknown"
 	}
 	origin := m.origin(machine, archiveID)
-	if strings.EqualFold(origin, host) {
+	if strings.EqualFold(origin, host) || m.local != "" && strings.EqualFold(origin, m.local) {
 		return "local"
 	}
 	if config.ValidateInstallationID(origin) == nil {

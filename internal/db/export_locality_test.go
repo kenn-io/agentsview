@@ -13,18 +13,20 @@ import (
 func TestExportLocality(t *testing.T) {
 	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const foreign = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	const reporting = "cccccccccccccccccccccccccccccccc"
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state(key,value) VALUES ('artifact_local_installation_id',?),('machine_origin:remote',?)`, host, foreign)
 	require.NoError(t, err)
-	d.SetReportingMachine(host)
-	expected := map[string]string{"a": "local", "b": "foreign", "c": "unknown", "d": "unknown", "cloud": "unknown"}
+	d.SetReportingMachine(reporting)
+	expected := map[string]string{"a": "local", "b": "foreign", "c": "unknown", "d": "unknown", "cloud": "unknown", "reporting": "local"}
 	for _, s := range []Session{
 		{ID: "a", Machine: "local", Agent: "claude"},
 		{ID: "b", Machine: "remote", Agent: "claude"},
 		{ID: "c", Machine: "old-host", Agent: "claude"},
 		{ID: "d", Machine: "", Agent: "claude"},
 		{ID: "cloud", Machine: "local", Agent: "codex-cloud"},
+		{ID: "reporting", Machine: reporting, Agent: "claude"},
 	} {
 		insertExportSession(t, d, s)
 		require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: s.ID, Role: "user", Content: "hello", SourceUUID: "message"}}))
@@ -57,7 +59,7 @@ func TestExportLocality(t *testing.T) {
 		with, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Limit: 1, Cursor: with.NextCursor, Locality: true})
 		require.NoError(t, err)
 	}
-	assert.Len(t, seen, 5)
+	assert.Len(t, seen, 6)
 	for id, want := range expected {
 		stream, err := streamSession(t, d, ConversationSessionOptions{SessionID: id, Locality: true})
 		require.NoError(t, err)
@@ -104,7 +106,6 @@ func TestMachineLocality(t *testing.T) {
 
 func TestLocalityPositions(t *testing.T) {
 	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	const other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
@@ -117,11 +118,13 @@ func TestLocalityPositions(t *testing.T) {
 	require.NoError(t, err)
 	with, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Locality: true, Limit: 1})
 	require.NoError(t, err)
-	assert.Equal(t, plain.NextCursor, with.NextCursor)
-	d.SetReportingMachine(other)
-	next, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Locality: true, Cursor: plain.NextCursor})
+	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Locality: true, Cursor: plain.NextCursor})
+	require.ErrorIs(t, err, ErrSessionExportCursorReset)
+	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: with.NextCursor})
+	require.ErrorIs(t, err, ErrSessionExportCursorReset)
+	next, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Locality: true, Cursor: with.NextCursor})
 	require.NoError(t, err)
-	assert.Equal(t, "foreign", next.Rows[0].Locality)
+	assert.Equal(t, "local", next.Rows[0].Locality)
 }
 
 func TestLocalityConversationCursorBinding(t *testing.T) {
@@ -241,6 +244,8 @@ func TestLocalityRemoteOriginRepublished(t *testing.T) {
 	assert.Equal(t, "unknown", first.Changes[0].Locality)
 	require.NoError(t, d.RecordRemoteMachineOrigin(ctx, "remote", remote))
 	next, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Checkpoint: first.Checkpoint})
+	require.ErrorIs(t, err, ErrConversationReconciliationRequired)
+	next, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true})
 	require.NoError(t, err)
 	require.NotEmpty(t, next.Changes)
 	for _, change := range next.Changes {
@@ -272,7 +277,7 @@ func TestLocalityCheckpointReportingChange(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, fresh.Changes)
 	for _, change := range fresh.Changes {
-		assert.Equal(t, map[string]string{"a": "foreign", "b": "local"}[change.SessionID], change.Locality)
+		assert.Equal(t, map[string]string{"a": "local", "b": "local"}[change.SessionID], change.Locality)
 	}
 	d.SetReportingMachine(a)
 	_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Checkpoint: fresh.Checkpoint})

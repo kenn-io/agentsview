@@ -141,6 +141,7 @@ type SessionExportWorktree struct {
 }
 
 type sessionExportCursorPayload struct {
+	Locality         bool                       `json:"locality,omitempty"`
 	SchemaVersion    int                        `json:"schema_version,omitzero"`
 	DatabaseID       string                     `json:"database_id"`
 	Filters          sessionExportCursorFilters `json:"filters"`
@@ -334,6 +335,9 @@ func (db *DB) exportSessionSummariesTx(
 		if err != nil {
 			return SessionExportResult{}, err
 		}
+		if cursor.Locality != opts.Locality {
+			return SessionExportResult{}, ErrSessionExportCursorReset
+		}
 		switch cursor.Order {
 		case sessionExportOrder:
 			opts.SchemaVersion = export.SessionSummarySchemaVersion
@@ -500,6 +504,7 @@ func (db *DB) exportSessionSummariesTx(
 			cursorVersion = opts.SchemaVersion
 		}
 		next = db.encodeSessionExportCursor(sessionExportCursorPayload{
+			Locality:         opts.Locality,
 			SchemaVersion:    cursorVersion,
 			DatabaseID:       databaseID,
 			Filters:          filters,
