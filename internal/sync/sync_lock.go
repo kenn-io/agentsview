@@ -18,9 +18,8 @@ type engineSyncLock struct {
 }
 
 type syncLockWaiter struct {
-	turn      chan struct{}
-	live      bool
-	suspended bool
+	turn chan struct{}
+	live bool
 }
 
 func (l *engineSyncLock) Lock() { l.lock(false) }
@@ -162,7 +161,7 @@ func (l *engineSyncLock) yieldLive(beforeRelease func()) bool {
 	turn := make(chan struct{})
 	l.queue = append(l.queue, syncLockWaiter{})
 	copy(l.queue[boundary+1:], l.queue[boundary:])
-	l.queue[boundary] = syncLockWaiter{turn: turn, suspended: true}
+	l.queue[boundary] = syncLockWaiter{turn: turn}
 	next := l.queue[0]
 	l.queue[0] = syncLockWaiter{}
 	l.queue = l.queue[1:]

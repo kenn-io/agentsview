@@ -80,7 +80,7 @@ func TestWatcherDispatchesDuringNestedPass(t *testing.T) {
 	engine.workerCountOverride = 2
 	t.Cleanup(engine.Close)
 	backend := newFakeWatchBackend()
-	w, err := newWatcherWithBackend(0, 0, func(ctx context.Context, batch WatchBatch) error {
+	w, err := newLiveWatcherWithBackend(0, 0, func(ctx context.Context, batch WatchBatch) error {
 		_, err := engine.SyncWatchBatchThenRun(ctx, batch, nil, nil)
 		return err
 	}, backend, 32, 4096)
@@ -131,7 +131,7 @@ func TestWatcherFlushWaitsForAllLiveCallbacks(t *testing.T) {
 		for path, ch := range releases {
 			unblock[path] = sync.OnceFunc(func() { close(ch) })
 		}
-		w, err := newWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+		w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
 			path := batch.Paths[0]
 			started <- path
 			<-releases[path]
