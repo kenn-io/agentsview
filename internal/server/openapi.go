@@ -28,6 +28,7 @@ func OpenAPISpec(version VersionInfo, opts ...Option) *huma.OpenAPI {
 	configureHuma()
 	s.api = humago.New(s.mux, s.humaConfig())
 	s.registerTypedAPIRoutes()
+	s.declareCollectionWarningHeader()
 	return s.api.OpenAPI()
 }
 

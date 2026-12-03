@@ -19,7 +19,30 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
+	"go.kenn.io/kit/daemon"
 )
+
+func exportCollectionOff(ctx context.Context, cfg config.Config) bool {
+	records, _ := runtimeStore(cfg.DataDir).List()
+	writable := false
+	for _, record := range records {
+		if (record.Service != "" && record.Service != daemonService) || !daemon.RuntimeProcessAlive(record) || runtimeRecordIdentityState(record) == processCreateTimeMismatch {
+			continue
+		}
+		rt := daemonRuntimeFromRecord(record)
+		if !rt.ReadOnly {
+			writable = true
+			if rt.API <= daemonAPIVersion && rt.collectionOff() {
+				return true
+			}
+		}
+	}
+	if writable {
+		return false
+	}
+	rt := findStartupStateFallback(ctx, cfg.DataDir, cfg.AuthToken)
+	return rt != nil && rt.API <= daemonAPIVersion && rt.collectionOff()
+}
 
 func newSessionExportCommand() *cobra.Command {
 	var reveal bool
@@ -55,13 +78,8 @@ func newSessionExportCommand() *cobra.Command {
 			if cfg.ArchiveContent.UsageOnly() {
 				return errors.New("session export is unavailable with archive_content=usage")
 			}
-			records, _ := writableDaemonRecordsFromStore(runtimeStore(cfg.DataDir))
-			for _, record := range records {
-				rt := daemonRuntimeFromRecord(record)
-				if rt.API <= daemonAPIVersion && rt.collectionOff() {
-					fmt.Fprintln(cmd.ErrOrStderr(), apiclient.FormatArchiveWarning(apiclient.NotCollectingWarning))
-					break
-				}
+			if exportCollectionOff(cmd.Context(), cfg) {
+				fmt.Fprintln(cmd.ErrOrStderr(), apiclient.FormatArchiveWarning(apiclient.NotCollectingWarning))
 			}
 			d, err := openReadOnlyDBAllowScoped(cmd.Context(), cfg)
 			if err != nil {

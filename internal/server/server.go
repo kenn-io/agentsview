@@ -860,6 +860,7 @@ func (s *Server) routes() {
 	configureHuma()
 	s.api = humago.New(s.mux, s.humaConfig())
 	s.registerTypedAPIRoutes()
+	s.declareCollectionWarningHeader()
 	s.registerMemoryRefreshRoute()
 	s.registerTelemetryCaptureRoute()
 
@@ -877,6 +878,20 @@ func (s *Server) routes() {
 	// SPA fallback: serve embedded frontend
 	// Do not use timeout handler for static assets to avoid buffering.
 	s.handleHTTP(&huma.Operation{Method: http.MethodGet, Path: "/", Hidden: true}, s.handleSPA)
+}
+
+func (s *Server) declareCollectionWarningHeader() {
+	for path, item := range s.api.OpenAPI().Paths {
+		if item.Get == nil || !archiveSessionRead(&http.Request{Method: http.MethodGet, URL: &url.URL{Path: path}}) {
+			continue
+		}
+		for _, response := range item.Get.Responses {
+			if response.Headers == nil {
+				response.Headers = make(map[string]*huma.Param)
+			}
+			response.Headers[apiclient.NotCollectingHeader] = &huma.Param{Description: "Local session collection is off", Schema: &huma.Schema{Type: "string"}}
+		}
+	}
 }
 
 func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
@@ -1064,7 +1079,7 @@ func archiveFreshnessExempt(r *http.Request) bool {
 }
 
 func archiveSessionRead(r *http.Request) bool {
-	return r.Method == http.MethodGet && (r.URL.Path == "/api/v1/recent-edits" || r.URL.Path == "/api/v1/session-ids/resolve" || r.URL.Path == "/api/v1/sessions" || strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") || r.URL.Path == "/api/v1/search" || strings.HasPrefix(r.URL.Path, "/api/v1/search/"))
+	return r.Method == http.MethodGet && (r.URL.Path == "/api/v1/recent-edits" || r.URL.Path == "/api/v1/session-ids/resolve" || r.URL.Path == "/api/v1/session-stats" || r.URL.Path == "/api/v1/sessions" || strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") || r.URL.Path == "/api/v1/search" || strings.HasPrefix(r.URL.Path, "/api/v1/search/"))
 }
 
 // CollectionOff reports whether a writable local archive has no collector.

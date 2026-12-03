@@ -1002,6 +1002,27 @@ func TestSessionExportIgnoresNewerDaemonAPI(t *testing.T) {
 	assert.NotContains(t, stderr.String(), apiclient.NotCollectingWarning)
 }
 
+func TestReviewExportCollectionOffStartupFallback(t *testing.T) {
+	_, dataDir := isolateServeTestHome(t)
+	source := filepath.Join(t.TempDir(), "session.jsonl")
+	require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
+	seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
+	host, port := testPingServer(t)
+	createTime, ok := processCreateTimeMillis(os.Getpid())
+	require.True(t, ok)
+	writeStartupFallbackFixture(t, dataDir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
+	state := readStartupState(dataDir)
+	require.NotNil(t, state)
+	state.NoSync, state.NoSyncKnown = true, true
+	data, err := json.Marshal(state)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(startupStatePath(dataDir), data, 0o600))
+	var stdout, stderr bytes.Buffer
+	require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr))
+	assert.Contains(t, stdout.String(), "example")
+	assert.Contains(t, stderr.String(), apiclient.NotCollectingWarning)
+}
+
 func TestSessionExportUsesRuntimeWithoutNetworkProbe(t *testing.T) {
 	_, dataDir := isolateServeTestHome(t)
 	source := filepath.Join(t.TempDir(), "session.jsonl")

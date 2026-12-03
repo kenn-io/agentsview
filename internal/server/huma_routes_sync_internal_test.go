@@ -3041,17 +3041,13 @@ func TestCollectionOffStatusAndHeaders(t *testing.T) {
 	for _, off := range []bool{false, true} {
 		f := newSyncRouteFixture(t, func(c *syncRouteFixtureConfig) { c.noSync = off })
 		dbtest.SeedSessionWithMessages(t, f.db, "codex:example", "project", []db.Message{dbtest.UserMsg("codex:example", 0, "hello")}, dbtest.WithMessageCounts(1, 1))
-		for _, path := range []string{"/api/v1/sessions", "/api/v1/sessions/missing", "/api/v1/search/content?q=example", "/api/v1/recent-edits", "/api/v1/session-ids/resolve?partial=example", "/api/v1/session-ids/resolve?partial=missing"} {
+		for _, path := range []string{"/api/v1/sessions", "/api/v1/sessions/missing", "/api/v1/session-stats", "/api/v1/search/content?q=example", "/api/v1/recent-edits", "/api/v1/session-ids/resolve?partial=example", "/api/v1/session-ids/resolve?partial=missing"} {
 			w := serveJSON(t, f.handler, http.MethodGet, path, nil)
 			if off {
 				assert.Equal(t, "true", w.Header().Get(apiclient.NotCollectingHeader))
 			} else {
 				assert.Empty(t, w.Header().Get(apiclient.NotCollectingHeader))
 			}
-		}
-		for _, request := range []struct{ method, path string }{{http.MethodPost, "/api/v1/sync"}, {http.MethodGet, "/api/v1/settings"}, {http.MethodGet, "/api/v1/codex-cloud/status"}, {http.MethodPost, "/api/v1/sessions/sync"}} {
-			w := serveJSON(t, f.handler, request.method, request.path, nil)
-			assert.Empty(t, w.Header().Get(apiclient.NotCollectingHeader))
 		}
 		checkStatus := func() {
 			w := serveJSON(t, f.handler, http.MethodGet, "/api/v1/sync/status", nil)
@@ -3062,12 +3058,28 @@ func TestCollectionOffStatusAndHeaders(t *testing.T) {
 			assert.Equal(t, off, status["collection_off"])
 		}
 		checkStatus()
+		for _, request := range []struct{ method, path string }{{http.MethodPost, "/api/v1/sync"}, {http.MethodGet, "/api/v1/settings"}, {http.MethodGet, "/api/v1/codex-cloud/status"}, {http.MethodPost, "/api/v1/sessions/sync"}} {
+			w := serveJSON(t, f.handler, request.method, request.path, nil)
+			assert.Empty(t, w.Header().Get(apiclient.NotCollectingHeader))
+		}
 		if off {
 			_, err := f.srv.syncEngineForRequest(t.Context())
 			require.NoError(t, err)
 			assert.Nil(t, f.srv.engine)
 			require.NotNil(t, f.srv.onDemandEngine)
 			checkStatus()
+		}
+	}
+}
+
+func TestCollectionOffOpenAPIHeaders(t *testing.T) {
+	spec := OpenAPISpec(VersionInfo{})
+	for _, path := range []string{"/api/v1/sessions", "/api/v1/sessions/{id}", "/api/v1/session-stats", "/api/v1/search/content", "/api/v1/recent-edits", "/api/v1/session-ids/resolve"} {
+		item := spec.Paths[path]
+		require.NotNil(t, item, path)
+		require.NotNil(t, item.Get, path)
+		for _, response := range item.Get.Responses {
+			assert.Contains(t, response.Headers, apiclient.NotCollectingHeader, path)
 		}
 	}
 }
