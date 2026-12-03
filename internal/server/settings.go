@@ -55,6 +55,7 @@ type terminalResponse struct {
 // settingsUpdateRequest is the JSON body for PUT /api/v1/settings.
 // All fields are optional; only non-nil fields are applied.
 type settingsUpdateRequest struct {
+	FrictionEnabled  *bool             `json:"friction_enabled,omitempty" enum:"true"`
 	Terminal         *terminalResponse `json:"terminal,omitempty"`
 	AuthToken        *string           `json:"auth_token,omitempty"`
 	RequireAuth      *bool             `json:"require_auth,omitempty"`
