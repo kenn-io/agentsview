@@ -39,7 +39,7 @@ func hostedRuntimeConfig(t *testing.T) (config.Config, *sql.DB) {
 	suffix := hex.EncodeToString(nonce)
 	schema := "runtime_test_" + suffix
 	role := schema + "_role"
-	admin, err := postgres.Open(dsn, schema, false)
+	admin, err := postgres.Open(t.Context(), dsn, schema, false)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		_, err := admin.ExecContext(context.Background(), `DROP SCHEMA "`+schema+`" CASCADE;DROP ROLE "`+role+`"`)
@@ -63,18 +63,18 @@ func TestHostedRuntimePreparationOffRetainsPublicReads(t *testing.T) {
 	cfg, _ := hostedRuntimeConfig(t)
 	// An occupied custody path makes any eager repository open fail decisively.
 	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, pgRawSyncDataDirectory), []byte("occupied"), 0600))
-	startup, err := prepareReplicaServeImpl(pgReplica{}, cfg, "", nil)
+	startup, err := prepareReplicaServeImpl(t.Context(), pgReplica{}, cfg, "", nil, false)
 	require.NoError(t, err)
-	require.Nil(t, startup.startWorker)
+	require.NotNil(t, startup.startWorker)
 	startup.cleanup()
 	startup.cleanup()
-	store, closeStore, err := openPGReadStore(cfg, cfg.PG)
+	store, closeStore, err := openPGReadStore(t.Context(), cfg, cfg.PG)
 	require.NoError(t, err)
 	defer closeStore()
 	_, ok := store.(*postgres.HostedStore)
 	require.True(t, ok)
 	cfg.PG.RawTenant = ""
-	_, err = prepareReplicaServeImpl(pgReplica{}, cfg, "", nil)
+	_, err = prepareReplicaServeImpl(t.Context(), pgReplica{}, cfg, "", nil, false)
 	require.ErrorContains(t, err, "raw_tenant")
 }
 
@@ -90,7 +90,7 @@ func TestHostedRuntimeHealthRequiresStatusToken(t *testing.T) {
 	require.NoError(t, err)
 	uploadToken, err := auth.IssueToken(t.Context(), device.Identity.DeviceID, device.Credential, rawsync.ScopeUpload)
 	require.NoError(t, err)
-	startup, err := prepareReplicaServeImpl(pgReplica{}, cfg, "", nil)
+	startup, err := prepareReplicaServeImpl(t.Context(), pgReplica{}, cfg, "", nil, false)
 	require.NoError(t, err)
 	t.Cleanup(startup.cleanup)
 
@@ -135,7 +135,7 @@ func TestHostedRuntimePreparationSandboxAndIdle(t *testing.T) {
 		t.Fatal("mandatory sandbox unavailable")
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, pgRawSyncDataDirectory), []byte("occupied"), 0600))
-	startup, err := prepareReplicaServeImpl(pgReplica{}, cfg, "", nil)
+	startup, err := prepareReplicaServeImpl(t.Context(), pgReplica{}, cfg, "", nil, false)
 	if !supported {
 		require.ErrorIs(t, err, rawderive.ErrSandboxUnavailable)
 		return
@@ -163,10 +163,10 @@ func TestHostedRuntimeDerivesAcceptedSource(t *testing.T) {
 	cfg, _ := hostedRuntimeConfig(t)
 	cfg.PG.RawDerivation = true
 	cfg.PG.RawPollSeconds = 1
-	startup, err := prepareReplicaServeImpl(pgReplica{}, cfg, "", nil)
+	startup, err := prepareReplicaServeImpl(t.Context(), pgReplica{}, cfg, "", nil, false)
 	require.NoError(t, err)
 	defer startup.cleanup()
-	database, err := postgres.OpenHosted(cfg.PG.URL, cfg.PG.Schema, cfg.PG.RawTenant, false)
+	database, err := postgres.OpenHosted(t.Context(), cfg.PG.URL, cfg.PG.Schema, cfg.PG.RawTenant, false)
 	require.NoError(t, err)
 	defer database.Close()
 	authStore, err := postgres.NewTenantRawDeviceAuthStore(database, cfg.PG.RawTenant)
@@ -231,7 +231,7 @@ func TestHostedRuntimeDerivesAcceptedSource(t *testing.T) {
 		err := database.QueryRow(`SELECT state FROM raw_ingest_jobs`).Scan(&state)
 		return err == nil && state == "complete"
 	}, 20*time.Second, 50*time.Millisecond)
-	store, err := postgres.NewHostedStore(cfg.PG.URL, cfg.PG.Schema, cfg.PG.RawTenant, false)
+	store, err := postgres.NewHostedStore(t.Context(), cfg.PG.URL, cfg.PG.Schema, cfg.PG.RawTenant, false)
 	require.NoError(t, err)
 	defer store.Close()
 	messages, err := store.GetMessages(t.Context(), "runtime-session", 0, 10, true)
@@ -246,7 +246,7 @@ func TestHostedRuntimeRejectsMissingPublicationPrivilegesBeforeReadiness(t *test
 	endpoint, err := url.Parse(cfg.PG.URL)
 	require.NoError(t, err)
 	role := endpoint.User.Username()
-	control, err := prepareReplicaServeImpl(pgReplica{}, cfg, "", nil)
+	control, err := prepareReplicaServeImpl(t.Context(), pgReplica{}, cfg, "", nil, false)
 	require.NoError(t, err)
 	control.cleanup()
 	cfg.PG.RawDerivation = true
@@ -261,7 +261,7 @@ func TestHostedRuntimeRejectsMissingPublicationPrivilegesBeforeReadiness(t *test
 				_, err := admin.Exec(`GRANT ` + tc.privilege + ` ON ` + tc.kind + ` "` + tc.object + `" TO "` + role + `"`)
 				require.NoError(t, err)
 			}()
-			startup, err := prepareReplicaServeImpl(pgReplica{}, cfg, "", nil)
+			startup, err := prepareReplicaServeImpl(t.Context(), pgReplica{}, cfg, "", nil, false)
 			if err == nil {
 				startup.cleanup()
 			}
