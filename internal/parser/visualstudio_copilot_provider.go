@@ -69,6 +69,7 @@ type (
 		err      error
 	}
 )
+
 type vsCopilotExclusionCache struct {
 	mu      sync.Mutex
 	results map[vsCopilotExclusionKey]vsCopilotExclusionResult
