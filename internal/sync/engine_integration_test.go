@@ -14790,9 +14790,6 @@ func TestIncrementalSync_ClaudeRefreshFullParseCause(t *testing.T) {
 		testjsonl.ClaudeAssistantJSON("hello", tsEarlyS1),
 	))
 	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-	content, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(string(content), "hello", "other", 1)), 0o644))
 	var logs lockedLogBuffer
 	previous := log.Writer()
 	log.SetOutput(&logs)
