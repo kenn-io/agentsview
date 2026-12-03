@@ -1682,7 +1682,7 @@ func TestPGUsageCacheKeepsAccountFactsAfterIdentityWrite(t *testing.T) {
 	require.Equal(t, want, got)
 }
 
-func TestPGUsageAccountsAndRevisionTrackCommittedChanges(t *testing.T) {
+func TestPGUsageAccountsStreamConversationsAndTrackCommittedChanges(t *testing.T) {
 	t.Parallel()
 	_, syncer, store, _ := keptUsageFixture(t)
 	ctx := t.Context()
