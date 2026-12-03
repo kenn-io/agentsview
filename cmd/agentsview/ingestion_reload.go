@@ -15,7 +15,6 @@ import (
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/lockctx"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 )
@@ -42,19 +41,13 @@ var errIngestionStopped = errors.New("daemon ingestion is shutting down")
 // settings to all of them without restarting the daemon.
 type daemonIngestion struct {
 	ctx         context.Context
-	applyCtx    context.Context
-	stopApply   context.CancelFunc
 	engine      *agentsync.Engine
 	database    *db.DB
 	idleTracker *server.IdleTracker
 	// load rebuilds the configuration the same way daemon startup and the
 	// sync workers do: defaults, config file, environment, then serve flags.
 	load func() (config.Config, error)
-	// onWatchersStarted lets lifecycle tests drive a new poller before adoption.
-	onWatchersStarted func(*ingestionWatchers)
-
-	cfg      atomic.Pointer[config.Config]
-	accepted atomic.Pointer[config.Config]
+	cfg  atomic.Pointer[config.Config]
 	// syncInterval is shared by every watcher generation, so a shorter
 	// interval requested by the server survives provider reloads. While
 	// nothing holds it, the watcher syncs at the background interval.
@@ -65,16 +58,14 @@ type daemonIngestion struct {
 	// one runs it when the pause ends.
 	scheduled func(context.Context)
 
-	// applyMu serializes applications of accepted settings.
-	applyMu       sync.Mutex
-	drainFailures int
+	// applyMu serializes applications of saved settings.
+	applyMu sync.Mutex
 	// mu guards the fields below.
 	mu           sync.Mutex
 	watchers     *ingestionWatchers
 	dispatchOpen bool
 	live         *liveActivity
 	stopped      bool
-	applyRunning bool
 	applying     sync.WaitGroup
 	// paused holds watcher dispatch and polling after client inactivity. The
 	// watcher stays attached and keeps collecting changed paths.
@@ -125,11 +116,8 @@ func newDaemonIngestion(
 	idleTracker *server.IdleTracker,
 	load func() (config.Config, error),
 ) *daemonIngestion {
-	applyCtx, stopApply := context.WithCancel(ctx)
 	d := &daemonIngestion{
 		ctx:         ctx,
-		applyCtx:    applyCtx,
-		stopApply:   stopApply,
 		engine:      engine,
 		database:    database,
 		idleTracker: idleTracker,
@@ -137,7 +125,6 @@ func newDaemonIngestion(
 		readHold:    readLiveHold,
 	}
 	d.cfg.Store(&cfg)
-	d.accepted.Store(&cfg)
 	d.watchers = d.startWatchers(cfg)
 	return d
 }
@@ -531,42 +518,8 @@ func (d *daemonIngestion) ReloadProviders(context.Context) (config.Config, error
 	if d.stopped {
 		return config.Config{}, errIngestionStopped
 	}
-	d.accepted.Store(&cfg)
-	if !d.applyRunning {
-		d.applyRunning = true
-		d.applying.Go(d.applyAccepted)
-	}
+	d.applying.Go(d.applySaved)
 	return cfg, nil
-}
-
-func (d *daemonIngestion) applyAccepted() {
-	for {
-		if err := lockctx.Lock(d.applyCtx, &d.applyMu); err != nil {
-			return
-		}
-		cfg := d.accepted.Load()
-		err := d.applySaved(d.applyCtx, *cfg)
-		d.applyMu.Unlock()
-		if d.applyCtx.Err() != nil {
-			return
-		}
-		if err == nil {
-			d.mu.Lock()
-			if d.accepted.Load() == cfg {
-				d.applyRunning = false
-				d.mu.Unlock()
-				return
-			}
-			d.mu.Unlock()
-			continue
-		}
-		log.Printf("apply session provider settings: %v", err)
-		select {
-		case <-d.applyCtx.Done():
-			return
-		case <-time.After(time.Second):
-		}
-	}
 }
 
 // Stop waits for in-flight reloads, then stops watchers, polling, and live
@@ -574,7 +527,6 @@ func (d *daemonIngestion) applyAccepted() {
 func (d *daemonIngestion) Stop() {
 	d.mu.Lock()
 	d.stopped = true
-	d.stopApply()
 	d.releaseReadHoldLocked()
 	d.mu.Unlock()
 	d.applying.Wait()
@@ -592,16 +544,24 @@ func (d *daemonIngestion) Stop() {
 
 // applySaved switches the engine, watchers, and polling to the saved
 // configuration.
-func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) error {
-	if err := d.ctx.Err(); err != nil {
-		return err
+func (d *daemonIngestion) applySaved() {
+	d.applyMu.Lock()
+	defer d.applyMu.Unlock()
+	if d.ctx.Err() != nil {
+		return
 	}
+	next, err := d.load()
+	if err != nil {
+		log.Printf("reload session provider settings: %v", err)
+		return
+	}
+	ctx := d.ctx
 	prev := d.Config()
 	sourcesChanged := !reflect.DeepEqual(engineSourceConfig(prev), engineSourceConfig(next))
 	intervalsChanged := prev.SyncInterval != next.SyncInterval || prev.BackgroundSyncInterval != next.BackgroundSyncInterval
 	if !sourcesChanged && !intervalsChanged {
 		d.cfg.Store(&next)
-		return nil
+		return
 	}
 	// Register the replacement watcher before the engine switches, so once
 	// the engine reports a new root, every later change under it is seen.
@@ -617,32 +577,18 @@ func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) er
 	var watchers *ingestionWatchers
 	if active {
 		watchers = d.startWatchers(next)
-		if d.onWatchersStarted != nil {
-			d.onWatchersStarted(watchers)
-		}
 	}
-	abandonedDrain := false
 	if sourcesChanged {
 		d.mu.Lock()
 		old := d.watchers
 		flushOld := old != nil && d.dispatchOpen && !d.paused
 		d.mu.Unlock()
 		if flushOld {
-			var err error
-			if abandonedDrain, err = d.drainBeforeSwitch(ctx, old); err != nil {
-				if watchers != nil {
-					d.applying.Go(watchers.stop)
-				}
-				return err
+			if err := old.flushRetry(ctx); err != nil {
+				log.Printf("syncing changes held before provider settings changed: %v", err)
 			}
 		}
-		if err := d.engine.ReconfigureSources(ctx, engineSourceConfig(next)); err != nil {
-			if watchers != nil {
-				d.applying.Go(watchers.stop)
-			}
-			return err
-		}
-		d.drainFailures = 0
+		d.engine.ReconfigureSources(engineSourceConfig(next))
 	}
 	d.cfg.Store(&next)
 	d.mu.Lock()
@@ -659,7 +605,7 @@ func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) er
 		if added := addedSourceRoots(prev, next); len(added) > 0 {
 			watchers.queueRetry(agentsync.WatchBatch{ReconcileRoots: added})
 		}
-		if !flushOld || abandonedDrain {
+		if !flushOld {
 			watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
 		}
 		d.installWatchersLocked(watchers, oldLive != nil)
@@ -672,7 +618,7 @@ func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) er
 		watchers.stop()
 	}
 	if old != nil {
-		if flushOld && !abandonedDrain {
+		if flushOld {
 			if err := old.flushRetry(ctx); err != nil && d.ctx.Err() == nil {
 				d.QueueWatchRetry(agentsync.WatchBatch{FullSync: true})
 				log.Printf("syncing changes held before provider settings changed: %v", err)
@@ -688,38 +634,6 @@ func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) er
 
 	log.Printf("applied session provider settings: disabled=%v",
 		next.DisabledAgents)
-	return nil
-}
-
-// oldDrainAttempts is how many consecutive failed drains of the old watcher
-// block a source change: the first drain plus three retries. Past that, the
-// change applies anyway, so one failing path cannot stop a person from removing
-// a folder. Work still held for a removed root is then dropped, because the
-// engine no longer owns that root.
-const oldDrainAttempts = 4
-
-// drainBeforeSwitch syncs what the old watcher holds while the engine still
-// owns every old root. A second pass picks up writes that landed during a long
-// first drain, so only a short window remains before the engine switches. It
-// reports abandoned when the drain failed oldDrainAttempts times in a row.
-func (d *daemonIngestion) drainBeforeSwitch(ctx context.Context, old *ingestionWatchers) (abandoned bool, err error) {
-	err = old.flushRetry(ctx)
-	if err == nil {
-		err = old.flushRetry(ctx)
-	}
-	if err == nil {
-		d.drainFailures = 0
-		return false, nil
-	}
-	if ctx.Err() != nil {
-		return false, err
-	}
-	d.drainFailures++
-	if d.drainFailures < oldDrainAttempts {
-		return false, err
-	}
-	log.Printf("abandoning old watcher drain after %d failures: %v", d.drainFailures, err)
-	return true, nil
 }
 
 // addedSourceRoots lists the roots of enabled providers that next scans and

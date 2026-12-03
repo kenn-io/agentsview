@@ -3,14 +3,12 @@ package main
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -685,117 +683,6 @@ func blockReloadEngine(t *testing.T, engine *agentsync.Engine) (func(), <-chan s
 }
 
 func TestReloadProvidersAppliesAfterRunningSync(t *testing.T) {
-	t.Run("retries a failed watcher drain", func(t *testing.T) {
-		f := newIngestionLifecycleFixture(t)
-		f.ingestion.OpenWatcherDispatch()
-		old := f.ingestion.watchers
-		flush := old.flushRetry
-		var calls atomic.Int32
-		attempted := make(chan struct{})
-		var saved atomic.Pointer[config.Config]
-		first := f.cfg
-		first.DisabledAgents = []parser.AgentType{parser.AgentGemini}
-		saved.Store(&first)
-		f.ingestion.load = func() (config.Config, error) { return *saved.Load(), nil }
-		old.flushRetry = func(ctx context.Context) error {
-			if calls.Add(1) == 1 {
-				close(attempted)
-				return errors.New("temporary drain failure")
-			}
-			return flush(ctx)
-		}
-		_, err := f.ingestion.ReloadProviders(t.Context())
-		require.NoError(t, err)
-		<-attempted
-		assert.Empty(t, f.ingestion.Config().DisabledAgents)
-		latest := f.cfg
-		root := t.TempDir()
-		latest.AgentDirs = map[parser.AgentType][]string{parser.AgentGemini: {root}}
-		saved.Store(&latest)
-		_, err = f.ingestion.ReloadProviders(t.Context())
-		require.NoError(t, err)
-		require.Eventually(t, func() bool {
-			return calls.Load() >= 2 && slices.Equal(f.engine.ReconciliationRootsForAgent(string(parser.AgentGemini)), []string{root})
-		}, 10*time.Second, 20*time.Millisecond)
-		assert.Equal(t, []string{root}, f.ingestion.Config().AgentDirs[parser.AgentGemini])
-	})
-	t.Run("applies removal after persistent drain failure", func(t *testing.T) {
-		database := dbtest.OpenTestDB(t)
-		removed, retained := t.TempDir(), t.TempDir()
-		startup := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {removed, retained}}}
-		engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: startup.AgentDirs, Machine: "test-machine"})
-		t.Cleanup(engine.Close)
-		engine.SyncAll(t.Context(), nil)
-		next := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {retained}}}
-		ingestion := newDaemonIngestion(t.Context(), startup, engine, database, nil, func() (config.Config, error) { return next, nil })
-		t.Cleanup(ingestion.Stop)
-		ingestion.OpenWatcherDispatch()
-		ingestion.watchers.pauseDispatch()
-		writeReloadGeminiSession(t, retained, "retained")
-		require.False(t, sessionImported(t, database, "gemini:retained"))
-		var calls atomic.Int32
-		ingestion.watchers.flushRetry = func(context.Context) error {
-			calls.Add(1)
-			return errors.New("permanent drain failure")
-		}
-		recovery := make(chan agentsync.WatchBatch, 1)
-		ingestion.onWatchersStarted = func(w *ingestionWatchers) {
-			queue := w.queueRetry
-			w.queueRetry = func(batch agentsync.WatchBatch) {
-				queue(batch)
-				if batch.FullSync {
-					recovery <- batch
-				}
-			}
-		}
-		_, err := ingestion.ReloadProviders(t.Context())
-		require.NoError(t, err)
-		done := make(chan struct{})
-		go func() { ingestion.applying.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(10 * time.Second):
-			require.FailNow(t, "apply worker did not finish")
-		}
-		assert.EqualValues(t, 4, calls.Load())
-		assert.Equal(t, []string{retained}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
-		select {
-		case batch := <-recovery:
-			assert.True(t, batch.FullSync)
-		default:
-			require.FailNow(t, "replacement watcher did not receive a full sync")
-		}
-		require.Eventually(t, func() bool { return sessionImported(t, database, "gemini:retained") }, 20*time.Second, 50*time.Millisecond)
-	})
-	t.Run("shutdown stops retrying", func(t *testing.T) {
-		f := newIngestionLifecycleFixture(t)
-		f.ingestion.OpenWatcherDispatch()
-		attempted := make(chan struct{})
-		var calls atomic.Int32
-		f.ingestion.watchers.flushRetry = func(context.Context) error {
-			if calls.Add(1) == 1 {
-				close(attempted)
-			}
-			return errors.New("temporary drain failure")
-		}
-		_, err := f.ingestion.ReloadProviders(t.Context())
-		require.NoError(t, err)
-		<-attempted
-		// Wait until the failed drain returns and the apply worker releases its lock.
-		f.ingestion.applyMu.Lock()
-		assert.EqualValues(t, 1, calls.Load())
-		f.ingestion.applyMu.Unlock()
-		stopped := make(chan struct{})
-		go func() { f.ingestion.Stop(); close(stopped) }()
-		select {
-		case <-stopped:
-		case <-time.After(5 * time.Second):
-			require.FailNow(t, "shutdown waited for retry backoff")
-		}
-		assert.EqualValues(t, 1, calls.Load())
-		assert.Empty(t, f.ingestion.Config().DisabledAgents)
-		assert.Equal(t, []string{f.root}, f.engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
-	})
 	t.Run("returns without waiting for sync", func(t *testing.T) {
 		f := newIngestionLifecycleFixture(t)
 		releaseOnce, _ := blockReloadEngine(t, f.engine)
@@ -812,27 +699,7 @@ func TestReloadProvidersAppliesAfterRunningSync(t *testing.T) {
 		f.ingestion.applying.Wait()
 		require.Empty(t, f.engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
 	})
-	t.Run("applies accepted config", func(t *testing.T) {
-		f := newIngestionLifecycleFixture(t)
-		f.ingestion.applyMu.Lock()
-		release := sync.OnceFunc(f.ingestion.applyMu.Unlock)
-		t.Cleanup(release)
-		accepted := f.cfg
-		accepted.DisabledAgents = []parser.AgentType{parser.AgentGemini}
-		var saved atomic.Pointer[config.Config]
-		saved.Store(&accepted)
-		f.ingestion.load = func() (config.Config, error) { return *saved.Load(), nil }
-		_, err := f.ingestion.ReloadProviders(t.Context())
-		require.NoError(t, err)
-		tentative := accepted
-		tentative.DisabledAgents = nil
-		tentative.SyncInterval = time.Minute
-		saved.Store(&tentative)
-		release()
-		f.ingestion.applying.Wait()
-		assert.Empty(t, f.engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
-		assert.Equal(t, accepted.SyncInterval, f.ingestion.Config().SyncInterval)
-	})
+
 }
 
 func TestStartupIntervalReloadKeepsCollectedChanges(t *testing.T) {
@@ -950,89 +817,4 @@ func TestAddedSourceRootsExcludesS3(t *testing.T) {
 	prev := config.Config{}
 	next := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {"s3://bucket/sessions", "/local"}}}
 	assert.Equal(t, []string{"/local"}, addedSourceRoots(prev, next))
-}
-
-func TestReviewRemovedRootRetriesMustPreservePendingChanges(t *testing.T) {
-	database := dbtest.OpenTestDB(t)
-	removed, retained := t.TempDir(), t.TempDir()
-	writeReloadGeminiSession(t, removed, "pending")
-	writeReloadGeminiSession(t, retained, "retained")
-	startup := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {removed, retained}}}
-	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: startup.AgentDirs, Machine: "test-machine"})
-	t.Cleanup(engine.Close)
-	engine.SyncAll(t.Context(), nil)
-	next := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {retained}}}
-	ingestion := newDaemonIngestion(t.Context(), startup, engine, database, nil, func() (config.Config, error) { return next, nil })
-	t.Cleanup(ingestion.Stop)
-	ingestion.OpenWatcherDispatch()
-	old := ingestion.watchers
-	old.pauseDispatch()
-	path := reloadGeminiSessionPath(removed, "pending")
-	contents, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, []byte(strings.ReplaceAll(string(contents), "hello from pending", "unsynced latest")), 0o600))
-	old.queueRetry(agentsync.WatchBatch{Paths: []string{path}})
-	var calls atomic.Int32
-	flush := old.flushRetry
-	old.flushRetry = func(ctx context.Context) error {
-		if calls.Add(1) <= 3 {
-			return errors.New("temporary archive failure")
-		}
-		old.openDispatch()
-		return flush(ctx)
-	}
-	_, err = ingestion.ReloadProviders(t.Context())
-	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		return slices.Equal(engine.ReconciliationRootsForAgent(string(parser.AgentGemini)), []string{retained})
-	}, 10*time.Second, 20*time.Millisecond)
-	stored, err := database.GetSessionFull(t.Context(), "gemini:pending")
-	require.NoError(t, err)
-	require.NotNil(t, stored.FirstMessage)
-	require.Equal(t, "unsynced latest", *stored.FirstMessage)
-	assert.GreaterOrEqual(t, calls.Load(), int32(4))
-}
-
-func TestReviewRemovedRootWriteBetweenDrains(t *testing.T) {
-	database := dbtest.OpenTestDB(t)
-	removed, retained := t.TempDir(), t.TempDir()
-	writeReloadGeminiSession(t, removed, "gap")
-	writeReloadGeminiSession(t, retained, "gap-retained")
-	startup := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {removed, retained}}}
-	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: startup.AgentDirs, Machine: "test-machine"})
-	t.Cleanup(engine.Close)
-	engine.SyncAll(t.Context(), nil)
-	next := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {retained}}}
-	ingestion := newDaemonIngestion(t.Context(), startup, engine, database, nil, func() (config.Config, error) { return next, nil })
-	t.Cleanup(ingestion.Stop)
-	ingestion.OpenWatcherDispatch()
-	old := ingestion.watchers
-	old.pauseDispatch()
-	flush := old.flushRetry
-	calls := 0
-	old.flushRetry = func(ctx context.Context) error {
-		old.openDispatch()
-		err := flush(ctx)
-		calls++
-		if calls == 1 && err == nil {
-			old.pauseDispatch()
-			path := reloadGeminiSessionPath(removed, "gap")
-			contents, e := os.ReadFile(path)
-			if e != nil {
-				return e
-			}
-			if e = os.WriteFile(path, []byte(strings.ReplaceAll(string(contents), "hello from gap", "gap latest")), 0o600); e != nil {
-				return e
-			}
-			old.queueRetry(agentsync.WatchBatch{Paths: []string{path}})
-		}
-		return err
-	}
-	_, err := ingestion.ReloadProviders(t.Context())
-	require.NoError(t, err)
-	ingestion.applying.Wait()
-	stored, err := database.GetSessionFull(t.Context(), "gemini:gap")
-	require.NoError(t, err)
-	require.NotNil(t, stored.FirstMessage)
-	require.Equal(t, "gap latest", *stored.FirstMessage)
 }

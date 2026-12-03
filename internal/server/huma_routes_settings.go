@@ -17,7 +17,6 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/lockctx"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pathutil"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -364,22 +363,15 @@ func (s *Server) applyIngestionSettings(
 		[]parser.AgentType(nil), reloaded.DisabledAgents...,
 	)
 	if onDemand != nil {
-		if s.onDemandUpdateCtx == nil {
-			// Saved settings outlive the request and stop with the server.
-			s.onDemandUpdateCtx, s.stopOnDemandUpdates = context.WithCancel(context.Background())
-		}
-		updateCtx := s.onDemandUpdateCtx
-		s.onDemandUpdates.Go(func() {
-			if lockctx.Lock(updateCtx, &s.onDemandReconfigureMu) != nil {
-				return
-			}
+		go func() {
+			s.onDemandReconfigureMu.Lock()
 			defer s.onDemandReconfigureMu.Unlock()
 			cfg := s.ingestionConfig()
-			_ = onDemand.ReconfigureSources(updateCtx, syncpkg.SourceConfig{
+			onDemand.ReconfigureSources(syncpkg.SourceConfig{
 				AgentDirs: cfg.AgentDirs, SourceMachines: cfg.SourceMachines,
 				ProviderMetadata: cfg.ProviderMetadata, DisabledAgents: cfg.DisabledAgents,
 			})
-		})
+		}()
 	}
 	s.mu.Unlock()
 	return nil

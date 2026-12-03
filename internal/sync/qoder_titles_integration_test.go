@@ -29,9 +29,9 @@ func TestQoderTitleAfterProjectsMoveAndSourceReload(t *testing.T) {
 	require.NoError(t, os.Symlink(moved, root))
 	resolved, _, err := parser.ResolveProviderRoot(parser.AgentQoder, root)
 	require.NoError(t, err)
-	require.NoError(t, engine.ReconfigureSources(t.Context(), sessionsync.SourceConfig{
+	engine.ReconfigureSources(sessionsync.SourceConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentQoder: {resolved}},
-	}))
+	})
 	transcript = testjsonl.WriteQoderTranscript(t, resolved, testjsonl.QoderTitleID, "changed transcript")
 	testjsonl.SetQoderTitle(t, store, testjsonl.QoderTitleID, "Name after moving projects")
 	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{transcript}))

@@ -15,7 +15,6 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
-	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestIngestionConfigReadsOneReloadedSnapshot(t *testing.T) {
@@ -110,39 +109,6 @@ func TestScanFolderValidationDoesNotBlockSettingsRead(t *testing.T) {
 	require.NoError(t, <-done)
 }
 
-func TestProviderUpdateLifetime(t *testing.T) {
-	t.Run("request canceled", func(t *testing.T) {
-		root := t.TempDir()
-		engine := syncpkg.NewEngine(t.Context(), dbtest.OpenTestDB(t), syncpkg.EngineConfig{DisabledAgents: []parser.AgentType{parser.AgentGemini}})
-		s := &Server{onDemandEngine: engine, ingestionReloader: func(context.Context) (config.Config, error) {
-			return config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}, nil
-		}}
-		s.onDemandReconfigureMu.Lock()
-		release := sync.OnceFunc(s.onDemandReconfigureMu.Unlock)
-		t.Cleanup(release)
-		ctx, cancel := context.WithCancel(t.Context())
-		require.NoError(t, s.applyIngestionSettings(ctx, map[string]any{"disabled_agents": []parser.AgentType{}}))
-		cancel()
-		release()
-		require.Eventually(t, func() bool {
-			return slices.Equal(engine.ReconciliationRootsForAgent(string(parser.AgentGemini)), []string{root})
-		}, 5*time.Second, 10*time.Millisecond)
-		require.NoError(t, s.Shutdown(t.Context()))
-	})
-	t.Run("server shutdown", func(t *testing.T) {
-		engine := syncpkg.NewEngine(t.Context(), dbtest.OpenTestDB(t), syncpkg.EngineConfig{})
-		s := &Server{onDemandEngine: engine, ingestionReloader: func(context.Context) (config.Config, error) {
-			return config.Config{}, nil
-		}}
-		s.onDemandReconfigureMu.Lock()
-		release := sync.OnceFunc(s.onDemandReconfigureMu.Unlock)
-		t.Cleanup(release)
-		require.NoError(t, s.applyIngestionSettings(t.Context(), map[string]any{"disabled_agents": []parser.AgentType{}}))
-		require.NoError(t, s.Shutdown(t.Context()))
-		release()
-	})
-}
-
 func TestScanFolderReloadDuringFirstManualSync(t *testing.T) {
 	t.Run("overlapping saves apply latest folders", func(t *testing.T) {
 		first, latest := t.TempDir(), t.TempDir()
@@ -211,9 +177,6 @@ func TestScanFolderReloadDuringFirstManualSync(t *testing.T) {
 		}()
 		require.NoError(t, <-result)
 		assert.Equal(t, []string{root}, s.ingestionConfig().AgentDirs[parser.AgentGemini])
-		require.Eventually(t, func() bool {
-			return testutil.GoroutineBlockedOnMutexIn("lockctx.Lock.func1")
-		}, 5*time.Second, 10*time.Millisecond)
 		releaseOnce()
 		require.Eventually(t, func() bool {
 			return slices.Equal(engine.ReconciliationRootsForAgent(string(parser.AgentGemini)), []string{root})
