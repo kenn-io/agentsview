@@ -180,7 +180,7 @@ func TestHostedCrossSourceLinkLookupsStayBounded(t *testing.T) {
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, parent), parent, projectionOutcome("parent")))
 	identity, err := f.sink.Resolve(t.Context(), "codex:child")
 	require.NoError(t, err)
-	for _, size := range []int{32, largeProofFixtureSize} {
+	for _, size := range []int{smallProofFixtureSize, largeProofFixtureSize} {
 		seedRawUnrelatedProof(t, f, rawSourceID(child), identity.SessionID, size)
 		_, err = f.runtime.ExecContext(t.Context(), `INSERT INTO raw_session_public_aliases(alias_id,group_id) SELECT base_alias,group_id FROM raw_session_groups WHERE group_id LIKE 'filler-group-%' ON CONFLICT DO NOTHING;
  INSERT INTO raw_session_links(branch_id,kind,ordinal,call_index,event_index,target_alias) SELECT branch_id,'parent',-1,-1,-1,'filler-alias-'||substr(branch_id,15) FROM raw_session_branches WHERE branch_id LIKE 'filler-branch-%' ON CONFLICT DO NOTHING`)
@@ -210,7 +210,7 @@ func TestHostedCrossSourceLinkLookupsStayBounded(t *testing.T) {
 						}
 					}
 				}
-				// The small fixture checks results and page bounds with the natural plan.
+				// The small fixture checks results and pages; the large fixture checks selective indexes.
 				if size == largeProofFixtureSize {
 					visit(plan)
 					assert.True(t, indexedAlias, "alias must constrain candidate search")

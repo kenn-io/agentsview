@@ -13,7 +13,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const largeProofFixtureSize = 8192
+const (
+	smallProofFixtureSize = 32
+	largeProofFixtureSize = 8192
+)
 
 func TestRawProjectionProofLookupsStayBounded(t *testing.T) {
 	t.Parallel()
@@ -23,7 +26,7 @@ func TestRawProjectionProofLookupsStayBounded(t *testing.T) {
 	identity, err := f.sink.Resolve(t.Context(), "codex:portable")
 	require.NoError(t, err)
 	source := rawSourceID(m)
-	for _, size := range []int{32, largeProofFixtureSize} {
+	for _, size := range []int{smallProofFixtureSize, largeProofFixtureSize} {
 		seedRawUnrelatedProof(t, f, source, identity.SessionID, size)
 		_, err = f.admin.ExecContext(t.Context(), `ANALYZE session_sources; ANALYZE sessions; ANALYZE raw_session_branches`)
 		require.NoError(t, err)
@@ -40,16 +43,26 @@ func TestRawProjectionProofLookupsStayBounded(t *testing.T) {
 			for _, tc := range cases {
 				t.Run(fmt.Sprintf("%d/%s/%s", size, mode, tc.name), func(t *testing.T) {
 					plan := rawLookupPlan(t, f.runtime, mode, tc.query, tc.arg)
-					rowsPlan := plan
+					rows, ok := plan["Actual Rows"].(float64)
+					require.True(t, ok)
 					if tc.write {
-						// Writes without RETURNING report matched rows in their input node.
+						// Writes without RETURNING report matched rows in their input nodes.
 						children, ok := plan["Plans"].([]any)
 						require.True(t, ok)
-						require.Len(t, children, 1)
-						rowsPlan, ok = children[0].(map[string]any)
-						require.True(t, ok)
+						require.NotEmpty(t, children)
+						rows = 0
+						for _, child := range children {
+							childPlan, ok := child.(map[string]any)
+							require.True(t, ok)
+							if childPlan["Parent Relationship"] == "InitPlan" || childPlan["Parent Relationship"] == "SubPlan" {
+								continue
+							}
+							childRows, ok := childPlan["Actual Rows"].(float64)
+							require.True(t, ok)
+							rows += childRows
+						}
 					}
-					assert.Equal(t, float64(1), rowsPlan["Actual Rows"], "lookup must match the fixture: %v", plan)
+					assert.Equal(t, float64(1), rows, "lookup must match the fixture: %v", plan)
 					var indexed bool
 					var visit func(map[string]any)
 					visit = func(node map[string]any) {
@@ -65,7 +78,7 @@ func TestRawProjectionProofLookupsStayBounded(t *testing.T) {
 							}
 						}
 					}
-					// The small fixture checks results and page bounds with the natural plan.
+					// The small fixture checks results and pages; the large fixture checks selective indexes.
 					if size == largeProofFixtureSize {
 						visit(plan)
 						assert.True(t, indexed, "missing selective index predicate: %v", plan)
