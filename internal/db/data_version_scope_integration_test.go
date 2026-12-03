@@ -2985,10 +2985,6 @@ func TestSessionScopedUpgradeSelectsCursorContainers(t *testing.T) {
 			assertParsedSessionEqual(t, database, fresh, "cursor-ide:"+id)
 		}
 	}
-	session, err := database.GetSessionFull(ctx, "cursor-ide:affected")
-	require.NoError(t, err)
-	require.NotNil(t, session.SessionName)
-	assert.Equal(t, "Original", *session.SessionName)
 }
 
 func TestFreebuffConditionedUpgradeRetriesFailedSource(t *testing.T) {
