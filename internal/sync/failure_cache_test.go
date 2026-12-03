@@ -922,7 +922,7 @@ func TestReconcileVanishedSource(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			agent := parser.AgentClaude
-			path := ""
+			var path string
 			if tc.freebuff {
 				agent = parser.AgentCodebuff
 				root, path = seedCodebuffSingleSession(t)
