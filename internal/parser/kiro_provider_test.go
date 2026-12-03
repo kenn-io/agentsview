@@ -1308,3 +1308,21 @@ func TestKiroProviderIgnoresBareShmSibling(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, before.MTimeNS, after.MTimeNS)
 }
+
+func TestKiroExcludedLegacyCopyDoesNotWinDuplicate(t *testing.T) {
+	root := t.TempDir()
+	excluded := filepath.Join(root, "a-scratch.jsonl")
+	included := filepath.Join(root, "b-keep.jsonl")
+	for _, path := range []string{excluded, included} {
+		writeSourceFile(t, path, kiroProviderJSONLFixture("question"))
+		writeSourceFile(t, strings.TrimSuffix(path, ".jsonl")+".json", kiroProviderMetaFixture("dup-session", "/project"))
+	}
+	newer := time.Now().Add(time.Hour)
+	require.NoError(t, os.Chtimes(excluded, newer, newer))
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == excluded })
+	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(ctx)
+	require.NoError(t, err)
+	requireSourcePathsMatch(t, sources, []string{included})
+}

@@ -468,6 +468,16 @@ func (s kiroSourceSet) sourcePlan(ctx context.Context) (map[string]SourceRef, []
 	}
 	winners := make(map[string]SourceRef, len(candidates))
 	for id, list := range candidates {
+		// An included copy always outranks an excluded one.
+		included := list[:0:0]
+		for _, source := range list {
+			if !sourcePathExcluded(ctx, AgentKiro, source.ConfiguredRoot, s.sourcePath(source)) {
+				included = append(included, source)
+			}
+		}
+		if len(included) > 0 {
+			list = included
+		}
 		if winner, ok := s.bestSource(list); ok {
 			winners[id] = winner
 		}

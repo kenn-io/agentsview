@@ -1062,6 +1062,7 @@ func (s codexSourceSet) discover(
 ) ([]SourceRef, error) {
 	var sources []SourceRef
 	byKey := make(map[string]SourceRef)
+	byKeyExcluded := make(map[string]bool)
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -1106,11 +1107,19 @@ func (s codexSourceSet) discover(
 			if !ok {
 				continue
 			}
-			if current, ok := byKey[source.Key]; ok &&
-				!preferCodexSource(source, current) {
-				continue
+			excluded := sourcePathExcluded(ctx, s.agent, root, path)
+			if current, ok := byKey[source.Key]; ok {
+				// An included copy always outranks an excluded one.
+				if currentExcluded := byKeyExcluded[source.Key]; currentExcluded != excluded {
+					if excluded {
+						continue
+					}
+				} else if !preferCodexSource(source, current) {
+					continue
+				}
 			}
 			byKey[source.Key] = source
+			byKeyExcluded[source.Key] = excluded
 		}
 	}
 	for _, source := range byKey {

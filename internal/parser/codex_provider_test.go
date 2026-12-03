@@ -2538,3 +2538,17 @@ func TestCodexRecordedLabelReadErrorRetries(t *testing.T) {
 	assert.Empty(t, outcome.SourceErrors)
 	assert.Empty(t, outcome.Results)
 }
+
+func TestCodexProviderExcludedDatedCopyDoesNotWinFlatDuplicate(t *testing.T) {
+	root := t.TempDir()
+	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e5"
+	dated := writeCodexProviderSession(t, root, uuid, "dated")
+	flat := writeCodexProviderArchivedSession(t, root, uuid, "flat")
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == dated })
+	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(ctx)
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	assert.Equal(t, flat, sources[0].DisplayPath)
+}
