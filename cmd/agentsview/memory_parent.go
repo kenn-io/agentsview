@@ -194,8 +194,7 @@ func readHookInput(ctx context.Context, r io.Reader) ([]byte, error) {
 // Codex session whose command started it. It records nothing for a session
 // with no agent launcher, and only on startup, so a resume or clear cannot
 // restore a link the user removed.
-func captureLaunchParent(ctx context.Context, cmd *cobra.Command) error {
-	started := time.Now()
+func captureLaunchParent(ctx context.Context, cmd *cobra.Command, started time.Time) error {
 	child, childAgent, _, launcher, err := launchAgents(ctx, int32(os.Getppid()))
 	if childAgent == "" || !oneShotRun(ctx, child, childAgent) {
 		return err

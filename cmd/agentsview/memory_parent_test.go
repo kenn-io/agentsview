@@ -94,7 +94,7 @@ func runLaunchHook(t *testing.T, payload string) (string, error) {
 	var stderr bytes.Buffer
 	cmd.SetIn(strings.NewReader(payload))
 	cmd.SetErr(&stderr)
-	return stderr.String(), captureLaunchParent(t.Context(), cmd)
+	return stderr.String(), captureLaunchParent(t.Context(), cmd, time.Now())
 }
 
 func sessionStartPayload(source string) string {
@@ -284,7 +284,7 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 				defer cancel()
 				cmd := &cobra.Command{}
 				cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
-				err := captureLaunchParent(ctx, cmd)
+				err := captureLaunchParent(ctx, cmd, time.Now())
 				switch {
 				case tc.wantCalls == 3:
 					require.NoError(t, err)
@@ -361,7 +361,7 @@ func TestCaptureLaunchParentKeepsEditDuringRetries(t *testing.T) {
 		defer cancel()
 		cmd := &cobra.Command{}
 		cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
-		require.NoError(t, captureLaunchParent(ctx, cmd))
+		require.NoError(t, captureLaunchParent(ctx, cmd, time.Now()))
 		require.NotEmpty(t, annotator.starts)
 		assert.False(t, annotator.starts[0].IsZero())
 		for _, started := range annotator.starts {
@@ -400,7 +400,7 @@ func TestCaptureLaunchParentKeepsEditDuringInput(t *testing.T) {
 			}
 			return input.Read(p)
 		}})
-		require.NoError(t, captureLaunchParent(t.Context(), cmd))
+		require.NoError(t, captureLaunchParent(t.Context(), cmd, time.Now()))
 		link, err := database.GetSessionExternalParent(t.Context(), childSessionID)
 		require.NoError(t, err)
 		assert.Equal(t, "claude:chosen", link.ParentSessionID)
