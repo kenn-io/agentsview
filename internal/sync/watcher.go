@@ -673,6 +673,26 @@ func (s *watchEventSink) take(
 	return s.pending.TakeWithRootAgents(agentsForRoot)
 }
 
+// PathsOnlyPending admits only independent fresh file changes while another callback runs.
+func (s *watchEventSink) PathsOnlyPending() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.absorbHandoff()
+	p := s.pending
+	return len(p.paths) > 0 && !p.fullSync && !p.lostEvents && len(p.renames) == 0 && len(p.backendRenames) == 0 && len(p.roots) == 0 && len(p.lifecycle) == 0 && !p.immediate
+}
+
+func (s *watchEventSink) TakePathsOnly(agentsForRoot func(string) []string) (WatchBatch, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.absorbHandoff()
+	p := s.pending
+	if len(p.paths) == 0 || p.fullSync || p.lostEvents || len(p.renames) > 0 || len(p.backendRenames) > 0 || len(p.roots) > 0 || len(p.lifecycle) > 0 || p.immediate {
+		return WatchBatch{}, false
+	}
+	return p.TakeWithRootAgents(agentsForRoot)
+}
+
 // RetainRetry keeps failed work in the retry slot until its backoff expires.
 func (s *watchEventSink) RetainRetry(retry WatchBatch) {
 	s.mu.Lock()
@@ -1264,29 +1284,27 @@ func (w *Watcher) finish() {
 }
 
 func (w *Watcher) loop() {
-	batches := make(chan WatchBatch)
 	type callbackResult struct {
 		batch     WatchBatch
 		startedAt time.Time
 		err       error
+		secondary bool
+		retry     bool
 	}
-	callbackDone := make(chan callbackResult, 1)
+	callbackDone := make(chan callbackResult, 2)
 	var worker sync.WaitGroup
-	worker.Go(func() {
-		for batch := range batches {
+	startCallback := func(batch WatchBatch, secondary, retry bool) {
+		worker.Go(func() {
 			if batch.FullSync {
-				log.Printf(
-					"watcher: authoritative full sync requested (pending overflows=%d)",
-					w.eventSink.overflows.Load(),
-				)
+				log.Printf("watcher: authoritative full sync requested (pending overflows=%d)", w.eventSink.overflows.Load())
 			} else {
 				log.Printf("watcher: %d file(s) changed, triggering sync", len(batch.Paths))
 			}
 			startedAt := time.Now()
 			err := w.onChange(w.callbackCtx, batch)
-			callbackDone <- callbackResult{batch: batch, startedAt: startedAt, err: err}
-		}
-	})
+			callbackDone <- callbackResult{batch: batch, startedAt: startedAt, err: err, secondary: secondary, retry: retry}
+		})
+	}
 
 	var firstPendingAt time.Time
 	pendingDelay := w.batchDelay
@@ -1295,10 +1313,10 @@ func (w *Watcher) loop() {
 	var timer *time.Timer
 	var timerC <-chan time.Time
 	callbackBusy := false
+	liveBusy := false
 	immediatePending := false
 	// retryDueAt gates the sink's retained retry; fresh work keeps its own delay.
 	var retryDueAt time.Time
-	dispatchedRetry := false
 	var flush chan error
 	// flushRetry marks a flush batch that carries the retained retry.
 	flushRetry := false
@@ -1330,13 +1348,15 @@ func (w *Watcher) loop() {
 	}
 	defer func() {
 		stopTimer()
-		close(batches)
 		worker.Wait()
 		w.finish()
 	}()
 
 	schedule := func() {
-		if !w.dispatchEnabled.Load() || callbackBusy || timerC != nil || flush != nil {
+		if !w.dispatchEnabled.Load() || timerC != nil || flush != nil || liveBusy {
+			return
+		}
+		if callbackBusy && (!w.eventSink.PathsOnlyPending() || (!w.eventSink.RetryEmpty() && !time.Now().Before(retryDueAt))) {
 			return
 		}
 		var deadline time.Time
@@ -1361,13 +1381,28 @@ func (w *Watcher) loop() {
 	}
 
 	dispatch := func() bool {
-		if !w.dispatchEnabled.Load() || callbackBusy || w.eventSink.Empty() || flush != nil {
+		if !w.dispatchEnabled.Load() || liveBusy || w.eventSink.Empty() || flush != nil {
 			return true
 		}
 		w.dispatchMu.Lock()
 		defer w.dispatchMu.Unlock()
 		if w.stopping {
 			return false
+		}
+		if callbackBusy {
+			if !w.eventSink.RetryEmpty() && !time.Now().Before(retryDueAt) {
+				return true
+			}
+			batch, ok := w.eventSink.TakePathsOnly(w.agentsForRoot)
+			if !ok {
+				return true
+			}
+			firstPendingAt = time.Time{}
+			pendingDelay = w.batchDelay
+			immediatePending = false
+			liveBusy = true
+			startCallback(batch, true, false)
+			return true
 		}
 		// Urgent work carries any retained retry with it, as before the split.
 		includeRetry := !time.Now().Before(retryDueAt) ||
@@ -1382,17 +1417,17 @@ func (w *Watcher) loop() {
 			schedule()
 			return true
 		}
-		dispatchedRetry = includeRetry && retryWaiting
+		dispatchedRetry := includeRetry && retryWaiting
 		firstPendingAt = time.Time{}
 		pendingDelay = w.batchDelay
 		immediatePending = false
 		callbackBusy = true
-		batches <- batch
+		startCallback(batch, false, dispatchedRetry)
 		return true
 	}
 
 	for {
-		if flush != nil && !callbackBusy {
+		if flush != nil && !callbackBusy && !liveBusy {
 			if flushStarted || !flushHasBatch {
 				flush <- flushErr
 				flush, flushErr = nil, nil
@@ -1404,8 +1439,8 @@ func (w *Watcher) loop() {
 					w.dispatchMu.Unlock()
 					return
 				}
-				callbackBusy, flushStarted, dispatchedRetry = true, true, flushRetry
-				batches <- flushBatch
+				callbackBusy, flushStarted = true, true
+				startCallback(flushBatch, false, flushRetry)
 				w.dispatchMu.Unlock()
 			}
 		}
@@ -1511,7 +1546,11 @@ func (w *Watcher) loop() {
 			}
 
 		case result := <-callbackDone:
-			callbackBusy = false
+			if result.secondary {
+				liveBusy = false
+			} else {
+				callbackBusy = false
+			}
 			if flush != nil {
 				flushErr = errors.Join(flushErr, result.err)
 			}
@@ -1598,9 +1637,11 @@ func (w *Watcher) loop() {
 					pendingDelay = 0
 				}
 			} else {
-				lastDispatch = result.startedAt
+				if result.startedAt.After(lastDispatch) {
+					lastDispatch = result.startedAt
+				}
 				// A fresh batch succeeding says nothing about the retry still waiting.
-				if dispatchedRetry || w.eventSink.RetryEmpty() {
+				if result.retry || w.eventSink.RetryEmpty() {
 					consecutiveFailures = 0
 				}
 				for _, token := range result.batch.lifecycleTokens {

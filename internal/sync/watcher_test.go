@@ -1025,18 +1025,12 @@ func TestWatcherSchedulerContinuesIntakeWithOnePendingAccumulator(t *testing.T) 
 	}
 
 	backend.sendEvent(t, "/sessions/during-callback.jsonl")
-	assert.Never(t, func() bool {
-		return callCount.Load() > 1
-	}, 50*time.Millisecond, 5*time.Millisecond,
-		"a second callback started while the first callback was blocked")
-	releaseCallback()
-
-	firstBatch := receiveWatchBatch(t, calls)
 	secondBatch := receiveWatchBatch(t, calls)
-	assert.Equal(t, []string{"/sessions/first.jsonl"}, firstBatch.Paths)
 	assert.Equal(t, []string{"/sessions/during-callback.jsonl"}, secondBatch.Paths)
-	assert.Equal(t, int32(1), maxConcurrent.Load(),
-		"watcher callbacks must remain serialized")
+	releaseCallback()
+	firstBatch := receiveWatchBatch(t, calls)
+	assert.Equal(t, []string{"/sessions/first.jsonl"}, firstBatch.Paths)
+	assert.Equal(t, int32(2), maxConcurrent.Load())
 }
 
 func TestWatcherDeferredPathRetryPreservesConcurrentReconcileRoot(t *testing.T) {

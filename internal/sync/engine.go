@@ -586,6 +586,10 @@ type Engine struct {
 	digestVerifiedAt        map[string]time.Time
 	containerPass           *sqliteContainerPass
 
+	// handoffActive is set while a pass has yielded syncMu to live work.
+	handoffActive  bool
+	handoffSources map[reconciliationSourceScope]struct{}
+
 	// storageTrustMu guards the per-session freshness gate for
 	// OpenCode-family file-backed storage sessions (see
 	// opencode_storage_gate.go). trustedStorageSessions maps a session
@@ -1853,6 +1857,7 @@ func (e *Engine) applyChangedPathSyncLocked(
 		SessionsTotal: len(prepared.files),
 	})
 	processingCtx := context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
+	processingCtx = e.withPassGate(processingCtx, prepared.files, syncWriteDefault)
 	results := e.startWorkers(processingCtx, prepared.files)
 	affectedSessionIDs := make(changedSessionLinks)
 	stats := e.collectAndBatchWithOptions(
@@ -1977,7 +1982,11 @@ func (e *Engine) syncPathsWithLockContext(ctx context.Context, paths []string, f
 	}
 	ctx = e.parsePolicyContext(ctx)
 	stats, tombstoned, err := func() (SyncStats, int, error) {
-		if err := e.lockSync(try); err != nil {
+		lock := e.lockLiveSync
+		if force {
+			lock = e.lockSync
+		}
+		if err := lock(try); err != nil {
 			return SyncStats{}, 0, err
 		}
 		defer e.syncMu.Unlock()
@@ -4026,6 +4035,14 @@ func (e *Engine) lockSync(try bool) error {
 	return nil
 }
 
+func (e *Engine) lockLiveSync(try bool) error {
+	if try {
+		return e.lockSync(true)
+	}
+	e.syncMu.LockLive()
+	return nil
+}
+
 // TryRunExclusive is the non-blocking foreground counterpart to RunExclusive.
 // Background work keeps using RunExclusive so scheduled obligations are not
 // lost; user-triggered sync requests use this method to fail promptly instead
@@ -4712,6 +4729,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		return SyncStats{Aborted: true}, metrics, 0, eligibility, nil, err
 	}
 	ctx = e.parsePolicyContext(ctx)
+	ctx = context.WithValue(ctx, handoffPassKey{}, &handoffPassState{})
 	if force {
 		preparation, _ := ctx.Value(recoveryCachePreparationKey{}).(*recoveryCachePreparation)
 		if preparation == nil || !preparation.prepared {
@@ -4861,6 +4879,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		pageCtx := context.WithValue(
 			ctx, reconciliationBaselineContextKey{}, baselineTracker,
 		)
+		pageCtx = e.withPassGate(pageCtx, files, syncWriteDefault)
 		pageStats := e.collectAndBatch(
 			pageCtx, e.startWorkers(pageCtx, files), len(files), len(files), onProgress,
 			syncWriteDefault,
@@ -6776,6 +6795,7 @@ func (e *Engine) syncAllLocked(
 		options.afterWrite = func() { e.emit("sessions") }
 		options.flushOnNoWrite = true
 	}
+	ctx = e.withPassGate(ctx, all, writeMode)
 	stats = e.collectAndBatchWithOptions(ctx, e.startWorkers(ctx, all), len(all), progressTotal, onProgress, writeMode, options)
 	stats.filesDiscovered = fileCount
 	postFilesTurn, err := HoldWriteTurn(context.WithoutCancel(ctx))
@@ -7794,7 +7814,7 @@ func getOrCreateScopedDBDiscovery(groups *map[parser.AgentType]*scopedDBDiscover
 // current, reproducing the legacy *PendingSessionIDs behavior.
 func (e *Engine) syncProviderDBBacked(
 	ctx context.Context, agent parser.AgentType, scope *rootSyncScope,
-	flush func([]pendingWrite) bool, cached *scopedDBDiscovery,
+	flush func([]pendingWrite) bool, cached *scopedDBDiscovery, allowHandoff bool,
 ) (int, int, error) {
 	roots := make([]string, 0, len(e.sources().agentDirs[agent]))
 	for _, dir := range e.sources().agentDirs[agent] {
@@ -7877,7 +7897,8 @@ func (e *Engine) syncProviderDBBacked(
 	if agent == parser.AgentPiebald {
 		piebaldPruneRoots = piebaldAuthoritativeRoots(roots, os.Stat)
 	}
-	visit := func(source parser.SourceRef) error {
+	cacheValid := true
+	visitSource := func(source parser.SourceRef) error {
 		discovered++
 		if agent == parser.AgentPiebald {
 			if key, _, ok := piebaldFailureSourcePaths(source); ok {
@@ -7889,7 +7910,7 @@ func (e *Engine) syncProviderDBBacked(
 				return nil
 			}
 		}
-		if cached != nil {
+		if cached != nil && cacheValid {
 			_, version, active, found := cached.after.State(string(agent), e.effectiveSourcePath(providerDiscoveredPath(source)))
 			if found && active && version >= db.CurrentDataVersion() {
 				return queueBaseline(source)
@@ -7973,6 +7994,19 @@ func (e *Engine) syncProviderDBBacked(
 			if err := queueBaseline(source); err != nil {
 				return err
 			}
+		}
+		return ctx.Err()
+	}
+	visit := func(source parser.SourceRef) error {
+		err := visitSource(source)
+		if err != nil || !allowHandoff || e.handoffActive || e.forceParse || e.forceFullParse || firstImportFromContext(ctx) != nil || e.syncMu.waiting() == 0 {
+			return err
+		}
+		if err := flushBaselines(); err != nil {
+			return err
+		}
+		if e.handoffLive(ctx) {
+			cacheValid = false
 		}
 		return ctx.Err()
 	}
@@ -8159,7 +8193,7 @@ func (e *Engine) syncProviderDBBackedAgent(
 		return complete
 	}
 	discovered, sourceFailures, discoveryErr := e.syncProviderDBBacked(
-		ctx, agent, scope, flush, cached,
+		ctx, agent, scope, flush, cached, writeMode == syncWriteDefault,
 	)
 	for range sourceFailures {
 		stats.recordProviderProcessingFailure()
@@ -8212,7 +8246,12 @@ func (e *Engine) startWorkers(
 	}
 	buffer := min(max(workers*2, 1), max(len(files), 1))
 
-	jobs := make(chan parser.DiscoveredFile, buffer)
+	gate := passGateFrom(ctx)
+	jobBuffer := buffer
+	if gate != nil {
+		jobBuffer = 0
+	}
+	jobs := make(chan parser.DiscoveredFile, jobBuffer)
 	results := make(chan syncJob, buffer)
 	runtimeMetrics := reconciliationRuntimeMetricsFor(ctx)
 	// Children of one S3 Codex parent reuse its download while the pool
@@ -8229,6 +8268,9 @@ func (e *Engine) startWorkers(
 	for range workers {
 		wg.Go(func() {
 			for file := range jobs {
+				if gate != nil {
+					gate.admit(ctx, &e.syncMu)
+				}
 				if ctx.Err() != nil {
 					emitResult(syncJob{
 						err:     ctx.Err(),
@@ -8253,7 +8295,24 @@ func (e *Engine) startWorkers(
 
 	go func() {
 		for _, f := range files {
-			jobs <- f
+			if gate == nil {
+				jobs <- f
+				continue
+			}
+			for {
+				select {
+				case jobs <- f:
+				case reply := <-gate.pause:
+					resume := gate.resumeSignal()
+					close(reply)
+					<-resume
+					continue
+				}
+				break
+			}
+		}
+		if gate != nil {
+			close(gate.done)
 		}
 		close(jobs)
 		wg.Wait()
@@ -8760,8 +8819,38 @@ func (e *Engine) collectAndBatchWithOptions(
 	turn := writeTurnFrom(ctx)
 	turnFailed := false
 	defer turn.drop()
+	gate := passGateFrom(ctx)
+	var arrivals <-chan struct{}
+	if gate != nil {
+		arrivals = e.syncMu.liveArrivals()
+	}
+	pauseAt := -1
+	paused := false
+	resumeGate := func() {
+		if paused {
+			gate.resumeAll()
+			paused = false
+		}
+	}
 	for i := range total {
 		turn.drop()
+		if gate != nil {
+			if err := turn.hold(ctx); err != nil {
+				turnFailed = true
+				stats.Aborted = true
+				drainResults(results, total-i)
+				goto flush
+			}
+			flushPending()
+			if pauseAt >= 0 && i >= pauseAt {
+				e.handoffLive(ctx)
+				if paused {
+					gate.resumeAll()
+				}
+				pauseAt, paused = -1, false
+			}
+			turn.drop()
+		}
 		var r syncJob
 		for {
 			var pressure <-chan struct{}
@@ -8769,7 +8858,36 @@ func (e *Engine) collectAndBatchWithOptions(
 				pressure = budget.pressureSignal()
 			}
 			select {
+			case <-arrivals:
+				if pauseAt >= 0 {
+					continue
+				}
+				pauseAt = gate.stop()
+				paused = true
+				reply := make(chan struct{})
+				select {
+				case gate.pause <- reply:
+					<-reply
+				case <-gate.done:
+				case <-ctx.Done():
+					gate.resumeAll()
+					paused = false
+					continue
+				}
+				if i >= pauseAt {
+					flushPending()
+					e.handoffLive(ctx)
+					if paused {
+						gate.resumeAll()
+					}
+					pauseAt, paused = -1, false
+				}
+				continue
 			case <-ctx.Done():
+				if paused {
+					gate.resumeAll()
+					paused = false
+				}
 				stats.Aborted = true
 				drainResults(results, total-i)
 				goto flush
@@ -8797,11 +8915,13 @@ func (e *Engine) collectAndBatchWithOptions(
 			drainResults(results, total-i-1)
 			goto flush
 		}
+		e.noteHandoffSource(r.agent, r.path)
 		scannedSinceFlush++
 		if options.observeResult != nil {
 			options.observeResult(r)
 		}
 		if ctx.Err() != nil && e.discardWritesOnCancel {
+			resumeGate()
 			stats.Aborted = true
 			r.releaseAll()
 			drainResults(results, total-i-1)
@@ -8821,6 +8941,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			// after cancellation — treat the same as the
 			// ctx.Done() branch above.
 			if ctx.Err() != nil {
+				resumeGate()
 				stats.Aborted = true
 				r.releaseAll()
 				drainResults(results, total-i-1)
@@ -9365,6 +9486,7 @@ func (e *Engine) collectAndBatchWithOptions(
 	}
 
 flush:
+	resumeGate()
 	if turnFailed || turn.hold(ctx) != nil {
 		stats.Aborted = true
 		releaseParseRetentionLeases(pendingLeases)
@@ -13927,7 +14049,7 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 	}
 	ctx = e.parsePolicyContext(ctx)
 	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
-	if err := e.lockSync(try); err != nil {
+	if err := e.lockLiveSync(try); err != nil {
 		return fmt.Errorf("%w: %w", ErrSessionRefreshNotStarted, err)
 	}
 	preserved := false
@@ -13992,6 +14114,7 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 	// routes to the provider facade.
 
 	agent := def.Type
+	e.noteHandoffSource(agent, path)
 
 	// Clear skip cache so explicit re-sync always processes
 	// the file, even if it was cached as non-interactive

@@ -3,12 +3,17 @@ package sync
 import (
 	"context"
 	"log"
+	"sync/atomic"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
 type sourceFreshnessSnapshotKey struct{}
+
+type passSourceFreshness struct {
+	snapshot atomic.Pointer[db.SourceFreshnessSnapshot]
+}
 
 // withSourceFreshnessSnapshot loads the pass's per-source freshness state once
 // and carries it in ctx to the workers. A load failure leaves ctx unchanged so
@@ -24,7 +29,9 @@ func (e *Engine) withSourceFreshnessSnapshot(
 	if snap == nil {
 		return ctx
 	}
-	return context.WithValue(ctx, sourceFreshnessSnapshotKey{}, snap)
+	holder := &passSourceFreshness{}
+	holder.snapshot.Store(snap)
+	return context.WithValue(ctx, sourceFreshnessSnapshotKey{}, holder)
 }
 
 // loadSourceFreshnessSnapshot reads the stored state of files in one query,
@@ -57,6 +64,17 @@ func (e *Engine) loadSourceFreshnessSnapshot(
 }
 
 func sourceFreshnessSnapshotFrom(ctx context.Context) *db.SourceFreshnessSnapshot {
-	snap, _ := ctx.Value(sourceFreshnessSnapshotKey{}).(*db.SourceFreshnessSnapshot)
-	return snap
+	holder, _ := ctx.Value(sourceFreshnessSnapshotKey{}).(*passSourceFreshness)
+	if holder == nil {
+		return nil
+	}
+	return holder.snapshot.Load()
+}
+
+// retireSourceFreshnessSnapshot forces live queries after another writer runs.
+func retireSourceFreshnessSnapshot(ctx context.Context) {
+	holder, _ := ctx.Value(sourceFreshnessSnapshotKey{}).(*passSourceFreshness)
+	if holder != nil {
+		holder.snapshot.Store(nil)
+	}
 }
