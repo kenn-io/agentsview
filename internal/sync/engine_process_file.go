@@ -1389,10 +1389,8 @@ func (e *Engine) processProviderFile(
 				providerDiscoveredPath(source),
 			)
 		}
-		stagedConfig := providerConfig
-		stagedConfig.Machine = machine
 		outcome, err = stagedCodexParseOutcome(
-			ctx, stagedConfig, source, fingerprint, stagedSink,
+			ctx, provider, machine, source, fingerprint, stagedSink,
 		)
 		if err == nil {
 			outcome, err = admission.admitAll(outcome)

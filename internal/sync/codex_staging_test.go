@@ -213,7 +213,7 @@ func TestStagedCodexParseOutcomeCopiesFingerprintHash(t *testing.T) {
 	t.Cleanup(func() { _ = staged.Close() })
 
 	outcome, err := stagedCodexParseOutcome(
-		t.Context(), cfg, source,
+		t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source,
 		parser.SourceFingerprint{Hash: "sha256:abc"},
 		staged,
 	)
@@ -800,7 +800,7 @@ func assertCodexStagedParity(t *testing.T, uuid, content string) {
 
 	// Legacy collecting parse.
 	legacySink := parser.NewCodexCollectingSink(0)
-	legacySess, legacyMsgs, legacyCursor, legacyHash, legacyAnchor, legacyRetry, err := parser.ParseCodexSessionStreaming(t.Context(), cfg, source, legacySink)
+	legacySess, legacyMsgs, legacyCursor, legacyHash, legacyAnchor, legacyRetry, err := parser.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, legacySink)
 	require.NoError(t, err)
 	require.NotNil(t, legacySess)
 
@@ -808,7 +808,7 @@ func assertCodexStagedParity(t *testing.T, uuid, content string) {
 	stagedSink, err := newCodexStagingSink(t.Context(), "", map[string]bool{})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, stagedSink.Close()) }()
-	stagedSess, stagedMsgs, stagedCursor, stagedHash, stagedAnchor, stagedRetry, err := parser.ParseCodexSessionStreaming(t.Context(), cfg, source, stagedSink)
+	stagedSess, stagedMsgs, stagedCursor, stagedHash, stagedAnchor, stagedRetry, err := parser.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, stagedSink)
 	require.NoError(t, err)
 	require.NotNil(t, stagedSess)
 
@@ -1032,7 +1032,7 @@ func TestCodexStagedBlockedCategorySignalParity(t *testing.T) {
 	// Legacy collecting parse: the blocked map blanks Bash content, so the
 	// status-less "command not found" output is not a content failure.
 	legacySink := parser.NewCodexCollectingSink(0)
-	legacySess, legacyMsgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(t.Context(), cfg, source, legacySink)
+	legacySess, legacyMsgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, legacySink)
 	require.NoError(t, err)
 	require.NotNil(t, legacySess)
 	legacyDBMsgs := toDBMessages(pendingWrite{
@@ -1047,7 +1047,7 @@ func TestCodexStagedBlockedCategorySignalParity(t *testing.T) {
 	stagedSink, err := newCodexStagingSink(t.Context(), "", blocked)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, stagedSink.Close()) }()
-	stagedSess, stagedMsgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(t.Context(), cfg, source, stagedSink)
+	stagedSess, stagedMsgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, stagedSink)
 	require.NoError(t, err)
 	require.NotNil(t, stagedSess)
 	stagedDBMsgs := toDBMessages(pendingWrite{
@@ -1258,4 +1258,12 @@ func TestCodexStagedParseCancellation(t *testing.T) {
 	entries, err := os.ReadDir(stage)
 	require.NoError(t, err)
 	assert.Empty(t, entries, "cancellation releases scratch storage")
+}
+
+// newCodexTestProvider builds the Codex provider a staged parse reads through.
+func newCodexTestProvider(t testing.TB, cfg parser.ProviderConfig) parser.Provider {
+	t.Helper()
+	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
+	require.True(t, ok)
+	return provider
 }
