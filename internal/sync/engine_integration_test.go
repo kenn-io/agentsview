@@ -14795,6 +14795,11 @@ func TestIncrementalSync_ClaudeRefreshFullParseCause(t *testing.T) {
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(previous) })
 	require.NoError(t, env.engine.SyncSingleSessionContext(t.Context(), "refresh"))
+	assert.NotContains(t, logs.String(), "full parse claude "+path)
+	content, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(string(content), "hello", "other", 1)), 0o644))
+	require.NoError(t, env.engine.SyncSingleSessionContext(t.Context(), "refresh"))
 	assert.Contains(t, logs.String(), "full parse claude "+path+": refresh requested")
 }
 

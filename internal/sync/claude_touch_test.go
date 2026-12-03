@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // A running Claude session's transcript gets its modified time refreshed
@@ -86,4 +88,23 @@ func TestClaudeSameSizeRewriteWithNewModifiedTimeReparses(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, msgs)
 	assert.Equal(t, "delta", msgs[len(msgs)-1].Content)
+}
+
+func TestClaudeUnchangedSingleSessionRefreshSkipsParse(t *testing.T) {
+	fx := newEngineFixture(t)
+	t.Cleanup(fx.engine.Close)
+	path := fx.writeClaudeSession(t, "proj", "refresh.jsonl", "first")
+	require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
+	file := parser.DiscoveredFile{Path: path, Agent: parser.AgentClaude, ForceParse: true, Project: "proj"}
+	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{fx.claudeDir}})
+	require.True(t, ok)
+	source, found, err := fx.engine.providerSourceForDiscoveredFile(t.Context(), provider, file)
+	require.NoError(t, err)
+	require.True(t, found)
+	_, fresh, _, _ := fx.engine.providerSingleSessionFresh(t.Context(), provider, source, file)
+	require.True(t, fresh, "the pre-parse freshness gate should accept the unchanged source")
+	result := fx.engine.processFile(t.Context(), file)
+	defer result.retentionLease.Release()
+	require.NoError(t, result.err)
+	assert.True(t, result.skip, "unchanged source should skip the provider parse")
 }
