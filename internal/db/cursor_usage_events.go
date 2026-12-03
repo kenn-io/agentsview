@@ -120,8 +120,10 @@ func (db *DB) CursorAccountHours(ctx context.Context, start, end time.Time) ([]C
 	return hours, rows.Err()
 }
 
-const (
-	cursorAccountKeyMatch          = `dedup_key != '' AND dedup_key IN (SELECT value FROM json_each(?3) UNION SELECT substr(value,1,64) FROM json_each(?3) WHERE substr(value,65,1) = ':') AND (dedup_key IN (SELECT value FROM json_each(?3)) OR (conversation_id != '' AND substr(dedup_key,1,64) || ':' || conversation_id IN (SELECT value FROM json_each(?3))))`
+const cursorFingerprintLen = sha256.Size * 2
+
+var (
+	cursorAccountKeyMatch          = fmt.Sprintf(`dedup_key != '' AND dedup_key IN (SELECT value FROM json_each(?3) UNION SELECT substr(value,1,%[1]d) FROM json_each(?3) WHERE substr(value,%[2]d,1) = ':') AND (dedup_key IN (SELECT value FROM json_each(?3)) OR (conversation_id != '' AND substr(dedup_key,1,%[1]d) || ':' || conversation_id IN (SELECT value FROM json_each(?3))))`, cursorFingerprintLen, cursorFingerprintLen+1)
 	cursorAccountPreviousPollQuery = `INSERT INTO cursor_account_polls(account_user_id,hour_start,polled_at) SELECT account_user_id, ` + reportingCursorHour + `, ? FROM cursor_usage_events WHERE account_user_id != '' AND account_user_id != ? AND ` + cursorAccountKeyMatch + ` AND account_polled_at < ? ON CONFLICT(account_user_id,hour_start) DO UPDATE SET polled_at = max(polled_at,excluded.polled_at)`
 	cursorAccountAssignQuery       = `UPDATE cursor_usage_events SET account_user_id = ?, account_polled_at = ? WHERE ` + cursorAccountKeyMatch + ` AND account_polled_at < ?`
 )
@@ -235,9 +237,9 @@ func (db *DB) InsertCursorUsageEvents(ctx context.Context,
 
 // CursorUsageFingerprint extracts the fingerprint from a conversation key.
 func CursorUsageFingerprint(key string) string {
-	if len(key) > 65 && key[64] == ':' {
-		if _, err := hex.DecodeString(key[:64]); err == nil {
-			return key[:64]
+	if len(key) > cursorFingerprintLen+1 && key[cursorFingerprintLen] == ':' {
+		if _, err := hex.DecodeString(key[:cursorFingerprintLen]); err == nil {
+			return key[:cursorFingerprintLen]
 		}
 	}
 	return key
@@ -246,6 +248,19 @@ func CursorUsageFingerprint(key string) string {
 // CursorUsageMirrorKey identifies the same conversation across archives.
 func CursorUsageMirrorKey(ev CursorUsageEvent) string {
 	return CursorUsageFingerprint(ev.DedupKey) + ":" + ev.ConversationID
+}
+
+// CursorUsageMirrorRow selects and keys an event for the requested mirror table.
+func CursorUsageMirrorRow(ev CursorUsageEvent, conversations bool) (CursorUsageEvent, bool) {
+	if conversations {
+		if ev.ConversationID == "" {
+			return ev, false
+		}
+		ev.DedupKey = CursorUsageMirrorKey(ev)
+	} else if ev.DedupKey != CursorUsageFingerprint(ev.DedupKey) {
+		return ev, false
+	}
+	return ev, true
 }
 
 // CursorUsageMirrorPredicate drops legacy rows when a conversation is known.

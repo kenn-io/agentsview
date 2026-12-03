@@ -4660,12 +4660,8 @@ func (s *Sync) syncCursorUsageTable(ctx context.Context, full, conversations boo
 
 	selected := make([]db.CursorUsageEvent, 0, len(events))
 	for _, ev := range events {
-		if conversations {
-			if ev.ConversationID == "" {
-				continue
-			}
-			ev.DedupKey = db.CursorUsageMirrorKey(ev)
-		} else if ev.DedupKey != db.CursorUsageFingerprint(ev.DedupKey) {
+		ev, ok := db.CursorUsageMirrorRow(ev, conversations)
+		if !ok {
 			continue
 		}
 		selected = append(selected, ev)

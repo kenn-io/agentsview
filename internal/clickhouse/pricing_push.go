@@ -563,12 +563,8 @@ func (s *Sync) syncCursorUsageTable(ctx context.Context, databaseID string, conv
 	maxID := sinceID
 	for _, ev := range events {
 		maxID = max(maxID, ev.ID)
-		if conversations {
-			if ev.ConversationID == "" {
-				continue
-			}
-			ev.DedupKey = db.CursorUsageMirrorKey(ev)
-		} else if ev.DedupKey != db.CursorUsageFingerprint(ev.DedupKey) {
+		ev, ok := db.CursorUsageMirrorRow(ev, conversations)
+		if !ok {
 			continue
 		}
 		occurredAt, ok := parseTimestamp(ev.OccurredAt)

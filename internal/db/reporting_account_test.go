@@ -335,6 +335,15 @@ func TestCursorAccountConversationIdentity(t *testing.T) {
 	assert.Equal(t, "conversation-a", rows[0].ConversationID)
 	assert.Equal(t, key, rows[0].DedupKey)
 	assert.Equal(t, key+":conversation-b", rows[1].DedupKey)
+	for _, row := range rows {
+		mirrored, ok := CursorUsageMirrorRow(row, true)
+		require.True(t, ok)
+		assert.Equal(t, key+":"+row.ConversationID, mirrored.DedupKey)
+		_, ok = CursorUsageMirrorRow(row, false)
+		assert.Equal(t, row.DedupKey == key, ok)
+	}
+	_, ok := CursorUsageMirrorRow(CursorUsageEvent{DedupKey: key}, true)
+	assert.False(t, ok)
 	start := time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)
 	tx, err := d.getReader().BeginTx(ctx, nil)
 	require.NoError(t, err)
