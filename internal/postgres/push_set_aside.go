@@ -93,11 +93,12 @@ func (entries setAsideSessions) isSetAside(id, fingerprint string) bool {
 
 // skipHeld removes set-aside sessions from a push. One refused during a Codex
 // migration stays when another session of its thread is being pushed and is not
-// itself set aside, since that change may have removed the cause.
-func (entries setAsideSessions) skipHeld(sessions map[string]db.Session, fingerprints map[string]string) {
+// itself set aside, since that change may have removed the cause. A sibling that
+// a resumed run already committed counts as pushed.
+func (entries setAsideSessions) skipHeld(sessions map[string]db.Session, fingerprints map[string]string, committed []db.Session) {
 	retryThreads := make(map[string]bool)
-	for id, sess := range sessions {
-		if !entries.isSetAside(id, fingerprints[id]) {
+	for _, sess := range slices.AppendSeq(slices.Clone(committed), maps.Values(sessions)) {
+		if !entries.isSetAside(sess.ID, fingerprints[sess.ID]) {
 			retryThreads[db.CodexThreadSessionID(sess)] = true
 		}
 	}
@@ -172,7 +173,7 @@ func (s *Sync) isSessionRefusal(ctx context.Context, err error) (bool, error) {
 	}
 	// A CHECK is a session refusal when it constrains sessions.id or
 	// messages.session_id; the catalog says which columns it references.
-	column := ""
+	var column string
 	switch pgErr.TableName {
 	case "sessions":
 		column = "id"
@@ -224,46 +225,44 @@ func (s *Sync) pruneSetAside(ctx context.Context, state syncStateStore, entries 
 
 // reconcilePGDeletedSessions checks every owned row on a full push. Other
 // pushes remove sessions deleted since the saved cleanup revision, if any. A
-// failure leaves the revision for the next push, and the state clears after a
-// full cleanup or once no session is set aside.
+// failure, or a deletion deferred for a failed replacement, leaves the revision
+// for the next push. Otherwise the state clears after a full cleanup or once no
+// session is set aside.
 func (s *Sync) reconcilePGDeletedSessions(
 	ctx context.Context, full bool, state syncStateStore, entries setAsideSessions,
 	ownerMarker string, legacyMarkerMachines []string, failed map[string]struct{},
 ) error {
-	if full {
-		if err := s.reconcilePGMissingSessions(ctx, ownerMarker, legacyMarkerMachines, failed); err != nil {
-			return err
-		}
-		return state.SetSyncState(ctx, setAsideCleanupKey, "")
-	}
-	pending, err := state.GetSyncState(ctx, setAsideCleanupKey)
-	if err != nil || pending == "" {
-		return err
-	}
-	after, err := strconv.ParseInt(pending, 10, 64)
-	if err != nil {
-		return fmt.Errorf("decoding %s: %w", setAsideCleanupKey, err)
-	}
-	through, err := s.local.SessionDeletionPublicationRevision(ctx)
-	if err != nil {
-		return err
-	}
-	tombstones, err := s.local.LoadSessionDeletionDelta(ctx, after, through, s.projects, s.excludeProjects)
-	if err != nil {
-		return err
-	}
-	if len(tombstones) > 0 {
-		ids := make([]string, len(tombstones))
-		for i, tombstone := range tombstones {
-			ids[i] = tombstone.SessionID
-		}
-		if err := s.reconcilePGMissingSessions(ctx, ownerMarker, legacyMarkerMachines, failed, ids...); err != nil {
-			return err
-		}
-	}
+	var ids []string
 	next := ""
-	if entries.holds() {
-		next = strconv.FormatInt(through, 10)
+	if !full {
+		pending, err := state.GetSyncState(ctx, setAsideCleanupKey)
+		if err != nil || pending == "" {
+			return err
+		}
+		after, err := strconv.ParseInt(pending, 10, 64)
+		if err != nil {
+			return fmt.Errorf("decoding %s: %w", setAsideCleanupKey, err)
+		}
+		through, err := s.local.SessionDeletionPublicationRevision(ctx)
+		if err != nil {
+			return err
+		}
+		tombstones, err := s.local.LoadSessionDeletionDelta(ctx, after, through, s.projects, s.excludeProjects)
+		if err != nil {
+			return err
+		}
+		for _, tombstone := range tombstones {
+			ids = append(ids, tombstone.SessionID)
+		}
+		if entries.holds() {
+			next = strconv.FormatInt(through, 10)
+		}
+	}
+	if full || len(ids) > 0 {
+		before := len(failed)
+		if err := s.reconcilePGMissingSessions(ctx, ownerMarker, legacyMarkerMachines, failed, ids...); err != nil || len(failed) > before {
+			return err
+		}
 	}
 	return state.SetSyncState(ctx, setAsideCleanupKey, next)
 }

@@ -717,8 +717,8 @@ func (s *Sync) pushWithOptions(
 			failedSessions[id] = struct{}{}
 		}
 	}
-	if !(opts.Full || (runPending && pendingRun.Reason == "requested" && !pendingRun.Errored)) {
-		setAside.skipHeld(sessionByID, sessionFingerprints)
+	if !opts.Full && (!runPending || pendingRun.Reason != "requested" || pendingRun.Errored) {
+		setAside.skipHeld(sessionByID, sessionFingerprints, runCommitted)
 	}
 	result.SkippedResumed = len(runCommitted)
 
@@ -2398,7 +2398,7 @@ func (s *Sync) reconcilePGMissingSessions(
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	err = db.QueryChunkedSize(ids, pushComparisonBatchSize, func(chunk []string) error {
+	return db.QueryChunkedSize(ids, pushComparisonBatchSize, func(chunk []string) error {
 		// Read live presence, including trashed and out-of-scope local rows.
 		// A sync may have added a session since the push listed its candidates.
 		present, err := s.local.SessionProjectsByIDs(ctx, chunk)
@@ -2431,6 +2431,7 @@ func (s *Sync) reconcilePGMissingSessions(
 				continue
 			}
 			if _, held := failed[page.ID]; held {
+				failed[id] = struct{}{} // reports the deferred deletion
 				continue
 			}
 			missing = append(missing, id)
@@ -2509,10 +2510,6 @@ func (s *Sync) reconcilePGMissingSessions(
 		}
 		return tx.Commit()
 	})
-	if err != nil {
-		return err
-	}
-	return nil
 }
 
 // scopeOwnedPGSessions limits an owned-session query to the push's projects.
