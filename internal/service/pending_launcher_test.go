@@ -45,9 +45,11 @@ func TestParentClearReportsPendingErrors(t *testing.T) {
 		setup      func(*testing.T, string)
 	}{
 		{"marker write", "record parent edit", func(t *testing.T, dir string) {
+			t.Helper()
 			require.NoError(t, os.WriteFile(service.PendingLauncherDir(dir), []byte("blocked"), 0o600))
 		}},
 		{"pending removal", "remove superseded launcher link", func(t *testing.T, dir string) {
+			t.Helper()
 			path := service.PendingLauncherPath(dir, "codex:child")
 			require.NoError(t, os.MkdirAll(path, 0o700))
 			require.NoError(t, os.WriteFile(filepath.Join(path, "block"), nil, 0o600))
