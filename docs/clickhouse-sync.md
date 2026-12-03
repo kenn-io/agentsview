@@ -556,15 +556,16 @@ a read-only serve role fails the compatibility check with a message naming the
 missing fill; run `agentsview replica clickhouse push` with a role that can
 create tables to finish it.
 
-If `clickhouse serve` runs with a read-only role, upgrade the machine that
-pushes first, run `agentsview replica clickhouse push` once, and then upgrade
-the machines that serve. This release adds the `session_plan_usage` table for
+If `clickhouse serve` runs with a read-only role, stop the old serving and
+pushing processes before upgrading. Upgrade the pusher, run
+`agentsview replica clickhouse push` once, and then start only upgraded serve
+machines. This release adds the `session_plan_usage` table for
 Codex Cloud plan usage and the `usage_price_models` table, which lists the
 models stored usage prices cover. A read-only role cannot create them. Until a
 push creates them, an upgraded `clickhouse serve` with that role fails to start
 with "clickhouse mirror schema is missing session_plan_usage". A serve role that
-can create tables adds the tables itself at startup, so the upgrade order does
-not matter for it.
+can create tables adds the tables itself at startup. For schema 14, stop every
+older serve and pusher before the upgraded schema is installed.
 
 #### Required system-table permissions
 
@@ -760,14 +761,15 @@ ______________________________________________________________________
   rather than per-generation pgvector tables, and search runs an exact cosine
   scan. There is no hosted raw-sync control plane.
 - `clickhouse serve` does not run PostgreSQL-style migrations beyond
-  `CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`, the one-time fill
-  of derived usage and terminal-event tables described earlier, and changing
-  string columns with few distinct values, such as message roles, models, and
-  agents, to `LowCardinality(String)`. That change keeps every value. The
-  `ALTER` returns at once, and ClickHouse rewrites existing data in a
-  background mutation, which takes time and needs temporary disk space on a
-  large mirror. Older AgentsView versions can keep pushing to the converted
-  mirror.
+  `CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`, the one-time fill of
+  derived usage and terminal-event tables described earlier, and changing string
+  columns with few distinct values, such as message roles, models, and agents,
+  to `LowCardinality(String)`. That change keeps every value. The `ALTER`
+  returns at once, and ClickHouse rewrites existing data in a background
+  mutation, which takes time and needs temporary disk space on a large mirror.
+  Older AgentsView versions can keep pushing after this LowCardinality
+  conversion. For schema 14, stop every older pusher and serve process before
+  installing the upgraded schema; an older pusher can delete published rows.
 - Deletes are version-bounded `DELETE` statements that ClickHouse applies at
   merge time. Readers always open connections with `final=1`, so they see one
   row per key without writing `FINAL` in query text.

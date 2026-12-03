@@ -205,6 +205,11 @@ once, with its content fingerprint, and keeps the messages. The same row-only
 refresh records launcher-link provenance for Activity reports. Upgrade serve
 and every pushing client together so later pushes retain that provenance.
 
+For schema 14, stop every older serving and pushing process before installing
+the upgraded schema. An older writer can delete messages published by the new
+writer. With a read-only serve role, upgrade a pusher, run one push, then start
+only upgraded serve processes.
+
 **A session that only grew gets its new messages appended.** Most changed
 sessions are agent sessions that gained messages since the last push. On one
 production mirror, two pushing machines wrote 4.28 million `messages` rows in a
