@@ -339,6 +339,7 @@ func renderAntigravityBrainTranscriptSteps(
 				stepIndex: stepIndex,
 				msg: ParsedMessage{
 					Role:          RoleUser,
+					DialogueText:  new(""),
 					Timestamp:     entry.createdAt,
 					SourceType:    entry.stepType,
 					SourceSubtype: entry.status,
@@ -353,6 +354,10 @@ func renderAntigravityBrainTranscriptSteps(
 		}
 		role, isSystem := roleForAntigravityBrainSource(entry.source)
 		content := entry.content
+		var dialogue *string
+		if !isSystem {
+			dialogue = antigravityDialogueText(entry.content)
+		}
 		toolCalls := slices.Clone(entry.toolCalls)
 		if entry.source == "MODEL" && !isAntigravityBrainToolOutput(entry) {
 			// A new model turn: outputs that follow belong to its calls.
@@ -365,6 +370,7 @@ func renderAntigravityBrainTranscriptSteps(
 			}
 		} else if isAntigravityBrainToolOutput(entry) {
 			content = antigravityToolOutputText(content)
+			dialogue = new("")
 		}
 		if content == "" && len(toolCalls) > 0 {
 			// A step that only called tools has no prose of its own, so the
@@ -389,6 +395,7 @@ func renderAntigravityBrainTranscriptSteps(
 				Role:          role,
 				IsSystem:      isSystem,
 				Content:       content,
+				DialogueText:  dialogue,
 				ContentLength: len(content),
 				ThinkingText:  entry.thinking,
 				HasThinking:   entry.thinking != "",

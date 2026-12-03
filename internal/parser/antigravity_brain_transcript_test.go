@@ -97,9 +97,14 @@ func TestAntigravityBrainTranscriptIsItsOwnSession(t *testing.T) {
 	assert.Equal(t, []int{0, 1, 2, 3},
 		[]int{msgs[0].Ordinal, msgs[1].Ordinal, msgs[2].Ordinal, msgs[3].Ordinal},
 		"ordinals")
+	assert.Equal(t, new("list the files in the project"), msgs[0].DialogueText,
+		"user prompt carries visible dialogue")
 	assert.True(t, msgs[1].IsSystem, "the SYSTEM entry is a system message")
+	assert.Nil(t, msgs[1].DialogueText, "system rows leave dialogue unset")
 
 	assert.True(t, msgs[2].HasToolUse, "step 3 calls a tool")
+	assert.Equal(t, new(""), msgs[2].DialogueText,
+		"tool-only step records explicit empty dialogue")
 	require.Len(t, msgs[2].ToolCalls, 1, "tool calls on step 3")
 	assert.Equal(t, "list_dir", msgs[2].ToolCalls[0].ToolName, "tool name")
 	assert.Contains(t, msgs[2].ToolCalls[0].InputJSON, "DirectoryPath",
@@ -109,6 +114,8 @@ func TestAntigravityBrainTranscriptIsItsOwnSession(t *testing.T) {
 	assert.Equal(t, "the listing is short enough to answer directly",
 		msgs[3].ThinkingText, "thinking text")
 	assert.Equal(t, "there are three files", msgs[3].Content, "content")
+	assert.Equal(t, new("there are three files"), msgs[3].DialogueText,
+		"assistant reply keeps prose without thinking")
 
 	assert.Equal(t, "2026-05-20T21:41:49Z",
 		sess.StartedAt.UTC().Format("2006-01-02T15:04:05Z"), "started_at")
@@ -414,6 +421,14 @@ func TestRenderAntigravityBrainToolOutputs(t *testing.T) {
 			entries:   []antigravityBrainTranscriptEntry{output(4, "stray output")},
 			wantProse: []string{"stray output"},
 		},
+		{
+			name: "thinking-only model turn has empty dialogue",
+			entries: []antigravityBrainTranscriptEntry{{
+				stepIndex: 6, source: "MODEL", stepType: "PLANNER_RESPONSE", status: "DONE",
+				thinking: "internal reasoning only",
+			}},
+			wantProse: []string{""},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -422,6 +437,8 @@ func TestRenderAntigravityBrainToolOutputs(t *testing.T) {
 			var results [][2]string
 			var prose []string
 			for _, step := range steps {
+				assert.Equal(t, new(""), step.msg.DialogueText,
+					"tool-only, tool-output, and thinking-only steps have no visible dialogue")
 				for _, call := range step.msg.ToolCalls {
 					calls = append(calls, call.ToolUseID)
 				}

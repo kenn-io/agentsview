@@ -743,7 +743,12 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (201: reparse Codex-format sessions to count unmirrored usage records and
 // retain reasoning tokens.)
 // (202: record the first starting folder for Claude and Codex.)
-const dataVersion = 202
+// (203: populate DialogueText for Antigravity user prompts and visible
+// assistant replies so visible conversation exports include Antigravity
+// dialogue without leaking thinking, tool renderings, or system rows.
+// Re-parse Antigravity sources in place; source and session identities are
+// unchanged.)
+const dataVersion = 203
 
 const archiveOnlyVersionBase = 1 << 20
 
