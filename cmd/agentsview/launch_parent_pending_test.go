@@ -62,7 +62,7 @@ func TestPendingLauncherReplay(t *testing.T) {
 		require.ErrorIs(t, err, os.ErrNotExist)
 	}
 	_, err = database.GetSessionExternalParent(t.Context(), "codex:expired")
-	assert.ErrorIs(t, err, sql.ErrNoRows)
+	require.ErrorIs(t, err, sql.ErrNoRows)
 	require.NoError(t, savePendingLaunch(dir, "codex:closed", "claude:parent"))
 	require.NoError(t, database.CloseWriter())
 	require.NoError(t, job.Run(t.Context()))
