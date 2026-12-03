@@ -15,10 +15,20 @@ type engineSyncLock struct {
 	locked bool
 	// queue holds one channel per blocked Lock call, oldest first. Unlock
 	// transfers ownership by closing the head channel.
-	queue []chan struct{}
+	queue   []syncLockWaiter
+	arrival chan struct{}
 }
 
-func (l *engineSyncLock) Lock() {
+type syncLockWaiter struct {
+	turn chan struct{}
+	live bool
+}
+
+func (l *engineSyncLock) Lock() { l.lock(false) }
+
+func (l *engineSyncLock) LockLive() { l.lock(true) }
+
+func (l *engineSyncLock) lock(live bool) {
 	l.state.Lock()
 	if !l.locked {
 		l.locked = true
@@ -26,7 +36,13 @@ func (l *engineSyncLock) Lock() {
 		return
 	}
 	turn := make(chan struct{})
-	l.queue = append(l.queue, turn)
+	l.queue = append(l.queue, syncLockWaiter{turn: turn, live: live})
+	if live && l.arrival != nil {
+		select {
+		case l.arrival <- struct{}{}:
+		default:
+		}
+	}
 	l.state.Unlock()
 	<-turn
 }
@@ -54,10 +70,10 @@ func (l *engineSyncLock) Unlock() {
 		return
 	}
 	next := l.queue[0]
-	l.queue[0] = nil
+	l.queue[0] = syncLockWaiter{}
 	l.queue = l.queue[1:]
 	// Ownership passes to next; locked stays true.
-	close(next)
+	close(next.turn)
 }
 
 // waiting reports how many callers are blocked in Lock.
@@ -82,5 +98,53 @@ func (l *engineSyncLock) yield(beforeRelease func()) bool {
 	}
 	l.Unlock()
 	l.Lock()
+	return true
+}
+
+// liveArrivals reports that a live caller joined the queue. The receiver must
+// still check yieldLive because the signal can outlive its waiter.
+func (l *engineSyncLock) liveArrivals() <-chan struct{} {
+	l.state.Lock()
+	defer l.state.Unlock()
+	if l.arrival == nil {
+		l.arrival = make(chan struct{}, 1)
+	}
+	for _, waiter := range l.queue {
+		if waiter.live {
+			select {
+			case l.arrival <- struct{}{}:
+			default:
+			}
+			break
+		}
+	}
+	return l.arrival
+}
+
+// yieldLive hands ownership over only when every already queued caller can
+// run while the current pass is suspended.
+func (l *engineSyncLock) yieldLive(beforeRelease func()) bool {
+	l.state.Lock()
+	if len(l.queue) == 0 {
+		l.state.Unlock()
+		return false
+	}
+	for _, waiter := range l.queue {
+		if !waiter.live {
+			l.state.Unlock()
+			return false
+		}
+	}
+	if beforeRelease != nil {
+		beforeRelease()
+	}
+	turn := make(chan struct{})
+	l.queue = append(l.queue, syncLockWaiter{turn: turn})
+	next := l.queue[0]
+	l.queue[0] = syncLockWaiter{}
+	l.queue = l.queue[1:]
+	close(next.turn)
+	l.state.Unlock()
+	<-turn
 	return true
 }
