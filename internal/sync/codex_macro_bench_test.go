@@ -820,19 +820,25 @@ func BenchmarkMacroCodexRealArchiveResyncColdSync(b *testing.B) {
 			require.Less(b, peakProcessRSSBytes(), uint64(1024<<20),
 				"945MB resync RSS must stay under 1GiB")
 
-			msgs, err := database.GetAllMessages(
-				b.Context(), "codex:"+filepath.Base(src),
+			inc, ok := database.GetSessionForIncremental(
+				b.Context(), dst, string(parser.AgentCodex),
 			)
-			if err == nil && len(msgs) > 0 {
-				for _, m := range msgs {
-					for _, tc := range m.ToolCalls {
-						for _, ev := range tc.ResultEvents {
-							require.NotContains(b, ev.Content, "staged:",
-								"bulk resync wrote a staging placeholder")
-						}
+			require.True(b, ok, "resynced session must be stored")
+			msgs, err := database.GetAllMessages(b.Context(), inc.ID)
+			require.NoError(b, err)
+			require.NotEmpty(b, msgs)
+			var eventCount int
+			for _, m := range msgs {
+				for _, tc := range m.ToolCalls {
+					for _, ev := range tc.ResultEvents {
+						eventCount++
+						require.NotContains(b, ev.Content, "staged:",
+							"bulk resync wrote a staging placeholder")
 					}
 				}
 			}
+			require.Positive(b, eventCount,
+				"expected tool result events from the resynced transcript")
 			closeEngine()
 			cleanupDB()
 			b.StartTimer()
