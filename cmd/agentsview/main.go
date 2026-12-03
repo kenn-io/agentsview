@@ -435,7 +435,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		queueRebuildRetry = ingestion.QueueWatchRetry
 		defer ingestion.Stop()
 		if opts.ReloadConfig != nil {
-			reloadIngestion = ingestion.Reload
+			reloadIngestion = ingestion.ReloadProviders
 		}
 		attachedSources, err = archivesource.NewManager(ctx, cfg, database, engine, ingestion.FlushPending)
 		if err != nil {

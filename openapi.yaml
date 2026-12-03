@@ -766,6 +766,19 @@ components:
       required:
         - host
       type: object
+    ConfigSessionSource:
+      additionalProperties: false
+      properties:
+        agent:
+          type: string
+        dir:
+          type: string
+        machine:
+          type: string
+      required:
+        - agent
+        - dir
+      type: object
     ConversationExportInitializeResponse:
       additionalProperties: false
       properties:
@@ -8146,7 +8159,23 @@ components:
           type: string
         post_answer_tool_work:
           type: boolean
+        scan_dirs:
+          items:
+            type: string
+          type: array
+        scan_dirs_state:
+          enum:
+            - default
+            - saved
+            - env
+          type: string
+        session_sources:
+          items:
+            $ref: "#/components/schemas/ConfigSessionSource"
+          type: array
       required:
+        - scan_dirs
+        - scan_dirs_state
         - id
         - display_name
         - dirs
@@ -8469,6 +8498,8 @@ components:
           type: object
         auth_token:
           type: string
+        background_sync_interval:
+          type: string
         chart_palette:
           type: string
         disabled_agents:
@@ -8497,6 +8528,10 @@ components:
           items:
             $ref: "#/components/schemas/SessionProviderResponse"
           type: array
+        sync_idle_after:
+          type: string
+        sync_interval:
+          type: string
         terminal:
           $ref: "#/components/schemas/TerminalResponse"
         tool_result_images:
@@ -8522,6 +8557,9 @@ components:
             - 200
           type: integer
       required:
+        - sync_interval
+        - background_sync_interval
+        - sync_idle_after
         - agent_dirs
         - session_providers
         - disabled_agents
@@ -8548,6 +8586,8 @@ components:
           type: object
         auth_token:
           type: string
+        background_sync_interval:
+          type: string
         chart_palette:
           type: string
         disabled_agents:
@@ -8556,6 +8596,18 @@ components:
           type: array
         require_auth:
           type: boolean
+        reset_scan_dirs:
+          items:
+            type: string
+          type: array
+        scan_dirs:
+          additionalProperties:
+            items:
+              type: string
+            type: array
+          type: object
+        sync_interval:
+          type: string
         terminal:
           $ref: "#/components/schemas/TerminalResponse"
         tool_result_images:

@@ -6,10 +6,14 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/pathutil"
 )
 
 // AgentType identifies the AI agent that produced a session.
@@ -150,6 +154,10 @@ type AgentDef struct {
 	// data directory in slash form, for sources AgentsView writes itself. Such an agent
 	// has no user-configurable directories.
 	DataDirRoot string
+
+	// RootDBFile names the database file a configured root may point at
+	// directly. Empty means the agent's roots must be directories.
+	RootDBFile string
 
 	// WatchRootsFunc resolves the directories to watch for live
 	// updates under a configured root, for agents whose watch
@@ -834,6 +842,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:                  AgentHermes,
+		RootDBFile:            "state.db",
 		DisplayName:           "Hermes Agent",
 		EnvVar:                "HERMES_SESSIONS_DIR",
 		ConfigKey:             "hermes_sessions_dirs",
@@ -854,6 +863,7 @@ var Registry = []AgentDef{
 		// Hermes store is never claimed, while explicitly configured roots
 		// are trusted as given (TraeX precedent).
 		Type:        AgentAugureDesktop,
+		RootDBFile:  "state.db",
 		DisplayName: "Augure Desktop",
 		EnvVar:      "AUGURE_DESKTOP_DIR",
 		ConfigKey:   "augure_desktop_dirs",
@@ -895,6 +905,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:              AgentGoose,
+		RootDBFile:        GooseDBName,
 		DisplayName:       "Goose",
 		EnvVar:            "GOOSE_PATH_ROOT",
 		ConfigKey:         "goose_dirs",
@@ -1267,6 +1278,7 @@ var Registry = []AgentDef{
 		// ~/.local/share/crush/projects.json; the provider expands that
 		// registry into roots at configuration time.
 		Type:        AgentCrush,
+		RootDBFile:  CrushDBName,
 		DisplayName: "Charm Crush",
 		EnvVar:      "CRUSH_DIR",
 		ConfigKey:   "crush_dirs",
@@ -1303,6 +1315,27 @@ func AgentByType(t AgentType) (AgentDef, bool) {
 		}
 	}
 	return AgentDef{}, false
+}
+
+// CheckScanRootKind rejects an existing local root that is a file, unless it is
+// the database file the agent's provider accepts in place of a directory.
+func CheckScanRootKind(ctx context.Context, agent AgentType, root string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	path, err := pathutil.ExpandHome(root)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return err
+	}
+	def, _ := AgentByType(agent)
+	if def.RootDBFile == "" || filepath.Base(path) != def.RootDBFile {
+		return errors.New("not a folder")
+	}
+	return nil
 }
 
 // RemoteSyncExcludedAgent reports whether the agent's raw source tree must
