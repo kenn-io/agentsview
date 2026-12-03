@@ -941,3 +941,15 @@ func TestFullResyncPreservesImportedCodexCloudAccount(t *testing.T) {
 		`SELECT account_key FROM codex_cloud_accounts WHERE session_id = ?`, gid).Scan(&account))
 	assert.Equal(t, "0f1e2d3c4b5a69788796a5b4c3d2e1f0", account)
 }
+
+func TestCopyOrphanedDataKeepsStartCwd(t *testing.T) {
+	ctx := t.Context()
+	source := testDB(t)
+	insertSession(t, source, "orphan-start", "project", func(s *Session) { s.StartCwd = "/work/start" })
+	destination := testDB(t)
+	_, err := destination.CopyOrphanedDataFrom(ctx, source.Path())
+	require.NoError(t, err)
+	var folder string
+	require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT start_cwd FROM sessions WHERE id = 'orphan-start'`).Scan(&folder))
+	assert.Equal(t, "/work/start", folder)
+}

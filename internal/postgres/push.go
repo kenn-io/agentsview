@@ -4603,10 +4603,9 @@ func (s *Sync) syncCursorUsageEvents(ctx context.Context, full bool) error {
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("reading cursor usage high-water id: %w", err)
 		}
-		if id, generation, ok := strings.Cut(stored, ":"); ok && generation == s.databaseGeneration {
-			if sinceID, err = strconv.ParseInt(id, 10, 64); err != nil {
-				return fmt.Errorf("parsing cursor usage high-water id %q: %w", stored, err)
-			}
+		sinceID, err = storage.ParseUsagePosition(stored, s.databaseGeneration)
+		if err != nil {
+			return fmt.Errorf("parsing cursor usage high-water id %q: %w", stored, err)
 		}
 	}
 	if sinceID >= localMax {

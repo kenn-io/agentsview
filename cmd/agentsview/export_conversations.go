@@ -46,6 +46,9 @@ func newConversationChangesCommand() *cobra.Command {
 			"  agentsview export conversations changes --text-mode stored --limit 100 --checkpoint <checkpoint>",
 		Args: cobra.NoArgs, SilenceUsage: true,
 		RunE: func(command *cobra.Command, _ []string) error {
+			if options.Repositories && !options.ToolSummaries {
+				return errors.New("--repositories requires --tool-summaries")
+			}
 			if options.Checkpoint != "" && options.Cursor != "" {
 				return errors.New("--checkpoint and --cursor are mutually exclusive")
 			}
@@ -64,6 +67,7 @@ func newConversationChangesCommand() *cobra.Command {
 	command.Flags().StringVar(&options.Cursor, "cursor", "", "Continue an unfinished changes walk")
 	command.Flags().IntVar(&options.Limit, "limit", db.MaxSessionLimit, "Maximum changes in this page")
 	command.Flags().BoolVar(&options.ToolSummaries, "tool-summaries", false, "Also list a tool_summary change per session: calls, errors and measured time by tool category, and skills by name")
+	command.Flags().BoolVar(&options.Repositories, "repositories", false, "Include repositories in first-touch order (requires --tool-summaries)")
 	return command
 }
 
@@ -125,6 +129,9 @@ func newConversationSessionCommand() *cobra.Command {
 			"  agentsview export conversations session <session-id> --text-mode visible --tool-summaries --max-bytes 65536",
 		Args: cobra.ExactArgs(1), SilenceUsage: true,
 		RunE: func(command *cobra.Command, args []string) error {
+			if options.Repositories && !options.ToolSummaries {
+				return errors.New("--repositories requires --tool-summaries")
+			}
 			if options.MaxBytes < 4 {
 				return errors.New("--max-bytes must be at least 4")
 			}
@@ -142,6 +149,7 @@ func newConversationSessionCommand() *cobra.Command {
 	command.Flags().StringVar(&options.TextMode, "text-mode", "stored", "Text selection: stored or visible prose")
 	command.Flags().IntVar(&options.MaxBytes, "max-bytes", 64*1024, "Maximum bytes of message text per chunk record")
 	command.Flags().BoolVar(&options.ToolSummaries, "tool-summaries", false, "Include the session's tool_summary record")
+	command.Flags().BoolVar(&options.Repositories, "repositories", false, "Include repositories in first-touch order (requires --tool-summaries)")
 	command.Flags().BoolVar(&options.RevealSecrets, "reveal", false, "Show full secret values (unredacted)")
 	return command
 }
@@ -252,7 +260,7 @@ func openConversationExportDB(command *cobra.Command) (*db.DB, error) {
 	}
 	// Exports read without migrating or reparsing the archive. The first
 	// changes call builds a cold archive's index through the writer owner.
-	database, err := openReadOnlyDB(command.Context(), appConfig)
+	database, err := openReadOnlyDBAllowScoped(command.Context(), appConfig)
 	if err != nil {
 		return nil, fmt.Errorf("open local archive: %w", err)
 	}
@@ -278,10 +286,23 @@ func writeConversationExportError(command *cobra.Command, cause error) error {
 		code, result.Error = conversationRevisionChangedExitCode, "revision_changed"
 		result.Message = "this message revision was superseded; read the next changes cycle for its current state"
 	default:
-		return schemaUpgradeHint(cause)
+		return conversationUpgradeHint(command, cause)
 	}
 	if err := json.MarshalEncode(jsontext.NewEncoder(command.ErrOrStderr()), result); err != nil {
 		return err
 	}
 	return withSilentExitCode(cause, code)
+}
+
+// conversationUpgradeHint adds advice to schema errors that do not already carry it.
+func conversationUpgradeHint(command *cobra.Command, cause error) error {
+	_, hinted := errors.AsType[upgradeHintedError](cause)
+	if !db.IsSchemaUpgradeRequired(cause) || hinted {
+		return cause
+	}
+	cfg, err := config.LoadPFlagsFor(command.Flags(), config.ScopeLocal)
+	if err != nil {
+		return appendDaemonRestartUpgradeHint(cause)
+	}
+	return appendReadOnlyUpgradeHint(command.Context(), cfg, cause)
 }

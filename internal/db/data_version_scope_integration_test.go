@@ -438,6 +438,34 @@ func TestClaudeRecordedForkUpgradeLinksParentInPlace(t *testing.T) {
 }
 
 func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		version, marker int
+	}{
+		{"full rebuild with marker", 133, 133},
+		{"unpromoted", db.CurrentDataVersion() - 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database := dbtest.OpenTestDB(t)
+			path := database.Path()
+			require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+				if _, err := tx.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", tc.version)); err != nil {
+					return err
+				}
+				if tc.marker > 0 {
+					_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)", tc.marker)
+					return err
+				}
+				return nil
+			}))
+			require.NoError(t, database.Close())
+			reader, err := db.OpenReadOnly(t.Context(), path)
+			require.NoError(t, err)
+			defer reader.Close()
+			assert.True(t, reader.NeedsResync())
+			assert.False(t, reader.ScopedUpgradeReadable())
+		})
+	}
 	version := db.CurrentDataVersion()
 	t.Cleanup(db.InstallDataVersionScopesForTest(
 		map[int][]parser.AgentType{version: {parser.AgentCodebuff}},
@@ -461,6 +489,7 @@ func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
 		reader, err := db.OpenReadOnly(t.Context(), path)
 		require.NoError(t, err)
 		defer func() { require.NoError(t, reader.Close()) }()
+		assert.Equal(t, startup, reader.ScopedUpgradeReadable())
 		return startup, reader.NeedsResync()
 	}
 	startup, coldRead := waiting()
@@ -2343,7 +2372,7 @@ func TestRepositoryTouchUpgradeReparsesInPlace(t *testing.T) {
 			case "checkout":
 				assert.False(t, raw.Valid)
 			}
-			assert.Equal(t, 197, database.GetSessionDataVersion(ctx, "unaffected"))
+			assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, "unaffected"))
 			unaffectedAfter, err := database.GetAllMessages(ctx, "unaffected")
 			require.NoError(t, err)
 			require.Len(t, unaffectedAfter, 1)
@@ -2727,4 +2756,68 @@ func TestClaudeSubagentContinuationSiblingMetaRefresh(t *testing.T) {
 	got, err = database.GetSession(ctx, "agent-c1")
 	require.NoError(t, err)
 	assert.Nil(t, got.DisplayName)
+}
+
+func TestSkillNameUpgradeReparsesInPlace(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	const id = "77777777-7777-4777-8777-777777777777"
+	sessionID := "codex:" + id
+	sourcePath := filepath.Join(root, "2026", "09", "01", "rollout-2026-09-01T10-00-00-"+id+".jsonl")
+	dbtest.WriteTestFile(t, sourcePath, []byte(testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", "2026-09-01T10:00:00Z"),
+		testjsonl.CodexMsgJSON("user", "inspect skills", "2026-09-01T10:00:01Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-1", `{"cmd":"for s in a b; do cat $P/$s/SKILL.md; done"}`, "2026-09-01T10:00:02Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-2", `{"cmd":"cat /nix/store/zvn44cry56jxg9lqb6b9jb6cdwkbk9-hm_sqlopt/SKILL.md"}`, "2026-09-01T10:00:03Z"),
+	)))
+
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{
+		Machine:                           "local",
+		AgentDirs:                         map[parser.AgentType][]string{parser.AgentCodex: {root}},
+		DisableFilesystemProjectDiscovery: true,
+	}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+
+	// Put the archive back in the state the version 199 parser left.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET skill_name = '$s' WHERE session_id = ?`, sessionID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 199 WHERE id = ?`, sessionID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 199`)
+		return err
+	}))
+	dbPath := database.Path()
+	require.NoError(t, database.Close())
+
+	needsSync, fullRebuild, _, err := db.ArchiveResyncState(ctx, dbPath)
+	require.NoError(t, err)
+	assert.True(t, needsSync)
+	assert.False(t, fullRebuild)
+
+	database, err = db.OpenIsolated(ctx, dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+
+	assert.Equal(t, sourcePath, database.GetSessionFilePath(ctx, sessionID))
+	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, sessionID))
+	messages, err := database.GetAllMessages(ctx, sessionID)
+	require.NoError(t, err)
+	var skills []string
+	for _, msg := range messages {
+		for _, tc := range msg.ToolCalls {
+			skills = append(skills, tc.SkillName)
+		}
+	}
+	assert.Equal(t, []string{"", "hm_sqlopt"}, skills)
 }

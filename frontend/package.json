@@ -21,7 +21,7 @@
     "e2e": "playwright test"
   },
   "dependencies": {
-    "@kenn-io/kit-ui": "git+https://github.com/kenn-io/kit-ui.git#e5a51a63a7242865603dea9931d11a3d1c6af790",
+    "@kenn-io/kit-ui": "git+https://github.com/kenn-io/kit-ui.git#c2c6166d5a71eee2f0ccd0a32ff4bc465997305f",
     "@lucide/svelte": "1.64.0",
     "@tanstack/virtual-core": "3.19.9",
     "d3-hierarchy": "3.1.2",
@@ -53,14 +53,14 @@
     "svelte": "5.57.3",
     "svelte-check": "4.7.7",
     "typescript": "6.0.3",
-    "vite": "npm:@voidzero-dev/vite-plus-core@1.5.1",
-    "vite-plus": "1.5.1",
-    "vitest": "5.1.0"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
+    "vite-plus": "1.8.0",
+    "vitest": "5.1.1"
   },
   "overrides": {
     "katex": "0.19.1",
     "mermaid": "$mermaid",
-    "vite": "npm:@voidzero-dev/vite-plus-core@1.5.1",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
     "vitest": "$vitest"
   },
   "engines": {

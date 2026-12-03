@@ -2,11 +2,14 @@ package db
 
 import (
 	"database/sql"
+	"encoding/json/v2"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/export"
 )
 
 // toolSummaryChanges walks to the checkpoint in pages of limit and returns the
@@ -544,4 +547,92 @@ func TestConversationExportToolSummaryOfRemovedSessions(t *testing.T) {
 	require.NoError(t, d.getReader().QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM conversation_tool_changes WHERE session_id='deleted'`).Scan(&journaled))
 	assert.Zero(t, journaled, "a deleted session leaves no journal row behind")
+}
+
+func TestConversationRepositoriesCheckpoint(t *testing.T) {
+	d := testDB(t)
+	first := export.ProjectReference{DisplayLabel: "app", Identity: &export.ProjectIdentity{Key: "app", Kind: export.ProjectKindGitRemote, RootKey: "private-root"}}
+	second := export.ProjectReference{DisplayLabel: "lib", Identity: &export.ProjectIdentity{Key: "lib", Kind: export.ProjectKindGitRemote}}
+	toolSession(t, d, "chat", ToolCall{ToolName: "Read", ToolUseID: "call", RepositoryTouches: []export.ProjectReference{first, second, first}})
+	toolSession(t, d, "empty")
+	_, _, checkpoint := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true})
+	opts := ConversationExportOptions{ToolSummaries: true, Repositories: true, Checkpoint: checkpoint, Limit: 1}
+	summaries, _, checkpoint := toolSummaryChanges(t, d, opts)
+	require.Len(t, summaries["chat"].Repositories, 2)
+	assert.Equal(t, "app", summaries["chat"].Repositories[0].DisplayLabel)
+	assert.Equal(t, "lib", summaries["chat"].Repositories[1].DisplayLabel)
+	assert.Empty(t, summaries["chat"].Repositories[0].Identity.RootKey)
+	assert.NotNil(t, summaries["empty"].Repositories)
+	encoded, err := json.Marshal(summaries["empty"])
+	require.NoError(t, err)
+	assert.Contains(t, string(encoded), `"repositories":[]`)
+	save := func() {
+		tx, err := d.getWriter().BeginTx(t.Context(), nil)
+		require.NoError(t, err)
+		defer tx.Rollback()
+		require.NoError(t, saveObservedRepositoryTouches(tx, "chat", []Message{{Ordinal: 1, ToolCalls: []ToolCall{{ToolUseID: "call", RepositoryTouches: []export.ProjectReference{second}}}}}))
+		require.NoError(t, tx.Commit())
+	}
+	save()
+	opts.Checkpoint, opts.Cursor = checkpoint, ""
+	summaries, others, checkpoint := toolSummaryChanges(t, d, opts)
+	assert.Empty(t, others)
+	require.Len(t, summaries, 1)
+	require.Len(t, summaries["chat"].Repositories, 1)
+	assert.Equal(t, "lib", summaries["chat"].Repositories[0].DisplayLabel)
+	save()
+	opts.Checkpoint = checkpoint
+	summaries, others, _ = toolSummaryChanges(t, d, opts)
+	assert.Empty(t, summaries)
+	assert.Empty(t, others)
+}
+
+func TestConversationRepositoriesSkipTouchWithoutIdentity(t *testing.T) {
+	d := testDB(t)
+	toolSession(t, d, "chat", ToolCall{ToolName: "Read", ToolUseID: "call", RepositoryTouches: []export.ProjectReference{
+		{DisplayLabel: "unknown"},
+		{DisplayLabel: "app", Identity: &export.ProjectIdentity{Key: "app", Kind: export.ProjectKindGitRemote}},
+	}})
+	summaries, _, _ := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true, Repositories: true})
+	require.Len(t, summaries["chat"].Repositories, 1)
+	assert.Equal(t, "app", summaries["chat"].Repositories[0].DisplayLabel)
+}
+
+func TestConversationRepositoriesCursorKeepsFlag(t *testing.T) {
+	d := testDB(t)
+	toolSession(t, d, "chat")
+	for _, enabled := range []bool{false, true} {
+		t.Run(strconv.FormatBool(enabled), func(t *testing.T) {
+			page, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{ToolSummaries: true, Repositories: enabled, Limit: 1})
+			require.NoError(t, err)
+			require.NotEmpty(t, page.NextCursor)
+			_, err = d.ExportConversationChanges(t.Context(), ConversationExportOptions{ToolSummaries: true, Repositories: !enabled, Cursor: page.NextCursor, Limit: 1})
+			require.ErrorIs(t, err, ErrInvalidCursor)
+		})
+	}
+}
+
+func TestConversationRepositoriesReplayKeepsSummaryRevision(t *testing.T) {
+	d := testDB(t)
+	toolSession(t, d, "chat", ToolCall{ToolName: "Read", ToolUseID: "call", RepositoryTouches: []export.ProjectReference{
+		{DisplayLabel: "app", Identity: &export.ProjectIdentity{Key: "app", Kind: export.ProjectKindGitRemote}},
+	}})
+	summaries, _, checkpoint := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true})
+	old := summaries["chat"]
+	var streamed ConversationSessionChange
+	err := d.ExportConversationSession(t.Context(), ConversationSessionOptions{SessionID: "chat", ToolSummaries: true, Repositories: true}, func(record any) error {
+		if change, ok := record.(ConversationSessionChange); ok && change.Type == "tool_summary" {
+			streamed = change
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, old.Revision, streamed.Revision)
+	require.Len(t, streamed.Repositories, 1)
+	assert.Equal(t, "app", streamed.Repositories[0].DisplayLabel)
+	summaries, _, _ = toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true, Repositories: true, Checkpoint: checkpoint})
+	replayed := summaries["chat"]
+	assert.Equal(t, old.Revision, replayed.Revision)
+	require.Len(t, replayed.Repositories, 1)
+	assert.Equal(t, "app", replayed.Repositories[0].DisplayLabel)
 }

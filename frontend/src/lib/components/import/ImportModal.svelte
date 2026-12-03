@@ -325,6 +325,39 @@
   {/if}
 {/snippet}
 
+{#snippet counts(stats: ImportStats)}
+  <div class="result-stats">
+    <div class="stat">
+      <span class="stat-num new">
+        {stats.imported}
+      </span>
+      <span class="stat-lbl">{m.import_new()}</span>
+    </div>
+    <div class="stat">
+      <span class="stat-num updated">
+        {stats.updated}
+      </span>
+      <span class="stat-lbl">{m.import_updated()}</span>
+    </div>
+    {#if stats.skipped > 0}
+      <div class="stat">
+        <span class="stat-num skipped">
+          {stats.skipped}
+        </span>
+        <span class="stat-lbl">{m.import_unchanged()}</span>
+      </div>
+    {/if}
+    {#if stats.errors > 0}
+      <div class="stat">
+        <span class="stat-num errors">
+          {stats.errors}
+        </span>
+        <span class="stat-lbl">{m.import_errors()}</span>
+      </div>
+    {/if}
+  </div>
+{/snippet}
+
 {#if open}
   <Modal
     title={m.import_title()}
@@ -347,36 +380,7 @@
           {m.import_processed({ count: totalProcessed })}
         </p>
 
-        <div class="result-stats">
-          <div class="stat">
-            <span class="stat-num new">
-              {shownResult.imported}
-            </span>
-            <span class="stat-lbl">{m.import_new()}</span>
-          </div>
-          <div class="stat">
-            <span class="stat-num updated">
-              {shownResult.updated}
-            </span>
-            <span class="stat-lbl">{m.import_updated()}</span>
-          </div>
-          {#if shownResult.skipped > 0}
-            <div class="stat">
-              <span class="stat-num skipped">
-                {shownResult.skipped}
-              </span>
-              <span class="stat-lbl">{m.import_unchanged()}</span>
-            </div>
-          {/if}
-          {#if shownResult.errors > 0}
-            <div class="stat">
-              <span class="stat-num errors">
-                {shownResult.errors}
-              </span>
-              <span class="stat-lbl">{m.import_errors()}</span>
-            </div>
-          {/if}
-        </div>
+        {@render counts(shownResult)}
       </div>
     {:else}
       <!-- ── Provider selector ── -->
@@ -448,7 +452,8 @@
             {/if}
             {#if !browserSync.running && browserSync.progress && (browserSync.error || browserSync.flag)}
               {@const p = browserSync.progress}
-              <p class="hint">{m.import_processed({ count: p.imported + p.updated + p.skipped + p.errors })}</p>
+              <p class="hint">{m.import_processed({ count: p.imported + p.updated + p.skipped })}</p>
+              {@render counts(p)}
             {/if}
           </div>
         </Card>

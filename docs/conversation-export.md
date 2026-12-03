@@ -17,9 +17,12 @@ reparse transcripts, start a server, or read a replica.
 The first `changes` call on an archive takes longer than later calls because it
 builds the conversation change index from existing database records; normal
 syncing never pays that cost. If a daemon owns the archive, the build runs
-through the daemon; otherwise it runs directly. If you try to read a message
-before that first `changes` call, the command fails without returning a
-checkpoint. Existing session and reporting exports keep their current formats.
+through the daemon and finishes even if the command is interrupted; the next
+`changes` call reads the index or waits for it. If the daemon stops during the
+build, the next call starts it again. Without a daemon, the build runs directly.
+If you try to read a message before that first `changes` call, the command fails
+without returning a checkpoint. Existing session and reporting exports keep their
+current formats.
 
 Version 0.44.0 also fixes how Codex prompts are stored. Before you run
 read-only exports on an existing archive, let the normal startup resync refresh
@@ -401,8 +404,8 @@ agentsview export conversations changes --tool-summaries
 agentsview export conversations changes --tool-summaries --checkpoint SAVED_CHECKPOINT
 ```
 
-With this flag, the listing also includes `tool_summary` changes, one per
-session. Each carries the session's project reference and a `tool_summary`
+With `--tool-summaries`, the listing also includes `tool_summary` changes, one
+per session. Each carries the session's project reference and a `tool_summary`
 object with the session's complete current totals:
 
 ```json
@@ -434,11 +437,30 @@ object with the session's complete current totals:
 - Each subagent session has its own summary. Its parent's delegation call
   already spans it, so do not add a parent's totals to its subagents'.
 
-AgentsView sends a summary again whenever the session's transcript, start, or
-end changes, when a call's result is classified, when a delegated subagent
-session arrives, is deleted, or changes its start or end, when its storage
-policy gap changes, or when the session is trashed or restored. Replace the
-summary you hold; consecutive summaries can be identical. Additional rules:
+Add `--repositories` with `--tool-summaries` to include a `repositories` array
+on each live summary, in first-touch order. The `session` command accepts the
+same flags. A subagent's work appears on its own summary, not its parent's.
+For example, a session that works in `app`, then `lib`, then `app` again lists
+`app` and `lib` once each. A session with no recorded touches lists `[]`. Claude
+Code and Codex record tool working directories and explicit file paths as
+evidence. References omit local paths and remote root keys. Match
+repositories by `identity.key`, which matches `project.identity.key` for the
+same repository. Locally recorded repository references have empty
+`project_key`, `worktree.relationship`, and `checkout.state` fields. A
+checkpoint made without `--repositories` restarts the tool journal whenever the
+flag is enabled again. Keep `--repositories` unchanged when continuing a cursor.
+
+The replay can carry the same summary revision a consumer already saved,
+including one read with the `session` command. When revisions match, apply the
+replay's `repositories` field to the saved summary. If the saved revision is
+newer, keep it and read the session with both flags to get its repositories.
+
+AgentsView sends a summary again when the session's transcript, start, end, or
+repository evidence changes, when a call's result is classified, when a
+delegated subagent session arrives, is deleted, or changes its start or end,
+when its storage policy gap changes, or when the session is trashed or
+restored. Replace the summary you hold; consecutive summaries can be
+identical. Additional rules:
 
 - A trashed session's summary has `deleted: true` and no `tool_summary`. A
   permanently deleted session has no summary change; its session change reports
@@ -479,19 +501,15 @@ message keeps its `message_id`.
 
 Native identities stored in `source_uuid` handle edits, insertions, and
 deletions without turning every change into a new utterance. Some source
-formats lack native message IDs. Proven append operations and unchanged
-replacement snapshots can preserve their assigned identities, whereas an
-arbitrary rewrite cannot be identified reliably by matching positions,
-timestamps, or repeated text. That ambiguity is a coverage gap, not proof that
-an earlier citation still refers to the same utterance.
+formats lack native message IDs. A message without a native ID keeps its ID
+while its position, role, timestamp, and text are unchanged, including after an
+earlier edit or an append. Identical messages at the same position are treated
+as the same message. Changed or moved messages report `identity_ambiguous`.
+A message gaining a unique native ID keeps its ID if no stored row or tombstone
+already holds that source ID; it loses its `identity_unavailable` gap.
 
-A full resync counts as a replacement too. If a session's complete projection
-changes, messages without native IDs can become `identity_ambiguous` even when
-their own text did not change. An identical complete projection preserves those
-IDs, and so does a projection that is identical except that messages gain
-native IDs, each used once, such as after a parser upgrade starts keeping them;
-those messages lose their `identity_unavailable` gap. Every exported message
-corresponds to a normalized database message record.
+A full resync counts as a replacement too. Every exported message corresponds
+to a normalized database message record.
 
 Messages without stored content and content excluded by archive policy are
 explicit gaps, not empty successful conversations. The `gap` values distinguish

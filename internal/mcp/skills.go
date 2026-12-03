@@ -7,7 +7,7 @@ import (
 	"go.kenn.io/kit/mcpskills"
 )
 
-const ToolSkills = "agentsview.skills"
+const ToolSkills = "agentsview_skills"
 
 var (
 	fullSkills   = mustBundledSkills(true)

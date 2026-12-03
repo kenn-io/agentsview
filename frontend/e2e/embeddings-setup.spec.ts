@@ -30,7 +30,7 @@ test("separates the build error from generations by at least 16px", async ({ pag
     await page.goto("/settings");
     await page
       .getByRole("navigation", { name: "Settings" })
-      .getByRole("button", { name: /^Embeddings/ })
+      .getByRole("button", { name: /^Search by meaning/ })
       .click();
   };
   await openEmbeddings();

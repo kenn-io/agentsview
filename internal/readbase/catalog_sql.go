@@ -24,7 +24,7 @@ func SourceArchivesSQL() string {
 // A nil machine selects all machines; non-nil selects the exact value, including empty.
 func MappingsSQL(machine *string, dialect db.QueryDialect) (string, []any) {
 	query := `SELECT source_archive_id, machine, path_prefix, layout, project,
-		original_project, enabled, updated_at
+		pattern, original_project, enabled, updated_at
 		FROM source_worktree_project_mappings`
 	if machine == nil {
 		return query + ` ORDER BY source_archive_id, machine, path_prefix`, nil

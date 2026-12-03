@@ -1343,6 +1343,8 @@ components:
             - "null"
         is_sidechain:
           type: boolean
+        is_system:
+          type: boolean
         location:
           description: "Where the match occurred: message, thinking, tool_input, or tool_result."
           type: string
@@ -2218,6 +2220,8 @@ components:
           type: string
         enabled:
           type: boolean
+        from_config:
+          type: boolean
         governed_sessions:
           format: int64
           type: integer
@@ -2231,6 +2235,8 @@ components:
         original_project:
           type: string
         path_prefix:
+          type: string
+        pattern:
           type: string
         project:
           type: string
@@ -2246,6 +2252,7 @@ components:
         - path_prefix
         - layout
         - project
+        - pattern
         - original_project
         - enabled
         - created_at
@@ -4899,6 +4906,8 @@ components:
           type: string
         path_prefix:
           type: string
+        pattern:
+          type: string
         project:
           type: string
         updated_at:
@@ -4909,6 +4918,7 @@ components:
         - path_prefix
         - layout
         - project
+        - pattern
         - original_project
         - enabled
         - created_at
@@ -9173,6 +9183,8 @@ components:
           type: integer
         model:
           type: string
+        search_endpoint:
+          type: string
         state:
           type: string
         store:
@@ -9329,6 +9341,8 @@ components:
           type: string
         path_prefix:
           type: string
+        pattern:
+          type: string
         project:
           type: string
       type: object
@@ -9368,6 +9382,8 @@ components:
           type: string
         path_prefix:
           type: string
+        pattern:
+          type: string
         project:
           type: string
       required:
@@ -9399,6 +9415,8 @@ components:
         original_project:
           type: string
         path_prefix:
+          type: string
+        pattern:
           type: string
         project:
           type: string
@@ -13506,6 +13524,13 @@ paths:
   /api/v1/data/compact:
     post:
       operationId: post-api-v1-data-compact
+      parameters:
+        - description: Use text/event-stream to stream progress
+          in: header
+          name: Accept
+          schema:
+            description: Use text/event-stream to stream progress
+            type: string
       requestBody:
         content:
           application/json:
@@ -13518,6 +13543,9 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DbCompactResult"
+            text/event-stream:
+              schema:
+                type: string
           description: OK
         "400":
           content:
@@ -13586,6 +13614,176 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
       summary: Compact local archive
+      tags:
+        - Data
+  /api/v1/data/migrate-images:
+    post:
+      operationId: post-api-v1-data-migrate-images
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DataStripImagesApplyRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DbStripImagesReport"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Move retained inline tool-result images to files
+      tags:
+        - Data
+  /api/v1/data/migrate-images/preview:
+    post:
+      operationId: post-api-v1-data-migrate-images-preview
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DataStripImagesRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DbStripImagesReport"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Preview inline tool-result image migration
       tags:
         - Data
   /api/v1/data/project-reclassification/candidates:
@@ -14378,6 +14576,13 @@ paths:
           name: store
           schema:
             type: string
+        - description: Skip resolving the search endpoint
+          explode: false
+          in: query
+          name: omit_search_endpoint
+          schema:
+            description: Skip resolving the search endpoint
+            type: boolean
       responses:
         "200":
           content:

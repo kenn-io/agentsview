@@ -15,6 +15,25 @@ import (
 	"go.kenn.io/agentsview/internal/signals"
 )
 
+func TestPrepareCandidateStartFolderAgents(t *testing.T) {
+	for _, tc := range []struct {
+		agent parser.AgentType
+		want  string
+	}{
+		{parser.AgentClaude, "/work/project"},
+		{parser.AgentCodex, "/work/project"},
+		{parser.AgentTraeX, ""},
+	} {
+		t.Run(string(tc.agent), func(t *testing.T) {
+			candidate, err := ingest.PrepareCandidate(t.Context(), parser.ParseResult{
+				Session: parser.ParsedSession{ID: "session-1", Agent: tc.agent, StartCwd: "/work/project"},
+			}, ingest.ContentOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, candidate.Session.StartCwd)
+		})
+	}
+}
+
 func TestPrepareCandidatePairsToolResultsAndFiltersCarrier(t *testing.T) {
 	parsed := parser.ParseResult{
 		Session: parser.ParsedSession{

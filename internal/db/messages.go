@@ -2183,7 +2183,7 @@ type savedPin struct {
 func (db *DB) ReplaceSessionMessages(ctx context.Context,
 	sessionID string, msgs []Message,
 ) error {
-	return db.replaceSessionMessages(ctx, sessionID, msgs, db.ToolResultImages())
+	return db.replaceSessionMessages(ctx, sessionID, msgs, db.ToolResultImages(), nil)
 }
 
 // ReplaceSessionMessagesWithToolResultImages replaces messages with the
@@ -2191,19 +2191,32 @@ func (db *DB) ReplaceSessionMessages(ctx context.Context,
 func (db *DB) ReplaceSessionMessagesWithToolResultImages(ctx context.Context,
 	sessionID string, msgs []Message, policy config.ToolResultImages,
 ) error {
-	return db.replaceSessionMessages(ctx, sessionID, msgs, policy)
+	return db.replaceSessionMessages(ctx, sessionID, msgs, policy, nil)
+}
+
+// UpsertSessionWithMessages writes the session and its messages atomically.
+func (db *DB) UpsertSessionWithMessages(ctx context.Context, s Session, msgs []Message) error {
+	return db.replaceSessionMessages(ctx, s.ID, msgs, db.ToolResultImages(), &s)
 }
 
 func (db *DB) replaceSessionMessages(ctx context.Context,
-	sessionID string, msgs []Message, policy config.ToolResultImages,
+	sessionID string, msgs []Message, policy config.ToolResultImages, sess *Session,
 ) error {
+	if sess != nil {
+		stored := db.sessionForStorage(*sess)
+		sess = &stored
+	}
 	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
 	msgs = append([]Message(nil), msgs...)
 	if _, err := ValidateAndSanitizeContext(ctx, nil, msgs, nil); err != nil {
 		return err
 	}
 	rawMessages := msgs
-	msgs = db.messagesForStorage(ctx, msgs)
+	if sess != nil && db.usageOnlyStorage() {
+		msgs = usageOnlyMessages(msgs, repositoryTouchAgent(sess.Agent))
+	} else {
+		msgs = db.messagesForStorage(ctx, msgs)
+	}
 
 	t := time.Now()
 	var lockWait time.Duration
@@ -2237,6 +2250,11 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 		return fmt.Errorf("beginning tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if sess != nil {
+		if _, err := db.upsertSessionTx(ctx, tx, *sess, true); err != nil {
+			return err
+		}
+	}
 	if useDiff {
 		needsPinRemap, err := messageDiffNeedsPinRemapTx(ctx, tx, plan)
 		if err != nil {

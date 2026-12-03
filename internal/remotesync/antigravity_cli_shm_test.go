@@ -33,11 +33,17 @@ func TestHTTPAntigravityCLIShmChangesDoNotReimport(t *testing.T) {
 		_, err = writer.ExecContext(t.Context(), statement)
 		require.NoError(t, err)
 	}
+	field := func(num int, value []byte) []byte {
+		out := binary.AppendUvarint(nil, uint64(num<<3|2))
+		out = binary.AppendUvarint(out, uint64(len(value)))
+		return append(out, value...)
+	}
 	appendMessage := func(idx int, text string) {
 		t.Helper()
-		payload := binary.AppendUvarint(nil, 17<<3|2)
-		payload = binary.AppendUvarint(payload, uint64(len(text)))
-		payload = append(payload, text...)
+		// A gemini_coder.Step: type USER_INPUT (14) and
+		// user_input (19) -> items (3) -> text (1).
+		payload := binary.AppendUvarint([]byte{0x08}, 14)
+		payload = append(payload, field(19, field(3, field(1, []byte(text))))...)
 		_, err := writer.ExecContext(t.Context(),
 			"INSERT INTO steps (idx, step_type, step_payload) VALUES (?, 14, ?)", idx, payload)
 		require.NoError(t, err)

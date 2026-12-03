@@ -259,7 +259,7 @@ func TestNewVectorEncoderWiresOllamaCPUFallback(t *testing.T) {
 	}, "local", embedconfig.RoleDocument, false)
 	require.NoError(t, err)
 
-	out, err := enc(t.Context(), []string{"alpha"})
+	out, err := enc.Encode(t.Context(), []string{"alpha"})
 	require.NoError(t, err)
 	assert.Equal(t, [][]float32{{1, 2, 3}}, out)
 	assert.Equal(t, int32(3), nativeCalls.Load())
@@ -426,32 +426,43 @@ func TestEmbeddingsListShowsStoreColumn(t *testing.T) {
 // wraps the generation list in the same {"generations": [...]} shape the
 // Task 14 HTTP endpoint uses.
 func TestEmbeddingsListJSONFormat(t *testing.T) {
-	dataDir := testDataDir(t)
-	writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
-
-	cfg, err := config.LoadMinimal()
-	require.NoError(t, err)
-	ctx := t.Context()
-	ix, err := vector.Open(ctx, cfg.Vector.ResolvedDBPath(cfg.DataDir), false,
-		cfg.Vector.Embeddings.MaxInputChars)
-	require.NoError(t, err)
-	_, err = ix.EnsureGeneration(ctx, vectorGeneration(cfg.Vector.Embeddings), sqlitevec.StateActive)
-	require.NoError(t, err)
-	require.NoError(t, ix.Close())
-
-	cmd := newEmbeddingsListCommand()
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-	cmd.SetArgs([]string{"--format", "json"})
-	require.NoError(t, cmd.Execute())
-
-	var body struct {
-		Generations []vector.GenerationInfo `json:"generations"`
+	for _, tc := range []struct {
+		name     string
+		stale    bool
+		endpoint string
+	}{
+		{name: "current", endpoint: "http://127.0.0.1:1"},
+		{name: "stale", stale: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := testDataDir(t)
+			writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
+			cfg, err := config.LoadMinimal()
+			require.NoError(t, err)
+			generationConfig := cfg.Vector.Embeddings
+			if tc.stale {
+				generationConfig.QueryPrefix = "old query: "
+			}
+			ix, err := vector.Open(t.Context(), cfg.Vector.ResolvedDBPath(cfg.DataDir), false, cfg.Vector.Embeddings.MaxInputChars)
+			require.NoError(t, err)
+			_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(generationConfig), sqlitevec.StateActive)
+			require.NoError(t, err)
+			require.NoError(t, ix.Close())
+			cmd := newEmbeddingsListCommand()
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetArgs([]string{"--format", "json"})
+			require.NoError(t, cmd.Execute())
+			var body struct {
+				Generations []vector.GenerationInfo `json:"generations"`
+			}
+			require.NoError(t, json.Unmarshal(out.Bytes(), &body))
+			require.Len(t, body.Generations, 1)
+			assert.Equal(t, "active", body.Generations[0].State)
+			assert.Equal(t, "messages", body.Generations[0].Store)
+			assert.Equal(t, tc.endpoint, body.Generations[0].SearchEndpoint)
+		})
 	}
-	require.NoError(t, json.Unmarshal(out.Bytes(), &body))
-	require.Len(t, body.Generations, 1)
-	assert.Equal(t, "active", body.Generations[0].State)
-	assert.Equal(t, "messages", body.Generations[0].Store)
 }
 
 // TestEmbeddingsListEmptyIndexReturnsNoRows asserts `embeddings list`
@@ -490,7 +501,7 @@ func TestDirectListGenerationsReturnsEmptyForUnbuiltSelectedStore(t *testing.T) 
 			require.NoError(t, err)
 			require.NoError(t, ix.Close())
 
-			generations, err := directListGenerations(t.Context(), cfg, tc.list)
+			generations, err := directListGenerations(t.Context(), cfg, tc.list, false)
 
 			require.NoError(t, err)
 			assert.Empty(t, generations)
@@ -1396,7 +1407,7 @@ func TestEmbeddingsListDispatchesToDaemon(t *testing.T) {
 			_ = json.MarshalWrite(w, map[string]any{
 				"generations": []vector.GenerationInfo{{
 					ID: 1, State: "active", Model: "daemon-model", Dimension: 3,
-					Fingerprint: "abcdef0123456789", Embedded: 7,
+					Fingerprint: "abcdef0123456789", Embedded: 7, SearchEndpoint: "https://example.com/v1",
 				}},
 			})
 		},
@@ -1405,11 +1416,16 @@ func TestEmbeddingsListDispatchesToDaemon(t *testing.T) {
 	cmd := newEmbeddingsListCommand()
 	var out bytes.Buffer
 	cmd.SetOut(&out)
-	cmd.SetArgs(nil)
+	cmd.SetArgs([]string{"--format", "json"})
 	require.NoError(t, cmd.Execute())
 
 	assert.True(t, listCalled.Load(), "list must route through the daemon endpoint")
 	assert.Contains(t, out.String(), "daemon-model")
+	assert.Contains(t, out.String(), `"search_endpoint":"https://example.com/v1"`)
+	cmd = newEmbeddingsListCommand()
+	out.Reset()
+	cmd.SetOut(&out)
+	require.NoError(t, cmd.Execute())
 	assert.Contains(t, out.String(), "abcdef012345")
 	assert.NoFileExists(t, filepath.Join(dataDir, "vectors.db"),
 		"daemon-dispatched list must not open vectors.db directly")
@@ -1636,7 +1652,7 @@ func TestEmbeddingsSwitchKitResetRecipe(t *testing.T) {
 	assert.Empty(t, cfg.Vector.Embeddings.InputSuffix)
 	document, err := newVectorEncoder(cfg.Vector.Embeddings, "", embedconfig.RoleDocument, false)
 	require.NoError(t, err)
-	_, err = document(t.Context(), []string{"hello"})
+	_, err = document.Encode(t.Context(), []string{"hello"})
 	require.NoError(t, err)
 	require.Len(t, inputs, 2)
 	assert.Equal(t, embedconfig.RoleQuery, inputs[0].Role)
@@ -2293,7 +2309,7 @@ func TestDirectListGenerationsVersionMismatchSurfacesRebuildRequired(t *testing.
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 
-	_, err = directListGenerations(t.Context(), cfg, vector.MessageIndexSpec())
+	_, err = directListGenerations(t.Context(), cfg, vector.MessageIndexSpec(), false)
 	require.Error(t, err)
 	require.ErrorIs(t, err, vector.ErrMirrorVersionMismatch,
 		"a stale-shape vectors.db must not be listed as if it were current")

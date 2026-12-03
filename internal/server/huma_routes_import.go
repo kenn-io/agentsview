@@ -308,7 +308,7 @@ func (s *Server) importClaudeAIFromFileWithCallbacks(
 	var stats importer.ImportStats
 	err = s.SerializeArchiveWrite(ctx, func() error {
 		var importErr error
-		stats, importErr = importer.ImportClaudeAIWithOptions(ctx, s.db, reader, cb, opts)
+		stats, importErr = importer.ImportClaudeAIWithOptions(s.importContext(ctx), s.db, reader, cb, opts)
 		return importErr
 	})
 	// Refresh after every import attempt; even a failed import can commit title-only changes counted as skipped.
@@ -323,6 +323,14 @@ func (s *Server) importClaudeAIFromFileWithCallbacks(
 			"import failed: "+err.Error())
 	}
 	return stats, nil
+}
+
+// importContext makes a daemon shutdown, not a disconnected request, stop an import's index restoration.
+func (s *Server) importContext(ctx context.Context) context.Context {
+	if s.baseCtx == nil {
+		return ctx
+	}
+	return importer.WithCleanupOwner(ctx, s.baseCtx)
 }
 
 func claudeImportReader(file huma.FormFile) (io.Reader, func(), error) {
@@ -451,7 +459,7 @@ func (s *Server) importChatGPTFromFile(
 	var stats importer.ImportStats
 	err = s.SerializeArchiveWrite(ctx, func() error {
 		var importErr error
-		stats, importErr = importer.ImportChatGPTWithOptions(ctx, s.db, dir,
+		stats, importErr = importer.ImportChatGPTWithOptions(s.importContext(ctx), s.db, dir,
 			filepath.Join(s.cfg.DataDir, "assets"), cb, opts)
 		return importErr
 	})

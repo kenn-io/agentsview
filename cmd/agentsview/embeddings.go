@@ -312,7 +312,7 @@ func preflightEmbeddingsServer(ctx context.Context, embeddings config.VectorEmbe
 		return err
 	}
 	// The encoder rejects a response whose vector count or length is wrong.
-	_, err = encode(ctx, []string{"AgentsView embedding server check"})
+	_, err = encode.Encode(ctx, []string{"AgentsView embedding server check"})
 	return err
 }
 
@@ -562,26 +562,31 @@ func vectorSpace(c config.VectorEmbeddingsConfig, gen kitvec.Generation) embedmo
 	}
 }
 
+type vectorEncoder struct {
+	Encode   kitvec.EncodeFunc
+	Endpoint func(context.Context) (string, error)
+}
+
 // newVectorEncoder builds the embeddings encoder for role on one named
 // server ("" means the default), combining the global model identity with
 // that server's transport settings.
 func newVectorEncoder(
 	c config.VectorEmbeddingsConfig, serverName string, role embedconfig.Role, retryRateLimits bool,
-) (kitvec.EncodeFunc, error) {
+) (vectorEncoder, error) {
 	name, server, err := c.Server(serverName)
 	if err != nil {
-		return nil, err
+		return vectorEncoder{}, err
 	}
 	if server.Endpoint == "" {
 		return lazyLocalEncoder(c, name, server, role, retryRateLimits), nil
 	}
 	transport, err := server.EmbedTransport()
 	if err != nil {
-		return nil, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
+		return vectorEncoder{}, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
 	}
 	apiKey, err := server.APIKey()
 	if err != nil {
-		return nil, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
+		return vectorEncoder{}, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
 	}
 	enc, err := vector.NewEncoder(vector.EncoderConfig{
 		Model:               c.EmbedModel(),
@@ -594,9 +599,9 @@ func newVectorEncoder(
 		RetryRateLimits:     retryRateLimits,
 	}, role)
 	if err != nil {
-		return nil, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
+		return vectorEncoder{}, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
 	}
-	return enc, nil
+	return vectorEncoder{Encode: enc, Endpoint: func(context.Context) (string, error) { return server.EmbedDeployment().Canonical() }}, nil
 }
 
 // newVectorQueryEncoder builds the default or named server encoder used only
@@ -604,7 +609,7 @@ func newVectorEncoder(
 // through the normal MaxRetries budget rather than retrying indefinitely.
 func newVectorQueryEncoder(
 	c config.VectorEmbeddingsConfig, serverName string,
-) (kitvec.EncodeFunc, error) {
+) (vectorEncoder, error) {
 	return newVectorEncoder(c, serverName, embedconfig.RoleQuery, false)
 }
 
@@ -615,7 +620,8 @@ func newVectorQueryEncoder(
 func newVectorDocumentEncoder(
 	c config.VectorEmbeddingsConfig, serverName string,
 ) (kitvec.EncodeFunc, error) {
-	return newVectorEncoder(c, serverName, embedconfig.RoleDocument, true)
+	encoder, err := newVectorEncoder(c, serverName, embedconfig.RoleDocument, true)
+	return encoder.Encode, err
 }
 
 // vectorDocumentEncoderSet builds one document encoder per available
@@ -847,7 +853,7 @@ func runEmbeddingsBuildDirect(
 		return err
 	}
 
-	m := embeddingManager(ix, archiveDB, encoders, cfg, spec.Name)
+	m := embeddingManager(ix, archiveDB, encoders, cfg, spec.Name, nil)
 	return runDirectBuild(ctx, out, m, req)
 }
 
@@ -899,7 +905,7 @@ func embeddingBuildTarget(
 
 func embeddingManager(
 	ix *vector.Index, database *db.DB, encoders vector.EncoderSet,
-	cfg config.Config, store string,
+	cfg config.Config, store string, endpoint func(context.Context) (string, error),
 ) *vector.Manager {
 	if store != vector.RecallIndexSpec().Name {
 		gen := vectorGeneration(cfg.Vector.Embeddings)
@@ -910,6 +916,7 @@ func embeddingManager(
 		return vector.NewResolvingManager(
 			ix, encoders, gen,
 			func(context.Context) (vector.BuildTarget, error) { return target, nil },
+			vector.SearchReport{Endpoint: endpoint},
 		)
 	}
 	return vector.NewResolvingManager(
@@ -924,7 +931,7 @@ func embeddingManager(
 				Source: source, Generation: generation, CorpusRevision: revision,
 				Space: vectorSpace(cfg.Vector.Embeddings, generation),
 			}, err
-		},
+		}, vector.SearchReport{Endpoint: endpoint, RevisionFresh: recallSearcherAdapter{cfg: cfg}.revisionFresh},
 	)
 }
 
@@ -1160,12 +1167,12 @@ func runEmbeddingsList(ctx context.Context, out io.Writer, jsonOutput bool, stor
 			return err
 		}
 		client.store = daemonEmbeddingStore(spec.Name)
-		gens, err = client.generations(ctx)
+		gens, err = client.generations(ctx, !jsonOutput)
 		if err != nil {
 			return err
 		}
 	} else {
-		gens, err = directListGenerations(ctx, cfg, spec)
+		gens, err = directListGenerations(ctx, cfg, spec, !jsonOutput)
 		if err != nil {
 			return err
 		}
@@ -1191,7 +1198,7 @@ func runEmbeddingsList(ctx context.Context, out io.Writer, jsonOutput bool, stor
 // generations, or returns an empty list without error when the index has
 // never been built.
 func directListGenerations(
-	ctx context.Context, cfg config.Config, spec vector.IndexSpec,
+	ctx context.Context, cfg config.Config, spec vector.IndexSpec, omitEndpoint bool,
 ) ([]vector.GenerationInfo, error) {
 	path := cfg.Vector.ResolvedDBPath(cfg.DataDir)
 	exists, err := vector.StoreExists(ctx, path, spec)
@@ -1206,7 +1213,24 @@ func directListGenerations(
 		return nil, fmt.Errorf("opening vectors.db: %w", err)
 	}
 	defer ix.Close()
-	return ix.Generations(ctx)
+	if omitEndpoint {
+		return ix.Generations(ctx)
+	}
+	var database *db.DB
+	if spec.Name == vector.RecallIndexSpec().Name {
+		database, err = openReadOnlyDB(ctx, cfg)
+		if err != nil {
+			return ix.Generations(ctx)
+		}
+		defer database.Close()
+	}
+	var endpoint func(context.Context) (string, error)
+	if encoder, encoderErr := newVectorQueryEncoder(cfg.Vector.Embeddings, ""); encoderErr == nil {
+		endpoint = encoder.Endpoint
+	}
+	manager := embeddingManager(ix, database, vector.EncoderSet{}, cfg, spec.Name, endpoint)
+	defer manager.Shutdown()
+	return manager.Generations(ctx)
 }
 
 // printGenerationsTable renders gens as the `embeddings list` tabwriter
@@ -1536,12 +1560,15 @@ func (c embeddingsDaemonClient) status(ctx context.Context) (vector.BuildStatus,
 	return *response.JSON200, nil
 }
 
-func (c embeddingsDaemonClient) generations(ctx context.Context) ([]vector.GenerationInfo, error) {
+func (c embeddingsDaemonClient) generations(ctx context.Context, omitEndpoint bool) ([]vector.GenerationInfo, error) {
 	api, err := apiclient.NewHTTPClient(c.baseURL, c.token, embeddingsDaemonHTTPClient)
 	if err != nil {
 		return nil, err
 	}
 	query := &apiclient.GetAPIV1EmbeddingsGenerationsQuery{}
+	if omitEndpoint {
+		query.OmitSearchEndpoint = new(true)
+	}
 	if c.store != "" {
 		query.Store = new(c.store)
 	}

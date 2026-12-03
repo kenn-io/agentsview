@@ -842,6 +842,9 @@ the launcher's total. The response also includes `session_found` and `applied`.
   classification unchanged in the meantime.
 - The link is stored separately from the transcript and survives reparses and
   full resyncs. Mirrors receive the resulting parent on push.
+- Sync records the same link for a `codex exec` or `claude -p` run whose
+  starting shell call shows the run's session ID, unless the run already has
+  one; see [`agentsview agent setup`](/docs/commands/#agentsview-agent-setup).
 - A session cannot be its own parent, and any link that would make a session
   its own ancestor returns HTTP 400. Clearing an absent link succeeds without
   changing the session.
@@ -1026,7 +1029,9 @@ unit), along with the lineage fields `subordinate`, `relationship`,
 `parent_session_id`, and `is_sidechain`. `ordinal` stays the anchor for the
 exact matched message in every mode. Only the lineage fields use `omitempty`,
 so a missing key unambiguously means a top-level session with no lineage,
-whereas `ordinal_range` is never omitted, even at `[0, 0]`. `score` is the only
+whereas `ordinal_range` is never omitted, even at `[0, 0]`. A match on an
+archived system message, such as hook output, also carries `is_system: true`;
+the key is omitted for ordinary messages. `score` is the only
 field emitted exclusively by `--semantic` and `--hybrid`. Outside `--semantic`
 and `--hybrid`, `--scope` is rejected; in those modes it supersedes
 `--include-children`, and subagent, fork-typed, or parent-linked sessions are

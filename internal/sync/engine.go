@@ -6659,12 +6659,31 @@ func (e *Engine) syncAllLocked(
 		}
 	}
 	orderedFirstImport := wave != nil
-	if orderedFirstImport {
+	pendingUpgrade := false
+	if !orderedFirstImport && since.IsZero() && scope == nil {
+		var err error
+		pendingUpgrade, err = e.db.ScopedUpgradePending(ctx)
+		if err != nil {
+			log.Printf("cannot prioritize scoped upgrade: %v", err)
+		}
+	}
+	var scopedDB map[parser.AgentType]*scopedDBDiscovery
+	if orderedFirstImport || pendingUpgrade {
 		err := e.forEachFirstImportDBFile(ctx, scope, func(file parser.DiscoveredFile) {
+			if pendingUpgrade {
+				group := getOrCreateScopedDBDiscovery(&scopedDB, file.Agent)
+				group.sources = append(group.sources, file.ProviderSource)
+				all = append(all, file)
+				return
+			}
 			if !wave.partial {
 				all = append(all, file)
 			} else if _, ok := wave.selected[firstImportSource{file.Agent, file.Path}]; ok {
 				all = append(all, file)
+			}
+		}, func(agent parser.AgentType, err error) {
+			if pendingUpgrade {
+				getOrCreateScopedDBDiscovery(&scopedDB, agent).err = err
 			}
 		})
 		if err != nil {
@@ -6712,9 +6731,14 @@ func (e *Engine) syncAllLocked(
 		ctx = e.withSourceFreshnessSnapshot(ctx, all)
 	}
 	options := collectAndBatchOptions{}
-	if wave != nil {
+	if wave != nil || pendingUpgrade {
 		sortDiscoveredFilesByMtime(ctx, all)
+	}
+	if wave != nil {
 		options.afterWrite = wave.onWrite
+	} else if pendingUpgrade {
+		options.afterWrite = func() { e.emit("sessions") }
+		options.flushOnNoWrite = true
 	}
 	stats = e.collectAndBatchWithOptions(ctx, e.startWorkers(ctx, all), len(all), progressTotal, onProgress, writeMode, options)
 	stats.filesDiscovered = fileCount
@@ -6760,6 +6784,23 @@ func (e *Engine) syncAllLocked(
 		stats.Aborted = true
 		return stats
 	}
+	if pendingUpgrade && len(scopedDB) > 0 {
+		var earlyFiles []parser.DiscoveredFile
+		for agent, group := range scopedDB {
+			for _, source := range group.sources {
+				earlyFiles = append(earlyFiles, parser.DiscoveredFile{Agent: agent, Path: providerDiscoveredPath(*source)})
+			}
+		}
+		snapshot, err := e.loadSourceFreshnessSnapshot(ctx, earlyFiles, false)
+		if err != nil {
+			stats.Aborted = true
+			stats.Warnings = append(stats.Warnings, err.Error())
+			return stats
+		}
+		for _, group := range scopedDB {
+			group.after = snapshot
+		}
+	}
 
 	dbProgress := Progress{
 		Phase:           PhaseSyncing,
@@ -6767,7 +6808,7 @@ func (e *Engine) syncAllLocked(
 		SessionsDone:    stats.filesDiscovered,
 		MessagesIndexed: stats.messagesIndexed,
 	}
-	if orderedFirstImport {
+	if orderedFirstImport || pendingUpgrade {
 		dbProgress.SessionsDone = progressTotal
 	}
 
@@ -6808,7 +6849,7 @@ func (e *Engine) syncAllLocked(
 	if scope.includesAny(e.sources().agentDirs[parser.AgentWarp]) {
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentWarp, "warp",
-			writeMode, verbose, scope, &stats, advanceDBProgress,
+			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentWarp],
 		) {
 			stats.Aborted = true
 			return stats
@@ -6817,7 +6858,7 @@ func (e *Engine) syncAllLocked(
 	if scope.includesAny(e.sources().agentDirs[parser.AgentForge]) {
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentForge, "forge",
-			writeMode, verbose, scope, &stats, advanceDBProgress,
+			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentForge],
 		) {
 			stats.Aborted = true
 			return stats
@@ -6826,7 +6867,7 @@ func (e *Engine) syncAllLocked(
 	if scope.includesAny(e.sources().agentDirs[parser.AgentPiebald]) {
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentPiebald, "piebald",
-			writeMode, verbose, scope, &stats, advanceDBProgress,
+			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentPiebald],
 		) {
 			stats.Aborted = true
 			return stats
@@ -6835,7 +6876,7 @@ func (e *Engine) syncAllLocked(
 	if scope.includesAny(e.sources().agentDirs[parser.AgentZCode]) {
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentZCode, "zcode",
-			writeMode, verbose, scope, &stats, advanceDBProgress,
+			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentZCode],
 		) {
 			stats.Aborted = true
 			return stats
@@ -6844,7 +6885,7 @@ func (e *Engine) syncAllLocked(
 	if scope.includesAny(e.sources().agentDirs[parser.AgentGoose]) {
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentGoose, "goose",
-			writeMode, verbose, scope, &stats, advanceDBProgress,
+			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentGoose],
 		) {
 			stats.Aborted = true
 			return stats
@@ -6853,7 +6894,7 @@ func (e *Engine) syncAllLocked(
 	if scope.includesAny(e.sources().agentDirs[parser.AgentCrush]) {
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentCrush, "crush",
-			writeMode, verbose, scope, &stats, advanceDBProgress,
+			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentCrush],
 		) {
 			stats.Aborted = true
 			return stats
@@ -7686,6 +7727,24 @@ func (e *Engine) expandSourceBaselinesByStoredAttribution(
 	return candidates, admitted, nil
 }
 
+type scopedDBDiscovery struct {
+	sources []*parser.SourceRef
+	err     error
+	after   *db.SourceFreshnessSnapshot
+}
+
+func getOrCreateScopedDBDiscovery(groups *map[parser.AgentType]*scopedDBDiscovery, agent parser.AgentType) *scopedDBDiscovery {
+	if *groups == nil {
+		*groups = make(map[parser.AgentType]*scopedDBDiscovery)
+	}
+	group := (*groups)[agent]
+	if group == nil {
+		group = &scopedDBDiscovery{}
+		(*groups)[agent] = group
+	}
+	return group
+}
+
 // syncProviderDBBacked enumerates a DB-backed provider's sources, parses only
 // the changed ones through the provider facade, and flushes each source before
 // parsing the next. Change detection compares the provider fingerprint mtime
@@ -7693,7 +7752,7 @@ func (e *Engine) expandSourceBaselinesByStoredAttribution(
 // current, reproducing the legacy *PendingSessionIDs behavior.
 func (e *Engine) syncProviderDBBacked(
 	ctx context.Context, agent parser.AgentType, scope *rootSyncScope,
-	flush func([]pendingWrite) bool,
+	flush func([]pendingWrite) bool, cached *scopedDBDiscovery,
 ) (int, int, error) {
 	roots := make([]string, 0, len(e.sources().agentDirs[agent]))
 	for _, dir := range e.sources().agentDirs[agent] {
@@ -7776,7 +7835,7 @@ func (e *Engine) syncProviderDBBacked(
 	if agent == parser.AgentPiebald {
 		piebaldPruneRoots = piebaldAuthoritativeRoots(roots, os.Stat)
 	}
-	err := discoverer.DiscoverEach(ctx, func(source parser.SourceRef) error {
+	visit := func(source parser.SourceRef) error {
 		discovered++
 		if agent == parser.AgentPiebald {
 			if key, _, ok := piebaldFailureSourcePaths(source); ok {
@@ -7787,6 +7846,13 @@ func (e *Engine) syncProviderDBBacked(
 			if _, ok := wave.selected[firstImportSource{agent, providerDiscoveredPath(source)}]; !ok {
 				return nil
 			}
+		}
+		if cached != nil {
+			_, version, active, found := cached.after.State(string(agent), e.effectiveSourcePath(providerDiscoveredPath(source)))
+			if found && active && version >= db.CurrentDataVersion() {
+				return queueBaseline(source)
+			}
+			return nil
 		}
 		var piebaldFailure piebaldFailureLookup
 		piebaldRetry := false
@@ -7867,7 +7933,20 @@ func (e *Engine) syncProviderDBBacked(
 			}
 		}
 		return ctx.Err()
-	})
+	}
+	var err error
+	if cached == nil {
+		err = discoverer.DiscoverEach(ctx, visit)
+	} else {
+		for _, source := range cached.sources {
+			if err = visit(*source); err != nil {
+				break
+			}
+		}
+		if err == nil {
+			err = cached.err
+		}
+	}
 	if err != nil {
 		log.Printf("sync %s: %v", agent, err)
 		return discovered, sourceFailures, err
@@ -7947,7 +8026,7 @@ func (e *Engine) syncProviderDBBackedAgent(
 	ctx context.Context, agent parser.AgentType, label string,
 	writeMode syncWriteMode, verbose bool, scope *rootSyncScope,
 	stats *SyncStats,
-	advanceDBProgress func(total, indexedMessages int),
+	advanceDBProgress func(total, indexedMessages int), cached *scopedDBDiscovery,
 ) bool {
 	start := time.Now()
 	useWorktreeResolver := agent != parser.AgentPiebald
@@ -8015,7 +8094,7 @@ func (e *Engine) syncProviderDBBackedAgent(
 		return complete
 	}
 	discovered, sourceFailures, discoveryErr := e.syncProviderDBBacked(
-		ctx, agent, scope, flush,
+		ctx, agent, scope, flush, cached,
 	)
 	for range sourceFailures {
 		stats.recordProviderProcessingFailure()
@@ -8042,6 +8121,10 @@ func (e *Engine) syncProviderDBBackedAgent(
 			"%s sync: %s",
 			label, time.Since(start).Round(time.Millisecond),
 		)
+	}
+	if cached != nil {
+		// The ordered pass already counted the sources it attempted.
+		discovered = max(0, discovered-len(cached.sources))
 	}
 	advanceDBProgress(discovered, indexedMessages)
 	return ctx.Err() != nil
@@ -8179,10 +8262,14 @@ func pendingBatchLimit(ctx context.Context) int {
 }
 
 type collectAndBatchOptions struct {
-	observeResult func(syncJob)
-	afterWrite    func()
+	observeResult  func(syncJob)
+	afterWrite     func()
+	flushOnNoWrite bool
 }
 
+// The collector clears pointer-bearing entries before reslicing completed batches
+// so their parsed messages and source metadata become collectible immediately,
+// rather than remaining live until overwritten or the pass returns.
 func (e *Engine) collectAndBatchWithOptions(
 	ctx context.Context,
 	results <-chan syncJob, total int, progressTotal int,
@@ -8203,6 +8290,7 @@ func (e *Engine) collectAndBatchWithOptions(
 	}
 
 	var pending []pendingWrite
+	scannedSinceFlush := 0
 	var pendingBytes int64
 	var pendingLeases []*parseRetentionLease
 	var pendingStaged []*codexStagingSink
@@ -8536,11 +8624,8 @@ func (e *Engine) collectAndBatchWithOptions(
 			progress.MessagesIndexed += outcome.writtenMessages
 			stats.messagesIndexed = progress.MessagesIndexed
 		}()
-		// The collector reuses these backing arrays for the next batch. Clear
-		// pointer-bearing entries before reslicing so the completed batch's
-		// parsed messages and source metadata become collectible immediately,
-		// rather than remaining live until the next batch overwrites every slot
-		// or the whole pass returns.
+		// Clear the completed batch before reusing its backing arrays.
+		scannedSinceFlush = 0
 		clear(pending)
 		pending = pending[:0]
 		clear(pendingLeases)
@@ -8605,6 +8690,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			}
 			break
 		}
+		scannedSinceFlush++
 		if options.observeResult != nil {
 			options.observeResult(r)
 		}
@@ -8613,6 +8699,10 @@ func (e *Engine) collectAndBatchWithOptions(
 			r.releaseAll()
 			drainResults(results, total-i-1)
 			goto flush
+		}
+		// Publish the first partial batch promptly, then limit refreshes while scanning unchanged sources.
+		if options.flushOnNoWrite && len(pending) > 0 && (scannedSinceFlush >= firstImportWaveSize || (stats.Synced == 0 && (r.err != nil || r.skip || (len(r.results) == 0 && r.incremental == nil)))) {
+			flushPending()
 		}
 		resultRetentionBytes := int64(0)
 		if archiveRetention && r.retentionLease != nil {
@@ -9097,7 +9187,7 @@ func (e *Engine) collectAndBatchWithOptions(
 					sourceFingerprint: r.sourceFingerprint,
 				})
 			}
-			if len(pending) >= pendingBatchLimit(ctx) ||
+			if len(pending) >= pendingBatchLimit(ctx) || (options.flushOnNoWrite && stats.Synced == 0 && len(pending) >= 10) ||
 				(archiveRetention &&
 					pendingRetentionBytes >= pendingRetentionLimit) ||
 				(!archiveRetention && (budget.underPressure() ||
@@ -12078,7 +12168,7 @@ func (e *Engine) reconcileProviderHistoryContext(
 			prior = &ingest.PriorSession{Session: *stored}
 		}
 	}
-	if ingest.IsClaudeFormatTranscript(
+	if ingest.RestoresPersistedToolResults(
 		agent, candidate.Parsed.Session.File.Path,
 	) {
 		if (prior == nil || len(prior.Messages) == 0) &&
@@ -12104,6 +12194,18 @@ func (e *Engine) reconcileProviderHistoryContext(
 		}
 	} else {
 		switch agent {
+		case parser.AgentCodeBuddy:
+			stored, err := e.historyStore().GetSessionFull(ctx, candidate.Session.ID)
+			if err != nil {
+				return ingest.HistoryResult{}, err
+			}
+			if stored != nil && stored.FilePath != nil &&
+				ingest.RestoresPersistedToolResults(parser.AgentCodeBuddy, *stored.FilePath) {
+				// An older 4.x manifest must never overwrite an archived 5.x
+				// transcript with the same session ID, even after the 5.x file
+				// is removed from disk.
+				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
+			}
 		case parser.AgentOpenClaw:
 			path := candidate.Parsed.Session.File.Path
 			_, _, sqliteMember := parser.ParseVirtualSourcePathForBase(path, "openclaw-agent.sqlite")
@@ -14104,6 +14206,11 @@ const kiroSQLiteDBName = "data.sqlite3"
 // virtual-source-path resolver.
 func parseKiroSQLiteVirtualPath(path string) (string, string, bool) {
 	return parser.ParseVirtualSourcePathForBase(path, kiroSQLiteDBName)
+}
+
+// NotifySessionsChanged relays committed writes from an external sync worker.
+func (e *Engine) NotifySessionsChanged() {
+	e.emit("sessions")
 }
 
 // emit fires a refresh event if an emitter is wired. Safe to call

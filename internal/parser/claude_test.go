@@ -347,6 +347,43 @@ func TestParseClaudeSession_Metadata(t *testing.T) {
 			},
 		},
 		{
+			name: "assistant first folder",
+			lines: []map[string]any{
+				{"type": "assistant", "timestamp": tsZero, "cwd": "/first", "message": map[string]any{"content": []map[string]any{{"type": "text", "text": "reply"}}}},
+				{"type": "user", "timestamp": tsZeroS1, "cwd": "/later", "message": map[string]any{"content": "next"}},
+			},
+			wantResultLen: 1,
+			wantSession: func(t *testing.T, s ParsedSession) {
+				t.Helper()
+				assert.Equal(t, "/first", s.StartCwd)
+			},
+		},
+		{
+			name: "assistant chunks retain first folder",
+			lines: []map[string]any{
+				{"type": "assistant", "timestamp": tsZero, "cwd": "/first", "message": map[string]any{"id": "m1", "content": []map[string]any{{"type": "text", "text": "reply"}}}},
+				{"type": "assistant", "timestamp": tsZeroS1, "cwd": "/later", "message": map[string]any{"id": "m1", "content": []map[string]any{{"type": "text", "text": "reply more"}}}},
+			},
+			wantResultLen: 1,
+			wantSession: func(t *testing.T, s ParsedSession) {
+				t.Helper()
+				assert.Equal(t, "/first", s.StartCwd)
+			},
+		},
+		{
+			name: "first user has no cwd",
+			lines: []map[string]any{
+				{"type": "user", "timestamp": tsZero, "message": map[string]any{"content": "first"}},
+				{"type": "user", "timestamp": tsZeroS1, "cwd": "/later", "message": map[string]any{"content": "second"}},
+			},
+			wantResultLen: 1,
+			wantSession: func(t *testing.T, s ParsedSession) {
+				t.Helper()
+				assert.Empty(t, s.StartCwd)
+				assert.Equal(t, "/later", s.Cwd)
+			},
+		},
+		{
 			name: "cwd and gitBranch from first user entry only",
 			lines: []map[string]any{
 				{
@@ -460,7 +497,7 @@ func TestParseClaudeSession_MetadataOnForkSessions(
 
 	// Fork from b
 	forkMsgs := []map[string]any{
-		{"type": "user", "timestamp": "2024-01-01T10:01:00Z", "uuid": "fork-u1", "parentUuid": "b", "message": map[string]any{"content": "forked question"}},
+		{"type": "user", "timestamp": "2024-01-01T10:01:00Z", "uuid": "fork-u1", "parentUuid": "b", "cwd": "/private", "message": map[string]any{"content": "forked question"}},
 		{"type": "assistant", "timestamp": "2024-01-01T10:01:01Z", "uuid": "fork-a1", "parentUuid": "fork-u1", "message": map[string]any{"content": []map[string]any{{"type": "text", "text": "forked answer"}}}},
 	}
 	for _, m := range forkMsgs {
@@ -474,6 +511,8 @@ func TestParseClaudeSession_MetadataOnForkSessions(
 	require.NoError(t, err)
 	require.Len(t, results, 2, "expected main + fork result")
 
+	assert.Equal(t, "/workspace", results[0].Session.StartCwd)
+	assert.Equal(t, "/private", results[1].Session.StartCwd)
 	// Both sessions should carry the same source metadata.
 	for i, r := range results {
 		s := r.Session

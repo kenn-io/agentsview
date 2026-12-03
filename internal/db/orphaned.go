@@ -1833,6 +1833,7 @@ func (d *DB) CopySessionMetadataFrom(
 				'conversation_publication_revision',
 				'conversation_pruned_revision',
 				'conversation_prune_mark',
+				'conversation_churn_scan',
 				'conversation_usage_revision',
 				'conversation_tool_revision',
 				'worktree_mapping_publication_revision'
@@ -2183,6 +2184,10 @@ func (d *DB) CopySessionMetadataFrom(
 		if oldDBHasColumn(ctx, tx, "worktree_project_mappings", "layout") {
 			layoutSelect = "layout"
 		}
+		patternSelect := "''"
+		if oldDBHasColumn(ctx, tx, "worktree_project_mappings", "pattern") {
+			patternSelect = "pattern"
+		}
 		originalProjectSelect := "''"
 		if oldDBHasColumn(ctx, tx, "worktree_project_mappings", "original_project") {
 			originalProjectSelect = "original_project"
@@ -2200,16 +2205,17 @@ func (d *DB) CopySessionMetadataFrom(
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO main.worktree_project_mappings
-				(machine, path_prefix, layout, project, original_project,
+				(machine, path_prefix, layout, project, pattern, original_project,
 				 enabled, created_at, updated_at)
 			SELECT machine, replace(path_prefix, char(92), '/'),
-				`+layoutSelect+`, project,
+				`+layoutSelect+`, project, `+patternSelect+`,
 				`+originalProjectSelect+`, enabled, created_at, updated_at
 			FROM old_db.worktree_project_mappings
 			WHERE true
 			ON CONFLICT(machine, path_prefix) DO UPDATE SET
 				layout = excluded.layout,
 				project = excluded.project,
+				pattern = excluded.pattern,
 				original_project = CASE
 					WHEN worktree_project_mappings.original_project = ''
 						THEN excluded.original_project
@@ -2318,7 +2324,7 @@ func orphanSessionCols(ctx context.Context, tx *sql.Tx) string {
 		"missing_verification_count",
 		"duplicate_prompt_count", "no_code_context_count",
 		"runaway_tool_loop_count",
-		"cwd", "git_branch", "pr_links", "structured_pr_links", "source_session_id",
+		"cwd", "start_cwd", "git_branch", "pr_links", "structured_pr_links", "source_session_id",
 		"source_version", "group_key", "transcript_fidelity", "parser_malformed_lines",
 		"is_truncated", "last_write_incremental",
 		"termination_status", "transcript_revision",

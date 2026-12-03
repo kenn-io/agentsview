@@ -119,9 +119,10 @@ Key assumptions reviewers MUST account for:
 17. BACKEND PARITY: SQLite is the only writable archive. agentsview
     pushes it to PostgreSQL/CockroachDB (`pg push` / `pg serve`),
     and ClickHouse (`clickhouse push` / `clickhouse serve`). Any schema or
-    read/write change to the SQLite session model must be mirrored
-    on every backend. Reviewers should check that new sessions
-    columns are added to:
+    read/write change to shared SQLite session fields must be mirrored
+    on every backend. Fields whose contract is local-only and whose
+    remote payloads omit them stay local. Reviewers should check that
+    shared session columns are added to:
       - internal/postgres/schema.go (CREATE TABLE + idempotent
         ALTER TABLE migration in EnsureSchema)
       - internal/postgres/sessions.go (pgSessionCols, scanPGSession)
@@ -137,8 +138,8 @@ Key assumptions reviewers MUST account for:
     window predicates) must use the same constants/semantics in
     internal/db/ and each backend package. docs/agents/storage.md
     ("Backend Parity") holds the full rule. DO flag SQLite-only
-    changes to the session model that don't have a matching update
-    in each backend, and DO flag new session columns missing from
+    changes to shared session fields that don't have a matching update
+    in each backend, and DO flag new shared session columns missing from
     sessionPushFingerprint or the ClickHouse fingerprint field
     list.
 

@@ -64,6 +64,10 @@ func (ReadOnlyStubs) IngestEvalTrajectory(
 
 func (ReadOnlyStubs) UpsertSession(ctx context.Context, _ db.Session) error { return db.ErrReadOnly }
 
+func (ReadOnlyStubs) UpsertSessionWithMessages(ctx context.Context, _ db.Session, _ []db.Message) error {
+	return db.ErrReadOnly
+}
+
 func (ReadOnlyStubs) ReplaceSessionMessages(ctx context.Context, _ string, _ []db.Message) error {
 	return db.ErrReadOnly
 }

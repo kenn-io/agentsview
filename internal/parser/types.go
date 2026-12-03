@@ -1582,7 +1582,9 @@ type ParsedSession struct {
 	ParentSessionID  string
 	RelationshipType RelationshipType
 	Cwd              string
-	GitBranch        string
+	// StartCwd is the first recorded working folder; empty means unknown.
+	StartCwd  string
+	GitBranch string
 	// GitRemote is the sanitized repository URL recorded by the provider.
 	// It remains evidence when the original checkout is no longer available.
 	GitRemote          string
@@ -1621,6 +1623,9 @@ type ParsedSession struct {
 	MessageCount     int
 	UserMessageCount int
 	File             FileInfo
+	// LaunchedRuns lists the stored IDs of the codex exec and claude -p runs
+	// whose starting shell call in this transcript shows the run's own ID.
+	LaunchedRuns []string
 
 	// TerminationStatus describes how the session appears to have
 	// ended. Empty string = unknown (parser did not classify, or

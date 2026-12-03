@@ -1662,6 +1662,30 @@ func TestIsDaemonStarting_LegacyStartupLock(t *testing.T) {
 	assert.True(t, IsLocalDaemonActive(t.Context(), dir))
 }
 
+func TestReadOnlyStartupProbe(t *testing.T) {
+	t.Run("unknown lock", func(t *testing.T) {
+		assert.True(t, isExternalDaemonStartingReadOnly(t.Context(), "relative"))
+	})
+	t.Run("no lock", func(t *testing.T) {
+		dir := runtimeTestDir(t)
+		assert.False(t, isExternalDaemonStartingReadOnly(t.Context(), dir))
+		_, err := os.Stat(filepath.Join(config.RuntimeDir(dir), "daemon.lock"))
+		assert.ErrorIs(t, err, os.ErrNotExist)
+	})
+	t.Run("legacy markers", func(t *testing.T) {
+		dir := runtimeTestDir(t)
+		stale := filepath.Join(dir, legacyStartupLockPrefix+"0-stale")
+		require.NoError(t, os.WriteFile(stale, []byte(strconv.Itoa(deadPID(t))), 0o600))
+		assert.False(t, isExternalDaemonStartingReadOnly(t.Context(), dir))
+		assert.FileExists(t, stale)
+		live := filepath.Join(dir, fmt.Sprintf("%s%d", legacyStartupLockPrefix, os.Getpid()))
+		require.NoError(t, os.WriteFile(live, []byte(strconv.Itoa(os.Getpid())), 0o600))
+		assert.True(t, isExternalDaemonStartingReadOnly(t.Context(), dir))
+		assert.FileExists(t, live)
+		assert.FileExists(t, stale)
+	})
+}
+
 func TestLiveWritableRuntimeWithMismatchedCreateTimeIsRemoved(t *testing.T) {
 	dir := runtimeTestDir(t)
 	liveCreateTime, ok := processCreateTimeMillis(os.Getpid())

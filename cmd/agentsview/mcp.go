@@ -45,9 +45,10 @@ get_session_overview, get_messages, get_compaction_summaries, get_memory_status,
 search_content, get_usage_summary, get_tool_calls, get_recent_edits,
 get_child_sessions, compare_usage, get_activity_report, get_tool_usage,
 get_quality_signals, and search_docs, plus query_recall for distilled session
-knowledge and get_friction_digest, list_friction_patterns, and lookup_friction_error for the Friction Log.
-The agentsview.skills tool lists and reads the bundled history guide.
-Use --profile memory to advertise agentsview.skills, get_memory_status,
+knowledge and get_friction_digest, list_friction_patterns, and
+lookup_friction_error for the Friction Log.
+The agentsview_skills tool lists and reads the bundled history guide.
+Use --profile memory to advertise agentsview_skills, get_memory_status,
 search_content, get_messages, and get_compaction_summaries for focused
 conversation-memory clients. The full profile is the default.
 

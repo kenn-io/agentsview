@@ -178,6 +178,10 @@ type ContentMatch struct {
 	Relationship    string `json:"relationship,omitempty"`
 	ParentSessionID string `json:"parent_session_id,omitempty"`
 	Sidechain       bool   `json:"is_sidechain,omitzero"`
+	// System is the anchor message's persisted is_system flag: archived
+	// system content such as hook output rather than conversation. It is
+	// populated in every mode from the same lookups as Sidechain.
+	System bool `json:"is_system,omitzero"`
 	// ContextBefore and ContextAfter hold the N messages immediately before
 	// and after this match's ordinal when the caller requested inline
 	// context (ContentSearchRequest.Context > 0). Populated by
@@ -1764,6 +1768,7 @@ func (db *DB) searchContentSemantic(
 			Relationship:       info.relationshipType,
 			ParentSessionID:    info.parentSessionID,
 			Sidechain:          info.isSidechain,
+			System:             info.isSystem,
 			Timestamp:          info.timestamp,
 			Snippet:            f.SemanticSnippet(info.content, h.Snippet),
 			Score:              &score,
@@ -2239,6 +2244,7 @@ func (db *DB) enrichHybridMatches(
 			Relationship:       info.relationshipType,
 			ParentSessionID:    info.parentSessionID,
 			Sidechain:          info.isSidechain,
+			System:             info.isSystem,
 			Timestamp:          info.timestamp,
 			Snippet:            f.SemanticSnippet(content, d.snippet),
 			MatchedWords:       d.matchedWords,
@@ -2347,7 +2353,7 @@ type semanticHitInfo struct {
 	displayName                              *string
 	transcriptRevision                       string
 	relationshipType, parentSessionID        string
-	isSidechain                              bool
+	isSidechain, isSystem                    bool
 }
 
 // enrichHitsChunk is the max hits enrichSemanticHits binds per VALUES CTE
@@ -2382,7 +2388,7 @@ func (db *DB) enrichSemanticHits(
 				"COALESCE(m.timestamp, ''), m.content, COALESCE(m.dialogue_text, m.content), " +
 				"s.transcript_revision, " +
 				"s.relationship_type, " +
-				"COALESCE(s.parent_session_id, ''), m.is_sidechain " +
+				"COALESCE(s.parent_session_id, ''), m.is_sidechain, m.is_system " +
 				"FROM hits h " +
 				"JOIN messages m ON m.session_id = h.session_id AND m.ordinal = h.ordinal " +
 				"JOIN sessions s ON s.id = m.session_id"
@@ -2399,7 +2405,7 @@ func (db *DB) enrichSemanticHits(
 					&info.role, &key.ordinal, &info.timestamp, &info.content, &info.dialogueContent,
 					&info.transcriptRevision,
 					&info.relationshipType, &info.parentSessionID,
-					&info.isSidechain); err != nil {
+					&info.isSidechain, &info.isSystem); err != nil {
 					rows.Close()
 					return fmt.Errorf("scan semantic hit: %w", err)
 				}

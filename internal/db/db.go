@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/worktree"
 )
 
 const projectIdentityRemoteScrubCompletedKey = "project_identity_remote_scrub_v1"
@@ -727,7 +728,22 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // description fields when the transcript has no title of its own. Re-parse
 // Claude sources in place; source and session identities are unchanged.)
 // (197: capture repository touches for Claude and Codex sessions.)
-const dataVersion = 197
+// (198: record the codex exec and claude -p runs a transcript's shell calls
+// started, so archived runs link to their launcher. Re-parse the Claude and
+// Codex parsers' providers in place; identities are unchanged.)
+// (199: read Antigravity conversation databases by the gemini_coder.Step
+// schema instead of guessing from the strings in each step. The database is
+// the transcript whenever it decodes; steps it left empty, such as cleared
+// tool output, are filled from the brain transcript, and tool output is
+// stored as the result of the call that produced it. Re-parse Antigravity
+// sources in place; source and session identities are unchanged.)
+// (200: drop skill names that came from unexpanded shell variables, version
+// folders, and Nix store hashes. Re-parse every provider that infers skills
+// from SKILL.md reads in place; source and session identities are unchanged.)
+// (201: reparse Codex-format sessions to count unmirrored usage records and
+// retain reasoning tokens.)
+// (202: record the first starting folder for Claude and Codex.)
+const dataVersion = 202
 
 const archiveOnlyVersionBase = 1 << 20
 
@@ -986,6 +1002,7 @@ type DB struct {
 	analyticsKept        kept.Reads[any]
 	searchKept           kept.Reads[SearchPage]
 	afterSearchRead      func()
+	conversationTestHook func()
 	trendsDisk           kept.Disk
 	trendsDiskOnce       sync.Once
 	dashboardFlights     kept.Flights[dashboardPartsResult]
@@ -1018,12 +1035,15 @@ type DB struct {
 	// a later close reports success, or write ownership could be released
 	// (or the database file replaced) while a connection still holds the
 	// file. Guarded by connMu.
-	undrainedPools   []*sql.DB
-	readOnly         bool
-	toolResultImages config.ToolResultImages
-	assetsDir        string
+	undrainedPools        []*sql.DB
+	readOnly              bool
+	scopedUpgradeReadable bool
+	toolResultImages      config.ToolResultImages
+	assetsDir             string
 	// archiveContent indexes archiveContentRanks; see SetArchiveContent.
 	archiveContent atomic.Int32
+	// The immutable configuration snapshot is separate from archive rules.
+	configuredWorktrees atomic.Pointer[configuredWorktreeMappings]
 	// Rebuilds reserve attached IDs before their session rows are restored.
 	archiveRebuildProvenance   atomic.Pointer[map[string]ArchiveSessionProvenance]
 	messageFTSRepairPending    atomic.Bool
@@ -1569,7 +1589,7 @@ func (db *DB) acquireBulkRead(ctx context.Context) (func(), error) {
 // If the schema is current but the data version is stale, the database
 // is also preserved and marked for a re-sync on the next cycle.
 func Open(ctx context.Context, path string) (*DB, error) {
-	return open(ctx, path, openOptions{backgroundMaintenance: true}, config.ArchiveContentFull, nil)
+	return OpenWithArchiveContent(ctx, path, config.ArchiveContentFull)
 }
 
 // OpenWithArchiveContent opens an archive under a storage policy. The policy
@@ -1600,15 +1620,17 @@ func (progress OpenProgressFunc) report(detail string) {
 // OpenWithProgress opens an archive under a storage policy and reports schema,
 // index, and migration work. A nil callback disables progress reporting.
 func OpenWithProgress(
-	ctx context.Context, path string, policy config.ArchiveContent, progress OpenProgressFunc,
+	ctx context.Context, path string, policy config.ArchiveContent, progress OpenProgressFunc, opts ...OpenOption,
 ) (*DB, error) {
-	return open(ctx, path, openOptions{backgroundMaintenance: true}, policy, progress)
+	return open(ctx, path, openOptions{backgroundMaintenance: true}, policy, progress, opts...)
 }
 
 // OpenDaemonWithProgress defers search index repair and pull request link
 // backfill until the daemon listens.
-func OpenDaemonWithProgress(ctx context.Context, path string, policy config.ArchiveContent, progress OpenProgressFunc) (*DB, error) {
-	return open(ctx, path, openOptions{backgroundMaintenance: true, deferMessageFTSRepair: true, deferPRLinksBackfill: true}, policy, progress)
+func OpenDaemonWithProgress(
+	ctx context.Context, path string, policy config.ArchiveContent, progress OpenProgressFunc, opts ...OpenOption,
+) (*DB, error) {
+	return open(ctx, path, openOptions{backgroundMaintenance: true, deferMessageFTSRepair: true, deferPRLinksBackfill: true}, policy, progress, opts...)
 }
 
 // OpenIsolated opens an archive without starting long-running database
@@ -1638,9 +1660,9 @@ func OpenIsolatedWithArchiveContent(
 // scope or consume changes before RepairRepositoryProjects reports them.
 // The caller must hold exclusive archive ownership and close the returned DB.
 func OpenForRepositoryProjectRepair(
-	ctx context.Context, path string, policy config.ArchiveContent,
+	ctx context.Context, path string, policy config.ArchiveContent, opts ...OpenOption,
 ) (*DB, error) {
-	return open(ctx, path, openOptions{deferRepositoryProjectRepair: true}, policy, nil)
+	return open(ctx, path, openOptions{deferRepositoryProjectRepair: true}, policy, nil, opts...)
 }
 
 // OpenFreshIsolatedContext initializes a current-schema archive in an empty,
@@ -1658,7 +1680,7 @@ func OpenFreshIsolatedContext(ctx context.Context, path string) (*DB, error) {
 	if !info.Mode().IsRegular() || info.Size() != 0 {
 		return nil, errors.New("fresh database file must be an empty regular file")
 	}
-	d, err := openAndInit(ctx, path, false, false, false, nil)
+	d, err := openAndInit(ctx, path, false, openOptions{}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1722,18 +1744,26 @@ func OpenFreshIsolatedContext(ctx context.Context, path string) (*DB, error) {
 	return d, nil
 }
 
+// OpenOption configures writable archive initialization and startup migrations.
+type OpenOption func(*openOptions)
+
 type openOptions struct {
 	backgroundMaintenance        bool
 	deferRepositoryProjectRepair bool
 	deferMessageFTSRepair        bool
 	deferPRLinksBackfill         bool
+	configuredWorktreeRules      []worktree.Rule
+	adoptArchiveOwnership        func(context.Context, *DB) error
 }
 
 func open(
 	ctx context.Context, path string,
 	options openOptions, policy config.ArchiveContent,
-	progress OpenProgressFunc,
+	progress OpenProgressFunc, opts ...OpenOption,
 ) (*DB, error) {
+	for _, opt := range opts {
+		opt(&options)
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -1762,7 +1792,7 @@ func open(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	d, err := openAndInit(ctx, path, schemaRepairNeeded, options.backgroundMaintenance, options.deferMessageFTSRepair, progress)
+	d, err := openAndInit(ctx, path, schemaRepairNeeded, options, progress)
 	if err != nil {
 		return nil, err
 	}
@@ -1806,7 +1836,18 @@ func open(
 		return closeOnError(fmt.Errorf("queueing project identity backfill: %w", err))
 	}
 
-	if !options.deferRepositoryProjectRepair {
+	if options.adoptArchiveOwnership != nil {
+		if err := options.adoptArchiveOwnership(ctx, d); err != nil {
+			return closeOnError(err)
+		}
+	}
+	if err := d.BindConfiguredWorktreeMappings(ctx, options.configuredWorktreeRules); err != nil {
+		return closeOnError(err)
+	}
+	// Repairing without the config rules could rename the sessions they
+	// label, so wait for an open that knows the archive's local machine.
+	unboundRules := len(options.configuredWorktreeRules) > 0 && !d.ConfiguredWorktreeMappingsBound()
+	if !options.deferRepositoryProjectRepair && !unboundRules {
 		if err := d.migrateRepositoryProjects(ctx, progress); err != nil {
 			return closeOnError(fmt.Errorf("repairing repository project names: %w", err))
 		}
@@ -2083,7 +2124,10 @@ CREATE TABLE IF NOT EXISTS background_migrations (
 );` + projectIdentityRevisionSchemaSQL + projectIdentitySnapshotInvariantSchemaSQL + cursorAccountPollsSchemaSQL + `
 CREATE INDEX IF NOT EXISTS idx_cursor_account_polls_hour ON cursor_account_polls(hour_start);`
 
+const sessionStartCwdMigrationSQL = "ALTER TABLE sessions ADD COLUMN start_cwd TEXT NOT NULL DEFAULT ''"
+
 var exportIdentityColumnMigrations = []schemaColumnMigration{
+	{"sessions", "start_cwd", sessionStartCwdMigrationSQL},
 	{"cursor_usage_events", "account_user_id", "ALTER TABLE cursor_usage_events ADD COLUMN account_user_id TEXT NOT NULL DEFAULT ''"},
 	{"cursor_usage_events", "account_polled_at", "ALTER TABLE cursor_usage_events ADD COLUMN account_polled_at TEXT NOT NULL DEFAULT ''"},
 	{"cursor_usage_events", "conversation_id", "ALTER TABLE cursor_usage_events ADD COLUMN conversation_id TEXT NOT NULL DEFAULT ''"},
@@ -2100,6 +2144,7 @@ var exportIdentityColumnMigrations = []schemaColumnMigration{
 }
 
 var exportIdentityUpgradeTables = map[string]struct{}{
+	"sessions":                           {},
 	"cursor_usage_events":                {},
 	"cursor_account_polls":               {},
 	"archive_metadata":                   {},
@@ -2285,7 +2330,7 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 		reader.Close()
 		return nil, err
 	}
-	schemaStale, dataStale, _, err := probeDatabaseConn(ctx, reader, true)
+	schemaStale, dataStale, fullRebuild, pending, err := probeDatabaseConn(ctx, reader, true)
 	if err != nil {
 		reader.Close()
 		return nil, fmt.Errorf(
@@ -2297,7 +2342,7 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 		return nil, errors.New("opening read-only database: schema is stale or incomplete")
 	}
 	db := &DB{
-		path: path, readOnly: true,
+		path: path, readOnly: true, scopedUpgradeReadable: pending && !fullRebuild,
 		usageCache: newUsageCacheManager(path),
 		usageKept:  newDailyUsageMemo(),
 	}
@@ -2576,18 +2621,19 @@ func probeDatabase(ctx context.Context, path string, includeScoped bool) (schema
 		)
 	}
 	defer conn.Close()
-	return probeDatabaseConn(ctx, conn, includeScoped)
+	schema, stale, full, _, err := probeDatabaseConn(ctx, conn, includeScoped)
+	return schema, stale, full, err
 }
 
 func probeDatabaseConn(ctx context.Context,
 	conn *sql.DB, includeScoped bool,
-) (schemaRepairNeeded, dataStale, fullRebuild bool, err error) {
+) (schemaRepairNeeded, dataStale, fullRebuild, pendingScoped bool, err error) {
 	version, archiveOnly, err := readUserVersion(ctx, conn)
 	if err != nil {
-		return false, false, false, err
+		return false, false, false, false, err
 	}
 	if version > dataVersion {
-		return false, false, false, &DataVersionTooNewError{
+		return false, false, false, false, &DataVersionTooNewError{
 			DatabaseVersion: version,
 			BinaryVersion:   dataVersion,
 		}
@@ -2595,10 +2641,10 @@ func probeDatabaseConn(ctx context.Context,
 
 	schema, err := needsSchemaRepair(ctx, conn)
 	if err != nil {
-		return false, false, false, err
+		return false, false, false, false, err
 	}
 	if schema {
-		return true, false, false, nil
+		return true, false, false, false, nil
 	}
 	fullRebuild = archiveOnly || version < fullRebuildDataVersion()
 	// Archive-only archives cannot reparse sources, so any stale version
@@ -2606,19 +2652,19 @@ func probeDatabaseConn(ctx context.Context,
 	countScoped := includeScoped || archiveOnly
 	if countScoped {
 		if pending, err := scopedUpgradePending(ctx, conn); err != nil || pending {
-			return false, pending, pending && fullRebuild, err
+			return false, pending, pending && fullRebuild, pending, err
 		}
 	}
 	if version >= dataVersion {
-		return false, false, false, nil
+		return false, false, false, false, nil
 	}
 	if !archiveOnly && !fullRebuild {
 		providers := ScopedDataVersionProviders(version, dataVersion)
 		if providers != nil && len(providers) == 0 {
-			return false, false, false, nil
+			return false, false, false, false, nil
 		}
 	}
-	return false, countScoped || fullRebuild, fullRebuild, nil
+	return false, countScoped || fullRebuild, fullRebuild, false, nil
 }
 
 // needsSchemaRepair probes for required legacy columns that may be missing in
@@ -3082,6 +3128,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE sessions ADD COLUMN mid_task_compaction_count INTEGER NOT NULL DEFAULT 0",
 		},
 		{
+			"sessions", "start_cwd",
+			sessionStartCwdMigrationSQL,
+		},
+		{
 			"sessions", "cwd",
 			"ALTER TABLE sessions ADD COLUMN cwd TEXT NOT NULL DEFAULT ''",
 		},
@@ -3270,6 +3320,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 		{
 			"worktree_project_mappings", "original_project",
 			"ALTER TABLE worktree_project_mappings ADD COLUMN original_project TEXT NOT NULL DEFAULT ''",
+		},
+		{
+			"worktree_project_mappings", "pattern",
+			"ALTER TABLE worktree_project_mappings ADD COLUMN pattern TEXT NOT NULL DEFAULT ''",
 		},
 		{
 			"project_identity_observations", "session_id",
@@ -3880,6 +3934,7 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			path_prefix TEXT NOT NULL,
 			layout      TEXT NOT NULL DEFAULT 'explicit',
 			project     TEXT NOT NULL,
+			pattern     TEXT NOT NULL DEFAULT '',
 			original_project TEXT NOT NULL DEFAULT '',
 			enabled     INTEGER NOT NULL DEFAULT 1,
 			created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
@@ -5525,6 +5580,12 @@ func (db *DB) NeedsResync() bool {
 	return db.dataStale.Load()
 }
 
+// ScopedUpgradeReadable reports the read-only open's scoped-upgrade decision.
+// It stays stable if the pending marker clears after the open.
+func (db *DB) ScopedUpgradeReadable() bool {
+	return db.scopedUpgradeReadable
+}
+
 // MarkDataCurrent records that a successful full resync has rebuilt the
 // archive at the current parser data version.
 func (db *DB) MarkDataCurrent() {
@@ -5554,7 +5615,8 @@ func (db *DB) Vacuum(ctx context.Context) error {
 func openAndInit(
 	ctx context.Context,
 	path string,
-	schemaRepairNeeded, backgroundMaintenance, deferMessageFTSRepair bool,
+	schemaRepairNeeded bool,
+	options openOptions,
 	progress OpenProgressFunc,
 ) (*DB, error) {
 	if err := ctx.Err(); err != nil {
@@ -5620,11 +5682,11 @@ func openAndInit(
 		)
 	}
 
-	if err := db.init(ctx, progress, deferMessageFTSRepair); err != nil {
+	if err := db.init(ctx, progress, options.deferMessageFTSRepair); err != nil {
 		_ = db.CloseContext(ctx)
 		return nil, fmt.Errorf("initializing schema: %w", err)
 	}
-	if backgroundMaintenance {
+	if options.backgroundMaintenance {
 		db.startWALCheckpointLoop()
 	}
 	return db, nil

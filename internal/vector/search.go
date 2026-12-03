@@ -532,7 +532,15 @@ func (ix *Index) StaleActiveWithin(
 	if !hasActive {
 		return false, nil
 	}
-	matches, err := space.Matches(active)
+	return ix.generationStale(ctx, active, space, wantRevision, fresh)
+}
+
+// generationStale applies StaleActiveWithin's test to the generation key.
+func (ix *Index) generationStale(
+	ctx context.Context, key string, space embedmodel.Descriptor, wantRevision string,
+	fresh func(completed, want string) bool,
+) (bool, error) {
+	matches, err := space.Matches(key)
 	if err != nil {
 		return false, fmt.Errorf("matching active generation: %w", err)
 	}
@@ -542,7 +550,7 @@ func (ix *Index) StaleActiveWithin(
 	if wantRevision == "" {
 		return false, nil
 	}
-	completed, ok, err := ix.metaGet(ctx, completedCorpusRevisionMetaKey+active)
+	completed, ok, err := ix.metaGet(ctx, completedCorpusRevisionMetaKey+key)
 	if err != nil {
 		return false, fmt.Errorf("reading completed corpus revision: %w", err)
 	}

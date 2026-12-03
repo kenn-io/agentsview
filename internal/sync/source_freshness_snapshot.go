@@ -16,11 +16,28 @@ type sourceFreshnessSnapshotKey struct{}
 func (e *Engine) withSourceFreshnessSnapshot(
 	ctx context.Context, files []parser.DiscoveredFile,
 ) context.Context {
+	snap, err := e.loadSourceFreshnessSnapshot(ctx, files, true)
+	if err != nil {
+		log.Printf("source freshness snapshot: %v", err)
+		return ctx
+	}
+	if snap == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, sourceFreshnessSnapshotKey{}, snap)
+}
+
+// loadSourceFreshnessSnapshot reads the stored state of files in one query,
+// optionally only for providers with a stat hasher. It returns nil without
+// files to read.
+func (e *Engine) loadSourceFreshnessSnapshot(
+	ctx context.Context, files []parser.DiscoveredFile, statHashedOnly bool,
+) (*db.SourceFreshnessSnapshot, error) {
 	agents := []parser.AgentType{}
 	paths := []string{}
 	seen := map[parser.AgentType]bool{}
 	for _, file := range files {
-		if e.ProviderStatHasher(file.Agent) == nil {
+		if statHashedOnly && e.ProviderStatHasher(file.Agent) == nil {
 			continue
 		}
 		path := file.Path
@@ -34,14 +51,9 @@ func (e *Engine) withSourceFreshnessSnapshot(
 		}
 	}
 	if len(agents) == 0 {
-		return ctx
+		return nil, nil
 	}
-	snap, err := e.db.LoadSourceFreshnessSnapshot(ctx, agents, paths)
-	if err != nil {
-		log.Printf("source freshness snapshot: %v", err)
-		return ctx
-	}
-	return context.WithValue(ctx, sourceFreshnessSnapshotKey{}, snap)
+	return e.db.LoadSourceFreshnessSnapshot(ctx, agents, paths)
 }
 
 func sourceFreshnessSnapshotFrom(ctx context.Context) *db.SourceFreshnessSnapshot {

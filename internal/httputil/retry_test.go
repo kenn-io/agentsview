@@ -20,3 +20,21 @@ func TestParseRetryAfter(t *testing.T) {
 	future := time.Now().Add(5 * time.Second).UTC().Format(http.TimeFormat)
 	assert.InDelta(t, 5*time.Second, ParseRetryAfter(future), float64(time.Second))
 }
+
+func TestIsTransientStatus(t *testing.T) {
+	for _, tt := range []struct {
+		status int
+		want   bool
+	}{
+		{http.StatusBadRequest, false},
+		{http.StatusRequestTimeout, true},
+		{http.StatusTooManyRequests, true},
+		{http.StatusInternalServerError, true},
+		{http.StatusNotImplemented, false},
+		{http.StatusBadGateway, true},
+	} {
+		t.Run(http.StatusText(tt.status), func(t *testing.T) {
+			assert.Equal(t, tt.want, IsTransientStatus(tt.status))
+		})
+	}
+}

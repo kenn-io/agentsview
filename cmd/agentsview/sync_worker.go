@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	gosync "sync"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/archivesource"
@@ -32,11 +33,12 @@ func runningAsSyncWorker() bool {
 // workerLine is one NDJSON record on the sync-worker's stdout. Every stdout
 // line unmarshals to a workerLine; log diagnostics are redirected to debug.log
 // (setupLogFile) and anything else lands on inherited stderr, so the parent can
-// parse stdout strictly. A run streams zero or more Progress lines followed by
+// parse stdout strictly. A run streams progress and session changes followed by
 // exactly one Result line.
 type workerLine struct {
-	Progress *sync.Progress `json:"progress,omitempty"`
-	Result   *workerResult  `json:"result,omitempty"`
+	Progress        *sync.Progress `json:"progress,omitempty"`
+	SessionsChanged bool           `json:"sessionsChanged,omitempty"`
+	Result          *workerResult  `json:"result,omitempty"`
 }
 
 // workerResult is the single terminal record a sync-worker run emits. Status is
@@ -127,7 +129,10 @@ func runSyncWorkerContext(
 	// protocol failure, but the worker's own exit contract must not lie.
 	var encErr error
 	var emittedResult bool
+	var emitMu gosync.Mutex
 	emit := func(line workerLine) {
+		emitMu.Lock()
+		defer emitMu.Unlock()
 		if line.Result != nil {
 			emittedResult = true
 		}
@@ -170,6 +175,31 @@ func runSyncWorkerContext(
 	return nil
 }
 
+// prepareScopedConversationExport initializes the index before a scoped reparse.
+func prepareScopedConversationExport(ctx context.Context, database *db.DB) error {
+	if database.NeedsResync() {
+		return nil
+	}
+	pending, err := database.ScopedUpgradePending(ctx)
+	if err != nil {
+		return fmt.Errorf("checking scoped upgrade: %w", err)
+	}
+	if pending {
+		if _, err := database.EnsureConversationExportInitialized(ctx); err != nil {
+			return fmt.Errorf("initializing conversation export: %w", err)
+		}
+	}
+	return nil
+}
+
+type workerSessionEmitter func()
+
+func (emit workerSessionEmitter) Emit(scope string) {
+	if scope == "sessions" {
+		emit()
+	}
+}
+
 // runSyncWorkerStartup performs a full sync (or full resync when the data
 // version changed) as a self-contained pass, then emits the terminal result. It
 // mirrors the sync/resync branch in runServe minus daemon-only wiring (watcher,
@@ -200,7 +230,9 @@ func runSyncWorkerStartup(
 	// stages a fresh one, matching runServe's startup cleanup.
 	cleanResyncTemp(cfg.DBPath)
 
-	engine := sync.NewEngine(ctx, database, workerEngineConfig(cfg))
+	engineConfig := workerEngineConfig(cfg)
+	engineConfig.Emitter = workerSessionEmitter(func() { emit(workerLine{SessionsChanged: true}) })
+	engine := sync.NewEngine(ctx, database, engineConfig)
 	defer engine.Close()
 	engine.RetainSubagentLinkRetry(request.LinksPending)
 	engine.SetSoleArchiveWriter(mode == "startup")
@@ -302,6 +334,9 @@ func runSyncWorkerResyncBuild(
 		return fmt.Errorf("resync-build: open read-only archive: %w", err)
 	}
 	defer origRO.Close()
+	if err := origRO.BindConfiguredWorktreeMappings(ctx, cfg.WorktreeMappings); err != nil {
+		return fmt.Errorf("resync-build: %w", err)
+	}
 
 	engine := sync.NewEngine(ctx, origRO, workerEngineConfig(cfg))
 	defer engine.Close()

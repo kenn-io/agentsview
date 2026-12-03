@@ -191,6 +191,10 @@ func (h *HostedStore) UpsertSession(ctx context.Context, s db.Session) error {
 	return h.physical.UpsertSession(ctx, s)
 }
 
+func (h *HostedStore) UpsertSessionWithMessages(ctx context.Context, s db.Session, msgs []db.Message) error {
+	return h.physical.UpsertSessionWithMessages(ctx, s, msgs)
+}
+
 func (h *HostedStore) ReplaceSessionMessages(ctx context.Context, sessionID string, msgs []db.Message) error {
 	return h.physical.ReplaceSessionMessages(ctx, sessionID, msgs)
 }

@@ -55,8 +55,8 @@ test.describe("Settings layout", () => {
     await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
     await expect(page.getByRole("button", { name: "Full Resync" })).toBeVisible();
 
-    await nav.locator("button", { hasText: "Terminal" }).click();
-    await expect(page.getByRole("heading", { name: "Terminal" })).toBeVisible();
+    await nav.locator("button", { hasText: "General" }).click();
+    await expect(page.getByRole("radiogroup", { name: "Launch mode" })).toBeVisible();
     await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(0);
   });
 
@@ -68,8 +68,8 @@ test.describe("Settings layout", () => {
     await expect(search).toBeVisible();
 
     const nav = page.getByRole("navigation", { name: "Settings" });
-    await nav.locator("button", { hasText: "Terminal" }).click();
-    await expect(page.getByRole("heading", { name: "Terminal" })).toBeVisible();
+    await nav.locator("button", { hasText: "General" }).click();
+    await expect(page.getByRole("radiogroup", { name: "Launch mode" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Full Resync" })).toBeVisible();
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
@@ -217,14 +217,15 @@ test.describe("Settings layout", () => {
     expect(await leftOf(".action-row .kit-button")).toEqual([column]);
     expect(new Set(await rowControlHeights())).toEqual(new Set([28]));
 
+    await openPanel("General");
+    expect(await leftOf(".setting-row > .kit-typeahead")).toEqual([column]);
+    expect(await leftOf(".setting-row > .kit-toggle")).toEqual([column]);
+    expect(await leftOf(".setting-row > .kit-segmented")).toEqual([column]);
+
     // Panels with a single setting do not reserve the shared label column:
     // the control follows its label one 16px gap later, and anything under
     // the control (GitHub's token field) starts on that same edge.
-    const compactPanels = [
-      ["GitHub", "GitHub integration", ".status-value"],
-      ["Date ranges", "Date ranges", ".kit-toggle"],
-      ["Language", "Language", ".kit-typeahead"],
-    ] as const;
+    const compactPanels = [["GitHub", "GitHub integration", ".status-value"]] as const;
     for (const [name, heading, control] of compactPanels) {
       await openPanel(name, heading);
       const row = panel.locator(".setting-row").first();
@@ -290,7 +291,7 @@ test.describe("Settings layout", () => {
     await openSettledSettings(page);
 
     const nav = page.getByRole("navigation", { name: "Settings" });
-    await nav.locator("button", { hasText: "Terminal" }).click();
+    await nav.locator("button", { hasText: "General" }).click();
     await page.getByRole("radio", { name: "Custom", exact: true }).click();
 
     const binary = page.getByLabel("Terminal binary");
@@ -300,12 +301,12 @@ test.describe("Settings layout", () => {
     await search.fill("no such setting");
 
     await expect(page.getByText("No matching settings", { exact: true })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Terminal" })).toHaveCount(0);
+    await expect(page.getByRole("radiogroup", { name: "Launch mode" })).toHaveCount(0);
     await expect(page.locator("#terminal-bin")).toBeHidden();
 
     await search.fill("");
 
-    await expect(page.getByRole("heading", { name: "Terminal" })).toBeVisible();
+    await expect(page.getByRole("radiogroup", { name: "Launch mode" })).toBeVisible();
     await expect(binary).toHaveValue("/usr/bin/kitty");
   });
 });
@@ -483,7 +484,11 @@ test("Embeddings status values stay inside the panel on a phone", async ({ page 
   );
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto("/settings");
-  await page.locator(".kit-settings__nav").getByText("Embeddings", { exact: true }).first().click();
+  await page
+    .locator(".kit-settings__nav")
+    .getByText("Search by meaning", { exact: true })
+    .first()
+    .click();
   const grid = page.locator(".status-grid").first();
   await expect(grid).toBeVisible();
   const layout = await grid.evaluate((element) => {

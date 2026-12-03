@@ -133,7 +133,7 @@ func syncClaudeAI(ctx context.Context, store BrowserSyncStore, fetch BrowserFetc
 					continue
 				}
 				if leaf == "" || leaf == "00000000-0000-4000-8000-000000000000" {
-					runner.failedLast = false
+					runner.failures = 0
 					stats.Skipped++
 					cb.progress(stats)
 					continue

@@ -112,6 +112,30 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 	c.Model = "nomic-embed-text"
 	c.RequestDimensions = true
 	c.Servers = map[string]config.VectorEmbeddingsServerConfig{"shared": {Local: true, Timeout: "5s", MaxRetries: 1, BatchSize: 32, Concurrency: 1}}
+	t.Run("report leaves search free to find a restarted server", func(t *testing.T) {
+		restarted := newEmbeddingsStubServer(t, 4)
+		t.Cleanup(restarted.Close)
+		localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
+			assert.True(t, opts.SkipOllama)
+			assert.Empty(t, opts.Executable)
+			return "", embedlocal.ErrNotFound
+		}
+		installLocalEmbeddings = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
+			require.FailNow(t, "endpoint discovery installed a server")
+			return embedlocal.Installation{}, nil
+		}
+		encoder, err := newVectorQueryEncoder(c, "")
+		require.NoError(t, err)
+		_, err = encoder.Endpoint(t.Context())
+		require.ErrorIs(t, err, embedlocal.ErrNotFound)
+		localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:1/v1", nil }
+		endpoint, err := encoder.Endpoint(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, "http://127.0.0.1:1/v1", endpoint)
+		localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return restarted.URL + "/v1", nil }
+		_, err = encoder.Encode(t.Context(), []string{"hello"})
+		require.NoError(t, err)
+	})
 	t.Run("refresh approval guidance and install errors", func(t *testing.T) {
 		first := newEmbeddingsStubServer(t, 4)
 		second := newEmbeddingsStubServer(t, 4)
@@ -133,15 +157,21 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 		encode, err := newVectorQueryEncoder(c, "")
 		require.NoError(t, err)
 		assert.Zero(t, discoveries)
-		_, err = encode(t.Context(), []string{"hello"})
+		_, err = encode.Encode(t.Context(), []string{"hello"})
 		require.NoError(t, err)
+		endpoint, err := encode.Endpoint(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, first.URL+"/v1", endpoint)
 		first.Close()
-		_, err = encode(t.Context(), []string{"hello"})
+		_, err = encode.Encode(t.Context(), []string{"hello"})
 		require.Error(t, err)
-		vectors, err := encode(t.Context(), []string{"hello"})
+		vectors, err := encode.Encode(t.Context(), []string{"hello"})
 		require.NoError(t, err)
 		assert.Equal(t, [][]float32{{1, 1, 1, 1}}, vectors)
 		assert.Equal(t, 2, discoveries)
+		endpoint, err = encode.Endpoint(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, second.URL+"/v1", endpoint)
 
 		localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "", embedlocal.ErrNotFound }
 		installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
@@ -181,7 +211,7 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 			cancelFirst()
 			workers.Wait()
 		}()
-		workers.Go(func() { _, _ = encode(firstCtx, []string{"first"}) })
+		workers.Go(func() { _, _ = encode.Encode(firstCtx, []string{"first"}) })
 		select {
 		case <-entered:
 		case <-time.After(5 * time.Second):
@@ -191,7 +221,7 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 		cancelSecond()
 		secondDone := make(chan error, 1)
 		workers.Go(func() {
-			_, err := encode(secondCtx, []string{"second"})
+			_, err := encode.Encode(secondCtx, []string{"second"})
 			secondDone <- err
 		})
 		select {

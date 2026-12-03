@@ -63,6 +63,12 @@ func TestUsesCompositeSidecarFreshness(t *testing.T) {
 	require.True(t, usesCompositeSidecarFreshness(
 		parser.AgentIcodemate, "/r/proj/abc.jsonl",
 	))
+	require.True(t, usesCompositeSidecarFreshness(
+		parser.AgentCodeBuddy, "/r/proj/abc.jsonl",
+	))
+	require.False(t, usesCompositeSidecarFreshness(
+		parser.AgentCodeBuddy, "/r/history/ws/conv/index.json",
+	), "4.x CodeBuddy manifests use JSONLSourceSet companion hashing")
 	require.False(t, usesCompositeSidecarFreshness(
 		parser.AgentClaude, "/r/proj/abc.jsonl",
 	), "Claude must keep plain-file freshness")

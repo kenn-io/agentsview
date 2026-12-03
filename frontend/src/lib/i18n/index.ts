@@ -53,8 +53,12 @@ function storedLocale(): SupportedLocale | null {
 
 function browserLocales(): string[] {
   if (typeof navigator === "undefined") return [];
-  const languages = Array.isArray(navigator.languages) ? navigator.languages : [];
-  return [...languages, navigator.language].filter(Boolean);
+  const languages: readonly unknown[] = Array.isArray(navigator.languages)
+    ? navigator.languages
+    : [];
+  return [...languages, navigator.language].filter(
+    (language): language is string => typeof language === "string" && language !== "",
+  );
 }
 
 export function chooseInitialLocale(): SupportedLocale {

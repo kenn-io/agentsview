@@ -1059,12 +1059,18 @@ func (hs RemoteSync) prepareMirror(
 		observed = append(observed, path)
 		forceFullParseObserved = append(forceFullParseObserved, path)
 	}
+	pendingFullParse := make(map[string]bool, len(journal.Entries))
+	for _, entry := range journal.Entries {
+		pendingFullParse[entry.Path] = entry.ForceFullParse
+	}
 	for _, localPath := range deletions {
 		path, normalizeErr := mirrorRelativeLocalChangePath(mirrorRoot, localPath)
 		if normalizeErr != nil {
 			return nil, normalizeErr
 		}
 		observed = append(observed, path)
+		// A removed file has nothing left to read.
+		delete(pendingFullParse, path)
 	}
 	if refreshFileScoped {
 		for path := range fileScopedPaths {
@@ -1095,6 +1101,10 @@ func (hs RemoteSync) prepareMirror(
 					return nil, err
 				}
 				observed = append(observed, path)
+				// An index change doesn't save a pending transcript.
+				if pendingFullParse[path] {
+					forceFullParseObserved = append(forceFullParseObserved, path)
+				}
 			}
 		}
 	}

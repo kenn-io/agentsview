@@ -217,13 +217,14 @@ type Index struct {
 // GenerationInfo describes one embedding generation and its coverage of the
 // current mirror, for CLI and status display.
 type GenerationInfo struct {
-	ID          int64  `json:"id"` // generations-table ordinal, CLI-facing
-	State       string `json:"state"`
-	Model       string `json:"model"`
-	Dimension   int    `json:"dimension"`
-	Fingerprint string `json:"fingerprint"`
-	Embedded    int64  `json:"embedded"` // stamped docs
-	Missing     int64  `json:"missing"`  // mirror docs not stamped
+	ID             int64  `json:"id"` // generations-table ordinal, CLI-facing
+	State          string `json:"state"`
+	Model          string `json:"model"`
+	Dimension      int    `json:"dimension"`
+	SearchEndpoint string `json:"search_endpoint,omitempty"`
+	Fingerprint    string `json:"fingerprint"`
+	Embedded       int64  `json:"embedded"` // stamped docs
+	Missing        int64  `json:"missing"`  // mirror docs not stamped
 	// Store names the embedding store this generation belongs to (e.g.
 	// "messages"). Populated by the CLI after fetching, not by the daemon
 	// API, since generation IDs are only unique within a store.

@@ -16,7 +16,7 @@ import (
 )
 
 func TestDaemonFrictionCatalog(t *testing.T) {
-	for _, version := range []int{35, 36} {
+	for _, version := range []int{40, 41} {
 		t.Run(strconv.Itoa(version), func(t *testing.T) {
 			dir := testDataDir(t)
 			host, port, _ := newMCPCacheDaemon(t, map[string]http.HandlerFunc{
@@ -40,7 +40,7 @@ func TestDaemonFrictionCatalog(t *testing.T) {
 			}
 			assert.True(t, names[avmcp.ToolGetFrictionDigest])
 			assert.True(t, names[avmcp.ToolListFrictionPatterns])
-			assert.Equal(t, version >= 36, names[avmcp.ToolLookupFrictionError])
+			assert.Equal(t, version >= 41, names[avmcp.ToolLookupFrictionError])
 		})
 	}
 }

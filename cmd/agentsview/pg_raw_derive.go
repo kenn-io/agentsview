@@ -18,7 +18,10 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/ingest"
+	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/agentsview/internal/postgres"
+	"go.kenn.io/agentsview/internal/pricing"
+	"go.kenn.io/agentsview/internal/pricingrefresh"
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/rawsync"
 	"go.kenn.io/agentsview/internal/server"
@@ -113,6 +116,7 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	var runtime *pgRawRuntime
 	var embeddingRuntime *pgRawRuntime
+	var pricingRuntime *poller.Scheduler
 	var closeUploads func() error
 	var listener net.Listener
 	custody := &pgRawSyncCustody{dataDir: app.DataDir, tenant: pg.RawTenant, limits: rawsync.DefaultManifestLimits(), version: rawProcessingVersion()}
@@ -125,6 +129,9 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 			}
 			if embeddingRuntime != nil {
 				embeddingRuntime.Stop()
+			}
+			if pricingRuntime != nil {
+				pricingRuntime.Wait()
 			}
 			// The server closes the listener when it shuts down; this covers
 			// a startup that fails before serving.
@@ -237,12 +244,19 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 		opts = append(opts, server.WithBasePath(basePath))
 	}
 	startup := replicaServeStartup{cfg: app, ctx: ctx, rtOpts: rtOpts, srv: server.New(app, store, nil, opts...), cleanup: cleanup}
-	if runtime != nil {
-		startup.startWorker = func() {
+	startup.startWorker = func() {
+		pricingRuntime = poller.Start(ctx, poller.Job{
+			Name: pricingRefreshJobName, Interval: pricingRefreshInterval,
+			Jitter: pricingRefreshJitter, Cooldown: pricingrefresh.RefreshCooldown,
+			RunAtStart: true, Run: func(ctx context.Context) error {
+				return pricingrefresh.RefreshStore(ctx, postgres.NewPricingStore(database), pricing.FetchCatalogContext)
+			},
+		})
+		if runtime != nil {
 			runtime.Start()
-			if embeddingRuntime != nil {
-				embeddingRuntime.Start()
-			}
+		}
+		if embeddingRuntime != nil {
+			embeddingRuntime.Start()
 		}
 	}
 	return startup, nil

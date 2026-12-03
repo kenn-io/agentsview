@@ -1,4 +1,6 @@
-*ºî‘×Š«<USER_REQUEST>
+ *
+ºî‘×š±®
+«<USER_REQUEST>
 What does the sync engine do on conflict?
 </USER_REQUEST>
 <ADDITIONAL_METADATA>

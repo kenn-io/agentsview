@@ -61,47 +61,7 @@ func (p *claudeProvider) DiscoverEach(ctx context.Context, yield func(SourceRef)
 }
 
 func (p *claudeProvider) DiscoverScopesEach(ctx context.Context, scopes []ReconciliationScope, yield func(SourceRef) error) error {
-	paths := make(map[string][]string)
-	for _, scope := range scopes {
-		for _, root := range scope.TraversalRoots {
-			for _, proof := range scope.PhysicalProofScopes {
-				paths[root] = append(paths[root], filepath.Clean(proof.Path))
-			}
-		}
-	}
-	var incomplete error
-	emit := func(source SourceRef) error {
-		if err := yield(source); err != nil {
-			return discoveryYieldError{cause: err}
-		}
-		return nil
-	}
-	for _, root := range slices.Sorted(maps.Keys(paths)) {
-		slices.Sort(paths[root])
-		var covered []string
-		for _, path := range paths[root] {
-			if slices.ContainsFunc(covered, func(parent string) bool {
-				return reconciliationScopeWithinOrSame(path, parent)
-			}) {
-				continue
-			}
-			covered = append(covered, path)
-			var err error
-			if reconciliationScopeSamePath(cleanReconciliationScopeRoot(root), cleanReconciliationScopeRoot(path)) {
-				err = p.sources.discoverEachRoot(ctx, root, emit)
-			} else {
-				err = p.sources.streamLocalSubtree(ctx, root, path, true, yield)
-			}
-			if cause, ok := discoveryYieldCause(err); ok {
-				return cause
-			}
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			incomplete = errors.Join(incomplete, err)
-		}
-	}
-	return incomplete
+	return p.sources.DiscoverScopesEach(ctx, scopes, yield)
 }
 
 func (p *claudeProvider) DiscoverRawCaptureSourcesEach(
@@ -608,6 +568,71 @@ func (s claudeSourceSet) DiscoverEach(
 		}
 	}
 	return nil
+}
+
+func (s claudeSourceSet) DiscoverScopesEach(
+	ctx context.Context, scopes []ReconciliationScope, yield func(SourceRef) error,
+) error {
+	paths := make(map[string][]string)
+	for _, scope := range scopes {
+		for _, root := range scope.TraversalRoots {
+			configuredRoot, ok := s.matchingScopeRoot(root)
+			if !ok {
+				continue
+			}
+			cleanRoot := cleanReconciliationScopeRoot(configuredRoot)
+			for _, proof := range scope.PhysicalProofScopes {
+				path := filepath.Clean(proof.Path)
+				if !reconciliationScopeWithinOrSame(cleanReconciliationScopeRoot(path), cleanRoot) {
+					continue
+				}
+				paths[configuredRoot] = append(paths[configuredRoot], path)
+			}
+		}
+	}
+	var incomplete error
+	emit := func(source SourceRef) error {
+		if err := yield(source); err != nil {
+			return discoveryYieldError{cause: err}
+		}
+		return nil
+	}
+	for _, root := range slices.Sorted(maps.Keys(paths)) {
+		slices.Sort(paths[root])
+		var covered []string
+		for _, path := range paths[root] {
+			if slices.ContainsFunc(covered, func(parent string) bool {
+				return reconciliationScopeWithinOrSame(path, parent)
+			}) {
+				continue
+			}
+			covered = append(covered, path)
+			var err error
+			if reconciliationScopeSamePath(cleanReconciliationScopeRoot(root), cleanReconciliationScopeRoot(path)) {
+				err = s.discoverEachRoot(ctx, root, emit)
+			} else {
+				err = s.streamLocalSubtree(ctx, root, path, true, yield)
+			}
+			if cause, ok := discoveryYieldCause(err); ok {
+				return cause
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			incomplete = errors.Join(incomplete, err)
+		}
+	}
+	return incomplete
+}
+
+func (s claudeSourceSet) matchingScopeRoot(candidate string) (string, bool) {
+	cleanCandidate := cleanReconciliationScopeRoot(candidate)
+	for _, root := range s.roots {
+		if reconciliationScopeSamePath(cleanReconciliationScopeRoot(root), cleanCandidate) {
+			return root, true
+		}
+	}
+	return "", false
 }
 
 func (s claudeSourceSet) discoverEachRoot(

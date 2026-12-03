@@ -254,8 +254,10 @@ function readLocalStorage(): Set<string> {
   try {
     const raw = localStorage?.getItem(STORAGE_KEY);
     if (raw) {
-      const arr = JSON.parse(raw);
-      if (Array.isArray(arr)) return new Set(arr);
+      const arr: unknown = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        return new Set(arr.filter((id): id is string => typeof id === "string"));
+      }
     }
   } catch {
     // ignore
@@ -276,7 +278,7 @@ function removeFromLocalStorage(id: string) {
   try {
     const raw = localStorage?.getItem(STORAGE_KEY);
     if (!raw) return;
-    const arr = JSON.parse(raw);
+    const arr: unknown = JSON.parse(raw);
     if (!Array.isArray(arr)) return;
     const filtered = arr.filter((v: unknown) => v !== id);
     if (filtered.length === arr.length) return;

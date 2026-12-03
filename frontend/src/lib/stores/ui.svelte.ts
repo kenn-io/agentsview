@@ -17,6 +17,7 @@ import {
   clampStoredSidebarWidth,
   clampStoredVitalsWidth,
 } from "../components/layout/sidebar-width.js";
+import { isRecord } from "../utils/is-record.js";
 
 type Theme = "light" | "dark";
 export type MessageLayout = "default" | "compact" | "stream" | "skim";
@@ -115,8 +116,8 @@ export function serializeBlockFilters(visible: Set<BlockType>): string {
 function parseHiddenBlocks(raw: string | null): Set<BlockType> {
   if (!raw) return new Set();
   try {
-    const parsed = JSON.parse(raw);
-    if (parsed && Array.isArray(parsed.hidden)) {
+    const parsed: unknown = JSON.parse(raw);
+    if (isRecord(parsed) && Array.isArray(parsed.hidden)) {
       return new Set(knownBlockTypes(parsed.hidden));
     }
   } catch {
@@ -528,13 +529,14 @@ class UIStore {
 
     // Allow parent windows to control theme via postMessage
     if (typeof window !== "undefined") {
-      window.addEventListener("message", (event: MessageEvent) => {
+      window.addEventListener("message", (event: MessageEvent<unknown>) => {
+        const data = event.data;
         if (
-          event.data &&
-          event.data.type === "theme:set" &&
-          (event.data.theme === "light" || event.data.theme === "dark")
+          isRecord(data) &&
+          data.type === "theme:set" &&
+          (data.theme === "light" || data.theme === "dark")
         ) {
-          this.theme = event.data.theme;
+          this.theme = data.theme;
         }
       });
     }

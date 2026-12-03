@@ -57,6 +57,7 @@ type EmbeddingsManager interface {
 	Wait()
 	Status() vector.BuildStatus
 	Generations(ctx context.Context) ([]vector.GenerationInfo, error)
+	GenerationsWithoutEndpoint(ctx context.Context) ([]vector.GenerationInfo, error)
 	Activate(ctx context.Context, id int64, force bool) error
 	Retire(ctx context.Context, id int64, force bool) error
 }
@@ -174,6 +175,11 @@ type embeddingsStoreInput struct {
 	Store string `query:"store"`
 }
 
+type embeddingsGenerationsInput struct {
+	Store              string `query:"store"`
+	OmitSearchEndpoint bool   `query:"omit_search_endpoint" doc:"Skip resolving the search endpoint"`
+}
+
 type embeddingsGenerationActionRequest struct {
 	Force bool `json:"force,omitempty"`
 }
@@ -264,13 +270,17 @@ func (s *Server) humaEmbeddingsStatus(ctx context.Context, in *embeddingsStoreIn
 }
 
 func (s *Server) humaEmbeddingsGenerations(
-	ctx context.Context, in *embeddingsStoreInput,
+	ctx context.Context, in *embeddingsGenerationsInput,
 ) (*jsonOutput[embeddingsGenerationsResponse], error) {
 	manager := s.embeddingsManagerFor(in.Store)
 	if manager == nil {
 		return nil, s.embeddingsUnavailableError()
 	}
-	gens, err := manager.Generations(ctx)
+	list := manager.Generations
+	if in.OmitSearchEndpoint {
+		list = manager.GenerationsWithoutEndpoint
+	}
+	gens, err := list(ctx)
 	if err != nil {
 		return nil, internalError("list embedding generations", err)
 	}

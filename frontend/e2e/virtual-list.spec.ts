@@ -24,7 +24,7 @@ const sessions = createMockSessions(TOTAL_SESSIONS, "session", (i) =>
 
 const deepSessions = createMockSessions(DEEP_SESSIONS, "deep-session", () => "deep");
 
-const tinySessions = [sessions[0]];
+const tinySessions = sessions.slice(0, 1);
 
 test.describe("Virtual list behavior", () => {
   let sp: SessionsPage;

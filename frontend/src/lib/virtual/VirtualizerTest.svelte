@@ -1,13 +1,23 @@
 <script lang="ts">
   import { createVirtualizer, createWindowVirtualizer } from './createVirtualizer.svelte.js';
 
-  interface Props {
-    type: 'element' | 'window';
-    options: any;
-    onInstanceChange: (inst: any) => void;
+  // The options tests vary. The window virtualizer always scrolls the window,
+  // so it ignores getScrollElement.
+  interface HarnessOptions {
+    count: number;
+    estimateSize?: (index: number) => number;
+    getScrollElement?: () => HTMLElement | null;
+    initialOffset?: number;
+    measureCacheKey?: unknown;
   }
 
-  let { type, options, onInstanceChange } = $props();
+  interface Props {
+    type: 'element' | 'window';
+    options: HarnessOptions;
+    onInstanceChange: (inst: unknown) => void;
+  }
+
+  let { type, options, onInstanceChange }: Props = $props();
 
   // Test scaffolding: capture initial options into local state so
   // setOptions() can override from outside. The $effect below keeps
@@ -23,8 +33,15 @@
   // to switch type remount the component.
   // svelte-ignore state_referenced_locally
   const virtualizer = type === 'window'
-    ? createWindowVirtualizer(() => currentOptions)
-    : createVirtualizer(() => currentOptions);
+    ? createWindowVirtualizer(() => {
+        const { getScrollElement: _elementOnly, ...windowOptions } = currentOptions;
+        return { estimateSize: () => 0, ...windowOptions };
+      })
+    : createVirtualizer(() => ({
+        getScrollElement: () => null,
+        estimateSize: () => 0,
+        ...currentOptions,
+      }));
 
   $effect(() => {
     onInstanceChange(virtualizer.instance);
@@ -34,7 +51,7 @@
     return virtualizer;
   }
 
-  export function setOptions(opts: any) {
+  export function setOptions(opts: HarnessOptions) {
     currentOptions = opts;
   }
 </script>

@@ -498,6 +498,7 @@ func (p *claudeProvider) joinClaudeSubagentContinuations(
 	joined.Session.GitBranch = ""
 	joined.Session.SessionName = ""
 	joined.Session.PRLinks = nil
+	joined.Session.LaunchedRuns = nil
 	joined.Session.claudeRenameSeen = false
 	joined.Session.claudeMetaTitleOnly = false
 	// A continued session's stored transcript ends in a companion, so no
@@ -523,6 +524,7 @@ func (p *claudeProvider) joinClaudeSubagentContinuations(
 		if accepted == 0 {
 			joined.Session.StartedAt = member.result.Session.StartedAt
 			joined.Session.FirstMessage = member.result.Session.FirstMessage
+			joined.Session.StartCwd = member.result.Session.StartCwd
 		}
 		meta := member.result.Session
 		joined.Session.ClaudeSubagentSources = append(joined.Session.ClaudeSubagentSources, member.path)
@@ -532,6 +534,7 @@ func (p *claudeProvider) joinClaudeSubagentContinuations(
 		joined.Session.Cwd = firstNonEmptyJSONLString(joined.Session.Cwd, meta.Cwd)
 		joined.Session.GitBranch = firstNonEmptyJSONLString(joined.Session.GitBranch, meta.GitBranch)
 		joined.Session.PRLinks = mergePRLinks(joined.Session.PRLinks, meta.PRLinks)
+		joined.Session.LaunchedRuns = slices.Compact(slices.Sorted(slices.Values(append(joined.Session.LaunchedRuns, meta.LaunchedRuns...))))
 		if meta.claudeRenameSeen {
 			joined.Session.SessionName = meta.SessionName
 			joined.Session.claudeRenameSeen = true

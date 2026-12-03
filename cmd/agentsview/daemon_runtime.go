@@ -1005,35 +1005,57 @@ func UnmarkDaemonStarting(dataDir string) {
 }
 
 func isDaemonStarting(ctx context.Context, dataDir string) bool {
-	return daemonStartingWithLockProbe(ctx, dataDir, false)
+	return daemonStartingWithLockProbe(ctx, dataDir, false, false)
 }
 
-func daemonStartingWithLockProbe(ctx context.Context, dataDir string, external bool) bool {
-	if config.RuntimeDir(dataDir) != dataDir {
+func daemonStartingWithLockProbe(ctx context.Context, dataDir string, external, readOnly bool) bool {
+	if readOnly && isLegacyDaemonStarting(dataDir, false) {
+		return true
+	}
+	dir := config.RuntimeDir(dataDir)
+	if dir != dataDir {
 		// Remove this bridge once upgrades from 0.45.x and earlier are unsupported.
-		path := filepath.Join(dataDir, "daemon.lock")
-		if _, err := os.Stat(path); err == nil {
-			lock := flock.New(path)
-			defer lock.Close()
-			acquired, err := lock.TryLock()
-			if err == nil {
-				if !acquired {
-					return true
+		if readOnly {
+			held, err := (daemon.RuntimeStore{Dir: dataDir}).StartLockHeld(ctx)
+			if err == nil && held {
+				return true
+			}
+		} else {
+			path := filepath.Join(dataDir, "daemon.lock")
+			if _, err := os.Stat(path); err == nil {
+				lock := flock.New(path)
+				defer lock.Close()
+				acquired, err := lock.TryLock()
+				if err == nil {
+					if !acquired {
+						return true
+					}
+					_ = lock.Unlock()
 				}
-				_ = lock.Unlock()
 			}
 		}
 	}
-	path, err := runtimeStore(dataDir).LockPath()
-	if err != nil {
-		return false
+	path := filepath.Join(dir, "daemon.lock")
+	if !readOnly {
+		var err error
+		path, err = runtimeStore(dataDir).LockPath()
+		if err != nil {
+			return false
+		}
 	}
 	startLockMu.Lock()
 	defer startLockMu.Unlock()
 	if _, ok := startLocks.Load(path); ok {
 		return !external
 	}
-	release, locked, err := tryAcquireStartLock(runtimeStore(dataDir).RuntimeStore, ctx)
+	probe := func() (func(), bool, error) {
+		if readOnly {
+			held, err := (daemon.RuntimeStore{Dir: dir}).StartLockHeld(ctx)
+			return func() {}, !held, err
+		}
+		return tryAcquireStartLock(runtimeStore(dataDir).RuntimeStore, ctx)
+	}
+	release, locked, err := probe()
 	if err == nil {
 		if locked {
 			release()
@@ -1048,19 +1070,19 @@ func daemonStartingWithLockProbe(ctx context.Context, dataDir string, external b
 		return true
 	}
 	// An error leaves ownership unknown. Retry for an old snapshot whose
-	// recorded owner is gone, but only successful acquisition permits cleanup.
+	// recorded owner is gone; only the writable probe may clean it up.
 	if !orphanedStartupState(dataDir, orphanedStartupStateNow()) {
 		return true
 	}
-	release, recoveryLocked, recoveryErr := tryAcquireStartLock(runtimeStore(dataDir).RuntimeStore, ctx)
+	release, recoveryLocked, recoveryErr := probe()
 	if recoveryErr != nil || !recoveryLocked {
 		return true
 	}
-	// Remove the stale snapshot while still holding the lock we just
-	// verified is free, not after releasing it: unlocking first would leave
-	// a window where a genuinely new holder could acquire the lock and
-	// publish its own fresh snapshot right before this deletes it.
-	removeStartupState(dataDir)
+	// The writable probe removes the snapshot while holding the lock, before a
+	// new holder can publish its own snapshot.
+	if !readOnly {
+		removeStartupState(dataDir)
+	}
 	release()
 	return false
 }
@@ -1101,12 +1123,18 @@ func orphanedStartupState(dataDir string, now time.Time) bool {
 }
 
 func isExternalDaemonStarting(ctx context.Context, dataDir string) bool {
-	return daemonStartingWithLockProbe(ctx, dataDir, true)
+	return daemonStartingWithLockProbe(ctx, dataDir, true, false)
+}
+
+// isExternalDaemonStartingReadOnly observes the start lock without preparing
+// the runtime directory or changing its permissions.
+func isExternalDaemonStartingReadOnly(ctx context.Context, dataDir string) bool {
+	return daemonStartingWithLockProbe(ctx, dataDir, true, true)
 }
 
 const legacyStartupLockPrefix = "server.starting."
 
-func isLegacyDaemonStarting(dataDir string) bool {
+func isLegacyDaemonStarting(dataDir string, clean bool) bool {
 	entries, err := os.ReadDir(dataDir)
 	if err != nil {
 		return false
@@ -1125,7 +1153,9 @@ func isLegacyDaemonStarting(dataDir string) bool {
 			continue
 		}
 		if !daemon.ProcessAlive(pid) {
-			_ = os.Remove(path)
+			if clean {
+				_ = os.Remove(path)
+			}
 			continue
 		}
 		return true
@@ -1135,7 +1165,7 @@ func isLegacyDaemonStarting(dataDir string) bool {
 
 // IsDaemonStarting reports whether the shared kit daemon start lock is held.
 func IsDaemonStarting(ctx context.Context, dataDir string) bool {
-	return isDaemonStarting(ctx, dataDir) || isLegacyDaemonStarting(dataDir)
+	return isDaemonStarting(ctx, dataDir) || isLegacyDaemonStarting(dataDir, true)
 }
 
 // IsDaemonActive reports whether a server process is managing dataDir.

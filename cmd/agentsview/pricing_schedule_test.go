@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/poller"
+	"go.kenn.io/agentsview/internal/pricing/catalog"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/kit/stacktest"
@@ -82,9 +83,12 @@ func (t pricingCatalogTransport) RoundTrip(
 func withPricingCatalogTransport(t *testing.T, transport http.RoundTripper) {
 	t.Helper()
 	original := http.DefaultTransport
+	originalCatalog := catalog.Transport
 	http.DefaultTransport = transport
+	catalog.Transport = transport
 	t.Cleanup(func() {
 		http.DefaultTransport = original
+		catalog.Transport = originalCatalog
 	})
 }
 

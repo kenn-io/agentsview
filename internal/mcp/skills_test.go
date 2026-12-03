@@ -23,7 +23,7 @@ func TestSkillsGuideProfiles(t *testing.T) {
 			d := dbtest.OpenTestDB(t)
 			ss, cs := newInMemoryPair(t, newServer(ServeOptions{Service: service.NewDirectBackend(d, nil), Profile: tc.profile}))
 			t.Cleanup(func() { require.NoError(t, cs.Close()); require.NoError(t, ss.Wait()) })
-			list, err := cs.CallTool(t.Context(), callParams(ToolSkills, map[string]any{}))
+			list, err := cs.CallTool(t.Context(), callParams("agentsview_skills", map[string]any{}))
 			require.NoError(t, err)
 			require.False(t, list.IsError)
 			raw, err := json.Marshal(list.StructuredContent)

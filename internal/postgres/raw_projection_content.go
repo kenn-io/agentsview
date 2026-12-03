@@ -64,6 +64,8 @@ type rawRelationshipProvenance struct {
 }
 
 func encodeRawPayload(p ingest.PreparedSession) ([]byte, error) {
+	// The starting folder belongs only to the local archive. Gob ignores JSON tags.
+	p.Session.StartCwd = ""
 	// Dialogue belongs to mutable derived state, outside immutable content.
 	p.Messages = slices.Clone(p.Messages)
 	for i := range p.Messages {
@@ -271,7 +273,7 @@ func rawCanonicalValue(v reflect.Value, field string) (any, error) {
 			if !f.IsExported() || f.Name == "UsageAutomationProjected" || f.Name == "TrashIncludesCodexPages" ||
 				(v.Type() == reflect.TypeFor[db.Message]() && f.Name == "DialogueText") ||
 				(v.Type() == reflect.TypeFor[db.ToolCall]() && f.Name == "RepositoryTouches") ||
-				(v.Type() == rawSessionType && (f.Name == "SourceMachines" || f.Name == "RecordedProject")) ||
+				(v.Type() == rawSessionType && (f.Name == "SourceMachines" || f.Name == "RecordedProject" || f.Name == "LaunchedRuns" || f.Name == "StartCwd")) ||
 				f.Name == "ToolObservations" || f.Name == "ObservedOutcome" || f.Name == "ObservedRepeat" || f.Name == "SequenceEnding" ||
 				(v.Type() == reflect.TypeFor[db.Session]() && f.Name == "GroupKey" && v.Field(i).IsZero()) ||
 				(v.Type() == reflect.TypeFor[ingest.PreparedSession]() &&

@@ -11,9 +11,31 @@ The latest release is
 
 **Improvements**
 
+- One worktree mapping rule can now group every worktree on a machine under
+  its repository. A `pattern` rule such as `{repo}.*` or `{repo}/*` takes the
+  project name from the folder names below the rule's prefix. Rules can also
+  live in `config.toml` under `[[worktree_mappings]]`, for example on a push
+  container that has no web UI. The Data page lists these rules read-only.
+
+- MCP `search_content` now leaves out archived system messages, such as hook
+  output, by default, so agents searching past work no longer mistake injected
+  context for what the user typed. Pass `exclude_system: false` to include them.
+  Content search results from MCP and the HTTP API mark a match on such a
+  message with `is_system: true`.
+
+- Session summary exports can include the folder where each local Claude Code
+  or Codex session started. Pass `agentsview export sessions --start-folders`
+  to add it.
+
+- Conversation exports can list repositories each session worked in, in
+  first-touch order.
+
 - Reporting schema 8 credits Claude Code and Codex replies to the last
   repository their tools touched, and includes touched repositories in the
   project catalog.
+
+- Hosted PostgreSQL servers refresh model prices at startup and daily when the
+  runtime role has the pricing grants in Hosted Raw Sync.
 
 - An archive restored on another computer can report that computer's own
   sessions as its local machine. Set `reporting_machine_id` to the machine
@@ -36,6 +58,9 @@ The latest release is
 
 **Bug fixes**
 
+- Archive capture works on Windows ReFS volumes whose directory entries lack
+  file identity information.
+
 - Claude Code and Codex can start the AgentsView MCP server when agentsview
   is installed in a folder that isn't on `PATH`, as app managers often do on
   Windows. `agentsview agent setup` now registers the server with
@@ -49,6 +74,10 @@ The latest release is
   full-session writes already did. One archive had 1.8 million tombstones for a
   single session of about 10,000 messages, and exports walked every one of them
   as a change.
+
+- Re-reading a growing or edited Codex session keeps export IDs for unchanged
+  messages before and after an edit. Readers receive the edited message and any
+  new reply without replacement records for unchanged messages.
 
 - The agent session-start hook no longer starts a server when none is running.
   It used to start one that could lock out a managed AgentsView service while

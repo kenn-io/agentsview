@@ -16,17 +16,17 @@ concurrency, and the search path, see
 !!! note "Backends"
 
     Semantic and hybrid search run on the local SQLite archive, on
-    [PostgreSQL](#postgresql) with pgvector, and on [ClickHouse](#clickhouse).
-    When search by meaning is unavailable, CLI and MCP hybrid searches return
-    keyword matches with a note.
+    [PostgreSQL](#postgresql) with pgvector, and on [ClickHouse](#clickhouse). When
+    search by meaning is unavailable, CLI and MCP hybrid searches return keyword
+    matches with a note.
 
 ## Enabling `[vector]`
 
-Semantic search is off by default. To turn it on in the UI, open
-**Settings → Embeddings** and select **Turn on**, or select it from the search
-palette. AgentsView asks for the required download through that button, shows
-download and indexing progress, and starts semantic search without a restart.
-Full-text search stays available while indexing runs.
+Semantic search is off by default. To turn it on in the UI, open **Settings →
+Embeddings** and select **Turn on**, or select it from the search palette.
+AgentsView asks for the required download through that button, shows download
+and indexing progress, and starts semantic search without a restart. Full-text
+search stays available while indexing runs.
 
 To set it up from the CLI, run `agentsview index embeddings build` while a
 writable daemon is running. AgentsView uses a running Ollama server with Nomic
@@ -98,8 +98,9 @@ For English and code sessions, the 4,000-character cap usually fits inside
 `nomic-embed-text`'s 2,048-token window in Ollama. If your sessions contain
 token-dense text such as Chinese, Japanese, or Korean, lower `max_input_chars`,
 because Ollama silently truncates input past its window. Changing this cap on an
-existing index [creates a new generation and re-embeds the
-archive](#building-the-index) on the next build.
+existing index
+[creates a new generation and re-embeds the archive](#building-the-index) on the
+next build.
 
 When you configure explicit servers, `model` and `dimension` are required, and
 each server must set either `endpoint` or `local = true`. Invalid settings fail
@@ -123,16 +124,17 @@ lexical queries stay available as an automatic or manual refresh catches up. See
 
 To replace the configured server and rebuild in one step, run
 `agentsview index embeddings switch <endpoint> --model <model> --dimension <n>`.
-Pass `--api-key-file <path>` when the endpoint needs a key. The command waits for
-any running build or setup, including manual Recall builds, replaces the server,
-restarts the daemon, and rebuilds the session index. Before saving, it sends one
-sample query and checks the returned vector dimension. The same model keeps its
-recipe and the default server's explicit timeout, batch, concurrency, and retry
-settings; a new model starts from its defaults. The new server uses the key
-supplied to the command. Recall is rebuilt when its embedding index is enabled.
+Pass `--api-key-file <path>` when the endpoint needs a key. The command waits
+for any running build or setup, including manual Recall builds, replaces the
+server, restarts the daemon, and rebuilds the session index. Before saving, it
+sends one sample query and checks the returned vector dimension. The same model
+keeps its recipe and the default server's explicit timeout, batch, concurrency,
+and retry settings; a new model starts from its defaults. The new server uses
+the key supplied to the command. Recall is rebuilt when its embedding index is
+enabled.
 
-Pass `--api kit` for a Kit embedding server; the default is `--api openai`.
-Pass `--reset-recipe` to clear the saved `query_prefix`, `document_prefix`, and
+Pass `--api kit` for a Kit embedding server; the default is `--api openai`. Pass
+`--reset-recipe` to clear the saved `query_prefix`, `document_prefix`, and
 `input_suffix` before the model's defaults apply, even when the model stays the
 same. A default fills only a setting that is not set. `nomic-embed-text`,
 `nomic-embed-text:latest`, `nomic-embed-text:v1.5`, `nomic-embed-text-v1.5`, and
@@ -298,18 +300,19 @@ time anyway.
 Those defaults come with a few trade-offs:
 
 - **Ollama runs slower than it could.** Automatic discovery may pick up Ollama
-  instead of Kit's server, and the built-in defaults leave its GPU underused. To
-  get the endpoint defaults, configure Ollama as a named server with
+  instead of Kit's server, and the built-in defaults leave its GPU underused.
+  To get the endpoint defaults, configure Ollama as a named server with
   `endpoint = "http://localhost:11434/v1"`.
 - **A hung server takes a long time to fail.** The 5-minute timeout applies to
   each attempt, and retries and batch splits add more attempts. A search makes
-  up to `max_retries` attempts (3 by default), so it can wait about 15 minutes.
-  A build also halves a batch of 8 three times before reaching a single input,
-  so it can wait about half an hour before reporting the failure.
+  up to `max_retries` attempts (3 by default), so it can wait about 15
+  minutes. A build also halves a batch of 8 three times before reaching a
+  single input, so it can wait about half an hour before reporting the
+  failure.
 - **CPU builds are slow.** The first build of a large archive on Kit's server
-  can take hours, though later builds embed only new or changed content. You can
-  run the first build faster on a [remote server](#named-embeddings-servers)
-  with a GPU by passing `--using`.
+  can take hours, though later builds embed only new or changed content. You
+  can run the first build faster on a
+  [remote server](#named-embeddings-servers) with a GPU by passing `--using`.
 
 To tune Kit's server, name it with `local = true` and set the transport fields,
 keeping the default recipe shown in
@@ -413,10 +416,10 @@ AgentsView cannot inspect how the endpoint runs the model. You need to serve the
 alias with this checkpoint and its tokenizer, mean pooling that includes the
 prompt tokens, and L2 normalization, using `bfloat16` or `float32`. The model
 card warns that `float16` produces NaN or degraded embeddings. AgentsView
-rejects vectors that are non-finite, all zero, or not exactly 768 wide, and stores the
-rest unchanged. Search uses cosine similarity, so vector length does not affect
-ranking. If you change any part of the serving recipe, give `model` a new alias
-so AgentsView builds a new generation.
+rejects vectors that are non-finite, all zero, or not exactly 768 wide, and
+stores the rest unchanged. Search uses cosine similarity, so vector length does
+not affect ranking. If you change any part of the serving recipe, give `model` a
+new alias so AgentsView builds a new generation.
 
 The model accepts 8192 tokens per input, counting the prompt and special tokens.
 Because `max_input_chars` counts runes rather than tokens, the endpoint must
@@ -496,11 +499,11 @@ mirror, and with `run_after_sync = true` the next sync automatically re-embeds
 the archive against your configured endpoint.
 
 By default, `include_automated = false` keeps automated sessions, such as
-roborev, out of the embedding index entirely, matching session search's default exclusion
-of those sessions. This matters most on large archives full of automated
-sessions: embedding content that search already hides by default adds API cost
-and dilutes semantic ranking with results you are not looking for. Because an
-unembedded session has no vector to match,
+roborev, out of the embedding index entirely, matching session search's default
+exclusion of those sessions. This matters most on large archives full of
+automated sessions: embedding content that search already hides by default adds
+API cost and dilutes semantic ranking with results you are not looking for.
+Because an unembedded session has no vector to match,
 `session search --semantic --include-automated` still returns no semantic hits
 for automated sessions unless you built the index with
 `include_automated = true` or ran a one-off
@@ -512,15 +515,16 @@ that stayed in scope and unchanged.
 
 `agents` limits the session index to the listed agents, so a build skips the
 embedding work for every other agent. Names are the agent IDs AgentsView stores
-on each session, such as `claude` or `codex`. When vector search is enabled, an unknown name fails config load with
-`[vector] agents: unknown agent "<name>"`, so a typo never empties the index.
+on each session, such as `claude` or `codex`. When vector search is enabled, an
+unknown name fails config load with `[vector] agents: unknown agent "<name>"`,
+so a typo never empties the index.
 
 `agents` combines with `include_automated`: a session must pass both. The
 after-sync build, the periodic backstop, and `embeddings build` all use the
 configured list; there is no command-line override. Changing the list triggers
 the same reconciliation on the next build. A running daemon picks up the new
-list after it restarts. Keyword search is unaffected. The list does not apply to the Recall
-index or hosted PostgreSQL embeddings.
+list after it restarts. Keyword search is unaffected. The list does not apply to
+the Recall index or hosted PostgreSQL embeddings.
 
 `roles` selects which message documents local builds embed. `"user"` keeps user
 prompts, and `"assistant"` keeps assistant replies. An empty list, or a list
@@ -695,14 +699,14 @@ you want automated sessions embedded on every build, set
 
 `--repair-invalid` targets the existing generation whose fingerprint matches
 your current embedding configuration, and it fails without writing if that
-generation does not exist. After changing `agents` or `roles`, run an ordinary build before
-repairing invalid vectors. It does not accept a generation ID. The command scans
-stored documents with a revision-current generation stamp in bounded batches and
-checks for malformed byte length, a length that differs from the generation's
-declared dimension, missing referenced vector rows, duplicate, missing, or
-unexpected chunk indices, non-finite components, and zero norm. Documents that
-are already pending because their content changed are left for an ordinary
-build. If any chunk is invalid, AgentsView invalidates that document's
+generation does not exist. After changing `agents` or `roles`, run an ordinary
+build before repairing invalid vectors. It does not accept a generation ID. The
+command scans stored documents with a revision-current generation stamp in
+bounded batches and checks for malformed byte length, a length that differs from
+the generation's declared dimension, missing referenced vector rows, duplicate,
+missing, or unexpected chunk indices, non-finite components, and zero norm.
+Documents that are already pending because their content changed are left for an
+ordinary build. If any chunk is invalid, AgentsView invalidates that document's
 target-generation chunks and stamp, then runs a repair-only fill restricted to
 the affected document keys. Each bounded invalidation transaction queues its
 targets before removing old data, so an interrupted scan can resume without
@@ -712,19 +716,19 @@ Repair never refreshes or expands the document mirror, creates or resets a
 generation, or changes generation state. It preserves valid documents, other
 generations, and unrelated work that was already pending. A later ordinary
 `embeddings build` handles that unrelated pending work. Queued targets clear
-only after non-empty replacement vectors are saved,
-except when the current queued revision splits into zero chunks and finishes
-validly with an empty-document stamp. Once queued, a document stays a repair
-target across content revisions: a stale save writes nothing, and the next
-repair reads the latest mirrored content. That ownership applies only to
-documents already identified as corrupt, not to unrelated pending changes. An
-ordinary build that saves non-empty validated vectors for the queued generation
-also clears the target. An ordinary permanent rejection may write an empty skip
-stamp while leaving the repair target queued, whereas a rejection inside repair
-writes no stamp. Timeouts, cancellations, and retryable service errors abort
-repair immediately. Full rebuilds preserve queued targets before refilling, so
-an empty permanent-skip stamp during that rebuild cannot erase repair ownership.
-A permanent rejection inside repair stays queued and unstamped, though repair
+only after non-empty replacement vectors are saved, except when the current
+queued revision splits into zero chunks and finishes validly with an
+empty-document stamp. Once queued, a document stays a repair target across
+content revisions: a stale save writes nothing, and the next repair reads the
+latest mirrored content. That ownership applies only to documents already
+identified as corrupt, not to unrelated pending changes. An ordinary build that
+saves non-empty validated vectors for the queued generation also clears the
+target. An ordinary permanent rejection may write an empty skip stamp while
+leaving the repair target queued, whereas a rejection inside repair writes no
+stamp. Timeouts, cancellations, and retryable service errors abort repair
+immediately. Full rebuilds preserve queued targets before refilling, so an empty
+permanent-skip stamp during that rebuild cannot erase repair ownership. A
+permanent rejection inside repair stays queued and unstamped, though repair
 still attempts later targets before returning a nonzero aggregate error. If a
 failure happens after a valid save and before queue cleanup, a valid stamp may
 remain and the queued target still retries safely. Repair never uses the
@@ -801,6 +805,13 @@ STORE     ID  STATE   MODEL             DIM  EMBEDDED  MISSING  FINGERPRINT
 messages  1   active  nomic-embed-text  768  482       0        3f2a9c1e0b7d
 ```
 
+Run `agentsview index embeddings list --format json` to see `search_endpoint` on
+the active generation, for example `https://embeddings.example.com/v1`. It is
+the canonical server URL search uses, without credentials or a trailing slash.
+The field is omitted when the endpoint cannot be confirmed for the active
+generation. If the CLI reports an incompatible older daemon after an upgrade,
+restart the daemon and run the command again.
+
 Generations move from **building** to **active** to **retired**. A first build
 activates automatically once it reaches full coverage.
 
@@ -876,11 +887,12 @@ agentsview session search "flaky test" --hybrid --project myapp
   beside `coverage`. That note states the readiness reason (`not set up` or
   indexing progress) and explains that only keyword matches were returned. On
   CockroachDB, every keyword term must appear; if you get few results, try
-  short substring queries with key terms or synonyms while keeping your filters.
+  short substring queries with key terms or synonyms while keeping your
+  filters.
 - Both modes search only the `messages` source, the same restriction `--fts`
-  has, because AgentsView embeds only user and assistant message content (never
-  raw `tool_input` or `tool_result` rows or system messages). Passing `--in`
-  with any other source returns an error.
+  has, because AgentsView embeds only user and assistant message content
+  (never raw `tool_input` or `tool_result` rows or system messages). Passing
+  `--in` with any other source returns an error.
 - All the usual filters apply, including `--project`, `--agent`, `--machine`,
   and `--date*`. AgentsView applies metadata filters *after* the vector leg
   over-fetches candidates (4x the requested limit, with a minimum of 200); see
@@ -888,12 +900,12 @@ agentsview session search "flaky test" --hybrid --project myapp
   [`--scope`](#scoping-results-scope) replaces `--include-children` to control
   whether delegated-session content appears.
 - Results come back as a single ranked page. `--cursor` is rejected for
-  `--semantic` and `--hybrid` with a clear error because RRF and cosine ranking
-  do not have a stable offset to page from. Every match includes a `score`
-  field (cosine similarity for semantic, or the RRF score for hybrid), while
-  substring, regex, and FTS matches leave `score` unset.
-- An empty query pattern (`""`) returns no matches rather than an error in
-  every mode.
+  `--semantic` and `--hybrid` with a clear error because RRF and cosine
+  ranking do not have a stable offset to page from. Every match includes a
+  `score` field (cosine similarity for semantic, or the RRF score for hybrid),
+  while substring, regex, and FTS matches leave `score` unset.
+- An empty query pattern (`""`) returns no matches rather than an error in every
+  mode.
 
 Without `--context`, human output prints an aligned table with `ID`, `MATCH`,
 `AGE`, `SCORE` (included only when matches have scores), `PROJECT`, `LOCATION`,
@@ -911,8 +923,8 @@ either a user message or a run of assistant messages between user turns,
 anchored to one specific message inside it:
 
 - `ordinal` is the **anchor**, naming the exact matched message as in every
-  other release. For user messages and single-message units, it is the message's
-  own ordinal.
+  other release. For user messages and single-message units, it is the
+  message's own ordinal.
 - `ordinal_range` is `[start, end]`, giving the span of the conversation unit
   that contains the anchor. It is always present and never omitted: a
   single-message unit serializes `[ordinal, ordinal]`, and a unit starting at
@@ -922,6 +934,8 @@ anchored to one specific message inside it:
   a delegated (subagent or fork) session and which parent session to check
   against. These fields stay `omitempty`, so a missing key unambiguously means
   top-level with no lineage.
+- `is_system` is `true` when the anchor message is archived system content, such
+  as hook output, and is omitted otherwise.
 
 What the range *means* depends on the search mode:
 
@@ -969,12 +983,13 @@ appears in semantic and hybrid results:
 it) and replaces `--include-children` there: child sessions are always visible
 to these modes so `scope` alone governs what you see. Subagent/fork-typed and
 parent-linked sessions are also exempt from the default one-shot exclusion in
-these modes, because a subagent session structurally has exactly one "user" message (its
-task prompt) and the one-shot gate would otherwise hide nearly all of them. CLI
-substring, regex, and FTS searches keep their existing `--include-children` and
-one-shot behavior. HTTP and MCP substring and regex searches also accept `scope`
-and exempt child sessions from the one-shot exclusion when `scope` is explicit.
-MCP defaults `scope` to `all`; HTTP leaves `scope` blank unless you request it.
+these modes, because a subagent session structurally has exactly one "user"
+message (its task prompt) and the one-shot gate would otherwise hide nearly all
+of them. CLI substring, regex, and FTS searches keep their existing
+`--include-children` and one-shot behavior. HTTP and MCP substring and regex
+searches also accept `scope` and exempt child sessions from the one-shot
+exclusion when `scope` is explicit. MCP defaults `scope` to `all`; HTTP leaves
+`scope` blank unless you request it.
 
 ### MCP all-terms exchange search
 
@@ -1003,10 +1018,10 @@ mode, the effective scope, and which default exclusions applied, and include
 ### MCP multi-concept semantic search
 
 When you need to find a single session that covers several distinct ideas, pass
-`concepts` with two to five natural-language strings and omit `pattern`.
-A `concepts` search always runs in `semantic` mode, no matter what you set
-`mode` to. The HTTP API accepts the same list as repeated `concepts` query
-parameters and requires the `X-AgentsView-Search-Intent: semantic` header.
+`concepts` with two to five natural-language strings and omit `pattern`. A
+`concepts` search always runs in `semantic` mode, no matter what you set `mode`
+to. The HTTP API accepts the same list as repeated `concepts` query parameters
+and requires the `X-AgentsView-Search-Intent: semantic` header.
 
 AgentsView runs one semantic search per concept and keeps only the sessions
 found by every search, even if the concepts match different exchanges. A
@@ -1036,8 +1051,8 @@ response: `context_before` and `context_after` arrays in JSON, or a match line
 with `score=` inline and indented `role: content` lines around it in human
 output. This works in every search mode and costs one extra windowed query per
 hit. Values above 10 are rejected with `context: maximum is 10` rather than
-silently clamped. Context messages have secrets redacted by default, governed
-by `--reveal` like the match snippet itself.
+silently clamped. Context messages have secrets redacted by default, governed by
+`--reveal` like the match snippet itself.
 
 ## Cursor-follow: from a hit to its surrounding conversation
 
@@ -1055,8 +1070,8 @@ agentsview session messages <session-id> --around 42 --role user,assistant
   with `--from` or `--direction`.
 - `--role` filters to a comma-separated list of roles, for example
   `user,assistant`. With a role filter, `--before` and `--after` count
-  *filtered* messages rather than raw ordinals, and the anchor message is always
-  included regardless of its role.
+  *filtered* messages rather than raw ordinals, and the anchor message is
+  always included regardless of its role.
 - The response reports the window's first and last ordinals so you can keep
   paging forward with
   `agentsview session messages <id> --from <last+1> --role user,assistant` to
@@ -1095,23 +1110,23 @@ CLI and MCP hybrid searches turn unavailable-index errors into keyword matches
 with a note. Semantic searches and ordinary HTTP or UI hybrid requests return
 the errors below.
 
-| Situation                                                                                                       | Message                                                                                                                                                               |
-| --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `[vector]` not enabled                                                                                          | `vector search is not enabled: run 'agentsview index embeddings build' or turn it on in Settings → Embeddings → Turn on` (from `agentsview index embeddings ...`)     |
-| No `VectorSearcher` wired (index never built, or a PG or ClickHouse replica with no matching pushed generation) | `semantic search not available: run 'agentsview index embeddings build' or turn it on in Settings → Embeddings → Turn on`                                             |
-| Only a building generation exists                                                                               | same message, plus `: index is building: N% complete`                                                                                                                 |
-| Active generation's fingerprint no longer matches config (model, dimension, or chunking changed)                | same message, plus `: index is stale (embedding config changed): run 'agentsview index embeddings build --full-rebuild'`                                              |
-| Index was built by an incompatible agentsview version (mirror schema mismatch)                                  | same message, plus `` : vector index was built by an incompatible version: run `agentsview index embeddings build` ``                                                 |
-| `--scope` with a lexical mode (or without `--semantic`/`--hybrid`)                                              | CLI: `--scope requires --semantic or --hybrid`; HTTP and MCP accept scope with substring, regex, terms, semantic, and hybrid                                          |
-| An unattended search or build needs a first local download                                                      | `local embeddings: run agentsview index embeddings build to approve the first download`; run `agentsview index embeddings build` in the CLI and approve the download. |
-| Embeddings endpoint unreachable                                                                                 | `embed request failed`                                                                                                                                                |
-| Embeddings request timed out                                                                                    | `embed request timed out`; see [Transport trade-offs](#transport-trade-offs)                                           |
-| Embeddings endpoint returned non-200                                                                            | `embed endpoint returned <code> (<reason>)`                                                                                                                           |
-| Embeddings endpoint returned a non-finite or zero-norm vector                                                   | `embed vector <n>: component <i> is not finite` or `embed vector <n>: has zero norm`; correct the endpoint/cache configuration, then run `agentsview index embeddings build --repair-invalid`    |
-| `pg push` reports a stored vector has zero norm                                                                | Run `agentsview index embeddings build --repair-invalid` on the source, then retry the push.                                                                       |
-| Embeddings endpoint returned a JSON `null` component                                                            | `embed vector <n>: component <i> is null`; correct the endpoint/cache configuration, then run the targeted repair                        |
-| `--in` names a source other than `messages` with `--semantic`/`--hybrid`                                        | CLI: `--semantic searches messages only; drop --in` (or `--hybrid ...`); HTTP/MCP: `search: semantic search only supports the messages source (got "...")`            |
-| `--cursor` with `--semantic`/`--hybrid`                                                                         | `semantic search returns a single ranked page; cursor pagination is not supported`                                                                                    |
+| Situation                                                                                                       | Message                                                                                                                                                                                       |
+| --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[vector]` not enabled                                                                                          | `vector search is not enabled: run 'agentsview index embeddings build' or turn it on in Settings → Embeddings → Turn on` (from `agentsview index embeddings ...`)                             |
+| No `VectorSearcher` wired (index never built, or a PG or ClickHouse replica with no matching pushed generation) | `semantic search not available: run 'agentsview index embeddings build' or turn it on in Settings → Embeddings → Turn on`                                                                     |
+| Only a building generation exists                                                                               | same message, plus `: index is building: N% complete`                                                                                                                                         |
+| Active generation's fingerprint no longer matches config (model, dimension, or chunking changed)                | same message, plus `: index is stale (embedding config changed): run 'agentsview index embeddings build --full-rebuild'`                                                                      |
+| Index was built by an incompatible agentsview version (mirror schema mismatch)                                  | same message, plus `` : vector index was built by an incompatible version: run `agentsview index embeddings build` ``                                                                         |
+| `--scope` with a lexical mode (or without `--semantic`/`--hybrid`)                                              | CLI: `--scope requires --semantic or --hybrid`; HTTP and MCP accept scope with substring, regex, terms, semantic, and hybrid                                                                  |
+| An unattended search or build needs a first local download                                                      | `local embeddings: run agentsview index embeddings build to approve the first download`; run `agentsview index embeddings build` in the CLI and approve the download.                         |
+| Embeddings endpoint unreachable                                                                                 | `embed request failed`                                                                                                                                                                        |
+| Embeddings request timed out                                                                                    | `embed request timed out`; see [Transport trade-offs](#transport-trade-offs)                                                                                                                  |
+| Embeddings endpoint returned non-200                                                                            | `embed endpoint returned <code> (<reason>)`                                                                                                                                                   |
+| Embeddings endpoint returned a non-finite or zero-norm vector                                                   | `embed vector <n>: component <i> is not finite` or `embed vector <n>: has zero norm`; correct the endpoint/cache configuration, then run `agentsview index embeddings build --repair-invalid` |
+| `pg push` reports a stored vector has zero norm                                                                 | Run `agentsview index embeddings build --repair-invalid` on the source, then retry the push.                                                                                                  |
+| Embeddings endpoint returned a JSON `null` component                                                            | `embed vector <n>: component <i> is null`; correct the endpoint/cache configuration, then run the targeted repair                                                                             |
+| `--in` names a source other than `messages` with `--semantic`/`--hybrid`                                        | CLI: `--semantic searches messages only; drop --in` (or `--hybrid ...`); HTTP/MCP: `search: semantic search only supports the messages source (got "...")`                                    |
+| `--cursor` with `--semantic`/`--hybrid`                                                                         | `semantic search returns a single ranked page; cursor pagination is not supported`                                                                                                            |
 
 MCP `search_content` in hybrid mode and CLI `session search --hybrid` return
 keyword matches when semantic search is unavailable. The response includes
@@ -1134,9 +1149,9 @@ behavior with its own tables.
 phases, copying the machine's active generation from the local `vectors.db`
 mirror into PostgreSQL as per-generation `halfvec` chunk tables. It pushes only
 the active generation and re-sends only sessions whose document set changed
-since the last push, matching incremental session push. Running
-`pg push --full` bypasses change detection and re-sends every session's vectors.
-The `pg push` summary reports the phase as
+since the last push, matching incremental session push. Running `pg push --full`
+bypasses change detection and re-sends every session's vectors. The `pg push`
+summary reports the phase as
 `Vectors: N session(s) pushed, N unchanged, ... docs, ... chunks`. When the
 phase skips for a reason, such as pgvector being unavailable or too old, or no
 active local generation, the summary prints `Vectors: skipped (<reason>)`. When
@@ -1239,8 +1254,8 @@ when an older version is installed `pg push` attempts
 upgraded in place) and otherwise skips the vector phase while reporting the
 installed version. Existing indexes on pgvector 0.7.x resume semantic search
 after you upgrade pgvector, and you do not need to rebuild them. Session and
-message sync are unaffected in every case. On the read side, if the extension
-is unsupported or the vector table is missing, semantic search is unavailable.
+message sync are unaffected in every case. On the read side, if the extension is
+unsupported or the vector table is missing, semantic search is unavailable.
 `pg serve` still starts, semantic search returns 501, CLI and MCP hybrid
 searches return keyword matches with a note, and lexical search keeps working.
 
@@ -1322,11 +1337,11 @@ and then recency; other queries use the mirror's recency-ordered term match.
   pieces keep their vectors.
 - **The index embeds message `content` verbatim.** Like `--fts`, it reads only
   from the `messages` source, so raw `tool_input` and `tool_result` rows are
-  never candidates. System messages are handled more strictly: `--fts` includes
-  them unless you pass `--exclude-system`, whereas `--semantic` and `--hybrid`
-  always exclude system messages from the index with no flag to opt back in.
-  Anything a parser rendered *into* a user or assistant message's content is
-  embedded with it, including thinking text flattened inline as
+  never candidates. System messages are handled more strictly: `--fts`
+  includes them unless you pass `--exclude-system`, whereas `--semantic` and
+  `--hybrid` always exclude system messages from the index with no flag to opt
+  back in. Anything a parser rendered *into* a user or assistant message's
+  content is embedded with it, including thinking text flattened inline as
   `[Thinking]...[/Thinking]` markers and tool-call summaries that some parsers
   render into assistant content. Run documents concatenate that per-message
   text unchanged, with no role labels or markers injected between members.

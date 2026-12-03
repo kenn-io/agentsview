@@ -22,6 +22,18 @@ agentsview export sessions --format ndjson
 The command reads your local SQLite archive directly. You do not need a running
 daemon, and the command does not stream source transcript files.
 
+Pass `--start-folders` to include `start_folder` for local Claude Code and Codex
+sessions when their first entry or accepted session metadata records a folder.
+Later working folder changes do not replace it. An absent field means the folder
+is unknown, the session originated elsewhere, the agent is unsupported, or the
+archive has no local installation ID yet. Keep these paths on the computer;
+conversation exports do not include them. Repeat `--start-folders` on each page
+when resuming with a cursor. After a writable sync reparses older sessions from
+their available sources, run `agentsview export sessions --all --start-folders`
+to collect their folders.
+`--active-since` filters by session activity time, which the reparse does not
+change.
+
 ## Output shapes
 
 With `--format json`, the command writes one document:
@@ -262,7 +274,8 @@ filters by activity time and does not catch every correction to older sessions.
 Session summary exports leave out transcript text, first-message text, thinking
 text, tool input, tool output, and raw transcript bytes. They can include
 session metadata such as sanitized project labels, branch names, model names,
-token totals, and cost totals, and they never emit raw working-directory paths.
+token totals, and cost totals. With `--start-folders`, they also include known
+local starting folders.
 Because no message text leaves the archive, this command has no secret masking
 and no `--reveal` flag. Exports that return message text, such as
 [conversation export](conversation-export.md#secrets-are-masked-by-default),
@@ -310,7 +323,7 @@ session rows. It never concatenates multiple JSON documents.
 
 ## Cursor contract
 
-Pagination uses keyset cursors pinned to a stable watermark. On the first page,
+Version 7 uses keyset cursors pinned to a stable watermark. On the first page,
 the command sets the watermark to the highest eligible `last_activity_at` at the
 time it creates the cursor. Later pages include only sessions with
 `last_activity_at` at or below that watermark, ordered by
@@ -325,9 +338,11 @@ cursor-reset error so you can restart from a fresh first page. Rows inserted
 under the watermark mid-pagination also trigger a reset instead of slipping into
 the in-flight run.
 
+Version 8 orders by session ID and bounds the walk by the latest creation time among all sessions on the first page. Activity does not move a session. Deletion or a filter change can drop a session, and only a database ID change resets the cursor. Later sessions can join if they share the watermark millisecond, the clock moves backward, or an orphan copy retains its original creation time. A session that starts matching the filter later can join if its creation time is within the bound. Version 8 cannot be combined with `--all`.
+
 Each page reads its session rows, usage, pricing, project snapshots, worktree
 observations, and archive metadata inside a single SQLite read transaction.
-Cursor fingerprints track membership and order across separate manual requests,
+Version 7 cursor fingerprints track membership and order across separate manual requests,
 not every evidence field across the whole run. An evidence-only update between
 manual requests does not trigger a reset, and each page you receive is still internally
 snapshot-consistent. `--all` keeps one read transaction open across every
@@ -341,13 +356,14 @@ latency-sensitive polling, use ordinary bounded pages, and reserve `--all` for
 complete offline artifacts.
 
 Each cursor embeds the archive `database_id`, filter parameters, ordering,
-watermark, last keyset position, snapshot digest, prefix digest, and limit.
+watermark, last keyset position, and limit. Version 7 cursors also carry snapshot and prefix digests.
 Combining `--cursor` with any query-affecting flag is an error. You can pair
-`--cursor` only with `--format`, `--json`, `--limit`, and `--wait`. You cannot
-pair it with `--project`, `--exclude-project`, `--machine`, `--git-branch`,
+`--cursor` only with `--format`, `--json`, `--limit`, `--start-folders`, and
+`--wait`. You cannot pair it with `--project`, `--exclude-project`, `--machine`,
+`--git-branch`,
 `--agent`, date filters, `--active-since`, message-count filters,
 `--include-one-shot`, `--include-automated`, `--include-children`, `--outcome`,
-`--health-grade`, `--min-tool-failures`, `--has-secret`, or `--all`.
+`--health-grade`, `--min-tool-failures`, `--has-secret`, `--schema-version`, or `--all`.
 
 If a cursor belongs to another archive or requires a reset for any other reason,
 stdout stays empty, stderr receives one JSON object, and the command exits with
@@ -368,8 +384,9 @@ typed missing-schema error, the command can create `archive_metadata`,
 `project_identity_observations`, and `session_project_identity_snapshots` when
 they are missing. It can also add an explicitly supported column to an existing
 `project_identity_observations`, `session_project_identity_snapshots`, or
-`cursor_usage_events` table. Both happen in one transaction, and then the
-command reopens the archive read-only. It never creates a missing
+`cursor_usage_events` table, or add `sessions.start_cwd` to an existing
+`sessions` table. Both happen in one transaction, and then the command reopens
+the archive read-only. It never creates a missing
 `cursor_usage_events` table. An existing table with any other missing column is
 not eligible. The command does not initialize unrelated tables, run data
 repairs, or reclassify sessions. Any other missing core schema still requires
@@ -390,8 +407,7 @@ the local daemon if needed and wait for this work before exporting, run
 ## Versioning
 
 `agentsview export sessions --format json|ndjson` has its own schema version.
-Current builds report version 7, and there is no flag to request an earlier
-output version.
+Version 7 is the default. Request version 8 with `--schema-version 8`.
 
 - **Version 1.** Shipped in 0.37.1. Releases 0.38.0 and 0.38.1 introduced the
   current privacy-bounded project, repository, worktree, and checkout evidence
@@ -412,6 +428,7 @@ output version.
 - **Version 7.** Allows `model_usage` to be `null` for a Codex Cloud session
   whose token counts are unknown. Update any v6 consumer that expects an object
   there.
+- **Version 8.** Orders pages by session ID and uses a creation-time cursor bound. Rows have the same fields as version 7.
 
 Additive fields do not require a version bump. A bump is required for row
 semantic changes, field type changes, sort order changes, cursor semantics

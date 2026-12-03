@@ -109,6 +109,43 @@ func TestProcessS3CodexNamespacesIDsBySourceMachine(t *testing.T) {
 	assert.Nil(t, raw)
 }
 
+func TestProcessS3UnknownOriginOmitsStartFolder(t *testing.T) {
+	const folder = "/work/project"
+	tests := []struct {
+		name    string
+		agent   parser.AgentType
+		path    string
+		content string
+		machine string
+	}{
+		{"claude", parser.AgentClaude, "s3://bucket/raw/claude/project/remote.jsonl", testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "Hello", folder).String(), ""},
+		{"scoped claude", parser.AgentClaude, "s3://bucket/raw/claude/project/remote.jsonl", testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "Hello", folder).String(), "central"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			database := openTestDB(t)
+			oldFetch := fetchS3Object
+			t.Cleanup(func() { fetchS3Object = oldFetch })
+			fetchS3Object = func(got string) (io.ReadCloser, error) {
+				if got != tt.path {
+					return nil, missingS3ObjectError()
+				}
+				return io.NopCloser(strings.NewReader(tt.content)), nil
+			}
+			e := &Engine{db: database, machine: "central"}
+			res := e.processFile(t.Context(), parser.DiscoveredFile{Agent: tt.agent, Path: tt.path, Project: "project", Machine: tt.machine, SourceSize: int64(len(tt.content)), SourceMtime: time.Now().UnixNano()})
+			t.Cleanup(res.releaseStaged)
+			require.NoError(t, res.err)
+			require.Len(t, res.results, 1)
+			if tt.machine == "" {
+				assert.Empty(t, res.results[0].Session.StartCwd)
+			} else {
+				assert.Equal(t, folder, res.results[0].Session.StartCwd)
+			}
+		})
+	}
+}
+
 func TestProcessS3CursorNamespacesIDsBySourceMachine(t *testing.T) {
 	database := openTestDB(t)
 	path := "s3://bucket/laptop/raw/cursor/demo-proj/shared-id.jsonl"

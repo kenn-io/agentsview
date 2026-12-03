@@ -76,6 +76,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     runaway_tool_loop_count INTEGER NOT NULL DEFAULT 0,
     data_version INTEGER NOT NULL DEFAULT 0,
     cwd TEXT NOT NULL DEFAULT '',
+    start_cwd TEXT NOT NULL DEFAULT '',
     git_branch TEXT NOT NULL DEFAULT '',
     -- JSON array of parser-derived pull request links; '' when none.
     pr_links TEXT NOT NULL DEFAULT '',
@@ -898,6 +899,7 @@ CREATE TABLE IF NOT EXISTS worktree_project_mappings (
     path_prefix      TEXT NOT NULL,
     layout           TEXT NOT NULL DEFAULT 'explicit',
     project          TEXT NOT NULL,
+    pattern          TEXT NOT NULL DEFAULT '',
     original_project TEXT NOT NULL DEFAULT '',
     enabled          INTEGER NOT NULL DEFAULT 1,
     created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),

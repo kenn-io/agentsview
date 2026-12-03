@@ -37,7 +37,7 @@ func (db *DB) ClearHostSources(ctx context.Context) error {
 		for _, statement := range []string{
 			`CREATE TEMP TABLE copied_session_markers(id TEXT PRIMARY KEY, marker TEXT) WITHOUT ROWID`,
 			`INSERT INTO copied_session_markers SELECT id, sync_marker FROM sessions`,
-			`UPDATE sessions SET file_path=NULL, file_size=NULL, file_mtime=NULL, file_inode=NULL, file_device=NULL, file_hash=NULL, cwd=''`,
+			`UPDATE sessions SET file_path=NULL, file_size=NULL, file_mtime=NULL, file_inode=NULL, file_device=NULL, file_hash=NULL, cwd='', start_cwd=''`,
 			`UPDATE sessions SET sync_marker=(SELECT marker FROM copied_session_markers WHERE id=sessions.id)`,
 			`DROP TABLE copied_session_markers`,
 			`UPDATE recall_entries SET cwd=''`,

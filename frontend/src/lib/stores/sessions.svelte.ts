@@ -95,7 +95,7 @@ class SessionsStore {
   // without the id changing.
   activeSessionLoadVersion: number = $state(0);
   activeSessionUsageVersion: number = $state(0);
-  childSessions: Map<string, Session> = $state(new Map());
+  childSessions: Map<string, Session> = $state(new Map<string, Session>());
   nextCursor: string | null = $state(null);
   total: number = $state(0);
   archiveEmpty: boolean = $state(false);
@@ -463,7 +463,9 @@ class SessionsStore {
   // this.sessions outside this set were appended out of position
   // (see loadSidebarPage / loadMore).
   private sidebarIndexIds: Set<string> = new Set();
-  hydratedSessionsByVersion: Map<number, Map<string, Session>> = $state(new Map());
+  hydratedSessionsByVersion: Map<number, Map<string, Session>> = $state(
+    new Map<number, Map<string, Session>>(),
+  );
 
   private pruneSidebarHydrationVersions(retainVersion: number) {
     for (const version of this.hydratedSessionsByVersion.keys()) {

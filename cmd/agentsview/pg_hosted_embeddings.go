@@ -39,7 +39,7 @@ func prepareHostedEmbeddings(ctx context.Context, app config.Config, store *post
 		if revision == drained {
 			return
 		}
-		err := postgres.EmbedBatch(ctx, store.DB(), info, encode, app.Vector.Embeddings.MaxInputChars, server.Concurrency, app.Vector.IncludeAutomated, batch...)
+		err := postgres.EmbedBatch(ctx, store.DB(), info, encode.Encode, app.Vector.Embeddings.MaxInputChars, server.Concurrency, app.Vector.IncludeAutomated, batch...)
 		if err != nil {
 			if ctx.Err() == nil {
 				log.Printf("hosted embeddings: pass failed: %v", err)

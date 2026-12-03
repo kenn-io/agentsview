@@ -145,7 +145,7 @@ func TestKitMigrationReusesExistingGenerationForIndexingAndSearch(t *testing.T) 
 	manager := vector.NewResolvingManager(ix, encoders, gen,
 		func(context.Context) (vector.BuildTarget, error) {
 			return vector.BuildTarget{Source: source, Generation: gen, Space: space}, nil
-		})
+		}, vector.SearchReport{})
 
 	ran, err := manager.TryBuild(ctx, vector.BuildRequest{Backstop: true})
 	require.NoError(t, err)
@@ -159,7 +159,7 @@ func TestKitMigrationReusesExistingGenerationForIndexingAndSearch(t *testing.T) 
 
 	queryEncoder, err := newVectorQueryEncoder(cfg.Vector.Embeddings, "")
 	require.NoError(t, err)
-	searcher := newSearcherAdapter(ix, queryEncoder, space)
+	searcher := newSearcherAdapter(ix, queryEncoder.Encode, space)
 	hits, err := dbtest.SemanticSearch(ctx, searcher, "hello", 10)
 	require.NoError(t, err, "the stored generation is not reported stale")
 	assert.Len(t, hits, 3)
