@@ -1002,7 +1002,7 @@ func TestSessionExportIgnoresNewerDaemonAPI(t *testing.T) {
 	assert.NotContains(t, stderr.String(), apiclient.NotCollectingWarning)
 }
 
-func TestReviewExportCollectionOffStartupFallback(t *testing.T) {
+func TestSessionExportCollectionOffStartupFallback(t *testing.T) {
 	_, dataDir := isolateServeTestHome(t)
 	source := filepath.Join(t.TempDir(), "session.jsonl")
 	require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
