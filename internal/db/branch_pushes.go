@@ -184,7 +184,7 @@ ORDER BY CASE
       ORDER BY MAX(CASE WHEN attempted_at='' THEN julianday(call_at) END) DESC,repo,branch)=1 THEN 2
     WHEN MIN(attempted_at)='' THEN 3 ELSE 4 END,
   MIN(CASE WHEN attempted_at='' THEN call_at END),
-  MAX(call_at) DESC, MIN(attempted_at),repo,branch LIMIT 100`)
+  MAX(julianday(call_at)) DESC, MIN(attempted_at),repo,branch LIMIT 100`)
 		if err != nil {
 			return err
 		}

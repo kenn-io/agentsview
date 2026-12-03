@@ -482,6 +482,24 @@ func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
 		assert.Contains(t, seen[0], "old-")
 		assert.Equal(t, "recent", seen[1])
 	})
+	t.Run("remaining retry with fractional seconds", func(t *testing.T) {
+		d := testDB(t)
+		insertSession(t, d, "push", "project-a")
+		seedPendingBranchPush(t, d, "push", "reserved", tsZero, "2025-01-01T00:00:00Z")
+		for i := range 98 {
+			seedPendingBranchPush(t, d, "push", fmt.Sprintf("new-%03d", i), tsZero, "")
+		}
+		seedPendingBranchPush(t, d, "push", "older", "2025-01-01T00:00:00.1Z", "2025-01-02T00:00:00Z")
+		seedPendingBranchPush(t, d, "push", "newer", "2025-01-01T00:00:00.11Z", "2025-01-02T00:00:00Z")
+		var seen []string
+		require.NoError(t, d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+			seen = append(seen, branch)
+			return nil, nil
+		}))
+		require.Len(t, seen, 100)
+		assert.Equal(t, "reserved", seen[0])
+		assert.Equal(t, "newer", seen[99])
+	})
 	t.Run("ordering and deadline", func(t *testing.T) {
 		d := testDB(t)
 		insertSession(t, d, "push", "project-a")
