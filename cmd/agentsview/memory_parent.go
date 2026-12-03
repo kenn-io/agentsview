@@ -260,9 +260,6 @@ func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parent
 	delay := launchParentRetryDelay
 	var err error
 	for {
-		if cfgErr == nil && service.PendingLauncherEditedSince(dataDir, childID, started) {
-			return nil
-		}
 		err = writeLaunchParent(ctx, cmd, childID, parentID)
 		if err == nil || errors.Is(err, db.ErrSessionExternalParentInvalid) || servicehttp.IsRequestRejected(err) {
 			return err
@@ -296,9 +293,6 @@ func writeLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentI
 
 func errIfSaveFails(dataDir string, cfgErr error, childID, parentID string, started time.Time, writeErr error) error {
 	if cfgErr == nil {
-		if service.PendingLauncherEditedSince(dataDir, childID, started) {
-			return nil
-		}
 		cfgErr = savePendingLaunch(dataDir, childID, parentID, started)
 	}
 	if cfgErr != nil {

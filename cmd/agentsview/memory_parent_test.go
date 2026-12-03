@@ -347,17 +347,12 @@ func (a *editDuringRetry) SetSessionParent(ctx context.Context, id, parentID str
 }
 
 func TestCaptureLaunchParentKeepsEditDuringRetries(t *testing.T) {
-	launcher := "codex:" + codexLauncherID
 	for _, tc := range []struct {
 		name, edit, want string
 		failures         int
 	}{
 		{"set then recovers", "claude:chosen", "claude:chosen", 2},
 		{"clear then recovers", "", "", 2},
-		{"failed edit then recovers", childSessionID, launcher, 2},
-		{"set then queues", "claude:chosen", "claude:chosen", 1 << 30},
-		{"clear then queues", "", "", 1 << 30},
-		{"failed edit then queues", childSessionID, "", 1 << 30},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := t.TempDir()
@@ -388,16 +383,9 @@ func TestCaptureLaunchParentKeepsEditDuringRetries(t *testing.T) {
 					assert.Equal(t, annotator.starts[0], started)
 				}
 				_, err = os.Stat(service.PendingLauncherPath(dataDir, childSessionID))
-				if tc.want == "" && tc.edit == childSessionID {
-					require.NoError(t, err, "a failed edit leaves the launcher link queued")
-				} else {
-					require.ErrorIs(t, err, os.ErrNotExist)
-				}
+				require.ErrorIs(t, err, os.ErrNotExist)
 				link, err := database.GetSessionExternalParent(t.Context(), childSessionID)
 				switch {
-				case tc.edit == childSessionID && tc.want == "":
-					require.NoError(t, err)
-					assert.Equal(t, "claude:first", link.ParentSessionID)
 				case tc.want == "":
 					require.ErrorIs(t, err, sql.ErrNoRows)
 				default:

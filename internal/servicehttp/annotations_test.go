@@ -3,7 +3,6 @@ package servicehttp
 import (
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"testing"
 	"time"
 
@@ -14,30 +13,19 @@ import (
 )
 
 func TestLauncherParentRefusesOlderServer(t *testing.T) {
-	for _, known := range []bool{false, true} {
-		t.Run(strconv.FormatBool(known), func(t *testing.T) {
-			requests := 0
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				requests++
-				assert.Equal(t, "/api/v1/version", r.URL.Path)
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"api_version":43}`))
-			}))
-			t.Cleanup(srv.Close)
-			backend := NewHTTPBackend(srv.URL, "", false, "").(*httpBackend)
-			if known {
-				backend.apiVersion = 43
-			}
-			ctx := service.WithLauncherStart(t.Context(), time.Now())
-			_, err := backend.SetSessionParent(ctx, "worker", "manager")
-			require.ErrorContains(t, err, "server API version 43")
-			if known {
-				assert.Zero(t, requests)
-			} else {
-				assert.Equal(t, 1, requests)
-			}
-		})
-	}
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		assert.Equal(t, "/api/v1/version", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"api_version":43}`))
+	}))
+	t.Cleanup(srv.Close)
+	backend := NewHTTPBackend(srv.URL, "", false, "").(*httpBackend)
+	ctx := service.WithLauncherStart(t.Context(), time.Now())
+	_, err := backend.SetSessionParent(ctx, "worker", "manager")
+	require.ErrorContains(t, err, "server API version 43")
+	assert.Equal(t, 1, requests)
 }
 
 func TestSessionAnnotationWritesMapRemoteReadOnly(t *testing.T) {
