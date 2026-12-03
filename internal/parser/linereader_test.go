@@ -198,7 +198,7 @@ func BenchmarkReadCodexJSONLReader(b *testing.B) {
 
 func TestReadJSONLFromCountingCapturedLimit(t *testing.T) {
 	first := `{"type":"user","message":"first"}` + "\n"
-	second := `{"type":"user","message":"second"}` + "\n"
+	second := `{"type":"user","message":"second"}`
 	path := createTestFile(t, "limited.jsonl", first+second)
 	var lines []string
 	consumed, skipped, err := readJSONLFromCounting(t.Context(), path, 0, int64(len(first)), func(line string) {
@@ -208,6 +208,15 @@ func TestReadJSONLFromCountingCapturedLimit(t *testing.T) {
 	assert.Zero(t, skipped)
 	assert.Equal(t, int64(len(first)), consumed)
 	assert.Equal(t, []string{strings.TrimSuffix(first, "\n")}, lines)
+
+	lines = nil
+	consumed, skipped, err = readJSONLFromCounting(t.Context(), path, int64(len(first)), int64(len(first)+len(second)), func(line string) {
+		lines = append(lines, line)
+	})
+	require.NoError(t, err)
+	assert.Zero(t, skipped)
+	assert.Equal(t, int64(len(second)), consumed)
+	assert.Equal(t, []string{second}, lines)
 
 	lines = nil
 	consumed, skipped, err = readJSONLFromCounting(t.Context(), path, int64(len(first)), int64(len(first)+len(second)-1), func(line string) {

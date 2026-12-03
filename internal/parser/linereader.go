@@ -276,13 +276,9 @@ func readJSONLFromCounting(
 		if !ok {
 			break
 		}
-		if limit > 0 && !lr.terminated {
-			break
-		}
 		if gjson.Valid(line) {
 			fn(line)
-			// Track offset through last valid JSON line
-			// so partial lines at EOF are not skipped.
+			// Advance through valid JSON so incomplete tails are retried.
 			consumed = lr.bytesRead
 		}
 	}
