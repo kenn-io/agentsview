@@ -1454,6 +1454,12 @@ func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index) VALUES('saved',0,'','stdout','success','needle event',12,0)`)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20000)
+			INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json)
+			SELECT m.id,m.session_id,'Read','Read',? FROM messages m,n WHERE m.session_id='saved'`, strings.Repeat("padding ", 64))
 		return err
 	}))
 	require.NoError(t, seed.Close())
@@ -1481,20 +1487,36 @@ func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 	default:
 		require.FailNow(t, "worker did not wake search repair")
 	}
-	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `CREATE TRIGGER fail_tool_ready BEFORE UPDATE ON stats WHEN new.key='tool_substring_index_ready' AND new.value='1:ready' BEGIN SELECT RAISE(FAIL,'injected'); END`)
-		return err
-	}))
-	require.ErrorContains(t, database.RepairMessageFTS(ctx), "injected")
-	require.NoError(t, writeOneSession(ctx, database))
-	_, err = database.GetSession(ctx, "worker-pass-write")
+	reader, err := sql.Open("sqlite3", cfg.DBPath)
 	require.NoError(t, err)
+	defer reader.Close()
+	repairCtx, cancelRepair := context.WithCancel(ctx)
+	repairDone := make(chan error, 1)
+	go func() { repairDone <- database.RepairMessageFTS(repairCtx) }()
+	defer func() {
+		cancelRepair()
+		<-repairDone
+	}()
+	require.Eventually(t, func() bool {
+		var state string
+		if err := reader.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state); err != nil {
+			return false
+		}
+		return strings.HasPrefix(state, "1:0:") && state != "1:0:0"
+	}, 30*time.Second, time.Millisecond, "repair must commit a batch")
+	require.NoError(t, writeOneSession(ctx, database))
+	written, err := database.GetSession(ctx, "worker-pass-write")
+	require.NoError(t, err)
+	require.NotNil(t, written)
+	require.True(t, database.SearchRepairPending(), "the session must be readable before repair finishes")
 	require.NoError(t, database.SetSessionDataVersion(ctx, "saved", db.CurrentDataVersion()))
-	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, "DROP TRIGGER fail_tool_ready")
-		return err
-	}))
-	require.NoError(t, database.RepairMessageFTS(ctx))
+	select {
+	case err := <-repairDone:
+		repairDone <- err
+		require.NoError(t, err)
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "search repair did not finish")
+	}
 	assert.False(t, database.SearchRepairPending())
 	filters := []db.ContentSearchFilter{
 		{Pattern: "needle input", Sources: []string{"tool_input"}, IncludeOneShot: true, Limit: 10},
