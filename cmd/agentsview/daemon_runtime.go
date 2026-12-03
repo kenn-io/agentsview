@@ -88,7 +88,7 @@ func (rt *DaemonRuntime) temporary() bool {
 }
 
 func (rt *DaemonRuntime) collectionOff() bool {
-	return rt != nil && server.CollectionOff(rt.NoSync, rt.ReadOnly)
+	return server.CollectionOff(rt.NoSync, rt.ReadOnly)
 }
 
 type daemonRuntimeStore struct {
