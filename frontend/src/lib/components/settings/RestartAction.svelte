@@ -1,22 +1,21 @@
 <!-- A settings notice with the daemon restart beside it. Settings notices
      share one restart, so the busy and failed states live in the store.
      Where the server cannot restart itself, the notice says to
-     restart the way AgentsView was started, unless `manual` is off because
-     the notice needs no restart. -->
+     restart the way AgentsView was started. -->
 <script lang="ts">
   import { Button } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { settings } from "../../stores/settings.svelte.js";
   import InlineCode from "../shared/InlineCode.svelte";
 
-  let { notice, manual = true }: { notice: string; manual?: boolean } = $props();
+  let { notice }: { notice: string } = $props();
 </script>
 
 <div class="restart-action">
   {#if !settings.restartSupported}
     <p class="restart-text" role="status" aria-live="polite">
       {notice}
-      {#if manual}{m.settings_restart_manual()}{/if}
+      {m.settings_restart_manual()}
     </p>
   {:else if settings.restartFailed && !settings.restartError}
     <p class="restart-text" role="status" aria-live="polite">

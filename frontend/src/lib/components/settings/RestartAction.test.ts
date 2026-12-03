@@ -20,27 +20,17 @@ afterEach(() => {
 });
 
 describe("RestartAction", () => {
-  it.each([true, false])(
-    "shows manual guidance for an unsupported server when manual is %s",
-    (manual) => {
-      settings.restartSupported = false;
-      const { getByRole, queryByRole } = render(RestartAction, {
-        notice: "Example notice",
-        manual,
-      });
-      expect(queryByRole("button", { name: /Restart/ })).toBeNull();
-      if (manual)
-        expect(getByRole("status").textContent).toContain(
-          "Restart AgentsView the way you started it",
-        );
-      else expect(getByRole("status").textContent?.trim()).toBe("Example notice");
-    },
-  );
+  it("shows manual guidance for an unsupported server", () => {
+    settings.restartSupported = false;
+    const { getByRole, queryByRole } = render(RestartAction, { notice: "Example notice" });
+    expect(queryByRole("button", { name: /Restart/ })).toBeNull();
+    expect(getByRole("status").textContent).toContain("Restart AgentsView the way you started it");
+  });
 
   it("shows the recovery commands when restart fails", () => {
     settings.restartFailed = true;
     settings.restartError = "restart failed.";
-    const { getByRole } = render(RestartAction, { notice: "Example notice", manual: true });
+    const { getByRole } = render(RestartAction, { notice: "Example notice" });
     expect(getByRole("button", { name: "Restart now" })).toBeTruthy();
     const alert = getByRole("alert");
     expect(alert.textContent).toContain("couldn't restart from this page");
@@ -52,7 +42,7 @@ describe("RestartAction", () => {
   });
 
   it("mentions signing in again only when auth is on", async () => {
-    const { getByRole } = render(RestartAction, { notice: "Example notice", manual: true });
+    const { getByRole } = render(RestartAction, { notice: "Example notice" });
     expect(getByRole("status").textContent).not.toContain("sign in again");
 
     settings.requireAuth = true;
