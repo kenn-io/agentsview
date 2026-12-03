@@ -422,6 +422,24 @@ func TestOpenClawSQLiteChangedPathExpandsAndRemapsRoots(t *testing.T) {
 	}, []string{changed[0].DisplayPath, changed[1].DisplayPath})
 }
 
+func TestOpenClawSQLiteExcludedDatabaseIsNotEnumerated(t *testing.T) {
+	root := t.TempDir()
+	dbPath := openClawSQLiteDBPath(root, "main")
+	writeSourceFile(t, dbPath, "placeholder")
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == dbPath })
+	var matches []multiSessionMatch
+	err := openClawSQLiteDiscoverEachWithEnumerator(ctx, root, func(match multiSessionMatch) error {
+		matches = append(matches, match)
+		return nil
+	}, func(context.Context, string, func(string, SourceFingerprint) error) error {
+		t.Error("excluded database was enumerated")
+		return nil
+	})
+	require.NoError(t, err)
+	require.Len(t, matches, 1)
+	assert.Equal(t, dbPath, matches[0].Container)
+}
+
 func TestOpenClawSQLitePartialDiscoveryReturnsIncomplete(t *testing.T) {
 	root := t.TempDir()
 	dbPath := openClawSQLiteDBPath(root, "main")

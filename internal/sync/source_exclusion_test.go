@@ -47,6 +47,15 @@ func TestSourceExcluded(t *testing.T) {
 	}
 }
 
+func TestSourceExcludedNestedRootsUseClosestRoot(t *testing.T) {
+	root := t.TempDir()
+	nested := filepath.Join(root, "nested")
+	path := filepath.Join(nested, "project", "session.jsonl")
+	engine := &Engine{excludeSourcePatterns: []string{filepath.Join("project", "session.jsonl")}}
+	engine.sourceSet.Store(newEngineSources(nil, SourceConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root, nested}}}, nil))
+	assert.True(t, engine.sourceExcluded(t.Context(), parser.DiscoveredFile{Path: path, Agent: parser.AgentClaude}))
+}
+
 func TestSourceExcludedDevinTranscript(t *testing.T) {
 	root := t.TempDir()
 	writeProcessProviderDevinFixture(t, root, "session-001", "hello", 1700000000, 1700000005)

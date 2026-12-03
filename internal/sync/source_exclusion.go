@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
@@ -154,23 +153,9 @@ func (e *Engine) checkSourceExcludedCheap(ctx context.Context, file parser.Disco
 func (e *Engine) sourceExclusionPathRoot(file parser.DiscoveredFile) (string, string) {
 	path := parser.SourcePhysicalPath(file.Agent, file.Path)
 	root := ""
-	if file.ProviderSource != nil {
-		root = file.ProviderSource.ConfiguredRoot
-	}
-	if root != "" && !slices.ContainsFunc(e.sources().agentDirs[file.Agent], func(candidate string) bool { return filepath.Clean(candidate) == filepath.Clean(root) }) {
-		for _, candidate := range e.sources().agentDirs[file.Agent] {
-			if samePathOrDescendant(root, candidate) && samePathOrDescendant(path, candidate) {
-				root = candidate
-				break
-			}
-		}
-	}
-	if root == "" {
-		for _, candidate := range e.sources().agentDirs[file.Agent] {
-			if samePathOrDescendant(path, candidate) {
-				root = candidate
-				break
-			}
+	for _, candidate := range e.sources().agentDirs[file.Agent] {
+		if samePathOrDescendant(path, candidate) && (root == "" || len(filepath.Clean(candidate)) > len(filepath.Clean(root))) {
+			root = candidate
 		}
 	}
 	if root == "" {

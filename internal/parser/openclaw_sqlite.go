@@ -102,6 +102,9 @@ func openClawSQLiteDiscoverEachWithEnumerator(
 			return nil
 		}
 		dbPath := openClawSQLiteDBPath(root, entry.Name())
+		if sourcePathExcluded(ctx, AgentOpenClaw, root, dbPath) {
+			return yield(multiSessionMatch{Path: dbPath, Container: dbPath, ProjectHint: entry.Name()})
+		}
 		regular, err := openClawSQLiteRegularFile(dbPath)
 		if err != nil {
 			callbackErr = yield(multiSessionMatch{
