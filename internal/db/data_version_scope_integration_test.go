@@ -441,10 +441,12 @@ func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
 		version, marker int
+		wantResync      bool
 	}{
-		{"full rebuild with marker", 133, 133},
-		{"unpromoted version 198", 198, 0}, // Version 199 reparses Antigravity sources; version 207 has an empty scope.
-		{"unpromoted version 204", db.CurrentDataVersion() - 3, 0},
+		{"full rebuild with marker", 133, 133, true},
+		{"unpromoted version 198", 198, 0, true},
+		{"unpromoted version 204", db.CurrentDataVersion() - 3, 0, true},
+		{"unpromoted version 206", db.CurrentDataVersion() - 1, 0, false}, // Version 207 has an empty scope.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			database := dbtest.OpenTestDB(t)
@@ -463,7 +465,7 @@ func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
 			reader, err := db.OpenReadOnly(t.Context(), path)
 			require.NoError(t, err)
 			defer reader.Close()
-			assert.True(t, reader.NeedsResync())
+			assert.Equal(t, tc.wantResync, reader.NeedsResync())
 			assert.False(t, reader.ScopedUpgradeReadable())
 		})
 	}

@@ -1043,7 +1043,7 @@ func TestSessionToolCallsVariants(t *testing.T) {
 	})
 }
 
-// Version 199 reparses Antigravity sources.
+// Version 199 reparses Antigravity sources, and version 200 includes Claude.
 const scopedUpgradeFixtureVersion = 198
 
 func promoteScopedUpgradeForTest(t *testing.T, path string) {
