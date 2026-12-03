@@ -470,6 +470,33 @@ for (const locale of PHONE_LOCALES) {
   test(`the 320px header keeps its metadata scrollable and its controls on screen in ${locale}`, async ({
     page,
   }, testInfo) => {
+    // The rename below is faked, so the server never stores the name.
+    // Serve the saved name from the session detail and the sidebar index,
+    // as the server would after a real rename. The index row decides the
+    // header title, and its first read can land after the rename, so these
+    // routes go in before the page loads.
+    let savedName: string | undefined;
+    await page.route(`**/api/v1/sessions/${PHONE_SESSION}`, async (route) => {
+      const response = await route.fetch();
+      const detail = await response.json();
+      await route.fulfill({
+        response,
+        json: savedName ? { ...detail, display_name: savedName } : detail,
+      });
+    });
+    await page.route("**/api/v1/sessions/sidebar-index**", async (route) => {
+      const response = await route.fetch();
+      const index = await response.json();
+      for (const row of index.sessions ?? []) {
+        if (savedName && row.id === PHONE_SESSION) row.display_name = savedName;
+      }
+      await route.fulfill({ response, json: index });
+    });
+    await page.route("**/api/v1/sessions/*/rename", async (route) => {
+      const detail = await (await page.request.get(`/api/v1/sessions/${PHONE_SESSION}`)).json();
+      savedName = route.request().postDataJSON().display_name;
+      await route.fulfill({ json: { ...detail, display_name: savedName } });
+    });
     // Show classic scrollbars, as a desktop browser narrowed to phone
     // width does, so a native scrollbar on the metadata strip is measured.
     await openPhoneHeader(page, locale);
@@ -505,20 +532,6 @@ for (const locale of PHONE_LOCALES) {
 
     // Rename swaps the title for an input; a long name still fits.
     const renamed = "A much longer session name than a phone header can show";
-    let savedName: string | undefined;
-    await page.route(`**/api/v1/sessions/${PHONE_SESSION}`, async (route) => {
-      const response = await route.fetch();
-      const detail = await response.json();
-      await route.fulfill({
-        response,
-        json: savedName ? { ...detail, display_name: savedName } : detail,
-      });
-    });
-    await page.route("**/api/v1/sessions/*/rename", async (route) => {
-      const detail = await (await page.request.get(`/api/v1/sessions/${PHONE_SESSION}`)).json();
-      savedName = route.request().postDataJSON().display_name;
-      await route.fulfill({ json: { ...detail, display_name: savedName } });
-    });
     await page.locator(".session-breadcrumb .actions-btn").click();
     await page.locator(".actions-menu-item:has(+ .actions-menu-item.danger)").click();
     const input = page.locator(".session-breadcrumb .rename-input");
