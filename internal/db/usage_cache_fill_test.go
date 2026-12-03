@@ -1569,18 +1569,26 @@ func TestUsageCacheFillTokenCoverageRepairIsByteEquivalent(t *testing.T) {
 }
 
 func TestUsageCursorFactsClaimAfterCapture(t *testing.T) {
-	database := usageCandidateFixture(t)
-	event := CursorUsageEvent{OccurredAt: "2026-08-11T00:00:00Z", Model: "cursor-2", InputTokens: 4, DedupKey: "cursor-2"}
+	database := testDB(t)
+	event := CursorUsageEvent{OccurredAt: "2026-08-11T00:00:00Z", Model: "cursor-2", InputTokens: 4, OutputTokens: 7, DedupKey: "cursor-2"}
 	require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{event}))
-	snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
+	var claimErr error
+	claimed := false
+	result, err := database.GetDailyUsage(t.Context(), UsageFilter{
+		From: "2026-08-11", To: "2026-08-11", Timezone: "UTC",
+		Progress: func(phase string) {
+			if phase == "Checking the usage cache for this report" && !claimed {
+				claimed = true
+				event.ConversationID = "conversation-a"
+				claimErr = database.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{event})
+			}
+		},
+	})
+	require.NoError(t, claimErr)
+	require.True(t, claimed)
 	require.NoError(t, err)
-	event.ConversationID = "conversation-a"
-	require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{event}))
-	cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
-	require.NoError(t, err)
-	_, err = cache.fill.Ensure(t.Context(), nil, snapshot.CursorHighWater)
-	require.NoError(t, err)
-	assert.Equal(t, 2, usageCacheCount(t, cache, "cursor_usage_facts"))
+	assert.Equal(t, 4, result.Totals.InputTokens)
+	assert.Equal(t, 7, result.Totals.OutputTokens)
 }
 
 func TestUsageCursorFactsResumeAndReplaceClaimedConversation(t *testing.T) {
