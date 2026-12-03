@@ -305,23 +305,15 @@ func TestCursorAccountReportingSharedUsageRead(t *testing.T) {
 		('cursor', '2026-07-28T11:00:00Z', 'outside', 20, 'outside-event'),
 		('grok', '2026-07-28T10:02:00Z', 'other-model', 30, 'other-event')`)
 	require.NoError(t, err)
-	event := CursorUsageEvent{OccurredAt: "2026-07-28T10:03:00Z", Model: "a", OutputTokens: 10, ConversationID: "conversation-a"}
-	key := CursorUsageEventDedupKey(event)
-	other := event
-	other.ConversationID = "conversation-b"
-	require.NoError(t, d.InsertCursorUsageEvents(ctx, []CursorUsageEvent{event, other}))
 	start := time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)
 	tx, err := d.getReader().BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
 	source, err := d.loadReportingExportSource(ctx, tx, start, start.Add(time.Hour), 7, nil)
 	require.NoError(t, err)
-	require.Len(t, source.cursorEvents, 3)
+	require.Len(t, source.cursorEvents, 1)
 	assert.Equal(t, "2026-07-28T10:01:00Z", source.cursorEvents[0].event.At)
 	assert.EqualValues(t, 10, source.cursorEvents[0].event.OutputTokens)
-	assert.Equal(t, "cursor-event", source.cursorEvents[0].event.Key)
-	assert.Equal(t, key, source.cursorEvents[1].event.Key)
-	assert.Equal(t, key, source.cursorEvents[2].event.Key)
 }
 
 func TestCursorAccountConversationIdentity(t *testing.T) {
@@ -341,4 +333,14 @@ func TestCursorAccountConversationIdentity(t *testing.T) {
 	assert.Equal(t, "conversation-a", rows[0].ConversationID)
 	assert.Equal(t, key, rows[0].DedupKey)
 	assert.Equal(t, key+":conversation-b", rows[1].DedupKey)
+	start := time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)
+	tx, err := d.getReader().BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	source, err := d.loadReportingExportSource(ctx, tx, start, start.Add(time.Hour), 7, nil)
+	require.NoError(t, err)
+	require.Len(t, source.cursorEvents, 2)
+	for _, row := range source.cursorEvents {
+		assert.Equal(t, key, row.event.Key)
+	}
 }
