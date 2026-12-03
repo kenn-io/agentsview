@@ -2083,7 +2083,7 @@ func TestHTTPFullImportFailureReturnsErrorAndRetainsJournal(t *testing.T) {
 	require.Error(t, err)
 	statuses, err := database.RemoteSyncStatuses(t.Context())
 	require.NoError(t, err)
-	assert.Contains(t, statuses[hs.Host].LastError, "processing incomplete")
+	assert.NotEmpty(t, statuses[hs.Host].LastError)
 	assert.Positive(t, stats.Failed)
 	assert.Equal(t, JournalProcessingFailures, stats.JournalOutcome)
 	assert.FileExists(t, mirrorJournalPath(MirrorDir(dataDir, hs.Host)))

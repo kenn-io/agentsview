@@ -805,7 +805,7 @@ describe("SyncStore.remoteUnreachable", () => {
     s.writesPaused = false;
   });
 
-  it("hydrates freshness and writer pause independently", async () => {
+  it("hydrates freshness, writer pause, and remote hosts", async () => {
     const host = { host: "alpha", last_sync: "", last_error: "timeout" };
     sync.serverVersion = {
       api_version: 31,
