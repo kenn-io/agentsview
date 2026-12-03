@@ -1,0 +1,47 @@
+package sync
+
+import "context"
+
+type writeTurnKey struct{}
+
+type writeTurn struct {
+	acquire func(context.Context) (func(), error)
+	release func()
+}
+
+// WithWriteTurn coordinates remote import writes with the archive owner.
+func WithWriteTurn(ctx context.Context, acquire func(context.Context) (func(), error)) context.Context {
+	return context.WithValue(ctx, writeTurnKey{}, &writeTurn{acquire: acquire})
+}
+
+func (t *writeTurn) hold(ctx context.Context) error {
+	if t == nil || t.release != nil {
+		return nil
+	}
+	release, err := t.acquire(ctx)
+	if err == nil {
+		t.release = release
+	}
+	return err
+}
+
+func (t *writeTurn) drop() {
+	if t != nil && t.release != nil {
+		t.release()
+		t.release = nil
+	}
+}
+
+func writeTurnFrom(ctx context.Context) *writeTurn {
+	t, _ := ctx.Value(writeTurnKey{}).(*writeTurn)
+	return t
+}
+
+// HoldWriteTurn acquires the archive owner's lock when one is configured.
+func HoldWriteTurn(ctx context.Context) (func(), error) {
+	t := writeTurnFrom(ctx)
+	if err := t.hold(ctx); err != nil {
+		return nil, err
+	}
+	return t.drop, nil
+}

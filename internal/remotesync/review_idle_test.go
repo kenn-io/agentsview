@@ -2,6 +2,7 @@ package remotesync
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -54,4 +55,49 @@ func TestSilentRemoteReleasesLocalSync(t *testing.T) {
 	ids, err := database.ListSessionIDsByFilePath(ctx, localPath, "claude")
 	require.NoError(t, err)
 	require.Len(t, ids, 1)
+}
+
+func TestRemoteImportUsesWriteTurns(t *testing.T) {
+	remote := newMirrorTestRemote(t)
+	when := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := range 250 {
+		remote.writeSession(t, fmt.Sprintf("%03d.jsonl", i), when, "first message")
+	}
+	database, host := newMirrorSync(t, remote, t.TempDir())
+	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	turns := 0
+	ctx := syncpkg.WithWriteTurn(t.Context(), func(ctx context.Context) (func(), error) {
+		if turns == 10 {
+			err := engine.RunExclusive(func() error {
+				if err := database.CloseWriter(); err != nil {
+					return err
+				}
+				return database.ReopenWriter()
+			})
+			if err != nil {
+				return nil, err
+			}
+		}
+		release, err := engine.HoldExclusiveCtx(ctx)
+		if err != nil {
+			return nil, err
+		}
+		require.ErrorIs(t, engine.TryRunExclusive(func() error { return nil }), syncpkg.ErrSyncInProgress)
+		turns++
+		return release, nil
+	})
+	stats, err := host.Run(ctx)
+	require.NoError(t, err)
+	require.Equal(t, JournalRetired, stats.JournalOutcome)
+	require.Zero(t, stats.Failed)
+	require.GreaterOrEqual(t, turns, 250)
+	require.NoError(t, engine.TryRunExclusive(func() error { return nil }))
+	for i := range 250 {
+		remote.writeSession(t, fmt.Sprintf("%03d.jsonl", i), when.Add(time.Second), "first message", "second message")
+	}
+	stats, err = host.Run(ctx)
+	require.NoError(t, err)
+	require.Equal(t, JournalRetired, stats.JournalOutcome)
+	require.Zero(t, stats.Failed)
 }

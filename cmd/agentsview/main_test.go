@@ -1425,71 +1425,61 @@ func TestStartRemoteHostSync_EmitsAfterSuccess(t *testing.T) {
 	})
 }
 
-func TestRemoteHostSyncFuncSerializesWithEngineExclusiveLock(t *testing.T) {
+func TestRemoteHostSyncFuncAllowsLocalWorkDuringFetch(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	require.NoError(t, os.MkdirAll(project, 0o700))
+	path := filepath.Join(project, "local.jsonl")
+	require.NoError(t, os.WriteFile(path, []byte(testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "local session").String()), 0o600))
 	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{},
-		Machine:   "local",
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local",
 	})
-
+	t.Cleanup(engine.Close)
 	remoteEntered := make(chan struct{})
 	releaseRemote := make(chan struct{})
-	syncFn := remoteHostSyncFunc(
-		t.Context(),
-		config.Config{},
-		database,
-		engine,
+	done := make(chan error, 1)
+	syncFn := remoteHostSyncFunc(t.Context(), config.Config{}, database, engine,
 		config.RemoteHost{Host: "test-host"},
-		func(
-			context.Context, config.Config, *db.DB, config.RemoteHost, bool,
-		) (remotesync.SyncStats, error) {
+		func(ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
 			close(remoteEntered)
 			<-releaseRemote
-			return remotesync.SyncStats{}, nil
-		},
-	)
-
-	syncErr := make(chan error, 1)
-	go func() {
-		_, err := syncFn()
-		syncErr <- err
-	}()
-
+			release, err := agentsync.HoldWriteTurn(ctx)
+			if err != nil {
+				return remotesync.SyncStats{}, err
+			}
+			defer release()
+			return remotesync.SyncStats{}, engine.TryRunExclusive(func() error { return nil })
+		})
+	go func() { _, err := syncFn(); done <- err }()
+	<-remoteEntered
+	localDone := make(chan struct{})
+	go func() { engine.SyncAll(t.Context(), nil); close(localDone) }()
 	select {
-	case <-remoteEntered:
-	case <-time.After(time.Second):
-		require.FailNow(t, "remote sync did not enter")
+	case <-localDone:
+	case <-time.After(10 * time.Second):
+		close(releaseRemote)
+		t.Fatal("local sync blocked during fetch")
 	}
-
-	exclusiveEntered := make(chan struct{})
-	exclusiveErr := make(chan error, 1)
+	insightDone := make(chan error, 1)
 	go func() {
-		exclusiveErr <- engine.RunExclusive(func() error {
-			close(exclusiveEntered)
-			return nil
+		insightDone <- engine.RunExclusive(func() error {
+			_, err := database.InsertInsight(t.Context(), db.Insight{Type: "daily_activity", DateFrom: "2025-01-15", DateTo: "2025-01-15", Agent: "claude", Content: "summary"})
+			return err
 		})
 	}()
-
 	select {
-	case <-exclusiveEntered:
-		assert.Fail(t, "exclusive operation overlapped scheduled remote sync")
-	case <-time.After(50 * time.Millisecond): //nolint:kennlint // deadlinetest: absence check; the held remote sync keeps the exclusive operation out
+	case err := <-insightDone:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		close(releaseRemote)
+		t.Fatal("insight save blocked during fetch")
 	}
-
+	ids, err := database.ListSessionIDsByFilePath(t.Context(), path, "claude")
+	require.NoError(t, err)
+	require.Len(t, ids, 1)
 	close(releaseRemote)
-
-	select {
-	case err := <-syncErr:
-		require.NoError(t, err)
-	case <-time.After(time.Second):
-		require.FailNow(t, "scheduled remote sync did not finish")
-	}
-	select {
-	case err := <-exclusiveErr:
-		require.NoError(t, err)
-	case <-time.After(time.Second):
-		require.FailNow(t, "exclusive operation did not finish")
-	}
+	require.ErrorIs(t, <-done, agentsync.ErrSyncInProgress)
 }
 
 type scheduledLockOrderRunner struct {
@@ -1505,8 +1495,16 @@ func (r *scheduledLockOrderRunner) RunExclusive(work func() error) error {
 	return work()
 }
 
+func (r *scheduledLockOrderRunner) HoldExclusiveCtx(ctx context.Context) (func(), error) {
+	if r.held {
+		return nil, errors.New("engine lock acquired recursively")
+	}
+	r.held = true
+	return func() { r.held = false }, nil
+}
+
 type scheduledLockOrderCleanupError struct {
-	runner  remoteSyncExclusiveRunner
+	runner  *scheduledLockOrderRunner
 	retries int
 }
 

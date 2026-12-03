@@ -3891,7 +3891,7 @@ func startRemoteHostSync(
 }
 
 type remoteSyncExclusiveRunner interface {
-	RunExclusive(func() error) error
+	HoldExclusiveCtx(context.Context) (func(), error)
 }
 
 type remoteSyncRunner func(
@@ -3902,9 +3902,8 @@ type remoteSyncRunner func(
 	bool,
 ) (remotesync.SyncStats, error)
 
-// remoteHostSyncFunc owns the HTTP cleanup registry around the engine lock.
-// Its injected transport must therefore run HTTP without acquiring that
-// registry recursively.
+// remoteHostSyncFunc owns the HTTP cleanup registry and supplies the archive
+// write turn to the transport without acquiring the registry recursively.
 func remoteHostSyncFunc(
 	ctx context.Context,
 	cfg config.Config,
@@ -3917,18 +3916,9 @@ func remoteHostSyncFunc(
 		if runner == nil {
 			return 0, errors.New("scheduled remote sync missing exclusive runner")
 		}
-		runExclusive := func() (remotesync.SyncStats, error) {
-			var stats remotesync.SyncStats
-			err := runner.RunExclusive(func() error {
-				var err error
-				stats, err = runRemote(
-					ctx, cfg, database, rh, false,
-				)
-				return err
-			})
-			return stats, err
-		}
-		stats, err := httpRemoteCleanupRegistry.Run(runExclusive)
+		stats, err := httpRemoteCleanupRegistry.Run(func() (remotesync.SyncStats, error) {
+			return runRemote(sync.WithWriteTurn(ctx, runner.HoldExclusiveCtx), cfg, database, rh, false)
+		})
 		return stats.SessionsSynced, err
 	}
 }

@@ -118,6 +118,11 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 	}
 	if len(files) == 0 {
 		// A title store change alone plans no session files.
+		release, err := HoldWriteTurn(ctx)
+		if err != nil {
+			return result, err
+		}
+		defer release()
 		e.syncMu.Lock()
 		e.invalidateNativeTitleCache(changedPaths)
 		failedTitleStores := e.reconcileNativeTitlesLocked(ctx, &result.Stats)
@@ -196,6 +201,13 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 			},
 		},
 	)
+	release, err := HoldWriteTurn(ctx)
+	if err != nil {
+		result.Stats = stats
+		result.Stats.Aborted = true
+		return result, err
+	}
+	defer release()
 	fallback.applyFailures(&stats)
 	processErr = errors.Join(processErr, e.finishCodexParentInventoryBatch(processingCtx, &stats))
 	stats.logRetrySummary("sync")
