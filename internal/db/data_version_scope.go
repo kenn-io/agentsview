@@ -274,6 +274,9 @@ func advanceDataVersion(ctx context.Context, tx *sql.Tx, target int) error {
 		); err != nil {
 			return fmt.Errorf("recording pending scoped upgrade: %w", err)
 		}
+		if err := dropPendingToolSubstringIndex(ctx, tx); err != nil {
+			return err
+		}
 		if err := promoteUnaffectedSessions(ctx, tx, current, target); err != nil {
 			return err
 		}
@@ -281,9 +284,6 @@ func advanceDataVersion(ctx context.Context, tx *sql.Tx, target int) error {
 			if err := invalidateStaleSkippedFiles(ctx, tx, target); err != nil {
 				return err
 			}
-		}
-		if err := dropPendingToolSubstringIndex(ctx, tx); err != nil {
-			return err
 		}
 	} else if providers != nil {
 		if err := promoteUnaffectedSessions(ctx, tx, current, target); err != nil {

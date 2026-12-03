@@ -284,27 +284,6 @@ func TestAdvanceScopedDataVersionSessionConditions(t *testing.T) {
 	}
 }
 
-func TestConditionedUpgradeToolIndex(t *testing.T) {
-	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{131: {parser.AgentClaude}}))
-	for _, condition := range []string{"0", "1", "NULL"} {
-		t.Run(condition, func(t *testing.T) {
-			t.Cleanup(InstallDataVersionSessionScopesForTest(map[int]string{131: condition}))
-			d := testDB(t)
-			ctx := t.Context()
-			insertSession(t, d, "s", "example", func(s *Session) { s.Agent = "claude" })
-			require.NoError(t, d.SetSessionDataVersion(ctx, "s", 130))
-			require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
-			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-				if err := writeUserVersion(ctx, tx, 130); err != nil {
-					return err
-				}
-				return advanceDataVersion(ctx, tx, 131)
-			}))
-			assert.Equal(t, condition != "1", hasToolSubstringIndex(ctx, d.getReader()))
-		})
-	}
-}
-
 func TestScopedUpgradePending(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()

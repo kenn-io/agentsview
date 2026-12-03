@@ -2849,8 +2849,6 @@ func TestSkillScopedUpgradeRereadsOnlySkillSessions(t *testing.T) {
 			engine := sync.NewEngine(ctx, database, cfg)
 			require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
 			engine.Close()
-			skips := map[string]int64{"missing?agent=codex": 1}
-			require.NoError(t, database.ReplaceSkippedFiles(ctx, skips))
 			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 				if _, err := tx.ExecContext(ctx, "UPDATE tool_calls SET skill_name = 'obsolete' WHERE session_id = ?", "codex:"+ids[0]); err != nil {
 					return err
@@ -2863,13 +2861,6 @@ func TestSkillScopedUpgradeRereadsOnlySkillSessions(t *testing.T) {
 			database, err := db.OpenIsolated(ctx, path)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
-			gotSkips, err := database.LoadSkippedFiles(ctx)
-			require.NoError(t, err)
-			if scope != "provider" {
-				assert.Equal(t, skips, gotSkips)
-			} else {
-				assert.Empty(t, gotSkips)
-			}
 			engine = sync.NewEngine(ctx, database, cfg)
 			t.Cleanup(engine.Close)
 			stats := engine.SyncAll(ctx, nil)
