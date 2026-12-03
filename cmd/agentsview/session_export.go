@@ -22,7 +22,8 @@ import (
 	"go.kenn.io/kit/daemon"
 )
 
-func exportCollectionWarning(ctx context.Context, cfg config.Config) (string, error) {
+func exportCollectionWarning(ctx context.Context, cfg config.Config) string {
+	const unknown = "cannot determine whether the daemon is collecting new sessions; upgrade AgentsView to check"
 	records, _ := runtimeStore(cfg.DataDir).List()
 	writable := false
 	var warning string
@@ -34,7 +35,7 @@ func exportCollectionWarning(ctx context.Context, cfg config.Config) (string, er
 		if !rt.ReadOnly {
 			writable = true
 			if rt.API > daemonAPIVersion {
-				return "", fmt.Errorf("daemon API version %d is newer than this client; upgrade AgentsView and retry", rt.API)
+				return unknown
 			}
 			if rt.collectionOff() {
 				warning = apiclient.NotCollectingWarning
@@ -42,18 +43,18 @@ func exportCollectionWarning(ctx context.Context, cfg config.Config) (string, er
 		}
 	}
 	if writable {
-		return warning, nil
+		return warning
 	}
 	rt := findStartupStateFallback(ctx, cfg.DataDir, cfg.AuthToken)
 	if rt != nil {
 		if rt.API > daemonAPIVersion {
-			return "", fmt.Errorf("daemon API version %d is newer than this client; upgrade AgentsView and retry", rt.API)
+			return unknown
 		}
 		if rt.collectionOff() {
-			return apiclient.NotCollectingWarning, nil
+			return apiclient.NotCollectingWarning
 		}
 	}
-	return "", nil
+	return ""
 }
 
 func newSessionExportCommand() *cobra.Command {
@@ -90,11 +91,7 @@ func newSessionExportCommand() *cobra.Command {
 			if cfg.ArchiveContent.UsageOnly() {
 				return errors.New("session export is unavailable with archive_content=usage")
 			}
-			warning, err := exportCollectionWarning(cmd.Context(), cfg)
-			if err != nil {
-				return err
-			}
-			if warning != "" {
+			if warning := exportCollectionWarning(cmd.Context(), cfg); warning != "" {
 				fmt.Fprintln(cmd.ErrOrStderr(), apiclient.FormatArchiveWarning(warning))
 			}
 			d, err := openReadOnlyDBAllowScoped(cmd.Context(), cfg)
