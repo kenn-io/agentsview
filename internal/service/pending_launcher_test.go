@@ -39,6 +39,28 @@ func TestPendingLauncherEditCancels(t *testing.T) {
 	assert.False(t, service.PendingLauncherEditedSince(dir, "codex:child", started), "a failed edit must not supersede a launcher link")
 }
 
+func TestParentClearReportsCancellationFailure(t *testing.T) {
+	dir := t.TempDir()
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	_, err := database.SetSessionExternalParent(t.Context(), "codex:child", "claude:parent")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(service.PendingLauncherDir(dir), []byte("blocked"), 0o600))
+	backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
+	_, err = backend.SetSessionParent(t.Context(), "codex:child", "")
+	require.Error(t, err)
+}
+
+func TestParentClearReportsPendingRemovalFailure(t *testing.T) {
+	dir := t.TempDir()
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	path := service.PendingLauncherPath(dir, "codex:child")
+	require.NoError(t, os.MkdirAll(path, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(path, "block"), nil, 0o600))
+	backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
+	_, err := backend.SetSessionParent(t.Context(), "codex:child", "")
+	require.Error(t, err)
+}
+
 func TestCanceledParentEditLeavesLauncherLink(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		dir := t.TempDir()

@@ -57,10 +57,16 @@ func launchParentJob(dataDir string, database *db.DB, emitter sync.Emitter, idle
 			case ".json":
 				paths = append(paths, path)
 			case ".edit":
-				// Any link an old marker could supersede has expired.
-				if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > service.PendingLauncherLifetime {
-					_ = removePendingLaunch(path)
+				if info, err := entry.Info(); err != nil || time.Since(info.ModTime()) <= service.PendingLauncherLifetime {
+					continue
 				}
+				_ = database.WithSessionParentWriter(ctx, func(*db.SessionParentWriter) error {
+					info, err := os.Stat(path)
+					if err == nil && time.Since(info.ModTime()) > service.PendingLauncherLifetime {
+						return removePendingLaunch(path)
+					}
+					return nil
+				})
 			}
 		}
 		if len(paths) == 0 {

@@ -1,15 +1,44 @@
 package servicehttp
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 )
+
+func TestLauncherParentRefusesOlderServer(t *testing.T) {
+	for _, known := range []bool{false, true} {
+		t.Run(fmt.Sprint(known), func(t *testing.T) {
+			requests := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				assert.Equal(t, "/api/v1/version", r.URL.Path)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"api_version":43}`))
+			}))
+			t.Cleanup(srv.Close)
+			backend := NewHTTPBackend(srv.URL, "", false, "").(*httpBackend)
+			if known {
+				backend.apiVersion = 43
+			}
+			ctx := service.WithLauncherStart(t.Context(), time.Now())
+			_, err := backend.SetSessionParent(ctx, "worker", "manager")
+			require.ErrorContains(t, err, "server API version 43")
+			if known {
+				assert.Zero(t, requests)
+			} else {
+				assert.Equal(t, 1, requests)
+			}
+		})
+	}
+}
 
 func TestSessionAnnotationWritesMapRemoteReadOnly(t *testing.T) {
 	for _, tt := range []struct {

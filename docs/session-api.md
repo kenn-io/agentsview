@@ -830,6 +830,9 @@ Over HTTP, send `PUT /api/v1/sessions/{id}/parent` with
 `parent_session_id`: it rejects `relationship_type`, and links always record
 `subagent`.
 
+Launcher hooks send their start time in the `X-Launcher-Started-At` header so
+later parent edits take precedence. This header requires API version 44 or later.
+
 When a link is applied, the worker becomes a subagent of the launching session
 and the response reports `relationship_type` as `subagent`. The worker nests
 under that session in the sidebar, and `session usage` includes its cost in
