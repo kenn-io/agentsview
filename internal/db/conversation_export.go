@@ -205,17 +205,21 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 		position.Pruned < pruned && position.After < pruned) {
 		return result, ErrConversationReconciliationRequired
 	}
+	// A walk keeps the locality mode and identities it started with, so its
+	// pages never mix labels; a checkpoint may still drop the option.
 	var identities machineIdentities
+	binding := ""
 	if opts.Locality {
 		identities, err = loadMachineIdentities(ctx, tx)
 		if err != nil {
 			return result, err
 		}
-		if opts.Checkpoint != "" && position.LocalityBinding != db.reportingMachine+"|"+identities.local {
-			return result, ErrConversationReconciliationRequired
-		}
+		binding = db.reportingMachine + "|" + identities.local
 	}
-	position.LocalityBinding = ""
+	if position.DatabaseID != "" && position.LocalityBinding != binding && (opts.Locality || kind == "cursor") {
+		return result, ErrConversationReconciliationRequired
+	}
+	position.LocalityBinding = binding
 	if opts.Cursor == "" {
 		position.Through = current
 	}
@@ -304,8 +308,6 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 	position.Kind = "checkpoint"
 	if more {
 		position.Kind = "cursor"
-	} else if opts.Locality {
-		position.LocalityBinding = db.reportingMachine + "|" + identities.local
 	}
 	data, err := json.Marshal(position)
 	if err != nil {

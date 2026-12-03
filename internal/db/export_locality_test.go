@@ -1,6 +1,7 @@
 package db
 
 import (
+	"encoding/base64"
 	"encoding/json/v2"
 	"strings"
 	"testing"
@@ -41,7 +42,6 @@ func TestExportLocality(t *testing.T) {
 	require.NoError(t, err)
 	with, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Limit: 1, Locality: true})
 	require.NoError(t, err)
-	assert.Equal(t, plain.NextCursor, with.NextCursor)
 	encoded, err := json.Marshal(plain)
 	require.NoError(t, err)
 	assert.NotContains(t, string(encoded), `"locality"`)
@@ -118,19 +118,69 @@ func TestLocalityPositions(t *testing.T) {
 	with, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Locality: true, Limit: 1})
 	require.NoError(t, err)
 	assert.Equal(t, plain.NextCursor, with.NextCursor)
-	plainChanges, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Limit: 1})
-	require.NoError(t, err)
-	withChanges, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Limit: 1})
-	require.NoError(t, err)
-	assert.Equal(t, plainChanges.NextCursor, withChanges.NextCursor)
 	d.SetReportingMachine(other)
 	next, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Locality: true, Cursor: plain.NextCursor})
 	require.NoError(t, err)
 	assert.Equal(t, "foreign", next.Rows[0].Locality)
-	nextChanges, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Cursor: plainChanges.NextCursor})
+}
+
+func TestLocalityConversationCursorBinding(t *testing.T) {
+	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
+	d.SetReportingMachine(host)
+	for _, id := range []string{"a", "b"} {
+		insertExportSession(t, d, Session{ID: id, Machine: "local", Agent: "claude"})
+		require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: id, Role: "user", Content: "hello", SourceUUID: "message"}}))
+	}
+	plain, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Limit: 1})
 	require.NoError(t, err)
-	require.NotEmpty(t, nextChanges.Changes)
-	assert.Equal(t, "foreign", nextChanges.Changes[0].Locality)
+	data, err := base64.RawURLEncoding.DecodeString(plain.NextCursor)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "locality")
+	with, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Limit: 1})
+	require.NoError(t, err)
+	require.NotEmpty(t, with.NextCursor)
+
+	tests := []struct {
+		name     string
+		cursor   string
+		locality bool
+		setup    func()
+		wantErr  bool
+	}{
+		{name: "plain walk stays plain", cursor: plain.NextCursor},
+		{name: "same identities", cursor: with.NextCursor, locality: true},
+		{name: "locality enabled midway", cursor: plain.NextCursor, locality: true, wantErr: true},
+		{name: "locality disabled midway", cursor: with.NextCursor, wantErr: true},
+		{name: "reporting machine changed", cursor: with.NextCursor, locality: true, setup: func() { d.SetReportingMachine(other) }, wantErr: true},
+		{name: "local installation changed", cursor: with.NextCursor, locality: true, setup: func() {
+			require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", other))
+		}, wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			d.SetReportingMachine(host)
+			require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
+			if tc.setup != nil {
+				tc.setup()
+			}
+			page, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: tc.locality, Limit: 1, Cursor: tc.cursor})
+			if tc.wantErr {
+				require.ErrorIs(t, err, ErrConversationReconciliationRequired)
+				return
+			}
+			require.NoError(t, err)
+			require.NotEmpty(t, page.Changes)
+			if tc.locality {
+				assert.Equal(t, "local", page.Changes[0].Locality)
+			} else {
+				assert.Empty(t, page.Changes[0].Locality)
+			}
+		})
+	}
 }
 
 func TestExportLocalityMixedFamilies(t *testing.T) {
