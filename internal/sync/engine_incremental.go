@@ -733,17 +733,15 @@ func (e *Engine) tryIncrementalJSONL(
 	// replace only the rows from the run's ordinal onward. Anything the
 	// scan cannot classify falls back to a whole-transcript parse.
 	if agent == parser.AgentClaude {
-		first := newMsgs[0]
-		if first.Role == parser.RoleAssistant &&
-			first.ClaudeMessageID != "" &&
-			e.db.LastClaudeMessageID(ctx, inc.ID) ==
-				first.ClaudeMessageID {
+		messageID := newMsgs[0].ClaudeMessageID
+		if newMsgs[0].Role == parser.RoleAssistant &&
+			messageID != "" &&
+			e.db.LastClaudeMessageID(ctx, inc.ID) == messageID {
 			runStart, verdict := parser.ClaudeSplitRunStart(
-				file.Path, inc.FileSize, first.ClaudeMessageID,
+				file.Path, inc.FileSize, messageID,
 			)
 			var update *incrementalUpdate
 			if verdict == parser.ClaudeSplitFound {
-				messageID := first.ClaudeMessageID
 				newMsgs, links, toolCallUpdates, messageUsageUpdates = nil, nil, nil, nil
 				// The suffix can need the whole budget, so release the append
 				// before acquiring its replacement to avoid waiting on itself.
