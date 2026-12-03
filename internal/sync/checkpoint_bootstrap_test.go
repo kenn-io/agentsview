@@ -105,7 +105,7 @@ func TestCodexCheckpointAdoptionIsLazyForUpgradedArchive(t *testing.T) {
 	require.True(t, found)
 	collecting := parser.NewCodexCollectingSink(0)
 	_, msgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(
-		t.Context(), cfg, source, collecting,
+		t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, collecting,
 	)
 	require.NoError(t, err)
 	stored, err := database.GetAllMessages(t.Context(), sessionID)

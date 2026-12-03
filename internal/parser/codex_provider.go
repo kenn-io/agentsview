@@ -762,9 +762,15 @@ func (p *codexProvider) Parse(
 // digest covering the snapshot, and a retry reason when an explicit fork
 // parent could not be resolved. The cursor, hash state, and anchor digest
 // are empty when the snapshot does not end at a safe resume boundary.
+//
+// Pass the caller's long-lived Codex provider. Fork parses list the Codex
+// thread directories into its factory's cache, and the sync batch keeps every
+// cache it sees until the batch ends, so a new provider per parse would keep
+// one inventory of the whole archive per fork.
 func ParseCodexSessionStreaming(
 	ctx context.Context,
-	cfg ProviderConfig,
+	provider Provider,
+	machine string,
 	source SourceRef,
 	sink CodexSessionSink,
 ) (*ParsedSession, []ParsedMessage, []byte, []byte, string, string, error) {
@@ -772,13 +778,8 @@ func ParseCodexSessionStreaming(
 	if _, materialized := source.Opaque.(MaterializedFileSource); materialized {
 		ctx = context.WithValue(ctx, codexThreadInventoryContextKey{}, (*codexThreadInventoryBatch)(nil))
 	}
-	provider, ok := NewProvider(AgentCodex, cfg)
-	if !ok {
-		return nil, nil, nil, nil, "", "",
-			errors.New("constructing codex provider")
-	}
 	cp, ok := provider.(*codexProvider)
-	if !ok {
+	if !ok || cp.spec.agent != AgentCodex {
 		return nil, nil, nil, nil, "", "",
 			fmt.Errorf("unexpected codex provider type %T", provider)
 	}
@@ -794,7 +795,7 @@ func ParseCodexSessionStreaming(
 	defer snapshot.Close()
 	sess, msgs, cursor, safe, hashState, anchorDigest, retryReason, err := cp.parseCodexSessionSnapshotStreaming(
 		ctx, path,
-		firstNonEmptyJSONLString("", cfg.Machine),
+		firstNonEmptyJSONLString(machine, cp.Config.Machine),
 		false, *snapshot, sink,
 	)
 	if err != nil {

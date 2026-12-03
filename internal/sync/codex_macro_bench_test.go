@@ -452,7 +452,7 @@ func TestMacroCodexStagedParseMemoryGates(t *testing.T) {
 			staged, err := newCodexStagingSink(t.Context(), "", nil)
 			require.NoError(t, err)
 			sess, msgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(
-				context.Background(), cfg, source, staged,
+				context.Background(), newCodexTestProvider(t, cfg), cfg.Machine, source, staged,
 			)
 			require.NoError(t, err)
 			require.NotNil(t, sess)
@@ -608,7 +608,7 @@ func TestMacroCodexStaged64MBLine(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, staged.Close()) }()
 	sess, msgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(
-		context.Background(), cfg, source, staged,
+		context.Background(), newCodexTestProvider(t, cfg), cfg.Machine, source, staged,
 	)
 	require.NoError(t, err)
 	require.NotNil(t, sess)
