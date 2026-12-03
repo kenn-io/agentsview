@@ -1,0 +1,426 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"fmt"
+	"log"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+type serveBaseSchemaResult struct {
+	sourceCurationColumnsAdded bool
+	tokenCoverageColumnsAdded  bool
+	hasIncludeCodexPages       bool
+}
+
+type serveMaintenanceState struct {
+	mu      sync.Mutex
+	needed  bool
+	schema  string
+	base    serveBaseSchemaResult
+	started bool
+	closed  bool
+	pending atomic.Bool
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
+}
+
+type namedIndexPG struct {
+	name string
+	ddl  string
+}
+
+var partialIndexesPG = []namedIndexPG{
+	{"idx_sessions_termination_status", `CREATE INDEX IF NOT EXISTS idx_sessions_termination_status ON sessions(termination_status)`},
+	{"idx_sessions_raw_group", `CREATE INDEX IF NOT EXISTS idx_sessions_raw_group ON sessions(raw_group_id) WHERE raw_group_id <> ''`},
+	// Match SQLite's bounded Activity terminal-event lookup, including
+	// completions that outlive a session's ended_at metadata.
+	{"idx_tool_result_events_terminal", `CREATE INDEX IF NOT EXISTS idx_tool_result_events_terminal
+		 ON tool_result_events(session_id, timestamp)
+		 WHERE source = 'tool_execution'
+		   AND status IN ('completed', 'errored')
+		   AND timestamp IS NOT NULL`},
+	{"idx_sessions_cwd", `CREATE INDEX IF NOT EXISTS idx_sessions_cwd
+		 ON sessions(cwd) WHERE cwd != ''`},
+	{"idx_sessions_project_git_branch", `CREATE INDEX IF NOT EXISTS idx_sessions_project_git_branch
+		 ON sessions(project, git_branch) WHERE git_branch != ''`},
+	{"idx_messages_compact_boundary", `CREATE INDEX IF NOT EXISTS idx_messages_compact_boundary
+		 ON messages(session_id, ordinal) WHERE is_compact_boundary = TRUE`},
+	{"idx_messages_sidechain", `CREATE INDEX IF NOT EXISTS idx_messages_sidechain
+		 ON messages(session_id) WHERE is_sidechain = TRUE`},
+	{"idx_messages_source_uuid", `CREATE INDEX IF NOT EXISTS idx_messages_source_uuid
+		 ON messages(source_uuid) WHERE source_uuid != ''`},
+	{"idx_messages_usage_covering", `CREATE INDEX IF NOT EXISTS idx_messages_usage_covering
+		 ON messages(timestamp, session_id, ordinal, model,
+		             claude_message_id, claude_request_id)
+		 WHERE token_usage != ''
+		   AND model != ''
+		   AND model != '<synthetic>'`},
+	// idx_messages_usage_counters_missing finds the rows
+	// backfillMessageUsageCountersPG fills. Push writes the counters,
+	// so the index stays empty unless an older binary pushes.
+	{"idx_messages_usage_counters_missing", `CREATE INDEX IF NOT EXISTS idx_messages_usage_counters_missing
+		 ON messages(session_id, ordinal)
+		 WHERE usage_output_tokens IS NULL`},
+	{"idx_messages_activity_timestamp", `CREATE INDEX IF NOT EXISTS idx_messages_activity_timestamp
+		 ON messages(timestamp, session_id, ordinal)
+		 WHERE timestamp IS NOT NULL`},
+	{"idx_sessions_has_secret", `CREATE INDEX IF NOT EXISTS idx_sessions_has_secret
+		 ON sessions(secret_leak_count) WHERE secret_leak_count > 0`},
+	// idx_sessions_labels backs the label filter's array containment,
+	// SQLite probes the session_labels primary key (session_id, label).
+	{"idx_sessions_labels", `CREATE INDEX IF NOT EXISTS idx_sessions_labels
+		 ON sessions USING GIN (labels)`},
+	// idx_tool_calls_file_path backs the cross-session Recent Edits feed.
+	// Created here, after the file_path column migration, mirroring the
+	// SQLite partial index so legacy schemas migrate cleanly.
+	{"idx_tool_calls_file_path", `CREATE INDEX IF NOT EXISTS idx_tool_calls_file_path
+		 ON tool_calls(file_path) WHERE file_path IS NOT NULL`},
+	// idx_messages_session_role backs the dense-flow unit-range boundary
+	// fetch (user ordinals by session), mirroring the SQLite index.
+	{"idx_messages_session_role", `CREATE INDEX IF NOT EXISTS idx_messages_session_role
+		 ON messages(session_id, role)`},
+}
+
+// EnsureServeBaseSchema runs only the minimal schema/table/column bootstrap
+// needed before pg serve binds HTTP and verifies schema compatibility. Heavy
+// index builds (including GIN trigram indexes), O(N) backfills, and table-lock
+// trigger upgrades run asynchronously in RunServeMaintenance after HTTP
+// readiness.
+func EnsureServeBaseSchema(
+	ctx context.Context, db *sql.DB, schema string,
+) (serveBaseSchemaResult, error) {
+	start := time.Now()
+	var result serveBaseSchemaResult
+	quoted, err := quoteIdentifier(schema)
+	if err != nil {
+		return result, fmt.Errorf("invalid schema name: %w", err)
+	}
+	if err := CheckDataVersionCompat(ctx, db); err != nil {
+		return result, err
+	}
+	if _, err := db.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS "+quoted); err != nil {
+		return result, fmt.Errorf("creating pg schema: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, coreDDL); err != nil {
+		return result, fmt.Errorf("creating pg tables: %w", err)
+	}
+	_ = ensureFrustrationCountsPG(ctx, db)
+	if _, err := db.ExecContext(ctx, frictionDDL); err != nil {
+		return result, fmt.Errorf("creating pg friction tables: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, frictionReviewDDL); err != nil {
+		return result, fmt.Errorf("creating pg friction review tables: %w", err)
+	}
+	if err := ensureRawIngestSchemaPG(ctx, db); err != nil {
+		return result, err
+	}
+
+	alters := schemaColumnMigrations()
+	existingColumns, err := loadExistingColumns(
+		ctx, db, alters,
+		"usage_events", "cursor_usage_events", "model_pricing",
+		"model_pricing_bands",
+	)
+	if err != nil {
+		return result, err
+	}
+	if err := migrateMoneyColumnsPG(ctx, db, existingColumns); err != nil {
+		return result, err
+	}
+	if err := migrateAccountUsageCountersPG(ctx, db); err != nil {
+		return result, err
+	}
+	if err := migratePricingLayoutPG(ctx, db); err != nil {
+		return result, err
+	}
+	addedColumns, err := ensureColumnsDDLOnly(ctx, db, existingColumns, alters)
+	if err != nil {
+		return result, err
+	}
+	result.sourceCurationColumnsAdded = slices.Contains(addedColumns, "source_display_name") ||
+		slices.Contains(addedColumns, "source_deleted_at")
+	for _, column := range addedColumns {
+		switch column {
+		case "has_total_output_tokens", "has_peak_context_tokens",
+			"has_context_tokens", "has_output_tokens":
+			result.tokenCoverageColumnsAdded = true
+		}
+	}
+	result.hasIncludeCodexPages = existingColumns["excluded_sessions"]["include_codex_pages"]
+	if _, err := ensureVectorBaseSchemaPG(ctx, db); err != nil {
+		log.Printf("pg schema: vector schema setup failed: %v", err)
+	}
+	log.Printf(
+		"pg schema: base serve bootstrap completed in %s (%d column(s) added)",
+		time.Since(start).Round(time.Millisecond), len(addedColumns),
+	)
+	return result, nil
+}
+
+// RunServeMaintenance builds non-blocking indexes (CONCURRENTLY on PostgreSQL,
+// online CREATE INDEX on CockroachDB) and executes O(N) data repairs and
+// backfills off the pg serve startup critical path.
+func RunServeMaintenance(
+	ctx context.Context, pg *sql.DB, schema string, base serveBaseSchemaResult,
+) error {
+	start := time.Now()
+	log.Printf("pg serve: background schema maintenance started for schema %q", schema)
+	if err := createServeIndexesPG(ctx, pg, schema); err != nil {
+		return err
+	}
+	if base.hasIncludeCodexPages {
+		if _, err := runSourceCurationBackfill(ctx, pg, base.sourceCurationColumnsAdded); err != nil {
+			return err
+		}
+		if err := backfillCodexThreadScopePG(ctx, pg); err != nil {
+			return err
+		}
+	}
+	if err := repairLegacySourceMissingDeletionIfNeededPG(ctx, pg); err != nil {
+		return err
+	}
+	if _, err := scrubProjectIdentityGitRemoteCredentialsPG(ctx, pg); err != nil {
+		return err
+	}
+	if err := dedupeStoredDialoguePG(ctx, pg); err != nil {
+		return err
+	}
+	if _, err := fillMessageUsageCountersPG(ctx, pg); err != nil {
+		return err
+	}
+	if err := backfillIsAutomatedPG(ctx, pg); err != nil {
+		return err
+	}
+	runRepair, err := shouldRunTokenCoverageRepair(ctx, pg, base.tokenCoverageColumnsAdded)
+	if err != nil {
+		return err
+	}
+	if runRepair {
+		if err := backfillTokenCoverageFlags(ctx, pg); err != nil {
+			return err
+		}
+		if err := markTokenCoverageRepairDone(ctx, pg); err != nil {
+			return err
+		}
+	}
+	_ = ensureUsageChangeJournalPG(ctx, pg)
+	log.Printf("pg serve: background schema maintenance completed in %s", time.Since(start).Round(time.Millisecond))
+	return nil
+}
+
+func concurrentCreateIndexSQL(ddl string) string {
+	return strings.Replace(ddl, "CREATE INDEX IF NOT EXISTS ", "CREATE INDEX CONCURRENTLY IF NOT EXISTS ", 1)
+}
+
+// pgServeIndexState reports whether name exists and is valid in schema.
+func pgServeIndexState(ctx context.Context, q hostedQuerier, schema, name string) (exists, valid bool, err error) {
+	err = q.QueryRowContext(ctx, `
+		SELECT i.indisvalid
+		FROM pg_index i
+		JOIN pg_class c ON c.oid = i.indexrelid
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = $1 AND c.relname = $2`, schema, name).Scan(&valid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	return true, valid, nil
+}
+
+// createServeIndexesPG installs missing preparation, partial, and content
+// search indexes without taking table-wide write locks on PostgreSQL.
+func createServeIndexesPG(ctx context.Context, pg *sql.DB, schema string) error {
+	quotedSchema, err := quoteIdentifier(schema)
+	if err != nil {
+		return fmt.Errorf("invalid schema name: %w", err)
+	}
+	version, err := sessionVersionColumnPG(ctx, pg)
+	if err != nil {
+		return err
+	}
+	isCockroach := version == "crdb_internal_mvcc_timestamp"
+
+	allIndexes := make([]namedIndexPG, 0, len(preparationIndexesPG)+len(partialIndexesPG))
+	for _, idx := range preparationIndexesPG {
+		allIndexes = append(allIndexes, namedIndexPG{name: idx.name, ddl: idx.ddl})
+	}
+	allIndexes = append(allIndexes, partialIndexesPG...)
+
+	if isCockroach {
+		for _, idx := range allIndexes {
+			if _, err := pg.ExecContext(ctx, idx.ddl); err != nil {
+				return fmt.Errorf("creating CockroachDB index %s: %w", idx.name, err)
+			}
+		}
+		if _, err := pg.ExecContext(ctx, `DROP INDEX IF EXISTS idx_messages_usage_timestamp`); err != nil {
+			return fmt.Errorf("dropping legacy PG usage index: %w", err)
+		}
+		return nil
+	}
+
+	conn, err := pg.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("acquiring connection for concurrent PG index build: %w", err)
+	}
+	defer conn.Close()
+
+	const lockSQL = `hashtextextended('agentsview-serve-indexes:' || $1, 0)`
+	var locked bool
+	if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(`+lockSQL+`)`, schema).Scan(&locked); err != nil {
+		return fmt.Errorf("acquiring serve index advisory lock: %w", err)
+	}
+	if !locked {
+		log.Printf("pg serve: another process is building indexes for schema %q; skipping duplicate index pass", schema)
+		return nil
+	}
+	defer func() {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		var unlocked bool
+		unlockErr := conn.QueryRowContext(cleanupCtx, `SELECT pg_advisory_unlock(`+lockSQL+`)`, schema).Scan(&unlocked)
+		if unlockErr != nil || !unlocked {
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+	}()
+
+	for _, idx := range allIndexes {
+		if err := ensureConcurrentIndexPG(ctx, conn, schema, quotedSchema, idx.name, concurrentCreateIndexSQL(idx.ddl)); err != nil {
+			return fmt.Errorf("creating PG index %s concurrently: %w", idx.name, err)
+		}
+	}
+	if _, err := conn.ExecContext(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+quotedSchema+`.idx_messages_usage_timestamp`); err != nil {
+		return fmt.Errorf("dropping legacy PG usage index concurrently: %w", err)
+	}
+	if err := createContentSearchIndexesConcurrentPG(ctx, conn, schema, quotedSchema); err != nil {
+		log.Printf("pg serve: concurrent content search indexes unavailable, search will scan: %v", err)
+	}
+	return nil
+}
+
+func ensureConcurrentIndexPG(ctx context.Context, conn *sql.Conn, schema, quotedSchema, name, createSQL string) error {
+	exists, valid, err := pgServeIndexState(ctx, conn, schema, name)
+	if err != nil {
+		return err
+	}
+	if exists && valid {
+		return nil
+	}
+	if exists && !valid {
+		if _, err := conn.ExecContext(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+quotedSchema+`.`+name); err != nil {
+			return err
+		}
+	}
+	_, err = conn.ExecContext(ctx, createSQL)
+	return err
+}
+
+func createContentSearchIndexesConcurrentPG(ctx context.Context, conn *sql.Conn, schema, quotedSchema string) error {
+	if _, err := conn.ExecContext(ctx, `CREATE EXTENSION IF NOT EXISTS pg_trgm`); err != nil {
+		return err
+	}
+	quotedExt, err := pgTrgmSchema(ctx, conn)
+	if err != nil {
+		return err
+	}
+	for _, index := range []struct{ name, expression string }{
+		{"idx_messages_content_trgm", "content"},
+		{"idx_messages_dialogue_trgm", "(COALESCE(dialogue_text, content))"},
+		{"idx_messages_thinking_trgm", "thinking_text"},
+	} {
+		createSQL := fmt.Sprintf(
+			`CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON %s.messages USING gin (%s %s.gin_trgm_ops) WITH (fastupdate = off)`,
+			index.name, quotedSchema, index.expression, quotedExt,
+		)
+		if err := ensureConcurrentIndexPG(ctx, conn, schema, quotedSchema, index.name, createSQL); err != nil {
+			return err
+		}
+	}
+	_, err = conn.ExecContext(ctx, `ALTER INDEX `+quotedSchema+`.idx_messages_content_trgm SET (fastupdate = off)`)
+	return err
+}
+
+// repairLegacySourceMissingDeletionIfNeededPG probes via the partial
+// idx_sessions_source_missing index before issuing an UPDATE so steady-state
+// restarts avoid writing or scanning when no legacy rows remain.
+func repairLegacySourceMissingDeletionIfNeededPG(ctx context.Context, pg *sql.DB) error {
+	var hasLegacy bool
+	if err := pg.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM sessions WHERE deletion_cause = 'source_missing')`,
+	).Scan(&hasLegacy); err != nil {
+		return fmt.Errorf("probing legacy PG source-missing deletions: %w", err)
+	}
+	if !hasLegacy {
+		return nil
+	}
+	return repairLegacySourceMissingDeletionPG(ctx, pg)
+}
+
+func (s *Store) scheduleServeMaintenance(schema string, base serveBaseSchemaResult) {
+	state := &s.runtimeState().serveMaintenance
+	state.mu.Lock()
+	state.needed = true
+	state.schema = schema
+	state.base = base
+	state.pending.Store(true)
+	state.mu.Unlock()
+}
+
+// ServeMaintenancePending reports whether deferred background schema
+// maintenance queued at pg serve startup is still pending or running.
+func (s *Store) ServeMaintenancePending() bool {
+	return s.runtimeState().serveMaintenance.pending.Load()
+}
+
+// StartBackground runs deferred PostgreSQL schema maintenance (concurrent index
+// builds and O(N) backfills) asynchronously after the HTTP server is ready.
+func (s *Store) StartBackground(ctx context.Context) {
+	pool := s.DB()
+	if pool == nil {
+		return
+	}
+	state := &s.runtimeState().serveMaintenance
+	state.mu.Lock()
+	if state.closed || !state.needed || state.started {
+		state.mu.Unlock()
+		return
+	}
+	state.started = true
+	schema, base := state.schema, state.base
+	bgCtx, cancel := context.WithCancel(ctx)
+	state.cancel = cancel
+	state.wg.Add(1)
+	state.mu.Unlock()
+
+	go func() {
+		defer state.wg.Done()
+		defer cancel()
+		defer state.pending.Store(false)
+		if err := RunServeMaintenance(bgCtx, pool, schema, base); err != nil && bgCtx.Err() == nil {
+			if !IsReadOnlyError(err) {
+				log.Printf("pg serve: background schema maintenance failed: %v", err)
+			}
+		}
+	}()
+}
+
+func (s *Store) stopServeMaintenance() {
+	state := &s.runtimeState().serveMaintenance
+	state.mu.Lock()
+	state.closed = true
+	cancel := state.cancel
+	state.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	state.wg.Wait()
+}

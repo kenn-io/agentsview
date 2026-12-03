@@ -232,57 +232,26 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	ctx, requestRestart := context.WithCancelCause(ctx)
 	defer requestRestart(nil)
 
-	// Run the archive-scale startup sync in a short-lived worker process before
-	// taking the write lock, so its allocation high-water returns to the OS
-	// instead of pinning the daemon. The daemon then opens the DB, starts the
-	// watcher, and closes the worker-to-watcher event gap below. The worker
-	// acquires the write lock the daemon has not taken yet; on any failure the
-	// daemon falls back to its in-process initial sync.
-	var workerStartupResult workerResult
-	workerSyncDone := false
-	startupRebuild := false
+	// Run archive-scale startup syncs and rebuilds after the HTTP server is
+	// listening and ready. Probe the archive read-only only to detect a first
+	// import before opening; authoritative rebuild state comes from
+	// database.NeedsResync() once openWriteDBWith finishes O(1) schema checks.
 	skipInitialSync := opts.SkipInitialSync
-	workerAfterListen := false
 	firstImport := false
-	if !cfg.NoSync || archiveOnly {
-		needsResync, fullRebuild, schemaRepair, err := db.ArchiveResyncState(ctx, cfg.DBPath)
-		if err != nil && skipInitialSync {
-			fatal("checking archive before startup: %v", err)
-		}
-		// Schema repairs and full rebuilds retain their existing startup order.
-		startupRebuild = err == nil && fullRebuild
-		if err == nil && !needsResync && !cfg.NoSync && !archiveOnly {
-			firstImport, err = isFirstImport(ctx, cfg)
-			if err != nil {
-				log.Printf("checking first import: %v", err)
+	if !cfg.NoSync && !archiveOnly {
+		needsResync, _, _, probeErr := db.ArchiveResyncState(ctx, cfg.DBPath)
+		if probeErr == nil && !needsResync {
+			var fiErr error
+			firstImport, fiErr = isFirstImport(ctx, cfg)
+			if fiErr != nil {
+				log.Printf("checking first import: %v", fiErr)
 			}
 			if firstImport {
 				skipInitialSync = true
 			}
 		}
-		if skipInitialSync {
+		if probeErr == nil && skipInitialSync {
 			skipInitialSync = !needsResync
-		}
-		workerAfterListen = !skipInitialSync && !cfg.NoSync && !archiveOnly && err == nil && !schemaRepair && !fullRebuild
-	}
-	if !startupRebuild && !skipInitialSync && !cfg.NoSync && !testing.Testing() && !workerAfterListen {
-		startupProgress.SetPhase("opening database")
-		result, syncErr := runStartupSyncViaWorker(ctx, cfg, startupProgress)
-		workerStartupResult, workerSyncDone = startupWorkerOutcome(result, syncErr)
-		switch {
-		case syncErr == nil:
-		case errors.Is(syncErr, errWorkerSpawn):
-			log.Printf(
-				"startup sync worker spawn failed: %v "+
-					"(falling back to in-process initial sync)", syncErr,
-			)
-		default:
-			// The worker ran but reported a non-authoritative terminal result.
-			// Do NOT re-run the archive-scale sync in process: carry the
-			// aborted result forward so the bounded gap reconciliation and
-			// RecordStartupReconciled still open watcher dispatch with the
-			// incomplete stats.
-			log.Print(formatStartupWorkerIncompleteMessage(syncErr, startupRebuild))
 		}
 	}
 
@@ -310,19 +279,20 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		}
 	}()
 
-	if archiveOnly && database.NeedsResync() && !startupRebuild {
-		// The engine disables every provider for an archive-only database and
-		// carries stored sessions forward without accessing receiving-host roots.
-		preserve := sync.NewEngine(ctx, database, sync.EngineConfig{Ephemeral: true, ArchiveContent: cfg.ArchiveContent})
-		stats, err := preserve.ResyncAllWithOptions(ctx, nil, sync.RebuildOptions{})
-		preserve.Close()
-		if err != nil {
-			fatal("preserving archive after parser upgrade: %v", err)
-		}
-		if !stats.ArchiveRebuilt {
-			fatal("preserving archive after parser upgrade: rebuild aborted")
+	// Route every required full rebuild — data version upgrades, archive-only
+	// preservation rebuilds, and schema repairs — through the non-blocking
+	// post-listen resync-build worker so HTTP binds and serves the repaired
+	// archive immediately while writes return HTTP 503.
+	startupRebuild := database.NeedsResync() && (!cfg.NoSync || archiveOnly)
+	if startupRebuild {
+		skipInitialSync = false
+	}
+	if !startupRebuild && !cfg.NoSync && !archiveOnly && skipInitialSync {
+		if pending, pendingErr := database.ScopedUpgradePending(ctx); pendingErr == nil && pending {
+			skipInitialSync = false
 		}
 	}
+	workerAfterListen := !startupRebuild && !skipInitialSync && !cfg.NoSync && !archiveOnly
 
 	if notice := noSyncRebuildNotice(cfg.NoSync, archiveOnly, database.NeedsResync()); notice != "" {
 		fmt.Println(notice)
@@ -353,10 +323,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 
 	broadcaster := server.NewBroadcaster(cfg.EventsCoalesceInterval)
 
-	vectorServe, err := newLiveVectorServing(ctx, cfg, database, idleTracker, opts.ReloadConfig)
-	if err != nil {
-		fatal("setting up vector index: %v", err)
-	}
+	vectorServe := newDeferredLiveVectorServing(ctx, cfg, database, idleTracker, opts.ReloadConfig)
 	defer func() {
 		if cerr := vectorServe.Close(); cerr != nil {
 			log.Printf("close vectors.db: %v", cerr)
@@ -378,7 +345,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		emitter = extractTeeEmitter{primary: emitter, scheduler: extractSched}
 	}
 
-	imageTextManager, err := setupImageText(ctx, cfg, database)
+	imageTextManager, clearImageTextPending, err := setupDaemonImageText(ctx, cfg, database)
 	if err != nil {
 		fatal("setting up image text: %v", err)
 	}
@@ -414,7 +381,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			FrictionEnabled:         cfg.Friction.Enabled,
 			Emitter:                 emitter,
 			DeferStartupMaintenance: deferStartupMaintenance(
-				skipInitialSync || startupRebuild, workerSyncDone || workerAfterListen,
+				skipInitialSync || startupRebuild, workerAfterListen,
 			),
 			OnStartupReconciled: func(stats sync.SyncStats, err error) {
 				onStartupReconciled(stats, err)
@@ -429,7 +396,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			// archive that has just enabled the setting.
 			frictionReviews.Notify()
 		}
-		ingestion = newDaemonIngestion(
+		ingestion = newDaemonIngestionDeferred(
 			ctx, cfg, engine, database, idleTracker, opts.ReloadConfig,
 		)
 		queueRebuildRetry = ingestion.QueueWatchRetry
@@ -457,70 +424,43 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			}
 		}
 
-		if !skipInitialSync && !startupRebuild {
-			if workerSyncDone || workerAfterListen {
-				// The worker already ran the full startup pass out of process.
-				// Close the worker-to-watcher event gap with a bounded streaming
-				// reconciliation over the currently available watch roots (warm:
-				// the worker persisted skip state into the archive, which the
-				// engine loaded at init), then acknowledge startup. Unavailable
-				// scopes are deferred to their probes rather than reconciled as
-				// empty. Without this the daemon's engine never runs an
-				// in-process sync, so OnStartupReconciled would never fire and
-				// the watcher would stay in collecting mode forever.
-				//
-				// The reconciliation runs after the HTTP server is listening
-				// and the startup banner is printed: it can take a while on a
-				// large archive, and the archive the worker just synced is
-				// fully servable. The watcher keeps collecting events and
-				// startup maintenance keeps waiting until
-				// RecordStartupReconciled fires.
-				completeWorkerStartup = func() {
-					if workerAfterListen {
-						done, ok := idleTracker.BeginWork()
-						if !ok {
-							return
-						}
-						defer done()
-						result, err := runWorkerWritePass(ctx, ctx, cfg, engine, database, writeLock, "startup", nil)
-						if workerNeverRan(err) {
-							_, _, err = engine.RunStartupSyncFallback(ctx, nil)
-							if err != nil && ctx.Err() == nil {
-								log.Printf("startup sync fallback: %v", err)
-							}
-							return
-						}
-						workerStartupResult, _ = startupWorkerOutcome(result, err)
-						if err != nil {
-							log.Print(formatStartupWorkerIncompleteMessage(err, database.NeedsResync()))
-							if emitter != nil {
-								// A failed worker may have committed before losing its result.
-								emitter.Emit("sync")
-							}
-						}
+		if workerAfterListen {
+			// Run the full startup pass out of process after the HTTP server
+			// is listening and ready, then close the worker-to-watcher event
+			// gap with a bounded streaming reconciliation and open watcher
+			// dispatch. If the worker cannot be spawned, fall back in process
+			// after HTTP readiness rather than blocking startup.
+			completeWorkerStartup = func() {
+				done, ok := idleTracker.BeginWork()
+				if !ok {
+					return
+				}
+				defer done()
+				result, err := runWorkerWritePass(ctx, ctx, cfg, engine, database, writeLock, "startup", nil)
+				if workerNeverRan(err) {
+					_, _, err = engine.RunStartupSyncFallback(ctx, nil)
+					if err != nil && ctx.Err() == nil {
+						log.Printf("startup sync fallback: %v", err)
 					}
-					completeWorkerStartupReconciliation(
-						ctx,
-						reconcileRootPaths(ingestion.Config()),
-						statsFromWorkerResult(workerStartupResult),
-						engine.RetainSubagentLinkRetry,
-						engine.ReconcileWatchRoots,
-						ingestion.QueueWatchRetry,
-						engine.RecordStartupReconciled,
-					)
+					return
 				}
-			} else if database.NeedsResync() {
-				startupProgress.SetPhase("full resync")
-				signalsCovered, _ := runInitialResync(ctx, engine, startupProgress)
-				if ctx.Err() == nil {
-					finishInitialResync(ctx, database, signalsCovered)
+				workerStartupResult, _ := startupWorkerOutcome(result, err)
+				if err != nil {
+					log.Print(formatStartupWorkerIncompleteMessage(err, database.NeedsResync()))
+					if emitter != nil {
+						// A failed worker may have committed before losing its result.
+						emitter.Emit("sync")
+					}
 				}
-			} else {
-				startupProgress.SetPhase("initial sync")
-				runInitialSync(ctx, engine, startupProgress)
-			}
-			if ctx.Err() != nil {
-				return nil
+				completeWorkerStartupReconciliation(
+					ctx,
+					reconcileRootPaths(ingestion.Config()),
+					statsFromWorkerResult(workerStartupResult),
+					engine.RetainSubagentLinkRetry,
+					engine.ReconcileWatchRoots,
+					ingestion.QueueWatchRetry,
+					engine.RecordStartupReconciled,
+				)
 			}
 		}
 		if database.NeedsResync() && !startupRebuild {
@@ -856,6 +796,10 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		idleTracker.Touch()
 		go idleTracker.Run(ctx)
 	}
+	vectorServe.Start()
+	if ingestion != nil {
+		ingestion.StartWatchers()
+	}
 	startDaemonUsageCacheBackfill(ctx, database, idleTracker)
 	repairDone := make(chan struct{})
 	go func() {
@@ -870,12 +814,26 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		}
 	}()
 	defer func() { requestRestart(nil); <-repairDone }()
+	maintenanceDone := make(chan struct{})
+	go func() {
+		defer close(maintenanceDone)
+		runDeferredArchiveTask(ctx, idleTracker, "archive maintenance", database.RunDeferredMaintenance)
+	}()
+	defer func() { requestRestart(nil); <-maintenanceDone }()
 	prLinksDone := make(chan struct{})
 	go func() {
 		defer close(prLinksDone)
 		runDeferredArchiveTask(ctx, idleTracker, "pull request link backfill", database.BackfillPRLinks)
 	}()
 	defer func() { requestRestart(nil); <-prLinksDone }()
+	if clearImageTextPending {
+		imageTextClearDone := make(chan struct{})
+		go func() {
+			defer close(imageTextClearDone)
+			runDeferredArchiveTask(ctx, idleTracker, "image text cleanup", database.ClearImageText)
+		}()
+		defer func() { requestRestart(nil); <-imageTextClearDone }()
+	}
 	if engine != nil && !cfg.NoSync && skipInitialSync {
 		fallbackCtx, cancelFallback := context.WithCancel(ctx)
 		fallbackDone := make(chan struct{})
@@ -929,12 +887,16 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		defer extractSched.Stop()
 	}
 
-	// Run the deferred worker-startup gap reconciliation now that the URL
-	// banner is out and every background service is started. It holds the
-	// engine's sync mutex, not this goroutine's defers, so a SIGTERM during
-	// a long reconciliation still unwinds through waitForServerRuntime.
+	// Run the deferred worker startup sync and gap reconciliation in the
+	// background now that the URL banner is out and every background service
+	// is started, joining it on shutdown.
 	if completeWorkerStartup != nil {
-		completeWorkerStartup()
+		workerStartupDone := make(chan struct{})
+		go func() {
+			defer close(workerStartupDone)
+			completeWorkerStartup()
+		}()
+		defer func() { requestRestart(nil); <-workerStartupDone }()
 	}
 
 	err = waitForServerRuntime(ctx, srv, rt)

@@ -352,14 +352,14 @@ func TestServeCommandMountsWritableServerAtBasePath(t *testing.T) {
 }
 
 func TestServeSkipInitialSyncStillReparsesStaleArchive(t *testing.T) {
-	for _, kind := range []string{"data version", "archive only", "schema repair"} {
+	for _, kind := range []string{"data version", "archive only", "schema repair", "archive only schema repair"} {
 		t.Run(kind, func(t *testing.T) {
 			cfg := testConfigWithClaudeFixture(t)
 			cfg.Host = "127.0.0.1"
 			database, err := db.Open(t.Context(), cfg.DBPath)
 			require.NoError(t, err)
 			dbtest.SeedSessionWithMessages(t, database, "retained", "project", []db.Message{dbtest.UserMsg("retained", 0, "retained transcript")})
-			if kind == "archive only" {
+			if kind == "archive only" || kind == "archive only schema repair" {
 				require.NoError(t, database.EnableArchiveOnly(t.Context()))
 			}
 			require.NoError(t, database.Close())
@@ -562,7 +562,7 @@ func TestServeStaleArchiveHelperProcess(t *testing.T) {
 	release, launched, rebuilt := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	needsResync, _, _, err := db.ArchiveResyncState(t.Context(), cfg.DBPath)
 	require.NoError(t, err)
-	backgroundRebuild := kind == "data version" || kind == "archive only" || kind == "" && needsResync
+	backgroundRebuild := kind == "data version" || kind == "archive only" || kind == "schema repair" || kind == "archive only schema repair" || kind == "" && needsResync
 	if backgroundRebuild {
 		stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
 			defer close(rebuilt)

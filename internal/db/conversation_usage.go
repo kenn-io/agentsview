@@ -91,11 +91,13 @@ func conversationUsageSchemaSQL() string {
 
 var conversationUsageSchema = conversationUsageSchemaSQL()
 
+const conversationUsageKeyBackfillPendingKey = "conversation_usage_key_backfill_pending"
+
 // ensureConversationUsageSchema adds per-message usage revisions. Existing
 // live rows take their current fingerprint once, so the first later usage
 // change is published rather than silently recorded. It also journals sessions
 // that predate the usage change journal, so a change stream replay sends them.
-func ensureConversationUsageSchema(ctx context.Context, tx *sql.Tx) error {
+func ensureConversationUsageSchema(ctx context.Context, tx *sql.Tx, deferBackfills bool) error {
 	var present bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('conversation_messages') WHERE name='usage_key')`).Scan(&present); err != nil {
 		return err
@@ -108,7 +110,11 @@ func ensureConversationUsageSchema(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	if !present {
-		if _, err := tx.ExecContext(ctx, `UPDATE conversation_messages SET usage_key=(SELECT `+conversationUsageKeyExpr("m")+`
+		if deferBackfills {
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO archive_metadata(key, value) VALUES (?, '1')`, conversationUsageKeyBackfillPendingKey); err != nil {
+				return err
+			}
+		} else if _, err := tx.ExecContext(ctx, `UPDATE conversation_messages SET usage_key=(SELECT `+conversationUsageKeyExpr("m")+`
 		 FROM messages m WHERE m.session_id=conversation_messages.session_id AND m.ordinal=conversation_messages.ordinal)
 		 WHERE removed=0`); err != nil {
 			return err
@@ -117,7 +123,27 @@ func ensureConversationUsageSchema(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, conversationUsageSchema); err != nil {
 		return err
 	}
+	if deferBackfills {
+		return nil
+	}
+	if err := drainPendingConversationUsageKeyBackfillTx(ctx, tx); err != nil {
+		return err
+	}
 	return backfillUsageSessionChangesTx(ctx, tx)
+}
+
+func drainPendingConversationUsageKeyBackfillTx(ctx context.Context, tx *sql.Tx) error {
+	var pending bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key=?)`, conversationUsageKeyBackfillPendingKey).Scan(&pending); err != nil || !pending {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE conversation_messages SET usage_key=(SELECT `+conversationUsageKeyExpr("m")+`
+	 FROM messages m WHERE m.session_id=conversation_messages.session_id AND m.ordinal=conversation_messages.ordinal)
+	 WHERE removed=0 AND usage_key IS NULL`); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM archive_metadata WHERE key=?`, conversationUsageKeyBackfillPendingKey)
+	return err
 }
 
 // backfillUsageSessionChangesTx journals each session the usage change journal

@@ -84,6 +84,10 @@ BEGIN
 END;`
 
 func ensureConversationSchemaLocked(ctx context.Context, w *writerHandle) error {
+	return ensureConversationSchemaOptionsLocked(ctx, w, false)
+}
+
+func ensureConversationSchemaOptionsLocked(ctx context.Context, w *writerHandle, deferBackfills bool) error {
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -92,14 +96,41 @@ func ensureConversationSchemaLocked(ctx context.Context, w *writerHandle) error 
 	if _, err := tx.ExecContext(ctx, conversationSchemaSQL); err != nil {
 		return fmt.Errorf("creating conversation export state: %w", err)
 	}
-	if err := ensureConversationVisibleSchema(ctx, tx); err != nil {
+	if err := ensureConversationVisibleSchema(ctx, tx, deferBackfills); err != nil {
 		return err
 	}
-	if err := ensureConversationUsageSchema(ctx, tx); err != nil {
+	if err := ensureConversationUsageSchema(ctx, tx, deferBackfills); err != nil {
 		return err
 	}
-	if err := ensureConversationToolSchema(ctx, tx); err != nil {
+	if err := ensureConversationToolSchema(ctx, tx, deferBackfills); err != nil {
 		return err
+	}
+	return tx.Commit()
+}
+
+func runDeferredConversationBackfillsLocked(ctx context.Context, w *writerHandle) error {
+	tx, err := w.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := drainPendingConversationVisibleBackfillTx(ctx, tx); err != nil {
+		return err
+	}
+	if err := drainPendingConversationUsageKeyBackfillTx(ctx, tx); err != nil {
+		return err
+	}
+	if err := backfillUsageSessionChangesTx(ctx, tx); err != nil {
+		return err
+	}
+	active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx})
+	if err != nil {
+		return err
+	}
+	if active {
+		if err := journalConversationToolSessionsTx(ctx, tx); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

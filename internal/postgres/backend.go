@@ -203,10 +203,13 @@ func prepareServeStore(ctx context.Context, store *Store, schema string) error {
 	if err != nil {
 		return err
 	}
-	if err := EnsureSchema(ctx, pool, schema); err != nil {
+	base, err := EnsureServeBaseSchema(ctx, pool, schema)
+	if err != nil {
 		if !IsReadOnlyError(err) {
 			return fmt.Errorf("schema migration failed: %w", err)
 		}
+	} else {
+		store.scheduleServeMaintenance(schema, base)
 	}
 	if err := checkSchemaUsage(ctx, pool, schema); err != nil {
 		if errors.Is(err, errNoSchemaUsage) {

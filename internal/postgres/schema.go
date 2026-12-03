@@ -1392,58 +1392,11 @@ func createMissingPreparationIndexesPG(ctx context.Context, pg *sql.DB) error {
 // createPartialIndexesPG creates partial indexes on the PG schema.
 // Idempotent via IF NOT EXISTS.
 func createPartialIndexesPG(ctx context.Context, db pgSessionExecer) error {
-	indexes := []string{
-		`CREATE INDEX IF NOT EXISTS idx_sessions_raw_group ON sessions(raw_group_id) WHERE raw_group_id <> ''`,
-		// Match SQLite's bounded Activity terminal-event lookup, including
-		// completions that outlive a session's ended_at metadata.
-		`CREATE INDEX IF NOT EXISTS idx_tool_result_events_terminal
-		 ON tool_result_events(session_id, timestamp)
-		 WHERE source = 'tool_execution'
-		   AND status IN ('completed', 'errored')
-		   AND timestamp IS NOT NULL`,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_cwd
-		 ON sessions(cwd) WHERE cwd != ''`,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_project_git_branch
-		 ON sessions(project, git_branch) WHERE git_branch != ''`,
-		`CREATE INDEX IF NOT EXISTS idx_messages_compact_boundary
-		 ON messages(session_id, ordinal) WHERE is_compact_boundary = TRUE`,
-		`CREATE INDEX IF NOT EXISTS idx_messages_sidechain
-		 ON messages(session_id) WHERE is_sidechain = TRUE`,
-		`CREATE INDEX IF NOT EXISTS idx_messages_source_uuid
-		 ON messages(source_uuid) WHERE source_uuid != ''`,
-		`CREATE INDEX IF NOT EXISTS idx_messages_usage_covering
-		 ON messages(timestamp, session_id, ordinal, model,
-		             claude_message_id, claude_request_id)
-		 WHERE token_usage != ''
-		   AND model != ''
-		   AND model != '<synthetic>'`,
-		// idx_messages_usage_counters_missing finds the rows
-		// backfillMessageUsageCountersPG fills. Push writes the counters,
-		// so the index stays empty unless an older binary pushes.
-		`CREATE INDEX IF NOT EXISTS idx_messages_usage_counters_missing
-		 ON messages(session_id, ordinal)
-		 WHERE usage_output_tokens IS NULL`,
-		`CREATE INDEX IF NOT EXISTS idx_messages_activity_timestamp
-		 ON messages(timestamp, session_id, ordinal)
-		 WHERE timestamp IS NOT NULL`,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_has_secret
-		 ON sessions(secret_leak_count) WHERE secret_leak_count > 0`,
-		// idx_sessions_labels backs the label filter's array containment,
-		// SQLite probes the session_labels primary key (session_id, label).
-		`CREATE INDEX IF NOT EXISTS idx_sessions_labels
-		 ON sessions USING GIN (labels)`,
-		// idx_tool_calls_file_path backs the cross-session Recent Edits feed.
-		// Created here, after the file_path column migration, mirroring the
-		// SQLite partial index so legacy schemas migrate cleanly.
-		`CREATE INDEX IF NOT EXISTS idx_tool_calls_file_path
-		 ON tool_calls(file_path) WHERE file_path IS NOT NULL`,
-		// idx_messages_session_role backs the dense-flow unit-range boundary
-		// fetch (user ordinals by session), mirroring the SQLite index.
-		`CREATE INDEX IF NOT EXISTS idx_messages_session_role
-		 ON messages(session_id, role)`,
-	}
-	for _, ddl := range indexes {
-		if _, err := db.ExecContext(ctx, ddl); err != nil {
+	for _, index := range partialIndexesPG {
+		if index.name == "idx_sessions_termination_status" {
+			continue
+		}
+		if _, err := db.ExecContext(ctx, index.ddl); err != nil {
 			return fmt.Errorf("creating PG index: %w", err)
 		}
 	}
@@ -2030,7 +1983,7 @@ func loadExistingColumns(
 	return existing, nil
 }
 
-func ensureColumns(
+func ensureColumnsDDLOnly(
 	ctx context.Context, db pgProjectIdentityExecer,
 	existing map[string]map[string]bool,
 	migrations []columnMigration,
@@ -2090,6 +2043,18 @@ func ensureColumns(
 			existing[adds.table][migration.column] = true
 			added = append(added, migration.column)
 		}
+	}
+	return added, nil
+}
+
+func ensureColumns(
+	ctx context.Context, db pgProjectIdentityExecer,
+	existing map[string]map[string]bool,
+	migrations []columnMigration,
+) ([]string, error) {
+	added, err := ensureColumnsDDLOnly(ctx, db, existing, migrations)
+	if err != nil {
+		return nil, err
 	}
 	if existing["excluded_sessions"]["include_codex_pages"] {
 		// Thread scope compares the source deletion baseline, including on

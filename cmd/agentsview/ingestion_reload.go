@@ -61,12 +61,14 @@ type daemonIngestion struct {
 	// applyMu serializes applications of saved settings.
 	applyMu sync.Mutex
 	// mu guards the fields below.
-	mu           sync.Mutex
-	watchers     *ingestionWatchers
-	dispatchOpen bool
-	live         *liveActivity
-	stopped      bool
-	applying     sync.WaitGroup
+	mu              sync.Mutex
+	watchers        *ingestionWatchers
+	watchersStarted bool
+	pendingRetries  []agentsync.WatchBatch
+	dispatchOpen    bool
+	live            *liveActivity
+	stopped         bool
+	applying        sync.WaitGroup
 	// paused holds watcher dispatch and polling after client inactivity. The
 	// watcher stays attached and keeps collecting changed paths.
 	paused bool
@@ -116,6 +118,23 @@ func newDaemonIngestion(
 	idleTracker *server.IdleTracker,
 	load func() (config.Config, error),
 ) *daemonIngestion {
+	d := newDaemonIngestionDeferred(ctx, cfg, engine, database, idleTracker, load)
+	d.watchersStarted = true
+	d.watchers = d.startWatchers(cfg)
+	return d
+}
+
+// newDaemonIngestionDeferred constructs daemonIngestion without running the
+// recursive filesystem watch walk before HTTP listen. Call StartWatchers after
+// the HTTP server is ready.
+func newDaemonIngestionDeferred(
+	ctx context.Context,
+	cfg config.Config,
+	engine *agentsync.Engine,
+	database *db.DB,
+	idleTracker *server.IdleTracker,
+	load func() (config.Config, error),
+) *daemonIngestion {
 	d := &daemonIngestion{
 		ctx:         ctx,
 		engine:      engine,
@@ -125,8 +144,38 @@ func newDaemonIngestion(
 		readHold:    readLiveHold,
 	}
 	d.cfg.Store(&cfg)
-	d.watchers = d.startWatchers(cfg)
 	return d
+}
+
+// StartWatchers registers filesystem watchers and unwatched-root polling in the
+// background so recursive directory walks never delay HTTP readiness.
+func (d *daemonIngestion) StartWatchers() {
+	d.mu.Lock()
+	if d.stopped || d.watchersStarted {
+		d.mu.Unlock()
+		return
+	}
+	d.watchersStarted = true
+	d.mu.Unlock()
+	d.applying.Go(func() {
+		d.applyMu.Lock()
+		defer d.applyMu.Unlock()
+		d.mu.Lock()
+		if d.stopped || d.watchers != nil {
+			d.mu.Unlock()
+			return
+		}
+		d.mu.Unlock()
+		watchers := d.startWatchers(d.Config())
+		d.mu.Lock()
+		if d.stopped || d.watchers != nil {
+			d.mu.Unlock()
+			watchers.stop()
+			return
+		}
+		d.installWatchersLocked(watchers, false)
+		d.mu.Unlock()
+	})
 }
 
 // SyncIntervalOverride returns the override that can shorten the minimum
@@ -147,7 +196,7 @@ func (d *daemonIngestion) OpenWatcherDispatch() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.dispatchOpen = true
-	if !d.paused {
+	if !d.paused && d.watchers != nil {
 		d.watchers.openDispatch()
 	}
 }
@@ -156,6 +205,13 @@ func (d *daemonIngestion) OpenWatcherDispatch() {
 func (d *daemonIngestion) QueueWatchRetry(batch agentsync.WatchBatch) {
 	d.mu.Lock()
 	watchers := d.watchers
+	if watchers == nil {
+		if !d.stopped {
+			d.pendingRetries = append(d.pendingRetries, batch)
+		}
+		d.mu.Unlock()
+		return
+	}
 	d.mu.Unlock()
 	watchers.queueRetry(batch)
 }
@@ -175,6 +231,9 @@ func (d *daemonIngestion) FlushPending(ctx context.Context) error {
 	d.mu.Unlock()
 	if stopped {
 		return errIngestionStopped
+	}
+	if watchers == nil {
+		return nil
 	}
 	return watchers.flushPending(ctx)
 }
@@ -255,7 +314,9 @@ func (d *daemonIngestion) Suspend() {
 		return
 	}
 	d.paused, d.pending = true, true
-	d.watchers.pauseDispatch()
+	if d.watchers != nil {
+		d.watchers.pauseDispatch()
+	}
 }
 
 // EnsureFresh brings the archive up to date for a reader. It ends an idle
@@ -364,7 +425,7 @@ func (d *daemonIngestion) releaseReadHoldLocked() {
 // closed until startup has opened it.
 func (d *daemonIngestion) endPauseLocked() {
 	d.paused = false
-	if d.dispatchOpen {
+	if d.dispatchOpen && d.watchers != nil {
 		d.watchers.openDispatch()
 	}
 }
@@ -432,9 +493,9 @@ func (d *daemonIngestion) catchUp(ctx context.Context, fullPassRan, retryNow boo
 
 	var err error
 	switch {
-	case open && retryNow:
+	case open && retryNow && watchers != nil:
 		err = watchers.flushRetry(ctx)
-	case open:
+	case open && watchers != nil:
 		err = watchers.flushPending(ctx)
 	case owed && !d.engine.StartupReconciled():
 		// The startup pass has not run, so no watcher batch may be delivered
@@ -449,7 +510,9 @@ func (d *daemonIngestion) catchUp(ctx context.Context, fullPassRan, retryNow boo
 		live.pollNow(ctx)
 	}
 	if owed && !fullPassRan {
-		watchers.poller.requestPoll()
+		if watchers != nil {
+			watchers.poller.requestPoll()
+		}
 		switch {
 		case missedScheduled && scheduled != nil:
 			scheduled(ctx)
@@ -465,7 +528,7 @@ func (d *daemonIngestion) catchUp(ctx context.Context, fullPassRan, retryNow boo
 	d.pending = false
 	d.lastCatchup = time.Now()
 	// A reload may have installed a new watcher generation meanwhile.
-	if d.dispatchOpen && !d.paused {
+	if d.dispatchOpen && !d.paused && d.watchers != nil {
 		d.watchers.openDispatch()
 	}
 	d.mu.Unlock()
@@ -659,6 +722,12 @@ func addedSourceRoots(prev, next config.Config) []string {
 // startup has opened it, so a replacement never delivers batches early.
 func (d *daemonIngestion) installWatchersLocked(watchers *ingestionWatchers, live bool) {
 	d.watchers = watchers
+	if len(d.pendingRetries) > 0 {
+		for _, batch := range d.pendingRetries {
+			watchers.queueRetry(batch)
+		}
+		d.pendingRetries = nil
+	}
 	if d.dispatchOpen && !d.paused {
 		watchers.openDispatch()
 	}

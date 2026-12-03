@@ -127,11 +127,32 @@ func markImageTextSessionsModifiedTx(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
+// HasImageTextData reports whether any image-text cache, occurrence, or
+// backfill marker rows are stored. Uses a read connection so disabled-feature
+// startup checks stay lock-free.
+func (db *DB) HasImageTextData(ctx context.Context) (bool, error) {
+	var has bool
+	err := db.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM image_text_cache)
+		OR EXISTS(SELECT 1 FROM image_text_occurrences)
+		OR EXISTS(SELECT 1 FROM stats WHERE key=?)`, imageTextBackfillKey).Scan(&has)
+	return has, err
+}
+
 // ClearImageText removes the active index and published matches. Cached text
 // is removed when image text is disabled.
 func (db *DB) ClearImageText(ctx context.Context) error {
+	has, err := db.HasImageTextData(ctx)
+	if err != nil {
+		return err
+	}
+	if !has {
+		return nil
+	}
 	db.mu.Lock()
 	defer db.mu.Unlock()
+	if db.writerClosed.Load() {
+		return ErrWriterClosed
+	}
 	tx, err := db.getWriter().BeginTx(ctx, nil)
 	if err != nil {
 		return err

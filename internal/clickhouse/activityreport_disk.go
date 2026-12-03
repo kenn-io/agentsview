@@ -28,12 +28,80 @@ func (s *Store) openActivityReportDisk(t Target) error {
 	return s.usageDisk.Open("clickhouse-usage", id, 128<<20, 256<<20)
 }
 
-// StartBackground prepares usage before serving and starts report cleanup.
+func (s *Store) scheduleServeMaintenance() {
+	s.bgMu.Lock()
+	s.serveMaintenanceNeeded = true
+	s.serveMaintenancePending.Store(true)
+	s.bgMu.Unlock()
+}
+
+// ServeMaintenancePending reports whether deferred ClickHouse schema
+// maintenance queued at startup is still pending or running.
+func (s *Store) ServeMaintenancePending() bool {
+	return s.serveMaintenancePending.Load()
+}
+
+// StartBackground runs deferred ClickHouse schema maintenance, usage state
+// warm-up, and report cleanup asynchronously so HTTP bind and readiness never
+// block on ClickHouse table scans or mutations.
 func (s *Store) StartBackground(ctx context.Context) {
-	if _, err := s.preparedUsageState(ctx); err != nil {
-		log.Printf("clickhouse: preparing usage state at startup: %v", err)
+	s.bgMu.Lock()
+	if s.bgClosed || s.bgStarted {
+		s.bgMu.Unlock()
+		return
 	}
+	s.bgStarted = true
+	runMaintenance := s.serveMaintenanceNeeded
+	maintFn := s.backgroundMaintenanceFn
+	if maintFn == nil {
+		maintFn = RunServeMaintenanceOn
+	}
+	warmFn := s.backgroundWarmFn
+	if warmFn == nil {
+		warmFn = func(ctx context.Context) error {
+			_, err := s.preparedUsageState(ctx)
+			return err
+		}
+	}
+	bgCtx, cancel := context.WithCancel(ctx)
+	s.bgCancel = cancel
+	s.bgWG.Add(1)
+	s.bgMu.Unlock()
+
+	go func() {
+		defer s.bgWG.Done()
+		defer cancel()
+		if runMaintenance {
+			if err := maintFn(bgCtx, s.conn); err != nil && bgCtx.Err() == nil {
+				if !IsPermissionError(err) {
+					log.Printf("clickhouse serve: background schema maintenance failed: %v", err)
+				}
+			}
+			s.serveMaintenancePending.Store(false)
+		}
+		if bgCtx.Err() != nil {
+			return
+		}
+		if err := warmFn(bgCtx); err != nil && bgCtx.Err() == nil {
+			log.Printf("clickhouse: preparing usage state in background: %v", err)
+		}
+	}()
 	s.reports.StartSweep(ctx, s.usageDisk.Sweep)
 }
 
-func (s *Store) stopBackground() { s.reports.Close() }
+// WaitBackground blocks until the background startup goroutine completes.
+func (s *Store) WaitBackground() {
+	s.bgWG.Wait()
+}
+
+func (s *Store) stopBackground() {
+	s.bgMu.Lock()
+	s.bgClosed = true
+	cancel := s.bgCancel
+	s.bgMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	s.bgWG.Wait()
+	s.reports.Close()
+}

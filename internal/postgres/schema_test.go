@@ -34,21 +34,23 @@ type schemaProbeQueryError struct {
 }
 
 type schemaProbeState struct {
-	mu                  sync.Mutex
-	informationQueries  int
-	execs               []string
-	queries             []string
-	execArgs            [][]driver.NamedValue
-	alterTableExecs     []string
-	currentSchema       string
-	existingColumnNames map[string][]string
-	existingTables      map[string]bool
-	existingIndexes     map[string]bool
-	syncMetadataKeys    map[string]bool
-	maxDataVersion      int
-	maxDataVersionErr   error
-	execErrors          []schemaProbeQueryError
-	queryErrors         []schemaProbeQueryError
+	mu                     sync.Mutex
+	informationQueries     int
+	execs                  []string
+	queries                []string
+	execArgs               [][]driver.NamedValue
+	alterTableExecs        []string
+	currentSchema          string
+	serverVersion          string
+	existingColumnNames    map[string][]string
+	existingTables         map[string]bool
+	existingIndexes        map[string]bool
+	syncMetadataKeys       map[string]bool
+	hasLegacySourceMissing bool
+	maxDataVersion         int
+	maxDataVersionErr      error
+	execErrors             []schemaProbeQueryError
+	queryErrors            []schemaProbeQueryError
 }
 
 var (
@@ -170,7 +172,22 @@ func (c *schemaProbeConn) QueryContext(
 	}
 	switch {
 	case strings.Contains(normalized, "select version()"):
-		return &schemaProbeRows{columns: []string{"version"}, values: [][]driver.Value{{"PostgreSQL 18"}}}, nil
+		ver := c.state.serverVersion
+		if ver == "" {
+			ver = "PostgreSQL 18"
+		}
+		return &schemaProbeRows{columns: []string{"version"}, values: [][]driver.Value{{ver}}}, nil
+	case strings.Contains(normalized, "pg_try_advisory_lock") || strings.Contains(normalized, "pg_advisory_unlock"):
+		return &schemaProbeRows{columns: []string{"ok"}, values: [][]driver.Value{{true}}}, nil
+	case strings.Contains(normalized, "from pg_extension") && strings.Contains(normalized, "pg_trgm"):
+		return &schemaProbeRows{columns: []string{"nspname"}, values: [][]driver.Value{{"public"}}}, nil
+	case strings.Contains(normalized, "from pg_index i"):
+		return &schemaProbeRows{columns: []string{"indisvalid"}}, nil
+	case strings.Contains(normalized, "deletion_cause = 'source_missing'"):
+		return &schemaProbeRows{
+			columns: []string{"exists"},
+			values:  [][]driver.Value{{c.state.hasLegacySourceMissing}},
+		}, nil
 	case strings.Contains(normalized, "information_schema.tables"):
 		name := ""
 		if len(args) > 0 {

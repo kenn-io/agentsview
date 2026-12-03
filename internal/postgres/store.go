@@ -133,6 +133,7 @@ func (s *Store) DB() *sql.DB {
 // Close closes the underlying database connection.
 func (s *Store) Close() error {
 	if pool := s.DB(); pool != nil {
+		s.stopServeMaintenance()
 		queue := &s.runtimeState().frustrationSaves
 		queue.mu.Lock()
 		queue.closed = true

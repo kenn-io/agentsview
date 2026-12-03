@@ -127,6 +127,19 @@ type Store struct {
 	activityChecks         kept.Memo[string]
 	activityUsageQueries   atomic.Int64
 	activitySessionQueries atomic.Int64
+
+	bgMu                    sync.Mutex
+	bgStarted               bool
+	bgClosed                bool
+	bgCancel                context.CancelFunc
+	bgWG                    sync.WaitGroup
+	serveMaintenanceNeeded  bool
+	serveMaintenancePending atomic.Bool
+	// backgroundWarmFn overrides preparedUsageState in tests so startup
+	// non-blocking behavior can be verified without a live ClickHouse server.
+	backgroundWarmFn func(context.Context) error
+	// backgroundMaintenanceFn overrides RunServeMaintenanceOn in tests.
+	backgroundMaintenanceFn func(context.Context, *sql.DB) error
 }
 
 // NewStore connects to the mirror named by t and refuses schemas or data

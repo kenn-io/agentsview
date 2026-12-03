@@ -134,22 +134,28 @@ func (Backend) OpenStore(
 	return store, nil
 }
 
-// OpenServeStore creates the mirror schema when the role may, then connects
-// with the schema and data-version checks NewStore performs.
+// OpenServeStore creates the minimal mirror base schema when the role may,
+// connects with the schema and data-version checks NewStore performs, and
+// schedules heavy schema maintenance for StartBackground after HTTP readiness.
 func (Backend) OpenServeStore(
 	ctx context.Context, t storage.ReplicaTarget,
 ) (storage.ReplicaStore, error) {
 	if err := CheckTransportSecurity(t.URL, t.AllowInsecure); err != nil {
 		return nil, err
 	}
-	if err := EnsureSchema(ctx, target(t)); err != nil {
+	writableSchema := true
+	if err := EnsureServeBaseSchema(ctx, target(t)); err != nil {
 		if !IsPermissionError(err) {
 			return nil, fmt.Errorf("schema migration failed: %w", err)
 		}
+		writableSchema = false
 	}
 	store, err := NewStore(ctx, target(t))
 	if err != nil {
 		return nil, err
+	}
+	if writableSchema {
+		store.scheduleServeMaintenance()
 	}
 	// The kept reports only save work; without them every report is built
 	// on request, so serve starts anyway.

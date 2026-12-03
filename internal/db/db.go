@@ -1049,6 +1049,10 @@ type DB struct {
 	messageFTSRepairPending    atomic.Bool
 	searchIndexRepairPending   atomic.Bool
 	toolSubstringRepairPending atomic.Bool
+	recallFTSRepairPending     atomic.Bool
+	deferredMaintenancePending atomic.Bool
+	deferredRepositoryProjects atomic.Bool
+	deferredMaintenanceDetail  atomic.Pointer[string]
 	deferToolIndex             bool
 	searchRepairQueued         chan struct{}
 	prLinksBackfillPending     atomic.Bool
@@ -1627,12 +1631,20 @@ func OpenWithProgress(
 	return open(ctx, path, openOptions{backgroundMaintenance: true}, policy, progress, opts...)
 }
 
-// OpenDaemonWithProgress defers search index repair and pull request link
-// backfill until the daemon listens.
+// OpenDaemonWithProgress defers search index repair, pull request link
+// backfill, and archive-scale index/backfill maintenance until the daemon
+// listens.
 func OpenDaemonWithProgress(
 	ctx context.Context, path string, policy config.ArchiveContent, progress OpenProgressFunc, opts ...OpenOption,
 ) (*DB, error) {
-	return open(ctx, path, openOptions{backgroundMaintenance: true, deferMessageFTSRepair: true, deferToolIndex: true, deferPRLinksBackfill: true}, policy, progress, opts...)
+	return open(ctx, path, openOptions{
+		backgroundMaintenance:        true,
+		deferMessageFTSRepair:        true,
+		deferToolIndex:               true,
+		deferPRLinksBackfill:         true,
+		deferMaintenance:             true,
+		deferRepositoryProjectRepair: true,
+	}, policy, progress, opts...)
 }
 
 // OpenIsolated opens an archive without starting long-running database
@@ -1755,6 +1767,7 @@ type openOptions struct {
 	deferMessageFTSRepair        bool
 	deferToolIndex               bool
 	deferPRLinksBackfill         bool
+	deferMaintenance             bool
 	configuredWorktreeRules      []worktree.Rule
 	adoptArchiveOwnership        func(context.Context, *DB) error
 }
@@ -1762,6 +1775,13 @@ type openOptions struct {
 // WithDeferredToolIndex leaves tool index building to a background owner.
 func WithDeferredToolIndex() OpenOption {
 	return func(options *openOptions) { options.deferToolIndex = true }
+}
+
+// WithEagerRepositoryProjectRepair runs repository project repair during open
+// even when using OpenDaemonWithProgress (used by background sync workers that
+// already run off the daemon's HTTP readiness path).
+func WithEagerRepositoryProjectRepair() OpenOption {
+	return func(options *openOptions) { options.deferRepositoryProjectRepair = false }
 }
 
 func open(
@@ -1815,7 +1835,7 @@ func open(
 	if err := ctx.Err(); err != nil {
 		return closeOnError(err)
 	}
-	if err := d.migrateColumns(ctx, progress, options.deferMessageFTSRepair); err != nil {
+	if err := d.migrateColumns(ctx, progress, options.deferMessageFTSRepair, options.deferMaintenance); err != nil {
 		return closeOnError(fmt.Errorf("migrating columns: %w", err))
 	}
 	progress.report("Finalizing database setup")
@@ -1855,8 +1875,13 @@ func open(
 	// Repairing without the config rules could rename the sessions they
 	// label, so wait for an open that knows the archive's local machine.
 	unboundRules := len(options.configuredWorktreeRules) > 0 && !d.ConfiguredWorktreeMappingsBound()
-	if !options.deferRepositoryProjectRepair && !unboundRules {
-		if err := d.migrateRepositoryProjects(ctx, progress); err != nil {
+	if !unboundRules {
+		if options.deferRepositoryProjectRepair {
+			if options.deferMaintenance {
+				d.deferredRepositoryProjects.Store(true)
+				d.deferredMaintenancePending.Store(true)
+			}
+		} else if err := d.migrateRepositoryProjects(ctx, progress); err != nil {
 			return closeOnError(fmt.Errorf("repairing repository project names: %w", err))
 		}
 	}
@@ -1871,7 +1896,7 @@ func open(
 		if err := ctx.Err(); err != nil {
 			return closeOnError(err)
 		}
-		if err := d.setDataVersion(ctx); err != nil {
+		if err := d.setDataVersionWithOptions(ctx, options.deferPRLinksBackfill); err != nil {
 			return closeOnError(fmt.Errorf("setting data version: %w", err))
 		}
 		if err := d.preparePRLinksBackfill(ctx, progress, options.deferPRLinksBackfill); err != nil {
@@ -3800,8 +3825,11 @@ END;
 
 // migrateColumns adds columns introduced by this branch to databases created
 // by older releases, then runs the data repairs required by a normal writable
-// startup. Schema-only callers use applySchemaColumnMigrations directly.
-func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, deferMessageFTSRepair bool) error {
+// startup. When deferMaintenance is true on a populated archive, secondary
+// index builds, index widenings, statistics optimization, and O(N) backfills
+// are deferred to RunDeferredMaintenance so daemon HTTP startup stays O(1).
+// Schema-only callers use applySchemaColumnMigrations directly.
+func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, deferMessageFTSRepair, deferMaintenance bool) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	w := db.getWriter()
@@ -3830,7 +3858,15 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := applySchemaColumnMigrations(ctx, w, progress); err != nil {
 		return err
 	}
-	if err := addDialogueIsContent(ctx, w, progress); err != nil {
+	deferWork := false
+	if deferMaintenance {
+		populated, err := hasArchiveRowsLocked(ctx, w)
+		if err != nil {
+			return fmt.Errorf("checking archive rows for deferred maintenance: %w", err)
+		}
+		deferWork = populated
+	}
+	if err := addDialogueIsContent(ctx, w, progress, deferWork); err != nil {
 		return err
 	}
 	if err := addMessageUsageCounters(ctx, w, progress); err != nil {
@@ -3859,8 +3895,21 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := db.createPartialIndexesLocked(ctx, w); err != nil {
-		return err
+	if deferWork {
+		// Required by INDEXED BY and OpenReadOnly; secondary indexes and
+		// widenings run in RunDeferredMaintenance after HTTP readiness.
+		if _, err := w.Exec(ctx, `CREATE INDEX IF NOT EXISTS idx_messages_assistant_model
+			ON messages(session_id, ordinal) WHERE role = 'assistant' AND model != ''`); err != nil {
+			return fmt.Errorf("creating idx_messages_assistant_model: %w", err)
+		}
+		if err := ensureUsageIndexesLocked(ctx, w); err != nil {
+			return err
+		}
+		db.deferredMaintenancePending.Store(true)
+	} else {
+		if err := db.createPartialIndexesLocked(ctx, w); err != nil {
+			return err
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -3875,76 +3924,80 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	progress.report("Backfilling database metadata")
-	if err := db.backfillIsAutomatedLocked(ctx, w); err != nil {
-		return err
+	if !deferWork {
+		progress.report("Backfilling database metadata")
+		if err := db.backfillIsAutomatedLocked(ctx, w); err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := db.backfillToolCallFieldsLocked(ctx, w); err != nil {
+			return err
+		}
+		if err := db.backfillCommitLinksLocked(ctx, w); err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := scopeLegacyDevinSourceUUIDsLocked(ctx, w); err != nil {
+			return err
+		}
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := db.backfillToolCallFieldsLocked(ctx, w); err != nil {
-		return err
-	}
-	if err := db.backfillCommitLinksLocked(ctx, w); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := scopeLegacyDevinSourceUUIDsLocked(ctx, w); err != nil {
-		return err
-	}
-	if err := ensureConversationSchemaLocked(ctx, w); err != nil {
+	if err := ensureConversationSchemaOptionsLocked(ctx, w, deferWork); err != nil {
 		return err
 	}
 
-	if _, err := w.ExecContext(ctx,
-		`CREATE INDEX IF NOT EXISTS idx_tool_calls_file_path
-		 ON tool_calls(file_path)
-		 WHERE file_path IS NOT NULL`,
-	); err != nil {
-		return fmt.Errorf(
-			"creating idx_tool_calls_file_path: %w", err,
-		)
-	}
-	if _, err := w.Exec(ctx,
-		`CREATE INDEX IF NOT EXISTS idx_tool_calls_session_tool_use
-		 ON tool_calls(session_id, tool_use_id)
-		 WHERE tool_use_id IS NOT NULL`,
-	); err != nil {
-		return fmt.Errorf(
-			"creating idx_tool_calls_session_tool_use: %w", err,
-		)
-	}
+	if !deferWork {
+		if _, err := w.ExecContext(ctx,
+			`CREATE INDEX IF NOT EXISTS idx_tool_calls_file_path
+			 ON tool_calls(file_path)
+			 WHERE file_path IS NOT NULL`,
+		); err != nil {
+			return fmt.Errorf(
+				"creating idx_tool_calls_file_path: %w", err,
+			)
+		}
+		if _, err := w.Exec(ctx,
+			`CREATE INDEX IF NOT EXISTS idx_tool_calls_session_tool_use
+			 ON tool_calls(session_id, tool_use_id)
+			 WHERE tool_use_id IS NOT NULL`,
+		); err != nil {
+			return fmt.Errorf(
+				"creating idx_tool_calls_session_tool_use: %w", err,
+			)
+		}
 
-	if _, err := w.ExecContext(ctx,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_termination_status
-		 ON sessions(termination_status)`,
-	); err != nil {
-		return fmt.Errorf(
-			"creating idx_sessions_termination_status: %w", err,
-		)
-	}
-	// Lets watermarked extraction scans discover recently written sessions
-	// without walking the whole table. Created here rather than in
-	// schema.sql because local_modified_at is a migrated column that legacy
-	// archives gain just above.
-	if _, err := w.ExecContext(ctx,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_local_modified
-		 ON sessions(local_modified_at)`,
-	); err != nil {
-		return fmt.Errorf(
-			"creating idx_sessions_local_modified: %w", err,
-		)
-	}
-	if _, err := w.ExecContext(ctx,
-		`CREATE INDEX IF NOT EXISTS idx_insights_cache
-		 ON insights(cache_key, created_at DESC)
-		 WHERE cache_key != ''`,
-	); err != nil {
-		return fmt.Errorf(
-			"creating idx_insights_cache: %w", err,
-		)
+		if _, err := w.ExecContext(ctx,
+			`CREATE INDEX IF NOT EXISTS idx_sessions_termination_status
+			 ON sessions(termination_status)`,
+		); err != nil {
+			return fmt.Errorf(
+				"creating idx_sessions_termination_status: %w", err,
+			)
+		}
+		// Lets watermarked extraction scans discover recently written sessions
+		// without walking the whole table. Created here rather than in
+		// schema.sql because local_modified_at is a migrated column that legacy
+		// archives gain just above.
+		if _, err := w.ExecContext(ctx,
+			`CREATE INDEX IF NOT EXISTS idx_sessions_local_modified
+			 ON sessions(local_modified_at)`,
+		); err != nil {
+			return fmt.Errorf(
+				"creating idx_sessions_local_modified: %w", err,
+			)
+		}
+		if _, err := w.ExecContext(ctx,
+			`CREATE INDEX IF NOT EXISTS idx_insights_cache
+			 ON insights(cache_key, created_at DESC)
+			 WHERE cache_key != ''`,
+		); err != nil {
+			return fmt.Errorf(
+				"creating idx_insights_cache: %w", err,
+			)
+		}
 	}
 
 	if _, err := w.ExecContext(ctx, `
@@ -4087,8 +4140,10 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := db.scrubProjectIdentityGitRemoteCredentialsLocked(ctx, w); err != nil {
-		return err
+	if !deferWork {
+		if err := db.scrubProjectIdentityGitRemoteCredentialsLocked(ctx, w); err != nil {
+			return err
+		}
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -4100,11 +4155,14 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := db.ensureCursorUsageEventsSchemaLocked(ctx, w); err != nil {
+	if err := db.ensureCursorUsageEventsSchemaLocked(ctx, w, deferWork); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if deferWork {
+		return nil
 	}
 	if err := requeueInvalidArtifactPublicationsLocked(ctx, w); err != nil {
 		return err
@@ -4664,68 +4722,7 @@ func (db *DB) createPartialIndexesLocked(ctx context.Context, w *writerHandle) e
 	if err := ensureAnalyticsIndexLocked(ctx, w); err != nil {
 		return err
 	}
-	var sourceIndexColumns sql.NullString
-	if err := w.QueryRow(ctx, `
-		SELECT group_concat(name, ',')
-		FROM (
-			SELECT name
-			FROM pragma_index_info('idx_sessions_agent_file_path_active')
-			ORDER BY seqno
-		)`).Scan(&sourceIndexColumns); err != nil {
-		return fmt.Errorf("probing active session source index: %w", err)
-	}
-	var sourceIndexSQL sql.NullString
-	if err := w.QueryRow(ctx, `
-		SELECT sql FROM sqlite_master
-		WHERE type = 'index' AND name = 'idx_sessions_agent_file_path_active'
-	`).Scan(&sourceIndexSQL); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("reading active session source index: %w", err)
-	}
-	normalizedSourceIndexSQL := strings.ToLower(
-		strings.Join(strings.Fields(sourceIndexSQL.String), " "),
-	)
-	if sourceIndexColumns.String != "agent,file_path,id" ||
-		!strings.Contains(normalizedSourceIndexSQL,
-			"where file_path is not null and deleted_at is null") {
-		if _, err := w.Exec(ctx,
-			`DROP INDEX IF EXISTS idx_sessions_agent_file_path_active`,
-		); err != nil {
-			return fmt.Errorf("dropping legacy active session source index: %w", err)
-		}
-	}
-	if _, err := w.Exec(ctx, `
-		CREATE INDEX IF NOT EXISTS idx_sessions_agent_file_path_active
-		ON sessions(agent, file_path, id)
-		WHERE file_path IS NOT NULL AND deleted_at IS NULL`); err != nil {
-		return fmt.Errorf("creating active session source index: %w", err)
-	}
-	if _, err := w.Exec(ctx,
-		`DROP INDEX IF EXISTS idx_artifact_checkpoint_stage_pending`,
-	); err != nil {
-		return fmt.Errorf("dropping superseded artifact stage index: %w", err)
-	}
-	// Superseded by idx_recall_extract_progress_retry (schema.sql), whose
-	// trailing updated_at column serves the same prefix.
-	if _, err := w.Exec(ctx,
-		`DROP INDEX IF EXISTS idx_recall_extract_progress_state`,
-	); err != nil {
-		return fmt.Errorf("dropping legacy extract progress index: %w", err)
-	}
-	// Rebuild the insight lookup index so it covers date_to (added for
-	// range-aware lookups). DROP/CREATE only touches the index, never the
-	// insights rows, so this is non-destructive.
-	if _, err := w.Exec(ctx,
-		`DROP INDEX IF EXISTS idx_insights_lookup`,
-	); err != nil {
-		return fmt.Errorf("recreating idx_insights_lookup: %w", err)
-	}
-	if _, err := w.Exec(ctx,
-		`CREATE INDEX IF NOT EXISTS idx_insights_lookup
-		 ON insights(type, date_from, date_to, project)`,
-	); err != nil {
-		return fmt.Errorf("recreating idx_insights_lookup: %w", err)
-	}
-	return nil
+	return ensureActiveSessionSourceAndInsightIndexesLocked(ctx, w)
 }
 
 var messageSessionRoleIndexColumns = []string{
@@ -4854,13 +4851,23 @@ func ensureIndexColumnsLocked(ctx context.Context,
 				name,
 			)
 		}
-		if _, err := w.Exec(ctx,
+		// Run DROP and CREATE in one transaction so concurrent WAL readers
+		// using INDEXED BY never observe a window where the index is absent.
+		tx, err := w.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("starting index %s rebuild: %w", name, err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.ExecContext(ctx,
 			`DROP INDEX IF EXISTS `+name,
 		); err != nil {
 			return fmt.Errorf("dropping stale index %s: %w", name, err)
 		}
-		if _, err := w.Exec(ctx, ddl); err != nil {
+		if _, err := tx.ExecContext(ctx, ddl); err != nil {
 			return fmt.Errorf("creating index %s: %w", name, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("committing index %s rebuild: %w", name, err)
 		}
 	}
 	return nil
@@ -6100,8 +6107,12 @@ func (db *DB) HasCJKFTS(ctx context.Context) (available bool) {
 }
 
 func (db *DB) setDataVersion(ctx context.Context) error {
+	return db.setDataVersionWithOptions(ctx, false)
+}
+
+func (db *DB) setDataVersionWithOptions(ctx context.Context, deferPRLinksBackfill bool) error {
 	return db.Update(ctx, func(tx *sql.Tx) error {
-		if err := db.upgradePRLinksTx(ctx, tx); err != nil {
+		if err := db.upgradePRLinksOptionsTx(ctx, tx, deferPRLinksBackfill); err != nil {
 			return err
 		}
 		return advanceDataVersion(ctx, tx, dataVersion)
@@ -6194,42 +6205,12 @@ func (db *DB) init(ctx context.Context, progress OpenProgressFunc, deferMessageF
 		db.searchIndexRepairPending.Store(true)
 	}
 
-	var recallFTSCount int
-	if err := w.QueryRowContext(ctx,
-		"SELECT count(*) FROM sqlite_master"+
-			" WHERE type='table' AND name='recall_entries_fts'",
-	).Scan(&recallFTSCount); err != nil {
-		return fmt.Errorf("checking recall entries fts table: %w", err)
+	deferredRecall, err := ensureRecallFTSLocked(ctx, w, deferMessageFTSRepair)
+	if err != nil {
+		return err
 	}
-	hadRecallFTS := recallFTSCount > 0
-	if _, err := w.ExecContext(ctx, recallEntriesFTS); err != nil {
-		return fmt.Errorf("initializing recall entries FTS5 (build with -tags fts5): %w", err)
-	} else if !hadRecallFTS {
-		if _, err := w.ExecContext(ctx,
-			"INSERT INTO recall_entries_fts(recall_entries_fts)"+
-				" VALUES('rebuild')",
-		); err != nil {
-			return fmt.Errorf("backfilling recall entries FTS: %w", err)
-		}
-	}
-
-	var recallEvidenceFTSCount int
-	if err := w.QueryRowContext(ctx,
-		"SELECT count(*) FROM sqlite_master"+
-			" WHERE type='table' AND name='recall_evidence_fts'",
-	).Scan(&recallEvidenceFTSCount); err != nil {
-		return fmt.Errorf("checking recall evidence fts table: %w", err)
-	}
-	hadRecallEvidenceFTS := recallEvidenceFTSCount > 0
-	if _, err := w.ExecContext(ctx, recallEvidenceFTS); err != nil {
-		return fmt.Errorf("initializing recall evidence FTS5 (build with -tags fts5): %w", err)
-	} else if !hadRecallEvidenceFTS {
-		if _, err := w.ExecContext(ctx,
-			"INSERT INTO recall_evidence_fts(recall_evidence_fts)"+
-				" VALUES('rebuild')",
-		); err != nil {
-			return fmt.Errorf("backfilling recall evidence FTS: %w", err)
-		}
+	if deferredRecall {
+		db.recallFTSRepairPending.Store(true)
 	}
 
 	return nil

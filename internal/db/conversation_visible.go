@@ -8,9 +8,11 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 )
 
+const conversationVisibleBackfillPendingKey = "conversation_visible_backfill_pending"
+
 // Upgrade the derived export index from archived dialogue without reparsing
 // source files or changing opaque message identities.
-func ensureConversationVisibleSchema(ctx context.Context, tx *sql.Tx) error {
+func ensureConversationVisibleSchema(ctx context.Context, tx *sql.Tx, deferBackfills bool) error {
 	var present bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('conversation_messages') WHERE name='visible_digest')`).Scan(&present); err != nil {
 		return err
@@ -32,13 +34,35 @@ func ensureConversationVisibleSchema(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 		if active {
+			if deferBackfills {
+				_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO archive_metadata(key, value) VALUES (?, '1')`, conversationVisibleBackfillPendingKey)
+				return err
+			}
 			if err := refreshConversationMessagesFromArchiveTx(ctx, tx, "1=1"); err != nil {
 				return err
 			}
 			return applyConversationPolicyGapsTx(ctx, tx, "1=1")
 		}
 	}
+	if !deferBackfills {
+		return drainPendingConversationVisibleBackfillTx(ctx, tx)
+	}
 	return nil
+}
+
+func drainPendingConversationVisibleBackfillTx(ctx context.Context, tx *sql.Tx) error {
+	var pending bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key=?)`, conversationVisibleBackfillPendingKey).Scan(&pending); err != nil || !pending {
+		return err
+	}
+	if err := refreshConversationMessagesFromArchiveTx(ctx, tx, "1=1"); err != nil {
+		return err
+	}
+	if err := applyConversationPolicyGapsTx(ctx, tx, "1=1"); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM archive_metadata WHERE key=?`, conversationVisibleBackfillPendingKey)
+	return err
 }
 
 const conversationVisibleCopyColumns = `,visible_digest,visible_text_bytes,visible_gap`

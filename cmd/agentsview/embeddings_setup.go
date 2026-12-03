@@ -31,6 +31,9 @@ type liveVectorServing struct {
 	idle              *server.IdleTracker
 	cancel            context.CancelFunc
 	done              chan struct{}
+	startupDone       chan struct{}
+	startupStarted    bool
+	unavailableReason string
 	setup             server.EmbeddingsSetupStatus
 	paused            bool
 	switchLockRelease func()
@@ -38,8 +41,7 @@ type liveVectorServing struct {
 	push              *vectorPushSource
 }
 
-func newLiveVectorServing(ctx context.Context, cfg config.Config, database *db.DB, idle *server.IdleTracker, reload func() (config.Config, error)) (*liveVectorServing, error) {
-	ctx, cancel := context.WithCancel(ctx)
+func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database *db.DB) (config.Config, bool) {
 	automatic := false
 	if !cfg.Vector.Enabled && cfg.DeploymentEmbeddings == nil && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
 		chosen, err := embedlocal.ChoiceRecorded()
@@ -59,6 +61,12 @@ func newLiveVectorServing(ctx context.Context, cfg config.Config, database *db.D
 			}
 		}
 	}
+	return cfg, automatic
+}
+
+func newLiveVectorServing(ctx context.Context, cfg config.Config, database *db.DB, idle *server.IdleTracker, reload func() (config.Config, error)) (*liveVectorServing, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	cfg, automatic := resolveSharedVectorConfig(ctx, cfg, database)
 	serving, err := setupVectorServing(ctx, cfg, database, idle)
 	if err != nil {
 		cancel()
@@ -74,6 +82,110 @@ func newLiveVectorServing(ctx context.Context, cfg config.Config, database *db.D
 		serving.Scheduler.Notify()
 	}
 	return v, nil
+}
+
+// newDeferredLiveVectorServing creates a liveVectorServing without touching
+// vectors.db, acquiring vectors.write.lock, or probing local embedding files
+// before HTTP listen. Call Start after the HTTP server is ready.
+func newDeferredLiveVectorServing(ctx context.Context, cfg config.Config, database *db.DB, idle *server.IdleTracker, reload func() (config.Config, error)) *liveVectorServing {
+	ctx, cancel := context.WithCancel(ctx)
+	v := &liveVectorServing{
+		cfg:      cfg,
+		database: database,
+		ctx:      ctx,
+		cancel:   cancel,
+		idle:     idle,
+		reload:   reload,
+		push:     &vectorPushSource{cfg: cfg},
+	}
+	if !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
+		v.setup.Busy = true
+		v.done = make(chan struct{})
+		v.startupDone = v.done
+		if cfg.Vector.Enabled {
+			v.unavailableReason = "vector index is initializing; retry shortly"
+		}
+	}
+	return v
+}
+
+// Start opens vectors.db and starts background embedding schedulers off the
+// daemon HTTP startup critical path. Safe to call at most once.
+func (v *liveVectorServing) Start() {
+	v.mu.Lock()
+	if v.startupStarted || v.startupDone == nil {
+		v.mu.Unlock()
+		return
+	}
+	v.startupStarted = true
+	done := v.startupDone
+	cfg := v.cfg
+	v.mu.Unlock()
+
+	go func() {
+		defer close(done)
+		if v.ctx.Err() != nil {
+			v.mu.Lock()
+			v.setup.Busy = false
+			v.mu.Unlock()
+			return
+		}
+		resolvedCfg, automatic := resolveSharedVectorConfig(v.ctx, cfg, v.database)
+		serving, err := setupVectorServing(v.ctx, resolvedCfg, v.database, v.idle)
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		v.setup.Busy = false
+		if err != nil {
+			if v.ctx.Err() == nil {
+				log.Printf("setting up vector index in background: %v", err)
+				v.setup.Error = err.Error()
+				v.unavailableReason = fmt.Sprintf("vector index initialization failed: %v", err)
+			}
+			return
+		}
+		if v.ctx.Err() != nil {
+			if serving.Close != nil {
+				_ = serving.Close()
+			}
+			return
+		}
+		v.serving = serving
+		v.cfg = resolvedCfg
+		v.push.reconfigure(resolvedCfg)
+		v.unavailableReason = ""
+		if serving.manager == nil && len(serving.ServerOpts) > 0 && resolvedCfg.Vector.Enabled {
+			v.unavailableReason = "vector serving is disabled for this daemon run: another " +
+				"process (typically a direct 'agentsview index embeddings build') " +
+				"held vectors.write.lock at startup; wait for it to finish, " +
+				"then restart the daemon"
+		}
+		v.startSchedulers()
+		if automatic && serving.Scheduler != nil {
+			serving.Scheduler.Notify()
+		}
+	}()
+}
+
+// WaitStartup blocks until asynchronous startup initialization finishes, if any.
+func (v *liveVectorServing) WaitStartup() {
+	v.mu.Lock()
+	done := v.startupDone
+	started := v.startupStarted
+	v.mu.Unlock()
+	if done != nil && started {
+		<-done
+	}
+}
+
+// UnavailableReason returns the live reason embeddings are unavailable, such
+// as while vectors.db is initializing or when another process held the lock.
+func (v *liveVectorServing) UnavailableReason() string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.serving.manager != nil {
+		return ""
+	}
+	return v.unavailableReason
 }
 
 func (v *liveVectorServing) startSchedulers() {
@@ -98,6 +210,15 @@ func (v *liveVectorServing) Close() error {
 	v.cancel()
 	v.mu.Lock()
 	done := v.done
+	if done != nil && done == v.startupDone && !v.startupStarted {
+		// Deferred startup was never launched (e.g., startup exited early before
+		// HTTP listen); close the channel ourselves so Close never hangs.
+		v.setup.Busy = false
+		close(done)
+		v.startupDone = nil
+		v.done = nil
+		done = nil
+	}
 	v.mu.Unlock()
 	if done != nil {
 		<-done
