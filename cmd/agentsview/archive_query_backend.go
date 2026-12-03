@@ -149,6 +149,7 @@ func resolveArchiveQueryTransport(
 	cfg *config.Config,
 	policy archiveQueryPolicy,
 ) (transport, error) {
+	cfg.CollectOnNoSync = true
 	if policy.AutoStart && !policy.NoSync {
 		// Queries that skip startup ingestion can read committed data
 		// while the daemon syncs after readiness.
@@ -156,7 +157,8 @@ func resolveArchiveQueryTransport(
 		return ensureTransportContext(ctx, cfg, transportIntentArchiveWrite, 0)
 	}
 	if policy.NoSync {
-		cfg.NoSync = true
+		cfg.NoSync = false
+		cfg.SkipInitialSync = true
 	}
 	return ensureTransportContext(ctx, cfg, transportIntentRead, 0)
 }

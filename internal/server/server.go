@@ -77,7 +77,7 @@ type VersionInfo struct {
 // Bump it when a client-visible contract cannot be decoded safely by an older
 // CLI or daemon.
 const (
-	APIVersion = 41
+	APIVersion = 43
 	// SyncPendingAPIVersion reports catch-up in sync status.
 	SyncPendingAPIVersion = 15
 	// UsageWaitAPIVersion supports bounded usage waits and safe refresh retries.
@@ -124,6 +124,7 @@ type Server struct {
 	// daemon; settingsApplyMu keeps saves and their reloads in order.
 	ingestionReloader IngestionReloader
 	settingsApplyMu   gosync.Mutex
+	scanFolderCheck   func(context.Context, string) error
 	// onDemandReconfigureMu serializes source updates to onDemandEngine.
 	onDemandReconfigureMu gosync.Mutex
 	// pushTurn lets one archive push run at a time.
@@ -414,10 +415,8 @@ func (s *Server) ingestionConfig() config.Config {
 // Option configures a Server.
 type Option func(*Server)
 
-// IngestionReloader reloads the saved session provider settings and applies
-// them to the running daemon's sync engine, watchers, and polling. It returns
-// the reloaded configuration once accepted; applying it to the engine may
-// finish in the background.
+// IngestionReloader loads saved session settings and applies them to the
+// daemon's sync engine, watchers, and polling in the background.
 type IngestionReloader func(ctx context.Context) (config.Config, error)
 
 // WithIngestionReloader applies provider settings changes without a daemon

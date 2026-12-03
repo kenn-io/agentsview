@@ -941,3 +941,23 @@ func TestSyncWorkerStreamsSessionRefresh(t *testing.T) {
 	assert.True(t, refresh)
 	assert.True(t, result)
 }
+
+func TestWorkerOpenDefersIncompleteToolIndex(t *testing.T) {
+	ctx := t.Context()
+	cfg := testConfigWithClaudeFixture(t)
+	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key='tool_substring_index_ready'")
+		return err
+	}))
+	require.NoError(t, database.Close())
+	database, lock, err := openWorkerWriteDB(ctx, cfg, false, nil)
+	require.NoError(t, err)
+	defer closeWriteDB(database, lock)
+	require.True(t, database.SearchRepairPending())
+	var state string
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state)
+	}))
+	assert.NotEqual(t, "1:ready", state)
+}

@@ -139,7 +139,7 @@ stored error text in `text` and an optional exact `tool` name. Each result is
 one observed failure, with its stored text, session ID, message ordinal, and
 zero-based call index. Pass the session ID and failing ordinal to `get_messages`
 to inspect the original message. Lookup supports SQLite and ordinary PostgreSQL
-mirrors. A remote daemon must report API version 41 or later.
+mirrors. A remote daemon must report API version 43 or later.
 
 With `list_sessions`, you can filter by `labels` (every listed label must match)
 and `pr` (`owner/repo`, `owner/repo#123`, or `github.com::owner/repo#123`). Each

@@ -349,12 +349,13 @@ func (s *codexStagingSink) Path() string {
 // shared between the two paths.
 func stagedCodexParseOutcome(
 	ctx context.Context,
-	cfg parser.ProviderConfig,
+	provider parser.Provider,
+	machine string,
 	source parser.SourceRef,
 	fingerprint parser.SourceFingerprint,
 	sink *codexStagingSink,
 ) (parser.ParseOutcome, error) {
-	sess, msgs, cursor, hashState, anchorDigest, retryReason, err := parser.ParseCodexSessionStreaming(ctx, cfg, source, sink)
+	sess, msgs, cursor, hashState, anchorDigest, retryReason, err := parser.ParseCodexSessionStreaming(ctx, provider, machine, source, sink)
 	if err != nil {
 		return parser.ParseOutcome{}, err
 	}

@@ -22,6 +22,14 @@ type HTTPSource struct {
 	Client *http.Client
 }
 
+type invalidTargetsError struct{ err error }
+
+func (e *invalidTargetsError) Error() string { return fmt.Sprintf("decode remote targets: %v", e.err) }
+func (e *invalidTargetsError) Unwrap() error { return e.err }
+func (e *invalidTargetsError) FailureSummary() string {
+	return "remote sync failed: invalid targets response from the remote daemon"
+}
+
 // httpConnectTimeout bounds connecting to a remote daemon, matching the SSH
 // transport's ConnectTimeout. An offline host often drops packets rather
 // than refusing, so without it every sync would wait the default 30 seconds.
@@ -152,9 +160,9 @@ func (s HTTPSource) Targets(
 	bodyReader := &httpBodyReader{r: resp.Body}
 	if err := json.UnmarshalRead(bodyReader, &targets); err != nil {
 		if bodyReader.err != nil {
-			err = bodyReader.err
+			return TargetSet{}, fmt.Errorf("decode remote targets: %w", bodyReader.err)
 		}
-		return TargetSet{}, fmt.Errorf("decode remote targets: %w", err)
+		return TargetSet{}, &invalidTargetsError{err: err}
 	}
 	return targets, nil
 }

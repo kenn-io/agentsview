@@ -58,6 +58,9 @@ The latest release is
 
 **Bug fixes**
 
+- Foreground `serve` replaces a same-version temporary background daemon, so a
+  service can start after a command launched that daemon.
+
 - Archive capture works on Windows ReFS volumes whose directory entries lack
   file identity information.
 
@@ -82,6 +85,15 @@ The latest release is
 - The agent session-start hook no longer starts a server when none is running.
   It used to start one that could lock out a managed AgentsView service while
   it restarted. A server syncs when it starts, so nothing is missed.
+
+- `replica pg push --watch` and `replica clickhouse push --watch` no longer
+  retry a failing push about once a minute while the database is down. Each
+  retry waits twice as long as the last, starting at the debounce window and
+  capped at `--interval` (30 seconds up to 15 minutes by default). The first
+  successful push restores the normal pace. A push to an unreachable
+  PostgreSQL or ClickHouse server now fails at the connection check, before
+  AgentsView scans your local session files, so an outage no longer means a
+  full scan on every retry.
 
 - Muse Personal scheduled jobs and upkeep runs now count as automated, so they
   no longer crowd session lists and counts by default. Turn on **Include

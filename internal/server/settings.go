@@ -9,6 +9,10 @@ import (
 
 // settingsResponse is the JSON shape returned by GET /api/v1/settings.
 type settingsResponse struct {
+	SyncInterval           string `json:"sync_interval"`
+	BackgroundSyncInterval string `json:"background_sync_interval"`
+	SyncIdleAfter          string `json:"sync_idle_after"`
+
 	AgentDirs           map[string][]string       `json:"agent_dirs"`
 	SessionProviders    []sessionProviderResponse `json:"session_providers"`
 	DisabledAgents      []parser.AgentType        `json:"disabled_agents"`
@@ -28,10 +32,13 @@ type settingsResponse struct {
 }
 
 type sessionProviderResponse struct {
-	ID                 parser.AgentType `json:"id"`
-	DisplayName        string           `json:"display_name"`
-	Dirs               []string         `json:"dirs"`
-	PostAnswerToolWork bool             `json:"post_answer_tool_work,omitzero"`
+	ScanDirs           []string               `json:"scan_dirs"`
+	ScanDirsState      string                 `json:"scan_dirs_state" enum:"default,saved,env"`
+	SessionSources     []config.SessionSource `json:"session_sources,omitempty"`
+	ID                 parser.AgentType       `json:"id"`
+	DisplayName        string                 `json:"display_name"`
+	Dirs               []string               `json:"dirs"`
+	PostAnswerToolWork bool                   `json:"post_answer_tool_work,omitzero"`
 	// HomesSupported reports whether the provider accepts alternate home
 	// directories through agent_homes. Homes lists the configured ones.
 	HomesSupported bool     `json:"homes_supported"`
@@ -58,13 +65,19 @@ type settingsUpdateRequest struct {
 	// AgentHomes replaces the alternate home list for each listed provider.
 	// An empty list clears that provider's homes.
 	AgentHomes *map[string][]string `json:"agent_homes,omitempty"`
+
+	ScanDirs               *map[string][]string `json:"scan_dirs,omitempty"`
+	ResetScanDirs          *[]string            `json:"reset_scan_dirs,omitempty"`
+	SyncInterval           *string              `json:"sync_interval,omitempty"`
+	BackgroundSyncInterval *string              `json:"background_sync_interval,omitempty"`
 }
 
 // displayOnly reports whether the request changes only display preferences,
 // which a read-only server still accepts.
 func (r settingsUpdateRequest) displayOnly() bool {
 	return r.Terminal == nil && r.AuthToken == nil && r.RequireAuth == nil &&
-		r.ToolResultImages == nil && r.DisabledAgents == nil && r.AgentHomes == nil
+		r.ToolResultImages == nil && r.DisabledAgents == nil && r.AgentHomes == nil &&
+		r.ScanDirs == nil && r.ResetScanDirs == nil && r.SyncInterval == nil && r.BackgroundSyncInterval == nil
 }
 
 // toolResultImagesKeepValue is the documented spelling of the keep policy.

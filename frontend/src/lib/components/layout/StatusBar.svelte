@@ -1,6 +1,12 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { StatusBar, Tooltip } from "@kenn-io/kit-ui";
+  import {
+    StatusBar,
+    Tooltip,
+    autoReposition,
+    dismissable,
+    floatingPopoverStyle,
+  } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { perf } from "../../stores/perf.svelte.js";
@@ -73,6 +79,61 @@
 
   // Read-only and archive-only backends cannot rebuild the archive.
   let canRebuildArchive = $derived(!sync.syncing && !sync.readOnly && !sync.archiveOnly);
+
+  let failedRemoteHosts = $derived.by(() => {
+    // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- refresh relative times
+    relativeTimeTick;
+    return sync.remoteHosts.filter((host) => host.last_error).map((host) => ({
+      ...host,
+      text: host.last_sync
+        ? m.status_bar_remote_sync_failed({ host: host.host, reason: host.last_error, time: formatRelativeTime(host.last_sync) })
+        : m.status_bar_remote_sync_failed_never({ host: host.host, reason: host.last_error }),
+    }));
+  });
+
+  // A remote failure opens its full text on click, tap or Enter and stays
+  // open until dismissed; a hover tooltip closes right after a touch tap.
+  const REMOTE_PANEL_ID = "remote-sync-detail";
+  let openRemoteHost = $state<string | null>(null);
+  let remotePanelEl = $state<HTMLElement>();
+  let remotePanelStyle = $state("");
+  const remoteTriggers: Record<string, HTMLButtonElement | undefined> = {};
+  let openRemote = $derived(
+    failedRemoteHosts.find((host) => host.host === openRemoteHost) ?? null,
+  );
+  $effect(() => {
+    if (openRemoteHost && !openRemote) openRemoteHost = null;
+  });
+
+  $effect(() => {
+    const host = openRemote?.host;
+    const panel = remotePanelEl;
+    const trigger = host ? remoteTriggers[host] : undefined;
+    if (!host || !panel || !trigger) return;
+    const place = () => {
+      remotePanelStyle = floatingPopoverStyle({
+        trigger: trigger.getBoundingClientRect(),
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        popoverWidth: panel.offsetWidth,
+        popoverHeight: panel.offsetHeight,
+        align: "end",
+        placement: "above",
+        triggerGap: 8,
+      });
+    };
+    place();
+    const stopRepositioning = autoReposition(() => [panel, trigger], place);
+    const stopDismiss = dismissable({
+      owners: () => [panel, trigger],
+      dismiss: () => (openRemoteHost = null),
+      escapeFocus: () => trigger,
+    });
+    return () => {
+      stopRepositioning();
+      stopDismiss();
+    };
+  });
 
   let showSyncError = $derived(!sync.syncing && sync.lastSyncError !== null);
   let showArchiveNotice = $derived(
@@ -253,19 +314,45 @@
         {m.status_bar_sync_failed()}
       </span>
     {/if}
+    {#each failedRemoteHosts as host, index (host.host)}
+      {#if sync.versionMismatch || showArchiveNotice || showSyncError || index > 0}<span class="sep">&middot;</span>{/if}
+      <button
+        class="remote-sync-trigger"
+        bind:this={remoteTriggers[host.host]}
+        aria-expanded={openRemote?.host === host.host}
+        aria-controls={openRemote?.host === host.host ? REMOTE_PANEL_ID : undefined}
+        onclick={() => (openRemoteHost = openRemoteHost === host.host ? null : host.host)}
+      >
+        <span class="sync-error remote-sync-label">{m.status_bar_sync_failed()}</span>
+        <span class="sep remote-sync-label">&middot;</span>
+        <span class="sync-error remote-sync-error">{host.text}</span>
+      </button>
+    {/each}
+    {#if openRemote}
+      <!-- Fixed, so the scrolling right group does not clip it; the tooltip
+           class opts it into the overlay zoom compensation in app.css. -->
+      <div
+        id={REMOTE_PANEL_ID}
+        class="kit-popover-card tooltip remote-sync-detail"
+        style={remotePanelStyle}
+        bind:this={remotePanelEl}
+      >
+        <span>{openRemote.text}</span>
+      </div>
+    {/if}
     {#if progressText}
-      {#if sync.versionMismatch || showArchiveNotice || showSyncError}<span class="sep">&middot;</span>{/if}
+      {#if sync.versionMismatch || showArchiveNotice || showSyncError || failedRemoteHosts.length}<span class="sep">&middot;</span>{/if}
       <span class="sync-progress" title={progressTitle ?? undefined}>
         {progressText}
       </span>
     {:else if lastSyncText}
-      {#if sync.versionMismatch || showArchiveNotice || showSyncError}<span class="sep">&middot;</span>{/if}
+      {#if sync.versionMismatch || showArchiveNotice || showSyncError || failedRemoteHosts.length}<span class="sep">&middot;</span>{/if}
       <span title={lastSyncTimestamp ?? undefined}>
         {m.status_bar_synced_ago({ time: lastSyncText })}
       </span>
     {/if}
     {#if sync.serverVersion}
-      {#if sync.versionMismatch || showArchiveNotice || showSyncError || progressText || sync.lastSync}
+      {#if sync.versionMismatch || showArchiveNotice || showSyncError || failedRemoteHosts.length || progressText || sync.lastSync}
         <span class="sep">&middot;</span>
       {/if}
       <button
@@ -309,6 +396,77 @@
     font-weight: 500;
   }
 
+  /* While a remote host is failing, the counts keep only their own width,
+     so the right group, where the failures sit, gets the rest of the bar.
+     Below 760px the counts are hidden and the empty section would otherwise
+     hold half the bar. The extra class outranks kit-ui's scoped rule. */
+  :global(.kit-status-bar:has(.remote-sync-trigger) .kit-status-bar__section.kit-status-bar__section--left) {
+    flex: 0 1 auto;
+  }
+
+  /* When the right group does not fit, it overflows at its end rather than
+     its start: the warnings and errors that come first stay in view, and
+     the rest scrolls in by swipe or keyboard focus instead of being cut off
+     out of reach. The Perf toggle's auto margin keeps the group
+     right-aligned whenever it fits. */
+  :global(.kit-status-bar .kit-status-bar__section.kit-status-bar__section--right:has(.remote-sync-trigger)) {
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  /* A remote failure shrinks to its minimum before the version does. Its
+     width is capped so a long reason ellipsizes on one line after the host
+     instead of filling the bar; the full text opens in the panel. */
+  .remote-sync-trigger {
+    display: inline-flex;
+    flex-shrink: 1000;
+    min-width: 5.5em;
+    max-width: min(28rem, 40vw);
+  }
+
+  .remote-sync-trigger:hover {
+    box-shadow: inset 0 -1px var(--accent-red);
+  }
+
+  .remote-sync-label {
+    display: none;
+  }
+
+  @media (max-width: 760px) {
+    .remote-sync-trigger {
+      gap: var(--space-2);
+      min-width: 14em;
+      max-width: none;
+    }
+
+    .remote-sync-label {
+      display: inline;
+      flex: none;
+    }
+  }
+
+  .remote-sync-detail {
+    position: fixed;
+    z-index: var(--z-popover);
+    width: max-content;
+    max-width: min(24rem, calc(100vw - 16px));
+    box-shadow: var(--shadow-sm);
+    padding: var(--space-4) var(--space-5);
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+    line-height: 1.45;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .remote-sync-error {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   /* Plain accent green is about 3:1 on the light status bar; mixing toward
      primary ink keeps the hue and clears 4.5:1 in both themes. */
   .sync-progress {
@@ -331,6 +489,10 @@
   .codex-cloud-detail {
     white-space: pre-line;
     overflow-wrap: anywhere;
+  }
+
+  :global(.kit-status-bar__section--right:has(.remote-sync-trigger)) .perf-toggle {
+    margin-left: auto;
   }
 
   .perf-toggle {
@@ -397,6 +559,14 @@
     font-size: 10px;
     color: var(--text-muted);
     cursor: pointer;
+  }
+
+  /* Ellipsize rather than cut a glyph at the bar's edge; the About dialog
+     has the full version. */
+  :global(.kit-status-bar__section--right:has(.remote-sync-trigger)) .version {
+    min-width: 2.5em;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .version:hover {

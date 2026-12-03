@@ -60,6 +60,7 @@ func (hs RemoteSync) forceFullParseAfterCacheRequested() bool {
 type PreparedCleanupError struct {
 	mu       sync.Mutex
 	cause    error
+	primary  error
 	prepared *PreparedRemote
 }
 
@@ -85,6 +86,7 @@ func (e *PreparedCleanupError) RetryCleanup() error {
 }
 
 func (hs RemoteSync) Run(ctx context.Context) (stats SyncStats, err error) {
+	defer func() { hs.recordOutcome(ctx, err) }()
 	prepare := hs.Prepare
 	if hs.runPrepare != nil {
 		prepare = hs.runPrepare
@@ -99,17 +101,33 @@ func (hs RemoteSync) Run(ctx context.Context) (stats SyncStats, err error) {
 			return SyncStats{}, prepareErr
 		}
 		return SyncStats{}, &PreparedCleanupError{
-			cause: errors.Join(prepareErr, cleanupErr), prepared: prepared,
+			cause: errors.Join(prepareErr, cleanupErr), primary: prepareErr, prepared: prepared,
 		}
 	}
 	defer func() {
 		if cleanupErr := prepared.Close(); cleanupErr != nil {
 			err = &PreparedCleanupError{
-				cause: errors.Join(err, cleanupErr), prepared: prepared,
+				cause: errors.Join(err, cleanupErr), primary: err, prepared: prepared,
 			}
 		}
 	}()
 	return prepared.ImportActive(ctx)
+}
+
+func (hs RemoteSync) recordOutcome(ctx context.Context, err error) {
+	if hs.DB == nil || hs.DB.ReadOnly() || ((errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled)) && len(cleanupRetriers(err)) == 0) {
+		return
+	}
+	summary := ""
+	if err != nil {
+		summary = FailureSummary(err)
+	}
+	// The pass can finish with a deadline; record its outcome after that deadline.
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if recordErr := hs.DB.RecordRemoteSyncOutcome(recordCtx, hs.Host, time.Now(), summary); recordErr != nil {
+		log.Printf("remote sync status for %s: %v", hs.Host, recordErr)
+	}
 }
 
 func (hs RemoteSync) importRoot(

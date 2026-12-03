@@ -2821,3 +2821,120 @@ func TestSkillNameUpgradeReparsesInPlace(t *testing.T) {
 	}
 	assert.Equal(t, []string{"", "hm_sqlopt"}, skills)
 }
+
+func TestSkillScopedUpgradeRereadsOnlyMatchingSources(t *testing.T) {
+	for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentCursorIDE} {
+		t.Run(string(agent), func(t *testing.T) {
+			ctx := t.Context()
+			version := db.CurrentDataVersion()
+			// Seed cache keys at the previous agent version before the condition exists.
+			restoreScopes := db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {agent}, version: {}})
+			t.Cleanup(restoreScopes)
+			var roots, ids []string
+			var selected string
+			wantInitial, wantSkipped := 3, 2
+			if agent == parser.AgentCodex {
+				root := t.TempDir()
+				roots = []string{root}
+				for i, id := range []string{"11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"} {
+					lines := []string{testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", "2026-09-01T10:00:00Z"), testjsonl.CodexMsgJSON("user", "inspect", "2026-09-01T10:00:01Z")}
+					if i == 0 {
+						lines = append(lines, testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-1", `{"cmd":"cat /skills/example/SKILL.md"}`, "2026-09-01T10:00:02Z"))
+						selected = "codex:" + id
+					}
+					dbtest.WriteTestFile(t, filepath.Join(root, "rollout-2026-09-01T10-00-00-"+id+".jsonl"), []byte(testjsonl.JoinJSONL(lines...)))
+					ids = append(ids, "codex:"+id)
+				}
+			} else {
+				roots = []string{t.TempDir(), t.TempDir()}
+				wantInitial, wantSkipped = 6, 1
+				selected = "cursor-ide:affected"
+				for i, members := range [][]string{{"affected", "first-other", "second-other"}, {"unaffected", "third-other", "fourth-other"}} {
+					container, err := sql.Open("sqlite3", filepath.Join(roots[i], "state.vscdb"))
+					require.NoError(t, err)
+					_, err = container.ExecContext(ctx, `CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value BLOB)`)
+					require.NoError(t, err)
+					for _, id := range members {
+						bubble := `{"type":1,"text":"hello","createdAt":"2026-06-21T07:27:29.606Z"}`
+						bubbleType := 1
+						if id == "affected" {
+							bubbleType = 2
+							bubble = `{"type":2,"text":"inspect","toolFormerData":{"toolCallId":"call","name":"sample_tool","rawArgs":"{}","result":"done"}}`
+						}
+						composer := fmt.Sprintf(`{"name":"Original","createdAt":1782026756842,"lastUpdatedAt":1782026791522,"fullConversationHeadersOnly":[{"bubbleId":"b1","type":%d}]}`, bubbleType)
+						_, err = container.ExecContext(ctx, `INSERT INTO cursorDiskKV VALUES (?, ?), (?, ?)`, "composerData:"+id, composer, "bubbleId:"+id+":b1", bubble)
+						require.NoError(t, err)
+						ids = append(ids, "cursor-ide:"+id)
+					}
+					require.NoError(t, container.Close())
+				}
+			}
+			database := dbtest.OpenTestDB(t)
+			cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{agent: roots}, DisableFilesystemProjectDiscovery: true}
+			engine := sync.NewEngine(ctx, database, cfg)
+			require.Equal(t, wantInitial, engine.SyncAll(ctx, nil).Synced)
+			engine.Close()
+			restoreScopes()
+			t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {agent}, version: {agent}}))
+			t.Cleanup(db.InstallDataVersionSessionScopesForTest(map[int]string{version: "id IN (SELECT session_id FROM tool_calls WHERE skill_name IS NOT NULL)"}))
+			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+				if _, err := tx.ExecContext(ctx, "UPDATE tool_calls SET skill_name = 'obsolete' WHERE session_id = ?", selected); err != nil {
+					return err
+				}
+				_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+				return err
+			}))
+			path := database.Path()
+			require.NoError(t, database.Close())
+			database, err := db.OpenIsolated(ctx, path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			engine = sync.NewEngine(ctx, database, cfg)
+			t.Cleanup(engine.Close)
+			stats := engine.SyncAll(ctx, nil)
+			require.Zero(t, stats.Failed)
+			assert.Equal(t, 1, stats.Synced)
+			assert.Equal(t, wantSkipped, stats.Skipped)
+			fresh := dbtest.OpenTestDB(t)
+			freshEngine := sync.NewEngine(ctx, fresh, cfg)
+			require.Equal(t, wantInitial, freshEngine.SyncAll(ctx, nil).Synced)
+			freshEngine.Close()
+			for _, id := range ids {
+				assertParsedSessionEqual(t, database, fresh, id)
+			}
+		})
+	}
+}
+
+func assertParsedSessionEqual(t *testing.T, actual, fresh *db.DB, id string) {
+	t.Helper()
+	ctx := t.Context()
+	got, err := actual.GetSessionFull(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	want, err := fresh.GetSessionFull(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, want)
+	got.CreatedAt, want.CreatedAt = "", ""
+	got.LocalModifiedAt, want.LocalModifiedAt = nil, nil
+	got.TranscriptRevision, want.TranscriptRevision = nil, nil
+	assert.Equal(t, want, got)
+	messages, err := actual.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	freshMessages, err := fresh.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	for _, set := range [][]db.Message{messages, freshMessages} {
+		for i := range set {
+			set[i].ID = 0
+			for j := range set[i].ToolCalls {
+				set[i].ToolCalls[j].MessageID = 0
+			}
+		}
+	}
+	assert.Equal(t, freshMessages, messages)
+	usage, err := actual.GetUsageEvents(ctx, id)
+	require.NoError(t, err)
+	freshUsage, err := fresh.GetUsageEvents(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, freshUsage, usage)
+}

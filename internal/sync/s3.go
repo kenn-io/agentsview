@@ -530,7 +530,7 @@ func (e *Engine) parseMaterializedS3Source(
 		}
 		staged.staged.disableSignals = e.disableSignalRecompute
 		staged.stagedGCRelease = beginStagedColdSync()
-		outcome, err = stagedCodexParseOutcome(ctx, providerConfig, source,
+		outcome, err = stagedCodexParseOutcome(ctx, provider, machine, source,
 			parser.SourceFingerprint{}, staged.staged,
 		)
 	} else {

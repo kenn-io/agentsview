@@ -140,7 +140,6 @@ func warnMissingDirs(dirs []string, label string) {
 
 type serveOptions struct {
 	ReplaceDaemon   bool
-	NoSyncExplicit  bool
 	SkipInitialSync bool
 	BasePath        string
 	Pprof           bool
@@ -208,8 +207,8 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	cont, releaseForegroundServeLaunch, err := prepareForegroundServeDaemon(ctx,
 		&cfg,
 		serveReplacementOptions{
-			Replace:        opts.ReplaceDaemon,
-			NoSyncExplicit: opts.NoSyncExplicit,
+			Replace:           opts.ReplaceDaemon,
+			TakeOverTemporary: !runningAsBackgroundChild(),
 		},
 	)
 	if err != nil {
@@ -436,7 +435,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		queueRebuildRetry = ingestion.QueueWatchRetry
 		defer ingestion.Stop()
 		if opts.ReloadConfig != nil {
-			reloadIngestion = ingestion.Reload
+			reloadIngestion = ingestion.ReloadProviders
 		}
 		attachedSources, err = archivesource.NewManager(ctx, cfg, database, engine, ingestion.FlushPending)
 		if err != nil {
@@ -711,7 +710,6 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			}
 			nextOpts := opts
 			nextOpts.ReplaceDaemon = false
-			nextOpts.NoSyncExplicit = flags.Changed("no-sync")
 			nextOpts.RestartArgs = serveRestartArgs(flags)
 			nextOpts.ReloadConfig = func() (config.Config, error) { return config.LoadPFlags(flags) }
 			nextPort := cfg.Port
@@ -862,7 +860,14 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	repairDone := make(chan struct{})
 	go func() {
 		defer close(repairDone)
-		repairMessageFTS(ctx, idleTracker, database.RepairMessageFTS)
+		for {
+			repairMessageFTS(ctx, idleTracker, database.RepairMessageFTS)
+			select {
+			case <-ctx.Done():
+				return
+			case <-database.SearchRepairQueued():
+			}
+		}
 	}()
 	defer func() { requestRestart(nil); <-repairDone }()
 	prLinksDone := make(chan struct{})
@@ -1947,13 +1952,14 @@ func openDBWithProgress(ctx context.Context, cfg config.Config, progress db.Open
 func openDBWithOpener(
 	ctx context.Context, cfg config.Config,
 	open func(context.Context, string, config.ArchiveContent, db.OpenProgressFunc, ...db.OpenOption) (*db.DB, error),
-	progress db.OpenProgressFunc,
+	progress db.OpenProgressFunc, opts ...db.OpenOption,
 ) (*db.DB, error) {
 	if err := clearUsageOnlyVectors(ctx, cfg); err != nil {
 		return nil, err
 	}
 	applyClassifierConfig(cfg)
-	database, err := open(ctx, cfg.DBPath, cfg.ArchiveContent, progress, localArchiveOpenOptions(cfg)...)
+	options := append(localArchiveOpenOptions(cfg), opts...)
+	database, err := open(ctx, cfg.DBPath, cfg.ArchiveContent, progress, options...)
 	if err != nil {
 		return nil, err
 	}

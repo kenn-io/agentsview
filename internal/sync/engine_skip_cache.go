@@ -32,14 +32,14 @@ func providerProcessCacheKey(
 		key, fingerprint, providerSemantics,
 	)
 	// A whole-container cache identity includes the parser data version: the
-	// container has no stored row of its own, so a restart must not accept
-	// an entry recorded by an older parser version.
+	// container has no stored row of its own. Session-scoped upgrades delete
+	// the entries of containers with stale members during the upgrade.
 	if providerPersistentSharedContainerSource(source) {
 		separator := "?"
 		if strings.Contains(key, "?") {
 			separator = "&"
 		}
-		key += separator + "data_version=" + strconv.Itoa(db.AgentDataVersion(agent))
+		key += separator + "data_version=" + strconv.Itoa(db.AgentCacheDataVersion(agent))
 	}
 	return key
 }

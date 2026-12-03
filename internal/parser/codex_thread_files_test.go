@@ -83,6 +83,29 @@ func TestCodexForkInventoryFreshBatchDoesNotAllocatePerUnchangedFile(t *testing.
 	assert.Less(t, allocations[1], 2*allocations[0], "fresh batches must reuse unchanged filenames")
 }
 
+// A sync batch keeps every inventory cache a fork parse records until the
+// batch ends, so staged parses must reuse the provider factory's cache rather
+// than listing the archive into a new one per fork.
+func TestCodexStagedForkInventoryDoesNotAllocatePerUnchangedFile(t *testing.T) {
+	var allocations []float64
+	for _, files := range []int{10, 1000} {
+		factory, cfg, source := codexForkInventoryFixture(t, files)
+		ctx := WithCodexParentInventoryBatch(t.Context())
+		allocations = append(allocations, testing.AllocsPerRun(5, func() {
+			_, msgs, _, _, _, _, err := ParseCodexSessionStreaming(
+				ctx, factory.NewProvider(cfg), "", source, NewCodexCollectingSink(0),
+			)
+			require.NoError(t, err)
+			require.Len(t, msgs, 1)
+			require.Equal(t, "new answer", msgs[0].Content)
+		}))
+		affected, err := ValidateCodexParentInventoryBatch(ctx)
+		require.NoError(t, err)
+		require.Empty(t, affected)
+	}
+	assert.Less(t, allocations[1], 2*allocations[0], "staged forks must not enumerate unchanged filenames per parse")
+}
+
 func TestCodexForkInventoryCompletionChecksOnlyUsedParents(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

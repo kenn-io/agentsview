@@ -34,13 +34,12 @@ lives primarily in `internal/sync/watcher.go`,
   runs one live-activity poll, unless one ran in the last 30 seconds, because
   an agent that keeps its session file open produces no file event on macOS as
   the file grows. Reads start this catch-up at most once per `sync_interval`,
-  only while no hold is active, and wait at most two seconds for it. Each
-  read then holds `sync.LiveInterval` until two minutes after the latest read
+  only while no hold is active, and wait at most two seconds for it. Each read
+  then holds `sync.LiveInterval` until two minutes after the latest read
   (`readLiveHold`), so the watcher syncs at the live pace and later reads find
   no catch-up due. The check for a due catch-up runs before the read takes its
-  hold.
-  Remote-sync export requests read session files, not the archive, and start
-  no catch-up.
+  hold. Remote-sync export requests read session files, not the archive, and
+  start no catch-up.
 - A manual `agentsview source sync` through a running daemon asks for the
   watchers' changes only: `changes_only` on `/api/v1/sync`, or
   `local_changes_only` with `include_local` on `/api/v1/sync/remotes`. The
@@ -213,7 +212,16 @@ the existing archive even when only a few sessions changed.
   starved. Watcher work that arrives after an unscoped task is claimed stays
   queued and runs afterward. The loop is the sole retry owner: a failed task
   returns to the head of the queue with the same scope, and waiters complete
-  only after eventual success, cancellation, or final shutdown.
+  only after eventual success, cancellation, or final shutdown. A failed push
+  waits before its retry: the debounce at first, doubling after each further
+  failure up to the floor interval. During that wait, change notifications and
+  floor ticks queue their work but do not start a push. Each retry restarts
+  the floor interval, so a retry at the cap and a floor tick never both push.
+  The first success clears the wait.
+- One-shot pushes connect to the replica before their local sync, so an
+  unreachable replica costs one connection attempt instead of a discovery pass
+  and file scan. The daemon push route connects after the push takes its turn,
+  so a push waiting behind another holds no replica connection.
 - `sync.ApplyWatchBatch` and `Engine.SyncWatchBatchThenRun`
   (`internal/sync/watch_batch_sync.go`) apply one bounded batch and run the
   push under one engine lock. For ordinary file batches, only the changed
@@ -250,8 +258,7 @@ remote export; disabling a provider does not change it.
 A change saved through the Settings API applies to the running daemon's file
 watching and polling immediately. A separate `pg push --watch` or
 `clickhouse push --watch` process still needs a restart to pick up the new
-selection, because it owns its own engine instance.
-See
+selection, because it owns its own engine instance. See
 [Disabling Session Providers](../configuration.md#disabling-session-providers)
 for the user-facing contract.
 

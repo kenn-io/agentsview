@@ -174,12 +174,10 @@ func (e *Engine) tryProviderIncrementalAppend(
 				e.codexIndexSessionNameChanged(ctx, path))) {
 		return processResult{forceReplace: true}, false
 	}
-	if providerAgent == parser.AgentClaude && e.claudeSubagentMetaTitleChanged(ctx, path) {
-		return processResult{forceReplace: true}, false
-	}
+	metaTitleChanged := providerAgent == parser.AgentClaude && e.claudeSubagentMetaTitleChanged(ctx, path)
 	info, err := os.Stat(path)
 	if err != nil {
-		return processResult{}, false
+		return processResult{forceReplace: metaTitleChanged}, false
 	}
 
 	parseFn := func(
@@ -286,7 +284,7 @@ func (e *Engine) tryProviderIncrementalAppend(
 	}
 	return e.tryIncrementalJSONL(
 		ctx, file, info, file.Agent, parseFn,
-		checkpoint, fullHash, hashState, currentHash,
+		checkpoint, fullHash, hashState, currentHash, metaTitleChanged,
 	)
 }
 
@@ -344,6 +342,7 @@ func (e *Engine) tryIncrementalJSONL(
 	fullHash string,
 	hashState []byte,
 	currentHash string,
+	metaTitleChanged bool,
 ) (processResult, bool) {
 	if e.forceParse || e.forceFullParse || file.ForceFullParse {
 		// Parse-diff and explicit full imports never produce append deltas.
@@ -355,7 +354,21 @@ func (e *Engine) tryIncrementalJSONL(
 	}
 	inc, ok := e.db.GetSessionForIncremental(ctx, lookupPath, string(agent))
 	if !ok || inc.FileSize <= 0 {
-		return processResult{}, false
+		return processResult{forceReplace: metaTitleChanged}, false
+	}
+
+	if agent == parser.AgentClaude {
+		maxOrdinal := e.db.MaxOrdinal(ctx, inc.ID)
+		if maxOrdinal >= inc.NextOrdinal {
+			log.Printf(
+				"incremental %s %s: stored ordinal %d reaches next ordinal %d, full parse",
+				agent, inc.ID, maxOrdinal, inc.NextOrdinal,
+			)
+			return processResult{forceReplace: true, ordinalDrift: true}, false
+		}
+	}
+	if metaTitleChanged {
+		return processResult{forceReplace: true}, false
 	}
 
 	// A session archived before the cwd allow-list was configured

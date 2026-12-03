@@ -99,7 +99,8 @@ func (Backend) ValidateTarget(t storage.ReplicaTarget) error {
 }
 
 // NewPusher rejects a plaintext remote connection unless the target allows
-// it, then prepares a push. The pusher connects on EnsureSchema.
+// it, then connects to the mirror database (or verifies server reachability
+// when the mirror database does not exist yet).
 func (Backend) NewPusher(
 	ctx context.Context, t storage.ReplicaTarget, local *db.DB,
 	opts storage.PusherOptions,

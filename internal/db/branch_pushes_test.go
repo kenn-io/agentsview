@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -129,6 +130,24 @@ func TestBranchPushRebuildKeepsOnlyMatchingEvidence(t *testing.T) {
 			assert.Equal(t, links, DecodePRLinks(encoded))
 		})
 	}
+
+	t.Run("failed attempt", func(t *testing.T) {
+		source := testDB(t)
+		rebuilt := testDB(t)
+		for _, d := range []*DB{source, rebuilt} {
+			insertSession(t, d, "push-session", "project-a")
+			insertMessages(t, d, commitMessages("push-session", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
+		}
+		failure := errors.New("refused")
+		err := source.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) { return nil, failure })
+		require.ErrorIs(t, err, failure)
+		var attempted, copied string
+		require.NoError(t, source.getReader().QueryRowContext(t.Context(), `SELECT attempted_at FROM branch_pushes`).Scan(&attempted))
+		require.NotEmpty(t, attempted)
+		require.NoError(t, rebuilt.CopySessionMetadataFrom(t.Context(), source.Path()))
+		require.NoError(t, rebuilt.getReader().QueryRowContext(t.Context(), `SELECT attempted_at FROM branch_pushes`).Scan(&copied))
+		assert.Equal(t, attempted, copied)
+	})
 }
 
 func TestBranchPushRebuildKeepsMappedCodexEvidence(t *testing.T) {
@@ -182,32 +201,6 @@ func TestBranchPushUpgrade(t *testing.T) {
 }
 
 func TestBranchPushResolvePending(t *testing.T) {
-	t.Run("cancellation rotates", func(t *testing.T) {
-		d := testDB(t)
-		insertSession(t, d, "push-session", "project-a")
-		for i := range 4 {
-			_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES(?,?,?,?)`, "push-session", "example/project", fmt.Sprintf("branch-%d", i), tsZero)
-			require.NoError(t, err)
-		}
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		lookup := func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
-			if branch == "branch-2" {
-				cancel()
-			}
-			if branch == "branch-1" {
-				return nil, nil
-			}
-			return nil, context.DeadlineExceeded
-		}
-		require.ErrorIs(t, d.ResolveBranchPushes(ctx, lookup), context.Canceled)
-		var seen []string
-		require.NoError(t, d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
-			seen = append(seen, branch)
-			return nil, nil
-		}))
-		assert.Equal(t, []string{"branch-2", "branch-3", "branch-0"}, seen)
-	})
 	t.Run("older groups are not starved", func(t *testing.T) {
 		d := testDB(t)
 		insertSession(t, d, "push-session", "project-a")
@@ -361,4 +354,174 @@ func TestBranchPushCommandCandidates(t *testing.T) {
 	} {
 		assert.True(t, commitLinkCandidate(input, "Bash", "Bash"))
 	}
+}
+
+func seedPendingBranchPush(t *testing.T, d *DB, session, branch, callAt, attemptedAt string) {
+	t.Helper()
+	_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at,attempted_at) VALUES(?,?,?,?,?)`, session, "example/project", branch, callAt, attemptedAt)
+	require.NoError(t, err)
+}
+
+func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "push", "project-a")
+	insertSession(t, d, "other", "project-a")
+	for i := range 250 {
+		seedPendingBranchPush(t, d, "push", fmt.Sprintf("old-%03d", i), tsZero, "")
+	}
+	seedPendingBranchPush(t, d, "other", "old-000", tsZero, "")
+	failure := errors.New("refused")
+	for range 3 {
+		err := d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) { return nil, failure })
+		require.ErrorIs(t, err, failure)
+	}
+	seedPendingBranchPush(t, d, "push", "new", time.Now().UTC().Format(time.RFC3339Nano), "")
+	var seen []string
+	err := d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+		seen = append(seen, branch)
+		if branch == "new" {
+			return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2000-01-01T00:00:00Z"}}, nil
+		}
+		return nil, failure
+	})
+	require.ErrorContains(t, err, "250 branches wait for a link, 250 have failed a lookup")
+	if assert.GreaterOrEqual(t, len(seen), 2) {
+		assert.Equal(t, "new", seen[1])
+	}
+	links, err := d.SessionBranchPushPRLinks(t.Context(), "push")
+	require.NoError(t, err)
+	assert.Len(t, links, 1)
+	for cycle := range 2 {
+		for i := range 100 {
+			seedPendingBranchPush(t, d, "push", fmt.Sprintf("arrival-%d-%03d", cycle, i), tsHour1, "")
+		}
+		seen = nil
+		err = d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+			seen = append(seen, branch)
+			if len(seen) == 1 {
+				return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/43", Repository: "example/project", Number: 43, CreatedAt: "2000-01-01T00:00:00Z"}}, nil
+			}
+			return nil, nil
+		})
+		require.NoError(t, err)
+		require.Contains(t, seen[0], "old-")
+	}
+	links, err = d.SessionBranchPushPRLinks(t.Context(), "push")
+	require.NoError(t, err)
+	assert.Len(t, links, 2)
+	t.Run("recent untried push", func(t *testing.T) {
+		d := testDB(t)
+		insertSession(t, d, "push", "project-a")
+		for i := range 250 {
+			seedPendingBranchPush(t, d, "push", fmt.Sprintf("old-%03d", i), tsZero, "")
+		}
+		require.NoError(t, d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) { return nil, nil }))
+		seedPendingBranchPush(t, d, "push", "recent", "2025-01-03T00:00:00Z", "")
+		var seen []string
+		require.NoError(t, d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+			seen = append(seen, branch)
+			return nil, nil
+		}))
+		require.Len(t, seen, 100)
+		assert.Equal(t, "old-100", seen[0])
+		assert.Equal(t, "recent", seen[1])
+		assert.Equal(t, "old-101", seen[2])
+	})
+	t.Run("recent push on an untried branch", func(t *testing.T) {
+		d := testDB(t)
+		insertSession(t, d, "push", "project-a")
+		seedPendingBranchPush(t, d, "push", "oldest", "2024-01-01T00:00:00Z", "")
+		seedPendingBranchPush(t, d, "push", "pushed-again", "2024-01-02T00:00:00Z", "")
+		for i := range 100 {
+			seedPendingBranchPush(t, d, "push", fmt.Sprintf("middle-%03d", i), "2024-02-01T00:00:00Z", "")
+		}
+		seedPendingBranchPush(t, d, "push", "pushed-again", "2025-01-03T00:00:00Z", "")
+		var seen []string
+		require.NoError(t, d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+			seen = append(seen, branch)
+			return nil, nil
+		}))
+		require.Len(t, seen, 100)
+		assert.Equal(t, "oldest", seen[0])
+		assert.Equal(t, "pushed-again", seen[1])
+	})
+	t.Run("recent push with fractional seconds", func(t *testing.T) {
+		d := testDB(t)
+		insertSession(t, d, "push", "project-a")
+		seedPendingBranchPush(t, d, "push", "oldest", "2024-01-01T00:00:00Z", "")
+		for i := range 100 {
+			seedPendingBranchPush(t, d, "push", fmt.Sprintf("middle-%03d", i), "2025-01-01T00:00:00.1Z", "")
+		}
+		seedPendingBranchPush(t, d, "push", "recent", "2025-01-01T00:00:00.11Z", "")
+		var seen []string
+		require.NoError(t, d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+			seen = append(seen, branch)
+			return nil, nil
+		}))
+		require.Len(t, seen, 100)
+		assert.Equal(t, "oldest", seen[0])
+		assert.Equal(t, "recent", seen[1])
+	})
+	t.Run("recent failed push", func(t *testing.T) {
+		d := testDB(t)
+		insertSession(t, d, "push", "project-a")
+		for i := range 150 {
+			seedPendingBranchPush(t, d, "push", fmt.Sprintf("old-%03d", i), tsZero, "2025-01-01T00:00:00Z")
+		}
+		seedPendingBranchPush(t, d, "push", "recent", "2025-01-03T00:00:00Z", "")
+		failure := errors.New("refused")
+		err := d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) { return nil, failure })
+		require.ErrorIs(t, err, failure)
+		var seen []string
+		err = d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+			seen = append(seen, branch)
+			return nil, failure
+		})
+		require.ErrorIs(t, err, failure)
+		require.Len(t, seen, 100)
+		assert.Contains(t, seen[0], "old-")
+		assert.Equal(t, "recent", seen[1])
+	})
+	t.Run("remaining retry with fractional seconds", func(t *testing.T) {
+		d := testDB(t)
+		insertSession(t, d, "push", "project-a")
+		seedPendingBranchPush(t, d, "push", "reserved", tsZero, "2025-01-01T00:00:00Z")
+		for i := range 98 {
+			seedPendingBranchPush(t, d, "push", fmt.Sprintf("new-%03d", i), tsZero, "")
+		}
+		seedPendingBranchPush(t, d, "push", "older", "2025-01-01T00:00:00.1Z", "2025-01-02T00:00:00Z")
+		seedPendingBranchPush(t, d, "push", "newer", "2025-01-01T00:00:00.11Z", "2025-01-02T00:00:00Z")
+		var seen []string
+		require.NoError(t, d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+			seen = append(seen, branch)
+			return nil, nil
+		}))
+		require.Len(t, seen, 100)
+		assert.Equal(t, "reserved", seen[0])
+		assert.Equal(t, "newer", seen[99])
+	})
+	t.Run("ordering and deadline", func(t *testing.T) {
+		d := testDB(t)
+		insertSession(t, d, "push", "project-a")
+		seedPendingBranchPush(t, d, "push", "retry-c", tsZero, "2025-01-01T00:00:00Z")
+		seedPendingBranchPush(t, d, "push", "retry-b", tsZero, "2025-01-01T00:00:01Z")
+		seedPendingBranchPush(t, d, "push", "retry-a", tsZero, "2025-01-01T00:00:02Z")
+		seedPendingBranchPush(t, d, "push", "pushed-again", tsZero, "2025-01-01T00:00:01Z")
+		seedPendingBranchPush(t, d, "push", "pushed-again", "2025-01-03T00:00:00Z", "")
+		seedPendingBranchPush(t, d, "push", "fresh", "2025-01-02T00:00:00Z", "")
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		err := d.ResolveBranchPushes(ctx, func(ctx context.Context, _, _ string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorContains(t, err, "5 branches wait for a link, 4 have failed a lookup")
+		var seen []string
+		require.NoError(t, d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+			seen = append(seen, branch)
+			return nil, nil
+		}))
+		assert.Equal(t, []string{"retry-c", "fresh", "pushed-again", "retry-b", "retry-a"}, seen)
+	})
 }
