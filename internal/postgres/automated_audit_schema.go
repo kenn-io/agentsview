@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 )
 
 const automationAuditIndexDDL = `CREATE INDEX IF NOT EXISTS idx_sessions_automation_audit ON sessions(automation_audit_hash, id)`
@@ -25,10 +26,7 @@ FOR EACH ROW WHEN (
 ) EXECUTE FUNCTION mark_session_automation_audit();
 `
 
-const automationAuditDDL = `
-ALTER TABLE sessions ADD COLUMN IF NOT EXISTS automation_audit_hash TEXT;
-` + automationAuditIndexDDL + `;
-` + automationAuditColumnAndTriggerDDL
+const automationAuditDDL = automationAuditColumnAndTriggerDDL + automationAuditIndexDDL + ";\n"
 
 func ensureAutomationAuditColumnPG(ctx context.Context, q interface {
 	hostedQuerier
@@ -69,12 +67,17 @@ func installAutomationAuditSchemaPG(ctx context.Context, tx *sql.Tx) error {
 	if err != nil || current {
 		return err
 	}
-	var hasIndex bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('idx_sessions_automation_audit') IS NOT NULL`).Scan(&hasIndex); err != nil {
+	var hasIndex int
+	err = tx.QueryRowContext(ctx,
+		`SELECT 1 FROM pg_indexes
+		 WHERE schemaname = current_schema() AND indexname = $1`,
+		"idx_sessions_automation_audit",
+	).Scan(&hasIndex)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	ddl := automationAuditDDL
-	if hasIndex {
+	if err == nil && hasIndex == 1 {
 		ddl = automationAuditColumnAndTriggerDDL
 	}
 	_, err = tx.ExecContext(ctx, ddl)
