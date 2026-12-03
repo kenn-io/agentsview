@@ -432,108 +432,129 @@ func TestDeferredStartupHoldsIdleTrackerUntilInitCompletes(t *testing.T) {
 	})
 	t.Cleanup(engine.Close)
 
-	synctest.Test(t, func(t *testing.T) {
-		idleFired := make(chan struct{})
-		var idleOnce sync.Once
-		idleTracker := server.NewIdleTracker(time.Minute, func() {
-			idleOnce.Do(func() { close(idleFired) })
+	tests := []struct {
+		name        string
+		blockWatch  bool
+		blockVector bool
+	}{
+		{name: "watcher_init_blocks_idle", blockWatch: true},
+		{name: "vector_init_blocks_idle", blockVector: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				idleFired := make(chan struct{})
+				var idleOnce sync.Once
+				idleTracker := server.NewIdleTracker(time.Minute, func() {
+					idleOnce.Do(func() { close(idleFired) })
+				})
+				idleTracker.Touch()
+
+				inspectEntered := make(chan struct{})
+				inspectRelease := make(chan struct{})
+				var inspectEnteredOnce, inspectReleaseOnce sync.Once
+				releaseInspect := func() { inspectReleaseOnce.Do(func() { close(inspectRelease) }) }
+				defer releaseInspect()
+				if !tc.blockVector {
+					releaseInspect()
+				}
+
+				oldInspect := inspectLocalEmbeddings
+				defer func() { inspectLocalEmbeddings = oldInspect }()
+				inspectLocalEmbeddings = func(ctx context.Context, _ embedlocal.Options) (embedlocal.Status, error) {
+					inspectEnteredOnce.Do(func() { close(inspectEntered) })
+					select {
+					case <-inspectRelease:
+						return embedlocal.Status{DownloadBytes: 1024}, nil
+					case <-ctx.Done():
+						return embedlocal.Status{}, ctx.Err()
+					}
+				}
+
+				vectorServe, err := newDeferredLiveVectorServing(t.Context(), cfg, database, idleTracker, config.LoadReadOnly)
+				require.NoError(t, err)
+				defer func() { require.NoError(t, vectorServe.Close()) }()
+
+				ingestion := newDaemonIngestionDeferred(t.Context(), cfg, engine, database, idleTracker, nil)
+				defer ingestion.Stop()
+
+				watchEntered := make(chan struct{})
+				watchRelease := make(chan struct{})
+				var watchReleaseOnce sync.Once
+				releaseWatch := func() { watchReleaseOnce.Do(func() { close(watchRelease) }) }
+				defer releaseWatch()
+				if !tc.blockWatch {
+					releaseWatch()
+				}
+
+				ingestion.startWatchersFn = func(config.Config) *ingestionWatchers {
+					close(watchEntered)
+					<-watchRelease
+					return &ingestionWatchers{
+						stopWatcher:   func() {},
+						openDispatch:  func() {},
+						pauseDispatch: func() {},
+						queueRetry:    func(agentsync.WatchBatch) {},
+						flushPending:  func(context.Context) error { return nil },
+						flushRetry:    func(context.Context) error { return nil },
+						poller:        newUnwatchedPollCoordinator(t.Context(), engine, idleTracker, nil),
+					}
+				}
+
+				// Start both deferred initializers before launching idleTracker.Run, matching main.go.
+				vectorServe.Start()
+				ingestion.StartWatchers()
+
+				runCtx, cancelRun := context.WithCancel(t.Context())
+				runDone := make(chan struct{})
+				go func() {
+					defer close(runDone)
+					idleTracker.Run(runCtx)
+				}()
+				defer func() {
+					cancelRun()
+					<-runDone
+				}()
+
+				<-inspectEntered
+				<-watchEntered
+				if !tc.blockVector {
+					vectorServe.waitStartup()
+				}
+				if !tc.blockWatch {
+					ingestion.applying.Wait()
+				}
+				synctest.Wait()
+
+				// Advance past the idle timeout while only the selected initializer holds its lease.
+				time.Sleep(2 * time.Minute)
+				synctest.Wait()
+				select {
+				case <-idleFired:
+					require.FailNow(t, "idle tracker fired while deferred initialization was still active")
+				default:
+				}
+
+				// Once the blocked initializer completes, advancing the idle window fires shutdown.
+				if tc.blockWatch {
+					releaseWatch()
+					ingestion.applying.Wait()
+				}
+				if tc.blockVector {
+					releaseInspect()
+					vectorServe.waitStartup()
+				}
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				select {
+				case <-idleFired:
+				default:
+					require.FailNow(t, "idle tracker did not fire after deferred initialization completed")
+				}
+			})
 		})
-		idleTracker.Touch()
-
-		inspectEntered := make(chan struct{})
-		inspectRelease := make(chan struct{})
-		var inspectEnteredOnce, inspectReleaseOnce sync.Once
-		releaseInspect := func() { inspectReleaseOnce.Do(func() { close(inspectRelease) }) }
-		defer releaseInspect()
-
-		oldInspect := inspectLocalEmbeddings
-		defer func() { inspectLocalEmbeddings = oldInspect }()
-		inspectLocalEmbeddings = func(ctx context.Context, _ embedlocal.Options) (embedlocal.Status, error) {
-			inspectEnteredOnce.Do(func() { close(inspectEntered) })
-			select {
-			case <-inspectRelease:
-				return embedlocal.Status{DownloadBytes: 1024}, nil
-			case <-ctx.Done():
-				return embedlocal.Status{}, ctx.Err()
-			}
-		}
-
-		vectorServe, err := newDeferredLiveVectorServing(t.Context(), cfg, database, idleTracker, config.LoadReadOnly)
-		require.NoError(t, err)
-		defer func() { require.NoError(t, vectorServe.Close()) }()
-
-		ingestion := newDaemonIngestionDeferred(t.Context(), cfg, engine, database, idleTracker, nil)
-		defer ingestion.Stop()
-
-		watchEntered := make(chan struct{})
-		watchRelease := make(chan struct{})
-		var watchReleaseOnce sync.Once
-		releaseWatch := func() { watchReleaseOnce.Do(func() { close(watchRelease) }) }
-		defer releaseWatch()
-
-		ingestion.startWatchersFn = func(config.Config) *ingestionWatchers {
-			close(watchEntered)
-			<-watchRelease
-			return &ingestionWatchers{
-				stopWatcher:   func() {},
-				openDispatch:  func() {},
-				pauseDispatch: func() {},
-				queueRetry:    func(agentsync.WatchBatch) {},
-				flushPending:  func(context.Context) error { return nil },
-				flushRetry:    func(context.Context) error { return nil },
-			}
-		}
-
-		// Start both deferred initializers before launching idleTracker.Run, matching main.go.
-		vectorServe.Start()
-		ingestion.StartWatchers()
-
-		runCtx, cancelRun := context.WithCancel(t.Context())
-		runDone := make(chan struct{})
-		go func() {
-			defer close(runDone)
-			idleTracker.Run(runCtx)
-		}()
-		defer func() {
-			cancelRun()
-			<-runDone
-		}()
-
-		<-inspectEntered
-		<-watchEntered
-		synctest.Wait()
-
-		// Advance past the idle timeout while both initializers are blocked.
-		time.Sleep(2 * time.Minute)
-		synctest.Wait()
-		select {
-		case <-idleFired:
-			require.FailNow(t, "idle tracker fired while watcher and vector initialization were active")
-		default:
-		}
-
-		// Releasing watchers alone must keep idle shutdown blocked until vector init finishes.
-		releaseWatch()
-		ingestion.applying.Wait()
-		time.Sleep(2 * time.Minute)
-		synctest.Wait()
-		select {
-		case <-idleFired:
-			require.FailNow(t, "idle tracker fired while vector initialization was still active")
-		default:
-		}
-
-		// Once vector initialization also completes, advancing the idle window fires shutdown.
-		releaseInspect()
-		vectorServe.waitStartup()
-		time.Sleep(time.Minute)
-		synctest.Wait()
-		select {
-		case <-idleFired:
-		default:
-			require.FailNow(t, "idle tracker did not fire after deferred initialization completed")
-		}
-	})
+	}
 }
 
 func TestReplicaServeReachesReadinessBeforeStartBackgroundCompletes(t *testing.T) {

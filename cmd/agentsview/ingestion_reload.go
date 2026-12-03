@@ -112,9 +112,7 @@ type ingestionWatchers struct {
 func (w *ingestionWatchers) stop() {
 	// Stop the watcher first so it cannot hand the poller new obligations.
 	w.stopWatcher()
-	if w.poller != nil {
-		w.poller.Stop()
-	}
+	w.poller.Stop()
 }
 
 func newDaemonIngestion(

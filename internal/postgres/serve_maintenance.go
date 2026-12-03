@@ -355,13 +355,7 @@ func pgUsageCountersBackfillPending(
 	if !exists || !valid {
 		return pgTableHasRows(ctx, pg, "messages")
 	}
-	var pending bool
-	if err := pg.QueryRowContext(ctx,
-		`SELECT EXISTS(SELECT 1 FROM messages WHERE usage_output_tokens IS NULL)`,
-	).Scan(&pending); err != nil {
-		return false, fmt.Errorf("probing PG unfilled usage counters: %w", err)
-	}
-	return pending, nil
+	return pgUsageCountersUnfilledDirect(ctx, pg)
 }
 
 func pgTableHasRows(ctx context.Context, pg hostedQuerier, table string) (bool, error) {
