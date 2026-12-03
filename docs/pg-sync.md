@@ -528,11 +528,12 @@ watcher. Both work as described for
 record is `pg-watch-health.json`.
 
 A session is set aside after three counted refusals with unchanged content. Only
-a constraint or index-size error tied to its PostgreSQL `sessions` row, or a
-Codex migration page ownership conflict, counts. Other failures remain push
-errors and are retried. Later pushes skip the set-aside session and continue
-with the others. Status lists each set-aside session and its last error. Editing
-the session or running `agentsview replica pg push --full` retries it.
+a constraint or index-size error tied to its PostgreSQL `sessions` row, a check
+constraint on the session ID of its messages, or a Codex migration page
+ownership conflict, counts. Other failures remain push errors and are retried.
+Later pushes skip the set-aside session and continue with the others. Status
+lists each set-aside session and its last error. Editing the session or running
+`agentsview replica pg push --full` retries it.
 
 Output:
 
@@ -543,13 +544,13 @@ PG sessions: 1842
 PG messages: 47291
 ```
 
-| Field       | Description                                                |
-| ----------- | ---------------------------------------------------------- |
-| Machine     | Configured machine key or installation ID        |
-| Last push   | Timestamp of last successful push ("never" if no push yet) |
-| PG sessions | Total session count in PostgreSQL (all machines)           |
-| PG messages | Total message count in PostgreSQL (all machines)           |
-| Set aside   | Session ID, first failure time in UTC, and last error      |
+| Field        | Description                                                |
+| ------------ | ---------------------------------------------------------- |
+| Machine      | Configured machine key or installation ID                  |
+| Last push    | Timestamp of last successful push ("never" if no push yet) |
+| PG sessions  | Total session count in PostgreSQL (all machines)           |
+| PG messages  | Total message count in PostgreSQL (all machines)           |
+| Last refusal | Set-aside session, first failure (UTC), and last error     |
 
 <a id="agentsview-pg-service"></a>
 
@@ -896,15 +897,13 @@ ______________________________________________________________________
 
 - **One-way sync.** Sessions flow from SQLite to PostgreSQL only. Changes in
   PostgreSQL do not propagate back to local machines.
-- **Permanent deletes are removed by full pushes.** A full push removes
-  sessions you deleted with `agentsview session prune` when this archive owns
-  them and they are within its project filter. An ordinary push leaves them in
+- **Permanent deletes are removed by full pushes.** A full push removes sessions
+  you deleted with `agentsview session prune` when this archive owns them and
+  they are within its project filter. An ordinary push leaves them in
   PostgreSQL, except while a session is set aside: those pushes also remove
   sessions deleted since the last successful cleanup (the first covers every
-  earlier deletion), and retry if it fails. A filtered push applies a deletion
-  only when the session's project at deletion was within the filter, even if
-  PostgreSQL still holds an older project. Soft-deleted sessions (trash) sync
-  normally.
+  earlier deletion). With a project filter, they go by the session's project
+  when it was deleted. Soft-deleted sessions (trash) sync normally.
 - **Schema compatibility.** Legacy `pg serve` applies pending schema migrations
   automatically on startup. If the PostgreSQL role lacks DDL permissions, run
   `agentsview replica pg push` from a machine with write access to update the

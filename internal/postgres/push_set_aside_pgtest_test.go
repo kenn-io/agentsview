@@ -301,6 +301,28 @@ func TestSharedConstraintRefusalDoesNotSetAsideSessions(t *testing.T) {
 
 }
 
+func TestSharedColumnCheckDoesNotSetAsideSessions(t *testing.T) {
+	f := newResumeFixture(t)
+	s := f.sync()
+	_, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	for _, id := range []string{"old", "mid", "new"} {
+		name := "changed " + id
+		require.NoError(t, f.local.RefreshSessionName(t.Context(), id, &name))
+	}
+	_, err = f.pg.ExecContext(t.Context(), `ALTER TABLE sessions ADD CONSTRAINT refuse_project CHECK (project <> 'proj') NOT VALID`)
+	require.NoError(t, err)
+
+	for range setAsideLimit {
+		result, err := s.Push(t.Context(), false, nil)
+		require.NoError(t, err)
+		require.Equal(t, 3, result.Errors)
+	}
+	entries, err := readSetAsideSessions(t.Context(), f.local)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+}
+
 func TestSessionCheckConstraintRefusalSetsAsideSession(t *testing.T) {
 	f := newResumeFixture(t)
 	s := f.sync()

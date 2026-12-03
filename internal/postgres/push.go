@@ -740,7 +740,7 @@ func (s *Sync) pushWithOptions(
 		); err != nil {
 			return result, err
 		}
-		if err := s.reconcilePGDeletedSessions(ctx, full, markerID, legacyMarkerMachines, failedSessions, state, setAside); err != nil {
+		if err := s.reconcilePGDeletedSessions(ctx, full, state, setAside, markerID, legacyMarkerMachines, failedSessions); err != nil {
 			return result, err
 		}
 		if err := s.writePushMarker(
@@ -897,7 +897,7 @@ func (s *Sync) pushWithOptions(
 		return result, err
 	}
 	if !full || result.Errors == heldErrors {
-		if err := s.reconcilePGDeletedSessions(ctx, full, markerID, legacyMarkerMachines, failedSessions, state, setAside); err != nil {
+		if err := s.reconcilePGDeletedSessions(ctx, full, state, setAside, markerID, legacyMarkerMachines, failedSessions); err != nil {
 			return result, err
 		}
 	}
@@ -2150,7 +2150,8 @@ func pushTargetState(
 		return false, ""
 	}
 	if storedTargetFingerprint == "" {
-		return true, "local push state exists without a stored PG target fingerprint"
+		return true,
+			"local push state exists without a stored PG target fingerprint"
 	}
 	return false, ""
 }
@@ -2353,18 +2354,6 @@ func purgePGExcludedPushSessions(
 		return err
 	}
 	return deletePGExcludedSessionRows(ctx, pg, purgeIDs)
-}
-
-// reconcilePGDeletedSessions checks every owned row on a full push. Other
-// pushes apply journaled deletions only while set-aside recovery needs them.
-func (s *Sync) reconcilePGDeletedSessions(
-	ctx context.Context, full bool, ownerMarker string, legacyMarkerMachines []string, failed map[string]struct{},
-	state syncStateStore, setAside setAsideSessions,
-) error {
-	if full {
-		return s.reconcilePGMissingSessions(ctx, ownerMarker, legacyMarkerMachines, failed)
-	}
-	return s.reconcilePGJournaledDeletions(ctx, state, setAside, ownerMarker, legacyMarkerMachines, failed)
 }
 
 // Reconcile after publishing sessions so Codex page curation transfers finish

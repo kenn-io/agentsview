@@ -6,7 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"sort"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -267,15 +268,11 @@ func (b Backend) Status(
 		if err != nil {
 			log.Printf("warning: reading set-aside sessions: %v", err)
 		} else {
-			ids := make([]string, 0, len(entries))
-			for id, entry := range entries {
-				if entry.Failures >= setAsideLimit {
-					ids = append(ids, id)
-				}
-			}
-			sort.Strings(ids)
-			for _, id := range ids {
+			for _, id := range slices.Sorted(maps.Keys(entries)) {
 				entry := entries[id]
+				if entry.Failures < setAsideLimit {
+					continue
+				}
 				first, _, _ := strings.Cut(entry.LastError, "\n")
 				rows = append(rows, storage.StatusRow{Label: "Last refusal:", Value: fmt.Sprintf("%s (since %s): %s", id, entry.Since.UTC().Format(time.RFC3339Nano), first)})
 			}

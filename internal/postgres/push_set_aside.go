@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -168,11 +170,12 @@ func (s *Sync) isSessionRefusal(ctx context.Context, err error) (bool, error) {
 		pgErr.ColumnName != "" {
 		return false, nil
 	}
-	// A CHECK is a session refusal when it constrains a sessions column or
-	// a messages.session_id; the catalog says which columns it references.
+	// A CHECK is a session refusal when it constrains sessions.id or
+	// messages.session_id; the catalog says which columns it references.
 	column := ""
 	switch pgErr.TableName {
 	case "sessions":
+		column = "id"
 	case "messages":
 		column = "session_id"
 	default:
@@ -219,13 +222,20 @@ func (s *Sync) pruneSetAside(ctx context.Context, state syncStateStore, entries 
 	return state.SetSyncState(ctx, setAsideCleanupKey, "0")
 }
 
-// reconcilePGJournaledDeletions removes sessions deleted since the saved
-// cleanup revision. A failure leaves the revision for the next push, and the
-// state clears once no session is set aside.
-func (s *Sync) reconcilePGJournaledDeletions(
-	ctx context.Context, state syncStateStore, entries setAsideSessions,
+// reconcilePGDeletedSessions checks every owned row on a full push. Other
+// pushes remove sessions deleted since the saved cleanup revision, if any. A
+// failure leaves the revision for the next push, and the state clears after a
+// full cleanup or once no session is set aside.
+func (s *Sync) reconcilePGDeletedSessions(
+	ctx context.Context, full bool, state syncStateStore, entries setAsideSessions,
 	ownerMarker string, legacyMarkerMachines []string, failed map[string]struct{},
 ) error {
+	if full {
+		if err := s.reconcilePGMissingSessions(ctx, ownerMarker, legacyMarkerMachines, failed); err != nil {
+			return err
+		}
+		return state.SetSyncState(ctx, setAsideCleanupKey, "")
+	}
 	pending, err := state.GetSyncState(ctx, setAsideCleanupKey)
 	if err != nil || pending == "" {
 		return err
@@ -237,10 +247,6 @@ func (s *Sync) reconcilePGJournaledDeletions(
 	through, err := s.local.SessionDeletionPublicationRevision(ctx)
 	if err != nil {
 		return err
-	}
-	// A rebuilt archive restarts its journal below the saved revision.
-	if after > through {
-		after = 0
 	}
 	tombstones, err := s.local.LoadSessionDeletionDelta(ctx, after, through, s.projects, s.excludeProjects)
 	if err != nil {
@@ -263,21 +269,15 @@ func (s *Sync) reconcilePGJournaledDeletions(
 }
 
 func (entries setAsideSessions) prune(ctx context.Context, local *db.DB, projects, excludeProjects []string) error {
-	ids := make([]string, 0, len(entries))
-	for id := range entries {
-		ids = append(ids, id)
+	present, err := local.SessionProjectsByIDs(ctx, slices.Collect(maps.Keys(entries)))
+	if err != nil {
+		return err
 	}
-	return db.QueryChunkedSize(ids, pushComparisonBatchSize, func(chunk []string) error {
-		present, err := local.SessionProjectsByIDs(ctx, chunk)
-		if err != nil {
-			return err
+	for id := range entries {
+		project, ok := present[id]
+		if !ok || projectFailsFilter(project, projects, excludeProjects) {
+			delete(entries, id)
 		}
-		for _, id := range chunk {
-			project, ok := present[id]
-			if !ok || projectFailsFilter(project, projects, excludeProjects) {
-				delete(entries, id)
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
