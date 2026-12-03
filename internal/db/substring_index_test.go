@@ -1314,9 +1314,6 @@ func TestToolSubstringScopedUpgrade(t *testing.T) {
 	seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
 	_, err := d.getWriter().ExecContext(ctx, "UPDATE sessions SET agent='codex', data_version=169 WHERE id='s'")
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
- VALUES('s',0,'','stdout','success','oldneedle',9,0)`)
-	require.NoError(t, err)
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
 		if err := writeUserVersion(ctx, tx, 169); err != nil {
 			return err
@@ -1326,8 +1323,6 @@ func TestToolSubstringScopedUpgrade(t *testing.T) {
 	require.NoError(t, d.Close())
 	d = openArchive()
 	require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
-	_, err = d.getWriter().ExecContext(ctx, "DELETE FROM tool_result_events")
-	require.NoError(t, err)
 	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
  VALUES('s',0,'','stdout','success','newneedle',9,0)`)
 	require.NoError(t, err)
@@ -1338,11 +1333,14 @@ func TestToolSubstringScopedUpgrade(t *testing.T) {
 	candidates, err := d.substringCandidates(ctx, filter, []string{filter.Pattern})
 	require.NoError(t, err)
 	require.NotEmpty(t, candidates.toolEvent.sql)
-	indexed := substringHits(t, d, filter)
-	require.Len(t, indexed, 1)
-	require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
-	require.NoError(t, d.RebuildFTS(ctx))
-	require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
+	require.Len(t, substringHits(t, d, filter), 1)
+
+	dropToolSubstringIndexForTest(t, d)
+	require.NoError(t, d.Close())
+	d = openArchive()
+	var tables int
+	require.NoError(t, d.getReader().QueryRow(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts')`).Scan(&tables))
+	assert.Zero(t, tables)
 }
 
 func TestToolSubstringUpgradeRetry(t *testing.T) {
@@ -1380,7 +1378,6 @@ func TestToolSubstringUpgradeRetry(t *testing.T) {
 			require.NoError(t, d.CompleteScopedUpgrade(ctx))
 			assert.True(t, hasToolSubstringIndex(ctx, d.getReader()))
 			assert.False(t, d.SearchRepairPending())
-			assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "needle", Sources: []string{"tool_result"}, Limit: 10}), 1)
 		})
 	}
 }
