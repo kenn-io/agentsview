@@ -2786,6 +2786,14 @@ func (c *Config) writeConfigMap(m map[string]any) error {
 	return nil
 }
 
+// writeConfigFileAtomically replaces the config so a failed write leaves the
+// old file intact. It writes through a symlinked config and keeps the
+// existing file's mode. Callers hold the config lock.
+func writeConfigFileAtomically(path string, data []byte) error {
+	return atomicfile.WriteFile(path, data,
+		atomicfile.WithFollowLink(), atomicfile.WithPreserveMode())
+}
+
 func (c *Config) withConfigLock(fn func() error) error {
 	return c.withFileLock(c.configPath()+".lock", fn)
 }
