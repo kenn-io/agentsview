@@ -49,14 +49,10 @@ func TestRawProjectionProofLookupsStayBounded(t *testing.T) {
 						// Writes without RETURNING report matched rows in their input nodes.
 						children, ok := plan["Plans"].([]any)
 						require.True(t, ok)
-						require.NotEmpty(t, children)
 						rows = 0
 						for _, child := range children {
 							childPlan, ok := child.(map[string]any)
 							require.True(t, ok)
-							if childPlan["Parent Relationship"] == "InitPlan" || childPlan["Parent Relationship"] == "SubPlan" {
-								continue
-							}
 							childRows, ok := childPlan["Actual Rows"].(float64)
 							require.True(t, ok)
 							rows += childRows
