@@ -2,12 +2,10 @@ package sync
 
 import gosync "sync"
 
-// engineSyncLock is the engine's exclusive sync mutex. Blocked callers are
-// served strictly first in, first out: Unlock hands ownership straight to the
-// oldest waiter instead of letting any goroutine race for it. That order lets
-// a long background pass give the lock to live syncs at a safe boundary with
-// yield. sync.Mutex cannot do this: an Unlock followed at once by Lock usually
-// lets the releasing goroutine take the lock straight back.
+// engineSyncLock is the engine's exclusive sync mutex. Live waiters precede
+// ordinary waiters, with FIFO order within each group. Unlock transfers
+// ownership directly, so a background pass can yield at a safe boundary
+// without racing to retake the lock.
 //
 // The zero value is an unlocked lock.
 type engineSyncLock struct {
@@ -41,7 +39,7 @@ func (l *engineSyncLock) lock(live bool) {
 	if live {
 		index := len(l.queue)
 		for i, queued := range l.queue {
-			if queued.suspended {
+			if !queued.live {
 				index = i
 				break
 			}
@@ -96,6 +94,12 @@ func (l *engineSyncLock) waiting() int {
 	l.state.Lock()
 	defer l.state.Unlock()
 	return len(l.queue)
+}
+
+func (l *engineSyncLock) liveWaiting() bool {
+	l.state.Lock()
+	defer l.state.Unlock()
+	return len(l.queue) > 0 && l.queue[0].live
 }
 
 // yield lets every caller already blocked in Lock run before the caller, which

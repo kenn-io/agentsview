@@ -1983,6 +1983,7 @@ func (e *Engine) syncPathsWithLockContext(ctx context.Context, paths []string, f
 	ctx = e.parsePolicyContext(ctx)
 	stats, tombstoned, err := func() (SyncStats, int, error) {
 		lock := e.lockLiveSync
+		// Explicit forced reparses use the ordinary lock.
 		if force {
 			lock = e.lockSync
 		}
@@ -8037,7 +8038,7 @@ func (e *Engine) syncProviderDBBacked(
 	}
 	visit := func(source parser.SourceRef) error {
 		err := visitSource(source)
-		if err != nil || !allowHandoff || e.forceParse || e.forceFullParse || firstImportFromContext(ctx) != nil || e.syncMu.waiting() == 0 {
+		if err != nil || !allowHandoff || e.forceParse || e.forceFullParse || firstImportFromContext(ctx) != nil || !e.syncMu.liveWaiting() {
 			return err
 		}
 		if err := flushBaselines(); err != nil {
@@ -8892,6 +8893,9 @@ func (e *Engine) collectAndBatchWithOptions(
 		}
 		var r syncJob
 		for {
+			if gate != nil && len(pending) > 0 && len(results) == 0 {
+				flushPending()
+			}
 			var pressure <-chan struct{}
 			if !archiveRetention && len(pending) > 0 {
 				pressure = budget.pressureSignal()

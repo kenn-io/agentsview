@@ -210,3 +210,22 @@ func TestEngineSyncLockNestedLiveYield(t *testing.T) {
 	requireReceiveWithin(t, holderDone, 10*time.Second)
 	assert.Equal(t, []string{"second", "first", "holder"}, []string{<-order, <-order, <-order})
 }
+
+func TestEngineSyncLockLiveWaitersPrecedeOrdinary(t *testing.T) {
+	var lock engineSyncLock
+	lock.Lock()
+	order := make(chan string, 3)
+	done := make(chan struct{}, 3)
+	go func() { lock.Lock(); order <- "maintenance"; lock.Unlock(); done <- struct{}{} }()
+	require.Eventually(t, func() bool { return lock.waiting() == 1 }, 10*time.Second, time.Millisecond)
+	for i, name := range []string{"live-a", "live-b"} {
+		go func() { lock.LockLive(); order <- name; lock.Unlock(); done <- struct{}{} }()
+		require.Eventually(t, func() bool { return lock.waiting() == i+2 }, 10*time.Second, time.Millisecond)
+	}
+	require.True(t, lock.liveWaiting())
+	lock.Unlock()
+	for range 3 {
+		requireReceiveWithin(t, done, 10*time.Second)
+	}
+	assert.Equal(t, []string{"live-a", "live-b", "maintenance"}, []string{<-order, <-order, <-order})
+}
