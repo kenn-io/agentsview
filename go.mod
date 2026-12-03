@@ -2,6 +2,9 @@ module go.kenn.io/agentsview
 
 go 1.27.4
 
+// Keep Go files shipped in npm packages out of ./... patterns.
+ignore node_modules
+
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/ClickHouse/clickhouse-go/v2 v2.51.0
