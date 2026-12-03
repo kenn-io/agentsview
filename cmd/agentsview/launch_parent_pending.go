@@ -145,6 +145,11 @@ func replayPendingLaunchLocked(ctx context.Context, path string, database *db.DB
 		log.Printf("discarding invalid launcher link %q: %v", path, err)
 		return removePendingLaunch(path)
 	}
+	// The link must expire before a later edit marker can be pruned.
+	if time.Since(pending.StartedAt) > service.PendingLauncherLifetime {
+		log.Printf("discarding expired launcher link %q", path)
+		return removePendingLaunch(path)
+	}
 	edited, err := service.PendingLauncherEditedAfter(filepath.Dir(filepath.Dir(path)), pending.SessionID, pending.StartedAt)
 	if err != nil {
 		return err
@@ -152,14 +157,14 @@ func replayPendingLaunchLocked(ctx context.Context, path string, database *db.DB
 	if edited {
 		return removePendingLaunch(path)
 	}
-	ctx, cancel := context.WithDeadline(ctx, info.ModTime().Add(service.PendingLauncherLifetime))
+	ctx, cancel := context.WithDeadline(ctx, pending.StartedAt.Add(service.PendingLauncherLifetime))
 	defer cancel()
 	_, err = database.GetSessionExternalParent(ctx, pending.SessionID)
 	if err == nil {
 		return removePendingLaunch(path)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return pendingReplayError(path, info.ModTime(), err)
+		return pendingReplayError(path, pending.StartedAt, err)
 	}
 	link, err := database.SetSessionExternalParent(ctx, pending.SessionID, pending.ParentSessionID)
 	if errors.Is(err, db.ErrSessionExternalParentInvalid) {
@@ -167,7 +172,7 @@ func replayPendingLaunchLocked(ctx context.Context, path string, database *db.DB
 		return removePendingLaunch(path)
 	}
 	if err != nil {
-		return pendingReplayError(path, info.ModTime(), err)
+		return pendingReplayError(path, pending.StartedAt, err)
 	}
 	if link.Changed && emitter != nil {
 		emitter.Emit("sessions")

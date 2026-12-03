@@ -147,6 +147,25 @@ func TestPendingLauncherReplayHonorsNewerEdit(t *testing.T) {
 	assert.ErrorIs(t, err, sql.ErrNoRows)
 }
 
+func TestPendingLauncherEditExpiryDoesNotRestoreOldLink(t *testing.T) {
+	dir := t.TempDir()
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	started := time.Now().Add(-service.PendingLauncherLifetime - 2*time.Second)
+	edited := started.Add(time.Second)
+	editPath := service.PendingLauncherEditPath(dir, "codex:child")
+	require.NoError(t, os.MkdirAll(filepath.Dir(editPath), 0o700))
+	require.NoError(t, os.WriteFile(editPath, []byte(edited.Format(time.RFC3339Nano)), 0o600))
+	require.NoError(t, os.Chtimes(editPath, edited, edited))
+	require.NoError(t, savePendingLaunchStarted(dir, "codex:child", "claude:parent", started))
+	saved := started.Add(6 * time.Second)
+	require.NoError(t, os.Chtimes(service.PendingLauncherPath(dir, "codex:child"), saved, saved))
+	require.NoError(t, launchParentJob(dir, database, nil, nil).Run(t.Context()))
+	_, err := database.GetSessionExternalParent(t.Context(), "codex:child")
+	assert.ErrorIs(t, err, sql.ErrNoRows)
+	_, err = os.Stat(service.PendingLauncherPath(dir, "codex:child"))
+	assert.ErrorIs(t, err, os.ErrNotExist)
+}
+
 func TestPendingLauncherNoSyncEmitsSessionEvent(t *testing.T) {
 	previous := launchParentPollInterval
 	launchParentPollInterval = time.Second
