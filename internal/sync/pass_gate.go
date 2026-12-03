@@ -22,6 +22,7 @@ func (e *Engine) withPassGate(ctx context.Context, mode syncWriteMode) context.C
 	}
 	return context.WithValue(ctx, passGateKey{}, &passGate{pause: make(chan chan struct{}), resume: make(chan struct{}), done: make(chan struct{})})
 }
+
 func passGateFrom(ctx context.Context) *passGate {
 	gate, _ := ctx.Value(passGateKey{}).(*passGate)
 	return gate
@@ -49,7 +50,9 @@ func (g *passGate) admit(ctx context.Context, lock *engineSyncLock) bool {
 		}
 	}
 }
+
 func (g *passGate) stop() int { g.mu.Lock(); defer g.mu.Unlock(); g.paused = true; return g.started }
+
 func (g *passGate) resumeAll() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -57,4 +60,5 @@ func (g *passGate) resumeAll() {
 	close(g.resume)
 	g.resume = make(chan struct{})
 }
+
 func (g *passGate) resumeSignal() <-chan struct{} { g.mu.Lock(); defer g.mu.Unlock(); return g.resume }

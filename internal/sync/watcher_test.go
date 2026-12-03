@@ -1001,6 +1001,7 @@ func TestWatcherSchedulerContinuesIntakeWithOnePendingAccumulator(t *testing.T) 
 			name = "live"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			started := make(chan struct{})
 			release := make(chan struct{})
 			releaseOnce := sync.OnceFunc(func() { close(release) })
@@ -1062,6 +1063,122 @@ func TestWatcherSchedulerContinuesIntakeWithOnePendingAccumulator(t *testing.T) 
 			assert.Equal(t, []string{"/sessions/first.jsonl"}, firstBatch.Paths)
 			assert.Equal(t, []string{"/sessions/during-callback.jsonl"}, secondBatch.Paths)
 			assert.Equal(t, int32(1), maxConcurrent.Load())
+		})
+	}
+}
+
+func TestWatcherLivePathHandoffsBoundConcurrentCallbacks(t *testing.T) {
+	backend := newFakeWatchBackend()
+	calls := make(chan WatchBatch, 32)
+	firstStarted := make(chan struct{})
+	secondStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	releaseSecond := make(chan struct{})
+	releaseAll := sync.OnceFunc(func() {
+		close(releaseFirst)
+		close(releaseSecond)
+	})
+	var callbackCount atomic.Int32
+	var concurrent atomic.Int32
+	var maxConcurrent atomic.Int32
+	w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+		current := concurrent.Add(1)
+		updateMax(&maxConcurrent, current)
+		defer concurrent.Add(-1)
+		switch callbackCount.Add(1) {
+		case 1:
+			close(firstStarted)
+			<-releaseFirst
+		case 2:
+			close(secondStarted)
+			<-releaseSecond
+		}
+		calls <- batch
+		return nil
+	}, backend, 32, 4096)
+	require.NoError(t, err)
+	w.Start()
+	t.Cleanup(func() {
+		releaseAll()
+		w.Stop()
+	})
+
+	backend.sendEvent(t, "/sessions/first.jsonl")
+	requireReceiveWithin(t, firstStarted, watcherTestTimeout)
+	backend.sendEvent(t, "/sessions/second.jsonl")
+	requireReceiveWithin(t, secondStarted, watcherTestTimeout)
+	for i := range 20 {
+		backend.sendEvent(t, fmt.Sprintf("/sessions/storm-%02d.jsonl", i))
+	}
+	assert.Never(t, func() bool { return callbackCount.Load() > 2 }, 150*time.Millisecond, 5*time.Millisecond)
+	assert.Equal(t, int32(2), callbackCount.Load())
+	assert.Equal(t, 20, func() int {
+		w.eventSink.mu.Lock()
+		defer w.eventSink.mu.Unlock()
+		return len(w.eventSink.pending.paths)
+	}())
+
+	releaseAll()
+	seen := make(map[string]bool)
+	for len(seen) < 22 {
+		batch := receiveWatchBatch(t, calls)
+		for _, path := range batch.Paths {
+			seen[path] = true
+		}
+	}
+	assert.Equal(t, int32(2), maxConcurrent.Load())
+}
+
+func TestWatcherLivePathsWaitBehindOrderedCallbacks(t *testing.T) {
+	tests := []struct {
+		name  string
+		event backendEvent
+	}{
+		{name: "rename", event: backendEvent{Path: "/ordered", Op: backendOpRename}},
+		{name: "root", event: backendEvent{Path: "/ordered", Root: "/ordered", Op: backendOpReconcileRootChange}},
+		{name: "full-sync", event: backendEvent{Op: backendOpFullSync}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			backend := newFakeWatchBackend()
+			calls := make(chan WatchBatch, 4)
+			release := make(chan struct{})
+			releaseOnce := sync.OnceFunc(func() { close(release) })
+			var callbackCount atomic.Int32
+			w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+				if callbackCount.Add(1) == 1 {
+					calls <- batch
+					<-release
+					return nil
+				}
+				calls <- batch
+				return nil
+			}, backend, 32, 4096)
+			require.NoError(t, err)
+			w.Start()
+			t.Cleanup(func() {
+				releaseOnce()
+				w.Stop()
+			})
+
+			backend.sendBackendEvent(t, tt.event)
+			ordered := receiveWatchBatch(t, calls)
+			backend.sendEvent(t, "/other/new.jsonl")
+			if !assert.Never(t, func() bool { return callbackCount.Load() > 1 }, 150*time.Millisecond, 5*time.Millisecond) {
+				return
+			}
+			releaseOnce()
+			fresh := receiveWatchBatch(t, calls)
+			assert.Equal(t, []string{"/other/new.jsonl"}, fresh.Paths)
+			if tt.name == "rename" {
+				assert.Len(t, ordered.Renames, 1)
+			}
+			if tt.name == "root" {
+				assert.Equal(t, []string{"/ordered"}, ordered.ReconcileRoots)
+			}
+			if tt.name == "full-sync" {
+				assert.True(t, ordered.FullSync)
+			}
 		})
 	}
 }

@@ -31,6 +31,7 @@ type nestedParkProvider struct {
 func (p nestedParkProvider) DiscoverEach(ctx context.Context, visit func(parser.SourceRef) error) error {
 	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, visit)
 }
+
 func (p nestedParkProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
 	name := strings.TrimSuffix(filepath.Base(req.Source.DisplayPath), ".jsonl")
 	var release <-chan struct{}
@@ -52,6 +53,7 @@ func (p nestedParkProvider) Parse(ctx context.Context, req parser.ParseRequest) 
 	}
 	return p.Provider.Parse(ctx, req)
 }
+
 func TestWatcherDispatchesDuringNestedPass(t *testing.T) {
 	archive := openTestDB(t)
 	root := t.TempDir()

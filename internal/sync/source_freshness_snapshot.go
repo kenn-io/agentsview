@@ -63,14 +63,6 @@ func (e *Engine) loadSourceFreshnessSnapshot(
 	return e.db.LoadSourceFreshnessSnapshot(ctx, agents, paths)
 }
 
-func sourceFreshnessSnapshotFrom(ctx context.Context) *db.SourceFreshnessSnapshot {
-	holder, _ := ctx.Value(sourceFreshnessSnapshotKey{}).(*passSourceFreshness)
-	if holder == nil {
-		return nil
-	}
-	return holder.snapshot
-}
-
 // sourceFreshnessSnapshotFor falls back to live queries for sources changed by a handoff.
 func sourceFreshnessSnapshotFor(ctx context.Context, path string) *db.SourceFreshnessSnapshot {
 	holder, _ := ctx.Value(sourceFreshnessSnapshotKey{}).(*passSourceFreshness)
@@ -82,6 +74,7 @@ func sourceFreshnessSnapshotFor(ctx context.Context, path string) *db.SourceFres
 	}
 	return holder.snapshot
 }
+
 func invalidateSourceFreshnessSnapshot(ctx context.Context, path string) {
 	holder, _ := ctx.Value(sourceFreshnessSnapshotKey{}).(*passSourceFreshness)
 	if holder != nil {

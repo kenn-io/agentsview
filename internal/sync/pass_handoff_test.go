@@ -38,6 +38,7 @@ type parkedProvider struct {
 func (p parkedProvider) DiscoverEach(ctx context.Context, visit func(parser.SourceRef) error) error {
 	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, visit)
 }
+
 func (p parkedProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
 	if filepath.Base(req.Source.DisplayPath) != "live.jsonl" {
 		n := p.count.Add(1)
@@ -79,7 +80,7 @@ func TestCollectorPublishesFirstSessionBeforeNextReadyResult(t *testing.T) {
 			seen++
 			if seen == 2 {
 				session, err := archive.GetSession(t.Context(), "session-0")
-				assert.NoError(t, err)
+				require.NoError(t, err)
 				assert.NotNil(t, session, "first session must be readable before the next result is collected")
 			}
 		},
@@ -229,6 +230,7 @@ func (s *parkedReconciliationSpool) Add(ctx context.Context, candidate reconcili
 	s.once.Do(func() { close(s.started); <-s.release })
 	return err
 }
+
 func (s *parkedReconciliationSpool) Page(ctx context.Context, cursor reconciliationCursor, limit int) ([]reconciliationCandidate, error) {
 	s.pageOnce.Do(func() { close(s.second); <-s.finish })
 	return s.reconciliationSpoolStore.Page(ctx, cursor, limit)
