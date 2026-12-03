@@ -22,9 +22,10 @@ import (
 	"go.kenn.io/kit/daemon"
 )
 
-func exportCollectionOff(ctx context.Context, cfg config.Config) bool {
+func exportCollectionWarning(ctx context.Context, cfg config.Config) (string, error) {
 	records, _ := runtimeStore(cfg.DataDir).List()
 	writable := false
+	var warning string
 	for _, record := range records {
 		if (record.Service != "" && record.Service != daemonService) || !daemon.RuntimeProcessAlive(record) || runtimeRecordIdentityState(record) == processCreateTimeMismatch {
 			continue
@@ -32,16 +33,27 @@ func exportCollectionOff(ctx context.Context, cfg config.Config) bool {
 		rt := daemonRuntimeFromRecord(record)
 		if !rt.ReadOnly {
 			writable = true
-			if rt.API <= daemonAPIVersion && rt.collectionOff() {
-				return true
+			if rt.API > daemonAPIVersion {
+				return "", fmt.Errorf("daemon API version %d is newer than this client; upgrade AgentsView and retry", rt.API)
+			}
+			if rt.collectionOff() {
+				warning = apiclient.NotCollectingWarning
 			}
 		}
 	}
 	if writable {
-		return false
+		return warning, nil
 	}
 	rt := findStartupStateFallback(ctx, cfg.DataDir, cfg.AuthToken)
-	return rt != nil && rt.API <= daemonAPIVersion && rt.collectionOff()
+	if rt != nil {
+		if rt.API > daemonAPIVersion {
+			return "", fmt.Errorf("daemon API version %d is newer than this client; upgrade AgentsView and retry", rt.API)
+		}
+		if rt.collectionOff() {
+			return apiclient.NotCollectingWarning, nil
+		}
+	}
+	return "", nil
 }
 
 func newSessionExportCommand() *cobra.Command {
@@ -78,8 +90,12 @@ func newSessionExportCommand() *cobra.Command {
 			if cfg.ArchiveContent.UsageOnly() {
 				return errors.New("session export is unavailable with archive_content=usage")
 			}
-			if exportCollectionOff(cmd.Context(), cfg) {
-				fmt.Fprintln(cmd.ErrOrStderr(), apiclient.FormatArchiveWarning(apiclient.NotCollectingWarning))
+			warning, err := exportCollectionWarning(cmd.Context(), cfg)
+			if err != nil {
+				return err
+			}
+			if warning != "" {
+				fmt.Fprintln(cmd.ErrOrStderr(), apiclient.FormatArchiveWarning(warning))
 			}
 			d, err := openReadOnlyDBAllowScoped(cmd.Context(), cfg)
 			if err != nil {

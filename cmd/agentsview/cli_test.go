@@ -50,7 +50,7 @@ func TestCLIArchiveStaleWarning(t *testing.T) {
 			if stale {
 				wantWarnings = 1
 			}
-			assert.Equal(t, wantWarnings, strings.Count(stderr.String(), apiclient.ArchiveStaleWarning))
+			assert.Equal(t, wantWarnings, strings.Count(stderr.String(), apiclient.FormatArchiveWarning(apiclient.ArchiveStaleWarning)))
 		})
 	}
 }

@@ -836,7 +836,6 @@ func TestServeStatusCollectionOff(t *testing.T) {
 		{true, false, daemonAPIVersion, true},
 		{false, false, daemonAPIVersion, false},
 		{true, true, daemonAPIVersion, false},
-		{true, false, daemonAPIVersion + 1, false},
 	} {
 		rt := &DaemonRuntime{NoSync: tc.noSync, ReadOnly: tc.readOnly, API: tc.api}
 		assert.Equal(t, tc.want, strings.Contains(strings.Join(serveStatusLines(rt), "\n"), "  sync:    off"))

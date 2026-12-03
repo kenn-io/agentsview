@@ -989,7 +989,7 @@ func TestServeHandoffPortArgsWithoutKnownPort(t *testing.T) {
 	assert.Empty(t, serveHandoffPortArgs(0, nil))
 }
 
-func TestSessionExportIgnoresNewerDaemonAPI(t *testing.T) {
+func TestSessionExportRejectsNewerDaemonAPI(t *testing.T) {
 	_, dataDir := isolateServeTestHome(t)
 	source := filepath.Join(t.TempDir(), "session.jsonl")
 	require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
@@ -997,30 +997,45 @@ func TestSessionExportIgnoresNewerDaemonAPI(t *testing.T) {
 	host, port := testPingServer(t)
 	writeRuntimeRecordFixture(t, dataDir, daemonRuntimeRecord(host, port, withRuntimeAPIVersion(daemonAPIVersion+1), withRuntimeNoSync(true)))
 	var stdout, stderr bytes.Buffer
-	require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr))
-	assert.Contains(t, stdout.String(), "example")
-	assert.NotContains(t, stderr.String(), apiclient.NotCollectingWarning)
+	err := executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr)
+	require.ErrorContains(t, err, "daemon API version")
+	assert.ErrorContains(t, err, "upgrade AgentsView")
+	assert.Empty(t, stdout.String())
 }
 
 func TestSessionExportCollectionOffStartupFallback(t *testing.T) {
-	_, dataDir := isolateServeTestHome(t)
-	source := filepath.Join(t.TempDir(), "session.jsonl")
-	require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
-	seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
-	host, port := testPingServer(t)
-	createTime, ok := processCreateTimeMillis(os.Getpid())
-	require.True(t, ok)
-	writeStartupFallbackFixture(t, dataDir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
-	state := readStartupState(dataDir)
-	require.NotNil(t, state)
-	state.NoSync, state.NoSyncKnown = true, true
-	data, err := json.Marshal(state)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(startupStatePath(dataDir), data, 0o600))
-	var stdout, stderr bytes.Buffer
-	require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr))
-	assert.Contains(t, stdout.String(), "example")
-	assert.Contains(t, stderr.String(), apiclient.NotCollectingWarning)
+	for _, newer := range []bool{false, true} {
+		t.Run(strconv.FormatBool(newer), func(t *testing.T) {
+			_, dataDir := isolateServeTestHome(t)
+			source := filepath.Join(t.TempDir(), "session.jsonl")
+			require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
+			seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
+			host, port := testPingServer(t)
+			createTime, ok := processCreateTimeMillis(os.Getpid())
+			require.True(t, ok)
+			writeStartupFallbackFixture(t, dataDir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
+			state := readStartupState(dataDir)
+			require.NotNil(t, state)
+			state.NoSync, state.NoSyncKnown = true, true
+			if newer {
+				state.APIVersion = daemonAPIVersion + 1
+			}
+			data, err := json.Marshal(state)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(startupStatePath(dataDir), data, 0o600))
+			var stdout, stderr bytes.Buffer
+			err = executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr)
+			if newer {
+				require.ErrorContains(t, err, "daemon API version")
+				assert.ErrorContains(t, err, "upgrade AgentsView")
+				assert.Empty(t, stdout.String())
+			} else {
+				require.NoError(t, err)
+				assert.Contains(t, stdout.String(), "example")
+				assert.Contains(t, stderr.String(), apiclient.NotCollectingWarning)
+			}
+		})
+	}
 }
 
 func TestSessionExportUsesRuntimeWithoutNetworkProbe(t *testing.T) {

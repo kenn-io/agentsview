@@ -3078,8 +3078,12 @@ func TestCollectionOffOpenAPIHeaders(t *testing.T) {
 		item := spec.Paths[path]
 		require.NotNil(t, item, path)
 		require.NotNil(t, item.Get, path)
-		for _, response := range item.Get.Responses {
-			assert.Contains(t, response.Headers, apiclient.NotCollectingHeader, path)
+		for code, response := range item.Get.Responses {
+			if code == "200" || code == "404" {
+				assert.Contains(t, response.Headers, apiclient.NotCollectingHeader, path)
+			} else {
+				assert.NotContains(t, response.Headers, apiclient.NotCollectingHeader, path)
+			}
 		}
 	}
 }
