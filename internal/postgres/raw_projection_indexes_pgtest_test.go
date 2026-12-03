@@ -43,13 +43,11 @@ func TestRawProjectionProofLookupsStayBounded(t *testing.T) {
 			for _, tc := range cases {
 				t.Run(fmt.Sprintf("%d/%s/%s", size, mode, tc.name), func(t *testing.T) {
 					plan := rawLookupPlan(t, f.runtime, mode, tc.query, tc.arg)
-					rows, ok := plan["Actual Rows"].(float64)
-					require.True(t, ok)
+					var rows float64
 					if tc.write {
 						// Writes without RETURNING report matched rows in their input nodes.
 						children, ok := plan["Plans"].([]any)
 						require.True(t, ok)
-						rows = 0
 						for _, child := range children {
 							childPlan, ok := child.(map[string]any)
 							require.True(t, ok)
@@ -57,6 +55,10 @@ func TestRawProjectionProofLookupsStayBounded(t *testing.T) {
 							require.True(t, ok)
 							rows += childRows
 						}
+					} else {
+						var ok bool
+						rows, ok = plan["Actual Rows"].(float64)
+						require.True(t, ok)
 					}
 					assert.Equal(t, float64(1), rows, "lookup must match the fixture: %v", plan)
 					var indexed bool
@@ -112,6 +114,7 @@ func TestRawLookupPlanPreservesWriteFixture(t *testing.T) {
 	assert.Equal(t, float64(1), plan["Actual Rows"])
 	var remaining int
 	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT count(*) FROM sessions WHERE id='lookup-write'`).Scan(&remaining))
+	// The measured delete must not persist after the helper returns.
 	assert.Equal(t, 1, remaining, "plan measurement must leave the fixture intact")
 }
 
