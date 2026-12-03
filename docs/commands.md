@@ -2244,9 +2244,7 @@ agentsview export conversations session SESSION_ID --text-mode visible
 lines; see
 [Read one whole session](/docs/conversation-export/#read-one-whole-session).
 These commands read the local archive and do not send content to another
-system. Pass `--include-locality` to `changes` or `session` to report each
-session as local, foreign, or unknown. Repeat it on each cursor continuation.
-Pass `--tool-summaries` to include each session's tool call totals and
+system. Pass `--tool-summaries` to include each session's tool call totals and
 skills in the listing; see
 [Session tool summaries](/docs/conversation-export/#session-tool-summaries).
 `message` and `session` mask detected secrets by default and mark redacted

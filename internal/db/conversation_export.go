@@ -106,12 +106,13 @@ type ConversationMessage struct {
 }
 
 type conversationPosition struct {
-	TextMode   string `json:"text_mode,omitempty"`
-	Version    int    `json:"version"`
-	Kind       string `json:"kind"`
-	DatabaseID string `json:"database_id"`
-	After      int64  `json:"after,string"`
-	Through    int64  `json:"through,string"`
+	TextMode        string `json:"text_mode,omitempty"`
+	LocalityBinding string `json:"locality_binding,omitempty"`
+	Version         int    `json:"version"`
+	Kind            string `json:"kind"`
+	DatabaseID      string `json:"database_id"`
+	After           int64  `json:"after,string"`
+	Through         int64  `json:"through,string"`
 	// Pruned is the tombstone floor when this position was issued.
 	Pruned int64 `json:"pruned,string,omitempty"`
 	// ToolAfter and ToolThrough are this walk's place in the tool journal,
@@ -204,6 +205,17 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 		position.Pruned < pruned && position.After < pruned) {
 		return result, ErrConversationReconciliationRequired
 	}
+	var identities machineIdentities
+	if opts.Locality {
+		identities, err = loadMachineIdentities(ctx, tx)
+		if err != nil {
+			return result, err
+		}
+		if opts.Checkpoint != "" && position.LocalityBinding != db.reportingMachine+"|"+identities.local {
+			return result, ErrConversationReconciliationRequired
+		}
+	}
+	position.LocalityBinding = ""
 	if opts.Cursor == "" {
 		position.Through = current
 	}
@@ -281,7 +293,7 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 		for _, change := range result.Changes {
 			ids = append(ids, change.SessionID)
 		}
-		values, err := conversationLocalities(ctx, tx, db, result.ArchiveID, ids)
+		values, err := conversationLocalities(ctx, tx, identities, result.ArchiveID, db.reportingMachine, ids)
 		if err != nil {
 			return result, err
 		}
@@ -292,6 +304,8 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 	position.Kind = "checkpoint"
 	if more {
 		position.Kind = "cursor"
+	} else if opts.Locality {
+		position.LocalityBinding = db.reportingMachine + "|" + identities.local
 	}
 	data, err := json.Marshal(position)
 	if err != nil {
@@ -332,7 +346,7 @@ func (db *DB) prepareConversationExport(ctx context.Context, mode string) error 
 	return err
 }
 
-func conversationLocalities(ctx context.Context, tx *sql.Tx, db *DB, archiveID string, sessionIDs []string) (map[string]string, error) {
+func conversationLocalities(ctx context.Context, tx *sql.Tx, identities machineIdentities, archiveID, reportingMachine string, sessionIDs []string) (map[string]string, error) {
 	values := make(map[string]string, len(sessionIDs))
 	ids := make([]string, 0, len(sessionIDs))
 	for _, id := range sessionIDs {
@@ -341,18 +355,11 @@ func conversationLocalities(ctx context.Context, tx *sql.Tx, db *DB, archiveID s
 			ids = append(ids, id)
 		}
 	}
-	if len(ids) == 0 {
-		return values, nil
-	}
-	identities, err := loadMachineIdentities(ctx, tx)
-	if err != nil {
-		return nil, err
-	}
 	for start := 0; start < len(ids); start += maxSQLVars {
 		chunk := ids[start:min(start+maxSQLVars, len(ids))]
 		if err := readChangeStreamSessionMachinesTx(ctx, tx, chunk, func(id, machine, agent string, live bool) {
 			if live {
-				values[id] = identities.locality(agent, machine, archiveID, db.reportingMachine)
+				values[id] = identities.locality(agent, machine, archiveID, reportingMachine)
 			}
 		}); err != nil {
 			return nil, err

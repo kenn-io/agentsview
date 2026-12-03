@@ -33,7 +33,9 @@ fix.
 Pass `--include-locality` to `changes` or `session` to include each session's
 `locality`: `local`, `foreign`, or `unknown`. Deleted sessions and sessions no
 longer held by the archive are `unknown`, as are account-hosted conversations,
-whose fetching machine does not establish their origin. Each page uses the identities recorded when it is read.
+whose fetching machine does not establish their origin. Each page uses the
+identities recorded when it is read. If the reporting or local installation
+identity changes, start a new changes walk to refresh saved locality values.
 
 ## Start a copy and keep it current
 

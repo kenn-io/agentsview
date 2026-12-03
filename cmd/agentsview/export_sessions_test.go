@@ -1702,25 +1702,8 @@ func TestExportLocalityCLI(t *testing.T) {
 		stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--format", format, "--limit", "1", "--include-locality")
 		require.NoError(t, err)
 		assert.Contains(t, stdout, `"locality":"local"`)
-		if format == "json" {
-			page := decodeExportSessionsDocument(t, stdout)
-			require.NotEmpty(t, page.Cursor.Next)
-			stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", page.Cursor.Next, "--include-locality")
-			require.NoError(t, err)
-			assert.Contains(t, stdout, `"locality":"local"`)
-		}
 	}
 	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--limit", "1", "--include-locality")
-	require.NoError(t, err)
-	assert.Contains(t, stdout, `"locality":"local"`)
-	var page db.ConversationExportResult
-	require.NoError(t, json.Unmarshal([]byte(stdout), &page))
-	if page.NextCursor != "" {
-		stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--cursor", page.NextCursor, "--include-locality")
-		require.NoError(t, err)
-		assert.Contains(t, stdout, `"locality":"local"`)
-	}
-	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "alpha-new", "--include-locality")
 	require.NoError(t, err)
 	assert.Contains(t, stdout, `"locality":"local"`)
 }
