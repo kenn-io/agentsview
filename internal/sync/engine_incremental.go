@@ -418,6 +418,9 @@ func (e *Engine) tryIncrementalJSONL(
 		return processResult{forceReplace: true, fullParseReason: fmt.Sprintf("file truncated from %d to %d", inc.FileSize, currentSize)}, false
 	}
 	if currentSize == inc.FileSize {
+		if file.ForceParse {
+			return processResult{forceReplace: true, fullParseReason: "refresh requested"}, false
+		}
 		if isCodexFormatAgent(agent) {
 			// A Codex-format rollout with no new transcript bytes can still
 			// reach the fingerprint path. Codex's composite mtime may also

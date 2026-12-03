@@ -2862,7 +2862,7 @@ func readCodexJSONLReaderContext(
 		}
 		if !lr.terminated {
 			if gjson.Valid(line) {
-				return consumed, errCodexIncrementalNeedsFullParse
+				return consumed, needsFullParse(errCodexIncrementalNeedsFullParse, "unterminated JSON record")
 			}
 			break
 		}

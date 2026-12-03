@@ -14761,6 +14761,46 @@ func TestIncrementalSync_CodexFallbackLogIsProviderAgnostic(t *testing.T) {
 		"codex fallback must not be described as appended Claude lines")
 }
 
+func TestIncrementalSync_CodexUnterminatedRecordFullParseCause(t *testing.T) {
+	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+	uuid := "c1d2e3f4-1234-4abc-9def-0123456789ad"
+	content := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "user", tsEarly),
+		testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1),
+	)
+	path := env.writeCodexSession(t, filepath.Join("2026", "07", "14"), "rollout-2026-07-14T12-00-00-"+uuid+".jsonl", content)
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(testjsonl.CodexMsgJSON("assistant", "hello", tsEarlyS5))
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	var logs lockedLogBuffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	env.engine.SyncPaths([]string{path})
+	assert.Contains(t, logs.String(), "full parse codex "+path+": unterminated JSON record")
+}
+
+func TestIncrementalSync_ClaudeRefreshFullParseCause(t *testing.T) {
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	path := env.writeClaudeSession(t, "proj", "refresh.jsonl", testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("hello", tsEarly),
+		testjsonl.ClaudeAssistantJSON("hello", tsEarlyS1),
+	))
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	content, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(string(content), "hello", "other", 1)), 0o644))
+	var logs lockedLogBuffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	require.NoError(t, env.engine.SyncSingleSessionContext(t.Context(), "refresh"))
+	assert.Contains(t, logs.String(), "full parse claude "+path+": refresh requested")
+}
+
 func TestIncrementalSync_CodexLateTokenCountFullParseCause(t *testing.T) {
 	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
 	uuid := "c1d2e3f4-1234-4abc-9def-0123456789ac"
