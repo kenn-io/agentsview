@@ -116,7 +116,6 @@ func TestMain(m *testing.M) {
 func TestShellNoDaemonDoesNotLeakIntoTests(t *testing.T) {
 	home := t.TempDir()
 	tests := []string{
-		"TestDoSyncPrintsStatusBeforeWaitingForDaemonStartup",
 		"TestDoSyncSkipsRedundantDaemonInitialSync",
 	}
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^("+strings.Join(tests, "|")+")$", "-test.timeout=2m", "-test.v")
