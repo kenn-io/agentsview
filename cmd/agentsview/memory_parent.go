@@ -247,16 +247,21 @@ func captureLaunchParent(ctx context.Context, cmd *cobra.Command) error {
 	return recordLaunchParent(ctx, cmd, childID, parentID)
 }
 
-// recordLaunchParent queues a link when the archive cannot accept it.
+// recordLaunchParent queues a link when the archive cannot accept it, and
+// stops once a parent edit started after the hook did.
 func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentID string) error {
 	cfg, cfgErr := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
 	dataDir := ""
 	if cfgErr == nil {
 		dataDir = cfg.DataDir
 	}
+	started := time.Now()
 	delay := launchParentRetryDelay
 	var err error
 	for {
+		if cfgErr == nil && service.PendingLauncherEditedSince(dataDir, childID, started) {
+			return nil
+		}
 		err = writeLaunchParent(ctx, cmd, childID, parentID)
 		if err == nil || errors.Is(err, db.ErrSessionExternalParentInvalid) || servicehttp.IsRequestRejected(err) {
 			return err
@@ -268,12 +273,12 @@ func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parent
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return errIfSaveFails(dataDir, cfgErr, childID, parentID, err)
+			return errIfSaveFails(dataDir, cfgErr, childID, parentID, started, err)
 		case <-timer.C:
 		}
 		delay = min(2*delay, launchParentRetryMaxDelay)
 	}
-	return errIfSaveFails(dataDir, cfgErr, childID, parentID, err)
+	return errIfSaveFails(dataDir, cfgErr, childID, parentID, started, err)
 }
 
 func writeLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentID string) error {
@@ -288,9 +293,12 @@ func writeLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentI
 	return nil
 }
 
-func errIfSaveFails(dataDir string, cfgErr error, childID, parentID string, writeErr error) error {
+func errIfSaveFails(dataDir string, cfgErr error, childID, parentID string, started time.Time, writeErr error) error {
 	if cfgErr == nil {
-		cfgErr = savePendingLaunch(dataDir, childID, parentID)
+		if service.PendingLauncherEditedSince(dataDir, childID, started) {
+			return nil
+		}
+		cfgErr = savePendingLaunch(dataDir, childID, parentID, started)
 	}
 	if cfgErr != nil {
 		return errors.Join(writeErr, cfgErr)

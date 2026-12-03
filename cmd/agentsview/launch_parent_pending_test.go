@@ -26,7 +26,7 @@ func TestPendingLauncherReplay(t *testing.T) {
 	dir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 	job := launchParentJob(dir, database, nil, nil)
-	require.NoError(t, savePendingLaunch(dir, "codex:child", "claude:parent"))
+	require.NoError(t, savePendingLaunch(dir, "codex:child", "claude:parent", time.Now()))
 	require.NoError(t, job.Run(t.Context()))
 	link, err := database.GetSessionExternalParent(t.Context(), "codex:child")
 	require.NoError(t, err)
@@ -36,14 +36,12 @@ func TestPendingLauncherReplay(t *testing.T) {
 
 	_, err = database.SetSessionExternalParent(t.Context(), "codex:existing", "claude:chosen")
 	require.NoError(t, err)
-	require.NoError(t, savePendingLaunch(dir, "codex:existing", "claude:old"))
+	require.NoError(t, savePendingLaunch(dir, "codex:existing", "claude:old", time.Now()))
 	_, err = database.SetSessionExternalParent(t.Context(), "claude:parent", "codex:cycle")
 	require.NoError(t, err)
-	require.NoError(t, savePendingLaunch(dir, "codex:cycle", "claude:parent"))
-	old := time.Now().Add(-8 * 24 * time.Hour)
-	require.NoError(t, savePendingLaunch(dir, "codex:expired", "claude:old"))
+	require.NoError(t, savePendingLaunch(dir, "codex:cycle", "claude:parent", time.Now()))
+	require.NoError(t, savePendingLaunch(dir, "codex:expired", "claude:old", time.Now().Add(-8*24*time.Hour)))
 	expired := service.PendingLauncherPath(dir, "codex:expired")
-	require.NoError(t, os.Chtimes(expired, old, old))
 	// A user may manually edit a pending file into invalid JSON.
 	bad := service.PendingLauncherPath(dir, "codex:bad")
 	require.NoError(t, os.WriteFile(bad, []byte("{"), 0o600))
@@ -63,7 +61,7 @@ func TestPendingLauncherReplay(t *testing.T) {
 	}
 	_, err = database.GetSessionExternalParent(t.Context(), "codex:expired")
 	require.ErrorIs(t, err, sql.ErrNoRows)
-	require.NoError(t, savePendingLaunch(dir, "codex:closed", "claude:parent"))
+	require.NoError(t, savePendingLaunch(dir, "codex:closed", "claude:parent", time.Now()))
 	require.NoError(t, database.CloseWriter())
 	require.NoError(t, job.Run(t.Context()))
 	_, err = os.Stat(service.PendingLauncherPath(dir, "codex:closed"))
@@ -79,7 +77,7 @@ func TestPendingLauncherReplaysOnDirectWrite(t *testing.T) {
 	isolateServeTestHome(t)
 	cfg, err := config.Load(nil)
 	require.NoError(t, err)
-	require.NoError(t, savePendingLaunch(cfg.DataDir, "codex:child", "claude:parent"))
+	require.NoError(t, savePendingLaunch(cfg.DataDir, "codex:child", "claude:parent", time.Now()))
 	database, lock, err := openWriteDB(t.Context(), cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { closeWriteDB(database, lock) })
@@ -115,7 +113,7 @@ func TestPendingLauncherNoSyncEmitsSessionEvent(t *testing.T) {
 	scanner := bufio.NewScanner(resp.Body)
 	require.True(t, scanner.Scan())
 	require.Contains(t, scanner.Text(), "events_ready")
-	require.NoError(t, savePendingLaunch(cfg.DataDir, "codex:child", "claude:parent"))
+	require.NoError(t, savePendingLaunch(cfg.DataDir, "codex:child", "claude:parent", time.Now()))
 
 	found := false
 	for scanner.Scan() {
@@ -125,4 +123,30 @@ func TestPendingLauncherNoSyncEmitsSessionEvent(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "replaying a link should notify open views: %v", scanner.Err())
+}
+
+// TestPendingLauncherReplayKeepsLaterEdit covers a link the hook saved just
+// after a parent edit that started later than the hook.
+func TestPendingLauncherReplayKeepsLaterEdit(t *testing.T) {
+	for _, parent := range []string{"claude:chosen", ""} {
+		t.Run(parent, func(t *testing.T) {
+			dir := t.TempDir()
+			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+			backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
+			started := time.Now()
+			_, err := backend.SetSessionParent(t.Context(), "codex:child", parent)
+			require.NoError(t, err)
+			require.NoError(t, savePendingLaunch(dir, "codex:child", "claude:launcher", started))
+			require.NoError(t, launchParentJob(dir, database, nil, nil).Run(t.Context()))
+			_, err = os.Stat(service.PendingLauncherPath(dir, "codex:child"))
+			require.ErrorIs(t, err, os.ErrNotExist)
+			link, err := database.GetSessionExternalParent(t.Context(), "codex:child")
+			if parent == "" {
+				assert.ErrorIs(t, err, sql.ErrNoRows)
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, parent, link.ParentSessionID)
+			}
+		})
+	}
 }

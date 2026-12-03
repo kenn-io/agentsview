@@ -2,10 +2,13 @@ package service
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -67,11 +70,20 @@ func (b *directBackend) SetSessionParent(
 	if b.local == nil {
 		return nil, db.ErrReadOnly
 	}
+	started := time.Now()
 	write := func() (*db.SessionExternalParent, error) {
 		var link *db.SessionExternalParent
 		err := b.local.WithSessionParentWriter(ctx, func(writer *db.SessionParentWriter) error {
+			if PendingLauncherEditedSince(filepath.Dir(b.local.Path()), id, started) {
+				current, err := b.local.GetSessionExternalParent(ctx, id)
+				if errors.Is(err, sql.ErrNoRows) {
+					current, err = db.SessionExternalParent{SessionID: id}, nil
+				}
+				link = &current
+				return err
+			}
 			var err error
-			link, err = b.setSessionParent(ctx, writer, id, parentID)
+			link, err = b.setSessionParent(ctx, writer, id, parentID, started)
 			return err
 		})
 		return link, err
@@ -93,7 +105,7 @@ func (b *directBackend) SetSessionParent(
 }
 
 func (b *directBackend) setSessionParent(
-	ctx context.Context, writer *db.SessionParentWriter, id, parentID string,
+	ctx context.Context, writer *db.SessionParentWriter, id, parentID string, started time.Time,
 ) (*db.SessionExternalParent, error) {
 	var err error
 	var link db.SessionExternalParent
@@ -105,7 +117,11 @@ func (b *directBackend) setSessionParent(
 	if err != nil {
 		return nil, err
 	}
-	if err := os.Remove(PendingLauncherPath(filepath.Dir(b.local.Path()), id)); err != nil && !os.IsNotExist(err) {
+	dataDir := filepath.Dir(b.local.Path())
+	if err := recordPendingLauncherEdit(dataDir, id, started); err != nil {
+		log.Printf("record parent edit: %v", err)
+	}
+	if err := os.Remove(PendingLauncherPath(dataDir, id)); err != nil && !os.IsNotExist(err) {
 		log.Printf("remove superseded launcher link: %v", err)
 	}
 	return &link, nil

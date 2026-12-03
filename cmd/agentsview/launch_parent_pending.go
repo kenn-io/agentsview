@@ -9,7 +9,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"go.kenn.io/kit/atomicfile"
@@ -22,18 +21,19 @@ import (
 )
 
 type pendingLaunch struct {
-	SessionID       string `json:"session_id"`
-	ParentSessionID string `json:"parent_session_id"`
+	SessionID       string    `json:"session_id"`
+	ParentSessionID string    `json:"parent_session_id"`
+	StartedAt       time.Time `json:"started_at"`
 }
 
 var launchParentPollInterval = time.Minute
 
-func savePendingLaunch(dataDir, child, parent string) error {
+func savePendingLaunch(dataDir, child, parent string, started time.Time) error {
 	path := service.PendingLauncherPath(dataDir, child)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	data, err := json.Marshal(pendingLaunch{SessionID: child, ParentSessionID: parent})
+	data, err := json.Marshal(pendingLaunch{SessionID: child, ParentSessionID: parent, StartedAt: started})
 	if err != nil {
 		return err
 	}
@@ -52,8 +52,15 @@ func launchParentJob(dataDir string, database *db.DB, emitter sync.Emitter, idle
 		}
 		var paths []string
 		for _, entry := range entries {
-			if strings.HasSuffix(entry.Name(), ".json") {
-				paths = append(paths, filepath.Join(dir, entry.Name()))
+			path := filepath.Join(dir, entry.Name())
+			switch filepath.Ext(path) {
+			case ".json":
+				paths = append(paths, path)
+			case ".edit":
+				// Any link an old marker could supersede has expired.
+				if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > service.PendingLauncherLifetime {
+					_ = removePendingLaunch(path)
+				}
 			}
 		}
 		if len(paths) == 0 {
@@ -66,7 +73,7 @@ func launchParentJob(dataDir string, database *db.DB, emitter sync.Emitter, idle
 		defer done()
 		var errs []error
 		for _, path := range paths {
-			if err := replayPendingLaunch(ctx, path, database, emitter); err != nil {
+			if err := replayPendingLaunch(ctx, dataDir, path, database, emitter); err != nil {
 				errs = append(errs, err)
 			}
 		}
@@ -74,31 +81,30 @@ func launchParentJob(dataDir string, database *db.DB, emitter sync.Emitter, idle
 	}}
 }
 
-func replayPendingLaunch(ctx context.Context, path string, database *db.DB, emitter sync.Emitter) error {
+func replayPendingLaunch(ctx context.Context, dataDir, path string, database *db.DB, emitter sync.Emitter) error {
 	err := database.WithSessionParentWriter(ctx, func(writer *db.SessionParentWriter) error {
-		return replayPendingLaunchLocked(ctx, path, database, writer, emitter)
+		return replayPendingLaunchLocked(ctx, dataDir, path, database, writer, emitter)
 	})
 	return pendingReplayError(path, err)
 }
 
-func replayPendingLaunchLocked(ctx context.Context, path string, database *db.DB, writer *db.SessionParentWriter, emitter sync.Emitter) error {
-	info, err := os.Stat(path)
+func replayPendingLaunchLocked(ctx context.Context, dataDir, path string, database *db.DB, writer *db.SessionParentWriter, emitter sync.Emitter) error {
+	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	if time.Since(info.ModTime()) > service.PendingLauncherLifetime {
-		return discardPendingLaunch(path, "expired", nil)
-	}
-	data, err := os.ReadFile(path)
 	if err != nil {
 		return pendingReplayError(path, err)
 	}
 	var pending pendingLaunch
 	if err := json.Unmarshal(data, &pending); err != nil {
 		return discardPendingLaunch(path, "invalid", err)
+	}
+	if time.Since(pending.StartedAt) > service.PendingLauncherLifetime {
+		return discardPendingLaunch(path, "expired", nil)
+	}
+	if service.PendingLauncherEditedSince(dataDir, pending.SessionID, pending.StartedAt) {
+		return removePendingLaunch(path)
 	}
 	_, err = database.GetSessionExternalParent(ctx, pending.SessionID)
 	if err == nil {

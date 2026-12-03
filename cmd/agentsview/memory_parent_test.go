@@ -10,10 +10,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -247,7 +249,7 @@ func (a *flakyAnnotator) SetSessionParent(_ context.Context, id, parentID string
 	return &db.SessionExternalParent{SessionID: id, ParentSessionID: parentID}, nil
 }
 
-func stubFlakyLaunchArchive(t *testing.T, annotator *flakyAnnotator) {
+func stubFlakyLaunchArchive(t *testing.T, annotator service.SessionAnnotator) {
 	t.Helper()
 	original := resolveLaunchAnnotator
 	t.Cleanup(func() { resolveLaunchAnnotator = original })
@@ -316,6 +318,84 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 				require.NoError(t, json.Unmarshal(data, &pending))
 				assert.Equal(t, childSessionID, pending.SessionID)
 				assert.Equal(t, "codex:"+codexLauncherID, pending.ParentSessionID)
+			})
+		})
+	}
+}
+
+// editDuringRetry fails the hook's first writes and makes an explicit parent
+// edit before the last failure, then passes writes to the archive.
+type editDuringRetry struct {
+	service.SessionAnnotator
+	failures, calls int
+	err             error
+	edit            func()
+}
+
+func (a *editDuringRetry) SetSessionParent(ctx context.Context, id, parentID string) (*db.SessionExternalParent, error) {
+	a.calls++
+	if a.calls == min(a.failures, 2) {
+		a.edit()
+	}
+	if a.calls <= a.failures {
+		return nil, a.err
+	}
+	return a.SessionAnnotator.SetSessionParent(ctx, id, parentID)
+}
+
+func TestCaptureLaunchParentKeepsEditDuringRetries(t *testing.T) {
+	launcher := "codex:" + codexLauncherID
+	for _, tc := range []struct {
+		name, edit, want string
+		failures         int
+	}{
+		{"set then recovers", "claude:chosen", "claude:chosen", 2},
+		{"clear then recovers", "", "", 2},
+		{"failed edit then recovers", childSessionID, launcher, 2},
+		{"set then queues", "claude:chosen", "claude:chosen", 1 << 30},
+		{"clear then queues", "", "", 1 << 30},
+		{"failed edit then queues", childSessionID, "", 1 << 30},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
+			synctest.Test(t, func(t *testing.T) {
+				database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+				backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
+				_, err := backend.SetSessionParent(t.Context(), childSessionID, "claude:first")
+				require.NoError(t, err)
+				time.Sleep(time.Millisecond) // the hook starts after the setup edit
+				annotator := &editDuringRetry{SessionAnnotator: backend, failures: tc.failures, err: errors.New("database is locked"), edit: func() {
+					_, _ = backend.SetSessionParent(t.Context(), childSessionID, tc.edit)
+				}}
+				stubFlakyLaunchArchive(t, annotator)
+				stubLaunchProcesses(t,
+					fakeProcess{name: "sh"},
+					fakeProcess{name: "claude", env: []string{"CODEX_THREAD_ID=" + codexLauncherID}},
+					fakeProcess{name: "codex"},
+				)
+				ctx, cancel := context.WithTimeout(t.Context(), memorySessionStartTimeout)
+				defer cancel()
+				cmd := &cobra.Command{}
+				cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
+				require.NoError(t, captureLaunchParent(ctx, cmd))
+				_, err = os.Stat(service.PendingLauncherPath(dataDir, childSessionID))
+				if tc.want == "" && tc.edit == childSessionID {
+					require.NoError(t, err, "a failed edit leaves the launcher link queued")
+				} else {
+					require.ErrorIs(t, err, os.ErrNotExist)
+				}
+				link, err := database.GetSessionExternalParent(t.Context(), childSessionID)
+				switch {
+				case tc.edit == childSessionID && tc.want == "":
+					require.NoError(t, err)
+					assert.Equal(t, "claude:first", link.ParentSessionID)
+				case tc.want == "":
+					assert.ErrorIs(t, err, sql.ErrNoRows)
+				default:
+					require.NoError(t, err)
+					assert.Equal(t, tc.want, link.ParentSessionID)
+				}
 			})
 		})
 	}
