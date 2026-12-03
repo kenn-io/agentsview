@@ -37,6 +37,7 @@ func newVisualStudioCopilotProviderFactory(def AgentDef) ProviderFactory {
 				WithWatchRoots(vsCopilotWatchRoots),
 				WithChangedPathClassifier(vsCopilotClassifyPath),
 				WithMemberLookup(vsCopilotFindMember),
+				WithCheckedMemberLookup(vsCopilotFindMemberChecked),
 				WithContextFingerprint(vsCopilotFingerprintSourceContext),
 				WithContextContainerParse(vsCopilotParseContainer),
 				WithContextMemberParse(vsCopilotParseMemberContext),
@@ -859,21 +860,76 @@ func vsCopilotClassifyPath(
 }
 
 func vsCopilotFindMember(ctx context.Context, root, rawID string) (multiSessionMatch, bool) {
+	match, found, _ := vsCopilotFindMemberChecked(ctx, root, rawID)
+	return match, found
+}
+
+func vsCopilotFindMemberChecked(ctx context.Context, root, rawID string) (multiSessionMatch, bool, error) {
 	if hasSourcePathExclusion(ctx) {
 		var found multiSessionMatch
-		_ = vsCopilotDiscoverEach(ctx, root, func(match multiSessionMatch) error {
+		err := vsCopilotDiscoverEach(ctx, root, func(match multiSessionMatch) error {
 			if sameVisualStudioCopilotConversationID(match.MemberID, rawID) {
 				found = match
 			}
 			return nil
 		})
-		return found, found.Path != ""
+		if err != nil && found.Path == "" {
+			return vsCopilotFind2026AfterDiscoveryError(ctx, root, rawID, err)
+		}
+		return found, found.Path != "", err
 	}
 	path := findVisualStudioCopilotSourceFile(root, rawID)
 	if path == "" {
-		return multiSessionMatch{}, false
+		return multiSessionMatch{}, false, nil
 	}
-	return vsCopilotClassifyPath(root, path, false)
+	match, found := vsCopilotClassifyPath(root, path, false)
+	return match, found, nil
+}
+
+func vsCopilotFind2026AfterDiscoveryError(ctx context.Context, root, rawID string, discoveryErr error) (multiSessionMatch, bool, error) {
+	best, traceErr := vsCopilotFindTraceAfterDiscoveryError(ctx, root, rawID)
+	err := streamVisualStudioCopilotVS2026Sessions(ctx, root, func(id, path string, mtimeNS int64) error {
+		if sameVisualStudioCopilotConversationID(id, rawID) && (best.Path == "" || mtimeNS > best.MTimeNS || (mtimeNS == best.MTimeNS && path > best.Path)) {
+			best = vsCopilotDiskCandidate{Path: path, MTimeNS: mtimeNS}
+		}
+		return nil
+	})
+	if err != nil || best.Path == "" {
+		return multiSessionMatch{}, false, errors.Join(discoveryErr, traceErr, err)
+	}
+	id := canonicalVisualStudioCopilotConversationID(rawID)
+	return multiSessionMatch{Path: VisualStudioCopilotVirtualPath(best.Path, id), Container: best.Path, MemberID: id, ProjectHint: "visualstudio", DiscoveryMTimeNS: best.MTimeNS}, true, nil
+}
+
+func vsCopilotFindTraceAfterDiscoveryError(ctx context.Context, root, rawID string) (vsCopilotDiskCandidate, error) {
+	var best vsCopilotDiskCandidate
+	excluded, err := vsCopilotRootTraceExcluded(ctx, root)
+	if err != nil || excluded {
+		return best, err
+	}
+	err = streamDirectoryEntries(ctx, root, func(entry os.DirEntry) error {
+		if entry.IsDir() || !isVisualStudioCopilotTraceFileName(entry.Name()) {
+			return nil
+		}
+		path := filepath.Join(root, entry.Name())
+		info, err := entry.Info()
+		if err != nil {
+			return nil
+		}
+		_ = forEachVisualStudioCopilotTraceSpan(ctx, path, func(span vsCopilotSpan) error {
+			id := vsCopilotTraceAttrs(span.Attributes)["gen_ai.conversation.id"]
+			mtimeNS := info.ModTime().UnixNano()
+			if sameVisualStudioCopilotConversationID(id, rawID) && (best.Path == "" || mtimeNS > best.MTimeNS || (mtimeNS == best.MTimeNS && path > best.Path)) {
+				best = vsCopilotDiskCandidate{Path: path, MTimeNS: mtimeNS}
+			}
+			return nil
+		})
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return nil
+	})
+	return best, err
 }
 
 // findVisualStudioCopilotSourceFile locates the canonical source for one

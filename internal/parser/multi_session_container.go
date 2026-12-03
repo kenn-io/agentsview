@@ -156,7 +156,8 @@ type multiSessionConfig struct {
 	// such as a SQLite WAL file) still classifies for changed-path tombstones.
 	classifyPath func(root, path string, allowMissing bool) (multiSessionMatch, bool)
 	// findMember resolves a raw session ID to its member match under one root.
-	findMember func(ctx context.Context, root, rawID string) (multiSessionMatch, bool)
+	findMember        func(ctx context.Context, root, rawID string) (multiSessionMatch, bool)
+	findMemberChecked func(ctx context.Context, root, rawID string) (multiSessionMatch, bool, error)
 	// reconciliationIdentity restores the stable SourceRef key for an exact
 	// member reconstructed from its stored path. Optional; positional sources
 	// use the reconciliation cache to avoid rescanning their container.
@@ -268,6 +269,10 @@ func WithMemberLookup(
 	fn func(ctx context.Context, root, rawID string) (multiSessionMatch, bool),
 ) MultiSessionOption {
 	return func(c *multiSessionConfig) { c.findMember = fn }
+}
+
+func WithCheckedMemberLookup(fn func(context.Context, string, string) (multiSessionMatch, bool, error)) MultiSessionOption {
+	return func(c *multiSessionConfig) { c.findMemberChecked = fn }
 }
 
 func WithReconciliationIdentity(
@@ -895,18 +900,33 @@ func (s multiSessionContainerSourceSet) FindSource(
 			}
 		}
 	}
-	if req.RawSessionID == "" {
+	return s.findMemberSource(ctx, req.RawSessionID)
+}
+
+func (s multiSessionContainerSourceSet) findMemberSource(ctx context.Context, rawID string) (SourceRef, bool, error) {
+	if rawID == "" {
 		return SourceRef{}, false, nil
 	}
+	var lookupErr error
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {
 			return SourceRef{}, false, err
 		}
-		if match, ok := s.cfg.findMember(ctx, root, req.RawSessionID); ok {
+		match, ok, err := s.lookupMember(ctx, root, rawID)
+		if ok {
 			return s.sourceRef(root, match), true, nil
 		}
+		lookupErr = errors.Join(lookupErr, err)
 	}
-	return SourceRef{}, false, nil
+	return SourceRef{}, false, lookupErr
+}
+
+func (s multiSessionContainerSourceSet) lookupMember(ctx context.Context, root, rawID string) (multiSessionMatch, bool, error) {
+	if s.cfg.findMemberChecked != nil {
+		return s.cfg.findMemberChecked(ctx, root, rawID)
+	}
+	match, ok := s.cfg.findMember(ctx, root, rawID)
+	return match, ok, nil
 }
 
 func (s multiSessionContainerSourceSet) Fingerprint(

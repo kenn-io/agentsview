@@ -45,6 +45,51 @@ func TestVisualStudioCopilotExcludedSiblingPreservesConversation(t *testing.T) {
 	})
 }
 
+func TestVisualStudioCopilotFinds2026SessionPastMalformedTrace(t *testing.T) {
+	root := t.TempDir()
+	trace := filepath.Join(root, "20260612T194439_257709a3_VSGitHubCopilot_traces.jsonl")
+	writeSourceFile(t, trace, "invalid trace\n")
+	id := "5bc5f6d7-9a6e-4f9c-8f3c-b7be2e7d9f20"
+	path := filepath.Join(root, ".vs", "SampleApp", "copilot-chat", "thread", "sessions", id)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	writeSourceFile(t, path, "{}")
+	provider, ok := NewProvider(AgentVSCopilot, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, _ string) bool { return false })
+	source, found, err := provider.FindSource(ctx, FindSourceRequest{RawSessionID: id})
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, VisualStudioCopilotVirtualPath(path, id), source.DisplayPath)
+}
+
+func TestVisualStudioCopilotFindSourceReportsDiscoveryError(t *testing.T) {
+	root := t.TempDir()
+	trace := filepath.Join(root, "20260612T194439_257709a3_VSGitHubCopilot_traces.jsonl")
+	writeSourceFile(t, trace, "invalid trace\n")
+	provider, ok := NewProvider(AgentVSCopilot, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, _ string) bool { return false })
+	_, found, err := provider.FindSource(ctx, FindSourceRequest{RawSessionID: "5bc5f6d7-9a6e-4f9c-8f3c-b7be2e7d9f20"})
+	assert.False(t, found)
+	require.Error(t, err)
+}
+
+func TestVisualStudioCopilotFindsTracePastMalformedTrace(t *testing.T) {
+	root := t.TempDir()
+	broken := filepath.Join(root, "20260611T194439_257709a3_VSGitHubCopilot_traces.jsonl")
+	path := filepath.Join(root, "20260612T194439_257709a3_VSGitHubCopilot_traces.jsonl")
+	id := "5bc5f6d7-9a6e-4f9c-8f3c-b7be2e7d9f20"
+	writeSourceFile(t, broken, "invalid trace\n")
+	writeSourceFile(t, path, vsCopilotTraceLineJSON(id, "chat gpt-5.5", "1781293600000000000", "1781293610000000000", map[string]string{"gen_ai.operation.name": "chat"})+"\n")
+	provider, ok := NewProvider(AgentVSCopilot, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, _ string) bool { return false })
+	source, found, err := provider.FindSource(ctx, FindSourceRequest{RawSessionID: id})
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, VisualStudioCopilotVirtualPath(path, id), source.DisplayPath)
+}
+
 func TestDiscoverVisualStudioCopilotSessions(t *testing.T) {
 	root := t.TempDir()
 	tracesDir := filepath.Join(
