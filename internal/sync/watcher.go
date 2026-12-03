@@ -104,7 +104,8 @@ type PollingObligation struct {
 // portable watcher backends.
 type WatcherOptions struct {
 	// LivePathHandoffs allows independent path batches to overlap a callback
-	// whose engine can yield to them. Other callbacks remain serialized.
+	// whose engine can yield to them. Renames, roots, lifecycle work, retries,
+	// and full syncs remain serialized.
 	LivePathHandoffs   bool
 	OnCoverageDegraded func([]string) error
 	OnPollingRequired  func(PollingObligation) error

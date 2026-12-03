@@ -3,8 +3,6 @@ package sync
 import (
 	"context"
 	"sync"
-
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 type passGateKey struct{}
@@ -18,11 +16,10 @@ type passGate struct {
 	resume  chan struct{}
 }
 
-func (e *Engine) withPassGate(ctx context.Context, files []parser.DiscoveredFile, mode syncWriteMode) context.Context {
+func (e *Engine) withPassGate(ctx context.Context, mode syncWriteMode) context.Context {
 	if e.forceParse || e.forceFullParse || mode != syncWriteDefault || firstImportFromContext(ctx) != nil {
 		return ctx
 	}
-
 	return context.WithValue(ctx, passGateKey{}, &passGate{pause: make(chan chan struct{}), resume: make(chan struct{}), done: make(chan struct{})})
 }
 func passGateFrom(ctx context.Context) *passGate {

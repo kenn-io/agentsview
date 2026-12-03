@@ -10,10 +10,14 @@ lives primarily in `internal/sync/watcher.go`,
 
 - Production watcher events use a 500 ms first-event batching window. Later
   events join the pending set without postponing its deadline.
-- Watcher callback start times are at least one dispatch floor apart. One worker
-  runs callbacks serially while the fsnotify loop continues draining events
-  and errors, so a long sync cannot block event intake or overlap another
-  sync.
+- Watcher callback start times are at least one dispatch floor apart. Callbacks
+  run serially while the fsnotify loop continues draining events and errors, so
+  a long sync cannot block event intake. Engine-backed watchers set
+  `WatcherOptions.LivePathHandoffs`: while a callback runs, changed paths
+  outside pending renames, roots, and retries start their own callback, which
+  takes the live sync lock. The running pass hands the lock over once the files
+  it is already reading finish. Renames, roots, lifecycle work, retries, and
+  full syncs stay serial.
 - The daemon's floor is the background interval, ten minutes by default (see
   [`background_sync_interval`](../configuration.md#config-file)). A holder of
   `IntervalOverride` shortens it for as long as someone is watching the
