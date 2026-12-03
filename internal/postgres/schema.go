@@ -2468,6 +2468,9 @@ func pgHasIndex(ctx context.Context, db *sql.DB, name string) bool {
 func CheckSchemaCompat(
 	ctx context.Context, db *sql.DB,
 ) error {
+	if _, err := db.ExecContext(ctx, `SELECT id, agent, occurred_at, model, kind, input_tokens, output_tokens, cache_write_tokens, cache_read_tokens, charged_microdollars, cursor_token_fee_microdollars, user_id, user_email, is_headless, dedup_key, fingerprint FROM cursor_usage_conversations LIMIT 0`); err != nil {
+		return fmt.Errorf("cursor_usage_conversations table missing required columns: %w", err)
+	}
 	_, err := db.ExecContext(ctx,
 		`SELECT updated_at, `+pgSessionCols+`
 		 FROM sessions LIMIT 0`)
@@ -2834,6 +2837,7 @@ func pushSchemaCurrent(ctx context.Context, db *sql.DB) bool {
 		!pgHasTable(ctx, db, "friction_issue_links") ||
 		!pgHasTable(ctx, db, "friction_filing_state") ||
 		!pgHasTable(ctx, db, "cursor_usage_events") ||
+		!pgHasTable(ctx, db, "cursor_usage_conversations") ||
 		!pgHasTable(ctx, db, "friction_findings") {
 		return false
 	}
@@ -2845,6 +2849,7 @@ func pushSchemaCurrent(ctx context.Context, db *sql.DB) bool {
 	// the Activity index so that upgrading through push installs it too.
 	return accountUsageTokensWidePG(ctx, db) &&
 		pgHasIndex(ctx, db, "idx_cursor_usage_events_dedup") &&
+		pgHasIndex(ctx, db, "idx_cursor_usage_conversations_dedup") &&
 		pgHasIndex(ctx, db, "idx_tool_result_events_terminal")
 }
 

@@ -255,6 +255,10 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 						}
 						key := db.CursorUsageEventDedupKey(row)
 						for conversation := range fetched[key] {
+							// Insertion claims the unnamed row for a named conversation.
+							if conversation == "" && len(fetched[key]) > 1 {
+								continue
+							}
 							matchKey := key
 							if conversation != "" {
 								matchKey += ":" + conversation

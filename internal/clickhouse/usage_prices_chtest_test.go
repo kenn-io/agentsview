@@ -178,7 +178,7 @@ func seedUsagePriceFixture(t *testing.T) (*db.DB, Target) {
 		{
 			OccurredAt: at(50), Model: "claude-test", Kind: "usage",
 			InputTokens: 40, OutputTokens: 4, CacheReadTokens: 8,
-			Charged: money.MustParseDollars("0.02"), DedupKey: "cursor-1",
+			Charged: money.MustParseDollars("0.02"), DedupKey: "cursor-1", ConversationID: "conversation-1",
 		},
 		{
 			OccurredAt: at(51), Model: "claude-test", Kind: "usage",
