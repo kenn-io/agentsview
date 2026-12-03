@@ -1,7 +1,7 @@
 {
-  "version": 201,
+  "version": 202,
   "bump": true,
-  "digest": "c43dd40bff5b7a5ece92ee26e0241cb22fcb776a35507b323fea0d01e0c50dc7",
+  "digest": "28c8afd71b170a15fbdffcb7f94e3474b979ba4fd49228a9728d730ba26b5d66",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -25,7 +25,7 @@
       "implicit/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.pb": "75503fa6e29b4c41841cc67ad15599ac683af700f4ca04d9d8bfd6b4c6799875"
     },
     "augure-code": {
-      "2026/09/07/rollout-2026-09-07T14-02-01-3f2b1c9a-7d51-4e0a-9b2f-1c8a4d5e6f70.jsonl": "4c1d21fb3382d2da84d2031be6d9643907a6b6a603aed4ac7bd7673edb6c1f21"
+      "2026/09/07/rollout-2026-09-07T14-02-01-3f2b1c9a-7d51-4e0a-9b2f-1c8a4d5e6f70.jsonl": "93ced2eb51166d6cba60d9a7688be06e8aab4df5913078928322658c0df009ad"
     },
     "augure-desktop": {
       "state.db#20260910_075655_ca54ab": "e987e2afd33234732c2ab2ce8fd525628a9137464ad36e580a3e34b5a41f471a"
@@ -275,7 +275,7 @@
     },
     "traex": {
       "2026/06/11/rollout-2026-06-11T12-44-06-3f2b1c9a-7d51-4e0a-9b2f-1c8a4d5e6f70.jsonl": "5c9a38a8eea6ec5dfe85bfe2730ca1ba4bbf640833d409a79ef66adfaf5fa258",
-      "2026/08/01/rollout-2026-08-01T18-07-04-019fbcca-9fd4-7d20-83dc-0762b2f839b3.jsonl": "165b0ea121bced2e8db5b895143fbed4272f1fef2d7c438dd5d40fde8f4f90a0"
+      "2026/08/01/rollout-2026-08-01T18-07-04-019fbcca-9fd4-7d20-83dc-0762b2f839b3.jsonl": "58a39fc5d3afab2338d54e78916dc9f058092ff304603a1b3957eb16d466c772"
     },
     "vibe": {
       "session_20260613_123456_abc123def/messages.jsonl": "3a26c0d4b9d04855aea969092a5e078d800b86cd777aa00b1ccd0d074dbe717b"
