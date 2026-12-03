@@ -15,7 +15,6 @@
   import { MetadataService } from "../../api/generated/index.js";
   import { LIVE_SESSION_API_VERSION, supportsLiveSessionUpdates } from "../../api/remoteVersion.js";
   import { LatestRead } from "../../utils/latest-read.js";
-  import RestartAction from "./RestartAction.svelte";
 
   let serverUrl: string = $state(getServerUrl());
   let tokenInput: string = $state(getAuthToken());
@@ -130,11 +129,9 @@
         </Toggle>
       </div>
 
-      <div class="control-offset">
-        <!-- Auth applies on save, so a server that can't restart itself
-             needs no restart steps here. -->
-        <RestartAction notice={m.settings_remote_restart_note()} manual={false} />
-      </div>
+      <p class="restart-note control-offset">
+        {m.settings_remote_restart_note()}
+      </p>
 
       {#if settings.requireAuth && settings.authToken}
         <div class="security-warning">
@@ -316,6 +313,13 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+  }
+
+  .restart-note {
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--text-muted);
+    margin: 0;
   }
 
   .msg {

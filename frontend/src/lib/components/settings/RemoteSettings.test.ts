@@ -53,21 +53,11 @@ describe("RemoteSettings", () => {
     },
   );
 
-  it("offers a restart beside the auth notice before any save", async () => {
-    const restart = vi.spyOn(settings, "restartDaemon").mockResolvedValue();
-    const { getByRole } = render(RemoteSettings);
+  it.each([true, false])("shows the auth notice without a restart button when restart support is %s", (supported) => {
+    settings.restartSupported = supported;
+    const { getByText, queryByRole } = render(RemoteSettings);
 
-    expect(getByRole("status").textContent).toContain("Auth changes take effect immediately.");
-    await fireEvent.click(getByRole("button", { name: "Restart now" }));
-
-    expect(restart).toHaveBeenCalledOnce();
-  });
-
-  it("shows only the auth notice when the server can't restart itself", () => {
-    settings.restartSupported = false;
-    const { getByRole, queryByRole } = render(RemoteSettings);
-
-    expect(getByRole("status").textContent?.trim()).toBe("Auth changes take effect immediately.");
+    expect(getByText("Auth changes take effect immediately.")).toBeTruthy();
     expect(queryByRole("button", { name: /Restart/ })).toBeNull();
   });
 
