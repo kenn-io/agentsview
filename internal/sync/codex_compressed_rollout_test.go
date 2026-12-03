@@ -325,7 +325,6 @@ func TestCodexTruncatedCompressedRolloutKeepsArchive(t *testing.T) {
 				}
 			}
 			assert.Equal(t, 1, mentions, "the failure is logged once:\n%s", logs.String())
-
 		})
 	}
 }
