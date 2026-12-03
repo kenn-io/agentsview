@@ -22,11 +22,7 @@ func (e *Engine) withPassGate(ctx context.Context, files []parser.DiscoveredFile
 	if e.forceParse || e.forceFullParse || mode != syncWriteDefault || firstImportFromContext(ctx) != nil {
 		return ctx
 	}
-	for _, file := range files {
-		if file.ForceFullParse {
-			return ctx
-		}
-	}
+
 	return context.WithValue(ctx, passGateKey{}, &passGate{pause: make(chan chan struct{}), resume: make(chan struct{}), done: make(chan struct{})})
 }
 func passGateFrom(ctx context.Context) *passGate {

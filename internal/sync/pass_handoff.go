@@ -10,7 +10,7 @@ type handoffPassKey struct{}
 type discoveryHandoffKey struct{}
 
 func (e *Engine) yieldDuringDiscovery(ctx context.Context) {
-	if allowed, _ := ctx.Value(discoveryHandoffKey{}).(bool); allowed && e.syncMu.waiting() > 0 {
+	if allowed, _ := ctx.Value(discoveryHandoffKey{}).(bool); allowed && e.syncMu.liveWaiting() {
 		e.handoffLive(ctx)
 	}
 }
