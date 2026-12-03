@@ -609,13 +609,13 @@ func TestClaudeIncrementalSplitPropagatesReParseFailure(t *testing.T) {
 		"a failed re-parse must not advance the stored run")
 }
 
-func TestClaudeSplitSuffixChargesSpanAndReleasesAppendLease(t *testing.T) {
+func TestClaudeSplitSuffixChargesWholeSourceAndReleasesAppendLease(t *testing.T) {
 	counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
 	env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
 	sync.SetParseRetentionCapacity(env.engine, 1<<20)
 	shape := claudeSplitShapes["cumulative_text"]
 	lines := append([]string(nil), shape.lines...)
-	lines[2] = strings.ReplaceAll(lines[2], "Hello", strings.Repeat("x", 300<<10))
+	lines[1] = strings.ReplaceAll(lines[1], "hello", strings.Repeat("x", 300<<10))
 	path := filepath.Join(dir, "proj", "split.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines[:3], "\n")+"\n"), 0o644))
@@ -630,6 +630,9 @@ func TestClaudeSplitSuffixChargesSpanAndReleasesAppendLease(t *testing.T) {
 	go func() { done <- env.engine.SyncPathsContext(ctx, []string{path}) }()
 	select {
 	case <-sync.ParseRetentionPressure(env.engine):
+	case err := <-done:
+		done <- err
+		require.FailNow(t, "suffix did not reserve the whole source")
 	case <-time.After(30 * time.Second):
 		require.FailNow(t, "suffix did not wait for the retention budget")
 	}
@@ -652,7 +655,7 @@ func TestClaudeSplitSuffixChargesSpanAndReleasesAppendLease(t *testing.T) {
 	assert.Equal(t, int64(3), sync.ParseRetentionAcquired(env.engine))
 	msgs := fetchMessages(t, env.db, "split")
 	require.Len(t, msgs, 2)
-	assert.Contains(t, msgs[1].Content, "Hello world")
+	assert.Equal(t, "Hello world", msgs[1].Content)
 	cancelled, cancelNow := context.WithCancel(t.Context())
 	cancelNow()
 	releaseAll, err := sync.HoldParseRetention(cancelled, env.engine, -1)

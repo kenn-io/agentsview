@@ -11096,7 +11096,8 @@ type pendingWrite struct {
 	sess        parser.ParsedSession
 	msgs        []parser.ParsedMessage
 	usageEvents []parser.ParsedUsageEvent
-	// sourceBytes is the source span carried from the parse result;
+	// sourceBytes is the estimated source size carried from the parse result:
+	// appended bytes for ordinary appends and the whole source otherwise.
 	// collectAndBatch uses it to flush batches on estimated bytes as well as
 	// session count.
 	sourceBytes int64

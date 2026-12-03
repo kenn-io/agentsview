@@ -39,8 +39,8 @@ type sourceMissingMember struct {
 type processResult struct {
 	fullParseReason string
 	// sourceBytes is the byte estimate used for the retention lease and pending
-	// write batch cap. Incremental appends charge their appended span; skips use
-	// zero.
+	// write batch cap. Appends use bytes parsed; full parses and split reparses
+	// use the source estimate. Skips use zero.
 	sourceBytes               int64
 	sqliteContainerResultPath string
 	results                   []parser.ParseResult
