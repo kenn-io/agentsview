@@ -1913,8 +1913,8 @@ func TestStartupVanishedSourceRetriesAfterDiscoveryFailure(t *testing.T) {
 	provider.vanishPath = sources[7].Key
 	failedRoot := t.TempDir()
 	failing := &failingDBBackedProvider{
-		ProviderBase: {Def: parser.AgentDef{Type: parser.AgentWarp, FileBased: false}},
-		err:          errors.New("discovery unavailable"), alwaysFail: true,
+		Def: parser.AgentDef{Type: parser.AgentWarp, FileBased: false},
+		err: errors.New("discovery unavailable"), alwaysFail: true,
 	}
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}, parser.AgentWarp: {failedRoot}},
