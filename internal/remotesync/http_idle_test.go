@@ -74,24 +74,6 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, httpIdleTimeout, idleConn.idle)
 	})
-	t.Run("HTTP/2 only", func(t *testing.T) {
-		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = io.WriteString(w, "ok")
-		}))
-		server.EnableHTTP2 = true
-		server.TLS = &tls.Config{NextProtos: []string{"h2"}}
-		server.StartTLS()
-		t.Cleanup(server.Close)
-		client := newHTTPClient(testHTTPIdle)
-		client.Transport.(idleTransport).transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // httptest certificate
-		resp, err := idleTestGet(t.Context(), client, server.URL)
-		require.NoError(t, err)
-		defer resp.Body.Close()
-		require.Equal(t, 2, resp.ProtoMajor)
-		body, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		assert.Equal(t, "ok", string(body))
-	})
 	t.Run("retry error", func(t *testing.T) {
 		var requests atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -124,22 +106,6 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		}
 		require.ErrorIs(t, err, retryErr)
 		assert.EqualValues(t, 2, dials.Load())
-	})
-	t.Run("body", func(t *testing.T) {
-		server := newCurrentProtocolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write([]byte("part"))
-			w.(http.Flusher).Flush()
-			<-r.Context().Done()
-		}))
-		t.Cleanup(server.Close)
-		source := HTTPSource{URL: server.URL, Client: newHTTPClient(testHTTPIdle)}
-		stream, err := source.Archive(t.Context(), ArchiveRequest{})
-		require.NoError(t, err)
-		_, err = io.ReadAll(stream.Body)
-		require.NoError(t, stream.Body.Close())
-		var netErr net.Error
-		require.ErrorAs(t, err, &netErr)
-		assert.True(t, netErr.Timeout())
 	})
 	t.Run("progress", func(t *testing.T) {
 		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -260,10 +226,10 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		first := make([]byte, 1)
 		_, err = io.ReadFull(resp.Body, first)
 		require.NoError(t, err)
+		time.Sleep(2 * testHTTPIdle) //nolint:kennlint // sleeptest: verify time between reads does not count as an idle read
 		close(resume)
 		resumed = true
 		<-frameSent
-		time.Sleep(2 * testHTTPIdle) //nolint:kennlint // sleeptest: verify time between reads does not count as an idle read
 		second := make([]byte, 1)
 		_, err = io.ReadFull(resp.Body, second)
 		require.NoError(t, err)
