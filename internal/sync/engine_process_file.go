@@ -146,7 +146,7 @@ type processResult struct {
 	verifiedMtime       int64
 	verifiedStateOK     bool
 	unresolvedForkEpoch uint64
-	// retentionLease bounds the memory retained by this result's parsed data.
+	// retentionLease reserves estimated memory for this result's parsed data.
 	// It is acquired at the parse seams (provider parse, incremental parse,
 	// legacy/S3 parse) and only ever set on a result carrying parsed data; skip
 	// results carry none. The worker loop copies it onto syncJob.retentionLease.

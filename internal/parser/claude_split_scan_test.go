@@ -2,10 +2,12 @@ package parser
 
 import (
 	"io"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestClaudeSplitRunStart(t *testing.T) {
@@ -17,6 +19,8 @@ func TestClaudeSplitRunStart(t *testing.T) {
 	attach := line(`{"type":"attachment","uuid":"at1","content":"queued"}`)
 	other := line(`{"type":"assistant","uuid":"o1","message":{"id":"m2","content":[{"type":"text","text":"other"}]}}`)
 	broken := line(`{"type":"assistant","uuid":"a1"`)
+	largeRun := line(`{"type":"assistant","uuid":"a1","message":{"id":"m","content":[{"type":"text","text":"` + strings.Repeat("x", 2*claudeSplitScanChunk) + `"}]}}`)
+	oversizedRun := line(`{"type":"assistant","uuid":"a1","message":{"id":"m","content":[{"type":"text","text":"` + strings.Repeat("x", ClaudeSplitScanWindow) + `"}]}}`)
 
 	var long strings.Builder
 	long.WriteString(user)
@@ -73,11 +77,23 @@ func TestClaudeSplitRunStart(t *testing.T) {
 			wantVerdict: ClaudeSplitUnknown,
 		},
 		{
-			name:        "run spans a read chunk",
-			stored:      []string{long.String()},
+			name:        "record spans chunks within the window",
+			stored:      []string{user, largeRun},
 			appended:    []string{run2},
 			wantVerdict: ClaudeSplitFound,
 			wantStart:   int64(len(user)),
+		},
+		{
+			name:        "record exceeds the scan window",
+			stored:      []string{user, oversizedRun},
+			appended:    []string{run2},
+			wantVerdict: ClaudeSplitUnknown,
+		},
+		{
+			name:        "run exceeds the scan window",
+			stored:      []string{long.String()},
+			appended:    []string{run2},
+			wantVerdict: ClaudeSplitUnknown,
 		},
 	}
 	for _, tt := range tests {
@@ -105,18 +121,49 @@ func (r *splitScanCountingReader) ReadAt(_ []byte, _ int64) (int, error) {
 func TestClaudeBackwardReaderRejectsOversizedRecordBeforeRead(t *testing.T) {
 	source := &splitScanCountingReader{}
 	reader := claudeBackwardReader{f: source}
-	line, err := reader.line(0, int64(maxLineSize)+1)
-	assert.Error(t, err)
+	line, err := reader.line(0, int64(ClaudeSplitScanWindow)+1)
+	require.Error(t, err)
 	assert.Nil(t, line)
 	assert.Zero(t, source.reads)
 
 	reader = claudeBackwardReader{
-		f: source, pos: int64(maxLineSize) + 1,
+		f: source, pos: int64(ClaudeSplitScanWindow) + 2, floor: 1, lo: 1,
 		buf: make([]byte, claudeSplitScanChunk),
 	}
 	line, _, ok, err := reader.prev()
-	assert.Error(t, err)
+	require.Error(t, err)
 	assert.False(t, ok)
 	assert.Nil(t, line)
 	assert.Zero(t, source.reads)
+}
+
+type splitScanWindowReader struct {
+	lowest int64
+	reads  int
+}
+
+func (r *splitScanWindowReader) ReadAt(p []byte, offset int64) (int, error) {
+	if r.reads == 0 || offset < r.lowest {
+		r.lowest = offset
+	}
+	r.reads++
+	for i := range p {
+		p[i] = 'x'
+	}
+	return len(p), nil
+}
+
+func TestClaudeSplitScanStopsAtWindow(t *testing.T) {
+	for _, floor := range []int64{8, claudeSplitScanChunk + 8} {
+		t.Run(strconv.FormatInt(floor, 10), func(t *testing.T) {
+			source := &splitScanWindowReader{}
+			reader := claudeBackwardReader{f: source, pos: floor + ClaudeSplitScanWindow, floor: floor}
+			line, _, ok, err := reader.prev()
+			require.Error(t, err)
+			assert.False(t, ok)
+			assert.Nil(t, line)
+			assert.Positive(t, source.reads)
+			assert.GreaterOrEqual(t, source.lowest, floor)
+		})
+	}
 }

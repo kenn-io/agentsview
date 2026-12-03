@@ -963,6 +963,7 @@ type claudeStoredIdentity struct {
 // claudeIncrementalScan carries the per-session stored state an
 // incremental parse needs beyond the file path and byte offset.
 type claudeIncrementalScan struct {
+	limit         int64
 	startOrdinal  int
 	lastEntryUUID string
 	stored        claudeStoredIdentity
@@ -1023,8 +1024,8 @@ func claudeParseSessionFrom(
 		sawCostState           bool
 	)
 
-	consumed, err := readJSONLFrom(
-		ctx, path, offset, func(line string) {
+	consumed, _, err := readJSONLFromCounting(
+		ctx, path, offset, scan.limit, func(line string) {
 			// Its only error is cancellation, which the later
 			// context-aware passes report.
 			if resolved, err := resolveClaudePersistedToolResultsContext(

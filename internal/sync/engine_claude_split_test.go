@@ -609,13 +609,13 @@ func TestClaudeIncrementalSplitPropagatesReParseFailure(t *testing.T) {
 		"a failed re-parse must not advance the stored run")
 }
 
-func TestClaudeSplitSuffixChargesWholeSourceAndReleasesAppendLease(t *testing.T) {
+func TestClaudeSplitSuffixUsesAppendLease(t *testing.T) {
 	counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
 	env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
-	sync.SetParseRetentionCapacity(env.engine, 1<<20)
+	sync.SetParseRetentionCapacity(env.engine, 2<<20)
 	shape := claudeSplitShapes["cumulative_text"]
 	lines := append([]string(nil), shape.lines...)
-	lines[1] = strings.ReplaceAll(lines[1], "hello", strings.Repeat("x", 300<<10))
+	lines[0] = strings.ReplaceAll(lines[0], "context", strings.Repeat("x", 600<<10))
 	path := filepath.Join(dir, "proj", "split.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines[:3], "\n")+"\n"), 0o644))
@@ -629,35 +629,23 @@ func TestClaudeSplitSuffixChargesWholeSourceAndReleasesAppendLease(t *testing.T)
 	t.Cleanup(func() { cancel(); release(); <-done })
 	go func() { done <- env.engine.SyncPathsContext(ctx, []string{path}) }()
 	select {
-	case <-sync.ParseRetentionPressure(env.engine):
-	case err := <-done:
-		done <- err
-		require.FailNow(t, "suffix did not reserve the whole source")
-	case <-time.After(30 * time.Second):
-		require.FailNow(t, "suffix did not wait for the retention budget")
-	}
-	assert.Equal(t, int64(2), sync.ParseRetentionAcquired(env.engine))
-	select {
-	case err := <-done:
-		done <- err
-		require.FailNow(t, "suffix returned while the budget was held")
-	default:
-	}
-	release()
-	select {
 	case err := <-done:
 		done <- err
 		require.NoError(t, err)
+	case <-sync.ParseRetentionPressure(env.engine):
+		require.FailNow(t, "split reparse waited for a second lease")
 	case <-time.After(30 * time.Second):
-		require.FailNow(t, "suffix did not finish after the budget was released")
+		require.FailNow(t, "split reparse did not finish")
 	}
 	assert.Zero(t, counter.full.Load())
-	assert.Equal(t, int64(3), sync.ParseRetentionAcquired(env.engine))
+	assert.Equal(t, int64(2), sync.ParseRetentionAcquired(env.engine))
 	msgs := fetchMessages(t, env.db, "split")
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "Hello world", msgs[1].Content)
+	release()
 	cancelled, cancelNow := context.WithCancel(t.Context())
 	cancelNow()
+	// An immediate whole-budget acquisition shows the sync released its lease.
 	releaseAll, err := sync.HoldParseRetention(cancelled, env.engine, -1)
 	require.NoError(t, err)
 	releaseAll()

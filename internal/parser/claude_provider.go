@@ -388,6 +388,7 @@ func (p *claudeProvider) ParseIncremental(
 		path,
 		req.Offset,
 		claudeIncrementalScan{
+			limit:         req.Fingerprint.Size,
 			startOrdinal:  req.StartOrdinal,
 			lastEntryUUID: req.LastEntryUUID,
 			stored: claudeStoredIdentity{

@@ -14,12 +14,25 @@ import (
 )
 
 // TestIncrementalAppendStoresMtimeForTheParsedOffset covers a transcript that
-// grows between the engine's pre-parse stat and the parser's read. The stored
-// file_size then covers the later state while file_mtime still describes the
-// earlier one, so the next sync over the unchanged file sees a matching size
-// with a newer mtime and re-parses the whole transcript.
+// grows between the engine's pre-parse stat and the parser's read. The first
+// sync stores only the captured prefix, and the next sync reads the later
+// append without a full reparse.
 func TestIncrementalAppendStoresMtimeForTheParsedOffset(t *testing.T) {
 	t.Parallel()
+	for _, staleFingerprint := range []bool{false, true} {
+		name := "matching_fingerprint"
+		if staleFingerprint {
+			name = "fingerprint_larger_than_stat"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			testIncrementalAppendCapturedSize(t, staleFingerprint)
+		})
+	}
+}
+
+func testIncrementalAppendCapturedSize(t *testing.T, staleFingerprint bool) {
+	t.Helper()
 	ctx := t.Context()
 	database := openTestDB(t)
 	root := t.TempDir()
@@ -56,6 +69,16 @@ func TestIncrementalAppendStoresMtimeForTheParsedOffset(t *testing.T) {
 	builder.AddClaudeAssistantWithUUID("2024-01-01T10:00:03Z", "done", "d", "c")
 	secondAppend := builder.String()
 	readMtime := preParseMtime.Add(time.Second)
+	fingerprintSize := info1.Size()
+	if staleFingerprint {
+		// Capture the larger fingerprint, then truncate before the engine stat.
+		appendFile(t, path, secondAppend[len(firstAppend):])
+		larger, err := os.Stat(path)
+		require.NoError(t, err)
+		fingerprintSize = larger.Size()
+		require.NoError(t, os.Truncate(path, info1.Size()))
+		require.NoError(t, os.Chtimes(path, preParseMtime, preParseMtime))
+	}
 	grown := false
 	engine.pathRewriter = func(p string) string {
 		if !grown {
@@ -79,7 +102,7 @@ func TestIncrementalAppendStoresMtimeForTheParsedOffset(t *testing.T) {
 		ctx, provider, pathRef,
 		parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path},
 		parser.SourceFingerprint{
-			Key: path, Size: info1.Size(),
+			Key: path, Size: fingerprintSize,
 			MTimeNS: info1.ModTime().UnixNano(),
 		},
 		nil, "", nil, nil,
@@ -94,17 +117,27 @@ func TestIncrementalAppendStoresMtimeForTheParsedOffset(t *testing.T) {
 	require.Greater(t, postRead.Size(), info1.Size(),
 		"the file must have grown after the pre-parse stat")
 
-	assert.Equal(t, postRead.Size(), result.incremental.fileSize,
-		"the stored offset covers the bytes the parser read")
-	assert.Equal(t, postRead.ModTime().UnixNano(),
-		result.incremental.fileMtime,
-		"the stored mtime must describe the same moment as the offset")
-
+	assert.Equal(t, info1.Size(), result.incremental.fileSize)
+	assert.Equal(t, info1.ModTime().UnixNano(), result.incremental.fileMtime)
+	require.Len(t, result.incremental.msgs, 1)
+	assert.Equal(t, "next", result.incremental.msgs[0].Content)
 	require.NoError(t, engine.writeIncremental(ctx, result.incremental))
-	assert.True(t,
-		engine.shouldSkipFile(ctx, result.incremental.sessionID, postRead),
-		"an unchanged file must skip on the next sync, not full-parse",
+	result.retentionLease.Release()
+
+	result, applied = engine.tryProviderIncrementalAppend(
+		ctx, provider, pathRef,
+		parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path},
+		parser.SourceFingerprint{Key: path, Size: postRead.Size(), MTimeNS: postRead.ModTime().UnixNano()},
+		nil, "", nil, nil,
 	)
+	require.True(t, applied, "the later append must stay incremental")
+	require.NotNil(t, result.incremental)
+	require.Len(t, result.incremental.msgs, 1)
+	assert.Equal(t, "done", result.incremental.msgs[0].Content)
+	assert.Equal(t, postRead.Size(), result.incremental.fileSize)
+	require.NoError(t, engine.writeIncremental(ctx, result.incremental))
+	result.retentionLease.Release()
+	assert.True(t, engine.shouldSkipFile(ctx, result.incremental.sessionID, postRead))
 }
 
 // TestIncrementalAppendUnchangedSourceStillSkips guards the ordinary append

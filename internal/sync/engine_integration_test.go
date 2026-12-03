@@ -18874,8 +18874,8 @@ func TestImageTextSurvivesFullResync(t *testing.T) {
 
 func TestIncrementalAppendChargesAppendedBytes(t *testing.T) {
 	env := setupTestEnv(t)
-	sync.SetParseRetentionCapacity(env.engine, 1<<20)
-	initial := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON(strings.Repeat("x", 300<<10), tsZero))
+	sync.SetParseRetentionCapacity(env.engine, 2<<20)
+	initial := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON(strings.Repeat("x", 600<<10), tsZero))
 	path := env.writeClaudeSession(t, "proj", "retention.jsonl", initial)
 	env.engine.SyncAll(t.Context(), nil)
 	release, err := sync.HoldParseRetention(t.Context(), env.engine, 1)

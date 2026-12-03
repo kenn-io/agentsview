@@ -189,6 +189,12 @@ func (e *Engine) tryProviderIncrementalAppend(
 		return processResult{forceReplace: metaTitleChanged, fullParseReason: reason}, false
 	}
 
+	parseFingerprint := fingerprint
+	if file.Agent == parser.AgentClaude {
+		// A truncation after fingerprinting can make the later stat smaller.
+		// Never read beyond the size used to estimate the reservation.
+		parseFingerprint.Size = min(fingerprint.Size, info.Size())
+	}
 	parseFn := func(
 		_ string, inc *db.IncrementalInfo,
 	) ([]parser.ParsedMessage, []parser.ClaudeSubagentLink, []parser.ParsedToolCallUpdate, []parser.ParsedMessageTokenUsageUpdate, time.Time, int64, *string, []byte, error) {
@@ -232,7 +238,7 @@ func (e *Engine) tryProviderIncrementalAppend(
 			ctx,
 			parser.IncrementalRequest{
 				Source:                    source,
-				Fingerprint:               fingerprint,
+				Fingerprint:               parseFingerprint,
 				SessionID:                 inc.ID,
 				Offset:                    inc.FileSize,
 				StartOrdinal:              inc.NextOrdinal,
@@ -484,8 +490,13 @@ func (e *Engine) tryIncrementalJSONL(
 	// incremental results below and released on every decline (fall-through to
 	// a full parse re-acquires at the provider parse seam) or skip return.
 	sourceBytes := currentSize - inc.FileSize
+	retentionBytes := sourceBytes
+	if agent == parser.AgentClaude {
+		// The same reservation covers a bounded split scan and suffix reparse.
+		retentionBytes += parser.ClaudeSplitScanWindow
+	}
 	lease, leaseErr := e.retentionBudget().acquire(
-		ctx, sourceBytes,
+		ctx, retentionBytes,
 	)
 	if leaseErr != nil {
 		return processResult{err: leaseErr}, true
@@ -743,15 +754,7 @@ func (e *Engine) tryIncrementalJSONL(
 			var update *incrementalUpdate
 			if verdict == parser.ClaudeSplitFound {
 				newMsgs, links, toolCallUpdates, messageUsageUpdates = nil, nil, nil, nil
-				// Release the append lease before reserving the whole source;
-				// holding both can make the replacement wait on itself.
-				lease.Release()
-				sourceBytes = e.parseRetentionSourceBytes(file)
 				var err error
-				lease, err = e.retentionBudget().acquire(ctx, sourceBytes)
-				if err != nil {
-					return processResult{err: err}, true
-				}
 				update, err = e.tryClaudeSplitSuffixUpdate(
 					ctx, file, inc, messageID, runStart,
 					newOffset, incMtime, incHash, parseFn,
@@ -760,6 +763,7 @@ func (e *Engine) tryIncrementalJSONL(
 					lease.Release()
 					return processResult{err: err}, true
 				}
+				sourceBytes = newOffset - runStart
 			}
 			switch {
 			case update != nil:
