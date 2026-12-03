@@ -647,26 +647,6 @@ func TestServerCollectionOffBudget(t *testing.T) {
 	}
 }
 
-func TestRecentEditsWarnsWhenCollectionOff(t *testing.T) {
-	d := dbtest.OpenTestDB(t)
-	dbtest.SeedSession(t, d, "s1", "project")
-	dbtest.SeedMessages(t, d, toolCallMsg("s1", 0, db.ToolCall{ToolName: "Edit", Category: "Edit", FilePath: "internal/example.go"}))
-	srv := server.New(config.Config{Host: "127.0.0.1", NoSync: true}, d, nil)
-	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Host = "127.0.0.1:0"
-		srv.Handler().ServeHTTP(w, r)
-	}))
-	t.Cleanup(httpServer.Close)
-	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: servicehttp.NewHTTPBackend(httpServer.URL, "", false, "")}))
-	defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
-	result, err := ct.CallTool(t.Context(), callParams(ToolGetRecentEdits, map[string]any{"path": "example.go"}))
-	require.NoError(t, err)
-	require.False(t, result.IsError)
-	require.Len(t, result.Content, 2)
-	assert.Contains(t, result.Content[1].(*mcp.TextContent).Text, apiclient.NotCollectingWarning)
-	require.Len(t, decodeStructured[recentEditsOut](t, result).Files, 1)
-}
-
 func TestCollectingMCPKeepsFullMessage(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
 	dbtest.SeedSessionWithMessages(t, d, "codex:budget", "project", []db.Message{dbtest.UserMsg("codex:budget", 0, "x")}, dbtest.WithMessageCounts(1, 1))

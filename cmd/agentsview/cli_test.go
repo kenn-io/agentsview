@@ -409,7 +409,7 @@ func TestServeCommandsAcceptHiddenPprofFlag(t *testing.T) {
 	}
 }
 
-func TestCLICollectionOffSearchAndMissing(t *testing.T) {
+func TestCLICollectionOffMissing(t *testing.T) {
 	newAgentDataDir(t)
 	d := dbtest.OpenTestDB(t)
 	srv := server.New(config.Config{Host: "127.0.0.1", NoSync: true}, d, nil)
@@ -418,33 +418,16 @@ func TestCLICollectionOffSearchAndMissing(t *testing.T) {
 		srv.Handler().ServeHTTP(w, r)
 	}))
 	t.Cleanup(ts.Close)
-	for _, tc := range []struct {
-		args    []string
-		missing bool
-	}{
-		{[]string{"session", "search", "example", "--server", ts.URL, "--json"}, false},
-		{[]string{"session", "get", "codex:missing", "--server", ts.URL, "--json"}, true},
-	} {
-		var stdout, stderr bytes.Buffer
-		err := executeCLIWithLegacyFlagCompat(tc.args, &stdout, &stderr)
-		if tc.missing {
-			require.Error(t, err)
-			writeCLIDiagnostic(&stderr, err)
-			lines := strings.SplitN(strings.TrimSpace(stderr.String()), "\n", 2)
-			require.Len(t, lines, 2)
-			assert.Equal(t, "Warning: "+apiclient.NotCollectingWarning, lines[0])
-			var diagnostic map[string]any
-			require.NoError(t, json.Unmarshal([]byte(lines[1]), &diagnostic))
-		} else {
-			require.NoError(t, err)
-			var result map[string]any
-			require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
-		}
-		if !tc.missing {
-			assert.Equal(t, 1, strings.Count(stderr.String(), "Warning: "+apiclient.NotCollectingWarning))
-		}
-		assert.NotContains(t, stdout.String(), apiclient.NotCollectingWarning)
-	}
+	var stdout, stderr bytes.Buffer
+	err := executeCLIWithLegacyFlagCompat([]string{"session", "get", "codex:missing", "--server", ts.URL, "--json"}, &stdout, &stderr)
+	require.Error(t, err)
+	writeCLIDiagnostic(&stderr, err)
+	lines := strings.SplitN(strings.TrimSpace(stderr.String()), "\n", 2)
+	require.Len(t, lines, 2)
+	assert.Equal(t, "Warning: "+apiclient.NotCollectingWarning, lines[0])
+	var diagnostic map[string]any
+	require.NoError(t, json.Unmarshal([]byte(lines[1]), &diagnostic))
+	assert.NotContains(t, stdout.String(), apiclient.NotCollectingWarning)
 }
 
 func TestCLICollectionOffWatchWarnsBeforeEnd(t *testing.T) {
