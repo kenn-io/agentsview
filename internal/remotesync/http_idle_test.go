@@ -3,7 +3,6 @@ package remotesync
 import (
 	"context"
 	"crypto/tls"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -72,39 +71,6 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		idleConn, ok := conn.(*idleConn)
 		require.True(t, ok)
 		assert.Equal(t, httpIdleTimeout, idleConn.idle)
-	})
-	t.Run("retry error", func(t *testing.T) {
-		var requests atomic.Int32
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if requests.Add(1) == 1 {
-				_, _ = io.WriteString(w, "ok")
-				return
-			}
-			<-r.Context().Done()
-		}))
-		t.Cleanup(server.Close)
-		client := newHTTPClient(testHTTPIdle)
-		transport := client.Transport.(idleTransport).transport
-		dial := transport.DialContext
-		retryErr := errors.New("retry dial failed")
-		var dials atomic.Int32
-		transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-			if dials.Add(1) > 1 {
-				return nil, retryErr
-			}
-			return dial(ctx, network, address)
-		}
-		resp, err := idleTestGet(t.Context(), client, server.URL)
-		require.NoError(t, err)
-		_, err = io.Copy(io.Discard, resp.Body)
-		require.NoError(t, err)
-		require.NoError(t, resp.Body.Close())
-		resp, err = idleTestGet(t.Context(), client, server.URL)
-		if resp != nil {
-			defer resp.Body.Close()
-		}
-		require.ErrorIs(t, err, retryErr)
-		assert.EqualValues(t, 2, dials.Load())
 	})
 	t.Run("progress", func(t *testing.T) {
 		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

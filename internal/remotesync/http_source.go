@@ -84,10 +84,10 @@ func (t idleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}}
 	resp, err := transport.RoundTrip(req.Clone(httptrace.WithClientTrace(req.Context(), trace)))
 	// net/http can replace a read timeout with a write error or flatten it
-	// while parsing headers; preserve a later retry's distinct error.
+	// while parsing headers.
 	if err != nil && conn != nil && req.Context().Err() == nil {
 		conn.mu.Lock()
-		if conn.readErr != nil && (errors.Is(err, net.ErrClosed) || strings.Contains(err.Error(), conn.readErr.Error())) { //nolint:kennlint // errtext: net/http can flatten the timeout while parsing headers.
+		if conn.readErr != nil {
 			err = conn.readErr
 		}
 		conn.mu.Unlock()
@@ -331,10 +331,7 @@ func (e *StatusError) Error() string {
 }
 
 func httpStatusError(resp *http.Response) error {
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	if err != nil {
-		body = fmt.Appendf(body, " (read error: %v)", err)
-	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	return &StatusError{
 		Code:   resp.StatusCode,
 		Status: resp.Status,
