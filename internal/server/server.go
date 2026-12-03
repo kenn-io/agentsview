@@ -860,7 +860,6 @@ func (s *Server) routes() {
 	configureHuma()
 	s.api = humago.New(s.mux, s.humaConfig())
 	s.registerTypedAPIRoutes()
-	s.declareCollectionWarningHeader()
 	s.registerMemoryRefreshRoute()
 	s.registerTelemetryCaptureRoute()
 
@@ -878,25 +877,6 @@ func (s *Server) routes() {
 	// SPA fallback: serve embedded frontend
 	// Do not use timeout handler for static assets to avoid buffering.
 	s.handleHTTP(&huma.Operation{Method: http.MethodGet, Path: "/", Hidden: true}, s.handleSPA)
-}
-
-func (s *Server) declareCollectionWarningHeader() {
-	for path, item := range s.api.OpenAPI().Paths {
-		for method, operation := range map[string]*huma.Operation{http.MethodGet: item.Get, http.MethodPost: item.Post} {
-			if operation == nil || !archiveSessionRead(&http.Request{Method: method, URL: &url.URL{Path: path}}) {
-				continue
-			}
-			for code, response := range operation.Responses {
-				if code != "200" && code != "404" {
-					continue
-				}
-				if response.Headers == nil {
-					response.Headers = make(map[string]*huma.Param)
-				}
-				response.Headers[apiclient.NotCollectingHeader] = &huma.Param{Description: "Local session collection is off", Schema: &huma.Schema{Type: "string"}}
-			}
-		}
-	}
 }
 
 func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {

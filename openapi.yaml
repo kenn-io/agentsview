@@ -13005,11 +13005,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/DbCommitSessionList"
           description: OK
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "400":
           content:
             application/json:
@@ -13034,11 +13029,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -19540,11 +19530,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/DbRecentEditsResult"
           description: OK
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "400":
           content:
             application/json:
@@ -19569,11 +19554,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -20046,11 +20026,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/SearchResponse"
           description: OK
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "400":
           content:
             application/json:
@@ -20075,11 +20050,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -20367,10 +20337,6 @@ paths:
             X-AgentsView-Content-Scan-Deadline:
               schema:
                 type: string
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "400":
           content:
             application/json:
@@ -20395,11 +20361,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -20747,11 +20708,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ResolveSessionIDsResponse"
           description: OK
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "400":
           content:
             application/json:
@@ -20776,11 +20732,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -20918,11 +20869,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/DbSessionStats"
           description: OK
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "400":
           content:
             application/json:
@@ -20947,11 +20893,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -21249,11 +21190,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ServiceSessionList"
           description: OK
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "400":
           content:
             application/json:
@@ -21278,11 +21214,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -21640,11 +21571,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/DbSidebarSessionIndex"
           description: OK
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "400":
           content:
             application/json:
@@ -21669,11 +21595,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -22024,11 +21945,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ServiceSessionDetail"
           description: OK
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "400":
           content:
             application/json:
@@ -22053,11 +21969,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -22121,11 +22032,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/DbSessionActivityResponse"
           description: OK
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "400":
           content:
             application/json:
@@ -22150,11 +22056,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -22220,11 +22121,6 @@ paths:
                   $ref: "#/components/schemas/DbSession"
                 type: array
           description: OK
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "400":
           content:
             application/json:
@@ -22249,11 +22145,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -22317,11 +22208,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/DbSessionCommitList"
           description: OK
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "400":
           content:
             application/json:
@@ -22346,11 +22232,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -22414,11 +22295,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/SessionDirectoryResponse"
           description: OK
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "400":
           content:
             application/json:
@@ -22443,11 +22319,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -22530,10 +22401,6 @@ paths:
             Content-Type:
               schema:
                 type: string
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
             X-Content-Type-Options:
               schema:
                 type: string
@@ -22561,11 +22428,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -22629,11 +22491,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ServiceFileReferencesResult"
           description: OK
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "400":
           content:
             application/json:
@@ -22658,11 +22515,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -22848,10 +22700,6 @@ paths:
             Content-Type:
               schema:
                 type: string
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
             X-Content-Type-Options:
               schema:
                 type: string
@@ -22879,11 +22727,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -23030,11 +22873,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ServiceMessageList"
           description: OK
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "400":
           content:
             application/json:
@@ -23059,11 +22897,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -23673,11 +23506,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/PinsResponse"
           description: OK
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "400":
           content:
             application/json:
@@ -23702,11 +23530,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -24147,11 +23970,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/OrdinalsResponse"
           description: OK
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "400":
           content:
             application/json:
@@ -24176,11 +23994,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -24409,11 +24222,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/DbSessionTiming"
           description: OK
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "400":
           content:
             application/json:
@@ -24438,11 +24246,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -24506,11 +24309,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ServiceToolCallList"
           description: OK
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "400":
           content:
             application/json:
@@ -24535,11 +24333,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -24603,11 +24396,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/SessionToolSequencesResponse"
           description: OK
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "400":
           content:
             application/json:
@@ -24632,11 +24420,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -24721,11 +24504,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/SessionUsageResponse"
           description: OK
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "400":
           content:
             application/json:
@@ -24750,11 +24528,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:
@@ -24818,11 +24591,6 @@ paths:
               schema:
                 type: string
           description: OK
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "400":
           content:
             application/json:
@@ -24847,11 +24615,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Not Found
-          headers:
-            X-Agentsview-Not-Collecting:
-              description: Local session collection is off
-              schema:
-                type: string
         "409":
           content:
             application/json:

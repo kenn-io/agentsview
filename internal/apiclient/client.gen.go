@@ -7874,9 +7874,6 @@ func (c *Client) PostAPIV1CommitsSessionsWithResponse(ctx context.Context, optio
 				}
 			}
 		}
-		out.Headers200 = &PostAPIV1CommitsSessionsResp200Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
-		}
 		return out, nil
 	case 400:
 		out.JSON400 = new(PostAPIV1CommitsSessionsErrorResponse)
@@ -7940,9 +7937,6 @@ func (c *Client) PostAPIV1CommitsSessionsWithResponse(ctx context.Context, optio
 					Err:           err,
 				}
 			}
-		}
-		out.Headers404 = &PostAPIV1CommitsSessionsResp404Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
 		}
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 409:
@@ -16512,9 +16506,6 @@ func (c *Client) GetAPIV1RecentEditsWithResponse(ctx context.Context, options *G
 				}
 			}
 		}
-		out.Headers200 = &GetAPIV1RecentEditsResp200Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
-		}
 		return out, nil
 	case 400:
 		out.JSON400 = new(GetAPIV1RecentEditsErrorResponse)
@@ -16578,9 +16569,6 @@ func (c *Client) GetAPIV1RecentEditsWithResponse(ctx context.Context, options *G
 					Err:           err,
 				}
 			}
-		}
-		out.Headers404 = &GetAPIV1RecentEditsResp404Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
 		}
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 409:
@@ -17335,9 +17323,6 @@ func (c *Client) GetAPIV1SearchWithResponse(ctx context.Context, options *GetAPI
 				}
 			}
 		}
-		out.Headers200 = &GetAPIV1SearchResp200Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
-		}
 		return out, nil
 	case 400:
 		out.JSON400 = new(GetAPIV1SearchErrorResponse)
@@ -17401,9 +17386,6 @@ func (c *Client) GetAPIV1SearchWithResponse(ctx context.Context, options *GetAPI
 					Err:           err,
 				}
 			}
-		}
-		out.Headers404 = &GetAPIV1SearchResp404Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
 		}
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 409:
@@ -17566,7 +17548,6 @@ func (c *Client) GetAPIV1SearchContentWithResponse(ctx context.Context, options 
 		}
 		out.Headers200 = &GetAPIV1SearchContentResp200Headers{
 			XAgentsViewContentScanDeadline: resp.Headers.Get("X-AgentsView-Content-Scan-Deadline"),
-			XAgentsviewNotCollecting:       resp.Headers.Get("X-Agentsview-Not-Collecting"),
 		}
 		return out, nil
 	case 400:
@@ -17631,9 +17612,6 @@ func (c *Client) GetAPIV1SearchContentWithResponse(ctx context.Context, options 
 					Err:           err,
 				}
 			}
-		}
-		out.Headers404 = &GetAPIV1SearchContentResp404Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
 		}
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 409:
@@ -18226,9 +18204,6 @@ func (c *Client) GetAPIV1SessionIdsResolveWithResponse(ctx context.Context, opti
 				}
 			}
 		}
-		out.Headers200 = &GetAPIV1SessionIdsResolveResp200Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
-		}
 		return out, nil
 	case 400:
 		out.JSON400 = new(GetAPIV1SessionIdsResolveErrorResponse)
@@ -18292,9 +18267,6 @@ func (c *Client) GetAPIV1SessionIdsResolveWithResponse(ctx context.Context, opti
 					Err:           err,
 				}
 			}
-		}
-		out.Headers404 = &GetAPIV1SessionIdsResolveResp404Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
 		}
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 409:
@@ -18455,9 +18427,6 @@ func (c *Client) GetAPIV1SessionStatsWithResponse(ctx context.Context, options *
 				}
 			}
 		}
-		out.Headers200 = &GetAPIV1SessionStatsResp200Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
-		}
 		return out, nil
 	case 400:
 		out.JSON400 = new(GetAPIV1SessionStatsErrorResponse)
@@ -18521,9 +18490,6 @@ func (c *Client) GetAPIV1SessionStatsWithResponse(ctx context.Context, options *
 					Err:           err,
 				}
 			}
-		}
-		out.Headers404 = &GetAPIV1SessionStatsResp404Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
 		}
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 409:
@@ -18684,9 +18650,6 @@ func (c *Client) GetAPIV1SessionsWithResponse(ctx context.Context, options *GetA
 				}
 			}
 		}
-		out.Headers200 = &GetAPIV1SessionsResp200Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
-		}
 		return out, nil
 	case 400:
 		out.JSON400 = new(GetAPIV1SessionsErrorResponse)
@@ -18750,9 +18713,6 @@ func (c *Client) GetAPIV1SessionsWithResponse(ctx context.Context, options *GetA
 					Err:           err,
 				}
 			}
-		}
-		out.Headers404 = &GetAPIV1SessionsResp404Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
 		}
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 409:
@@ -19137,9 +19097,6 @@ func (c *Client) GetAPIV1SessionsIDWithResponse(ctx context.Context, options *Ge
 				}
 			}
 		}
-		out.Headers200 = &GetAPIV1SessionsIDResp200Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
-		}
 		return out, nil
 	case 400:
 		out.JSON400 = new(GetAPIV1SessionsIDErrorResponse)
@@ -19203,9 +19160,6 @@ func (c *Client) GetAPIV1SessionsIDWithResponse(ctx context.Context, options *Ge
 					Err:           err,
 				}
 			}
-		}
-		out.Headers404 = &GetAPIV1SessionsIDResp404Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
 		}
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 409:
@@ -19366,9 +19320,6 @@ func (c *Client) GetAPIV1SessionsIDChildrenWithResponse(ctx context.Context, opt
 				}
 			}
 		}
-		out.Headers200 = &GetAPIV1SessionsIDChildrenResp200Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
-		}
 		return out, nil
 	case 400:
 		out.JSON400 = new(GetAPIV1SessionsIDChildrenErrorResponse)
@@ -19432,9 +19383,6 @@ func (c *Client) GetAPIV1SessionsIDChildrenWithResponse(ctx context.Context, opt
 					Err:           err,
 				}
 			}
-		}
-		out.Headers404 = &GetAPIV1SessionsIDChildrenResp404Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
 		}
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 409:
@@ -19595,9 +19543,6 @@ func (c *Client) GetAPIV1SessionsIDCommitsWithResponse(ctx context.Context, opti
 				}
 			}
 		}
-		out.Headers200 = &GetAPIV1SessionsIDCommitsResp200Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
-		}
 		return out, nil
 	case 400:
 		out.JSON400 = new(GetAPIV1SessionsIDCommitsErrorResponse)
@@ -19661,9 +19606,6 @@ func (c *Client) GetAPIV1SessionsIDCommitsWithResponse(ctx context.Context, opti
 					Err:           err,
 				}
 			}
-		}
-		out.Headers404 = &GetAPIV1SessionsIDCommitsResp404Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
 		}
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 409:
@@ -19824,9 +19766,6 @@ func (c *Client) GetAPIV1SessionsIDFileReferencesWithResponse(ctx context.Contex
 				}
 			}
 		}
-		out.Headers200 = &GetAPIV1SessionsIDFileReferencesResp200Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
-		}
 		return out, nil
 	case 400:
 		out.JSON400 = new(GetAPIV1SessionsIDFileReferencesErrorResponse)
@@ -19890,9 +19829,6 @@ func (c *Client) GetAPIV1SessionsIDFileReferencesWithResponse(ctx context.Contex
 					Err:           err,
 				}
 			}
-		}
-		out.Headers404 = &GetAPIV1SessionsIDFileReferencesResp404Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
 		}
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 409:
@@ -20277,9 +20213,6 @@ func (c *Client) GetAPIV1SessionsIDMessagesWithResponse(ctx context.Context, opt
 				}
 			}
 		}
-		out.Headers200 = &GetAPIV1SessionsIDMessagesResp200Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
-		}
 		return out, nil
 	case 400:
 		out.JSON400 = new(GetAPIV1SessionsIDMessagesErrorResponse)
@@ -20343,9 +20276,6 @@ func (c *Client) GetAPIV1SessionsIDMessagesWithResponse(ctx context.Context, opt
 					Err:           err,
 				}
 			}
-		}
-		out.Headers404 = &GetAPIV1SessionsIDMessagesResp404Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
 		}
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 409:
@@ -20730,9 +20660,6 @@ func (c *Client) GetAPIV1SessionsIDToolCallsWithResponse(ctx context.Context, op
 				}
 			}
 		}
-		out.Headers200 = &GetAPIV1SessionsIDToolCallsResp200Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
-		}
 		return out, nil
 	case 400:
 		out.JSON400 = new(GetAPIV1SessionsIDToolCallsErrorResponse)
@@ -20796,9 +20723,6 @@ func (c *Client) GetAPIV1SessionsIDToolCallsWithResponse(ctx context.Context, op
 					Err:           err,
 				}
 			}
-		}
-		out.Headers404 = &GetAPIV1SessionsIDToolCallsResp404Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
 		}
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 409:
@@ -20959,9 +20883,6 @@ func (c *Client) GetAPIV1SessionsIDToolSequencesWithResponse(ctx context.Context
 				}
 			}
 		}
-		out.Headers200 = &GetAPIV1SessionsIDToolSequencesResp200Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
-		}
 		return out, nil
 	case 400:
 		out.JSON400 = new(GetAPIV1SessionsIDToolSequencesErrorResponse)
@@ -21025,9 +20946,6 @@ func (c *Client) GetAPIV1SessionsIDToolSequencesWithResponse(ctx context.Context
 					Err:           err,
 				}
 			}
-		}
-		out.Headers404 = &GetAPIV1SessionsIDToolSequencesResp404Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
 		}
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 409:
@@ -21188,9 +21106,6 @@ func (c *Client) GetAPIV1SessionsIDUsageWithResponse(ctx context.Context, option
 				}
 			}
 		}
-		out.Headers200 = &GetAPIV1SessionsIDUsageResp200Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
-		}
 		return out, nil
 	case 400:
 		out.JSON400 = new(GetAPIV1SessionsIDUsageErrorResponse)
@@ -21254,9 +21169,6 @@ func (c *Client) GetAPIV1SessionsIDUsageWithResponse(ctx context.Context, option
 					Err:           err,
 				}
 			}
-		}
-		out.Headers404 = &GetAPIV1SessionsIDUsageResp404Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
 		}
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 409:
@@ -21403,9 +21315,6 @@ func (c *Client) GetAPIV1SessionsIDWatchWithResponse(ctx context.Context, option
 
 	switch resp.StatusCode {
 	case 200:
-		out.Headers200 = &GetAPIV1SessionsIDWatchResp200Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
-		}
 		return out, nil
 	case 400:
 		out.JSON400 = new(GetAPIV1SessionsIDWatchErrorResponse)
@@ -21469,9 +21378,6 @@ func (c *Client) GetAPIV1SessionsIDWatchWithResponse(ctx context.Context, option
 					Err:           err,
 				}
 			}
-		}
-		out.Headers404 = &GetAPIV1SessionsIDWatchResp404Headers{
-			XAgentsviewNotCollecting: resp.Headers.Get("X-Agentsview-Not-Collecting"),
 		}
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 409:
@@ -27691,25 +27597,15 @@ type GetAPIV1CodexCloudStatusResp struct {
 	JSON504      *GetAPIV1CodexCloudStatusErrorResponseJSON504
 }
 
-type PostAPIV1CommitsSessionsResp200Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
-type PostAPIV1CommitsSessionsResp404Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
 type PostAPIV1CommitsSessionsResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
 	StatusCode   int
 	JSON200      *PostAPIV1CommitsSessionsResponse
-	Headers200   *PostAPIV1CommitsSessionsResp200Headers
 	JSON400      *PostAPIV1CommitsSessionsErrorResponse
 	JSON401      *PostAPIV1CommitsSessionsErrorResponseJSON
 	JSON403      *PostAPIV1CommitsSessionsErrorResponseJSON403
 	JSON404      *PostAPIV1CommitsSessionsErrorResponseJSON404
-	Headers404   *PostAPIV1CommitsSessionsResp404Headers
 	JSON409      *PostAPIV1CommitsSessionsErrorResponseJSON409
 	JSON422      *PostAPIV1CommitsSessionsErrorResponseJSON422
 	JSON500      *PostAPIV1CommitsSessionsErrorResponseJSON500
@@ -28433,25 +28329,15 @@ type PostAPIV1RecallQueryResp struct {
 	JSON504      *PostAPIV1RecallQueryErrorResponseJSON504
 }
 
-type GetAPIV1RecentEditsResp200Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
-type GetAPIV1RecentEditsResp404Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
 type GetAPIV1RecentEditsResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
 	StatusCode   int
 	JSON200      *GetAPIV1RecentEditsResponse
-	Headers200   *GetAPIV1RecentEditsResp200Headers
 	JSON400      *GetAPIV1RecentEditsErrorResponse
 	JSON401      *GetAPIV1RecentEditsErrorResponseJSON
 	JSON403      *GetAPIV1RecentEditsErrorResponseJSON403
 	JSON404      *GetAPIV1RecentEditsErrorResponseJSON404
-	Headers404   *GetAPIV1RecentEditsResp404Headers
 	JSON409      *GetAPIV1RecentEditsErrorResponseJSON409
 	JSON422      *GetAPIV1RecentEditsErrorResponseJSON422
 	JSON500      *GetAPIV1RecentEditsErrorResponseJSON500
@@ -28546,25 +28432,15 @@ type PostAPIV1ResyncResp struct {
 	JSON504      *PostAPIV1ResyncErrorResponseJSON504
 }
 
-type GetAPIV1SearchResp200Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
-type GetAPIV1SearchResp404Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
 type GetAPIV1SearchResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
 	StatusCode   int
 	JSON200      *GetAPIV1SearchResponse
-	Headers200   *GetAPIV1SearchResp200Headers
 	JSON400      *GetAPIV1SearchErrorResponse
 	JSON401      *GetAPIV1SearchErrorResponseJSON
 	JSON403      *GetAPIV1SearchErrorResponseJSON403
 	JSON404      *GetAPIV1SearchErrorResponseJSON404
-	Headers404   *GetAPIV1SearchResp404Headers
 	JSON409      *GetAPIV1SearchErrorResponseJSON409
 	JSON422      *GetAPIV1SearchErrorResponseJSON422
 	JSON500      *GetAPIV1SearchErrorResponseJSON500
@@ -28576,11 +28452,6 @@ type GetAPIV1SearchResp struct {
 
 type GetAPIV1SearchContentResp200Headers struct {
 	XAgentsViewContentScanDeadline string `header:"X-AgentsView-Content-Scan-Deadline"`
-	XAgentsviewNotCollecting       string `header:"X-Agentsview-Not-Collecting"`
-}
-
-type GetAPIV1SearchContentResp404Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
 }
 
 type GetAPIV1SearchContentResp struct {
@@ -28593,7 +28464,6 @@ type GetAPIV1SearchContentResp struct {
 	JSON401      *GetAPIV1SearchContentErrorResponseJSON
 	JSON403      *GetAPIV1SearchContentErrorResponseJSON403
 	JSON404      *GetAPIV1SearchContentErrorResponseJSON404
-	Headers404   *GetAPIV1SearchContentResp404Headers
 	JSON409      *GetAPIV1SearchContentErrorResponseJSON409
 	JSON422      *GetAPIV1SearchContentErrorResponseJSON422
 	JSON500      *GetAPIV1SearchContentErrorResponseJSON500
@@ -28639,25 +28509,15 @@ type PostAPIV1SecretsScanResp struct {
 	JSON504      *PostAPIV1SecretsScanErrorResponseJSON504
 }
 
-type GetAPIV1SessionIdsResolveResp200Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
-type GetAPIV1SessionIdsResolveResp404Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
 type GetAPIV1SessionIdsResolveResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
 	StatusCode   int
 	JSON200      *GetAPIV1SessionIdsResolveResponse
-	Headers200   *GetAPIV1SessionIdsResolveResp200Headers
 	JSON400      *GetAPIV1SessionIdsResolveErrorResponse
 	JSON401      *GetAPIV1SessionIdsResolveErrorResponseJSON
 	JSON403      *GetAPIV1SessionIdsResolveErrorResponseJSON403
 	JSON404      *GetAPIV1SessionIdsResolveErrorResponseJSON404
-	Headers404   *GetAPIV1SessionIdsResolveResp404Headers
 	JSON409      *GetAPIV1SessionIdsResolveErrorResponseJSON409
 	JSON422      *GetAPIV1SessionIdsResolveErrorResponseJSON422
 	JSON500      *GetAPIV1SessionIdsResolveErrorResponseJSON500
@@ -28667,25 +28527,15 @@ type GetAPIV1SessionIdsResolveResp struct {
 	JSON504      *GetAPIV1SessionIdsResolveErrorResponseJSON504
 }
 
-type GetAPIV1SessionStatsResp200Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
-type GetAPIV1SessionStatsResp404Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
 type GetAPIV1SessionStatsResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
 	StatusCode   int
 	JSON200      *GetAPIV1SessionStatsResponse
-	Headers200   *GetAPIV1SessionStatsResp200Headers
 	JSON400      *GetAPIV1SessionStatsErrorResponse
 	JSON401      *GetAPIV1SessionStatsErrorResponseJSON
 	JSON403      *GetAPIV1SessionStatsErrorResponseJSON403
 	JSON404      *GetAPIV1SessionStatsErrorResponseJSON404
-	Headers404   *GetAPIV1SessionStatsResp404Headers
 	JSON409      *GetAPIV1SessionStatsErrorResponseJSON409
 	JSON422      *GetAPIV1SessionStatsErrorResponseJSON422
 	JSON500      *GetAPIV1SessionStatsErrorResponseJSON500
@@ -28695,25 +28545,15 @@ type GetAPIV1SessionStatsResp struct {
 	JSON504      *GetAPIV1SessionStatsErrorResponseJSON504
 }
 
-type GetAPIV1SessionsResp200Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
-type GetAPIV1SessionsResp404Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
 type GetAPIV1SessionsResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
 	StatusCode   int
 	JSON200      *GetAPIV1SessionsResponse
-	Headers200   *GetAPIV1SessionsResp200Headers
 	JSON400      *GetAPIV1SessionsErrorResponse
 	JSON401      *GetAPIV1SessionsErrorResponseJSON
 	JSON403      *GetAPIV1SessionsErrorResponseJSON403
 	JSON404      *GetAPIV1SessionsErrorResponseJSON404
-	Headers404   *GetAPIV1SessionsResp404Headers
 	JSON409      *GetAPIV1SessionsErrorResponseJSON409
 	JSON422      *GetAPIV1SessionsErrorResponseJSON422
 	JSON500      *GetAPIV1SessionsErrorResponseJSON500
@@ -28741,25 +28581,15 @@ type PostAPIV1SessionsSyncResp struct {
 	JSON504      *PostAPIV1SessionsSyncErrorResponseJSON504
 }
 
-type GetAPIV1SessionsIDResp200Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
-type GetAPIV1SessionsIDResp404Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
 type GetAPIV1SessionsIDResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
 	StatusCode   int
 	JSON200      *GetAPIV1SessionsIDResponse
-	Headers200   *GetAPIV1SessionsIDResp200Headers
 	JSON400      *GetAPIV1SessionsIDErrorResponse
 	JSON401      *GetAPIV1SessionsIDErrorResponseJSON
 	JSON403      *GetAPIV1SessionsIDErrorResponseJSON403
 	JSON404      *GetAPIV1SessionsIDErrorResponseJSON404
-	Headers404   *GetAPIV1SessionsIDResp404Headers
 	JSON409      *GetAPIV1SessionsIDErrorResponseJSON409
 	JSON422      *GetAPIV1SessionsIDErrorResponseJSON422
 	JSON500      *GetAPIV1SessionsIDErrorResponseJSON500
@@ -28769,25 +28599,15 @@ type GetAPIV1SessionsIDResp struct {
 	JSON504      *GetAPIV1SessionsIDErrorResponseJSON504
 }
 
-type GetAPIV1SessionsIDChildrenResp200Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
-type GetAPIV1SessionsIDChildrenResp404Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
 type GetAPIV1SessionsIDChildrenResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
 	StatusCode   int
 	JSON200      *GetAPIV1SessionsIDChildrenResponse
-	Headers200   *GetAPIV1SessionsIDChildrenResp200Headers
 	JSON400      *GetAPIV1SessionsIDChildrenErrorResponse
 	JSON401      *GetAPIV1SessionsIDChildrenErrorResponseJSON
 	JSON403      *GetAPIV1SessionsIDChildrenErrorResponseJSON403
 	JSON404      *GetAPIV1SessionsIDChildrenErrorResponseJSON404
-	Headers404   *GetAPIV1SessionsIDChildrenResp404Headers
 	JSON409      *GetAPIV1SessionsIDChildrenErrorResponseJSON409
 	JSON422      *GetAPIV1SessionsIDChildrenErrorResponseJSON422
 	JSON500      *GetAPIV1SessionsIDChildrenErrorResponseJSON500
@@ -28797,25 +28617,15 @@ type GetAPIV1SessionsIDChildrenResp struct {
 	JSON504      *GetAPIV1SessionsIDChildrenErrorResponseJSON504
 }
 
-type GetAPIV1SessionsIDCommitsResp200Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
-type GetAPIV1SessionsIDCommitsResp404Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
 type GetAPIV1SessionsIDCommitsResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
 	StatusCode   int
 	JSON200      *GetAPIV1SessionsIDCommitsResponse
-	Headers200   *GetAPIV1SessionsIDCommitsResp200Headers
 	JSON400      *GetAPIV1SessionsIDCommitsErrorResponse
 	JSON401      *GetAPIV1SessionsIDCommitsErrorResponseJSON
 	JSON403      *GetAPIV1SessionsIDCommitsErrorResponseJSON403
 	JSON404      *GetAPIV1SessionsIDCommitsErrorResponseJSON404
-	Headers404   *GetAPIV1SessionsIDCommitsResp404Headers
 	JSON409      *GetAPIV1SessionsIDCommitsErrorResponseJSON409
 	JSON422      *GetAPIV1SessionsIDCommitsErrorResponseJSON422
 	JSON500      *GetAPIV1SessionsIDCommitsErrorResponseJSON500
@@ -28825,25 +28635,15 @@ type GetAPIV1SessionsIDCommitsResp struct {
 	JSON504      *GetAPIV1SessionsIDCommitsErrorResponseJSON504
 }
 
-type GetAPIV1SessionsIDFileReferencesResp200Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
-type GetAPIV1SessionsIDFileReferencesResp404Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
 type GetAPIV1SessionsIDFileReferencesResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
 	StatusCode   int
 	JSON200      *GetAPIV1SessionsIDFileReferencesResponse
-	Headers200   *GetAPIV1SessionsIDFileReferencesResp200Headers
 	JSON400      *GetAPIV1SessionsIDFileReferencesErrorResponse
 	JSON401      *GetAPIV1SessionsIDFileReferencesErrorResponseJSON
 	JSON403      *GetAPIV1SessionsIDFileReferencesErrorResponseJSON403
 	JSON404      *GetAPIV1SessionsIDFileReferencesErrorResponseJSON404
-	Headers404   *GetAPIV1SessionsIDFileReferencesResp404Headers
 	JSON409      *GetAPIV1SessionsIDFileReferencesErrorResponseJSON409
 	JSON422      *GetAPIV1SessionsIDFileReferencesErrorResponseJSON422
 	JSON500      *GetAPIV1SessionsIDFileReferencesErrorResponseJSON500
@@ -28871,25 +28671,15 @@ type PatchAPIV1SessionsIDLabelsResp struct {
 	JSON504      *PatchAPIV1SessionsIDLabelsErrorResponseJSON504
 }
 
-type GetAPIV1SessionsIDMessagesResp200Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
-type GetAPIV1SessionsIDMessagesResp404Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
 type GetAPIV1SessionsIDMessagesResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
 	StatusCode   int
 	JSON200      *GetAPIV1SessionsIDMessagesResponse
-	Headers200   *GetAPIV1SessionsIDMessagesResp200Headers
 	JSON400      *GetAPIV1SessionsIDMessagesErrorResponse
 	JSON401      *GetAPIV1SessionsIDMessagesErrorResponseJSON
 	JSON403      *GetAPIV1SessionsIDMessagesErrorResponseJSON403
 	JSON404      *GetAPIV1SessionsIDMessagesErrorResponseJSON404
-	Headers404   *GetAPIV1SessionsIDMessagesResp404Headers
 	JSON409      *GetAPIV1SessionsIDMessagesErrorResponseJSON409
 	JSON422      *GetAPIV1SessionsIDMessagesErrorResponseJSON422
 	JSON500      *GetAPIV1SessionsIDMessagesErrorResponseJSON500
@@ -28917,25 +28707,15 @@ type PutAPIV1SessionsIDParentResp struct {
 	JSON504      *PutAPIV1SessionsIDParentErrorResponseJSON504
 }
 
-type GetAPIV1SessionsIDToolCallsResp200Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
-type GetAPIV1SessionsIDToolCallsResp404Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
 type GetAPIV1SessionsIDToolCallsResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
 	StatusCode   int
 	JSON200      *GetAPIV1SessionsIDToolCallsResponse
-	Headers200   *GetAPIV1SessionsIDToolCallsResp200Headers
 	JSON400      *GetAPIV1SessionsIDToolCallsErrorResponse
 	JSON401      *GetAPIV1SessionsIDToolCallsErrorResponseJSON
 	JSON403      *GetAPIV1SessionsIDToolCallsErrorResponseJSON403
 	JSON404      *GetAPIV1SessionsIDToolCallsErrorResponseJSON404
-	Headers404   *GetAPIV1SessionsIDToolCallsResp404Headers
 	JSON409      *GetAPIV1SessionsIDToolCallsErrorResponseJSON409
 	JSON422      *GetAPIV1SessionsIDToolCallsErrorResponseJSON422
 	JSON500      *GetAPIV1SessionsIDToolCallsErrorResponseJSON500
@@ -28945,25 +28725,15 @@ type GetAPIV1SessionsIDToolCallsResp struct {
 	JSON504      *GetAPIV1SessionsIDToolCallsErrorResponseJSON504
 }
 
-type GetAPIV1SessionsIDToolSequencesResp200Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
-type GetAPIV1SessionsIDToolSequencesResp404Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
 type GetAPIV1SessionsIDToolSequencesResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
 	StatusCode   int
 	JSON200      *GetAPIV1SessionsIDToolSequencesResponse
-	Headers200   *GetAPIV1SessionsIDToolSequencesResp200Headers
 	JSON400      *GetAPIV1SessionsIDToolSequencesErrorResponse
 	JSON401      *GetAPIV1SessionsIDToolSequencesErrorResponseJSON
 	JSON403      *GetAPIV1SessionsIDToolSequencesErrorResponseJSON403
 	JSON404      *GetAPIV1SessionsIDToolSequencesErrorResponseJSON404
-	Headers404   *GetAPIV1SessionsIDToolSequencesResp404Headers
 	JSON409      *GetAPIV1SessionsIDToolSequencesErrorResponseJSON409
 	JSON422      *GetAPIV1SessionsIDToolSequencesErrorResponseJSON422
 	JSON500      *GetAPIV1SessionsIDToolSequencesErrorResponseJSON500
@@ -28973,25 +28743,15 @@ type GetAPIV1SessionsIDToolSequencesResp struct {
 	JSON504      *GetAPIV1SessionsIDToolSequencesErrorResponseJSON504
 }
 
-type GetAPIV1SessionsIDUsageResp200Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
-type GetAPIV1SessionsIDUsageResp404Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
 type GetAPIV1SessionsIDUsageResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
 	StatusCode   int
 	JSON200      *GetAPIV1SessionsIDUsageResponse
-	Headers200   *GetAPIV1SessionsIDUsageResp200Headers
 	JSON400      *GetAPIV1SessionsIDUsageErrorResponse
 	JSON401      *GetAPIV1SessionsIDUsageErrorResponseJSON
 	JSON403      *GetAPIV1SessionsIDUsageErrorResponseJSON403
 	JSON404      *GetAPIV1SessionsIDUsageErrorResponseJSON404
-	Headers404   *GetAPIV1SessionsIDUsageResp404Headers
 	JSON409      *GetAPIV1SessionsIDUsageErrorResponseJSON409
 	JSON422      *GetAPIV1SessionsIDUsageErrorResponseJSON422
 	JSON500      *GetAPIV1SessionsIDUsageErrorResponseJSON500
@@ -29001,25 +28761,15 @@ type GetAPIV1SessionsIDUsageResp struct {
 	JSON504      *GetAPIV1SessionsIDUsageErrorResponseJSON504
 }
 
-type GetAPIV1SessionsIDWatchResp200Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
-type GetAPIV1SessionsIDWatchResp404Headers struct {
-	XAgentsviewNotCollecting string `header:"X-Agentsview-Not-Collecting"`
-}
-
 type GetAPIV1SessionsIDWatchResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
 	StatusCode   int
 	Stream200    *runtime.Stream[[]byte]
-	Headers200   *GetAPIV1SessionsIDWatchResp200Headers
 	JSON400      *GetAPIV1SessionsIDWatchErrorResponse
 	JSON401      *GetAPIV1SessionsIDWatchErrorResponseJSON
 	JSON403      *GetAPIV1SessionsIDWatchErrorResponseJSON403
 	JSON404      *GetAPIV1SessionsIDWatchErrorResponseJSON404
-	Headers404   *GetAPIV1SessionsIDWatchResp404Headers
 	JSON409      *GetAPIV1SessionsIDWatchErrorResponseJSON409
 	JSON422      *GetAPIV1SessionsIDWatchErrorResponseJSON422
 	JSON500      *GetAPIV1SessionsIDWatchErrorResponseJSON500

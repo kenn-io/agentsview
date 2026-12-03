@@ -3079,25 +3079,6 @@ func TestCollectionOffStatusAndHeaders(t *testing.T) {
 	}
 }
 
-func TestCollectionOffOpenAPIHeaders(t *testing.T) {
-	spec := OpenAPISpec(VersionInfo{})
-	post := spec.Paths["/api/v1/commits/sessions"].Post
-	require.NotNil(t, post)
-	assert.Contains(t, post.Responses["200"].Headers, apiclient.NotCollectingHeader)
-	for _, path := range []string{"/api/v1/sessions", "/api/v1/sessions/{id}", "/api/v1/session-stats", "/api/v1/search/content", "/api/v1/recent-edits", "/api/v1/session-ids/resolve"} {
-		item := spec.Paths[path]
-		require.NotNil(t, item, path)
-		require.NotNil(t, item.Get, path)
-		for code, response := range item.Get.Responses {
-			if code == "200" || code == "404" {
-				assert.Contains(t, response.Headers, apiclient.NotCollectingHeader, path)
-			} else {
-				assert.NotContains(t, response.Headers, apiclient.NotCollectingHeader, path)
-			}
-		}
-	}
-}
-
 func TestCollectionOffExcludesReadOnlyStores(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	reader, err := db.OpenReadOnly(t.Context(), database.Path())
