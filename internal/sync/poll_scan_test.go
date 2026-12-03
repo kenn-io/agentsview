@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"hash/maphash"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -55,6 +57,51 @@ func writeClaudePollSession(t *testing.T, path string, prompts ...string) {
 	}
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(builder.String()), 0o644))
+}
+
+type pollPriorityFactory struct {
+	parser.ProviderFactory
+	started         chan string
+	pollPath        string
+	pollClassifying chan struct{}
+	releasePoll     <-chan struct{}
+}
+
+func (f pollPriorityFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
+	return pollPriorityProvider{
+		Provider:        f.ProviderFactory.NewProvider(cfg),
+		started:         f.started,
+		pollPath:        f.pollPath,
+		pollClassifying: f.pollClassifying,
+		releasePoll:     f.releasePoll,
+	}
+}
+
+type pollPriorityProvider struct {
+	parser.Provider
+	started         chan string
+	pollPath        string
+	pollClassifying chan struct{}
+	releasePoll     <-chan struct{}
+}
+
+func (p pollPriorityProvider) DiscoverEach(ctx context.Context, visit func(parser.SourceRef) error) error {
+	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, visit)
+}
+
+func (p pollPriorityProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
+	p.started <- filepath.Base(req.Source.DisplayPath)
+	return p.Provider.Parse(ctx, req)
+}
+
+func (p pollPriorityProvider) SourcesForChangedPath(
+	ctx context.Context, req parser.ChangedPathRequest,
+) ([]parser.SourceRef, error) {
+	if p.pollClassifying != nil && filepath.Clean(req.Path) == p.pollPath {
+		p.pollClassifying <- struct{}{}
+		<-p.releasePoll
+	}
+	return p.Provider.SourcesForChangedPath(ctx, req)
 }
 
 func requirePollChangeTimes(t *testing.T) {
@@ -248,6 +295,57 @@ func TestPollProviderRootsGroupedSyncsChangesAcrossPages(t *testing.T) {
 	for _, i := range []int{0, pollScanPageSize - 1, pollScanPageSize, added - 1} {
 		f.session(t, fmt.Sprintf("added-%03d", i))
 	}
+}
+
+func TestPolledPathsWaitBehindPageRefresh(t *testing.T) {
+	root := t.TempDir()
+	pollPath := filepath.Join(root, "project", "poll.jsonl")
+	pagePath := filepath.Join(root, "project", "page.jsonl")
+	writeClaudePollSession(t, pollPath, "poll")
+	writeClaudePollSession(t, pagePath, "page")
+	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	require.True(t, ok)
+	started := make(chan string, 2)
+	pollClassifying := make(chan struct{}, 1)
+	releasePoll := make(chan struct{})
+	var releaseOnce sync.Once
+	unblockPoll := func() { releaseOnce.Do(func() { close(releasePoll) }) }
+	defer unblockPoll()
+	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
+		Machine:   "local",
+		ProviderFactories: []parser.ProviderFactory{
+			pollPriorityFactory{
+				ProviderFactory: factory,
+				started:         started,
+				pollPath:        pollPath,
+				pollClassifying: pollClassifying,
+				releasePoll:     releasePoll,
+			},
+		},
+	})
+	t.Cleanup(engine.Close)
+
+	engine.syncMu.Lock()
+	pollDone := make(chan error, 1)
+	go func() { pollDone <- engine.syncPollScanPaths(t.Context(), []string{pollPath}) }()
+	require.Eventually(t, func() bool { return engine.syncMu.waiting() == 1 }, 10*time.Second, time.Millisecond)
+	pageDone := make(chan error, 1)
+	go func() { pageDone <- engine.SyncPathsContext(t.Context(), []string{pagePath}) }()
+	require.Eventually(t, func() bool { return engine.syncMu.waiting() == 2 }, 10*time.Second, time.Millisecond)
+
+	yielded := make(chan bool, 1)
+	go func() {
+		yielded <- engine.syncMu.yieldLive(nil)
+		engine.syncMu.Unlock()
+	}()
+	require.True(t, requireReceiveWithin(t, yielded, 10*time.Second))
+	assert.Equal(t, "page.jsonl", requireReceiveWithin(t, started, 10*time.Second))
+	requireReceiveWithin(t, pollClassifying, 10*time.Second)
+	unblockPoll()
+	assert.Equal(t, "poll.jsonl", requireReceiveWithin(t, started, 10*time.Second))
+	require.NoError(t, requireReceiveWithin(t, pageDone, 10*time.Second))
+	require.NoError(t, requireReceiveWithin(t, pollDone, 10*time.Second))
 }
 
 func TestPollProviderRootsGroupedReconcilesRootsItCannotCompare(t *testing.T) {
