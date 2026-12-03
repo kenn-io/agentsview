@@ -27,8 +27,10 @@ import (
 const (
 	// launcherAncestryLimit bounds the walk from the hook to the launcher:
 	// hook shell, child agent, its wrapper, the launcher's shell, launcher.
-	launcherAncestryLimit  = 32
-	launcherHookInputLimit = 1 << 20
+	launcherAncestryLimit     = 32
+	launcherHookInputLimit    = 1 << 20
+	launchParentRetryDelay    = 100 * time.Millisecond
+	launchParentRetryMaxDelay = 400 * time.Millisecond
 )
 
 // launchProcess is the part of a process the launcher walk reads.
@@ -247,19 +249,44 @@ func captureLaunchParent(ctx context.Context, cmd *cobra.Command) error {
 // recordLaunchParent queues a link when the archive cannot accept it.
 func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentID string) error {
 	started := time.Now()
-	err := writeLaunchParent(ctx, cmd, childID, parentID)
-	if err == nil || errors.Is(err, db.ErrSessionExternalParentInvalid) || servicehttp.IsRequestRejected(err) {
-		return err
+	cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
+	dataDir := ""
+	if err == nil {
+		dataDir = cfg.DataDir
+	}
+	delay := launchParentRetryDelay
+	for {
+		err = writeLaunchParent(ctx, cmd, dataDir, childID, parentID, started)
+		if err == nil || errors.Is(err, db.ErrSessionExternalParentInvalid) || servicehttp.IsRequestRejected(err) {
+			return err
+		}
+		if errors.Is(err, db.ErrReadOnly) {
+			break
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return errIfSaveFails(cmd, childID, parentID, started, err)
+		case <-timer.C:
+		}
+		delay = min(2*delay, launchParentRetryMaxDelay)
 	}
 	return errIfSaveFails(cmd, childID, parentID, started, err)
 }
 
-func writeLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentID string) error {
+func writeLaunchParent(ctx context.Context, cmd *cobra.Command, dataDir, childID, parentID string, started time.Time) error {
 	annotator, cleanup, err := resolveLaunchAnnotator(ctx, cmd)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
+	// An edit can still land between this check and the backend's own check.
+	if dataDir != "" {
+		if edited, err := service.PendingLauncherEditedAfter(dataDir, childID, started); err == nil && edited {
+			return nil
+		}
+	}
 	if _, err := annotator.SetSessionParent(ctx, childID, parentID); err != nil {
 		return fmt.Errorf("recording launcher: %w", err)
 	}

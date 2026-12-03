@@ -236,6 +236,7 @@ func TestLookupGopsutilProcessReadsAncestryAndEnvironment(t *testing.T) {
 type flakyAnnotator struct {
 	service.SessionAnnotator
 	calls         int
+	failures      int
 	err           error
 	child, parent string
 }
@@ -262,15 +263,44 @@ func TestCaptureLaunchParentClearDuringWrite(t *testing.T) {
 	backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
 	original := resolveLaunchAnnotator
 	t.Cleanup(func() { resolveLaunchAnnotator = original })
+	annotator := &clearDuringLaunch{clear: func() {
+		_, err := backend.SetSessionParent(t.Context(), childSessionID, "")
+		require.NoError(t, err)
+	}}
 	resolveLaunchAnnotator = func(context.Context, *cobra.Command) (service.SessionAnnotator, func(), error) {
-		return &clearDuringLaunch{clear: func() {
-			_, err := backend.SetSessionParent(t.Context(), childSessionID, "")
-			require.NoError(t, err)
-		}}, func() {}, nil
+		return annotator, func() {}, nil
 	}
 	require.NoError(t, recordLaunchParent(t.Context(), &cobra.Command{}, childSessionID, "codex:"+codexLauncherID))
+	_, err := os.Stat(service.PendingLauncherPath(dir, childSessionID))
+	assert.ErrorIs(t, err, os.ErrNotExist)
 	require.NoError(t, launchParentJob(dir, database, nil, nil).Run(t.Context()))
-	_, err := database.GetSessionExternalParent(t.Context(), childSessionID)
+	_, err = database.GetSessionExternalParent(t.Context(), childSessionID)
+	assert.ErrorIs(t, err, sql.ErrNoRows)
+}
+
+func TestCaptureLaunchParentClearDuringResolve(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
+	annotator := &flakyAnnotator{err: errors.New("archive unavailable")}
+	original := resolveLaunchAnnotator
+	t.Cleanup(func() { resolveLaunchAnnotator = original })
+	resolves := 0
+	resolveLaunchAnnotator = func(context.Context, *cobra.Command) (service.SessionAnnotator, func(), error) {
+		resolves++
+		if resolves == 2 {
+			_, err := backend.SetSessionParent(t.Context(), childSessionID, "")
+			require.NoError(t, err)
+		}
+		return annotator, func() {}, nil
+	}
+	require.NoError(t, recordLaunchParent(t.Context(), &cobra.Command{}, childSessionID, "codex:"+codexLauncherID))
+	assert.Equal(t, 2, resolves)
+	assert.Equal(t, 1, annotator.calls)
+	_, err := os.Stat(service.PendingLauncherPath(dir, childSessionID))
+	assert.ErrorIs(t, err, os.ErrNotExist)
+	_, err = database.GetSessionExternalParent(t.Context(), childSessionID)
 	assert.ErrorIs(t, err, sql.ErrNoRows)
 }
 
@@ -278,8 +308,10 @@ func TestCaptureLaunchParentSaveWhileQueueLocked(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 	stubFlakyLaunchArchive(t, &flakyAnnotator{err: errors.New("archive unavailable")})
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond) //nolint:kennlint // deadlinetest: exercise queueing after the retry deadline.
+	defer cancel()
 	err := service.WithPendingLauncherLock(t.Context(), dir, func() error {
-		return recordLaunchParent(t.Context(), &cobra.Command{}, childSessionID, "codex:"+codexLauncherID)
+		return recordLaunchParent(ctx, &cobra.Command{}, childSessionID, "codex:"+codexLauncherID)
 	})
 	require.NoError(t, err)
 	_, err = os.Stat(service.PendingLauncherPath(dir, childSessionID))
@@ -308,6 +340,10 @@ func TestCaptureLaunchParentDaemonRejection(t *testing.T) {
 
 func (a *flakyAnnotator) SetSessionParent(_ context.Context, id, parentID string) (*db.SessionExternalParent, error) {
 	a.calls++
+	if a.failures > 0 {
+		a.failures--
+		return nil, errors.New("archive unavailable")
+	}
 	if a.err != nil {
 		return nil, a.err
 	}
@@ -330,6 +366,7 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 		err  error
 	}{
 		{"writes", nil},
+		{"transient failure", nil},
 		{"unavailable writer", errors.New("connection refused")},
 		{"rejected link", fmt.Errorf("%w: cycle", db.ErrSessionExternalParentInvalid)},
 		{"read-only backend", db.ErrReadOnly},
@@ -337,23 +374,26 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := t.TempDir()
 			t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
+			started := time.Now()
 			{
 				annotator := &flakyAnnotator{err: tc.err}
+				if tc.name == "transient failure" {
+					annotator.failures = 2
+				}
 				stubFlakyLaunchArchive(t, annotator)
 				stubLaunchProcesses(t,
 					fakeProcess{name: "sh"},
 					fakeProcess{name: "claude", env: []string{"CODEX_THREAD_ID=" + codexLauncherID}},
 					fakeProcess{name: "codex"},
 				)
-				ctx, cancel := context.WithTimeout(t.Context(), memorySessionStartTimeout)
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 				defer cancel()
 				cmd := &cobra.Command{}
 				cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
 				err := captureLaunchParent(ctx, cmd)
 				switch tc.name {
-				case "writes":
+				case "writes", "transient failure":
 					require.NoError(t, err)
-					assert.Equal(t, 1, annotator.calls)
 					assert.Equal(t, childSessionID, annotator.child)
 					assert.Equal(t, "codex:"+codexLauncherID, annotator.parent)
 				case "rejected link":
@@ -361,7 +401,14 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 				default:
 					require.NoError(t, err)
 				}
-				assert.Equal(t, 1, annotator.calls)
+				switch tc.name {
+				case "transient failure":
+					assert.Equal(t, 3, annotator.calls)
+				case "unavailable writer":
+					assert.Greater(t, annotator.calls, 1)
+				default:
+					assert.Equal(t, 1, annotator.calls)
+				}
 			}
 			path := service.PendingLauncherPath(dataDir, childSessionID)
 			_, err := os.Stat(path)
@@ -373,6 +420,7 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 				require.NoError(t, json.Unmarshal(data, &pending))
 				assert.Equal(t, childSessionID, pending.SessionID)
 				assert.Equal(t, "codex:"+codexLauncherID, pending.ParentSessionID)
+				assert.WithinDuration(t, started, pending.StartedAt, time.Second)
 				return
 			}
 			assert.ErrorIs(t, err, os.ErrNotExist)
