@@ -1708,6 +1708,13 @@ func TestExportLocalityCLI(t *testing.T) {
 	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--limit", "1", "--include-locality")
 	require.NoError(t, err)
 	assert.Contains(t, stdout, `"locality":"local"`)
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("reporting_machine_id = \""+remote+"\"\n"), 0o600))
+	for _, args := range [][]string{{"export", "sessions", "--include-locality"}, {"export", "conversations", "changes", "--include-locality"}, {"export", "conversations", "session", "alpha-new", "--include-locality"}} {
+		stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
+		require.NoError(t, err)
+		assert.Contains(t, stdout, `"locality":"foreign"`)
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("reporting_machine_id = \""+host+"\"\n"), 0o600))
 	for _, session := range []db.Session{{ID: "foreign", Project: "alpha", Machine: remote, Agent: "codex", StartedAt: dbtest.Ptr("2026-06-01T08:00:00Z"), MessageCount: 2, UserMessageCount: 2}, {ID: "unknown", Project: "alpha", Machine: "old-host", Agent: "codex", StartedAt: dbtest.Ptr("2026-06-01T07:00:00Z"), MessageCount: 2, UserMessageCount: 2}} {
 		insertExportSessionsTestSession(t, database, session)
 	}

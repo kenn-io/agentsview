@@ -142,6 +142,7 @@ type SessionExportWorktree struct {
 
 type sessionExportCursorPayload struct {
 	Locality         bool                       `json:"locality,omitempty"`
+	LocalityBinding  string                     `json:"locality_binding,omitempty"`
 	SchemaVersion    int                        `json:"schema_version,omitzero"`
 	DatabaseID       string                     `json:"database_id"`
 	Filters          sessionExportCursorFilters `json:"filters"`
@@ -157,6 +158,8 @@ type sessionExportCursorPayload struct {
 	PrefixCount      int                        `json:"prefix_count,omitempty"`
 	PrefixDigest     string                     `json:"prefix_digest,omitempty"`
 }
+
+const sessionExportLocalityCursorVersion = 9
 
 type sessionExportCursorFilters struct {
 	Project              string   `json:"project,omitempty"`
@@ -453,6 +456,22 @@ func (db *DB) exportSessionSummariesTx(
 		verifiedPrefixHash = prefHash
 	}
 
+	var ids machineIdentities
+	if opts.StartFolders || opts.Locality {
+		if ids, err = loadMachineIdentities(ctx, tx); err != nil {
+			return SessionExportResult{}, err
+		}
+	}
+	localityBinding := ""
+	if opts.Locality {
+		localityBinding, err = ids.localityCursorBinding(ctx, tx, db.reportingMachine)
+		if err != nil {
+			return SessionExportResult{}, err
+		}
+		if opts.Cursor != "" && cursor.LocalityBinding != localityBinding {
+			return SessionExportResult{}, ErrSessionExportCursorReset
+		}
+	}
 	if order == sessionExportIDOrder {
 		cursor.Order, cursor.Watermark = order, watermark
 	}
@@ -503,8 +522,12 @@ func (db *DB) exportSessionSummariesTx(
 		if order == sessionExportIDOrder {
 			cursorVersion = opts.SchemaVersion
 		}
+		if opts.Locality {
+			cursorVersion = sessionExportLocalityCursorVersion
+		}
 		next = db.encodeSessionExportCursor(sessionExportCursorPayload{
 			Locality:         opts.Locality,
+			LocalityBinding:  localityBinding,
 			SchemaVersion:    cursorVersion,
 			DatabaseID:       databaseID,
 			Filters:          filters,
@@ -520,12 +543,6 @@ func (db *DB) exportSessionSummariesTx(
 			PrefixCount:      prefixCount,
 			PrefixDigest:     prefixDigest,
 		})
-	}
-	var ids machineIdentities
-	if opts.StartFolders || opts.Locality {
-		if ids, err = loadMachineIdentities(ctx, tx); err != nil {
-			return SessionExportResult{}, err
-		}
 	}
 	local := db.reportingMachine
 	for i := range resultRows {
@@ -1577,7 +1594,7 @@ func (db *DB) decodeSessionExportCursor(
 			fmt.Errorf("%w: invalid payload: %w", ErrInvalidCursor, err)
 	}
 	var payload sessionExportCursorPayload
-	if err := json.Unmarshal(data, &payload); err != nil {
+	if err := json.Unmarshal(data, &payload, json.RejectUnknownMembers(true)); err != nil {
 		return sessionExportCursorPayload{},
 			fmt.Errorf("%w: invalid json: %w", ErrInvalidCursor, err)
 	}
@@ -1596,7 +1613,7 @@ func (db *DB) decodeSessionExportCursor(
 		return sessionExportCursorPayload{},
 			fmt.Errorf("%w: signature mismatch", ErrInvalidCursor)
 	}
-	if (payload.Order == sessionExportOrder && payload.SchemaVersion != 0) || (payload.Order == sessionExportIDOrder && payload.SchemaVersion != export.SessionSummaryIDOrderSchemaVersion) {
+	if payload.Locality && payload.SchemaVersion != sessionExportLocalityCursorVersion || !payload.Locality && ((payload.Order == sessionExportOrder && payload.SchemaVersion != 0) || (payload.Order == sessionExportIDOrder && payload.SchemaVersion != export.SessionSummaryIDOrderSchemaVersion)) {
 		return sessionExportCursorPayload{}, fmt.Errorf("%w: unsupported cursor version", ErrSessionExportCursorConflict)
 	}
 	return payload, nil

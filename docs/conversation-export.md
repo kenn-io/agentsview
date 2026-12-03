@@ -34,8 +34,14 @@ Pass `--include-locality` to `changes` or `session` to include each session's
 `locality`: `local`, `foreign`, or `unknown`. Deleted sessions and sessions no
 longer held by the archive are `unknown`, as are account-hosted conversations,
 whose fetching machine does not establish their origin. Each page uses the
-identities recorded when it is read. If the reporting identity, local installation
-identity, or origin mappings change, start a new changes walk to refresh saved locality values.
+identities recorded when it is read. If the reporting or local installation
+identity changes, start a new changes walk to refresh saved locality values.
+If a recorded origin for an archived session changes during a walk, restart the
+walk. When a remote origin is recorded between walks, the next changes cycle
+republishes its sessions.
+For other origin mapping changes, start a new walk to refresh saved locality values.
+To add locality after a walk without it, start a new walk to label sessions
+already exported.
 
 ## Start a copy and keep it current
 

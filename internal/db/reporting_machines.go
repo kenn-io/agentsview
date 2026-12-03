@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/activity"
@@ -27,6 +28,35 @@ type machineIdentities struct {
 	// none recorded.
 	local   string
 	aliases map[string]string
+}
+
+func (m machineIdentities) localityBinding(reporting string) string {
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "%d:%s%d:%s", len(reporting), reporting, len(m.local), m.local)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (m machineIdentities) localityCursorBinding(ctx context.Context, tx *sql.Tx, reporting string) (string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT machine FROM sessions ORDER BY machine`)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	h := sha256.New()
+	_, _ = h.Write([]byte(m.localityBinding(reporting)))
+	for rows.Next() {
+		var machine string
+		if err := rows.Scan(&machine); err != nil {
+			return "", err
+		}
+		if origin, ok := m.aliases[machine]; ok {
+			_, _ = fmt.Fprintf(h, "%d:%s%d:%s", len(machine), machine, len(origin), origin)
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func loadMachineIdentities(ctx context.Context, tx *sql.Tx) (machineIdentities, error) {
@@ -88,7 +118,7 @@ func (m machineIdentities) locality(agent, machine, archiveID, host string) stri
 		return "unknown"
 	}
 	origin := m.origin(machine, archiveID)
-	if strings.EqualFold(origin, host) || m.local != "" && strings.EqualFold(origin, m.local) {
+	if strings.EqualFold(origin, host) {
 		return "local"
 	}
 	if config.ValidateInstallationID(origin) == nil {

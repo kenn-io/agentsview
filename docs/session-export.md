@@ -371,6 +371,8 @@ Combining `--cursor` with any query-affecting flag is an error. You can pair
 `--include-one-shot`, `--include-automated`, `--include-children`, `--outcome`,
 `--health-grade`, `--min-tool-failures`, `--has-secret`, `--schema-version`, or `--all`.
 Keep `--include-locality` consistent across every page of a walk.
+If an origin for an archived session changes during a walk, start a new walk to
+refresh locality on earlier pages.
 
 If a cursor belongs to another archive or requires a reset for any other reason,
 stdout stays empty, stderr receives one JSON object, and the command exits with

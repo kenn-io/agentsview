@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -209,26 +208,23 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 	// A walk keeps the locality mode and identities it started with, so its
 	// pages never mix labels; a checkpoint may still drop the option.
 	var identities machineIdentities
-	binding := ""
+	binding, cursorBinding := "", ""
 	if opts.Locality {
 		identities, err = loadMachineIdentities(ctx, tx)
 		if err != nil {
 			return result, err
 		}
-		keys := make([]string, 0, len(identities.aliases))
-		for key := range identities.aliases {
-			keys = append(keys, key)
+		binding = identities.localityBinding(db.reportingMachine)
+		cursorBinding, err = identities.localityCursorBinding(ctx, tx, db.reportingMachine)
+		if err != nil {
+			return result, err
 		}
-		sort.Strings(keys)
-		h := sha256.New()
-		_, _ = fmt.Fprintf(h, "%d:%s%d:%s", len(db.reportingMachine), db.reportingMachine, len(identities.local), identities.local)
-		for _, key := range keys {
-			value := identities.aliases[key]
-			_, _ = fmt.Fprintf(h, "%d:%s%d:%s", len(key), key, len(value), value)
-		}
-		binding = hex.EncodeToString(h.Sum(nil))
 	}
-	if position.DatabaseID != "" && position.LocalityBinding != binding && (opts.Locality || kind == "cursor") {
+	wantBinding := binding
+	if kind == "cursor" {
+		wantBinding = cursorBinding
+	}
+	if position.DatabaseID != "" && position.LocalityBinding != wantBinding && (kind == "cursor" || opts.Locality) {
 		return result, ErrConversationReconciliationRequired
 	}
 	position.LocalityBinding = binding
@@ -320,6 +316,7 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 	position.Kind = "checkpoint"
 	if more {
 		position.Kind = "cursor"
+		position.LocalityBinding = cursorBinding
 	}
 	data, err := json.Marshal(position)
 	if err != nil {
