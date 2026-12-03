@@ -903,6 +903,7 @@ func (p *codexProvider) ParseIncremental(
 			f,
 			info,
 			req.Fingerprint.Size,
+			req.PrefixReserved,
 			targets,
 		)
 	}

@@ -1118,6 +1118,10 @@ type IncrementalRequest struct {
 	// means cold-start reconstruction. A seed the provider cannot decode
 	// must be treated as IncrementalNeedsFullParse.
 	Seed []byte
+	// PrefixReserved says the caller reserved memory for rescanning the
+	// committed prefix. Without it, a provider whose in-memory cursor missed
+	// returns ErrIncrementalPrefixNotReserved before reading the prefix.
+	PrefixReserved bool
 	// LastEntryUUID is the UUID of the last entry stored for this
 	// session, used by DAG-aware parsers (Claude) to detect when an
 	// appended tail forks away from the stored tip and must trigger a
@@ -1233,6 +1237,10 @@ func FullParseReason(err error) string {
 func IncrementalFullParse(reason string) error {
 	return needsFullParse(ErrIncrementalNeedsFullParse, reason)
 }
+
+// ErrIncrementalPrefixNotReserved reports that resuming needs a committed
+// prefix rescan the caller has not reserved memory for.
+var ErrIncrementalPrefixNotReserved = errors.New("incremental parse: prefix rescan not reserved")
 
 // ProviderFactories returns one provider factory for every registered agent.
 func ProviderFactories() []ProviderFactory {
