@@ -3071,7 +3071,6 @@ func TestFreebuffConditionedUpgradeRetriesFailedSource(t *testing.T) {
 			assert.Equal(t, 1, stats.Synced)
 			assert.Equal(t, 2, stats.Skipped)
 			assert.Equal(t, version, database.GetSessionDataVersion(ctx, id))
-
 		})
 	}
 }
