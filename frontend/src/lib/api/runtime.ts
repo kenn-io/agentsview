@@ -177,7 +177,7 @@ export async function orvalRequest<T extends Response = Response>(
     response.status,
     body.trim() ? generatedErrorMessage(error) : `API ${response.status}`,
     generatedErrorCode(error),
-    parseRetryAfterMs(response.headers.get("Retry-After")),
+    parseRetryAfterMs(response.headers?.get("Retry-After") ?? null),
   );
 }
 
