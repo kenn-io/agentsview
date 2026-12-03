@@ -143,9 +143,9 @@ func (s *embedScheduler) Notify() {
 	if !ok {
 		return
 	}
-	done, _ := s.mgr.BuildState()
 	s.dirtyMu.Lock()
 	defer s.dirtyMu.Unlock()
+	done, _ := s.mgr.BuildState()
 	s.duringBuild = s.duringBuild || done != nil
 	select {
 	case s.dirty <- release:

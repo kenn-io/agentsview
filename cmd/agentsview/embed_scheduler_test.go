@@ -230,60 +230,49 @@ func TestEmbedSchedulerFollowsOwnBuildImmediately(t *testing.T) {
 	})
 }
 
-type handoffEmbedManager struct {
-	busy     atomic.Bool
-	count    atomic.Int32
-	done     chan struct{}
-	observed chan struct{}
-	release  chan struct{}
-	finished chan struct{}
-	calls    chan time.Time
-}
-
-func (m *handoffEmbedManager) TryBuild(_ context.Context, _ vector.BuildRequest) (bool, error) {
-	first := m.count.Add(1) == 1
-	if first {
-		m.busy.Store(true)
-	}
-	m.calls <- time.Now()
-	if first {
-		<-m.release
-		m.busy.Store(false)
-		close(m.done)
-		close(m.finished)
-	}
-	return true, nil
-}
-
-func (m *handoffEmbedManager) BuildState() (<-chan struct{}, bool) {
-	if m.busy.Load() {
-		close(m.observed)
-		return m.done, false
-	}
-	return nil, false
-}
-
-func TestEmbedSchedulerNotificationHandoffDuringBuildCompletion(t *testing.T) {
+func TestEmbedSchedulerFollowsRealManagerBuild(t *testing.T) {
+	dataDir := t.TempDir()
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+	dbtest.SeedSessionWithMessages(t, database, "session", "project",
+		[]db.Message{dbtest.UserMsg("session", 0, "initial message")},
+		func(s *db.Session) { s.EndedAt = new("2024-01-01T00:00:00Z") })
+	cfg := vectorTestConfig(dataDir)
+	ix, err := vector.OpenSpec(t.Context(), cfg.Vector.ResolvedDBPath(dataDir), vector.MessageIndexSpec(), false, cfg.Vector.Embeddings.MaxInputChars)
+	require.NoError(t, err)
+	defer ix.Close()
 	synctest.Test(t, func(t *testing.T) {
-		mgr := &handoffEmbedManager{done: make(chan struct{}), observed: make(chan struct{}), release: make(chan struct{}), finished: make(chan struct{}), calls: make(chan time.Time, 2)}
+		started := make(chan struct{})
+		release := make(chan struct{})
+		encoded := make(chan time.Time, 2)
+		var once sync.Once
+		enc := func(_ context.Context, texts []string) ([][]float32, error) {
+			once.Do(func() { close(started); <-release })
+			encoded <- time.Now()
+			out := make([][]float32, len(texts))
+			for i := range texts {
+				out[i] = []float32{1, 0, 0}
+			}
+			return out, nil
+		}
+		encoders := vector.EncoderSet{Default: "test", ByName: map[string]vector.ManagedEncoder{"test": {Encode: enc, Settings: vector.EncodeSettings{BatchSize: 10}}}}
+		mgr := embeddingManager(ix, database, encoders, cfg, vector.MessageIndexSpec().Name, nil)
 		s := newEmbedScheduler(mgr, 30*time.Second, 0, false, nil)
 		go s.Run(t.Context())
 		defer s.Stop()
+		var releaseOnce sync.Once
+		defer releaseOnce.Do(func() { close(release) })
+		require.NoError(t, mgr.StartBuild(vector.BuildRequest{}))
+		<-started
+		dbtest.SeedMessages(t, database, dbtest.UserMsg("session", 1, "new message"))
+		dbtest.SeedSession(t, database, "session", "project", func(s *db.Session) {
+			s.EndedAt = new("2024-01-01T00:00:01Z")
+		})
 		s.Notify()
-		<-mgr.calls
-		s.dirtyMu.Lock()
-		notified := make(chan struct{})
-		go func() {
-			s.Notify()
-			close(notified)
-		}()
-		<-mgr.observed
-		close(mgr.release)
-		<-mgr.finished
+		synctest.Wait()
 		finished := time.Now()
-		s.dirtyMu.Unlock()
-		<-notified
-		assert.Equal(t, finished, <-mgr.calls)
+		releaseOnce.Do(func() { close(release) })
+		<-encoded
+		assert.Equal(t, finished, <-encoded)
 	})
 }
 

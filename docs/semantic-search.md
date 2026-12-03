@@ -114,7 +114,9 @@ to your configured embeddings endpoint. `run_after_sync` controls only session
 archive sync notifications and does not suppress Recall startup or Recall
 corpus-mutation refreshes once Recall embedding is enabled. You can still run
 `agentsview index embeddings build --store recall` manually without this setting
-because that command is an explicit one-time request. Recall vector and hybrid
+because that command is an explicit one-time request. Automatic Recall builds
+start about 30 seconds after the first change in a burst. A change during a build
+triggers another build as soon as the current one finishes. Recall vector and hybrid
 queries fail closed as unavailable once the served Recall corpus is more than
 `recall_max_revision_lag` revisions newer than the last completed build, while
 lexical queries stay available as an automatic or manual refresh catches up. See
