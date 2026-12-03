@@ -26,14 +26,32 @@ func TestDecodeAntigravityStepBodies(t *testing.T) {
 			name:    "user input",
 			kind:    14,
 			payload: agTestUserStep(1779000000, "  fix the build  "),
-			want:    ParsedMessage{Role: RoleUser, Content: "fix the build"},
+			want:    ParsedMessage{Role: RoleUser, Content: "fix the build", DialogueText: new("fix the build")},
 		},
 		{
 			name:    "planner reply with thinking",
 			kind:    15,
 			payload: agTestPlannerStep(1779000000, "Done.", "Checked the log."),
 			want: ParsedMessage{
-				Role: RoleAssistant, Content: "Done.",
+				Role: RoleAssistant, Content: "Done.", DialogueText: new("Done."),
+				ThinkingText: "Checked the log.", HasThinking: true,
+			},
+		},
+		{
+			name:    "planner thinking only has empty dialogue",
+			kind:    15,
+			payload: agTestPlannerStep(1779000000, "", "Checked the log."),
+			want: ParsedMessage{
+				Role: RoleAssistant, Content: "", DialogueText: new(""),
+				ThinkingText: "Checked the log.", HasThinking: true,
+			},
+		},
+		{
+			name:    "planner whitespace response with thinking has empty dialogue",
+			kind:    15,
+			payload: agTestPlannerStep(1779000000, "  \n", "Checked the log."),
+			want: ParsedMessage{
+				Role: RoleAssistant, Content: "  \n", DialogueText: new(""),
 				ThinkingText: "Checked the log.", HasThinking: true,
 			},
 		},
@@ -42,7 +60,7 @@ func TestDecodeAntigravityStepBodies(t *testing.T) {
 			kind:    15,
 			payload: agTestPlannerStep(1779000000, "", "", read),
 			want: ParsedMessage{
-				Role: RoleAssistant, Content: "[Read: read_file]", HasToolUse: true,
+				Role: RoleAssistant, Content: "[Read: read_file]", DialogueText: new(""), HasToolUse: true,
 				ToolCalls: []ParsedToolCall{{
 					ToolUseID: "call_read", ToolName: "read_file", Category: "Read",
 					InputJSON: `{"Path":"/w/a.go"}`, Rendering: "[Read: read_file]",
@@ -55,7 +73,7 @@ func TestDecodeAntigravityStepBodies(t *testing.T) {
 			payload: agTestToolStep(1779000000, read,
 				"Created At: 2026-11-30T20:43:42Z\nCompleted At: 2026-11-30T20:43:43Z\npackage a"),
 			want: ParsedMessage{
-				Role: RoleUser,
+				Role: RoleUser, DialogueText: new(""),
 				ToolResults: []ParsedToolResult{{
 					ToolUseID: "call_read", ContentRaw: `"package a"`, ContentLength: 9,
 				}},
@@ -66,7 +84,7 @@ func TestDecodeAntigravityStepBodies(t *testing.T) {
 			kind:    132,
 			payload: agTestToolStep(1779000000, read, "Created At: application record"),
 			want: ParsedMessage{
-				Role: RoleUser,
+				Role: RoleUser, DialogueText: new(""),
 				ToolResults: []ParsedToolResult{{
 					ToolUseID:     "call_read",
 					ContentRaw:    `"Created At: application record"`,
@@ -108,7 +126,7 @@ func TestDecodeAntigravityStepBodies(t *testing.T) {
 				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(" Summarize calc.py")}})},
 				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte("<runtime_info>harness</runtime_info>")}})},
 			})}),
-			want: ParsedMessage{Role: RoleUser, Content: "/plan Summarize calc.py"},
+			want: ParsedMessage{Role: RoleUser, Content: "/plan Summarize calc.py", DialogueText: new("/plan Summarize calc.py")},
 		},
 		{
 			name:    "body this decoder does not read has nothing to show",
@@ -154,6 +172,7 @@ func TestAntigravityDBRestoresClearedToolCalls(t *testing.T) {
 	require.NoError(t, err)
 	createAntigravityStepTables(t, db)
 	run := agTestToolCall{id: "call_run", name: "run_command", args: `{"CommandLine":"go test ./..."}`}
+	read := agTestToolCall{id: "call_read", name: "read_file", args: `{"Path":"/w/a.go"}`}
 	for _, step := range []struct {
 		idx, kind int
 		payload   []byte
@@ -162,7 +181,10 @@ func TestAntigravityDBRestoresClearedToolCalls(t *testing.T) {
 		// A cleared planner keeps its thinking but not its tool_calls.
 		{1, 15, agTestPlannerStep(1779000010, "", "Run them.")},
 		{2, 132, agTestToolStep(1779000020, run, "ok")},
-		{3, 15, agTestPlannerStep(1779000030, "All tests pass.", "")},
+		// A completely cleared planner has neither prose nor thinking left.
+		{3, 15, agTestStep(15, 1779000025, nil)},
+		{4, 132, agTestToolStep(1779000027, read, "package a")},
+		{5, 15, agTestPlannerStep(1779000030, "All tests pass.", "")},
 	} {
 		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 			step.idx, step.kind, step.payload)
@@ -171,19 +193,27 @@ func TestAntigravityDBRestoresClearedToolCalls(t *testing.T) {
 
 	sess, msgs, err := parseAntigravityCLITestSession(t, path, "", "m")
 	require.NoError(t, err)
-	require.Len(t, msgs, 4)
+	require.Len(t, msgs, 6)
 	assert.Equal(t, TranscriptFidelityFull, sess.TranscriptFidelity)
 	assert.Equal(t, 1, sess.UserMessageCount)
+	assert.Equal(t, new("run the tests"), msgs[0].DialogueText)
 	planner := msgs[1]
 	assert.Equal(t, RoleAssistant, planner.Role)
 	assert.Equal(t, "Run them.", planner.ThinkingText)
+	assert.Equal(t, new(""), planner.DialogueText)
 	require.Len(t, planner.ToolCalls, 1)
 	assert.Equal(t, "call_run", planner.ToolCalls[0].ToolUseID)
 	assert.Equal(t, "run_command", planner.ToolCalls[0].ToolName)
 	assert.Equal(t, planner.ToolCalls[0].Rendering, planner.Content)
 	require.Len(t, msgs[2].ToolResults, 1)
 	assert.Equal(t, "call_run", msgs[2].ToolResults[0].ToolUseID)
-	assert.Equal(t, "All tests pass.", msgs[3].Content)
+	assert.Equal(t, new(""), msgs[2].DialogueText)
+	assert.Equal(t, RoleAssistant, msgs[3].Role)
+	assert.Equal(t, new(""), msgs[3].DialogueText)
+	require.Len(t, msgs[3].ToolCalls, 1)
+	assert.Equal(t, "call_read", msgs[3].ToolCalls[0].ToolUseID)
+	assert.Equal(t, "All tests pass.", msgs[5].Content)
+	assert.Equal(t, new("All tests pass."), msgs[5].DialogueText)
 }
 
 // agTestBrainLine is one brain transcript line.
@@ -426,4 +456,158 @@ func TestAntigravityFailsWhenNeededBrainTranscriptIsUnreadable(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+}
+
+func TestAntigravityDialogueTextAcrossPaths(t *testing.T) {
+	t.Run("cli db normalizes user request envelope and keeps brain artifact dialogue", func(t *testing.T) {
+		const id = "eeeeaaaa-ffff-0000-1111-222222222222"
+		wrapped := "<USER_REQUEST>\nFix the visible export\n</USER_REQUEST>\n<ADDITIONAL_METADATA>ignored</ADDITIONAL_METADATA>"
+		path := antigravityCLIBrainFixture{
+			setupDB: agTestInsertSteps(
+				agTestUserStep(1779000000, wrapped),
+				agTestPlannerStep(1779000010, "", "Private plan"),
+				agTestPlannerStep(1779000020, "Updated the parser.", "Checked tests"),
+				agTestSystemStep(1779000030, "System notice"),
+			),
+		}.write(t, id)
+		root := filepath.Dir(filepath.Dir(path))
+		mustMkdir(t, filepath.Join(root, "brain", id))
+		mustWrite(t, filepath.Join(root, "brain", id, "plan.md"), []byte("# Plan\nShip it"))
+
+		_, msgs, err := parseAntigravityCLITestSession(t, path, "", "m")
+		require.NoError(t, err)
+		require.Len(t, msgs, 5)
+		// Brain artifact has zero timestamp so it sorts before dated steps.
+		assert.Equal(t, "[plan.md]\n# Plan\nShip it", msgs[0].Content)
+		assert.Equal(t, new("[plan.md]\n# Plan\nShip it"), msgs[0].DialogueText)
+		assert.Equal(t, "Fix the visible export", msgs[1].Content)
+		assert.Equal(t, new("Fix the visible export"), msgs[1].DialogueText)
+		assert.Equal(t, new(""), msgs[2].DialogueText)
+		assert.Equal(t, new("Updated the parser."), msgs[3].DialogueText)
+		assert.True(t, msgs[4].IsSystem)
+		assert.Nil(t, msgs[4].DialogueText)
+	})
+
+	t.Run("cli history merge updates dialogue text on replaced prompt", func(t *testing.T) {
+		dbMsgs := []ParsedMessage{{
+			Role:         RoleUser,
+			Content:      "raw fallback",
+			DialogueText: new("raw fallback"),
+		}}
+		history := []ParsedMessage{{
+			Role:         RoleUser,
+			Content:      "actual prompt",
+			DialogueText: new("actual prompt"),
+		}}
+		merged := mergeAntigravityDBHistoryMessages(dbMsgs, history)
+		require.Len(t, merged, 1)
+		assert.Equal(t, "actual prompt", merged[0].Content)
+		assert.Equal(t, new("actual prompt"), merged[0].DialogueText)
+	})
+
+	t.Run("trajectory sidecar classifies dialogue across step types", func(t *testing.T) {
+		const id = "eeeebbbb-ffff-0000-1111-222222222222"
+		root := t.TempDir()
+		convDir := filepath.Join(root, "conversations")
+		mustMkdir(t, convDir)
+		pbPath := filepath.Join(convDir, id+".pb")
+		mustWrite(t, pbPath, []byte("encrypted-placeholder"))
+		sidecarPath := filepath.Join(convDir, id+".trajectory.json")
+		mustWrite(t, sidecarPath, []byte(`{
+			"steps": [
+				{
+					"type": "CORTEX_STEP_TYPE_USER_INPUT",
+					"metadata": {"createdAt": "2026-05-20T10:00:00Z"},
+					"userInput": {"userResponse": "<USER_REQUEST>\nSummarize diff\n</USER_REQUEST><ADDITIONAL_METADATA>meta</ADDITIONAL_METADATA>"}
+				},
+				{
+					"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+					"metadata": {"createdAt": "2026-05-20T10:00:01Z"},
+					"plannerResponse": {"thinking": "Inspecting git diff", "response": "", "toolCalls": [{"id": "tc-1", "name": "run_command", "argumentsJson": "{\"CommandLine\":\"git diff\"}"}]}
+				},
+				{
+					"type": "CORTEX_STEP_TYPE_RUN_COMMAND",
+					"metadata": {"createdAt": "2026-05-20T10:00:02Z", "executionId": "tc-1"},
+					"runCommand": {"combinedOutput": "diff --git a/a.go b/a.go"}
+				},
+				{
+					"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+					"metadata": {"createdAt": "2026-05-20T10:00:03Z"},
+					"plannerResponse": {"thinking": "Thinking only", "response": ""}
+				},
+				{
+					"type": "CORTEX_STEP_TYPE_SYSTEM_MESSAGE",
+					"metadata": {"createdAt": "2026-05-20T10:00:04Z"},
+					"systemMessage": {"message": "System banner"}
+				},
+				{
+					"type": "CORTEX_STEP_TYPE_CHECKPOINT",
+					"metadata": {"createdAt": "2026-05-20T10:00:05Z"},
+					"checkpoint": {"sessionSummary": "Compacted state"}
+				},
+				{
+					"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+					"metadata": {"createdAt": "2026-05-20T10:00:06Z"},
+					"plannerResponse": {"thinking": "Ready to reply", "response": "One file changed."}
+				}
+			]
+		}`))
+
+		_, msgs, err := parseAntigravityCLITestSession(t, pbPath, "", "m")
+		require.NoError(t, err)
+		require.Len(t, msgs, 7)
+		assert.Equal(t, new("Summarize diff"), msgs[0].DialogueText)
+		assert.Equal(t, new(""), msgs[1].DialogueText)
+		assert.Equal(t, new(""), msgs[2].DialogueText)
+		require.Len(t, msgs[2].ToolResults, 1)
+		assert.Equal(t, new(""), msgs[3].DialogueText)
+		assert.True(t, msgs[4].IsSystem)
+		assert.Nil(t, msgs[4].DialogueText)
+		assert.True(t, msgs[5].IsSystem)
+		assert.Nil(t, msgs[5].DialogueText)
+		assert.Equal(t, new("One file changed."), msgs[6].DialogueText)
+	})
+
+	t.Run("ide db with brain artifact and brain transcript fallback populates dialogue", func(t *testing.T) {
+		const id = "eeeef111-ffff-0000-1111-222222222222"
+		path := antigravityCLIBrainFixture{
+			setupDB: agTestInsertSteps(
+				agTestUserStep(1779000000, "Explain the change"),
+				agTestPlannerStep(1779000010, "", "Let me inspect"),
+				agTestPlannerStep(1779000020, "It populates dialogue.", "Done thinking"),
+				agTestErrorStep(1779000030, "Quota reached."),
+			),
+		}.write(t, id)
+		root := filepath.Dir(filepath.Dir(path))
+		mustMkdir(t, filepath.Join(root, "brain", id))
+		mustWrite(t, filepath.Join(root, "brain", id, "plan.md"), []byte("# Plan\nVerify IDE"))
+
+		_, msgs, _, err := parseAntigravityTestSession(t, path, "", "m")
+		require.NoError(t, err)
+		require.Len(t, msgs, 5)
+		assert.Equal(t, new("[plan.md]\n# Plan\nVerify IDE"), msgs[0].DialogueText)
+		assert.Equal(t, new("Explain the change"), msgs[1].DialogueText)
+		assert.Equal(t, new(""), msgs[2].DialogueText)
+		assert.Equal(t, new("It populates dialogue."), msgs[3].DialogueText)
+		assert.True(t, msgs[4].IsSystem)
+		assert.Nil(t, msgs[4].DialogueText)
+	})
+
+	t.Run("legacy pb history and brain artifact fallback populates dialogue", func(t *testing.T) {
+		const id = "eeeef000-ffff-0000-1111-222222222222"
+		root := t.TempDir()
+		convDir := filepath.Join(root, "conversations")
+		mustMkdir(t, convDir)
+		pbPath := filepath.Join(convDir, id+".pb")
+		mustWrite(t, pbPath, []byte("encrypted-placeholder"))
+		mustWrite(t, filepath.Join(root, "history.jsonl"), []byte(`{"conversationId":"`+id+`","workspace":"/tmp/proj","timestamp":1779000000000,"display":"legacy prompt"}`+"\n"))
+		mustMkdir(t, filepath.Join(root, "brain", id))
+		mustWrite(t, filepath.Join(root, "brain", id, "task.md"), []byte("# Tasks\n- Verify export"))
+
+		_, msgs, err := parseAntigravityCLITestSession(t, pbPath, "", "m")
+		require.NoError(t, err)
+		require.Len(t, msgs, 2)
+		assert.Equal(t, new("[task.md]\n# Tasks\n- Verify export"), msgs[0].DialogueText)
+		assert.Equal(t, new("legacy prompt"), msgs[1].DialogueText)
+	})
 }
