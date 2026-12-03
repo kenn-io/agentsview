@@ -9119,6 +9119,8 @@ components:
           type: integer
         model:
           type: string
+        search_endpoint:
+          type: string
         state:
           type: string
         store:
@@ -14510,6 +14512,13 @@ paths:
           name: store
           schema:
             type: string
+        - description: Skip resolving the search endpoint
+          explode: false
+          in: query
+          name: omit_search_endpoint
+          schema:
+            description: Skip resolving the search endpoint
+            type: boolean
       responses:
         "200":
           content:

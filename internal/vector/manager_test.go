@@ -164,7 +164,7 @@ func TestManagerResolvesBuildTargetForEveryPass(t *testing.T) {
 		ix,
 		soloEncoders(fakeBuildEncoder()),
 		oldGeneration,
-		func(context.Context) (BuildTarget, error) { return target, nil },
+		func(context.Context) (BuildTarget, error) { return target, nil }, SearchReport{},
 	)
 
 	started, err := m.TryBuild(t.Context(), BuildRequest{})
@@ -724,4 +724,71 @@ func TestManagerActivateAndRetireRefuseWhileBuildRunning(t *testing.T) {
 
 	close(release)
 	waitFor(t, func() bool { return !m.Status().Running }, "build never finished")
+}
+
+func TestManagerGenerationsSearchEndpoint(t *testing.T) {
+	ix := openTestIndex(t)
+	ctx := t.Context()
+	genA, genB := fakeGeneration("model-a"), fakeGeneration("model-b")
+	builder := NewManager(ix, twoDocSource(), soloEncoders(fakeBuildEncoder()), genA)
+	t.Cleanup(builder.Shutdown)
+	_, err := builder.TryBuild(ctx, BuildRequest{})
+	require.NoError(t, err)
+	fpB, err := ix.EnsureGeneration(ctx, genB, sqlitevec.StateBuilding)
+	require.NoError(t, err)
+	idB := generationIDByFingerprint(t, ix, fpB)
+
+	space := legacySpace(genA.Fingerprint())
+	var resolveErr, endpointErr error
+	var activate bool
+	var revision string
+	calls := 0
+	m := NewResolvingManager(ix, EncoderSet{}, genA, func(ctx context.Context) (BuildTarget, error) {
+		if activate {
+			require.NoError(t, builder.Activate(ctx, idB, true))
+			space = legacySpace(genB.Fingerprint())
+		}
+		return BuildTarget{Space: space, CorpusRevision: revision}, resolveErr
+	}, SearchReport{Endpoint: func(context.Context) (string, error) {
+		calls++
+		return "https://example.com/v1", endpointErr
+	}, RevisionFresh: func(completed, want string) bool { return completed == "r1" && want == "r2" }})
+	t.Cleanup(m.Shutdown)
+
+	gens, err := m.Generations(ctx)
+	require.NoError(t, err)
+	require.Len(t, gens, 2)
+	assert.Equal(t, "https://example.com/v1", gens[0].SearchEndpoint)
+	assert.Empty(t, gens[1].SearchEndpoint)
+	assert.Equal(t, 1, calls)
+
+	endpointErr = errors.New("unavailable")
+	gens, err = m.Generations(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, gens[0].SearchEndpoint)
+	endpointErr = nil
+	resolveErr = errors.New("unavailable")
+	gens, err = m.Generations(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, gens[0].SearchEndpoint)
+	resolveErr = nil
+	space = legacySpace(genA.Fingerprint())
+	revision = "r2"
+	gens, err = m.Generations(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, gens[0].SearchEndpoint, "no completed revision")
+	require.NoError(t, ix.metaSet(ctx, completedCorpusRevisionMetaKey+gens[0].key, "r1"))
+	gens, err = m.Generations(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "https://example.com/v1", gens[0].SearchEndpoint, "lag search accepts")
+	revision = ""
+	activate = true
+	gens, err = m.Generations(ctx)
+	require.NoError(t, err)
+	require.Len(t, gens, 2)
+	if gens[0].Model != genA.Model {
+		gens[0], gens[1] = gens[1], gens[0]
+	}
+	require.Equal(t, genA.Model, gens[0].Model)
+	assert.Empty(t, gens[0].SearchEndpoint)
 }

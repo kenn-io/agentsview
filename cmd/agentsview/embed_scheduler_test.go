@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json/v2"
@@ -21,8 +22,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/embedmodel"
 	kitvec "go.kenn.io/kit/vector"
+	"go.kenn.io/kit/vector/sqlitevec"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -793,7 +796,7 @@ func TestSearcherAdapterVersionMismatchedIndexReturnsSemanticUnavailable(t *test
 
 	enc, err := newVectorQueryEncoder(cfg.Vector.Embeddings, "")
 	require.NoError(t, err)
-	adapter := newSearcherAdapter(ix, enc, vectorSpace(
+	adapter := newSearcherAdapter(ix, enc.Encode, vectorSpace(
 		cfg.Vector.Embeddings, vectorGeneration(cfg.Vector.Embeddings),
 	))
 
@@ -961,6 +964,89 @@ func liveVectorServingFixture(t *testing.T, cfg config.Config, database *db.DB, 
 	}
 }
 
+func TestServingReportsSearchEndpoint(t *testing.T) {
+	dataDir := t.TempDir()
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+	ln, port := listenLoopback(t)
+	cfg := vectorTestConfig(dataDir)
+	cfg.Host, cfg.Port = "127.0.0.1", port
+	ix, err := vector.OpenSpec(t.Context(), cfg.Vector.ResolvedDBPath(dataDir), vector.MessageIndexSpec(), false, cfg.Vector.Embeddings.MaxInputChars)
+	require.NoError(t, err)
+	_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(cfg.Vector.Embeddings), sqlitevec.StateActive)
+	require.NoError(t, err)
+	require.NoError(t, ix.Close())
+	vs, err := setupVectorServing(t.Context(), cfg, database, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, vs.Close()) })
+	started, err := vs.recallManager.TryBuild(t.Context(), vector.BuildRequest{})
+	require.NoError(t, err)
+	require.True(t, started)
+	changed := cfg.Vector.Embeddings.Servers["local"]
+	changed.Endpoint = "https://example.com/changed"
+	cfg.Vector.Embeddings.Servers["local"] = changed
+	srv := server.New(cfg, database, nil, liveVectorServingFixture(t, cfg, database, vs).ServerOptions()...)
+	ts := startTestServer(t, ln, srv.Handler())
+	for _, store := range []string{"messages", "recall"} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/api/v1/embeddings/generations?store="+store, nil)
+		require.NoError(t, err)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		var body struct {
+			Generations []vector.GenerationInfo `json:"generations"`
+		}
+		require.NoError(t, json.UnmarshalRead(resp.Body, &body))
+		require.NoError(t, resp.Body.Close())
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.Len(t, body.Generations, 1)
+		assert.Equal(t, "http://127.0.0.1:1/v1", body.Generations[0].SearchEndpoint)
+	}
+}
+
+func TestEmbeddingsTableDoesNotProbeEndpoint(t *testing.T) {
+	dataDir := testDataDir(t)
+	writeTestConfig(t, dataDir, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'nomic-embed-text'\ndimension = 768\n[vector.embeddings.servers.local]\nlocal = true\n")
+	cfg, err := config.LoadMinimal()
+	require.NoError(t, err)
+	ix, err := vector.Open(t.Context(), cfg.Vector.ResolvedDBPath(dataDir), false, cfg.Vector.Embeddings.MaxInputChars)
+	require.NoError(t, err)
+	_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(cfg.Vector.Embeddings), sqlitevec.StateActive)
+	require.NoError(t, err)
+	require.NoError(t, ix.Close())
+
+	oldEndpoint := localEmbeddingEndpoint
+	t.Cleanup(func() { localEmbeddingEndpoint = oldEndpoint })
+	var probes atomic.Int32
+	localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) {
+		probes.Add(1)
+		return "http://127.0.0.1:1/v1", nil
+	}
+
+	t.Run("direct", func(t *testing.T) {
+		var out bytes.Buffer
+		require.NoError(t, runEmbeddingsList(t.Context(), &out, false, "messages"))
+		assert.Contains(t, out.String(), "nomic-embed-text")
+		assert.Zero(t, probes.Load(), "table must not probe the endpoint")
+	})
+
+	t.Run("daemon", func(t *testing.T) {
+		probes.Store(0)
+		database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+		ln, port := listenLoopback(t)
+		cfg.Host, cfg.Port = "127.0.0.1", port
+		vs, err := setupVectorServing(t.Context(), cfg, database, nil)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, vs.Close()) })
+		srv := server.New(cfg, database, nil, liveVectorServingFixture(t, cfg, database, vs).ServerOptions()...)
+		ts := startTestServer(t, ln, srv.Handler())
+		endpoint := serverEndpoint(t, ts)
+		writeDaemonRuntimeForTest(t, dataDir, endpoint.Host, endpoint.Port, "test", false)
+		var out bytes.Buffer
+		require.NoError(t, runEmbeddingsList(t.Context(), &out, false, "messages"))
+		assert.Contains(t, out.String(), "nomic-embed-text")
+		assert.Zero(t, probes.Load(), "table must not probe the endpoint")
+	})
+}
+
 func TestRecallSchedulerBackstopRemovesArchivedEntryVectors(t *testing.T) {
 	dataDir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
@@ -999,7 +1085,7 @@ func TestRecallSchedulerBackstopRemovesArchivedEntryVectors(t *testing.T) {
 
 	embeddedCount := func() int64 {
 		generations, err := directListGenerations(
-			t.Context(), cfg, vector.RecallIndexSpec(),
+			t.Context(), cfg, vector.RecallIndexSpec(), true,
 		)
 		if err != nil || len(generations) == 0 {
 			return -1
@@ -1051,7 +1137,7 @@ func TestRecallSchedulerSyncRemovesDeletedEntryWithoutExtraction(t *testing.T) {
 
 	embeddedCount := func() int64 {
 		generations, listErr := directListGenerations(
-			t.Context(), cfg, vector.RecallIndexSpec(),
+			t.Context(), cfg, vector.RecallIndexSpec(), true,
 		)
 		if listErr != nil || len(generations) == 0 {
 			return -1
@@ -1118,7 +1204,7 @@ func TestRecallSchedulerSessionDeletionRemovesImportedEntryWithoutExtraction(t *
 
 			embeddedCount := func() int64 {
 				generations, listErr := directListGenerations(
-					t.Context(), cfg, vector.RecallIndexSpec(),
+					t.Context(), cfg, vector.RecallIndexSpec(), true,
 				)
 				if listErr != nil || len(generations) == 0 {
 					return -1
@@ -1224,7 +1310,7 @@ func TestRecallSchedulerStartupBuildsOfflineImportedCorpus(t *testing.T) {
 
 	waitForSchedulerCondition(t, func() bool {
 		generations, err := directListGenerations(
-			t.Context(), cfg, vector.RecallIndexSpec(),
+			t.Context(), cfg, vector.RecallIndexSpec(), true,
 		)
 		return err == nil && len(generations) == 1 && generations[0].Embedded == 1
 	}, "daemon startup did not reconcile an offline imported recall entry")
@@ -1265,7 +1351,7 @@ func TestRecallSchedulerStartupDoesNotDependOnRunAfterSync(t *testing.T) {
 
 	waitForSchedulerCondition(t, func() bool {
 		generations, listErr := directListGenerations(
-			t.Context(), cfg, vector.RecallIndexSpec(),
+			t.Context(), cfg, vector.RecallIndexSpec(), true,
 		)
 		return listErr == nil && len(generations) == 1 && generations[0].Embedded == 1
 	}, "Recall startup reconciliation must not depend on run_after_sync")
@@ -1279,7 +1365,7 @@ func TestRecallSchedulerStartupDoesNotDependOnRunAfterSync(t *testing.T) {
 	vs.RecallMutationNotify()
 	waitForSchedulerCondition(t, func() bool {
 		generations, listErr := directListGenerations(
-			t.Context(), cfg, vector.RecallIndexSpec(),
+			t.Context(), cfg, vector.RecallIndexSpec(), true,
 		)
 		return listErr == nil && len(generations) == 1 && generations[0].Embedded == 2
 	}, "a non-sync Recall mutation must refresh when run_after_sync is disabled")
@@ -1325,18 +1411,18 @@ func newLaggedRecallSearch(t *testing.T, maxLag int) laggedRecallSearch {
 	t.Cleanup(func() { require.NoError(t, ix.Close()) })
 	encoders, err := vectorDocumentEncoderSet(cfg.Vector.Embeddings)
 	require.NoError(t, err)
-	mgr := embeddingManager(ix, database, encoders, cfg, vector.RecallIndexSpec().Name)
+	queryEncoder, err := newVectorQueryEncoder(cfg.Vector.Embeddings, "")
+	require.NoError(t, err)
+	mgr := embeddingManager(ix, database, encoders, cfg, vector.RecallIndexSpec().Name, queryEncoder.Endpoint)
 	started, err := mgr.TryBuild(t.Context(), vector.BuildRequest{})
 	require.NoError(t, err)
 	require.True(t, started)
 
-	queryEncoder, err := newVectorQueryEncoder(cfg.Vector.Embeddings, "")
-	require.NoError(t, err)
 	searcher := recallSearcherAdapter{
-		ix: ix, enc: queryEncoder, database: database, cfg: cfg,
+		ix: ix, enc: queryEncoder.Encode, database: database, cfg: cfg,
 	}
 	return laggedRecallSearch{
-		database: database, mgr: mgr, searcher: searcher, queryEncoder: queryEncoder,
+		database: database, mgr: mgr, searcher: searcher, queryEncoder: queryEncoder.Encode,
 	}
 }
 
@@ -1371,6 +1457,13 @@ func TestRecallSearchServesIndexWithinRevisionLag(t *testing.T) {
 	searcher.enc = writeDuringSearch(`UPDATE recall_entries SET status = 'rejected' WHERE id = 'entry-2'`)
 	_, _, _, err = searcher.SearchRecall(t.Context(), "connection reuse", 5)
 	require.NoError(t, err, "two revisions behind is within a lag of 2")
+	reportedEndpoint := func() string {
+		gens, err := l.mgr.Generations(t.Context())
+		require.NoError(t, err)
+		require.Len(t, gens, 1)
+		return gens[0].SearchEndpoint
+	}
+	assert.NotEmpty(t, reportedEndpoint(), "a searchable index reports its endpoint")
 
 	// One more revision puts the index past the bound.
 	searcher.enc = l.queryEncoder
@@ -1378,6 +1471,7 @@ func TestRecallSearchServesIndexWithinRevisionLag(t *testing.T) {
 	_, _, _, err = searcher.SearchRecall(t.Context(), "connection reuse", 5)
 	require.ErrorIs(t, err, db.ErrSemanticUnavailable)
 	assert.Contains(t, err.Error(), "embeddings build --store recall")
+	assert.Empty(t, reportedEndpoint(), "an index search refuses reports no endpoint")
 
 	started, err := l.mgr.TryBuild(t.Context(), vector.BuildRequest{})
 	require.NoError(t, err)
@@ -1445,7 +1539,7 @@ func TestRecallSchedulerRequiresExplicitOptInForAutomaticBuilds(t *testing.T) {
 
 	assert.Never(t, func() bool {
 		generations, listErr := directListGenerations(
-			t.Context(), cfg, vector.RecallIndexSpec(),
+			t.Context(), cfg, vector.RecallIndexSpec(), true,
 		)
 		return listErr != nil || len(generations) != 0
 	}, 100*time.Millisecond, 5*time.Millisecond,
@@ -1473,7 +1567,7 @@ func TestRecallSchedulerRequiresExplicitOptInForAutomaticBuilds(t *testing.T) {
 
 	assert.Never(t, func() bool {
 		generations, listErr := directListGenerations(
-			t.Context(), cfg, vector.RecallIndexSpec(),
+			t.Context(), cfg, vector.RecallIndexSpec(), true,
 		)
 		return listErr != nil || len(generations) != 0
 	}, 100*time.Millisecond, 5*time.Millisecond,
@@ -1533,7 +1627,7 @@ func TestRecallImportSchedulesEmbeddingRefresh(t *testing.T) {
 
 	waitForSchedulerCondition(t, func() bool {
 		generations, err := directListGenerations(
-			t.Context(), cfg, vector.RecallIndexSpec(),
+			t.Context(), cfg, vector.RecallIndexSpec(), true,
 		)
 		return err == nil && len(generations) == 1 && generations[0].Embedded == 1
 	}, "a corpus-changing import did not schedule recall embedding")
@@ -1982,7 +2076,7 @@ func TestEmbedSchedulerFiltersAgents(t *testing.T) {
 		return out, nil
 	}
 	encoders := vector.EncoderSet{Default: "test", ByName: map[string]vector.ManagedEncoder{"test": {Encode: enc, Settings: vector.EncodeSettings{BatchSize: 10}}}}
-	mgr := embeddingManager(ix, database, encoders, cfg, vector.MessageIndexSpec().Name)
+	mgr := embeddingManager(ix, database, encoders, cfg, vector.MessageIndexSpec().Name, nil)
 	scheduler := newEmbedScheduler(mgr, time.Millisecond, 0, false, nil)
 	go scheduler.Run(t.Context())
 	defer scheduler.Stop()

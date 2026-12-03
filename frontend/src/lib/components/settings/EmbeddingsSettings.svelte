@@ -107,7 +107,7 @@
   async function refreshGenerations(): Promise<void> {
     const signal = generationsRead.begin();
     try {
-      const res = await EmbeddingsService.getApiV1EmbeddingsGenerations({}, { signal });
+      const res = await EmbeddingsService.getApiV1EmbeddingsGenerations({ omit_search_endpoint: true }, { signal });
       if (disposed || !generationsRead.isCurrent(signal)) return;
       generations = res.generations ?? [];
     } finally {

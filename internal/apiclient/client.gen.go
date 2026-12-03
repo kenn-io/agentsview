@@ -24435,6 +24435,9 @@ func (g GetAPIV1AnalyticsToolsQuery) Validate() error {
 
 type GetAPIV1EmbeddingsGenerationsQuery struct {
 	Store *string `json:"store,omitempty"`
+
+	// OmitSearchEndpoint Skip resolving the search endpoint
+	OmitSearchEndpoint *bool `json:"omit_search_endpoint,omitempty"`
 }
 
 type PostAPIV1EmbeddingsGenerationsIDActivateQuery struct {

@@ -104,7 +104,7 @@ func wireReplicaVectorSearch(
 		return fmt.Errorf("building query encoder: %w", err)
 	}
 	encodeQuery := func(ctx context.Context, text string) ([]float32, error) {
-		return kitvec.EncodeOne(ctx, enc, text)
+		return kitvec.EncodeOne(ctx, enc.Encode, text)
 	}
 	info := storage.VectorGenerationInfo{Fingerprint: gen.Fingerprint(), Model: gen.Model}
 	searcher, unavailable, err := provider.OpenVectorSearcher(
