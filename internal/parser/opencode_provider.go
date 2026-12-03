@@ -227,8 +227,10 @@ func (spec openCodeProviderSpec) find(ctx context.Context, root, sessionID strin
 
 // storageIDs returns the set of session IDs present as storage JSON
 // under a root, used to skip duplicate SQLite metas in hybrid roots.
-func (spec openCodeProviderSpec) storageIDs(root string) map[string]struct{} {
-	return openCodeFormatStorageSessionIDs(spec.format, root)
+func (spec openCodeProviderSpec) storageIDs(ctx context.Context, root string) map[string]struct{} {
+	return openCodeFormatStorageSessionIDs(spec.format, root, func(path string) bool {
+		return sourcePathExcluded(ctx, spec.agent, root, path)
+	})
 }
 
 // parseVirtual splits an opencode-format SQLite virtual path
@@ -385,7 +387,7 @@ func (s openCodeFormatSourceSet) Discover(ctx context.Context) ([]SourceRef, err
 			} else {
 				s.markDiscoveredProjectMetadata(root)
 			}
-			storageIDs = s.spec.storageIDs(root)
+			storageIDs = s.spec.storageIDs(ctx, root)
 		}
 		for _, dbPath := range src.DBPaths {
 			if sourcePathExcluded(ctx, s.spec.agent, root, dbPath) {
@@ -583,6 +585,10 @@ func (s openCodeFormatSourceSet) discoverStorageEach(
 				return nil
 			}
 			path := filepath.Join(projectDir, entry.Name())
+			if sourcePathExcluded(ctx, s.spec.agent, root, path) {
+				callbackErr = yield(s.newSourceRef(root, path, ""))
+				return callbackErr
+			}
 			if storageIDs != nil {
 				id := strings.TrimSuffix(entry.Name(), ".json")
 				if id != "" {
@@ -590,10 +596,6 @@ func (s openCodeFormatSourceSet) discoverStorageEach(
 						return openCodeDiscoveryMapError{cause: err}
 					}
 				}
-			}
-			if sourcePathExcluded(ctx, s.spec.agent, root, path) {
-				callbackErr = yield(s.newSourceRef(root, path, ""))
-				return callbackErr
 			}
 			s.indexStorageSession(root, path)
 			source, ok := s.sourceRefFromStoragePath(root, path)
@@ -1601,7 +1603,7 @@ func (s openCodeFormatSourceSet) sourcesForChangedPathInRoot(
 		}
 		storageIDs := map[string]struct{}{}
 		if s.spec.resolve(root).Mode == OpenCodeSourceStorage {
-			storageIDs = s.spec.storageIDs(root)
+			storageIDs = s.spec.storageIDs(ctx, root)
 		}
 		for _, candidate := range s.spec.resolve(root).DBPaths {
 			if reconciliationScopeSamePath(candidate, dbPath) {

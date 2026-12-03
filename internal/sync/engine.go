@@ -6702,6 +6702,7 @@ func (e *Engine) syncAllLocked(
 		}
 	}
 
+	all = e.dropExcludedDuplicates(ctx, all)
 	if quickSyncCutoff {
 		all = dedupeDiscoveredFilesPreferNewestCodex(all)
 	} else {

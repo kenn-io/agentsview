@@ -384,3 +384,21 @@ func TestDedupeClaudeIgnoresExcludedDuplicates(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, included, got[0].Path)
 }
+
+func TestDropExcludedDuplicatesKeepsIncludedCodexCopy(t *testing.T) {
+	root := t.TempDir()
+	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e5"
+	dated := filepath.Join(root, "2026", "06", "11", "rollout-2026-06-11T12-44-06-"+uuid+".jsonl")
+	flat := filepath.Join(root, "rollout-2026-06-11T12-44-06-"+uuid+".jsonl")
+	other := filepath.Join(root, "2026", "06", "12", "rollout-2026-06-12T12-44-06-019eb791-cf7d-75c1-8439-9ed74c1229e6.jsonl")
+	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"2026"}})
+	t.Cleanup(engine.Close)
+	got := engine.dropExcludedDuplicates(t.Context(), []parser.DiscoveredFile{
+		{Agent: parser.AgentCodex, Path: dated},
+		{Agent: parser.AgentCodex, Path: flat},
+		{Agent: parser.AgentCodex, Path: other},
+	})
+	require.Len(t, got, 2)
+	assert.Equal(t, flat, got[0].Path)
+	assert.Equal(t, other, got[1].Path)
+}

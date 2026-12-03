@@ -1665,7 +1665,7 @@ func (s codexSourceSet) preferredKnownRolloutSource(
 
 func (s codexSourceSet) findCanonicalSource(ctx context.Context, uuid string) (SourceRef, bool, error) {
 	var best SourceRef
-	foundExisting := false
+	foundExisting, bestExcluded := false, false
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {
 			return SourceRef{}, false, err
@@ -1685,8 +1685,14 @@ func (s codexSourceSet) findCanonicalSource(ctx context.Context, uuid string) (S
 				continue
 			}
 			candidate, ok := s.sourceRef(root, path, true)
-			if ok && (!foundExisting || preferCodexSource(candidate, best)) {
-				best = candidate
+			if !ok {
+				continue
+			}
+			excluded := sourcePathExcluded(ctx, s.agent, root, path)
+			if !foundExisting ||
+				(bestExcluded && !excluded) ||
+				(bestExcluded == excluded && preferCodexSource(candidate, best)) {
+				best, bestExcluded = candidate, excluded
 				foundExisting = true
 			}
 		}

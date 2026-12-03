@@ -468,17 +468,7 @@ func (s kiroSourceSet) sourcePlan(ctx context.Context) (map[string]SourceRef, []
 	}
 	winners := make(map[string]SourceRef, len(candidates))
 	for id, list := range candidates {
-		// An included copy always outranks an excluded one.
-		included := list[:0:0]
-		for _, source := range list {
-			if !sourcePathExcluded(ctx, AgentKiro, source.ConfiguredRoot, s.sourcePath(source)) {
-				included = append(included, source)
-			}
-		}
-		if len(included) > 0 {
-			list = included
-		}
-		if winner, ok := s.bestSource(list); ok {
+		if winner, ok := s.bestSource(ctx, list); ok {
 			winners[id] = winner
 		}
 	}
@@ -774,7 +764,7 @@ func (s kiroSourceSet) sourceForSession(
 			candidates = append(candidates, source)
 		}
 	}
-	winner, found := s.bestSource(candidates)
+	winner, found := s.bestSource(ctx, candidates)
 	return winner, found, nil
 }
 
@@ -1007,7 +997,7 @@ func (s kiroSourceSet) FindSource(
 			}
 		}
 	}
-	if source, ok := s.bestSource(candidates); ok {
+	if source, ok := s.bestSource(ctx, candidates); ok {
 		return source, true, nil
 	}
 	return SourceRef{}, false, nil
@@ -1362,9 +1352,19 @@ func sourceMatchesKiroSession(source SourceRef, rawID string) bool {
 	return KiroSessionIDFromPath(src.Path) == rawID
 }
 
-func (s kiroSourceSet) bestSource(sources []SourceRef) (SourceRef, bool) {
+func (s kiroSourceSet) bestSource(ctx context.Context, sources []SourceRef) (SourceRef, bool) {
 	if len(sources) == 0 {
 		return SourceRef{}, false
+	}
+	// An included copy always outranks an excluded one.
+	included := sources[:0:0]
+	for _, source := range sources {
+		if !sourcePathExcluded(ctx, AgentKiro, source.ConfiguredRoot, s.sourcePath(source)) {
+			included = append(included, source)
+		}
+	}
+	if len(included) > 0 {
+		sources = included
 	}
 	best := sources[0]
 	bestRank := s.sourceRank(best)

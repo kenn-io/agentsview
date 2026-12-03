@@ -1325,4 +1325,8 @@ func TestKiroExcludedLegacyCopyDoesNotWinDuplicate(t *testing.T) {
 	sources, err := provider.Discover(ctx)
 	require.NoError(t, err)
 	requireSourcePathsMatch(t, sources, []string{included})
+	found, ok, err := provider.FindSource(ctx, FindSourceRequest{RawSessionID: "dup-session"})
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, included, found.DisplayPath)
 }

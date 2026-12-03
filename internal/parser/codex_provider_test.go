@@ -2552,3 +2552,17 @@ func TestCodexProviderExcludedDatedCopyDoesNotWinFlatDuplicate(t *testing.T) {
 	require.Len(t, sources, 1)
 	assert.Equal(t, flat, sources[0].DisplayPath)
 }
+
+func TestCodexProviderFindSourceSkipsExcludedDatedCopyInOtherRoot(t *testing.T) {
+	liveRoot, archivedRoot := t.TempDir(), t.TempDir()
+	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e5"
+	dated := writeCodexProviderSession(t, liveRoot, uuid, "dated")
+	flat := writeCodexProviderArchivedSession(t, archivedRoot, uuid, "flat")
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == dated })
+	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{liveRoot, archivedRoot}})
+	require.True(t, ok)
+	found, ok, err := provider.FindSource(ctx, FindSourceRequest{RawSessionID: uuid})
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, flat, found.DisplayPath)
+}

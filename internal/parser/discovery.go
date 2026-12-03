@@ -313,7 +313,7 @@ func findOpenCodeFormatSourceFile(ctx context.Context,
 }
 
 func openCodeFormatStorageSessionIDs(
-	f openCodeFormat, root string,
+	f openCodeFormat, root string, excluded func(string) bool,
 ) map[string]struct{} {
 	ids := make(map[string]struct{})
 	src := resolveOpenCodeFormatSource(f, root)
@@ -340,7 +340,7 @@ func openCodeFormatStorageSessionIDs(
 				continue
 			}
 			id := strings.TrimSuffix(name, ".json")
-			if id == "" {
+			if id == "" || (excluded != nil && excluded(filepath.Join(projectDir, name))) {
 				continue
 			}
 			ids[id] = struct{}{}

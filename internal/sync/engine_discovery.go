@@ -436,3 +436,30 @@ func (e *Engine) visualStudioCopilotCurrentPollSource(
 	}
 	return current, ok
 }
+
+// dropExcludedDuplicates removes excluded copies of a session that has an
+// included copy, so an excluded copy cannot win duplicate selection and then
+// be skipped. A session whose copies are all excluded keeps them.
+func (e *Engine) dropExcludedDuplicates(
+	ctx context.Context, files []parser.DiscoveredFile,
+) []parser.DiscoveredFile {
+	if len(e.excludeSourcePatterns) == 0 {
+		return files
+	}
+	excluded := make([]bool, len(files))
+	included := make(map[string]struct{}, len(files))
+	for i, file := range files {
+		excluded[i] = e.sourceExcluded(ctx, file)
+		if !excluded[i] {
+			included[discoveredFileKey(file)] = struct{}{}
+		}
+	}
+	out := files[:0]
+	for i, file := range files {
+		if _, ok := included[discoveredFileKey(file)]; excluded[i] && ok {
+			continue
+		}
+		out = append(out, file)
+	}
+	return out
+}

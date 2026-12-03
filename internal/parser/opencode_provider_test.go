@@ -2291,3 +2291,24 @@ func TestOpenCodeFamilyVariantsHonorWatermarkListing(t *testing.T) {
 		assert.Zero(t, calls)
 	})
 }
+
+func TestOpenCodeExcludedStorageCopyDoesNotHideSQLiteCopy(t *testing.T) {
+	root := t.TempDir()
+	storagePath := writeOpenCodeProviderStorageSession(
+		t, root, "session", "ses_dup", "storage-app", "Storage Session",
+	)
+	dbPath, seeder, db := newTestDBAt(t, filepath.Join(root, "opencode.db"))
+	defer db.Close()
+	seeder.AddProject("prj_1", "/home/user/code/sqlite-app")
+	seeder.AddSession("ses_dup", "prj_1", "", "Duplicate", 1700000000000, 1700000010000)
+	virtual := OpenCodeSQLiteVirtualPath(dbPath, "ses_dup")
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == storagePath })
+	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	discovered, err := provider.Discover(ctx)
+	require.NoError(t, err)
+	requireSourcePathsMatch(t, discovered, []string{storagePath, virtual})
+	streamed, err := collectDiscoveredSources(ctx, provider.(StreamingDiscoverer).DiscoverEach)
+	require.NoError(t, err)
+	requireSourcePathsMatch(t, streamed, []string{storagePath, virtual})
+}
