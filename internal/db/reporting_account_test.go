@@ -352,6 +352,11 @@ func TestCursorAccountConversationIdentity(t *testing.T) {
 	assert.Equal(t, "conversation-a", rows[0].ConversationID)
 	assert.Equal(t, key, rows[0].DedupKey)
 	assert.Equal(t, key+":conversation-b", rows[1].DedupKey)
+	// Version 202 exports the qualified key whole, so it must refuse this archive.
+	var storedVersion int
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `PRAGMA user_version`).Scan(&storedVersion))
+	version, _ := DecodeUserVersion(storedVersion)
+	assert.Greater(t, version, 202)
 	for _, row := range rows {
 		mirrored, ok := CursorUsageMirrorRow(row, true)
 		require.True(t, ok)
