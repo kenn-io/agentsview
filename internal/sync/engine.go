@@ -4820,7 +4820,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		defer func() {
 			e.finishVerifiedSourcePass(
 				verifiedPass,
-				retErr == nil && len(stats.vanishedSources) == 0 && !stats.Aborted && stats.providerFailures == 0,
+				retErr == nil && !stats.Aborted && stats.providerFailures == 0,
 			)
 		}()
 	}
