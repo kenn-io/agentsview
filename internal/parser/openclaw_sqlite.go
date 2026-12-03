@@ -320,17 +320,17 @@ func openClawSQLiteFindMemberChecked(
 	ctx context.Context, root, rawID string,
 ) (multiSessionMatch, bool, error) {
 	agentID, sessionID, ok := openClawSQLiteMemberParts(rawID)
-	if !ok || root == "" {
+	dbPath := openClawSQLiteDBPath(root, agentID)
+	if !ok || root == "" || sourcePathExcluded(ctx, AgentOpenClaw, root, dbPath) {
 		return multiSessionMatch{}, false, nil
 	}
-	dbPath := openClawSQLiteDBPath(root, agentID)
 	regular, err := openClawSQLiteRegularFile(dbPath)
 	if err != nil {
 		return multiSessionMatch{}, false, fmt.Errorf(
 			"stat OpenClaw SQLite database %s: %w", dbPath, err,
 		)
 	}
-	if !regular || sourcePathExcluded(ctx, AgentOpenClaw, root, dbPath) {
+	if !regular {
 		return multiSessionMatch{}, false, nil
 	}
 	found, discoveryMTimeNS, err := openClawSQLiteMemberExistsWithMTime(
