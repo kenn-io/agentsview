@@ -24,7 +24,7 @@ func TestRemoteSyncStatusHonorsCanceledWriter(t *testing.T) {
 	case <-time.After(time.Second):
 		database.mu.Unlock()
 		<-done
-		t.Fatal("status write waited on the lock after cancellation")
+		require.FailNow(t, "status write waited on the lock after cancellation")
 	}
 	database.mu.Unlock()
 }

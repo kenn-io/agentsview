@@ -1332,7 +1332,7 @@ func TestRunRemoteSyncRequestAttributesOuterOwnedHTTPCleanup(t *testing.T) {
 			require.Len(t, response.Failures, 1,
 				"the outer coordinator reports the host exactly once")
 			assert.Equal(t, "alpha", response.Failures[0].Host.Host)
-			assert.Equal(t, "remote sync failed", response.Failures[0].Err)
+			assert.Equal(t, "remote sync cleanup failed", response.Failures[0].Err)
 			assert.Equal(t, 1, owner.retries)
 		})
 	}

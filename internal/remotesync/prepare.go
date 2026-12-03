@@ -128,6 +128,7 @@ func prepareRemoteSyncsWithUnavailable(
 		}
 		lockPath, err := canonicalMirrorLockPath(MirrorDir(hs.DataDir, hs.Host))
 		if err != nil {
+			hs.recordOutcome(ctx, err)
 			return nil, nil, &HostError{
 				Host: hs.Host, Operation: "resolve mirror lock", Err: err,
 			}
@@ -137,6 +138,7 @@ func prepareRemoteSyncsWithUnavailable(
 				"%w: hosts %q and %q use %q",
 				ErrDuplicateMirrorLock, previous.Host, hs.Host, lockPath,
 			)
+			hs.recordOutcome(ctx, cause)
 			return nil, nil, &HostError{
 				Host: hs.Host, Operation: "resolve mirror lock", Err: cause,
 			}
@@ -224,6 +226,14 @@ func prepareRemoteSyncsWithUnavailable(
 			callbacks.Unlock()
 		}
 		source, err := prepare(workCtx, hs)
+		if source != nil {
+			source.recordRebuildOutcome = func(cleanupErr error) {
+				if cleanup, ok := errors.AsType[*PreparedCleanupError](cleanupErr); ok {
+					cleanup.primary = err
+				}
+				hs.recordOutcome(ctx, cleanupErr)
+			}
+		}
 		result := preparationResult{source: source}
 		if err != nil {
 			canceled := errors.Is(workCtx.Err(), context.Canceled)

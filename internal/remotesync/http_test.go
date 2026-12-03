@@ -3957,6 +3957,9 @@ func TestPrepareHTTPSyncsUnwindsPreparedSources(t *testing.T) {
 				"failed cleanup ownership must be returned with the preparation error")
 			require.ErrorIs(t, err, removeErr)
 			require.ErrorIs(t, err, unlockErr)
+			statuses, statusErr := database.RemoteSyncStatuses(t.Context())
+			require.NoError(t, statusErr)
+			assert.NotEmpty(t, statuses["host-a"].LastError)
 			assert.Equal(t, "prepare", primary.Operation)
 			assert.Contains(t, err.Error(), `remote host "host-a" cleanup prepared source`)
 			assert.DirExists(t, ownedRoot)
@@ -3968,6 +3971,20 @@ func TestPrepareHTTPSyncsUnwindsPreparedSources(t *testing.T) {
 			require.NoError(t, prepared.Close(), "cleanup retry must remain idempotent")
 		})
 	}
+}
+
+func TestPrepareHTTPSyncRecordsLockPathFailure(t *testing.T) {
+	remote := newMirrorTestRemote(t)
+	database, hs := newMirrorSync(t, remote, t.TempDir())
+	previous := time.Now().UTC().Truncate(time.Second)
+	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), hs.Host, previous, ""))
+	require.NoError(t, os.MkdirAll(MirrorDir(hs.DataDir, hs.Host)+".lock", 0o700))
+	_, err := PrepareRemoteSyncs(t.Context(), []RemoteSync{hs})
+	require.Error(t, err)
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.NotEmpty(t, statuses[hs.Host].LastError)
+	assert.Equal(t, previous.Format(time.RFC3339), statuses[hs.Host].LastSync)
 }
 
 func TestPrepareAvailableHTTPSyncsOmitsOfflineHost(t *testing.T) {
