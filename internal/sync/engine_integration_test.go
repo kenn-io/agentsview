@@ -14778,7 +14778,7 @@ func TestIncrementalSync_ClaudeRestoredSourceFullParseCause(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(previous) })
 	env.engine.SyncPaths([]string{path})
 	assert.Equal(t, 1, strings.Count(logs.String(), "full parse claude "))
-	assert.Contains(t, logs.String(), "full parse claude "+path+": source missing or ambiguous")
+	assert.Contains(t, logs.String(), "full parse claude "+path+": no single stored session for source")
 	session, err := env.db.GetSessionFull(t.Context(), "restored")
 	require.NoError(t, err)
 	require.NotNil(t, session)
@@ -14812,7 +14812,7 @@ func TestIncrementalSync_ClaudeForkFullParseCause(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(previous) })
 	env.engine.SyncPaths([]string{path})
 	assert.Equal(t, 1, strings.Count(logs.String(), "full parse claude "))
-	assert.Contains(t, logs.String(), "full parse claude "+path+": source missing or ambiguous")
+	assert.Contains(t, logs.String(), "full parse claude "+path+": no single stored session for source")
 }
 
 func TestIncrementalSync_CodexSameSizeFullParseCause(t *testing.T) {

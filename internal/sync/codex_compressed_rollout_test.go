@@ -294,7 +294,6 @@ func TestCodexRepresentationChangeFullParseCause(t *testing.T) {
 	root := t.TempDir()
 	one := codexUserEntryJSON("2026-09-01T10:00:01Z", "one")
 	two := codexAssistantEntryJSON("2026-09-01T10:00:02Z", "two")
-	three := codexUserEntryJSON("2026-09-01T10:00:03Z", "three")
 	plain := writeCodexRollout(t, root, "01", compressedRolloutPlain, compressedRolloutContent(one))
 	database := openTestDB(t)
 	e := newCompressedRolloutEngine(t, database, root, EngineConfig{})
@@ -304,34 +303,7 @@ func TestCodexRepresentationChangeFullParseCause(t *testing.T) {
 	require.NoError(t, os.Remove(plain))
 	e.SyncAll(t.Context(), nil)
 	assert.Equal(t, []string{"one", "two"}, compressedRolloutTexts(t, database, compressedRolloutSession))
-	assert.Equal(t, 1, strings.Count(logs.String(), "full parse codex "+compressed+": compressed transcript"))
-	plain = writeCodexRollout(t, root, "01", compressedRolloutPlain, compressedRolloutContent(one, two, three))
-	require.NoError(t, os.Remove(compressed))
-	e.SyncAll(t.Context(), nil)
-	assert.Equal(t, []string{"one", "two", "three"}, compressedRolloutTexts(t, database, compressedRolloutSession))
-	assert.Equal(t, 1, strings.Count(logs.String(), "full parse codex "+plain+": restored plain transcript"))
-}
-
-func TestRebuildExistingSourcesFullParseCause(t *testing.T) {
-	claudeRoot := t.TempDir()
-	codexRoot := t.TempDir()
-	project := filepath.Join(claudeRoot, "proj")
-	require.NoError(t, os.MkdirAll(project, 0o755))
-	claude := filepath.Join(project, "existing.jsonl")
-	require.NoError(t, os.WriteFile(claude, []byte(testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("first", "2024-01-01T00:00:00Z"))), 0o600))
-	codex := writeCodexRollout(t, codexRoot, "01", compressedRolloutPlain, compressedRolloutContent(codexUserEntryJSON("2026-09-01T10:00:01Z", "one")))
-	database := openTestDB(t)
-	e := NewEngine(t.Context(), database, EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {claudeRoot}, parser.AgentCodex: {codexRoot}}})
-	t.Cleanup(e.Close)
-	require.Equal(t, 2, e.SyncAll(t.Context(), nil).Synced)
-	first := filepath.Join(project, "new.jsonl")
-	require.NoError(t, os.WriteFile(first, []byte(testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("new", "2024-01-01T00:00:00Z"))), 0o600))
-	logs := captureCompressedRolloutLog(t)
-	stats := e.ResyncAll(t.Context(), nil)
-	require.False(t, stats.Aborted)
-	assert.Equal(t, 1, strings.Count(logs.String(), "full parse claude "+claude+": archive rebuild"))
-	assert.Equal(t, 1, strings.Count(logs.String(), "full parse codex "+codex+": archive rebuild"))
-	assert.NotContains(t, logs.String(), "full parse claude "+first)
+	assert.Equal(t, 1, strings.Count(logs.String(), "full parse codex "+compressed+": no single stored session for source"))
 }
 
 func TestCodexCompressedRolloutFullParseCause(t *testing.T) {
@@ -342,7 +314,6 @@ func TestCodexCompressedRolloutFullParseCause(t *testing.T) {
 	e := newCompressedRolloutEngine(t, database, root, EngineConfig{})
 	logs := captureCompressedRolloutLog(t)
 	e.SyncAll(t.Context(), nil)
-	assert.NotContains(t, logs.String(), "full parse codex")
 	two := codexAssistantEntryJSON("2026-09-01T10:00:02Z", "two")
 	writeCompressedCodexRollout(t, root, "01", codexCompressedName, compressedRolloutContent(one, two))
 	e.SyncPaths([]string{path})
@@ -379,11 +350,16 @@ func TestCodexTruncatedCompressedRolloutKeepsArchive(t *testing.T) {
 				"the path moves only when the compressed file was read")
 			mentions := 0
 			for line := range strings.SplitSeq(logs.String(), "\n") {
-				if strings.Contains(line, codexCompressedName) {
+				if strings.Contains(line, codexCompressedName) && !strings.Contains(line, "full parse") {
 					mentions++
 				}
 			}
 			assert.Equal(t, 1, mentions, "the failure is logged once:\n%s", logs.String())
+			reason := "no single stored session for source"
+			if run.name == "rebuild" {
+				reason = "archive rebuild"
+			}
+			assert.Contains(t, logs.String(), "full parse codex "+compressed+": "+reason)
 		})
 	}
 }

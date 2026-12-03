@@ -359,7 +359,7 @@ func (e *Engine) tryIncrementalJSONL(
 	}
 	inc, ok := e.db.GetSessionForIncremental(ctx, lookupPath, string(agent))
 	if !ok {
-		return processResult{forceReplace: metaTitleChanged, fullParseReason: "source missing or ambiguous"}, false
+		return processResult{forceReplace: metaTitleChanged, fullParseReason: "no single stored session for source"}, false
 	}
 	if inc.FileSize <= 0 {
 		return processResult{forceReplace: metaTitleChanged, fullParseReason: "no stored offset"}, false

@@ -486,8 +486,7 @@ func (e *Engine) claudeSourceMissingSessionOwnershipsForCompleteResult(
 // ownership from the original archive. The archive takes no writes during a
 // rebuild, so the snapshot stays exact.
 type archiveRebuildIndex struct {
-	sourcePaths map[parser.AgentType]map[string]struct{}
-	byPath      map[string][]db.SessionSourceOwnership
+	byPath map[string][]db.SessionSourceOwnership
 	// pathRecords holds the archive's session path records for the agents
 	// sourceCollisionID covers, keyed by base id, so a rebuild sees the same
 	// ownership an ordinary sync reads from the live archive.
@@ -509,23 +508,7 @@ func loadArchiveRebuildIndex(ctx context.Context,
 	}
 	index := &archiveRebuildIndex{
 		byPath:      make(map[string][]db.SessionSourceOwnership),
-		sourcePaths: make(map[parser.AgentType]map[string]struct{}),
 		pathRecords: make(map[string][]db.SessionPathRecord),
-	}
-	for _, def := range parser.Registry {
-		if def.Type != parser.AgentClaude && !isCodexFormatAgent(def.Type) {
-			continue
-		}
-		paths, err := archive.ListSessionPathRecordsForAgents(ctx, []string{string(def.Type)})
-		if err != nil {
-			return nil, err
-		}
-		index.sourcePaths[def.Type] = make(map[string]struct{})
-		for _, record := range paths {
-			if !record.Trashed && record.FilePath != "" {
-				index.sourcePaths[def.Type][record.FilePath] = struct{}{}
-			}
-		}
 	}
 	for _, record := range records {
 		base := parser.BaseSessionID(record.ID)

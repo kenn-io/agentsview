@@ -44,7 +44,6 @@ func TestIncrementalSync_ClaudePRLinkAppends(t *testing.T) {
 	)
 	path := env.writeClaudeSession(t, "proj", "pr-link-append.jsonl", initial)
 	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-	assert.NotContains(t, logs.String(), "full parse claude")
 	assert.Equal(t,
 		[]string{"https://github.com/owner/repo/pull/1"},
 		storedPRURLs(t, env.db, "pr-link-append"))

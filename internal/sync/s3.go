@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path"
 	"path/filepath"
@@ -312,6 +313,9 @@ func (e *Engine) processS3Session(
 	lease, err := e.retentionBudget().acquire(ctx, sourceBytes)
 	if err != nil {
 		return processResult{err: err}
+	}
+	if (file.Agent == parser.AgentClaude || file.Agent == parser.AgentCodex) && sourceChanged && lookupErr == nil && storedID != "" {
+		log.Printf("full parse %s %s: source changed", file.Agent, file.Path)
 	}
 	rc, err := fetchS3Object(file.Path)
 	if err != nil {
