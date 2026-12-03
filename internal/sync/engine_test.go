@@ -1614,6 +1614,8 @@ type manyStreamingProvider struct {
 	parseOutcomes map[string]parser.ParseOutcome
 	discoverCalls atomic.Int32
 	streamCalls   atomic.Int32
+	vanishPath    string
+	vanished      atomic.Bool
 }
 
 func (provider *manyStreamingProvider) Discover(
@@ -1628,6 +1630,9 @@ func (provider *manyStreamingProvider) DiscoverEach(
 ) error {
 	provider.streamCalls.Add(1)
 	for _, source := range provider.sources {
+		if source.DisplayPath == provider.vanishPath && provider.vanished.Load() {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -1660,6 +1665,12 @@ func (*manyStreamingProvider) WatchPlan(context.Context) (parser.WatchPlan, erro
 func (provider *manyStreamingProvider) Parse(
 	_ context.Context, req parser.ParseRequest,
 ) (parser.ParseOutcome, error) {
+	if req.Source.DisplayPath == provider.vanishPath && provider.vanished.CompareAndSwap(false, true) {
+		if err := os.Remove(req.Source.DisplayPath); err != nil {
+			return parser.ParseOutcome{}, err
+		}
+		return parser.ParseOutcome{}, &os.PathError{Op: "open", Path: req.Source.DisplayPath, Err: os.ErrNotExist}
+	}
 	if outcome, ok := provider.parseOutcomes[req.Source.DisplayPath]; ok {
 		return outcome, nil
 	}
@@ -1686,13 +1697,13 @@ func TestIssue1476MissingParentForkDoesNotStarveLaterPages(t *testing.T) {
 	for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentTraeX} {
 		t.Run(string(agent), func(t *testing.T) {
 			t.Parallel()
-			testIssue1476MissingParentForkDoesNotStarveLaterPages(t, agent)
+			testIssue1476MissingParentForkDoesNotStarveLaterPages(t, agent, false)
 		})
 	}
 }
 
 func testIssue1476MissingParentForkDoesNotStarveLaterPages(
-	t *testing.T, agent parser.AgentType,
+	t *testing.T, agent parser.AgentType, vanish bool,
 ) {
 	t.Helper()
 
@@ -1735,6 +1746,9 @@ func testIssue1476MissingParentForkDoesNotStarveLaterPages(
 		}},
 		sources: sources, parseOutcomes: outcomes,
 	}
+	if vanish {
+		provider.vanishPath = sources[deferredIndex-1].DisplayPath
+	}
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local",
 		ProviderFactories: []parser.ProviderFactory{manyStreamingFactory{provider}},
@@ -1744,7 +1758,13 @@ func testIssue1476MissingParentForkDoesNotStarveLaterPages(
 	})
 	t.Cleanup(engine.Close)
 
-	err := engine.ReconcileWatchRoots(t.Context(), []string{root}, false)
+	var err error
+	if vanish {
+		err = engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false)
+		require.True(t, provider.vanished.Load())
+	} else {
+		err = engine.ReconcileWatchRoots(t.Context(), []string{root}, false)
+	}
 	var retry interface{ ReconciliationRetryPaths() []string }
 	require.ErrorAs(t, err, &retry)
 	assert.Equal(t, []string{deferredPath}, retry.ReconciliationRetryPaths())
@@ -1754,7 +1774,9 @@ func testIssue1476MissingParentForkDoesNotStarveLaterPages(
 	)
 	healthySamePage, getErr := database.GetSession(t.Context(), healthySamePageID)
 	require.NoError(t, getErr)
-	require.NotNil(t, healthySamePage, "healthy session on the deferred page must be included")
+	if !vanish {
+		require.NotNil(t, healthySamePage, "healthy session on the deferred page must be included")
+	}
 	laterSessionID := strings.TrimSuffix(
 		filepath.Base(sources[len(sources)-1].DisplayPath),
 		filepath.Ext(sources[len(sources)-1].DisplayPath),
@@ -1825,6 +1847,11 @@ func (*manyStreamingProvider) Fingerprint(
 	context.Context, parser.SourceRef,
 ) (parser.SourceFingerprint, error) {
 	return parser.SourceFingerprint{Hash: "stable"}, nil
+}
+
+func TestStartupVanishedSourceWithDeferredResultReachesLaterPages(t *testing.T) {
+	t.Parallel()
+	testIssue1476MissingParentForkDoesNotStarveLaterPages(t, parser.AgentCodex, true)
 }
 
 type manyStreamingFactory struct{ provider *manyStreamingProvider }

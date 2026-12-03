@@ -4562,7 +4562,8 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 	stats, metrics, tombstoned, eligibility, wakePaths, err := e.reconcileWatchRootsStreamedLocked(
 		ctx, plans, fullCoverage, force, onProgress,
 	)
-	if len(stats.vanishedSources) > 0 && err == nil {
+	incomplete, deferredOnly := errors.AsType[*incompleteReconciliationError](err)
+	if len(stats.vanishedSources) > 0 && (err == nil || (deferredOnly && incomplete.deferOnly)) {
 		if memberErr := e.markVanishedSourcesMissing(ctx, stats.vanishedSources, &stats); memberErr != nil {
 			stats.RecordFailed()
 			return stats, tombstoned, eligibility, memberErr
@@ -4867,7 +4868,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		defer func() {
 			e.finishVerifiedSourcePass(
 				verifiedPass,
-				retErr == nil && !stats.Aborted && stats.providerFailures == 0,
+				retErr == nil && len(stats.vanishedSources) == 0 && !stats.Aborted && stats.providerFailures == 0,
 			)
 		}()
 	}
@@ -5060,7 +5061,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 	handoffState, _ := ctx.Value(handoffPassKey{}).(*handoffPassState)
 	yielded := handoffState != nil && handoffState.yielded.Load()
 	canTombstoneCompletedScopes :=
-		!yielded && retErr == nil && (failures > 0 || stats.Deferred > 0) &&
+		!yielded && retErr == nil && len(stats.vanishedSources) == 0 && (failures > 0 || stats.Deferred > 0) &&
 			stats.Failed == 0 && !stats.Aborted
 	if failures > 0 || stats.Deferred > 0 || yielded {
 		retryRoots := append([]string(nil), failedRoots...)
@@ -5108,7 +5109,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		e.lastSyncStats = stats
 		e.mu.Unlock()
 	}
-	if !yielded && retErr == nil && ctx.Err() == nil && stats.ProcessingComplete() {
+	if !yielded && retErr == nil && len(stats.vanishedSources) == 0 && ctx.Err() == nil && stats.ProcessingComplete() {
 		tombstoned, retErr = e.tombstoneMissingWatchSourceScopesLocked(
 			ctx, completedScopes, spool,
 		)
