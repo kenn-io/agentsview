@@ -56,7 +56,7 @@ const ROLE_TINT = { light: 0.08, dark: 0.14 };
 // theme's text color, which keeps small text legible on the tint.
 const INK_WEIGHT = 0.72;
 // Mirror --code-bg in app.css.
-const CODE_BG = { light: "#1e1e2e", dark: "#0d0d14" };
+const CODE_BG = { light: "#1e1e2e", dark: "#08090c" };
 
 interface ModePalette {
   surface: string;
