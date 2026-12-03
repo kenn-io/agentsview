@@ -1823,7 +1823,7 @@ func TestCursorSyncRetryPreservesWindowAndCutoff(t *testing.T) {
 	now = time.Date(2026, 11, 30, 22, 2, 0, 0, time.UTC)
 	refused = false
 	err := syncCursorUsage(t, server.URL)
-	require.ErrorContains(t, err, "waiting for the clock")
+	require.ErrorContains(t, err, "waiting for the clock to reach the last sync time")
 	now = time.Date(2026, 12, 1, 0, 2, 0, 0, time.UTC)
 	require.NoError(t, syncCursorUsage(t, server.URL))
 	database := dbtest.OpenTestDBAt(t, path)
