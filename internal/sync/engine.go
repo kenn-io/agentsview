@@ -1969,10 +1969,16 @@ func (e *Engine) ReparsePathsContext(ctx context.Context, paths []string) error 
 }
 
 func (e *Engine) syncPathsContext(ctx context.Context, paths []string, force bool) error {
-	return e.syncPathsWithLockContext(ctx, paths, force, false)
+	lock := e.lockLiveSync
+	if force {
+		lock = e.lockSync
+	}
+	return e.syncPathsWithLockContext(ctx, paths, force, false, lock)
 }
 
-func (e *Engine) syncPathsWithLockContext(ctx context.Context, paths []string, force, try bool) error {
+func (e *Engine) syncPathsWithLockContext(
+	ctx context.Context, paths []string, force, try bool, lock func(bool) error,
+) error {
 	if e.sourceSyncErr != nil {
 		return e.sourceSyncErr
 	}
@@ -1981,11 +1987,6 @@ func (e *Engine) syncPathsWithLockContext(ctx context.Context, paths []string, f
 	}
 	ctx = e.parsePolicyContext(ctx)
 	stats, tombstoned, err := func() (SyncStats, int, error) {
-		lock := e.lockLiveSync
-		// Explicit forced reparses use the ordinary lock.
-		if force {
-			lock = e.lockSync
-		}
 		if err := lock(try); err != nil {
 			return SyncStats{}, 0, err
 		}
