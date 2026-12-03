@@ -699,7 +699,6 @@ func TestReloadProvidersAppliesAfterRunningSync(t *testing.T) {
 		f.ingestion.applying.Wait()
 		require.Empty(t, f.engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
 	})
-
 }
 
 func TestStartupIntervalReloadKeepsCollectedChanges(t *testing.T) {
