@@ -224,8 +224,8 @@ func (e *Engine) completeMultiSessionSourceMissingMembers(
 			paths[identity.FilePath] = struct{}{}
 		}
 	}
-	for _, id := range excludedSessionIDs {
-		present[applyIDPrefixToID(e.idPrefix, id)] = struct{}{}
+	for _, id := range e.applyIDPrefixToSessionIDs(excludedSessionIDs) {
+		present[id] = struct{}{}
 	}
 
 	var members []sourceMissingMember
