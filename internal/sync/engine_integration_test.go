@@ -14761,6 +14761,31 @@ func TestIncrementalSync_CodexFallbackLogIsProviderAgnostic(t *testing.T) {
 		"codex fallback must not be described as appended Claude lines")
 }
 
+func TestIncrementalSync_ClaudeRestoredSourceFullParseCause(t *testing.T) {
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	path := env.writeClaudeSession(t, "proj", "restored.jsonl", testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("first", tsEarly),
+		testjsonl.ClaudeAssistantJSON("answer", tsEarlyS1),
+	))
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	marked, err := env.db.MarkSessionSourceMissing(t.Context(), "local", "claude", "restored", path)
+	require.NoError(t, err)
+	require.True(t, marked)
+	appendClaudeSplitLines(t, path, testjsonl.ClaudeUserJSON("continued", tsEarlyS5))
+	var logs lockedLogBuffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	env.engine.SyncPaths([]string{path})
+	assert.Equal(t, 1, strings.Count(logs.String(), "full parse claude "))
+	assert.Contains(t, logs.String(), "full parse claude "+path+": source missing or ambiguous")
+	session, err := env.db.GetSessionFull(t.Context(), "restored")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Nil(t, session.SourceMissingAt)
+	assertSessionMessageCount(t, env.db, "restored", 3)
+}
+
 func TestIncrementalSync_ClaudeForkFullParseCause(t *testing.T) {
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 	content := testjsonl.NewSessionBuilder().
@@ -14787,7 +14812,7 @@ func TestIncrementalSync_ClaudeForkFullParseCause(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(previous) })
 	env.engine.SyncPaths([]string{path})
 	assert.Equal(t, 1, strings.Count(logs.String(), "full parse claude "))
-	assert.Contains(t, logs.String(), "full parse claude "+path+": source maps to several sessions")
+	assert.Contains(t, logs.String(), "full parse claude "+path+": source missing or ambiguous")
 }
 
 func TestIncrementalSync_CodexSameSizeFullParseCause(t *testing.T) {

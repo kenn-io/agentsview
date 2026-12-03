@@ -1404,7 +1404,7 @@ func (e *Engine) processProviderFile(
 				lookupPath = e.pathRewriter(file.Path)
 				logPath = "remote source"
 			}
-			if _, _, ok := e.db.GetFileInfoByAgentPath(ctx, lookupPath, string(file.Agent)); ok {
+			if _, ok := e.db.GetCwdByAgentPath(ctx, lookupPath, string(file.Agent)); ok {
 				log.Printf("full parse %s %s: %s", file.Agent, logPath, reason)
 			}
 		}
