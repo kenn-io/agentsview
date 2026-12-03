@@ -93,6 +93,40 @@ func TestSyncAllYieldsAfterStartedFiles(t *testing.T) {
 	assert.Zero(t, stats.Failed)
 }
 
+func TestCollectorPublishesFirstSessionBeforeNextReadyResult(t *testing.T) {
+	archive := openTestDB(t)
+	root := t.TempDir()
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+	defer engine.Close()
+	const total = 3
+	results := make(chan syncJob, total)
+	for i := range total {
+		name := fmt.Sprintf("session-%d", i)
+		writeGroupedClaudeFixture(t, root, name)
+		path := filepath.Join(root, "project", name+".jsonl")
+		job := engine.processFile(t.Context(), parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path})
+		require.NoError(t, job.err)
+		require.NotEmpty(t, job.results)
+		results <- syncJob{processResult: job, agent: parser.AgentClaude, path: path, machine: "local", retentionLease: job.retentionLease}
+	}
+	close(results)
+	ctx := engine.withPassGate(t.Context(), nil, syncWriteDefault)
+	seen := 0
+	engine.collectAndBatchWithOptions(ctx, results, total, total, nil, syncWriteDefault, collectAndBatchOptions{
+		observeResult: func(syncJob) {
+			seen++
+			if seen == 2 {
+				session, err := archive.GetSession(t.Context(), "session-0")
+				assert.NoError(t, err)
+				assert.NotNil(t, session, "first session must be readable before the next result is collected")
+			}
+		},
+	})
+	session, err := archive.GetSession(t.Context(), "session-0")
+	require.NoError(t, err)
+	assert.NotNil(t, session)
+}
+
 func TestPassGateCancellationResumesProducer(t *testing.T) {
 	archive := openTestDB(t)
 	root := t.TempDir()
