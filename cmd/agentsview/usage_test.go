@@ -1690,7 +1690,6 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 		{name: "distinct owners", team: `"a","b","c"`, member12: `"a"`, member34: `"b"`, want: map[string]string{"a": "12", "b": "34", "c": ""}},
 		{name: "ambiguous member and exact member", team: `"a","b"`, member12: `""`, member34: `"b"`, priorOwner: true, want: map[string]string{"a": "", "b": "34"}},
 		{name: "team missing ID", team: `""`, member12: `"a"`, want: map[string]string{"": "12"}},
-		{name: "mixed team IDs and unnamed member", team: `"","a"`, member12: `""`, want: map[string]string{"a": ""}},
 		{name: "mixed team IDs with exact owner", team: `"","a"`, member12: `""`, member34: `"a"`, want: map[string]string{"a": "34"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

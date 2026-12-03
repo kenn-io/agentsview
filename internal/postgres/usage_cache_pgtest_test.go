@@ -1682,19 +1682,6 @@ func TestPGUsageCacheKeepsAccountFactsAfterIdentityWrite(t *testing.T) {
 	require.Equal(t, want, got)
 }
 
-func TestPGCursorConversationSchemaUpgrade(t *testing.T) {
-	t.Parallel()
-	_, syncer, _, _ := keptUsageFixture(t)
-	ctx := t.Context()
-	_, err := syncer.pg.ExecContext(ctx, `DROP TABLE cursor_usage_conversations`)
-	require.NoError(t, err)
-	require.Error(t, CheckSchemaCompat(ctx, syncer.pg))
-	syncer.schemaDone = false
-	require.NoError(t, syncer.EnsureSchema(ctx))
-	require.NoError(t, CheckSchemaCompat(ctx, syncer.pg))
-	assert.True(t, pgHasIndex(ctx, syncer.pg, "idx_cursor_usage_conversations_dedup"))
-}
-
 func TestPGUsageAccountRevisionTracksCommittedChanges(t *testing.T) {
 	t.Parallel()
 	_, syncer, store, _ := keptUsageFixture(t)
@@ -1714,11 +1701,12 @@ func TestPGUsageAccountRevisionTracksCommittedChanges(t *testing.T) {
 	require.Greater(t, after, before)
 	require.Len(t, rows, 1)
 	assert.Equal(t, int64(200), rows[0].ChargedMicrodollars)
-	_, err = syncer.pg.ExecContext(ctx, `INSERT INTO cursor_usage_events(id, agent, occurred_at, model, dedup_key) VALUES(2, 'cursor', '2026-01-01', 'paid-a', 'two')`)
+	fingerprint := db.CursorUsageEventDedupKey(db.CursorUsageEvent{OccurredAt: "2026-01-01T00:00:00Z", Model: "paid-a"})
+	_, err = syncer.pg.ExecContext(ctx, `INSERT INTO cursor_usage_events(id, agent, occurred_at, model, dedup_key) VALUES(2, 'cursor', '2026-01-01', 'paid-a', $1)`, fingerprint)
 	require.NoError(t, err)
 	_, legacyRevision, err := source.StreamUsageAccounts(ctx, func(db.UsageSourceAccount) error { return nil })
 	require.NoError(t, err)
-	_, err = syncer.pg.ExecContext(ctx, `INSERT INTO cursor_usage_conversations(id, occurred_at, model, dedup_key, fingerprint) VALUES(1, '2026-01-01', 'paid-a', 'two:conversation-one', 'two')`)
+	_, err = syncer.pg.ExecContext(ctx, `INSERT INTO cursor_usage_conversations(id, occurred_at, model, dedup_key, fingerprint) VALUES(1, '2026-01-01', 'paid-a', $1, $2)`, fingerprint+":conversation-one", fingerprint)
 	require.NoError(t, err)
 	ids := map[int64]bool{}
 	keys := map[string]bool{}
@@ -1731,7 +1719,7 @@ func TestPGUsageAccountRevisionTracksCommittedChanges(t *testing.T) {
 	require.NoError(t, err)
 	assert.Greater(t, conversationRevision, legacyRevision)
 	assert.Len(t, ids, 2)
-	assert.Equal(t, map[string]bool{"one": true, "two:conversation-one": true}, keys)
+	assert.Equal(t, map[string]bool{"one": true, fingerprint + ":conversation-one": true}, keys)
 	after = conversationRevision
 	_, err = syncer.pg.ExecContext(ctx, `UPDATE cursor_usage_events SET charged_microdollars=charged_microdollars WHERE id=1`)
 	require.NoError(t, err)

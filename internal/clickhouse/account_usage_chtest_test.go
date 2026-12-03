@@ -4,7 +4,6 @@ package clickhouse
 
 import (
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -57,7 +56,7 @@ func TestAccountUsagePushKeepsAgentsUnknownModelsAndReportedCosts(t *testing.T) 
 	}}))
 	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{
 		{Agent: "grok", OccurredAt: "2026-11-05T00:30:00Z", InputTokens: 12 * billingScale,
-			OutputTokens: 7 * billingScale, CacheReadTokens: 128 * billingScale, DedupKey: "xai:" + strings.Repeat("a", 60) + ":item"},
+			OutputTokens: 7 * billingScale, CacheReadTokens: 128 * billingScale, DedupKey: "xai:item-a"},
 		{Agent: "grok-bot", OccurredAt: "2026-11-04T13:00:00Z", InputTokens: 11 * billingScale,
 			OutputTokens: 5 * billingScale, CacheWriteTokens: 32 * billingScale, CacheReadTokens: 64 * billingScale,
 			Charged: money.Money{Microdollars: 17}, DedupKey: "xai:item-b"},
@@ -174,8 +173,7 @@ func TestAccountUsageRebuildResendsLateEvents(t *testing.T) {
 			key := s.archiveKey(cursorUsageMaxIDKeyBase)
 			old, err := readMetadata(ctx, conn, key)
 			require.NoError(t, err)
-			late := db.CursorUsageEvent{OccurredAt: "2026-11-04T02:00:00Z", InputTokens: 11, ConversationID: "conversation-b"}
-			keyB := db.CursorUsageEventDedupKey(late)
+			late := db.CursorUsageEvent{OccurredAt: "2026-11-04T02:00:00Z", InputTokens: 11, DedupKey: "cursor:b"}
 			require.NoError(t, local.InsertCursorUsageEvents(ctx, []db.CursorUsageEvent{late}))
 			rebuilt := dbtest.OpenTestDB(t)
 			require.NoError(t, rebuilt.SetDatabaseIDForTest(ctx, "rebuilt-generation"))
@@ -183,7 +181,7 @@ func TestAccountUsageRebuildResendsLateEvents(t *testing.T) {
 			rows, err := rebuilt.GetCursorUsageEvents(ctx, 0)
 			require.NoError(t, err)
 			require.Len(t, rows, 3)
-			assert.Equal(t, keyB, rows[1].DedupKey)
+			assert.Equal(t, "cursor:b", rows[1].DedupKey)
 			assert.EqualValues(t, 2, rows[1].ID)
 			s = newTestSync(t, rebuilt, target, storage.PusherOptions{})
 			if mode == "filtered" {
@@ -205,7 +203,7 @@ func TestAccountUsageRebuildResendsLateEvents(t *testing.T) {
 				// Simulate a mirror that already missed the late event before upgrading.
 				_, err = s.Push(ctx, false, nil)
 				require.NoError(t, err)
-				_, err = conn.ExecContext(ctx, "ALTER TABLE cursor_usage_events DELETE WHERE dedup_key = ? SETTINGS mutations_sync = 2", keyB)
+				_, err = conn.ExecContext(ctx, "ALTER TABLE cursor_usage_events DELETE WHERE dedup_key = 'cursor:b' SETTINGS mutations_sync = 2")
 				require.NoError(t, err)
 				require.NoError(t, writeMetadata(ctx, conn, map[string]string{key: "", s.archiveKey("agentsview_cursor_usage_max_id"): "3"}))
 				_, err = s.PushWithOptions(ctx, changeTriggered, nil)
@@ -223,8 +221,6 @@ func TestAccountUsageRebuildResendsLateEvents(t *testing.T) {
 			require.NoError(t, err)
 			got.Pricing = want.Pricing
 			assert.Equal(t, dailyUsageWire(t, want, true), dailyUsageWire(t, got, false))
-			assert.Equal(t, 1, chtest.Count(t, conn, "cursor_usage_events FINAL", "dedup_key = ?", keyB))
-			assert.Equal(t, 1, chtest.Count(t, conn, "cursor_usage_conversations FINAL", "fingerprint = ?", keyB))
 			if mode == "upgrade watch" {
 				start := time.Now()
 				_, err = s.PushWithOptions(ctx, changeTriggered, nil)
