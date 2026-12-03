@@ -2863,6 +2863,7 @@ func (o *GetAPIV1SessionsIDMessagesRequestOptions) GetHeader() (map[string]strin
 type PutAPIV1SessionsIDParentRequestOptions struct {
 	PathParams *PutAPIV1SessionsIDParentPath
 	Body       *PutAPIV1SessionsIDParentBody
+	Header     *PutAPIV1SessionsIDParentHeaders
 }
 
 // Validate validates all the fields in the options.
@@ -2882,6 +2883,14 @@ func (o *PutAPIV1SessionsIDParentRequestOptions) Validate() error {
 		if v, ok := any(o.Body).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Body", err)
+			}
+		}
+	}
+
+	if o.Header != nil {
+		if v, ok := any(o.Header).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Header", err)
 			}
 		}
 	}
@@ -2909,7 +2918,7 @@ func (o *PutAPIV1SessionsIDParentRequestOptions) GetBody() any {
 
 // GetHeader returns the headers as a map.
 func (o *PutAPIV1SessionsIDParentRequestOptions) GetHeader() (map[string]string, error) {
-	return nil, nil
+	return runtime.AsMap[string](o.Header)
 }
 
 // GetAPIV1SessionsIDToolCallsRequestOptions is the options needed to make a request to GetAPIV1SessionsIDToolCalls.
@@ -23749,6 +23758,11 @@ type GetAPIV1RemoteSyncTargetsHeaders struct {
 type GetAPIV1SearchContentHeaders struct {
 	// XAgentsViewSearchIntent Required for semantic/hybrid GET searches
 	XAgentsViewSearchIntent *string `json:"X-AgentsView-Search-Intent,omitempty"`
+}
+
+type PutAPIV1SessionsIDParentHeaders struct {
+	// XLauncherStartedAt Start time of the launcher hook in RFC3339 format
+	XLauncherStartedAt *string `json:"X-Launcher-Started-At,omitempty"`
 }
 
 type GetAPIV1ActivityReportReportIDSessionsPath struct {

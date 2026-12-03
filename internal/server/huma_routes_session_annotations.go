@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -33,8 +34,9 @@ type updateSessionLabelsInput struct {
 }
 
 type setSessionParentInput struct {
-	ID   string `path:"id" required:"true" doc:"Session ID"`
-	Body struct {
+	ID                string `path:"id" required:"true" doc:"Session ID"`
+	LauncherStartedAt string `header:"X-Launcher-Started-At" doc:"Start time of the launcher hook in RFC3339 format"`
+	Body              struct {
 		ParentSessionID string `json:"parent_session_id,omitempty" doc:"ID of the session that launched this one; empty or omitted removes the link"`
 	}
 }
@@ -65,6 +67,13 @@ func (s *Server) humaSetSessionParent(
 	localDB, _, err := s.localWorktreeMappingHumaDB()
 	if err != nil {
 		return nil, err
+	}
+	if in.LauncherStartedAt != "" {
+		started, err := time.Parse(time.RFC3339Nano, in.LauncherStartedAt)
+		if err != nil {
+			return nil, apiError(http.StatusBadRequest, "invalid launcher start time")
+		}
+		ctx = service.WithLauncherStart(ctx, started)
 	}
 	engine := s.syncEngineForLocal(ctx, localDB)
 	link, err := service.NewDirectBackend(localDB, engine).(service.SessionAnnotator).SetSessionParent(ctx, in.ID, in.Body.ParentSessionID)

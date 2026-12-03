@@ -330,10 +330,13 @@ type editDuringRetry struct {
 	failures, calls int
 	err             error
 	edit            func()
+	starts          []time.Time
 }
 
 func (a *editDuringRetry) SetSessionParent(ctx context.Context, id, parentID string) (*db.SessionExternalParent, error) {
 	a.calls++
+	started, _ := service.LauncherStart(ctx)
+	a.starts = append(a.starts, started)
 	if a.calls == min(a.failures, 2) {
 		a.edit()
 	}
@@ -379,6 +382,11 @@ func TestCaptureLaunchParentKeepsEditDuringRetries(t *testing.T) {
 				cmd := &cobra.Command{}
 				cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
 				require.NoError(t, captureLaunchParent(ctx, cmd))
+				require.NotEmpty(t, annotator.starts)
+				assert.False(t, annotator.starts[0].IsZero())
+				for _, started := range annotator.starts {
+					assert.Equal(t, annotator.starts[0], started)
+				}
 				_, err = os.Stat(service.PendingLauncherPath(dataDir, childSessionID))
 				if tc.want == "" && tc.edit == childSessionID {
 					require.NoError(t, err, "a failed edit leaves the launcher link queued")

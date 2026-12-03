@@ -16,7 +16,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/sessionwatch"
 )
 
@@ -64,6 +66,33 @@ func TestSessionParentAPI(t *testing.T) {
 
 	w = te.put(t, "/api/v1/sessions/worker/parent", `{"parent_session_id":"worker"}`)
 	assertStatus(t, w, http.StatusBadRequest)
+}
+
+func TestLauncherParentHTTPKeepsLaterEdit(t *testing.T) {
+	for _, parent := range []string{"manager", ""} {
+		t.Run(parent, func(t *testing.T) {
+			te := setup(t)
+			started := time.Now().Add(-time.Minute)
+			w := te.put(t, "/api/v1/sessions/worker/parent", fmt.Sprintf(`{"parent_session_id":%q}`, parent))
+			assertStatus(t, w, http.StatusOK)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				r.Host = "localhost:0"
+				r.Header.Set("Origin", "http://127.0.0.1:0")
+				te.handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+			backend := servicehttp.NewHTTPBackendForServer(srv.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: server.APIVersion}).(service.SessionAnnotator)
+			_, err := backend.SetSessionParent(service.WithLauncherStart(t.Context(), started), "worker", "old")
+			require.NoError(t, err)
+			link, err := te.db.GetSessionExternalParent(t.Context(), "worker")
+			if parent == "" {
+				assert.ErrorIs(t, err, sql.ErrNoRows)
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, parent, link.ParentSessionID)
+			}
+		})
+	}
 }
 
 func TestAnnotationFiltersHonorExplicitOneShotExclusion(t *testing.T) {

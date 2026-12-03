@@ -256,6 +256,7 @@ func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parent
 		dataDir = cfg.DataDir
 	}
 	started := time.Now()
+	ctx = service.WithLauncherStart(ctx, started)
 	delay := launchParentRetryDelay
 	var err error
 	for {

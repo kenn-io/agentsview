@@ -27,6 +27,19 @@ type SessionAnnotator interface {
 	SetSessionParent(ctx context.Context, id, parentID string) (*db.SessionExternalParent, error)
 }
 
+type launcherStartKey struct{}
+
+// WithLauncherStart preserves the start time of a launcher hook across writes.
+func WithLauncherStart(ctx context.Context, started time.Time) context.Context {
+	return context.WithValue(ctx, launcherStartKey{}, started)
+}
+
+// LauncherStart returns the original launcher hook start time, if present.
+func LauncherStart(ctx context.Context) (time.Time, bool) {
+	started, ok := ctx.Value(launcherStartKey{}).(time.Time)
+	return started, ok
+}
+
 var _ SessionAnnotator = (*directBackend)(nil)
 
 // annotationWriter is the write surface shared by *db.DB and *sync.Engine.
@@ -70,7 +83,10 @@ func (b *directBackend) SetSessionParent(
 	if b.local == nil {
 		return nil, db.ErrReadOnly
 	}
-	started := time.Now()
+	started, ok := LauncherStart(ctx)
+	if !ok {
+		started = time.Now()
+	}
 	write := func() (*db.SessionExternalParent, error) {
 		var link *db.SessionExternalParent
 		err := b.local.WithSessionParentWriter(ctx, func(writer *db.SessionParentWriter) error {
