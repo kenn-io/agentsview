@@ -131,6 +131,33 @@ func TestReconcileWatchRootsAiderTombstonesDeletedVirtualRun(t *testing.T) {
 	assert.NotNil(t, surviving)
 }
 
+func TestReconcileWatchRootsAiderWithUnrelatedExclusion(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	historyPath := filepath.Join(root, parser.AiderHistoryFileName())
+	firstRun := "# aider chat started at 2026-06-09 14:01:00\n#### first run\nanswer\n"
+	secondRun := "# aider chat started at 2026-06-09 15:30:00\n#### second run\nanswer\n"
+	require.NoError(t, os.WriteFile(historyPath, []byte(firstRun+secondRun), 0o644))
+	deletedRawID, ok := parser.AiderRawIDAt(historyPath, 1)
+	require.True(t, ok)
+
+	database := dbtest.OpenTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs:             map[parser.AgentType][]string{parser.AgentAider: {root}},
+		Machine:               "test-machine",
+		ExcludeSourcePatterns: []string{"unrelated"},
+	})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
+	require.NoError(t, os.WriteFile(historyPath, []byte(firstRun), 0o644))
+
+	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root}, false))
+	assert.True(t, engine.LastReconciliationResult().Complete)
+	archived, err := database.GetSessionFull(t.Context(), "aider:"+deletedRawID)
+	require.NoError(t, err)
+	assertSourceMissingState(t, archived)
+}
+
 func TestReconcileWatchRootsAiderTombstonesDeletedRunWhenPositionIsReused(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

@@ -46,6 +46,9 @@ func TestKiroExcludedLegacyTranscriptDiscovery(t *testing.T) {
 	path := filepath.Join(root, "legacy-session.jsonl")
 	writeSourceFile(t, path, kiroProviderJSONLFixture("question"))
 	writeSourceFile(t, filepath.Join(root, "legacy-session.json"), "invalid metadata")
+	healthy := filepath.Join(root, "healthy.jsonl")
+	writeSourceFile(t, healthy, kiroProviderJSONLFixture("healthy question"))
+	writeSourceFile(t, filepath.Join(root, "healthy.json"), kiroProviderMetaFixture("healthy-session", "/project"))
 	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, candidate string) bool { return candidate == path })
 	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -57,7 +60,12 @@ func TestKiroExcludedLegacyTranscriptDiscovery(t *testing.T) {
 	} {
 		sources, err := discover()
 		require.NoError(t, err)
-		requireSourcePathsMatch(t, sources, []string{path})
+		requireSourcePathsMatch(t, sources, []string{path, healthy})
+		for _, source := range sources {
+			if source.DisplayPath == healthy {
+				assert.Equal(t, "healthy-session", source.Key)
+			}
+		}
 	}
 }
 
