@@ -189,15 +189,28 @@ func (c *schemaProbeConn) QueryContext(
 	case strings.Contains(normalized, "from pg_index i"):
 		if len(args) >= 2 {
 			if name, ok := args[1].Value.(string); ok {
-				if c.state.invalidIndexes[name] {
+				c.state.mu.Lock()
+				invalid := c.state.invalidIndexes[name]
+				exists := c.state.existingIndexes[name]
+				c.state.mu.Unlock()
+				if invalid {
 					return &schemaProbeRows{columns: []string{"indisvalid"}, values: [][]driver.Value{{false}}}, nil
 				}
-				if c.state.existingIndexes[name] {
+				if exists {
 					return &schemaProbeRows{columns: []string{"indisvalid"}, values: [][]driver.Value{{true}}}, nil
 				}
 			}
 		}
 		return &schemaProbeRows{columns: []string{"indisvalid"}}, nil
+	case strings.Contains(normalized, "has_schema_privilege"):
+		return &schemaProbeRows{columns: []string{"usable"}, values: [][]driver.Value{{true}}}, nil
+	case strings.Contains(normalized, "insert into insights default values"):
+		for _, queryErr := range c.state.execErrors {
+			if strings.Contains(normalized, strings.ToLower(queryErr.contains)) {
+				return nil, queryErr.err
+			}
+		}
+		return &schemaProbeRows{columns: []string{"id"}, values: [][]driver.Value{{int64(1)}}}, nil
 	case strings.Contains(normalized, "deletion_cause = 'source_missing'"):
 		return &schemaProbeRows{
 			columns: []string{"exists"},
@@ -307,9 +320,12 @@ func (c *schemaProbeConn) QueryContext(
 			values:  [][]driver.Value{{done}},
 		}, nil
 	case strings.Contains(normalized, "select exists") && strings.Contains(normalized, "usage_output_tokens is null"):
+		c.state.mu.Lock()
+		noUnfilled := c.state.noUnfilledUsageCounters
+		c.state.mu.Unlock()
 		return &schemaProbeRows{
 			columns: []string{"exists"},
-			values:  [][]driver.Value{{!c.state.noUnfilledUsageCounters}},
+			values:  [][]driver.Value{{!noUnfilled}},
 		}, nil
 	case strings.Contains(normalized, "select exists"):
 		return &schemaProbeRows{

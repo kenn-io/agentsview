@@ -133,15 +133,17 @@ describe("API errors", () => {
     } satisfies Partial<ApiError>);
   });
 
-  it("parses Retry-After seconds into retryAfterMs on ApiError", async () => {
+  it("parses nested error.code, error.message, and Retry-After seconds on ApiError", async () => {
     localStorage.setItem("agentsview-server-url", "http://localhost");
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
         new Response(
           JSON.stringify({
-            code: "data_preparing",
-            error: "Usage data is still being prepared. Retry shortly.",
+            error: {
+              code: "data_preparing",
+              message: "Usage data is still being prepared. Retry shortly.",
+            },
           }),
           {
             status: 503,
@@ -158,6 +160,7 @@ describe("API errors", () => {
       name: "ApiError",
       status: 503,
       code: "data_preparing",
+      message: "Usage data is still being prepared. Retry shortly.",
       retryAfterMs: 3000,
     } satisfies Partial<ApiError>);
   });

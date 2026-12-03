@@ -201,7 +201,15 @@ func runEmbeddingsSwitch(
 		client.store = daemonEmbeddingStore(store)
 		err := client.startBuild(ctx, req)
 		if apiErr, ok := errors.AsType[*daemonAPIError](err); ok && apiErr.status == http.StatusNotImplemented {
-			if waitErr := waitDaemonEmbeddingsStartup(ctx, out, client, &waiting); waitErr != nil {
+			status, waitErr := waitDaemonBuild(ctx, out, client, true, &waiting)
+			if waitErr == nil && status.Setup != nil && status.Setup.Error != "" {
+				buildErrors = append(buildErrors, fmt.Errorf(
+					"embedding server saved, but search by meaning could not start: %s; fix it, then rerun 'agentsview index embeddings switch' to start the rebuild",
+					status.Setup.Error,
+				))
+				continue
+			}
+			if waitErr != nil {
 				buildErrors = append(buildErrors, fmt.Errorf("starting %s embeddings: %w", store, waitErr))
 				continue
 			}
@@ -1027,35 +1035,6 @@ func pollDaemonBuildStatus(
 		return errors.New(status.Setup.Error)
 	}
 	return finalizeBuildStatus(out, status)
-}
-
-// waitDaemonEmbeddingsStartup waits while the restarted daemon's deferred
-// vector setup is still running (setup.Busy == true) and surfaces any startup
-// initialization error before the caller requests a rebuild.
-func waitDaemonEmbeddingsStartup(
-	ctx context.Context, out io.Writer, client embeddingsDaemonClient, waiting *bool,
-) error {
-	for {
-		status, err := client.status(ctx)
-		if err != nil {
-			return err
-		}
-		if status.Setup == nil || !status.Setup.Busy {
-			if status.Setup != nil && status.Setup.Error != "" {
-				return errors.New(status.Setup.Error)
-			}
-			return nil
-		}
-		if waiting != nil && !*waiting {
-			fmt.Fprintln(out, "Waiting for the current embedding build or setup to finish…")
-			*waiting = true
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(embeddingsPollInterval):
-		}
-	}
 }
 
 func waitDaemonBuild(

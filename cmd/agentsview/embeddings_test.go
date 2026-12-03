@@ -2105,7 +2105,9 @@ func TestEmbeddingsSwitchWaitsForDeferredStartupAfterRestart(t *testing.T) {
 
 		err := runEmbeddingsSwitch(t.Context(), io.Discard, endpoint, "new-model", 3, "", "", false)
 		require.Error(t, err)
-		assert.ErrorContains(t, err, "vector index failed to open")
+		require.ErrorContains(t, err, "embedding server saved")
+		require.ErrorContains(t, err, "vector index failed to open")
+		require.ErrorContains(t, err, "agentsview index embeddings switch")
 	})
 }
 

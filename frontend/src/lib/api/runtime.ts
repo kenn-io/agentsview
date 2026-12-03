@@ -92,27 +92,24 @@ export function generatedErrorMessage(err: unknown): string {
   if (typeof err === "string") {
     return err.trim() || "API error";
   }
-  if (
-    err !== null &&
-    typeof err === "object" &&
-    "error" in err &&
-    typeof err.error === "string" &&
-    err.error
-  ) {
-    return err.error;
+  if (isRecord(err) && "error" in err) {
+    if (typeof err.error === "string" && err.error) {
+      return err.error;
+    }
+    if (isRecord(err.error) && typeof err.error.message === "string" && err.error.message) {
+      return err.error.message;
+    }
   }
   return err instanceof Error ? err.message : "API error";
 }
 
 function generatedErrorCode(err: unknown): string | undefined {
-  if (
-    err !== null &&
-    typeof err === "object" &&
-    "code" in err &&
-    typeof err.code === "string" &&
-    err.code
-  ) {
+  if (!isRecord(err)) return undefined;
+  if (typeof err.code === "string" && err.code) {
     return err.code;
+  }
+  if (isRecord(err.error) && typeof err.error.code === "string" && err.error.code) {
+    return err.error.code;
   }
   return undefined;
 }

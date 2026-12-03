@@ -25,6 +25,7 @@ type serveBaseSchemaResult struct {
 type serveMaintenanceState struct {
 	mu                   sync.Mutex
 	needed               bool
+	watchUsageOnly       bool
 	schema               string
 	base                 serveBaseSchemaResult
 	started              bool
@@ -32,6 +33,7 @@ type serveMaintenanceState struct {
 	cancel               context.CancelFunc
 	wg                   sync.WaitGroup
 	usageCountersPending atomic.Bool
+	retryBase            time.Duration
 }
 
 type namedIndexPG struct {
@@ -633,15 +635,61 @@ func (s *Store) scheduleServeMaintenance(schema string, base serveBaseSchemaResu
 	state := &s.runtimeState().serveMaintenance
 	state.mu.Lock()
 	state.needed = true
+	state.watchUsageOnly = false
 	state.schema = schema
 	state.base = base
 	state.usageCountersPending.Store(base.usageCountersPending)
 	state.mu.Unlock()
 }
 
+// scheduleReadOnlyUsageCounterWatch guards Usage and Activity reads on a
+// read-only pg serve role when a writer has added the usage-counter columns
+// but has not yet finished filling existing rows, and polls until ready.
+func (s *Store) scheduleReadOnlyUsageCounterWatch(schema string) {
+	state := &s.runtimeState().serveMaintenance
+	state.mu.Lock()
+	state.needed = true
+	state.watchUsageOnly = true
+	state.schema = schema
+	state.usageCountersPending.Store(true)
+	state.mu.Unlock()
+}
+
+func watchReadOnlyUsageCountersPG(
+	ctx context.Context, pool *sql.DB, schema string,
+	state *serveMaintenanceState, retryBase time.Duration,
+) {
+	backoff := retryBase
+	const maxBackoff = time.Minute
+	for {
+		pending, err := pgUsageCountersBackfillPending(ctx, pool, schema, false)
+		if err == nil && !pending {
+			state.usageCountersPending.Store(false)
+			fmt.Fprintln(os.Stderr, "PostgreSQL usage counters are now ready.")
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			log.Printf("pg serve: checking usage counter readiness failed (retrying in %s): %v", backoff, err)
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		backoff = min(backoff*2, maxBackoff)
+	}
+}
+
 // StartBackground runs deferred PostgreSQL schema maintenance (concurrent index
 // builds and O(N) backfills) asynchronously after the HTTP server is ready,
-// retrying transient failures with bounded exponential backoff.
+// retrying transient failures with bounded exponential backoff. On read-only
+// mirrors with unfilled usage counters, it polls until a writer finishes the
+// backfill and unlocks usage and Activity views.
 func (s *Store) StartBackground(ctx context.Context) {
 	pool := s.DB()
 	if pool == nil {
@@ -654,7 +702,11 @@ func (s *Store) StartBackground(ctx context.Context) {
 		return
 	}
 	state.started = true
-	schema, base := state.schema, state.base
+	schema, base, watchOnly := state.schema, state.base, state.watchUsageOnly
+	retryBase := state.retryBase
+	if retryBase <= 0 {
+		retryBase = 5 * time.Second
+	}
 	bgCtx, cancel := context.WithCancel(ctx)
 	state.cancel = cancel
 	state.wg.Add(1)
@@ -663,13 +715,18 @@ func (s *Store) StartBackground(ctx context.Context) {
 	go func() {
 		defer state.wg.Done()
 		defer cancel()
+		if watchOnly {
+			fmt.Fprintln(os.Stderr, "PostgreSQL usage counters are still being prepared by a writer; usage and Activity views will unlock automatically once ready.")
+			watchReadOnlyUsageCountersPG(bgCtx, pool, schema, state, retryBase)
+			return
+		}
 		noticed := false
 		if base.usageCountersPending {
 			noticed = true
 			fmt.Fprintln(os.Stderr, "PostgreSQL background maintenance started; usage and Activity views will unlock once usage counters finish preparing.")
 		}
 		warned := false
-		backoff := 5 * time.Second
+		backoff := retryBase
 		const maxBackoff = 5 * time.Minute
 		for {
 			err := runServeMaintenanceWithHooks(bgCtx, pool, schema, base, func() {
@@ -685,7 +742,10 @@ func (s *Store) StartBackground(ctx context.Context) {
 				return
 			}
 			if IsReadOnlyError(err) {
-				fmt.Fprintf(os.Stderr, "warning: PostgreSQL background maintenance stopped (%v); run `agentsview pg push` with a writable role, then restart agentsview to finish schema maintenance\n", err)
+				fmt.Fprintf(os.Stderr, "warning: PostgreSQL background maintenance stopped (%v); run `agentsview pg push` with a writable role to finish schema maintenance\n", err)
+				if state.usageCountersPending.Load() {
+					watchReadOnlyUsageCountersPG(bgCtx, pool, schema, state, retryBase)
+				}
 				return
 			}
 			if errors.Is(err, errServeIndexLockBusy) {

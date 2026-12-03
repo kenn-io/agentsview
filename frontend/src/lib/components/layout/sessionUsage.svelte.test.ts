@@ -73,7 +73,7 @@ describe("SessionUsage", () => {
   it("retries 503 data_preparing after Retry-After and populates cost", async () => {
     sessionsService.getApiV1SessionsByIdUsage
       .mockRejectedValueOnce(
-        new ApiError(503, "Usage data is still being prepared.", "data_preparing", 2000),
+        new ApiError(503, "Usage data is still being prepared.", "data_preparing", 7000),
       )
       .mockResolvedValueOnce({
         has_cost: true,
@@ -92,7 +92,7 @@ describe("SessionUsage", () => {
       expect(usage.loaded).toBe(false);
       expect(usage.cost).toBeNull();
 
-      await flushAsync(1999);
+      await flushAsync(6999);
       expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(1);
 
       await flushAsync(1);
@@ -106,10 +106,17 @@ describe("SessionUsage", () => {
   });
 
   it("cancels a pending 503 retry when switching sessions or destroying", async () => {
+    let sess2Attempts = 0;
     sessionsService.getApiV1SessionsByIdUsage.mockImplementation(({ id }: { id: string }) => {
       if (id === "sess-1") {
         return Promise.reject(
           new ApiError(503, "Usage data is still being prepared.", "data_preparing", 3000),
+        );
+      }
+      sess2Attempts += 1;
+      if (sess2Attempts === 1) {
+        return Promise.reject(
+          new ApiError(503, "Usage data is still being prepared.", "data_preparing", 10_000),
         );
       }
       return Promise.resolve({
@@ -128,26 +135,33 @@ describe("SessionUsage", () => {
       await flushAsync(0);
       expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(1);
 
-      // Switching away cancels the sess-1 retry timer.
+      // Switching away cancels sess-1's 3s retry timer; sess-2 schedules its own 10s retry.
       active = makeSession("sess-2");
       flushSync();
       await flushAsync(0);
       expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(2);
-      expect(usage.cost).toEqual(testMoney(0.5));
 
+      // Advancing past sess-1's 3s deadline must not trigger an early retry for sess-2.
       await flushAsync(5000);
       expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(2);
 
-      // Switching back to sess-1 schedules a retry, and destroying cancels it.
+      // sess-2's own 10s retry fires on schedule and populates cost.
+      await flushAsync(5000);
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(3);
+      expect(usage.cost).toEqual(testMoney(0.5));
+
+      // Switching back to sess-1 schedules a 3s retry, and destroying clears the pending timer.
       active = makeSession("sess-1");
       flushSync();
       await flushAsync(0);
-      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(3);
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(4);
+      expect(vi.getTimerCount()).toBe(1);
     } finally {
       stop();
     }
 
+    expect(vi.getTimerCount()).toBe(0);
     await flushAsync(5000);
-    expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(3);
+    expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(4);
   });
 });

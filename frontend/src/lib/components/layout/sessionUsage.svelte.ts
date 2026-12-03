@@ -253,7 +253,6 @@ export class SessionUsage {
       // cost and the fetch cache; the cached key must never satisfy
       // the early return below while another session's request is
       // still in flight.
-      this.clearCostRetry();
       this.cost = null;
       this.costIsRollup = false;
       this.rollupSubagentCount = 0;
@@ -268,7 +267,6 @@ export class SessionUsage {
     SessionsService.getApiV1SessionsByIdUsage({ id }, { rollup: true }, { signal })
       .then((res) => {
         if (!this.costRead.isCurrent(signal)) return;
-        this.clearCostRetry();
         this.costFetchKey = key;
         this.rollupSubagentCount = res.rollup_subagent_count ?? 0;
         this.costIsRollup = this.rollupSubagentCount > 0 && res.has_rollup_cost === true;
@@ -283,7 +281,6 @@ export class SessionUsage {
         this.breakdownCount = 0;
         if (e instanceof ApiError && e.status === 503 && e.code === "data_preparing") {
           const delayMs = Math.min(Math.max(e.retryAfterMs ?? 2000, 1000), 30_000);
-          this.clearCostRetry();
           this.costRetryTimer = setTimeout(() => {
             this.costRetryTimer = null;
             this.costRetryNonce += 1;

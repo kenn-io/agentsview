@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
@@ -285,4 +286,61 @@ CREATE INDEX IF NOT EXISTS idx_example_secondary ON example(sep);
 		}
 		assert.Positive(t, count, "%s must contain base DDL statements", name)
 	}
+}
+
+func TestPrepareServeStoreReadOnlyGuardsIncompleteUsageCounters(t *testing.T) {
+	readOnlyErr := &pgconn.PgError{Code: "42501", Message: "permission denied for schema agentsview"}
+
+	t.Run("incomplete read-only mirror returns ErrDataPreparing until writer finishes backfill", func(t *testing.T) {
+		ctx := t.Context()
+		pg, state := newSchemaProbeDB(t, map[string][]string{})
+		state.execErrors = []schemaProbeQueryError{
+			{contains: "create schema", err: readOnlyErr},
+			{contains: "insert into insights", err: readOnlyErr},
+		}
+		state.existingIndexes = map[string]bool{
+			"idx_messages_usage_counters_missing": true,
+		}
+		state.noUnfilledUsageCounters = false
+
+		store := &Store{pg: pg, ownedDB: pg}
+		store.runtimeState().serveMaintenance.retryBase = 10 * time.Millisecond
+		t.Cleanup(store.stopServeMaintenance)
+
+		require.NoError(t, prepareServeStore(ctx, store, "agentsview"))
+		_, err := store.GetDailyUsage(ctx, db.UsageFilter{})
+		require.ErrorIs(t, err, db.ErrDataPreparing)
+		_, err = store.GetActivityReport(ctx, db.AnalyticsFilter{}, activity.Query{})
+		require.ErrorIs(t, err, db.ErrDataPreparing)
+
+		store.StartBackground(ctx)
+		// Simulate the writable server completing the backfill.
+		state.mu.Lock()
+		state.noUnfilledUsageCounters = true
+		state.mu.Unlock()
+
+		require.Eventually(t, func() bool {
+			return store.checkUsageCountersReady() == nil
+		}, 5*time.Second, 10*time.Millisecond,
+			"read-only pg serve must clear ErrDataPreparing once the writer finishes backfilling usage counters")
+	})
+
+	t.Run("prepared read-only mirror serves usage immediately without guard", func(t *testing.T) {
+		ctx := t.Context()
+		pg, state := newSchemaProbeDB(t, map[string][]string{})
+		state.execErrors = []schemaProbeQueryError{
+			{contains: "create schema", err: readOnlyErr},
+			{contains: "insert into insights", err: readOnlyErr},
+		}
+		state.existingIndexes = map[string]bool{
+			"idx_messages_usage_counters_missing": true,
+		}
+		state.noUnfilledUsageCounters = true
+
+		store := &Store{pg: pg, ownedDB: pg}
+		t.Cleanup(store.stopServeMaintenance)
+
+		require.NoError(t, prepareServeStore(ctx, store, "agentsview"))
+		require.NoError(t, store.checkUsageCountersReady())
+	})
 }

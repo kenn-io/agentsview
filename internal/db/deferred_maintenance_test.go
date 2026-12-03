@@ -665,11 +665,12 @@ func TestDeferredConversationUsageKeyRestoreThenTokenUpdatePublishesRevision(t *
 	require.True(t, usageKeyAfterRestore.Valid && usageKeyAfterRestore.String != "",
 		"restoring a trashed legacy row must initialize a non-empty usage_key")
 
-	// A no-op message update with identical token_usage must leave usage_revision
-	// at 0 (would publish > 0 if restore had left usage_key NULL).
+	// A no-op message update touching token_usage without changing its value
+	// fires conversation_usage_message_update and must leave usage_revision at
+	// 0 (would publish > 0 if restore had left usage_key NULL).
 	require.NoError(t, daemonDB.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
-			`UPDATE messages SET content = 'trashed' WHERE session_id = 'conv-restore-1'`,
+			`UPDATE messages SET token_usage = token_usage WHERE session_id = 'conv-restore-1'`,
 		)
 		return err
 	}))
