@@ -911,11 +911,7 @@ func (p vanishedSourceProvider) Fingerprint(ctx context.Context, source parser.S
 
 func (p vanishedSourceProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
 	if p.stage == "companion" && req.Source.DisplayPath == p.path {
-		companion := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(p.path))), "parent-b", "subagents", filepath.Base(p.path))
-		if err := os.Remove(companion); err != nil {
-			return parser.ParseOutcome{}, err
-		}
-		return parser.ParseOutcome{}, &os.PathError{Op: "open", Path: companion, Err: os.ErrNotExist}
+		return parser.ParseOutcome{}, &os.PathError{Op: "open", Path: filepath.Join(filepath.Dir(p.path), "missing-companion"), Err: os.ErrNotExist}
 	}
 	return p.claudeSyncProvider.Parse(ctx, req)
 }
@@ -927,6 +923,7 @@ func TestReconcileVanishedSource(t *testing.T) {
 		duplicate, freebuff bool
 	}{
 		{name: "startup/sole", entry: "startup"},
+		{name: "watch/sole", entry: "watch"},
 		{name: "sync/duplicate", entry: "sync", duplicate: true},
 		{name: "resync/sole", entry: "resync"},
 		{name: "resync/freebuff", entry: "resync", freebuff: true},
@@ -989,6 +986,10 @@ func TestReconcileVanishedSource(t *testing.T) {
 			switch tc.entry {
 			case "startup":
 				require.NoError(t, engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false))
+			case "watch":
+				stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
+				require.Error(t, err)
+				assert.Equal(t, 1, stats.Failed)
 			default:
 				var stats SyncStats
 				if tc.entry == "resync" {
@@ -1006,7 +1007,9 @@ func TestReconcileVanishedSource(t *testing.T) {
 				session, err := database.GetSessionFull(t.Context(), id)
 				require.NoError(t, err)
 				require.NotNil(t, session)
-				if tc.duplicate {
+				if tc.entry == "watch" {
+					assert.Nil(t, session.SourceMissingAt)
+				} else if tc.duplicate {
 					assert.Nil(t, session.SourceMissingAt)
 					messages, err := database.GetAllMessages(t.Context(), id)
 					require.NoError(t, err)
@@ -1026,29 +1029,38 @@ func TestReconcileVanishedSource(t *testing.T) {
 	}
 }
 
-func TestVanishedSourceWatchStillFails(t *testing.T) {
+func TestSyncAllVanishedSourceKeepsDeferredRetry(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	path := writeClaudeProjectSession(t, root, "project-a", "session")
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	const parent = "11111111-1111-4111-8111-111111111111"
+	const child = "22222222-2222-4222-8222-222222222222"
+	const other = "33333333-3333-4333-8333-333333333333"
+	fork := writeOrphanCodexFork(t, root, child, parent)
+	vanished := writeOrphanCodexFork(t, root, other, parent)
+	factory, ok := parser.ProviderFactoryByType(parser.AgentCodex)
 	require.True(t, ok)
-	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{factory, t, path, "fingerprint"}}}
-	engine := NewEngine(t.Context(), openTestDB(t), cfg)
+	var retry WatchBatch
+	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local",
+		DisableFilesystemProjectDiscovery: true,
+		ProviderFactories:                 []parser.ProviderFactory{vanishedCodexFactory{factory, t, vanished}},
+		ProviderMigrationModes:            map[parser.AgentType]parser.ProviderMigrationMode{parser.AgentCodex: parser.ProviderMigrationProviderAuthoritative},
+		OnRebuildDeferred:                 func(batch WatchBatch) { retry = batch },
+	})
 	t.Cleanup(engine.Close)
-	stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
-	require.Error(t, err)
-	assert.Equal(t, 1, stats.Failed)
-	_, err = os.Stat(path)
+	stats := engine.SyncAll(t.Context(), nil)
+	_, err := os.Stat(vanished)
 	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.True(t, stats.AuthoritativeDiscoveryComplete())
+	assert.Zero(t, stats.Failed)
+	assert.Contains(t, retry.Paths, fork)
+	assert.True(t, engine.StartupReconciled())
 }
 
 func TestVanishedCompanionStillFails(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	companion := writeClaudeProjectSession(t, root, filepath.Join("project-a", "parent-b", "subagents"), "agent-session")
 	path := writeClaudeProjectSession(t, root, filepath.Join("project-a", "parent-a", "subagents"), "agent-session")
-	require.NoError(t, os.Chtimes(companion, time.Unix(100, 0), time.Unix(100, 0)))
-	require.NoError(t, os.Chtimes(path, time.Unix(200, 0), time.Unix(200, 0)))
 	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
 	require.True(t, ok)
 	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{factory, t, path, "companion"}}}
@@ -1097,32 +1109,4 @@ func (p vanishedCodexProvider) Parse(ctx context.Context, req parser.ParseReques
 		}
 	}
 	return p.codexSyncProvider.Parse(ctx, req)
-}
-
-func TestStartupVanishedSourceKeepsDeferredForkRetry(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	const parent = "11111111-1111-4111-8111-111111111111"
-	const child = "22222222-2222-4222-8222-222222222222"
-	const other = "33333333-3333-4333-8333-333333333333"
-	fork := writeOrphanCodexFork(t, root, child, parent)
-	vanished := writeOrphanCodexFork(t, root, other, parent)
-	factory, ok := parser.ProviderFactoryByType(parser.AgentCodex)
-	require.True(t, ok)
-	var retry WatchBatch
-	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local",
-		DisableFilesystemProjectDiscovery: true,
-		ProviderFactories:                 []parser.ProviderFactory{vanishedCodexFactory{factory, t, vanished}},
-		ProviderMigrationModes:            map[parser.AgentType]parser.ProviderMigrationMode{parser.AgentCodex: parser.ProviderMigrationProviderAuthoritative},
-		OnRebuildDeferred:                 func(batch WatchBatch) { retry = batch },
-	})
-	t.Cleanup(engine.Close)
-	stats := engine.SyncAll(t.Context(), nil)
-	_, err := os.Stat(vanished)
-	require.ErrorIs(t, err, os.ErrNotExist)
-	assert.True(t, stats.AuthoritativeDiscoveryComplete())
-	assert.Zero(t, stats.Failed)
-	assert.Contains(t, retry.Paths, fork)
-	assert.True(t, engine.StartupReconciled())
 }
