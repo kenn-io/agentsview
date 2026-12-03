@@ -11,6 +11,10 @@ The latest release is
 
 **Improvements**
 
+- Activity groups model names through `[model_aliases]` like Usage does. The
+  session table and the model breakdown show the group name, so a gateway key
+  such as `m-<hex>` reads as the model it selects.
+
 - One worktree mapping rule can now group every worktree on a machine under
   its repository. A `pattern` rule such as `{repo}.*` or `{repo}/*` takes the
   project name from the folder names below the rule's prefix. Rules can also
