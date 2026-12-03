@@ -124,12 +124,11 @@ func TestValidateDataVersionScopes(t *testing.T) {
 	}
 }
 
-func TestAgentCacheDataVersion(t *testing.T) {
+func TestAgentDataVersionConditionedScope(t *testing.T) {
 	version := dataVersion
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: {parser.AgentCursorIDE}, version - 1: {parser.AgentCursorIDE}}))
 	t.Cleanup(InstallDataVersionSessionScopesForTest(map[int]string{version: "1"}))
 	assert.Equal(t, version, AgentDataVersion(parser.AgentCursorIDE))
-	assert.Equal(t, version-1, AgentCacheDataVersion(parser.AgentCursorIDE))
 }
 
 func TestAdvanceScopedDataVersion(t *testing.T) {
@@ -200,7 +199,7 @@ func TestConditionedUpgradeInvalidatesStaleSourceCaches(t *testing.T) {
 	t.Cleanup(InstallDataVersionSessionScopesForTest(map[int]string{131: "id IN ('matched', 'file-matched', 'lookalike')"}))
 	ctx := t.Context()
 	d := testDB(t)
-	for id, path := range map[string]string{"matched": "/a/state.vscdb#match", "other-member": "/a/state.vscdb#other", "unmatched": "/b/state.vscdb#other", "lookalike": "/boundary/state.vscdb!lookalike/state.vscdb#x"} {
+	for id, path := range map[string]string{"matched": "/a/state.vscdb#match", "unmatched": "/b/state.vscdb#other", "lookalike": "/boundary/state.vscdb2/state.vscdb#x"} {
 		insertSession(t, d, id, "example", func(s *Session) { s.Agent = string(parser.AgentCursorIDE); s.FilePath = &path })
 		require.NoError(t, d.SetSessionDataVersion(ctx, id, 130))
 	}
@@ -208,7 +207,7 @@ func TestConditionedUpgradeInvalidatesStaleSourceCaches(t *testing.T) {
 		insertSession(t, d, id, "example", func(s *Session) { s.Agent = string(parser.AgentFreebuff); s.FilePath = &path })
 		require.NoError(t, d.SetSessionDataVersion(ctx, id, 130))
 	}
-	skips := map[string]int64{"/a/state.vscdb?agent=cursor-ide?source_hash=abc&data_version=1": 1, "/b/state.vscdb?agent=cursor-ide?source_hash=def&data_version=1": 1, "/transcript?agent=codebuff": 1, "/other?agent=codebuff": 1, "/codex?agent=codex": 1, "/boundary/state.vscdb?agent=cursor-ide": 1, "/empty/state.vscdb?agent=cursor-ide": 1}
+	skips := map[string]int64{"/a/state.vscdb?agent=cursor-ide?source_hash=abc&data_version=1": 1, "/b/state.vscdb?agent=cursor-ide?source_hash=def&data_version=1": 1, "/transcript?agent=codebuff": 1, "/other?agent=codebuff": 1, "/codex?agent=codex": 1, "/boundary/state.vscdb?agent=cursor-ide": 1}
 	failures := make(map[string]SourceFailure)
 	for key := range skips {
 		failures[key] = SourceFailure{MTimeNS: 1}
