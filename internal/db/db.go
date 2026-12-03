@@ -5655,12 +5655,8 @@ func openAndInit(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	writer, err := sql.Open(sqliteArchiveDriverName, makeDSN(path, false))
-	if err != nil {
-		return nil, fmt.Errorf("opening writer: %w", err)
-	}
-	writer.SetMaxOpenConns(1)
-	if err := configureWALContext(ctx, writer); err != nil {
+	writer := openArchiveWriter(path)
+	if err := writer.PingContext(ctx); err != nil {
 		writer.Close()
 		return nil, fmt.Errorf("configuring wal: %w", err)
 	}
@@ -5686,6 +5682,7 @@ func openAndInit(
 			"generating cursor secret: %w", err,
 		)
 	}
+	var err error
 	if schemaRepairNeeded {
 		progress.report("Repairing database schema")
 		if err := ctx.Err(); err != nil {
@@ -5725,23 +5722,6 @@ func openAndInit(
 		db.startWALCheckpointLoop()
 	}
 	return db, nil
-}
-
-func configureWAL(conn *sql.DB) error {
-	return configureWALContext(context.Background(), conn)
-}
-
-func configureWALContext(ctx context.Context, conn *sql.DB) error {
-	var limit int64
-	if err := conn.QueryRowContext(ctx,
-		fmt.Sprintf(
-			"PRAGMA journal_size_limit = %d",
-			walJournalSizeLimitBytes,
-		),
-	).Scan(&limit); err != nil {
-		return fmt.Errorf("setting journal_size_limit: %w", err)
-	}
-	return nil
 }
 
 // CheckpointWALTruncate runs a best-effort truncate checkpoint on the writer
@@ -6606,17 +6586,7 @@ func (db *DB) reopenLocked() error {
 // barrier kept up so no write can land before the replacement commits; every
 // other caller clears the barrier.
 func (db *DB) reopenLockedWithBarrier(keepWriterBarrier bool) error {
-	writer, err := sql.Open(
-		sqliteArchiveDriverName, makeDSN(db.path, false),
-	)
-	if err != nil {
-		return fmt.Errorf("reopening writer: %w", err)
-	}
-	writer.SetMaxOpenConns(1)
-	if err := configureWAL(writer); err != nil {
-		writer.Close()
-		return fmt.Errorf("configuring reopened wal: %w", err)
-	}
+	writer := openArchiveWriter(db.path)
 	if err := installCJKFTSTriggers(writer, db.searchIndexRepairPending.Load()); err != nil {
 		writer.Close()
 		return fmt.Errorf("configuring reopened writer: %w", err)
@@ -6739,7 +6709,7 @@ func (db *DB) retainUndrainedPools(pools []*sql.DB) {
 
 // ReopenWriter reopens the writer pool after a worker maintenance pass. It
 // re-runs the writer-open half of Reopen (writable DSN, single connection,
-// configureWAL) and restarts the WAL checkpoint loop. The reader pool is left
+// connection setup) and restarts the WAL checkpoint loop. The reader pool is left
 // untouched.
 func (db *DB) ReopenWriter() error {
 	if db.readOnly {
@@ -6748,15 +6718,7 @@ func (db *DB) ReopenWriter() error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 
-	writer, err := sql.Open(sqliteArchiveDriverName, makeDSN(db.path, false))
-	if err != nil {
-		return fmt.Errorf("reopening writer: %w", err)
-	}
-	writer.SetMaxOpenConns(1)
-	if err := configureWAL(writer); err != nil {
-		writer.Close()
-		return fmt.Errorf("configuring reopened wal: %w", err)
-	}
+	writer := openArchiveWriter(db.path)
 	if err := installCJKFTSTriggers(writer, db.searchIndexRepairPending.Load()); err != nil {
 		writer.Close()
 		return fmt.Errorf("configuring reopened writer: %w", err)

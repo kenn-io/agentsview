@@ -4911,12 +4911,51 @@ func TestOpenRejectsArchiveWhoseFTSModuleIsUnavailable(t *testing.T) {
 }
 
 func TestOpenConfiguresWALJournalSizeLimit(t *testing.T) {
-	d := testDB(t)
+	d, err := Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
 
 	var got int64
-	err := d.getWriter().QueryRow(t.Context(), "PRAGMA journal_size_limit").Scan(&got)
+	err = d.getWriter().QueryRow(t.Context(), "PRAGMA journal_size_limit").Scan(&got)
 	requireNoError(t, err, "PRAGMA journal_size_limit")
 	assert.Equal(t, int64(walJournalSizeLimitBytes), got)
+}
+
+func TestCanceledWriterShrinksReusedWAL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	d, err := Open(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+
+	w := d.getWriter()
+	_, err = w.Exec(t.Context(), "PRAGMA wal_autocheckpoint=0")
+	require.NoError(t, err)
+	_, err = w.Exec(t.Context(), "CREATE TABLE wal_size_test (data BLOB)")
+	require.NoError(t, err)
+	_, err = w.Exec(t.Context(), "INSERT INTO wal_size_test VALUES (zeroblob(?))", 403*1024*1024)
+	require.NoError(t, err)
+	info, err := os.Stat(path + "-wal")
+	require.NoError(t, err)
+	require.Greater(t, info.Size(), int64(walJournalSizeLimitBytes))
+
+	_, err = w.Exec(t.Context(), "PRAGMA wal_checkpoint(PASSIVE)")
+	require.NoError(t, err)
+	cancelWriterTransaction(t, d)
+	_, err = w.Exec(t.Context(), "INSERT INTO wal_size_test VALUES (x'01')")
+	require.NoError(t, err)
+	info, err = os.Stat(path + "-wal")
+	require.NoError(t, err)
+	assert.LessOrEqual(t, info.Size(), int64(walJournalSizeLimitBytes))
+}
+
+func cancelWriterTransaction(t *testing.T, d *DB) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	tx, err := d.getWriter().BeginTx(ctx, nil)
+	require.NoError(t, err)
+	_, err = tx.ExecContext(ctx, "CREATE TEMP TABLE canceled_write_test (value INTEGER)")
+	require.NoError(t, err)
+	cancel()
 }
 
 func TestCheckpointWALTruncate(t *testing.T) {

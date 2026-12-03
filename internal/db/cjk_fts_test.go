@@ -88,7 +88,9 @@ func TestCJKFTSChineseSearch(t *testing.T) {
 	if !simpleFTSRuntimeConfig.available() {
 		t.Skip("simple FTS5 runtime is not installed for this test process")
 	}
-	d := testDB(t)
+	d, err := Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
 	seedSearchSession(t, d, "chinese", "proj", [][2]string{
 		{"user", "请验证这段长句中的中文搜索功能，并检查 SQLite 集成。"},
 		{"assistant", "发现一个错误，随后修复。"},
@@ -111,7 +113,7 @@ func TestCJKFTSChineseSearch(t *testing.T) {
 
 	var pinyinMatch string
 	simpleFTSJiebaMu.Lock()
-	err := d.getReader().QueryRow(t.Context(),
+	err = d.getReader().QueryRow(t.Context(),
 		"SELECT jieba_query(?, 0)", "zhong",
 	).Scan(&pinyinMatch)
 	simpleFTSJiebaMu.Unlock()
@@ -218,6 +220,20 @@ func TestCJKFTSChineseSearch(t *testing.T) {
 		cjkFTSFingerprintStatsKey,
 	).Scan(&storedFingerprint))
 	assert.Equal(t, simpleFTSRuntimeConfig.fingerprint, storedFingerprint)
+
+	seedSearchSession(t, d, "before", "proj", [][2]string{{"user", "数据库迁移"}})
+	cancelWriterTransaction(t, d)
+	seedSearchSession(t, d, "after", "proj", [][2]string{{"user", "数据库迁移"}})
+	require.True(t, d.HasCJKFTS(t.Context()))
+	page, err := d.SearchContent(t.Context(), ContentSearchFilter{
+		Pattern: "迁移", Mode: "fts", Sources: []string{"messages"}, Limit: 20,
+	})
+	require.NoError(t, err)
+	var ids []string
+	for _, match := range page.Matches {
+		ids = append(ids, match.SessionID)
+	}
+	assert.ElementsMatch(t, []string{"before", "after"}, ids)
 
 	// Simulate a pre-fix partial build: the table exists without the atomic
 	// completion fingerprint. Reopen must replace and backfill it.
