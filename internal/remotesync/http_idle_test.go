@@ -28,10 +28,10 @@ func idleTestGet(ctx context.Context, client *http.Client, url string) (*http.Re
 }
 
 func TestHTTPSourceIdleTimeout(t *testing.T) {
-	newHTTP2Server := func(t *testing.T, handler http.Handler) (*httptest.Server, *http.Client) {
+	newTLSServer := func(t *testing.T, handler http.Handler, http2 bool) (*httptest.Server, *http.Client) {
 		t.Helper()
 		server := httptest.NewUnstartedServer(handler)
-		server.EnableHTTP2 = true
+		server.EnableHTTP2 = http2
 		server.StartTLS()
 		t.Cleanup(server.Close)
 		client := newHTTPClient(testHTTPIdle)
@@ -55,7 +55,10 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		t.Cleanup(server.Close)
 		defer close(done)
 		source := HTTPSource{URL: server.URL, Client: newHTTPClient(testHTTPIdle)}
-		_, err := source.Targets(t.Context())
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		_, err := source.Targets(ctx)
+		require.NoError(t, ctx.Err())
 		var netErr net.Error
 		require.ErrorAs(t, err, &netErr)
 		assert.True(t, netErr.Timeout())
@@ -70,10 +73,11 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		defer conn.Close()
 		idleConn, ok := conn.(*idleConn)
 		require.True(t, ok)
-		assert.Equal(t, httpIdleTimeout, idleConn.idle)
+		assert.Equal(t, 3*time.Minute, idleConn.idle)
+		assert.Same(t, defaultHTTPClient, (HTTPSource{}).client())
 	})
 	t.Run("progress", func(t *testing.T) {
-		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server, client := newTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			conn, rw, err := w.(http.Hijacker).Hijack()
 			if !assert.NoError(t, err) {
 				return
@@ -88,11 +92,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 				}
 				time.Sleep(testHTTPIdle / 4) //nolint:kennlint // sleeptest: space response bytes to test progress before the idle deadline
 			}
-		}))
-		server.StartTLS()
-		t.Cleanup(server.Close)
-		client := newHTTPClient(testHTTPIdle)
-		client.Transport.(idleTransport).transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // httptest certificate
+		}), false)
 		resp, err := idleTestGet(t.Context(), client, server.URL)
 		require.NoError(t, err)
 		defer resp.Body.Close()
@@ -133,7 +133,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 
 	t.Run("HTTP/2 concurrent progress", func(t *testing.T) {
 		started := make(chan struct{})
-		server, client := newHTTP2Server(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server, client := newTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/silent" {
 				close(started)
 				<-r.Context().Done()
@@ -150,7 +150,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 				case <-time.After(testHTTPIdle / 4): //nolint:kennlint // deadlinetest: keep the busy stream active during the silent timeout
 				}
 			}
-		}))
+		}), true)
 		result := make(chan error, 1)
 		go func() {
 			resp, err := idleTestGet(t.Context(), client, server.URL+"/silent")
@@ -192,7 +192,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 				close(resume)
 			}
 		}()
-		server, client := newHTTP2Server(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server, client := newTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte("a"))
 			w.(http.Flusher).Flush()
 			<-resume
@@ -200,8 +200,10 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 			w.(http.Flusher).Flush()
 			close(frameSent)
 			<-r.Context().Done()
-		}))
-		resp, err := idleTestGet(t.Context(), client, server.URL)
+		}), true)
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		resp, err := idleTestGet(ctx, client, server.URL)
 		require.NoError(t, err)
 		defer resp.Body.Close()
 		require.Equal(t, 2, resp.ProtoMajor)
@@ -217,6 +219,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "ab", string(first)+string(second))
 		_, err = io.ReadAll(resp.Body)
+		require.NoError(t, ctx.Err())
 		var netErr net.Error
 		require.ErrorAs(t, err, &netErr)
 		require.True(t, netErr.Timeout())
@@ -231,7 +234,10 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		}))
 		t.Cleanup(server.Close)
 		source := HTTPSource{URL: server.URL, Client: newHTTPClient(testHTTPIdle)}
-		_, err := source.Archive(t.Context(), ArchiveRequest{})
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		_, err := source.Archive(ctx, ArchiveRequest{})
+		require.NoError(t, ctx.Err())
 		var statusErr *StatusError
 		require.ErrorAs(t, err, &statusErr)
 		assert.Equal(t, http.StatusUnauthorized, statusErr.Code)
@@ -242,20 +248,26 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		defer srv.Close()
 		idle := 100 * time.Millisecond
 		client := newHTTPClient(idle)
+		dial := client.Transport.(idleTransport).transport.DialContext
 		client.Transport.(idleTransport).transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+			c, err := dial(ctx, network, addr)
 			if err != nil {
 				return nil, err
 			}
-			return &idleConn{Conn: slowUploadConn{c}, idle: idle}, nil
+			conn := c.(*idleConn)
+			conn.Conn = slowUploadConn{conn.Conn}
+			return conn, nil
 		}
-		files := make([]string, 30000)
+		files := make([]string, 10000)
 		for i := range files {
 			files[i] = fmt.Sprintf("/session/%05d/", i) + strings.Repeat("a", 95)
 		}
 		source := HTTPSource{URL: srv.URL, Client: client}
 		start := time.Now()
-		_, err := source.Archive(t.Context(), ArchiveRequest{DeltaFiles: files})
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		_, err := source.Archive(ctx, ArchiveRequest{DeltaFiles: files})
+		require.NoError(t, ctx.Err())
 		elapsed := time.Since(start)
 		var netErr net.Error
 		require.ErrorAs(t, err, &netErr)
