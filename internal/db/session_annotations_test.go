@@ -1,15 +1,41 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestSetSessionExternalParentCanceledWhileWaitingForWriter(t *testing.T) {
+	d := testDB(t)
+	d.mu.Lock()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		_, err := d.SetSessionExternalParent(ctx, "child", "parent")
+		done <- err
+	}()
+	cancel()
+	returned := false
+	select {
+	case err := <-done:
+		returned = true
+		assert.ErrorIs(t, err, context.Canceled)
+	case <-time.After(time.Second):
+		t.Error("parent write did not stop after cancellation")
+	}
+	d.mu.Unlock()
+	if !returned {
+		<-done
+	}
+}
 
 func TestSessionPRLinksRoundTripAndFilter(t *testing.T) {
 	d := testDB(t)

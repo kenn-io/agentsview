@@ -91,7 +91,9 @@ func (db *DB) SetSessionExternalParent(
 			"%w: a session cannot be its own parent", ErrSessionExternalParentInvalid)
 	}
 
-	db.mu.Lock()
+	if err := db.lockWriterCtx(ctx); err != nil {
+		return SessionExternalParent{}, err
+	}
 	defer db.mu.Unlock()
 	tx, err := db.getWriter().BeginTx(ctx, nil)
 	if err != nil {
