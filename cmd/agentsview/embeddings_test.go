@@ -2023,6 +2023,92 @@ func TestEmbeddingsSwitchStartsStoppedDaemon(t *testing.T) {
 	assert.Equal(t, []string{"messages", "recall"}, stores)
 }
 
+func TestEmbeddingsSwitchWaitsForDeferredStartupAfterRestart(t *testing.T) {
+	t.Run("retries build after deferred startup completes", func(t *testing.T) {
+		setTestHome(t, t.TempDir())
+		dataDir := testDataDir(t)
+		writeTestConfig(t, dataDir, "[vector]\nenabled = false\n[vector.embed]\nrecall = true\n")
+		endpoint := newEmbeddingsStubServer(t, 3).URL + "/v1"
+
+		origPoll := embeddingsPollInterval
+		embeddingsPollInterval = time.Millisecond
+		t.Cleanup(func() { embeddingsPollInterval = origPoll })
+
+		var statusCalls atomic.Int32
+		var ready atomic.Bool
+		var mu sync.Mutex
+		var stores []string
+		oldRestart := restartEmbeddingsDaemon
+		restartEmbeddingsDaemon = func(context.Context, io.Writer) error {
+			startEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
+				"GET /api/v1/embeddings/status": func(w http.ResponseWriter, _ *http.Request) {
+					n := statusCalls.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					if n == 1 {
+						_, _ = io.WriteString(w, `{"running":false,"setup":{"enabled":true,"busy":true}}`)
+						return
+					}
+					ready.Store(true)
+					_, _ = io.WriteString(w, `{"running":false,"setup":{"enabled":true,"busy":false}}`)
+				},
+				"POST /api/v1/embeddings/build": func(w http.ResponseWriter, r *http.Request) {
+					if !ready.Load() {
+						http.Error(w, "search by meaning is still starting; try again in a few seconds", http.StatusNotImplemented)
+						return
+					}
+					var req vector.BuildRequest
+					if !assert.NoError(t, json.UnmarshalRead(r.Body, &req)) {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					mu.Lock()
+					stores = append(stores, req.Store)
+					mu.Unlock()
+					w.WriteHeader(http.StatusAccepted)
+				},
+			})
+			return nil
+		}
+		t.Cleanup(func() { restartEmbeddingsDaemon = oldRestart })
+
+		var out bytes.Buffer
+		require.NoError(t, runEmbeddingsSwitch(t.Context(), &out, endpoint, "new-model", 3, "", "", false))
+		assert.Equal(t, []string{"messages", "recall"}, stores)
+		assert.GreaterOrEqual(t, statusCalls.Load(), int32(2))
+		assert.Contains(t, out.String(), "Waiting for the current embedding build or setup to finish")
+	})
+
+	t.Run("surfaces deferred startup failure instead of 501", func(t *testing.T) {
+		setTestHome(t, t.TempDir())
+		dataDir := testDataDir(t)
+		writeTestConfig(t, dataDir, "[vector]\nenabled = false\n")
+		endpoint := newEmbeddingsStubServer(t, 3).URL + "/v1"
+
+		origPoll := embeddingsPollInterval
+		embeddingsPollInterval = time.Millisecond
+		t.Cleanup(func() { embeddingsPollInterval = origPoll })
+
+		oldRestart := restartEmbeddingsDaemon
+		restartEmbeddingsDaemon = func(context.Context, io.Writer) error {
+			startEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
+				"GET /api/v1/embeddings/status": func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, `{"running":false,"setup":{"enabled":true,"busy":false,"error":"vector index failed to open"}}`)
+				},
+				"POST /api/v1/embeddings/build": func(w http.ResponseWriter, _ *http.Request) {
+					http.Error(w, "search by meaning could not start", http.StatusNotImplemented)
+				},
+			})
+			return nil
+		}
+		t.Cleanup(func() { restartEmbeddingsDaemon = oldRestart })
+
+		err := runEmbeddingsSwitch(t.Context(), io.Discard, endpoint, "new-model", 3, "", "", false)
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "vector index failed to open")
+	})
+}
+
 func TestEmbeddingsSwitchRelativeKey(t *testing.T) {
 	home := testutil.PrivateTempDir(t)
 	require.NoError(t, os.Chmod(home, 0o700))

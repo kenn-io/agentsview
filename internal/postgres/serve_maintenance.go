@@ -85,32 +85,8 @@ func splitSQLStatementsPG(ddl string) []string {
 			}
 		case ddl[i] == '/' && i+1 < len(ddl) && ddl[i+1] == '*':
 			i = skipPGBlockComment(ddl, i)
-		case ddl[i] == '\'':
-			i++
-			for i < len(ddl) {
-				if ddl[i] == '\'' {
-					i++
-					if i < len(ddl) && ddl[i] == '\'' {
-						i++
-						continue
-					}
-					break
-				}
-				i++
-			}
-		case ddl[i] == '"':
-			i++
-			for i < len(ddl) {
-				if ddl[i] == '"' {
-					i++
-					if i < len(ddl) && ddl[i] == '"' {
-						i++
-						continue
-					}
-					break
-				}
-				i++
-			}
+		case ddl[i] == '\'' || ddl[i] == '"':
+			i = skipPGQuoted(ddl, i, ddl[i])
 		case ddl[i] == '$':
 			if tag, ok := parsePGDollarTag(ddl, i); ok {
 				i += len(tag)
@@ -134,6 +110,22 @@ func splitSQLStatementsPG(ddl string) []string {
 		stmts = append(stmts, ddl[start:])
 	}
 	return stmts
+}
+
+func skipPGQuoted(s string, start int, quote byte) int {
+	i := start + 1
+	for i < len(s) {
+		if s[i] == quote {
+			i++
+			if i < len(s) && s[i] == quote {
+				i++
+				continue
+			}
+			break
+		}
+		i++
+	}
+	return i
 }
 
 func skipPGBlockComment(s string, start int) int {
@@ -693,10 +685,15 @@ func (s *Store) StartBackground(ctx context.Context) {
 				return
 			}
 			if IsReadOnlyError(err) {
-				fmt.Fprintf(os.Stderr, "warning: PostgreSQL background maintenance stopped (%v); run `agentsview pg push` with a writable role and restart agentsview to finish schema maintenance\n", err)
+				fmt.Fprintf(os.Stderr, "warning: PostgreSQL background maintenance stopped (%v); run `agentsview pg push` with a writable role, then restart agentsview to finish schema maintenance\n", err)
 				return
 			}
 			if errors.Is(err, errServeIndexLockBusy) {
+				if state.usageCountersPending.Load() {
+					if pending, probeErr := pgUsageCountersBackfillPending(bgCtx, pool, schema, false); probeErr == nil && !pending {
+						state.usageCountersPending.Store(false)
+					}
+				}
 				log.Printf("pg serve: background schema maintenance waiting for index lock (retrying in %s)", backoff)
 			} else {
 				log.Printf("pg serve: background schema maintenance failed (retrying in %s): %v", backoff, err)

@@ -121,7 +121,7 @@ func (s *Store) StartBackground(ctx context.Context) {
 					return
 				}
 				if IsPermissionError(err) {
-					fmt.Fprintf(os.Stderr, "warning: ClickHouse background maintenance stopped (%v); run `agentsview replica clickhouse push` with a writable role and restart agentsview to finish schema maintenance\n", err)
+					fmt.Fprintf(os.Stderr, "warning: ClickHouse background maintenance stopped (%v); run `agentsview replica clickhouse push` with a writable role, then restart agentsview to finish schema maintenance\n", err)
 					break
 				}
 				log.Printf("clickhouse serve: background schema maintenance failed (retrying in %s): %v", backoff, err)

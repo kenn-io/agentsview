@@ -34,25 +34,26 @@ type schemaProbeQueryError struct {
 }
 
 type schemaProbeState struct {
-	mu                     sync.Mutex
-	informationQueries     int
-	execs                  []string
-	queries                []string
-	execArgs               [][]driver.NamedValue
-	alterTableExecs        []string
-	currentSchema          string
-	serverVersion          string
-	existingColumnNames    map[string][]string
-	existingTables         map[string]bool
-	existingIndexes        map[string]bool
-	invalidIndexes         map[string]bool
-	advisoryLockBusy       bool
-	syncMetadataKeys       map[string]bool
-	hasLegacySourceMissing bool
-	maxDataVersion         int
-	maxDataVersionErr      error
-	execErrors             []schemaProbeQueryError
-	queryErrors            []schemaProbeQueryError
+	mu                      sync.Mutex
+	informationQueries      int
+	execs                   []string
+	queries                 []string
+	execArgs                [][]driver.NamedValue
+	alterTableExecs         []string
+	currentSchema           string
+	serverVersion           string
+	existingColumnNames     map[string][]string
+	existingTables          map[string]bool
+	existingIndexes         map[string]bool
+	invalidIndexes          map[string]bool
+	advisoryLockBusy        bool
+	syncMetadataKeys        map[string]bool
+	hasLegacySourceMissing  bool
+	maxDataVersion          int
+	maxDataVersionErr       error
+	execErrors              []schemaProbeQueryError
+	queryErrors             []schemaProbeQueryError
+	noUnfilledUsageCounters bool
 }
 
 var (
@@ -304,6 +305,11 @@ func (c *schemaProbeConn) QueryContext(
 		return &schemaProbeRows{
 			columns: []string{"exists"},
 			values:  [][]driver.Value{{done}},
+		}, nil
+	case strings.Contains(normalized, "select exists") && strings.Contains(normalized, "usage_output_tokens is null"):
+		return &schemaProbeRows{
+			columns: []string{"exists"},
+			values:  [][]driver.Value{{!c.state.noUnfilledUsageCounters}},
 		}, nil
 	case strings.Contains(normalized, "select exists"):
 		return &schemaProbeRows{

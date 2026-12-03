@@ -3,6 +3,7 @@ package postgres
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -209,6 +210,26 @@ func TestPGStoreGuardsUsageAndActivityWhileCountersPending(t *testing.T) {
 	require.ErrorIs(t, err, db.ErrDataPreparing)
 	_, err = store.BuildActivityReportArtifacts(ctx, db.AnalyticsFilter{}, activity.Query{}, nil)
 	require.ErrorIs(t, err, db.ErrDataPreparing)
+}
+
+func TestPGStoreStartBackgroundUnlocksUsageCountersWhileLockBusy(t *testing.T) {
+	pg, state := newSchemaProbeDB(t, map[string][]string{})
+	state.advisoryLockBusy = true
+	state.existingIndexes = map[string]bool{
+		"idx_messages_usage_counters_missing": true,
+	}
+	state.noUnfilledUsageCounters = true
+
+	store := &Store{pg: pg, ownedDB: pg}
+	store.scheduleServeMaintenance("agentsview", serveBaseSchemaResult{usageCountersPending: true})
+	t.Cleanup(store.stopServeMaintenance)
+
+	require.ErrorIs(t, store.checkUsageCountersReady(), db.ErrDataPreparing)
+	store.StartBackground(t.Context())
+	require.Eventually(t, func() bool {
+		return store.checkUsageCountersReady() == nil
+	}, 5*time.Second, 10*time.Millisecond,
+		"re-probing unfilled counters during advisory-lock contention must unlock usage views once another server finishes backfilling")
 }
 
 func TestSplitServeDDLPreservesCommentsAndLiterals(t *testing.T) {

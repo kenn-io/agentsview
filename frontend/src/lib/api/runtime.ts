@@ -59,6 +59,7 @@ export class ApiError extends Error {
     public readonly status: number,
     message: string,
     public readonly code?: string,
+    public readonly retryAfterMs?: number,
   ) {
     super(message);
     this.name = "ApiError";
@@ -136,6 +137,22 @@ export type ApiRequestOptions = RequestInit & {
   baseUrl?: string;
 };
 
+function parseRetryAfterMs(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    if (Number.isFinite(seconds)) {
+      return Math.max(0, seconds * 1000);
+    }
+  }
+  const timestamp = Date.parse(trimmed);
+  if (!Number.isNaN(timestamp)) {
+    return Math.max(0, timestamp - Date.now());
+  }
+  return undefined;
+}
+
 export async function orvalRequest<T extends Response = Response>(
   url: string,
   options: ApiRequestOptions = {},
@@ -160,6 +177,7 @@ export async function orvalRequest<T extends Response = Response>(
     response.status,
     body.trim() ? generatedErrorMessage(error) : `API ${response.status}`,
     generatedErrorCode(error),
+    parseRetryAfterMs(response.headers.get("Retry-After")),
   );
 }
 

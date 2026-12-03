@@ -394,31 +394,36 @@ func setupRequestError(err error) error {
 	return err
 }
 
-func (v *liveVectorServing) waitStartupBeforeOp(ctx context.Context, onWait func()) error {
+func (v *liveVectorServing) waitStartupBeforeOp(ctx context.Context, onWait func()) (bool, error) {
 	v.mu.Lock()
 	pending := v.startupPending
 	started := v.startupStarted
 	done := v.startupDone
 	v.mu.Unlock()
 	if !pending {
-		return nil
+		return false, nil
 	}
 	if !started || done == nil {
-		return vector.ErrBuildRunning
+		return false, vector.ErrBuildRunning
 	}
 	if onWait != nil {
 		onWait()
 	}
 	select {
 	case <-done:
-		return nil
+		return true, nil
 	case <-ctx.Done():
-		return ctx.Err()
+		return false, ctx.Err()
 	}
 }
 
 func (v *liveVectorServing) Setup(approvedBytes int64) error {
-	if err := v.waitStartupBeforeOp(v.ctx, nil); err != nil {
+	return v.setupWithWait(approvedBytes, nil)
+}
+
+func (v *liveVectorServing) setupWithWait(approvedBytes int64, onWait func()) error {
+	waitedForStartup, err := v.waitStartupBeforeOp(v.ctx, onWait)
+	if err != nil {
 		return err
 	}
 	status, err := v.SetupStatus(v.ctx)
@@ -429,6 +434,9 @@ func (v *liveVectorServing) Setup(approvedBytes int64) error {
 	defer v.mu.Unlock()
 	if v.startupPending || v.setup.Busy || v.paused {
 		return vector.ErrBuildRunning
+	}
+	if waitedForStartup && status.Action != "turn-on" && v.serving.manager != nil && v.cfg.Vector.Enabled {
+		return nil
 	}
 	embeddings := v.cfg.Vector.Embeddings
 	if v.serving.manager == nil {
@@ -477,27 +485,17 @@ func (v *liveVectorServing) Setup(approvedBytes int64) error {
 // PauseBuilds blocks new setup and builds while a server switch is in progress.
 func (v *liveVectorServing) PauseBuilds(ctx context.Context, onWait func()) (func(), <-chan struct{}, error) {
 	for {
+		if _, err := v.waitStartupBeforeOp(ctx, onWait); err != nil {
+			return nil, nil, err
+		}
 		v.mu.Lock()
 		if v.paused {
 			v.mu.Unlock()
 			return nil, nil, vector.ErrBuildRunning
 		}
 		if v.startupPending {
-			if !v.startupStarted || v.startupDone == nil {
-				v.mu.Unlock()
-				return nil, nil, vector.ErrBuildRunning
-			}
-			startupDone := v.startupDone
 			v.mu.Unlock()
-			if onWait != nil {
-				onWait()
-			}
-			select {
-			case <-startupDone:
-				continue
-			case <-ctx.Done():
-				return nil, nil, ctx.Err()
-			}
+			continue
 		}
 		if !v.setup.Busy {
 			v.paused = true

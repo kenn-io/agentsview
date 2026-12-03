@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"encoding/json/jsontext"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -618,7 +619,7 @@ func TestDeferredConversationUsageKeyRestoreThenTokenUpdatePublishesRevision(t *
 		Agent:   "claude",
 	}))
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "conv-restore-1", []Message{
-		{SessionID: "conv-restore-1", Ordinal: 0, Role: "assistant", Content: "trashed"},
+		{SessionID: "conv-restore-1", Ordinal: 0, Role: "assistant", Content: "trashed", TokenUsage: jsontext.Value(`{"input_tokens":10}`)},
 	}))
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx,
@@ -637,14 +638,8 @@ func TestDeferredConversationUsageKeyRestoreThenTokenUpdatePublishesRevision(t *
 		); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO archive_metadata(key, value) VALUES ('conversation_publication_revision', '10')
-			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-		); err != nil {
-			return err
-		}
 		_, err := tx.ExecContext(ctx,
-			`INSERT INTO archive_metadata(key, value) VALUES (?, '10')
+			`INSERT INTO archive_metadata(key, value) VALUES (?, '1')
 			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 			conversationUsageKeyBackfillPendingKey,
 		)
@@ -656,19 +651,35 @@ func TestDeferredConversationUsageKeyRestoreThenTokenUpdatePublishesRevision(t *
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, daemonDB.Close()) })
 
-	// Restoring the trashed session advances conversation_messages.revision past
-	// the migration cutoff (10). Its usage_key must initialize on restore so a
-	// subsequent token-only update still publishes a usage_revision.
+	// Restoring a trashed legacy row while deferred usage_key backfill is still
+	// pending must initialize usage_key on restore so subsequent no-op resyncs do
+	// not publish a spurious usage_revision, while token-only edits still do.
 	require.NoError(t, daemonDB.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE sessions SET deleted_at = NULL WHERE id = 'conv-restore-1'`)
 		return err
 	}))
-	var revAfterRestore int64
+	var usageKeyAfterRestore sql.NullString
 	require.NoError(t, daemonDB.getReader().QueryRowContext(ctx,
-		`SELECT revision FROM conversation_messages WHERE session_id = 'conv-restore-1' AND message_id = 'm0'`,
-	).Scan(&revAfterRestore))
-	assert.Greater(t, revAfterRestore, int64(10), "restoring trash must advance revision past the cutoff")
+		`SELECT usage_key FROM conversation_messages WHERE session_id = 'conv-restore-1' AND message_id = 'm0'`,
+	).Scan(&usageKeyAfterRestore))
+	require.True(t, usageKeyAfterRestore.Valid && usageKeyAfterRestore.String != "",
+		"restoring a trashed legacy row must initialize a non-empty usage_key")
 
+	// A no-op message update with identical token_usage must leave usage_revision
+	// at 0 (would publish > 0 if restore had left usage_key NULL).
+	require.NoError(t, daemonDB.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx,
+			`UPDATE messages SET content = 'trashed' WHERE session_id = 'conv-restore-1'`,
+		)
+		return err
+	}))
+	var noopUsageRev int64
+	require.NoError(t, daemonDB.getReader().QueryRowContext(ctx,
+		`SELECT usage_revision FROM conversation_messages WHERE session_id = 'conv-restore-1' AND message_id = 'm0'`,
+	).Scan(&noopUsageRev))
+	assert.Zero(t, noopUsageRev, "no-op message update after restore must not publish a usage_revision")
+
+	// A real token-only update must publish a new usage_revision.
 	require.NoError(t, daemonDB.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
 			`UPDATE messages SET token_usage = '{"input_tokens":99}' WHERE session_id = 'conv-restore-1'`,

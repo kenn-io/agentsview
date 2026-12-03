@@ -835,7 +835,7 @@ func sessionUsageQueryError(err error) error {
 			Status: http.StatusServiceUnavailable,
 			Body: sessionUsageErrorBody{
 				Code:    "data_preparing",
-				Message: err.Error(),
+				Message: "Usage data is still being prepared. Retry shortly.",
 			},
 		}, headers)
 	}

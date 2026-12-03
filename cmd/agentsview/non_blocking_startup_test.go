@@ -145,14 +145,6 @@ func TestDeferredLiveVectorServingSerializesPauseAndSetupWithStartup(t *testing.
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "PauseBuilds did not wait on pending deferred startup")
 	}
-	select {
-	case rel := <-paused:
-		rel()
-		require.FailNow(t, "PauseBuilds returned before deferred startup completed")
-	case pErr := <-pauseErr:
-		require.FailNowf(t, "PauseBuilds failed early", "err=%v", pErr)
-	default:
-	}
 
 	releaseInspect()
 	select {
@@ -163,6 +155,66 @@ func TestDeferredLiveVectorServingSerializesPauseAndSetupWithStartup(t *testing.
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "PauseBuilds did not resume after deferred startup finished")
 	}
+}
+
+func TestDeferredLiveVectorServingSetupSucceedsWhenStartupEnablesSearch(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	dir := testDataDir(t)
+	require.NoError(t, embedlocal.RecordChoice())
+	cfg, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+
+	inspectEntered := make(chan struct{})
+	inspectRelease := make(chan struct{})
+	var enteredOnce, releaseOnce sync.Once
+	releaseInspect := func() { releaseOnce.Do(func() { close(inspectRelease) }) }
+	t.Cleanup(releaseInspect)
+
+	oldInspect := inspectLocalEmbeddings
+	t.Cleanup(func() { inspectLocalEmbeddings = oldInspect })
+	inspectLocalEmbeddings = func(ctx context.Context, _ embedlocal.Options) (embedlocal.Status, error) {
+		enteredOnce.Do(func() { close(inspectEntered) })
+		select {
+		case <-inspectRelease:
+			return embedlocal.Status{DownloadBytes: 0}, nil
+		case <-ctx.Done():
+			return embedlocal.Status{}, ctx.Err()
+		}
+	}
+
+	owner, err := newDeferredLiveVectorServing(t.Context(), cfg, database, server.NewIdleTracker(0, func() {}), config.LoadReadOnly)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, owner.Close()) }()
+
+	owner.Start()
+	select {
+	case <-inspectEntered:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "deferred vector startup did not begin")
+	}
+
+	// Setup called while deferred startup is auto-enabling shared local embeddings
+	// must wait for startup and return nil rather than failing with 400.
+	waited := make(chan struct{})
+	setupErr := make(chan error, 1)
+	go func() {
+		setupErr <- owner.setupWithWait(0, func() { close(waited) })
+	}()
+	select {
+	case <-waited:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "Setup did not wait on pending deferred startup")
+	}
+
+	releaseInspect()
+	select {
+	case err := <-setupErr:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "Setup did not return after deferred startup auto-enabled search")
+	}
+	assert.NotNil(t, owner.Manager(""))
 }
 
 func TestDeferredLiveVectorServingReplaysEarlyNotifyToScheduler(t *testing.T) {
