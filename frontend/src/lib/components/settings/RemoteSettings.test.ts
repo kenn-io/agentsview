@@ -59,7 +59,7 @@ describe("RemoteSettings", () => {
       settings.restartSupported = supported;
       const { getByText, queryByRole } = render(RemoteSettings);
 
-      expect(getByText("Auth changes take effect immediately.")).toBeTruthy();
+      expect(getByText("Auth changes take effect immediately.").tagName).toBe("P");
       expect(queryByRole("button", { name: /Restart/ })).toBeNull();
     },
   );

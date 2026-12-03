@@ -315,6 +315,7 @@
     gap: 8px;
   }
 
+  /* Upright muted text, like the other settings notes. */
   .restart-note {
     font-size: 11px;
     line-height: 1.4;
