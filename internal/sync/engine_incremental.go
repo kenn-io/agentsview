@@ -479,8 +479,8 @@ func (e *Engine) tryIncrementalJSONL(
 	}
 
 	// Incremental parse seam: every gate above returns a lease-free decline.
-	// From here parseFn reads and parses the appended bytes, so acquire the
-	// retention lease that bounds the parsed payload. It is attached to the
+	// From here parseFn reads and parses the appended bytes, so acquire a
+	// retention lease estimated from the stat snapshot. It is attached to the
 	// incremental results below and released on every decline (fall-through to
 	// a full parse re-acquires at the provider parse seam) or skip return.
 	sourceBytes := currentSize - inc.FileSize

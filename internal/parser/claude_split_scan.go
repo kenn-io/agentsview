@@ -2,6 +2,8 @@ package parser
 
 import (
 	"bytes"
+	"errors"
+	"io"
 	"os"
 
 	"github.com/tidwall/gjson"
@@ -9,6 +11,8 @@ import (
 
 // claudeSplitScanChunk bounds one backward read while locating the run.
 const claudeSplitScanChunk = 64 << 10
+
+var errClaudeSplitRecordTooLarge = errors.New("Claude split record exceeds parser line limit")
 
 // claudeSplitRecord classifies one transcript record seen by the
 // backward scan.
@@ -122,7 +126,7 @@ func claudeSplitRecordClass(line []byte, messageID string) claudeSplitRecord {
 // assembled is read separately, so a record that spans a chunk boundary
 // is returned whole.
 type claudeBackwardReader struct {
-	f   *os.File
+	f   io.ReaderAt
 	pos int64 // exclusive end of the region not yet returned
 	buf []byte
 	lo  int64 // file offset of buf[0]
@@ -145,6 +149,9 @@ func (r *claudeBackwardReader) prev() ([]byte, int64, bool, error) {
 				}
 				r.pos = newline
 				return line, newline + 1, true, nil
+			}
+			if r.pos-r.lo > maxLineSize {
+				return nil, 0, false, errClaudeSplitRecordTooLarge
 			}
 			if r.lo == 0 {
 				line, err := r.line(0, r.pos)
@@ -169,6 +176,9 @@ func (r *claudeBackwardReader) prev() ([]byte, int64, bool, error) {
 }
 
 func (r *claudeBackwardReader) line(start, end int64) ([]byte, error) {
+	if end-start > maxLineSize {
+		return nil, errClaudeSplitRecordTooLarge
+	}
 	line := make([]byte, end-start)
 	if len(line) == 0 {
 		return line, nil
