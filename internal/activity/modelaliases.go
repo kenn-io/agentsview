@@ -16,16 +16,16 @@ import (
 // Aggregation runs before this, because the storage backends do not know the
 // operator's aliases: a report is built from raw model names and grouped in one
 // pass here, so every backend groups identically.
+//
+// The session rows it receives can belong to a backend's kept-report cache
+// that other requests read concurrently, so it renames copies and never writes
+// to the rows it was given.
 func ApplyModelAliases(artifacts *CandidateArtifacts, aliases map[string]string) error {
 	if len(aliases) == 0 {
 		return nil
 	}
-	for i := range artifacts.Sessions {
-		aliasSessionModels(&artifacts.Sessions[i], aliases)
-	}
-	for i := range artifacts.Report.BySession {
-		aliasSessionModels(&artifacts.Report.BySession[i], aliases)
-	}
+	artifacts.Sessions = aliasSessionRows(artifacts.Sessions, aliases)
+	artifacts.Report.BySession = aliasSessionRows(artifacts.Report.BySession, aliases)
 	merged, err := mergeAliasedModels(artifacts.Report.ByModel, aliases)
 	if err != nil {
 		return err
@@ -44,8 +44,22 @@ func sessionRows(artifacts *CandidateArtifacts) []SessionRow {
 	return artifacts.Report.BySession
 }
 
+// aliasSessionRows returns renamed copies of rows. A nil input stays nil.
+func aliasSessionRows(rows []SessionRow, aliases map[string]string) []SessionRow {
+	if rows == nil {
+		return nil
+	}
+	out := make([]SessionRow, len(rows))
+	for i, row := range rows {
+		aliasSessionModels(&row, aliases)
+		out[i] = row
+	}
+	return out
+}
+
 // aliasSessionModels renames a session row's models and drops the duplicates a
-// group can introduce, keeping the primary model as the group's name.
+// group can introduce, keeping the primary model as the group's name. It
+// replaces row.Models with a new slice rather than editing the old one.
 func aliasSessionModels(row *SessionRow, aliases map[string]string) {
 	row.PrimaryModel = aliasName(aliases, row.PrimaryModel)
 	if len(row.Models) == 0 {

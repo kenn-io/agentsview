@@ -110,3 +110,25 @@ func TestApplyModelAliasesIsIdempotent(t *testing.T) {
 	assert.InDelta(t, 2.0, artifacts.Report.ByModel[0].AgentMinutes, 1e-9)
 	assert.Equal(t, []string{"vendor/group"}, artifacts.Sessions[0].Models)
 }
+
+// A backend's kept-report cache hands the same session rows to every request,
+// so grouping one request's report must leave those rows as they were.
+func TestApplyModelAliasesLeavesCachedRowsUnchanged(t *testing.T) {
+	aliases := map[string]string{"m-00000000a1": "vendor/group"}
+	cached := []SessionRow{
+		{SessionID: "a", PrimaryModel: "m-00000000a1", Models: []string{"m-00000000a1", "other/model"}},
+	}
+	byModel := []KeyMinutes{{Key: "m-00000000a1", AgentMinutes: 2}}
+	artifacts := CandidateArtifacts{
+		Report:   Report{BySession: cached, ByModel: byModel},
+		Sessions: cached,
+	}
+
+	require.NoError(t, ApplyModelAliases(&artifacts, aliases))
+
+	assert.Equal(t, "vendor/group", artifacts.Sessions[0].PrimaryModel)
+	assert.Equal(t, []string{"other/model", "vendor/group"}, artifacts.Report.BySession[0].Models)
+	assert.Equal(t, "m-00000000a1", cached[0].PrimaryModel)
+	assert.Equal(t, []string{"m-00000000a1", "other/model"}, cached[0].Models)
+	assert.Equal(t, "m-00000000a1", byModel[0].Key)
+}
