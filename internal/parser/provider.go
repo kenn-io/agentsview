@@ -1220,8 +1220,7 @@ func needsFullParse(sentinel error, reason string) error { return &fullParseErro
 
 // FullParseReason returns the reason attached to an incremental fallback.
 func FullParseReason(err error) string {
-	var fallback *fullParseError
-	if errors.As(err, &fallback) {
+	if fallback, ok := errors.AsType[*fullParseError](err); ok {
 		return fallback.reason
 	}
 	return ""
