@@ -113,6 +113,40 @@ func TestMain(m *testing.M) {
 	os.Exit(runWithTestRuntimeRoot(m))
 }
 
+func TestShellNoDaemonDoesNotLeakIntoTests(t *testing.T) {
+	home := t.TempDir()
+	tests := []string{
+		"TestDoSyncPrintsStatusBeforeWaitingForDaemonStartup",
+		"TestDoSyncRemoteHostKeepsDaemonInitialLocalSync",
+		"TestDoSyncSkipsRedundantDaemonInitialSync",
+		"TestEnsureTransportArchiveWriteRecoversStaleBackgroundRuntime",
+		"TestExportDaemonStartupCases",
+		"TestExportLiveFailureReporting",
+		"TestExportSessionsStartsRealWorker",
+		"TestExportWaitAfterDaemonRestart",
+		"TestExportWaitCursorResetSuppressesStubStartupProgress",
+		"TestResolveArchiveQueryBackendNoSyncStartsNoSyncDaemon",
+		"TestResolveArchiveQueryBackendUsesGeneratedAutostartToken",
+		"TestSessionDiagnoseColdStartPreservesSourceSync",
+		"TestSessionSync_ColdArchiveWriteAutoStartsDaemon",
+		"TestSessionUsageBatchRemoteReusesSetup",
+		"TestSessionUsage_NoSyncAutostartDisablesSourceSync",
+		"TestDoSyncAbortedUnifiedRebuildExitsNonZeroWithoutSuccessSummary",
+		"TestEnsureTransport_.*NoDaemonEnv.*",
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^("+strings.Join(tests, "|")+")$", "-test.timeout=2m")
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(key, "AGENTSVIEW_") || key == testRuntimeRootVar || key == "HOME" || key == "USERPROFILE" || key == "APPDATA" || key == "LOCALAPPDATA" || key == "XDG_CONFIG_HOME" || key == "XDG_DATA_HOME" || key == "XDG_CACHE_HOME" {
+			continue
+		}
+		cmd.Env = append(cmd.Env, entry)
+	}
+	cmd.Env = append(cmd.Env, "AGENTSVIEW_NO_DAEMON=1", "HOME="+home, "USERPROFILE="+home, "APPDATA="+filepath.Join(home, "appdata"), "LOCALAPPDATA="+filepath.Join(home, "localappdata"), "XDG_CONFIG_HOME="+filepath.Join(home, "config"), "XDG_DATA_HOME="+filepath.Join(home, "data"), "XDG_CACHE_HOME="+filepath.Join(home, "cache"))
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", out)
+}
+
 func disableExternalNetworkForRealCLITest() {
 	base, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
@@ -160,10 +194,14 @@ const testRuntimeRootVar = "AVTEST_RUNTIME_ROOT"
 // runWithTestRuntimeRoot points XDG_RUNTIME_DIR at one short private directory
 // shared with helper child processes, which inherit the environment. Serve
 // tests with long t.TempDir data dirs put the Chrome host socket there, and
-// removing it at exit cleans up after children that tests kill.
+// removing it at exit cleans up after children that tests kill. It also clears
+// the shell's daemon setting; individual tests may set their own.
 func runWithTestRuntimeRoot(m *testing.M) int {
 	if os.Getenv(testRuntimeRootVar) != "" {
 		return m.Run()
+	}
+	if err := os.Unsetenv("AGENTSVIEW_NO_DAEMON"); err != nil {
+		panic(err)
 	}
 	root, err := os.MkdirTemp("", "av")
 	if err != nil {
