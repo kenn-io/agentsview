@@ -108,6 +108,67 @@ func TestSourceExclusionKiroPreservesDatabaseAgainstLegacy(t *testing.T) {
 	}
 }
 
+func TestSourceExclusionKiroJournalPreservesDatabaseAgainstBackup(t *testing.T) {
+	primaryRoot, backupRoot := t.TempDir(), t.TempDir()
+	primary := createKiroSQLiteDB(t, primaryRoot)
+	primary.addSession(t, "/workspace", "overlap-session", readKiroSQLiteFixture(t, "overlap_payload.json"), 1779015600000, 1779015610000)
+	database := dbtest.OpenTestDB(t)
+	config := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentKiro: {primaryRoot, backupRoot}}, Machine: "local"}
+	initial := sync.NewEngine(t.Context(), database, config)
+	t.Cleanup(initial.Close)
+	require.Zero(t, initial.SyncAll(t.Context(), nil).Failed)
+	before, err := database.GetAllMessages(t.Context(), "kiro:overlap-session")
+	require.NoError(t, err)
+	require.NotEmpty(t, before)
+	backup := createKiroSQLiteDB(t, backupRoot)
+	backup.addSession(t, "/workspace", "overlap-session", readKiroSQLiteFixture(t, "standard_payload.json"), 1779015600000, 1779015620000)
+	backup.addSession(t, "/workspace", "unique-session", readKiroSQLiteFixture(t, "standard_payload.json"), 1779015600000, 1779015620000)
+	require.NoError(t, os.WriteFile(primary.path+"-wal", nil, 0o600))
+	config.ExcludeSourcePatterns = []string{"data.sqlite3-wal"}
+	excluded := sync.NewEngine(t.Context(), database, config)
+	t.Cleanup(excluded.Close)
+	require.Zero(t, excluded.SyncAll(t.Context(), nil).Failed)
+	after, err := database.GetAllMessages(t.Context(), "kiro:overlap-session")
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+	unique, err := database.GetAllMessages(t.Context(), "kiro:unique-session")
+	require.NoError(t, err)
+	assert.NotEmpty(t, unique)
+	stats := excluded.ResyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted, "%v", stats.Warnings)
+	after, err = database.GetAllMessages(t.Context(), "kiro:overlap-session")
+	require.NoError(t, err)
+	require.Len(t, after, len(before))
+	for i := range before {
+		assert.Equal(t, before[i].Content, after[i].Content)
+	}
+}
+
+func TestSourceExclusionOpenCodeFamilyJournalPreservesDatabaseAgainstBackup(t *testing.T) {
+	for _, tc := range openCodeFamilySQLiteCases()[1:] {
+		t.Run(tc.name, func(t *testing.T) {
+			primaryRoot, backupRoot := t.TempDir(), t.TempDir()
+			primary := createOpenCodeLikeDB(t, filepath.Join(primaryRoot, tc.dbName), tc.name)
+			primary.addProject(t, "project-a", "/project-a")
+			seedOpenCodeSQLiteTextSession(t, primary, "project-a", "session-a", 1000, 1000, "original", "original reply")
+			database := dbtest.OpenTestDB(t)
+			config := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{tc.agent: {primaryRoot, backupRoot}}, Machine: "local"}
+			initial := sync.NewEngine(t.Context(), database, config)
+			t.Cleanup(initial.Close)
+			require.Zero(t, initial.SyncAll(t.Context(), nil).Failed)
+			backup := createOpenCodeLikeDB(t, filepath.Join(backupRoot, tc.dbName), tc.name)
+			backup.addProject(t, "project-a", "/project-a")
+			seedOpenCodeSQLiteTextSession(t, backup, "project-a", "session-a", 1000, 2000, "backup", "backup reply")
+			require.NoError(t, os.WriteFile(filepath.Join(primaryRoot, tc.dbName+"-wal"), nil, 0o600))
+			config.ExcludeSourcePatterns = []string{tc.dbName + "-wal"}
+			excluded := sync.NewEngine(t.Context(), database, config)
+			t.Cleanup(excluded.Close)
+			require.Zero(t, excluded.SyncAll(t.Context(), nil).Failed)
+			assertMessageContent(t, database, tc.prefix+"session-a", "original", "original reply")
+		})
+	}
+}
+
 func TestSourceExclusionClaudeJournalName(t *testing.T) {
 	t.Parallel()
 	env := &testEnv{db: dbtest.OpenTestDB(t), claudeDir: t.TempDir()}

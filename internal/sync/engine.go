@@ -12032,12 +12032,12 @@ func (e *Engine) prepareSessionNormalizedContext(
 			return preparedSessionWrite{}, sessionWritePreserved, err
 		}
 	}
-	if len(e.excludeSourcePatterns) > 0 && pw.sess.Agent == parser.AgentOpenCode {
+	if len(e.excludeSourcePatterns) > 0 && slices.Contains([]parser.AgentType{parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate, parser.AgentKiro}, pw.sess.Agent) {
 		stored, err := e.historyStore().GetSessionFull(ctx, s.ID)
 		if err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
 		}
-		if stored != nil && stored.FilePath != nil && e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: parser.AgentOpenCode, Path: *stored.FilePath}) {
+		if stored != nil && stored.FilePath != nil && e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: pw.sess.Agent, Path: *stored.FilePath}) {
 			return preparedSessionWrite{}, sessionWritePreserved, nil
 		}
 	}
