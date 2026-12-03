@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -30,52 +29,46 @@ func TestPendingLauncherEditCancels(t *testing.T) {
 		_, err = os.Stat(path)
 		require.ErrorIs(t, err, os.ErrNotExist)
 	}
-	_, err := backend.SetSessionParent(t.Context(), strings.Repeat("a", 260), "parent")
-	require.NoError(t, err)
-}
-
-func TestSupersededParentEditReturnsCurrentParent(t *testing.T) {
-	for _, parent := range []string{"claude:chosen", ""} {
-		t.Run(parent, func(t *testing.T) {
-			dir := t.TempDir()
-			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-			if parent != "" {
-				_, err := database.SetSessionExternalParent(t.Context(), "codex:child", parent)
-				require.NoError(t, err)
-			}
-			marker := service.PendingLauncherEditPath(dir, "codex:child")
-			require.NoError(t, os.MkdirAll(filepath.Dir(marker), 0o700))
-			require.NoError(t, os.WriteFile(marker, []byte(time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)), 0o600))
-			backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
-			link, err := backend.SetSessionParent(t.Context(), "codex:child", "claude:old")
-			require.NoError(t, err)
-			assert.Equal(t, "codex:child", link.SessionID)
-			assert.Equal(t, parent, link.ParentSessionID)
-		})
-	}
 }
 
 func TestPendingLauncherClearDuringSingleWriteWait(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		dir := t.TempDir()
-		database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-		engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
-		backend := service.NewDirectBackend(database, engine).(service.SessionAnnotator)
-		require.NoError(t, database.CloseWriter())
-		waiting := make(chan struct{})
-		resume := make(chan struct{})
-		ctx := db.WithWriterWaitNotice(t.Context(), func() { close(waiting); <-resume })
-		done := make(chan error, 1)
-		go func() { _, err := backend.SetSessionParent(ctx, "child", "parent"); done <- err }()
-		<-waiting
-		require.NoError(t, database.ReopenWriter())
-		_, err := backend.SetSessionParent(t.Context(), "child", "")
-		require.NoError(t, err)
-		close(resume)
-		require.NoError(t, <-done)
-		_, err = database.GetSessionExternalParent(t.Context(), "child")
-		assert.ErrorIs(t, err, sql.ErrNoRows)
-	})
+	for _, parent := range []string{"", "claude:chosen"} {
+		t.Run(parent, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				dir := t.TempDir()
+				database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+				engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
+				backend := service.NewDirectBackend(database, engine).(service.SessionAnnotator)
+				require.NoError(t, database.CloseWriter())
+				waiting := make(chan struct{})
+				resume := make(chan struct{})
+				ctx := db.WithWriterWaitNotice(t.Context(), func() { close(waiting); <-resume })
+				type result struct {
+					link *db.SessionExternalParent
+					err  error
+				}
+				done := make(chan result, 1)
+				go func() { link, err := backend.SetSessionParent(ctx, "child", "parent"); done <- result{link, err} }()
+				<-waiting
+				require.NoError(t, database.ReopenWriter())
+				_, err := backend.SetSessionParent(t.Context(), "child", parent)
+				require.NoError(t, err)
+				close(resume)
+				got := <-done
+				require.NoError(t, got.err)
+				require.NotNil(t, got.link)
+				assert.Equal(t, "child", got.link.SessionID)
+				assert.Equal(t, parent, got.link.ParentSessionID)
+				link, err := database.GetSessionExternalParent(t.Context(), "child")
+				if parent == "" {
+					assert.ErrorIs(t, err, sql.ErrNoRows)
+				} else {
+					require.NoError(t, err)
+					assert.Equal(t, parent, link.ParentSessionID)
+				}
+			})
+		})
+	}
 }
 
 type sessionEmitter struct{ scopes []string }

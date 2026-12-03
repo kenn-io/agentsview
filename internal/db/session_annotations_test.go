@@ -326,6 +326,7 @@ func TestSessionExternalParentApplication(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, link.SessionFound)
 	assert.False(t, link.Applied)
+	assert.False(t, link.Changed)
 	assert.Equal(t, ExternalRelationshipType, link.RelationshipType)
 
 	for range 2 {
