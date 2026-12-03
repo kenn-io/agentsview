@@ -42,6 +42,7 @@ func TestProcessS3ChangedSourceFullParseCause(t *testing.T) {
 			t.Cleanup(func() { fetchS3Object, statS3Object = oldFetch, oldStat })
 			fetchS3Object = func(path string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(contents[path])), nil }
 			statS3Object = func(string) (parser.S3Object, error) { return parser.S3Object{}, missingS3ObjectError() }
+			logs := captureCompressedRolloutLog(t)
 			for _, file := range files {
 				res := e.processFile(t.Context(), file)
 				require.NoError(t, res.err)
@@ -52,7 +53,7 @@ func TestProcessS3ChangedSourceFullParseCause(t *testing.T) {
 				require.Equal(t, 1, written)
 				require.Zero(t, failed)
 			}
-			logs := captureCompressedRolloutLog(t)
+			assert.NotContains(t, logs.String(), "full parse "+string(agent)+" ")
 			files[0].SourceFingerprint = "changed"
 			changed := e.processFile(t.Context(), files[0])
 			require.NoError(t, changed.err)

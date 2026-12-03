@@ -203,12 +203,14 @@ func (e *Engine) processS3Session(
 	idPrefix := s3SessionIDPrefix(file.Machine)
 	sourceFingerprint := s3SourceFingerprint(file)
 	storedID, lookupErr := e.s3StoredSessionID(ctx, file, p)
-	sourceChanged := lookupErr != nil || storedID == "" || e.s3SourceMetadataChangedFromInfo(ctx,
-		file, storedID,
-		sourceInfo.Size(),
-		sourceInfo.ModTime().UnixNano(),
-		sourceFingerprint,
-	)
+	sourceChanged := true
+	var stored bool
+	if lookupErr == nil && storedID != "" {
+		sourceChanged, stored = e.s3SourceMetadataChangedFromInfo(ctx,
+			file, storedID, sourceInfo.Size(), sourceInfo.ModTime().UnixNano(), sourceFingerprint,
+		)
+	}
+
 	switch file.Agent {
 	case parser.AgentClaude:
 		sessionID := strings.TrimSuffix(sourceInfo.Name(), ".jsonl")
@@ -314,7 +316,7 @@ func (e *Engine) processS3Session(
 	if err != nil {
 		return processResult{err: err}
 	}
-	if (file.Agent == parser.AgentClaude || file.Agent == parser.AgentCodex) && sourceChanged && lookupErr == nil && storedID != "" {
+	if (file.Agent == parser.AgentClaude || file.Agent == parser.AgentCodex) && sourceChanged && stored {
 		log.Printf("full parse %s %s: source changed", file.Agent, file.Path)
 	}
 	rc, err := fetchS3Object(file.Path)
