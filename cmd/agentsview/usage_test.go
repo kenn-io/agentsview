@@ -1688,10 +1688,9 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 		{name: "failed member", priorModel: "model-a", priorAccount: "99", wantAccount: "99", secondFails: true},
 		{name: "failed roster", priorModel: "other-team", priorAccount: "99", rosterFails: true},
 		{name: "distinct owners", team: `"a","b","c"`, member12: `"a"`, member34: `"b"`, want: map[string]string{"a": "12", "b": "34", "c": ""}},
-		{name: "ambiguous member and exact member", team: `"a","b"`, member12: `""`, member34: `"b"`, want: map[string]string{"a": "", "b": "34"}},
+		{name: "ambiguous member and exact member", team: `"a","b"`, member12: `""`, member34: `"b"`, priorOwner: true, want: map[string]string{"a": "", "b": "34"}},
 		{name: "team missing ID", team: `""`, member12: `"a"`, want: map[string]string{"": "12"}},
 		{name: "mixed team IDs and unnamed member", team: `"","a"`, member12: `""`, want: map[string]string{"a": ""}},
-		{name: "ambiguous refresh", team: `"a","b"`, member12: `""`, priorOwner: true, want: map[string]string{"a": "", "b": ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := cursorUsageTestDataDir(t)
