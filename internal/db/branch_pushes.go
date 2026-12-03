@@ -181,7 +181,7 @@ ORDER BY CASE
     WHEN MIN(attempted_at)='' AND ROW_NUMBER() OVER (PARTITION BY MIN(attempted_at)=''
       ORDER BY MIN(CASE WHEN attempted_at='' THEN call_at END),repo,branch)=1 THEN 1
     WHEN MIN(attempted_at)='' AND ROW_NUMBER() OVER (PARTITION BY MIN(attempted_at)=''
-      ORDER BY MAX(CASE WHEN attempted_at='' THEN call_at END) DESC,repo,branch)=1 THEN 2
+      ORDER BY MAX(CASE WHEN attempted_at='' THEN julianday(call_at) END) DESC,repo,branch)=1 THEN 2
     WHEN MIN(attempted_at)='' THEN 3 ELSE 4 END,
   MIN(CASE WHEN attempted_at='' THEN call_at END),
   MAX(call_at) DESC, MIN(attempted_at),repo,branch LIMIT 100`)
