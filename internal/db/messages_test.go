@@ -72,7 +72,6 @@ func openBulkFTSDeleteFixtureDB(t *testing.T, withFKPoison bool) *DB {
 	insertMessages(t, d, msgs...)
 	if withFKPoison {
 		seedCrossSessionFKGrowth(t, d, largeSessionNeighborPrefix, smallCrossSessionNeighbors, smallCrossSessionToolCallsEach)
-		poisonMessagesDeleteTrigger(t, d)
 	}
 	return d
 }
@@ -147,7 +146,6 @@ func buildLargeSessionFixtureTemplate(
 		largeSessionMessages(largeSessionFixtureID, largeSessionFixtureToken)...)
 	if withFKPoison {
 		seedCrossSessionFKGrowth(tb, d, largeSessionNeighborPrefix, crossSessionNeighborCount, crossSessionToolCallsPerNeighbor)
-		poisonMessagesDeleteTrigger(tb, d)
 	}
 	ctx, cancel := context.WithTimeout(tb.Context(), 10*time.Second)
 	defer cancel()
@@ -226,19 +224,14 @@ func poisonMessagesDeleteTrigger(tb testing.TB, d *DB) {
 	}), "poison messages_ad trigger")
 }
 
-func requireMessagesDeleteTriggerRestored(tb testing.TB, d *DB) {
+func readSchemaVersion(tb testing.TB, d *DB) int {
 	tb.Helper()
-
-	var triggerSQL string
-	err := d.getReader().QueryRow(tb.Context(),
-		`SELECT sql FROM sqlite_master
-		 WHERE type = 'trigger' AND name = 'messages_ad'`,
-	).Scan(&triggerSQL)
-	require.NoError(tb, err, "read messages_ad trigger")
-	assert.NotContains(tb, triggerSQL, "poison messages_ad fired",
-		"messages_ad trigger was not restored")
-	assert.Contains(tb, triggerSQL, "INSERT INTO messages_fts",
-		"messages_ad trigger no longer matches the canonical FTS delete path")
+	var version int
+	require.NoError(tb,
+		d.getReader().QueryRow(tb.Context(), "PRAGMA schema_version").Scan(&version),
+		"read schema_version",
+	)
+	return version
 }
 
 func requireMessagesDeleteTriggerPoisoned(t *testing.T, d *DB) {
@@ -562,6 +555,7 @@ func TestReplaceSessionMessages_LargeSession(t *testing.T) {
 	for i := range 4 {
 		repl = append(repl, userMsg(largeSessionFixtureID, i, "after"))
 	}
+	schemaBefore := readSchemaVersion(t, d)
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), largeSessionFixtureID, repl),
 		"ReplaceSessionMessages")
 
@@ -569,7 +563,8 @@ func TestReplaceSessionMessages_LargeSession(t *testing.T) {
 	require.NoError(t, err, "GetAllMessages after replace")
 	require.Len(t, got, len(repl), "after replace")
 	assertNoFTSLeak(t, d, largeSessionFixtureToken)
-	requireMessagesDeleteTriggerRestored(t, d)
+	assert.Equal(t, schemaBefore, readSchemaVersion(t, d),
+		"replacing messages should not run DDL or bump schema_version")
 }
 
 func BenchmarkReplaceSessionMessagesLarge(b *testing.B) {
@@ -605,6 +600,7 @@ func TestWriteSessionBatch_ReplaceMessagesLargeSession(t *testing.T) {
 	for i := range 4 {
 		repl = append(repl, userMsg(largeSessionFixtureID, i, "after"))
 	}
+	schemaBefore := readSchemaVersion(t, d)
 	result, err := d.WriteSessionBatch([]SessionBatchWrite{{
 		Session: Session{
 			ID:               largeSessionFixtureID,
@@ -626,7 +622,8 @@ func TestWriteSessionBatch_ReplaceMessagesLargeSession(t *testing.T) {
 	require.NoError(t, err, "GetAllMessages after batch replace")
 	require.Len(t, got, len(repl), "after batch replace")
 	assertNoFTSLeak(t, d, largeSessionFixtureToken)
-	requireMessagesDeleteTriggerRestored(t, d)
+	assert.Equal(t, schemaBefore, readSchemaVersion(t, d),
+		"replacing messages should not run DDL or bump schema_version")
 
 	var neighborToolCalls int
 	err = d.getReader().QueryRow(t.Context(),
@@ -665,6 +662,7 @@ func BenchmarkWriteSessionBatchReplaceMessagesLarge(b *testing.B) {
 			d, cleanup := openLargeSessionFixtureDB(b, parentDir, true)
 			defer cleanup()
 			requireFTS(b, d)
+			schemaBefore := readSchemaVersion(b, d)
 			b.StartTimer()
 			result, err := d.WriteSessionBatch(writes)
 			require.NoError(b, err)
@@ -672,7 +670,8 @@ func BenchmarkWriteSessionBatchReplaceMessagesLarge(b *testing.B) {
 			require.Equal(b, 1, result.WrittenSessions)
 			require.Equal(b, len(repl), result.WrittenMessages)
 			assertNoFTSLeak(b, d, largeSessionFixtureToken)
-			requireMessagesDeleteTriggerRestored(b, d)
+			assert.Equal(b, schemaBefore, readSchemaVersion(b, d),
+				"replacing messages should not run DDL or bump schema_version")
 			cleanup()
 			b.StartTimer()
 		}()

@@ -485,6 +485,7 @@ type conversationRow struct {
 	ConversationChange
 	sourceID         string
 	body             *string
+	hasStoredBody    bool
 	visibleDigest    string
 	visibleTextBytes int64
 	visibleGap       string
@@ -493,7 +494,7 @@ type conversationRow struct {
 // conversationRowsFromTx returns the live projection rows at or after
 // fromOrdinal.
 func conversationRowsFromTx(tx transactionQueries, sessionID string, fromOrdinal int) ([]conversationRow, error) {
-	rows, err := tx.Query(`SELECT `+conversationChangeColumns+`, source_id,visible_digest,visible_text_bytes,visible_gap FROM conversation_messages WHERE session_id = ? AND removed = 0 AND ordinal >= ? ORDER BY ordinal`, sessionID, fromOrdinal)
+	rows, err := tx.Query(`SELECT `+conversationChangeColumns+`, source_id,visible_digest,visible_text_bytes,visible_gap,body IS NOT NULL FROM conversation_messages WHERE session_id = ? AND removed = 0 AND ordinal >= ? ORDER BY ordinal`, sessionID, fromOrdinal)
 	if err != nil {
 		return nil, err
 	}
@@ -501,7 +502,7 @@ func conversationRowsFromTx(tx transactionQueries, sessionID string, fromOrdinal
 	var result []conversationRow
 	for rows.Next() {
 		var row conversationRow
-		if err := rows.Scan(&row.SessionID, &row.MessageID, &row.Revision, &row.Ordinal, &row.Role, &row.Timestamp, &row.Deleted, &row.Gap, &row.Digest, &row.TextBytes, &row.sourceID, &row.visibleDigest, &row.visibleTextBytes, &row.visibleGap); err != nil {
+		if err := rows.Scan(&row.SessionID, &row.MessageID, &row.Revision, &row.Ordinal, &row.Role, &row.Timestamp, &row.Deleted, &row.Gap, &row.Digest, &row.TextBytes, &row.sourceID, &row.visibleDigest, &row.visibleTextBytes, &row.visibleGap, &row.hasStoredBody); err != nil {
 			return nil, err
 		}
 		result = append(result, row)
@@ -716,7 +717,34 @@ func projectConversationMessagesTx(tx transactionQueries, sessionID string, msgs
 			}
 		}
 	}
-	return putConversationRowsTx(tx, incoming, fresh)
+	toWrite := incoming
+	if replace && len(old) > 0 && len(incoming) > 0 {
+		var sessionDeleted bool
+		if err := tx.QueryRow(`SELECT COALESCE((SELECT deleted_at IS NOT NULL FROM sessions WHERE id = ?), 0)`, sessionID).Scan(&sessionDeleted); err != nil {
+			return err
+		}
+		toWrite = make([]conversationRow, 0, len(incoming))
+		for _, row := range incoming {
+			previous, exists := oldByOrdinal[row.Ordinal]
+			if exists && previous.MessageID == row.MessageID &&
+				!previous.hasStoredBody &&
+				previous.Deleted == sessionDeleted &&
+				conversationRowsPersistedEqual(previous, row) {
+				continue
+			}
+			toWrite = append(toWrite, row)
+		}
+	}
+	return putConversationRowsTx(tx, toWrite, fresh)
+}
+
+func conversationRowsPersistedEqual(a, b conversationRow) bool {
+	return conversationRowsEqual(a, b) &&
+		a.TextBytes == b.TextBytes &&
+		a.Gap == b.Gap &&
+		a.visibleDigest == b.visibleDigest &&
+		a.visibleTextBytes == b.visibleTextBytes &&
+		a.visibleGap == b.visibleGap
 }
 
 // keepConversationIdentity retains identity gaps while refreshing policy gaps.

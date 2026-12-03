@@ -280,6 +280,27 @@ func refreshSessionPromptPRLinksTx(ctx context.Context, tx transactionQueries, i
 	return writeSessionPromptPRLinksTx(tx, id, stored, links)
 }
 
+func refreshSessionPromptPRLinksFromMessagesTx(ctx context.Context, tx transactionQueries, id string, messages []Message) error {
+	var stored, structured string
+	if err := tx.QueryRow(`SELECT pr_links, structured_pr_links FROM sessions WHERE id=?`, id).Scan(&stored, &structured); err != nil {
+		return err
+	}
+	prompts, err := PromptPRLinksContext(ctx, messages)
+	if err != nil {
+		return err
+	}
+	tools, err := ToolCallPRLinks(ctx, messages)
+	if err != nil {
+		return err
+	}
+	pushes, err := branchPushPRLinksTx(tx, id)
+	if err != nil {
+		return err
+	}
+	links := parser.CombinePRLinks(DecodePRLinks(structured), prompts, tools, pushes)
+	return writeSessionPromptPRLinksTx(tx, id, stored, links)
+}
+
 func appendSessionPromptPRLinksTx(ctx context.Context, tx transactionQueries, id string, messages []Message) error {
 	if len(messages) == 0 {
 		return nil
