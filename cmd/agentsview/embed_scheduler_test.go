@@ -43,6 +43,7 @@ type fakeEmbedManager struct {
 	mu      sync.Mutex
 	calls   []vector.BuildRequest
 	results []fakeTryBuildResult
+	paused  bool
 }
 
 type fakeTryBuildResult struct {
@@ -74,8 +75,7 @@ func (b *blockingEmbedManager) BuildState() (<-chan struct{}, bool) { return nil
 func (f *fakeEmbedManager) BuildState() (<-chan struct{}, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	paused := len(f.calls) >= len(f.results) && len(f.results) > 0 && !f.results[len(f.results)-1].started && f.results[len(f.results)-1].err == nil
-	return nil, paused
+	return nil, f.paused
 }
 
 func (f *fakeEmbedManager) TryBuild(
@@ -121,7 +121,7 @@ func (m *timedEmbedManager) TryBuild(_ context.Context, _ vector.BuildRequest) (
 	m.starts = append(m.starts, time.Now())
 	covered := len(m.announcements)
 	m.mu.Unlock()
-	time.Sleep(5 * time.Second)
+	<-time.After(5 * time.Second)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for m.covered < covered {
@@ -397,7 +397,7 @@ func TestEmbedSchedulerStopsWhileOtherBuildRuns(t *testing.T) {
 
 func TestEmbedSchedulerPausedManagerDoesNotSpin(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		mgr := &fakeEmbedManager{results: []fakeTryBuildResult{{}}}
+		mgr := &fakeEmbedManager{results: []fakeTryBuildResult{{}}, paused: true}
 		s := newEmbedScheduler(mgr, 30*time.Second, 0, false, nil)
 		go s.Run(t.Context())
 		defer s.Stop()
