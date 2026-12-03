@@ -1039,7 +1039,7 @@ func TestDoSyncSingleSSHHostReachesRemoteHostSync(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(env.DataDir, "config.toml"), []byte(`[[remote_hosts]]
 host = "ssh-box"
 transport = "ssh"
-destination = "user@ssh-box.example.test"
+destination = "user-a@host-a.example"
 `), 0o600))
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	var got []config.RemoteHost
@@ -1057,7 +1057,7 @@ destination = "user@ssh-box.example.test"
 	assert.Equal(t, []config.RemoteHost{{
 		Host:        "ssh-box",
 		Transport:   config.RemoteTransportSSH,
-		Destination: "user@ssh-box.example.test",
+		Destination: "user-a@host-a.example",
 	}}, got)
 }
 
