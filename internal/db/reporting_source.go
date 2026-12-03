@@ -229,11 +229,11 @@ func (db *DB) loadReportingExportSource(
 			if err != nil {
 				return source, err
 			}
+			defer peers.Close()
 			peerIDs := make(map[string]bool)
 			for peers.Next() {
 				var id string
 				if err := peers.Scan(&id); err != nil {
-					peers.Close()
 					return source, err
 				}
 				if !reportedIDs[id] {
