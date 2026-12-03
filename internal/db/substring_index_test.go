@@ -1455,7 +1455,17 @@ func TestToolSubstringDeferredUpgradeResumesBatch(t *testing.T) {
 	require.NoError(t, d.Close())
 	d, err := OpenWithProgress(ctx, path, config.ArchiveContentFull, nil, WithDeferredToolIndex())
 	require.NoError(t, err)
+	select {
+	case <-d.SearchRepairQueued():
+		require.FailNow(t, "repair was queued before scoped completion")
+	default:
+	}
 	require.NoError(t, d.CompleteScopedUpgrade(ctx))
+	select {
+	case <-d.SearchRepairQueued():
+	default:
+		require.FailNow(t, "scoped completion did not queue repair")
+	}
 	done, err := buildToolSubstringBatch(ctx, d.getWriter(), newToolSubstringBuilder())
 	require.NoError(t, err)
 	require.False(t, done)

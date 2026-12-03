@@ -1481,15 +1481,13 @@ func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 	defer restore()
 	_, err = runWorkerWritePass(ctx, ctx, cfg, engine, database, lock, "startup", nil)
 	require.NoError(t, err)
-	require.True(t, database.SearchRepairPending())
-	select {
-	case <-database.SearchRepairQueued():
-	default:
-		require.FailNow(t, "worker did not wake search repair")
-	}
 	reader, err := sql.Open("sqlite3", cfg.DBPath)
 	require.NoError(t, err)
 	defer reader.Close()
+	var state string
+	require.NoError(t, reader.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state))
+	require.NotEqual(t, "1:ready", state)
+	require.True(t, database.SearchRepairPending())
 	repairCtx, cancelRepair := context.WithCancel(ctx)
 	repairDone := make(chan error, 1)
 	go func() { repairDone <- database.RepairMessageFTS(repairCtx) }()
