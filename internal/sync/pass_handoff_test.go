@@ -315,7 +315,7 @@ func TestPassGatePublishesFinishedReadWhileNextIsStalled(t *testing.T) {
 	assert.Zero(t, requireReceiveWithin(t, done, 10*time.Second).Failed)
 }
 
-func TestPassGateBatchesReadyResults(t *testing.T) {
+func TestPassGatePublishesEachReadyResult(t *testing.T) {
 	archive := openTestDB(t)
 	engine := NewEngine(t.Context(), archive, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
@@ -336,7 +336,7 @@ func TestPassGateBatchesReadyResults(t *testing.T) {
 	stats := engine.collectAndBatch(ctx, results, total, total, nil, syncWriteDefault)
 	engine.syncMu.Unlock()
 	assert.Zero(t, stats.Failed)
-	assert.Equal(t, []int{total}, batches)
+	assert.Equal(t, []int{1, 1, 1, 1}, batches)
 }
 
 type parkedReconciliationSpool struct {
