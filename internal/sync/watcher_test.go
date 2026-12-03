@@ -2681,3 +2681,117 @@ func TestNewWatcher_NilOnChange(t *testing.T) {
 	expectedMsg := "onChange callback is nil"
 	assert.Equal(t, expectedMsg+": "+os.ErrInvalid.Error(), err.Error())
 }
+
+func TestWatcherLivePathPassesDueRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		backend := newFakeWatchBackend()
+		calls := make(chan WatchBatch, 8)
+		release := make(chan struct{})
+		releaseOnce := sync.OnceFunc(func() { close(release) })
+		w, err := newWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+			calls <- batch
+			if slices.Contains(batch.Paths, "/slow") {
+				<-release
+			}
+			if slices.Contains(batch.Paths, "/failed") {
+				return retryScopedWatchError{retry: WatchBatch{ReconcileRoots: []string{"/failed-root"}}}
+			}
+			return nil
+		}, backend, 32, 4096)
+		require.NoError(t, err)
+		w.Start()
+		defer w.Stop()
+		defer releaseOnce()
+		backend.sendEvent(t, "/slow")
+		assert.Equal(t, []string{"/slow"}, receiveWatchBatch(t, calls).Paths)
+		backend.sendEvent(t, "/failed")
+		assert.Equal(t, []string{"/failed"}, receiveWatchBatch(t, calls).Paths)
+		require.Eventually(t, func() bool { return !w.eventSink.RetryEmpty() }, watcherTestTimeout, time.Millisecond)
+		// The zero-interval watcher retries after 1ms; let that deadline pass.
+		time.Sleep(time.Second)
+		backend.sendEvent(t, "/new")
+		assert.Equal(t, []string{"/new"}, receiveWatchBatch(t, calls).Paths)
+		releaseOnce()
+		retry := receiveWatchBatch(t, calls)
+		assert.Equal(t, []string{"/failed-root"}, retry.ReconcileRoots)
+	})
+}
+
+func TestWatcherLivePathPassesUnrelatedOrderedEvents(t *testing.T) {
+	for _, kind := range []string{"rename", "root", "lifecycle", "queued-retry"} {
+		t.Run(kind, func(t *testing.T) {
+			backend := newFakeWatchBackend()
+			calls := make(chan WatchBatch, 8)
+			release := make(chan struct{})
+			releaseOnce := sync.OnceFunc(func() { close(release) })
+			w, err := newWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+				calls <- batch
+				if slices.Contains(batch.Paths, "/slow") {
+					<-release
+				}
+				return nil
+			}, backend, 32, 4096)
+			require.NoError(t, err)
+			w.Start()
+			t.Cleanup(w.Stop)
+			t.Cleanup(releaseOnce)
+			backend.sendEvent(t, "/slow")
+			assert.Equal(t, []string{"/slow"}, receiveWatchBatch(t, calls).Paths)
+			event := backendEvent{Path: "/affected", Root: "/affected", Op: backendOpReconcileRootChange}
+			if kind == "rename" {
+				event.Op = backendOpRename
+				event.ItemType = backendItemDirectory
+			}
+			if kind == "lifecycle" {
+				event.Lifecycle = backendLifecycleToken{gate: &recordingLifecycleGate{acknowledged: make(chan uint64, 1)}, generation: 7}
+			}
+			if kind == "queued-retry" {
+				w.QueueRetryBatch(WatchBatch{Paths: []string{"/retry/held.jsonl"}, ReconcileRoots: []string{"/affected"}})
+			} else {
+				backend.sendBackendEvent(t, event)
+			}
+			backend.sendEvent(t, "/affected/held.jsonl")
+			if kind == "queued-retry" {
+				backend.sendEvent(t, "/retry/held.jsonl#member")
+			}
+			backend.sendEvent(t, "/other/new.jsonl")
+			fresh := receiveWatchBatch(t, calls)
+			assert.Equal(t, []string{"/other/new.jsonl"}, fresh.Paths)
+			assert.Empty(t, fresh.Renames)
+			assert.Empty(t, fresh.ReconcileRoots)
+			assert.Empty(t, fresh.lifecycleTokens)
+			releaseOnce()
+			ordered := receiveWatchBatch(t, calls)
+			assert.Contains(t, ordered.Paths, "/affected/held.jsonl")
+			if kind == "rename" {
+				require.Len(t, ordered.Renames, 1)
+				assert.Equal(t, "/affected", ordered.Renames[0].Path)
+			} else {
+				assert.Equal(t, []string{"/affected"}, ordered.ReconcileRoots)
+			}
+			if kind == "lifecycle" {
+				require.Len(t, ordered.lifecycleTokens, 1)
+			}
+			if kind == "queued-retry" {
+				assert.Contains(t, ordered.Paths, "/retry/held.jsonl")
+				assert.Contains(t, ordered.Paths, "/retry/held.jsonl#member")
+			}
+		})
+	}
+}
+
+func TestWatchEventSinkSplitPreservesCapacityAndOrderedWork(t *testing.T) {
+	sink := newWatchEventSink(3, 4096)
+	sink.Add(backendEvent{Path: "/affected", Root: "/affected", Op: backendOpReconcileRootChange})
+	sink.Add(backendEvent{Path: "/affected/held", Op: backendOpWrite})
+	sink.Add(backendEvent{Path: "/other", Op: backendOpWrite})
+	live, ok := sink.TakePathsOnly(nil)
+	require.True(t, ok)
+	assert.Equal(t, []string{"/other"}, live.Paths)
+	sink.Add(backendEvent{Path: "/new", Op: backendOpWrite})
+	ordered, ok := sink.TakePending(nil)
+	require.True(t, ok)
+	assert.False(t, ordered.FullSync)
+	assert.Equal(t, []string{"/affected/held", "/new"}, ordered.Paths)
+	assert.Equal(t, []string{"/affected"}, ordered.ReconcileRoots)
+}
