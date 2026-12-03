@@ -913,6 +913,7 @@ func TestReconcileVanishedSource(t *testing.T) {
 		duplicate, freebuff bool
 	}{
 		{name: "startup/sole", entry: "startup"},
+		{name: "watch/sole", entry: "watch"},
 		{name: "sync/duplicate", entry: "sync", duplicate: true},
 		{name: "resync/sole", entry: "resync"},
 		{name: "resync/freebuff", entry: "resync", freebuff: true},
@@ -974,6 +975,13 @@ func TestReconcileVanishedSource(t *testing.T) {
 			t.Cleanup(engine.Close)
 			if tc.entry == "startup" {
 				require.NoError(t, engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false))
+			} else if tc.entry == "watch" {
+				stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
+				require.Error(t, err)
+				assert.Equal(t, 1, stats.Failed)
+				_, err = os.Stat(path)
+				require.ErrorIs(t, err, os.ErrNotExist)
+				return
 			} else {
 				var stats SyncStats
 				if tc.entry == "resync" {
@@ -1011,39 +1019,20 @@ func TestReconcileVanishedSource(t *testing.T) {
 	}
 }
 
-func TestVanishedSourceStillFailsOutsideStartup(t *testing.T) {
+func TestVanishedCompanionStillFails(t *testing.T) {
 	t.Parallel()
-	for _, stage := range []string{"companion", "watch"} {
-		t.Run(stage, func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			var path string
-			if stage == "companion" {
-				companion := writeClaudeProjectSession(t, root, filepath.Join("project-a", "parent-b", "subagents"), "agent-session")
-				path = writeClaudeProjectSession(t, root, filepath.Join("project-a", "parent-a", "subagents"), "agent-session")
-				require.NoError(t, os.Chtimes(companion, time.Unix(100, 0), time.Unix(100, 0)))
-				require.NoError(t, os.Chtimes(path, time.Unix(200, 0), time.Unix(200, 0)))
-			} else {
-				path = writeClaudeProjectSession(t, root, "project-a", "session")
-			}
-			factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-			require.True(t, ok)
-			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{factory, path, stage}}}
-			if stage == "watch" {
-				cfg.ProviderFactories = []parser.ProviderFactory{vanishedSourceFactory{factory, path, "fingerprint"}}
-			}
-			engine := NewEngine(t.Context(), openTestDB(t), cfg)
-			t.Cleanup(engine.Close)
-			if stage == "watch" {
-				stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
-				require.Error(t, err)
-				assert.Equal(t, 1, stats.Failed)
-			} else {
-				stats := engine.SyncAll(t.Context(), nil)
-				assert.Equal(t, 1, stats.Failed)
-				assert.Zero(t, stats.Skipped)
-				assert.False(t, stats.ProcessingComplete())
-			}
-		})
-	}
+	root := t.TempDir()
+	companion := writeClaudeProjectSession(t, root, filepath.Join("project-a", "parent-b", "subagents"), "agent-session")
+	path := writeClaudeProjectSession(t, root, filepath.Join("project-a", "parent-a", "subagents"), "agent-session")
+	require.NoError(t, os.Chtimes(companion, time.Unix(100, 0), time.Unix(100, 0)))
+	require.NoError(t, os.Chtimes(path, time.Unix(200, 0), time.Unix(200, 0)))
+	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	require.True(t, ok)
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{factory, path, "companion"}}}
+	engine := NewEngine(t.Context(), openTestDB(t), cfg)
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(t.Context(), nil)
+	assert.Equal(t, 1, stats.Failed)
+	assert.Zero(t, stats.Skipped)
+	assert.False(t, stats.ProcessingComplete())
 }
