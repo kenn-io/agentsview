@@ -1424,7 +1424,7 @@ of another archive read starts no catch-up; the watcher keeps syncing at
 of changes. If an earlier read's catch-up is still running, the read shares
 its remaining wait and is marked stale if that wait runs out. Otherwise, it
 answers at once and is not marked stale. A required parser rebuild sets the
-stale header independently. API 36 adds `collection_off` to sync status and
+stale header independently. API 41 adds `collection_off` to sync status and
 `X-Agentsview-Not-Collecting: true` to GET session, session ID resolution, recent-edit, and search responses when local
 session collection is off. Newer sessions may be missing from those results. An older explicit
 `--server` target may omit the header even when collection is off.
