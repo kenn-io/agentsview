@@ -316,8 +316,13 @@ func (e *Engine) processS3Session(
 	if err != nil {
 		return processResult{err: err}
 	}
-	if (file.Agent == parser.AgentClaude || file.Agent == parser.AgentCodex) && sourceChanged && stored {
-		log.Printf("full parse %s %s: source changed", file.Agent, file.Path)
+	if file.Agent == parser.AgentClaude || file.Agent == parser.AgentCodex {
+		restored := lookupErr == nil && storedID != "" && !stored && e.db.GetSessionFilePath(ctx, storedID) == file.Path
+		if restored {
+			log.Printf("full parse %s %s: source restored", file.Agent, file.Path)
+		} else if sourceChanged && stored {
+			log.Printf("full parse %s %s: source changed", file.Agent, file.Path)
+		}
 	}
 	rc, err := fetchS3Object(file.Path)
 	if err != nil {

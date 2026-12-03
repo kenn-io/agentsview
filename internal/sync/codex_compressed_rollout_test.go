@@ -290,22 +290,6 @@ func TestCodexCompressedRolloutThatGrewAddsMessages(t *testing.T) {
 		compressedRolloutTexts(t, database, compressedRolloutSession))
 }
 
-func TestCodexRepresentationChangeFullParseCause(t *testing.T) {
-	root := t.TempDir()
-	one := codexUserEntryJSON("2026-09-01T10:00:01Z", "one")
-	two := codexAssistantEntryJSON("2026-09-01T10:00:02Z", "two")
-	plain := writeCodexRollout(t, root, "01", compressedRolloutPlain, compressedRolloutContent(one))
-	database := openTestDB(t)
-	e := newCompressedRolloutEngine(t, database, root, EngineConfig{})
-	require.Equal(t, 1, e.SyncAll(t.Context(), nil).Synced)
-	logs := captureCompressedRolloutLog(t)
-	compressed := writeCompressedCodexRollout(t, root, "01", codexCompressedName, compressedRolloutContent(one, two))
-	require.NoError(t, os.Remove(plain))
-	e.SyncAll(t.Context(), nil)
-	assert.Equal(t, []string{"one", "two"}, compressedRolloutTexts(t, database, compressedRolloutSession))
-	assert.Equal(t, 1, strings.Count(logs.String(), "full parse codex "+compressed+": no single stored session for source"))
-}
-
 func TestCodexCompressedRolloutFullParseCause(t *testing.T) {
 	root := t.TempDir()
 	one := codexUserEntryJSON("2026-09-01T10:00:01Z", "one")

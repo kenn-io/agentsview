@@ -54,6 +54,20 @@ func TestProcessS3ChangedSourceFullParseCause(t *testing.T) {
 				require.Zero(t, failed)
 			}
 			assert.NotContains(t, logs.String(), "full parse "+string(agent)+" ")
+			require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), "UPDATE sessions SET source_missing_at = 'now' WHERE file_path = ?", files[0].Path)
+				return err
+			}))
+			restored := e.processFile(t.Context(), files[0])
+			require.NoError(t, restored.err)
+			require.False(t, restored.skip)
+			require.Len(t, restored.results, 1)
+			assert.Contains(t, logs.String(), "full parse "+string(agent)+" "+files[0].Path+": source restored")
+			written, _, failed, _ := e.writeBatch([]pendingWrite{{sess: restored.results[0].Session, msgs: restored.results[0].Messages, forceReplace: restored.forceReplace}}, syncWriteDefault, false)
+			restored.retentionLease.Release()
+			restored.releaseStaged()
+			require.Equal(t, 1, written)
+			require.Zero(t, failed)
 			files[0].SourceFingerprint = "changed"
 			changed := e.processFile(t.Context(), files[0])
 			require.NoError(t, changed.err)
@@ -65,7 +79,7 @@ func TestProcessS3ChangedSourceFullParseCause(t *testing.T) {
 			assert.True(t, unchanged.skip)
 			unchanged.retentionLease.Release()
 			unchanged.releaseStaged()
-			assert.Equal(t, 1, strings.Count(logs.String(), "full parse "+string(agent)+" "))
+			assert.Equal(t, 2, strings.Count(logs.String(), "full parse "+string(agent)+" "))
 			assert.Contains(t, logs.String(), "full parse "+string(agent)+" "+files[0].Path+": source changed")
 		})
 	}
