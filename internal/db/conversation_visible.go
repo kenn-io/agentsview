@@ -50,9 +50,17 @@ func ensureConversationVisibleSchema(ctx context.Context, tx *sql.Tx, deferBackf
 	return nil
 }
 
-func drainPendingConversationVisibleBackfillTx(ctx context.Context, tx *sql.Tx) error {
+func conversationVisiblePending(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) (bool, error) {
 	var pending bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key=?)`, conversationVisibleBackfillPendingKey).Scan(&pending); err != nil || !pending {
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key=?)`, conversationVisibleBackfillPendingKey).Scan(&pending)
+	return pending, err
+}
+
+func drainPendingConversationVisibleBackfillTx(ctx context.Context, tx *sql.Tx) error {
+	pending, err := conversationVisiblePending(ctx, tx)
+	if err != nil || !pending {
 		return err
 	}
 	if err := refreshConversationMessagesFromArchiveTx(ctx, tx, "1=1"); err != nil {
@@ -61,7 +69,7 @@ func drainPendingConversationVisibleBackfillTx(ctx context.Context, tx *sql.Tx) 
 	if err := applyConversationPolicyGapsTx(ctx, tx, "1=1"); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM archive_metadata WHERE key=?`, conversationVisibleBackfillPendingKey)
+	_, err = tx.ExecContext(ctx, `DELETE FROM archive_metadata WHERE key=?`, conversationVisibleBackfillPendingKey)
 	return err
 }
 
@@ -98,6 +106,13 @@ func requireConversationTextSchema(ctx context.Context, tx *sql.Tx, mode string)
 		if !present {
 			return &SchemaUpgradeRequiredError{Table: "conversation_messages", Column: column}
 		}
+	}
+	pending, err := conversationVisiblePending(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if pending {
+		return ErrConversationInitializationRequired
 	}
 	return nil
 }

@@ -177,8 +177,13 @@ func (db *DB) EnsureConversationExportInitialized(ctx context.Context) (bool, er
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx}); err != nil || active {
+	if active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx}); err != nil {
 		return false, err
+	} else if active {
+		if err := drainPendingConversationVisibleBackfillTx(ctx, tx); err != nil {
+			return false, err
+		}
+		return false, tx.Commit()
 	}
 	if db.conversationTestHook != nil {
 		db.conversationTestHook()

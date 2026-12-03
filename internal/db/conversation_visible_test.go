@@ -1,7 +1,9 @@
 package db
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json/v2"
 	"path/filepath"
 	"testing"
@@ -260,4 +262,80 @@ func TestConversationVisibleCarriesSessionClassification(t *testing.T) {
 			assert.Equal(t, "automated", got.Session.Automation)
 		})
 	}
+}
+
+func TestConversationVisibleExportBeforeDeferredMaintenance(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d, err := OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "chat", Role: "assistant", Content: "Display", DialogueText: new("Archived dialogue"), SourceUUID: "reply"}}))
+	before, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
+	require.NoError(t, err)
+	require.Len(t, before.Changes, 1)
+	require.NoError(t, d.Close())
+	raw, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = raw.ExecContext(ctx, `DROP TRIGGER conversation_visible_revise;
+ALTER TABLE conversation_messages DROP COLUMN visible_digest;
+ALTER TABLE conversation_messages DROP COLUMN visible_text_bytes;
+ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+
+	d, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, d.Close()) })
+	require.True(t, d.DeferredMaintenancePending())
+	reader, err := OpenReadOnly(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, reader.Close()) })
+	_, err = reader.ExportConversationChanges(ctx, ConversationExportOptions{TextMode: "visible"})
+	require.ErrorIs(t, err, ErrConversationInitializationRequired)
+	_, err = reader.GetConversationMessage(ctx, ConversationMessageOptions{TextMode: "visible", DatabaseID: before.DatabaseID, SessionID: "chat", MessageID: before.Changes[0].MessageID, Revision: before.Changes[0].Revision})
+	require.ErrorIs(t, err, ErrConversationInitializationRequired)
+	var records []any
+	err = reader.ExportConversationSession(ctx, ConversationSessionOptions{SessionID: "chat", TextMode: "visible"}, func(record any) error {
+		records = append(records, record)
+		return nil
+	})
+	require.ErrorIs(t, err, ErrConversationInitializationRequired)
+	assert.Empty(t, records)
+	_, err = reader.ExportConversationChanges(ctx, ConversationExportOptions{})
+	require.NoError(t, err)
+	visible, err := d.ExportConversationChanges(ctx, ConversationExportOptions{TextMode: "visible"})
+	require.NoError(t, err)
+	require.Len(t, visible.Changes, 1)
+	change := visible.Changes[0]
+	assert.Equal(t, before.Changes[0].MessageID, change.MessageID)
+	assert.Empty(t, change.Gap)
+	digest := sha256.Sum256([]byte("Archived dialogue"))
+	assert.Equal(t, hex.EncodeToString(digest[:]), change.Digest)
+	assert.EqualValues(t, len("Archived dialogue"), change.TextBytes)
+	body, err := d.GetConversationMessage(ctx, ConversationMessageOptions{TextMode: "visible", DatabaseID: visible.DatabaseID, SessionID: "chat", MessageID: change.MessageID, Revision: change.Revision})
+	require.NoError(t, err)
+	require.NotNil(t, body.Text)
+	assert.Equal(t, "Archived dialogue", *body.Text)
+	readVisible, err := reader.ExportConversationChanges(ctx, ConversationExportOptions{TextMode: "visible"})
+	require.NoError(t, err)
+	require.Len(t, readVisible.Changes, 1)
+	assert.Equal(t, change, readVisible.Changes[0])
+	require.NoError(t, d.RunDeferredMaintenance(ctx))
+	after, err := d.ExportConversationChanges(ctx, ConversationExportOptions{TextMode: "visible", Checkpoint: visible.Checkpoint})
+	require.NoError(t, err)
+	assert.Empty(t, after.Changes)
+
+	// Session export also prepares a pending projection on a writable handle.
+	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO archive_metadata(key, value) VALUES (?, '1')`, conversationVisibleBackfillPendingKey)
+	require.NoError(t, err)
+	records = nil
+	err = d.ExportConversationSession(ctx, ConversationSessionOptions{SessionID: "chat", TextMode: "visible"}, func(record any) error {
+		records = append(records, record)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.NotEmpty(t, records)
+	_, err = reader.ExportConversationChanges(ctx, ConversationExportOptions{TextMode: "visible"})
+	require.NoError(t, err)
 }

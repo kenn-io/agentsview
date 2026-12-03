@@ -119,7 +119,14 @@ func (db *DB) ExportConversationSession(ctx context.Context, opts ConversationSe
 		if err != nil {
 			return err
 		}
-		if !active {
+		pending := false
+		if active && mode == "visible" {
+			pending, err = conversationVisiblePending(ctx, db.getReader())
+			if err != nil {
+				return err
+			}
+		}
+		if !active || pending {
 			if _, err := db.EnsureConversationExportInitialized(ctx); err != nil {
 				return err
 			}
