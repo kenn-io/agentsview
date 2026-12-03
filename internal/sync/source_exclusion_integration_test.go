@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -48,6 +49,29 @@ func TestSourceExclusionSyncLifecycle(t *testing.T) {
 	env.engine.SyncAll(t.Context(), nil)
 	assertSessionMessageCount(t, env.db, "old", 3)
 	assertSessionMessageCount(t, env.db, "new", 2)
+}
+
+func TestSourceExclusionRemovalRechecksOlderFiles(t *testing.T) {
+	env := &testEnv{db: dbtest.OpenTestDB(t), claudeDir: t.TempDir()}
+	newEngine := func(patterns []string) *sync.Engine {
+		e := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}}, Machine: "local", ExcludeSourcePatterns: patterns})
+		t.Cleanup(e.Close)
+		return e
+	}
+	initial := testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "First", "/workspace").String()
+	updated := testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "First", "/workspace").AddClaudeAssistant(tsEarlyS5, "Updated").String()
+	path := env.writeClaudeSessionForProject(t, "/workspace", "old.jsonl", initial)
+	require.Zero(t, newEngine(nil).SyncAll(t.Context(), nil).Failed)
+	require.NoError(t, os.WriteFile(path, []byte(updated), 0o600))
+	newPath := env.writeClaudeSessionForProject(t, "/workspace", "new.jsonl", initial)
+	oldTime := time.Now().Add(-48 * time.Hour)
+	require.NoError(t, os.Chtimes(path, oldTime, oldTime))
+	require.NoError(t, os.Chtimes(newPath, oldTime, oldTime))
+	require.Zero(t, newEngine([]string{"*.jsonl"}).SyncAll(t.Context(), nil).Failed)
+	restored := newEngine(nil)
+	require.Zero(t, restored.SyncAllSince(t.Context(), time.Now().Add(-time.Hour), nil).Failed)
+	assertSessionMessageCount(t, env.db, "old", 2)
+	assertSessionMessageCount(t, env.db, "new", 1)
 }
 
 func TestSourceExclusionOpenClawDatabaseLifecycle(t *testing.T) {

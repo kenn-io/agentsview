@@ -2,7 +2,9 @@ package sync
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -6412,10 +6414,23 @@ func (e *Engine) SyncAllSince(
 	}()
 	defer e.syncMu.Unlock()
 	defer e.clearCurrentProgress()
+	patternHash := e.sourceExclusionPatternsHash()
+	previousHash, err := e.db.GetSyncState(ctx, "sync_source_exclusion_patterns")
+	if err != nil || previousHash != patternHash {
+		since = time.Time{}
+	}
 	stats = e.syncAllLocked(
 		ctx, onProgress, since, nil, syncWriteDefault, true, false,
 	)
 	return
+}
+
+func (e *Engine) sourceExclusionPatternsHash() string {
+	if len(e.excludeSourcePatterns) == 0 {
+		return ""
+	}
+	patterns, _ := json.Marshal(e.excludeSourcePatterns)
+	return fmt.Sprintf("%x", sha256.Sum256(patterns))
 }
 
 // SyncRootsSince syncs only configured roots matching the given
@@ -6532,6 +6547,17 @@ func (e *Engine) syncAllLocked(
 	}
 	if ctx.Err() != nil {
 		return SyncStats{Aborted: true}
+	}
+	if recordSyncState && since.IsZero() && scope == nil && !e.ephemeral && e.archiveRebuildIndex == nil {
+		defer func() {
+			wave := firstImportFromContext(ctx)
+			if ctx.Err() != nil || !stats.ProcessingComplete() || (wave != nil && wave.partial) {
+				return
+			}
+			if err := e.db.SetSyncState(ctx, "sync_source_exclusion_patterns", e.sourceExclusionPatternsHash()); err != nil {
+				log.Printf("persist source exclusion patterns: %v", err)
+			}
+		}()
 	}
 	e.invalidateNativeTitleCache(nil)
 	ctx, closeProviderCache, err := e.withProviderFingerprintCache(ctx, nil)
