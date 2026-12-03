@@ -4516,30 +4516,21 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 	)
 	incomplete, deferredOnly := errors.AsType[*incompleteReconciliationError](err)
 	if len(stats.vanishedSources) > 0 && (err == nil || (deferredOnly && incomplete.deferOnly)) {
-		var accumulated SyncStats
 		// The fresh pass replaces pending work, while earlier writes still count.
-		stats.Deferred = 0
-		stats.deferredRetryPaths = nil
-		stats.deferredRetryOverflow = false
-		stats.retryCauses = nil
-		stats.retryCauseCount = 0
-		mergeReconciliationSyncStats(&accumulated, stats)
-		if memberErr := e.markVanishedSourcesMissing(ctx, stats.vanishedSources, &accumulated); memberErr != nil {
-			accumulated.RecordFailed()
-			return accumulated, tombstoned, eligibility, memberErr
+		stats.Deferred, stats.deferredRetryPaths, stats.deferredRetryOverflow = 0, nil, false
+		stats.retryCauses, stats.retryCauseCount = nil, 0
+		if memberErr := e.markVanishedSourcesMissing(ctx, stats.vanishedSources, &stats); memberErr != nil {
+			stats.RecordFailed()
+			return stats, tombstoned, eligibility, memberErr
 		}
 		retry, retryMetrics, retryTombstoned, retryEligibility, retryWakePaths, retryErr := e.reconcileWatchRootsStreamedLocked(ctx, plans, fullCoverage, force, onProgress)
-		mergeReconciliationSyncStats(&accumulated, retry)
-		accumulated.providerFailures = stats.providerFailures + retry.providerFailures
-		stats = accumulated
+		mergeReconciliationSyncStats(&stats, retry)
+		stats.providerFailures += retry.providerFailures
 		tombstoned += retryTombstoned
 		metrics, eligibility, wakePaths, err = retryMetrics, retryEligibility, append(wakePaths, retryWakePaths...), retryErr
 		if len(retry.vanishedSources) > 0 {
-			stats.RecordFailed()
+			// Unwrapped, so the retry covers every root, not only deferred paths.
 			err = errors.New("watch root reconciliation stopped after another source vanished")
-			if retryErr != nil {
-				err = fmt.Errorf("%v: %v", err, retryErr)
-			}
 		}
 	}
 	if len(wakePaths) > 0 && ctx.Err() == nil && !stats.Aborted {
