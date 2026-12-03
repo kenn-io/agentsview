@@ -190,11 +190,9 @@ func (e *Engine) tryProviderIncrementalAppend(
 	}
 
 	parseFingerprint := fingerprint
-	if file.Agent == parser.AgentClaude {
-		// A truncation after fingerprinting can make the later stat smaller.
-		// Never read beyond the size used to estimate the reservation.
-		parseFingerprint.Size = min(fingerprint.Size, info.Size())
-	}
+	// A truncation after fingerprinting can make the later stat smaller.
+	// Keep reads within the size used to estimate the reservation.
+	parseFingerprint.Size = min(fingerprint.Size, info.Size())
 	parseFn := func(
 		_ string, inc *db.IncrementalInfo,
 	) ([]parser.ParsedMessage, []parser.ClaudeSubagentLink, []parser.ParsedToolCallUpdate, []parser.ParsedMessageTokenUsageUpdate, time.Time, int64, *string, []byte, error) {
@@ -495,7 +493,7 @@ func (e *Engine) tryIncrementalJSONL(
 	retentionBytes := sourceBytes
 	if agent == parser.AgentClaude {
 		// The same reservation covers a bounded split scan and suffix reparse.
-		retentionBytes += parser.ClaudeSplitScanWindow
+		retentionBytes += min(parser.ClaudeSplitScanWindow, inc.FileSize)
 	}
 	if rebuildsPrefix {
 		retentionBytes = currentSize

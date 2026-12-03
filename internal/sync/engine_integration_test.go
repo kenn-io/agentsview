@@ -18896,3 +18896,27 @@ func TestIncrementalAppendChargesAppendedBytes(t *testing.T) {
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "new message", msgs[1].Content)
 }
+
+func TestSmallClaudeAppendReservesAtMostSourceSize(t *testing.T) {
+	env := setupTestEnv(t)
+	sync.SetParseRetentionCapacity(env.engine, 256<<10)
+	path := env.writeClaudeSession(t, "proj", "small.jsonl", testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("start", tsZero)))
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	release, err := sync.HoldParseRetention(t.Context(), env.engine, 1)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	appendClaudeSplitLines(t, path, testjsonl.ClaudeUserJSON("next", tsZeroS5))
+	t.Cleanup(func() { cancel(); release(); <-done })
+	go func() { done <- env.engine.SyncPathsContext(ctx, []string{path}) }()
+	select {
+	case err := <-done:
+		done <- err
+		require.NoError(t, err)
+	case <-sync.ParseRetentionPressure(env.engine):
+		require.FailNow(t, "small source waited for a scan window larger than the source")
+	}
+	msgs := fetchMessages(t, env.db, "small")
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "next", msgs[1].Content)
+}

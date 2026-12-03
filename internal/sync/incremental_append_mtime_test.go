@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,6 +13,16 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
+
+type growingIncrementalProvider struct {
+	parser.Provider
+	grow func()
+}
+
+func (p growingIncrementalProvider) ParseIncremental(ctx context.Context, req parser.IncrementalRequest) (parser.IncrementalOutcome, parser.IncrementalStatus, error) {
+	p.grow()
+	return p.Provider.ParseIncremental(ctx, req)
+}
 
 // TestIncrementalAppendStoresMtimeForTheParsedOffset covers a transcript that
 // grows between the engine's pre-parse stat and the parser's read. The first
@@ -29,6 +40,60 @@ func TestIncrementalAppendStoresMtimeForTheParsedOffset(t *testing.T) {
 			testIncrementalAppendCapturedSize(t, staleFingerprint)
 		})
 	}
+}
+
+func TestCodexIncrementalAppendClampsStaleFingerprint(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database := openTestDB(t)
+	root := t.TempDir()
+	path := filepath.Join(root, "rollout-2024-01-01T10-00-00-019eb791-cf7d-75c1-8439-9ed74c122c01.jsonl")
+	initial := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON("019eb791-cf7d-75c1-8439-9ed74c122c01", "/tmp/proj", "codex_cli_rs", "2024-01-01T10:00:00Z"),
+		testjsonl.CodexMsgJSON("user", "start", "2024-01-01T10:00:01Z"),
+	)
+	require.NoError(t, os.WriteFile(path, []byte(initial), 0o644))
+	engine := NewEngine(ctx, database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	first := testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "next", "2024-01-01T10:00:02Z"))
+	later := testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("assistant", "later", "2024-01-01T10:00:03Z"))
+	appendFile(t, path, first+later)
+	large, err := os.Stat(path)
+	require.NoError(t, err)
+	require.NoError(t, os.Truncate(path, int64(len(initial)+len(first))))
+	grown := false
+	provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+	require.True(t, ok)
+	provider = growingIncrementalProvider{Provider: provider, grow: func() {
+		if !grown {
+			grown = true
+			appendFile(t, path, later)
+		}
+	}}
+	source := parser.SourceRef{Provider: parser.AgentCodex, Key: path, DisplayPath: path, FingerprintKey: path}
+	result, applied := engine.tryProviderIncrementalAppend(ctx, provider, source,
+		parser.DiscoveredFile{Agent: parser.AgentCodex, Path: path},
+		parser.SourceFingerprint{Key: path, Size: large.Size(), MTimeNS: large.ModTime().UnixNano()}, nil, "", nil, nil)
+	require.True(t, applied)
+	require.True(t, grown)
+	require.NotNil(t, result.incremental)
+	t.Cleanup(result.retentionLease.Release)
+	require.Len(t, result.incremental.msgs, 1)
+	assert.Equal(t, "next", result.incremental.msgs[0].Content)
+	assert.Equal(t, int64(len(initial)+len(first)), result.incremental.fileSize)
+	require.NoError(t, engine.writeIncremental(ctx, result.incremental))
+	result.retentionLease.Release()
+	postRead, err := os.Stat(path)
+	require.NoError(t, err)
+	result, applied = engine.tryProviderIncrementalAppend(ctx, provider, source,
+		parser.DiscoveredFile{Agent: parser.AgentCodex, Path: path},
+		parser.SourceFingerprint{Key: path, Size: postRead.Size(), MTimeNS: postRead.ModTime().UnixNano()}, nil, "", nil, nil)
+	require.True(t, applied)
+	require.NotNil(t, result.incremental)
+	t.Cleanup(result.retentionLease.Release)
+	require.Len(t, result.incremental.msgs, 1)
+	assert.Equal(t, "later", result.incremental.msgs[0].Content)
 }
 
 func testIncrementalAppendCapturedSize(t *testing.T, staleFingerprint bool) {
