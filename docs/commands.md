@@ -830,12 +830,15 @@ API and data versions stay compatible. If they are incompatible, the client
 reports the conflict and asks you to restart it with the current binary.
 
 To replace a daemon on purpose, including for a release downgrade, run
-`serve --replace` or `agentsview daemon restart`. Automatic replacement keeps
-the daemon's launch options. Every replacement path checks archive
-compatibility before stopping the daemon, so an older binary cannot replace a
-daemon whose SQLite data version it cannot open. When a live daemon is
-incompatible, `serve status` prints both the daemon and binary versions along
-with `daemon restart` or `daemon stop` guidance.
+`serve --replace` or `agentsview daemon restart`. When `serve` replaces a
+daemon, with or without `--background`, the new daemon syncs sessions unless
+you pass `--no-sync`, even if the old daemon ran with `--no-sync`. When an
+ordinary CLI command replaces a daemon that ran with `--no-sync`, the new daemon
+also runs without sync. Every replacement path checks archive compatibility
+before stopping the daemon, so an older binary cannot replace a daemon whose
+SQLite data version it cannot open. When a live daemon is incompatible,
+`serve status` prints both the daemon and binary versions along with
+`daemon restart` or `daemon stop` guidance.
 
 Background servers also act as the shared local daemon for the desktop app and
 CLI. Because the daemon owns local SQLite writes for its data directory, common

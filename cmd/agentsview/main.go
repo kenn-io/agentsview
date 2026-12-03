@@ -140,7 +140,6 @@ func warnMissingDirs(dirs []string, label string) {
 
 type serveOptions struct {
 	ReplaceDaemon   bool
-	NoSyncExplicit  bool
 	SkipInitialSync bool
 	BasePath        string
 	Pprof           bool
@@ -208,8 +207,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	cont, releaseForegroundServeLaunch, err := prepareForegroundServeDaemon(ctx,
 		&cfg,
 		serveReplacementOptions{
-			Replace:        opts.ReplaceDaemon,
-			NoSyncExplicit: opts.NoSyncExplicit,
+			Replace: opts.ReplaceDaemon,
 		},
 	)
 	if err != nil {
@@ -711,7 +709,6 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			}
 			nextOpts := opts
 			nextOpts.ReplaceDaemon = false
-			nextOpts.NoSyncExplicit = flags.Changed("no-sync")
 			nextOpts.RestartArgs = serveRestartArgs(flags)
 			nextOpts.ReloadConfig = func() (config.Config, error) { return config.LoadPFlags(flags) }
 			nextPort := cfg.Port

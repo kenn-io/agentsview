@@ -427,13 +427,20 @@ func TestServeRestartRefusesBusyExplicitPortOnNewHost(t *testing.T) {
 	assert.Equal(t, port, replacement.Port)
 }
 
-func TestRestartKeepsAdoptedNoSync(t *testing.T) {
+func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
 	_, dataDir := isolateServeTestHome(t)
+	cfg, err := config.Load(nil)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0"), 0o755))
 	startRestartFixture(t, dataDir, "background", "--no-sync")
 	old := waitForRestartRuntime(t, dataDir)
+	record := old.Record
+	record.Version = "1.0.0"
+	_, err = runtimeStore(dataDir).Write(record)
+	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	t.Cleanup(cancel)
-	cmd := exec.CommandContext(ctx, os.Args[0], "serve", "--replace", "--host=127.0.0.1", "--port=0", "--no-browser", "--no-update-check")
+	cmd := exec.CommandContext(ctx, os.Args[0], "serve", "--host=127.0.0.1", "--port=0", "--no-browser", "--no-update-check")
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	require.NoError(t, cmd.Start())
@@ -468,9 +475,17 @@ func TestRestartKeepsAdoptedNoSync(t *testing.T) {
 	if processExited {
 		require.FailNow(t, "replacement exited before publishing its runtime", "%v: %s", processErr, output.String())
 	}
-	require.True(t, current.NoSync)
-	current = restartAndWait(t, dataDir, fmt.Sprintf("http://127.0.0.1:%d", current.Port), "")
-	assert.True(t, current.NoSync)
+	writeRestartSession(t, cfg, "replacement-session")
+	base := fmt.Sprintf("http://127.0.0.1:%d", current.Port)
+	require.Eventually(t, func() bool {
+		resp, err := restartTestRequest(t, http.MethodGet, base+"/api/v1/sessions", "", "")
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		return err == nil && resp.StatusCode == http.StatusOK && strings.Contains(string(body), "replacement-session")
+	}, 30*time.Second, 100*time.Millisecond)
 }
 
 func stallRestartSettingsRequest(t *testing.T, port int, basePath string) (net.Conn, *bufio.Reader) {
