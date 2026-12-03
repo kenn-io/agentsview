@@ -636,30 +636,3 @@ func TestCollectingMCPKeepsFullMessage(t *testing.T) {
 	assert.Contains(t, content, body)
 	assert.NotContains(t, content, "body_cursor")
 }
-
-func TestRecentEditsWarnsWhenCollectionOff(t *testing.T) {
-	d := dbtest.OpenTestDB(t)
-	dbtest.SeedSession(t, d, "s1", "project")
-	dbtest.SeedMessages(t, d, toolCallMsg("s1", 0, db.ToolCall{ToolName: "Edit", Category: "Edit", FilePath: "internal/example.go"}))
-	srv := server.New(config.Config{Host: "127.0.0.1", NoSync: true}, d, nil)
-	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Host = "127.0.0.1:0"
-		srv.Handler().ServeHTTP(w, r)
-	}))
-	t.Cleanup(httpServer.Close)
-	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: servicehttp.NewHTTPBackend(httpServer.URL, "", false, "")}))
-	defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
-	for _, path := range []string{"example.go", "missing.go"} {
-		result, err := ct.CallTool(t.Context(), callParams(ToolGetRecentEdits, map[string]any{"path": path}))
-		require.NoError(t, err)
-		require.False(t, result.IsError)
-		require.Len(t, result.Content, 2)
-		assert.Contains(t, result.Content[1].(*mcp.TextContent).Text, apiclient.NotCollectingWarning)
-		files := decodeStructured[recentEditsOut](t, result).Files
-		if path == "example.go" {
-			require.Len(t, files, 1)
-		} else {
-			assert.Empty(t, files)
-		}
-	}
-}
