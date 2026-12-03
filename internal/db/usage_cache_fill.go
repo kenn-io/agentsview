@@ -1583,11 +1583,11 @@ func (c *usageFillCoordinator) readCursorBatch(
 			fmt.Errorf("%w while copying Cursor usage", errUsageCacheSourceChanged)
 	}
 	rows, err := archiveTx.QueryContext(ctx, `
-		SELECT id, agent, occurred_at, model, input_tokens, output_tokens,
+		SELECT COALESCE(cache_source_id, id), agent, occurred_at, model, input_tokens, output_tokens,
 		       cache_write_tokens, cache_read_tokens, charged_microdollars,
 		       is_headless, dedup_key
-		FROM cursor_usage_events WHERE id > ? AND id <= ?
-		ORDER BY id LIMIT ?`, from, target, usageCursorCopyBatchSize)
+		FROM cursor_usage_events WHERE COALESCE(cache_source_id, id) > ? AND COALESCE(cache_source_id, id) <= ?
+		ORDER BY COALESCE(cache_source_id, id) LIMIT ?`, from, target, usageCursorCopyBatchSize)
 	if err != nil {
 		return nil, false, fmt.Errorf("extracting Cursor usage facts: %w", err)
 	}
@@ -1638,12 +1638,6 @@ func (c *usageFillCoordinator) installCursorBatch(
 	arrived := newUsageDedupIdentitySet()
 	for _, install := range installs {
 		arrived.add("", "", "", install.dedup)
-		// A claimed conversation moves to a new source ID while keeping its key.
-		if install.dedup != "" {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM cursor_usage_facts WHERE dedup_key = ? AND source_id != ?`, install.dedup, install.id); err != nil {
-				return err
-			}
-		}
 		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO cursor_usage_facts(
 			source_id, agent, timestamp_ms, raw_timestamp, model,
 			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
@@ -1846,7 +1840,7 @@ func (c *usageFillCoordinator) processNotificationBatch(
 	if cursorPending {
 		var target int64
 		err := c.archive.getReader().QueryRowContext(c.ctx,
-			`SELECT COALESCE(MAX(id), 0) FROM cursor_usage_events`,
+			`SELECT COALESCE(MAX(COALESCE(cache_source_id, id)), 0) FROM cursor_usage_events`,
 		).Scan(&target)
 		if err == nil && target > 0 {
 			_, err = c.Ensure(c.ctx, nil, target)

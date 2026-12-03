@@ -51,10 +51,14 @@ CREATE TABLE IF NOT EXISTS cursor_account_polls (
 const cursorAccountEventIndexSQL = `CREATE INDEX IF NOT EXISTS idx_cursor_usage_events_account_time
 ON cursor_usage_events(agent, account_user_id, occurred_at, account_polled_at)`
 
+const cursorCacheSourceIndexSQL = `CREATE INDEX IF NOT EXISTS idx_cursor_usage_events_cache_source
+ON cursor_usage_events(COALESCE(cache_source_id, id))`
+
 func (db *DB) ensureCursorUsageEventsSchemaLocked(ctx context.Context, w *writerHandle, deferIndexes bool) error {
 	if _, err := w.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS cursor_usage_events (
 			id INTEGER PRIMARY KEY,
+			cache_source_id INTEGER,
 			agent TEXT NOT NULL DEFAULT 'cursor',
 			occurred_at TEXT NOT NULL,
 			model TEXT NOT NULL,
@@ -84,6 +88,9 @@ func (db *DB) ensureCursorUsageEventsSchemaLocked(ctx context.Context, w *writer
 		return fmt.Errorf("creating cursor_usage_events: %w", err)
 	}
 	if !deferIndexes {
+		if _, err := w.Exec(ctx, cursorCacheSourceIndexSQL); err != nil {
+			return fmt.Errorf("indexing Cursor usage cache source: %w", err)
+		}
 		if _, err := w.Exec(ctx, cursorAccountEventIndexSQL); err != nil {
 			return fmt.Errorf("indexing Cursor account usage: %w", err)
 		}
@@ -155,7 +162,7 @@ func (db *DB) RecordCursorAccountPoll(ctx context.Context, assignments map[strin
 
 const (
 	cursorUsageFindQuery  = `SELECT conversation_id FROM cursor_usage_events WHERE dedup_key != '' AND dedup_key=?`
-	cursorUsageClaimQuery = `UPDATE cursor_usage_events SET conversation_id=?, id=(SELECT MAX(id)+1 FROM cursor_usage_events) WHERE dedup_key != '' AND dedup_key=?`
+	cursorUsageClaimQuery = `UPDATE cursor_usage_events SET cache_source_id=COALESCE(cache_source_id,id), conversation_id=?, id=(SELECT MAX(id)+1 FROM cursor_usage_events) WHERE dedup_key != '' AND dedup_key=?`
 )
 
 // InsertCursorUsageEvents appends account usage rows and ignores duplicates

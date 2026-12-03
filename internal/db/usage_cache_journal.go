@@ -310,7 +310,7 @@ func (db *DB) captureJournaledUsageWindow(ctx context.Context, filter UsageFilte
 		}
 		snapshot.Intervals = usageQueryIntervals(filter)
 		if cursor {
-			return tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM cursor_usage_events`).Scan(&snapshot.CursorHighWater)
+			return tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(COALESCE(cache_source_id, id)),0) FROM cursor_usage_events`).Scan(&snapshot.CursorHighWater)
 		}
 		return nil
 	})
