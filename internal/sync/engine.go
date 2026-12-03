@@ -13121,7 +13121,13 @@ func (e *Engine) findProviderSourceFile(
 	return providerDiscoveredPath(source)
 }
 
-// providerSessionSourceMtime returns the provider's source change token.
+// providerSessionSourceMtime resolves a session's authoritative source-backed
+// mtime through the provider facade. It is used for sessions whose stored
+// file_path is provider-owned (for example a virtual <db>#<sessionID> path), so
+// SourceMtime stays on the same composite fingerprint basis sync uses for DB
+// freshness checks. Piebald fork IDs (piebald:<chat>-<row>) resolve to their
+// base chat source, so a fork is confirmed by parsing the chat and checking the
+// requested session ID is actually produced before returning the chat mtime.
 func (e *Engine) providerSessionSourceMtime(
 	ctx context.Context,
 	def parser.AgentDef,

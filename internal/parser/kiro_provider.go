@@ -1320,7 +1320,7 @@ func (s kiroSourceSet) newSourceRef(
 	case kiroSourceSQLiteDB:
 		// Whole databases retain their path as the source key.
 	}
-	source := SourceRef{
+	return SourceRef{
 		Provider:       AgentKiro,
 		ConfiguredRoot: root,
 		Key:            key,
@@ -1334,7 +1334,6 @@ func (s kiroSourceSet) newSourceRef(
 			Kind:      kind,
 		},
 	}
-	return source
 }
 
 func sourceMatchesKiroSession(source SourceRef, rawID string) bool {

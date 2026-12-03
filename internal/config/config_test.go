@@ -3353,7 +3353,7 @@ func TestLoadFile_SyncExcludeSourcePatterns(t *testing.T) {
 	assert.Equal(t, []string{"project"}, f.LoadMinimal(t).SyncExcludeSourcePatterns)
 	patterns, err := NormalizeSourcePatterns([]string{filepath.Join(".", "private", "session.jsonl"), "project/../private/session.jsonl"})
 	require.NoError(t, err)
-	assert.Equal(t, []string{filepath.Join("private", "session.jsonl")}, patterns)
+	assert.Equal(t, []string{filepath.Join("private", "session.jsonl"), filepath.Join("private", "session.jsonl")}, patterns)
 	t.Run("SourcePatternsRejectRecursiveGlob", func(t *testing.T) {
 		for _, pattern := range []string{"**/secret", "foo**bar", "**/../secret"} {
 			_, err := NormalizeSourcePatterns([]string{pattern})

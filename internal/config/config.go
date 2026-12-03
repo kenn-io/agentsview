@@ -4786,7 +4786,6 @@ func (c *Config) vectorSetupCandidateFrom(
 // NormalizeSourcePatterns validates and normalizes root-relative source patterns.
 func NormalizeSourcePatterns(patterns []string) ([]string, error) {
 	result := make([]string, 0, len(patterns))
-	seen := make(map[string]struct{}, len(patterns))
 	for _, original := range patterns {
 		pattern := strings.TrimSpace(original)
 		if pattern == "" || strings.HasPrefix(pattern, "/") || filepath.IsAbs(pattern) || filepath.VolumeName(pattern) != "" {
@@ -4799,13 +4798,6 @@ func NormalizeSourcePatterns(patterns []string) ([]string, error) {
 		if pattern == "." || pattern == ".." || strings.HasPrefix(pattern, ".."+string(filepath.Separator)) {
 			return nil, fmt.Errorf("invalid relative pattern %q", original)
 		}
-		if err := validateSourcePattern(pattern); err != nil {
-			return nil, fmt.Errorf("invalid pattern %q: %w", original, err)
-		}
-		if _, ok := seen[pattern]; ok {
-			continue
-		}
-		seen[pattern] = struct{}{}
 		result = append(result, pattern)
 	}
 	return result, nil

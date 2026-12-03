@@ -1141,7 +1141,7 @@ func (s multiSessionContainerSourceSet) staleStoredMember(
 func (s multiSessionContainerSourceSet) sourceRef(
 	root string, match multiSessionMatch,
 ) SourceRef {
-	source := SourceRef{
+	return SourceRef{
 		Provider:               s.agent,
 		ConfiguredRoot:         root,
 		Key:                    match.Path,
@@ -1152,7 +1152,6 @@ func (s multiSessionContainerSourceSet) sourceRef(
 		DiscoveryMTimeNS:       match.DiscoveryMTimeNS,
 		Opaque:                 match.toSource(root),
 	}
-	return source
 }
 
 func (m multiSessionMatch) toSource(root string) multiSessionSource {
