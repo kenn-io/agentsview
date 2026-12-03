@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -132,9 +133,8 @@ func TestShellNoDaemonDoesNotLeakIntoTests(t *testing.T) {
 		"TestSessionUsageBatchRemoteReusesSetup",
 		"TestSessionUsage_NoSyncAutostartDisablesSourceSync",
 		"TestDoSyncAbortedUnifiedRebuildExitsNonZeroWithoutSuccessSummary",
-		"TestEnsureTransport_.*NoDaemonEnv.*",
 	}
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^("+strings.Join(tests, "|")+")$", "-test.timeout=2m")
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^("+strings.Join(tests, "|")+"|TestEnsureTransport_.*NoDaemonEnv.*)$", "-test.timeout=2m", "-test.v")
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
 		if strings.HasPrefix(key, "AGENTSVIEW_") || key == testRuntimeRootVar || key == "HOME" || key == "USERPROFILE" || key == "APPDATA" || key == "LOCALAPPDATA" || key == "XDG_CONFIG_HOME" || key == "XDG_DATA_HOME" || key == "XDG_CACHE_HOME" {
@@ -145,6 +145,10 @@ func TestShellNoDaemonDoesNotLeakIntoTests(t *testing.T) {
 	cmd.Env = append(cmd.Env, "AGENTSVIEW_NO_DAEMON=1", "HOME="+home, "USERPROFILE="+home, "APPDATA="+filepath.Join(home, "appdata"), "LOCALAPPDATA="+filepath.Join(home, "localappdata"), "XDG_CONFIG_HOME="+filepath.Join(home, "config"), "XDG_DATA_HOME="+filepath.Join(home, "data"), "XDG_CACHE_HOME="+filepath.Join(home, "cache"))
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s", out)
+	for _, name := range tests {
+		assert.Contains(t, string(out), "\n--- PASS: "+name+" (", "%s", out)
+	}
+	assert.Regexp(t, regexp.MustCompile(`(?m)^--- PASS: TestEnsureTransport_.*NoDaemonEnv.* \(`), string(out), "%s", out)
 }
 
 func disableExternalNetworkForRealCLITest() {
