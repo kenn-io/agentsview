@@ -3,7 +3,6 @@ package parser
 import (
 	"bytes"
 	"errors"
-	"io"
 	"os"
 
 	"github.com/tidwall/gjson"
@@ -129,7 +128,7 @@ func claudeSplitRecordClass(line []byte, messageID string) claudeSplitRecord {
 // assembled is read separately, so a record that spans a chunk boundary
 // is returned whole.
 type claudeBackwardReader struct {
-	f     io.ReaderAt
+	f     *os.File
 	pos   int64 // exclusive end of the region not yet returned
 	floor int64
 	buf   []byte

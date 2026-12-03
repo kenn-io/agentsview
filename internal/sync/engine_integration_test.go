@@ -18872,51 +18872,128 @@ func TestImageTextSurvivesFullResync(t *testing.T) {
 	}
 }
 
-func TestIncrementalAppendChargesAppendedBytes(t *testing.T) {
-	env := setupTestEnv(t)
-	sync.SetParseRetentionCapacity(env.engine, 2<<20)
-	initial := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON(strings.Repeat("x", 600<<10), tsZero))
-	path := env.writeClaudeSession(t, "proj", "retention.jsonl", initial)
-	env.engine.SyncAll(t.Context(), nil)
-	release, err := sync.HoldParseRetention(t.Context(), env.engine, 1)
-	require.NoError(t, err)
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	appendClaudeSplitLines(t, path, testjsonl.ClaudeUserJSON("new message", tsZeroS5))
-	t.Cleanup(func() { cancel(); release(); <-done })
-	go func() { done <- env.engine.SyncPathsContext(ctx, []string{path}) }()
-	select {
-	case err := <-done:
-		done <- err
-		require.NoError(t, err)
-	case <-sync.ParseRetentionPressure(env.engine):
-		require.FailNow(t, "append waited on the retention budget behind another lease")
+func TestIncrementalAppendRetentionUnderHeldLease(t *testing.T) {
+	t.Parallel()
+	largePrefix := testjsonl.ClaudeUserJSON(strings.Repeat("x", 600<<10), tsZero)
+	smallStart := testjsonl.ClaudeUserJSON("start", tsZero)
+	splitLines := append([]string(nil),
+		claudeSplitShapes["cumulative_text"].lines...,
+	)
+	splitLines[0] = strings.ReplaceAll(
+		splitLines[0], "context", strings.Repeat("x", 600<<10),
+	)
+
+	for _, tt := range []struct {
+		name              string
+		capacity          int64
+		initial           []string
+		append            []string
+		sessionID         string
+		wantContent       string
+		wantLeases        int64
+		checkLeaseRelease bool
+	}{
+		{
+			name:              "large prefix",
+			capacity:          2 << 20,
+			initial:           []string{largePrefix},
+			append:            []string{testjsonl.ClaudeUserJSON("new message", tsZeroS5)},
+			sessionID:         "retention",
+			wantContent:       "new message",
+			checkLeaseRelease: true,
+		},
+		{
+			name:        "small source",
+			capacity:    256 << 10,
+			initial:     []string{smallStart},
+			append:      []string{testjsonl.ClaudeUserJSON("next", tsZeroS5)},
+			sessionID:   "small",
+			wantContent: "next",
+		},
+		{
+			name:       "split suffix",
+			capacity:   2 << 20,
+			initial:    splitLines[:3],
+			append:     splitLines[3:],
+			sessionID:  "split",
+			wantLeases: 2,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			env, dir := newClaudeSplitTestEnv(
+				t, claudeSplitFactory(t), config.ArchiveContentFull,
+			)
+			sync.SetParseRetentionCapacity(env.engine, tt.capacity)
+			path := filepath.Join(dir, "proj", tt.sessionID+".jsonl")
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+			require.NoError(t, os.WriteFile(
+				path, []byte(strings.Join(tt.initial, "\n")+"\n"), 0o644,
+			))
+			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+
+			syncAppendWhileRetentionIsHeld(
+				t, env.engine, path, strings.Join(tt.append, "\n")+"\n",
+				false, tt.checkLeaseRelease,
+			)
+			if tt.wantLeases > 0 {
+				assert.Equal(t, tt.wantLeases,
+					sync.ParseRetentionAcquired(env.engine))
+			}
+			if tt.wantContent != "" {
+				msgs := fetchMessages(t, env.db, tt.sessionID)
+				require.Len(t, msgs, 2)
+				assert.Equal(t, tt.wantContent, msgs[1].Content)
+			}
+		})
 	}
-	msgs := fetchMessages(t, env.db, "retention")
-	require.Len(t, msgs, 2)
-	assert.Equal(t, "new message", msgs[1].Content)
 }
 
-func TestSmallClaudeAppendReservesAtMostSourceSize(t *testing.T) {
-	env := setupTestEnv(t)
-	sync.SetParseRetentionCapacity(env.engine, 256<<10)
-	path := env.writeClaudeSession(t, "proj", "small.jsonl", testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("start", tsZero)))
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-	release, err := sync.HoldParseRetention(t.Context(), env.engine, 1)
+func syncAppendWhileRetentionIsHeld(
+	t *testing.T, engine *sync.Engine, path, appended string,
+	wantPressure, checkLeaseRelease bool,
+) {
+	t.Helper()
+	release, err := sync.HoldParseRetention(t.Context(), engine, 1)
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	appendClaudeSplitLines(t, path, testjsonl.ClaudeUserJSON("next", tsZeroS5))
-	t.Cleanup(func() { cancel(); release(); <-done })
-	go func() { done <- env.engine.SyncPathsContext(ctx, []string{path}) }()
+	completed := false
+	started := false
+	t.Cleanup(func() {
+		cancel()
+		release()
+		if started && !completed {
+			<-done
+		}
+	})
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(appended)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	started = true
+	go func() { done <- engine.SyncPathsContext(ctx, []string{path}) }()
 	select {
-	case err := <-done:
-		done <- err
+	case <-sync.ParseRetentionPressure(engine):
+		require.True(t, wantPressure,
+			"an admitted append waited for the held retention lease")
+		release()
+		err = <-done
+		completed = true
 		require.NoError(t, err)
-	case <-sync.ParseRetentionPressure(env.engine):
-		require.FailNow(t, "small source waited for a scan window larger than the source")
+	case err = <-done:
+		completed = true
+		require.False(t, wantPressure,
+			"a prefix rebuild should wait for the held retention lease")
+		require.NoError(t, err)
 	}
-	msgs := fetchMessages(t, env.db, "small")
-	require.Len(t, msgs, 2)
-	assert.Equal(t, "next", msgs[1].Content)
+	if checkLeaseRelease {
+		release()
+		cancelled, cancelNow := context.WithCancel(t.Context())
+		cancelNow()
+		releaseAll, err := sync.HoldParseRetention(cancelled, engine, -1)
+		require.NoError(t, err, "the append lease must be released after sync")
+		releaseAll()
+	}
 }

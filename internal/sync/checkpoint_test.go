@@ -2,7 +2,6 @@ package sync_test
 
 import (
 	"bytes"
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -274,29 +273,13 @@ func TestCodexIncrementalRetentionMatchesCursorAvailability(t *testing.T) {
 			})
 			t.Cleanup(engine.Close)
 			sync.SetParseRetentionCapacity(engine, 1<<20)
-			release, err := sync.HoldParseRetention(t.Context(), engine, 1)
-			require.NoError(t, err)
-			ctx, cancel := context.WithCancel(t.Context())
-			done := make(chan error, 1)
-			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
-			require.NoError(t, err)
-			_, err = f.WriteString(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "after", "2024-01-01T10:00:04Z")))
-			require.NoError(t, err)
-			require.NoError(t, f.Close())
-			t.Cleanup(func() { cancel(); release(); <-done })
-			go func() { done <- engine.SyncPathsContext(ctx, []string{path}) }()
-			select {
-			case <-sync.ParseRetentionPressure(engine):
-				require.True(t, tt.wantPressure, "a saved cursor should not wait for the held lease")
-				release()
-			case err := <-done:
-				done <- err
-				require.False(t, tt.wantPressure, "rebuilding the prefix must wait for the held lease")
-				require.NoError(t, err)
-			}
-			err = <-done
-			done <- err
-			require.NoError(t, err)
+			syncAppendWhileRetentionIsHeld(
+				t, engine, path,
+				testjsonl.JoinJSONL(testjsonl.CodexMsgJSON(
+					"user", "after", "2024-01-01T10:00:04Z",
+				)),
+				tt.wantPressure, false,
+			)
 			msgs := fetchMessages(t, env.db, sessionID)
 			require.Len(t, msgs, 3)
 			assert.Equal(t, "after", msgs[2].Content)

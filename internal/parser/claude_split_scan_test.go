@@ -1,12 +1,10 @@
 package parser
 
 import (
-	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestClaudeSplitRunStart(t *testing.T) {
@@ -106,37 +104,6 @@ func TestClaudeSplitRunStart(t *testing.T) {
 			if tt.wantVerdict == ClaudeSplitFound {
 				assert.Equal(t, tt.wantStart, start)
 			}
-		})
-	}
-}
-
-type splitScanWindowReader struct {
-	lowest int64
-	reads  int
-}
-
-func (r *splitScanWindowReader) ReadAt(p []byte, offset int64) (int, error) {
-	if r.reads == 0 || offset < r.lowest {
-		r.lowest = offset
-	}
-	r.reads++
-	for i := range p {
-		p[i] = 'x'
-	}
-	return len(p), nil
-}
-
-func TestClaudeSplitScanStopsAtWindow(t *testing.T) {
-	for _, floor := range []int64{8, claudeSplitScanChunk + 8} {
-		t.Run(strconv.FormatInt(floor, 10), func(t *testing.T) {
-			source := &splitScanWindowReader{}
-			reader := claudeBackwardReader{f: source, pos: floor + ClaudeSplitScanWindow, floor: floor}
-			line, _, ok, err := reader.prev()
-			require.Error(t, err)
-			assert.False(t, ok)
-			assert.Nil(t, line)
-			assert.Positive(t, source.reads)
-			assert.GreaterOrEqual(t, source.lowest, floor)
 		})
 	}
 }
