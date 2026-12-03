@@ -797,9 +797,8 @@ runs an enabled build in-process. Initial setup still requires the daemon. If
 [`run_after_sync`](#enabling-vector) is enabled, the daemon starts a build about
 30 seconds after the first sync notification in a burst. Changes announced
 during a build trigger another as soon as it finishes. If changes keep arriving
-during each build, builds can run back-to-back. Recall embedding follows the
-same schedule. You mainly run a manual `build` for the initial index or a
-`--full-rebuild`.
+during each build, builds can run back-to-back. You mainly run a manual `build`
+for the initial index or a `--full-rebuild`.
 
 ```bash
 agentsview index embeddings list
