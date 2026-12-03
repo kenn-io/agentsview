@@ -39,6 +39,90 @@ func TestEnsureSchemaCreatesMissingDatabase(t *testing.T) {
 	assert.Equal(t, 0, chtest.Count(t, conn, "sessions", ""))
 }
 
+func TestNewConnectsReusesConnectionAndCreatesMissingDatabase(t *testing.T) {
+	t.Parallel()
+
+	t.Run("existing database reuses connection through schema and push", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		s, err := New(ctx, target, local, fixtureMachine, storage.PusherOptions{})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = s.Close() })
+		require.NotNil(t, s.conn, "New must open a connection when the mirror database exists")
+		opened := s.conn
+
+		require.NoError(t, s.EnsureSchema(ctx))
+		assert.Same(t, opened, s.conn, "EnsureSchema must reuse the connection New opened")
+
+		res, err := s.Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 3, res.SessionsPushed)
+		assert.Same(t, opened, s.conn, "Push must reuse the connection New opened")
+
+		conn := chtest.Open(t, target.URL, target.Database)
+		assert.Equal(t, 3, chtest.Count(t, conn, "sessions", ""))
+	})
+
+	t.Run("missing_mirror_database", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, _ := seedFixture(t)
+		dsn := chtest.ServerURL(t)
+		database := "agentsview_boot_push_missing_db"
+		parsed, err := url.Parse(dsn)
+		require.NoError(t, err)
+		parsed.Path = "/" + database
+		missingTarget := Target{URL: parsed.String()}
+		admin := chtest.Open(t, dsn, "default")
+		_, err = admin.ExecContext(ctx, "DROP DATABASE IF EXISTS "+database+" SYNC")
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_, _ = admin.ExecContext(context.WithoutCancel(t.Context()),
+				"DROP DATABASE IF EXISTS "+database+" SYNC")
+		})
+
+		s, err := New(ctx, missingTarget, local, fixtureMachine, storage.PusherOptions{})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = s.Close() })
+		assert.Nil(t, s.conn, "New defers opening the mirror connection until EnsureSchema creates the database")
+
+		require.NoError(t, s.EnsureSchema(ctx))
+		require.NotNil(t, s.conn)
+		schemaConn := s.conn
+
+		res, err := s.Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 3, res.SessionsPushed)
+		assert.Same(t, schemaConn, s.conn, "Push must reuse the connection EnsureSchema opened")
+
+		conn := chtest.Open(t, missingTarget.URL, database)
+		assert.Equal(t, 3, chtest.Count(t, conn, "sessions", ""))
+	})
+
+	t.Run("database dropped after connect is recreated on EnsureSchema", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		s, err := New(ctx, target, local, fixtureMachine, storage.PusherOptions{})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = s.Close() })
+		require.NotNil(t, s.conn)
+
+		admin := chtest.Open(t, target.URL, "default")
+		_, err = admin.ExecContext(ctx, "DROP DATABASE "+target.Database+" SYNC")
+		require.NoError(t, err)
+
+		require.NoError(t, s.EnsureSchema(ctx))
+		res, err := s.Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 3, res.SessionsPushed)
+
+		conn := chtest.Open(t, target.URL, target.Database)
+		assert.Equal(t, 3, chtest.Count(t, conn, "sessions", ""))
+	})
+}
+
 func TestPushMirrorsEveryTableAndSkipsUnchanged(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

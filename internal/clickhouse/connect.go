@@ -341,6 +341,11 @@ func IsPermissionError(err error) bool {
 	return ok && ex.Code == codeAccessDenied
 }
 
+func isUnknownDatabaseError(err error) bool {
+	ex, ok := errors.AsType[*clickhouse.Exception](err)
+	return ok && ex.Code == codeUnknownDatabase
+}
+
 func isMissingTableError(err error) bool {
 	ex, ok := errors.AsType[*clickhouse.Exception](err)
 	return ok &&

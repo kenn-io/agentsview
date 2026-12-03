@@ -160,6 +160,9 @@ across every configured target. Combining `--all` with `--watch` is rejected.
 
 During a push, AgentsView performs these steps:
 
+1. Connects to ClickHouse. If the server is unreachable or rejects the
+   credentials, the push stops here, before it scans any local session files.
+   A mirror database that does not exist yet is created in a later step.
 1. Runs a local sync to pick up any new or modified session files.
 1. Compares local sessions against the ClickHouse fingerprint to find what
    changed since the last push.
@@ -245,16 +248,19 @@ interval acts as a floor: even if filesystem events are missed, the next
 interval push catches up. When a push triggered by file changes finds no new
 local changes, it skips session work, though it can still bring search vectors
 up to date. Model prices, machine labels, and the removal of mirror sessions the
-archive no longer holds then wait for the next push that runs, at most one interval
-later.
+archive no longer holds then wait for the next push that runs, at most one
+interval later.
 
 Operational details:
 
 - Only one ClickHouse watcher can run per AgentsView data directory. A runtime
   lock named `clickhouse-watch` prevents competing pushes from racing cursors.
-- The watcher opens ClickHouse connections lazily and resets them after errors,
-  so if the database is temporarily unavailable, it retries on the next trigger
-  instead of crashing.
+- The watcher resets ClickHouse connections after errors, so a temporarily
+  unavailable database does not crash it. After a failed push, the watcher
+  waits before it tries again. The first wait is the debounce window, and each
+  further failure doubles it, up to `--interval`. New changes do not cut a
+  wait short. The first successful push returns the watcher to its normal
+  debounce.
 - On shutdown with `Ctrl+C` or `SIGTERM`, the watcher attempts one bounded final
   flush.
 - The watcher writes logs to `clickhouse-watch.log` under the AgentsView data
@@ -336,9 +342,9 @@ matches a pushed generation.
 
 #### Enabling semantic search
 
-On the machine that owns the sessions, go to
-**Settings → Embeddings → Turn on** to approve the download and build the local
-index without restarting. To set it up from the CLI instead, follow these steps:
+On the machine that owns the sessions, go to **Settings → Embeddings → Turn on**
+to approve the download and build the local index without restarting. To set it
+up from the CLI instead, follow these steps:
 
 1. Build the local index. AgentsView discovers Ollama with Nomic or uses Kit's
    shared local server. For other providers, see
@@ -372,8 +378,8 @@ index without restarting. To set it up from the CLI instead, follow these steps:
 
 1. Start the server and confirm the searcher attached. Run this command on the
    serving machine. Its `[vector]` and `[vector.embeddings]` config must match
-   the pushing machine's, and its embeddings endpoint must be reachable because
-   `serve` embeds queries at search time.
+   the pushing machine's, and its embeddings endpoint must be reachable
+   because `serve` embeds queries at search time.
 
     ```bash
     agentsview replica clickhouse serve --no-browser
@@ -384,7 +390,8 @@ index without restarting. To set it up from the CLI instead, follow these steps:
     If you see a line starting with
     `clickhouse serve: semantic search: ClickHouse has no embedding generation matching fingerprint`,
     your serving config differs from the pushed one. The same line lists the
-    fingerprints ClickHouse holds, and `serve` still starts with lexical search only.
+    fingerprints ClickHouse holds, and `serve` still starts with lexical search
+    only.
 
 1. Run a semantic search against the server:
 
@@ -440,13 +447,14 @@ agentsview replica clickhouse status --max-stale 10m
 The command exits non-zero and names the cause in any of these cases:
 
 - Every push has failed for longer than the limit, for any reason. A watcher
-  that exits during a push, or exits with an error before its first push, counts
-  as a failed push, so a crash loop or restart loop fails the check too.
+  that exits during a push, or exits with an error before its first push,
+  counts as a failed push, so a crash loop or restart loop fails the check
+  too.
 - A push started more than the limit ago and has not finished.
 - No push has finished for longer than the `--interval` floor plus the limit.
   The watcher pushes at least once per interval even when nothing changed, so
-  this catches a watcher that stopped, or one whose pushes wait on a local sync
-  that never finishes.
+  this catches a watcher that stopped, or one whose pushes wait on a local
+  sync that never finishes.
 
 The check reads only what the watcher recorded about its own pushes and does not
 inspect the archive to guess what a push would send. A failure or a push that is
@@ -576,10 +584,10 @@ its own. If `serve` cannot create the directory, it logs a warning and keeps
 reports in memory only.
 
 Usage also caches fully prepared selections under `agentsview/clickhouse-usage`
-in the same cache directory. Each selection can use up to 128 MiB, with a
-256 MiB limit per mirror. The next read rebuilds a selection after a push, a
-pricing change, a new binary, or deletion of the cache directory. If the cache
-is unavailable, Usage reads the mirror instead.
+in the same cache directory. Each selection can use up to 128 MiB, with a 256
+MiB limit per mirror. The next read rebuilds a selection after a push, a pricing
+change, a new binary, or deletion of the cache directory. If the cache is
+unavailable, Usage reads the mirror instead.
 
 Term-trend reads, through the `get_term_trends` MCP tool or
 `GET /api/v1/trends/terms`, keep per-session counts in the same cache. The first
@@ -705,9 +713,9 @@ A missing grant shows up as a `Not enough privileges` error that names it:
   role as read-only and skips the upgrade without logging the error. If the
   mirror's schema is behind, `serve` then fails the compatibility check with a
   message such as
-  `clickhouse model_pricing comes from an older agentsview version`, which asks
-  you to run a push. If pushes also fail, fix the push role's grants first. The
-  serve message does not mention them.
+  `clickhouse model_pricing comes from an older agentsview version`, which
+  asks you to run a push. If pushes also fail, fix the push role's grants
+  first. The serve message does not mention them.
 
 ### Transport security
 
@@ -752,13 +760,14 @@ ______________________________________________________________________
   rather than per-generation pgvector tables, and search runs an exact cosine
   scan. There is no hosted raw-sync control plane.
 - `clickhouse serve` does not run PostgreSQL-style migrations beyond
-  `CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`, the one-time fill of
-  derived usage and terminal-event tables described earlier, and changing string
-  columns with few distinct values, such as message roles, models, and agents,
-  to `LowCardinality(String)`. That change keeps every value. The `ALTER`
-  returns at once, and ClickHouse rewrites existing data in a background
-  mutation, which takes time and needs temporary disk space on a large mirror.
-  Older AgentsView versions can keep pushing to the converted mirror.
+  `CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`, the one-time fill
+  of derived usage and terminal-event tables described earlier, and changing
+  string columns with few distinct values, such as message roles, models, and
+  agents, to `LowCardinality(String)`. That change keeps every value. The
+  `ALTER` returns at once, and ClickHouse rewrites existing data in a
+  background mutation, which takes time and needs temporary disk space on a
+  large mirror. Older AgentsView versions can keep pushing to the converted
+  mirror.
 - Deletes are version-bounded `DELETE` statements that ClickHouse applies at
   merge time. Readers always open connections with `final=1`, so they see one
   row per key without writing `FINAL` in query text.
@@ -772,7 +781,8 @@ ______________________________________________________________________
 The mirror is designed for MergeTree rather than copied from PostgreSQL SQL.
 
 - **ReplacingMergeTree.** Each table is ordered by its natural key and versioned
-  with `push_version`. A later push of the same key supersedes the earlier row.
+  with `push_version`. A later push of the same key supersedes the earlier
+  row.
 - **Deletes.** A push inserts the current dependent rows, runs
   `DELETE ... WHERE session_id IN (...) AND push_version < v`, and then writes
   session rows. Until a merge runs, both versions can exist on disk, and
@@ -787,50 +797,52 @@ The mirror is designed for MergeTree rather than copied from PostgreSQL SQL.
   every scheduled refresh. The schema step detects this, logs
   `this database cannot swap tables (EXCHANGE TABLES)`, drops the view, and
   creates a `prepared_usage_rebuild_lock_<n>` table. To detect it, the schema
-  step tries one swap of two empty tables, and the server logs that failed swap
-  as an `UNSUPPORTED_METHOD` error. It runs this check once after each server
-  start and reuses the answer until the next restart. While that lock table
-  exists, a push rebuilds the prepared usage table itself before returning once
-  a rebuild is due, and logs why and how long it took. The next item explains
-  when a rebuild is due. If a push finds another push already rebuilding, it
-  skips its rebuild and logs which lock the other push holds. The running
-  rebuild checks once more after publishing and rebuilds again if data that
-  arrived meanwhile makes a rebuild due. A skipped or failed rebuild does not
-  fail the push: usage reads stay correct but slower until a later rebuild
-  succeeds, and the next push tries again. The mirror database keeps one small
-  lock table between pushes.
+  step tries one swap of two empty tables, and the server logs that failed
+  swap as an `UNSUPPORTED_METHOD` error. It runs this check once after each
+  server start and reuses the answer until the next restart. While that lock
+  table exists, a push rebuilds the prepared usage table itself before
+  returning once a rebuild is due, and logs why and how long it took. The next
+  item explains when a rebuild is due. If a push finds another push already
+  rebuilding, it skips its rebuild and logs which lock the other push holds.
+  The running rebuild checks once more after publishing and rebuilds again if
+  data that arrived meanwhile makes a rebuild due. A skipped or failed rebuild
+  does not fail the push: usage reads stay correct but slower until a later
+  rebuild succeeds, and the next push tries again. The mirror database keeps
+  one small lock table between pushes.
 - **Prepared usage rebuilds.** Usage reads stay exact while the prepared usage
   table is behind: they compute the rows of sessions pushed since the last
-  rebuild themselves. A rebuild rewrites the whole table, so a push rebuilds it,
-  or starts the `prepare_usage` view's refresh, only when the table is empty,
-  prices changed, or the rows reads compute themselves reach one-fiftieth of the
-  stored rows. Other pushes write nothing to the table. Where the view exists,
-  it also refreshes the table once a day, at midnight in the ClickHouse server's
-  time zone, for a push that ended with errors or whose refresh request failed.
-  Rows of deleted sessions stay in the table until the next rebuild, and reads
-  skip them.
+  rebuild themselves. A rebuild rewrites the whole table, so a push rebuilds
+  it, or starts the `prepare_usage` view's refresh, only when the table is
+  empty, prices changed, or the rows reads compute themselves reach
+  one-fiftieth of the stored rows. Other pushes write nothing to the table.
+  Where the view exists, it also refreshes the table once a day, at midnight
+  in the ClickHouse server's time zone, for a push that ended with errors or
+  whose refresh request failed. Rows of deleted sessions stay in the table
+  until the next rebuild, and reads skip them.
 - **Lock of a stopped push.** A lock expires an hour after its push last renewed
   it, so a push stopped mid-rebuild makes later pushes skip their rebuilds for
   up to an hour. If the skip message names a held lock and you know no push is
   running, end that wait by marking that lock released. Run this in the mirror
   database:
   `ALTER TABLE prepared_usage_rebuild_lock_<n> MODIFY COMMENT '{"status":"released"}'`.
-  A lock comment is JSON whose `status` is `held`, `released`, or `retired`. If
-  an edit leaves a comment that is not one of these, each push logs an error and
-  skips its rebuild, and the schema step fails. The error names the lock and
-  gives the statement above to repair it. Do not drop the lock table; the next
-  push would reuse its number. Leave a lock whose status is `retired` alone.
+  A lock comment is JSON whose `status` is `held`, `released`, or `retired`.
+  If an edit leaves a comment that is not one of these, each push logs an
+  error and skips its rebuild, and the schema step fails. The error names the
+  lock and gives the statement above to repair it. Do not drop the lock table;
+  the next push would reuse its number. Leave a lock whose status is `retired`
+  alone.
 - **Moving off NFS.** The first schema step after the server restarts on the new
   data directory checks again. Restarting the server is how you force a new
-  check. When it finds that the database can swap tables again, it creates a new
-  lock table with status `retired`, drops the older lock tables, and then
+  check. When it finds that the database can swap tables again, it creates a
+  new lock table with status `retired`, drops the older lock tables, and then
   creates the `prepare_usage` view. Do not drop the retired lock: it stops a
   push that started before the switch from overwriting the view's rows. If the
   database later loses table swapping again, the schema step marks the retired
   lock released, and pushes rebuild again.
 - **Half-finished switch.** If the schema step stops between retiring the lock
-  and creating the view, the next push creates the view. If the database can no
-  longer swap tables by then, the push releases the lock and rebuilds instead.
+  and creating the view, the next push creates the view. If the database can
+  no longer swap tables by then, the push releases the lock and rebuilds
+  instead.
 - **Missing view.** If a push logs that the `prepare_usage` view is missing,
   usage reads stay correct but slower until it exists. Another client may be
   recreating it. If the message repeats, restart `agentsview`; its schema step
