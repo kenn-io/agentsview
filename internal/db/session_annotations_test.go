@@ -23,18 +23,19 @@ func TestSetSessionExternalParentCanceledWhileWaitingForWriter(t *testing.T) {
 		done <- err
 	}()
 	cancel()
+	var err error
 	returned := false
 	select {
-	case err := <-done:
+	case err = <-done:
 		returned = true
-		assert.ErrorIs(t, err, context.Canceled)
 	case <-time.After(time.Second):
-		t.Error("parent write did not stop after cancellation")
 	}
 	d.mu.Unlock()
 	if !returned {
 		<-done
 	}
+	require.True(t, returned, "parent write did not stop after cancellation")
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestSessionPRLinksRoundTripAndFilter(t *testing.T) {

@@ -27,8 +27,9 @@ import (
 const (
 	// launcherAncestryLimit bounds the walk from the hook to the launcher:
 	// hook shell, child agent, its wrapper, the launcher's shell, launcher.
-	launcherAncestryLimit     = 32
-	launcherHookInputLimit    = 1 << 20
+	launcherAncestryLimit  = 32
+	launcherHookInputLimit = 1 << 20
+
 	launchParentRetryDelay    = 100 * time.Millisecond
 	launchParentRetryMaxDelay = 400 * time.Millisecond
 )
@@ -249,12 +250,13 @@ func captureLaunchParent(ctx context.Context, cmd *cobra.Command) error {
 // recordLaunchParent queues a link when the archive cannot accept it.
 func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentID string) error {
 	started := time.Now()
-	cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
+	cfg, cfgErr := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
 	dataDir := ""
-	if err == nil {
+	if cfgErr == nil {
 		dataDir = cfg.DataDir
 	}
 	delay := launchParentRetryDelay
+	var err error
 	for {
 		err = writeLaunchParent(ctx, cmd, dataDir, childID, parentID, started)
 		if err == nil || errors.Is(err, db.ErrSessionExternalParentInvalid) || servicehttp.IsRequestRejected(err) {
@@ -267,12 +269,12 @@ func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parent
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return errIfSaveFails(cmd, childID, parentID, started, err)
+			return errIfSaveFails(ctx, dataDir, cfgErr, childID, parentID, started, err)
 		case <-timer.C:
 		}
 		delay = min(2*delay, launchParentRetryMaxDelay)
 	}
-	return errIfSaveFails(cmd, childID, parentID, started, err)
+	return errIfSaveFails(ctx, dataDir, cfgErr, childID, parentID, started, err)
 }
 
 func writeLaunchParent(ctx context.Context, cmd *cobra.Command, dataDir, childID, parentID string, started time.Time) error {
@@ -293,13 +295,24 @@ func writeLaunchParent(ctx context.Context, cmd *cobra.Command, dataDir, childID
 	return nil
 }
 
-func errIfSaveFails(cmd *cobra.Command, childID, parentID string, started time.Time, writeErr error) error {
-	cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
-	if err != nil {
-		return errors.Join(writeErr, err)
+func errIfSaveFails(ctx context.Context, dataDir string, cfgErr error, childID, parentID string, started time.Time, writeErr error) error {
+	if cfgErr == nil {
+		// The queue write must finish even if the hook's retry deadline expired.
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		cfgErr = os.MkdirAll(dataDir, 0o700)
+		if cfgErr == nil {
+			cfgErr = service.WithPendingLauncherLock(saveCtx, dataDir, func() error {
+				edited, err := service.PendingLauncherEditedAfter(dataDir, childID, started)
+				if err != nil || edited {
+					return err
+				}
+				return savePendingLaunchStarted(dataDir, childID, parentID, started)
+			})
+		}
 	}
-	if err := savePendingLaunchStarted(cfg.DataDir, childID, parentID, started); err != nil {
-		return errors.Join(writeErr, err)
+	if cfgErr != nil {
+		return errors.Join(writeErr, cfgErr)
 	}
 	return nil
 }

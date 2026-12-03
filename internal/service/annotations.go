@@ -75,22 +75,24 @@ func (b *directBackend) SetSessionParent(
 	started := time.Now()
 	write := func() (*db.SessionExternalParent, error) {
 		var link *db.SessionExternalParent
-		err := WithPendingLauncherLock(ctx, filepath.Dir(b.local.Path()), func() error {
-			edited, err := PendingLauncherEditedAfter(filepath.Dir(b.local.Path()), id, started)
-			if err != nil {
-				return err
-			}
-			if edited {
-				current, err := b.local.GetSessionExternalParent(ctx, id)
-				if errors.Is(err, sql.ErrNoRows) {
-					current = db.SessionExternalParent{SessionID: id}
-					err = nil
+		err := b.local.WithSessionParentWriter(ctx, func(writer *db.SessionParentWriter) error {
+			return WithPendingLauncherLock(ctx, filepath.Dir(b.local.Path()), func() error {
+				edited, err := PendingLauncherEditedAfter(filepath.Dir(b.local.Path()), id, started)
+				if err != nil {
+					return err
 				}
-				link = &current
+				if edited {
+					current, err := writer.Get(ctx, id)
+					if errors.Is(err, sql.ErrNoRows) {
+						current = db.SessionExternalParent{SessionID: id}
+						err = nil
+					}
+					link = &current
+					return err
+				}
+				link, err = b.setSessionParent(ctx, writer, id, parentID)
 				return err
-			}
-			link, err = b.setSessionParent(ctx, id, parentID)
-			return err
+			})
 		})
 		return link, err
 	}
@@ -111,7 +113,7 @@ func (b *directBackend) SetSessionParent(
 }
 
 func (b *directBackend) setSessionParent(
-	ctx context.Context, id, parentID string,
+	ctx context.Context, writer *db.SessionParentWriter, id, parentID string,
 ) (*db.SessionExternalParent, error) {
 	editPath := PendingLauncherEditPath(filepath.Dir(b.local.Path()), id)
 	if err := os.MkdirAll(filepath.Dir(editPath), 0o700); err != nil {
@@ -127,9 +129,9 @@ func (b *directBackend) setSessionParent(
 	var err error
 	var link db.SessionExternalParent
 	if strings.TrimSpace(parentID) == "" {
-		link, err = b.local.ClearSessionExternalParent(ctx, id)
+		link, err = writer.Clear(ctx, id)
 	} else {
-		link, err = b.local.SetSessionExternalParent(ctx, id, parentID)
+		link, err = writer.Set(ctx, id, parentID)
 	}
 	if err != nil {
 		if os.IsNotExist(readErr) {

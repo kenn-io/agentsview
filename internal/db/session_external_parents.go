@@ -69,14 +69,56 @@ func (db *DB) SessionExternalParentsBySession(ctx context.Context, sessionIDs []
 	return out, err
 }
 
+// WithSessionParentWriter serializes parent operations with archive writes.
+// The callback must use the supplied writer for parent writes.
+func (db *DB) WithSessionParentWriter(ctx context.Context, fn func(*SessionParentWriter) error) error {
+	if err := db.requireWritable(); err != nil {
+		return err
+	}
+	if err := db.lockWriterCtx(ctx); err != nil {
+		return err
+	}
+	defer db.mu.Unlock()
+	return fn(&SessionParentWriter{db: db})
+}
+
+// SessionParentWriter writes parent links while the archive writer is held.
+type SessionParentWriter struct{ db *DB }
+
+// Get returns the stored link while the archive writer is held.
+func (w *SessionParentWriter) Get(ctx context.Context, sessionID string) (SessionExternalParent, error) {
+	writer, err := w.db.getWriter().current()
+	if err != nil {
+		return SessionExternalParent{}, err
+	}
+	return loadSessionExternalParent(ctx, writer, strings.TrimSpace(sessionID))
+}
+
+// Set records a parent link while the archive writer is held.
+func (w *SessionParentWriter) Set(ctx context.Context, sessionID, parentID string) (SessionExternalParent, error) {
+	return w.db.setSessionExternalParentLocked(ctx, sessionID, parentID)
+}
+
+// Clear removes a parent link while the archive writer is held.
+func (w *SessionParentWriter) Clear(ctx context.Context, sessionID string) (SessionExternalParent, error) {
+	return w.db.clearSessionExternalParentLocked(ctx, sessionID)
+}
+
 // SetSessionExternalParent records a launcher-supplied parent and applies
 // it when the session has no transcript parent or spawn edge.
 func (db *DB) SetSessionExternalParent(
 	ctx context.Context, sessionID, parentID string,
 ) (SessionExternalParent, error) {
-	if err := db.requireWritable(); err != nil {
-		return SessionExternalParent{}, err
-	}
+	var link SessionExternalParent
+	err := db.WithSessionParentWriter(ctx, func(w *SessionParentWriter) error {
+		var err error
+		link, err = w.Set(ctx, sessionID, parentID)
+		return err
+	})
+	return link, err
+}
+
+func (db *DB) setSessionExternalParentLocked(ctx context.Context, sessionID, parentID string) (SessionExternalParent, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	parentID = strings.TrimSpace(parentID)
 	switch {
@@ -91,10 +133,6 @@ func (db *DB) SetSessionExternalParent(
 			"%w: a session cannot be its own parent", ErrSessionExternalParentInvalid)
 	}
 
-	if err := db.lockWriterCtx(ctx); err != nil {
-		return SessionExternalParent{}, err
-	}
-	defer db.mu.Unlock()
 	tx, err := db.getWriter().BeginTx(ctx, nil)
 	if err != nil {
 		return SessionExternalParent{}, fmt.Errorf("beginning session parent write: %w", err)
@@ -128,13 +166,17 @@ func (db *DB) SetSessionExternalParent(
 func (db *DB) ClearSessionExternalParent(
 	ctx context.Context, sessionID string,
 ) (SessionExternalParent, error) {
-	if err := db.requireWritable(); err != nil {
-		return SessionExternalParent{}, err
-	}
-	sessionID = strings.TrimSpace(sessionID)
+	var link SessionExternalParent
+	err := db.WithSessionParentWriter(ctx, func(w *SessionParentWriter) error {
+		var err error
+		link, err = w.Clear(ctx, sessionID)
+		return err
+	})
+	return link, err
+}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+func (db *DB) clearSessionExternalParentLocked(ctx context.Context, sessionID string) (SessionExternalParent, error) {
+	sessionID = strings.TrimSpace(sessionID)
 	tx, err := db.getWriter().BeginTx(ctx, nil)
 	if err != nil {
 		return SessionExternalParent{}, fmt.Errorf("beginning session parent clear: %w", err)

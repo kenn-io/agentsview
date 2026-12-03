@@ -55,9 +55,6 @@ func PendingLauncherEditedAfter(dataDir, id string, started time.Time) (bool, er
 
 // WithPendingLauncherLock serializes replay and edits across processes.
 func WithPendingLauncherLock(ctx context.Context, dataDir string, fn func() error) error {
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return err
-	}
 	lock := flock.New(filepath.Join(dataDir, "pending-launcher.lock"))
 	ok, err := lock.TryLockContext(ctx, 50*time.Millisecond)
 	if err != nil {

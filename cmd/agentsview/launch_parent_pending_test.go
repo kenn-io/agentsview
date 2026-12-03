@@ -151,7 +151,7 @@ func TestPendingLauncherEditExpiryDoesNotRestoreOldLink(t *testing.T) {
 	require.NoError(t, os.Chtimes(service.PendingLauncherPath(dir, "codex:child"), saved, saved))
 	require.NoError(t, launchParentJob(dir, database, nil, nil).Run(t.Context()))
 	_, err := database.GetSessionExternalParent(t.Context(), "codex:child")
-	assert.ErrorIs(t, err, sql.ErrNoRows)
+	require.ErrorIs(t, err, sql.ErrNoRows)
 	_, err = os.Stat(service.PendingLauncherPath(dir, "codex:child"))
 	assert.ErrorIs(t, err, os.ErrNotExist)
 }
@@ -193,4 +193,40 @@ func TestPendingLauncherNoSyncEmitsSessionEvent(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "replaying a link should notify open views: %v", scanner.Err())
+}
+
+func TestPendingLauncherSaveWhileReplayWaitsForArchive(t *testing.T) {
+	dir := t.TempDir()
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	require.NoError(t, savePendingLaunch(dir, "codex:first", "claude:parent"))
+	locked := make(chan struct{})
+	release := make(chan struct{})
+	swapDone := make(chan error, 1)
+	go func() {
+		swapDone <- database.WithArchiveSwap(t.Context(), func(*db.ArchiveSwap) error {
+			close(locked)
+			<-release
+			return nil
+		})
+	}()
+	<-locked
+	replayed := make(chan error, 1)
+	t.Cleanup(func() {
+		close(release)
+		assert.NoError(t, <-swapDone)
+		assert.NoError(t, <-replayed)
+	})
+	go func() {
+		replayed <- replayPendingLaunch(context.WithoutCancel(t.Context()), service.PendingLauncherPath(dir, "codex:first"), database, nil)
+	}()
+	select {
+	case err := <-replayed:
+		replayed <- err
+		require.FailNow(t, "replay returned while archive was locked", "%v", err)
+	case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: replay must wait for the locked archive.
+	}
+	err := errIfSaveFails(t.Context(), dir, nil, "codex:second", "claude:parent", time.Now(), nil)
+	require.NoError(t, err)
+	_, err = os.Stat(service.PendingLauncherPath(dir, "codex:second"))
+	require.NoError(t, err)
 }

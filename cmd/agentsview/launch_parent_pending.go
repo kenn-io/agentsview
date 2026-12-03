@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json/v2"
@@ -108,12 +109,46 @@ func prunePendingLauncherEdits(ctx context.Context, dataDir string) error {
 }
 
 func replayPendingLaunch(ctx context.Context, path string, database *db.DB, emitter sync.Emitter) error {
-	return service.WithPendingLauncherLock(ctx, filepath.Dir(filepath.Dir(path)), func() error {
-		return replayPendingLaunchLocked(ctx, path, database, emitter)
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var pending pendingLaunch
+	if json.Unmarshal(data, &pending) == nil && !pending.StartedAt.IsZero() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, pending.StartedAt.Add(service.PendingLauncherLifetime))
+		defer cancel()
+	}
+	err = database.WithSessionParentWriter(ctx, func(writer *db.SessionParentWriter) error {
+		return service.WithPendingLauncherLock(ctx, filepath.Dir(filepath.Dir(path)), func() error {
+			return replayPendingLaunchLocked(ctx, path, writer, emitter)
+		})
 	})
+	if errors.Is(err, context.DeadlineExceeded) && !pending.StartedAt.IsZero() && time.Since(pending.StartedAt) > service.PendingLauncherLifetime {
+		// Clean up the expired file even when its replay deadline elapsed.
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		return service.WithPendingLauncherLock(cleanupCtx, filepath.Dir(filepath.Dir(path)), func() error {
+			current, readErr := os.ReadFile(path)
+			if os.IsNotExist(readErr) {
+				return nil
+			}
+			if readErr != nil {
+				return readErr
+			}
+			if bytes.Equal(data, current) {
+				return discardPendingLaunch(path, "expired", err)
+			}
+			return nil
+		})
+	}
+	return pendingReplayError(path, time.Now(), err)
 }
 
-func replayPendingLaunchLocked(ctx context.Context, path string, database *db.DB, emitter sync.Emitter) error {
+func replayPendingLaunchLocked(ctx context.Context, path string, writer *db.SessionParentWriter, emitter sync.Emitter) error {
 	info, err := os.Stat(path)
 	if os.IsNotExist(err) {
 		return nil
@@ -122,8 +157,7 @@ func replayPendingLaunchLocked(ctx context.Context, path string, database *db.DB
 		return err
 	}
 	if time.Since(info.ModTime()) > service.PendingLauncherLifetime {
-		log.Printf("discarding expired launcher link %q", path)
-		return removePendingLaunch(path)
+		return discardPendingLaunch(path, "expired", nil)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -132,23 +166,19 @@ func replayPendingLaunchLocked(ctx context.Context, path string, database *db.DB
 	var header struct {
 		Version int `json:"version"`
 	}
-	parseErr := json.Unmarshal(data, &header)
-	if parseErr != nil {
-		log.Printf("discarding invalid launcher link %q: %v", path, parseErr)
-		return removePendingLaunch(path)
+	if err := json.Unmarshal(data, &header); err != nil {
+		return discardPendingLaunch(path, "invalid", err)
 	}
 	if header.Version != 1 {
 		return fmt.Errorf("unsupported launcher link version %d in %q", header.Version, path)
 	}
 	var pending pendingLaunch
 	if err := json.Unmarshal(data, &pending); err != nil {
-		log.Printf("discarding invalid launcher link %q: %v", path, err)
-		return removePendingLaunch(path)
+		return discardPendingLaunch(path, "invalid", err)
 	}
 	// The link must expire before a later edit marker can be pruned.
 	if time.Since(pending.StartedAt) > service.PendingLauncherLifetime {
-		log.Printf("discarding expired launcher link %q", path)
-		return removePendingLaunch(path)
+		return discardPendingLaunch(path, "expired", nil)
 	}
 	edited, err := service.PendingLauncherEditedAfter(filepath.Dir(filepath.Dir(path)), pending.SessionID, pending.StartedAt)
 	if err != nil {
@@ -159,14 +189,14 @@ func replayPendingLaunchLocked(ctx context.Context, path string, database *db.DB
 	}
 	ctx, cancel := context.WithDeadline(ctx, pending.StartedAt.Add(service.PendingLauncherLifetime))
 	defer cancel()
-	_, err = database.GetSessionExternalParent(ctx, pending.SessionID)
+	_, err = writer.Get(ctx, pending.SessionID)
 	if err == nil {
 		return removePendingLaunch(path)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return pendingReplayError(path, pending.StartedAt, err)
 	}
-	link, err := database.SetSessionExternalParent(ctx, pending.SessionID, pending.ParentSessionID)
+	link, err := writer.Set(ctx, pending.SessionID, pending.ParentSessionID)
 	if errors.Is(err, db.ErrSessionExternalParentInvalid) {
 		log.Printf("discarding invalid launcher link for %q to %q: %v", pending.SessionID, pending.ParentSessionID, err)
 		return removePendingLaunch(path)
@@ -181,14 +211,25 @@ func replayPendingLaunchLocked(ctx context.Context, path string, database *db.DB
 }
 
 func pendingReplayError(path string, modified time.Time, err error) error {
+	if err == nil {
+		return nil
+	}
 	if time.Since(modified) > service.PendingLauncherLifetime {
-		log.Printf("discarding expired launcher link %q: %v", path, err)
-		return removePendingLaunch(path)
+		return discardPendingLaunch(path, "expired", err)
 	}
 	if errors.Is(err, db.ErrWriterClosed) || errors.Is(err, context.DeadlineExceeded) {
 		return nil
 	}
 	return fmt.Errorf("replay launcher link %q: %w", path, err)
+}
+
+func discardPendingLaunch(path, reason string, cause error) error {
+	if cause != nil {
+		log.Printf("discarding %s launcher link %q: %v", reason, path, cause)
+	} else {
+		log.Printf("discarding %s launcher link %q", reason, path)
+	}
+	return removePendingLaunch(path)
 }
 
 func removePendingLaunch(path string) error {
