@@ -60,7 +60,6 @@ func TestMusePersonalRawSourceIdentityAndCompanions(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, moved, found.DisplayPath)
 	assert.Equal(t, next[0].Key, found.Key)
-
 }
 
 func TestMusePersonalIndexEventBoundedToOwningDirectory(t *testing.T) {

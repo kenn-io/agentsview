@@ -432,7 +432,7 @@ func TestOpenClawSQLiteExcludedDatabaseIsNotEnumerated(t *testing.T) {
 		matches = append(matches, match)
 		return nil
 	}, func(context.Context, string, func(string, SourceFingerprint) error) error {
-		t.Error("excluded database was enumerated")
+		assert.Fail(t, "excluded database was enumerated")
 		return nil
 	})
 	require.NoError(t, err)
