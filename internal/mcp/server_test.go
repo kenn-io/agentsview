@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,7 +22,6 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/integrations/docbank"
-	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
 )
@@ -491,29 +489,46 @@ func TestServeHTTP_ShutsDownOnContextCancel(t *testing.T) {
 }
 
 func TestServer_ArchiveFreshnessWarning(t *testing.T) {
-	var stale atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if stale.Load() {
-			w.Header().Set(apiclient.ArchiveStaleHeader, "true")
+	for _, tc := range []struct{ name, header, warning string }{
+		{"collecting", "", ""},
+		{"stale", apiclient.ArchiveStaleHeader, apiclient.ArchiveStaleWarning},
+		{"collection off", apiclient.NotCollectingHeader, apiclient.NotCollectingWarning},
+	} {
+		for _, missing := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/missing=%t", tc.name, missing), func(t *testing.T) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if tc.header != "" {
+						w.Header().Set(tc.header, "true")
+					}
+					if missing {
+						http.NotFound(w, r)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"matches":[]}`))
+				}))
+				defer server.Close()
+				st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: servicehttp.NewHTTPBackend(server.URL, "", false, "")}))
+				defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
+				params := callParams(ToolSearchContent, map[string]any{"pattern": "example", "mode": "substring", "include_active": true})
+				if missing {
+					params = callParams(ToolGetSessionOverview, map[string]any{"session_id": "codex:missing"})
+				}
+				result, err := ct.CallTool(t.Context(), params)
+				require.NoError(t, err)
+				assert.Equal(t, missing, result.IsError)
+				require.NotEmpty(t, result.Content)
+				if tc.warning != "" {
+					assert.Contains(t, result.Content[len(result.Content)-1].(*mcp.TextContent).Text, tc.warning)
+				} else {
+					for _, content := range result.Content {
+						text := content.(*mcp.TextContent).Text
+						assert.NotContains(t, text, apiclient.ArchiveStaleWarning)
+						assert.NotContains(t, text, apiclient.NotCollectingWarning)
+					}
+				}
+			})
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"matches":[]}`))
-	}))
-	defer server.Close()
-	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: servicehttp.NewHTTPBackend(server.URL, "", false, "")}))
-	defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
-	for _, value := range []bool{true, false} {
-		stale.Store(value)
-		result, err := ct.CallTool(t.Context(), callParams(ToolSearchContent, map[string]any{"pattern": "example", "mode": "substring", "include_active": true}))
-		require.NoError(t, err)
-		require.False(t, result.IsError)
-		warning := false
-		for _, content := range result.Content {
-			if text, ok := content.(*mcp.TextContent); ok && strings.Contains(text.Text, apiclient.ArchiveStaleWarning) {
-				warning = true
-			}
-		}
-		assert.Equal(t, value, warning)
 	}
 }
 
@@ -574,98 +589,90 @@ func TestServer_BudgetTextResults(t *testing.T) {
 	assert.Contains(t, content.Text, `\u0026`)
 }
 
-func TestServerCollectionOffMissingSession(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set(apiclient.NotCollectingHeader, "true")
-		http.NotFound(w, r)
-	}))
-	defer server.Close()
-	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: servicehttp.NewHTTPBackend(server.URL, "", false, "")}))
-	defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
-	result, err := ct.CallTool(t.Context(), callParams(ToolGetSessionOverview, map[string]any{"session_id": "codex:missing"}))
-	require.NoError(t, err)
-	require.True(t, result.IsError)
-	count := 0
-	for _, content := range result.Content {
-		if text, ok := content.(*mcp.TextContent); ok && strings.Contains(text.Text, apiclient.NotCollectingWarning) {
-			count++
-		}
-	}
-	assert.Equal(t, 1, count)
+type warningBackend struct{ service.SessionService }
+
+func observeTestWarnings(ctx context.Context) {
+	header := make(http.Header)
+	header.Set(apiclient.ArchiveStaleHeader, "true")
+	header.Set(apiclient.NotCollectingHeader, "true")
+	apiclient.ObserveArchiveFreshness(ctx, &http.Response{StatusCode: http.StatusOK, Header: header})
+}
+
+func (b warningBackend) Get(ctx context.Context, id string) (*service.SessionDetail, error) {
+	observeTestWarnings(ctx)
+	return b.SessionService.Get(ctx, id)
+}
+
+func (b warningBackend) Messages(ctx context.Context, id string, filter service.MessageFilter) (*service.MessageList, error) {
+	observeTestWarnings(ctx)
+	return b.SessionService.Messages(ctx, id, filter)
 }
 
 func TestServerCollectionOffBudget(t *testing.T) {
-	d := dbtest.OpenTestDB(t)
-	dbtest.SeedSessionWithMessages(t, d, "codex:budget", "project", []db.Message{dbtest.UserMsg("codex:budget", 0, strings.Repeat("x", 20000))}, dbtest.WithMessageCounts(1, 1))
-	dbtest.SeedMessages(t, d, toolCallMsg("codex:budget", 1, db.ToolCall{ToolUseID: "call", ToolName: "Bash", ResultContent: strings.Repeat("界", 15000)}))
-	srv := server.New(config.Config{Host: "127.0.0.1", NoSync: true}, d, nil)
-	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set(apiclient.ArchiveStaleHeader, "true")
-		r.Host = "127.0.0.1:0"
-		srv.Handler().ServeHTTP(w, r)
-	}))
-	defer httpServer.Close()
-	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: servicehttp.NewHTTPBackend(httpServer.URL, "", false, "")}))
-	defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
-	result, err := ct.CallTool(t.Context(), callParams(ToolGetMessages, map[string]any{"session_id": "codex:budget", "max_chars_per_message": 20000}))
-	require.NoError(t, err)
-	require.False(t, result.IsError)
-	total := 0
-	for _, content := range result.Content {
-		if item, ok := content.(*mcp.TextContent); ok {
-			total += len(item.Text)
-		}
-	}
-	assert.LessOrEqual(t, total, 12_000)
-	require.Len(t, result.Content, 3)
-	assert.Contains(t, result.Content[0].(*mcp.TextContent).Text, "body_cursor")
-	assert.Contains(t, result.Content[1].(*mcp.TextContent).Text, apiclient.ArchiveStaleWarning)
-	assert.Contains(t, result.Content[2].(*mcp.TextContent).Text, apiclient.NotCollectingWarning)
-	args := map[string]any{"session_id": "codex:budget", "include_results": true, "max_result_chars": 10000}
-	for page := 0; ; page++ {
-		require.Less(t, page, 20)
-		result, err := ct.CallTool(t.Context(), callParams(ToolGetToolCalls, args))
+	t.Run("with warnings", func(t *testing.T) {
+		d := dbtest.OpenTestDB(t)
+		dbtest.SeedSessionWithMessages(t, d, "codex:budget", "project", []db.Message{dbtest.UserMsg("codex:budget", 0, strings.Repeat("x", 20000))}, dbtest.WithMessageCounts(1, 1))
+		dbtest.SeedMessages(t, d, toolCallMsg("codex:budget", 1, db.ToolCall{ToolUseID: "call", ToolName: "Bash", ResultContent: strings.Repeat("界", 15000)}))
+		st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: warningBackend{service.NewDirectBackend(d, nil)}}))
+		defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
+		result, err := ct.CallTool(t.Context(), callParams(ToolGetMessages, map[string]any{"session_id": "codex:budget", "max_chars_per_message": 20000}))
 		require.NoError(t, err)
 		require.False(t, result.IsError)
-		require.Len(t, result.Content, 3)
 		total := 0
 		for _, content := range result.Content {
-			total += len(content.(*mcp.TextContent).Text)
+			if item, ok := content.(*mcp.TextContent); ok {
+				total += len(item.Text)
+			}
 		}
 		assert.LessOrEqual(t, total, 12_000)
+		require.Len(t, result.Content, 3)
+		assert.Contains(t, result.Content[0].(*mcp.TextContent).Text, "body_cursor")
 		assert.Contains(t, result.Content[1].(*mcp.TextContent).Text, apiclient.ArchiveStaleWarning)
 		assert.Contains(t, result.Content[2].(*mcp.TextContent).Text, apiclient.NotCollectingWarning)
-		calls := decodeStructured[toolCallsOut](t, result)
-		require.Len(t, calls.ToolCalls, 1)
-		assert.NotEmpty(t, calls.ToolCalls[0].Result)
-		cursor := calls.ToolCalls[0].ResultCursor
-		if cursor == "" {
-			require.Positive(t, page)
-			break
+		args := map[string]any{"session_id": "codex:budget", "include_results": true, "max_result_chars": 10000}
+		for page := 0; ; page++ {
+			require.Less(t, page, 20)
+			result, err := ct.CallTool(t.Context(), callParams(ToolGetToolCalls, args))
+			require.NoError(t, err)
+			require.False(t, result.IsError)
+			require.Len(t, result.Content, 3)
+			total := 0
+			for _, content := range result.Content {
+				total += len(content.(*mcp.TextContent).Text)
+			}
+			assert.LessOrEqual(t, total, 12_000)
+			assert.Contains(t, result.Content[1].(*mcp.TextContent).Text, apiclient.ArchiveStaleWarning)
+			assert.Contains(t, result.Content[2].(*mcp.TextContent).Text, apiclient.NotCollectingWarning)
+			calls := decodeStructured[toolCallsOut](t, result)
+			require.Len(t, calls.ToolCalls, 1)
+			assert.NotEmpty(t, calls.ToolCalls[0].Result)
+			cursor := calls.ToolCalls[0].ResultCursor
+			if cursor == "" {
+				require.Positive(t, page)
+				break
+			}
+			args["result_cursor"] = cursor
 		}
-		args["result_cursor"] = cursor
-	}
-}
-
-func TestCollectingMCPKeepsFullMessage(t *testing.T) {
-	d := dbtest.OpenTestDB(t)
-	dbtest.SeedSessionWithMessages(t, d, "codex:budget", "project", []db.Message{dbtest.UserMsg("codex:budget", 0, "x")}, dbtest.WithMessageCounts(1, 1))
-	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: service.NewDirectBackend(d, nil)}))
-	defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
-	result, err := ct.CallTool(t.Context(), callParams(ToolGetMessages, map[string]any{"session_id": "codex:budget", "max_chars_per_message": 20000}))
-	require.NoError(t, err)
-	require.False(t, result.IsError)
-	baseline := decodeStructured[getMessagesOut](t, result)
-	require.Len(t, baseline.Messages, 1)
-	baseline.Messages[0].Content = ""
-	warningBytes := len(apiclient.FormatArchiveWarning(apiclient.NotCollectingWarning))
-	body := strings.Repeat("x", responseBudgetBytes-responseSize(baseline)-warningBytes/2)
-	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "codex:budget", []db.Message{dbtest.UserMsg("codex:budget", 0, body)}))
-	result, err = ct.CallTool(t.Context(), callParams(ToolGetMessages, map[string]any{"session_id": "codex:budget", "max_chars_per_message": 20000}))
-	require.NoError(t, err)
-	require.False(t, result.IsError)
-	require.Len(t, result.Content, 1)
-	content := result.Content[0].(*mcp.TextContent).Text
-	assert.Contains(t, content, body)
-	assert.NotContains(t, content, "body_cursor")
+	})
+	t.Run("without warnings", func(t *testing.T) {
+		d := dbtest.OpenTestDB(t)
+		dbtest.SeedSessionWithMessages(t, d, "codex:budget", "project", []db.Message{dbtest.UserMsg("codex:budget", 0, "x")}, dbtest.WithMessageCounts(1, 1))
+		st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: service.NewDirectBackend(d, nil)}))
+		defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
+		result, err := ct.CallTool(t.Context(), callParams(ToolGetMessages, map[string]any{"session_id": "codex:budget", "max_chars_per_message": 20000}))
+		require.NoError(t, err)
+		require.False(t, result.IsError)
+		baseline := decodeStructured[getMessagesOut](t, result)
+		require.Len(t, baseline.Messages, 1)
+		baseline.Messages[0].Content = ""
+		body := strings.Repeat("x", responseBudgetBytes-responseSize(baseline)-1)
+		require.NoError(t, d.ReplaceSessionMessages(t.Context(), "codex:budget", []db.Message{dbtest.UserMsg("codex:budget", 0, body)}))
+		result, err = ct.CallTool(t.Context(), callParams(ToolGetMessages, map[string]any{"session_id": "codex:budget", "max_chars_per_message": 20000}))
+		require.NoError(t, err)
+		require.False(t, result.IsError)
+		require.Len(t, result.Content, 1)
+		content := result.Content[0].(*mcp.TextContent).Text
+		assert.Contains(t, content, body)
+		assert.NotContains(t, content, "body_cursor")
+	})
 }

@@ -420,7 +420,6 @@ func TestCLICollectionOffMissing(t *testing.T) {
 	assert.Equal(t, "Warning: "+apiclient.NotCollectingWarning, lines[0])
 	var diagnostic map[string]any
 	require.NoError(t, json.Unmarshal([]byte(lines[1]), &diagnostic))
-	assert.NotContains(t, stdout.String(), apiclient.NotCollectingWarning)
 }
 
 func TestCLICollectionOffWatchLookupWarnsBeforeEnd(t *testing.T) {

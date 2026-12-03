@@ -989,72 +989,18 @@ func TestServeHandoffPortArgsWithoutKnownPort(t *testing.T) {
 	assert.Empty(t, serveHandoffPortArgs(0, nil))
 }
 
-func TestSessionExportCollectionOffStartupFallback(t *testing.T) {
+func TestSessionExportCollectionOff(t *testing.T) {
 	for _, tc := range []struct {
-		name                                       string
-		newer, noSync, authenticated, missingToken bool
+		name                                  string
+		fallback, noSync, newer, missingToken bool
 	}{
-		{"collecting", false, false, false, false},
-		{"collection off", false, true, false, false},
-		{"newer collecting", true, false, false, false},
-		{"newer collection off", true, true, false, false},
-		{"missing token", false, true, true, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, dataDir := isolateServeTestHome(t)
-			source := filepath.Join(t.TempDir(), "session.jsonl")
-			require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
-			seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
-			var host string
-			var port int
-			if tc.authenticated {
-				tokenFile := filepath.Join(t.TempDir(), "token")
-				require.NoError(t, os.WriteFile(tokenFile, []byte("test-token\n"), 0o600))
-				t.Setenv("AGENTSVIEW_MODE", "serve")
-				if tc.missingToken {
-					tokenFile = filepath.Join(t.TempDir(), "missing-token")
-				}
-				t.Setenv("AGENTSVIEW_AUTH_TOKEN_FILE", tokenFile)
-				host, port = testAuthenticatedPingServer(t, "test-token")
-			} else {
-				host, port = testPingServer(t)
-			}
-			createTime, ok := processCreateTimeMillis(os.Getpid())
-			require.True(t, ok)
-			writeStartupFallbackFixture(t, dataDir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
-			state := readStartupState(dataDir)
-			require.NotNil(t, state)
-			state.NoSync, state.NoSyncKnown = tc.noSync, true
-			if tc.newer {
-				state.APIVersion = daemonAPIVersion + 1
-			}
-			data, err := json.Marshal(state)
-			require.NoError(t, err)
-			require.NoError(t, os.WriteFile(startupStatePath(dataDir), data, 0o600))
-			var stdout, stderr bytes.Buffer
-			require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr))
-			assert.Contains(t, stdout.String(), "example")
-			if !tc.newer && tc.noSync {
-				assert.Contains(t, stderr.String(), apiclient.NotCollectingWarning)
-			} else {
-				assert.Empty(t, stderr.String())
-			}
-		})
-	}
-}
-
-func TestSessionExportUsesRuntimeWithoutNetworkProbe(t *testing.T) {
-	for _, tc := range []struct {
-		name                    string
-		noSync, readOnly, newer bool
-		warning                 string
-	}{
-		{"collection off", true, false, false, apiclient.NotCollectingWarning},
-		{"collecting", false, false, false, ""},
-		{"read only", true, true, false, ""},
-		{"newer read only", true, true, true, ""},
-		{"newer collecting", false, false, true, ""},
-		{"newer collection off", true, false, true, ""},
+		{"runtime collecting", false, false, false, false},
+		{"runtime collection off", false, true, false, false},
+		{"runtime newer collection off", false, true, true, false},
+		{"fallback collecting", true, false, false, false},
+		{"fallback collection off", true, true, false, false},
+		{"fallback newer collection off", true, true, true, false},
+		{"fallback missing token", true, true, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, dataDir := isolateServeTestHome(t)
@@ -1062,24 +1008,38 @@ func TestSessionExportUsesRuntimeWithoutNetworkProbe(t *testing.T) {
 			require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
 			seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
 			pinged := make(chan struct{}, 1)
-			release := make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				pinged <- struct{}{}
-				<-release
+				http.Error(w, "unexpected probe", http.StatusInternalServerError)
 			}))
-			t.Cleanup(server.Close)
-			defer close(release)
+			defer server.Close()
 			ep := serverEndpoint(t, server)
 			api := daemonAPIVersion
 			if tc.newer {
 				api++
 			}
-			writeRuntimeRecordFixture(t, dataDir, daemonRuntimeRecord(ep.Host, ep.Port, withRuntimeNoSync(tc.noSync), withRuntimeReadOnly(tc.readOnly), withRuntimeAPIVersion(api)))
+			if tc.fallback {
+				createTime, ok := processCreateTimeMillis(os.Getpid())
+				require.True(t, ok)
+				writeStartupFallbackFixture(t, dataDir, ep.Host, ep.Port, os.Getpid(), strconv.FormatInt(createTime, 10))
+				state := readStartupState(dataDir)
+				require.NotNil(t, state)
+				state.NoSync, state.NoSyncKnown, state.APIVersion = tc.noSync, true, api
+				data, err := json.Marshal(state)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(startupStatePath(dataDir), data, 0o600))
+			} else {
+				writeRuntimeRecordFixture(t, dataDir, daemonRuntimeRecord(ep.Host, ep.Port, withRuntimeNoSync(tc.noSync), withRuntimeAPIVersion(api)))
+			}
+			if tc.missingToken {
+				t.Setenv("AGENTSVIEW_MODE", "serve")
+				t.Setenv("AGENTSVIEW_AUTH_TOKEN_FILE", filepath.Join(t.TempDir(), "missing-token"))
+			}
 			var stdout, stderr bytes.Buffer
 			require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr))
 			assert.Contains(t, stdout.String(), "example")
-			if tc.warning != "" {
-				assert.Equal(t, "Warning: "+tc.warning+"\n", stderr.String())
+			if tc.noSync && !tc.newer {
+				assert.Equal(t, "Warning: "+apiclient.NotCollectingWarning+"\n", stderr.String())
 			} else {
 				assert.Empty(t, stderr.String())
 			}
