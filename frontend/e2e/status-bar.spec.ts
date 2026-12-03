@@ -21,7 +21,10 @@ test("a remote sync failure fits a phone-width status bar", async ({ page }) => 
     const response = await route.fetch();
     await route.fulfill({
       response,
-      json: { ...(await response.json()), version: "v0.49.1-64-g3a7ba8d04d" },
+      json: {
+        ...((await response.json()) as Record<string, unknown>),
+        version: "v0.49.1-64-g3a7ba8d04d",
+      },
     });
   });
   await page.goto("/");
