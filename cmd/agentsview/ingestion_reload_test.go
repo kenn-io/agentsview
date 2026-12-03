@@ -818,3 +818,39 @@ func TestAddedSourceRootsExcludesS3(t *testing.T) {
 	next := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {"s3://bucket/sessions", "/local"}}}
 	assert.Equal(t, []string{"/local"}, addedSourceRoots(prev, next))
 }
+
+func TestReloadKeepsSessionsWhenEnabledRootIsUnavailable(t *testing.T) {
+	for _, missing := range []string{"root", "session subtree"} {
+		t.Run(missing, func(t *testing.T) {
+			database := dbtest.OpenTestDB(t)
+			root := filepath.Join(t.TempDir(), "gemini")
+			writeReloadGeminiSession(t, root, "retained")
+			enabled := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
+			engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: enabled.AgentDirs})
+			t.Cleanup(engine.Close)
+			engine.SyncAll(t.Context(), nil)
+			stored, err := database.GetSessionFull(t.Context(), "gemini:retained")
+			require.NoError(t, err)
+			require.NotNil(t, stored)
+			disabled := enabled
+			disabled.DisabledAgents = []parser.AgentType{parser.AgentGemini}
+			engine.ReconfigureSources(engineSourceConfig(disabled))
+			path := root
+			if missing == "session subtree" {
+				path = filepath.Join(root, "tmp")
+			}
+			require.NoError(t, os.Rename(path, path+"-offline"))
+			ingestion := newDaemonIngestion(t.Context(), disabled, engine, database, nil, func() (config.Config, error) { return enabled, nil })
+			t.Cleanup(ingestion.Stop)
+			ingestion.OpenWatcherDispatch()
+			_, err = ingestion.ReloadProviders(t.Context())
+			require.NoError(t, err)
+			ingestion.applying.Wait()
+			require.NoError(t, ingestion.watchers.flushRetry(t.Context()))
+			stored, err = database.GetSessionFull(t.Context(), "gemini:retained")
+			require.NoError(t, err)
+			require.NotNil(t, stored)
+			assert.Nil(t, stored.SourceMissingAt)
+		})
+	}
+}

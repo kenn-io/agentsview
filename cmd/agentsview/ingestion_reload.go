@@ -602,8 +602,10 @@ func (d *daemonIngestion) applySaved() {
 		// open watcher syncs them first. Otherwise the replacement owes a
 		// full pass when dispatch opens.
 		flushOld = d.dispatchOpen && !d.paused
-		if added := addedSourceRoots(prev, next); len(added) > 0 {
-			watchers.queueRetry(agentsync.WatchBatch{ReconcileRoots: added})
+		if len(addedSourceRoots(prev, next)) > 0 {
+			// Full batches probe available roots at dispatch, including missing
+			// provider subtrees and overlapping configured directories.
+			watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
 		}
 		if !flushOld {
 			watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
