@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/kit/daemon"
 )
 
 func TestServeRestartArgsPreserveLaunchOptions(t *testing.T) {
