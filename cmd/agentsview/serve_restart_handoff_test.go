@@ -990,73 +990,62 @@ func TestServeHandoffPortArgsWithoutKnownPort(t *testing.T) {
 }
 
 func TestSessionExportCollectionOffStartupFallback(t *testing.T) {
-	for _, newer := range []bool{false, true} {
-		for _, noSync := range []bool{false, true} {
-			t.Run(fmt.Sprintf("newer=%t/noSync=%t", newer, noSync), func(t *testing.T) {
-				_, dataDir := isolateServeTestHome(t)
-				source := filepath.Join(t.TempDir(), "session.jsonl")
-				require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
-				seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
-				host, port := testPingServer(t)
-				createTime, ok := processCreateTimeMillis(os.Getpid())
-				require.True(t, ok)
-				writeStartupFallbackFixture(t, dataDir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
-				state := readStartupState(dataDir)
-				require.NotNil(t, state)
-				state.NoSync, state.NoSyncKnown = noSync, true
-				if newer {
-					state.APIVersion = daemonAPIVersion + 1
+	for _, tc := range []struct {
+		name                                       string
+		newer, noSync, authenticated, missingToken bool
+	}{
+		{"collecting", false, false, false, false},
+		{"collection off", false, true, false, false},
+		{"newer collecting", true, false, false, false},
+		{"newer collection off", true, true, false, false},
+		{"authenticated", false, true, true, false},
+		{"missing token", false, true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, dataDir := isolateServeTestHome(t)
+			source := filepath.Join(t.TempDir(), "session.jsonl")
+			require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
+			seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
+			var host string
+			var port int
+			if tc.authenticated {
+				tokenFile := filepath.Join(t.TempDir(), "token")
+				require.NoError(t, os.WriteFile(tokenFile, []byte("test-token\n"), 0o600))
+				t.Setenv("AGENTSVIEW_MODE", "serve")
+				if tc.missingToken {
+					tokenFile = filepath.Join(t.TempDir(), "missing-token")
 				}
-				data, err := json.Marshal(state)
-				require.NoError(t, err)
-				require.NoError(t, os.WriteFile(startupStatePath(dataDir), data, 0o600))
-				var stdout, stderr bytes.Buffer
-				err = executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr)
-				require.NoError(t, err)
-				assert.Contains(t, stdout.String(), "example")
-				if newer {
-					assert.Contains(t, stderr.String(), "cannot determine whether the daemon is collecting new sessions")
-					assert.Contains(t, stderr.String(), "upgrade AgentsView")
-					assert.NotContains(t, stderr.String(), apiclient.NotCollectingWarning)
-				} else if noSync {
-					assert.Contains(t, stderr.String(), apiclient.NotCollectingWarning)
-				} else {
-					assert.Empty(t, stderr.String())
-				}
-			})
-		}
+				t.Setenv("AGENTSVIEW_AUTH_TOKEN_FILE", tokenFile)
+				host, port = testAuthenticatedPingServer(t, "test-token")
+			} else {
+				host, port = testPingServer(t)
+			}
+			createTime, ok := processCreateTimeMillis(os.Getpid())
+			require.True(t, ok)
+			writeStartupFallbackFixture(t, dataDir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
+			state := readStartupState(dataDir)
+			require.NotNil(t, state)
+			state.NoSync, state.NoSyncKnown = tc.noSync, true
+			if tc.newer {
+				state.APIVersion = daemonAPIVersion + 1
+			}
+			data, err := json.Marshal(state)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(startupStatePath(dataDir), data, 0o600))
+			var stdout, stderr bytes.Buffer
+			require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr))
+			assert.Contains(t, stdout.String(), "example")
+			if tc.newer {
+				assert.Contains(t, stderr.String(), "cannot determine whether the daemon is collecting new sessions")
+				assert.Contains(t, stderr.String(), "upgrade AgentsView")
+				assert.NotContains(t, stderr.String(), apiclient.NotCollectingWarning)
+			} else if tc.noSync {
+				assert.Contains(t, stderr.String(), apiclient.NotCollectingWarning)
+			} else {
+				assert.Empty(t, stderr.String())
+			}
+		})
 	}
-}
-
-func TestSessionExportCollectionOffAuthenticatedStartupFallback(t *testing.T) {
-	_, dataDir := isolateServeTestHome(t)
-	source := filepath.Join(t.TempDir(), "session.jsonl")
-	require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
-	seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
-	tokenFile := filepath.Join(t.TempDir(), "token")
-	require.NoError(t, os.WriteFile(tokenFile, []byte("test-token\n"), 0o600))
-	t.Setenv("AGENTSVIEW_MODE", "serve")
-	t.Setenv("AGENTSVIEW_AUTH_TOKEN_FILE", tokenFile)
-	host, port := testAuthenticatedPingServer(t, "test-token")
-	createTime, ok := processCreateTimeMillis(os.Getpid())
-	require.True(t, ok)
-	writeStartupFallbackFixture(t, dataDir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
-	state := readStartupState(dataDir)
-	require.NotNil(t, state)
-	state.NoSync, state.NoSyncKnown = true, true
-	data, err := json.Marshal(state)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(startupStatePath(dataDir), data, 0o600))
-	var stdout, stderr bytes.Buffer
-	require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr))
-	assert.Contains(t, stdout.String(), "example")
-	assert.Contains(t, stderr.String(), apiclient.NotCollectingWarning)
-	t.Setenv("AGENTSVIEW_AUTH_TOKEN_FILE", filepath.Join(t.TempDir(), "missing-token"))
-	stdout.Reset()
-	stderr.Reset()
-	require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr))
-	assert.Contains(t, stdout.String(), "example")
-	assert.Contains(t, stderr.String(), apiclient.NotCollectingWarning)
 }
 
 func TestSessionExportUsesRuntimeWithoutNetworkProbe(t *testing.T) {

@@ -7,7 +7,6 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,10 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/apiclient"
-	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/dbtest"
-	"go.kenn.io/agentsview/internal/server"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -411,13 +407,10 @@ func TestServeCommandsAcceptHiddenPprofFlag(t *testing.T) {
 
 func TestCLICollectionOffMissing(t *testing.T) {
 	newAgentDataDir(t)
-	d := dbtest.OpenTestDB(t)
-	srv := server.New(config.Config{Host: "127.0.0.1", NoSync: true}, d, nil)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Host = "127.0.0.1:0"
-		srv.Handler().ServeHTTP(w, r)
-	}))
-	t.Cleanup(ts.Close)
+	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(apiclient.NotCollectingHeader, "true")
+		http.NotFound(w, r)
+	})
 	var stdout, stderr bytes.Buffer
 	err := executeCLIWithLegacyFlagCompat([]string{"session", "get", "codex:missing", "--server", ts.URL, "--json"}, &stdout, &stderr)
 	require.Error(t, err)
@@ -430,16 +423,23 @@ func TestCLICollectionOffMissing(t *testing.T) {
 	assert.NotContains(t, stdout.String(), apiclient.NotCollectingWarning)
 }
 
-func TestCLICollectionOffWatchWarnsBeforeEnd(t *testing.T) {
+func TestCLICollectionOffWatchLookupWarnsBeforeEnd(t *testing.T) {
 	newAgentDataDir(t)
-	d := dbtest.OpenTestDB(t)
-	dbtest.SeedSessionWithMessages(t, d, "codex:watch", "project", []db.Message{dbtest.UserMsg("codex:watch", 0, "hello")}, dbtest.WithMessageCounts(1, 1))
-	srv := server.New(config.Config{Host: "127.0.0.1", NoSync: true}, d, nil)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Host = "127.0.0.1:0"
-		srv.Handler().ServeHTTP(w, r)
-	}))
-	t.Cleanup(ts.Close)
+	release := make(chan struct{})
+	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/sessions/codex:watch":
+			w.Header().Set(apiclient.NotCollectingHeader, "true")
+			writeJSONResponse(w, `{"id":"codex:watch"}`)
+		case "/api/v1/sessions/codex:watch/watch":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			<-release
+		default:
+			assert.Fail(t, "unexpected request", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	})
 	started := make(chan string, 1)
 	var stdout, stderr bytes.Buffer
 	previous := sessionWatchStarted
@@ -455,9 +455,10 @@ func TestCLICollectionOffWatchWarnsBeforeEnd(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		assert.Fail(t, "watch did not start")
 	}
-	ts.CloseClientConnections()
+	close(release)
 	select {
-	case <-done:
+	case err := <-done:
+		require.NoError(t, err)
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "watch did not stop")
 	}
