@@ -1,6 +1,8 @@
 package db
 
 import (
+	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -354,4 +356,26 @@ func TestCursorAccountConversationIdentity(t *testing.T) {
 	for _, row := range source.cursorEvents {
 		assert.Equal(t, key, row.event.Key)
 	}
+}
+
+// Releases at data version 202 export a stored fingerprint:conversation key
+// whole, beside a current export of the bare fingerprint. An upgraded archive
+// must refuse them without reparsing, while mirror rows stay readable to them.
+func TestCursorAccountConversationKeysRefuseOlderArchiveReaders(t *testing.T) {
+	const wholeKeyReader = 202
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	_, err = d.getWriter().Exec(ctx, fmt.Sprintf("PRAGMA user_version = %d", wholeKeyReader))
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	d, err = Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+	var stored int
+	require.NoError(t, d.getReader().QueryRowContext(ctx, "PRAGMA user_version").Scan(&stored))
+	version, archiveOnly := DecodeUserVersion(stored)
+	require.False(t, archiveOnly)
+	assert.Greater(t, version, wholeKeyReader, "a version %d binary must refuse this archive", wholeKeyReader)
 }
