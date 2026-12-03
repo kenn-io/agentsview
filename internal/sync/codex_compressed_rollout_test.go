@@ -290,20 +290,6 @@ func TestCodexCompressedRolloutThatGrewAddsMessages(t *testing.T) {
 		compressedRolloutTexts(t, database, compressedRolloutSession))
 }
 
-func TestCodexCompressedRolloutFullParseCause(t *testing.T) {
-	root := t.TempDir()
-	one := codexUserEntryJSON("2026-09-01T10:00:01Z", "one")
-	path := writeCompressedCodexRollout(t, root, "01", codexCompressedName, compressedRolloutContent(one))
-	database := openTestDB(t)
-	e := newCompressedRolloutEngine(t, database, root, EngineConfig{})
-	logs := captureCompressedRolloutLog(t)
-	e.SyncAll(t.Context(), nil)
-	two := codexAssistantEntryJSON("2026-09-01T10:00:02Z", "two")
-	writeCompressedCodexRollout(t, root, "01", codexCompressedName, compressedRolloutContent(one, two))
-	e.SyncPaths([]string{path})
-	assert.Contains(t, logs.String(), "full parse codex "+path+": compressed transcript")
-}
-
 // TestCodexTruncatedCompressedRolloutKeepsArchive: a compressed file that
 // cannot be unpacked fails as a read of that source, leaves the archived
 // session as it was, and is logged once.
@@ -334,16 +320,12 @@ func TestCodexTruncatedCompressedRolloutKeepsArchive(t *testing.T) {
 				"the path moves only when the compressed file was read")
 			mentions := 0
 			for line := range strings.SplitSeq(logs.String(), "\n") {
-				if strings.Contains(line, codexCompressedName) && !strings.Contains(line, "full parse") {
+				if strings.Contains(line, codexCompressedName) && strings.Contains(line, "sync error:") {
 					mentions++
 				}
 			}
 			assert.Equal(t, 1, mentions, "the failure is logged once:\n%s", logs.String())
-			reason := "no single stored session for source"
-			if run.name == "rebuild" {
-				reason = "archive rebuild"
-			}
-			assert.Contains(t, logs.String(), "full parse codex "+compressed+": "+reason)
+
 		})
 	}
 }

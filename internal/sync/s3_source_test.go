@@ -54,10 +54,14 @@ func TestProcessS3ChangedSourceFullParseCause(t *testing.T) {
 				require.Zero(t, failed)
 			}
 			assert.NotContains(t, logs.String(), "full parse "+string(agent)+" ")
-			require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-				_, err := tx.ExecContext(t.Context(), "UPDATE sessions SET source_missing_at = 'now' WHERE file_path = ?", files[0].Path)
-				return err
-			}))
+			id := "laptop~11111111-1111-4111-8111-111111111111"
+			if agent == parser.AgentCodex {
+				id = "laptop~codex:11111111-1111-4111-8111-111111111111"
+			}
+			require.NoError(t, database.BaselineActiveSessionSourceOwnerships(t.Context(), []db.SessionSourceOwnership{{ID: id, Machine: "laptop", Agent: string(agent), FilePath: files[0].Path}}))
+			marked, err := database.MarkSessionSourceMissing(t.Context(), "laptop", string(agent), id, files[0].Path)
+			require.NoError(t, err)
+			require.True(t, marked)
 			restored := e.processFile(t.Context(), files[0])
 			require.NoError(t, restored.err)
 			require.False(t, restored.skip)

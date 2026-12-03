@@ -61,9 +61,6 @@ func TestIncrementalSync_ClaudePRLinkAppends(t *testing.T) {
 	appendClaudeSplitLines(t, path, testjsonl.ClaudeUserJSON("Continue", "2024-01-01T00:00:03Z"))
 	env.engine.SyncPaths([]string{path})
 	assert.NotContains(t, logs.String(), "full parse claude")
-	logs.Reset()
-	env.engine.SyncAllForceParse(t.Context(), nil)
-	assert.Contains(t, logs.String(), "full parse claude "+path+": forced full sync")
 }
 
 func TestParseDiffIgnoresLauncherParents(t *testing.T) {

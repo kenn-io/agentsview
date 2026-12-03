@@ -38,6 +38,8 @@ func TestSyncChangedPathPlanSourceRefreshFullParseCause(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, result.Stats.Synced)
 	assert.Contains(t, logs.String(), "full parse claude "+path+": source refresh")
+	fx.engine.SyncAllForceParse(t.Context(), nil)
+	assert.Contains(t, logs.String(), "full parse claude "+path+": forced full sync")
 }
 
 func TestSyncChangedPathPlanDoesNotTombstonePendingDeletion(t *testing.T) {

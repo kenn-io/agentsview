@@ -223,6 +223,9 @@ func TestCodexCursorConsumedSizeStopsBeforeValidEOF(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, int64(len(complete)), consumed)
+	_, err = readCodexJSONLReaderContext(t.Context(), strings.NewReader(complete+"{}"), func(string) {})
+	require.ErrorIs(t, err, errCodexIncrementalNeedsFullParse)
+	assert.Equal(t, "unterminated JSON record", FullParseReason(err))
 }
 
 func TestCodexCursorFullParseSeedBoundaries(t *testing.T) {
