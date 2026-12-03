@@ -69,6 +69,15 @@ func (b *blockingEmbedManager) releaseOnce() {
 	b.releasedFn.Do(func() { close(b.release) })
 }
 
+func (b *blockingEmbedManager) BuildState() (<-chan struct{}, bool) { return nil, false }
+
+func (f *fakeEmbedManager) BuildState() (<-chan struct{}, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	paused := len(f.calls) >= len(f.results) && len(f.results) > 0 && !f.results[len(f.results)-1].started && f.results[len(f.results)-1].err == nil
+	return nil, paused
+}
+
 func (f *fakeEmbedManager) TryBuild(
 	_ context.Context, req vector.BuildRequest,
 ) (bool, error) {
@@ -97,6 +106,208 @@ func (f *fakeEmbedManager) callsSnapshot() []vector.BuildRequest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]vector.BuildRequest(nil), f.calls...)
+}
+
+type timedEmbedManager struct {
+	mu            sync.Mutex
+	announcements []time.Time
+	covered       int
+	starts        []time.Time
+	finished      []time.Time
+}
+
+func (m *timedEmbedManager) TryBuild(_ context.Context, _ vector.BuildRequest) (bool, error) {
+	m.mu.Lock()
+	m.starts = append(m.starts, time.Now())
+	covered := len(m.announcements)
+	m.mu.Unlock()
+	time.Sleep(5 * time.Second)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for m.covered < covered {
+		m.finished = append(m.finished, time.Now())
+		m.covered++
+	}
+	return true, nil
+}
+
+func (m *timedEmbedManager) BuildState() (<-chan struct{}, bool) { return nil, false }
+
+func TestEmbedSchedulerContinuousNotificationsAreEmbedded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mgr := &timedEmbedManager{}
+		s := newEmbedScheduler(mgr, 30*time.Second, 0, false, nil)
+		go s.Run(t.Context())
+		defer s.Stop()
+
+		for range 36 {
+			mgr.mu.Lock()
+			mgr.announcements = append(mgr.announcements, time.Now())
+			mgr.mu.Unlock()
+			s.Notify()
+			synctest.Sleep(5 * time.Second)
+		}
+		synctest.Sleep(60 * time.Second)
+		synctest.Wait()
+		require.Len(t, mgr.finished, len(mgr.announcements))
+		require.NotEmpty(t, mgr.starts)
+		assert.LessOrEqual(t, mgr.starts[0].Sub(mgr.announcements[0]), 30*time.Second)
+		for i, announced := range mgr.announcements {
+			assert.LessOrEqual(t, mgr.finished[i].Sub(announced), 60*time.Second, "announcement %d", i)
+		}
+	})
+}
+
+func TestEmbedSchedulerFollowsOwnBuildImmediately(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mgr := &timedEmbedManager{}
+		s := newEmbedScheduler(mgr, 30*time.Second, 0, false, nil)
+		go s.Run(t.Context())
+		defer s.Stop()
+		s.Notify()
+		synctest.Sleep(31 * time.Second)
+		s.Notify()
+		synctest.Sleep(4 * time.Second)
+		synctest.Wait()
+		mgr.mu.Lock()
+		defer mgr.mu.Unlock()
+		require.Len(t, mgr.starts, 2)
+		assert.Equal(t, 5*time.Second, mgr.starts[1].Sub(mgr.starts[0]))
+	})
+}
+
+type collisionEmbedManager struct {
+	done  chan struct{}
+	calls chan time.Time
+	busy  atomic.Bool
+}
+
+func (m *collisionEmbedManager) TryBuild(_ context.Context, _ vector.BuildRequest) (bool, error) {
+	m.calls <- time.Now()
+	return !m.busy.Load(), nil
+}
+
+func (m *collisionEmbedManager) BuildState() (<-chan struct{}, bool) {
+	if m.busy.Load() {
+		return m.done, false
+	}
+	return nil, false
+}
+
+func TestEmbedSchedulerRetriesWhenOtherBuildEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mgr := &collisionEmbedManager{done: make(chan struct{}), calls: make(chan time.Time, 2)}
+		mgr.busy.Store(true)
+		s := newEmbedScheduler(mgr, 30*time.Second, 0, false, nil)
+		go s.Run(t.Context())
+		defer s.Stop()
+		s.Notify()
+		synctest.Sleep(5 * time.Second)
+		mgr.busy.Store(false)
+		close(mgr.done)
+		assert.Equal(t, time.Now(), <-mgr.calls)
+	})
+}
+
+func TestEmbedSchedulerRemembersFinishedBuildBeforeReceivingNotification(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		t.Run(fmt.Sprintf("full=%t", full), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				mgr := &collisionEmbedManager{done: make(chan struct{}), calls: make(chan time.Time, 2)}
+				s := newEmbedScheduler(mgr, 30*time.Second, 0, false, nil)
+				if full {
+					s.Notify()
+				}
+				mgr.busy.Store(true)
+				s.Notify()
+				synctest.Sleep(5 * time.Second)
+				mgr.busy.Store(false)
+				close(mgr.done)
+				go s.Run(t.Context())
+				defer s.Stop()
+				assert.Equal(t, time.Now(), <-mgr.calls)
+			})
+		})
+	}
+}
+
+func TestEmbedSchedulerCollisionWaitsForBuild(t *testing.T) {
+	for _, backstop := range []bool{false, true} {
+		t.Run(fmt.Sprintf("backstop=%t", backstop), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				mgr := &collisionEmbedManager{done: make(chan struct{}), calls: make(chan time.Time, 2)}
+				s := newEmbedScheduler(mgr, 30*time.Second, 0, false, nil)
+				ticks := make(chan time.Time, 1)
+				go s.run(t.Context(), ticks)
+				defer s.Stop()
+				if !backstop {
+					s.Notify()
+					synctest.Wait()
+				}
+				mgr.busy.Store(true)
+				if backstop {
+					ticks <- time.Now()
+				}
+				<-mgr.calls
+				synctest.Sleep(5 * time.Second)
+				mgr.busy.Store(false)
+				close(mgr.done)
+				assert.Equal(t, time.Now(), <-mgr.calls)
+			})
+		})
+	}
+}
+
+type finishedCollisionManager struct {
+	calls chan time.Time
+	count int
+}
+
+func (m *finishedCollisionManager) TryBuild(_ context.Context, _ vector.BuildRequest) (bool, error) {
+	m.calls <- time.Now()
+	m.count++
+	return m.count > 1, nil
+}
+
+func (m *finishedCollisionManager) BuildState() (<-chan struct{}, bool) { return nil, false }
+
+func TestEmbedSchedulerRetriesWhenCollisionFinishesBeforeSnapshot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mgr := &finishedCollisionManager{calls: make(chan time.Time, 2)}
+		s := newEmbedScheduler(mgr, 30*time.Second, 0, false, nil)
+		go s.Run(t.Context())
+		defer s.Stop()
+		s.Notify()
+		first := <-mgr.calls
+		assert.Equal(t, first, <-mgr.calls)
+	})
+}
+
+func TestEmbedSchedulerStopsWhileOtherBuildRuns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mgr := &collisionEmbedManager{done: make(chan struct{}), calls: make(chan time.Time, 1)}
+		mgr.busy.Store(true)
+		s := newEmbedScheduler(mgr, 30*time.Second, 0, false, nil)
+		go s.Run(t.Context())
+		s.Notify()
+		synctest.Wait()
+		s.Stop()
+	})
+}
+
+func TestEmbedSchedulerPausedManagerDoesNotSpin(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mgr := &fakeEmbedManager{results: []fakeTryBuildResult{{}}}
+		s := newEmbedScheduler(mgr, 30*time.Second, 0, false, nil)
+		go s.Run(t.Context())
+		defer s.Stop()
+		s.Notify()
+		synctest.Sleep(31 * time.Second)
+		assert.Equal(t, 1, mgr.callCount())
+		synctest.Sleep(29 * time.Second)
+		synctest.Wait()
+		assert.Equal(t, 2, mgr.callCount())
+	})
 }
 
 // waitForSchedulerCondition polls cond until it is true or 2s pass, failing
@@ -475,7 +686,7 @@ func TestEmbedSchedulerDroppedBackstopRetriesOnNextDebouncedBuild(t *testing.T) 
 		defer s.Stop()
 
 		synctest.Sleep(500 * time.Millisecond)
-		require.Equal(t, 1, fake.callCount(), "expected the backstop tick to collide")
+		require.GreaterOrEqual(t, fake.callCount(), 1, "expected the backstop tick to collide")
 
 		// Let the automatic retry finish without a new notification, keeping
 		// the clock before the next periodic backstop tick.
@@ -565,7 +776,7 @@ func TestEmbedSchedulerDebouncedBuildStartedButFailedKeepsPendingBackstop(t *tes
 		defer s.Stop()
 
 		synctest.Sleep(500 * time.Millisecond)
-		require.Equal(t, 1, fake.callCount(), "expected the backstop tick to collide")
+		require.GreaterOrEqual(t, fake.callCount(), 1, "expected the backstop tick to collide")
 
 		// Both retries are automatic. Extra notifications could arrive after
 		// recovery and trigger an unrelated build. Advance past the retries,

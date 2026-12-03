@@ -359,10 +359,9 @@ never contend with archive writes:
 - Without a daemon, the CLI takes the same `vectors.write.lock` itself and runs
   the build in-process.
 
-The after-sync scheduler debounces sync-completion signals about 30s before
-triggering a build, and never blocks sync on embedding. A build already in
-progress causes a new trigger to be dropped, not queued — the pending state is
-left set so the next debounce or backstop tick picks it up. A periodic backstop
+The after-sync scheduler starts a build about 30s after the first sync-completion
+signal, and never blocks sync on embedding. Changes announced during a build
+trigger a follow-up as soon as it finishes. A periodic backstop
 (`backstop_interval`, default 24h) runs a full reconciliation independent of
 sync activity, to catch stragglers from crashes or transient encode failures; if
 a backstop tick lands while a build is already running, it's remembered so the
