@@ -78,6 +78,7 @@ func TestSearchRankWalkMatchesFullRanking(t *testing.T) {
 }
 
 func TestSearchRankWalkTiers(t *testing.T) {
+	// Mutates package-level searchTierMatches; keep this test serial.
 	origTier := searchTierMatches
 	searchTierMatches = 16
 	t.Cleanup(func() { searchTierMatches = origTier })

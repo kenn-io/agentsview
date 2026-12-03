@@ -337,6 +337,7 @@ func TestPruneChurnedConversationTombstonesHoldback(t *testing.T) {
 }
 
 func TestConversationChurnPageCountsLiveRevisions(t *testing.T) {
+	// Mutates package-level conversationChurnPage; keep this test serial.
 	origPage := conversationChurnPage
 	conversationChurnPage = 64
 	t.Cleanup(func() { conversationChurnPage = origPage })

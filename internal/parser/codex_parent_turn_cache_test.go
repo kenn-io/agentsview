@@ -115,10 +115,41 @@ func writeCodexTurnContextFixture(tb testing.TB, turns, paddingRepeats int) (roo
 	return root, childPath, parentID
 }
 
+func assertStringNotAliasingLine(t *testing.T, line, got, label string) {
+	t.Helper()
+	require.NotEmpty(t, got, label)
+	lineStart := uintptr(unsafe.Pointer(unsafe.StringData(line)))
+	lineEnd := lineStart + uintptr(len(line))
+	gotPtr := uintptr(unsafe.Pointer(unsafe.StringData(got)))
+	assert.False(t, gotPtr >= lineStart && gotPtr < lineEnd,
+		"%s must be cloned rather than aliasing the raw JSONL line", label)
+}
+
 func TestCodexParentTurnCacheClonesKeysAndMetadata(t *testing.T) {
 	t.Parallel()
 	const turns = 10
 	root, childPath, parentID := writeCodexTurnContextFixture(t, turns, 16)
+
+	// Verify turn_id extraction and turn_context metadata fields clone strings
+	// instead of pinning the raw JSONL line buffer.
+	rawLine := fmt.Sprintf(
+		`{"timestamp":"2026-11-01T00:00:01Z","type":"turn_context","payload":{"turn_id":"turn-0","model":"gpt-5","effort":"high","developer_instructions":%q}}`,
+		strings.Repeat("x", 1024),
+	)
+	turnID, ok := codexTurnContextID(rawLine)
+	require.True(t, ok)
+	assert.Equal(t, "turn-0", turnID)
+	assertStringNotAliasingLine(t, rawLine, turnID, "parent turn_id")
+
+	var builder codexSessionBuilder
+	_, err := builder.processLine(t.Context(), rawLine)
+	require.NoError(t, err)
+	assert.Equal(t, "turn-0", builder.sourceTurnID)
+	assert.Equal(t, "gpt-5", builder.model)
+	assert.Equal(t, "high", builder.reasoningEffort)
+	assertStringNotAliasingLine(t, rawLine, builder.sourceTurnID, "sourceTurnID")
+	assertStringNotAliasingLine(t, rawLine, builder.model, "model")
+	assertStringNotAliasingLine(t, rawLine, builder.reasoningEffort, "reasoningEffort")
 
 	factory, ok := ProviderFactoryByType(AgentCodex)
 	require.True(t, ok)

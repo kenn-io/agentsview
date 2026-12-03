@@ -16,6 +16,9 @@ const (
 	conversationChurnVersion    = 1
 )
 
+// conversationChurnPage is a package variable so serial unit tests can
+// exercise page boundaries on small fixtures. Tests overriding it must not
+// call t.Parallel().
 var conversationChurnPage = 10_000
 
 type conversationChurnScan struct {

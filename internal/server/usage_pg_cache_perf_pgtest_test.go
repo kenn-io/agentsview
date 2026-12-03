@@ -30,8 +30,10 @@ import (
 
 // BenchmarkUsagePGCachePerf compares Usage page loads served by the persistent
 // PostgreSQL usage cache against direct PostgreSQL reads. Set TEST_PG_URL to
-// run; AGENTSVIEW_BENCH_SESSIONS, AGENTSVIEW_BENCH_MESSAGES,
-// AGENTSVIEW_BENCH_ACCOUNTS and AGENTSVIEW_BENCH_REPEATS size the fixture.
+// run (use -benchtime=1x -v because each iteration runs the full multi-scenario
+// suite and logs direct-vs-cached timings); AGENTSVIEW_BENCH_SESSIONS,
+// AGENTSVIEW_BENCH_MESSAGES, AGENTSVIEW_BENCH_ACCOUNTS and
+// AGENTSVIEW_BENCH_REPEATS size the fixture.
 func BenchmarkUsagePGCachePerf(b *testing.B) {
 	pgURL := os.Getenv("TEST_PG_URL")
 	if pgURL == "" {

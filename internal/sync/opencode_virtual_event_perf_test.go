@@ -3,7 +3,6 @@ package sync_test
 import (
 	"database/sql"
 	"fmt"
-	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -120,7 +119,7 @@ func TestOpenCodeVirtualEventReconcilesRemovedMember(t *testing.T) {
 
 func BenchmarkOpenCodeVirtualEventSyncPath(b *testing.B) {
 	origOut := log.Writer()
-	log.SetOutput(io.Discard)
+	log.SetOutput(b.Output())
 	b.Cleanup(func() { log.SetOutput(origOut) })
 
 	for _, layout := range []string{"v1", "v2", "mixed"} {
@@ -171,12 +170,17 @@ func TestOpenCodeMissingSidecarEventSucceeds(t *testing.T) {
 		require.NoError(t, writer.Close())
 		require.NoFileExists(t, ocPath+suffix)
 		require.NoError(t, engine.SyncPathsContext(t.Context(), []string{ocPath + suffix}))
+		stored, err := database.GetSessionFull(t.Context(), "opencode:ses00000")
+		require.NoError(t, err)
+		require.NotNil(t, stored)
+		assert.Nil(t, stored.SourceMissingAt)
+		assertMessageContent(t, database, "opencode:ses00000", "prompt", "answer")
 	}
 }
 
 func BenchmarkOpenCodeMissingSidecarSyncPath(b *testing.B) {
 	origOut := log.Writer()
-	log.SetOutput(io.Discard)
+	log.SetOutput(b.Output())
 	b.Cleanup(func() { log.SetOutput(origOut) })
 
 	for _, count := range []int{8, 80} {

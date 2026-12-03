@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -215,20 +216,20 @@ func TestDigestDeviceSecretRejectsOversizedInput(t *testing.T) {
 
 	oversized := credentialPrefix + strings.Repeat("A", 8*1024)
 	_, err := digestDeviceSecret(oversized, credentialPrefix)
-	require.Error(t, err, "oversized unauthenticated secret must be rejected")
+	require.ErrorIs(t, err, ErrUnauthorized, "oversized unauthenticated secret must be rejected")
 }
 
 func BenchmarkDigestDeviceSecretOversizedInput(b *testing.B) {
 	oversized := credentialPrefix + strings.Repeat("A", 8*1024)
-	var anyAccepted bool
+	var anyUnexpected bool
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
 		_, err := digestDeviceSecret(oversized, credentialPrefix)
-		anyAccepted = anyAccepted || err == nil
+		anyUnexpected = anyUnexpected || !errors.Is(err, ErrUnauthorized)
 	}
 	b.StopTimer()
-	require.False(b, anyAccepted)
+	require.False(b, anyUnexpected)
 }
 
 type memoryDeviceAuthStore struct {

@@ -224,7 +224,8 @@ func TestJSONLSourceSetCompanionWatchRootsStayBoundedByConfiguredRoots(t *testin
 	require.NoError(t, err)
 	largeRoots, err := largeSet.WatchRoots(t.Context())
 	require.NoError(t, err)
-	assert.Len(t, largeRoots, len(smallRoots),
+	require.Len(t, smallRoots, 1)
+	assert.Len(t, largeRoots, 1,
 		"root-plan cardinality must depend on configured roots, not transcripts")
 }
 

@@ -1457,6 +1457,9 @@ func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		// Seed 1025 padding rows (+1 existing = 1026) to exceed db's 1024-row
+		// toolSubstringBatchRows batch size so RepairMessageFTS commits a batch
+		// and pauses before finishing.
 		_, err = tx.ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1025)
 			INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json)
 			SELECT m.id,m.session_id,'Read','Read','pad' FROM messages m,n WHERE m.session_id='saved'`)
@@ -1504,6 +1507,7 @@ func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 	require.NotEqual(t, "1:ready", state)
 	require.True(t, database.SearchRepairPending())
 	batchCommitted := make(chan struct{})
+	hookErr := make(chan error, 1)
 	resumeRepair := make(chan struct{})
 	paused := false
 	repairCtx, cancelRepair := context.WithCancel(ctx)
@@ -1513,6 +1517,12 @@ func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 		}
 		var progress string
 		if err := reader.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&progress); err != nil {
+			if !errors.Is(err, sql.ErrNoRows) {
+				select {
+				case hookErr <- err:
+				default:
+				}
+			}
 			return
 		}
 		if !strings.HasPrefix(progress, "1:0:") || progress == "1:0:0" {
@@ -1534,13 +1544,24 @@ func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 	}()
 	select {
 	case <-batchCommitted:
+	case err := <-hookErr:
+		require.NoError(t, err, "reading repair progress in batch hook")
 	case err := <-repairDone:
 		repairDone <- err
 		require.FailNowf(t, "repair exited before committing a batch", "err=%v", err)
 	case <-time.After(30 * time.Second):
 		require.FailNow(t, "repair did not commit a batch")
 	}
-	require.NoError(t, writeOneSession(ctx, database))
+	writeDone := make(chan error, 1)
+	go func() { writeDone <- writeOneSession(ctx, database) }()
+	select {
+	case err := <-writeDone:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		cancelRepair()
+		<-writeDone
+		require.FailNow(t, "writeOneSession blocked while repair was paused between batches")
+	}
 	written, err := database.GetSession(ctx, "worker-pass-write")
 	require.NoError(t, err)
 	require.NotNil(t, written)
