@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
@@ -81,6 +82,8 @@ func TestSourceExcludedDevinDatabasePreservesArchive(t *testing.T) {
 	t.Cleanup(initial.Close)
 	assert.Zero(t, initial.SyncAll(t.Context(), nil).Failed)
 	dbPath := filepath.Join(blocked, "cli", "sessions.db")
+	original, err := os.ReadFile(dbPath)
+	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(dbPath, []byte("corrupt"), 0o600))
 	require.NoError(t, os.WriteFile(dbPath+"-wal", []byte("corrupt"), 0o600))
 	config.ExcludeSourcePatterns = []string{"sessions.db-wal"}
@@ -93,6 +96,22 @@ func TestSourceExcludedDevinDatabasePreservesArchive(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotNil(t, session)
 	}
+	require.NoError(t, os.WriteFile(dbPath, original, 0o600))
+	require.NoError(t, os.Remove(dbPath+"-wal"))
+	writeProcessProviderDevinTranscript(t, filepath.Join(blocked, "cli", "transcripts", "session-001.json"), "new reply")
+	source, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	_, err = source.ExecContext(t.Context(), "UPDATE sessions SET last_activity_at = 1700000010 WHERE id = 'session-001'")
+	require.NoError(t, err)
+	require.NoError(t, source.Close())
+	config.ExcludeSourcePatterns = nil
+	resumed := NewEngine(t.Context(), database, config)
+	t.Cleanup(resumed.Close)
+	require.Zero(t, resumed.SyncAll(t.Context(), nil).Failed)
+	messages, err := database.GetAllMessages(t.Context(), "devin:session-001")
+	require.NoError(t, err)
+	require.NotEmpty(t, messages)
+	assert.Contains(t, messages[len(messages)-1].Content, "new reply")
 }
 
 func TestSourceExclusionDoesNotMatchDevinSideFile(t *testing.T) {
