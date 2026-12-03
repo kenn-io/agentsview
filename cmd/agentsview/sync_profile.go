@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/pathutil"
 )
@@ -75,17 +76,67 @@ func startSyncProfile(cfg SyncConfig) func() {
 			return
 		}
 		runtime.GC() // get up-to-date statistics
-		f, err := os.Create(memPath)
-		if err != nil {
-			log.Printf("memprofile: create %s: %v", memPath, err)
-			return
-		}
-		defer f.Close()
-		if err := pprof.WriteHeapProfile(f); err != nil {
-			log.Printf("memprofile: write: %v", err)
+		if err := writeHeapProfile(memPath); err != nil {
+			log.Printf("memprofile: %v", err)
 			return
 		}
 		log.Printf("memprofile: wrote %s", memPath)
+	}
+}
+
+// writeHeapProfile replaces path with the current heap profile. It writes a
+// temporary file in the same directory and renames it into place, so a process
+// killed mid-write leaves the previous complete profile.
+func writeHeapProfile(path string) error {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("create %s: %w", path, err)
+	}
+	tmp := f.Name()
+	err = pprof.WriteHeapProfile(f)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return nil
+}
+
+// syncWorkerHeapSnapshotInterval is how often a profiling worker replaces its
+// heap profile while the pass runs.
+const syncWorkerHeapSnapshotInterval = 30 * time.Second
+
+// startHeapSnapshots rewrites the heap profile at path on every tick until the
+// returned stop function runs. A worker the daemon cancels, systemd stops, or
+// the kernel kills for memory never runs its deferred profile writer, so the
+// latest snapshot is the only heap profile such a run leaves. Snapshots do not
+// force a collection: the heap profile already reports the most recent one.
+func startHeapSnapshots(path string, every time.Duration) func() {
+	done := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		ticker := time.NewTicker(every)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				if err := writeHeapProfile(path); err != nil {
+					log.Printf("memprofile snapshot: %v", err)
+				}
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		<-finished
 	}
 }
 
@@ -154,5 +205,10 @@ func startSyncWorkerProfile(mode string) func() {
 	if captureTrace {
 		cfg.Trace = filepath.Join(dir, "runtime.trace")
 	}
-	return startSyncProfile(cfg)
+	stopProfile := startSyncProfile(cfg)
+	stopSnapshots := startHeapSnapshots(cfg.MemProfile, syncWorkerHeapSnapshotInterval)
+	return func() {
+		stopSnapshots()
+		stopProfile()
+	}
 }

@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -150,4 +152,41 @@ func TestSyncProfileTraceExcludesHeapSnapshotGC(t *testing.T) {
 	// forced collection ran while tracing was still active.
 	assert.NotContains(t, string(output), "\truntime.GC @",
 		"the trace must end before the heap snapshot's forced GC")
+}
+
+// TestHeapSnapshotsLeaveProfileBeforeStop checks that a worker which never
+// reaches its deferred profile writer, because it was killed, still leaves a
+// complete heap profile from the last snapshot.
+func TestHeapSnapshotsLeaveProfileBeforeStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "memory.pprof")
+		stop := startHeapSnapshots(path, time.Minute)
+		defer stop()
+
+		synctest.Wait()
+		assert.NoFileExists(t, path, "no snapshot before the first interval")
+
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		requireGzipProfile(t, path)
+
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		requireGzipProfile(t, path)
+		entries, err := os.ReadDir(dir)
+		require.NoError(t, err)
+		require.Len(t, entries, 1, "snapshots replace the profile without leaving temporary files")
+	})
+}
+
+func requireGzipProfile(t *testing.T, path string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	compressed, err := gzip.NewReader(bytes.NewReader(data))
+	require.NoError(t, err, "%s must be a complete gzip-encoded profile", path)
+	profile, err := io.ReadAll(compressed)
+	require.NoError(t, err)
+	assert.NotEmpty(t, profile)
 }
