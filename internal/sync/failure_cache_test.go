@@ -853,64 +853,62 @@ func TestCachedOpenCodeFailureDoesNotVerifyContainer(t *testing.T) {
 
 type vanishedSourceFactory struct {
 	parser.ProviderFactory
+	t           *testing.T
 	path, stage string
+}
+
+type claudeSyncProvider interface {
+	parser.Provider
+	parser.ParseSourceSizer
+	parser.StreamingDiscoverer
+	parser.ScopedStreamingDiscoverer
+	parser.MultiFileStatHasher
 }
 
 func (f vanishedSourceFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return vanishedSourceProvider{f.ProviderFactory.NewProvider(cfg), f.path, f.stage}
+	provider := f.ProviderFactory.NewProvider(cfg)
+	if f.Definition().Type == parser.AgentCodebuff {
+		sources, ok := provider.(*parser.SourceSetProvider)
+		if !ok {
+			f.t.Errorf("codebuff provider has unexpected type %T", provider)
+			return provider
+		}
+		return vanishedSourceSetProvider{SourceSetProvider: sources, path: f.path}
+	}
+	claude, ok := provider.(claudeSyncProvider)
+	if !ok {
+		f.t.Errorf("claude provider lacks a sync interface: %T", provider)
+		return provider
+	}
+	return vanishedSourceProvider{claudeSyncProvider: claude, path: f.path, stage: f.stage}
+}
+
+type vanishedSourceSetProvider struct {
+	*parser.SourceSetProvider
+	path string
+}
+
+func (p vanishedSourceSetProvider) Fingerprint(ctx context.Context, source parser.SourceRef) (parser.SourceFingerprint, error) {
+	if source.DisplayPath == p.path {
+		if err := os.Remove(p.path); err != nil {
+			return parser.SourceFingerprint{}, err
+		}
+	}
+	return p.SourceSetProvider.Fingerprint(ctx, source)
 }
 
 type vanishedSourceProvider struct {
-	parser.Provider
+	claudeSyncProvider
 	path, stage string
 }
 
-func (p vanishedSourceProvider) WatchRoots(ctx context.Context) ([]parser.WatchRoot, error) {
-	return parser.ResolveWatchRoots(ctx, p.Provider)
-}
-
-func (p vanishedSourceProvider) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
-	if provider, ok := p.Provider.(parser.StreamingDiscoverer); ok {
-		return provider.DiscoverEach(ctx, yield)
-	}
-	sources, err := p.Provider.Discover(ctx)
-	if err != nil {
-		return err
-	}
-	for _, source := range sources {
-		if err := yield(source); err != nil {
-			return err
+func (p vanishedSourceProvider) Fingerprint(ctx context.Context, source parser.SourceRef) (parser.SourceFingerprint, error) {
+	if p.stage == "fingerprint" && source.DisplayPath == p.path {
+		if err := os.Remove(p.path); err != nil {
+			return parser.SourceFingerprint{}, err
 		}
 	}
-	return nil
-}
-
-func (p vanishedSourceProvider) DiscoverScopesEach(ctx context.Context, scopes []parser.ReconciliationScope, yield func(parser.SourceRef) error) error {
-	if provider, ok := p.Provider.(parser.ScopedStreamingDiscoverer); ok {
-		return provider.DiscoverScopesEach(ctx, scopes, yield)
-	}
-	return parser.UnsupportedProviderFeatureError{Provider: p.Provider.Definition().Type, Feature: parser.ProviderFeatureScopedDiscovery}
-}
-
-func (p vanishedSourceProvider) ComputeMultiFileStatHash(path string) uint64 {
-	if provider, ok := p.Provider.(parser.MultiFileStatHasher); ok {
-		return provider.ComputeMultiFileStatHash(path)
-	}
-	return 0
-}
-
-func (p vanishedSourceProvider) removeAt(stage string, source parser.SourceRef) error {
-	if p.stage == stage && source.DisplayPath == p.path {
-		return os.Remove(p.path)
-	}
-	return nil
-}
-
-func (p vanishedSourceProvider) Fingerprint(ctx context.Context, source parser.SourceRef) (parser.SourceFingerprint, error) {
-	if err := p.removeAt("fingerprint", source); err != nil {
-		return parser.SourceFingerprint{}, err
-	}
-	return p.Provider.Fingerprint(ctx, source)
+	return p.claudeSyncProvider.Fingerprint(ctx, source)
 }
 
 func (p vanishedSourceProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
@@ -921,7 +919,7 @@ func (p vanishedSourceProvider) Parse(ctx context.Context, req parser.ParseReque
 		}
 		return parser.ParseOutcome{}, &os.PathError{Op: "open", Path: companion, Err: os.ErrNotExist}
 	}
-	return p.Provider.Parse(ctx, req)
+	return p.claudeSyncProvider.Parse(ctx, req)
 }
 
 func TestReconcileVanishedSource(t *testing.T) {
@@ -987,7 +985,7 @@ func TestReconcileVanishedSource(t *testing.T) {
 				require.Equal(t, "hi session", messages[0].Content)
 			}
 			require.NoError(t, os.Chtimes(path, time.Unix(300, 0), time.Unix(300, 0)))
-			cfg.ProviderFactories[0] = vanishedSourceFactory{factory, path, "fingerprint"}
+			cfg.ProviderFactories[0] = vanishedSourceFactory{factory, t, path, "fingerprint"}
 			engine := NewEngine(t.Context(), database, cfg)
 			t.Cleanup(engine.Close)
 			switch tc.entry {
@@ -1036,7 +1034,7 @@ func TestVanishedSourceWatchStillFails(t *testing.T) {
 	path := writeClaudeProjectSession(t, root, "project-a", "session")
 	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
 	require.True(t, ok)
-	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{factory, path, "fingerprint"}}}
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{factory, t, path, "fingerprint"}}}
 	engine := NewEngine(t.Context(), openTestDB(t), cfg)
 	t.Cleanup(engine.Close)
 	stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
@@ -1055,7 +1053,7 @@ func TestVanishedCompanionStillFails(t *testing.T) {
 	require.NoError(t, os.Chtimes(path, time.Unix(200, 0), time.Unix(200, 0)))
 	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
 	require.True(t, ok)
-	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{factory, path, "companion"}}}
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{factory, t, path, "companion"}}}
 	engine := NewEngine(t.Context(), openTestDB(t), cfg)
 	t.Cleanup(engine.Close)
 	stats := engine.SyncAll(t.Context(), nil)
@@ -1066,28 +1064,33 @@ func TestVanishedCompanionStillFails(t *testing.T) {
 
 type vanishedCodexFactory struct {
 	parser.ProviderFactory
+	t    *testing.T
 	path string
+}
+
+type codexSyncProvider interface {
+	parser.Provider
+	parser.ParseSourceSizer
+	parser.CodexParentRolloutChecker
+	parser.StreamingDiscoverer
+	parser.ReconciliationSourceRanker
+	parser.ReconciliationSourceResolver
+	parser.MultiFileStatHasher
 }
 
 func (f vanishedCodexFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return vanishedCodexProvider{Provider: f.ProviderFactory.NewProvider(cfg), path: f.path}
+	provider := f.ProviderFactory.NewProvider(cfg)
+	codex, ok := provider.(codexSyncProvider)
+	if !ok {
+		f.t.Errorf("codex provider lacks a sync interface: %T", provider)
+		return provider
+	}
+	return vanishedCodexProvider{codexSyncProvider: codex, path: f.path}
 }
 
 type vanishedCodexProvider struct {
-	parser.Provider
+	codexSyncProvider
 	path string
-}
-
-func (p vanishedCodexProvider) WatchRoots(ctx context.Context) ([]parser.WatchRoot, error) {
-	return parser.ResolveWatchRoots(ctx, p.Provider)
-}
-
-func (p vanishedCodexProvider) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
-	provider, ok := p.Provider.(parser.StreamingDiscoverer)
-	if !ok {
-		return fmt.Errorf("codex provider lacks streaming discovery")
-	}
-	return provider.DiscoverEach(ctx, yield)
 }
 
 func (p vanishedCodexProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
@@ -1096,7 +1099,7 @@ func (p vanishedCodexProvider) Parse(ctx context.Context, req parser.ParseReques
 			return parser.ParseOutcome{}, err
 		}
 	}
-	return p.Provider.Parse(ctx, req)
+	return p.codexSyncProvider.Parse(ctx, req)
 }
 
 func TestStartupVanishedSourceKeepsDeferredForkRetry(t *testing.T) {
@@ -1113,7 +1116,7 @@ func TestStartupVanishedSourceKeepsDeferredForkRetry(t *testing.T) {
 	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local",
 		DisableFilesystemProjectDiscovery: true,
-		ProviderFactories:                 []parser.ProviderFactory{vanishedCodexFactory{factory, vanished}},
+		ProviderFactories:                 []parser.ProviderFactory{vanishedCodexFactory{factory, t, vanished}},
 		ProviderMigrationModes:            map[parser.AgentType]parser.ProviderMigrationMode{parser.AgentCodex: parser.ProviderMigrationProviderAuthoritative},
 		OnRebuildDeferred:                 func(batch WatchBatch) { retry = batch },
 	})
