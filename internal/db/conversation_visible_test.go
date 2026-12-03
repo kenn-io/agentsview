@@ -339,3 +339,49 @@ ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
 	_, err = reader.ExportConversationChanges(ctx, ConversationExportOptions{TextMode: "visible"})
 	require.NoError(t, err)
 }
+
+func TestConversationVisibleBackfillUsageOnlySkipsPlaceholder(t *testing.T) {
+	for _, mode := range []string{"startup", "export", "maintenance"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "archive.db")
+			d, err := OpenIsolated(ctx, path)
+			require.NoError(t, err)
+			d.SetArchiveContent(config.ArchiveContentUsage)
+			require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+			require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "chat", Role: "user", TokenUsage: []byte(`{"input_tokens":10}`)}}))
+			before, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
+			require.NoError(t, err)
+			for _, change := range before.Changes {
+				require.NotEqual(t, "message", change.Type)
+			}
+			require.NoError(t, d.Close())
+			raw, err := sql.Open("sqlite3", path)
+			require.NoError(t, err)
+			_, err = raw.ExecContext(ctx, `DROP TRIGGER conversation_visible_revise;
+		ALTER TABLE conversation_messages DROP COLUMN visible_digest;
+		ALTER TABLE conversation_messages DROP COLUMN visible_text_bytes;
+		ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
+			require.NoError(t, err)
+			require.NoError(t, raw.Close())
+			var dd *DB
+			if mode == "startup" {
+				dd, err = OpenIsolatedWithArchiveContent(ctx, path, config.ArchiveContentUsage)
+			} else {
+				dd, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentUsage, nil)
+			}
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, dd.Close()) })
+			switch mode {
+			case "export":
+				_, err = dd.ExportConversationChanges(ctx, ConversationExportOptions{TextMode: "visible"})
+				require.NoError(t, err)
+			case "maintenance":
+				require.NoError(t, dd.RunDeferredMaintenance(ctx))
+			}
+			var users int
+			require.NoError(t, dd.getReader().QueryRowContext(ctx, `SELECT count(*) FROM conversation_messages WHERE role='user' AND removed=0`).Scan(&users))
+			require.Zero(t, users)
+		})
+	}
+}

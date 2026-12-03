@@ -12,7 +12,7 @@ const conversationVisibleBackfillPendingKey = "conversation_visible_backfill_pen
 
 // Upgrade the derived export index from archived dialogue without reparsing
 // source files or changing opaque message identities.
-func ensureConversationVisibleSchema(ctx context.Context, tx *sql.Tx, deferBackfills bool) error {
+func ensureConversationVisibleSchema(ctx context.Context, tx *sql.Tx, deferBackfills, usageOnly bool) error {
 	var present bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('conversation_messages') WHERE name='visible_digest')`).Scan(&present); err != nil {
 		return err
@@ -38,14 +38,14 @@ func ensureConversationVisibleSchema(ctx context.Context, tx *sql.Tx, deferBackf
 				_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO archive_metadata(key, value) VALUES (?, '1')`, conversationVisibleBackfillPendingKey)
 				return err
 			}
-			if err := refreshConversationMessagesFromArchiveTx(ctx, tx, "1=1"); err != nil {
+			if err := refreshConversationMessagesFromArchiveTx(ctx, tx, conversationArchiveFilter(usageOnly)); err != nil {
 				return err
 			}
 			return applyConversationPolicyGapsTx(ctx, tx, "1=1")
 		}
 	}
 	if !deferBackfills {
-		return drainPendingConversationVisibleBackfillTx(ctx, tx)
+		return drainPendingConversationVisibleBackfillTx(ctx, tx, usageOnly)
 	}
 	return nil
 }
@@ -58,12 +58,12 @@ func conversationVisiblePending(ctx context.Context, q interface {
 	return pending, err
 }
 
-func drainPendingConversationVisibleBackfillTx(ctx context.Context, tx *sql.Tx) error {
+func drainPendingConversationVisibleBackfillTx(ctx context.Context, tx *sql.Tx, usageOnly bool) error {
 	pending, err := conversationVisiblePending(ctx, tx)
 	if err != nil || !pending {
 		return err
 	}
-	if err := refreshConversationMessagesFromArchiveTx(ctx, tx, "1=1"); err != nil {
+	if err := refreshConversationMessagesFromArchiveTx(ctx, tx, conversationArchiveFilter(usageOnly)); err != nil {
 		return err
 	}
 	if err := applyConversationPolicyGapsTx(ctx, tx, "1=1"); err != nil {
