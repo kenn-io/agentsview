@@ -232,12 +232,12 @@ func TestLookupGopsutilProcessReadsAncestryAndEnvironment(t *testing.T) {
 	assert.NotEmpty(t, env)
 }
 
-// flakyAnnotator fails its first `failures` writes, then records the link.
+// flakyAnnotator returns its configured write error.
 type flakyAnnotator struct {
 	service.SessionAnnotator
-	failures, calls int
-	err             error
-	child, parent   string
+	calls         int
+	err           error
+	child, parent string
 }
 
 type clearDuringLaunch struct {
@@ -255,43 +255,21 @@ func (a *clearDuringLaunch) SetSessionParent(ctx context.Context, id, parent str
 	return nil, errors.New("archive unavailable")
 }
 
-func TestCaptureLaunchParentClearDuringRetry(t *testing.T) {
+func TestCaptureLaunchParentClearDuringWrite(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 	backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
 	original := resolveLaunchAnnotator
 	t.Cleanup(func() { resolveLaunchAnnotator = original })
 	resolveLaunchAnnotator = func(context.Context, *cobra.Command) (service.SessionAnnotator, func(), error) {
 		return &clearDuringLaunch{clear: func() {
 			_, err := backend.SetSessionParent(t.Context(), childSessionID, "")
 			require.NoError(t, err)
-			cancel()
 		}}, func() {}, nil
 	}
-	require.NoError(t, recordLaunchParent(ctx, &cobra.Command{}, childSessionID, "codex:"+codexLauncherID))
-	require.NoError(t, launchParentJob(dir, database, nil, nil).Run(t.Context()))
-	_, err := database.GetSessionExternalParent(t.Context(), childSessionID)
-	assert.ErrorIs(t, err, sql.ErrNoRows)
-}
-
-func TestCaptureLaunchParentClearBeforeSuccessfulRetry(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
-	original := resolveLaunchAnnotator
-	t.Cleanup(func() { resolveLaunchAnnotator = original })
-	annotator := &clearDuringLaunch{SessionAnnotator: backend, clear: func() {
-		_, err := backend.SetSessionParent(t.Context(), childSessionID, "")
-		require.NoError(t, err)
-	}}
-	resolveLaunchAnnotator = func(context.Context, *cobra.Command) (service.SessionAnnotator, func(), error) {
-		return annotator, func() {}, nil
-	}
 	require.NoError(t, recordLaunchParent(t.Context(), &cobra.Command{}, childSessionID, "codex:"+codexLauncherID))
+	require.NoError(t, launchParentJob(dir, database, nil, nil).Run(t.Context()))
 	_, err := database.GetSessionExternalParent(t.Context(), childSessionID)
 	assert.ErrorIs(t, err, sql.ErrNoRows)
 }
@@ -318,7 +296,7 @@ func TestCaptureLaunchParentDaemonRejection(t *testing.T) {
 
 func (a *flakyAnnotator) SetSessionParent(_ context.Context, id, parentID string) (*db.SessionExternalParent, error) {
 	a.calls++
-	if a.calls <= a.failures {
+	if a.err != nil {
 		return nil, a.err
 	}
 	a.child, a.parent = id, parentID
@@ -336,22 +314,19 @@ func stubFlakyLaunchArchive(t *testing.T, annotator *flakyAnnotator) {
 
 func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		err       error
-		failures  int
-		wantCalls int
+		name string
+		err  error
 	}{
-		{"writes", nil, 0, 1},
-		{"busy writer", errors.New("database is locked"), 1, 1},
-		{"unavailable writer", errors.New("connection refused"), 1 << 30, 1},
-		{"rejected link", fmt.Errorf("%w: cycle", db.ErrSessionExternalParentInvalid), 1 << 30, 1},
-		{"read-only backend", db.ErrReadOnly, 1 << 30, 1},
+		{"writes", nil},
+		{"unavailable writer", errors.New("connection refused")},
+		{"rejected link", fmt.Errorf("%w: cycle", db.ErrSessionExternalParentInvalid)},
+		{"read-only backend", db.ErrReadOnly},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := t.TempDir()
 			t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-			synctest.Test(t, func(t *testing.T) {
-				annotator := &flakyAnnotator{failures: tc.failures, err: tc.err}
+			{
+				annotator := &flakyAnnotator{err: tc.err}
 				stubFlakyLaunchArchive(t, annotator)
 				stubLaunchProcesses(t,
 					fakeProcess{name: "sh"},
@@ -365,21 +340,19 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 				err := captureLaunchParent(ctx, cmd)
 				if tc.name == "writes" {
 					require.NoError(t, err)
-					assert.Equal(t, tc.wantCalls, annotator.calls)
+					assert.Equal(t, 1, annotator.calls)
 					assert.Equal(t, childSessionID, annotator.child)
 					assert.Equal(t, "codex:"+codexLauncherID, annotator.parent)
-					return
-				}
-				if tc.name == "rejected link" {
+				} else if tc.name == "rejected link" {
 					require.ErrorIs(t, err, tc.err)
 				} else {
 					require.NoError(t, err)
 				}
-				assert.Equal(t, tc.wantCalls, annotator.calls)
-			})
+				assert.Equal(t, 1, annotator.calls)
+			}
 			path := service.PendingLauncherPath(dataDir, childSessionID)
 			_, err := os.Stat(path)
-			if tc.name == "busy writer" || tc.name == "unavailable writer" || tc.name == "read-only backend" {
+			if tc.name == "unavailable writer" || tc.name == "read-only backend" {
 				require.NoError(t, err)
 				data, readErr := os.ReadFile(path)
 				require.NoError(t, readErr)

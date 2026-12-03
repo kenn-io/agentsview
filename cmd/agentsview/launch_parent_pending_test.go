@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -34,8 +33,8 @@ func TestPendingLauncherReplay(t *testing.T) {
 	job := launchParentJob(dir, database, nil, nil)
 	edit := service.PendingLauncherEditPath(dir, "codex:old-edit")
 	require.NoError(t, os.MkdirAll(filepath.Dir(edit), 0o700))
-	require.NoError(t, os.WriteFile(edit, []byte("old"), 0o600))
 	oldEdit := time.Now().Add(-8 * 24 * time.Hour)
+	require.NoError(t, os.WriteFile(edit, []byte(oldEdit.Format(time.RFC3339Nano)), 0o600))
 	require.NoError(t, os.Chtimes(edit, oldEdit, oldEdit))
 	require.NoError(t, job.Run(t.Context()))
 	_, err := os.Stat(edit)
@@ -52,10 +51,11 @@ func TestPendingLauncherReplay(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, savePendingLaunch(dir, "codex:existing", "claude:old"))
 	require.NoError(t, savePendingLaunch(dir, "codex:cycle", "codex:cycle"))
-	require.NoError(t, savePendingLaunch(dir, "codex:expired", "claude:old"))
-	expired := service.PendingLauncherPath(dir, "codex:expired")
 	old := time.Now().Add(-8 * 24 * time.Hour)
+	require.NoError(t, savePendingLaunchStarted(dir, "codex:expired", "claude:old", old))
+	expired := service.PendingLauncherPath(dir, "codex:expired")
 	require.NoError(t, os.Chtimes(expired, old, old))
+	// A user may manually edit a pending file into invalid JSON.
 	bad := service.PendingLauncherPath(dir, "codex:bad")
 	require.NoError(t, os.WriteFile(bad, []byte("{"), 0o600))
 	var output bytes.Buffer
@@ -74,19 +74,6 @@ func TestPendingLauncherReplay(t *testing.T) {
 	}
 	_, err = database.GetSessionExternalParent(t.Context(), "codex:expired")
 	assert.ErrorIs(t, err, sql.ErrNoRows)
-	t.Run("expired unreadable file", func(t *testing.T) {
-		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-			t.Skip("file permissions do not prevent reads")
-		}
-		require.NoError(t, savePendingLaunch(dir, "codex:unreadable", "claude:parent"))
-		path := service.PendingLauncherPath(dir, "codex:unreadable")
-		require.NoError(t, os.Chtimes(path, old, old))
-		require.NoError(t, os.Chmod(path, 0))
-		require.NoError(t, job.Run(t.Context()))
-		_, err := os.Stat(path)
-		assert.ErrorIs(t, err, os.ErrNotExist)
-		assert.Contains(t, output.String(), "discarding expired launcher link "+strconv.Quote(path))
-	})
 }
 
 func TestPendingLauncherClosedWriter(t *testing.T) {
@@ -147,20 +134,14 @@ func TestPendingLauncherReplaysOnDirectWrite(t *testing.T) {
 	assert.Equal(t, "claude:parent", link.ParentSessionID)
 }
 
-func TestPendingLauncherEditWithUnremovableFile(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("directory permissions do not prevent removal")
-	}
+func TestPendingLauncherReplayHonorsNewerEdit(t *testing.T) {
 	dir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	require.NoError(t, savePendingLaunch(dir, "codex:child", "claude:parent"))
-	pendingDir := filepath.Dir(service.PendingLauncherPath(dir, "codex:child"))
-	require.NoError(t, os.Chmod(pendingDir, 0o500))
-	t.Cleanup(func() { _ = os.Chmod(pendingDir, 0o700) })
+	started := time.Now().Add(-time.Minute)
 	backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
 	_, err := backend.SetSessionParent(t.Context(), "codex:child", "")
 	require.NoError(t, err)
-	require.NoError(t, os.Chmod(pendingDir, 0o700))
+	require.NoError(t, savePendingLaunchStarted(dir, "codex:child", "claude:parent", started))
 	require.NoError(t, launchParentJob(dir, database, nil, nil).Run(t.Context()))
 	_, err = database.GetSessionExternalParent(t.Context(), "codex:child")
 	assert.ErrorIs(t, err, sql.ErrNoRows)
@@ -195,16 +176,14 @@ func TestPendingLauncherNoSyncEmitsSessionEvent(t *testing.T) {
 	require.Contains(t, scanner.Text(), "events_ready")
 	require.NoError(t, savePendingLaunch(cfg.DataDir, "codex:child", "claude:parent"))
 	path := service.PendingLauncherPath(cfg.DataDir, "codex:child")
-	require.Eventually(t, func() bool {
-		_, err := os.Stat(path)
-		return os.IsNotExist(err)
-	}, 10*time.Second, time.Second, "daemon should replay the link")
 	database, err = db.OpenReadOnly(t.Context(), cfg.DBPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
-	link, err := database.GetSessionExternalParent(t.Context(), "codex:child")
-	require.NoError(t, err)
-	assert.Equal(t, "claude:parent", link.ParentSessionID)
+	require.Eventually(t, func() bool {
+		_, statErr := os.Stat(path)
+		link, readErr := database.GetSessionExternalParent(t.Context(), "codex:child")
+		return os.IsNotExist(statErr) && readErr == nil && link.ParentSessionID == "claude:parent"
+	}, 10*time.Second, time.Second, "daemon should replay the link")
 	found := false
 	for scanner.Scan() {
 		if strings.Contains(scanner.Text(), `"scope":"sessions"`) {

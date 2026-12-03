@@ -51,9 +51,9 @@ func TestPendingLauncherExpiresDuringArchiveWrite(t *testing.T) {
 				<-locked
 				release = func() { close(unblock); require.NoError(t, <-written) }
 			}
-			require.NoError(t, savePendingLaunch(dir, "codex:child", "claude:parent"))
-			path := service.PendingLauncherPath(dir, "codex:child")
 			expires := time.Now().Add(2 * time.Second)
+			require.NoError(t, savePendingLaunchStarted(dir, "codex:child", "claude:parent", expires.Add(-7*24*time.Hour)))
+			path := service.PendingLauncherPath(dir, "codex:child")
 			require.NoError(t, os.Chtimes(path, time.Now(), expires.Add(-7*24*time.Hour)))
 			fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
 			require.NoError(t, err)
