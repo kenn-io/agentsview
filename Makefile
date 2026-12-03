@@ -380,7 +380,7 @@ test-scoped-upgrade-startup: pricing-snapshot ensure-embed-dir
 
 .PHONY: test-tool-substring-upgrade
 test-tool-substring-upgrade: pricing-snapshot ensure-embed-dir
-	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db -run '^(TestToolSubstringScopedUpgrade|TestToolSubstringPendingUpgradeRestart|TestToolSubstringUpgradePreparationRetry|TestToolSubstringUpgradeRepairRetriesAfterInterruptedSync|TestToolSubstringUpgradeUnaffectedSessions|TestCompleteScopedUpgradeWithoutPending)$$' -count=1
+	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db -run '^(TestToolSubstringScopedUpgrade|TestToolSubstringUpgradeRetry|TestCompleteScopedUpgradeWithoutPending)$$' -count=1
 
 .PHONY: test-scoped-upgrade-frontend
 test-scoped-upgrade-frontend:

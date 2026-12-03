@@ -1462,6 +1462,21 @@ func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 			SELECT m.id,m.session_id,'Read','Read',? FROM messages m,n WHERE m.session_id='saved'`, strings.Repeat("padding ", 64))
 		return err
 	}))
+	// An archive can reach a scoped upgrade without a completed tool index.
+	require.NoError(t, seed.Update(ctx, func(tx *sql.Tx) error {
+		for _, table := range []string{"tool_input_trigram_fts", "tool_result_trigram_fts", "tool_event_trigram_fts"} {
+			for _, suffix := range []string{"_ai", "_ad", "_au"} {
+				if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+table+suffix); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+table); err != nil {
+				return err
+			}
+		}
+		_, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key='tool_substring_index_ready'")
+		return err
+	}))
 	require.NoError(t, seed.Close())
 	promoteScopedUpgradeForTest(t, cfg.DBPath)
 	database, lock, err := openWriteDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {

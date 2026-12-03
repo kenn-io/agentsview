@@ -178,7 +178,7 @@ func prepareToolSubstringIndexTx(ctx context.Context, tx *sql.Tx) (bool, error) 
 		return false, err
 	}
 	if pending {
-		return false, dropPendingToolSubstringIndex(ctx, tx)
+		return false, nil
 	}
 	var count int
 	var state sql.NullString

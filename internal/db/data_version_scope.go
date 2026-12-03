@@ -251,9 +251,6 @@ func advanceDataVersion(ctx context.Context, tx *sql.Tx, target int) error {
 		); err != nil {
 			return fmt.Errorf("recording pending scoped upgrade: %w", err)
 		}
-		if err := dropPendingToolSubstringIndex(ctx, tx); err != nil {
-			return err
-		}
 	}
 	if providers != nil {
 		if err := promoteUnaffectedSessions(ctx, tx, current, target, agents); err != nil {
@@ -313,51 +310,4 @@ func promoteUnaffectedSessions(
 		return fmt.Errorf("advancing unaffected parser versions: %w", err)
 	}
 	return nil
-}
-
-// dropPendingToolSubstringIndex removes write triggers only if stored sessions
-// still need a reparse for a scoped version.
-func dropPendingToolSubstringIndex(ctx context.Context, tx *sql.Tx) error {
-	var target int
-	if err := tx.QueryRowContext(ctx, "SELECT value FROM stats WHERE key=?", scopedUpgradePendingKey).Scan(&target); err != nil {
-		return err
-	}
-	rows, err := tx.QueryContext(ctx, "SELECT DISTINCT agent, data_version FROM sessions WHERE data_version < ?", target)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	var affected bool
-	for rows.Next() {
-		var agent string
-		var version int
-		if err := rows.Scan(&agent, &version); err != nil {
-			return err
-		}
-		for v := max(version+1, firstScopedDataVersion); v <= target && !affected; v++ {
-			for _, provider := range dataVersionScopes[v] {
-				if slices.Contains(parser.ProviderStoredAgents(provider), parser.AgentType(agent)) {
-					affected = true
-					break
-				}
-			}
-		}
-		if affected {
-			break
-		}
-	}
-	err = rows.Err()
-	if closeErr := rows.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil || !affected {
-		return err
-	}
-	for _, stmt := range dropToolSubstringSQL() {
-		if _, err := tx.ExecContext(ctx, stmt); err != nil {
-			return err
-		}
-	}
-	_, err = tx.ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey)
-	return err
 }
