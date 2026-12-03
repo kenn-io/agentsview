@@ -201,7 +201,7 @@ func (db *DB) loadReportingExportSource(
 	}
 	var complete []activityReportUsageCandidate
 	if len(reportedIDs) > 0 {
-		complete, _, _, err = db.loadActivityReportUsageCandidatesFrom(ctx, tx, SortedKeys(reportedIDs), "", "9999", true)
+		complete, err = db.queryActivityReportUsageCandidatesFrom(ctx, tx, SortedKeys(reportedIDs), "", "9999", true)
 		if err != nil {
 			return source, err
 		}
@@ -234,7 +234,7 @@ func (db *DB) loadReportingExportSource(
 			if err != nil {
 				return source, err
 			}
-			peers, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM messages WHERE source_uuid != '' AND source_uuid IN (SELECT source_uuid FROM messages WHERE session_id IN (SELECT value FROM json_each(?)) AND source_uuid != '') UNION SELECT DISTINCT m.session_id FROM messages m WHERE `+usageMessageSourceEligibility+` AND m.claude_message_id != '' AND (m.claude_message_id, m.claude_request_id) IN (SELECT claude_message_id, claude_request_id FROM messages WHERE session_id IN (SELECT value FROM json_each(?)) AND claude_message_id != '')`, string(ids), string(ids))
+			peers, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM messages WHERE source_uuid != '' AND source_uuid IN (SELECT source_uuid FROM messages WHERE session_id IN (SELECT value FROM json_each(?)) AND source_uuid != '') UNION SELECT DISTINCT m.session_id FROM messages m WHERE `+usageMessageSourceEligibility+` AND `+activityReportClaudePeerPredicateWithFilter("(SELECT value FROM json_each(?))", ""), string(ids), string(ids))
 			if err != nil {
 				return source, err
 			}
@@ -254,7 +254,7 @@ func (db *DB) loadReportingExportSource(
 			if err != nil {
 				return source, err
 			}
-			peerRows, _, _, err := db.loadActivityReportUsageCandidatesFrom(ctx, tx, SortedKeys(peerIDs), lower, upper, true)
+			peerRows, err := db.queryActivityReportUsageCandidatesFrom(ctx, tx, SortedKeys(peerIDs), lower, upper, true)
 			if err != nil {
 				return source, err
 			}
