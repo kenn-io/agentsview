@@ -205,17 +205,33 @@ func (db *DB) runDeferredWriterStep(ctx context.Context, fn func(w *writerHandle
 	return err
 }
 
-// RunDeferredStartupRepairs audits sessions and requeues invalid publications
-// on starts that do not need the full archive maintenance pass.
+// RunDeferredStartupRepairs runs repairs needed independently of the full pass.
 func (db *DB) RunDeferredStartupRepairs(ctx context.Context) error {
 	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		return db.backfillIsAutomatedLocked(ctx, w)
 	}); err != nil {
 		return err
 	}
-	return db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		return requeueInvalidArtifactPublicationsLocked(ctx, w)
+	}); err != nil {
+		return err
+	}
+	return db.runDeferredRepositoryProjectRepair(ctx)
+}
+
+func (db *DB) runDeferredRepositoryProjectRepair(ctx context.Context) error {
+	if !db.deferredRepositoryProjects.Load() {
+		return nil
+	}
+	_, err := RetryAcrossHandoff(ctx, db, func() (struct{}, error) {
+		return struct{}{}, db.migrateRepositoryProjects(ctx, nil)
 	})
+	if err != nil {
+		return err
+	}
+	db.deferredRepositoryProjects.Store(false)
+	return nil
 }
 
 // RunDeferredMaintenance drains secondary index builds, index widenings,
@@ -227,8 +243,7 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	if !db.deferredMaintenancePending.Load() {
 		return nil
 	}
-	// A previously completed pass may be queued again for repository repair.
-	// Clear its marker before any work so an interrupted pass is retried.
+	// Clear the marker before any work so an interrupted pass is retried.
 	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		_, err := w.Exec(ctx, `DELETE FROM stats WHERE key = ?`, deferredMaintenanceStatsKey)
 		return err
@@ -341,14 +356,8 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	}
 
 	// 5. Deferred repository project repair (when worktree rules are bound).
-	if db.deferredRepositoryProjects.Load() {
-		_, err := RetryAcrossHandoff(ctx, db, func() (struct{}, error) {
-			return struct{}{}, db.migrateRepositoryProjects(ctx, nil)
-		})
-		if err != nil {
-			return err
-		}
-		db.deferredRepositoryProjects.Store(false)
+	if err := db.runDeferredRepositoryProjectRepair(ctx); err != nil {
+		return err
 	}
 
 	// 6. Analytics metadata index and query planner statistics after all

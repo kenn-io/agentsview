@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/export"
 )
 
 func TestWarmDaemonOpenSkipsSettledMaintenance(t *testing.T) {
@@ -162,13 +163,51 @@ func TestSettledDaemonRequeuesInvalidArtifactPublications(t *testing.T) {
 	require.NoError(t, daemon.Close())
 }
 
+func TestRepositoryProjectRepairDoesNotQueueFullMaintenance(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	main, mainObs := repositorySession("main", "sample", "https://example.com/team/sample.git")
+	mainObs.RepositoryPath = main.Cwd
+	mainObs.WorktreeRelationship = export.WorktreeMain
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, main, mainObs, main.Project))
+	old, oldObs := repositorySession("old", "pr123", "https://example.com/team/sample.git")
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, old, oldObs, old.Project))
+	require.NoError(t, d.UpsertSession(ctx, old))
+	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key = 'repository_projects_repaired'; DROP INDEX idx_sessions_cwd`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+
+	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	assert.False(t, daemon.DeferredMaintenancePending())
+	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
+	got, err := daemon.GetSessionFull(ctx, "old")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, "sample", got.Project)
+	var done, indexExists bool
+	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM stats WHERE key = 'repository_projects_repaired' AND value = 1)`).Scan(&done))
+	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_cwd')`).Scan(&indexExists))
+	assert.True(t, done)
+	assert.False(t, indexExists)
+	require.NoError(t, daemon.Close())
+
+	daemon, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	assert.False(t, daemon.DeferredMaintenancePending())
+	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
+	require.NoError(t, daemon.Close())
+}
+
 func TestInterruptedDeferredMaintenanceRetries(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	d, err := Open(ctx, path)
 	require.NoError(t, err)
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
-	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key = 'repository_projects_repaired';
+	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key IN ('repository_projects_repaired', 'deferred_maintenance_v1');
 		CREATE TRIGGER reject_maintenance_marker BEFORE INSERT ON stats
 		WHEN NEW.key = 'deferred_maintenance_v1' BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
 	require.NoError(t, err)
@@ -195,7 +234,7 @@ func TestInterruptedDeferredMaintenanceAfterAuditRetries(t *testing.T) {
 	d, err := Open(ctx, path)
 	require.NoError(t, err)
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
-	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key IN ('repository_projects_repaired', 'tool_call_field_backfill_v1');
+	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key IN ('repository_projects_repaired', 'deferred_maintenance_v1', 'tool_call_field_backfill_v1');
 		CREATE TRIGGER reject_tool_backfill BEFORE INSERT ON stats
 		WHEN NEW.key = 'tool_call_field_backfill_v1' BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
 	require.NoError(t, err)

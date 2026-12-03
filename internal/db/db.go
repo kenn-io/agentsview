@@ -1883,16 +1883,7 @@ func open(
 	if !unboundRules {
 		if options.deferRepositoryProjectRepair {
 			if options.deferMaintenance {
-				var done bool
-				if err := d.getWriter().QueryRowContext(ctx, `SELECT EXISTS (
-					SELECT 1 FROM stats WHERE key = 'repository_projects_repaired' AND value = 1
-				)`).Scan(&done); err != nil {
-					return closeOnError(fmt.Errorf("probing repository project repair: %w", err))
-				}
-				if !done {
-					d.deferredRepositoryProjects.Store(true)
-					d.deferredMaintenancePending.Store(true)
-				}
+				d.deferredRepositoryProjects.Store(true)
 			}
 		} else if err := d.migrateRepositoryProjects(ctx, progress); err != nil {
 			return closeOnError(fmt.Errorf("repairing repository project names: %w", err))
