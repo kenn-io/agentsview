@@ -1261,9 +1261,9 @@ func TestCodexStagedParseCancellation(t *testing.T) {
 }
 
 // newCodexTestProvider builds the Codex provider a staged parse reads through.
-func newCodexTestProvider(t testing.TB, cfg parser.ProviderConfig) parser.Provider {
-	t.Helper()
+func newCodexTestProvider(tb testing.TB, cfg parser.ProviderConfig) parser.Provider {
+	tb.Helper()
 	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
-	require.True(t, ok)
+	require.True(tb, ok)
 	return provider
 }

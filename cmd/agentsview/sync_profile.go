@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/pathutil"
+	"go.kenn.io/kit/atomicfile"
 )
 
 // startSyncProfile starts whichever of the hidden --cpuprofile,
@@ -84,27 +85,20 @@ func startSyncProfile(cfg SyncConfig) func() {
 	}
 }
 
-// writeHeapProfile replaces path with the current heap profile. It writes a
-// temporary file in the same directory and renames it into place, so a process
-// killed mid-write leaves the previous complete profile.
+// writeHeapProfile replaces path with the current heap profile. The profile is
+// staged and renamed into place, so a process killed mid-write leaves the
+// previous complete profile. It skips fsync: a profile is disposable, and a
+// killed process does not lose data the kernel already holds.
 func writeHeapProfile(path string) error {
-	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	f, err := atomicfile.Create(path, atomicfile.WithoutSync())
 	if err != nil {
-		return fmt.Errorf("create %s: %w", path, err)
+		return err
 	}
-	tmp := f.Name()
-	err = pprof.WriteHeapProfile(f)
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(tmp, path)
-	}
-	if err != nil {
-		_ = os.Remove(tmp)
+	defer func() { _ = f.Abort() }()
+	if err := pprof.WriteHeapProfile(f); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
-	return nil
+	return f.Commit()
 }
 
 // syncWorkerHeapSnapshotInterval is how often a profiling worker replaces its
