@@ -238,11 +238,11 @@ func (db *DB) loadReportingExportSource(
 			if err != nil {
 				return source, err
 			}
-			defer peers.Close()
 			peerIDs := make(map[string]bool)
 			for peers.Next() {
 				var id string
 				if err := peers.Scan(&id); err != nil {
+					peers.Close()
 					return source, err
 				}
 				if !reportedIDs[id] {
@@ -276,13 +276,49 @@ func (db *DB) loadReportingExportSource(
 			}
 			rows = append(rows, standalone...)
 		}
+		// Selection only compares rows with the same deduplication token. Index
+		// those rows once so each reported session processes its own peers.
+		bySession := make(map[string][]int)
+		byToken := make(map[activity.UsageDedupToken][]int)
+		for i, row := range rows {
+			bySession[row.SessionID] = append(bySession[row.SessionID], i)
+			identity := row.UsageIdentity()
+			identity.UsageSource = "message" // Reporting selection accepts every source UUID.
+			if token, ok := activity.SessionUsageDedupTokenForRow(identity); ok {
+				byToken[token] = append(byToken[token], i)
+			}
+		}
 		for _, id := range SortedKeys(reportedIDs) {
 			span, ok := spans[id]
 			if !ok {
 				continue
 			}
+			indices := make(map[int]struct{})
+			tokens := make(map[activity.UsageDedupToken]struct{})
+			for _, i := range bySession[id] {
+				indices[i] = struct{}{}
+				identity := rows[i].UsageIdentity()
+				identity.UsageSource = "message"
+				if token, ok := activity.SessionUsageDedupTokenForRow(identity); ok {
+					tokens[token] = struct{}{}
+				}
+			}
+			for token := range tokens {
+				for _, peer := range byToken[token] {
+					indices[peer] = struct{}{}
+				}
+			}
+			ordered := make([]int, 0, len(indices))
+			for i := range indices {
+				ordered = append(ordered, i)
+			}
+			slices.Sort(ordered)
+			input := make([]activity.UsageRow, 0, len(ordered))
+			for _, i := range ordered {
+				input = append(input, rows[i])
+			}
 			end := span[1].Add(24 * time.Hour)
-			selected, err := finalizeReportingUsage(activity.Query{RangeStart: span[0], RangeEnd: end, EffectiveEnd: end}, slices.Clone(rows), nil)
+			selected, err := finalizeReportingUsage(activity.Query{RangeStart: span[0], RangeEnd: end, EffectiveEnd: end}, input, nil)
 			if err != nil {
 				return source, err
 			}
