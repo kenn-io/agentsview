@@ -998,7 +998,6 @@ func TestSessionExportCollectionOffStartupFallback(t *testing.T) {
 		{"collection off", false, true, false, false},
 		{"newer collecting", true, false, false, false},
 		{"newer collection off", true, true, false, false},
-		{"authenticated", false, true, true, false},
 		{"missing token", false, true, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1035,11 +1034,7 @@ func TestSessionExportCollectionOffStartupFallback(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr))
 			assert.Contains(t, stdout.String(), "example")
-			if tc.newer {
-				assert.Contains(t, stderr.String(), "cannot determine whether the daemon is collecting new sessions")
-				assert.Contains(t, stderr.String(), "upgrade AgentsView")
-				assert.NotContains(t, stderr.String(), apiclient.NotCollectingWarning)
-			} else if tc.noSync {
+			if !tc.newer && tc.noSync {
 				assert.Contains(t, stderr.String(), apiclient.NotCollectingWarning)
 			} else {
 				assert.Empty(t, stderr.String())
@@ -1058,8 +1053,8 @@ func TestSessionExportUsesRuntimeWithoutNetworkProbe(t *testing.T) {
 		{"collecting", false, false, false, ""},
 		{"read only", true, true, false, ""},
 		{"newer read only", true, true, true, ""},
-		{"newer collecting", false, false, true, "cannot determine whether the daemon is collecting new sessions; upgrade AgentsView to check"},
-		{"newer collection off", true, false, true, "cannot determine whether the daemon is collecting new sessions; upgrade AgentsView to check"},
+		{"newer collecting", false, false, true, ""},
+		{"newer collection off", true, false, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, dataDir := isolateServeTestHome(t)

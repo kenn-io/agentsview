@@ -285,9 +285,7 @@ func serveStatusLines(rt *DaemonRuntime) []string {
 		uptime := time.Since(rt.Record.StartedAt).Round(time.Second)
 		lines = append(lines, fmt.Sprintf("  uptime:  %s", uptime))
 	}
-	if rt.API > daemonAPIVersion {
-		lines = append(lines, "  sync:    unknown")
-	} else if rt.collectionOff() {
+	if rt.collectionOff() {
 		lines = append(lines, "  sync:    off")
 	}
 	if rt.ReadOnly {

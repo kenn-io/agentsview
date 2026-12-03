@@ -830,31 +830,15 @@ func TestServeStatusLinesLifetime(t *testing.T) {
 func TestServeStatusCollectionOff(t *testing.T) {
 	for _, tc := range []struct {
 		noSync, readOnly bool
+		api              int
 		want             bool
 	}{
-		{true, false, true},
-		{false, false, false},
-		{true, true, false},
+		{true, false, daemonAPIVersion, true},
+		{false, false, daemonAPIVersion, false},
+		{true, true, daemonAPIVersion, false},
+		{true, false, daemonAPIVersion + 1, false},
 	} {
-		rt := &DaemonRuntime{NoSync: tc.noSync, ReadOnly: tc.readOnly}
+		rt := &DaemonRuntime{NoSync: tc.noSync, ReadOnly: tc.readOnly, API: tc.api}
 		assert.Equal(t, tc.want, strings.Contains(strings.Join(serveStatusLines(rt), "\n"), "  sync:    off"))
-	}
-}
-
-func TestDaemonStatusNewerRuntimeCollectionUnknown(t *testing.T) {
-	for _, noSync := range []bool{false, true} {
-		t.Run(strconv.FormatBool(noSync), func(t *testing.T) {
-			deps, out := daemonCommandTestDeps(t)
-			rec := testWritableRecord(11, "")
-			rec.Metadata[runtimeAPIVersion] = strconv.Itoa(daemonAPIVersion + 1)
-			rec.Metadata[runtimeNoSync] = strconv.FormatBool(noSync)
-			deps.statusRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
-				return []daemon.RuntimeRecord{rec}, nil
-			}
-			require.NoError(t, executeDaemonCommand(t, *deps, out, "status"))
-			assert.Contains(t, out.String(), "incompatible")
-			assert.Contains(t, out.String(), "sync:    unknown")
-			assert.NotContains(t, out.String(), "sync:    off")
-		})
 	}
 }

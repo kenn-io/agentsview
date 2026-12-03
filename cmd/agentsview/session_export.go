@@ -23,7 +23,6 @@ import (
 )
 
 func exportCollectionWarning(ctx context.Context, cfg config.Config) string {
-	const unknown = "cannot determine whether the daemon is collecting new sessions; upgrade AgentsView to check"
 	records, _ := runtimeStore(cfg.DataDir).List()
 	writable := false
 	var warning string
@@ -34,9 +33,6 @@ func exportCollectionWarning(ctx context.Context, cfg config.Config) string {
 		rt := daemonRuntimeFromRecord(record)
 		if !rt.ReadOnly {
 			writable = true
-			if rt.API > daemonAPIVersion {
-				return unknown
-			}
 			if rt.collectionOff() {
 				warning = apiclient.NotCollectingWarning
 			}
@@ -46,13 +42,8 @@ func exportCollectionWarning(ctx context.Context, cfg config.Config) string {
 		return warning
 	}
 	st := validatedStartupFallback(ctx, cfg.DataDir)
-	if st != nil {
-		if st.APIVersion > daemonAPIVersion {
-			return unknown
-		}
-		if st.NoSyncKnown && st.NoSync {
-			return apiclient.NotCollectingWarning
-		}
+	if st != nil && st.APIVersion <= daemonAPIVersion && st.NoSyncKnown && st.NoSync {
+		return apiclient.NotCollectingWarning
 	}
 	return ""
 }
