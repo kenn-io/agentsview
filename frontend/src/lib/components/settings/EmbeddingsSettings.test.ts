@@ -497,6 +497,9 @@ describe("EmbeddingsSettings", () => {
   it("skips generation fetches and keeps polling while setup is busy at startup", async () => {
     let current: VectorBuildStatus = {
       running: false,
+      done: 0,
+      total: 0,
+      eta_milliseconds: 0,
       setup: {
         enabled: true,
         action: "",
@@ -525,6 +528,9 @@ describe("EmbeddingsSettings", () => {
       });
       current = {
         running: false,
+        done: 0,
+        total: 0,
+        eta_milliseconds: 0,
         setup: {
           ...current.setup!,
           busy: false,
