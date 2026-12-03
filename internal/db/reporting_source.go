@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"encoding/json/v2"
 	"fmt"
 	"slices"
 	"strings"
@@ -205,7 +204,6 @@ func (db *DB) loadReportingExportSource(
 		if err != nil {
 			return source, err
 		}
-		var first, last time.Time
 		spans := make(map[string][2]time.Time)
 		for _, candidate := range complete {
 			if !candidate.validTS {
@@ -220,45 +218,6 @@ func (db *DB) loadReportingExportSource(
 				span[1] = day
 			}
 			spans[candidate.scan.sessionID] = span
-			if first.IsZero() || day.Before(first) {
-				first = day
-			}
-			if day.After(last) {
-				last = day
-			}
-		}
-		if !first.IsZero() {
-			lower := PaddedUTCBound(first.Format(time.RFC3339), -14)
-			upper := PaddedUTCBound(last.Add(24*time.Hour).Format(time.RFC3339), 14)
-			ids, err := json.Marshal(SortedKeys(reportedIDs))
-			if err != nil {
-				return source, err
-			}
-			peers, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM messages WHERE source_uuid != '' AND source_uuid IN (SELECT source_uuid FROM messages WHERE session_id IN (SELECT value FROM json_each(?)) AND source_uuid != '') UNION SELECT DISTINCT m.session_id FROM messages m WHERE `+usageMessageSourceEligibility+` AND `+activityReportClaudePeerPredicateWithFilter("(SELECT value FROM json_each(?))", ""), string(ids), string(ids))
-			if err != nil {
-				return source, err
-			}
-			peerIDs := make(map[string]bool)
-			for peers.Next() {
-				var id string
-				if err := peers.Scan(&id); err != nil {
-					peers.Close()
-					return source, err
-				}
-				if !reportedIDs[id] {
-					peerIDs[id] = true
-				}
-			}
-			err = peers.Err()
-			peers.Close()
-			if err != nil {
-				return source, err
-			}
-			peerRows, err := db.queryActivityReportUsageCandidatesFrom(ctx, tx, SortedKeys(peerIDs), lower, upper, true)
-			if err != nil {
-				return source, err
-			}
-			complete = append(complete, peerRows...)
 		}
 		usageCandidates = slices.DeleteFunc(usageCandidates, func(row activityReportUsageCandidate) bool {
 			return reportedIDs[row.scan.sessionID]
@@ -268,61 +227,20 @@ func (db *DB) loadReportingExportSource(
 			return source, err
 		}
 		source.reportedUsage = make(map[time.Time][]activity.UsageRow)
-		if !first.IsZero() {
-			var ledger reportingExportSource
-			standalone, err := db.reportingStandaloneUsageCandidatesFrom(ctx, tx, activity.Query{RangeStart: first, RangeEnd: last.Add(24 * time.Hour)}, schemaVersion, &ledger)
-			if err != nil {
-				return source, err
-			}
-			rows = append(rows, standalone...)
-		}
-		// Selection only compares rows with the same deduplication token. Index
-		// those rows once so each reported session processes its own peers.
-		bySession := make(map[string][]int)
-		byToken := make(map[activity.UsageDedupToken][]int)
-		for i, row := range rows {
-			bySession[row.SessionID] = append(bySession[row.SessionID], i)
-			identity := row.UsageIdentity()
-			identity.UsageSource = "message" // Reporting selection accepts every source UUID.
-			if token, ok := activity.SessionUsageDedupTokenForRow(identity); ok {
-				byToken[token] = append(byToken[token], i)
-			}
+		bySession := make(map[string][]activity.UsageRow)
+		for _, row := range rows {
+			bySession[row.SessionID] = append(bySession[row.SessionID], row)
 		}
 		for _, id := range SortedKeys(reportedIDs) {
 			span, ok := spans[id]
 			if !ok {
 				continue
 			}
-			indices := make(map[int]struct{})
-			tokens := make(map[activity.UsageDedupToken]struct{})
-			for _, i := range bySession[id] {
-				indices[i] = struct{}{}
-				identity := rows[i].UsageIdentity()
-				identity.UsageSource = "message"
-				if token, ok := activity.SessionUsageDedupTokenForRow(identity); ok {
-					tokens[token] = struct{}{}
-				}
-			}
-			for token := range tokens {
-				for _, peer := range byToken[token] {
-					indices[peer] = struct{}{}
-				}
-			}
-			ordered := make([]int, 0, len(indices))
-			for i := range indices {
-				ordered = append(ordered, i)
-			}
-			slices.Sort(ordered)
-			input := make([]activity.UsageRow, 0, len(ordered))
-			for _, i := range ordered {
-				input = append(input, rows[i])
-			}
 			end := span[1].Add(24 * time.Hour)
-			selected, err := finalizeReportingUsage(activity.Query{RangeStart: span[0], RangeEnd: end, EffectiveEnd: end}, input, nil)
+			selected, err := finalizeReportingUsage(activity.Query{RangeStart: span[0], RangeEnd: end, EffectiveEnd: end}, bySession[id], nil)
 			if err != nil {
 				return source, err
 			}
-			selected = slices.DeleteFunc(selected, func(row activity.UsageRow) bool { return row.SessionID != id })
 			selected, err = allocateReportingUsageCosts(selected)
 			if err != nil {
 				return source, err

@@ -1178,19 +1178,16 @@ type activityReportUsageCandidate struct {
 }
 
 func activityReportClaudePeerPredicate(candidateSessions string) string {
-	return activityReportClaudePeerPredicateWithFilter(candidateSessions, ` AND `+usageMessageEligibility+`
-		AND COALESCE(NULLIF(m.timestamp, ''), s.started_at, '') >= ?
-		AND COALESCE(NULLIF(m.timestamp, ''), s.started_at, '') <= ?`)
-}
-
-func activityReportClaudePeerPredicateWithFilter(candidateSessions, filter string) string {
 	return `m.claude_message_id != ''
 		AND (m.claude_message_id, m.claude_request_id) IN (
 			SELECT m.claude_message_id, m.claude_request_id
 			FROM messages m
 			JOIN sessions s ON s.id = m.session_id
-			WHERE m.session_id IN ` + candidateSessions + `
-				AND m.claude_message_id != ''` + filter + `
+			WHERE ` + usageMessageEligibility + `
+				AND m.session_id IN ` + candidateSessions + `
+				AND m.claude_message_id != ''
+				AND COALESCE(NULLIF(m.timestamp, ''), s.started_at, '') >= ?
+				AND COALESCE(NULLIF(m.timestamp, ''), s.started_at, '') <= ?
 		)`
 }
 
