@@ -231,11 +231,12 @@ Read the artifacts with these limits in mind:
 
 - CPU and trace capture stop before the final forced garbage collection and heap
   encoding, so that shutdown work does not appear as sync work.
-- While the pass runs, the worker replaces `memory.pprof` every 30 seconds with
-  a heap snapshot as of the most recent garbage collection. A worker that is
-  stopped or killed before it finishes keeps its last snapshot, so its
-  `inuse_*` samples show what was live up to 30 seconds before it stopped. The
-  CPU profile and trace of such a run stay empty or truncated.
+- The worker writes `memory.pprof` when profiling starts and replaces it every
+  30 seconds while the pass runs. A worker that is stopped or killed before it
+  finishes keeps its last snapshot. The snapshots do not force a garbage
+  collection, so their `inuse_*` samples describe the heap at the most recent
+  collection before the write, which can be older than 30 seconds. The CPU
+  profile and trace of such a run stay empty or truncated.
 - A worker that finishes writes `memory.pprof` again after that forced
   collection. Its `inuse_*` samples show what survived the pass, not peak
   memory. Use `go tool pprof -sample_index=alloc_space` for allocation volume.

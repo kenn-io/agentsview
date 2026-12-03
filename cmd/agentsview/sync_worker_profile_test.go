@@ -156,7 +156,7 @@ func TestSyncProfileTraceExcludesHeapSnapshotGC(t *testing.T) {
 
 // TestHeapSnapshotsLeaveProfileBeforeStop checks that a worker which never
 // reaches its deferred profile writer, because it was killed, still leaves a
-// complete heap profile from the last snapshot.
+// complete heap profile, including when it is killed before the first tick.
 func TestHeapSnapshotsLeaveProfileBeforeStop(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		dir := t.TempDir()
@@ -164,16 +164,15 @@ func TestHeapSnapshotsLeaveProfileBeforeStop(t *testing.T) {
 		stop := startHeapSnapshots(path, time.Minute)
 		defer stop()
 
-		synctest.Wait()
-		assert.NoFileExists(t, path, "no snapshot before the first interval")
-
-		time.Sleep(time.Minute)
-		synctest.Wait()
 		requireGzipProfile(t, path)
 
-		time.Sleep(time.Minute)
-		synctest.Wait()
-		requireGzipProfile(t, path)
+		for range 2 {
+			// Each tick must replace the previous profile, not keep it.
+			require.NoError(t, os.WriteFile(path, []byte("stale"), 0o600))
+			time.Sleep(time.Minute)
+			synctest.Wait()
+			requireGzipProfile(t, path)
+		}
 		entries, err := os.ReadDir(dir)
 		require.NoError(t, err)
 		require.Len(t, entries, 1, "snapshots replace the profile without leaving temporary files")

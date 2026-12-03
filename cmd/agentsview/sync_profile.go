@@ -111,12 +111,19 @@ func writeHeapProfile(path string) error {
 // heap profile while the pass runs.
 const syncWorkerHeapSnapshotInterval = 30 * time.Second
 
-// startHeapSnapshots rewrites the heap profile at path on every tick until the
-// returned stop function runs. A worker the daemon cancels, systemd stops, or
-// the kernel kills for memory never runs its deferred profile writer, so the
-// latest snapshot is the only heap profile such a run leaves. Snapshots do not
-// force a collection: the heap profile already reports the most recent one.
+// startHeapSnapshots writes the heap profile at path once, then rewrites it on
+// every tick until the returned stop function runs. A worker the daemon
+// cancels, systemd stops, or the kernel kills for memory never runs its
+// deferred profile writer, so the latest snapshot is the only heap profile such
+// a run leaves. Snapshots do not force a collection: the heap profile already
+// reports the most recent one.
 func startHeapSnapshots(path string, every time.Duration) func() {
+	snapshot := func() {
+		if err := writeHeapProfile(path); err != nil {
+			log.Printf("memprofile snapshot: %v", err)
+		}
+	}
+	snapshot()
 	done := make(chan struct{})
 	finished := make(chan struct{})
 	go func() {
@@ -128,9 +135,7 @@ func startHeapSnapshots(path string, every time.Duration) func() {
 			case <-done:
 				return
 			case <-ticker.C:
-				if err := writeHeapProfile(path); err != nil {
-					log.Printf("memprofile snapshot: %v", err)
-				}
+				snapshot()
 			}
 		}
 	}()
