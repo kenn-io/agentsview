@@ -35,18 +35,24 @@ func TestDeleteSession_LargeSessionFTSDelete(t *testing.T) {
 }
 
 func BenchmarkDeleteSessionLargeFTS(b *testing.B) {
+	routeDBBenchLogs(b)
+	parentDir := b.TempDir()
 	b.ReportAllocs()
 	for b.Loop() {
-		b.StopTimer()
-		d := openLargeSessionFixtureDB(b, true)
-		requireFTS(b, d)
-		b.StartTimer()
-		require.NoError(b, d.DeleteSession(b.Context(), largeSessionFixtureID))
-		b.StopTimer()
-		requireSessionGone(b, d, largeSessionFixtureID)
-		assertNoFTSLeak(b, d, largeSessionFixtureToken)
-		requireMessagesDeleteTriggerRestored(b, d)
-		b.StartTimer()
+		func() {
+			b.StopTimer()
+			d, cleanup := openLargeSessionFixtureDB(b, parentDir, true)
+			defer cleanup()
+			requireFTS(b, d)
+			b.StartTimer()
+			require.NoError(b, d.DeleteSession(b.Context(), largeSessionFixtureID))
+			b.StopTimer()
+			requireSessionGone(b, d, largeSessionFixtureID)
+			assertNoFTSLeak(b, d, largeSessionFixtureToken)
+			requireMessagesDeleteTriggerRestored(b, d)
+			cleanup()
+			b.StartTimer()
+		}()
 	}
 }
 

@@ -77,37 +77,48 @@ func openBulkFTSDeleteFixtureDB(t *testing.T, withFKPoison bool) *DB {
 	return d
 }
 
-func openLargeSessionFixtureDB(tb testing.TB, withFKPoison bool) *DB {
-	tb.Helper()
-	if b, ok := tb.(*testing.B); ok {
-		prev := log.Writer()
-		log.SetOutput(b.Output())
-		b.Cleanup(func() { log.SetOutput(prev) })
-	}
+func openLargeSessionFixtureDB(b *testing.B, parentDir string, withFKPoison bool) (*DB, func()) {
+	b.Helper()
 
 	var src string
 	if withFKPoison {
 		largeSessionPoisonOnce.Do(func() {
-			largeSessionPoisonDir, largeSessionPoisonPath = buildLargeSessionFixtureTemplate(tb, true)
+			largeSessionPoisonDir, largeSessionPoisonPath = buildLargeSessionFixtureTemplate(b, true)
 		})
 		src = largeSessionPoisonPath
 	} else {
 		largeSessionOnlyOnce.Do(func() {
-			largeSessionOnlyDir, largeSessionOnlyPath = buildLargeSessionFixtureTemplate(tb, false)
+			largeSessionOnlyDir, largeSessionOnlyPath = buildLargeSessionFixtureTemplate(b, false)
 		})
 		src = largeSessionOnlyPath
 	}
 
-	dst := filepath.Join(tb.TempDir(), "test.db")
+	iterDir := filepath.Join(parentDir, "iter")
+	require.NoError(b, os.RemoveAll(iterDir))
+	require.NoError(b, os.MkdirAll(iterDir, 0o700), "create large-session iteration dir")
+	dst := filepath.Join(iterDir, "test.db")
 	for _, suffix := range []string{"", "-wal", "-shm"} {
-		require.NoError(tb,
+		require.NoError(b,
 			copyTemplateDBFile(src+suffix, dst+suffix, suffix == ""),
 			"copy large-session fixture %q", suffix)
 	}
 	d, err := OpenPreparedTestDB(dst)
-	require.NoError(tb, err, "open large-session fixture")
-	tb.Cleanup(func() { require.NoError(tb, d.Close()) })
-	return d
+	if err != nil {
+		_ = os.RemoveAll(iterDir)
+		require.NoError(b, err, "open large-session fixture")
+	}
+	cleanup := sync.OnceFunc(func() {
+		require.NoError(b, d.Close())
+		_ = os.RemoveAll(iterDir)
+	})
+	return d, cleanup
+}
+
+func routeDBBenchLogs(b *testing.B) {
+	b.Helper()
+	prev := log.Writer()
+	log.SetOutput(b.Output())
+	b.Cleanup(func() { log.SetOutput(prev) })
 }
 
 func buildLargeSessionFixtureTemplate(
@@ -562,20 +573,26 @@ func TestReplaceSessionMessages_LargeSession(t *testing.T) {
 }
 
 func BenchmarkReplaceSessionMessagesLarge(b *testing.B) {
+	routeDBBenchLogs(b)
+	parentDir := b.TempDir()
 	repl := make([]Message, 0, 10)
 	for i := range 10 {
 		repl = append(repl, userMsg(largeSessionFixtureID, i, "after"))
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		b.StopTimer()
-		d := openLargeSessionFixtureDB(b, false)
-		requireFTS(b, d)
-		b.StartTimer()
-		require.NoError(b, d.ReplaceSessionMessages(b.Context(), largeSessionFixtureID, repl))
-		b.StopTimer()
-		assertNoFTSLeak(b, d, largeSessionFixtureToken)
-		b.StartTimer()
+		func() {
+			b.StopTimer()
+			d, cleanup := openLargeSessionFixtureDB(b, parentDir, false)
+			defer cleanup()
+			requireFTS(b, d)
+			b.StartTimer()
+			require.NoError(b, d.ReplaceSessionMessages(b.Context(), largeSessionFixtureID, repl))
+			b.StopTimer()
+			assertNoFTSLeak(b, d, largeSessionFixtureToken)
+			cleanup()
+			b.StartTimer()
+		}()
 	}
 }
 
@@ -622,6 +639,8 @@ func TestWriteSessionBatch_ReplaceMessagesLargeSession(t *testing.T) {
 }
 
 func BenchmarkWriteSessionBatchReplaceMessagesLarge(b *testing.B) {
+	routeDBBenchLogs(b)
+	parentDir := b.TempDir()
 	repl := make([]Message, 0, 10)
 	for i := range 10 {
 		repl = append(repl, userMsg(largeSessionFixtureID, i, "after"))
@@ -641,18 +660,22 @@ func BenchmarkWriteSessionBatchReplaceMessagesLarge(b *testing.B) {
 	}}
 	b.ReportAllocs()
 	for b.Loop() {
-		b.StopTimer()
-		d := openLargeSessionFixtureDB(b, true)
-		requireFTS(b, d)
-		b.StartTimer()
-		result, err := d.WriteSessionBatch(writes)
-		require.NoError(b, err)
-		b.StopTimer()
-		require.Equal(b, 1, result.WrittenSessions)
-		require.Equal(b, len(repl), result.WrittenMessages)
-		assertNoFTSLeak(b, d, largeSessionFixtureToken)
-		requireMessagesDeleteTriggerRestored(b, d)
-		b.StartTimer()
+		func() {
+			b.StopTimer()
+			d, cleanup := openLargeSessionFixtureDB(b, parentDir, true)
+			defer cleanup()
+			requireFTS(b, d)
+			b.StartTimer()
+			result, err := d.WriteSessionBatch(writes)
+			require.NoError(b, err)
+			b.StopTimer()
+			require.Equal(b, 1, result.WrittenSessions)
+			require.Equal(b, len(repl), result.WrittenMessages)
+			assertNoFTSLeak(b, d, largeSessionFixtureToken)
+			requireMessagesDeleteTriggerRestored(b, d)
+			cleanup()
+			b.StartTimer()
+		}()
 	}
 }
 

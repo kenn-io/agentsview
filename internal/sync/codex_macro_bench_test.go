@@ -10,6 +10,7 @@ import (
 	"runtime/metrics"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -39,6 +40,24 @@ func BenchmarkMacroCodexQuietAppend1GB(b *testing.B) {
 	benchCodexQuietAppendSignals(b, 790000)
 }
 
+func openMacroBenchDB(b *testing.B, parentDir string) (*db.DB, string, func()) {
+	b.Helper()
+	iterDir := filepath.Join(parentDir, "iter")
+	require.NoError(b, os.RemoveAll(iterDir))
+	require.NoError(b, os.MkdirAll(iterDir, 0o700))
+	dbPath := filepath.Join(iterDir, "macro.db")
+	database, err := db.Open(b.Context(), dbPath)
+	if err != nil {
+		_ = os.RemoveAll(iterDir)
+		require.NoError(b, err)
+	}
+	cleanup := sync.OnceFunc(func() {
+		_ = database.Close()
+		_ = os.RemoveAll(iterDir)
+	})
+	return database, dbPath, cleanup
+}
+
 // BenchmarkMacroCodexRealSession drives the real-session macro measurement on
 // an isolated copy of a production-scale Codex transcript: cold full sync,
 // one 794B late tool-output append, and a no-op resync, each logged with
@@ -66,86 +85,96 @@ func BenchmarkMacroCodexRealSession(b *testing.B) {
 	require.NoError(b, err)
 	trunc, err := strconv.ParseInt(os.Getenv("MACRO_CODEX_TRUNCATE"), 10, 64)
 	require.NoError(b, err)
+	parentDir := b.TempDir()
 
 	b.ReportAllocs()
 	for b.Loop() {
-		b.StopTimer()
-		root := b.TempDir()
-		day := filepath.Join(root, "2026", "08", "09")
-		require.NoError(b, os.MkdirAll(day, 0o755))
-		dst := filepath.Join(day, filepath.Base(src))
-		require.NoError(b, copyFilePrefix(src, dst, trunc), "copying snapshot prefix")
+		func() {
+			b.StopTimer()
+			root := filepath.Join(parentDir, "src")
+			require.NoError(b, os.RemoveAll(root))
+			require.NoError(b, os.MkdirAll(root, 0o700))
+			removeRoot := sync.OnceFunc(func() { _ = os.RemoveAll(root) })
+			defer removeRoot()
+			day := filepath.Join(root, "2026", "08", "09")
+			require.NoError(b, os.MkdirAll(day, 0o755))
+			dst := filepath.Join(day, filepath.Base(src))
+			require.NoError(b, copyFilePrefix(src, dst, trunc), "copying snapshot prefix")
 
-		database, err := db.Open(b.Context(), filepath.Join(b.TempDir(), "macro.db"))
-		require.NoError(b, err)
-		engine := NewEngine(b.Context(), database, EngineConfig{
-			AgentDirs: map[parser.AgentType][]string{
-				parser.AgentCodex: {root},
-			},
-			Machine: "macro-host",
-		})
-		b.StartTimer()
+			database, _, cleanupDB := openMacroBenchDB(b, parentDir)
+			defer cleanupDB()
+			engine := NewEngine(b.Context(), database, EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{
+					parser.AgentCodex: {root},
+				},
+				Machine: "macro-host",
+			})
+			closeEngine := sync.OnceFunc(engine.Close)
+			defer closeEngine()
+			b.StartTimer()
 
-		// 1. Cold full sync.
-		r0 := macroRchar(b)
-		start := time.Now()
-		stats := engine.SyncAll(b.Context(), nil)
-		fullDur := time.Since(start)
-		b.Logf(
-			"MACRO_FULL synced=%d skipped=%d dur=%s rchar=%d",
-			stats.Synced, stats.Skipped, fullDur, macroRchar(b)-r0,
-		)
-		require.Equal(b, 1, stats.Synced)
+			// 1. Cold full sync.
+			r0 := macroRchar(b)
+			start := time.Now()
+			stats := engine.SyncAll(b.Context(), nil)
+			fullDur := time.Since(start)
+			b.Logf(
+				"MACRO_FULL synced=%d skipped=%d dur=%s rchar=%d",
+				stats.Synced, stats.Skipped, fullDur, macroRchar(b)-r0,
+			)
+			require.Equal(b, 1, stats.Synced)
 
-		inc, ok := database.GetSessionForIncremental(b.Context(),
-			dst, string(parser.AgentCodex),
-		)
-		require.True(b, ok, "the snapshot session must be incremental-tracked")
-		sessionID := inc.ID
+			inc, ok := database.GetSessionForIncremental(b.Context(),
+				dst, string(parser.AgentCodex),
+			)
+			require.True(b, ok, "the snapshot session must be incremental-tracked")
+			sessionID := inc.ID
 
-		// 2. Append the late tool output.
-		f, err := os.OpenFile(dst, os.O_APPEND|os.O_WRONLY, 0o644)
-		require.NoError(b, err)
-		_, err = f.Write(lateBytes)
-		require.NoError(b, err)
-		require.NoError(b, f.Close())
-		r0 = macroRchar(b)
-		start = time.Now()
-		stats = engine.SyncAll(b.Context(), nil)
-		incDur := time.Since(start)
-		b.Logf(
-			"MACRO_INC synced=%d skipped=%d dur=%s rchar=%d",
-			stats.Synced, stats.Skipped, incDur, macroRchar(b)-r0,
-		)
-		require.Equal(b, 1, stats.Synced)
-		sess, err := database.GetSessionFull(b.Context(), sessionID)
-		require.NoError(b, err)
-		require.NotNil(b, sess)
-		b.Logf(
-			"MACRO_INC_SESSION last_write_incremental=%v msgs=%d file_size=%d",
-			sess.LastWriteIncremental, sess.MessageCount, *sess.FileSize,
-		)
-		require.True(b, sess.LastWriteIncremental,
-			"the late-output append must take the incremental path")
-		require.Equal(b, db.CurrentQualitySignalVersion,
-			sess.QualitySignalVersion,
-			"the maintained append must keep signals current")
+			// 2. Append the late tool output.
+			f, err := os.OpenFile(dst, os.O_APPEND|os.O_WRONLY, 0o644)
+			require.NoError(b, err)
+			_, err = f.Write(lateBytes)
+			require.NoError(b, err)
+			require.NoError(b, f.Close())
+			r0 = macroRchar(b)
+			start = time.Now()
+			stats = engine.SyncAll(b.Context(), nil)
+			incDur := time.Since(start)
+			b.Logf(
+				"MACRO_INC synced=%d skipped=%d dur=%s rchar=%d",
+				stats.Synced, stats.Skipped, incDur, macroRchar(b)-r0,
+			)
+			require.Equal(b, 1, stats.Synced)
+			sess, err := database.GetSessionFull(b.Context(), sessionID)
+			require.NoError(b, err)
+			require.NotNil(b, sess)
+			b.Logf(
+				"MACRO_INC_SESSION last_write_incremental=%v msgs=%d file_size=%d",
+				sess.LastWriteIncremental, sess.MessageCount, *sess.FileSize,
+			)
+			require.True(b, sess.LastWriteIncremental,
+				"the late-output append must take the incremental path")
+			require.Equal(b, db.CurrentQualitySignalVersion,
+				sess.QualitySignalVersion,
+				"the maintained append must keep signals current")
 
-		// 3. No-op resync.
-		r0 = macroRchar(b)
-		start = time.Now()
-		stats = engine.SyncAll(b.Context(), nil)
-		noopDur := time.Since(start)
-		b.Logf(
-			"MACRO_NOOP synced=%d skipped=%d dur=%s rchar=%d",
-			stats.Synced, stats.Skipped, noopDur, macroRchar(b)-r0,
-		)
-		require.Equal(b, 1, stats.Skipped)
+			// 3. No-op resync.
+			r0 = macroRchar(b)
+			start = time.Now()
+			stats = engine.SyncAll(b.Context(), nil)
+			noopDur := time.Since(start)
+			b.Logf(
+				"MACRO_NOOP synced=%d skipped=%d dur=%s rchar=%d",
+				stats.Synced, stats.Skipped, noopDur, macroRchar(b)-r0,
+			)
+			require.Equal(b, 1, stats.Skipped)
 
-		b.StopTimer()
-		engine.Close()
-		_ = database.Close()
-		b.StartTimer()
+			b.StopTimer()
+			closeEngine()
+			cleanupDB()
+			removeRoot()
+			b.StartTimer()
+		}()
 	}
 }
 
@@ -199,53 +228,58 @@ func BenchmarkMacroCodexStreamingMemoryGates(b *testing.B) {
 			root, _, _, _ := writeCodexStreamingBenchmarkTranscript(
 				b, size.turns, size.outBytes,
 			)
+			parentDir := b.TempDir()
 			b.ReportAllocs()
 			for b.Loop() {
-				b.StopTimer()
-				database, err := db.Open(b.Context(), filepath.Join(b.TempDir(), "macro.db"))
-				require.NoError(b, err)
-				engine := NewEngine(b.Context(), database, EngineConfig{
-					AgentDirs: map[parser.AgentType][]string{
-						parser.AgentCodex: {root},
-					},
-					Machine: "macro-host",
-				})
-				b.StartTimer()
+				func() {
+					b.StopTimer()
+					database, _, cleanupDB := openMacroBenchDB(b, parentDir)
+					defer cleanupDB()
+					engine := NewEngine(b.Context(), database, EngineConfig{
+						AgentDirs: map[parser.AgentType][]string{
+							parser.AgentCodex: {root},
+						},
+						Machine: "macro-host",
+					})
+					closeEngine := sync.OnceFunc(engine.Close)
+					defer closeEngine()
+					b.StartTimer()
 
-				peak := pollPeakLiveHeap()
-				r0 := macroRchar(b)
-				start := time.Now()
-				stats := engine.SyncAll(b.Context(), nil)
-				dur := time.Since(start)
-				rcharDelta := macroRchar(b) - r0
-				peakLive := peak()
-				require.Equal(b, 1, stats.Synced)
+					peak := pollPeakLiveHeap()
+					r0 := macroRchar(b)
+					start := time.Now()
+					stats := engine.SyncAll(b.Context(), nil)
+					dur := time.Since(start)
+					rcharDelta := macroRchar(b) - r0
+					peakLive := peak()
+					require.Equal(b, 1, stats.Synced)
 
-				b.StopTimer()
-				engine.Close()
-				_ = database.Close()
-				b.Logf(
-					"STREAMING_GATE %s file=%dMB dur=%s rchar=%d "+
-						"peak_live=%dMiB forced_gc=%dMiB peak_rss=%dMiB",
-					size.name,
-					(size.turns*size.outBytes)/(1<<20),
-					dur,
-					rcharDelta,
-					peakLive/(1<<20),
-					forcedGCLiveHeap()/(1<<20),
-					peakProcessRSSBytes()/(1<<20),
-				)
-				b.ReportMetric(float64(peakLive), "peak-live-B/op")
-				if i == 0 {
-					basePeak = peakLive
-				}
-				if size.name == "1GB" {
-					require.Less(b, peakLive, uint64(512<<20),
-						"1GB cold sync peak live heap must stay under 512MiB")
-					require.LessOrEqual(b, peakLive, 2*basePeak,
-						"10MB -> 1GB peak live heap must grow at most 2x")
-				}
-				b.StartTimer()
+					b.StopTimer()
+					closeEngine()
+					cleanupDB()
+					b.Logf(
+						"STREAMING_GATE %s file=%dMB dur=%s rchar=%d "+
+							"peak_live=%dMiB forced_gc=%dMiB peak_rss=%dMiB",
+						size.name,
+						(size.turns*size.outBytes)/(1<<20),
+						dur,
+						rcharDelta,
+						peakLive/(1<<20),
+						forcedGCLiveHeap()/(1<<20),
+						peakProcessRSSBytes()/(1<<20),
+					)
+					b.ReportMetric(float64(peakLive), "peak-live-B/op")
+					if i == 0 {
+						basePeak = peakLive
+					}
+					if size.name == "1GB" {
+						require.Less(b, peakLive, uint64(512<<20),
+							"1GB cold sync peak live heap must stay under 512MiB")
+						require.LessOrEqual(b, peakLive, 2*basePeak,
+							"10MB -> 1GB peak live heap must grow at most 2x")
+					}
+					b.StartTimer()
+				}()
 			}
 		})
 	}
@@ -429,75 +463,80 @@ func BenchmarkMacroCodexStagedParseMemoryGates(b *testing.B) {
 			require.NoError(b, err)
 			require.True(b, found)
 
+			parentDir := b.TempDir()
 			b.ReportAllocs()
 			for b.Loop() {
-				peak := pollPeakLiveHeap()
-				start := time.Now()
-				staged, err := newCodexStagingSink(b.Context(), "", nil)
-				require.NoError(b, err)
-				sess, msgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(
-					b.Context(), newCodexTestProvider(b, cfg), cfg.Machine, source, staged,
-				)
-				require.NoError(b, err)
-				require.NotNil(b, sess)
+				func() {
+					peak := pollPeakLiveHeap()
+					start := time.Now()
+					staged, err := newCodexStagingSink(b.Context(), "", nil)
+					require.NoError(b, err)
+					closeStaged := sync.OnceFunc(func() { _ = staged.Close() })
+					defer closeStaged()
+					sess, msgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(
+						b.Context(), newCodexTestProvider(b, cfg), cfg.Machine, source, staged,
+					)
+					require.NoError(b, err)
+					require.NotNil(b, sess)
 
-				database, err := db.Open(b.Context(), filepath.Join(b.TempDir(), "macro.db"))
-				require.NoError(b, err)
-				row := db.Session{
-					ID:               sess.ID,
-					Project:          sess.Project,
-					Machine:          sess.Machine,
-					Agent:            string(sess.Agent),
-					MessageCount:     sess.MessageCount,
-					UserMessageCount: sess.UserMessageCount,
-				}
-				require.NoError(b, database.UpsertSession(b.Context(), row))
-				dbMsgs := toDBMessages(pendingWrite{
-					sess: *sess, msgs: msgs,
-				}, nil)
-				positions := stagedToolCallPositions(dbMsgs)
-				require.NoError(b, database.ReplaceSessionContentStaged(
-					b.Context(), row.ID, dbMsgs, staged,
-					map[string]bool{},
-					func(verdicts map[string]db.StagedToolVerdict) (
-						db.SessionSignalUpdate, []db.SecretFinding, error,
-					) {
-						update, findings := computeSignalsAndSecretsWithContentFailures(
-							row, dbMsgs, verdicts,
-						)
-						combined := append(
-							append([]db.SecretFinding(nil), findings...),
-							staged.Findings(row.ID, positions)...,
-						)
-						update.SecretLeakCount = definiteFindingCount(combined)
-						return update, combined, nil
-					},
-				))
-				require.NoError(b, staged.Close())
-				peakLive := peak()
-				dur := time.Since(start)
+					database, _, cleanupDB := openMacroBenchDB(b, parentDir)
+					defer cleanupDB()
+					row := db.Session{
+						ID:               sess.ID,
+						Project:          sess.Project,
+						Machine:          sess.Machine,
+						Agent:            string(sess.Agent),
+						MessageCount:     sess.MessageCount,
+						UserMessageCount: sess.UserMessageCount,
+					}
+					require.NoError(b, database.UpsertSession(b.Context(), row))
+					dbMsgs := toDBMessages(pendingWrite{
+						sess: *sess, msgs: msgs,
+					}, nil)
+					positions := stagedToolCallPositions(dbMsgs)
+					require.NoError(b, database.ReplaceSessionContentStaged(
+						b.Context(), row.ID, dbMsgs, staged,
+						map[string]bool{},
+						func(verdicts map[string]db.StagedToolVerdict) (
+							db.SessionSignalUpdate, []db.SecretFinding, error,
+						) {
+							update, findings := computeSignalsAndSecretsWithContentFailures(
+								row, dbMsgs, verdicts,
+							)
+							combined := append(
+								append([]db.SecretFinding(nil), findings...),
+								staged.Findings(row.ID, positions)...,
+							)
+							update.SecretLeakCount = definiteFindingCount(combined)
+							return update, combined, nil
+						},
+					))
+					closeStaged()
+					peakLive := peak()
+					dur := time.Since(start)
 
-				b.StopTimer()
-				_ = database.Close()
-				b.Logf(
-					"STAGED_GATE %s dur=%s peak_live=%dMiB forced_gc=%dMiB peak_rss=%dMiB",
-					size.name, dur,
-					peakLive/(1<<20),
-					forcedGCLiveHeap()/(1<<20),
-					peakProcessRSSBytes()/(1<<20),
-				)
-				b.ReportMetric(float64(peakLive), "peak-live-B/op")
-				if i == 0 {
-					basePeak = peakLive
-				}
-				if size.name == "1GB" {
-					require.Less(b, peakLive, uint64(512<<20),
-						"1GB staged parse peak live heap must stay under 512MiB")
-					growthBase := max(basePeak, 16<<20)
-					require.LessOrEqual(b, peakLive, 2*growthBase,
-						"10MB -> 1GB staged peak live heap must grow at most 2x")
-				}
-				b.StartTimer()
+					b.StopTimer()
+					cleanupDB()
+					b.Logf(
+						"STAGED_GATE %s dur=%s peak_live=%dMiB forced_gc=%dMiB peak_rss=%dMiB",
+						size.name, dur,
+						peakLive/(1<<20),
+						forcedGCLiveHeap()/(1<<20),
+						peakProcessRSSBytes()/(1<<20),
+					)
+					b.ReportMetric(float64(peakLive), "peak-live-B/op")
+					if i == 0 {
+						basePeak = peakLive
+					}
+					if size.name == "1GB" {
+						require.Less(b, peakLive, uint64(512<<20),
+							"1GB staged parse peak live heap must stay under 512MiB")
+						growthBase := max(basePeak, 16<<20)
+						require.LessOrEqual(b, peakLive, 2*growthBase,
+							"10MB -> 1GB staged peak live heap must grow at most 2x")
+					}
+					b.StartTimer()
+				}()
 			}
 		})
 	}
@@ -514,52 +553,59 @@ func BenchmarkMacroCodexEngineStagedFullParse(b *testing.B) {
 		b, turns, outBytes,
 	)
 
+	parentDir := b.TempDir()
 	b.ReportAllocs()
 	for b.Loop() {
-		b.StopTimer()
-		database := openTestDB(b)
-		engine := NewEngine(b.Context(), database, EngineConfig{
-			AgentDirs: map[parser.AgentType][]string{
-				parser.AgentCodex: {root},
-			},
-			Machine: "macro-host",
-		})
-		b.StartTimer()
+		func() {
+			b.StopTimer()
+			database, _, cleanupDB := openMacroBenchDB(b, parentDir)
+			defer cleanupDB()
+			engine := NewEngine(b.Context(), database, EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{
+					parser.AgentCodex: {root},
+				},
+				Machine: "macro-host",
+			})
+			closeEngine := sync.OnceFunc(engine.Close)
+			defer closeEngine()
+			b.StartTimer()
 
-		stats := engine.SyncAll(b.Context(), nil)
-		require.Zero(b, stats.Failed)
-		require.Equal(b, 1, stats.Synced)
+			stats := engine.SyncAll(b.Context(), nil)
+			require.Zero(b, stats.Failed)
+			require.Equal(b, 1, stats.Synced)
 
-		b.StopTimer()
-		sessionID := "codex:" + uuid
-		got, err := database.GetSession(b.Context(), sessionID)
-		require.NoError(b, err)
-		require.NotNil(b, got)
-		require.Equal(b, turns*3, got.MessageCount)
-		require.Equal(b, turns, got.UserMessageCount)
+			b.StopTimer()
+			sessionID := "codex:" + uuid
+			got, err := database.GetSession(b.Context(), sessionID)
+			require.NoError(b, err)
+			require.NotNil(b, got)
+			require.Equal(b, turns*3, got.MessageCount)
+			require.Equal(b, turns, got.UserMessageCount)
 
-		msgs, err := database.GetAllMessages(b.Context(), sessionID)
-		require.NoError(b, err)
-		require.Len(b, msgs, turns*3)
-		var eventCount int
-		var summaryBytes int
-		for _, m := range msgs {
-			for _, tc := range m.ToolCalls {
-				summaryBytes += len(tc.ResultContent)
-				for _, ev := range tc.ResultEvents {
-					eventCount++
-					require.NotEmpty(b, ev.Content,
-						"staged publish must store real event content")
-					require.GreaterOrEqual(b, ev.ContentLength, outBytes,
-						"event content length must match the staged row")
+			msgs, err := database.GetAllMessages(b.Context(), sessionID)
+			require.NoError(b, err)
+			require.Len(b, msgs, turns*3)
+			var eventCount int
+			var summaryBytes int
+			for _, m := range msgs {
+				for _, tc := range m.ToolCalls {
+					summaryBytes += len(tc.ResultContent)
+					for _, ev := range tc.ResultEvents {
+						eventCount++
+						require.NotEmpty(b, ev.Content,
+							"staged publish must store real event content")
+						require.GreaterOrEqual(b, ev.ContentLength, outBytes,
+							"event content length must match the staged row")
+					}
 				}
 			}
-		}
-		require.Equal(b, turns, eventCount)
-		require.Greater(b, summaryBytes, turns*(outBytes-1<<16),
-			"per-call summaries must carry the staged output content")
-		engine.Close()
-		b.StartTimer()
+			require.Equal(b, turns, eventCount)
+			require.Greater(b, summaryBytes, turns*(outBytes-1<<16),
+				"per-call summaries must carry the staged output content")
+			closeEngine()
+			cleanupDB()
+			b.StartTimer()
+		}()
 	}
 }
 
@@ -588,60 +634,65 @@ func BenchmarkMacroCodexStaged64MBLine(b *testing.B) {
 	require.NoError(b, err)
 	require.True(b, found)
 
+	parentDir := b.TempDir()
 	b.ReportAllocs()
 	for b.Loop() {
-		peak := pollPeakLiveHeap()
-		staged, err := newCodexStagingSink(b.Context(), "", nil)
-		require.NoError(b, err)
-		sess, msgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(
-			b.Context(), newCodexTestProvider(b, cfg), cfg.Machine, source, staged,
-		)
-		require.NoError(b, err)
-		require.NotNil(b, sess)
+		func() {
+			peak := pollPeakLiveHeap()
+			staged, err := newCodexStagingSink(b.Context(), "", nil)
+			require.NoError(b, err)
+			closeStaged := sync.OnceFunc(func() { _ = staged.Close() })
+			defer closeStaged()
+			sess, msgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(
+				b.Context(), newCodexTestProvider(b, cfg), cfg.Machine, source, staged,
+			)
+			require.NoError(b, err)
+			require.NotNil(b, sess)
 
-		database, err := db.Open(b.Context(), filepath.Join(b.TempDir(), "macro.db"))
-		require.NoError(b, err)
-		row := db.Session{
-			ID:               sess.ID,
-			Project:          sess.Project,
-			Machine:          sess.Machine,
-			Agent:            string(sess.Agent),
-			MessageCount:     sess.MessageCount,
-			UserMessageCount: sess.UserMessageCount,
-		}
-		require.NoError(b, database.UpsertSession(b.Context(), row))
-		dbMsgs := toDBMessages(pendingWrite{
-			sess: *sess, msgs: msgs,
-		}, nil)
-		positions := stagedToolCallPositions(dbMsgs)
-		require.NoError(b, database.ReplaceSessionContentStaged(
-			b.Context(), row.ID, dbMsgs, staged,
-			map[string]bool{},
-			func(verdicts map[string]db.StagedToolVerdict) (
-				db.SessionSignalUpdate, []db.SecretFinding, error,
-			) {
-				update, findings := computeSignalsAndSecretsWithContentFailures(
-					row, dbMsgs, verdicts,
-				)
-				combined := append(
-					append([]db.SecretFinding(nil), findings...),
-					staged.Findings(row.ID, positions)...,
-				)
-				update.SecretLeakCount = definiteFindingCount(combined)
-				return update, combined, nil
-			},
-		))
-		require.NoError(b, staged.Close())
-		peakLive := peak()
+			database, _, cleanupDB := openMacroBenchDB(b, parentDir)
+			defer cleanupDB()
+			row := db.Session{
+				ID:               sess.ID,
+				Project:          sess.Project,
+				Machine:          sess.Machine,
+				Agent:            string(sess.Agent),
+				MessageCount:     sess.MessageCount,
+				UserMessageCount: sess.UserMessageCount,
+			}
+			require.NoError(b, database.UpsertSession(b.Context(), row))
+			dbMsgs := toDBMessages(pendingWrite{
+				sess: *sess, msgs: msgs,
+			}, nil)
+			positions := stagedToolCallPositions(dbMsgs)
+			require.NoError(b, database.ReplaceSessionContentStaged(
+				b.Context(), row.ID, dbMsgs, staged,
+				map[string]bool{},
+				func(verdicts map[string]db.StagedToolVerdict) (
+					db.SessionSignalUpdate, []db.SecretFinding, error,
+				) {
+					update, findings := computeSignalsAndSecretsWithContentFailures(
+						row, dbMsgs, verdicts,
+					)
+					combined := append(
+						append([]db.SecretFinding(nil), findings...),
+						staged.Findings(row.ID, positions)...,
+					)
+					update.SecretLeakCount = definiteFindingCount(combined)
+					return update, combined, nil
+				},
+			))
+			closeStaged()
+			peakLive := peak()
 
-		b.StopTimer()
-		_ = database.Close()
-		b.Logf("BIGLINE peak_live=%dMiB rss=%dMiB",
-			peakLive/(1<<20), peakProcessRSSBytes()/(1<<20))
-		b.ReportMetric(float64(peakLive), "peak-live-B/op")
-		require.Less(b, peakLive, uint64(512<<20),
-			"single near-limit line must stay bounded")
-		b.StartTimer()
+			b.StopTimer()
+			cleanupDB()
+			b.Logf("BIGLINE peak_live=%dMiB rss=%dMiB",
+				peakLive/(1<<20), peakProcessRSSBytes()/(1<<20))
+			b.ReportMetric(float64(peakLive), "peak-live-B/op")
+			require.Less(b, peakLive, uint64(512<<20),
+				"single near-limit line must stay bounded")
+			b.StartTimer()
+		}()
 	}
 }
 
@@ -658,41 +709,48 @@ func BenchmarkMacroCodexEngineTwoLargeStagedSources(b *testing.B) {
 		b, turns, outBytes, codexSignalBenchmarkUUID+"-b",
 	)
 
+	parentDir := b.TempDir()
 	b.ReportAllocs()
 	for b.Loop() {
-		b.StopTimer()
-		database := openTestDB(b)
-		engine := NewEngine(b.Context(), database, EngineConfig{
-			AgentDirs: map[parser.AgentType][]string{
-				parser.AgentCodex: {rootA, rootB},
-			},
-			Machine: "macro-host",
-		})
-		b.StartTimer()
+		func() {
+			b.StopTimer()
+			database, _, cleanupDB := openMacroBenchDB(b, parentDir)
+			defer cleanupDB()
+			engine := NewEngine(b.Context(), database, EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{
+					parser.AgentCodex: {rootA, rootB},
+				},
+				Machine: "macro-host",
+			})
+			closeEngine := sync.OnceFunc(engine.Close)
+			defer closeEngine()
+			b.StartTimer()
 
-		stats := engine.SyncAll(b.Context(), nil)
-		require.Zero(b, stats.Failed)
-		require.Equal(b, 2, stats.Synced)
+			stats := engine.SyncAll(b.Context(), nil)
+			require.Zero(b, stats.Failed)
+			require.Equal(b, 2, stats.Synced)
 
-		b.StopTimer()
-		for _, uuid := range []string{uuidA, uuidB} {
-			sessionID := "codex:" + uuid
-			msgs, err := database.GetAllMessages(b.Context(), sessionID)
-			require.NoError(b, err)
-			var eventCount int
-			for _, m := range msgs {
-				for _, tc := range m.ToolCalls {
-					eventCount += len(tc.ResultEvents)
-					for _, ev := range tc.ResultEvents {
-						require.NotContains(b, ev.Content, "staged:",
-							"second publish wrote a staging placeholder")
+			b.StopTimer()
+			for _, uuid := range []string{uuidA, uuidB} {
+				sessionID := "codex:" + uuid
+				msgs, err := database.GetAllMessages(b.Context(), sessionID)
+				require.NoError(b, err)
+				var eventCount int
+				for _, m := range msgs {
+					for _, tc := range m.ToolCalls {
+						eventCount += len(tc.ResultEvents)
+						for _, ev := range tc.ResultEvents {
+							require.NotContains(b, ev.Content, "staged:",
+								"second publish wrote a staging placeholder")
+						}
 					}
 				}
+				require.Equal(b, turns, eventCount)
 			}
-			require.Equal(b, turns, eventCount)
-		}
-		engine.Close()
-		b.StartTimer()
+			closeEngine()
+			cleanupDB()
+			b.StartTimer()
+		}()
 	}
 }
 
@@ -727,51 +785,58 @@ func BenchmarkMacroCodexRealArchiveResyncColdSync(b *testing.B) {
 	require.NoError(b, in.Close())
 	require.NoError(b, out.Close())
 
+	parentDir := b.TempDir()
 	b.ReportAllocs()
 	for b.Loop() {
-		b.StopTimer()
-		database := openTestDB(b)
-		engine := NewEngine(b.Context(), database, EngineConfig{
-			AgentDirs: map[parser.AgentType][]string{
-				parser.AgentCodex: {root},
-			},
-			Machine: "macro-host",
-		})
-		b.StartTimer()
+		func() {
+			b.StopTimer()
+			database, _, cleanupDB := openMacroBenchDB(b, parentDir)
+			defer cleanupDB()
+			engine := NewEngine(b.Context(), database, EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{
+					parser.AgentCodex: {root},
+				},
+				Machine: "macro-host",
+			})
+			closeEngine := sync.OnceFunc(engine.Close)
+			defer closeEngine()
+			b.StartTimer()
 
-		start := time.Now()
-		peak := pollPeakLiveHeap()
-		stats := engine.ResyncAll(b.Context(), nil)
-		peakLive := peak()
-		require.False(b, stats.Aborted, "resync aborted: %v", stats.Warnings)
-		require.Zero(b, stats.Failed)
-		require.Equal(b, 1, stats.Synced)
+			start := time.Now()
+			peak := pollPeakLiveHeap()
+			stats := engine.ResyncAll(b.Context(), nil)
+			peakLive := peak()
+			require.False(b, stats.Aborted, "resync aborted: %v", stats.Warnings)
+			require.Zero(b, stats.Failed)
+			require.Equal(b, 1, stats.Synced)
 
-		b.StopTimer()
-		b.Logf("REAL945 resync dur=%s peak_live=%dMiB rss=%dMiB",
-			time.Since(start), peakLive/(1<<20),
-			peakProcessRSSBytes()/(1<<20))
-		b.ReportMetric(float64(peakLive), "peak-live-B/op")
-		require.Less(b, peakLive, uint64(512<<20),
-			"945MB resync peak live heap must stay under 512MiB")
-		require.Less(b, peakProcessRSSBytes(), uint64(1024<<20),
-			"945MB resync RSS must stay under 1GiB")
+			b.StopTimer()
+			b.Logf("REAL945 resync dur=%s peak_live=%dMiB rss=%dMiB",
+				time.Since(start), peakLive/(1<<20),
+				peakProcessRSSBytes()/(1<<20))
+			b.ReportMetric(float64(peakLive), "peak-live-B/op")
+			require.Less(b, peakLive, uint64(512<<20),
+				"945MB resync peak live heap must stay under 512MiB")
+			require.Less(b, peakProcessRSSBytes(), uint64(1024<<20),
+				"945MB resync RSS must stay under 1GiB")
 
-		msgs, err := database.GetAllMessages(
-			b.Context(), "codex:"+filepath.Base(src),
-		)
-		if err == nil && len(msgs) > 0 {
-			for _, m := range msgs {
-				for _, tc := range m.ToolCalls {
-					for _, ev := range tc.ResultEvents {
-						require.NotContains(b, ev.Content, "staged:",
-							"bulk resync wrote a staging placeholder")
+			msgs, err := database.GetAllMessages(
+				b.Context(), "codex:"+filepath.Base(src),
+			)
+			if err == nil && len(msgs) > 0 {
+				for _, m := range msgs {
+					for _, tc := range m.ToolCalls {
+						for _, ev := range tc.ResultEvents {
+							require.NotContains(b, ev.Content, "staged:",
+								"bulk resync wrote a staging placeholder")
+						}
 					}
 				}
 			}
-		}
-		engine.Close()
-		b.StartTimer()
+			closeEngine()
+			cleanupDB()
+			b.StartTimer()
+		}()
 	}
 }
 
@@ -807,62 +872,66 @@ func BenchmarkMacroCodexRealArchiveColdSync(b *testing.B) {
 	require.NoError(b, in.Close())
 	require.NoError(b, out.Close())
 
+	parentDir := b.TempDir()
 	b.ReportAllocs()
 	for b.Loop() {
-		b.StopTimer()
-		dbPath := filepath.Join(b.TempDir(), "macro.db")
-		database, err := db.Open(b.Context(), dbPath)
-		require.NoError(b, err)
-		engine := NewEngine(b.Context(), database, EngineConfig{
-			AgentDirs: map[parser.AgentType][]string{
-				parser.AgentCodex: {root},
-			},
-			Machine: "macro-host",
-		})
-		b.StartTimer()
+		func() {
+			b.StopTimer()
+			database, dbPath, cleanupDB := openMacroBenchDB(b, parentDir)
+			defer cleanupDB()
+			engine := NewEngine(b.Context(), database, EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{
+					parser.AgentCodex: {root},
+				},
+				Machine: "macro-host",
+			})
+			closeEngine := sync.OnceFunc(engine.Close)
+			defer closeEngine()
+			b.StartTimer()
 
-		start := time.Now()
-		peak := pollPeakLiveHeap()
-		rcharBefore := macroRchar(b)
-		stats := engine.SyncAll(b.Context(), nil)
-		peakLive := peak()
-		rcharDelta := macroRchar(b) - rcharBefore
-		require.Zero(b, stats.Failed)
-		require.Equal(b, 1, stats.Synced)
-		dbInfo, dbErr := os.Stat(dbPath)
-		var dbSize int64
-		if dbErr == nil {
-			dbSize = dbInfo.Size()
-		}
-		b.Logf(
-			"REAL945 cold dur=%s peak_live=%dMiB rss=%dMiB read=%dMiB size=%dMiB dbsize=%dMiB",
-			time.Since(start), peakLive/(1<<20),
-			peakProcessRSSBytes()/(1<<20), rcharDelta/(1<<20),
-			info.Size()/(1<<20), dbSize/(1<<20),
-		)
-		b.ReportMetric(float64(peakLive), "peak-live-B/op")
-		require.Less(b, peakLive, uint64(512<<20),
-			"945MB cold sync peak live heap must stay under 512MiB")
-		require.Less(b, peakProcessRSSBytes(), uint64(1024<<20),
-			"945MB cold sync RSS must stay under 1GiB")
-		require.LessOrEqual(b, rcharDelta, 10*info.Size(),
-			"cold sync must not re-read the source multiple times")
+			start := time.Now()
+			peak := pollPeakLiveHeap()
+			rcharBefore := macroRchar(b)
+			stats := engine.SyncAll(b.Context(), nil)
+			peakLive := peak()
+			rcharDelta := macroRchar(b) - rcharBefore
+			require.Zero(b, stats.Failed)
+			require.Equal(b, 1, stats.Synced)
+			dbInfo, dbErr := os.Stat(dbPath)
+			var dbSize int64
+			if dbErr == nil {
+				dbSize = dbInfo.Size()
+			}
+			b.Logf(
+				"REAL945 cold dur=%s peak_live=%dMiB rss=%dMiB read=%dMiB size=%dMiB dbsize=%dMiB",
+				time.Since(start), peakLive/(1<<20),
+				peakProcessRSSBytes()/(1<<20), rcharDelta/(1<<20),
+				info.Size()/(1<<20), dbSize/(1<<20),
+			)
+			b.ReportMetric(float64(peakLive), "peak-live-B/op")
+			require.Less(b, peakLive, uint64(512<<20),
+				"945MB cold sync peak live heap must stay under 512MiB")
+			require.Less(b, peakProcessRSSBytes(), uint64(1024<<20),
+				"945MB cold sync RSS must stay under 1GiB")
+			require.LessOrEqual(b, rcharDelta, 10*info.Size(),
+				"cold sync must not re-read the source multiple times")
 
-		// No-op sync: the unchanged transcript must be skipped without
-		// touching the source bytes again.
-		noopBefore := macroRchar(b)
-		stats = engine.SyncAll(b.Context(), nil)
-		noopDelta := macroRchar(b) - noopBefore
-		require.Zero(b, stats.Failed)
-		require.Zero(b, stats.Synced, "unchanged archive must be skipped")
-		b.Logf("REAL945 noop dur=%s read=%dKiB",
-			time.Since(start), noopDelta/(1<<10))
-		require.LessOrEqual(b, noopDelta, int64(16<<20),
-			"no-op sync must not re-read the transcript")
+			// No-op sync: the unchanged transcript must be skipped without
+			// touching the source bytes again.
+			noopBefore := macroRchar(b)
+			stats = engine.SyncAll(b.Context(), nil)
+			noopDelta := macroRchar(b) - noopBefore
+			require.Zero(b, stats.Failed)
+			require.Zero(b, stats.Synced, "unchanged archive must be skipped")
+			b.Logf("REAL945 noop dur=%s read=%dKiB",
+				time.Since(start), noopDelta/(1<<10))
+			require.LessOrEqual(b, noopDelta, int64(16<<20),
+				"no-op sync must not re-read the transcript")
 
-		b.StopTimer()
-		engine.Close()
-		_ = database.Close()
-		b.StartTimer()
+			b.StopTimer()
+			closeEngine()
+			cleanupDB()
+			b.StartTimer()
+		}()
 	}
 }
