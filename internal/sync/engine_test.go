@@ -1772,6 +1772,28 @@ func testIssue1476MissingParentForkDoesNotStarveLaterPages(
 		engine.LastReconciliationResult().Metrics.MaxNonAuthoritativeScopeRows)
 }
 
+func TestReconcileExcludedSourcesStayPageBounded(t *testing.T) {
+	database := openTestDB(t)
+	root := t.TempDir()
+	const sourceCount = reconciliationPageSize*2 + 17
+	sources := make([]parser.SourceRef, sourceCount)
+	for i := range sources {
+		path := filepath.Join(root, fmt.Sprintf("session-%03d.jsonl", i))
+		sources[i] = parser.SourceRef{Provider: parser.AgentClaude, Key: path, DisplayPath: path, FingerprintKey: path}
+	}
+	allowedPath := filepath.Join(root, "allowed.session")
+	require.NoError(t, os.WriteFile(allowedPath, []byte("session"), 0o600))
+	sources = append(sources, parser.SourceRef{Provider: parser.AgentClaude, Key: allowedPath, DisplayPath: allowedPath, FingerprintKey: allowedPath})
+	provider := &manyStreamingProvider{Def: parser.AgentDef{Type: parser.AgentClaude, FileBased: true}, Caps: parser.Capabilities{Source: parser.SourceCapabilities{DiscoverSources: parser.CapabilitySupported, StreamingDiscovery: parser.CapabilitySupported, WatchSources: parser.CapabilitySupported}}, sources: sources}
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"*.jsonl"}, ProviderFactories: []parser.ProviderFactory{manyStreamingFactory{provider}}, ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{parser.AgentClaude: parser.ProviderMigrationProviderAuthoritative}})
+	t.Cleanup(engine.Close)
+	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root}, false))
+	assert.LessOrEqual(t, engine.LastReconciliationResult().Metrics.MaxNonAuthoritativeScopeRows, reconciliationPageSize)
+	session, err := database.GetSession(t.Context(), "allowed")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+}
+
 func TestReconcileUnsupportedSourceMarkersStayPageBounded(t *testing.T) {
 	t.Parallel()
 	database := openTestDB(t)

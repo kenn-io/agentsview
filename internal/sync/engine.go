@@ -5464,8 +5464,8 @@ func (e *Engine) streamReconciliationCandidates(
 					if container, _, ok := parser.ParseVirtualSourcePath(path); ok {
 						path = container
 					}
-					incompleteScopes = append(incompleteScopes, reconciliationSourceScope{Provider: agent, Path: path})
-					return nil
+					spoolErr = appendReconciliationExclusion(ctx, spool, &incompleteScopes, reconciliationSourceScope{Provider: agent, Path: path})
+					return spoolErr
 				}
 				candidate, ok := e.reconciliationCandidate(ctx,
 					provider, source, rankingRoots, watchRoots,

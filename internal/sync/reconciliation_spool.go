@@ -294,14 +294,12 @@ func (spool *reconciliationSpool) AddNonAuthoritativeScopes(
 	if len(scopes) == 0 {
 		return nil
 	}
-	if err := spool.seal(ctx); err != nil {
-		return err
-	}
-	tx, err := spool.db.BeginTx(ctx, nil)
-	if err != nil {
+	if _, err := spool.db.ExecContext(ctx, "SAVEPOINT exclusion_batch"); err != nil {
 		return fmt.Errorf("begin non-authoritative reconciliation scope batch: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer func() {
+		_, _ = spool.db.ExecContext(context.WithoutCancel(ctx), "ROLLBACK TO exclusion_batch; RELEASE exclusion_batch")
+	}()
 	for _, scope := range scopes {
 		if scope.Provider == "" || scope.Path == "" {
 			continue
@@ -310,7 +308,7 @@ func (spool *reconciliationSpool) AddNonAuthoritativeScopes(
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `
+		if _, err := spool.db.ExecContext(ctx, `
 			INSERT INTO non_authoritative_scopes(provider, path, subtree)
 			VALUES (?, ?, ?)
 			ON CONFLICT(provider, path) DO UPDATE
@@ -322,7 +320,7 @@ func (spool *reconciliationSpool) AddNonAuthoritativeScopes(
 			return fmt.Errorf("write non-authoritative reconciliation scope: %w", err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if _, err := spool.db.ExecContext(ctx, "RELEASE exclusion_batch"); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
@@ -333,6 +331,18 @@ func (spool *reconciliationSpool) AddNonAuthoritativeScopes(
 		spool.metrics.MaxNonAuthoritativeScopeRows, len(scopes),
 	)
 	spool.mu.Unlock()
+	return nil
+}
+
+func appendReconciliationExclusion(ctx context.Context, spool reconciliationSpoolStore, scopes *[]reconciliationSourceScope, scope reconciliationSourceScope) error {
+	*scopes = append(*scopes, scope)
+	if len(*scopes) < reconciliationPageSize {
+		return nil
+	}
+	if err := spool.AddNonAuthoritativeScopes(ctx, *scopes); err != nil {
+		return err
+	}
+	*scopes = (*scopes)[:0]
 	return nil
 }
 
