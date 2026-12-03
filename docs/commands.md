@@ -2313,7 +2313,7 @@ agentsview session search <pattern>      # content search across sessions
 agentsview session diagnose <id> --format json  # archived usage and diagnostic evidence
 agentsview session usage <id>            # token usage and cost estimate
 agentsview session usage <id> --own-only # exclude subagent transcripts
-agentsview session usage <id> --wait     # wait up to 30 seconds after daemon discovery
+agentsview session usage <id> --wait     # wait for ingestion and refresh
 agentsview session usage-batch <id>...   # ordered usage results for several sessions
 agentsview session label <id> k=v ...    # add or remove labels
 agentsview session parent <id> <parent>  # record the launching session
@@ -2349,7 +2349,9 @@ Pass `session list --label k=v` and `--pr owner/repo#123` to filter by
 [labels](/docs/session-api/#agentsview-session-label) and
 [pull request links](/docs/session-api/#pull-request-links).
 
-`session usage` includes archived subagent spend in the parent total. For
+`session usage` includes archived subagent spend in the parent total. With
+`--wait`, the 30-second deadline extends while a scoped upgrade reports
+progress. The wait ends after 30 seconds without progress. For
 refresh behavior, missing-session exit codes, and the `refresh_incomplete`
 JSON field, see the
 [session usage contract](/docs/session-api/#agentsview-session-usage).
