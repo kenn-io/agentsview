@@ -7,3 +7,9 @@ func InstallDataVersionScopesForTest(scopes map[int][]parser.AgentType) func() {
 	dataVersionScopes = scopes
 	return func() { dataVersionScopes = previous }
 }
+
+func InstallDataVersionSessionScopesForTest(scopes map[int]string) func() {
+	previous := dataVersionSessionScopes
+	dataVersionSessionScopes = scopes
+	return func() { dataVersionSessionScopes = previous }
+}
