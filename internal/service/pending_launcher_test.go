@@ -34,6 +34,27 @@ func TestPendingLauncherEditCancels(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestSupersededParentEditReturnsCurrentParent(t *testing.T) {
+	for _, parent := range []string{"claude:chosen", ""} {
+		t.Run(parent, func(t *testing.T) {
+			dir := t.TempDir()
+			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+			if parent != "" {
+				_, err := database.SetSessionExternalParent(t.Context(), "codex:child", parent)
+				require.NoError(t, err)
+			}
+			marker := service.PendingLauncherEditPath(dir, "codex:child")
+			require.NoError(t, os.MkdirAll(filepath.Dir(marker), 0o700))
+			require.NoError(t, os.WriteFile(marker, []byte(time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)), 0o600))
+			backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
+			link, err := backend.SetSessionParent(t.Context(), "codex:child", "claude:old")
+			require.NoError(t, err)
+			assert.Equal(t, "codex:child", link.SessionID)
+			assert.Equal(t, parent, link.ParentSessionID)
+		})
+	}
+}
+
 func TestPendingLauncherClearDuringSingleWriteWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		dir := t.TempDir()

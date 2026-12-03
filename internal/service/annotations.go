@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -79,8 +81,13 @@ func (b *directBackend) SetSessionParent(
 				return err
 			}
 			if edited {
-				link = &db.SessionExternalParent{SessionID: id}
-				return nil
+				current, err := b.local.GetSessionExternalParent(ctx, id)
+				if errors.Is(err, sql.ErrNoRows) {
+					current = db.SessionExternalParent{SessionID: id}
+					err = nil
+				}
+				link = &current
+				return err
 			}
 			link, err = b.setSessionParent(ctx, id, parentID)
 			return err
