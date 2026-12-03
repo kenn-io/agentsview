@@ -1692,12 +1692,14 @@ func TestExportSessionsStartFoldersRestoredArchive(t *testing.T) {
 
 func TestExportLocalityCLI(t *testing.T) {
 	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const remote = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	database := seedExportSessionsArchive(t)
-	require.NoError(t, database.SetSyncState(t.Context(), "artifact_local_installation_id", host))
+	ctx := t.Context()
+	require.NoError(t, database.SetSyncState(ctx, "artifact_local_installation_id", host))
 	dataDir := os.Getenv("AGENTSVIEW_DATA_DIR")
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "telemetry-install-id"), []byte(host), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("reporting_machine_id = \""+host+"\"\n"), 0o600))
-	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "alpha-new", Role: "user", Content: "hello", SourceUUID: "ask"}}))
+	require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "alpha-new", Role: "user", Content: "hello", SourceUUID: "ask"}}))
 	for _, format := range []string{"json", "ndjson"} {
 		stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--format", format, "--limit", "1", "--include-locality")
 		require.NoError(t, err)
@@ -1706,21 +1708,10 @@ func TestExportLocalityCLI(t *testing.T) {
 	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--limit", "1", "--include-locality")
 	require.NoError(t, err)
 	assert.Contains(t, stdout, `"locality":"local"`)
-}
-
-func TestExportLocalityCLIMixed(t *testing.T) {
-	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	const remote = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	database := seedExportSessionsArchive(t)
-	ctx := t.Context()
-	require.NoError(t, database.SetSyncState(ctx, "artifact_local_installation_id", host))
-	dataDir := os.Getenv("AGENTSVIEW_DATA_DIR")
-	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "telemetry-install-id"), []byte(host), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("reporting_machine_id = \""+host+"\"\n"), 0o600))
 	for _, session := range []db.Session{{ID: "foreign", Project: "alpha", Machine: remote, Agent: "codex", StartedAt: dbtest.Ptr("2026-06-01T08:00:00Z"), MessageCount: 2, UserMessageCount: 2}, {ID: "unknown", Project: "alpha", Machine: "old-host", Agent: "codex", StartedAt: dbtest.Ptr("2026-06-01T07:00:00Z"), MessageCount: 2, UserMessageCount: 2}} {
 		insertExportSessionsTestSession(t, database, session)
 	}
-	for _, id := range []string{"alpha-new", "foreign", "unknown"} {
+	for _, id := range []string{"foreign", "unknown"} {
 		require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: id, Role: "user", Content: "hello", SourceUUID: "ask"}}))
 	}
 	for _, args := range [][]string{{"export", "sessions", "--include-locality"}, {"export", "conversations", "changes", "--include-locality"}} {
