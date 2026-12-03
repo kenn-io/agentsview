@@ -1983,7 +1983,7 @@ func loadExistingColumns(
 	return existing, nil
 }
 
-func ensureColumnsDDLOnly(
+func ensureColumns(
 	ctx context.Context, db pgProjectIdentityExecer,
 	existing map[string]map[string]bool,
 	migrations []columnMigration,
@@ -2043,18 +2043,6 @@ func ensureColumnsDDLOnly(
 			existing[adds.table][migration.column] = true
 			added = append(added, migration.column)
 		}
-	}
-	return added, nil
-}
-
-func ensureColumns(
-	ctx context.Context, db pgProjectIdentityExecer,
-	existing map[string]map[string]bool,
-	migrations []columnMigration,
-) ([]string, error) {
-	added, err := ensureColumnsDDLOnly(ctx, db, existing, migrations)
-	if err != nil {
-		return nil, err
 	}
 	if existing["excluded_sessions"]["include_codex_pages"] {
 		// Thread scope compares the source deletion baseline, including on

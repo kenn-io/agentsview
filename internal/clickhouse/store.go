@@ -128,14 +128,16 @@ type Store struct {
 	activityUsageQueries   atomic.Int64
 	activitySessionQueries atomic.Int64
 
-	bgMu                    sync.Mutex
-	bgStarted               bool
-	bgClosed                bool
-	bgCancel                context.CancelFunc
-	bgWG                    sync.WaitGroup
-	serveMaintenanceNeeded  bool
-	serveMaintenanceBase    serveBaseResult
-	serveMaintenancePending atomic.Bool
+	bgMu                           sync.Mutex
+	bgStarted                      bool
+	bgClosed                       bool
+	bgCancel                       context.CancelFunc
+	bgWG                           sync.WaitGroup
+	serveMaintenanceNeeded         bool
+	serveMaintenanceBase           serveBaseResult
+	usageBackfillPending           atomic.Bool
+	terminalBackfillPending        atomic.Bool
+	backgroundMaintenanceRetryBase time.Duration
 	// backgroundWarmFn overrides preparedUsageState in tests so startup
 	// non-blocking behavior can be verified without a live ClickHouse server.
 	backgroundWarmFn func(context.Context) error

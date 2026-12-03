@@ -352,7 +352,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		emitter = extractTeeEmitter{primary: emitter, scheduler: extractSched}
 	}
 
-	imageTextManager, clearImageTextPending, err := setupDaemonImageText(ctx, cfg, database)
+	imageTextManager, err := setupDaemonImageText(cfg, database)
 	if err != nil {
 		fatal("setting up image text: %v", err)
 	}
@@ -421,6 +421,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			ctx, database.CheckpointWALTruncateWithRetry, ingestion.OpenWatcherDispatch,
 		)
 		onStartupReconciled = func(stats sync.SyncStats, err error) {
+			if stats.Aborted || err != nil {
+				ingestion.SkipDeferredWatcherCatchup()
+			}
 			acknowledgeStartup(stats, err)
 			if err == nil && stats.ProcessingCompleteOrRetrying() && !database.NeedsResync() {
 				go idleTracker.Do(func() {
@@ -824,7 +827,13 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	maintenanceDone := make(chan struct{})
 	go func() {
 		defer close(maintenanceDone)
-		runDeferredArchiveTask(ctx, idleTracker, "archive maintenance", database.RunDeferredMaintenance)
+		if !database.DeferredMaintenancePending() {
+			return
+		}
+		fmt.Println("Finishing background archive maintenance...")
+		if err := runDeferredArchiveTaskWithNotice(ctx, idleTracker, "archive maintenance", database.RunDeferredMaintenance); err == nil {
+			fmt.Println("Background archive maintenance complete.")
+		}
 	}()
 	defer func() { requestRestart(nil); <-maintenanceDone }()
 	prLinksDone := make(chan struct{})
@@ -833,7 +842,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		runDeferredArchiveTask(ctx, idleTracker, "pull request link backfill", database.BackfillPRLinks)
 	}()
 	defer func() { requestRestart(nil); <-prLinksDone }()
-	if clearImageTextPending {
+	if imageTextManager == nil {
 		imageTextClearDone := make(chan struct{})
 		go func() {
 			defer close(imageTextClearDone)
@@ -921,10 +930,15 @@ func repairMessageFTS(ctx context.Context, idleTracker *server.IdleTracker, repa
 }
 
 func runDeferredArchiveTask(ctx context.Context, idleTracker *server.IdleTracker, name string, task func(context.Context) error) {
+	_ = runDeferredArchiveTaskWithNotice(ctx, idleTracker, name, task)
+}
+
+func runDeferredArchiveTaskWithNotice(ctx context.Context, idleTracker *server.IdleTracker, name string, task func(context.Context) error) error {
 	policy := backoff.NewExponentialBackOff()
 	policy.InitialInterval = time.Minute
 	policy.MaxInterval = time.Hour
-	_, _ = backoff.Retry(ctx, func() (struct{}, error) {
+	warned := false
+	_, err := backoff.Retry(ctx, func() (struct{}, error) {
 		done, ok := idleTracker.BeginWork()
 		if !ok {
 			return struct{}{}, backoff.Permanent(context.Canceled)
@@ -933,9 +947,14 @@ func runDeferredArchiveTask(ctx context.Context, idleTracker *server.IdleTracker
 		done()
 		if err != nil && ctx.Err() == nil {
 			log.Printf("%s: %v", name, err)
+			if !warned {
+				fmt.Fprintf(os.Stderr, "warning: background %s failed: %v (retrying)\n", name, err)
+				warned = true
+			}
 		}
 		return struct{}{}, err
 	}, backoff.WithBackOff(policy), backoff.WithMaxElapsedTime(0))
+	return err
 }
 
 type foregroundRestartError struct {

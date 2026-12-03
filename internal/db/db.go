@@ -1052,7 +1052,6 @@ type DB struct {
 	recallFTSRepairPending     atomic.Bool
 	deferredMaintenancePending atomic.Bool
 	deferredRepositoryProjects atomic.Bool
-	deferredMaintenanceDetail  atomic.Pointer[string]
 	deferToolIndex             bool
 	searchRepairQueued         chan struct{}
 	prLinksBackfillPending     atomic.Bool
@@ -1089,9 +1088,10 @@ type DB struct {
 	checkpointStop chan struct{}
 	checkpointDone chan struct{}
 
-	vectorMu       sync.RWMutex
-	vectorSearcher VectorSearcher
-	recallSearcher RecallVectorSearcher
+	vectorMu             sync.RWMutex
+	vectorSearcher       VectorSearcher
+	recallSearcher       RecallVectorSearcher
+	vectorUnavailableErr error
 
 	// messagesLoadCount counts GetAllMessages calls. Tests use it to gate
 	// the incremental signal path: a maintained delta must not load
@@ -3941,62 +3941,22 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := scopeLegacyDevinSourceUUIDsLocked(ctx, w); err != nil {
-			return err
-		}
+	}
+	// Normalize legacy Devin message IDs synchronously before any background
+	// rebuild copies pinned messages and recall evidence from this archive.
+	// This is a no-op once user_version >= devinSourceUUIDScopeVersion.
+	if err := scopeLegacyDevinSourceUUIDsLocked(ctx, w); err != nil {
+		return err
 	}
 	if err := ensureConversationSchemaOptionsLocked(ctx, w, deferWork); err != nil {
 		return err
 	}
 
 	if !deferWork {
-		if _, err := w.ExecContext(ctx,
-			`CREATE INDEX IF NOT EXISTS idx_tool_calls_file_path
-			 ON tool_calls(file_path)
-			 WHERE file_path IS NOT NULL`,
-		); err != nil {
-			return fmt.Errorf(
-				"creating idx_tool_calls_file_path: %w", err,
-			)
-		}
-		if _, err := w.Exec(ctx,
-			`CREATE INDEX IF NOT EXISTS idx_tool_calls_session_tool_use
-			 ON tool_calls(session_id, tool_use_id)
-			 WHERE tool_use_id IS NOT NULL`,
-		); err != nil {
-			return fmt.Errorf(
-				"creating idx_tool_calls_session_tool_use: %w", err,
-			)
-		}
-
-		if _, err := w.ExecContext(ctx,
-			`CREATE INDEX IF NOT EXISTS idx_sessions_termination_status
-			 ON sessions(termination_status)`,
-		); err != nil {
-			return fmt.Errorf(
-				"creating idx_sessions_termination_status: %w", err,
-			)
-		}
-		// Lets watermarked extraction scans discover recently written sessions
-		// without walking the whole table. Created here rather than in
-		// schema.sql because local_modified_at is a migrated column that legacy
-		// archives gain just above.
-		if _, err := w.ExecContext(ctx,
-			`CREATE INDEX IF NOT EXISTS idx_sessions_local_modified
-			 ON sessions(local_modified_at)`,
-		); err != nil {
-			return fmt.Errorf(
-				"creating idx_sessions_local_modified: %w", err,
-			)
-		}
-		if _, err := w.ExecContext(ctx,
-			`CREATE INDEX IF NOT EXISTS idx_insights_cache
-			 ON insights(cache_key, created_at DESC)
-			 WHERE cache_key != ''`,
-		); err != nil {
-			return fmt.Errorf(
-				"creating idx_insights_cache: %w", err,
-			)
+		for _, spec := range deferredMigrationIndexSpecs {
+			if _, err := w.ExecContext(ctx, spec.ddl); err != nil {
+				return fmt.Errorf("creating %s: %w", spec.name, err)
+			}
 		}
 	}
 
@@ -4620,104 +4580,21 @@ func (db *DB) createPartialIndexesLocked(ctx context.Context, w *writerHandle) e
 	if err := dropLegacyClaudeSnapshotIndexLocked(ctx, w); err != nil {
 		return err
 	}
-	indexes := []string{
-		// Activity checks terminal events even for sessions whose ended_at
-		// predates the report. Avoid reading historical result payloads for
-		// every session just to find a recent tool completion.
-		`CREATE INDEX IF NOT EXISTS idx_tool_result_events_terminal
-		 ON tool_result_events(session_id, timestamp)
-		 WHERE source = 'tool_execution'
-		   AND status IN ('completed', 'errored')
-		   AND timestamp IS NOT NULL`,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_cwd
-		 ON sessions(cwd) WHERE cwd != ''`,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_recent_source_activity
-		 ON sessions(agent, machine, julianday(ended_at) DESC, id)
-		 WHERE file_path IS NOT NULL AND file_path != ''
-		   AND file_path NOT LIKE 's3://%'
-		   AND deleted_at IS NULL AND source_missing_at IS NULL`,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_project_git_branch
-		 ON sessions(project, git_branch) WHERE git_branch != ''`,
-		`CREATE INDEX IF NOT EXISTS idx_messages_compact_boundary
-		 ON messages(session_id, ordinal) WHERE is_compact_boundary = 1`,
-		`CREATE INDEX IF NOT EXISTS idx_messages_sidechain
-		 ON messages(session_id) WHERE is_sidechain = 1`,
-		// Activity reports look back from each interval to the latest
-		// assistant turn with a model. Without this index that search steps
-		// through every earlier message when a transcript records no model.
-		`CREATE INDEX IF NOT EXISTS idx_messages_assistant_model
-		 ON messages(session_id, ordinal) WHERE role = 'assistant' AND model != ''`,
-		// Holds only messages whose timestamp is missing or unreadable, so
-		// analytics can find them without parsing every message timestamp.
-		// Covering the timestamp keeps SQLite on this index even before
-		// ANALYZE has counted its rows.
-		`CREATE INDEX IF NOT EXISTS idx_messages_unparsed_timestamp
-		 ON messages(session_id, timestamp)
-		 WHERE timestamp IS NULL OR timestamp = '' OR strftime('%Y', timestamp) IS NULL`,
-		`CREATE INDEX IF NOT EXISTS idx_messages_source_uuid
-		 ON messages(source_uuid) WHERE source_uuid != ''`,
-		`CREATE INDEX IF NOT EXISTS idx_messages_claude_snapshot
-		 ON messages(claude_message_id, claude_request_id,
-		             timestamp, session_id, ordinal)
-		 WHERE token_usage != ''
-		   AND model != ''
-		   AND model != '<synthetic>'
-		   AND claude_message_id != ''`,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_has_secret
-		 ON sessions(secret_leak_count) WHERE secret_leak_count > 0`,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_friction_rules_version
-		 ON sessions(friction_rules_version)`,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_automation_audit
-		 ON sessions(automation_audit) WHERE automation_audit = 1`,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_parentless_workers
-		 ON sessions(id) WHERE ` + ParentlessWorkerSQL,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_friction_activity
-		 ON sessions(COALESCE(NULLIF(ended_at, ''), NULLIF(started_at, '')))
-		 WHERE deleted_at IS NULL`,
-		// Raw session ID lookups seek on the ID tail instead of scanning
-		// every session; see FindSessionIDsByRawSuffix.
-		`CREATE INDEX IF NOT EXISTS idx_sessions_id_tail
-		 ON sessions(` + sqliteSessionIDTailExpr + `)`,
-	}
-	for _, ddl := range indexes {
-		if _, err := w.Exec(ctx, ddl); err != nil {
-			return fmt.Errorf("creating index: %w", err)
+	for _, spec := range deferredPartialIndexSpecs {
+		if _, err := w.ExecContext(ctx, spec.ddl); err != nil {
+			return fmt.Errorf("creating index %s: %w", spec.name, err)
 		}
+	}
+	if _, err := w.ExecContext(ctx, assistantModelIndexSQL); err != nil {
+		return fmt.Errorf("creating idx_messages_assistant_model: %w", err)
 	}
 	if err := ensureUsageIndexesLocked(ctx, w); err != nil {
 		return err
 	}
-	// Session shape, activity, and stats count messages by role and flags.
-	// Covering those columns keeps the counts off message bodies, which are
-	// usually kilobytes. Widened here, after column migrations, since legacy
-	// archives lack source_subtype.
-	if err := ensureIndexColumnsLocked(ctx,
-		w, "idx_messages_session_role", messageSessionRoleIndexColumns,
-		`CREATE INDEX IF NOT EXISTS idx_messages_session_role
-		 ON messages(session_id, role, is_system, has_thinking, has_tool_use, source_subtype)`,
-	); err != nil {
-		return err
-	}
-	// Activity pairing and message counts read the model and the counted-message
-	// flags with every timestamp. Covering them keeps those scans off message
-	// bodies. Widened here, after column migrations, since legacy archives
-	// lack source_subtype.
-	if err := ensureIndexColumnsLocked(ctx,
-		w, "idx_messages_velocity", messageVelocityIndexColumns,
-		`CREATE INDEX IF NOT EXISTS idx_messages_velocity
-		 ON messages(session_id, ordinal, role, timestamp, content_length,
-		             model, is_system, source_subtype)`,
-	); err != nil {
-		return err
-	}
-	// Widened here, after column migrations, since legacy archives lack is_automated.
-	if err := ensureIndexColumnsLocked(ctx,
-		w, "idx_sessions_parent", []string{"parent_session_id", "is_automated"},
-		`CREATE INDEX IF NOT EXISTS idx_sessions_parent
-		 ON sessions(parent_session_id, is_automated)
-		 WHERE parent_session_id IS NOT NULL`,
-	); err != nil {
-		return err
+	for _, spec := range widenedArchiveIndexSpecs {
+		if err := ensureIndexColumnsLocked(ctx, w, spec.name, spec.columns, spec.ddl); err != nil {
+			return err
+		}
 	}
 	if err := ensureAnalyticsIndexLocked(ctx, w); err != nil {
 		return err
@@ -4821,6 +4698,12 @@ func dropLegacyClaudeSnapshotIndexLocked(ctx context.Context, w *writerHandle) e
 func ensureIndexColumnsLocked(ctx context.Context,
 	w *writerHandle, name string, want []string, ddl string,
 ) error {
+	return ensureIndexColumnsWithHookLocked(ctx, w, name, want, ddl, nil)
+}
+
+func ensureIndexColumnsWithHookLocked(ctx context.Context,
+	w *writerHandle, name string, want []string, ddl string, afterDrop func(),
+) error {
 	// Read the columns and table together so a concurrent rebuild cannot
 	// drop the index between the two reads.
 	var columns, table sql.NullString
@@ -4862,6 +4745,9 @@ func ensureIndexColumnsLocked(ctx context.Context,
 			`DROP INDEX IF EXISTS `+name,
 		); err != nil {
 			return fmt.Errorf("dropping stale index %s: %w", name, err)
+		}
+		if afterDrop != nil {
+			afterDrop()
 		}
 		if _, err := tx.ExecContext(ctx, ddl); err != nil {
 			return fmt.Errorf("creating index %s: %w", name, err)

@@ -493,4 +493,50 @@ describe("EmbeddingsSettings", () => {
     await settle(10 * 60_000);
     expect(embeddingsService.getApiV1EmbeddingsStatus.mock.calls.length).toBe(afterUnmount);
   });
+
+  it("skips generation fetches and keeps polling while setup is busy at startup", async () => {
+    let current: VectorBuildStatus = {
+      running: false,
+      setup: {
+        enabled: true,
+        action: "",
+        provider: "built-in",
+        busy: true,
+        installing: false,
+        missing_bytes: 0,
+        downloaded_bytes: 0,
+        total_bytes: 0,
+      },
+    };
+    embeddingsService.getApiV1EmbeddingsStatus.mockImplementation(() => Promise.resolve(current));
+    embeddingsService.getApiV1EmbeddingsGenerations.mockRejectedValueOnce(
+      new ApiError(501, "search by meaning is still starting; try again in a few seconds"),
+    );
+
+    const component = mount(EmbeddingsSettings, { target: document.body });
+    try {
+      await settle();
+      expect(embeddingsService.getApiV1EmbeddingsGenerations).not.toHaveBeenCalled();
+
+      // Finish startup: busy clears, and the next poll loads generations cleanly.
+      embeddingsService.getApiV1EmbeddingsGenerations.mockReset();
+      embeddingsService.getApiV1EmbeddingsGenerations.mockResolvedValue({
+        generations: [{ ...BUILDING_GENERATION, state: "active", embedded: 100, missing: 0 }],
+      });
+      current = {
+        running: false,
+        setup: {
+          ...current.setup!,
+          busy: false,
+        },
+        model: "test-embed-model",
+        dimension: 256,
+      };
+      await settle(2000);
+      expect(embeddingsService.getApiV1EmbeddingsGenerations).toHaveBeenCalledTimes(1);
+      expect(document.body.textContent).toContain("100 embedded");
+    } finally {
+      unmount(component);
+    }
+  });
 });

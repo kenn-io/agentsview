@@ -104,6 +104,20 @@ var deferredPartialIndexSpecs = []struct {
 		`CREATE INDEX IF NOT EXISTS idx_sessions_id_tail
 		 ON sessions(` + sqliteSessionIDTailExpr + `)`,
 	},
+}
+
+// assistantModelIndexSQL stays synchronous because activity queries use
+// INDEXED BY idx_messages_assistant_model.
+const assistantModelIndexSQL = `CREATE INDEX IF NOT EXISTS idx_messages_assistant_model
+	ON messages(session_id, ordinal) WHERE role = 'assistant' AND model != ''`
+
+// deferredMigrationIndexSpecs holds post-column-migration secondary indexes
+// created synchronously on non-daemon opens and deferred to
+// RunDeferredMaintenance on daemon startup.
+var deferredMigrationIndexSpecs = []struct {
+	name string
+	ddl  string
+}{
 	{
 		"idx_tool_calls_file_path",
 		`CREATE INDEX IF NOT EXISTS idx_tool_calls_file_path
@@ -134,6 +148,35 @@ var deferredPartialIndexSpecs = []struct {
 	},
 }
 
+// widenedArchiveIndexSpecs holds indexes widened after column migrations. Both
+// createPartialIndexesLocked and RunDeferredMaintenance iterate this slice.
+var widenedArchiveIndexSpecs = []struct {
+	name    string
+	columns []string
+	ddl     string
+}{
+	{
+		"idx_messages_session_role",
+		messageSessionRoleIndexColumns,
+		`CREATE INDEX IF NOT EXISTS idx_messages_session_role
+		 ON messages(session_id, role, is_system, has_thinking, has_tool_use, source_subtype)`,
+	},
+	{
+		"idx_messages_velocity",
+		messageVelocityIndexColumns,
+		`CREATE INDEX IF NOT EXISTS idx_messages_velocity
+		 ON messages(session_id, ordinal, role, timestamp, content_length,
+		             model, is_system, source_subtype)`,
+	},
+	{
+		"idx_sessions_parent",
+		[]string{"parent_session_id", "is_automated"},
+		`CREATE INDEX IF NOT EXISTS idx_sessions_parent
+		 ON sessions(parent_session_id, is_automated)
+		 WHERE parent_session_id IS NOT NULL`,
+	},
+}
+
 func hasArchiveRowsLocked(ctx context.Context, w *writerHandle) (bool, error) {
 	hasSessions, err := tableHasRowsLocked(ctx, w, "sessions")
 	if err != nil || hasSessions {
@@ -148,25 +191,7 @@ func (db *DB) DeferredMaintenancePending() bool {
 	return db.deferredMaintenancePending.Load()
 }
 
-// DeferredMaintenanceDetail describes the currently active background
-// maintenance step, or empty when idle.
-func (db *DB) DeferredMaintenanceDetail() string {
-	if p := db.deferredMaintenanceDetail.Load(); p != nil {
-		return *p
-	}
-	return ""
-}
-
-func (db *DB) setDeferredMaintenanceDetail(detail string) {
-	if detail == "" {
-		db.deferredMaintenanceDetail.Store(nil)
-		return
-	}
-	db.deferredMaintenanceDetail.Store(&detail)
-}
-
-func (db *DB) runDeferredWriterStep(ctx context.Context, detail string, fn func(w *writerHandle) error) error {
-	db.setDeferredMaintenanceDetail(detail)
+func (db *DB) runDeferredWriterStep(ctx context.Context, fn func(w *writerHandle) error) error {
 	_, err := RetryAcrossHandoff(ctx, db, func() (struct{}, error) {
 		if err := db.lockWriterCtx(ctx); err != nil {
 			return struct{}{}, err
@@ -189,17 +214,16 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	if !db.deferredMaintenancePending.Load() {
 		return nil
 	}
-	defer db.setDeferredMaintenanceDetail("")
 
 	// 1. Drop legacy Claude snapshot index and build missing secondary indexes
 	// one index per writer hold so no single step monopolizes the writer.
-	if err := db.runDeferredWriterStep(ctx, "checking secondary archive indexes", func(w *writerHandle) error {
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		return dropLegacyClaudeSnapshotIndexLocked(ctx, w)
 	}); err != nil {
 		return err
 	}
 	for _, spec := range deferredPartialIndexSpecs {
-		if err := db.runDeferredWriterStep(ctx, "building index "+spec.name, func(w *writerHandle) error {
+		if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 			if _, err := w.ExecContext(ctx, spec.ddl); err != nil {
 				return fmt.Errorf("creating index %s: %w", spec.name, err)
 			}
@@ -208,7 +232,17 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := db.runDeferredWriterStep(ctx, "building cursor account index", func(w *writerHandle) error {
+	for _, spec := range deferredMigrationIndexSpecs {
+		if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+			if _, err := w.ExecContext(ctx, spec.ddl); err != nil {
+				return fmt.Errorf("creating index %s: %w", spec.name, err)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		if _, err := w.Exec(ctx, cursorAccountEventIndexSQL); err != nil {
 			return fmt.Errorf("indexing Cursor account usage: %w", err)
 		}
@@ -218,78 +252,51 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	}
 
 	// 2. Transactional index widenings and predicate repairs.
-	if err := db.runDeferredWriterStep(ctx, "updating session role index", func(w *writerHandle) error {
-		return ensureIndexColumnsLocked(ctx,
-			w, "idx_messages_session_role", messageSessionRoleIndexColumns,
-			`CREATE INDEX IF NOT EXISTS idx_messages_session_role
-			 ON messages(session_id, role, is_system, has_thinking, has_tool_use, source_subtype)`,
-		)
-	}); err != nil {
-		return err
+	for _, spec := range widenedArchiveIndexSpecs {
+		if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+			return ensureIndexColumnsLocked(ctx, w, spec.name, spec.columns, spec.ddl)
+		}); err != nil {
+			return err
+		}
 	}
-	if err := db.runDeferredWriterStep(ctx, "updating velocity index", func(w *writerHandle) error {
-		return ensureIndexColumnsLocked(ctx,
-			w, "idx_messages_velocity", messageVelocityIndexColumns,
-			`CREATE INDEX IF NOT EXISTS idx_messages_velocity
-			 ON messages(session_id, ordinal, role, timestamp, content_length,
-			             model, is_system, source_subtype)`,
-		)
-	}); err != nil {
-		return err
-	}
-	if err := db.runDeferredWriterStep(ctx, "updating session parent index", func(w *writerHandle) error {
-		return ensureIndexColumnsLocked(ctx,
-			w, "idx_sessions_parent", []string{"parent_session_id", "is_automated"},
-			`CREATE INDEX IF NOT EXISTS idx_sessions_parent
-			 ON sessions(parent_session_id, is_automated)
-			 WHERE parent_session_id IS NOT NULL`,
-		)
-	}); err != nil {
-		return err
-	}
-	if err := db.runDeferredWriterStep(ctx, "updating active session source index", func(w *writerHandle) error {
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		return ensureActiveSessionSourceAndInsightIndexesLocked(ctx, w)
 	}); err != nil {
 		return err
 	}
 
 	// 3. O(N) backfills and metadata repairs.
-	if err := db.runDeferredWriterStep(ctx, "auditing automated sessions", func(w *writerHandle) error {
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		return db.backfillIsAutomatedLocked(ctx, w)
 	}); err != nil {
 		return err
 	}
-	if err := db.runDeferredWriterStep(ctx, "backfilling tool call metadata", func(w *writerHandle) error {
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		return db.backfillToolCallFieldsLocked(ctx, w)
 	}); err != nil {
 		return err
 	}
-	if err := db.runDeferredWriterStep(ctx, "backfilling commit links", func(w *writerHandle) error {
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		return db.backfillCommitLinksLocked(ctx, w)
 	}); err != nil {
 		return err
 	}
-	if err := db.runDeferredWriterStep(ctx, "scoping legacy Devin message IDs", func(w *writerHandle) error {
-		return scopeLegacyDevinSourceUUIDsLocked(ctx, w)
-	}); err != nil {
-		return err
-	}
-	if err := db.runDeferredWriterStep(ctx, "backfilling conversation export journals", func(w *writerHandle) error {
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		return runDeferredConversationBackfillsLocked(ctx, w)
 	}); err != nil {
 		return err
 	}
-	if err := db.runDeferredWriterStep(ctx, "scrubbing project identity credentials", func(w *writerHandle) error {
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		return db.scrubProjectIdentityGitRemoteCredentialsLocked(ctx, w)
 	}); err != nil {
 		return err
 	}
-	if err := db.runDeferredWriterStep(ctx, "checking artifact publication queue", func(w *writerHandle) error {
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		return requeueInvalidArtifactPublicationsLocked(ctx, w)
 	}); err != nil {
 		return err
 	}
-	if err := db.runDeferredWriterStep(ctx, "backfilling token coverage flags", func(w *writerHandle) error {
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		runRepair, err := db.shouldRunTokenCoverageRepairLocked(ctx, w)
 		if err != nil || !runRepair {
 			return err
@@ -303,29 +310,17 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	}
 
 	// 4. Batched dialogue deduplication.
-	for {
-		db.setDeferredMaintenanceDetail("deduplicating dialogue text")
-		done, err := RetryAcrossHandoff(ctx, db, func() (bool, error) {
-			if err := db.lockWriterCtx(ctx); err != nil {
-				return false, err
-			}
-			defer db.mu.Unlock()
-			if db.writerClosed.Load() {
-				return false, ErrWriterClosed
-			}
-			return dedupeDialogueBatchLocked(ctx, db.getWriter())
-		})
-		if err != nil {
+	for done := false; !done; {
+		if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) (err error) {
+			done, err = dedupeDialogueBatchLocked(ctx, w)
 			return err
-		}
-		if done {
-			break
+		}); err != nil {
+			return err
 		}
 	}
 
 	// 5. Deferred repository project repair (when worktree rules are bound).
 	if db.deferredRepositoryProjects.Load() {
-		db.setDeferredMaintenanceDetail("repairing repository project names")
 		_, err := RetryAcrossHandoff(ctx, db, func() (struct{}, error) {
 			return struct{}{}, db.migrateRepositoryProjects(ctx, nil)
 		})
@@ -337,7 +332,7 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 
 	// 6. Analytics metadata index and query planner statistics after all
 	// deferred indexes exist so competing indexes are analyzed together.
-	if err := db.runDeferredWriterStep(ctx, "optimizing archive query statistics", func(w *writerHandle) error {
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		return ensureAnalyticsIndexLocked(ctx, w)
 	}); err != nil {
 		return err
@@ -411,84 +406,48 @@ func ensureActiveSessionSourceAndInsightIndexesLocked(ctx context.Context, w *wr
 }
 
 func ensureRecallFTSLocked(ctx context.Context, w *writerHandle, deferRepair bool) (deferred bool, err error) {
-	var recallFTSCount int
-	if err := w.QueryRowContext(ctx,
-		"SELECT count(*) FROM sqlite_master"+
-			" WHERE type='table' AND name='recall_entries_fts'",
-	).Scan(&recallFTSCount); err != nil {
-		return false, fmt.Errorf("checking recall entries fts table: %w", err)
+	specs := []struct {
+		label    string
+		table    string
+		ftsTable string
+		ddl      string
+	}{
+		{"recall entries", "recall_entries", "recall_entries_fts", recallEntriesFTS},
+		{"recall evidence", "recall_evidence", "recall_evidence_fts", recallEvidenceFTS},
 	}
-	hadRecallFTS := recallFTSCount > 0
-	if !hadRecallFTS && deferRepair {
-		populated, err := tableHasRowsLocked(ctx, w, "recall_entries")
-		if err != nil {
-			return false, fmt.Errorf("checking recall_entries rows: %w", err)
+	for _, spec := range specs {
+		var ftsCount int
+		if err := w.QueryRowContext(ctx,
+			"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",
+			spec.ftsTable,
+		).Scan(&ftsCount); err != nil {
+			return false, fmt.Errorf("checking %s fts table: %w", spec.label, err)
 		}
-		if populated {
-			if _, err := w.ExecContext(ctx, `
-				DROP TRIGGER IF EXISTS recall_entries_ai;
-				DROP TRIGGER IF EXISTS recall_entries_ad;
-				DROP TRIGGER IF EXISTS recall_entries_au;
-			`); err != nil {
-				return false, fmt.Errorf("dropping orphaned recall entries FTS triggers: %w", err)
+		hadFTS := ftsCount > 0
+		if !hadFTS && deferRepair {
+			populated, err := tableHasRowsLocked(ctx, w, spec.table)
+			if err != nil {
+				return false, fmt.Errorf("checking %s rows: %w", spec.table, err)
 			}
-			deferred = true
-		} else {
-			if _, err := w.ExecContext(ctx, recallEntriesFTS); err != nil {
-				return false, fmt.Errorf("initializing recall entries FTS5 (build with -tags fts5): %w", err)
+			if populated {
+				if _, err := w.ExecContext(ctx, fmt.Sprintf(
+					"DROP TRIGGER IF EXISTS %s_ai; DROP TRIGGER IF EXISTS %s_ad; DROP TRIGGER IF EXISTS %s_au;",
+					spec.table, spec.table, spec.table,
+				)); err != nil {
+					return false, fmt.Errorf("dropping orphaned %s FTS triggers: %w", spec.label, err)
+				}
+				deferred = true
+				continue
 			}
 		}
-	} else {
-		if _, err := w.ExecContext(ctx, recallEntriesFTS); err != nil {
-			return false, fmt.Errorf("initializing recall entries FTS5 (build with -tags fts5): %w", err)
+		if _, err := w.ExecContext(ctx, spec.ddl); err != nil {
+			return false, fmt.Errorf("initializing %s FTS5 (build with -tags fts5): %w", spec.label, err)
 		}
-		if !hadRecallFTS {
+		if !hadFTS && !deferRepair {
 			if _, err := w.ExecContext(ctx,
-				"INSERT INTO recall_entries_fts(recall_entries_fts)"+
-					" VALUES('rebuild')",
+				fmt.Sprintf("INSERT INTO %s(%s) VALUES('rebuild')", spec.ftsTable, spec.ftsTable),
 			); err != nil {
-				return false, fmt.Errorf("backfilling recall entries FTS: %w", err)
-			}
-		}
-	}
-
-	var recallEvidenceFTSCount int
-	if err := w.QueryRowContext(ctx,
-		"SELECT count(*) FROM sqlite_master"+
-			" WHERE type='table' AND name='recall_evidence_fts'",
-	).Scan(&recallEvidenceFTSCount); err != nil {
-		return false, fmt.Errorf("checking recall evidence fts table: %w", err)
-	}
-	hadRecallEvidenceFTS := recallEvidenceFTSCount > 0
-	if !hadRecallEvidenceFTS && deferRepair {
-		populated, err := tableHasRowsLocked(ctx, w, "recall_evidence")
-		if err != nil {
-			return false, fmt.Errorf("checking recall_evidence rows: %w", err)
-		}
-		if populated {
-			if _, err := w.ExecContext(ctx, `
-				DROP TRIGGER IF EXISTS recall_evidence_ai;
-				DROP TRIGGER IF EXISTS recall_evidence_ad;
-				DROP TRIGGER IF EXISTS recall_evidence_au;
-			`); err != nil {
-				return false, fmt.Errorf("dropping orphaned recall evidence FTS triggers: %w", err)
-			}
-			deferred = true
-		} else {
-			if _, err := w.ExecContext(ctx, recallEvidenceFTS); err != nil {
-				return false, fmt.Errorf("initializing recall evidence FTS5 (build with -tags fts5): %w", err)
-			}
-		}
-	} else {
-		if _, err := w.ExecContext(ctx, recallEvidenceFTS); err != nil {
-			return false, fmt.Errorf("initializing recall evidence FTS5 (build with -tags fts5): %w", err)
-		}
-		if !hadRecallEvidenceFTS {
-			if _, err := w.ExecContext(ctx,
-				"INSERT INTO recall_evidence_fts(recall_evidence_fts)"+
-					" VALUES('rebuild')",
-			); err != nil {
-				return false, fmt.Errorf("backfilling recall evidence FTS: %w", err)
+				return false, fmt.Errorf("backfilling %s FTS: %w", spec.label, err)
 			}
 		}
 	}

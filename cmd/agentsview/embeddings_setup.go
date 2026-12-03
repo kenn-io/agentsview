@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/url"
+	"os"
 	"sync"
 	"time"
 
@@ -33,6 +34,7 @@ type liveVectorServing struct {
 	cancel              context.CancelFunc
 	done                chan struct{}
 	startupDone         chan struct{}
+	startupPending      bool
 	startupStarted      bool
 	pendingSyncNotify   bool
 	pendingRecallNotify bool
@@ -111,11 +113,14 @@ func newDeferredLiveVectorServing(ctx context.Context, cfg config.Config, databa
 		push:     &vectorPushSource{cfg: cfg},
 	}
 	if !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
-		v.setup.Busy = true
+		v.startupPending = true
 		v.done = make(chan struct{})
 		v.startupDone = v.done
 		if cfg.Vector.Enabled {
-			v.unavailableReason = "vector index is initializing; retry shortly"
+			v.setup.Busy = true
+			const startingMsg = "search by meaning is still starting; try again in a few seconds"
+			v.unavailableReason = startingMsg
+			database.SetVectorUnavailableError(fmt.Errorf("%w: %s", db.ErrSemanticTransient, startingMsg))
 		}
 	}
 	return v, nil
@@ -138,6 +143,7 @@ func (v *liveVectorServing) Start() {
 		defer close(done)
 		if v.ctx.Err() != nil {
 			v.mu.Lock()
+			v.startupPending = false
 			v.setup.Busy = false
 			v.mu.Unlock()
 			return
@@ -146,12 +152,16 @@ func (v *liveVectorServing) Start() {
 		serving, err := setupVectorServing(v.ctx, resolvedCfg, v.database, v.idle)
 		v.mu.Lock()
 		defer v.mu.Unlock()
+		v.startupPending = false
 		v.setup.Busy = false
 		if err != nil {
 			if v.ctx.Err() == nil {
+				reason := fmt.Sprintf("search by meaning could not start: %v. Fix the cause, then restart agentsview", err)
 				log.Printf("setting up vector index in background: %v", err)
+				fmt.Fprintf(os.Stderr, "warning: %s\n", reason)
 				v.setup.Error = err.Error()
-				v.unavailableReason = fmt.Sprintf("vector index initialization failed: %v", err)
+				v.unavailableReason = reason
+				v.database.SetVectorUnavailableError(db.NewSemanticUnavailableError(reason))
 			}
 			return
 		}
@@ -166,10 +176,13 @@ func (v *liveVectorServing) Start() {
 		v.push.reconfigure(resolvedCfg)
 		v.unavailableReason = ""
 		if serving.manager == nil && len(serving.ServerOpts) > 0 && resolvedCfg.Vector.Enabled {
-			v.unavailableReason = "vector serving is disabled for this daemon run: another " +
+			v.unavailableReason = "search by meaning is disabled for this daemon run: another " +
 				"process (typically a direct 'agentsview index embeddings build') " +
 				"held vectors.write.lock at startup; wait for it to finish, " +
-				"then restart the daemon"
+				"then restart agentsview"
+			v.database.SetVectorUnavailableError(db.NewSemanticUnavailableError(v.unavailableReason))
+		} else if serving.manager == nil {
+			v.database.SetVectorUnavailableError(nil)
 		}
 		v.startSchedulers()
 		pendingSync := v.pendingSyncNotify
@@ -232,7 +245,9 @@ func (v *liveVectorServing) Close() error {
 	if done != nil && done == v.startupDone && !v.startupStarted {
 		// Deferred startup was never launched (e.g., startup exited early before
 		// HTTP listen); close the channel ourselves so Close never hangs.
+		v.startupPending = false
 		v.setup.Busy = false
+		v.database.SetVectorUnavailableError(nil)
 		close(done)
 		v.startupDone = nil
 		v.done = nil
@@ -262,14 +277,14 @@ func (v *liveVectorServing) Notify(recall bool) {
 	if recall {
 		if v.serving.RecallMutationNotify != nil {
 			v.serving.RecallMutationNotify()
-		} else if v.setup.Busy {
+		} else if v.startupPending || v.setup.Busy {
 			v.pendingRecallNotify = true
 		}
 	} else if v.serving.Scheduler != nil {
 		if v.cfg.Vector.Embed.RunAfterSyncEnabled() {
 			v.serving.Scheduler.Notify()
 		}
-	} else if v.setup.Busy {
+	} else if v.startupPending || v.setup.Busy {
 		v.pendingSyncNotify = true
 	}
 }
@@ -310,10 +325,13 @@ func (v *liveVectorServing) IncludeAutomated() bool {
 
 func (v *liveVectorServing) SetupStatus(ctx context.Context) (server.EmbeddingsSetupStatus, error) {
 	v.mu.Lock()
-	status, cfg, missingManager := v.setup, v.cfg, v.serving.manager == nil
+	status, cfg, missingManager, startupPending := v.setup, v.cfg, v.serving.manager == nil, v.startupPending
 	v.mu.Unlock()
-	if status.Busy {
+	if status.Busy || startupPending {
 		status.Enabled = cfg.Vector.Enabled
+		if !status.Enabled && cfg.DeploymentEmbeddings == nil {
+			status.Action = "turn-on"
+		}
 		return status, nil
 	}
 	status.Action = ""

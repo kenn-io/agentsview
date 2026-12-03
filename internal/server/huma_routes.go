@@ -498,11 +498,22 @@ const writerClosedRetryAfterSeconds = "5"
 // barrier lifts. It returns nil for any other error. Read endpoints never
 // produce ErrWriterClosed, so folding it in here is safe for every call site.
 func handleHumaReadOnly(err error) error {
+	if err == nil {
+		return nil
+	}
 	if errors.Is(err, db.ErrReadOnly) {
 		return apiError(http.StatusNotImplemented, "not available in remote mode")
 	}
 	if errors.Is(err, db.ErrWriterClosed) {
 		return err
+	}
+	if errors.Is(err, db.ErrDataPreparing) {
+		headers := http.Header{}
+		headers.Add("Retry-After", writerClosedRetryAfterSeconds)
+		return huma.ErrorWithHeaders(&apiResponseError{
+			Status:  http.StatusServiceUnavailable,
+			Message: err.Error(),
+		}, headers)
 	}
 	return nil
 }
@@ -588,6 +599,9 @@ func serverError(err error) error {
 	if handled := handleHumaContextError(err); handled != nil {
 		return handled
 	}
+	if errors.Is(err, db.ErrDataPreparing) {
+		return apiError(http.StatusServiceUnavailable, err.Error())
+	}
 	if errors.Is(err, db.ErrWriterClosed) {
 		return err
 	}
@@ -606,6 +620,9 @@ func internalError(logPrefix string, err error) error {
 	}
 	if handled := handleHumaContextError(err); handled != nil {
 		return handled
+	}
+	if errors.Is(err, db.ErrDataPreparing) {
+		return apiError(http.StatusServiceUnavailable, err.Error())
 	}
 	if err != nil {
 		log.Printf("%s: %v", logPrefix, err)

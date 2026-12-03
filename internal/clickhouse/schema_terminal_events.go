@@ -36,12 +36,14 @@ var terminalEventSnapshotView = mirrorView{
 	query:   fmt.Sprintf(terminalEventSnapshotSelect, "toUInt128(s.push_version) * 2 + 1"),
 }
 
-func ensureTerminalEventSnapshots(ctx context.Context, conn *sql.DB) error {
-	if _, err := conn.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS terminal_event_snapshots (
+const terminalEventSnapshotsCreateSQL = `CREATE TABLE IF NOT EXISTS terminal_event_snapshots (
    session_id String, push_version UInt64,
    last_terminal_at Nullable(DateTime64(6, 'UTC')), revision UInt128)
    ENGINE = ReplacingMergeTree(revision) ORDER BY session_id
-   SETTINGS index_granularity = 64`); err != nil {
+   SETTINGS index_granularity = 64`
+
+func ensureTerminalEventSnapshots(ctx context.Context, conn *sql.DB) error {
+	if _, err := conn.ExecContext(ctx, terminalEventSnapshotsCreateSQL); err != nil {
 		return fmt.Errorf("creating terminal event snapshots: %w", err)
 	}
 	// Mirrors created before the view filtered tool_result_events to the
@@ -58,7 +60,7 @@ func ensureTerminalEventSnapshots(ctx context.Context, conn *sql.DB) error {
 		return nil
 	}
 	// Live inserts win over an older backfill of the same published version.
-	log.Print("ClickHouse: filling terminal event snapshots before serving; source events remain unchanged")
+	log.Print("ClickHouse: filling terminal event snapshots; source events remain unchanged")
 	if _, err := conn.ExecContext(ctx, "INSERT INTO terminal_event_snapshots "+
 		fmt.Sprintf(terminalEventSnapshotSelect, "toUInt128(s.push_version) * 2")); err != nil {
 		return fmt.Errorf("backfilling terminal event snapshots (startup can retry): %w", err)

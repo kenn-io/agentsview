@@ -7,32 +7,92 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"go.kenn.io/agentsview/internal/db"
 )
 
 type serveBaseSchemaResult struct {
-	sourceCurationColumnsAdded bool
-	tokenCoverageColumnsAdded  bool
-	hasIncludeCodexPages       bool
+	tokenCoverageColumnsAdded bool
+	usageCountersPending      bool
 }
 
 type serveMaintenanceState struct {
-	mu      sync.Mutex
-	needed  bool
-	schema  string
-	base    serveBaseSchemaResult
-	started bool
-	closed  bool
-	cancel  context.CancelFunc
-	wg      sync.WaitGroup
+	mu                   sync.Mutex
+	needed               bool
+	schema               string
+	base                 serveBaseSchemaResult
+	started              bool
+	closed               bool
+	cancel               context.CancelFunc
+	wg                   sync.WaitGroup
+	usageCountersPending atomic.Bool
 }
 
 type namedIndexPG struct {
 	name string
 	ddl  string
+}
+
+var (
+	serveCoreBaseDDL, serveCoreIndexes                  = splitServeDDL(coreDDL)
+	serveFrictionBaseDDL, serveFrictionIndexes          = splitServeDDL(frictionDDL)
+	serveFrictionReviewBaseDDL, serveFrictionReviewIdxs = splitServeDDL(frictionReviewDDL)
+)
+
+// splitServeDDL separates CREATE TABLE / CREATE UNIQUE INDEX statements from
+// non-unique secondary CREATE INDEX IF NOT EXISTS statements so pg serve can
+// establish base tables before listening and build secondary indexes
+// concurrently in background maintenance.
+func splitServeDDL(ddl string) (string, []namedIndexPG) {
+	var baseStmts []string
+	var indexes []namedIndexPG
+	for raw := range strings.SplitSeq(ddl, ";") {
+		stmt := strings.TrimSpace(raw)
+		if stmt == "" {
+			continue
+		}
+		header := stripLeadingSQLComments(stmt)
+		if name, ok := extractNonUniqueCreateIndexName(header); ok {
+			indexes = append(indexes, namedIndexPG{name: name, ddl: stmt})
+			continue
+		}
+		baseStmts = append(baseStmts, stmt+";")
+	}
+	return strings.Join(baseStmts, "\n\n"), indexes
+}
+
+func stripLeadingSQLComments(stmt string) string {
+	for {
+		stmt = strings.TrimSpace(stmt)
+		if !strings.HasPrefix(stmt, "--") {
+			return stmt
+		}
+		if idx := strings.IndexByte(stmt, '\n'); idx >= 0 {
+			stmt = stmt[idx+1:]
+		} else {
+			return ""
+		}
+	}
+}
+
+func extractNonUniqueCreateIndexName(header string) (string, bool) {
+	const prefix = "CREATE INDEX IF NOT EXISTS "
+	upper := strings.ToUpper(header)
+	if !strings.HasPrefix(upper, prefix) {
+		return "", false
+	}
+	rest := strings.TrimSpace(header[len(prefix):])
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return "", false
+	}
+	return fields[0], true
 }
 
 var partialIndexesPG = []namedIndexPG{
@@ -89,11 +149,11 @@ var partialIndexesPG = []namedIndexPG{
 
 // EnsureServeBaseSchema runs only the minimal schema/table/column bootstrap
 // needed before pg serve binds HTTP and verifies schema compatibility. Heavy
-// index builds (including GIN trigram indexes), O(N) backfills, and table-lock
-// trigger upgrades run asynchronously in RunServeMaintenance after HTTP
-// readiness.
+// index builds (including secondary B-tree and GIN trigram indexes), O(N)
+// backfills, and table-lock trigger upgrades run asynchronously in
+// RunServeMaintenance after HTTP readiness.
 func EnsureServeBaseSchema(
-	ctx context.Context, db *sql.DB, schema string,
+	ctx context.Context, pg *sql.DB, schema string,
 ) (serveBaseSchemaResult, error) {
 	start := time.Now()
 	var result serveBaseSchemaResult
@@ -101,50 +161,50 @@ func EnsureServeBaseSchema(
 	if err != nil {
 		return result, fmt.Errorf("invalid schema name: %w", err)
 	}
-	if err := CheckDataVersionCompat(ctx, db); err != nil {
+	if err := CheckDataVersionCompat(ctx, pg); err != nil {
 		return result, err
 	}
-	if _, err := db.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS "+quoted); err != nil {
+	if _, err := pg.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS "+quoted); err != nil {
 		return result, fmt.Errorf("creating pg schema: %w", err)
 	}
-	if _, err := db.ExecContext(ctx, coreDDL); err != nil {
+	if _, err := pg.ExecContext(ctx, serveCoreBaseDDL); err != nil {
 		return result, fmt.Errorf("creating pg tables: %w", err)
 	}
-	_ = ensureFrustrationCountsPG(ctx, db)
-	if _, err := db.ExecContext(ctx, frictionDDL); err != nil {
+	_ = ensureFrustrationCountsPG(ctx, pg)
+	if _, err := pg.ExecContext(ctx, serveFrictionBaseDDL); err != nil {
 		return result, fmt.Errorf("creating pg friction tables: %w", err)
 	}
-	if _, err := db.ExecContext(ctx, frictionReviewDDL); err != nil {
+	if _, err := pg.ExecContext(ctx, serveFrictionReviewBaseDDL); err != nil {
 		return result, fmt.Errorf("creating pg friction review tables: %w", err)
 	}
-	if err := ensureRawIngestSchemaPG(ctx, db); err != nil {
+	if err := ensureRawIngestSchemaPG(ctx, pg); err != nil {
 		return result, err
 	}
 
 	alters := schemaColumnMigrations()
 	existingColumns, err := loadExistingColumns(
-		ctx, db, alters,
+		ctx, pg, alters,
 		"usage_events", "cursor_usage_events", "model_pricing",
 		"model_pricing_bands",
 	)
 	if err != nil {
 		return result, err
 	}
-	if err := migrateMoneyColumnsPG(ctx, db, existingColumns); err != nil {
+	if err := migrateMoneyColumnsPG(ctx, pg, existingColumns); err != nil {
 		return result, err
 	}
-	if err := migrateAccountUsageCountersPG(ctx, db); err != nil {
+	if err := migrateAccountUsageCountersPG(ctx, pg); err != nil {
 		return result, err
 	}
-	if err := migratePricingLayoutPG(ctx, db); err != nil {
+	if err := migratePricingLayoutPG(ctx, pg); err != nil {
 		return result, err
 	}
-	addedColumns, err := ensureColumnsDDLOnly(ctx, db, existingColumns, alters)
+	addedColumns, err := ensureColumns(ctx, pg, existingColumns, alters)
 	if err != nil {
 		return result, err
 	}
-	result.sourceCurationColumnsAdded = slices.Contains(addedColumns, "source_display_name") ||
-		slices.Contains(addedColumns, "source_deleted_at")
+	usageColumnsAdded := slices.Contains(addedColumns, "usage_output_tokens") ||
+		slices.Contains(addedColumns, "usage_web_search_requests")
 	for _, column := range addedColumns {
 		switch column {
 		case "has_total_output_tokens", "has_peak_context_tokens",
@@ -152,8 +212,12 @@ func EnsureServeBaseSchema(
 			result.tokenCoverageColumnsAdded = true
 		}
 	}
-	result.hasIncludeCodexPages = existingColumns["excluded_sessions"]["include_codex_pages"]
-	if _, err := ensureVectorBaseSchemaPG(ctx, db); err != nil {
+	usagePending, err := pgUsageCountersBackfillPending(ctx, pg, schema, usageColumnsAdded)
+	if err != nil {
+		return result, err
+	}
+	result.usageCountersPending = usagePending
+	if _, err := ensureVectorBaseSchemaPG(ctx, pg); err != nil {
 		log.Printf("pg schema: vector schema setup failed: %v", err)
 	}
 	log.Printf(
@@ -163,27 +227,62 @@ func EnsureServeBaseSchema(
 	return result, nil
 }
 
+func pgUsageCountersBackfillPending(
+	ctx context.Context, pg *sql.DB, schema string, usageColumnsAdded bool,
+) (bool, error) {
+	if usageColumnsAdded {
+		return pgTableHasRows(ctx, pg, "messages")
+	}
+	exists, valid, err := pgServeIndexState(ctx, pg, schema, "idx_messages_usage_counters_missing")
+	if err != nil {
+		return false, fmt.Errorf("probing PG usage counter index state: %w", err)
+	}
+	if !exists || !valid {
+		return pgTableHasRows(ctx, pg, "messages")
+	}
+	var pending bool
+	if err := pg.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM messages WHERE usage_output_tokens IS NULL)`,
+	).Scan(&pending); err != nil {
+		return false, fmt.Errorf("probing PG unfilled usage counters: %w", err)
+	}
+	return pending, nil
+}
+
+func pgTableHasRows(ctx context.Context, pg hostedQuerier, table string) (bool, error) {
+	var hasRows bool
+	if err := pg.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+table+`)`).Scan(&hasRows); err != nil {
+		return false, fmt.Errorf("probing PG %s rows: %w", table, err)
+	}
+	return hasRows, nil
+}
+
 // RunServeMaintenance builds non-blocking indexes (CONCURRENTLY on PostgreSQL,
 // online CREATE INDEX on CockroachDB) and executes O(N) data repairs and
-// backfills off the pg serve startup critical path. Preparation and partial
-// B-tree indexes run first, followed by data repairs (so usage counters and
-// automated flags converge promptly), followed by the slow GIN trigram search
-// indexes.
+// backfills off the pg serve startup critical path. Preparation, core
+// secondary, and partial B-tree indexes run first, followed immediately by
+// message usage counter backfill (so usage and Activity views unblock quickly),
+// remaining data repairs, and finally the slow GIN trigram search indexes.
 func RunServeMaintenance(
 	ctx context.Context, pg *sql.DB, schema string, base serveBaseSchemaResult,
+) error {
+	return runServeMaintenanceWithHooks(ctx, pg, schema, base, nil)
+}
+
+func runServeMaintenanceWithHooks(
+	ctx context.Context, pg *sql.DB, schema string, base serveBaseSchemaResult,
+	onUsageCountersReady func(),
 ) error {
 	start := time.Now()
 	log.Printf("pg serve: background schema maintenance started for schema %q", schema)
 	if err := createServeBTreeIndexesPG(ctx, pg, schema); err != nil {
 		return err
 	}
-	if base.hasIncludeCodexPages {
-		if _, err := runSourceCurationBackfill(ctx, pg, base.sourceCurationColumnsAdded); err != nil {
-			return err
-		}
-		if err := backfillCodexThreadScopePG(ctx, pg); err != nil {
-			return err
-		}
+	if _, err := backfillMessageUsageCountersPG(ctx, pg); err != nil {
+		return err
+	}
+	if onUsageCountersReady != nil {
+		onUsageCountersReady()
 	}
 	if err := repairLegacySourceMissingDeletionIfNeededPG(ctx, pg); err != nil {
 		return err
@@ -192,9 +291,6 @@ func RunServeMaintenance(
 		return err
 	}
 	if err := dedupeStoredDialoguePG(ctx, pg); err != nil {
-		return err
-	}
-	if _, err := fillMessageUsageCountersPG(ctx, pg); err != nil {
 		return err
 	}
 	if err := backfillIsAutomatedPG(ctx, pg); err != nil {
@@ -241,15 +337,6 @@ func pgServeIndexState(ctx context.Context, q hostedQuerier, schema, name string
 	return true, valid, nil
 }
 
-// createServeIndexesPG installs missing preparation, partial, and content
-// search indexes without taking table-wide write locks on PostgreSQL.
-func createServeIndexesPG(ctx context.Context, pg *sql.DB, schema string) error {
-	if err := createServeBTreeIndexesPG(ctx, pg, schema); err != nil {
-		return err
-	}
-	return createServeTrigramIndexesPG(ctx, pg, schema)
-}
-
 func withServeIndexAdvisoryLockPG(
 	ctx context.Context, pg *sql.DB, schema string,
 	fn func(conn *sql.Conn, quotedSchema string) error,
@@ -285,18 +372,38 @@ func withServeIndexAdvisoryLockPG(
 	return fn(conn, quotedSchema)
 }
 
+func collectServeBTreeIndexes(includeAutomationAudit bool) []namedIndexPG {
+	seen := make(map[string]bool)
+	var all []namedIndexPG
+	add := func(list []namedIndexPG) {
+		for _, idx := range list {
+			if seen[idx.name] {
+				continue
+			}
+			seen[idx.name] = true
+			all = append(all, idx)
+		}
+	}
+	add(serveCoreIndexes)
+	add(serveFrictionIndexes)
+	add(serveFrictionReviewIdxs)
+	if includeAutomationAudit {
+		add([]namedIndexPG{{name: "idx_sessions_automation_audit", ddl: automationAuditIndexDDL}})
+	}
+	for _, idx := range preparationIndexesPG {
+		add([]namedIndexPG{{name: idx.name, ddl: idx.ddl}})
+	}
+	add(partialIndexesPG)
+	return all
+}
+
 func createServeBTreeIndexesPG(ctx context.Context, pg *sql.DB, schema string) error {
 	version, err := sessionVersionColumnPG(ctx, pg)
 	if err != nil {
 		return err
 	}
 	isCockroach := version == "crdb_internal_mvcc_timestamp"
-
-	allIndexes := make([]namedIndexPG, 0, len(preparationIndexesPG)+len(partialIndexesPG))
-	for _, idx := range preparationIndexesPG {
-		allIndexes = append(allIndexes, namedIndexPG{name: idx.name, ddl: idx.ddl})
-	}
-	allIndexes = append(allIndexes, partialIndexesPG...)
+	allIndexes := collectServeBTreeIndexes(!isCockroach)
 
 	if isCockroach {
 		for _, idx := range allIndexes {
@@ -311,6 +418,9 @@ func createServeBTreeIndexesPG(ctx context.Context, pg *sql.DB, schema string) e
 	}
 
 	return withServeIndexAdvisoryLockPG(ctx, pg, schema, func(conn *sql.Conn, quotedSchema string) error {
+		if err := ensureAutomationAuditColumnPG(ctx, conn); err != nil {
+			return fmt.Errorf("ensuring PG automation_audit_hash column: %w", err)
+		}
 		for _, idx := range allIndexes {
 			if err := ensureConcurrentIndexPG(ctx, conn, schema, quotedSchema, idx.name, concurrentCreateIndexSQL(idx.ddl)); err != nil {
 				return fmt.Errorf("creating PG index %s concurrently: %w", idx.name, err)
@@ -397,12 +507,20 @@ func repairLegacySourceMissingDeletionIfNeededPG(ctx context.Context, pg *sql.DB
 	return repairLegacySourceMissingDeletionPG(ctx, pg)
 }
 
+func (s *Store) checkUsageCountersReady() error {
+	if s.runtimeState().serveMaintenance.usageCountersPending.Load() {
+		return fmt.Errorf("%w: PostgreSQL usage data is still being prepared; retry shortly", db.ErrDataPreparing)
+	}
+	return nil
+}
+
 func (s *Store) scheduleServeMaintenance(schema string, base serveBaseSchemaResult) {
 	state := &s.runtimeState().serveMaintenance
 	state.mu.Lock()
 	state.needed = true
 	state.schema = schema
 	state.base = base
+	state.usageCountersPending.Store(base.usageCountersPending)
 	state.mu.Unlock()
 }
 
@@ -430,14 +548,36 @@ func (s *Store) StartBackground(ctx context.Context) {
 	go func() {
 		defer state.wg.Done()
 		defer cancel()
+		noticed := false
+		if base.usageCountersPending {
+			noticed = true
+			fmt.Fprintln(os.Stderr, "PostgreSQL background maintenance started; usage and Activity views will unlock once usage counters finish preparing.")
+		}
+		warned := false
 		backoff := 5 * time.Second
 		const maxBackoff = 5 * time.Minute
 		for {
-			err := RunServeMaintenance(bgCtx, pool, schema, base)
-			if err == nil || bgCtx.Err() != nil || IsReadOnlyError(err) {
+			err := runServeMaintenanceWithHooks(bgCtx, pool, schema, base, func() {
+				state.usageCountersPending.Store(false)
+			})
+			if err == nil {
+				if warned || noticed {
+					fmt.Fprintln(os.Stderr, "PostgreSQL background maintenance completed.")
+				}
+				return
+			}
+			if bgCtx.Err() != nil {
+				return
+			}
+			if IsReadOnlyError(err) {
+				fmt.Fprintf(os.Stderr, "warning: PostgreSQL background maintenance stopped (%v); run `agentsview pg push` with a writable role to finish schema maintenance\n", err)
 				return
 			}
 			log.Printf("pg serve: background schema maintenance failed (retrying in %s): %v", backoff, err)
+			if !warned {
+				warned = true
+				fmt.Fprintf(os.Stderr, "warning: PostgreSQL background maintenance failed (%v); retrying in background\n", err)
+			}
 			timer := time.NewTimer(backoff)
 			select {
 			case <-bgCtx.Done():

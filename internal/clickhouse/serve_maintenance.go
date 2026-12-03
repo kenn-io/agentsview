@@ -6,17 +6,18 @@ import (
 	"fmt"
 	"log"
 	"strconv"
-	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 )
 
-// serveBaseResult records which newly added snapshot materialized columns need
-// asynchronous MATERIALIZE COLUMN mutations in RunServeMaintenanceOn.
+// serveBaseResult records which newly added snapshot materialized columns and
+// derived-table backfills need asynchronous completion in RunServeMaintenanceOn.
 type serveBaseResult struct {
 	materializePreparesUsage bool
 	materializeRecordedCosts bool
+	usageBackfillPending     bool
+	terminalBackfillPending  bool
 }
 
 // EnsureServeBaseSchema prepares only the minimal database, table, column, and
@@ -72,7 +73,8 @@ func EnsureServeBaseSchemaOn(ctx context.Context, conn *sql.DB) (serveBaseResult
 			}
 		}
 	}
-	if err := ensureUsageMessagesBase(ctx, conn); err != nil {
+	usagePending, err := ensureUsageMessagesBase(ctx, conn)
+	if err != nil {
 		return serveBaseResult{}, err
 	}
 	if err := movePricingMeta(ctx, conn); err != nil {
@@ -81,50 +83,42 @@ func EnsureServeBaseSchemaOn(ctx context.Context, conn *sql.DB) (serveBaseResult
 	if err := typePricingTimes(ctx, conn); err != nil {
 		return serveBaseResult{}, err
 	}
-	if err := ensureTerminalEventSnapshotsBase(ctx, conn); err != nil {
+	terminalPending, err := ensureTerminalEventSnapshotsBase(ctx, conn)
+	if err != nil {
 		return serveBaseResult{}, err
 	}
-	return ensureUsageSessionSnapshotsBase(ctx, conn)
+	result, err := ensureUsageSessionSnapshotsBase(ctx, conn)
+	if err != nil {
+		return serveBaseResult{}, err
+	}
+	result.usageBackfillPending = usagePending
+	result.terminalBackfillPending = terminalPending
+	return result, nil
 }
 
-func ensureUsageMessagesBase(ctx context.Context, conn *sql.DB) error {
-	columns := []string{
-		"session_id String", "ordinal Int64", "timestamp Nullable(DateTime64(6, 'UTC'))",
-		"model " + tLowString, "provider_id " + tLowString, "claude_message_id String",
-		"claude_request_id String", "source_uuid String", "push_version UInt64",
-	}
-	fields := []string{usageMessageFields}
-	for _, column := range usageColumns {
-		columns = append(columns, column.name+" "+column.typ)
-		fields = append(fields, column.expression+" AS "+column.name)
-	}
-	columns = append(columns, usageRecordedCostColumn+" Nullable(Int64)")
-	fields = append(fields, chRecordedCostSQL("token_usage")+" AS "+usageRecordedCostColumn)
-	selection := strings.Join(fields, ", ")
-	columns = append(columns, "revision UInt128")
-	if _, err := conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS usage_messages ("+strings.Join(columns, ", ")+`)
-		 ENGINE = ReplacingMergeTree(revision) ORDER BY (`+strings.Join(usageMessagesOrderBy, ", ")+`)
-		 SETTINGS index_granularity = 64`); err != nil {
-		return fmt.Errorf("creating stored usage messages: %w", err)
+func ensureUsageMessagesBase(ctx context.Context, conn *sql.DB) (bool, error) {
+	createSQL, selection, _ := usageMessagesSchema()
+	if _, err := conn.ExecContext(ctx, createSQL); err != nil {
+		return false, fmt.Errorf("creating stored usage messages: %w", err)
 	}
 	if _, err := conn.ExecContext(ctx, "ALTER TABLE usage_messages ADD COLUMN IF NOT EXISTS "+
 		usageRecordedCostColumn+" Nullable(Int64)"); err != nil {
-		return fmt.Errorf("adding usage_messages.%s: %w", usageRecordedCostColumn, err)
+		return false, fmt.Errorf("adding usage_messages.%s: %w", usageRecordedCostColumn, err)
 	}
 	if err := ensureView(ctx, conn, mirrorView{
 		name:    "usage_messages_mv",
 		clauses: "TO usage_messages",
 		query:   "SELECT " + selection + ", toUInt128(push_version) * 2 + 1 AS revision FROM messages",
 	}); err != nil {
-		return err
+		return false, err
 	}
 	const marker = "usage_messages_backfill"
 	metadata, err := readMetadata(ctx, conn, marker)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if metadata[marker] == "1" {
-		return nil
+		return false, nil
 	}
 	// Mark empty fresh mirrors complete immediately without a full-table scan.
 	// Populated legacy mirrors missing this marker finish the backfill in
@@ -132,41 +126,43 @@ func ensureUsageMessagesBase(ctx context.Context, conn *sql.DB) error {
 	// still reject incomplete mirrors in CheckSchemaCompat).
 	var hasMessages uint8
 	if err := conn.QueryRowContext(ctx, "SELECT count() > 0 FROM (SELECT 1 FROM messages LIMIT 1)").Scan(&hasMessages); err != nil {
-		return fmt.Errorf("checking clickhouse messages for usage backfill: %w", err)
+		return false, fmt.Errorf("checking clickhouse messages for usage backfill: %w", err)
 	}
 	if hasMessages == 0 {
-		return writeMetadata(ctx, conn, map[string]string{marker: "1"})
+		if err := writeMetadata(ctx, conn, map[string]string{marker: "1"}); err != nil {
+			return false, err
+		}
+		return false, nil
 	}
-	return nil
+	return true, nil
 }
 
-func ensureTerminalEventSnapshotsBase(ctx context.Context, conn *sql.DB) error {
-	if _, err := conn.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS terminal_event_snapshots (
-   session_id String, push_version UInt64,
-   last_terminal_at Nullable(DateTime64(6, 'UTC')), revision UInt128)
-   ENGINE = ReplacingMergeTree(revision) ORDER BY session_id
-   SETTINGS index_granularity = 64`); err != nil {
-		return fmt.Errorf("creating terminal event snapshots: %w", err)
+func ensureTerminalEventSnapshotsBase(ctx context.Context, conn *sql.DB) (bool, error) {
+	if _, err := conn.ExecContext(ctx, terminalEventSnapshotsCreateSQL); err != nil {
+		return false, fmt.Errorf("creating terminal event snapshots: %w", err)
 	}
 	if err := ensureView(ctx, conn, terminalEventSnapshotView); err != nil {
-		return err
+		return false, err
 	}
 	const marker = "terminal_event_snapshots_backfill"
 	metadata, err := readMetadata(ctx, conn, marker)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if metadata[marker] == "1" {
-		return nil
+		return false, nil
 	}
 	var hasSessions uint8
 	if err := conn.QueryRowContext(ctx, "SELECT count() > 0 FROM (SELECT 1 FROM sessions LIMIT 1)").Scan(&hasSessions); err != nil {
-		return fmt.Errorf("checking clickhouse sessions for terminal event backfill: %w", err)
+		return false, fmt.Errorf("checking clickhouse sessions for terminal event backfill: %w", err)
 	}
 	if hasSessions == 0 {
-		return writeMetadata(ctx, conn, map[string]string{marker: "1"})
+		if err := writeMetadata(ctx, conn, map[string]string{marker: "1"}); err != nil {
+			return false, err
+		}
+		return false, nil
 	}
-	return nil
+	return true, nil
 }
 
 func ensureUsageSessionSnapshotsBase(ctx context.Context, conn *sql.DB) (serveBaseResult, error) {
@@ -175,35 +171,7 @@ func ensureUsageSessionSnapshotsBase(ctx context.Context, conn *sql.DB) (serveBa
 	if err != nil {
 		return result, err
 	}
-	var columns []string
-	for _, column := range spec.columns {
-		columns = append(columns, column.ddl())
-	}
-	columns = append(columns,
-		"push_version UInt64",
-		"revision UInt128 DEFAULT toUInt128(push_version) * 2 + 1",
-	)
-	factTypes := []string{"ordinal Int64", "timestamp Nullable(DateTime64(6, 'UTC'))", "model String", "provider_id String", "claude_message_id String", "claude_request_id String", "source_uuid String"}
-	var factValues []string
-	for _, field := range []string{"ordinal", "timestamp", "model", "provider_id", "claude_message_id", "claude_request_id", "source_uuid"} {
-		factValues = append(factValues, "tupleElement(m,'"+field+"')")
-	}
-	for _, column := range usageColumns {
-		typ := column.typ
-		expression := strings.ReplaceAll(column.expression, "token_usage", "tupleElement(m,'token_usage')")
-		if column.name != "usage_present" && column.name != "usage_web" {
-			typ = "UInt32"
-			expression = fmt.Sprintf("least(greatest(%s,0),%d)", expression, db.MaxPlausibleTokens)
-		}
-		factTypes = append(factTypes, column.name+" "+typ)
-		factValues = append(factValues, expression)
-	}
-	columns = append(columns, "usage_facts Array(Tuple("+strings.Join(factTypes, ",")+
-		")) MATERIALIZED arrayMap(m -> tuple("+strings.Join(factValues, ",")+"),usage_messages)",
-		chSnapshotPreparesUsageColumn)
-	_, err = conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS "+spec.name+" ("+
-		strings.Join(columns, ",")+") ENGINE=ReplacingMergeTree(revision) ORDER BY id")
-	if err != nil {
+	if _, err := conn.ExecContext(ctx, usageSessionSnapshotsCreateSQL(spec)); err != nil {
 		return result, fmt.Errorf("creating complete usage snapshots: %w", err)
 	}
 	existing, err := readColumns(ctx, conn)
@@ -236,11 +204,18 @@ func ensureUsageSessionSnapshotsBase(ctx context.Context, conn *sql.DB) (serveBa
 }
 
 // RunServeMaintenanceOn executes deferred ClickHouse schema maintenance
-// (repartitioning, LowCardinality conversions, skipping indexes, pending
-// usage/terminal backfills, snapshot column materialization and table
+// (repartitioning, pending usage/terminal backfills, LowCardinality
+// conversions, skipping indexes, snapshot column materialization and table
 // rebuilds, prepared-usage refresh/projections, rollup checks, and dialogue
 // deduplication) asynchronously after clickhouse serve is ready.
 func RunServeMaintenanceOn(ctx context.Context, conn *sql.DB, base serveBaseResult) error {
+	return runServeMaintenanceOnWithHooks(ctx, conn, base, nil, nil)
+}
+
+func runServeMaintenanceOnWithHooks(
+	ctx context.Context, conn *sql.DB, base serveBaseResult,
+	onUsageReady, onTerminalReady func(),
+) error {
 	start := time.Now()
 	log.Print("clickhouse serve: background schema maintenance started")
 	if err := repartitionCacheTables(ctx, conn); err != nil {
@@ -249,6 +224,38 @@ func RunServeMaintenanceOn(ctx context.Context, conn *sql.DB, base serveBaseResu
 	existing, err := readColumns(ctx, conn)
 	if err != nil {
 		return err
+	}
+	// repartitionCacheTables drops cache tables whose partition key changed;
+	// recreate them immediately so queries and subsequent DDL find them.
+	recreated := false
+	for _, t := range mirrorTables {
+		if _, ok := existing[t.name]; ok {
+			continue
+		}
+		if _, err := conn.ExecContext(ctx, t.createSQL()); err != nil {
+			return fmt.Errorf("recreating clickhouse table %s: %w", t.name, err)
+		}
+		recreated = true
+	}
+	if recreated {
+		existing, err = readColumns(ctx, conn)
+		if err != nil {
+			return err
+		}
+	}
+	// Run derived-table backfills before slow LowCardinality/skipping-index
+	// mutations so usage and Activity views unblock promptly.
+	if err := ensureUsageMessages(ctx, conn, existing["usage_messages"]); err != nil {
+		return err
+	}
+	if onUsageReady != nil {
+		onUsageReady()
+	}
+	if err := ensureTerminalEventSnapshots(ctx, conn); err != nil {
+		return err
+	}
+	if onTerminalReady != nil {
+		onTerminalReady()
 	}
 	existingIndexes, err := readSkipIndexes(ctx, conn)
 	if err != nil {
@@ -270,12 +277,6 @@ func RunServeMaintenanceOn(ctx context.Context, conn *sql.DB, base serveBaseResu
 				return err
 			}
 		}
-	}
-	if err := ensureUsageMessages(ctx, conn, existing["usage_messages"]); err != nil {
-		return err
-	}
-	if err := ensureTerminalEventSnapshots(ctx, conn); err != nil {
-		return err
 	}
 	for _, i := range retiredSkipIndexes {
 		if _, has := existingIndexes[i.table][i.name]; !has {

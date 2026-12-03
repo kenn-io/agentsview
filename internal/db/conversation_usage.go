@@ -25,16 +25,31 @@ func conversationUsageKeyExpr(alias string) string {
 	}, "||char(31)||")
 }
 
-// A live projection row whose fingerprint was never recorded only takes one;
-// that happens when the projection row is written before its message row in
-// the same transaction, which already publishes a conversation revision.
+// A live projection row whose fingerprint was never recorded only takes one
+// when it was created after the usage_key migration. Pre-upgrade rows waiting
+// on deferred usage_key backfill (revision <= cutoff stored in
+// archive_metadata.conversation_usage_key_backfill_pending) publish a usage
+// revision so change-stream consumers do not miss updates before maintenance
+// completes.
 const conversationUsageMarkSQL = `
  INSERT INTO archive_metadata(key,value) SELECT 'conversation_usage_revision','1'
   WHERE EXISTS(SELECT 1 FROM conversation_messages WHERE session_id={{session}} AND ordinal={{ordinal}} AND removed=0
-   AND usage_key IS NOT NULL AND usage_key IS NOT ({{key}}))
+   AND (
+     (usage_key IS NOT NULL AND usage_key IS NOT ({{key}}))
+     OR (usage_key IS NULL AND EXISTS(
+       SELECT 1 FROM archive_metadata
+       WHERE key='conversation_usage_key_backfill_pending'
+         AND conversation_messages.revision <= CAST(value AS INTEGER)
+     ))
+   ))
  ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1;
- UPDATE conversation_messages SET usage_revision=CASE WHEN usage_key IS NULL THEN usage_revision
-   ELSE (SELECT CAST(value AS INTEGER) FROM archive_metadata WHERE key='conversation_usage_revision') END,
+ UPDATE conversation_messages SET usage_revision=CASE
+    WHEN usage_key IS NULL AND NOT EXISTS(
+      SELECT 1 FROM archive_metadata
+      WHERE key='conversation_usage_key_backfill_pending'
+        AND conversation_messages.revision <= CAST(value AS INTEGER)
+    ) THEN usage_revision
+    ELSE (SELECT CAST(value AS INTEGER) FROM archive_metadata WHERE key='conversation_usage_revision') END,
   usage_key=({{key}})
   WHERE session_id={{session}} AND ordinal={{ordinal}} AND removed=0 AND usage_key IS NOT ({{key}});`
 
@@ -111,8 +126,17 @@ func ensureConversationUsageSchema(ctx context.Context, tx *sql.Tx, deferBackfil
 	}
 	if !present {
 		if deferBackfills {
-			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO archive_metadata(key, value) VALUES (?, '1')`, conversationUsageKeyBackfillPendingKey); err != nil {
+			var cutoff int64
+			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(revision), 0) FROM conversation_messages`).Scan(&cutoff); err != nil {
 				return err
+			}
+			if cutoff > 0 {
+				if _, err := tx.ExecContext(ctx,
+					`INSERT OR IGNORE INTO archive_metadata(key, value) VALUES (?, ?)`,
+					conversationUsageKeyBackfillPendingKey, strconv.FormatInt(cutoff, 10),
+				); err != nil {
+					return err
+				}
 			}
 		} else if _, err := tx.ExecContext(ctx, `UPDATE conversation_messages SET usage_key=(SELECT `+conversationUsageKeyExpr("m")+`
 		 FROM messages m WHERE m.session_id=conversation_messages.session_id AND m.ordinal=conversation_messages.ordinal)

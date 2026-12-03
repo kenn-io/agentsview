@@ -4,19 +4,27 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/db"
 )
 
 func TestStoreStartBackgroundDoesNotBlockCaller(t *testing.T) {
 	store := NewStoreFromDB(nil, nil)
-	store.scheduleServeMaintenance(serveBaseResult{materializePreparesUsage: true})
+	store.scheduleServeMaintenance(serveBaseResult{
+		materializePreparesUsage: true,
+		usageBackfillPending:     true,
+		terminalBackfillPending:  true,
+	})
 
 	maintStarted := make(chan struct{})
 	maintRelease := make(chan struct{})
@@ -61,7 +69,16 @@ func TestStoreStartBackgroundDoesNotBlockCaller(t *testing.T) {
 		}
 	}
 
-	assert.True(t, store.serveMaintenancePendingState())
+	// Usage and Activity reads must return retryable ErrDataPreparing while backfills are pending.
+	_, err := store.GetDailyUsage(t.Context(), db.UsageFilter{})
+	require.ErrorIs(t, err, db.ErrDataPreparing)
+	_, err = store.GetTopSessionsByCost(t.Context(), db.UsageFilter{}, 10)
+	require.ErrorIs(t, err, db.ErrDataPreparing)
+	_, err = store.GetActivityReport(t.Context(), db.AnalyticsFilter{}, activity.Query{})
+	require.ErrorIs(t, err, db.ErrDataPreparing)
+	_, err = store.BuildActivityReportArtifacts(t.Context(), db.AnalyticsFilter{}, activity.Query{}, nil)
+	require.ErrorIs(t, err, db.ErrDataPreparing)
+
 	store.StartBackground(t.Context())
 
 	// StartBackground must return immediately while background maintenance is still blocked.
@@ -70,7 +87,8 @@ func TestStoreStartBackgroundDoesNotBlockCaller(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "background maintenance did not start asynchronously")
 	}
-	assert.True(t, store.serveMaintenancePendingState(), "maintenance must remain pending until released")
+	_, err = store.GetDailyUsage(t.Context(), db.UsageFilter{})
+	require.ErrorIs(t, err, db.ErrDataPreparing, "usage reads must stay guarded while maintenance is running")
 
 	releaseAll()
 	select {
@@ -79,8 +97,9 @@ func TestStoreStartBackgroundDoesNotBlockCaller(t *testing.T) {
 		require.FailNow(t, "usage warm-up did not start after maintenance")
 	}
 
-	store.waitBackground()
-	assert.False(t, store.serveMaintenancePendingState())
+	store.stopBackground()
+	assert.False(t, store.usageBackfillPending.Load())
+	assert.False(t, store.terminalBackfillPending.Load())
 
 	mu.Lock()
 	gotOrder := append([]string(nil), order...)
@@ -88,7 +107,36 @@ func TestStoreStartBackgroundDoesNotBlockCaller(t *testing.T) {
 	mu.Unlock()
 	assert.Equal(t, []string{"maintenance", "warm"}, gotOrder)
 	assert.True(t, base.materializePreparesUsage)
+}
+
+func TestStoreStartBackgroundRetriesTransientMaintenanceFailure(t *testing.T) {
+	store := NewStoreFromDB(nil, nil)
+	store.backgroundMaintenanceRetryBase = 5 * time.Millisecond
+	store.scheduleServeMaintenance(serveBaseResult{usageBackfillPending: true})
+
+	var attempts atomic.Int32
+	done := make(chan struct{})
+	store.backgroundMaintenanceFn = func(_ context.Context, _ *sql.DB, _ serveBaseResult) error {
+		if attempts.Add(1) == 1 {
+			return errors.New("temporary clickhouse hiccup")
+		}
+		return nil
+	}
+	store.backgroundWarmFn = func(context.Context) error {
+		close(done)
+		return nil
+	}
+
+	store.StartBackground(t.Context())
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "background maintenance did not retry and succeed")
+	}
 	store.stopBackground()
+
+	assert.Equal(t, int32(2), attempts.Load())
+	assert.False(t, store.usageBackfillPending.Load())
 }
 
 type chSchemaProbeDriver struct{}
@@ -106,12 +154,10 @@ type chSchemaProbeRows struct {
 type chSchemaProbeState struct {
 	mu          sync.Mutex
 	execs       []string
-	queries     []string
 	columns     map[string]map[string]string
 	metadata    map[string]string
 	hasMessages bool
 	hasSessions bool
-	views       map[string]string
 	skipIndexes map[string]map[string]string
 }
 
@@ -131,9 +177,6 @@ func newCHSchemaProbeDB(t *testing.T, state *chSchemaProbeState) *sql.DB {
 	}
 	if state.metadata == nil {
 		state.metadata = map[string]string{}
-	}
-	if state.views == nil {
-		state.views = map[string]string{}
 	}
 	if state.skipIndexes == nil {
 		state.skipIndexes = map[string]map[string]string{}
@@ -200,9 +243,6 @@ func (c *chSchemaProbeConn) ExecContext(_ context.Context, query string, _ []dri
 
 func (c *chSchemaProbeConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
 	lower := strings.ToLower(query)
-	c.state.mu.Lock()
-	c.state.queries = append(c.state.queries, query)
-	c.state.mu.Unlock()
 	switch {
 	case strings.Contains(lower, "from system.columns"):
 		var vals [][]driver.Value
@@ -315,6 +355,8 @@ func TestEnsureServeBaseSchemaOnSkipsHeavyMutationsAndMarksMaterialize(t *testin
 
 	assert.True(t, base.materializePreparesUsage)
 	assert.True(t, base.materializeRecordedCosts)
+	assert.True(t, base.usageBackfillPending)
+	assert.True(t, base.terminalBackfillPending)
 
 	state.mu.Lock()
 	joined := strings.ToLower(strings.Join(state.execs, "\n"))
@@ -344,25 +386,32 @@ func TestCheckSchemaCompatAllowsDeferredBackfillsForWritableServe(t *testing.T) 
 	require.NoError(t, checkSchemaCompatOptions(t.Context(), conn, true))
 }
 
-func TestRunServeMaintenanceOnRunsDeferredBackfillsAndMaterializesColumns(t *testing.T) {
+func TestRunServeMaintenanceOnRunsDeferredBackfillsAndRecreatesDroppedTables(t *testing.T) {
+	cols := fullMirrorColumns()
+	// Simulate repartitionCacheTables having dropped usage_price_contexts before readColumns.
+	delete(cols, "usage_price_contexts")
 	state := &chSchemaProbeState{
-		columns:     fullMirrorColumns(),
+		columns:     cols,
 		metadata:    map[string]string{"dialogue_dedupe_v1": "1"},
 		hasMessages: true,
 		hasSessions: true,
 	}
 	conn := newCHSchemaProbeDB(t, state)
 
-	err := RunServeMaintenanceOn(t.Context(), conn, serveBaseResult{
+	var usageReady, terminalReady bool
+	err := runServeMaintenanceOnWithHooks(t.Context(), conn, serveBaseResult{
 		materializePreparesUsage: true,
 		materializeRecordedCosts: true,
-	})
+	}, func() { usageReady = true }, func() { terminalReady = true })
 	require.NoError(t, err)
+	assert.True(t, usageReady)
+	assert.True(t, terminalReady)
 
 	state.mu.Lock()
 	joined := strings.ToLower(strings.Join(state.execs, "\n"))
 	state.mu.Unlock()
 
+	assert.Contains(t, joined, "create table if not exists usage_price_contexts", "RunServeMaintenanceOn must recreate cache tables dropped by repartitionCacheTables")
 	assert.Contains(t, joined, "insert into usage_messages", "RunServeMaintenanceOn must finish missing usage_messages backfill")
 	assert.Contains(t, joined, "insert into terminal_event_snapshots", "RunServeMaintenanceOn must finish missing terminal_event_snapshots backfill")
 	assert.Contains(t, joined, "materialize column "+strings.ToLower(chSnapshotPreparesUsage))

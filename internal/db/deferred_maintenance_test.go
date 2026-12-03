@@ -1,10 +1,9 @@
 package db
 
 import (
-	"context"
 	"database/sql"
+	"fmt"
 	"path/filepath"
-	"sync"
 	"testing"
 	"testing/synctest"
 
@@ -175,6 +174,12 @@ func TestDaemonOpenDefersMaintenanceAndDrains(t *testing.T) {
 	assert.True(t, hasToolIdx)
 	assert.True(t, hasRecallFTS)
 
+	var recallFTSMatches int
+	require.NoError(t, daemonDB.getReader().QueryRowContext(ctx,
+		`SELECT count(*) FROM recall_entries_fts WHERE recall_entries_fts MATCH 'Deferred'`,
+	).Scan(&recallFTSMatches))
+	assert.Equal(t, 1, recallFTSMatches, "rebuilt recall_entries_fts must index pre-existing recall entries")
+
 	require.NoError(t, daemonDB.getReader().QueryRowContext(ctx, `SELECT value FROM stats WHERE key = ?`, ClassifierHashKey).Scan(&storedHash))
 	assert.Equal(t, ClassifierHash(), storedHash)
 
@@ -204,21 +209,22 @@ func TestWarmOpenDoesNotRebuildInsightsLookupIndex(t *testing.T) {
 
 	d, err := OpenIsolated(ctx, path)
 	require.NoError(t, err)
-	var beforeRoot int
-	require.NoError(t, d.getReader().QueryRowContext(ctx,
-		`SELECT rootpage FROM sqlite_master WHERE type = 'index' AND name = 'idx_insights_lookup'`,
-	).Scan(&beforeRoot))
-	require.Positive(t, beforeRoot)
-	require.NoError(t, d.Close())
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
 
-	d2, err := OpenIsolated(ctx, path)
+	// Verify ensureActiveSessionSourceAndInsightIndexesLocked performs zero DDL
+	// (no schema_version bump) when idx_insights_lookup already matches.
+	var beforeSchemaVersion int
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `PRAGMA schema_version`).Scan(&beforeSchemaVersion))
+
+	d.mu.Lock()
+	err = ensureActiveSessionSourceAndInsightIndexesLocked(ctx, d.getWriter())
+	d.mu.Unlock()
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, d2.Close()) })
-	var afterRoot int
-	require.NoError(t, d2.getReader().QueryRowContext(ctx,
-		`SELECT rootpage FROM sqlite_master WHERE type = 'index' AND name = 'idx_insights_lookup'`,
-	).Scan(&afterRoot))
-	assert.Equal(t, beforeRoot, afterRoot, "warm open must not drop and recreate idx_insights_lookup")
+
+	var afterSchemaVersion int
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `PRAGMA schema_version`).Scan(&afterSchemaVersion))
+	assert.Equal(t, beforeSchemaVersion, afterSchemaVersion,
+		"warm check of idx_insights_lookup must not execute DDL or bump PRAGMA schema_version")
 }
 
 func TestClearImageTextFastNoOpWhenEmpty(t *testing.T) {
@@ -435,7 +441,7 @@ func TestEnsureIndexColumnsTransactionSafeForConcurrentReader(t *testing.T) {
 	}))
 
 	// Replace idx_messages_session_role with an older narrow definition so
-	// ensureIndexColumnsLocked must DROP and recreate it.
+	// ensureIndexColumnsWithHookLocked must DROP and recreate it.
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DROP INDEX IF EXISTS idx_messages_session_role`); err != nil {
 			return err
@@ -444,34 +450,168 @@ func TestEnsureIndexColumnsTransactionSafeForConcurrentReader(t *testing.T) {
 		return err
 	}))
 
-	readCtx, stopReader := context.WithCancel(ctx)
+	// Deterministically query the reader connection immediately after DROP INDEX
+	// and before CREATE INDEX commits: because DROP+CREATE run inside one
+	// transaction, the WAL reader must still see the old index snapshot.
+	hookRan := false
+	var readerCount int
 	var readerErr error
-	var wg sync.WaitGroup
-	readerStarted := make(chan struct{})
-	wg.Go(func() {
-		close(readerStarted)
-		for readCtx.Err() == nil {
-			var count int
-			err := d.getReader().QueryRowContext(ctx,
-				`SELECT count(*) FROM messages INDEXED BY idx_messages_session_role WHERE session_id = 'idx-session'`,
-			).Scan(&count)
-			if err != nil {
-				readerErr = err
-				return
-			}
-		}
-	})
-	<-readerStarted
-
 	d.mu.Lock()
-	err = ensureIndexColumnsLocked(ctx, d.getWriter(), "idx_messages_session_role",
+	err = ensureIndexColumnsWithHookLocked(ctx, d.getWriter(), "idx_messages_session_role",
 		[]string{"session_id", "role", "is_system", "ordinal"},
 		`CREATE INDEX idx_messages_session_role ON messages(session_id, role, is_system, ordinal)`,
+		func() {
+			hookRan = true
+			readerErr = d.getReader().QueryRowContext(ctx,
+				`SELECT count(*) FROM messages INDEXED BY idx_messages_session_role WHERE session_id = 'idx-session'`,
+			).Scan(&readerCount)
+		},
 	)
 	d.mu.Unlock()
 	require.NoError(t, err)
+	require.True(t, hookRan, "test must exercise the DROP+CREATE path")
+	require.NoError(t, readerErr, "concurrent WAL reader must never observe a missing INDEXED BY index between DROP and CREATE")
+	assert.Equal(t, 1, readerCount)
 
-	stopReader()
-	wg.Wait()
-	assert.NoError(t, readerErr, "concurrent WAL reader must never observe a missing INDEXED BY index during widening")
+	// After commit, the index must carry all four widened columns.
+	rows, err := d.getReader().QueryContext(ctx, `PRAGMA index_info('idx_messages_session_role')`)
+	require.NoError(t, err)
+	defer rows.Close()
+	var cols []string
+	for rows.Next() {
+		var seqno, cid int
+		var name string
+		require.NoError(t, rows.Scan(&seqno, &cid, &name))
+		cols = append(cols, name)
+	}
+	require.NoError(t, rows.Err())
+	assert.Equal(t, []string{"session_id", "role", "is_system", "ordinal"}, cols)
+}
+
+func TestDaemonOpenScopesLegacyDevinSourceUUIDsSynchronously(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+
+	d, err := OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{
+		ID:      "devin:legacy-1",
+		Project: "demo",
+		Machine: "local",
+		Agent:   "devin",
+	}))
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "devin:legacy-1", []Message{
+		{SessionID: "devin:legacy-1", Ordinal: 0, Role: "user", Content: "hi", SourceUUID: "raw-uuid-1"},
+	}))
+	// Simulate an archive below data version 111 with an unscoped Devin source_uuid.
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE messages SET source_uuid = 'raw-uuid-1' WHERE session_id = 'devin:legacy-1'`,
+		); err != nil {
+			return err
+		}
+		return writeUserVersion(ctx, tx, 110)
+	}))
+	require.NoError(t, d.Close())
+
+	daemonDB, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, daemonDB.Close()) })
+
+	// Devin source_uuid scoping must have already completed before listen so
+	// pinned-message lookups see the scoped UUID immediately.
+	var sourceUUID string
+	require.NoError(t, daemonDB.getReader().QueryRowContext(ctx,
+		`SELECT source_uuid FROM messages WHERE session_id = 'devin:legacy-1' AND ordinal = 0`,
+	).Scan(&sourceUUID))
+	assert.Equal(t, "legacy-1:raw-uuid-1", sourceUUID)
+}
+
+func TestDeferredConversationUsageKeyBackfillPublishesUpdates(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+
+	d, err := OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{
+		ID:      "conv-1",
+		Project: "demo",
+		Machine: "local",
+		Agent:   "claude",
+	}))
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "conv-1", []Message{
+		{SessionID: "conv-1", Ordinal: 0, Role: "assistant", Content: "legacy"},
+		{SessionID: "conv-1", Ordinal: 1, Role: "assistant", Content: "fresh"},
+	}))
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO conversation_messages(session_id, message_id, ordinal, role, revision, usage_key)
+			 VALUES ('conv-1', 'm0', 0, 'assistant', 10, NULL),
+			        ('conv-1', 'm1', 1, 'assistant', 20, NULL)`,
+		); err != nil {
+			return err
+		}
+		// Clear usage_key populated by the AFTER INSERT trigger to simulate
+		// rows whose fingerprint has not yet been recorded.
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE conversation_messages SET usage_key = NULL, usage_revision = 0 WHERE session_id = 'conv-1'`,
+		); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO archive_metadata(key, value) VALUES (?, '10')
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+			conversationUsageKeyBackfillPendingKey,
+		)
+		return err
+	}))
+	require.NoError(t, d.Close())
+
+	daemonDB, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, daemonDB.Close()) })
+
+	// Before deferred backfill completes, updating the message for a legacy
+	// pre-cutoff row (revision <= 10) with NULL usage_key must publish a
+	// usage_revision, while updating a post-cutoff row (revision > 10) with
+	// NULL usage_key takes its first key without publishing a usage_revision.
+	require.NoError(t, daemonDB.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx,
+			`UPDATE messages SET token_usage = '{"input_tokens":42}' WHERE session_id = 'conv-1'`,
+		)
+		return err
+	}))
+
+	var legacyRev, freshRev int64
+	require.NoError(t, daemonDB.getReader().QueryRowContext(ctx,
+		`SELECT usage_revision FROM conversation_messages WHERE session_id = 'conv-1' AND message_id = 'm0'`,
+	).Scan(&legacyRev))
+	require.NoError(t, daemonDB.getReader().QueryRowContext(ctx,
+		`SELECT usage_revision FROM conversation_messages WHERE session_id = 'conv-1' AND message_id = 'm1'`,
+	).Scan(&freshRev))
+	assert.Positive(t, legacyRev, "updating a pre-cutoff row with NULL usage_key must publish a usage_revision")
+	assert.Zero(t, freshRev, "updating a post-cutoff row with NULL usage_key must not publish a usage_revision")
+}
+
+func TestVectorUnavailableErrorSurfacesOnSemanticAndHybridSearch(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+
+	startingErr := fmt.Errorf("%w: search by meaning is still starting; try again in a few seconds", ErrSemanticTransient)
+	d.SetVectorUnavailableError(startingErr)
+
+	_, err := d.SearchContent(ctx, ContentSearchFilter{Pattern: "hello", Mode: "semantic"})
+	require.ErrorIs(t, err, ErrSemanticTransient)
+
+	_, err = d.SearchContent(ctx, ContentSearchFilter{Pattern: "hello", Mode: "hybrid"})
+	require.ErrorIs(t, err, ErrSemanticTransient)
+
+	// Internal keyword leg must keep working while vector startup is pending.
+	_, err = d.SearchContent(ctx, ContentSearchFilter{Pattern: "hello", Mode: "hybrid", KeywordOnly: true})
+	require.NoError(t, err)
+
+	// Clearing the error restores the default unconfigured error.
+	d.SetVectorUnavailableError(nil)
+	_, err = d.SearchContent(ctx, ContentSearchFilter{Pattern: "hello", Mode: "semantic"})
+	require.ErrorIs(t, err, ErrSemanticUnavailable)
 }

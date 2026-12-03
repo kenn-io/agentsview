@@ -92,7 +92,9 @@ type daemonIngestion struct {
 	readHoldRelease func()
 	// startWatchersFn overrides startWatchers in tests to synchronize watcher
 	// installation with concurrent startup or foreground syncs.
-	startWatchersFn func(config.Config) *ingestionWatchers
+	startWatchersFn    func(config.Config) *ingestionWatchers
+	catchupOnOpen      bool
+	skipStartupCatchup bool
 }
 
 // ingestionWatchers is one generation of change detection for a fixed
@@ -180,16 +182,30 @@ func (d *daemonIngestion) StartWatchers() {
 			watchers.stop()
 			return
 		}
-		// If startup reconciliation or a foreground sync already opened
-		// dispatch before recursive watch registration finished, files written
-		// during that window were neither reconciled nor watched. Queue a
-		// catch-up pass so they are synced once watches are live.
-		if d.dispatchOpen {
-			watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
+		// Queue a catch-up full sync once watch registration finishes so files
+		// written after a directory was scanned and before its watch attached
+		// are not missed. When startup has not yet opened dispatch, defer the
+		// queue until OpenWatcherDispatch so an incomplete/aborted startup pass
+		// is not overwritten before status is observed.
+		if !d.skipStartupCatchup {
+			if d.dispatchOpen {
+				watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
+			} else {
+				d.catchupOnOpen = true
+			}
 		}
 		d.installWatchersLocked(watchers, false)
 		d.mu.Unlock()
 	})
+}
+
+// SkipDeferredWatcherCatchup prevents the post-registration catch-up batch from
+// overwriting an incomplete or aborted startup sync's status when dispatch opens.
+func (d *daemonIngestion) SkipDeferredWatcherCatchup() {
+	d.mu.Lock()
+	d.skipStartupCatchup = true
+	d.catchupOnOpen = false
+	d.mu.Unlock()
 }
 
 // SyncIntervalOverride returns the override that can shorten the minimum
@@ -210,6 +226,10 @@ func (d *daemonIngestion) OpenWatcherDispatch() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.dispatchOpen = true
+	if d.catchupOnOpen && !d.skipStartupCatchup && d.watchers != nil {
+		d.catchupOnOpen = false
+		d.watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
+	}
 	if !d.paused && d.watchers != nil {
 		d.watchers.openDispatch()
 	}

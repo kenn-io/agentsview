@@ -6,16 +6,20 @@ import (
 	"database/sql"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
-// Existing mirrors must gain stored usage before serving, without changing
-// source rows; later pushes must compute the counters without a client change.
+// Existing mirrors must gain stored usage without changing source rows;
+// writable serve binds immediately, guards usage reads with ErrDataPreparing
+// until background maintenance finishes the fill, and later pushes compute
+// counters through the materialized view without a client change.
 func TestClickHouseStoredUsageUpgrade(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -33,6 +37,17 @@ func TestClickHouseStoredUsageUpgrade(t *testing.T) {
 	require.ErrorContains(t, err, "missing")
 	store, err := (Backend{}).OpenServeStore(ctx, storage.ReplicaTarget{URL: dsn, Schema: database})
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	// Before background maintenance runs, usage reads must return ErrDataPreparing
+	// instead of silently serving partial zeroed totals.
+	_, err = store.GetDailyUsage(ctx, db.UsageFilter{})
+	require.ErrorIs(t, err, db.ErrDataPreparing)
+	chStore, ok := store.(*Store)
+	require.True(t, ok)
+	chStore.StartBackground(ctx)
+	require.Eventually(t, func() bool {
+		return !chStore.usageBackfillPending.Load()
+	}, 30*time.Second, 50*time.Millisecond, "background maintenance must finish usage_messages backfill")
 	require.NoError(t, store.Close())
 	var raw string
 	require.NoError(t, conn.QueryRowContext(ctx,

@@ -7,6 +7,10 @@ import (
 	"fmt"
 	"log"
 	"net/url"
+	"os"
+	"time"
+
+	"go.kenn.io/agentsview/internal/db"
 )
 
 func (s *Store) openActivityReportDisk(t Target) error {
@@ -32,14 +36,23 @@ func (s *Store) scheduleServeMaintenance(base serveBaseResult) {
 	s.bgMu.Lock()
 	s.serveMaintenanceNeeded = true
 	s.serveMaintenanceBase = base
-	s.serveMaintenancePending.Store(true)
+	s.usageBackfillPending.Store(base.usageBackfillPending)
+	s.terminalBackfillPending.Store(base.terminalBackfillPending)
 	s.bgMu.Unlock()
 }
 
-// serveMaintenancePending reports whether deferred ClickHouse schema
-// maintenance queued at startup is still pending or running.
-func (s *Store) serveMaintenancePendingState() bool {
-	return s.serveMaintenancePending.Load()
+func (s *Store) checkUsageBackfillReady() error {
+	if s.usageBackfillPending.Load() {
+		return fmt.Errorf("%w: ClickHouse usage data is still being prepared; retry shortly", db.ErrDataPreparing)
+	}
+	return nil
+}
+
+func (s *Store) checkActivityBackfillsReady() error {
+	if s.usageBackfillPending.Load() || s.terminalBackfillPending.Load() {
+		return fmt.Errorf("%w: ClickHouse Activity data is still being prepared; retry shortly", db.ErrDataPreparing)
+	}
+	return nil
 }
 
 // StartBackground runs deferred ClickHouse schema maintenance, usage state
@@ -55,8 +68,9 @@ func (s *Store) StartBackground(ctx context.Context) {
 	runMaintenance := s.serveMaintenanceNeeded
 	base := s.serveMaintenanceBase
 	maintFn := s.backgroundMaintenanceFn
-	if maintFn == nil {
-		maintFn = RunServeMaintenanceOn
+	retryBase := s.backgroundMaintenanceRetryBase
+	if retryBase <= 0 {
+		retryBase = 5 * time.Second
 	}
 	warmFn := s.backgroundWarmFn
 	if warmFn == nil {
@@ -74,12 +88,56 @@ func (s *Store) StartBackground(ctx context.Context) {
 		defer s.bgWG.Done()
 		defer cancel()
 		if runMaintenance {
-			if err := maintFn(bgCtx, s.conn, base); err != nil && bgCtx.Err() == nil {
-				if !IsPermissionError(err) {
-					log.Printf("clickhouse serve: background schema maintenance failed: %v", err)
-				}
+			noticed := false
+			if base.usageBackfillPending || base.terminalBackfillPending {
+				noticed = true
+				fmt.Fprintln(os.Stderr, "ClickHouse background maintenance started; usage and Activity views will unlock once derived tables finish preparing.")
 			}
-			s.serveMaintenancePending.Store(false)
+			warned := false
+			backoff := retryBase
+			const maxBackoff = 5 * time.Minute
+			for {
+				var err error
+				if maintFn != nil {
+					err = maintFn(bgCtx, s.conn, base)
+					if err == nil {
+						s.usageBackfillPending.Store(false)
+						s.terminalBackfillPending.Store(false)
+					}
+				} else {
+					err = runServeMaintenanceOnWithHooks(
+						bgCtx, s.conn, base,
+						func() { s.usageBackfillPending.Store(false) },
+						func() { s.terminalBackfillPending.Store(false) },
+					)
+				}
+				if err == nil {
+					if noticed || warned {
+						fmt.Fprintln(os.Stderr, "ClickHouse background maintenance completed.")
+					}
+					break
+				}
+				if bgCtx.Err() != nil {
+					return
+				}
+				if IsPermissionError(err) {
+					fmt.Fprintf(os.Stderr, "warning: ClickHouse background maintenance stopped (%v); run `agentsview replica clickhouse push` with a writable role to finish schema maintenance\n", err)
+					break
+				}
+				log.Printf("clickhouse serve: background schema maintenance failed (retrying in %s): %v", backoff, err)
+				if !warned {
+					warned = true
+					fmt.Fprintf(os.Stderr, "warning: ClickHouse background maintenance failed (%v); retrying in background\n", err)
+				}
+				timer := time.NewTimer(backoff)
+				select {
+				case <-bgCtx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+				backoff = min(backoff*2, maxBackoff)
+			}
 		}
 		if bgCtx.Err() != nil {
 			return
@@ -89,11 +147,6 @@ func (s *Store) StartBackground(ctx context.Context) {
 		}
 	}()
 	s.reports.StartSweep(ctx, s.usageDisk.Sweep)
-}
-
-// waitBackground blocks until the background startup goroutine completes.
-func (s *Store) waitBackground() {
-	s.bgWG.Wait()
 }
 
 func (s *Store) stopBackground() {

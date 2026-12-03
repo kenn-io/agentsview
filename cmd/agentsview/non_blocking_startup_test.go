@@ -2,16 +2,20 @@ package main
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
@@ -50,9 +54,11 @@ func TestDeferredLiveVectorServingDoesNotBlockStartup(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, owner.Close()) }()
 
+	// Disabled vector serving must NOT report Busy before startup finishes so
+	// EmbeddingsSettings renders Disabled instead of spinning.
 	status, err := owner.SetupStatus(t.Context())
 	require.NoError(t, err)
-	assert.True(t, status.Busy, "deferred vector serving must report Busy before startup finishes")
+	assert.False(t, status.Busy, "disabled vector serving must not report Busy before startup finishes")
 
 	owner.Start()
 	select {
@@ -61,18 +67,10 @@ func TestDeferredLiveVectorServingDoesNotBlockStartup(t *testing.T) {
 		require.FailNow(t, "deferred vector startup did not begin in background")
 	}
 
-	// Early notifications received during startup must be buffered and cleared once Start completes.
-	owner.Notify(false)
-	owner.Notify(true)
-	owner.mu.Lock()
-	assert.True(t, owner.pendingSyncNotify)
-	assert.True(t, owner.pendingRecallNotify)
-	owner.mu.Unlock()
-
 	// Status remains responsive and non-blocking while background init is blocked.
 	status, err = owner.SetupStatus(t.Context())
 	require.NoError(t, err)
-	assert.True(t, status.Busy)
+	assert.False(t, status.Busy)
 
 	release()
 	owner.waitStartup()
@@ -80,10 +78,70 @@ func TestDeferredLiveVectorServingDoesNotBlockStartup(t *testing.T) {
 	status, err = owner.SetupStatus(t.Context())
 	require.NoError(t, err)
 	assert.False(t, status.Busy)
-	owner.mu.Lock()
-	assert.False(t, owner.pendingSyncNotify)
-	assert.False(t, owner.pendingRecallNotify)
-	owner.mu.Unlock()
+}
+
+func TestDeferredLiveVectorServingReplaysEarlyNotifyToScheduler(t *testing.T) {
+	ctx := t.Context()
+	dataDir := t.TempDir()
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
+		ID:      "embed-replay-1",
+		Project: "demo",
+		Machine: "local",
+		Agent:   "claude",
+	}))
+	require.NoError(t, database.ReplaceSessionMessages(ctx, "embed-replay-1", []db.Message{
+		{SessionID: "embed-replay-1", Ordinal: 0, Role: "user", Content: "early notification must wake the embedding scheduler"},
+	}))
+
+	var embedRequests atomic.Int32
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		embedRequests.Add(1)
+		var req struct {
+			Input []string `json:"input"`
+		}
+		_ = json.UnmarshalRead(r.Body, &req)
+		data := make([]map[string]any, max(len(req.Input), 1))
+		for i := range data {
+			data[i] = map[string]any{"index": i, "embedding": []float32{0.1, 0.2, 0.3}}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.MarshalWrite(w, map[string]any{"data": data})
+	}))
+	t.Cleanup(stub.Close)
+
+	oldDebounce := embedDebounceInterval
+	embedDebounceInterval = 10 * time.Millisecond
+	t.Cleanup(func() { embedDebounceInterval = oldDebounce })
+
+	cfg := vectorTestConfig(dataDir)
+	runAfterSync := true
+	cfg.Vector.Embed.RunAfterSync = &runAfterSync
+	cfg.Vector.Embed.BackstopInterval = "-1s"
+	srvCfg := cfg.Vector.Embeddings.Servers["local"]
+	srvCfg.Endpoint = stub.URL + "/v1"
+	cfg.Vector.Embeddings.Servers["local"] = srvCfg
+
+	owner, err := newDeferredLiveVectorServing(ctx, cfg, database, nil, nil)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, owner.Close()) }()
+
+	// Enabled vector serving reports Busy and retryable ErrSemanticTransient until Start finishes.
+	status, err := owner.SetupStatus(ctx)
+	require.NoError(t, err)
+	assert.True(t, status.Busy)
+	_, searchErr := database.SearchContent(ctx, db.ContentSearchFilter{Pattern: "early", Mode: "semantic"})
+	require.ErrorIs(t, searchErr, db.ErrSemanticTransient)
+
+	// Buffer a sync notification before Start runs.
+	owner.Notify(false)
+	owner.Start()
+	owner.waitStartup()
+
+	// The replayed Notify must trigger an embedding HTTP request without waiting on the 24h backstop.
+	require.Eventually(t, func() bool {
+		return embedRequests.Load() > 0
+	}, 10*time.Second, 50*time.Millisecond, "replayed Notify must wake the scheduler and hit the embeddings endpoint")
 }
 
 func TestDeferredLiveVectorServingRejectsInvalidBackstopInterval(t *testing.T) {
@@ -125,7 +183,10 @@ func TestDeferredLiveVectorServingCloseBeforeStartAndStartFailure(t *testing.T) 
 		require.NoError(t, err)
 		defer func() { require.NoError(t, owner.Close()) }()
 
-		assert.Contains(t, owner.UnavailableReason(), "initializing")
+		assert.Contains(t, owner.UnavailableReason(), "still starting")
+		_, err = database.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "hello", Mode: "semantic"})
+		require.ErrorIs(t, err, db.ErrSemanticTransient)
+
 		owner.Start()
 		owner.waitStartup()
 
@@ -133,64 +194,85 @@ func TestDeferredLiveVectorServingCloseBeforeStartAndStartFailure(t *testing.T) 
 		require.NoError(t, err)
 		assert.False(t, status.Busy)
 		assert.NotEmpty(t, status.Error)
-		assert.Contains(t, owner.UnavailableReason(), "initialization failed")
+		assert.Contains(t, owner.UnavailableReason(), "could not start")
+
+		_, err = database.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "hello", Mode: "semantic"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "could not start")
 	})
 }
 
 func TestDeferredWatcherInstallCatchesFilesWrittenAfterStartupSync(t *testing.T) {
-	dir := t.TempDir()
-	geminiDir := filepath.Join(dir, "gemini")
-	cfg := config.Config{
-		DataDir:                dir,
-		DBPath:                 filepath.Join(dir, "sessions.db"),
-		SyncInterval:           10 * time.Millisecond,
-		BackgroundSyncInterval: 10 * time.Millisecond,
-		AgentDirs:              map[parser.AgentType][]string{parser.AgentGemini: {geminiDir}},
+	for _, tc := range []struct {
+		name               string
+		openDispatchBefore bool
+		sessionID          string
+	}{
+		{name: "dispatch opened before watcher install finishes", openDispatchBefore: true, sessionID: "gap-session-open"},
+		{name: "dispatch opened after watcher install finishes", openDispatchBefore: false, sessionID: "gap-session-closed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			geminiDir := filepath.Join(dir, "gemini")
+			cfg := config.Config{
+				DataDir:                dir,
+				DBPath:                 filepath.Join(dir, "sessions.db"),
+				SyncInterval:           10 * time.Millisecond,
+				BackgroundSyncInterval: 10 * time.Millisecond,
+				AgentDirs:              map[parser.AgentType][]string{parser.AgentGemini: {geminiDir}},
+			}
+			database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+			engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{
+				AgentDirs: cfg.AgentDirs,
+			})
+			t.Cleanup(engine.Close)
+
+			ingestion := newDaemonIngestionDeferred(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
+			defer ingestion.Stop()
+
+			watchEntered := make(chan struct{})
+			watchRelease := make(chan struct{})
+			watchInstalled := make(chan struct{})
+			var releaseOnce sync.Once
+			releaseWatch := func() { releaseOnce.Do(func() { close(watchRelease) }) }
+			t.Cleanup(releaseWatch)
+
+			ingestion.startWatchersFn = func(c config.Config) *ingestionWatchers {
+				close(watchEntered)
+				<-watchRelease
+				w := ingestion.startWatchers(c)
+				close(watchInstalled)
+				return w
+			}
+
+			ingestion.StartWatchers()
+			select {
+			case <-watchEntered:
+			case <-time.After(10 * time.Second):
+				require.FailNow(t, "deferred watcher registration did not start")
+			}
+
+			_ = engine.SyncAll(t.Context(), nil)
+			if tc.openDispatchBefore {
+				ingestion.OpenWatcherDispatch()
+			}
+
+			// Write a session file in the gap after startup sync completed and before
+			// recursive watch registration finished.
+			writeReloadGeminiSession(t, geminiDir, tc.sessionID)
+			require.False(t, sessionImported(t, database, "gemini:"+tc.sessionID))
+
+			releaseWatch()
+			<-watchInstalled
+			if !tc.openDispatchBefore {
+				ingestion.OpenWatcherDispatch()
+			}
+
+			require.Eventually(t, func() bool {
+				return sessionImported(t, database, "gemini:"+tc.sessionID)
+			}, 10*time.Second, 50*time.Millisecond, "deferred watcher installation must catch files written after startup sync")
+		})
 	}
-	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
-	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{
-		AgentDirs: cfg.AgentDirs,
-	})
-	t.Cleanup(engine.Close)
-
-	ingestion := newDaemonIngestionDeferred(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
-	defer ingestion.Stop()
-
-	watchEntered := make(chan struct{})
-	watchRelease := make(chan struct{})
-	var releaseOnce sync.Once
-	releaseWatch := func() { releaseOnce.Do(func() { close(watchRelease) }) }
-	t.Cleanup(releaseWatch)
-
-	ingestion.startWatchersFn = func(c config.Config) *ingestionWatchers {
-		close(watchEntered)
-		<-watchRelease
-		return ingestion.startWatchers(c)
-	}
-
-	// Start watcher registration in the background and block it before watches attach.
-	ingestion.StartWatchers()
-	select {
-	case <-watchEntered:
-	case <-time.After(10 * time.Second):
-		require.FailNow(t, "deferred watcher registration did not start")
-	}
-
-	// Simulate startup sync finishing and opening dispatch before watchers finish installing.
-	_ = engine.SyncAll(t.Context(), nil)
-	ingestion.OpenWatcherDispatch()
-
-	// Write a session file in the gap after startup sync completed and before
-	// recursive watch registration finished.
-	writeReloadGeminiSession(t, geminiDir, "gap-session")
-	require.False(t, sessionImported(t, database, "gemini:gap-session"))
-
-	// Release watcher installation: StartWatchers must queue a catch-up pass
-	// so the gap-window session is imported without waiting on a periodic timer.
-	releaseWatch()
-	require.Eventually(t, func() bool {
-		return sessionImported(t, database, "gemini:gap-session")
-	}, 10*time.Second, 50*time.Millisecond, "deferred watcher installation must catch files written after startup sync")
 }
 
 func TestReplicaServeReachesReadinessBeforeStartBackgroundCompletes(t *testing.T) {

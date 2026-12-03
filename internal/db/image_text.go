@@ -151,31 +151,19 @@ func (db *DB) ClearImageText(ctx context.Context) error {
 		return nil
 	}
 	_, err = RetryAcrossHandoff(ctx, db, func() (struct{}, error) {
-		if err := db.lockWriterCtx(ctx); err != nil {
-			return struct{}{}, err
-		}
-		defer db.mu.Unlock()
-		if db.writerClosed.Load() {
-			return struct{}{}, ErrWriterClosed
-		}
-		tx, err := db.getWriter().BeginTx(ctx, nil)
-		if err != nil {
-			return struct{}{}, err
-		}
-		defer func() { _ = tx.Rollback() }()
-		if err = markImageTextSessionsModifiedTx(ctx, tx); err != nil {
-			return struct{}{}, err
-		}
-		if _, err = tx.ExecContext(ctx, `DELETE FROM image_text_occurrences`); err != nil {
-			return struct{}{}, err
-		}
-		if _, err = tx.ExecContext(ctx, `DELETE FROM stats WHERE key=?`, imageTextBackfillKey); err != nil {
-			return struct{}{}, err
-		}
-		if _, err = tx.ExecContext(ctx, `DELETE FROM image_text_cache`); err != nil {
-			return struct{}{}, err
-		}
-		return struct{}{}, tx.Commit()
+		return struct{}{}, db.Update(ctx, func(tx *sql.Tx) error {
+			if err := markImageTextSessionsModifiedTx(ctx, tx); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM image_text_occurrences`); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key=?`, imageTextBackfillKey); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, `DELETE FROM image_text_cache`)
+			return err
+		})
 	})
 	return err
 }

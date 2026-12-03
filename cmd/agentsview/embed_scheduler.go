@@ -70,7 +70,7 @@ func acquireVectorsWriteLockWithRetry(
 
 // embedDebounceInterval is the fixed quiet period the after-sync scheduler
 // waits, after the last sync-completion signal, before running a build.
-const embedDebounceInterval = 30 * time.Second
+var embedDebounceInterval = 30 * time.Second
 
 // embedBuildErrorRetryLimit bounds retries for one scheduled work item. A
 // fresh notification, backstop tick, or daemon restart gets a fresh attempt;
