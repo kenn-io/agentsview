@@ -1701,7 +1701,7 @@ func TestPGUsageAccountRevisionTracksCommittedChanges(t *testing.T) {
 	require.Greater(t, after, before)
 	require.Len(t, rows, 1)
 	assert.Equal(t, int64(200), rows[0].ChargedMicrodollars)
-	_, err = syncer.pg.ExecContext(ctx, `INSERT INTO cursor_usage_conversations(id, occurred_at, model, dedup_key) VALUES(1, '2026-01-01', 'paid-a', 'conversation-one')`)
+	_, err = syncer.pg.ExecContext(ctx, `INSERT INTO cursor_usage_conversations(id, occurred_at, model, dedup_key, fingerprint) VALUES(1, '2026-01-01', 'paid-a', 'two:conversation-one', 'two')`)
 	require.NoError(t, err)
 	ids := map[int64]bool{}
 	_, conversationRevision, err := source.StreamUsageAccounts(ctx, func(account db.UsageSourceAccount) error {
