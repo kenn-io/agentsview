@@ -2873,6 +2873,9 @@ func resyncSwapAbortReason(
 		stats.Failed == 0 &&
 		stats.cwdFilteredSessions > 0 &&
 		stats.filesOK == stats.cwdFilteredFiles+stats.parserExcludedFiles
+	// Each discovered session vanished and was reconciled against the archive.
+	vanishedOnly := stats.Failed == 0 && stats.Deferred == 0 && stats.providerFailures == 0 &&
+		len(stats.vanishedSources) > 0 && stats.TotalSessions == len(stats.vanishedSources)
 	switch {
 	case stats.Aborted:
 		if stats.abortCause != "" {
@@ -2890,7 +2893,8 @@ func resyncSwapAbortReason(
 		!deferredOnly &&
 		!excludedOnly &&
 		!cwdFilteredOnly &&
-		!pushReservedOnly:
+		!pushReservedOnly &&
+		!vanishedOnly:
 		reason := fmt.Sprintf(
 			"the rebuild found %s but saved none (%d could not be read, %d wait for a retry)",
 			countNoun(stats.TotalSessions, "session", "sessions"), stats.Failed, stats.Deferred,
@@ -6002,11 +6006,13 @@ func reconciliationWatchRoot(
 func (e *Engine) markVanishedSourcesMissing(ctx context.Context, paths []db.SessionSourcePath, stats *SyncStats) error {
 	var members []sourceMissingMember
 	for _, source := range paths {
-		found, err := e.completeMultiSessionSourceMissingMembers(ctx, parser.AgentType(source.Agent), source.FilePath, nil, nil)
-		if err != nil {
-			return err
+		for _, agent := range parser.ProviderStoredAgents(parser.AgentType(source.Agent)) {
+			found, err := e.completeMultiSessionSourceMissingMembers(ctx, agent, source.FilePath, nil, nil)
+			if err != nil {
+				return err
+			}
+			members = append(members, found...)
 		}
-		members = append(members, found...)
 	}
 	marked, deferred, err := e.reconcileSourceMissingMembers(ctx, members, nil, nil)
 	stats.Tombstoned += marked
