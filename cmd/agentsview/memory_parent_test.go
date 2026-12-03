@@ -399,7 +399,7 @@ func TestCaptureLaunchParentKeepsEditDuringRetries(t *testing.T) {
 					require.NoError(t, err)
 					assert.Equal(t, "claude:first", link.ParentSessionID)
 				case tc.want == "":
-					assert.ErrorIs(t, err, sql.ErrNoRows)
+					require.ErrorIs(t, err, sql.ErrNoRows)
 				default:
 					require.NoError(t, err)
 					assert.Equal(t, tc.want, link.ParentSessionID)
