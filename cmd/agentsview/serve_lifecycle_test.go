@@ -840,3 +840,31 @@ func TestServeStatusCollectionOff(t *testing.T) {
 		assert.Equal(t, tc.want, strings.Contains(strings.Join(serveStatusLines(rt), "\n"), "  sync:    off"))
 	}
 }
+
+func TestDaemonStatusNewerRuntimeCollectionUnknown(t *testing.T) {
+	for _, noSync := range []bool{false, true} {
+		t.Run(strconv.FormatBool(noSync), func(t *testing.T) {
+			deps, out := daemonCommandTestDeps(t)
+			rec := testWritableRecord(11, "")
+			rec.Metadata[runtimeAPIVersion] = strconv.Itoa(daemonAPIVersion + 1)
+			rec.Metadata[runtimeNoSync] = strconv.FormatBool(noSync)
+			deps.statusRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
+				return []daemon.RuntimeRecord{rec}, nil
+			}
+			require.NoError(t, executeDaemonCommand(t, *deps, out, "status"))
+			assert.Contains(t, out.String(), "incompatible")
+			assert.Contains(t, out.String(), "sync:    unknown")
+			assert.NotContains(t, out.String(), "sync:    off")
+		})
+	}
+}
+
+func TestServeStatusNewerRuntimeCollectionUnknown(t *testing.T) {
+	dir := runtimeTestDir(t)
+	host, port := testPingServer(t)
+	writeRuntimeRecordFixture(t, dir, daemonRuntimeRecord(host, port, withRuntimeAPIVersion(daemonAPIVersion+1), withRuntimeNoSync(true)))
+	out := captureStdout(t, func() { runServeStatus(t.Context(), config.Config{DataDir: dir}) })
+	assert.Contains(t, out, "incompatible")
+	assert.Contains(t, out, "sync:    unknown")
+	assert.NotContains(t, out, "sync:    off")
+}

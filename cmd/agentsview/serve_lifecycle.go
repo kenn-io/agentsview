@@ -285,7 +285,9 @@ func serveStatusLines(rt *DaemonRuntime) []string {
 		uptime := time.Since(rt.Record.StartedAt).Round(time.Second)
 		lines = append(lines, fmt.Sprintf("  uptime:  %s", uptime))
 	}
-	if rt.collectionOff() {
+	if rt.API > daemonAPIVersion {
+		lines = append(lines, "  sync:    unknown")
+	} else if rt.collectionOff() {
 		lines = append(lines, "  sync:    off")
 	}
 	if rt.ReadOnly {
@@ -344,6 +346,9 @@ func serveIncompatibleDaemonStatusLines(
 		"agentsview found an incompatible running writable daemon.",
 		decision,
 	)
+	if rt.API > daemonAPIVersion {
+		lines = append(lines, "  sync:    unknown")
+	}
 	return append(lines,
 		"Run `agentsview daemon restart` to replace it, or "+
 			"`agentsview daemon stop` to stop it first.",
