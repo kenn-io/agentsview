@@ -50,6 +50,7 @@ type storeRuntime struct {
 	frustrationMarkers   db.FrustrationMarkerMemo
 	frustrationFill      frustrationFillState
 	frustrationSaves     frustrationSaveQueue
+	serveMaintenance     serveMaintenanceState
 	frustrationScansOnce sync.Once
 	frustrationScans     *semaphore.Weighted
 

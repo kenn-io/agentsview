@@ -5,9 +5,10 @@ import (
 	"database/sql"
 )
 
-const automationAuditDDL = `
+const automationAuditIndexDDL = `CREATE INDEX IF NOT EXISTS idx_sessions_automation_audit ON sessions(automation_audit_hash, id)`
+
+const automationAuditColumnAndTriggerDDL = `
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS automation_audit_hash TEXT;
-CREATE INDEX IF NOT EXISTS idx_sessions_automation_audit ON sessions(automation_audit_hash, id);
 CREATE OR REPLACE FUNCTION mark_session_automation_audit() RETURNS trigger LANGUAGE plpgsql AS $audit$
 BEGIN
     NEW.automation_audit_hash := NULL;
@@ -23,6 +24,27 @@ FOR EACH ROW WHEN (
         IS DISTINCT FROM ROW(OLD.session_kind, OLD.entrypoint, OLD.first_message, OLD.user_message_count, OLD.is_automated, OLD.transcript_revision, OLD.prompt_evidence_discarded, OLD.updated_at)
 ) EXECUTE FUNCTION mark_session_automation_audit();
 `
+
+const automationAuditDDL = automationAuditColumnAndTriggerDDL + automationAuditIndexDDL + ";\n"
+
+func ensureAutomationAuditColumnPG(ctx context.Context, q interface {
+	hostedQuerier
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+},
+) error {
+	var exists bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM pg_attribute WHERE attrelid = 'sessions'::regclass
+		AND attname = 'automation_audit_hash' AND NOT attisdropped
+	)`).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+	_, err := q.ExecContext(ctx, `ALTER TABLE sessions ADD COLUMN IF NOT EXISTS automation_audit_hash TEXT`)
+	return err
+}
 
 func automationAuditSchemaCurrentPG(ctx context.Context, q hostedQuerier) (bool, error) {
 	var current bool
@@ -44,7 +66,21 @@ func installAutomationAuditSchemaPG(ctx context.Context, tx *sql.Tx) error {
 	if err != nil || current {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, automationAuditDDL)
+	var hasIndex bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS (
+			SELECT 1 FROM pg_indexes
+			WHERE schemaname = current_schema() AND indexname = $1
+		)`,
+		"idx_sessions_automation_audit",
+	).Scan(&hasIndex); err != nil {
+		return err
+	}
+	ddl := automationAuditDDL
+	if hasIndex {
+		ddl = automationAuditColumnAndTriggerDDL
+	}
+	_, err = tx.ExecContext(ctx, ddl)
 	return err
 }
 

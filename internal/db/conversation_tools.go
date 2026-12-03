@@ -183,9 +183,12 @@ func conversationToolTriggersSQL() string {
 
 // ensureConversationToolSchema installs the tool change journal and, on an
 // active archive that predates it, journals the sessions already stored.
-func ensureConversationToolSchema(ctx context.Context, tx *sql.Tx) error {
+func ensureConversationToolSchema(ctx context.Context, tx *sql.Tx, deferBackfills bool) error {
 	if _, err := tx.ExecContext(ctx, conversationToolSchemaSQL); err != nil {
 		return err
+	}
+	if deferBackfills {
+		return nil
 	}
 	active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx})
 	if err != nil || !active {

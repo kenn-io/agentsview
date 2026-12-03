@@ -1581,6 +1581,9 @@ func (s *Store) querySessionUsageRows(
 func (s *Store) GetDailyUsage(
 	ctx context.Context, f db.UsageFilter,
 ) (db.DailyUsageResult, error) {
+	if err := s.checkUsageCountersReady(); err != nil {
+		return db.DailyUsageResult{}, err
+	}
 	slot := db.UsageSlot(f, true)
 	var version string
 	load := s.readDailyUsage
@@ -2254,6 +2257,9 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 func (s *Store) GetTopSessionsByCost(
 	ctx context.Context, f db.UsageFilter, limit int,
 ) ([]db.TopSessionEntry, error) {
+	if err := s.checkUsageCountersReady(); err != nil {
+		return nil, err
+	}
 	if limit <= 0 {
 		limit = 20
 	}

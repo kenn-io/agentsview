@@ -1429,17 +1429,19 @@ func recoverPreparedCompact(
 		Counts:      manifest.ExpectedCounts,
 	}
 
-	if compactFileExists(databasePath) {
-		isCompacted, err := fileMatchesSHA256(databasePath, manifest.CompactedSHA256)
-		if err != nil {
-			return err
-		}
-		isOriginal, err := fileMatchesSHA256(databasePath, manifest.OriginalSHA256)
-		if err != nil {
-			return err
-		}
-		if isCompacted || isOriginal {
-			return finishCompactRecovery(databasePath, manifestPath, manifest)
+	if info, err := os.Stat(databasePath); err == nil && !info.IsDir() {
+		// Hash at most once, and only when the file size matches one of the
+		// recorded manifests; a size mismatch skips SHA-256 and falls through
+		// to content verification.
+		if info.Size() == manifest.ExpectedCompactedBytes || info.Size() == manifest.OriginalBytes {
+			actualHash, _, err := sha256File(databasePath)
+			if err != nil {
+				return err
+			}
+			if (info.Size() == manifest.ExpectedCompactedBytes && actualHash == manifest.CompactedSHA256) ||
+				(info.Size() == manifest.OriginalBytes && actualHash == manifest.OriginalSHA256) {
+				return finishCompactRecovery(databasePath, manifestPath, manifest)
+			}
 		}
 		// Neither hash matches: a crash after the reopen converted the
 		// installed candidate to WAL mode. Content verification decides;

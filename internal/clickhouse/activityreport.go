@@ -52,6 +52,9 @@ func activityReportRangeBoundsUTC(q activity.Query) (string, string) {
 func (s *Store) GetActivityReport(
 	ctx context.Context, f db.AnalyticsFilter, q activity.Query,
 ) (activity.Report, error) {
+	if err := s.checkActivityBackfillsReady(); err != nil {
+		return activity.Report{}, err
+	}
 	artifacts, err := s.BuildActivityReportArtifacts(ctx, f, q, nil)
 	if err != nil {
 		return activity.Report{}, err
@@ -146,6 +149,9 @@ func (s *Store) BuildActivityReportArtifacts(
 	q activity.Query,
 	onProgress activity.ProgressFunc,
 ) (activity.CandidateArtifacts, error) {
+	if err := s.checkActivityBackfillsReady(); err != nil {
+		return activity.CandidateArtifacts{}, err
+	}
 	activity.ReportProgress(onProgress, activity.Progress{Phase: activity.ProgressLoadingSessions})
 	ctx, err := s.withPartsSnapshot(ctx)
 	if err != nil {

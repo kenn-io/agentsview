@@ -497,12 +497,27 @@ const writerClosedRetryAfterSeconds = "5"
 // maintenance pass is a transient 503 with Retry-After so clients retry once the
 // barrier lifts. It returns nil for any other error. Read endpoints never
 // produce ErrWriterClosed, so folding it in here is safe for every call site.
+func dataPreparingError() error {
+	headers := http.Header{}
+	headers.Add("Retry-After", writerClosedRetryAfterSeconds)
+	return huma.ErrorWithHeaders(&apiResponseError{
+		Status:  http.StatusServiceUnavailable,
+		Message: "Data is still being prepared. Retry shortly.",
+	}, headers)
+}
+
 func handleHumaReadOnly(err error) error {
+	if err == nil {
+		return nil
+	}
 	if errors.Is(err, db.ErrReadOnly) {
 		return apiError(http.StatusNotImplemented, "not available in remote mode")
 	}
 	if errors.Is(err, db.ErrWriterClosed) {
 		return err
+	}
+	if errors.Is(err, db.ErrDataPreparing) {
+		return dataPreparingError()
 	}
 	return nil
 }
@@ -588,6 +603,9 @@ func serverError(err error) error {
 	if handled := handleHumaContextError(err); handled != nil {
 		return handled
 	}
+	if errors.Is(err, db.ErrDataPreparing) {
+		return dataPreparingError()
+	}
 	if errors.Is(err, db.ErrWriterClosed) {
 		return err
 	}
@@ -606,6 +624,9 @@ func internalError(logPrefix string, err error) error {
 	}
 	if handled := handleHumaContextError(err); handled != nil {
 		return handled
+	}
+	if errors.Is(err, db.ErrDataPreparing) {
+		return dataPreparingError()
 	}
 	if err != nil {
 		log.Printf("%s: %v", logPrefix, err)

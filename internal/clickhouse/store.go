@@ -127,17 +127,37 @@ type Store struct {
 	activityChecks         kept.Memo[string]
 	activityUsageQueries   atomic.Int64
 	activitySessionQueries atomic.Int64
+
+	bgMu                           sync.Mutex
+	bgStarted                      bool
+	bgClosed                       bool
+	bgCancel                       context.CancelFunc
+	bgWG                           sync.WaitGroup
+	serveMaintenanceNeeded         bool
+	serveMaintenanceBase           serveBaseResult
+	usageBackfillPending           atomic.Bool
+	terminalBackfillPending        atomic.Bool
+	backgroundMaintenanceRetryBase time.Duration
+	// backgroundWarmFn overrides preparedUsageState in tests so startup
+	// non-blocking behavior can be verified without a live ClickHouse server.
+	backgroundWarmFn func(context.Context) error
+	// backgroundMaintenanceFn overrides RunServeMaintenanceOn in tests.
+	backgroundMaintenanceFn func(context.Context, *sql.DB, serveBaseResult) error
 }
 
 // NewStore connects to the mirror named by t and refuses schemas or data
 // versions this binary cannot serve, or accounts that cannot read Activity
 // report metadata.
 func NewStore(ctx context.Context, t Target) (*Store, error) {
+	return newStoreWithOptions(ctx, t, false)
+}
+
+func newStoreWithOptions(ctx context.Context, t Target, allowDeferredBackfills bool) (*Store, error) {
 	conn, err := Open(ctx, t)
 	if err != nil {
 		return nil, err
 	}
-	if err := CheckSchemaCompat(ctx, conn); err != nil {
+	if err := checkSchemaCompatOptions(ctx, conn, allowDeferredBackfills); err != nil {
 		conn.Close()
 		return nil, err
 	}
