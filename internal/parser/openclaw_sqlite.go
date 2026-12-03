@@ -330,7 +330,7 @@ func openClawSQLiteFindMemberChecked(
 			"stat OpenClaw SQLite database %s: %w", dbPath, err,
 		)
 	}
-	if !regular {
+	if !regular || sourcePathExcluded(ctx, AgentOpenClaw, root, dbPath) {
 		return multiSessionMatch{}, false, nil
 	}
 	found, discoveryMTimeNS, err := openClawSQLiteMemberExistsWithMTime(

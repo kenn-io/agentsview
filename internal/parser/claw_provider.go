@@ -384,8 +384,8 @@ func (s openClawSourceSet) canonicalizeSQLiteChangedSources(
 	}
 	for _, source := range sources {
 		src, ok := s.sqlite.sourceFromRef(source)
-		if !ok || src.MemberID == "" {
-			if !ok {
+		if !ok || src.MemberID == "" || sourcePathExcluded(ctx, AgentOpenClaw, src.Root, src.Container) {
+			if !ok || sourcePathExcluded(ctx, AgentOpenClaw, src.Root, src.Container) {
 				add(source)
 				continue
 			}

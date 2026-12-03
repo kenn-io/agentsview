@@ -467,6 +467,33 @@ func TestOpenClawSQLitePartialDiscoveryReturnsIncomplete(t *testing.T) {
 	assert.Equal(t, "main:partial", got[0].Opaque.(multiSessionSource).MemberID)
 }
 
+func TestOpenClawSQLiteChangedPathSkipsExcludedDatabase(t *testing.T) {
+	root := t.TempDir()
+	dbPath := createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
+		"member": openClawSQLiteFixtureEvents("member"),
+	})
+	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == dbPath })
+	changed, err := provider.SourcesForChangedPath(ctx, ChangedPathRequest{Path: dbPath, EventKind: "write", WatchRoot: root})
+	require.NoError(t, err)
+	require.Len(t, changed, 1)
+	assert.Equal(t, dbPath, changed[0].DisplayPath)
+}
+
+func TestOpenClawSQLiteChangedPathSkipsExcludedLookupRoot(t *testing.T) {
+	excludedRoot, includedRoot := t.TempDir(), t.TempDir()
+	excludedDB := createOpenClawSQLiteFixture(t, excludedRoot, "main", map[string][]string{"member": openClawSQLiteFixtureEvents("excluded")})
+	includedDB := createOpenClawSQLiteFixture(t, includedRoot, "main", map[string][]string{"member": openClawSQLiteFixtureEvents("included")})
+	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{excludedRoot, includedRoot}})
+	require.True(t, ok)
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == excludedDB })
+	changed, err := provider.SourcesForChangedPath(ctx, ChangedPathRequest{Path: includedDB, EventKind: "write", WatchRoot: includedRoot})
+	require.NoError(t, err)
+	require.Len(t, changed, 1)
+	assert.Equal(t, VirtualSourcePath(includedDB, "main:member"), changed[0].DisplayPath)
+}
+
 func TestOpenClawSQLiteChangedContainerEnumerationBoundaries(t *testing.T) {
 	root := t.TempDir()
 	dbPath := createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
