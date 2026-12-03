@@ -14755,10 +14755,37 @@ func TestIncrementalSync_CodexFallbackLogIsProviderAgnostic(t *testing.T) {
 	log.SetOutput(prev)
 
 	logs := logBuf.String()
-	require.Contains(t, logs, "explicit full parse fallback",
+	require.Contains(t, logs, "full parse codex "+path+": subagent event",
 		"appended spawn-end event should force the full-parse fallback")
 	assert.NotContains(t, logs, "Claude",
 		"codex fallback must not be described as appended Claude lines")
+}
+
+func TestIncrementalSync_CodexLateTokenCountFullParseCause(t *testing.T) {
+	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+	uuid := "c1d2e3f4-1234-4abc-9def-0123456789ac"
+	content := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "user", tsEarly),
+		testjsonl.CodexTurnContextJSON("gpt-5.5", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "run command", tsEarlyS1),
+		testjsonl.CodexMsgJSON("assistant", "done", tsEarlyS5),
+		testjsonl.CodexTokenCountJSON(tsEarlyS5, 10, 5, 0),
+	)
+	path := env.writeCodexSession(t, filepath.Join("2026", "07", "14"), "rollout-2026-07-14T12-00-00-"+uuid+".jsonl", content)
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(testjsonl.JoinJSONL(
+		testjsonl.CodexTokenCountJSON("2024-01-01T10:00:06Z", 100_000, 250, 64_000),
+	))
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	var logs lockedLogBuffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	env.engine.SyncPaths([]string{path})
+	assert.Contains(t, logs.String(), "full parse codex "+path+": late token count")
 }
 
 // A plain tool_result (no toolUseResult.agentId) appended after its

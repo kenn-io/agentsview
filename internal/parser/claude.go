@@ -1169,7 +1169,7 @@ func claudeParseSessionFrom(
 	// the empty-entries early return below would silently succeed. Check
 	// first and force a full parse so the display name is persisted.
 	if sawRename {
-		return nil, nil, time.Time{}, 0, ErrClaudeIncrementalNeedsFullParse
+		return nil, nil, time.Time{}, 0, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "renamed")
 	}
 	// An appended ai-title is not an entry either, so the same
 	// empty-entries early return would consume it and silently drop the
@@ -1180,29 +1180,29 @@ func claudeParseSessionFrom(
 	// full parse on every later window.
 	if appendedAITitle != "" && scan.storedSessionName != nil {
 		if *scan.storedSessionName == "" {
-			return nil, nil, time.Time{}, 0, ErrClaudeIncrementalNeedsFullParse
+			return nil, nil, time.Time{}, 0, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "new title")
 		}
 		if *scan.storedSessionName != appendedAITitle &&
 			*scan.storedSessionName == ReadClaudeSubagentMetaDescription(path) {
-			return nil, nil, time.Time{}, 0, ErrClaudeIncrementalNeedsFullParse
+			return nil, nil, time.Time{}, 0, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "new title")
 		}
 	}
 	// Claude Code repeats the custom-title record after later turns, so
 	// escalate only when the appended name differs from the stored one.
 	if appendedCustomTitle != "" && scan.storedSessionName != nil &&
 		*scan.storedSessionName != appendedCustomTitle {
-		return nil, nil, time.Time{}, 0, ErrClaudeIncrementalNeedsFullParse
+		return nil, nil, time.Time{}, 0, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "new title")
 	}
 	if sawSessionIdentityEdit {
-		return nil, nil, time.Time{}, 0, ErrClaudeIncrementalNeedsFullParse
+		return nil, nil, time.Time{}, 0, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "session identity changed")
 	}
 	if sawNewPRLink {
-		return nil, nil, time.Time{}, 0, ErrClaudeIncrementalNeedsFullParse
+		return nil, nil, time.Time{}, 0, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "new PR link")
 	}
 	// A new cost-state total replaces the stored session total, which only
 	// the full parse writes.
 	if sawCostState {
-		return nil, nil, time.Time{}, 0, ErrClaudeIncrementalNeedsFullParse
+		return nil, nil, time.Time{}, 0, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "cost record")
 	}
 	// Queue/progress events can repair subagent linkage on an already-stored
 	// tool call. Carry those mappings through the existing atomic incremental
@@ -1210,12 +1210,12 @@ func claudeParseSessionFrom(
 	// links come first so the database's first-non-empty-wins rule preserves
 	// the same precedence as the full parser.
 	links := claudeSubagentMapLinks(subagentMap)
-	needsFullParse, err := needsClaudeFullParseForWebSearchCounts(ctx, entries)
+	needsWebSearchFullParse, err := needsClaudeFullParseForWebSearchCounts(ctx, entries)
 	if err != nil {
 		return nil, nil, time.Time{}, 0, err
 	}
-	if needsFullParse {
-		return nil, nil, time.Time{}, 0, ErrClaudeIncrementalNeedsFullParse
+	if needsWebSearchFullParse {
+		return nil, nil, time.Time{}, 0, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "web search count")
 	}
 
 	if len(entries) == 0 && len(attachments) == 0 {
@@ -1245,13 +1245,13 @@ func claudeParseSessionFrom(
 	dagBound := scan.storedLinearParse != nil && !*scan.storedLinearParse
 	if linearBound {
 		if appendAddsDAGRoot(entries) {
-			return nil, nil, time.Time{}, 0, ErrDAGDetected
+			return nil, nil, time.Time{}, 0, needsFullParse(ErrDAGDetected, "conversation fork")
 		}
 	} else if (dagBound || scan.lastEntryUUID != "") &&
 		appendMissingEntryUUID(entries) {
-		return nil, nil, time.Time{}, 0, ErrDAGDetected
+		return nil, nil, time.Time{}, 0, needsFullParse(ErrDAGDetected, "conversation fork")
 	} else if hasDAGFork(entries, scan.lastEntryUUID) {
-		return nil, nil, time.Time{}, 0, ErrDAGDetected
+		return nil, nil, time.Time{}, 0, needsFullParse(ErrDAGDetected, "conversation fork")
 	}
 
 	links = append(links, collectClaudeSubagentLinks(entries)...)
@@ -1272,12 +1272,12 @@ func claudeParseSessionFrom(
 	}
 	// Only a full parse records launched runs on the session.
 	if claudeAppendShowsLaunch(msgs) {
-		return nil, nil, time.Time{}, 0, ErrClaudeIncrementalNeedsFullParse
+		return nil, nil, time.Time{}, 0, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "launched run")
 	}
 	if len(attachments) > 0 {
 		for _, a := range attachments {
 			if !a.timestamp.IsZero() && a.timestamp.Before(scan.storedTailTimestamp) {
-				return nil, nil, time.Time{}, 0, ErrClaudeIncrementalNeedsFullParse
+				return nil, nil, time.Time{}, 0, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "late hook record")
 			}
 		}
 		// The engine's cross-sync split detection compares only the
@@ -1291,7 +1291,7 @@ func claudeParseSessionFrom(
 			msgs, attachments, scan.storedTailClaudeMessageID,
 		) {
 			return nil, nil, time.Time{}, 0,
-				ErrClaudeIncrementalNeedsFullParse
+				needsFullParse(ErrClaudeIncrementalNeedsFullParse, "queued command masks split reply")
 		}
 		msgs, err = mergeQueuedCommandsContext(
 			ctx, msgs, attachments, startOrdinal, claudeAttachmentMessage,

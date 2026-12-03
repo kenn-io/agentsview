@@ -1190,6 +1190,7 @@ type IncrementalOutcome struct {
 	HasPeakContextTokens bool
 	TerminationStatus    *TerminationStatus
 	ForceReplace         bool
+	FullParseReason      string
 }
 
 // IncrementalStatus describes how an incremental parse attempt should proceed.
@@ -1207,6 +1208,29 @@ const (
 // replaces stored rows. It is provider-agnostic; parser-internal
 // fallbacks (Claude, Codex) are mapped to it at the provider seam.
 var ErrIncrementalNeedsFullParse = errors.New("incremental parse: appended lines require a replacing full parse")
+
+type fullParseError struct {
+	sentinel error
+	reason   string
+}
+
+func (e *fullParseError) Error() string                  { return e.sentinel.Error() + ": " + e.reason }
+func (e *fullParseError) Unwrap() error                  { return e.sentinel }
+func needsFullParse(sentinel error, reason string) error { return &fullParseError{sentinel, reason} }
+
+// FullParseReason returns the reason attached to an incremental fallback.
+func FullParseReason(err error) string {
+	var fallback *fullParseError
+	if errors.As(err, &fallback) {
+		return fallback.reason
+	}
+	return ""
+}
+
+// IncrementalFullParse attaches a reason to the provider-independent fallback.
+func IncrementalFullParse(reason string) error {
+	return needsFullParse(ErrIncrementalNeedsFullParse, reason)
+}
 
 // ProviderFactories returns one provider factory for every registered agent.
 func ProviderFactories() []ProviderFactory {

@@ -3235,6 +3235,8 @@ func TestParseCodexSessionFrom_LateTokenCountRequiresFullParse(t *testing.T) {
 	_, _, _, err = parseCodexTestSessionFrom(t, path, offset, 2, false)
 	require.Error(t, err)
 	assert.True(t, IsIncrementalFullParseFallback(err))
+	assert.ErrorIs(t, err, errCodexIncrementalNeedsFullParse)
+	assert.Equal(t, "late token count", FullParseReason(err))
 }
 
 func TestParseCodexSessionFrom_FunctionCallOutputUpdatesStoredCall(t *testing.T) {

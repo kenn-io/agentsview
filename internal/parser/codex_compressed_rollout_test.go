@@ -273,6 +273,7 @@ func TestCodexIncrementalParseRefusesCompressedRollout(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, IncrementalNeedsFullParse, status)
 	assert.True(t, outcome.ForceReplace)
+	assert.Equal(t, "compressed transcript", outcome.FullParseReason)
 }
 
 func TestCodexParseTruncatedCompressedRolloutFails(t *testing.T) {
