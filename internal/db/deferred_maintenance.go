@@ -205,11 +205,16 @@ func (db *DB) runDeferredWriterStep(ctx context.Context, fn func(w *writerHandle
 	return err
 }
 
-// RunDeferredAutomationAudit checks sessions changed since the last audit and
-// reclassifies all sessions when the classifier changes.
-func (db *DB) RunDeferredAutomationAudit(ctx context.Context) error {
-	return db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+// RunDeferredStartupRepairs audits sessions and requeues invalid publications
+// on starts that do not need the full archive maintenance pass.
+func (db *DB) RunDeferredStartupRepairs(ctx context.Context) error {
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		return db.backfillIsAutomatedLocked(ctx, w)
+	}); err != nil {
+		return err
+	}
+	return db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+		return requeueInvalidArtifactPublicationsLocked(ctx, w)
 	})
 }
 

@@ -74,7 +74,7 @@ func TestSettledDaemonAuditsChangedSessions(t *testing.T) {
 			daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 			require.NoError(t, err)
 			assert.False(t, daemon.DeferredMaintenancePending())
-			require.NoError(t, daemon.RunDeferredAutomationAudit(ctx))
+			require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
 			var audit int
 			require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT automation_audit FROM sessions WHERE id = 'a'`).Scan(&audit))
 			require.Zero(t, audit)
@@ -96,7 +96,7 @@ func TestSettledDaemonAuditsChangedSessions(t *testing.T) {
 			daemon, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 			require.NoError(t, err)
 			assert.False(t, daemon.DeferredMaintenancePending())
-			require.NoError(t, daemon.RunDeferredAutomationAudit(ctx))
+			require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
 			var automated bool
 			var hash string
 			require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT automation_audit, is_automated FROM sessions WHERE id = 'a'`).Scan(&audit, &automated))
@@ -112,6 +112,54 @@ func TestSettledDaemonAuditsChangedSessions(t *testing.T) {
 			require.NoError(t, daemon.Close())
 		})
 	}
+}
+
+func TestSettledDaemonRequeuesInvalidArtifactPublications(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+	require.NoError(t, d.SetSyncState(ctx, "artifact_origin_id", "origin-a"))
+	_, err = d.getWriter().ExecContext(ctx, `
+		INSERT INTO artifact_publications VALUES
+			('origin-a', 'invalid~id', 'hash', 'fingerprint'),
+			('origin-a', 'valid-id', 'hash', 'fingerprint'),
+			('origin-b', 'remote~id', 'hash', 'fingerprint');
+		INSERT INTO artifact_export_queue(session_id, generation, pending, rejected_generation, last_error)
+		VALUES ('invalid~id', 4, 0, 4, 'rejected'), ('valid-id', 4, 0, NULL, ''), ('remote~id', 4, 0, NULL, '')`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+
+	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	assert.False(t, daemon.DeferredMaintenancePending())
+	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
+	for _, tc := range []struct {
+		id         string
+		generation int
+		pending    bool
+	}{
+		{"invalid~id", 5, true},
+		{"valid-id", 4, false},
+		{"remote~id", 4, false},
+	} {
+		var generation int
+		var pending bool
+		require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT generation, pending FROM artifact_export_queue WHERE session_id = ?`, tc.id).Scan(&generation, &pending))
+		assert.Equal(t, tc.generation, generation, tc.id)
+		assert.Equal(t, tc.pending, pending, tc.id)
+	}
+	var rejected sql.NullInt64
+	var lastError string
+	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT rejected_generation, last_error FROM artifact_export_queue WHERE session_id = 'invalid~id'`).Scan(&rejected, &lastError))
+	assert.False(t, rejected.Valid)
+	assert.Empty(t, lastError)
+	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
+	var generation int
+	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT generation FROM artifact_export_queue WHERE session_id = 'invalid~id'`).Scan(&generation))
+	assert.Equal(t, 5, generation)
+	require.NoError(t, daemon.Close())
 }
 
 func TestInterruptedDeferredMaintenanceRetries(t *testing.T) {
