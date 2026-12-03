@@ -173,7 +173,7 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 			windowEnd = closedThrough
 		}
 		if start.Before(windowEnd) {
-			if pendingCutoff.IsZero() {
+			if windowEnd.After(pendingCutoff) {
 				pendingCutoff = windowEnd
 			}
 			pending := start.UTC().Format(time.RFC3339Nano) + "," + end.UTC().Format(time.RFC3339Nano) + "," + pendingCutoff.UTC().Format(time.RFC3339Nano)
