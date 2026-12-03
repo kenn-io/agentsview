@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -255,7 +256,7 @@ func (e *Engine) tryProviderIncrementalAppend(
 				// Signal the shared helper to fall back to a
 				// full parse that replaces stored messages.
 				return nil, nil, nil, nil, time.Time{}, 0, nil, nil,
-					parser.IncrementalFullParse(outcome.FullParseReason)
+					parser.IncrementalFullParse(cmp.Or(outcome.FullParseReason, "provider declined"))
 			}
 			// A plain full-parse fallback without a replace request.
 			// The Claude provider always sets ForceReplace on its
@@ -358,7 +359,7 @@ func (e *Engine) tryIncrementalJSONL(
 	}
 	inc, ok := e.db.GetSessionForIncremental(ctx, lookupPath, string(agent))
 	if !ok {
-		return processResult{forceReplace: metaTitleChanged}, false
+		return processResult{forceReplace: metaTitleChanged, fullParseReason: "source maps to several sessions"}, false
 	}
 	if inc.FileSize <= 0 {
 		return processResult{forceReplace: metaTitleChanged, fullParseReason: "no stored offset"}, false
@@ -415,7 +416,7 @@ func (e *Engine) tryIncrementalJSONL(
 		}
 	}
 	if currentSize < inc.FileSize {
-		return processResult{forceReplace: true, fullParseReason: fmt.Sprintf("file truncated from %d to %d", inc.FileSize, currentSize)}, false
+		return processResult{forceReplace: true, fullParseReason: "file truncated"}, false
 	}
 	if currentSize == inc.FileSize {
 		if isCodexFormatAgent(agent) {
@@ -423,7 +424,7 @@ func (e *Engine) tryIncrementalJSONL(
 			// reach the fingerprint path. Codex's composite mtime may also
 			// change when session_index.jsonl does. Let the later database
 			// freshness checks decide whether to skip or full-parse.
-			return processResult{fullParseReason: "rewritten in place"}, false
+			return processResult{fullParseReason: "mtime changed, size unchanged"}, false
 		}
 		// Equal times mean an earlier gate declined this row on purpose: an
 		// explicit refresh, or stored metadata that needs repair.
@@ -477,7 +478,8 @@ func (e *Engine) tryIncrementalJSONL(
 			// are silently dropped.
 			return processResult{forceReplace: true, fullParseReason: parser.FullParseReason(err)}, false
 		}
-		return processResult{fullParseReason: err.Error()}, false
+		log.Printf("incremental %s %s: %v (full parse)", agent, file.Path, err)
+		return processResult{fullParseReason: "incremental read error"}, false
 	}
 
 	if isCodexFormatAgent(agent) {

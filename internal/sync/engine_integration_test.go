@@ -14761,6 +14761,53 @@ func TestIncrementalSync_CodexFallbackLogIsProviderAgnostic(t *testing.T) {
 		"codex fallback must not be described as appended Claude lines")
 }
 
+func TestIncrementalSync_ClaudeForkFullParseCause(t *testing.T) {
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	content := testjsonl.NewSessionBuilder().
+		AddClaudeUserWithUUID("2024-01-01T10:00:00Z", "start", "a", "").
+		AddClaudeAssistantWithUUID("2024-01-01T10:00:01Z", "ok", "b", "a").
+		AddClaudeUserWithUUID("2024-01-01T10:00:02Z", "s2", "c", "b").
+		AddClaudeAssistantWithUUID("2024-01-01T10:00:03Z", "ok2", "d", "c").
+		AddClaudeUserWithUUID("2024-01-01T10:00:04Z", "s3", "e", "d").
+		AddClaudeAssistantWithUUID("2024-01-01T10:00:05Z", "ok3", "f", "e").
+		AddClaudeUserWithUUID("2024-01-01T10:00:06Z", "s4", "g", "f").
+		AddClaudeAssistantWithUUID("2024-01-01T10:00:07Z", "ok4", "h", "g").
+		AddClaudeUserWithUUID("2024-01-01T10:00:08Z", "s5", "k", "h").
+		AddClaudeAssistantWithUUID("2024-01-01T10:00:09Z", "ok5", "l", "k").
+		AddClaudeUserWithUUID("2024-01-01T10:01:00Z", "fork", "i", "b").
+		AddClaudeAssistantWithUUID("2024-01-01T10:01:01Z", "fork-ok", "j", "i").String()
+	path := env.writeClaudeSession(t, "proj", "fork-cause.jsonl", content)
+	require.Equal(t, 2, env.engine.SyncAll(t.Context(), nil).Synced)
+	assertSessionMessageCount(t, env.db, "fork-cause", 10)
+	assertSessionMessageCount(t, env.db, "fork-cause-i", 2)
+	appendClaudeSplitLines(t, path, testjsonl.NewSessionBuilder().AddClaudeUserWithUUID("2024-01-01T10:01:02Z", "continue", "m", "j").String())
+	var logs lockedLogBuffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	env.engine.SyncPaths([]string{path})
+	assert.Equal(t, 1, strings.Count(logs.String(), "full parse claude "))
+	assert.Contains(t, logs.String(), "full parse claude "+path+": source maps to several sessions")
+}
+
+func TestIncrementalSync_CodexSameSizeFullParseCause(t *testing.T) {
+	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+	uuid := "c1d2e3f4-1234-4abc-9def-0123456789ae"
+	content := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "user", tsEarly),
+		testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1),
+	)
+	path := env.writeCodexSession(t, filepath.Join("2026", "07", "14"), "rollout-2026-07-14T12-00-00-"+uuid+".jsonl", content)
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(content, "hello", "other", 1)), 0o644))
+	var logs lockedLogBuffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	env.engine.SyncPaths([]string{path})
+	assert.Contains(t, logs.String(), "full parse codex "+path+": mtime changed, size unchanged")
+}
+
 func TestIncrementalSync_CodexUnterminatedRecordFullParseCause(t *testing.T) {
 	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
 	uuid := "c1d2e3f4-1234-4abc-9def-0123456789ad"
