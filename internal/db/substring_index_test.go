@@ -1396,6 +1396,34 @@ func TestToolSubstringUpgradePreparationRetry(t *testing.T) {
 	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "needle", Sources: []string{"tool_result"}, Limit: 10}), 1)
 }
 
+func TestToolSubstringDiscoveryFailureRetries(t *testing.T) {
+	ctx := t.Context()
+	d, err := Open(ctx, filepath.Join(t.TempDir(), "archive.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "running"}})
+	seedToolSubstringRows(t, d, "needle input", "needle result", "needle event")
+	for _, stmt := range dropToolSubstringSQL() {
+		_, err := d.getWriter().ExecContext(ctx, stmt)
+		require.NoError(t, err)
+	}
+	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key='tool_substring_index_ready';
+		CREATE TRIGGER fail_tool_state BEFORE INSERT ON stats WHEN new.key='tool_substring_index_ready' BEGIN SELECT RAISE(FAIL,'injected'); END`)
+	require.NoError(t, err)
+	require.ErrorContains(t, d.QueueToolIndexRepair(ctx), "injected")
+	select {
+	case <-d.SearchRepairQueued():
+	default:
+		require.FailNow(t, "failed discovery did not queue repair")
+	}
+	require.ErrorContains(t, d.RepairMessageFTS(ctx), "injected")
+	_, err = d.getWriter().ExecContext(ctx, "DROP TRIGGER fail_tool_state")
+	require.NoError(t, err)
+	require.NoError(t, d.RepairMessageFTS(ctx))
+	assert.True(t, hasToolSubstringIndex(ctx, d.getReader()))
+	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "needle event", Sources: []string{"tool_result"}, Limit: 10}), 1)
+}
+
 func TestToolSubstringUpgradeUnaffectedSessions(t *testing.T) {
 	ctx := t.Context()
 	d := testDB(t)
@@ -1438,4 +1466,46 @@ func TestToolSubstringUpgradeRepairRetriesAfterInterruptedSync(t *testing.T) {
 	require.NoError(t, d.CompleteScopedUpgrade(ctx))
 	assert.True(t, hasToolSubstringIndex(ctx, d.getReader()))
 	assert.False(t, d.SearchRepairPending())
+}
+
+func TestToolSubstringDeferredUpgradeResumesBatch(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d := testDBAtPath(t, path, "source")
+	seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "running"}})
+	seedToolSubstringRows(t, d, "needle input", "needle result", "needle event")
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if err := writeUserVersion(ctx, tx, 193); err != nil {
+			return err
+		}
+		return advanceDataVersion(ctx, tx, 194)
+	}))
+	require.NoError(t, d.Close())
+	d, err := OpenWithProgress(ctx, path, config.ArchiveContentFull, nil, WithDeferredToolIndex())
+	require.NoError(t, err)
+	select {
+	case <-d.SearchRepairQueued():
+		require.FailNow(t, "repair was queued before scoped completion")
+	default:
+	}
+	require.NoError(t, d.CompleteScopedUpgrade(ctx))
+	select {
+	case <-d.SearchRepairQueued():
+	default:
+		require.FailNow(t, "scoped completion did not queue repair")
+	}
+	done, err := buildToolSubstringBatch(ctx, d.getWriter(), newToolSubstringBuilder())
+	require.NoError(t, err)
+	require.False(t, done)
+	var cursor string
+	require.NoError(t, d.getReader().QueryRow(ctx, "SELECT value FROM stats WHERE key=?", toolSubstringStateKey).Scan(&cursor))
+	require.NoError(t, d.Close())
+	d, err = OpenWithProgress(ctx, path, config.ArchiveContentFull, nil, WithDeferredToolIndex())
+	require.NoError(t, err)
+	defer d.Close()
+	var resumed string
+	require.NoError(t, d.getReader().QueryRow(ctx, "SELECT value FROM stats WHERE key=?", toolSubstringStateKey).Scan(&resumed))
+	assert.Equal(t, cursor, resumed)
+	require.NoError(t, d.RepairMessageFTS(ctx))
+	assert.True(t, hasToolSubstringIndex(ctx, d.getReader()))
 }

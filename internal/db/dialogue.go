@@ -149,10 +149,7 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 				db.searchIndexRepairPending.Store(false)
 			}
 			if db.toolSubstringRepairPending.Load() {
-				if toolBuilder == nil {
-					toolBuilder = newToolSubstringBuilder()
-				}
-				done, err := buildToolSubstringBatch(ctx, w, toolBuilder)
+				done, err := repairToolSubstringBatch(ctx, w, &toolBuilder)
 				if err != nil {
 					return false, err
 				}

@@ -461,7 +461,7 @@ func openWorkerWriteDB(ctx context.Context, cfg config.Config, deferSearchRepair
 		if deferSearchRepair {
 			open = db.OpenDaemonWithProgress
 		}
-		return openDBWithOpener(ctx, cfg, open, progress)
+		return openDBWithOpener(ctx, cfg, open, progress, db.WithDeferredToolIndex())
 	})
 }
 

@@ -1441,3 +1441,104 @@ func TestWorkerSyncRelaysSessionRefreshBeforeCompletion(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, ran)
 }
+
+func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
+	ctx := t.Context()
+	cfg := testConfigWithClaudeFixture(t)
+	seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	require.NoError(t, seed.UpsertSession(ctx, db.Session{ID: "saved", Project: "sample", Machine: "local", Agent: "claude", MessageCount: 1, UserMessageCount: 2}))
+	require.NoError(t, seed.InsertMessages(ctx, []db.Message{{SessionID: "saved", Role: "assistant", Content: "message", SourceUUID: "message"}}))
+	require.NoError(t, seed.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content) SELECT id,session_id,'Read','Read','needle input','needle result' FROM messages WHERE session_id='saved'`)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index) VALUES('saved',0,'','stdout','success','needle event',12,0)`)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20000)
+			INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json)
+			SELECT m.id,m.session_id,'Read','Read',? FROM messages m,n WHERE m.session_id='saved'`, strings.Repeat("padding ", 64))
+		return err
+	}))
+	require.NoError(t, seed.Close())
+	promoteScopedUpgradeForTest(t, cfg.DBPath)
+	database, lock, err := openWriteDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
+		return openDBWithOpener(ctx, cfg, db.OpenDaemonWithProgress, nil)
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { closeWriteDB(database, lock) })
+	engine := sync.NewEngine(ctx, database, workerEngineConfig(cfg))
+	defer engine.Close()
+	restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+		var wire bytes.Buffer
+		err := runSyncWorkerContext(ctx, cfg, request, &wire)
+		result, readErr := readWorkerResult(&wire, nil)
+		require.NoError(t, readErr)
+		return result, err
+	})
+	defer restore()
+	_, err = runWorkerWritePass(ctx, ctx, cfg, engine, database, lock, "startup", nil)
+	require.NoError(t, err)
+	reader, err := sql.Open("sqlite3", cfg.DBPath)
+	require.NoError(t, err)
+	defer reader.Close()
+	var state string
+	require.NoError(t, reader.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state))
+	require.NotEqual(t, "1:ready", state)
+	require.True(t, database.SearchRepairPending())
+	repairCtx, cancelRepair := context.WithCancel(ctx)
+	repairDone := make(chan error, 1)
+	go func() { repairDone <- database.RepairMessageFTS(repairCtx) }()
+	defer func() {
+		cancelRepair()
+		<-repairDone
+	}()
+	require.Eventually(t, func() bool {
+		var state string
+		if err := reader.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state); err != nil {
+			return false
+		}
+		return strings.HasPrefix(state, "1:0:") && state != "1:0:0"
+	}, 30*time.Second, time.Millisecond, "repair must commit a batch")
+	require.NoError(t, writeOneSession(ctx, database))
+	written, err := database.GetSession(ctx, "worker-pass-write")
+	require.NoError(t, err)
+	require.NotNil(t, written)
+	require.True(t, database.SearchRepairPending(), "the session must be readable before repair finishes")
+	require.NoError(t, database.SetSessionDataVersion(ctx, "saved", db.CurrentDataVersion()))
+	select {
+	case err := <-repairDone:
+		repairDone <- err
+		require.NoError(t, err)
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "search repair did not finish")
+	}
+	assert.False(t, database.SearchRepairPending())
+	filters := []db.ContentSearchFilter{
+		{Pattern: "needle input", Sources: []string{"tool_input"}, IncludeOneShot: true, Limit: 10},
+		{Pattern: "needle result", Sources: []string{"tool_result"}, IncludeOneShot: true, Limit: 10},
+		{Pattern: "needle event", Sources: []string{"tool_result"}, IncludeOneShot: true, Limit: 10},
+	}
+	indexed := make([]any, 0, len(filters))
+	for _, filter := range filters {
+		result, err := database.SearchContent(ctx, filter)
+		require.NoError(t, err)
+		require.NotEmpty(t, result.Matches, filter.Pattern)
+		indexed = append(indexed, result)
+	}
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DROP TABLE tool_input_trigram_fts;
+			DROP TABLE tool_result_trigram_fts;
+			DROP TABLE tool_event_trigram_fts;
+			DELETE FROM stats WHERE key='tool_substring_index_ready'`)
+		return err
+	}))
+	require.NoError(t, database.RebuildFTS(ctx))
+	for i, filter := range filters {
+		rebuilt, err := database.SearchContent(ctx, filter)
+		require.NoError(t, err)
+		assert.Equal(t, rebuilt, indexed[i])
+	}
+}
