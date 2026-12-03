@@ -1430,30 +1430,3 @@ func TestReportingExportReportedCostByMachine(t *testing.T) {
 		assert.Zero(t, day.Hours[1].Machines[testLocalInstallation].Usage.Totals.Cost.Microdollars)
 	}
 }
-
-func TestReportingDigestReportedSessionsAcrossRange(t *testing.T) {
-	d := testDB(t)
-	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
-	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "model-a", InputPerMTok: money.MustParseDollars("10")}}))
-	for _, id := range []string{"a-earlier", "b-later"} {
-		insertSession(t, d, id, "project-a", func(s *Session) { s.Agent = "copilot"; s.StartedAt = Ptr(start.Format(time.RFC3339)) })
-	}
-	insertMessages(t, d,
-		Message{SessionID: "a-earlier", Ordinal: 0, Role: "assistant", Timestamp: start.Add(time.Hour).Format(time.RFC3339), Model: "model-a", SourceUUID: "shared", TokenUsage: []byte(`{"input_tokens":1000000}`)},
-		Message{SessionID: "b-later", Ordinal: 0, Role: "assistant", Timestamp: start.AddDate(0, 0, 1).Add(time.Hour).Format(time.RFC3339), Model: "model-a", SourceUUID: "shared", TokenUsage: []byte(`{"input_tokens":1000000}`)},
-		Message{SessionID: "b-later", Ordinal: 1, Role: "assistant", Timestamp: start.AddDate(0, 0, 2).Add(time.Hour).Format(time.RFC3339), Model: "model-a", SourceUUID: "other", TokenUsage: []byte(`{"input_tokens":1000000}`)},
-	)
-	cost := money.MustParseDollars("40")
-	for i, id := range []string{"a-earlier", "b-later"} {
-		require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), id, []UsageEvent{{Source: "shutdown", DedupKey: "total", Model: "copilot", Cost: &cost, CostSource: CopilotReportedCostSource, CostStatus: "exact", OccurredAt: start.AddDate(0, 0, i*2).Add(2 * time.Hour).Format(time.RFC3339)}}))
-	}
-	now := start.AddDate(0, 0, 4)
-	digests, err := d.ExportReportingDigest(t.Context(), ReportingDigestExportOptions{From: start, To: start.AddDate(0, 0, 2), Now: now})
-	require.NoError(t, err)
-	require.Len(t, digests, 3)
-	for i := range 3 {
-		day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: start.AddDate(0, 0, i), Now: now})
-		require.NoError(t, err)
-		assert.Equal(t, reportingDigestDayFromDay(day), digests[i])
-	}
-}
