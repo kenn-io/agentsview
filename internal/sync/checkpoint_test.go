@@ -290,3 +290,29 @@ func TestCodexIncrementalRetentionMatchesCursorAvailability(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexIncrementalRetentionWithWarmCursorAndMissingCheckpoint(t *testing.T) {
+	t.Parallel()
+	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+	initial := strings.Replace(checkpointCodexInitial(), "run command", strings.Repeat("x", 300<<10), 1)
+	path := writeCheckpointCodexSession(t, env, initial)
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "warm", "2024-01-01T10:00:04Z")))
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
+	sessionID := "codex:" + checkpointTestUUID
+	session, err := env.db.GetSessionFull(t.Context(), sessionID)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	require.True(t, session.LastWriteIncremental)
+	require.NoError(t, env.db.DeleteParserCheckpoint(t.Context(), sessionID))
+	sync.SetParseRetentionCapacity(env.engine, 1<<20)
+	syncAppendWhileRetentionIsHeld(t, env.engine, path,
+		testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "after", "2024-01-01T10:00:05Z")), false, false)
+	msgs := fetchMessages(t, env.db, sessionID)
+	require.Len(t, msgs, 4)
+	assert.Equal(t, "after", msgs[3].Content)
+}
