@@ -8872,7 +8872,7 @@ func (e *Engine) collectAndBatchWithOptions(
 		}
 		var r syncJob
 		for {
-			if gate != nil && len(pending) > 0 && len(results) == 0 {
+			if gate != nil && len(pending) > 0 {
 				flushPending()
 			}
 			var pressure <-chan struct{}
