@@ -17,22 +17,10 @@ test("a remote sync failure fits a phone-width status bar", async ({ page }) => 
       },
     }),
   );
-  await page.route("**/api/v1/version", (route) =>
-    route.fulfill({
-      json: {
-        version: "v0.49.1-64-g3a7ba8d04d",
-        commit: "3a7ba8d04d",
-        build_date: "",
-        api_version: 40,
-        data_version: 202,
-        insight_generation_available: false,
-        session_stats_available: false,
-        friction_available: false,
-        friction_build_allowed: false,
-        kata_available: false,
-      },
-    }),
-  );
+  await page.route("**/api/v1/version", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), version: "v0.49.1-64-g3a7ba8d04d" } });
+  });
   await page.goto("/");
 
   const trigger = page.locator(".remote-sync-trigger");
