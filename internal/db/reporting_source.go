@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -204,6 +205,52 @@ func (db *DB) loadReportingExportSource(
 		if err != nil {
 			return source, err
 		}
+		var first, last time.Time
+		for _, candidate := range complete {
+			if !candidate.validTS {
+				continue
+			}
+			day := candidate.ts.UTC().Truncate(24 * time.Hour)
+			if first.IsZero() || day.Before(first) {
+				first = day
+			}
+			if day.After(last) {
+				last = day
+			}
+		}
+		if !first.IsZero() {
+			lower := PaddedUTCBound(first.Format(time.RFC3339), -14)
+			upper := PaddedUTCBound(last.Add(24*time.Hour).Format(time.RFC3339), 14)
+			ids, err := json.Marshal(SortedKeys(reportedIDs))
+			if err != nil {
+				return source, err
+			}
+			peers, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM messages WHERE source_uuid != '' AND source_uuid IN (SELECT source_uuid FROM messages WHERE session_id IN (SELECT value FROM json_each(?)) AND source_uuid != '') UNION SELECT DISTINCT m.session_id FROM messages m WHERE `+usageMessageSourceEligibility+` AND m.claude_message_id != '' AND (m.claude_message_id, m.claude_request_id) IN (SELECT claude_message_id, claude_request_id FROM messages WHERE session_id IN (SELECT value FROM json_each(?)) AND claude_message_id != '')`, string(ids), string(ids))
+			if err != nil {
+				return source, err
+			}
+			peerIDs := make(map[string]bool)
+			for peers.Next() {
+				var id string
+				if err := peers.Scan(&id); err != nil {
+					peers.Close()
+					return source, err
+				}
+				if !reportedIDs[id] {
+					peerIDs[id] = true
+				}
+			}
+			err = peers.Err()
+			peers.Close()
+			if err != nil {
+				return source, err
+			}
+			peerRows, err := db.queryActivityReportUsageCandidatesFrom(ctx, tx, SortedKeys(peerIDs), lower, upper, true)
+			if err != nil {
+				return source, err
+			}
+			complete = append(complete, peerRows...)
+		}
 		usageCandidates = slices.DeleteFunc(usageCandidates, func(row activityReportUsageCandidate) bool {
 			return reportedIDs[row.scan.sessionID]
 		})
@@ -211,13 +258,13 @@ func (db *DB) loadReportingExportSource(
 		if err != nil {
 			return source, err
 		}
-		last := time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
-		// Select across the full session before allocating its reported cost.
-		// The day export selects again with ordinary usage and session metadata.
-		rows, err = finalizeReportingUsage(activity.Query{RangeEnd: last, EffectiveEnd: last}, rows, nil)
+		// Select against competing sessions before allocating the reported total.
+		end := last.Add(24 * time.Hour)
+		rows, err = finalizeReportingUsage(activity.Query{RangeStart: first, RangeEnd: end, EffectiveEnd: end}, rows, nil)
 		if err != nil {
 			return source, err
 		}
+		rows = slices.DeleteFunc(rows, func(row activity.UsageRow) bool { return !reportedIDs[row.SessionID] })
 		rows, err = allocateReportingUsageCosts(rows)
 		if err != nil {
 			return source, err
