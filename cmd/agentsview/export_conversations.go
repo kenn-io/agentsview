@@ -298,7 +298,10 @@ func writeConversationExportError(command *cobra.Command, cause error) error {
 		return fmt.Errorf("%w; run `agentsview export conversations changes --text-mode %s` first to prepare conversation text", cause, mode)
 	case errors.Is(cause, db.ErrConversationReconciliationRequired):
 		code, result.Error = sessionExportCursorResetExitCode, "reconciliation_required"
-		result.Message = "conversation checkpoint requires reconciliation; start a new changes walk"
+		result.Message = "conversation checkpoint belongs to another archive generation or predates pruned deletions; reconcile from a new changes walk"
+		if flag := command.Flags().Lookup("include-locality"); flag != nil && flag.Value.String() == "true" {
+			result.Message = "conversation checkpoint requires reconciliation; start a new changes walk"
+		}
 	case errors.Is(cause, db.ErrConversationSessionNotFound):
 		code, result.Error = conversationSessionNotFoundExitCode, "session_not_found"
 		result.Message = "the archive has no record of this session"

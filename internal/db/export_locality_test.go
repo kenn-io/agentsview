@@ -183,6 +183,24 @@ func TestLocalityConversationCursorBinding(t *testing.T) {
 	}
 }
 
+func TestLocalityConversationOriginChangesDuringWalk(t *testing.T) {
+	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const remote = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
+	d.SetReportingMachine(host)
+	insertExportSession(t, d, Session{ID: "a", Machine: "peer", Agent: "claude"})
+	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "a", Role: "user", Content: "one", SourceUUID: "one"}, {SessionID: "a", Ordinal: 1, Role: "assistant", Content: "two", SourceUUID: "two"}}))
+	page, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Limit: 1})
+	require.NoError(t, err)
+	require.NotEmpty(t, page.NextCursor)
+	require.Equal(t, "unknown", page.Changes[0].Locality)
+	require.NoError(t, d.RecordRemoteMachineOrigin(ctx, "peer", remote))
+	_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Limit: 1, Cursor: page.NextCursor})
+	require.ErrorIs(t, err, ErrConversationReconciliationRequired)
+}
+
 func TestExportLocalityMixedFamilies(t *testing.T) {
 	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"

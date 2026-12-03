@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -214,7 +215,18 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 		if err != nil {
 			return result, err
 		}
-		binding = db.reportingMachine + "|" + identities.local
+		keys := make([]string, 0, len(identities.aliases))
+		for key := range identities.aliases {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		h := sha256.New()
+		_, _ = fmt.Fprintf(h, "%d:%s%d:%s", len(db.reportingMachine), db.reportingMachine, len(identities.local), identities.local)
+		for _, key := range keys {
+			value := identities.aliases[key]
+			_, _ = fmt.Fprintf(h, "%d:%s%d:%s", len(key), key, len(value), value)
+		}
+		binding = hex.EncodeToString(h.Sum(nil))
 	}
 	if position.DatabaseID != "" && position.LocalityBinding != binding && (opts.Locality || kind == "cursor") {
 		return result, ErrConversationReconciliationRequired
