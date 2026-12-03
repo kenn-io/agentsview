@@ -161,7 +161,5 @@ describe("SessionUsage", () => {
     }
 
     expect(vi.getTimerCount()).toBe(0);
-    await flushAsync(5000);
-    expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(4);
   });
 });

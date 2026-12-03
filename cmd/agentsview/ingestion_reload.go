@@ -112,7 +112,9 @@ type ingestionWatchers struct {
 func (w *ingestionWatchers) stop() {
 	// Stop the watcher first so it cannot hand the poller new obligations.
 	w.stopWatcher()
-	w.poller.Stop()
+	if w.poller != nil {
+		w.poller.Stop()
+	}
 }
 
 func newDaemonIngestion(
@@ -160,9 +162,15 @@ func (d *daemonIngestion) StartWatchers() {
 		d.mu.Unlock()
 		return
 	}
+	finish, ok := d.idleTracker.BeginWork()
+	if !ok {
+		d.mu.Unlock()
+		return
+	}
 	d.watchersStarted = true
 	d.mu.Unlock()
 	d.applying.Go(func() {
+		defer finish()
 		d.applyMu.Lock()
 		defer d.applyMu.Unlock()
 		d.mu.Lock()
@@ -584,7 +592,7 @@ func (d *daemonIngestion) FlushChanges(ctx context.Context) (bool, error) {
 	}
 	defer finish()
 	d.mu.Lock()
-	ready, changed := !d.stopped && d.dispatchOpen, d.sourcesChangedAt
+	ready, changed := !d.stopped && d.dispatchOpen && d.watchers != nil, d.sourcesChangedAt
 	d.mu.Unlock()
 	if !ready || !d.fullPassCovers(ctx, changed) {
 		return false, nil

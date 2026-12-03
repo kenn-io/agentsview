@@ -207,7 +207,7 @@ func runEmbeddingsSwitch(
 					"embedding server saved, but search by meaning could not start: %s; fix it, then rerun 'agentsview index embeddings switch' to start the rebuild",
 					status.Setup.Error,
 				))
-				continue
+				break
 			}
 			if waitErr != nil {
 				buildErrors = append(buildErrors, fmt.Errorf("starting %s embeddings: %w", store, waitErr))

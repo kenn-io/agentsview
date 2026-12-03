@@ -804,11 +804,13 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	releaseForegroundServeLaunch()
 	if idleTracker != nil {
 		idleTracker.Touch()
-		go idleTracker.Run(ctx)
 	}
 	vectorServe.Start()
 	if ingestion != nil {
 		ingestion.StartWatchers()
+	}
+	if idleTracker != nil {
+		go idleTracker.Run(ctx)
 	}
 	startDaemonUsageCacheBackfill(ctx, database, idleTracker)
 	repairDone := make(chan struct{})

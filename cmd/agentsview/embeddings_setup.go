@@ -135,9 +135,17 @@ func (v *liveVectorServing) Start() {
 	v.startupStarted = true
 	done := v.startupDone
 	cfg := v.cfg
+	finish, ok := v.idle.BeginWork()
+	if !ok {
+		v.startupPending = false
+		v.mu.Unlock()
+		close(done)
+		return
+	}
 	v.mu.Unlock()
 
 	go func() {
+		defer finish()
 		defer close(done)
 		if v.ctx.Err() != nil {
 			v.mu.Lock()

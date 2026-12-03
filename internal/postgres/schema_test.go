@@ -205,11 +205,6 @@ func (c *schemaProbeConn) QueryContext(
 	case strings.Contains(normalized, "has_schema_privilege"):
 		return &schemaProbeRows{columns: []string{"usable"}, values: [][]driver.Value{{true}}}, nil
 	case strings.Contains(normalized, "insert into insights default values"):
-		for _, queryErr := range c.state.execErrors {
-			if strings.Contains(normalized, strings.ToLower(queryErr.contains)) {
-				return nil, queryErr.err
-			}
-		}
 		return &schemaProbeRows{columns: []string{"id"}, values: [][]driver.Value{{int64(1)}}}, nil
 	case strings.Contains(normalized, "deletion_cause = 'source_missing'"):
 		return &schemaProbeRows{

@@ -296,6 +296,8 @@ func TestPrepareServeStoreReadOnlyGuardsIncompleteUsageCounters(t *testing.T) {
 		pg, state := newSchemaProbeDB(t, map[string][]string{})
 		state.execErrors = []schemaProbeQueryError{
 			{contains: "create schema", err: readOnlyErr},
+		}
+		state.queryErrors = []schemaProbeQueryError{
 			{contains: "insert into insights", err: readOnlyErr},
 		}
 		state.existingIndexes = map[string]bool{
@@ -325,11 +327,36 @@ func TestPrepareServeStoreReadOnlyGuardsIncompleteUsageCounters(t *testing.T) {
 			"read-only pg serve must clear ErrDataPreparing once the writer finishes backfilling usage counters")
 	})
 
+	t.Run("filled read-only mirror without partial index unlocks in background", func(t *testing.T) {
+		ctx := t.Context()
+		pg, state := newSchemaProbeDB(t, map[string][]string{})
+		state.execErrors = []schemaProbeQueryError{
+			{contains: "create schema", err: readOnlyErr},
+		}
+		state.queryErrors = []schemaProbeQueryError{
+			{contains: "insert into insights", err: readOnlyErr},
+		}
+		state.noUnfilledUsageCounters = true
+
+		store := &Store{pg: pg, ownedDB: pg}
+		store.runtimeState().serveMaintenance.retryBase = 10 * time.Millisecond
+		t.Cleanup(store.stopServeMaintenance)
+
+		require.NoError(t, prepareServeStore(ctx, store, "agentsview"))
+		store.StartBackground(ctx)
+		require.Eventually(t, func() bool {
+			return store.checkUsageCountersReady() == nil
+		}, 5*time.Second, 10*time.Millisecond,
+			"read-only pg serve must unlock when all usage counters are filled even if idx_messages_usage_counters_missing is absent")
+	})
+
 	t.Run("prepared read-only mirror serves usage immediately without guard", func(t *testing.T) {
 		ctx := t.Context()
 		pg, state := newSchemaProbeDB(t, map[string][]string{})
 		state.execErrors = []schemaProbeQueryError{
 			{contains: "create schema", err: readOnlyErr},
+		}
+		state.queryErrors = []schemaProbeQueryError{
 			{contains: "insert into insights", err: readOnlyErr},
 		}
 		state.existingIndexes = map[string]bool{
