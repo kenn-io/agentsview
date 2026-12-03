@@ -432,6 +432,34 @@ func TestMemorySessionStartCaptureHasOwnDeadline(t *testing.T) {
 	})
 }
 
+func TestMemorySessionStartKeepsEditDuringRefresh(t *testing.T) {
+	t.Setenv("AGENTSVIEW_DISABLE_AUTO_SYNC", "0")
+	synctest.Test(t, func(t *testing.T) {
+		original := runMemorySessionStart
+		t.Cleanup(func() { runMemorySessionStart = original })
+		database := stubLaunchArchive(t)
+		backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
+		runMemorySessionStart = func(ctx context.Context, _ memorySessionStartRequest) error {
+			time.Sleep(time.Millisecond)
+			_, err := backend.SetSessionParent(ctx, childSessionID, "claude:chosen")
+			require.NoError(t, err)
+			time.Sleep(time.Millisecond)
+			return nil
+		}
+		stubLaunchProcesses(t, fakeProcess{name: "sh"},
+			fakeProcess{name: "claude", env: []string{"CODEX_THREAD_ID=" + codexLauncherID}},
+			fakeProcess{name: "codex"})
+		cmd := newRootCommand()
+		cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs([]string{"memory", "session-start", "--hook"})
+		require.NoError(t, cmd.Execute())
+		link, err := database.GetSessionExternalParent(t.Context(), childSessionID)
+		require.NoError(t, err)
+		assert.Equal(t, "claude:chosen", link.ParentSessionID)
+	})
+}
+
 func TestMemorySessionStartInvalidModeDoesNotCapture(t *testing.T) {
 	database := stubLaunchArchive(t)
 	stubLaunchProcesses(t, fakeProcess{name: "sh"},
