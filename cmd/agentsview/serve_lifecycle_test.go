@@ -858,13 +858,3 @@ func TestDaemonStatusNewerRuntimeCollectionUnknown(t *testing.T) {
 		})
 	}
 }
-
-func TestServeStatusNewerRuntimeCollectionUnknown(t *testing.T) {
-	dir := runtimeTestDir(t)
-	host, port := testPingServer(t)
-	writeRuntimeRecordFixture(t, dir, daemonRuntimeRecord(host, port, withRuntimeAPIVersion(daemonAPIVersion+1), withRuntimeNoSync(true)))
-	out := captureStdout(t, func() { runServeStatus(t.Context(), config.Config{DataDir: dir}) })
-	assert.Contains(t, out, "incompatible")
-	assert.Contains(t, out, "sync:    unknown")
-	assert.NotContains(t, out, "sync:    off")
-}

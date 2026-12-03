@@ -346,9 +346,6 @@ func serveIncompatibleDaemonStatusLines(
 		"agentsview found an incompatible running writable daemon.",
 		decision,
 	)
-	if rt.API > daemonAPIVersion {
-		lines = append(lines, "  sync:    unknown")
-	}
 	return append(lines,
 		"Run `agentsview daemon restart` to replace it, or "+
 			"`agentsview daemon stop` to stop it first.",
