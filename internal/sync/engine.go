@@ -4565,14 +4565,12 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 	incomplete, deferredOnly := errors.AsType[*incompleteReconciliationError](err)
 	if len(stats.vanishedSources) > 0 && (err == nil || (deferredOnly && incomplete.deferOnly)) {
 		// The fresh pass replaces pending work, while earlier writes still count.
-		stats.Deferred, stats.deferredRetryPaths, stats.deferredRetryOverflow = 0, nil, false
-		stats.retryCauses, stats.retryCauseCount = nil, 0
+		stats.Deferred = 0
 		accumulated := new(SyncStats)
 		*accumulated = stats
 		retry, retryMetrics, retryTombstoned, retryEligibility, retryWakePaths, retryErr := e.reconcileWatchRootsStreamedLocked(ctx, plans, fullCoverage, force, onProgress)
 		mergeReconciliationSyncStats(accumulated, retry)
 		stats = *accumulated
-		stats.providerFailures += retry.providerFailures
 		tombstoned += retryTombstoned
 		metrics, eligibility, wakePaths, err = retryMetrics, retryEligibility, append(wakePaths, retryWakePaths...), retryErr
 		if len(retry.vanishedSources) > 0 {
@@ -6011,7 +6009,7 @@ func (e *Engine) markVanishedSourcesMissing(ctx context.Context, paths []db.Sess
 	var members []sourceMissingMember
 	for _, source := range paths {
 		for _, agent := range parser.ProviderStoredAgents(parser.AgentType(source.Agent)) {
-			found, err := e.completeMultiSessionSourceMissingMembers(ctx, agent, source.FilePath, nil, nil)
+			found, err := e.completeMultiSessionSourceMissingMembers(ctx, agent, source.FilePath, []string{}, nil)
 			if err != nil {
 				return err
 			}
