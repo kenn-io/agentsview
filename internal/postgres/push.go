@@ -687,7 +687,7 @@ func (s *Sync) pushWithOptions(
 	}
 	reportPrepare(prepared)
 
-	if err := setAside.prune(ctx, s.local, s.projects, s.excludeProjects); err != nil {
+	if err := s.pruneSetAside(ctx, state, setAside); err != nil {
 		return result, err
 	}
 	if len(priorFingerprints) > 0 {
@@ -740,7 +740,7 @@ func (s *Sync) pushWithOptions(
 		); err != nil {
 			return result, err
 		}
-		if err := s.reconcilePGDeletedSessions(ctx, full, markerID, legacyMarkerMachines, failedSessions); err != nil {
+		if err := s.reconcilePGDeletedSessions(ctx, full, markerID, legacyMarkerMachines, failedSessions, state, setAside); err != nil {
 			return result, err
 		}
 		if err := s.writePushMarker(
@@ -897,7 +897,7 @@ func (s *Sync) pushWithOptions(
 		return result, err
 	}
 	if !full || result.Errors == heldErrors {
-		if err := s.reconcilePGDeletedSessions(ctx, full, markerID, legacyMarkerMachines, failedSessions); err != nil {
+		if err := s.reconcilePGDeletedSessions(ctx, full, markerID, legacyMarkerMachines, failedSessions, state, setAside); err != nil {
 			return result, err
 		}
 	}
@@ -1808,8 +1808,10 @@ func clearPushState(ctx context.Context, local syncStateStore) error {
 }
 
 func clearPushIdentityState(ctx context.Context, local syncStateStore) error {
-	if err := local.SetSyncState(ctx, setAsideStateKey, ""); err != nil {
-		return err
+	for _, key := range []string{setAsideStateKey, setAsideCleanupKey} {
+		if err := local.SetSyncState(ctx, key, ""); err != nil {
+			return err
+		}
 	}
 	return clearPushState(ctx, local)
 }
@@ -2353,50 +2355,34 @@ func purgePGExcludedPushSessions(
 	return deletePGExcludedSessionRows(ctx, pg, purgeIDs)
 }
 
-// reconcilePGDeletedSessions checks every owned row on a full push, and only
-// the rows the local deletion journal names on any other push.
+// reconcilePGDeletedSessions checks every owned row on a full push. Other
+// pushes apply journaled deletions only while set-aside recovery needs them.
 func (s *Sync) reconcilePGDeletedSessions(
 	ctx context.Context, full bool, ownerMarker string, legacyMarkerMachines []string, failed map[string]struct{},
+	state syncStateStore, setAside setAsideSessions,
 ) error {
 	if full {
 		return s.reconcilePGMissingSessions(ctx, ownerMarker, legacyMarkerMachines, failed)
 	}
-	revision, err := s.local.SessionDeletionPublicationRevision(ctx)
-	if err != nil {
-		return err
-	}
-	// Read the whole journal so a failed or deferred removal is retried.
-	tombstones, err := s.local.LoadSessionDeletionDelta(ctx, 0, revision, nil, nil)
-	if err != nil || len(tombstones) == 0 {
-		return err
-	}
-	ids := make([]string, len(tombstones))
-	for i, tombstone := range tombstones {
-		ids[i] = tombstone.SessionID
-	}
-	return s.reconcilePGMissingSessions(ctx, ownerMarker, legacyMarkerMachines, failed, ids...)
+	return s.reconcilePGJournaledDeletions(ctx, state, setAside, ownerMarker, legacyMarkerMachines, failed)
 }
 
 // Reconcile after publishing sessions so Codex page curation transfers finish
 // before deletion cascades. The unfinished full run keeps failed cleanup retryable.
-// Any IDs in only limit the check to those session IDs.
+// Any IDs in only replace the project filters with those session IDs.
 func (s *Sync) reconcilePGMissingSessions(
 	ctx context.Context, ownerMarker string, legacyMarkerMachines []string, failed map[string]struct{}, only ...string,
 ) error {
 	// Empty Codex thread anchors still own remote restore/purge scope.
 	where := "owner_marker = $1 AND NOT (trash_includes_codex_pages AND deleted_at IS NOT NULL)"
 	args := []any{ownerMarker}
-	if len(s.projects) > 0 {
-		args = append(args, s.projects)
-		where += fmt.Sprintf(" AND project = ANY($%d)", len(args))
-	}
-	if len(s.excludeProjects) > 0 {
-		args = append(args, s.excludeProjects)
-		where += fmt.Sprintf(" AND project <> ALL($%d)", len(args))
-	}
 	if len(only) > 0 {
+		// The deletion journal chose these IDs by the project they had when
+		// deleted; the stored project may be older.
 		args = append(args, only)
 		where += fmt.Sprintf(" AND id = ANY($%d)", len(args))
+	} else {
+		where, args = s.scopeOwnedPGSessions(where, args)
 	}
 	rows, err := s.pg.QueryContext(ctx,
 		"SELECT id, agent, COALESCE(file_path, '') FROM sessions WHERE "+where, args...)
@@ -2538,6 +2524,19 @@ func (s *Sync) reconcilePGMissingSessions(
 		return err
 	}
 	return nil
+}
+
+// scopeOwnedPGSessions limits an owned-session query to the push's projects.
+func (s *Sync) scopeOwnedPGSessions(where string, args []any) (string, []any) {
+	if len(s.projects) > 0 {
+		args = append(args, s.projects)
+		where += fmt.Sprintf(" AND project = ANY($%d)", len(args))
+	}
+	if len(s.excludeProjects) > 0 {
+		args = append(args, s.excludeProjects)
+		where += fmt.Sprintf(" AND project <> ALL($%d)", len(args))
+	}
+	return where, args
 }
 
 func (s *Sync) reconcilePGProjectScopeMoves(

@@ -896,10 +896,15 @@ ______________________________________________________________________
 
 - **One-way sync.** Sessions flow from SQLite to PostgreSQL only. Changes in
   PostgreSQL do not propagate back to local machines.
-- **Permanent deletes follow the project filter.** A push removes sessions you
-  deleted with `agentsview session prune` from PostgreSQL only when this archive
-  owns them and they are within its project filter. Soft-deleted sessions
-  (trash) sync normally.
+- **Permanent deletes are removed by full pushes.** A full push removes
+  sessions you deleted with `agentsview session prune` when this archive owns
+  them and they are within its project filter. An ordinary push leaves them in
+  PostgreSQL, except while a session is set aside: those pushes also remove
+  sessions deleted since the last successful cleanup (the first covers every
+  earlier deletion), and retry if it fails. A filtered push applies a deletion
+  only when the session's project at deletion was within the filter, even if
+  PostgreSQL still holds an older project. Soft-deleted sessions (trash) sync
+  normally.
 - **Schema compatibility.** Legacy `pg serve` applies pending schema migrations
   automatically on startup. If the PostgreSQL role lacks DDL permissions, run
   `agentsview replica pg push` from a machine with write access to update the

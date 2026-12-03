@@ -2,11 +2,11 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +17,10 @@ import (
 const (
 	setAsideStateKey = "push_set_aside_sessions_v1"
 	setAsideLimit    = 3
+	// setAsideCleanupKey holds the deletion-journal revision after which this
+	// scope still owes PostgreSQL cleanup. It exists only while set-aside
+	// recovery needs that cleanup.
+	setAsideCleanupKey = "push_set_aside_cleanup_revision_v1"
 )
 
 type setAsideSession struct {
@@ -160,25 +164,102 @@ func (s *Sync) isSessionRefusal(ctx context.Context, err error) (bool, error) {
 		return true, nil
 	}
 	pgErr, ok := errors.AsType[*pgconn.PgError](err)
-	if !ok || pgErr.Code != "23514" ||
-		pgErr.TableName != "sessions" || pgErr.ConstraintName == "" ||
+	if !ok || pgErr.Code != "23514" || pgErr.ConstraintName == "" ||
 		pgErr.ColumnName != "" {
+		return false, nil
+	}
+	// A CHECK is a session refusal when it constrains a sessions column or
+	// a messages.session_id; the catalog says which columns it references.
+	column := ""
+	switch pgErr.TableName {
+	case "sessions":
+	case "messages":
+		column = "session_id"
+	default:
 		return false, nil
 	}
 	var hasColumns bool
 	err = s.pg.QueryRowContext(ctx, `
-		SELECT COALESCE(cardinality(conkey), 0) > 0
-		FROM pg_catalog.pg_constraint
-		WHERE conrelid = 'sessions'::regclass AND conname = $1`,
-		pgErr.ConstraintName,
+		SELECT EXISTS (
+			SELECT 1
+			FROM pg_catalog.pg_constraint c
+			JOIN pg_catalog.pg_attribute a
+			  ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+			WHERE c.conrelid = $1::regclass AND c.contype = 'c'
+			  AND c.conname = $2 AND ($3 = '' OR a.attname = $3))`,
+		pgErr.TableName, pgErr.ConstraintName, column,
 	).Scan(&hasColumns)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
 	if err != nil {
-		return false, fmt.Errorf("checking PostgreSQL session constraint %q: %w", pgErr.ConstraintName, err)
+		return false, fmt.Errorf("checking PostgreSQL %s constraint %q: %w", pgErr.TableName, pgErr.ConstraintName, err)
 	}
 	return hasColumns, nil
+}
+
+func (entries setAsideSessions) holds() bool {
+	for _, entry := range entries {
+		if entry.Failures >= setAsideLimit {
+			return true
+		}
+	}
+	return false
+}
+
+// pruneSetAside drops records for sessions that left this push's scope. Pruning
+// a held record can be the only sign that its session was deleted, so it first
+// saves the cleanup the deletion owes PostgreSQL.
+func (s *Sync) pruneSetAside(ctx context.Context, state syncStateStore, entries setAsideSessions) error {
+	held := entries.holds()
+	if err := entries.prune(ctx, s.local, s.projects, s.excludeProjects); err != nil || !held {
+		return err
+	}
+	pending, err := state.GetSyncState(ctx, setAsideCleanupKey)
+	if err != nil || pending != "" {
+		return err
+	}
+	return state.SetSyncState(ctx, setAsideCleanupKey, "0")
+}
+
+// reconcilePGJournaledDeletions removes sessions deleted since the saved
+// cleanup revision. A failure leaves the revision for the next push, and the
+// state clears once no session is set aside.
+func (s *Sync) reconcilePGJournaledDeletions(
+	ctx context.Context, state syncStateStore, entries setAsideSessions,
+	ownerMarker string, legacyMarkerMachines []string, failed map[string]struct{},
+) error {
+	pending, err := state.GetSyncState(ctx, setAsideCleanupKey)
+	if err != nil || pending == "" {
+		return err
+	}
+	after, err := strconv.ParseInt(pending, 10, 64)
+	if err != nil {
+		return fmt.Errorf("decoding %s: %w", setAsideCleanupKey, err)
+	}
+	through, err := s.local.SessionDeletionPublicationRevision(ctx)
+	if err != nil {
+		return err
+	}
+	// A rebuilt archive restarts its journal below the saved revision.
+	if after > through {
+		after = 0
+	}
+	tombstones, err := s.local.LoadSessionDeletionDelta(ctx, after, through, s.projects, s.excludeProjects)
+	if err != nil {
+		return err
+	}
+	if len(tombstones) > 0 {
+		ids := make([]string, len(tombstones))
+		for i, tombstone := range tombstones {
+			ids[i] = tombstone.SessionID
+		}
+		if err := s.reconcilePGMissingSessions(ctx, ownerMarker, legacyMarkerMachines, failed, ids...); err != nil {
+			return err
+		}
+	}
+	next := ""
+	if entries.holds() {
+		next = strconv.FormatInt(through, 10)
+	}
+	return state.SetSyncState(ctx, setAsideCleanupKey, next)
 }
 
 func (entries setAsideSessions) prune(ctx context.Context, local *db.DB, projects, excludeProjects []string) error {

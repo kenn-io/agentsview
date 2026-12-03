@@ -104,6 +104,101 @@ func TestErroredRequestedFullPushSkipsHeldSessionOnBackfill(t *testing.T) {
 	require.NotEmpty(t, marker)
 }
 
+func TestDeletedHeldSessionCleanupRetriesAfterFailure(t *testing.T) {
+	f := newResumeFixture(t)
+	ctx := t.Context()
+	s := f.sync()
+	_, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	name := "changed"
+	require.NoError(t, f.local.RefreshSessionName(ctx, "mid", &name))
+	installRefusal(t, f.pg, "NEW.id = 'mid' AND NEW.session_name IS DISTINCT FROM OLD.session_name")
+	pushUntilSetAside(t, s, 1)
+	require.NoError(t, f.local.DeleteSession(ctx, "mid"))
+	_, err = f.pg.ExecContext(ctx, `CREATE FUNCTION block_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'blocked'; END $$; CREATE TRIGGER block_delete BEFORE DELETE ON sessions FOR EACH ROW EXECUTE FUNCTION block_delete()`)
+	require.NoError(t, err)
+	_, err = s.Push(ctx, false, nil)
+	require.ErrorContains(t, err, "blocked")
+	require.Contains(t, f.sessionIDs(t), "mid")
+	_, err = f.pg.ExecContext(ctx, `DROP TRIGGER block_delete ON sessions`)
+	require.NoError(t, err)
+	result, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Zero(t, result.Errors)
+	require.NotContains(t, f.sessionIDs(t), "mid")
+	pending, err := f.local.GetSyncState(ctx, setAsideCleanupKey)
+	require.NoError(t, err)
+	require.Empty(t, pending)
+}
+
+func TestOrdinaryPushDoesNotReconcilePermanentDeletionWithoutSetAside(t *testing.T) {
+	f := newResumeFixture(t)
+	s := f.sync()
+	_, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	require.NoError(t, f.local.DeleteSession(t.Context(), "old"))
+
+	result, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	require.Zero(t, result.Errors)
+	require.Contains(t, f.sessionIDs(t), "old")
+}
+
+func TestFilteredDeletionUsesTombstoneProject(t *testing.T) {
+	for _, tc := range []struct {
+		name, filter string
+		wantDeleted  bool
+	}{
+		{name: "move_into_scope", filter: "project-b", wantDeleted: true},
+		{name: "move_out_of_scope", filter: "project-a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newResumeFixture(t)
+			ctx := t.Context()
+			const id = "moved-and-deleted"
+			project := "project-a"
+			require.NoError(t, f.local.UpsertSession(ctx, db.Session{
+				ID: id, Agent: "claude", Project: project, Machine: "machine",
+			}))
+			_, err := f.sync().Push(ctx, false, nil)
+			require.NoError(t, err)
+
+			s := f.sync()
+			s.projects = []string{tc.filter}
+			scope := pushSyncStateScope("", s.projects, nil)
+			s.syncState = newScopedSyncStateStore(handoffSyncState{f.local}, scope, false)
+			s.syncStateTarget = scope
+			_, err = s.Push(ctx, false, nil)
+			require.NoError(t, err)
+
+			if tc.name == "move_into_scope" {
+				project = "project-b"
+				require.NoError(t, f.local.UpsertSession(ctx, db.Session{
+					ID: id, Agent: "claude", Project: project, Machine: "machine",
+				}))
+			}
+			installRefusal(t, f.pg, "NEW.id = 'moved-and-deleted' AND NEW.session_name IS DISTINCT FROM OLD.session_name")
+			name := "changed"
+			require.NoError(t, f.local.RefreshSessionName(ctx, id, &name))
+			pushUntilSetAside(t, s, 1)
+			if tc.name == "move_out_of_scope" {
+				project = "project-b"
+				require.NoError(t, f.local.UpsertSession(ctx, db.Session{
+					ID: id, Agent: "claude", Project: project, Machine: "machine",
+				}))
+			}
+			require.NoError(t, f.local.DeleteSession(ctx, id))
+			_, err = s.Push(ctx, false, nil)
+			require.NoError(t, err)
+			if tc.wantDeleted {
+				require.NotContains(t, f.sessionIDs(t), id)
+			} else {
+				require.Contains(t, f.sessionIDs(t), id)
+			}
+		})
+	}
+}
+
 func TestPGExcludedSessionClearsSetAsideStatus(t *testing.T) {
 	f := newResumeFixture(t)
 	s := f.sync()
@@ -221,6 +316,25 @@ func TestSessionCheckConstraintRefusalSetsAsideSession(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, setAsideLimit, entries["mid"].Failures)
 
+}
+
+func TestMessageConstraintRefusalSetsAsideSession(t *testing.T) {
+	f := newResumeFixture(t)
+	s := f.sync()
+	_, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	_, err = f.pg.ExecContext(t.Context(), `ALTER TABLE messages ADD CONSTRAINT refuse_mid_message CHECK (session_id <> 'mid') NOT VALID`)
+	require.NoError(t, err)
+	require.NoError(t, f.local.ReplaceSessionMessages(t.Context(), "mid", []db.Message{{
+		SessionID: "mid", Ordinal: 0, Role: "user", Content: "changed",
+	}}))
+
+	pushUntilSetAside(t, s, 1)
+	entries, err := readSetAsideSessions(t.Context(), f.local)
+	require.NoError(t, err)
+	require.Equal(t, setAsideLimit, entries["mid"].Failures)
+	require.Contains(t, f.sessionIDs(t), "old")
+	require.Contains(t, f.sessionIDs(t), "new")
 }
 
 func TestPushSetsAsideRefusedCodexPageMigration(t *testing.T) {
