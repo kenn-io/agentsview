@@ -35,9 +35,9 @@ func TestRawProjectionProofLookupsStayBounded(t *testing.T) {
 				name, query, arg, column, returning string
 				write                               bool
 			}{
-				{"source", rawSourceProofDeleteSQL, source, "source_id", " RETURNING session_id", true},
-				{"content", rawSourceProofAttachSQL, identity.SessionID, "session_id", " RETURNING p.session_id", true},
-				{"physical", rawSourceProofDetachSQL, identity.SessionID, "physical_session_id", " RETURNING session_id", true},
+				{"source", rawSourceProofDeleteSQL, source, "source_id", " RETURNING source_id, session_id, content_revision", true},
+				{"content", rawSourceProofAttachSQL, identity.SessionID, "session_id", " RETURNING p.source_id, p.session_id, p.content_revision", true},
+				{"physical", rawSourceProofDetachSQL, identity.SessionID, "physical_session_id", " RETURNING source_id, session_id, content_revision", true},
 				{"group", rawGroupContentsSQL, identity.GroupID, "raw_group_id", "", false},
 			}
 			for _, tc := range cases {
@@ -63,7 +63,7 @@ func TestRawProjectionProofLookupsStayBounded(t *testing.T) {
 					assert.Equal(t, float64(1), rows, "lookup must match the fixture: %v", plan)
 					want := [][]string{{identity.SessionID, identity.ContentRevision}}
 					if tc.write {
-						want = [][]string{{identity.SessionID}}
+						want = [][]string{{source, identity.SessionID, identity.ContentRevision}}
 					}
 					assert.Equal(t, want, rawLookupRows(t, f.runtime, tc.query+tc.returning, tc.arg))
 					var indexed bool
