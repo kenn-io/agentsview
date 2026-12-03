@@ -1609,13 +1609,15 @@ func TestCollectAndBatchBaselinesHealthySourceBesideFailedSource(t *testing.T) {
 
 type manyStreamingProvider struct {
 	parser.ProviderBase
-	sources       []parser.SourceRef
-	parseOutcome  *parser.ParseOutcome
-	parseOutcomes map[string]parser.ParseOutcome
-	discoverCalls atomic.Int32
-	streamCalls   atomic.Int32
-	vanishPath    string
-	vanished      atomic.Bool
+	sources             []parser.SourceRef
+	parseOutcome        *parser.ParseOutcome
+	parseOutcomes       map[string]parser.ParseOutcome
+	discoverCalls       atomic.Int32
+	streamCalls         atomic.Int32
+	vanishPath          string
+	vanished            atomic.Bool
+	secondVanishPath    string
+	recoverDeferredPath string
 }
 
 func (provider *manyStreamingProvider) Discover(
@@ -1670,6 +1672,15 @@ func (provider *manyStreamingProvider) Parse(
 			return parser.ParseOutcome{}, err
 		}
 		return parser.ParseOutcome{}, &os.PathError{Op: "open", Path: req.Source.DisplayPath, Err: os.ErrNotExist}
+	}
+	if req.Source.DisplayPath == provider.secondVanishPath && provider.streamCalls.Load() >= 2 {
+		if err := os.Remove(req.Source.DisplayPath); err != nil {
+			return parser.ParseOutcome{}, err
+		}
+		return parser.ParseOutcome{}, &os.PathError{Op: "open", Path: req.Source.DisplayPath, Err: os.ErrNotExist}
+	}
+	if req.Source.DisplayPath == provider.recoverDeferredPath && provider.streamCalls.Load() >= 2 {
+		return parser.ParseOutcome{SkipReason: parser.SkipUnsupportedSource, ResultSetComplete: true}, nil
 	}
 	if outcome, ok := provider.parseOutcomes[req.Source.DisplayPath]; ok {
 		return outcome, nil
@@ -1889,6 +1900,59 @@ func TestStartupVanishedSourceWithDeferredResultReachesLaterPages(t *testing.T) 
 	later, getErr := database.GetSession(t.Context(), laterID)
 	require.NoError(t, getErr)
 	require.NotNil(t, later, "cursor must advance beyond the deferred page")
+}
+
+func TestStartupVanishedSourceRetryCompletion(t *testing.T) {
+	for _, secondVanish := range []bool{false, true} {
+		t.Run(fmt.Sprintf("second-vanish-%t", secondVanish), func(t *testing.T) {
+			database := openTestDB(t)
+			root := t.TempDir()
+			const agent = parser.AgentCodex
+			sources := make([]parser.SourceRef, reconciliationPageSize+1)
+			for i := range sources {
+				path := filepath.Join(root, fmt.Sprintf("session-%03d.jsonl", i))
+				require.NoError(t, os.WriteFile(path, []byte("session"), 0o600))
+				sources[i] = parser.SourceRef{Provider: agent, Key: path, DisplayPath: path, FingerprintKey: path}
+			}
+			deferredPath := sources[8].Key
+			provider := &manyStreamingProvider{
+				Def:     parser.AgentDef{Type: agent, FileBased: true},
+				Caps:    parser.Capabilities{Source: parser.SourceCapabilities{StreamingDiscovery: parser.CapabilitySupported, WatchSources: parser.CapabilitySupported}},
+				sources: sources, vanishPath: sources[7].Key,
+				parseOutcomes: map[string]parser.ParseOutcome{deferredPath: {
+					Results: []parser.ParseResultOutcome{{Result: parser.ParseResult{Session: parser.ParsedSession{
+						ID: "forked-child", Agent: agent, Project: "project", Machine: "local",
+						ParentSessionID: "codex:missing-parent", File: parser.FileInfo{Path: deferredPath},
+					}}, DataVersion: parser.DataVersionNeedsRetry}}, ResultSetComplete: true,
+				}},
+			}
+			if secondVanish {
+				provider.secondVanishPath = sources[9].Key
+			} else {
+				provider.recoverDeferredPath = deferredPath
+			}
+			engine := NewEngine(t.Context(), database, EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local",
+				ProviderFactories:      []parser.ProviderFactory{manyStreamingFactory{provider}},
+				ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{agent: parser.ProviderMigrationProviderAuthoritative},
+			})
+			t.Cleanup(engine.Close)
+			err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false)
+			if secondVanish {
+				require.Error(t, err)
+				assert.False(t, engine.LastReconciliationResult().Complete)
+				if retry, ok := errors.AsType[interface {
+					error
+					ReconciliationRetryDeferOnly() bool
+				}](err); ok {
+					assert.False(t, retry.ReconciliationRetryDeferOnly())
+				}
+			} else {
+				require.NoError(t, err)
+				assert.True(t, engine.LastReconciliationResult().Complete)
+			}
+		})
+	}
 }
 
 type manyStreamingFactory struct{ provider *manyStreamingProvider }

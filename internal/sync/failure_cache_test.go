@@ -973,16 +973,17 @@ func TestReconcileVanishedSource(t *testing.T) {
 			cfg.ProviderFactories[0] = vanishedSourceFactory{factory, path, "fingerprint"}
 			engine := NewEngine(t.Context(), database, cfg)
 			t.Cleanup(engine.Close)
-			if tc.entry == "startup" {
+			switch tc.entry {
+			case "startup":
 				require.NoError(t, engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false))
-			} else if tc.entry == "watch" {
+			case "watch":
 				stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
 				require.Error(t, err)
 				assert.Equal(t, 1, stats.Failed)
 				_, err = os.Stat(path)
 				require.ErrorIs(t, err, os.ErrNotExist)
 				return
-			} else {
+			default:
 				var stats SyncStats
 				if tc.entry == "resync" {
 					stats = engine.ResyncAll(t.Context(), nil)
