@@ -195,6 +195,7 @@ func readHookInput(ctx context.Context, r io.Reader) ([]byte, error) {
 // with no agent launcher, and only on startup, so a resume or clear cannot
 // restore a link the user removed.
 func captureLaunchParent(ctx context.Context, cmd *cobra.Command) error {
+	started := time.Now()
 	child, childAgent, _, launcher, err := launchAgents(ctx, int32(os.Getppid()))
 	if childAgent == "" || !oneShotRun(ctx, child, childAgent) {
 		return err
@@ -244,18 +245,17 @@ func captureLaunchParent(ctx context.Context, cmd *cobra.Command) error {
 	if launcher == "codex" {
 		parentID = "codex:" + native
 	}
-	return recordLaunchParent(ctx, cmd, childID, parentID)
+	return recordLaunchParent(ctx, cmd, childID, parentID, started)
 }
 
 // recordLaunchParent queues a link when the archive cannot accept it, and
 // stops once a parent edit started after the hook did.
-func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentID string) error {
+func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentID string, started time.Time) error {
 	cfg, cfgErr := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
 	dataDir := ""
 	if cfgErr == nil {
 		dataDir = cfg.DataDir
 	}
-	started := time.Now()
 	ctx = service.WithLauncherStart(ctx, started)
 	delay := launchParentRetryDelay
 	var err error
