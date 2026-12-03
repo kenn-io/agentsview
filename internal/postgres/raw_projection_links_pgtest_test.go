@@ -180,6 +180,8 @@ func TestHostedCrossSourceLinkLookupsStayBounded(t *testing.T) {
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, parent), parent, projectionOutcome("parent")))
 	identity, err := f.sink.Resolve(t.Context(), "codex:child")
 	require.NoError(t, err)
+	parentIdentity, err := f.sink.Resolve(t.Context(), "codex:portable")
+	require.NoError(t, err)
 	for _, size := range []int{smallProofFixtureSize, largeProofFixtureSize} {
 		seedRawUnrelatedProof(t, f, rawSourceID(child), identity.SessionID, size)
 		_, err = f.runtime.ExecContext(t.Context(), `INSERT INTO raw_session_public_aliases(alias_id,group_id) SELECT base_alias,group_id FROM raw_session_groups WHERE group_id LIKE 'filler-group-%' ON CONFLICT DO NOTHING;
@@ -191,8 +193,10 @@ func TestHostedCrossSourceLinkLookupsStayBounded(t *testing.T) {
 			t.Run(fmt.Sprintf("%d/%s", size, mode), func(t *testing.T) {
 				// Include a new database session whose system catalog cache is cold.
 				f.runtime.SetMaxIdleConns(0)
-				plan := rawLookupPlan(t, f.runtime, mode, `SELECT DISTINCT target.session_id `+hostedLinkFromSQL+` AND owner.session_id=$1`, identity.SessionID)
+				query := `SELECT DISTINCT target.session_id ` + hostedLinkFromSQL + ` AND owner.session_id=$1`
+				plan := rawLookupPlan(t, f.runtime, mode, query, identity.SessionID)
 				assert.Equal(t, float64(1), plan["Actual Rows"])
+				assert.Equal(t, [][]string{{parentIdentity.SessionID}}, rawLookupRows(t, f.runtime, query, identity.SessionID))
 				buffers := plan["Shared Hit Blocks"].(float64) + plan["Shared Read Blocks"].(float64)
 				assert.Less(t, buffers, float64(200), "targeted relation touches unrelated pages: %v", plan)
 				indexedAlias := false

@@ -23,22 +23,22 @@ func TestRawProjectionProofLookupsStayBounded(t *testing.T) {
 	f := newProjectionFixture(t)
 	m, receipt := f.accept(t, "device-a", "indexed-a", "")
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, m), m, projectionOutcome("indexed")))
-	identity, err := f.sink.Resolve(t.Context(), "codex:portable")
-	require.NoError(t, err)
 	source := rawSourceID(m)
 	for _, size := range []int{smallProofFixtureSize, largeProofFixtureSize} {
+		identity, err := f.sink.Resolve(t.Context(), "codex:portable")
+		require.NoError(t, err)
 		seedRawUnrelatedProof(t, f, source, identity.SessionID, size)
 		_, err = f.admin.ExecContext(t.Context(), `ANALYZE session_sources; ANALYZE sessions; ANALYZE raw_session_branches`)
 		require.NoError(t, err)
 		for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
 			cases := []struct {
-				name, query, arg, column string
-				write                    bool
+				name, query, arg, column, returning string
+				write                               bool
 			}{
-				{"source", rawSourceProofDeleteSQL, source, "source_id", true},
-				{"content", rawSourceProofAttachSQL, identity.SessionID, "session_id", true},
-				{"physical", rawSourceProofDetachSQL, identity.SessionID, "physical_session_id", true},
-				{"group", rawGroupContentsSQL, identity.GroupID, "raw_group_id", false},
+				{"source", rawSourceProofDeleteSQL, source, "source_id", " RETURNING session_id", true},
+				{"content", rawSourceProofAttachSQL, identity.SessionID, "session_id", " RETURNING p.session_id", true},
+				{"physical", rawSourceProofDetachSQL, identity.SessionID, "physical_session_id", " RETURNING session_id", true},
+				{"group", rawGroupContentsSQL, identity.GroupID, "raw_group_id", "", false},
 			}
 			for _, tc := range cases {
 				t.Run(fmt.Sprintf("%d/%s/%s", size, mode, tc.name), func(t *testing.T) {
@@ -61,6 +61,11 @@ func TestRawProjectionProofLookupsStayBounded(t *testing.T) {
 						require.True(t, ok)
 					}
 					assert.Equal(t, float64(1), rows, "lookup must match the fixture: %v", plan)
+					want := [][]string{{identity.SessionID, identity.ContentRevision}}
+					if tc.write {
+						want = [][]string{{identity.SessionID}}
+					}
+					assert.Equal(t, want, rawLookupRows(t, f.runtime, tc.query+tc.returning, tc.arg))
 					var indexed bool
 					var visit func(map[string]any)
 					visit = func(node map[string]any) {
@@ -102,6 +107,30 @@ func TestRawProjectionProofLookupsStayBounded(t *testing.T) {
 		require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT count(*) FROM session_sources`).Scan(&count))
 		assert.Equal(t, size+1, count)
 	}
+}
+
+func rawLookupRows(t *testing.T, pg *sql.DB, query, arg string) [][]string {
+	t.Helper()
+	tx, err := pg.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(t.Context(), query, arg)
+	require.NoError(t, err)
+	defer rows.Close()
+	columns, err := rows.Columns()
+	require.NoError(t, err)
+	var result [][]string
+	for rows.Next() {
+		values := make([]string, len(columns))
+		dest := make([]any, len(columns))
+		for i := range values {
+			dest[i] = &values[i]
+		}
+		require.NoError(t, rows.Scan(dest...))
+		result = append(result, values)
+	}
+	require.NoError(t, rows.Err())
+	return result
 }
 
 func TestRawLookupPlanPreservesWriteFixture(t *testing.T) {
