@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const largeProofFixtureSize = 8192
+
 func TestRawProjectionProofLookupsStayBounded(t *testing.T) {
 	t.Parallel()
 	f := newProjectionFixture(t)
@@ -21,20 +23,33 @@ func TestRawProjectionProofLookupsStayBounded(t *testing.T) {
 	identity, err := f.sink.Resolve(t.Context(), "codex:portable")
 	require.NoError(t, err)
 	source := rawSourceID(m)
-	for _, size := range []int{32, 8192} {
+	for _, size := range []int{32, largeProofFixtureSize} {
 		seedRawUnrelatedProof(t, f, source, identity.SessionID, size)
 		_, err = f.admin.ExecContext(t.Context(), `ANALYZE session_sources; ANALYZE sessions; ANALYZE raw_session_branches`)
 		require.NoError(t, err)
 		for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
-			cases := []struct{ name, query, arg, column string }{
-				{"source", rawSourceProofDeleteSQL, source, "source_id"},
-				{"content", rawSourceProofAttachSQL, identity.SessionID, "session_id"},
-				{"physical", rawSourceProofDetachSQL, identity.SessionID, "physical_session_id"},
-				{"group", rawGroupContentsSQL, identity.GroupID, "raw_group_id"},
+			cases := []struct {
+				name, query, arg, column string
+				write                    bool
+			}{
+				{"source", rawSourceProofDeleteSQL, source, "source_id", true},
+				{"content", rawSourceProofAttachSQL, identity.SessionID, "session_id", true},
+				{"physical", rawSourceProofDetachSQL, identity.SessionID, "physical_session_id", true},
+				{"group", rawGroupContentsSQL, identity.GroupID, "raw_group_id", false},
 			}
 			for _, tc := range cases {
 				t.Run(fmt.Sprintf("%d/%s/%s", size, mode, tc.name), func(t *testing.T) {
-					plan := rawLookupPlan(t, f.runtime, mode, tc.query, tc.arg, size == 32)
+					plan := rawLookupPlan(t, f.runtime, mode, tc.query, tc.arg)
+					rowsPlan := plan
+					if tc.write {
+						// Writes without RETURNING report matched rows in their input node.
+						children, ok := plan["Plans"].([]any)
+						require.True(t, ok)
+						require.Len(t, children, 1)
+						rowsPlan, ok = children[0].(map[string]any)
+						require.True(t, ok)
+					}
+					assert.Equal(t, float64(1), rowsPlan["Actual Rows"], "lookup must match the fixture: %v", plan)
 					var indexed bool
 					var visit func(map[string]any)
 					visit = func(node map[string]any) {
@@ -50,7 +65,8 @@ func TestRawProjectionProofLookupsStayBounded(t *testing.T) {
 							}
 						}
 					}
-					if size == 8192 {
+					// The small fixture checks results and page bounds with the natural plan.
+					if size == largeProofFixtureSize {
 						visit(plan)
 						assert.True(t, indexed, "missing selective index predicate: %v", plan)
 					}
@@ -82,7 +98,7 @@ func TestRawLookupPlanPreservesWriteFixture(t *testing.T) {
 	f := newProjectionFixture(t)
 	_, err := f.runtime.ExecContext(t.Context(), `INSERT INTO sessions(id,project,machine,agent) VALUES ('lookup-write','synthetic','fixture','codex')`)
 	require.NoError(t, err)
-	plan := rawLookupPlan(t, f.runtime, "force_custom_plan", `DELETE FROM sessions WHERE id=$1 RETURNING id`, "lookup-write", false)
+	plan := rawLookupPlan(t, f.runtime, "force_custom_plan", `DELETE FROM sessions WHERE id=$1 RETURNING id`, "lookup-write")
 	// The measured delete must still find the row after the warm-up delete.
 	assert.Equal(t, float64(1), plan["Actual Rows"])
 	var remaining int
@@ -90,7 +106,7 @@ func TestRawLookupPlanPreservesWriteFixture(t *testing.T) {
 	assert.Equal(t, 1, remaining, "plan measurement must leave the fixture intact")
 }
 
-func rawLookupPlan(t *testing.T, pg *sql.DB, mode, query, arg string, small bool) map[string]any {
+func rawLookupPlan(t *testing.T, pg *sql.DB, mode, query, arg string) map[string]any {
 	t.Helper()
 	conn, err := pg.Conn(t.Context())
 	require.NoError(t, err)
@@ -100,12 +116,6 @@ func rawLookupPlan(t *testing.T, pg *sql.DB, mode, query, arg string, small bool
 	defer tx.Rollback()
 	_, err = tx.ExecContext(t.Context(), `SET LOCAL plan_cache_mode=`+mode)
 	require.NoError(t, err)
-	if small {
-		// The tiny fixture may use a broad tenant index; selectivity is checked
-		// on the large fixture, which chooses its normal plan.
-		_, err = tx.ExecContext(t.Context(), `SET LOCAL enable_seqscan=off`)
-		require.NoError(t, err)
-	}
 	_, err = tx.ExecContext(t.Context(), `PREPARE raw_lookup(text) AS `+query)
 	require.NoError(t, err)
 	explain := `EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) EXECUTE raw_lookup('` + strings.ReplaceAll(arg, "'", "''") + `')`
