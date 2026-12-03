@@ -44,6 +44,36 @@ func TestSourceExcluded(t *testing.T) {
 	}
 }
 
+func TestCheckPathSourceExcludedUsesOwningProvider(t *testing.T) {
+	root := t.TempDir()
+	antigravityRoot := filepath.Join(root, "antigravity")
+	path := filepath.Join(antigravityRoot, "conversations", "4a8f63f6-7626-4416-a874-fc7bd2c3f005.db")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	database := openTestDB(t)
+	config := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}, parser.AgentAntigravity: {antigravityRoot}}, Machine: "local", ExcludeSourcePatterns: []string{filepath.Join("antigravity", "conversations", filepath.Base(path))}}
+	engine := NewEngine(t.Context(), database, config)
+	t.Cleanup(engine.Close)
+	excluded, err := engine.CheckPathSourceExcluded(t.Context(), path)
+	require.NoError(t, err)
+	assert.False(t, excluded)
+	config.ExcludeSourcePatterns = []string{filepath.Join("conversations", filepath.Base(path))}
+	engine = NewEngine(t.Context(), database, config)
+	t.Cleanup(engine.Close)
+	excluded, err = engine.CheckPathSourceExcluded(t.Context(), path)
+	require.NoError(t, err)
+	assert.True(t, excluded)
+	claudeRoot := t.TempDir()
+	claudePath := filepath.Join(claudeRoot, "project", "session.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(claudePath), 0o700))
+	require.NoError(t, os.WriteFile(claudePath, nil, 0o600))
+	claude := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {claudeRoot}}, Machine: "local", ExcludeSourcePatterns: []string{"*.jsonl"}})
+	t.Cleanup(claude.Close)
+	excluded, err = claude.CheckPathSourceExcluded(t.Context(), claudePath)
+	require.NoError(t, err)
+	assert.True(t, excluded)
+}
+
 func TestSourceExcludedNestedRootsUseClosestRoot(t *testing.T) {
 	root := t.TempDir()
 	nested := filepath.Join(root, "nested")

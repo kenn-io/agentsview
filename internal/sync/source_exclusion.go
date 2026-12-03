@@ -57,11 +57,18 @@ func (e *Engine) CheckPathSourceExcluded(ctx context.Context, path string) (bool
 	if len(e.excludeSourcePatterns) == 0 || !filepath.IsAbs(path) {
 		return false, nil
 	}
-	for agent, roots := range e.sources().agentDirs {
-		for _, root := range roots {
-			if samePathOrDescendant(path, root) && e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: agent, Path: path}) {
-				return true, nil
-			}
+	return e.checkRecognizedPathExcluded(ctx, path)
+}
+
+func (e *Engine) checkRecognizedPathExcluded(ctx context.Context, path string) (bool, error) {
+	files, err := e.classifyProviderChangedPath(e.parsePolicyContext(ctx), path)
+	if err != nil {
+		return false, err
+	}
+	for _, file := range files {
+		excluded, err := e.checkSourceExcludedCheap(ctx, file)
+		if excluded || err != nil {
+			return excluded, err
 		}
 	}
 	return false, nil
