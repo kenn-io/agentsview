@@ -52,6 +52,12 @@ func EnsureServeBaseSchema(ctx context.Context, t Target) (serveBaseResult, erro
 // clickhouse serve can bind HTTP without running heavy mutations or full-table
 // copies before readiness.
 func EnsureServeBaseSchemaOn(ctx context.Context, conn *sql.DB) (serveBaseResult, error) {
+	// Repartition legacy unpartitioned price-cache tables before HTTP binds so
+	// live usage queries never observe a dropped table. Dropping without SYNC
+	// and recreating empty cache tables is metadata-only.
+	if err := repartitionCacheTables(ctx, conn); err != nil {
+		return serveBaseResult{}, err
+	}
 	existing, err := readColumns(ctx, conn)
 	if err != nil {
 		return serveBaseResult{}, err
@@ -204,10 +210,10 @@ func ensureUsageSessionSnapshotsBase(ctx context.Context, conn *sql.DB) (serveBa
 }
 
 // RunServeMaintenanceOn executes deferred ClickHouse schema maintenance
-// (repartitioning, pending usage/terminal backfills, LowCardinality
-// conversions, skipping indexes, snapshot column materialization and table
-// rebuilds, prepared-usage refresh/projections, rollup checks, and dialogue
-// deduplication) asynchronously after clickhouse serve is ready.
+// (pending usage/terminal backfills, LowCardinality conversions, skipping
+// indexes, snapshot column materialization and table rebuilds, prepared-usage
+// refresh/projections, rollup checks, and dialogue deduplication)
+// asynchronously after clickhouse serve is ready.
 func RunServeMaintenanceOn(ctx context.Context, conn *sql.DB, base serveBaseResult) error {
 	return runServeMaintenanceOnWithHooks(ctx, conn, base, nil, nil)
 }
@@ -218,30 +224,9 @@ func runServeMaintenanceOnWithHooks(
 ) error {
 	start := time.Now()
 	log.Print("clickhouse serve: background schema maintenance started")
-	if err := repartitionCacheTables(ctx, conn); err != nil {
-		return err
-	}
 	existing, err := readColumns(ctx, conn)
 	if err != nil {
 		return err
-	}
-	// repartitionCacheTables drops cache tables whose partition key changed;
-	// recreate them immediately so queries and subsequent DDL find them.
-	recreated := false
-	for _, t := range mirrorTables {
-		if _, ok := existing[t.name]; ok {
-			continue
-		}
-		if _, err := conn.ExecContext(ctx, t.createSQL()); err != nil {
-			return fmt.Errorf("recreating clickhouse table %s: %w", t.name, err)
-		}
-		recreated = true
-	}
-	if recreated {
-		existing, err = readColumns(ctx, conn)
-		if err != nil {
-			return err
-		}
 	}
 	// Run derived-table backfills before slow LowCardinality/skipping-index
 	// mutations so usage and Activity views unblock promptly.

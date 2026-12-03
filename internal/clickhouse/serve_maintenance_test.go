@@ -156,13 +156,14 @@ type chSchemaProbeRows struct {
 }
 
 type chSchemaProbeState struct {
-	mu          sync.Mutex
-	execs       []string
-	columns     map[string]map[string]string
-	metadata    map[string]string
-	hasMessages bool
-	hasSessions bool
-	skipIndexes map[string]map[string]string
+	mu            sync.Mutex
+	execs         []string
+	columns       map[string]map[string]string
+	metadata      map[string]string
+	hasMessages   bool
+	hasSessions   bool
+	skipIndexes   map[string]map[string]string
+	partitionKeys map[string]string
 }
 
 var (
@@ -241,6 +242,9 @@ func (c *chSchemaProbeConn) Begin() (driver.Tx, error) { return chSchemaProbeTx{
 func (c *chSchemaProbeConn) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
 	c.state.mu.Lock()
 	c.state.execs = append(c.state.execs, query)
+	if name, ok := strings.CutPrefix(strings.TrimSpace(query), "DROP TABLE IF EXISTS "); ok {
+		delete(c.state.columns, strings.Fields(name)[0])
+	}
 	c.state.mu.Unlock()
 	return driver.RowsAffected(0), nil
 }
@@ -249,12 +253,14 @@ func (c *chSchemaProbeConn) QueryContext(_ context.Context, query string, _ []dr
 	lower := strings.ToLower(query)
 	switch {
 	case strings.Contains(lower, "from system.columns"):
+		c.state.mu.Lock()
 		var vals [][]driver.Value
 		for table, cols := range c.state.columns {
 			for colName, typ := range cols {
 				vals = append(vals, []driver.Value{table, colName, typ})
 			}
 		}
+		c.state.mu.Unlock()
 		return &chSchemaProbeRows{columns: []string{"table", "name", "type"}, values: vals}, nil
 	case strings.Contains(lower, "from system.data_skipping_indices"):
 		var vals [][]driver.Value
@@ -276,6 +282,15 @@ func (c *chSchemaProbeConn) QueryContext(_ context.Context, query string, _ []dr
 		}
 		if strings.Contains(lower, "as_select") {
 			return &chSchemaProbeRows{columns: []string{"as_select"}}, nil
+		}
+		if strings.Contains(lower, "partition_key") && !strings.Contains(lower, "sorting_key") {
+			c.state.mu.Lock()
+			var vals [][]driver.Value
+			for name, key := range c.state.partitionKeys {
+				vals = append(vals, []driver.Value{name, key})
+			}
+			c.state.mu.Unlock()
+			return &chSchemaProbeRows{columns: []string{"name", "partition_key"}, values: vals}, nil
 		}
 		return &chSchemaProbeRows{columns: []string{"name", "engine", "sorting_key", "partition_key"}}, nil
 	case strings.Contains(lower, "from system.projections"):
@@ -390,15 +405,45 @@ func TestCheckSchemaCompatAllowsDeferredBackfillsForWritableServe(t *testing.T) 
 	require.NoError(t, checkSchemaCompatOptions(t.Context(), conn, true))
 }
 
-func TestRunServeMaintenanceOnRunsDeferredBackfillsAndRecreatesDroppedTables(t *testing.T) {
-	cols := fullMirrorColumns()
-	// Simulate repartitionCacheTables having dropped usage_price_contexts before readColumns.
-	delete(cols, "usage_price_contexts")
+func TestEnsureServeBaseSchemaOnRepartitionsCacheTablesBeforeListen(t *testing.T) {
 	state := &chSchemaProbeState{
-		columns:     cols,
-		metadata:    map[string]string{"dialogue_dedupe_v1": "1"},
-		hasMessages: true,
-		hasSessions: true,
+		columns:       fullMirrorColumns(),
+		metadata:      map[string]string{"usage_messages_backfill": "1", "terminal_event_snapshots_backfill": "1"},
+		partitionKeys: map[string]string{"usage_price_contexts": ""},
+	}
+	conn := newCHSchemaProbeDB(t, state)
+
+	_, err := EnsureServeBaseSchemaOn(t.Context(), conn)
+	require.NoError(t, err)
+
+	state.mu.Lock()
+	execs := append([]string(nil), state.execs...)
+	state.mu.Unlock()
+
+	dropIdx := -1
+	createIdx := -1
+	for i, q := range execs {
+		lower := strings.ToLower(q)
+		if dropIdx == -1 && strings.Contains(lower, "drop table if exists usage_price_contexts") {
+			dropIdx = i
+		}
+		if strings.Contains(lower, "create table if not exists usage_price_contexts") &&
+			strings.Contains(lower, "partition by pricing_digest") {
+			createIdx = i
+		}
+	}
+	require.NotEqual(t, -1, dropIdx, "EnsureServeBaseSchemaOn must drop unpartitioned cache tables pre-listen")
+	require.NotEqual(t, -1, createIdx, "EnsureServeBaseSchemaOn must recreate dropped cache tables with partition key pre-listen")
+	assert.Less(t, dropIdx, createIdx, "cache table must be recreated after drop before listen")
+}
+
+func TestRunServeMaintenanceOnRunsDeferredBackfillsWithoutDroppingCacheTables(t *testing.T) {
+	state := &chSchemaProbeState{
+		columns:       fullMirrorColumns(),
+		metadata:      map[string]string{"dialogue_dedupe_v1": "1"},
+		hasMessages:   true,
+		hasSessions:   true,
+		partitionKeys: map[string]string{"usage_price_contexts": ""},
 	}
 	conn := newCHSchemaProbeDB(t, state)
 
@@ -415,7 +460,7 @@ func TestRunServeMaintenanceOnRunsDeferredBackfillsAndRecreatesDroppedTables(t *
 	joined := strings.ToLower(strings.Join(state.execs, "\n"))
 	state.mu.Unlock()
 
-	assert.Contains(t, joined, "create table if not exists usage_price_contexts", "RunServeMaintenanceOn must recreate cache tables dropped by repartitionCacheTables")
+	assert.NotContains(t, joined, "drop table if exists usage_price_contexts", "RunServeMaintenanceOn must not drop live price-cache tables after HTTP listen")
 	assert.Contains(t, joined, "insert into usage_messages", "RunServeMaintenanceOn must finish missing usage_messages backfill")
 	assert.Contains(t, joined, "insert into terminal_event_snapshots", "RunServeMaintenanceOn must finish missing terminal_event_snapshots backfill")
 	assert.Contains(t, joined, "materialize column "+strings.ToLower(chSnapshotPreparesUsage))
