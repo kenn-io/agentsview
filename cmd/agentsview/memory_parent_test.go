@@ -264,7 +264,7 @@ func TestCaptureLaunchParentClearDuringRetry(t *testing.T) {
 			t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 			backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
-			clear := func() {
+			clearParent := func() {
 				_, err := backend.SetSessionParent(t.Context(), childSessionID, "")
 				require.NoError(t, err)
 			}
@@ -272,11 +272,11 @@ func TestCaptureLaunchParentClearDuringRetry(t *testing.T) {
 			t.Cleanup(func() { resolveLaunchAnnotator = original })
 			annotator := &flakyAnnotator{failures: 1 << 30, err: errors.New("archive unavailable")}
 			resolves := 0
-			writeAnnotator := &clearDuringLaunch{clear: clear}
+			writeAnnotator := &clearDuringLaunch{clear: clearParent}
 			resolveLaunchAnnotator = func(context.Context, *cobra.Command) (service.SessionAnnotator, func(), error) {
 				resolves++
 				if when == "resolve" && resolves == 2 {
-					clear()
+					clearParent()
 				}
 				if when == "write" {
 					return writeAnnotator, func() {}, nil
