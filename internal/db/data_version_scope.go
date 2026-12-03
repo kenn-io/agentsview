@@ -245,9 +245,9 @@ func advanceDataVersion(ctx context.Context, tx *sql.Tx, target int) error {
 		return fmt.Errorf("reading data version: %w", err)
 	}
 	providers := ScopedDataVersionProviders(current, target)
+	conditioned := false
 	if len(providers) > 0 {
 		var allAgents, cacheAgents []parser.AgentType
-		conditioned := false
 		for version := current + 1; version <= target; version++ {
 			_, hasCondition := dataVersionSessionScopes[version]
 			conditioned = conditioned || hasCondition
@@ -277,6 +277,8 @@ func advanceDataVersion(ctx context.Context, tx *sql.Tx, target int) error {
 		if err := dropPendingToolSubstringIndex(ctx, tx); err != nil {
 			return err
 		}
+	}
+	if providers != nil {
 		if err := promoteUnaffectedSessions(ctx, tx, current, target); err != nil {
 			return err
 		}
@@ -284,10 +286,6 @@ func advanceDataVersion(ctx context.Context, tx *sql.Tx, target int) error {
 			if err := invalidateStaleSkippedFiles(ctx, tx, target); err != nil {
 				return err
 			}
-		}
-	} else if providers != nil {
-		if err := promoteUnaffectedSessions(ctx, tx, current, target); err != nil {
-			return err
 		}
 	}
 	return writeUserVersion(ctx, tx, max(current, target))
