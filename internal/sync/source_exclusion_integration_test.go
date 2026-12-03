@@ -1,6 +1,7 @@
 package sync_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -196,4 +197,45 @@ func TestSourceExcludedCorruptOpenCodeDatabase(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
 	assert.Equal(t, archived[0].Content, messages[0].Content)
+}
+
+func TestSourceExcludedOpenCodeDatabaseKeepsDuplicateOnRebuild(t *testing.T) {
+	for _, rebuild := range []bool{false, true} {
+		t.Run(fmt.Sprintf("rebuild=%t", rebuild), func(t *testing.T) {
+			root := t.TempDir()
+			primary := createOpenCodeDB(t, root)
+			primary.addProject(t, "project-a", "/project-a")
+			primary.addSession(t, "session-a", "project-a", 1000, 1000)
+			primary.addMessage(t, "message-a", "session-a", "user", 1000)
+			primary.addTextPart(t, "part-a", "session-a", "message-a", "original", 1000)
+			database := dbtest.OpenTestDB(t)
+			config := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}}, Machine: "local"}
+			initial := sync.NewEngine(t.Context(), database, config)
+			t.Cleanup(initial.Close)
+			require.Zero(t, initial.SyncAll(t.Context(), nil).Failed)
+			channel := createOpenCodeLikeDB(t, filepath.Join(root, "opencode-local.db"), "opencode")
+			channel.addProject(t, "project-a", "/project-a")
+			channel.addSession(t, "session-a", "project-a", 1000, 2000)
+			channel.addMessage(t, "message-a", "session-a", "user", 1000)
+			channel.addTextPart(t, "part-a", "session-a", "message-a", "shorter copy", 1000)
+			channel.addSession(t, "session-b", "project-a", 1000, 2000)
+			channel.addMessage(t, "message-b", "session-b", "user", 1000)
+			channel.addTextPart(t, "part-b", "session-b", "message-b", "unique", 1000)
+			config.ExcludeSourcePatterns = []string{"opencode.db"}
+			excluded := sync.NewEngine(t.Context(), database, config)
+			t.Cleanup(excluded.Close)
+			var stats sync.SyncStats
+			if rebuild {
+				stats = excluded.ResyncAll(t.Context(), nil)
+			} else {
+				stats = excluded.SyncAll(t.Context(), nil)
+			}
+			require.Zero(t, stats.Failed)
+			messages, err := database.GetAllMessages(t.Context(), "opencode:session-a")
+			require.NoError(t, err)
+			require.Len(t, messages, 1)
+			assert.Equal(t, "original", messages[0].Content)
+			assertSessionMessageCount(t, database, "opencode:session-b", 1)
+		})
+	}
 }

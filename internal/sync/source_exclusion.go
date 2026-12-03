@@ -79,7 +79,7 @@ func (e *Engine) checkSourceExcludedCheap(ctx context.Context, file parser.Disco
 		return true, nil
 	}
 	if file.Agent == parser.AgentVSCopilot {
-		return parser.VisualStudioCopilotTraceExcluded(path, func(sibling string) bool {
+		return parser.VisualStudioCopilotTraceExcluded(ctx, root, path, func(sibling string) bool {
 			return sourceShouldExcludeForRoot(e.excludeSourcePatterns, sibling, root)
 		})
 	}

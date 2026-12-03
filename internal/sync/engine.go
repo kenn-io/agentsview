@@ -1945,6 +1945,7 @@ func (e *Engine) parsePolicyContext(ctx context.Context) context.Context {
 		ctx = parser.WithoutFilesystemProjectDiscovery(ctx)
 	}
 	if len(e.excludeSourcePatterns) > 0 {
+		ctx = parser.WithVisualStudioCopilotExclusionCache(ctx)
 		ctx = parser.WithSourcePathExcluded(ctx, func(agent parser.AgentType, root, path string) bool {
 			source := parser.SourceRef{ConfiguredRoot: root}
 			if agent == parser.AgentVSCopilot {
@@ -12029,6 +12030,15 @@ func (e *Engine) prepareSessionNormalizedContext(
 		keep, err := e.archiveSessionPolicy(ctx, &s, pw.sess.ID)
 		if err != nil || !keep {
 			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+	}
+	if len(e.excludeSourcePatterns) > 0 && pw.sess.Agent == parser.AgentOpenCode {
+		stored, err := e.historyStore().GetSessionFull(ctx, s.ID)
+		if err != nil {
+			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+		if stored != nil && stored.FilePath != nil && e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: parser.AgentOpenCode, Path: *stored.FilePath}) {
+			return preparedSessionWrite{}, sessionWritePreserved, nil
 		}
 	}
 	applySourceCwdResolution(

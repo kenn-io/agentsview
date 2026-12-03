@@ -15,6 +15,57 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestOpenCodeExcludedPartEventRefreshesSession(t *testing.T) {
+	root := t.TempDir()
+	session := writeOpenCodeProviderStorageSession(t, root, "session", "ses_1", "project", "Title")
+	part := filepath.Join(root, "storage", "part", "msg_1", "part.json")
+	writeSourceFile(t, part, `{"sessionID":"ses_1"}`)
+	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool {
+		return strings.Contains(path, string(filepath.Separator)+"part"+string(filepath.Separator))
+	})
+	sources, err := provider.SourcesForChangedPath(ctx, ChangedPathRequest{Path: part, EventKind: "write"})
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	assert.Equal(t, session, sources[0].DisplayPath)
+}
+
+func TestOpenCodeDiscoverPartialStorageContinues(t *testing.T) {
+	root := t.TempDir()
+	bad := writeOpenCodeProviderStorageSession(t, root, "session", "ses_bad", "bad", "Bad")
+	good := writeOpenCodeProviderStorageSession(t, root, "session", "ses_good", "good", "Good")
+	badDir := filepath.Join(root, "storage", "session", "bad")
+	goodDir := filepath.Join(root, "storage", "session", "good")
+	require.NoError(t, os.MkdirAll(badDir, 0o755))
+	require.NoError(t, os.MkdirAll(goodDir, 0o755))
+	require.NoError(t, os.Rename(bad, filepath.Join(badDir, filepath.Base(bad))))
+	require.NoError(t, os.Rename(good, filepath.Join(goodDir, filepath.Base(good))))
+	bad = filepath.Join(badDir, filepath.Base(bad))
+	good = filepath.Join(goodDir, filepath.Base(good))
+	laterRoot := t.TempDir()
+	later := writeOpenCodeProviderStorageSession(t, laterRoot, "session", "ses_later", "later", "Later")
+	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root, laterRoot}})
+	require.True(t, ok)
+	ctx := withStreamingDirectoryReader(t.Context(), func(ctx context.Context, dir string, yield func(os.DirEntry) error) error {
+		if dir == filepath.Dir(bad) {
+			return os.ErrPermission
+		}
+		return streamDirectoryEntriesDirect(ctx, dir, yield)
+	})
+	sources, err := provider.Discover(ctx)
+	var incomplete DiscoveryIncompleteError
+	require.ErrorAs(t, err, &incomplete)
+	requireSourcePathsMatch(t, sources, []string{good, later})
+	var streamed []SourceRef
+	err = provider.(StreamingDiscoverer).DiscoverEach(ctx, func(source SourceRef) error {
+		streamed = append(streamed, source)
+		return nil
+	})
+	require.ErrorAs(t, err, &incomplete)
+	requireSourcePathsMatch(t, streamed, []string{good, later})
+}
+
 func TestOpenCodeExcludedDatabaseKeepsStorageSources(t *testing.T) {
 	root := t.TempDir()
 	session := filepath.Join(root, "storage", "session", "project-a", "session-a.json")
@@ -36,6 +87,17 @@ func TestOpenCodeExcludedDatabaseKeepsStorageSources(t *testing.T) {
 		assert.Contains(t, paths, session)
 		assert.Contains(t, paths, database)
 	}
+}
+
+func TestOpenCodeExcludedStorageYieldErrorStopsDiscovery(t *testing.T) {
+	root := t.TempDir()
+	path := writeOpenCodeProviderStorageSession(t, root, "session", "ses_excluded", "project", "Excluded")
+	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, candidate string) bool { return candidate == path })
+	sentinel := errors.New("stop")
+	err := provider.(StreamingDiscoverer).DiscoverEach(ctx, func(SourceRef) error { return sentinel })
+	require.ErrorIs(t, err, sentinel)
 }
 
 func TestOpenCodeHybridStreamingDiscoveryReportsIncompleteSQLiteFailure(

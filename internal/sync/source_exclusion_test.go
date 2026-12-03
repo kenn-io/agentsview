@@ -72,6 +72,22 @@ func TestSourceExcludedVisualStudioCopilotTraceFolder(t *testing.T) {
 	}
 }
 
+func TestSourceExcludedVisualStudioCopilotCacheIsPerPass(t *testing.T) {
+	root := t.TempDir()
+	first := filepath.Join(root, "20260611T145205_aaaa1111_VSGitHubCopilot_traces.jsonl")
+	second := filepath.Join(root, "20260612T145205_bbbb2222_VSGitHubCopilot_traces.jsonl")
+	require.NoError(t, os.WriteFile(first, nil, 0o600))
+	require.NoError(t, os.WriteFile(second, nil, 0o600))
+	engine := &Engine{excludeSourcePatterns: []string{filepath.Base(first)}}
+	engine.sourceSet.Store(newEngineSources(nil, SourceConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentVSCopilot: {root}}}))
+	ctx := engine.parsePolicyContext(t.Context())
+	file := parser.DiscoveredFile{Agent: parser.AgentVSCopilot, Path: second}
+	assert.True(t, engine.sourceExcluded(ctx, file))
+	require.NoError(t, os.Remove(first))
+	assert.True(t, engine.sourceExcluded(ctx, file))
+	assert.False(t, engine.sourceExcluded(engine.parsePolicyContext(t.Context()), file))
+}
+
 func TestSourceExcludedDevinDatabasePreservesArchive(t *testing.T) {
 	blocked, healthy := t.TempDir(), t.TempDir()
 	writeProcessProviderDevinFixture(t, blocked, "session-001", "old", 1700000000, 1700000005)

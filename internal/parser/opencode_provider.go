@@ -378,9 +378,13 @@ func (s openCodeFormatSourceSet) Discover(ctx context.Context) ([]SourceRef, err
 				return nil
 			})
 			if err != nil {
-				return nil, err
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				incomplete = errors.Join(incomplete, incompleteDiscoveryError(s.spec.agent, "read storage "+src.SessionRoot, err))
+			} else {
+				s.markDiscoveredProjectMetadata(root)
 			}
-			s.markDiscoveredProjectMetadata(root)
 			storageIDs = s.spec.storageIDs(root)
 		}
 		for _, dbPath := range src.DBPaths {
@@ -478,20 +482,23 @@ func (s openCodeFormatSourceSet) discoverRootEach(
 			}
 		}()
 	}
+	var incomplete error
 	if src.Mode == OpenCodeSourceStorage {
 		if err := s.discoverStorageEach(ctx, root, src, storageIDs, yield); err != nil {
+			if _, ok := discoveryYieldCause(err); ok {
+				return false, err
+			}
 			if _, ok := errors.AsType[openCodeDiscoveryMapError](err); ok {
 				return false, err
 			}
-			return true, incompleteDiscoveryError(
+			incomplete = errors.Join(incomplete, incompleteDiscoveryError(
 				s.spec.agent, "stream storage "+src.SessionRoot, err,
-			)
+			))
 		}
 	}
 	if !hasSQLite {
-		return false, nil
+		return incomplete != nil, incomplete
 	}
-	var incomplete error
 	for _, dbPath := range src.DBPaths {
 		if sourcePathExcluded(ctx, s.spec.agent, root, dbPath) {
 			if err := yield(SourceRef{Provider: s.spec.agent, ConfiguredRoot: root, Key: dbPath, DisplayPath: dbPath}); err != nil {
@@ -559,6 +566,7 @@ func (s openCodeFormatSourceSet) discoverStorageEach(
 	yield func(SourceRef) error,
 ) error {
 	var callbackErr error
+	var incomplete error
 	err := streamDirectoryEntries(ctx, src.SessionRoot, func(project os.DirEntry) error {
 		isProjectDir, dirErr := streamingDirCandidateOrIncomplete(
 			s.spec.agent, "project directory", project, src.SessionRoot,
@@ -584,7 +592,8 @@ func (s openCodeFormatSourceSet) discoverStorageEach(
 				}
 			}
 			if sourcePathExcluded(ctx, s.spec.agent, root, path) {
-				return yield(s.newSourceRef(root, path, ""))
+				callbackErr = yield(s.newSourceRef(root, path, ""))
+				return callbackErr
 			}
 			s.indexStorageSession(root, path)
 			source, ok := s.sourceRefFromStoragePath(root, path)
@@ -598,7 +607,14 @@ func (s openCodeFormatSourceSet) discoverStorageEach(
 			return callbackErr
 		}
 		if err != nil {
-			return err
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if _, ok := errors.AsType[openCodeDiscoveryMapError](err); ok {
+				return err
+			}
+			incomplete = errors.Join(incomplete, err)
+			return nil
 		}
 		s.markProjectMetadataIndexed(root, project.Name())
 		return nil
@@ -609,7 +625,7 @@ func (s openCodeFormatSourceSet) discoverStorageEach(
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
-	return err
+	return errors.Join(incomplete, err)
 }
 
 func (s openCodeFormatSourceSet) WatchPlan(context.Context) (WatchPlan, error) {
@@ -1619,9 +1635,6 @@ func (s openCodeFormatSourceSet) sourcesForChangedPathInRoot(
 	if src.Mode != OpenCodeSourceStorage {
 		return nil, false, nil
 	}
-	if sourcePathExcluded(ctx, s.spec.agent, root, path) {
-		return nil, true, nil
-	}
 	if projectID, ok := openCodeProjectIDFromPath(root, path); ok {
 		sources, err := s.sourcesForProject(root, projectID)
 		return sources, true, err
@@ -1634,6 +1647,9 @@ func (s openCodeFormatSourceSet) sourcesForChangedPathInRoot(
 		parts[0] == "storage" &&
 		parts[1] == sessionSubdir &&
 		strings.HasSuffix(parts[3], ".json"):
+		if sourcePathExcluded(ctx, s.spec.agent, root, path) {
+			return []SourceRef{s.newSourceRef(root, path, "")}, true, nil
+		}
 		s.indexStorageSession(root, path)
 		source, ok := s.sourceRef(ctx, root, path, false)
 		if !ok {
@@ -1645,6 +1661,9 @@ func (s openCodeFormatSourceSet) sourcesForChangedPathInRoot(
 		parts[0] == "storage" &&
 		parts[1] == sessionSubdir &&
 		strings.HasSuffix(parts[3], ".json"):
+		if sourcePathExcluded(ctx, s.spec.agent, root, path) {
+			return []SourceRef{s.newSourceRef(root, path, "")}, true, nil
+		}
 		s.removeStorageSession(root, path)
 		source, ok := s.sourceRefFromStoragePath(root, path)
 		if !ok {

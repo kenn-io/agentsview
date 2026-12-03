@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -55,35 +56,68 @@ func vsCopilotTraceExcluded(ctx context.Context, root, path string) (bool, error
 	if !hasSourcePathExclusion(ctx) {
 		return false, nil
 	}
-	return VisualStudioCopilotTraceExcluded(path, func(path string) bool {
+	return VisualStudioCopilotTraceExcluded(ctx, root, path, func(path string) bool {
 		return sourcePathExcluded(ctx, AgentVSCopilot, root, path)
 	})
 }
 
+type vsCopilotExclusionCacheKey struct{}
+type vsCopilotExclusionKey struct{ root, dir string }
+type vsCopilotExclusionResult struct {
+	excluded bool
+	err      error
+}
+type vsCopilotExclusionCache struct {
+	mu      sync.Mutex
+	results map[vsCopilotExclusionKey]vsCopilotExclusionResult
+}
+
+// WithVisualStudioCopilotExclusionCache shares trace checks within one sync pass.
+func WithVisualStudioCopilotExclusionCache(ctx context.Context) context.Context {
+	if ctx.Value(vsCopilotExclusionCacheKey{}) != nil {
+		return ctx
+	}
+	return context.WithValue(ctx, vsCopilotExclusionCacheKey{}, &vsCopilotExclusionCache{results: make(map[vsCopilotExclusionKey]vsCopilotExclusionResult)})
+}
+
+func vsCopilotDirectoryExcluded(ctx context.Context, root, dir string, matches func(string) bool) (bool, error) {
+	cache, _ := ctx.Value(vsCopilotExclusionCacheKey{}).(*vsCopilotExclusionCache)
+	key := vsCopilotExclusionKey{filepath.Clean(root), filepath.Clean(dir)}
+	if cache != nil {
+		cache.mu.Lock()
+		defer cache.mu.Unlock()
+		if result, ok := cache.results[key]; ok {
+			return result.excluded, result.err
+		}
+	}
+	excluded := false
+	err := streamDirectoryEntries(ctx, dir, func(entry os.DirEntry) error {
+		if !entry.IsDir() && isVisualStudioCopilotTraceFileName(entry.Name()) && matches(filepath.Join(dir, entry.Name())) {
+			excluded = true
+		}
+		return nil
+	})
+	if cache != nil {
+		cache.results[key] = vsCopilotExclusionResult{excluded, err}
+	}
+	return excluded, err
+}
+
 // VisualStudioCopilotTraceExcluded checks the trace files sharing a conversation.
-func VisualStudioCopilotTraceExcluded(path string, matches func(string) bool) (bool, error) {
+func VisualStudioCopilotTraceExcluded(ctx context.Context, root, path string, matches func(string) bool) (bool, error) {
 	if !isVisualStudioCopilotTraceFileName(filepath.Base(path)) {
 		return false, nil
 	}
-	paths, err := visualStudioCopilotSiblingTraceFiles(path)
-	if err != nil {
-		return false, err
-	}
-	return slices.ContainsFunc(paths, matches), nil
+	return vsCopilotDirectoryExcluded(ctx, root, filepath.Dir(path), matches)
 }
 
 func vsCopilotRootTraceExcluded(ctx context.Context, root string) (bool, error) {
 	if !hasSourcePathExclusion(ctx) {
 		return false, nil
 	}
-	excluded := false
-	err := streamDirectoryEntries(ctx, root, func(entry os.DirEntry) error {
-		if !entry.IsDir() && isVisualStudioCopilotTraceFileName(entry.Name()) && sourcePathExcluded(ctx, AgentVSCopilot, root, filepath.Join(root, entry.Name())) {
-			excluded = true
-		}
-		return nil
+	return vsCopilotDirectoryExcluded(ctx, root, root, func(path string) bool {
+		return sourcePathExcluded(ctx, AgentVSCopilot, root, path)
 	})
-	return excluded, err
 }
 
 // vsCopilotRootComposite memoizes the shared sibling trace fingerprint for

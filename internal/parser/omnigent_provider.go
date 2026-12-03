@@ -94,6 +94,9 @@ func (s omnigentSourceSet) SourcesForChangedPath(
 		return nil, err
 	}
 	for _, root := range s.roots {
+		if match, ok := s.cfg.classifyPath(root, req.Path, true); ok && sourcePathExcluded(ctx, s.agent, root, match.Container) {
+			return []SourceRef{s.sourceRef(root, match)}, nil
+		}
 		matches, err := s.tracker.changedMembers(ctx, root, req)
 		if err != nil {
 			return nil, err

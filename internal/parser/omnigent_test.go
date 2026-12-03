@@ -976,6 +976,22 @@ func TestOmnigentSplitWorkspaceChangedPathClassification(t *testing.T) {
 	assert.Equal(t, "99:conv", changed[0].MemberID)
 }
 
+func TestOmnigentExcludedDatabaseChangedPath(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "chat.db")
+	writeSourceFile(t, path, "corrupt")
+	writeSourceFile(t, path+"-wal", walWithFramesFixture)
+	provider, ok := NewProvider(AgentOmnigent, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, candidate string) bool { return candidate == path })
+	for _, changed := range []string{path, path + "-wal"} {
+		sources, err := provider.SourcesForChangedPath(ctx, ChangedPathRequest{Path: changed, EventKind: "write"})
+		require.NoError(t, err)
+		require.Len(t, sources, 1)
+		assert.Equal(t, path, sources[0].DisplayPath)
+	}
+}
+
 func TestOmnigentSplitMetadataOnlyChangesDeferToContainerParse(t *testing.T) {
 	path := writeOmnigentSplitGenDB(t)
 	provider, ok := NewProvider(AgentOmnigent, ProviderConfig{
