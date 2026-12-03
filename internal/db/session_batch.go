@@ -294,16 +294,10 @@ func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx,
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pinned_messages p JOIN messages m ON m.id = p.message_id WHERE p.session_id = ?`, write.Session.ID).Scan(&restored); err != nil {
 		return 0, "", err
 	}
-	var found int
-	for _, pin := range pins {
-		if pin.messageFound != 0 {
-			found++
-		}
-	}
-	if restored >= found {
+	pins = slices.DeleteFunc(pins, func(pin savedPin) bool { return pin.messageFound == 0 })
+	if restored >= len(pins) {
 		return n, "", nil
 	}
-	pins = slices.DeleteFunc(pins, func(pin savedPin) bool { return pin.messageFound == 0 })
 	copyID, err := db.writeTrashedSessionCopyTx(ctx, tx, queries, *src, stored, events, planUsage, pins, parent, pending)
 	if err == nil {
 		_, err = linkSubagentSessionsForSessionsTx(ctx, tx, []string{write.Session.ID, copyID})
