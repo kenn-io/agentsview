@@ -1528,6 +1528,13 @@ func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 		require.NotEmpty(t, result.Matches, filter.Pattern)
 		indexed = append(indexed, result)
 	}
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DROP TABLE tool_input_trigram_fts;
+			DROP TABLE tool_result_trigram_fts;
+			DROP TABLE tool_event_trigram_fts;
+			DELETE FROM stats WHERE key='tool_substring_index_ready'`)
+		return err
+	}))
 	require.NoError(t, database.RebuildFTS(ctx))
 	for i, filter := range filters {
 		rebuilt, err := database.SearchContent(ctx, filter)
