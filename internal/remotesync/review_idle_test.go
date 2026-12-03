@@ -101,3 +101,21 @@ func TestRemoteImportUsesWriteTurns(t *testing.T) {
 	require.Equal(t, JournalRetired, stats.JournalOutcome)
 	require.Zero(t, stats.Failed)
 }
+
+func TestRemoteOutcomeLockWaitIsBounded(t *testing.T) {
+	remote := newMirrorTestRemote(t)
+	database, host := newMirrorSync(t, remote, t.TempDir())
+	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	release, err := engine.HoldExclusiveCtx(t.Context())
+	require.NoError(t, err)
+	defer release()
+	ctx := syncpkg.WithWriteTurn(t.Context(), engine.HoldExclusiveCtx)
+	done := make(chan struct{})
+	go func() { host.recordOutcome(ctx, nil); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("remote outcome waited indefinitely for the archive lock")
+	}
+}
