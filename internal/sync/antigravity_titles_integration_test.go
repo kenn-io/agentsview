@@ -370,108 +370,71 @@ func writeAntigravitySummaryRow(t *testing.T, root, id, title string) string {
 	return store
 }
 
-func writeT3CodeStateThread(t *testing.T, dbPath, threadID, providerThreadID, nativeID, title string) {
-	t.Helper()
-	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
-	conn, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, conn.Close()) }()
-	_, err = conn.ExecContext(t.Context(), `
-		PRAGMA journal_mode=WAL;
-		CREATE TABLE IF NOT EXISTS orchestration_v2_projection_threads (
-			thread_id TEXT PRIMARY KEY,
-			title TEXT NOT NULL,
-			deleted_at TEXT
-		);
-		CREATE TABLE IF NOT EXISTS orchestration_v2_projection_provider_threads (
-			provider_thread_id TEXT PRIMARY KEY,
-			thread_id TEXT NOT NULL,
-			driver TEXT NOT NULL,
-			updated_at TEXT NOT NULL,
-			payload_json TEXT NOT NULL
-		);
-	`)
-	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(),
-		`INSERT OR REPLACE INTO orchestration_v2_projection_threads (thread_id, title, deleted_at) VALUES (?, ?, NULL)`,
-		threadID, title,
-	)
-	require.NoError(t, err)
-	payload := fmt.Sprintf(`{"nativeThreadRef":{"driver":"antigravity","nativeId":%q,"strength":"strong"}}`, nativeID)
-	_, err = conn.ExecContext(t.Context(),
-		`INSERT OR REPLACE INTO orchestration_v2_projection_provider_threads (provider_thread_id, thread_id, driver, updated_at, payload_json) VALUES (?, ?, 'antigravity', '2026-12-03T12:00:00Z', ?)`,
-		providerThreadID, threadID, payload,
-	)
-	require.NoError(t, err)
-}
-
-func TestAntigravityCLIAnnotationAndT3TitleFallbacks(t *testing.T) {
+func TestAntigravityCLIAnnotationTitleFallback(t *testing.T) {
 	t.Parallel()
 	const (
 		idSummary = "11111111-1111-1111-1111-111111111111"
 		idAnn     = "22222222-2222-2222-2222-222222222222"
-		idT3      = "33333333-3333-3333-3333-333333333333"
+		idLate    = "33333333-3333-3333-3333-333333333333"
 	)
 
-	userData := filepath.Join(t.TempDir(), ".t3", "userdata")
-	container := filepath.Join(userData, "providers", "antigravity")
-	root := filepath.Join(container, "instance-a", "antigravity-acp")
-	t3StateDB := filepath.Join(userData, parser.T3CodeStateDBName)
+	for _, layout := range []string{"standalone", "container"} {
+		t.Run(layout, func(t *testing.T) {
+			t.Parallel()
+			base := t.TempDir()
+			configuredRoot := base
+			root := base
+			if layout == "container" {
+				configuredRoot = filepath.Join(base, "providers", "antigravity")
+				root = filepath.Join(configuredRoot, "instance-a", "antigravity-acp")
+			}
 
-	dbSummary := writeAntigravityCLIConversationByID(t, root, idSummary, "hello summary")
-	dbAnn := writeAntigravityCLIConversationByID(t, root, idAnn, "hello annotation")
-	dbT3 := writeAntigravityCLIConversationByID(t, root, idT3, "hello t3")
+			dbSummary := writeAntigravityCLIConversationByID(t, root, idSummary, "hello summary")
+			dbAnn := writeAntigravityCLIConversationByID(t, root, idAnn, "hello annotation")
+			dbLate := writeAntigravityCLIConversationByID(t, root, idLate, "hello late")
 
-	// Empty summary titles on idAnn and idT3, matching the observed Antigravity ACP bug.
-	writeAntigravitySummaryRow(t, root, idSummary, "Summary Title")
-	writeAntigravitySummaryRow(t, root, idAnn, "")
-	writeAntigravitySummaryRow(t, root, idT3, "")
+			writeAntigravitySummaryRow(t, root, idSummary, "Summary Title")
+			writeAntigravitySummaryRow(t, root, idAnn, "")
+			writeAntigravitySummaryRow(t, root, idLate, "")
 
-	annDir := filepath.Join(root, "annotations")
-	require.NoError(t, os.MkdirAll(annDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(annDir, idSummary+".pbtxt"), []byte(`title:"Annotation Ignored"`), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(annDir, idAnn+".pbtxt"), []byte(`title:"Annotation Title"`), 0o600))
+			annDir := filepath.Join(root, "annotations")
+			require.NoError(t, os.MkdirAll(annDir, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(annDir, idSummary+".pbtxt"), []byte(`title:"Annotation Ignored"`), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(annDir, idAnn+".pbtxt"), []byte(`title:"Annotation Title"`), 0o600))
 
-	writeT3CodeStateThread(t, t3StateDB, "t-sum", "pt-sum", idSummary, "T3 Ignored")
-	writeT3CodeStateThread(t, t3StateDB, "t-ann", "pt-ann", idAnn, "T3 Secondary")
-	writeT3CodeStateThread(t, t3StateDB, "t-t3", "pt-t3", idT3, "T3 Fallback Title")
+			archive := dbtest.OpenTestDB(t)
+			engine := newNativeTitleEngine(t, archive, parser.AgentAntigravityCLI, configuredRoot)
 
-	archive := dbtest.OpenTestDB(t)
-	engine := newNativeTitleEngine(t, archive, parser.AgentAntigravityCLI, container)
+			require.NoError(t, engine.SyncPathsContext(t.Context(), []string{dbSummary, dbAnn, dbLate}))
+			assert.Equal(t, new("Summary Title"), nativeStoredTitle(t, archive, "antigravity-cli:"+idSummary))
+			assert.Equal(t, new("Annotation Title"), nativeStoredTitle(t, archive, "antigravity-cli:"+idAnn))
+			assert.Nil(t, nativeStoredTitle(t, archive, "antigravity-cli:"+idLate))
 
-	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{dbSummary, dbAnn, dbT3}))
-	assert.Equal(t, new("Summary Title"), nativeStoredTitle(t, archive, "antigravity-cli:"+idSummary))
-	assert.Equal(t, new("Annotation Title"), nativeStoredTitle(t, archive, "antigravity-cli:"+idAnn))
-	assert.Equal(t, new("T3 Fallback Title"), nativeStoredTitle(t, archive, "antigravity-cli:"+idT3))
+			beforeLate, err := archive.GetSessionFull(t.Context(), "antigravity-cli:"+idLate)
+			require.NoError(t, err)
 
-	beforeT3, err := archive.GetSessionFull(t.Context(), "antigravity-cli:"+idT3)
-	require.NoError(t, err)
+			// A late-arriving annotation file updates only the title without reparsing
+			// the transcript or triggering a provider fallback scan.
+			lateAnnPath := filepath.Join(annDir, idLate+".pbtxt")
+			require.NoError(t, os.WriteFile(lateAnnPath, []byte(`title:"Late Annotation Title"`), 0o600))
+			plan, err := engine.PlanChangedPathsContext(t.Context(), []string{lateAnnPath})
+			require.NoError(t, err)
+			assert.Empty(t, plan.Files)
+			assert.Empty(t, plan.FallbackProviders)
+			result, err := engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
+			require.NoError(t, err)
+			assert.Equal(t, 1, result.Stats.TitlesUpdated)
+			afterLate, err := archive.GetSessionFull(t.Context(), "antigravity-cli:"+idLate)
+			require.NoError(t, err)
+			assert.Equal(t, new("Late Annotation Title"), afterLate.SessionName)
+			assert.Equal(t, beforeLate.FileHash, afterLate.FileHash)
 
-	// A late-arriving annotation file updates only the title without reparsing
-	// the transcript or triggering a provider fallback scan.
-	lateAnnPath := filepath.Join(annDir, idT3+".pbtxt")
-	require.NoError(t, os.WriteFile(lateAnnPath, []byte(`title:"Late Annotation Title"`), 0o600))
-	plan, err := engine.PlanChangedPathsContext(t.Context(), []string{lateAnnPath})
-	require.NoError(t, err)
-	assert.Empty(t, plan.Files)
-	assert.Empty(t, plan.FallbackProviders)
-	result, err := engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
-	require.NoError(t, err)
-	assert.Equal(t, 1, result.Stats.TitlesUpdated)
-	afterT3, err := archive.GetSessionFull(t.Context(), "antigravity-cli:"+idT3)
-	require.NoError(t, err)
-	assert.Equal(t, new("Late Annotation Title"), afterT3.SessionName)
-	assert.Equal(t, beforeT3.FileHash, afterT3.FileHash)
-
-	// Remove the late annotation and verify SyncAll restores the T3 title, then
-	// corrupt statev2.sqlite and verify the stored T3 title survives.
-	require.NoError(t, os.Remove(lateAnnPath))
-	engine.SyncAll(t.Context(), nil)
-	assert.Equal(t, new("T3 Fallback Title"), nativeStoredTitle(t, archive, "antigravity-cli:"+idT3))
-
-	require.NoError(t, os.WriteFile(t3StateDB, []byte("corrupt"), 0o600))
-	engine.SyncAll(t.Context(), nil)
-	assert.Equal(t, new("T3 Fallback Title"), nativeStoredTitle(t, archive, "antigravity-cli:"+idT3), "corrupt statev2.sqlite must not clear previously imported T3 title")
+			// Removing the annotation while the summary row is still blank clears the title on SyncAll.
+			require.NoError(t, os.Remove(lateAnnPath))
+			engine.SyncAll(t.Context(), nil)
+			assert.Nil(t, nativeStoredTitle(t, archive, "antigravity-cli:"+idLate))
+		})
+	}
 }
 
 func TestAntigravityIDEAnnotationFallbackOnBlankSummary(t *testing.T) {
