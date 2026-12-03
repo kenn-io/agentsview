@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -1694,6 +1695,7 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 			require.NoError(t, database.RecordCursorAccountPoll(t.Context(), map[string][]string{tc.priorAccount: {db.CursorUsageEventDedupKey(prior)}}, priorTime, []db.CursorAccountHour{{UserID: tc.priorAccount, Start: time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)}}))
 			require.NoError(t, database.Close())
 			var requests []string
+			var requestsMu sync.Mutex
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var body map[string]any
 				if !assert.NoError(t, json.UnmarshalRead(r.Body, &body)) {
@@ -1708,7 +1710,9 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 				}
 				assert.Equal(t, "/teams/filtered-usage-events", r.URL.Path)
 				id, _ := body["userId"].(float64)
+				requestsMu.Lock()
 				requests = append(requests, fmt.Sprint(id))
+				requestsMu.Unlock()
 				if id == 34 && tc.secondFails {
 					panic(http.ErrAbortHandler)
 				}
@@ -1738,11 +1742,13 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 			} else {
 				require.NoError(t, syncErr)
 			}
+			requestsMu.Lock()
 			if tc.rosterFails {
 				assert.Equal(t, []string{"0"}, requests)
 			} else {
 				assert.Equal(t, []string{"0", "12", "34"}, requests)
 			}
+			requestsMu.Unlock()
 			database = dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 			var account, stamp string
 			require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT account_user_id, account_polled_at FROM cursor_usage_events WHERE model='model-a'`).Scan(&account, &stamp))

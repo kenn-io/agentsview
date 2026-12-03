@@ -85,7 +85,7 @@ func saveCursorPending(ctx context.Context, database *db.DB, key string, start, 
 }
 
 func cursorPendingFutureError() error {
-	return withCLIHint(errors.New("Cursor account attribution has hours awaiting a later clock time"), "rerun the same command to finish account attribution")
+	return withCLIHint(errors.New("account attribution for Cursor has hours awaiting a later clock time"), "rerun the same command to finish account attribution")
 }
 
 func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
