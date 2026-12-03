@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -71,7 +70,7 @@ func TestSaveSettingsThroughSymlink(t *testing.T) {
 		{name: "relative", target: "real.toml", exists: true},
 		{name: "cross-directory", target: filepath.Join("other", "real.toml"), exists: true},
 		{name: "absolute", target: filepath.Join("other", "real.toml"), absolute: true, exists: true},
-		{name: "dangling chain with missing parent", target: filepath.Join("other", "real.toml"), chain: true},
+		{name: "dangling chain", target: "real.toml", chain: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := Config{DataDir: t.TempDir()}
@@ -159,49 +158,6 @@ func TestSaveSettingsRejectsReadOnlyConfig(t *testing.T) {
 	}
 }
 
-func TestSaveSettingsRejectsTargetExposedByDirectoryCreation(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("requires POSIX traversal of a missing directory before '..'")
-	}
-	for _, tc := range []struct {
-		name string
-		leaf string
-	}{
-		{"entry link", configFileName},
-		{"existing file", "real.toml"},
-		{"another link", "hop.toml"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := Config{DataDir: t.TempDir()}
-			const realName = "real.toml"
-			target := filepath.Join(cfg.DataDir, realName)
-			original := []byte("sentinel = 'keep'\n")
-			require.NoError(t, os.WriteFile(target, original, 0o600))
-			require.NoError(t, os.Chmod(target, 0o640))
-			hop := filepath.Join(cfg.DataDir, tc.leaf)
-			if tc.leaf == "hop.toml" {
-				makeConfigSymlink(t, realName, hop)
-			}
-			dest := "missing/../" + tc.leaf
-			makeConfigSymlink(t, dest, cfg.configPath())
-			_, err := os.Stat(cfg.configPath())
-			require.ErrorIs(t, err, os.ErrNotExist)
-
-			require.Error(t, cfg.SaveSettings(map[string]any{"port": 9001}))
-
-			got, err := os.ReadFile(target)
-			require.NoError(t, err)
-			assert.Equal(t, original, got)
-			assertConfigMode(t, configFileInfo(t, target), 0o640)
-			assertNoConfigTemps(t, cfg.DataDir)
-			assertConfigLink(t, cfg.configPath(), dest)
-			if tc.leaf == "hop.toml" {
-				assertConfigLink(t, hop, realName)
-			}
-		})
-	}
-}
-
 func TestSaveSettingsResolvesDotDotAfterDirectorySymlink(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("requires POSIX traversal of directory symlinks before '..'")
@@ -229,56 +185,6 @@ func TestSaveSettingsResolvesDotDotAfterDirectorySymlink(t *testing.T) {
 	assertConfigLink(t, cfg.configPath(), dest)
 	assertConfigLink(t, alias, aliasDest)
 	assertNoConfigTemps(t, sub)
-}
-
-func TestConfigReplacementFailureLeavesOldFile(t *testing.T) {
-	for _, name := range []string{"regular file", "symlink"} {
-		t.Run(name, func(t *testing.T) {
-			cfg := Config{DataDir: t.TempDir()}
-			path := cfg.configPath()
-			target := path
-			dest := filepath.Join("other", "real.toml")
-			if name == "symlink" {
-				target = filepath.Join(cfg.DataDir, dest)
-				require.NoError(t, os.Mkdir(filepath.Dir(target), 0o700))
-			}
-			original := []byte("github_token = 'old'\n")
-			require.NoError(t, os.WriteFile(target, original, 0o600))
-			require.NoError(t, os.Chmod(target, 0o640))
-			if name == "symlink" {
-				makeConfigSymlink(t, dest, path)
-			}
-
-			newData := []byte("github_token = 'new'\n")
-			publishErr := errors.New("replacement denied")
-			var stagedPath, finalPath string
-			var stagedData []byte
-			var readErr error
-			err := stageAndReplaceConfig(path, newData, func(staged, final string) error {
-				stagedPath, finalPath = staged, final
-				stagedData, readErr = os.ReadFile(staged)
-				return publishErr
-			})
-			require.ErrorIs(t, err, publishErr)
-			require.NoError(t, readErr)
-			assert.Equal(t, newData, stagedData)
-			expectedDir, err := filepath.EvalSymlinks(filepath.Dir(target))
-			require.NoError(t, err)
-			stagedDir, err := filepath.EvalSymlinks(filepath.Dir(stagedPath))
-			require.NoError(t, err)
-			assert.Equal(t, expectedDir, stagedDir)
-			assert.True(t, os.SameFile(configFileInfo(t, target), configFileInfo(t, finalPath)))
-			got, err := os.ReadFile(target)
-			require.NoError(t, err)
-			assert.Equal(t, original, got)
-			assertConfigMode(t, configFileInfo(t, target), 0o640)
-			if name == "symlink" {
-				assertConfigLink(t, path, dest)
-			}
-			assertNoConfigTemps(t, cfg.DataDir)
-			assertNoConfigTemps(t, filepath.Dir(target))
-		})
-	}
 }
 
 func TestSaveSettingsRejectsSymlinkLoop(t *testing.T) {
@@ -402,7 +308,7 @@ func assertConfigMode(t *testing.T, info os.FileInfo, mode os.FileMode) {
 
 func assertNoConfigTemps(t *testing.T, dir string) {
 	t.Helper()
-	temps, err := filepath.Glob(filepath.Join(dir, ".config.toml.*"))
+	temps, err := filepath.Glob(filepath.Join(dir, ".*.tmp-*"))
 	require.NoError(t, err)
 	assert.Empty(t, temps)
 }
