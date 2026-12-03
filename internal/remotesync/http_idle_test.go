@@ -174,10 +174,16 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 				<-r.Context().Done()
 				return
 			}
-			for range 8 {
-				_, _ = w.Write([]byte("x"))
+			for {
+				if _, err := w.Write([]byte("x")); err != nil {
+					return
+				}
 				w.(http.Flusher).Flush()
-				time.Sleep(testHTTPIdle / 4) //nolint:kennlint // sleeptest: keep one HTTP/2 stream active while the other times out
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(testHTTPIdle / 4): //nolint:kennlint // deadlinetest: keep the busy stream active during the silent timeout
+				}
 			}
 		}))
 		result := make(chan error, 1)
@@ -193,12 +199,23 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		require.NoError(t, err)
 		defer resp.Body.Close()
 		require.Equal(t, 2, resp.ProtoMajor)
-		_, err = io.Copy(io.Discard, resp.Body)
-		require.NoError(t, err)
-		err = <-result
+		drained := make(chan error, 1)
+		go func() { _, err := io.Copy(io.Discard, resp.Body); drained <- err }()
+		select {
+		case err = <-result:
+		case <-time.After(5 * time.Second):
+			t.Fatal("silent request did not time out while the busy stream continued")
+		}
 		var netErr net.Error
 		require.ErrorAs(t, err, &netErr)
 		require.True(t, netErr.Timeout())
+		select {
+		case err := <-drained:
+			t.Fatalf("busy stream ended before the silent request: %v", err)
+		default:
+		}
+		require.NoError(t, resp.Body.Close())
+		<-drained
 	})
 
 	t.Run("HTTP/2 between reads", func(t *testing.T) {
@@ -242,7 +259,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 
 	t.Run("error body", func(t *testing.T) {
 		server := newCurrentProtocolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusInternalServerError)
+			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = io.WriteString(w, "partial")
 			w.(http.Flusher).Flush()
 			<-r.Context().Done()
@@ -250,11 +267,11 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		t.Cleanup(server.Close)
 		source := HTTPSource{URL: server.URL, Client: newHTTPClient(testHTTPIdle)}
 		_, err := source.Archive(t.Context(), ArchiveRequest{})
-		var netErr net.Error
-		require.ErrorAs(t, err, &netErr)
-		assert.True(t, netErr.Timeout())
 		var statusErr *StatusError
-		assert.NotErrorAs(t, err, &statusErr)
+		require.ErrorAs(t, err, &statusErr)
+		assert.Equal(t, http.StatusUnauthorized, statusErr.Code)
+		assert.Contains(t, FailureSummary(err), "rejected the sync token")
+		assert.False(t, IsHostUnavailable(err))
 	})
 	t.Run("slow upload", func(t *testing.T) {
 		srv := newCurrentProtocolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.Copy(io.Discard, r.Body); <-r.Context().Done() }))

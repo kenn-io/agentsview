@@ -333,7 +333,7 @@ func (e *StatusError) Error() string {
 func httpStatusError(resp *http.Response) error {
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if err != nil {
-		return fmt.Errorf("read remote sync error response: %w", err)
+		body = fmt.Appendf(body, " (read error: %v)", err)
 	}
 	return &StatusError{
 		Code:   resp.StatusCode,
