@@ -6414,7 +6414,10 @@ func (e *Engine) SyncAllSince(
 	}()
 	defer e.syncMu.Unlock()
 	defer e.clearCurrentProgress()
-	patternHash := e.sourceExclusionPatternsHash()
+	patternHash, err := e.sourceExclusionPatternsHash()
+	if err != nil {
+		return SyncStats{Aborted: true, Warnings: []string{err.Error()}}
+	}
 	previousHash, err := e.db.GetSyncState(ctx, "sync_source_exclusion_patterns")
 	if err != nil || previousHash != patternHash {
 		since = time.Time{}
@@ -6425,12 +6428,15 @@ func (e *Engine) SyncAllSince(
 	return
 }
 
-func (e *Engine) sourceExclusionPatternsHash() string {
+func (e *Engine) sourceExclusionPatternsHash() (string, error) {
 	if len(e.excludeSourcePatterns) == 0 {
-		return ""
+		return "", nil
 	}
-	patterns, _ := json.Marshal(e.excludeSourcePatterns)
-	return fmt.Sprintf("%x", sha256.Sum256(patterns))
+	patterns, err := json.Marshal(e.excludeSourcePatterns)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(patterns)), nil
 }
 
 // SyncRootsSince syncs only configured roots matching the given
@@ -6554,7 +6560,12 @@ func (e *Engine) syncAllLocked(
 			if ctx.Err() != nil || !stats.ProcessingComplete() || (wave != nil && wave.partial) {
 				return
 			}
-			if err := e.db.SetSyncState(ctx, "sync_source_exclusion_patterns", e.sourceExclusionPatternsHash()); err != nil {
+			patternHash, err := e.sourceExclusionPatternsHash()
+			if err != nil {
+				log.Printf("encode source exclusion patterns: %v", err)
+				return
+			}
+			if err := e.db.SetSyncState(ctx, "sync_source_exclusion_patterns", patternHash); err != nil {
 				log.Printf("persist source exclusion patterns: %v", err)
 			}
 		}()
