@@ -992,6 +992,44 @@ func TestOmnigentExcludedDatabaseChangedPath(t *testing.T) {
 	}
 }
 
+func TestOmnigentExclusionLookupAndPathCheck(t *testing.T) {
+	excluded := writeOmnigentSingleWorkspaceCardinalityDB(t, 1)
+	included := writeOmnigentSingleWorkspaceCardinalityDB(t, 1)
+	provider, ok := NewProvider(AgentOmnigent, ProviderConfig{Roots: []string{filepath.Dir(excluded), filepath.Dir(included)}})
+	require.True(t, ok)
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, candidate string) bool { return candidate == excluded })
+	source, found, err := provider.FindSource(ctx, FindSourceRequest{RawSessionID: "0:conv_000"})
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, VirtualSourcePath(included, "0:conv_000"), source.DisplayPath)
+	source, found, err = provider.FindSource(ctx, FindSourceRequest{RawSessionID: "0:conv_000", StoredFilePath: VirtualSourcePath(excluded, "0:conv_000")})
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, VirtualSourcePath(excluded, "0:conv_000"), source.DisplayPath)
+	onlyExcluded, ok := NewProvider(AgentOmnigent, ProviderConfig{Roots: []string{filepath.Dir(excluded)}})
+	require.True(t, ok)
+	source, found, err = onlyExcluded.FindSource(ctx, FindSourceRequest{RawSessionID: "0:conv_000"})
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, VirtualSourcePath(excluded, "0:conv_000"), source.DisplayPath)
+
+	provider, ok = NewProvider(AgentOmnigent, ProviderConfig{Roots: []string{filepath.Dir(included)}})
+	require.True(t, ok)
+	initializeOmnigentProvider(t, provider, 1)
+	writer, err := sql.Open("sqlite3", included)
+	require.NoError(t, err)
+	_, err = writer.ExecContext(t.Context(), `INSERT INTO conversation_items (id, conversation_id, position, type, data, search_text) VALUES ('new', 'conv_000', 1, 1, '{"role":"user","content":[]}', 'new')`)
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+	req := ChangedPathRequest{Path: included, EventKind: "write"}
+	_, err = provider.SourcesForChangedPath(WithSourcePathCheckOnly(ctx), req)
+	require.NoError(t, err)
+	changed, err := provider.SourcesForChangedPath(ctx, req)
+	require.NoError(t, err)
+	require.Len(t, changed, 1)
+	assert.Equal(t, VirtualSourcePath(included, "0:conv_000"), changed[0].DisplayPath)
+}
+
 func TestOmnigentSplitMetadataOnlyChangesDeferToContainerParse(t *testing.T) {
 	path := writeOmnigentSplitGenDB(t)
 	provider, ok := NewProvider(AgentOmnigent, ProviderConfig{

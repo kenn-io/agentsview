@@ -44,6 +44,24 @@ func TestSourceExcluded(t *testing.T) {
 	}
 }
 
+func TestExcludedStoredSourcePreservesDuplicateAcrossProviders(t *testing.T) {
+	for _, agent := range []parser.AgentType{parser.AgentHermes, parser.AgentAugureDesktop, parser.AgentOmnigent} {
+		t.Run(string(agent), func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "state.db")
+			require.NoError(t, os.WriteFile(path, nil, 0o600))
+			require.NoError(t, os.WriteFile(path+"-wal", nil, 0o600))
+			database := openTestDB(t)
+			require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "session-a", Agent: string(agent), Machine: "local", Project: "project", FilePath: &path}))
+			engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"state.db-wal"}})
+			t.Cleanup(engine.Close)
+			_, _, verdict, err := engine.prepareSessionWriteContext(t.Context(), pendingWrite{sess: parser.ParsedSession{ID: "session-a", Agent: agent, Machine: "local", Project: "project"}}, nil)
+			require.NoError(t, err)
+			assert.Equal(t, sessionWritePreserved, verdict)
+		})
+	}
+}
+
 func TestCheckPathSourceExcludedUsesOwningProvider(t *testing.T) {
 	root := t.TempDir()
 	antigravityRoot := filepath.Join(root, "antigravity")

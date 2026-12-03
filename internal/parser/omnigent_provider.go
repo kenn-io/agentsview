@@ -94,7 +94,7 @@ func (s omnigentSourceSet) SourcesForChangedPath(
 		return nil, err
 	}
 	for _, root := range s.roots {
-		if match, ok := s.cfg.classifyPath(root, req.Path, true); ok && sourcePathExcluded(ctx, s.agent, root, match.Container) {
+		if match, ok := s.cfg.classifyPath(root, req.Path, true); ok && (sourcePathCheckOnly(ctx) || sourcePathExcluded(ctx, s.agent, root, match.Container)) {
 			return []SourceRef{s.sourceRef(root, match)}, nil
 		}
 		matches, err := s.tracker.changedMembers(ctx, root, req)
@@ -111,6 +111,20 @@ func (s omnigentSourceSet) SourcesForChangedPath(
 		return sources, nil
 	}
 	return nil, nil
+}
+
+func (s omnigentSourceSet) FindSource(ctx context.Context, req FindSourceRequest) (SourceRef, bool, error) {
+	source, found, err := s.multiSessionContainerSourceSet.FindSource(ctx, req)
+	if found || err != nil || req.RawSessionID == "" {
+		return source, found, err
+	}
+	for _, root := range s.roots {
+		path := omnigentDBPath(root)
+		if path != "" && sourcePathExcluded(ctx, s.agent, root, path) {
+			return s.sourceRef(root, multiSessionMatch{Path: VirtualSourcePath(path, req.RawSessionID), Container: path, MemberID: req.RawSessionID}), true, nil
+		}
+	}
+	return SourceRef{}, false, nil
 }
 
 // Parse parses one member source into one result, or fans a whole container
@@ -322,7 +336,7 @@ func omnigentFindMember(ctx context.Context, root, rawID string) (multiSessionMa
 		return multiSessionMatch{}, false
 	}
 	dbPath := omnigentDBPath(root)
-	if dbPath == "" || !omnigentConversationExists(ctx, dbPath, rawID) {
+	if dbPath == "" || sourcePathExcluded(ctx, AgentOmnigent, root, dbPath) || !omnigentConversationExists(ctx, dbPath, rawID) {
 		return multiSessionMatch{}, false
 	}
 	return multiSessionMatch{
