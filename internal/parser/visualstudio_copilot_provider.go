@@ -912,8 +912,8 @@ func vsCopilotFindTraceAfterDiscoveryError(ctx context.Context, root, rawID stri
 			return nil
 		}
 		path := filepath.Join(root, entry.Name())
-		info, err := entry.Info()
-		if err != nil {
+		info, _ := entry.Info()
+		if info == nil {
 			return nil
 		}
 		_ = forEachVisualStudioCopilotTraceSpan(ctx, path, func(span vsCopilotSpan) error {
