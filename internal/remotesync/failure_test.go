@@ -407,6 +407,7 @@ func TestIsHostUnavailableKeepsCompleteMalformedJSONActionable(t *testing.T) {
 	)
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	assert.False(t, IsHostUnavailable(err))
+	assert.Contains(t, FailureSummary(err), "invalid targets response")
 }
 
 func TestIsHostUnavailableWhenHTTPManifestGzipHeaderIsTruncated(t *testing.T) {

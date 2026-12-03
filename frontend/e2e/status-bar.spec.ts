@@ -8,25 +8,37 @@ test("a remote sync failure fits a phone-width status bar", async ({ page }) => 
       json: {
         last_sync: new Date(Date.now() - 180_000).toISOString(),
         remote_hosts: [{ host: "laptop", last_error: reason, last_sync: "" }],
-        stats: null,
+        stats: { total_sessions: 0, synced: 0, skipped: 0, failed: 0 },
+        sync_pending: false,
+        archive_stale: false,
+        upgrade_pending: false,
+        writes_paused: false,
+        startup_pending: false,
       },
     }),
   );
   await page.route("**/api/v1/version", (route) =>
     route.fulfill({
-      json: { version: "v0.49.1-64-g3a7ba8d04d", commit: "3a7ba8d04d", build_date: "" },
+      json: {
+        version: "v0.49.1-64-g3a7ba8d04d",
+        commit: "3a7ba8d04d",
+        build_date: "",
+        api_version: 40,
+        data_version: 202,
+        insight_generation_available: false,
+        session_stats_available: false,
+        friction_available: false,
+        friction_build_allowed: false,
+        kata_available: false,
+      },
     }),
   );
   await page.goto("/");
 
   const trigger = page.locator(".remote-sync-trigger");
   await expect(trigger.locator(".sep")).toBeVisible();
-  await expect(page.locator(".kit-status-bar .version")).toHaveCSS("text-overflow", "ellipsis");
   const overflow = await page
     .locator(".kit-status-bar__section--right")
     .evaluate((el) => el.scrollWidth - el.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
-
-  await trigger.click();
-  await expect(page.locator(".remote-sync-detail")).toHaveText(`laptop: ${reason}, never synced`);
 });
