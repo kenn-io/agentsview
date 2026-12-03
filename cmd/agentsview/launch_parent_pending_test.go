@@ -178,7 +178,7 @@ func TestPendingLauncherCleanupKeepsFreshEdit(t *testing.T) {
 		close(release)
 		<-writerDone
 		require.FailNow(t, "cleanup ran while the archive writer was held", "%v", err)
-	case <-time.After(time.Second): //nolint:kennlint // deadlinetest: verify cleanup waits for the held writer
+	case <-time.After(time.Second):
 	}
 	close(release)
 	require.NoError(t, <-writerDone)
