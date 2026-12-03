@@ -869,15 +869,13 @@ func (f vanishedSourceFactory) NewProvider(cfg parser.ProviderConfig) parser.Pro
 	provider := f.ProviderFactory.NewProvider(cfg)
 	if f.Definition().Type == parser.AgentCodebuff {
 		sources, ok := provider.(*parser.SourceSetProvider)
-		if !ok {
-			f.t.Errorf("codebuff provider has unexpected type %T", provider)
+		if !assert.True(f.t, ok, "codebuff provider has unexpected type %T", provider) {
 			return provider
 		}
 		return vanishedSourceSetProvider{SourceSetProvider: sources, path: f.path}
 	}
 	claude, ok := provider.(claudeSyncProvider)
-	if !ok {
-		f.t.Errorf("claude provider lacks a sync interface: %T", provider)
+	if !assert.True(f.t, ok, "claude provider lacks a sync interface: %T", provider) {
 		return provider
 	}
 	return vanishedSourceProvider{claudeSyncProvider: claude, path: f.path, stage: f.stage}
@@ -1081,8 +1079,7 @@ type codexSyncProvider interface {
 func (f vanishedCodexFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
 	provider := f.ProviderFactory.NewProvider(cfg)
 	codex, ok := provider.(codexSyncProvider)
-	if !ok {
-		f.t.Errorf("codex provider lacks a sync interface: %T", provider)
+	if !assert.True(f.t, ok, "codex provider lacks a sync interface: %T", provider) {
 		return provider
 	}
 	return vanishedCodexProvider{codexSyncProvider: codex, path: f.path}
