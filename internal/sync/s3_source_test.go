@@ -85,6 +85,17 @@ func TestProcessS3ChangedSourceFullParseCause(t *testing.T) {
 			unchanged.releaseStaged()
 			assert.Equal(t, 2, strings.Count(logs.String(), "full parse "+string(agent)+" "))
 			assert.Contains(t, logs.String(), "full parse "+string(agent)+" "+files[0].Path+": source changed")
+			require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), "UPDATE sessions SET project = '' WHERE id = ?", id)
+				return err
+			}))
+			files[0].SourceFingerprint = "initial"
+			repair := e.processFile(t.Context(), files[0])
+			require.NoError(t, repair.err)
+			require.False(t, repair.skip)
+			repair.retentionLease.Release()
+			repair.releaseStaged()
+			assert.Contains(t, logs.String(), "full parse "+string(agent)+" "+files[0].Path+": project needs reparse")
 		})
 	}
 }

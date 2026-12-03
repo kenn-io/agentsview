@@ -270,7 +270,6 @@ func TestCodexCompressionAfterSyncKeepsArchiveAndSkipsUnchangedFile(t *testing.T
 // TestCodexCompressedRolloutThatGrewAddsMessages: the compressed file holds
 // turns the last sync of the plain file never saw; the archive gains them.
 func TestCodexCompressedRolloutThatGrewAddsMessages(t *testing.T) {
-	t.Parallel()
 	one := codexUserEntryJSON("2026-09-01T10:00:01Z", "one")
 	two := codexAssistantEntryJSON("2026-09-01T10:00:02Z", "two")
 	three := codexUserEntryJSON("2026-09-01T10:00:03Z", "three")
@@ -283,11 +282,13 @@ func TestCodexCompressedRolloutThatGrewAddsMessages(t *testing.T) {
 	e.SyncAll(t.Context(), nil)
 	require.Equal(t, []string{"one", "two"}, compressedRolloutTexts(t, database, compressedRolloutSession))
 
-	writeCompressedCodexRollout(t, root, "01", codexCompressedName, compressedRolloutContent(one, two, three, four))
+	logs := captureCompressedRolloutLog(t)
+	compressed := writeCompressedCodexRollout(t, root, "01", codexCompressedName, compressedRolloutContent(one, two, three, four))
 	require.NoError(t, os.Remove(plain))
 	e.SyncAll(t.Context(), nil)
 	assert.Equal(t, []string{"one", "two", "three", "four"},
 		compressedRolloutTexts(t, database, compressedRolloutSession))
+	assert.Contains(t, logs.String(), "full parse codex "+compressed+": compressed transcript")
 }
 
 // TestCodexTruncatedCompressedRolloutKeepsArchive: a compressed file that

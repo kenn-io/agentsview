@@ -205,6 +205,7 @@ func (e *Engine) processS3Session(
 	storedID, lookupErr := e.s3StoredSessionID(ctx, file, p)
 	sourceChanged := true
 	var stored bool
+	var metadataReason string
 	if lookupErr == nil && storedID != "" {
 		sourceChanged, stored = e.s3SourceMetadataChangedFromInfo(ctx,
 			file, storedID, sourceInfo.Size(), sourceInfo.ModTime().UnixNano(), sourceFingerprint,
@@ -278,6 +279,9 @@ func (e *Engine) processS3Session(
 						}
 					}
 				}
+				if indexNameChanged {
+					metadataReason = "session index title changed"
+				}
 				if sess != nil &&
 					sess.Project != "" &&
 					!parser.NeedsProjectReparse(sess.Project) &&
@@ -322,6 +326,16 @@ func (e *Engine) processS3Session(
 			log.Printf("full parse %s %s: source restored", file.Agent, file.Path)
 		} else if sourceChanged && stored {
 			log.Printf("full parse %s %s: source changed", file.Agent, file.Path)
+		} else if stored {
+			if metadataReason == "" {
+				sess, _ := e.db.GetSession(ctx, storedID)
+				if sess != nil && (sess.Project == "" || parser.NeedsProjectReparse(sess.Project)) {
+					metadataReason = "project needs reparse"
+				} else {
+					metadataReason = "session metadata changed"
+				}
+			}
+			log.Printf("full parse %s %s: %s", file.Agent, file.Path, metadataReason)
 		}
 	}
 	rc, err := fetchS3Object(file.Path)

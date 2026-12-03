@@ -182,7 +182,11 @@ func (e *Engine) tryProviderIncrementalAppend(
 	metaTitleChanged := providerAgent == parser.AgentClaude && e.claudeSubagentMetaTitleChanged(ctx, path)
 	info, err := os.Stat(path)
 	if err != nil {
-		return processResult{forceReplace: metaTitleChanged}, false
+		reason := ""
+		if _, stored := e.db.GetCwdByAgentPath(ctx, e.effectiveSourcePath(path), string(file.Agent)); stored {
+			reason = "source stat failed"
+		}
+		return processResult{forceReplace: metaTitleChanged, fullParseReason: reason}, false
 	}
 
 	parseFn := func(
@@ -359,7 +363,29 @@ func (e *Engine) tryIncrementalJSONL(
 	}
 	inc, ok := e.db.GetSessionForIncremental(ctx, lookupPath, string(agent))
 	if !ok {
-		return processResult{forceReplace: metaTitleChanged, fullParseReason: "no single stored session for source"}, false
+		reason := ""
+		if _, found := e.db.GetCwdByAgentPath(ctx, lookupPath, string(agent)); found {
+			reason = "no single stored session for source"
+			if _, _, active := e.db.GetFileInfoByAgentPath(ctx, lookupPath, string(agent)); !active {
+				reason = "source restored"
+			}
+		} else if e.archiveRebuildIndex != nil {
+			reason = "archive rebuild"
+		} else if isCodexFormatAgent(agent) {
+			sibling, label := "", ""
+			switch {
+			case strings.HasSuffix(file.Path, ".jsonl.zst"):
+				sibling, label = strings.TrimSuffix(file.Path, ".zst"), "compressed transcript"
+			case strings.HasSuffix(file.Path, ".jsonl"):
+				sibling, label = file.Path+".zst", "restored plain transcript"
+			}
+			if sibling != "" {
+				if _, found := e.db.GetCwdByAgentPath(ctx, e.effectiveSourcePath(sibling), string(agent)); found {
+					reason = label
+				}
+			}
+		}
+		return processResult{forceReplace: metaTitleChanged, fullParseReason: reason}, false
 	}
 	if inc.FileSize <= 0 {
 		return processResult{forceReplace: metaTitleChanged, fullParseReason: "no stored offset"}, false

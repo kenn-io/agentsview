@@ -14761,6 +14761,24 @@ func TestIncrementalSync_CodexFallbackLogIsProviderAgnostic(t *testing.T) {
 		"codex fallback must not be described as appended Claude lines")
 }
 
+func TestIncrementalSync_FirstImportsHaveNoFullParseCause(t *testing.T) {
+	env := setupTestEnv(t)
+	for _, id := range []string{"11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"} {
+		env.writeClaudeSession(t, "proj", id+".jsonl", testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("hello", tsEarly)))
+		env.writeCodexSession(t, filepath.Join("2026", "07", "14"), "rollout-2026-07-14T12-00-00-"+id+".jsonl", testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaJSON(id, "/workspace/project", "user", tsEarly),
+			testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1),
+		))
+	}
+	var logs lockedLogBuffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	require.Equal(t, 4, env.engine.SyncAll(t.Context(), nil).Synced)
+	assert.NotContains(t, logs.String(), "full parse claude ")
+	assert.NotContains(t, logs.String(), "full parse codex ")
+}
+
 func TestIncrementalSync_ClaudeRestoredSourceFullParseCause(t *testing.T) {
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 	path := env.writeClaudeSession(t, "proj", "restored.jsonl", testjsonl.JoinJSONL(
@@ -14778,7 +14796,7 @@ func TestIncrementalSync_ClaudeRestoredSourceFullParseCause(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(previous) })
 	env.engine.SyncPaths([]string{path})
 	assert.Equal(t, 1, strings.Count(logs.String(), "full parse claude "))
-	assert.Contains(t, logs.String(), "full parse claude "+path+": no single stored session for source")
+	assert.Contains(t, logs.String(), "full parse claude "+path+": source restored")
 	session, err := env.db.GetSessionFull(t.Context(), "restored")
 	require.NoError(t, err)
 	require.NotNil(t, session)
@@ -14824,6 +14842,11 @@ func TestIncrementalSync_ClaudeRefreshFullParseCause(t *testing.T) {
 	assert.Contains(t, logs.String(), "full parse claude "+path+": rewritten in place")
 }
 
+// A plain tool_result (no toolUseResult.agentId) appended after its
+// tool_use was stored must stay on the incremental path: the parser
+// emits a result-only link, the stored tool_call gains the result
+// content, and the tool-result-only carrier line is not stored as a
+// message (parity with the full parser's pairAndFilter).
 func TestIncrementalSync_ClaudePlainToolResultLinksIncrementally(
 	t *testing.T,
 ) {
