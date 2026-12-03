@@ -332,9 +332,6 @@ func promoteUnaffectedSessions(ctx context.Context, tx *sql.Tx, current, target 
 		for _, provider := range dataVersionScopes[version] {
 			agents = append(agents, parser.ProviderStoredAgents(provider)...)
 		}
-		if len(agents) == 0 {
-			continue
-		}
 		for _, agent := range agents {
 			args = append(args, string(agent))
 		}
@@ -345,9 +342,7 @@ func promoteUnaffectedSessions(ctx context.Context, tx *sql.Tx, current, target 
 		affected = append(affected, "("+clause+")")
 	}
 	query := `UPDATE sessions SET data_version = ? WHERE data_version >= ? AND data_version < ?`
-	if len(affected) > 0 {
-		query += " AND NOT (" + strings.Join(affected, " OR ") + ")"
-	}
+	query += " AND NOT (" + strings.Join(affected, " OR ") + ")"
 	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
 		return fmt.Errorf("advancing unaffected parser versions: %w", err)
 	}
