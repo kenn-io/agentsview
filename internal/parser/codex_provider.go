@@ -1643,6 +1643,7 @@ func (s codexSourceSet) preferredKnownRolloutSource(
 		}
 	}
 	best := source
+	bestExcluded := sourcePathExcluded(ctx, s.agent, src.Root, src.Path)
 	found := false
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {
@@ -1653,14 +1654,28 @@ func (s codexSourceSet) preferredKnownRolloutSource(
 		}
 		for _, relative := range relativePaths {
 			for _, suffix := range []string{"", ".zst"} {
-				candidate, ok := s.sourceRef(root, filepath.Join(root, relative)+suffix, true)
-				if ok && (!found || preferCodexSource(candidate, best)) {
-					best, found = candidate, true
+				path := filepath.Join(root, relative) + suffix
+				candidate, ok := s.sourceRef(root, path, true)
+				if !ok {
+					continue
+				}
+				excluded := sourcePathExcluded(ctx, s.agent, root, path)
+				if !found || preferCodexCandidate(candidate, excluded, best, bestExcluded) {
+					best, bestExcluded, found = candidate, excluded, true
 				}
 			}
 		}
 	}
 	return best, nil
+}
+
+// preferCodexCandidate reports whether candidate should replace best: an
+// included copy always outranks an excluded one, then normal preference.
+func preferCodexCandidate(candidate SourceRef, candidateExcluded bool, best SourceRef, bestExcluded bool) bool {
+	if candidateExcluded != bestExcluded {
+		return !candidateExcluded
+	}
+	return preferCodexSource(candidate, best)
 }
 
 func (s codexSourceSet) findCanonicalSource(ctx context.Context, uuid string) (SourceRef, bool, error) {
@@ -1689,9 +1704,7 @@ func (s codexSourceSet) findCanonicalSource(ctx context.Context, uuid string) (S
 				continue
 			}
 			excluded := sourcePathExcluded(ctx, s.agent, root, path)
-			if !foundExisting ||
-				(bestExcluded && !excluded) ||
-				(bestExcluded == excluded && preferCodexSource(candidate, best)) {
+			if !foundExisting || preferCodexCandidate(candidate, excluded, best, bestExcluded) {
 				best, bestExcluded = candidate, excluded
 				foundExisting = true
 			}

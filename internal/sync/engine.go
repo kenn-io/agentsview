@@ -2076,7 +2076,7 @@ func (e *Engine) classifyPathsWithSummaryFailures(
 	if err != nil {
 		classificationErr = errors.Join(classificationErr, err)
 	}
-	files = dedupeDiscoveredFiles(files)
+	files = dedupeDiscoveredFiles(e.dropExcludedDuplicates(ctx, files))
 	return e.dedupeClaudeDiscoveredFiles(ctx, files), failedSummaryStores, classificationErr
 }
 

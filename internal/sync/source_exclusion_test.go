@@ -402,3 +402,22 @@ func TestDropExcludedDuplicatesKeepsIncludedCodexCopy(t *testing.T) {
 	assert.Equal(t, flat, got[0].Path)
 	assert.Equal(t, other, got[1].Path)
 }
+
+func TestClassifyPathsDropsExcludedCodexDuplicate(t *testing.T) {
+	liveRoot, archivedRoot := t.TempDir(), t.TempDir()
+	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e5"
+	name := "rollout-2026-06-11T12-44-06-" + uuid + ".jsonl"
+	dated := filepath.Join(liveRoot, "2026", "06", "11", name)
+	flat := filepath.Join(archivedRoot, name)
+	body := `{"timestamp":"2026-06-11T12:44:06Z","type":"session_meta","payload":{"id":"` + uuid + `","cwd":"/work","originator":"codex_cli_rs"}}` + "\n"
+	for _, path := range []string{dated, flat} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	}
+	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {liveRoot, archivedRoot}}, Machine: "local", ExcludeSourcePatterns: []string{"2026"}})
+	t.Cleanup(engine.Close)
+	files, err := engine.classifyPaths(t.Context(), []string{dated, flat})
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	assert.Equal(t, flat, files[0].Path)
+}

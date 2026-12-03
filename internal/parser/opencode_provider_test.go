@@ -2312,3 +2312,31 @@ func TestOpenCodeExcludedStorageCopyDoesNotHideSQLiteCopy(t *testing.T) {
 	require.NoError(t, err)
 	requireSourcePathsMatch(t, streamed, []string{storagePath, virtual})
 }
+
+func TestOpenCodeFindSourcePrefersIncludedSQLiteOverExcludedStorage(t *testing.T) {
+	root := t.TempDir()
+	storagePath := writeOpenCodeProviderStorageSession(
+		t, root, "session", "ses_dup", "storage-app", "Storage Session",
+	)
+	dbPath, seeder, db := newTestDBAt(t, filepath.Join(root, "opencode.db"))
+	defer db.Close()
+	seeder.AddProject("prj_1", "/home/user/code/sqlite-app")
+	seeder.AddSession("ses_dup", "prj_1", "", "Duplicate", 1700000000000, 1700000010000)
+	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == storagePath })
+	found, ok, err := provider.FindSource(ctx, FindSourceRequest{RawSessionID: "ses_dup"})
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, OpenCodeSQLiteVirtualPath(dbPath, "ses_dup"), found.DisplayPath)
+
+	only := t.TempDir()
+	jsonOnly := writeOpenCodeProviderStorageSession(t, only, "session", "ses_only", "app", "Only")
+	provider, ok = NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{only}})
+	require.True(t, ok)
+	ctx = WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == jsonOnly })
+	found, ok, err = provider.FindSource(ctx, FindSourceRequest{RawSessionID: "ses_only"})
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, jsonOnly, found.DisplayPath)
+}

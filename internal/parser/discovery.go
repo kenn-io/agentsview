@@ -273,6 +273,9 @@ func findOpenCodeFormatSourceFile(ctx context.Context,
 	src := resolveOpenCodeFormatSource(f, root)
 	switch src.Mode {
 	case OpenCodeSourceStorage:
+		// An excluded JSON copy is only a fallback: an included SQLite copy
+		// of the same session outranks it.
+		excludedJSON := ""
 		if entries, err := os.ReadDir(src.SessionRoot); err == nil {
 			for _, entry := range entries {
 				if !isDirOrSymlink(entry, src.SessionRoot) {
@@ -284,7 +287,12 @@ func findOpenCodeFormatSourceFile(ctx context.Context,
 				)
 				if info, err := os.Stat(path); err == nil &&
 					!info.IsDir() {
-					return path
+					if !sourcePathExcluded(ctx, f.agent, root, path) {
+						return path
+					}
+					if excludedJSON == "" {
+						excludedJSON = path
+					}
 				}
 			}
 		}
@@ -296,7 +304,7 @@ func findOpenCodeFormatSourceFile(ctx context.Context,
 				return OpenCodeSQLiteVirtualPath(dbPath, sessionID)
 			}
 		}
-		return ""
+		return excludedJSON
 	case OpenCodeSourceSQLite:
 		for _, dbPath := range src.DBPaths {
 			if sourcePathExcluded(ctx, f.agent, root, dbPath) {
