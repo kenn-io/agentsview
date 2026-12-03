@@ -8,18 +8,18 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gofrs/flock"
-	"go.kenn.io/agentsview/internal/lockctx"
 )
 
 // PendingLauncherLifetime bounds how long queued links and edit markers remain.
 const PendingLauncherLifetime = 7 * 24 * time.Hour
 
 // PendingLauncherDir holds queued launcher links.
-func PendingLauncherDir(dataDir string) string { return filepath.Join(dataDir, "pending-launcher-links") }
+func PendingLauncherDir(dataDir string) string {
+	return filepath.Join(dataDir, "pending-launcher-links")
+}
 
 // PendingLauncherPath names the pending launcher link for a session.
 func PendingLauncherPath(dataDir, id string) string {
@@ -53,14 +53,8 @@ func PendingLauncherEditedAfter(dataDir, id string, started time.Time) (bool, er
 	return !edited.Before(started), nil
 }
 
-var pendingLauncherMu sync.Mutex
-
 // WithPendingLauncherLock serializes replay, hook saves, and edits across processes.
 func WithPendingLauncherLock(ctx context.Context, dataDir string, fn func() error) error {
-	if err := lockctx.Lock(ctx, &pendingLauncherMu); err != nil {
-		return err
-	}
-	defer pendingLauncherMu.Unlock()
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return err
 	}

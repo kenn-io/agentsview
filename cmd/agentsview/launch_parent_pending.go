@@ -30,10 +30,6 @@ type pendingLaunch struct {
 
 var launchParentPollInterval = time.Minute
 
-func savePendingLaunch(dataDir, child, parent string) error {
-	return savePendingLaunchStarted(dataDir, child, parent, time.Now())
-}
-
 func savePendingLaunchStarted(dataDir, child, parent string, started time.Time) error {
 	path := service.PendingLauncherPath(dataDir, child)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

@@ -23,6 +23,10 @@ import (
 	"go.kenn.io/agentsview/internal/service"
 )
 
+func savePendingLaunch(dataDir, child, parent string) error {
+	return savePendingLaunchStarted(dataDir, child, parent, time.Now())
+}
+
 func TestPendingLauncherReplay(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "agents[work]")
 	require.NoError(t, os.MkdirAll(dir, 0o700))

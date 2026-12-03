@@ -2,12 +2,10 @@ package service
 
 import (
 	"context"
-	"errors"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"go.kenn.io/kit/atomicfile"
@@ -134,7 +132,7 @@ func (b *directBackend) setSessionParent(
 		}
 		return nil, err
 	}
-	if err := os.Remove(PendingLauncherPath(filepath.Dir(b.local.Path()), id)); err != nil && !os.IsNotExist(err) && !errors.Is(err, syscall.ENAMETOOLONG) {
+	if err := os.Remove(PendingLauncherPath(filepath.Dir(b.local.Path()), id)); err != nil && !os.IsNotExist(err) {
 		log.Printf("remove superseded launcher link: %v", err)
 	}
 	return &link, nil
