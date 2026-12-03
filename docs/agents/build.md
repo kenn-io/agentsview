@@ -50,6 +50,10 @@ Keep the explicit architecture labels for Linux ARM64 and macOS desktop builds.
 The exceptions are the seconds-long `CI gate`, `changes`, and
 `Sibling pins on main` jobs. They run on the Namespace profile
 `namespace-profile-linux-1cpu` so they do not wait in the GitHub-hosted queue.
+That profile uses Namespace's
+[Restricted access level](https://namespace.so/docs/solutions/github-actions/runner-controls/access-levels),
+which disables workload access to Namespace features and APIs; GitHub fork
+approvals, token permissions, and secrets remain separate controls.
 
 Use the local `go-cache-restore` and `go-cache-save` actions for Go caches and
 disable the built-in cache in `actions/setup-go`. Use npm caching in
@@ -89,21 +93,20 @@ ancestor permissions satisfy their checks.
 - The Linux test steps in `ci.yml` add `-DSQLITE_NO_SYNC` to `CGO_CFLAGS`, which
   turns SQLite's fsync calls into no-ops. Add it only where every build is a
   test build, never where a job or step builds a binary someone runs, such as
-  the x86-64-v2 startup check. It does not speed up macOS, where `fsync` returns
-  without flushing the disk cache.
+  the x86-64-v2 startup check. It does not speed up macOS, where `fsync`
+  returns without flushing the disk cache.
 - Keep the flag out of the race detector job. Slow checkpoints make other
-  connections hit busy retries and cancellation while SQLite holds its lock, and
-  the race detector can only check code paths that run.
+  connections hit busy retries and cancellation while SQLite holds its lock,
+  and the race detector can only check code paths that run.
 - The flag changes the cache key of every cgo package and the packages that
   import them. A cache owner whose tests use the flag must also build with the
   default flags before saving, as the Other packages shard does, or jobs that
   restore its cache rebuild SQLite.
-- `DISTRIBUTION` identifies who ships the binary.
-  Official direct downloads use `kenn` and keep self-updating, like builds
-  with no value. Any other value names a package manager: those builds refuse
-  `agentsview update` installs and point users at the package manager.
-  `make homebrew` is the release build with `DISTRIBUTION=homebrew`, written
-  to `$(BINDIR)/agentsview`.
+- `DISTRIBUTION` identifies who ships the binary. Official direct downloads use
+  `kenn` and keep self-updating, like builds with no value. Any other value
+  names a package manager: those builds refuse `agentsview update` installs
+  and point users at the package manager. `make homebrew` is the release build
+  with `DISTRIBUTION=homebrew`, written to `$(BINDIR)/agentsview`.
 
 ## Kit checkers
 
