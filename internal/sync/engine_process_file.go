@@ -1403,7 +1403,11 @@ func (e *Engine) processProviderFile(
 			reason = "archive rebuild"
 		}
 		if reason != "" {
-			log.Printf("full parse %s %s: %s", file.Agent, file.Path, reason)
+			logPath := file.Path
+			if e.pathRewriter != nil {
+				logPath = "remote source"
+			}
+			log.Printf("full parse %s %s: %s", file.Agent, logPath, reason)
 		}
 	}
 
