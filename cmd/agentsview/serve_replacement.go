@@ -24,7 +24,8 @@ const (
 )
 
 type serveReplacementOptions struct {
-	Replace bool
+	Replace           bool
+	TakeOverTemporary bool
 }
 
 type serveReplacementDecision struct {
@@ -66,14 +67,28 @@ func prepareForegroundServeDaemon(ctx context.Context,
 			urlFromDaemonRuntime(decision.Runtime), decision.Runtime.Record.PID,
 		)
 	case serveReplacementAuto, serveReplacementExplicit:
-		if err := checkForegroundReplacementDataVersion(ctx,
-			*cfg, decision,
-		); err != nil {
-			return false, noRelease, err
-		}
 		releaseReplacementLock, err := acquireForegroundServeLaunchLock(*cfg)
 		if err != nil {
 			return false, noRelease, err
+		}
+		decision = decideServeDaemonReplacement(ctx, *cfg, opts)
+		switch decision.Action {
+		case serveReplacementNone:
+			return true, releaseReplacementLock, nil
+		case serveReplacementUseExisting:
+			releaseReplacementLock()
+			return false, noRelease, fmt.Errorf(
+				"agentsview already running at %s (pid %d)",
+				urlFromDaemonRuntime(decision.Runtime), decision.Runtime.Record.PID,
+			)
+		case serveReplacementRefuse:
+			releaseReplacementLock()
+			return false, noRelease, errors.New(strings.Join(serveDaemonConflictLines(decision), "\n"))
+		case serveReplacementAuto, serveReplacementExplicit:
+			if err := checkForegroundReplacementDataVersion(ctx, *cfg, decision); err != nil {
+				releaseReplacementLock()
+				return false, noRelease, err
+			}
 		}
 
 		ownsStartLock, acquiredStartLock := markDaemonStarting(ctx, cfg.DataDir)
@@ -223,6 +238,11 @@ func decideCompatibleServeDaemonReplacement(
 	if shouldReplaceDaemonRuntime(rt, version) {
 		decision.Action = serveReplacementAuto
 		decision.Reason = serveDaemonVersionMismatchReason(rt)
+		return decision
+	}
+	if opts.TakeOverTemporary && rt.temporary() && rt.Record.Version == version {
+		decision.Action = serveReplacementAuto
+		decision.Reason = "temporary background daemon; foreground server takes over"
 		return decision
 	}
 	decision.Action = serveReplacementUseExisting

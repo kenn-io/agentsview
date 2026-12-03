@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/kit/daemon"
 )
 
 func TestServeRestartArgsPreserveLaunchOptions(t *testing.T) {
@@ -434,10 +435,8 @@ func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0"), 0o755))
 	startRestartFixture(t, dataDir, "background", "--no-sync")
 	old := waitForRestartRuntime(t, dataDir)
-	record := old.Record
-	record.Version = "1.0.0"
-	_, err = runtimeStore(dataDir).Write(record)
-	require.NoError(t, err)
+	require.True(t, old.temporary())
+
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, os.Args[0], "serve", "--host=127.0.0.1", "--port=0", "--no-browser", "--no-update-check")
@@ -475,6 +474,7 @@ func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
 	if processExited {
 		require.FailNow(t, "replacement exited before publishing its runtime", "%v: %s", processErr, output.String())
 	}
+	assert.False(t, daemon.RuntimeProcessAlive(old.Record))
 	writeRestartSession(t, cfg, "replacement-session")
 	base := fmt.Sprintf("http://127.0.0.1:%d", current.Port)
 	require.Eventually(t, func() bool {
