@@ -571,6 +571,7 @@ func TestProcessS3CodexChangedSessionIndexTitleBypassesStoredSkip(t *testing.T) 
 		}
 	}
 
+	logs := captureCompressedRolloutLog(t)
 	e := &Engine{db: database, machine: "central"}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:             parser.AgentCodex,
@@ -587,6 +588,7 @@ func TestProcessS3CodexChangedSessionIndexTitleBypassesStoredSkip(t *testing.T) 
 	require.True(t, fetchedRollout)
 	require.Len(t, res.results, 1)
 	assert.Equal(t, "New title", res.results[0].Session.SessionName)
+	assert.Contains(t, logs.String(), "full parse codex "+path+": session index title changed")
 }
 
 func TestProcessS3CodexStoredSkipCachesSessionIndex(t *testing.T) {

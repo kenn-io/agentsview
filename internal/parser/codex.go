@@ -752,7 +752,7 @@ func (b *codexSessionBuilder) handleHistoryMutation(
 	}
 	for _, item := range items.Array() {
 		if b.incremental && b.codexResponseItemNeedsFullParse(item) {
-			return errCodexIncrementalNeedsFullParse
+			return needsFullParse(errCodexIncrementalNeedsFullParse, "subagent event")
 		}
 		b.handleResponseItem(ctx, item, ts)
 	}
@@ -2750,7 +2750,7 @@ func seedCodexIncrementalStateFromReader(ctx context.Context, agent AgentType,
 		return codexIncrementalSeed{}, err
 	}
 	if b.checkpointUnsafe {
-		return codexIncrementalSeed{}, errCodexIncrementalNeedsFullParse
+		return codexIncrementalSeed{}, needsFullParse(errCodexIncrementalNeedsFullParse, "unsafe checkpoint")
 	}
 	if sink.hadReservation {
 		// ReserveOrdinal may later be claimed without materializing a message,
@@ -2869,7 +2869,7 @@ func readCodexJSONLReaderContext(
 		}
 		if !lr.terminated {
 			if gjson.Valid(line) {
-				return consumed, errCodexIncrementalNeedsFullParse
+				return consumed, needsFullParse(errCodexIncrementalNeedsFullParse, "unterminated JSON record")
 			}
 			break
 		}
@@ -3105,11 +3105,11 @@ func (p *codexProvider) parseSessionFromWithSources(ctx context.Context,
 			// subagent replay classification. Rebuild the current session
 			// authoritatively instead of appending against stale gate state.
 			if lineType == codexTypeSessionMeta {
-				fallbackErr = errCodexIncrementalNeedsFullParse
+				fallbackErr = needsFullParse(errCodexIncrementalNeedsFullParse, "new session_meta")
 				return
 			}
 			if b.codexIncrementalNeedsFullParse(line) {
-				fallbackErr = errCodexIncrementalNeedsFullParse
+				fallbackErr = needsFullParse(errCodexIncrementalNeedsFullParse, "subagent event")
 				return
 			}
 			_, fallbackErr = b.processLine(ctx, line)
@@ -3117,7 +3117,7 @@ func (p *codexProvider) parseSessionFromWithSources(ctx context.Context,
 				return
 			}
 			if b.unattachedTokenUsage {
-				fallbackErr = errCodexIncrementalNeedsFullParse
+				fallbackErr = needsFullParse(errCodexIncrementalNeedsFullParse, "late token count")
 				return
 			}
 		},
@@ -3136,11 +3136,11 @@ func (p *codexProvider) parseSessionFromWithSources(ctx context.Context,
 		return codexIncrementalParseResult{}, err
 	}
 	if b.checkpointUnsafe {
-		return codexIncrementalParseResult{}, errCodexIncrementalNeedsFullParse
+		return codexIncrementalParseResult{}, needsFullParse(errCodexIncrementalNeedsFullParse, "unsafe checkpoint")
 	}
 	for _, update := range b.sink.ToolCallUpdates() {
 		if !update.TargetKnown {
-			return codexIncrementalParseResult{}, errCodexIncrementalNeedsFullParse
+			return codexIncrementalParseResult{}, needsFullParse(errCodexIncrementalNeedsFullParse, "tool output for unknown call")
 		}
 	}
 	result := codexIncrementalParseResult{

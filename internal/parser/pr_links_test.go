@@ -180,6 +180,7 @@ func TestClaudeIncrementalEscalatesOnlyForPRLinkChanges(t *testing.T) {
 			assert.Equal(t, tt.wantStatus, status)
 			if tt.wantStatus == IncrementalNeedsFullParse {
 				assert.True(t, outcome.ForceReplace)
+				assert.Equal(t, "new PR link", outcome.FullParseReason)
 			}
 		})
 	}
