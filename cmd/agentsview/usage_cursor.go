@@ -16,8 +16,10 @@ import (
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
-var newCursorUsageClient = cursorusage.NewClient
-var cursorUsageNow = time.Now
+var (
+	newCursorUsageClient = cursorusage.NewClient
+	cursorUsageNow       = time.Now
+)
 
 type UsageCursorConfig struct {
 	Since         string
@@ -101,6 +103,7 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 	}
 
 	pendingKey := ""
+	var pendingCutoff time.Time
 	if email == "" && userID == "" {
 		selection := "since=" + strings.TrimSpace(cfg.Since) + ",until=" + strings.TrimSpace(cfg.Until)
 		if cfg.All {
@@ -111,11 +114,14 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 		if err != nil {
 			return err
 		}
-		first, last, _ := strings.Cut(pending, ",")
-		pendingStart, startErr := time.Parse(time.RFC3339Nano, first)
-		pendingEnd, endErr := time.Parse(time.RFC3339Nano, last)
-		if startErr == nil && endErr == nil {
-			start, end = pendingStart, pendingEnd
+		parts := strings.Split(pending, ",")
+		if len(parts) == 3 {
+			pendingStart, startErr := time.Parse(time.RFC3339Nano, parts[0])
+			pendingEnd, endErr := time.Parse(time.RFC3339Nano, parts[1])
+			cutoff, cutoffErr := time.Parse(time.RFC3339Nano, parts[2])
+			if startErr == nil && endErr == nil && cutoffErr == nil {
+				start, end, pendingCutoff = pendingStart, pendingEnd, cutoff
+			}
 		}
 	}
 
@@ -158,12 +164,19 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 			fmt.Fprintf(os.Stdout, "Imported %d events; skipped account reporting until the archive rebuild finishes. Rerun this sync then.\n", len(rows))
 			return nil
 		}
+		if pendingCutoff.After(closedThrough) {
+			attributionErr = errors.New("saved the events, but Cursor account attribution is waiting for the clock to reach the original sync time")
+			goto imported
+		}
 		windowEnd := end.Add(time.Millisecond)
 		if windowEnd.After(closedThrough) {
 			windowEnd = closedThrough
 		}
 		if start.Before(windowEnd) {
-			pending := start.UTC().Format(time.RFC3339Nano) + "," + end.UTC().Format(time.RFC3339Nano)
+			if pendingCutoff.IsZero() {
+				pendingCutoff = windowEnd
+			}
+			pending := start.UTC().Format(time.RFC3339Nano) + "," + end.UTC().Format(time.RFC3339Nano) + "," + pendingCutoff.UTC().Format(time.RFC3339Nano)
 			if err := database.SetSyncState(ctx, pendingKey, pending); err != nil {
 				return err
 			}

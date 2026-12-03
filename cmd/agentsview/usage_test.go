@@ -1825,18 +1825,27 @@ func TestCursorSyncRetryAfterMidnight(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	require.Error(t, syncCursorUsage(t, server.URL))
-	now = time.Date(2026, 12, 1, 0, 2, 0, 0, time.UTC)
+	now = time.Date(2026, 11, 1, 0, 2, 0, 0, time.UTC)
 	refused = false
-	require.NoError(t, syncCursorUsage(t, server.URL))
+	err := syncCursorUsage(t, server.URL)
+	require.ErrorContains(t, err, "waiting for the clock")
 	database := dbtest.OpenTestDBAt(t, path)
+	pending, err := database.GetSyncState(t.Context(), db.CursorAttributionPendingPrefix+"since=,until=")
+	require.NoError(t, err)
+	assert.NotEmpty(t, pending)
+	require.NoError(t, database.Close())
+	now = time.Date(2026, 12, 1, 0, 2, 0, 0, time.UTC)
+	require.NoError(t, syncCursorUsage(t, server.URL))
+	database = dbtest.OpenTestDBAt(t, path)
 	var count int
 	require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT COUNT(*) FROM cursor_usage_events WHERE account_user_id = '12'").Scan(&count))
 	assert.Equal(t, 2, count)
 	require.NoError(t, database.Close())
 	require.NoError(t, syncCursorUsage(t, server.URL))
-	require.Len(t, starts, 3)
+	require.Len(t, starts, 4)
 	assert.Equal(t, starts[0], starts[1])
-	assert.Equal(t, starts[0]+int64(24*time.Hour/time.Millisecond), starts[2])
+	assert.Equal(t, starts[0], starts[2])
+	assert.Equal(t, starts[0]+int64(24*time.Hour/time.Millisecond), starts[3])
 }
 
 func TestCursorSyncDoesNotCoverIncompleteHours(t *testing.T) {
