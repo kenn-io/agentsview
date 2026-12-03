@@ -103,6 +103,9 @@ type PollingObligation struct {
 // WatcherOptions configures runtime ownership handoffs that are not needed by
 // portable watcher backends.
 type WatcherOptions struct {
+	// LivePathHandoffs allows independent path batches to overlap a callback
+	// whose engine can yield to them. Other callbacks remain serialized.
+	LivePathHandoffs   bool
 	OnCoverageDegraded func([]string) error
 	OnPollingRequired  func(PollingObligation) error
 	OnPollingReleased  func(string) error
@@ -886,6 +889,7 @@ func (s *watchEventSink) immediatePending() bool {
 // batching and a dispatch floor.
 type Watcher struct {
 	onChange           WatchCallback
+	livePathHandoffs   bool
 	onCoverageDegraded func([]string) error
 	onPollingRequired  func(PollingObligation) error
 	callbackCtx        context.Context
@@ -1032,6 +1036,7 @@ func newWatcherWithBackendOptions(
 	callbackCtx, callbackCancel := context.WithCancel(context.Background())
 	w := &Watcher{
 		onChange:           onChange,
+		livePathHandoffs:   options.LivePathHandoffs,
 		onCoverageDegraded: options.OnCoverageDegraded,
 		onPollingRequired:  options.OnPollingRequired,
 		callbackCtx:        callbackCtx,
@@ -1478,6 +1483,9 @@ func (w *Watcher) loop() {
 		}
 		var deadline time.Time
 		if callbackBusy || liveBusy > 0 {
+			if !w.livePathHandoffs {
+				return
+			}
 			if !w.eventSink.PathsOnlyPending() {
 				firstLivePendingAt = time.Time{}
 				return
@@ -1518,6 +1526,9 @@ func (w *Watcher) loop() {
 			return false
 		}
 		if callbackBusy || liveBusy > 0 {
+			if !w.livePathHandoffs {
+				return true
+			}
 			batch, ok := w.eventSink.TakePathsOnly(w.agentsForRoot)
 			if !ok {
 				firstLivePendingAt = time.Time{}

@@ -346,6 +346,10 @@ func (b *fakeWatchBackend) sendError(t *testing.T, err error) {
 	}
 }
 
+func newLiveWatcherWithBackend(batchDelay, minInterval time.Duration, onChange WatchCallback, backend watchBackend, maxEntries, maxPathBytes int) (*Watcher, error) {
+	return newWatcherWithBackendOptions(batchDelay, minInterval, onChange, backend, maxEntries, maxPathBytes, WatcherOptions{LivePathHandoffs: true})
+}
+
 func startFakeWatcherWithLimits(
 	t *testing.T,
 	backend *fakeWatchBackend,
@@ -1001,7 +1005,7 @@ func TestWatcherSchedulerContinuesIntakeWithOnePendingAccumulator(t *testing.T) 
 	var maxConcurrent atomic.Int32
 
 	backend := newFakeWatchBackend()
-	w := startFakeWatcherWithLimits(t, backend, func(batch WatchBatch) {
+	w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
 		current := concurrent.Add(1)
 		updateMax(&maxConcurrent, current)
 		defer concurrent.Add(-1)
@@ -1011,7 +1015,10 @@ func TestWatcherSchedulerContinuesIntakeWithOnePendingAccumulator(t *testing.T) 
 			<-release
 		}
 		calls <- batch
-	}, 8, 1_000)
+		return nil
+	}, backend, 8, 1_000)
+	require.NoError(t, err)
+	w.Start()
 	t.Cleanup(func() {
 		releaseCallback()
 		w.Stop()
@@ -2691,7 +2698,7 @@ func TestWatcherLivePathPassesDueRetry(t *testing.T) {
 		calls := make(chan WatchBatch, 8)
 		release := make(chan struct{})
 		releaseOnce := sync.OnceFunc(func() { close(release) })
-		w, err := newWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+		w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
 			calls <- batch
 			if slices.Contains(batch.Paths, "/slow") {
 				<-release
@@ -2727,7 +2734,7 @@ func TestWatcherLivePathPassesUnrelatedOrderedEvents(t *testing.T) {
 			calls := make(chan WatchBatch, 8)
 			release := make(chan struct{})
 			releaseOnce := sync.OnceFunc(func() { close(release) })
-			w, err := newWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+			w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
 				calls <- batch
 				if slices.Contains(batch.Paths, "/slow") {
 					<-release
@@ -2809,4 +2816,40 @@ func TestWatchPathIndexMatchesContainment(t *testing.T) {
 			assert.Equal(t, want, index.overlaps(path), "path %q and scope %q", path, scope)
 		}
 	}
+}
+
+func TestWatcherSerialCallbacksKeepSlowUploadInBoundedQueue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		backend := newFakeWatchBackend()
+		upload := make(chan struct{}, 1)
+		upload <- struct{}{}
+		var calls atomic.Int32
+		started := make(chan WatchBatch, 16)
+		release := make(chan struct{})
+		releaseOnce := sync.OnceFunc(func() { close(release) })
+		w, err := newWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+			calls.Add(1)
+			<-upload
+			defer func() { upload <- struct{}{} }()
+			started <- batch
+			if slices.Contains(batch.Paths, "/first") {
+				<-release
+			}
+			return nil
+		}, backend, 4, 4096)
+		require.NoError(t, err)
+		w.Start()
+		defer w.Stop()
+		defer releaseOnce()
+		backend.sendEvent(t, "/first")
+		require.Equal(t, []string{"/first"}, receiveWatchBatch(t, started).Paths)
+		for i := range 5 {
+			backend.sendEvent(t, fmt.Sprintf("/pending-%d", i))
+			synctest.Wait()
+		}
+		assert.Equal(t, int32(1), calls.Load(), "later batches remain in the bounded accumulator during upload")
+		releaseOnce()
+		recovery := receiveWatchBatch(t, started)
+		assert.True(t, recovery.FullSync)
+	})
 }

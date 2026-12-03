@@ -16,7 +16,7 @@ func TestWatcherLivePathWhileFullSyncIsQueued(t *testing.T) {
 		calls := make(chan WatchBatch, 4)
 		release := make(chan struct{})
 		done := sync.OnceFunc(func() { close(release) })
-		w, err := newWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+		w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
 			calls <- batch
 			if len(batch.Paths) > 0 && batch.Paths[0] == "/slow" {
 				<-release
