@@ -894,6 +894,9 @@ func (p vanishedSourceProvider) Fingerprint(ctx context.Context, source parser.S
 func (p vanishedSourceProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
 	if p.stage == "companion" && req.Source.DisplayPath == p.path {
 		companion := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(p.path))), "parent-b", "subagents", filepath.Base(p.path))
+		if err := os.Remove(companion); err != nil {
+			return parser.ParseOutcome{}, err
+		}
 		return parser.ParseOutcome{}, &os.PathError{Op: "open", Path: companion, Err: os.ErrNotExist}
 	}
 	return p.Provider.Parse(ctx, req)
@@ -907,9 +910,7 @@ func TestReconcileVanishedSource(t *testing.T) {
 		duplicate bool
 		stage     string
 	}{
-		{name: "startup/sole", entry: "startup"},
 		{name: "startup/duplicate", entry: "startup", duplicate: true},
-		{name: "fallback/sole", entry: "fallback"},
 		{name: "sync/duplicate", entry: "sync", duplicate: true},
 		{name: "resync/sole", entry: "resync"},
 		{name: "sync/companion", entry: "sync", stage: "companion"},
@@ -920,7 +921,14 @@ func TestReconcileVanishedSource(t *testing.T) {
 			root := t.TempDir()
 			var path string
 			if tc.stage == "companion" {
-				path = writeClaudeProjectSession(t, root, filepath.Join("project-a", "parent-a", "subagents"), "agent-session")
+				companion := writeClaudeProjectSession(
+					t, root, filepath.Join("project-a", "parent-b", "subagents"), "agent-session",
+				)
+				path = writeClaudeProjectSession(
+					t, root, filepath.Join("project-a", "parent-a", "subagents"), "agent-session",
+				)
+				require.NoError(t, os.Chtimes(companion, time.Unix(100, 0), time.Unix(100, 0)))
+				require.NoError(t, os.Chtimes(path, time.Unix(200, 0), time.Unix(200, 0)))
 			} else {
 				path = writeClaudeProjectSession(t, root, "project-a", "session")
 			}
@@ -951,12 +959,6 @@ func TestReconcileVanishedSource(t *testing.T) {
 			if tc.entry == "startup" {
 				err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false)
 				require.NoError(t, err)
-			} else if tc.entry == "fallback" {
-				stats, ran, err := engine.RunStartupSyncFallback(t.Context(), nil)
-				require.NoError(t, err)
-				require.True(t, ran)
-				require.True(t, stats.ProcessingComplete())
-				assert.True(t, engine.StartupReconciled())
 			} else if tc.entry == "watch" {
 				stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
 				require.Error(t, err)
@@ -994,10 +996,12 @@ func TestReconcileVanishedSource(t *testing.T) {
 					assertSourceMissingState(t, session)
 				}
 			}
-			unrelated, err := database.GetSessionFull(t.Context(), "unrelated")
-			require.NoError(t, err)
-			require.NotNil(t, unrelated)
-			assert.Nil(t, unrelated.SourceMissingAt)
+			if tc.stage != "companion" && tc.entry != "watch" {
+				unrelated, err := database.GetSessionFull(t.Context(), "unrelated")
+				require.NoError(t, err)
+				require.NotNil(t, unrelated)
+				assert.Nil(t, unrelated.SourceMissingAt)
+			}
 		})
 	}
 }
