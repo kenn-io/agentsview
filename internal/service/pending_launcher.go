@@ -53,7 +53,7 @@ func PendingLauncherEditedAfter(dataDir, id string, started time.Time) (bool, er
 	return !edited.Before(started), nil
 }
 
-// WithPendingLauncherLock serializes replay, hook saves, and edits across processes.
+// WithPendingLauncherLock serializes replay and edits across processes.
 func WithPendingLauncherLock(ctx context.Context, dataDir string, fn func() error) error {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return err

@@ -271,18 +271,7 @@ func errIfSaveFails(cmd *cobra.Command, childID, parentID string, started time.T
 	if err != nil {
 		return errors.Join(writeErr, err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	if err := service.WithPendingLauncherLock(ctx, cfg.DataDir, func() error {
-		edited, err := service.PendingLauncherEditedAfter(cfg.DataDir, childID, started)
-		if err != nil {
-			return err
-		}
-		if edited {
-			return nil
-		}
-		return savePendingLaunchStarted(cfg.DataDir, childID, parentID, started)
-	}); err != nil {
+	if err := savePendingLaunchStarted(cfg.DataDir, childID, parentID, started); err != nil {
 		return errors.Join(writeErr, err)
 	}
 	return nil

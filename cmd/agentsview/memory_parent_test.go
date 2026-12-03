@@ -274,6 +274,18 @@ func TestCaptureLaunchParentClearDuringWrite(t *testing.T) {
 	assert.ErrorIs(t, err, sql.ErrNoRows)
 }
 
+func TestCaptureLaunchParentSaveWhileQueueLocked(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
+	stubFlakyLaunchArchive(t, &flakyAnnotator{err: errors.New("archive unavailable")})
+	err := service.WithPendingLauncherLock(t.Context(), dir, func() error {
+		return recordLaunchParent(t.Context(), &cobra.Command{}, childSessionID, "codex:"+codexLauncherID)
+	})
+	require.NoError(t, err)
+	_, err = os.Stat(service.PendingLauncherPath(dir, childSessionID))
+	require.NoError(t, err)
+}
+
 func TestCaptureLaunchParentDaemonRejection(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
