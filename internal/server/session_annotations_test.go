@@ -62,8 +62,18 @@ func TestSessionParentAPI(t *testing.T) {
 	_, err := os.Stat(path)
 	require.ErrorIs(t, err, os.ErrNotExist)
 
-	w = te.put(t, "/api/v1/sessions/manager/parent",
-		`{"parent_session_id":"worker"}`)
+	require.NoError(t, os.WriteFile(path, []byte(`{}`), 0o600))
+	w = te.put(t, "/api/v1/sessions/worker/parent", `{"parent_session_id":"worker"}`)
+	assertStatus(t, w, http.StatusBadRequest)
+	_, err = os.Stat(path)
+	require.NoError(t, err)
+
+	w = te.put(t, "/api/v1/sessions/worker/parent", `{"parent_session_id":""}`)
+	assertStatus(t, w, http.StatusOK)
+	_, err = os.Stat(path)
+	require.ErrorIs(t, err, os.ErrNotExist)
+
+	w = te.put(t, "/api/v1/sessions/manager/parent", `{"parent_session_id":"manager"}`)
 	assertStatus(t, w, http.StatusBadRequest)
 }
 

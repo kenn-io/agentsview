@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -238,67 +237,6 @@ type flakyAnnotator struct {
 	failures, calls int
 	err             error
 	child, parent   string
-}
-
-type clearDuringLaunch struct {
-	service.SessionAnnotator
-	clear  func()
-	failed bool
-	calls  int
-}
-
-func (a *clearDuringLaunch) SetSessionParent(ctx context.Context, id, parent string) (*db.SessionExternalParent, error) {
-	a.calls++
-	if a.failed {
-		return a.SessionAnnotator.SetSessionParent(ctx, id, parent)
-	}
-	a.failed = true
-	a.clear()
-	return nil, errors.New("archive unavailable")
-}
-
-func TestCaptureLaunchParentClearDuringRetry(t *testing.T) {
-	for _, when := range []string{"write", "resolve"} {
-		t.Run(when, func(t *testing.T) {
-			dir := t.TempDir()
-			t.Setenv("AGENTSVIEW_DATA_DIR", dir)
-			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-			backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
-			clearParent := func() {
-				_, err := backend.SetSessionParent(t.Context(), childSessionID, "")
-				require.NoError(t, err)
-			}
-			original := resolveLaunchAnnotator
-			t.Cleanup(func() { resolveLaunchAnnotator = original })
-			annotator := &flakyAnnotator{failures: 1 << 30, err: errors.New("archive unavailable")}
-			resolves := 0
-			writeAnnotator := &clearDuringLaunch{clear: clearParent}
-			resolveLaunchAnnotator = func(context.Context, *cobra.Command) (service.SessionAnnotator, func(), error) {
-				resolves++
-				if when == "resolve" && resolves == 2 {
-					clearParent()
-				}
-				if when == "write" {
-					return writeAnnotator, func() {}, nil
-				}
-				return annotator, func() {}, nil
-			}
-			synctest.Test(t, func(t *testing.T) {
-				require.NoError(t, recordLaunchParent(t.Context(), &cobra.Command{}, childSessionID, "codex:"+codexLauncherID))
-			})
-			if when == "write" {
-				assert.Equal(t, 1, writeAnnotator.calls)
-			} else {
-				assert.Equal(t, 2, resolves)
-				assert.Equal(t, 1, annotator.calls)
-			}
-			_, err := os.Stat(service.PendingLauncherPath(dir, childSessionID))
-			require.ErrorIs(t, err, os.ErrNotExist)
-			require.NoError(t, launchParentJob(dir, database, nil, nil).Run(t.Context()))
-			_, err = database.GetSessionExternalParent(t.Context(), childSessionID)
-			assert.ErrorIs(t, err, sql.ErrNoRows)
-		})
-	}
 }
 
 func TestCaptureLaunchParentDaemonRejection(t *testing.T) {

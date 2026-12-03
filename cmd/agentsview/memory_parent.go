@@ -258,7 +258,7 @@ func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parent
 	delay := launchParentRetryDelay
 	var err error
 	for {
-		err = writeLaunchParent(ctx, cmd, dataDir, childID, parentID, started)
+		err = writeLaunchParent(ctx, cmd, childID, parentID)
 		if err == nil || errors.Is(err, db.ErrSessionExternalParentInvalid) || servicehttp.IsRequestRejected(err) {
 			return err
 		}
@@ -269,46 +269,31 @@ func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parent
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return errIfSaveFails(ctx, dataDir, cfgErr, childID, parentID, started, err)
+			return errIfSaveFails(dataDir, cfgErr, childID, parentID, started, err)
 		case <-timer.C:
 		}
 		delay = min(2*delay, launchParentRetryMaxDelay)
 	}
-	return errIfSaveFails(ctx, dataDir, cfgErr, childID, parentID, started, err)
+	return errIfSaveFails(dataDir, cfgErr, childID, parentID, started, err)
 }
 
-func writeLaunchParent(ctx context.Context, cmd *cobra.Command, dataDir, childID, parentID string, started time.Time) error {
+func writeLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentID string) error {
 	annotator, cleanup, err := resolveLaunchAnnotator(ctx, cmd)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
-	// An edit can still land between this check and the backend's own check.
-	if dataDir != "" {
-		if edited, err := service.PendingLauncherEditedAfter(dataDir, childID, started); err == nil && edited {
-			return nil
-		}
-	}
 	if _, err := annotator.SetSessionParent(ctx, childID, parentID); err != nil {
 		return fmt.Errorf("recording launcher: %w", err)
 	}
 	return nil
 }
 
-func errIfSaveFails(ctx context.Context, dataDir string, cfgErr error, childID, parentID string, started time.Time, writeErr error) error {
+func errIfSaveFails(dataDir string, cfgErr error, childID, parentID string, started time.Time, writeErr error) error {
 	if cfgErr == nil {
-		// The queue write must finish even if the hook's retry deadline expired.
-		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-		defer cancel()
 		cfgErr = os.MkdirAll(dataDir, 0o700)
 		if cfgErr == nil {
-			cfgErr = service.WithPendingLauncherLock(saveCtx, dataDir, func() error {
-				edited, err := service.PendingLauncherEditedAfter(dataDir, childID, started)
-				if err != nil || edited {
-					return err
-				}
-				return savePendingLaunchStarted(dataDir, childID, parentID, started)
-			})
+			cfgErr = savePendingLaunchStarted(dataDir, childID, parentID, started)
 		}
 	}
 	if cfgErr != nil {

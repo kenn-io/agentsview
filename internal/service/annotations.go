@@ -2,15 +2,10 @@ package service
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
-
-	"go.kenn.io/kit/atomicfile"
 
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -72,27 +67,12 @@ func (b *directBackend) SetSessionParent(
 	if b.local == nil {
 		return nil, db.ErrReadOnly
 	}
-	started := time.Now()
 	write := func() (*db.SessionExternalParent, error) {
 		var link *db.SessionExternalParent
 		err := b.local.WithSessionParentWriter(ctx, func(writer *db.SessionParentWriter) error {
-			return WithPendingLauncherLock(ctx, filepath.Dir(b.local.Path()), func() error {
-				edited, err := PendingLauncherEditedAfter(filepath.Dir(b.local.Path()), id, started)
-				if err != nil {
-					return err
-				}
-				if edited {
-					current, err := writer.Get(ctx, id)
-					if errors.Is(err, sql.ErrNoRows) {
-						current = db.SessionExternalParent{SessionID: id}
-						err = nil
-					}
-					link = &current
-					return err
-				}
-				link, err = b.setSessionParent(ctx, writer, id, parentID)
-				return err
-			})
+			var err error
+			link, err = b.setSessionParent(ctx, writer, id, parentID)
+			return err
 		})
 		return link, err
 	}
@@ -115,17 +95,6 @@ func (b *directBackend) SetSessionParent(
 func (b *directBackend) setSessionParent(
 	ctx context.Context, writer *db.SessionParentWriter, id, parentID string,
 ) (*db.SessionExternalParent, error) {
-	editPath := PendingLauncherEditPath(filepath.Dir(b.local.Path()), id)
-	if err := os.MkdirAll(filepath.Dir(editPath), 0o700); err != nil {
-		return nil, err
-	}
-	previous, readErr := os.ReadFile(editPath)
-	if readErr != nil && !os.IsNotExist(readErr) {
-		return nil, readErr
-	}
-	if err := atomicfile.WriteFile(editPath, []byte(time.Now().UTC().Format(time.RFC3339Nano)), atomicfile.WithPerm(0o600)); err != nil {
-		return nil, err
-	}
 	var err error
 	var link db.SessionExternalParent
 	if strings.TrimSpace(parentID) == "" {
@@ -134,11 +103,6 @@ func (b *directBackend) setSessionParent(
 		link, err = writer.Set(ctx, id, parentID)
 	}
 	if err != nil {
-		if os.IsNotExist(readErr) {
-			_ = os.Remove(editPath)
-		} else {
-			_ = atomicfile.WriteFile(editPath, previous, atomicfile.WithPerm(0o600))
-		}
 		return nil, err
 	}
 	if err := os.Remove(PendingLauncherPath(filepath.Dir(b.local.Path()), id)); err != nil && !os.IsNotExist(err) {

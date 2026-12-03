@@ -30,14 +30,6 @@ func TestPendingLauncherReplay(t *testing.T) {
 	dir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 	job := launchParentJob(dir, database, nil, nil)
-	edit := service.PendingLauncherEditPath(dir, "codex:old-edit")
-	require.NoError(t, os.MkdirAll(filepath.Dir(edit), 0o700))
-	oldEdit := time.Now().Add(-8 * 24 * time.Hour)
-	require.NoError(t, os.WriteFile(edit, []byte(oldEdit.Format(time.RFC3339Nano)), 0o600))
-	require.NoError(t, os.Chtimes(edit, oldEdit, oldEdit))
-	require.NoError(t, job.Run(t.Context()))
-	_, err := os.Stat(edit)
-	require.ErrorIs(t, err, os.ErrNotExist)
 	require.NoError(t, savePendingLaunch(dir, "codex:child", "claude:parent"))
 	require.NoError(t, job.Run(t.Context()))
 	link, err := database.GetSessionExternalParent(t.Context(), "codex:child")
@@ -55,7 +47,6 @@ func TestPendingLauncherReplay(t *testing.T) {
 	old := time.Now().Add(-8 * 24 * time.Hour)
 	require.NoError(t, savePendingLaunchStarted(dir, "codex:expired", "claude:old", old))
 	expired := service.PendingLauncherPath(dir, "codex:expired")
-	require.NoError(t, os.Chtimes(expired, old, old))
 	// A user may manually edit a pending file into invalid JSON.
 	bad := service.PendingLauncherPath(dir, "codex:bad")
 	require.NoError(t, os.WriteFile(bad, []byte("{"), 0o600))
@@ -122,38 +113,6 @@ func TestPendingLauncherReplaysOnDirectWrite(t *testing.T) {
 	link, err := database.GetSessionExternalParent(t.Context(), "codex:child")
 	require.NoError(t, err)
 	assert.Equal(t, "claude:parent", link.ParentSessionID)
-}
-
-func TestPendingLauncherReplayHonorsNewerEdit(t *testing.T) {
-	dir := t.TempDir()
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	started := time.Now().Add(-time.Minute)
-	backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
-	_, err := backend.SetSessionParent(t.Context(), "codex:child", "")
-	require.NoError(t, err)
-	require.NoError(t, savePendingLaunchStarted(dir, "codex:child", "claude:parent", started))
-	require.NoError(t, launchParentJob(dir, database, nil, nil).Run(t.Context()))
-	_, err = database.GetSessionExternalParent(t.Context(), "codex:child")
-	assert.ErrorIs(t, err, sql.ErrNoRows)
-}
-
-func TestPendingLauncherEditExpiryDoesNotRestoreOldLink(t *testing.T) {
-	dir := t.TempDir()
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	started := time.Now().Add(-service.PendingLauncherLifetime - 2*time.Second)
-	edited := started.Add(time.Second)
-	editPath := service.PendingLauncherEditPath(dir, "codex:child")
-	require.NoError(t, os.MkdirAll(filepath.Dir(editPath), 0o700))
-	require.NoError(t, os.WriteFile(editPath, []byte(edited.Format(time.RFC3339Nano)), 0o600))
-	require.NoError(t, os.Chtimes(editPath, edited, edited))
-	require.NoError(t, savePendingLaunchStarted(dir, "codex:child", "claude:parent", started))
-	saved := started.Add(6 * time.Second)
-	require.NoError(t, os.Chtimes(service.PendingLauncherPath(dir, "codex:child"), saved, saved))
-	require.NoError(t, launchParentJob(dir, database, nil, nil).Run(t.Context()))
-	_, err := database.GetSessionExternalParent(t.Context(), "codex:child")
-	require.ErrorIs(t, err, sql.ErrNoRows)
-	_, err = os.Stat(service.PendingLauncherPath(dir, "codex:child"))
-	assert.ErrorIs(t, err, os.ErrNotExist)
 }
 
 func TestPendingLauncherNoSyncEmitsSessionEvent(t *testing.T) {
@@ -225,7 +184,7 @@ func TestPendingLauncherSaveWhileReplayWaitsForArchive(t *testing.T) {
 		require.FailNow(t, "replay returned while archive was locked", "%v", err)
 	case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: replay must wait for the locked archive.
 	}
-	err := errIfSaveFails(t.Context(), dir, nil, "codex:second", "claude:parent", time.Now(), nil)
+	err := errIfSaveFails(dir, nil, "codex:second", "claude:parent", time.Now(), nil)
 	require.NoError(t, err)
 	_, err = os.Stat(service.PendingLauncherPath(dir, "codex:second"))
 	require.NoError(t, err)
