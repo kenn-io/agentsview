@@ -838,11 +838,12 @@ type failingDBBackedProvider struct {
 	parser.ProviderBase
 	err        error
 	failOnCall int32
+	alwaysFail bool
 	calls      atomic.Int32
 }
 
 func (p *failingDBBackedProvider) Discover(context.Context) ([]parser.SourceRef, error) {
-	if p.calls.Add(1) == p.failOnCall {
+	if p.calls.Add(1) == p.failOnCall || p.alwaysFail {
 		return nil, p.err
 	}
 	return nil, nil
@@ -851,7 +852,7 @@ func (p *failingDBBackedProvider) Discover(context.Context) ([]parser.SourceRef,
 func (p *failingDBBackedProvider) DiscoverEach(
 	_ context.Context, _ func(parser.SourceRef) error,
 ) error {
-	if p.calls.Add(1) == p.failOnCall {
+	if p.calls.Add(1) == p.failOnCall || p.alwaysFail {
 		return p.err
 	}
 	return nil
@@ -1904,6 +1905,33 @@ func TestStartupVanishedSourceRetryCompletion(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStartupVanishedSourceRetriesAfterDiscoveryFailure(t *testing.T) {
+	t.Parallel()
+	database, root, sources, _, provider, _ := missingParentReconciliationFixture(t, parser.AgentCodex)
+	provider.vanishPath = sources[7].Key
+	failedRoot := t.TempDir()
+	failing := &failingDBBackedProvider{
+		ProviderBase: parser.ProviderBase{Def: parser.AgentDef{Type: parser.AgentWarp, FileBased: false}},
+		err:          errors.New("discovery unavailable"), alwaysFail: true,
+	}
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}, parser.AgentWarp: {failedRoot}},
+		Machine:   "local", ProviderFactories: []parser.ProviderFactory{manyStreamingFactory{provider}, failingDBBackedFactory{failing}},
+		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{parser.AgentCodex: parser.ProviderMigrationProviderAuthoritative, parser.AgentWarp: parser.ProviderMigrationProviderAuthoritative},
+	})
+	t.Cleanup(engine.Close)
+	err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root, failedRoot}, false)
+	var retry interface{ ReconciliationRetryRoots() []string }
+	require.ErrorAs(t, err, &retry)
+	assert.Contains(t, retry.ReconciliationRetryRoots(), failedRoot)
+	require.True(t, provider.vanished.Load())
+	assert.Equal(t, int32(2), provider.streamCalls.Load())
+	laterID := strings.TrimSuffix(filepath.Base(sources[len(sources)-1].DisplayPath), ".jsonl")
+	later, err := database.GetSession(t.Context(), laterID)
+	require.NoError(t, err)
+	assert.NotNil(t, later)
 }
 
 type manyStreamingFactory struct{ provider *manyStreamingProvider }

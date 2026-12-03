@@ -919,13 +919,14 @@ func (p vanishedSourceProvider) Parse(ctx context.Context, req parser.ParseReque
 func TestReconcileVanishedSource(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, entry         string
-		duplicate, freebuff bool
+		name, entry                   string
+		duplicate, freebuff, deferred bool
 	}{
 		{name: "startup/sole", entry: "startup"},
 		{name: "watch/sole", entry: "watch"},
 		{name: "sync/duplicate", entry: "sync", duplicate: true},
 		{name: "resync/sole", entry: "resync"},
+		{name: "resync/deferred", entry: "resync", deferred: true},
 		{name: "resync/freebuff", entry: "resync", freebuff: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -953,6 +954,14 @@ func TestReconcileVanishedSource(t *testing.T) {
 			factory, ok := parser.ProviderFactoryByType(agent)
 			require.True(t, ok)
 			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
+			if tc.deferred {
+				codexRoot := t.TempDir()
+				writeOrphanCodexFork(t, codexRoot, "22222222-2222-4222-8222-222222222222", "11111111-1111-4111-8111-111111111111")
+				codexFactory, ok := parser.ProviderFactoryByType(parser.AgentCodex)
+				require.True(t, ok)
+				cfg.AgentDirs[parser.AgentCodex] = []string{codexRoot}
+				cfg.ProviderFactories = append(cfg.ProviderFactories, codexFactory)
+			}
 			if tc.freebuff {
 				claudeRoot := t.TempDir()
 				writeClaudeProjectSession(t, claudeRoot, "project", "survivor")
@@ -964,8 +973,16 @@ func TestReconcileVanishedSource(t *testing.T) {
 			database := openTestDB(t)
 			initial := NewEngine(t.Context(), database, cfg)
 			initialStats := initial.SyncAll(t.Context(), nil)
-			require.True(t, initialStats.ProcessingComplete())
+			require.Zero(t, initialStats.Failed)
+			if !tc.deferred {
+				require.True(t, initialStats.ProcessingComplete())
+			}
 			initial.Close()
+			if tc.deferred {
+				child, err := database.GetSessionFull(t.Context(), "codex:22222222-2222-4222-8222-222222222222")
+				require.NoError(t, err)
+				require.NotNil(t, child)
+			}
 			ids := []string{"session"}
 			if tc.freebuff {
 				var err error
@@ -999,7 +1016,9 @@ func TestReconcileVanishedSource(t *testing.T) {
 					stats = engine.SyncAll(t.Context(), nil)
 				}
 				require.Zero(t, stats.Failed, "%+v", stats)
-				require.True(t, stats.ProcessingComplete())
+				if !tc.deferred {
+					require.True(t, stats.ProcessingComplete())
+				}
 			}
 			_, err := os.Stat(path)
 			require.ErrorIs(t, err, os.ErrNotExist)
@@ -1018,6 +1037,11 @@ func TestReconcileVanishedSource(t *testing.T) {
 				} else {
 					assertSourceMissingState(t, session)
 				}
+			}
+			if tc.deferred {
+				child, err := database.GetSessionFull(t.Context(), "codex:22222222-2222-4222-8222-222222222222")
+				require.NoError(t, err)
+				assert.NotNil(t, child)
 			}
 			if tc.entry != "resync" {
 				unrelated, err := database.GetSessionFull(t.Context(), "unrelated")

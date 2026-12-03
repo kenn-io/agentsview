@@ -2818,7 +2818,7 @@ func resyncSwapAbortReason(
 	// still be accounted for, and the only failures allowed are the preserved
 	// fallbacks, whose saved rows the orphan copy restores.
 	deferredOnly := stats.Synced == 0 && stats.Failed == stats.preservedRetryFailures &&
-		stats.filesOK > 0 && stats.TotalSessions == stats.filesOK &&
+		stats.filesOK > 0 && stats.TotalSessions == stats.filesOK+len(stats.vanishedSources) &&
 		len(stats.deferredPreservedIDs) > 0 &&
 		len(stats.deferredPreservedIDs)+stats.cwdFilteredFiles+stats.parserExcludedFiles == stats.filesOK
 	excludedOnly := stats.Synced == 0 &&
@@ -4514,8 +4514,8 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 	stats, metrics, tombstoned, eligibility, wakePaths, err := e.reconcileWatchRootsStreamedLocked(
 		ctx, plans, fullCoverage, force, onProgress,
 	)
-	incomplete, deferredOnly := errors.AsType[*incompleteReconciliationError](err)
-	if len(stats.vanishedSources) > 0 && (err == nil || (deferredOnly && incomplete.deferOnly)) {
+	_, incomplete := errors.AsType[*incompleteReconciliationError](err)
+	if len(stats.vanishedSources) > 0 && stats.Failed == 0 && !stats.Aborted && (err == nil || incomplete) {
 		// The fresh pass replaces pending work, while earlier writes still count.
 		stats.Deferred = 0
 		accumulated := new(SyncStats)
