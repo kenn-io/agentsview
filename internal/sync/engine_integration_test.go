@@ -13640,6 +13640,182 @@ func TestIncrementalSync_ClaudeClearedRenameAITitleAppendKeepsNameEmpty(
 	t.Logf("SessionName=%q ParserMalformedLines=%d then %d", "", first.ParserMalformedLines, second.ParserMalformedLines)
 }
 
+func TestIncrementalSync_ClaudeOrdinalDriftRebuildsSession(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	initial := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("message 0", tsZero), testjsonl.ClaudeUserJSON("message 1", tsZeroS5))
+	path := env.writeClaudeSession(t, "proj", "drift.jsonl", initial)
+	require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
+	conn, err := sql.Open("sqlite3", env.db.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+	_, err = conn.ExecContext(ctx, "DELETE FROM messages WHERE session_id = ?", "drift")
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx, "UPDATE sessions SET message_count = 0, next_ordinal = 0 WHERE id = ?", "drift")
+	require.NoError(t, err)
+	require.NoError(t, env.db.InsertMessages(ctx, []db.Message{{SessionID: "drift", Ordinal: 0, Role: "user", Content: "stray 0"}}))
+	before, err := env.db.GetSessionFull(ctx, "drift")
+	require.NoError(t, err)
+	messages := fetchMessages(t, env.db, "drift")
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(testjsonl.ClaudeUserJSON("message 2", tsZeroS5) + "\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	_, err = conn.ExecContext(ctx, `CREATE TRIGGER fail_drift_insert BEFORE INSERT ON messages
+		WHEN NEW.session_id = 'drift' BEGIN SELECT RAISE(ABORT, 'injected failure'); END`)
+	require.NoError(t, err)
+	require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Failed)
+	after, err := env.db.GetSessionFull(ctx, "drift")
+	require.NoError(t, err)
+	assert.Equal(t, messages, fetchMessages(t, env.db, "drift"))
+	assert.Equal(t, before.NextOrdinal, after.NextOrdinal)
+	_, err = conn.ExecContext(ctx, `DROP TRIGGER fail_drift_insert`)
+	require.NoError(t, err)
+	require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
+	msgs := fetchMessages(t, env.db, "drift")
+	require.Len(t, msgs, 3)
+	for i, msg := range msgs {
+		assert.Equal(t, i, msg.Ordinal)
+		assert.Equal(t, fmt.Sprintf("message %d", i), msg.Content)
+	}
+	stored, err := env.db.GetSessionFull(ctx, "drift")
+	require.NoError(t, err)
+	assert.Equal(t, 3, stored.NextOrdinal)
+}
+
+func TestClaudeOrdinalDriftKeepsAmbiguousPinnedNote(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	path := env.writeSession(t, env.claudeDir, filepath.Join("proj", "parent", "subagents", "agent-drift-pin.jsonl"), testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("duplicate", tsZero),
+		testjsonl.ClaudeUserJSON("duplicate", tsZero),
+	))
+	require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
+	require.NoError(t, env.db.InsertMessages(ctx, []db.Message{
+		{SessionID: "agent-drift-pin", Ordinal: 2, Role: "user", Content: "duplicate", Timestamp: tsZero},
+		{SessionID: "agent-drift-pin", Ordinal: 3, Role: "user", Content: "duplicate", Timestamp: tsZero},
+	}))
+	old := fetchMessages(t, env.db, "agent-drift-pin")
+	_, err := env.db.PinMessage(ctx, "agent-drift-pin", old[3].ID, new("keep this note"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(strings.TrimSuffix(path, ".jsonl")+".meta.json", []byte(`{"description":"Updated task"}`), 0o644))
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(testjsonl.ClaudeUserJSON("new message", tsZeroS5) + "\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	conn, err := sql.Open("sqlite3", env.db.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+	_, err = conn.ExecContext(ctx, `CREATE TRIGGER fail_copy BEFORE INSERT ON messages
+		WHEN NEW.session_id LIKE 'agent-drift-pin:replaced:%' BEGIN SELECT RAISE(ABORT, 'injected failure'); END`)
+	require.NoError(t, err)
+	require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Failed)
+	assert.Equal(t, old, fetchMessages(t, env.db, "agent-drift-pin"))
+	_, err = conn.ExecContext(ctx, `DROP TRIGGER fail_copy`)
+	require.NoError(t, err)
+	require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
+	assert.Len(t, fetchMessages(t, env.db, "agent-drift-pin"), 3)
+	pins, err := env.db.ListPinnedMessages(ctx, "agent-drift-pin", "")
+	require.NoError(t, err)
+	assert.Empty(t, pins)
+	trashed, err := env.db.ListTrashedSessions(ctx)
+	require.NoError(t, err)
+	require.Len(t, trashed, 1)
+	pins, err = env.db.ListPinnedMessages(ctx, trashed[0].ID, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, 3, pins[0].Ordinal)
+	require.NotNil(t, pins[0].Note)
+	assert.Equal(t, "keep this note", *pins[0].Note)
+}
+
+func TestClaudeOrdinalDriftFailedReplacementRetries(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"sync", "first import", "single session"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+			path := env.writeClaudeSession(t, "proj", "drift-retry.jsonl", testjsonl.JoinJSONL(
+				testjsonl.ClaudeUserJSON("message 0", tsZero),
+				testjsonl.ClaudeUserJSON("message 1", tsZeroS5),
+			))
+			require.Equal(t, 0, env.engine.SyncAll(ctx, nil).Failed)
+			require.NoError(t, env.db.InsertMessages(ctx, []db.Message{{SessionID: "drift-retry", Ordinal: 2, Role: "user", Content: "stray"}}))
+			if mode == "first import" {
+				require.NoError(t, env.db.SetSessionDataVersion(ctx, "drift-retry", db.CurrentDataVersion()-1))
+				env.engine = sync.NewEngine(ctx, env.db, sync.EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}},
+					Machine:   "local",
+				})
+				t.Cleanup(env.engine.Close)
+			}
+			appendMessage := func(content string) {
+				t.Helper()
+				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+				require.NoError(t, err)
+				_, err = f.WriteString(testjsonl.ClaudeUserJSON(content, tsZeroS5) + "\n")
+				require.NoError(t, err)
+				require.NoError(t, f.Close())
+			}
+			appendMessage("message 2")
+			before, err := env.db.GetSessionFull(ctx, "drift-retry")
+			require.NoError(t, err)
+			messages := fetchMessages(t, env.db, "drift-retry")
+			version := env.db.GetSessionDataVersion(ctx, "drift-retry")
+			conn, err := sql.Open("sqlite3", env.db.Path())
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+			_, err = conn.ExecContext(ctx, `CREATE TRIGGER fail_drift_insert BEFORE INSERT ON messages
+				WHEN NEW.session_id = 'drift-retry' BEGIN SELECT RAISE(ABORT, 'injected failure'); END`)
+			require.NoError(t, err)
+			switch mode {
+			case "sync":
+				require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Failed)
+			case "first import":
+				stats, ran, err := env.engine.RunFirstImport(ctx, nil)
+				require.NoError(t, err)
+				require.True(t, ran)
+				require.Equal(t, 1, stats.Failed)
+			case "single session":
+				require.Error(t, env.engine.SyncSingleSessionContext(ctx, "drift-retry"))
+			}
+			after, err := env.db.GetSessionFull(ctx, "drift-retry")
+			require.NoError(t, err)
+			assert.Equal(t, messages, fetchMessages(t, env.db, "drift-retry"))
+			assert.Equal(t, before.NextOrdinal, after.NextOrdinal)
+			assert.Equal(t, before.FileSize, after.FileSize)
+			assert.Equal(t, version, env.db.GetSessionDataVersion(ctx, "drift-retry"))
+			_, err = conn.ExecContext(ctx, `DROP TRIGGER fail_drift_insert`)
+			require.NoError(t, err)
+			switch mode {
+			case "first import":
+				_, _, err = env.engine.RunFirstImport(ctx, nil)
+				require.NoError(t, err)
+			case "single session":
+				require.NoError(t, env.engine.SyncSingleSessionContext(ctx, "drift-retry"))
+			default:
+				require.Equal(t, 0, env.engine.SyncAll(ctx, nil).Failed)
+			}
+			appendMessage("message 3")
+			require.Equal(t, 0, env.engine.SyncAll(ctx, nil).Failed)
+			stored, err := env.db.GetSessionFull(ctx, "drift-retry")
+			require.NoError(t, err)
+			assert.True(t, stored.LastWriteIncremental)
+			got := fetchMessages(t, env.db, "drift-retry")
+			require.Len(t, got, 4)
+			for i, msg := range got {
+				assert.Equal(t, i, msg.Ordinal)
+				assert.Equal(t, fmt.Sprintf("message %d", i), msg.Content)
+			}
+		})
+	}
+}
+
 func TestIncrementalSync_ClaudeFilteredTailAdvancesNextOrdinal(t *testing.T) {
 	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
