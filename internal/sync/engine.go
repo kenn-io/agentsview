@@ -4567,12 +4567,15 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		// The fresh pass replaces pending work, while earlier writes still count.
 		stats.Deferred, stats.deferredRetryPaths, stats.deferredRetryOverflow = 0, nil, false
 		stats.retryCauses, stats.retryCauseCount = nil, 0
-		if memberErr := e.markVanishedSourcesMissing(ctx, stats.vanishedSources, &stats); memberErr != nil {
-			stats.RecordFailed()
-			return stats, tombstoned, eligibility, memberErr
+		accumulated := new(SyncStats)
+		*accumulated = stats
+		if memberErr := e.markVanishedSourcesMissing(ctx, stats.vanishedSources, accumulated); memberErr != nil {
+			accumulated.RecordFailed()
+			return *accumulated, tombstoned, eligibility, memberErr
 		}
 		retry, retryMetrics, retryTombstoned, retryEligibility, retryWakePaths, retryErr := e.reconcileWatchRootsStreamedLocked(ctx, plans, fullCoverage, force, onProgress)
-		mergeReconciliationSyncStats(&stats, retry)
+		mergeReconciliationSyncStats(accumulated, retry)
+		stats = *accumulated
 		stats.providerFailures += retry.providerFailures
 		tombstoned += retryTombstoned
 		metrics, eligibility, wakePaths, err = retryMetrics, retryEligibility, append(wakePaths, retryWakePaths...), retryErr

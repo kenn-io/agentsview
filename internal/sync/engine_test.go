@@ -1898,8 +1898,11 @@ func TestStartupVanishedSourceRetryCompletion(t *testing.T) {
 			case tc.secondVanish:
 				require.Error(t, err)
 				assert.False(t, engine.LastReconciliationResult().Complete)
-				var retry interface{ ReconciliationRetryPaths() []string }
-				assert.False(t, errors.As(err, &retry))
+				_, scoped := errors.AsType[interface {
+					error
+					ReconciliationRetryPaths() []string
+				}](err)
+				assert.False(t, scoped)
 			case tc.recoverDeferred:
 				require.NoError(t, err)
 				assert.True(t, engine.LastReconciliationResult().Complete)
