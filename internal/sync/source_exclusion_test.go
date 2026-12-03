@@ -74,6 +74,38 @@ func TestCheckPathSourceExcludedUsesOwningProvider(t *testing.T) {
 	assert.True(t, excluded)
 }
 
+func TestCheckPathSourceExcludedDoesNotConsumeDatabaseChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		agent   parser.AgentType
+		setup   func(*testing.T) (string, string, *sql.DB)
+		update  string
+		session string
+	}{
+		{"goose", parser.AgentGoose, writeSyncGooseDB, `INSERT INTO messages (message_id, session_id, role, content_json, created_timestamp, timestamp, metadata_json) VALUES ('next', 'session-001', 'user', '[{"type":"text","text":"Updated"}]', 1700000002, '2023-11-14 22:13:22', '{}')`, "goose:session-001"},
+		{"crush", parser.AgentCrush, writeSyncCrushDB, `INSERT INTO messages (id, session_id, role, parts, created_at, updated_at) VALUES ('next', 'sess-001', 'user', '[{"type":"text","data":{"text":"Updated"}}]', 1789094000, 1789094000); UPDATE sessions SET message_count = 3 WHERE id = 'sess-001'`, "crush:sess-001"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, path, source := tc.setup(t)
+			database := openTestDB(t)
+			engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"unrelated"}})
+			t.Cleanup(engine.Close)
+			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
+			require.NoError(t, engine.SyncPathsContext(t.Context(), []string{path}))
+			_, err := source.ExecContext(t.Context(), tc.update)
+			require.NoError(t, err)
+			excluded, err := engine.CheckPathSourceExcluded(t.Context(), path)
+			require.NoError(t, err)
+			require.False(t, excluded)
+			require.NoError(t, engine.SyncPathsContext(t.Context(), []string{path}))
+			messages, err := database.GetAllMessages(t.Context(), tc.session)
+			require.NoError(t, err)
+			require.Len(t, messages, 3)
+			assert.Equal(t, "Updated", messages[2].Content)
+		})
+	}
+}
+
 func TestSourceExcludedNestedRootsUseClosestRoot(t *testing.T) {
 	root := t.TempDir()
 	nested := filepath.Join(root, "nested")

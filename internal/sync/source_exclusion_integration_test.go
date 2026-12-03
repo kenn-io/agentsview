@@ -75,6 +75,52 @@ func TestSourceExclusionOpenClawDatabaseLifecycle(t *testing.T) {
 	assertMessageContent(t, database, "openclaw:main:new", "hello", "old response")
 }
 
+func TestSourceExclusionOpenClawKeepsDatabaseHistory(t *testing.T) {
+	for _, backup := range []bool{false, true} {
+		for _, rebuild := range []bool{false, true} {
+			t.Run(fmt.Sprintf("backup=%t/rebuild=%t", backup, rebuild), func(t *testing.T) {
+				primaryRoot, otherRoot := t.TempDir(), t.TempDir()
+				primary := createOpenClawSyncSQLiteFixture(t, primaryRoot, "duplicate")
+				database := dbtest.OpenTestDB(t)
+				config := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenClaw: {primaryRoot, otherRoot}}, Machine: "local"}
+				initial := sync.NewEngine(t.Context(), database, config)
+				t.Cleanup(initial.Close)
+				require.Zero(t, initial.SyncAll(t.Context(), nil).Failed)
+				if backup {
+					other := createOpenClawSyncSQLiteFixture(t, otherRoot, "duplicate")
+					addOpenClawSyncSQLiteSession(t, other, "unique")
+					updateOpenClawSyncSQLiteFixture(t, other, "backup response")
+					require.NoError(t, os.WriteFile(primary+"-wal", nil, 0o600))
+					config.ExcludeSourcePatterns = []string{filepath.Base(primary) + "-wal"}
+				} else {
+					path := filepath.Join(otherRoot, "main", "sessions", "duplicate.jsonl")
+					require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+					require.NoError(t, os.WriteFile(path, []byte(`{"type":"session","version":3,"id":"duplicate","timestamp":"2026-09-22T10:00:00Z"}`+"\n"+`{"type":"message","id":"m1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"short copy"}}`+"\n"), 0o600))
+					unique := filepath.Join(otherRoot, "main", "sessions", "unique.jsonl")
+					require.NoError(t, os.WriteFile(unique, []byte(`{"type":"session","version":3,"id":"unique","timestamp":"2026-09-22T10:00:00Z"}`+"\n"+`{"type":"message","id":"m1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"unique"}}`+"\n"), 0o600))
+					config.ExcludeSourcePatterns = []string{filepath.Base(primary)}
+				}
+				excluded := sync.NewEngine(t.Context(), database, config)
+				t.Cleanup(excluded.Close)
+				var stats sync.SyncStats
+				if rebuild {
+					stats = excluded.ResyncAll(t.Context(), nil)
+				} else {
+					stats = excluded.SyncAll(t.Context(), nil)
+				}
+				require.False(t, stats.Aborted, "%v", stats.Warnings)
+				require.Zero(t, stats.Failed)
+				assertMessageContent(t, database, "openclaw:main:duplicate", "hello", "old response")
+				if backup {
+					assertMessageContent(t, database, "openclaw:main:unique", "hello", "backup response")
+				} else {
+					assertMessageContent(t, database, "openclaw:main:unique", "unique")
+				}
+			})
+		}
+	}
+}
+
 func TestSourceExclusionKiroPreservesDatabaseAgainstLegacy(t *testing.T) {
 	for _, pattern := range []string{"data.sqlite3"} {
 		t.Run(pattern, func(t *testing.T) {

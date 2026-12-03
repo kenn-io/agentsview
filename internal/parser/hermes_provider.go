@@ -1423,7 +1423,7 @@ func (s hermesSourceSet) FindSource(
 			break
 		}
 	}
-	for _, root := range lookupRoots {
+	for _, root := range hermesLookupRoots(ctx, s.agent, lookupRoots) {
 		if stateDB, _, ok := hermesStatePaths(root); ok &&
 			isValidHermesSessionID(req.RawSessionID) {
 			if sourcePathExcluded(ctx, s.agent, root, stateDB) {
@@ -1450,6 +1450,19 @@ func (s hermesSourceSet) FindSource(
 		}
 	}
 	return notFound()
+}
+
+func hermesLookupRoots(ctx context.Context, agent AgentType, roots []string) []string {
+	ordered := make([]string, 0, len(roots))
+	for _, excluded := range []bool{false, true} {
+		for _, root := range roots {
+			stateDB, _, ok := hermesStatePaths(root)
+			if (ok && sourcePathExcluded(ctx, agent, root, stateDB)) == excluded {
+				ordered = append(ordered, root)
+			}
+		}
+	}
+	return ordered
 }
 
 type hermesStateLookupError struct {

@@ -363,19 +363,30 @@ func (s devinSourceSet) FindSource(
 			return ref, true, nil
 		}
 	}
-	if req.RawSessionID == "" {
+	return s.findByRawSessionIDAcrossRoots(ctx, req.RawSessionID, req.RequireFreshSource)
+}
+
+func (s devinSourceSet) findByRawSessionIDAcrossRoots(ctx context.Context, rawID string, requireFresh bool) (SourceRef, bool, error) {
+	if rawID == "" {
 		return SourceRef{}, false, nil
 	}
+	var excluded SourceRef
 	for _, root := range s.roots {
-		ref, ok, err := s.findByRawSessionID(ctx, root, req.RawSessionID, req.RequireFreshSource)
+		ref, ok, err := s.findByRawSessionID(ctx, root, rawID, requireFresh)
 		if err != nil {
 			return SourceRef{}, false, err
 		}
 		if ok {
+			if devinDBExcluded(ctx, root, devinDBPath(root)) {
+				if excluded.Key == "" {
+					excluded = ref
+				}
+				continue
+			}
 			return ref, true, nil
 		}
 	}
-	return SourceRef{}, false, nil
+	return excluded, excluded.Key != "", nil
 }
 
 func (s devinSourceSet) Fingerprint(

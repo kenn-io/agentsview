@@ -41,6 +41,27 @@ func TestDevinExcludedDatabaseDiscoveryAndLookup(t *testing.T) {
 	assert.True(t, ok)
 }
 
+func TestDevinLookupSearchesIncludedRootsBeforeExcludedDatabase(t *testing.T) {
+	excludedRoot := t.TempDir()
+	excludedDB := filepath.Join(excludedRoot, "cli", devinDBFilename)
+	writeSourceFile(t, excludedDB, "not sqlite")
+	includedDB, _ := newDevinSessionFixture(t, devinSessionRow{ID: "session-123", CreatedAt: new(int64(1704103199)), LastActivityAt: new(int64(1704103265))}, "{}")
+	includedRoot := filepath.Dir(filepath.Dir(includedDB))
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == excludedDB })
+	provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{excludedRoot, includedRoot}})
+	require.True(t, ok)
+	source, found, err := provider.FindSource(ctx, FindSourceRequest{RawSessionID: "session-123"})
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, VirtualSourcePath(includedDB, "session-123"), source.DisplayPath)
+	assert.NotZero(t, source.DiscoveryMTimeNS)
+	storedPath := VirtualSourcePath(excludedDB, "session-123")
+	source, found, err = provider.FindSource(ctx, FindSourceRequest{RawSessionID: "session-123", StoredFilePath: storedPath, RequireFreshSource: true})
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, storedPath, source.DisplayPath)
+}
+
 func TestDevinProviderDiscoverFindParse(t *testing.T) {
 	const sessionID = "session-123"
 	dbPath, _ := newDevinSessionFixture(t, devinSessionRow{

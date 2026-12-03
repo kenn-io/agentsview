@@ -12030,7 +12030,7 @@ func (e *Engine) prepareSessionNormalizedContext(
 			return preparedSessionWrite{}, sessionWritePreserved, err
 		}
 	}
-	if len(e.excludeSourcePatterns) > 0 && slices.Contains([]parser.AgentType{parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate, parser.AgentKiro}, pw.sess.Agent) {
+	if len(e.excludeSourcePatterns) > 0 && slices.Contains([]parser.AgentType{parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate, parser.AgentKiro, parser.AgentOpenClaw}, pw.sess.Agent) {
 		stored, err := e.historyStore().GetSessionFull(ctx, s.ID)
 		if err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err

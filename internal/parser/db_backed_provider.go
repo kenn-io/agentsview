@@ -479,7 +479,7 @@ func (s dbBackedSourceSet) SourcesForChangedPath(
 		if !ok {
 			continue
 		}
-		if sourcePathExcluded(ctx, s.spec.agent, root, dbPath) {
+		if sourcePathCheckOnly(ctx) || sourcePathExcluded(ctx, s.spec.agent, root, dbPath) {
 			return []SourceRef{{Provider: s.spec.agent, ConfiguredRoot: root, Key: dbPath, DisplayPath: dbPath}}, nil
 		}
 		var snapshot sqliteTrackedDatabase

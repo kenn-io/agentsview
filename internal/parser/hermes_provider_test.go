@@ -39,6 +39,26 @@ func TestHermesExcludedCorruptDatabaseDiscovery(t *testing.T) {
 	assert.Equal(t, VirtualSourcePath(dbPath, "child"), found.DisplayPath)
 }
 
+func TestHermesLookupSearchesIncludedRootsBeforeExcludedDatabase(t *testing.T) {
+	excludedRoot, includedRoot := t.TempDir(), t.TempDir()
+	excludedDB := filepath.Join(excludedRoot, "state.db")
+	writeSourceFile(t, excludedDB, "not sqlite")
+	includedPath := filepath.Join(includedRoot, "sessions", "session_child.json")
+	writeSourceFile(t, includedPath, hermesProviderJSONFixture("question"))
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == excludedDB })
+	provider, ok := NewProvider(AgentHermes, ProviderConfig{Roots: []string{excludedRoot, includedRoot}})
+	require.True(t, ok)
+	source, found, err := provider.FindSource(ctx, FindSourceRequest{RawSessionID: "child"})
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, includedPath, source.DisplayPath)
+	storedPath := VirtualSourcePath(excludedDB, "child")
+	source, found, err = provider.FindSource(ctx, FindSourceRequest{RawSessionID: "child", StoredFilePath: storedPath})
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, storedPath, source.DisplayPath)
+}
+
 func TestHermesProviderTranscriptSourceMethods(t *testing.T) {
 	root := t.TempDir()
 	jsonlPath := filepath.Join(root, "child.jsonl")

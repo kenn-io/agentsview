@@ -61,7 +61,7 @@ func (e *Engine) CheckPathSourceExcluded(ctx context.Context, path string) (bool
 }
 
 func (e *Engine) checkRecognizedPathExcluded(ctx context.Context, path string) (bool, error) {
-	files, err := e.classifyProviderChangedPath(e.parsePolicyContext(ctx), path)
+	files, err := e.classifyProviderChangedPath(parser.WithSourcePathCheckOnly(e.parsePolicyContext(ctx)), path)
 	if err != nil {
 		return false, err
 	}
