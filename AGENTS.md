@@ -1,43 +1,64 @@
 # Agent Instructions
 
-Instructions for coding agents working in AgentsView. Requests to review,
-analyze, or explain are read-only unless changes are also requested. More
-specific guides override broader ones. Rely on linters and hooks (`prek run`,
-`prek run --stage pre-push`, `make lint`, `make docs-check`) for mechanical
-checks, and read every matching owning guide before editing files. Keep
-`CLAUDE.md` as a symlink to this file, record new durable rules here or in the
-matching owning guide, and treat `README.md` and `Makefile` as the sources for
-project facts, setup, and commands.
+AgentsView is a local-first archive, daemon, CLI, and web UI (plus a Tauri
+desktop wrapper) for developers who run multiple AI coding agents. Upstream
+agents store transcripts, tool calls, and token usage in scattered,
+tool-specific formats and often prune or rotate old files. AgentsView
+continuously discovers, parses, indexes, and serves that history on the user's
+machine so developers can browse sessions, search transcripts, and track costs
+across agents, models, and projects without uploading local work to a hosted
+service.
+
+## System Architecture and Boundaries
+
+- **SQLite is the durable archive (`internal/db/`):** Because upstream agent
+  logs can disappear, the local SQLite database is persistent user data, not a
+  disposable cache. Schema and parser changes must migrate in place and resync
+  selectively—never delete, drop, truncate, or recreate SQLite to handle
+  data-version changes.
+- **Single-process daemon (`cmd/agentsview/`, `internal/sync/`,
+  `internal/parser/`, `internal/server/`):** Session discovery, file watching,
+  fallback polling, incremental parsing, usage-cache backfill, and the
+  HTTP/SSE API share one process. The embedded Svelte 5 UI (`frontend/`), CLI
+  commands, MCP tools, and Tauri desktop app (`desktop/`) talk to this daemon
+  rather than maintaining competing writers.
+- **Source instances and read-only mirrors (`internal/readbase/`,
+  `internal/postgres/`, `internal/clickhouse/`):** A local source instance
+  owns ingestion and project corrections (see [domain terms](CONTEXT.md)) and
+  can replicate to PostgreSQL/CockroachDB or ClickHouse for multi-machine
+  read-only serving. Shared replica catalog, analytics, and transcript read
+  contracts live in `internal/readbase/` so mirror backends stay aligned with
+  SQLite behavior.
+- **Full-text and semantic search (`internal/db/`, `internal/vector/`):**
+  Full-text search relies on SQLite FTS5 (`-tags fts5`), with optional local
+  embeddings for semantic and hybrid search.
+- **Local-first trust and privacy:** The daemon binds loopback by default and
+  validates `Host` headers against DNS rebinding. Because real archives hold
+  private codebases, prompts, and credentials, tracked code, tests, fixtures,
+  documentation, commit messages, and PR text must use synthetic data only.
+
+Requests to review, analyze, or explain are read-only unless changes are also
+requested. More specific guides override broader ones. Rely on hooks and linters
+(`prek run`, `prek run --stage pre-push`, `make lint`, `make docs-check`) for
+mechanical checks, and read every matching owning guide below before editing.
+Keep `CLAUDE.md` as a symlink to this file, record new durable rules here or in
+the matching owning guide, and treat `README.md` and `Makefile` as the sources
+for project facts, setup, and commands.
 
 ## Where to Read Next
 
-| When touching...                                                                        | Read first                                                                           |
-| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Features, bug fixes, tests, or test helpers (loopback listen, `deadlinetest`)           | [Testing rules](docs/agents/testing.md)                                              |
-| SQLite, PostgreSQL, CockroachDB, ClickHouse, archive resync, or storage/backend tuning  | [Storage rules](docs/agents/storage.md)                                              |
-| Watchers, polling, sync scheduling, background work, or memory investigations           | [Background work](docs/agents/background-work.md)                                    |
-| Build commands, toolchains, CI build tags, CI runner policy, merge queue, or deps       | [Build rules](docs/agents/build.md)                                                  |
-| S3 ingest, `S3Provider`, or `Source.S3Discovery`                                        | [S3 provider rules](docs/agents/s3-providers.md)                                     |
-| Any frontend file                                                                       | [Frontend instructions](frontend/AGENTS.md)                                          |
-| Frontend controls, styling, or reusable components                                      | [Frontend instructions](frontend/AGENTS.md), [Design guide](DESIGN.md)               |
-| Provider formats, parsers, usage/cost accounting, or new providers (reverify in change) | [Session format sources](docs/internal/session-format-sources.md)                    |
-| Public/internal docs, writing style, changelogs, release notes, screenshots, deploy     | [Docs maintainer guide](docs/README.md), [Capture guide](docs/screenshots/README.md) |
-
-## Project Map
-
-AgentsView syncs local AI agent sessions into SQLite, serves a Svelte 5 web UI,
-and replicates data to PostgreSQL or ClickHouse:
-
-- `cmd/agentsview/`: CLI and server entry points
-- `internal/db/`: SQLite archive and search
-- `internal/readbase/`: shared replica catalog, analytics, session/transcript
-  reads, and read-only stubs
-- `internal/postgres/` & `internal/clickhouse/`: replica sync and read stores
-- `internal/parser/`: agent session parsers
-- `internal/server/`: HTTP API and SSE
-- `internal/sync/`: discovery, file watching, and sync
-- `internal/vector/`: semantic and hybrid search
-- `frontend/`: Svelte 5 application
+| When touching...                                                                        | Read first                                                                                    |
+| --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Features, bug fixes, tests, or test helpers (loopback listen, `deadlinetest`)           | [Testing rules](docs/agents/testing.md)                                                       |
+| SQLite, PostgreSQL, CockroachDB, ClickHouse, archive resync, or storage/backend tuning  | [Storage rules](docs/agents/storage.md)                                                       |
+| Watchers, polling, sync scheduling, background work, or memory investigations           | [Background work](docs/agents/background-work.md)                                             |
+| Build commands, toolchains, CI build tags, CI runner policy, merge queue, or deps       | [Build rules](docs/agents/build.md)                                                           |
+| S3 ingest, `S3Provider`, or `Source.S3Discovery`                                        | [S3 provider rules](docs/agents/s3-providers.md)                                              |
+| Any frontend file                                                                       | [Frontend instructions](frontend/AGENTS.md)                                                   |
+| Frontend controls, styling, accessibility, or reusable components                       | [Frontend instructions](frontend/AGENTS.md), [Design guide](DESIGN.md), [Product](PRODUCT.md) |
+| Domain terminology (projects, mapping rules, observed folders, mirrors)                 | [Domain language](CONTEXT.md)                                                                 |
+| Provider formats, parsers, usage/cost accounting, or new providers (reverify in change) | [Session format sources](docs/internal/session-format-sources.md)                             |
+| Public/internal docs, writing style, changelogs, release notes, screenshots, deploy     | [Docs maintainer guide](docs/README.md), [Capture guide](docs/screenshots/README.md)          |
 
 ## Build and Checks
 
@@ -56,43 +77,41 @@ and replicates data to PostgreSQL or ClickHouse:
 
 ## Code Conventions
 
-- Prefer the standard library over new dependencies. Do not use emojis in code
-  or output.
+- Prefer the standard library over new dependencies, and keep emojis out of code
+  and output so CLI, logs, and UI stay technical and predictable.
 - **UTF-8 truncation**: use `internal/stringutil.SafeTruncate` for byte-limited
-  display text (add truncation markers at the call site and reserve their
-  bytes when the limit includes them) and `internal/stringutil.TruncateRunes`
-  for rune-count limits (the limit excludes the suffix). Keep byte and rune
-  limits distinct; both assume valid UTF-8 and do not sanitize malformed
-  input.
+  display text (add suffixes at the call site and reserve their bytes when the
+  limit includes them) and `internal/stringutil.TruncateRunes` for rune-count
+  limits (the limit excludes the suffix). Keep byte and rune limits distinct;
+  both assume valid UTF-8 and do not sanitize malformed input.
 - **Go contexts**: any function that does I/O, queries a database, calls a
   process or service, sleeps, retries, or waits on a channel takes
-  `ctx context.Context` first and passes it on. Cobra commands start from
-  `cmd.Context()`; do not add `context.Background()` wrappers for callers
-  without a context. Pass contexts as arguments—only interface adapters (such
-  as `internal/ctxio`) and lifetime owners (server base context, background
-  coordinators) may store one. Detach only work that must outlive its caller:
-  use `context.WithoutCancel(ctx)` for caller cleanup and `t.Cleanup`, and
-  `context.Background()` for shared work belonging to no single caller (see
+  `ctx context.Context` first and forwards it. Cobra commands start from
+  `cmd.Context()`; give callers the context-taking function rather than adding
+  `context.Background()` wrappers. Pass contexts as arguments—only interface
+  adapters (such as `internal/ctxio`) and lifetime owners (server base
+  context, background coordinators) may store one. Detach only work that must
+  outlive its caller: use `context.WithoutCancel(ctx)` for caller cleanup and
+  `t.Cleanup`, and `context.Background()` for shared work belonging to no
+  single caller (see
   [usage cache backfill](docs/agents/background-work.md#usage-cache-backfill));
-  bound detached work and comment why. `make lint` compiles only `fts5`
-  files, so check `pgtest`, `chtest`, and `s3test` files by hand.
+  bound detached work and comment why. Because `make lint` compiles only
+  `fts5` files, review `pgtest`, `chtest`, and `s3test` files by hand.
 
-## Core Invariants and Safety
+## Operational Safety
 
-- **SQLite is the persistent archive**: never delete, drop, truncate, or
-  recreate it to handle data-version changes. Read
-  [Storage rules](docs/agents/storage.md) before any archive, database,
-  parser-resync, or storage change.
+- **SQLite archive**: read [Storage rules](docs/agents/storage.md) before any
+  archive, database, parser-resync, or storage change.
 - **Live systems and local work**: do not revert user work or unrelated local
   changes or run destructive git commands unless asked. Never install over a
   live binary, run migrations against production, or write to live data
-  directories without permission; use isolated scratch data for branch builds
-  and profiling. For login or OAuth, give the user the exact command instead
-  of driving the interactive flow.
+  directories without permission; use isolated scratch data (such as
+  `make dev-snapshot`) for branch builds and profiling. For login or OAuth,
+  give the user the exact command instead of driving the interactive flow.
 - **Private data boundary**: keep private project names, hostnames, personal
   identities, infrastructure details, and absolute user paths out of code,
-  tests, fixtures, documentation, commit messages, and pull request text. Run
-  the private-data scrub before publishing.
+  tests, fixtures, documentation, commit messages, and pull request text, and
+  scrub private data before publishing.
 - **Roborev**: never run `roborev review` or invoke a roborev skill (including
   `roborev-fix` or `roborev-design-review-branch`) unless the user asks for
   it. Other `roborev` commands may be used when they fit the task.
