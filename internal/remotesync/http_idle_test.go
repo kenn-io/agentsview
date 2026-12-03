@@ -270,6 +270,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		var statusErr *StatusError
 		require.ErrorAs(t, err, &statusErr)
 		assert.Equal(t, http.StatusUnauthorized, statusErr.Code)
+		assert.Contains(t, statusErr.Detail, "partial")
 		assert.Contains(t, FailureSummary(err), "rejected the sync token")
 		assert.False(t, IsHostUnavailable(err))
 	})
