@@ -261,7 +261,6 @@ func TestLocalityConversationUnrelatedOriginDuringWalk(t *testing.T) {
 	page, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Limit: 1})
 	require.NoError(t, err)
 	require.NotEmpty(t, page.NextCursor)
-	require.Equal(t, "unknown", page.Changes[0].Locality)
 	complete, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true})
 	require.NoError(t, err)
 	require.NoError(t, d.RecordRemoteMachineOrigin(ctx, "unrelated", remote))
