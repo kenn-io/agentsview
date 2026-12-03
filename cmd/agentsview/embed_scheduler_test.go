@@ -164,6 +164,11 @@ func TestEmbedSchedulerContinuousNotificationsBecomeSearchable(t *testing.T) {
 	dbtest.SeedSessionWithMessages(t, database, "session", "project",
 		[]db.Message{dbtest.UserMsg("session", 0, "initial message")},
 		func(s *db.Session) { s.EndedAt = new("2024-01-01T00:00:00Z") })
+	for _, id := range []string{"other-session-1", "other-session-2"} {
+		dbtest.SeedSessionWithMessages(t, database, id, "project",
+			[]db.Message{dbtest.UserMsg(id, 0, "background conversation")},
+			func(s *db.Session) { s.EndedAt = new("2024-01-01T00:00:00Z") })
+	}
 	cfg := vectorTestConfig(dataDir)
 	ix, err := vector.OpenSpec(t.Context(), cfg.Vector.ResolvedDBPath(dataDir), vector.MessageIndexSpec(), false, cfg.Vector.Embeddings.MaxInputChars)
 	require.NoError(t, err)
@@ -202,6 +207,7 @@ func TestEmbedSchedulerContinuousNotificationsBecomeSearchable(t *testing.T) {
 		hits, err := ix.Search(t.Context(), enc, "fresh topic", 10)
 		require.NoError(t, err)
 		require.NotEmpty(t, hits)
+		assert.Equal(t, "session", hits[0].SessionID)
 		assert.Contains(t, hits[0].Snippet, "fresh topic")
 	})
 }
