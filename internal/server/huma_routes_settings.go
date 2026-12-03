@@ -4,14 +4,21 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"io"
 	"log"
+	"maps"
 	"net/http"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/pathutil"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -96,7 +103,19 @@ func (s *Server) humaGetSettings(
 		if homes == nil {
 			homes = []string{}
 		}
+		scanDirs, scanState := s.cfg.ScanDirs(def.Type)
+		if scanDirs == nil {
+			scanDirs = []string{}
+		}
+		var sources []config.SessionSource
+		for _, source := range s.cfg.SessionSources {
+			if source.Agent == def.Type {
+				sources = append(sources, source)
+			}
+		}
 		providers = append(providers, sessionProviderResponse{
+			ScanDirs: scanDirs, ScanDirsState: scanState,
+			SessionSources:     sources,
 			ID:                 def.Type,
 			DisplayName:        def.DisplayName,
 			Dirs:               d,
@@ -111,6 +130,10 @@ func (s *Server) humaGetSettings(
 	}
 	githubToken := s.cfg.GithubToken
 	resp := settingsResponse{
+		SyncInterval:           s.cfg.SyncInterval.String(),
+		BackgroundSyncInterval: s.cfg.BackgroundSyncInterval.String(),
+		SyncIdleAfter:          s.cfg.SyncIdleAfter.String(),
+
 		AgentDirs:        dirs,
 		SessionProviders: providers,
 		DisabledAgents:   append([]parser.AgentType{}, s.cfg.DisabledAgents...),
@@ -187,16 +210,55 @@ func (s *Server) humaUpdateSettings(
 		}
 		patch["agent_homes"] = homes
 	}
+	for key, value := range map[string]*string{"sync_interval": in.Body.SyncInterval, "background_sync_interval": in.Body.BackgroundSyncInterval} {
+		if value != nil {
+			duration, err := time.ParseDuration(*value)
+			if err != nil || duration < 0 {
+				return nil, apiError(http.StatusBadRequest, key+" must be a non-negative duration")
+			}
+			patch[key] = duration
+		}
+	}
 	if in.Body.AuthToken != nil {
 		patch["auth_token"] = *in.Body.AuthToken
 	}
 	if in.Body.RequireAuth != nil {
 		patch["require_auth"] = *in.Body.RequireAuth
 	}
-	if len(patch) > 0 {
+	if len(patch) > 0 || in.Body.ScanDirs != nil || in.Body.ResetScanDirs != nil {
 		s.settingsApplyMu.Lock()
 		defer s.settingsApplyMu.Unlock()
 		s.mu.Lock()
+		if in.Body.ScanDirs != nil || in.Body.ResetScanDirs != nil {
+			raw := make(map[string][]string)
+			if in.Body.ScanDirs != nil {
+				maps.Copy(raw, *in.Body.ScanDirs)
+			}
+			if in.Body.ResetScanDirs != nil {
+				for _, agent := range *in.Body.ResetScanDirs {
+					raw[agent] = nil
+				}
+			}
+			dirs, err := s.cfg.NormalizeAgentDirs(raw)
+			if err != nil {
+				s.mu.Unlock()
+				return nil, apiError(http.StatusBadRequest, err.Error())
+			}
+			previous := make(map[parser.AgentType][]string, len(dirs))
+			for agent := range dirs {
+				previous[agent], _ = s.cfg.ScanDirs(agent)
+			}
+			s.mu.Unlock()
+			check := s.scanFolderCheck
+			if check == nil {
+				check = checkScanFolder
+			}
+			if err := validateScanDirs(ctx, previous, raw, dirs, check); err != nil {
+				return nil, err
+			}
+			s.mu.Lock()
+			patch["agent_dirs"] = dirs
+		}
 		rollback := s.ingestionRollbackLocked(patch)
 		err := s.cfg.SaveSettings(patch)
 		if err == nil && s.cfg.RequireAuth {
@@ -213,10 +275,72 @@ func (s *Server) humaUpdateSettings(
 	return s.humaGetSettings(ctx, &emptyInput{})
 }
 
-// applyIngestionSettings hands saved provider settings to the running daemon
-// so enabling a provider or adding a home takes effect without a restart. If
-// the daemon cannot apply them, it restores the previous provider settings so
-// the saved file, the response, and the running engine agree.
+// validateScanDirs checks settings-only input before the rollback writer runs.
+func validateScanDirs(ctx context.Context, previous map[parser.AgentType][]string, raw map[string][]string, dirs map[parser.AgentType][]string, check func(context.Context, string) error) error {
+	for name, roots := range raw {
+		agent := parser.AgentType(strings.ToLower(strings.TrimSpace(name)))
+		if len(roots) > 0 && len(dirs[agent]) == 0 {
+			return apiError(http.StatusBadRequest, "scan folder is blank")
+		}
+	}
+	for agent, roots := range dirs {
+		for _, root := range roots {
+			if strings.HasPrefix(strings.ToLower(root), "s3://") {
+				if !parser.AgentSupportsS3Discovery(agent) {
+					return apiError(http.StatusBadRequest, string(agent)+" does not support S3 discovery")
+				}
+				continue
+			}
+			if slices.Contains(previous[agent], root) {
+				continue
+			}
+			err := check(ctx, root)
+			if err == nil {
+				err = parser.CheckScanRootKind(ctx, agent, root)
+			}
+			if err != nil {
+				return apiError(http.StatusBadRequest, fmt.Sprintf("cannot read scan folder %q: %v", root, err))
+			}
+		}
+	}
+	return nil
+}
+
+// checkScanFolder verifies that a new local root exists and can be opened,
+// and lists a directory root, without reading its contents.
+func checkScanFolder(ctx context.Context, root string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	path, err := pathutil.ExpandHome(root)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	// Opening a FIFO or device could block the save, so only files and
+	// folders are opened.
+	if !info.IsDir() && !info.Mode().IsRegular() {
+		return errors.New("not a file or folder")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	if !info.IsDir() {
+		return nil
+	}
+	if _, err = file.Readdirnames(1); errors.Is(err, io.EOF) {
+		return nil
+	}
+	return err
+}
+
+// applyIngestionSettings loads saved settings and asks the daemon to apply
+// them in the background. A load error restores the previous settings.
 func (s *Server) applyIngestionSettings(
 	ctx context.Context, rollback map[string]any,
 ) error {
@@ -224,8 +348,9 @@ func (s *Server) applyIngestionSettings(
 		return nil
 	}
 	reloaded, err := s.ingestionReloader(ctx)
+	s.mu.Lock()
+	onDemand := s.onDemandEngine
 	if err != nil {
-		s.mu.Lock()
 		restoreErr := s.cfg.SaveSettings(rollback)
 		s.mu.Unlock()
 		if restoreErr != nil {
@@ -233,29 +358,22 @@ func (s *Server) applyIngestionSettings(
 		}
 		return internalError("apply session provider settings", err)
 	}
-	s.mu.Lock()
 	s.cfg.AdoptSessionSources(reloaded)
 	s.activeDisabledAgents = append(
 		[]parser.AgentType(nil), reloaded.DisabledAgents...,
 	)
-	onDemand := s.onDemandEngine
-	s.mu.Unlock()
 	if onDemand != nil {
-		// Reconfiguring waits for an in-flight manual sync, so it runs in the
-		// background. Each update reads the latest adopted settings, so the
-		// last one to run applies the newest selection.
 		go func() {
 			s.onDemandReconfigureMu.Lock()
 			defer s.onDemandReconfigureMu.Unlock()
 			cfg := s.ingestionConfig()
 			onDemand.ReconfigureSources(syncpkg.SourceConfig{
-				AgentDirs:        cfg.AgentDirs,
-				SourceMachines:   cfg.SourceMachines,
-				ProviderMetadata: cfg.ProviderMetadata,
-				DisabledAgents:   cfg.DisabledAgents,
+				AgentDirs: cfg.AgentDirs, SourceMachines: cfg.SourceMachines,
+				ProviderMetadata: cfg.ProviderMetadata, DisabledAgents: cfg.DisabledAgents,
 			})
 		}()
 	}
+	s.mu.Unlock()
 	return nil
 }
 
@@ -276,10 +394,37 @@ func (s *Server) ingestionRollbackLocked(patch map[string]any) map[string]any {
 		}
 		rollback["agent_homes"] = previous
 	}
+	if dirs, ok := patch["agent_dirs"].(map[parser.AgentType][]string); ok {
+		previous := make(map[parser.AgentType][]string, len(dirs))
+		for agent := range dirs {
+			previous[agent] = s.cfg.SavedAgentDirs(agent)
+		}
+		rollback["restore_agent_dirs"] = previous
+	}
+	s.intervalRollbackLocked(patch, rollback)
 	if len(rollback) == 0 {
 		return nil
 	}
 	return rollback
+}
+
+// intervalRollbackLocked adds the current interval for each key patch changes.
+// A key the config file omits is restored as nil so it stays omitted. Callers
+// hold s.mu.
+func (s *Server) intervalRollbackLocked(patch, rollback map[string]any) {
+	for key, current := range map[string]time.Duration{
+		"sync_interval":            s.cfg.SyncInterval,
+		"background_sync_interval": s.cfg.BackgroundSyncInterval,
+	} {
+		if _, ok := patch[key]; !ok {
+			continue
+		}
+		if s.cfg.SettingInFile(key) {
+			rollback[key] = current
+		} else {
+			rollback[key] = nil
+		}
+	}
 }
 
 func (s *Server) localWorktreeMappingHumaDB() (*db.DB, string, error) {

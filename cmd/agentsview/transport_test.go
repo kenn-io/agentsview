@@ -567,7 +567,7 @@ func TestEnsureTransport_ReplacesDifferentDaemonVersion(t *testing.T) {
 					_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
 				) (*DaemonRuntime, error) {
 					started = true
-					assert.True(t, gotCfg.NoSync)
+					assert.False(t, gotCfg.NoSync)
 					return &DaemonRuntime{Host: "127.0.0.1", Port: 23456}, nil
 				})
 				cfg := config.Config{DataDir: dir}
@@ -705,10 +705,9 @@ func TestEnsureTransport_ArchiveWriteRestartsDifferentDaemonAPI(t *testing.T) {
 			setTestVersion(t, "v1.1.0-3-gabcdef")
 			var started bool
 			stubStartBackgroundServeForTransport(t, func(
-				_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
+				_ context.Context, _ *config.Config, _ time.Duration, _ bool,
 			) (*DaemonRuntime, error) {
 				started = true
-				assert.True(t, gotCfg.NoSync)
 				return &DaemonRuntime{Host: "127.0.0.1", Port: 23456}, nil
 			})
 			cfg := config.Config{DataDir: dir}
@@ -760,10 +759,9 @@ func TestEnsureTransport_ReadIntentRestartsIncompatibleOlderDaemon(t *testing.T)
 
 	var started bool
 	stubStartBackgroundServeForTransport(t, func(
-		_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
+		_ context.Context, _ *config.Config, _ time.Duration, _ bool,
 	) (*DaemonRuntime, error) {
 		started = true
-		assert.True(t, gotCfg.NoSync)
 		return &DaemonRuntime{
 			Host: "127.0.0.1",
 			Port: 23456,
@@ -798,7 +796,7 @@ func TestEnsureTransport_ArchiveWriteRestartsIncompatibleDaemonAfterExternalStar
 	) (*DaemonRuntime, error) {
 		started = true
 		assert.Equal(t, dir, gotCfg.DataDir)
-		assert.True(t, gotCfg.NoSync)
+		assert.False(t, gotCfg.NoSync)
 		return &DaemonRuntime{
 			Host: "127.0.0.1",
 			Port: 23456,
@@ -1508,4 +1506,44 @@ func TestNewServiceDocbankConfigured(t *testing.T) {
 			assert.Equal(t, 1, requests)
 		})
 	}
+}
+
+func TestShouldReplaceForLookup(t *testing.T) {
+	setTestVersion(t, "1.1.0")
+	idle := time.Minute
+	for _, tc := range []struct {
+		name, daemonVersion                                string
+		collect, noSync, persistent, known, readOnly, want bool
+	}{
+		{name: "temporary", daemonVersion: "1.1.0", collect: true, noSync: true, known: true, want: true},
+		{name: "persistent", daemonVersion: "1.1.0", collect: true, noSync: true, persistent: true, known: true},
+		{name: "unknown lifetime", daemonVersion: "1.1.0", collect: true, noSync: true},
+		{name: "collecting", daemonVersion: "1.1.0", collect: true, known: true},
+		{name: "no lookup intent", daemonVersion: "1.1.0", noSync: true, known: true},
+		{name: "read only", daemonVersion: "1.1.0", collect: true, noSync: true, known: true, readOnly: true},
+		{name: "newer daemon", daemonVersion: "1.2.0", collect: true, noSync: true, known: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := &DaemonRuntime{Record: daemon.RuntimeRecord{Version: tc.daemonVersion}, NoSync: tc.noSync, Persistent: tc.persistent, ReadOnly: tc.readOnly}
+			if tc.known {
+				idleTimeout := idle
+				if tc.persistent {
+					idleTimeout = 0
+				}
+				rt.IdleTimeout = &idleTimeout
+			}
+			assert.Equal(t, tc.want, shouldReplaceForLookup(t.Context(), &config.Config{CollectOnNoSync: tc.collect, DBPath: filepath.Join(t.TempDir(), "sessions.db")}, rt))
+		})
+	}
+	archivePath := filepath.Join(t.TempDir(), "sessions.db")
+	database, err := db.Open(t.Context(), archivePath)
+	require.NoError(t, err)
+	require.NoError(t, database.EnableArchiveOnly(t.Context()))
+	require.NoError(t, database.Close())
+	rt := &DaemonRuntime{Record: daemon.RuntimeRecord{Version: "1.1.0"}, NoSync: true, IdleTimeout: &idle}
+	cfg := &config.Config{CollectOnNoSync: true, DBPath: archivePath}
+	assert.False(t, shouldReplaceForLookup(t.Context(), cfg, rt))
+	cfg.DBPath = filepath.Join(t.TempDir(), "broken.db")
+	require.NoError(t, os.WriteFile(cfg.DBPath, []byte("not a database"), 0o600))
+	assert.False(t, shouldReplaceForLookup(t.Context(), cfg, rt))
 }

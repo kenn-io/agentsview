@@ -17,6 +17,7 @@
   import { m } from "../../i18n/index.js";
   import AppearanceSettings from "./AppearanceSettings.svelte";
   import AgentDirSettings from "./AgentDirSettings.svelte";
+  import SyncSettings from "./SyncSettings.svelte";
   import DateRangeSettings from "./DateRangeSettings.svelte";
   import TerminalSettings from "./TerminalSettings.svelte";
   import ArchiveContentSettings from "./ArchiveContentSettings.svelte";
@@ -212,6 +213,8 @@
                 </div>
               {:else if meta.id === "agent-directories"}
                 <AgentDirSettings />
+              {:else if meta.id === "sync"}
+                <SyncSettings />
               {:else if meta.id === "tool-result-images"}
                 <!-- What ingestion keeps from new tool results, then the
                      cleanup of images already stored. -->

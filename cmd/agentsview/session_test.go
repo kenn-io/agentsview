@@ -1567,7 +1567,7 @@ func TestSessionUsage_NoSyncPreservesAuthenticatedResolution(t *testing.T) {
 	assert.Contains(t, reqs.RequestPath, "/api/v1/sessions/"+canonicalID)
 }
 
-func TestSessionUsage_NoSyncAutostartDisablesSourceSync(t *testing.T) {
+func TestSessionUsage_NoSyncAutostartDefersSourceSync(t *testing.T) {
 	testDataDir(t)
 	ts, reqs := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "remote-session"})
 	u, err := url.Parse(ts.URL)
@@ -1581,7 +1581,7 @@ func TestSessionUsage_NoSyncAutostartDisablesSourceSync(t *testing.T) {
 		_ context.Context, cfg *config.Config, _ time.Duration, _ bool,
 	) (*DaemonRuntime, error) {
 		started = true
-		assert.True(t, cfg.NoSync)
+		assert.False(t, cfg.NoSync)
 		return &DaemonRuntime{Host: host, Port: port}, nil
 	})
 	cmd := sessionUsageCommand(t, "session", "usage", "remote-session", "--no-sync")
@@ -1859,6 +1859,20 @@ func TestSessionUsage_PGFlagIncludesSubagentUsage(t *testing.T) {
 	assert.Equal(t, tokenUseExitOK, code)
 	assert.Equal(t, 1, out.SubagentCount)
 	assert.Equal(t, 42, out.TotalOutputTokens)
+}
+
+func TestSessionUsageNoSyncUsesReadOnlyDaemonWithMalformedLocalArchive(t *testing.T) {
+	dataDir := newAgentDataDir(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "sessions.db"), []byte("not a database"), 0o600))
+	ts, paths := readOnlySessionUsageRuntimeServer(t)
+	registerTestRuntime(t, dataDir, ts.URL, true)
+	cmd := sessionUsageCommand(t, "session", "usage", "remote-session", "--no-sync")
+	out, code, err := sessionUsageDataForCommand(cmd, "remote-session")
+	require.NoError(t, err)
+	require.NotNil(t, out)
+	assert.Equal(t, tokenUseExitOK, code)
+	assert.Equal(t, 42, out.TotalOutputTokens)
+	assert.NotContains(t, *paths, "/api/v1/sessions/sync")
 }
 
 func TestSessionUsage_UsesDiscoveredDaemon(t *testing.T) {
@@ -2827,6 +2841,66 @@ func TestSessionUsageWaitRefreshRetry(t *testing.T) {
 			if tc.maxSyncs > 0 {
 				assert.LessOrEqual(t, syncs, tc.maxSyncs)
 			}
+		})
+	}
+}
+
+func TestSessionUsageWaitUpgradeProgress(t *testing.T) {
+	shortenSessionUsagePoll(t)
+	for _, tc := range []struct {
+		name             string
+		progress, cancel bool
+	}{
+		{name: "progress completes", progress: true},
+		{name: "no progress"},
+		{name: "canceled", progress: true, cancel: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				previous := sessionUsageWaitTimeout
+				sessionUsageWaitTimeout = 105 * time.Millisecond
+				t.Cleanup(func() { sessionUsageWaitTimeout = previous })
+				original, _ := newRemoteUsageHandler(t, remoteUsageSpec{canonicalID: "remote-session"})
+				started := time.Now()
+				handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/api/v1/sync/status" {
+						elapsed := time.Since(started)
+						if tc.progress && elapsed >= 250*time.Millisecond {
+							writeJSONResponse(w, `{}`)
+						} else {
+							updated := started
+							if tc.progress {
+								updated = time.Now()
+							}
+							writeJSONResponse(w, fmt.Sprintf(`{"upgrade_pending":true,"progress":{"phase":"syncing","updated_at":%q}}`, updated.Format(time.RFC3339Nano)))
+						}
+						return
+					}
+					original.ServeHTTP(w, r)
+				})
+				previousTransport := http.DefaultTransport
+				http.DefaultTransport = sessionUsageHandlerTransport{handler}
+				t.Cleanup(func() { http.DefaultTransport = previousTransport })
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if tc.cancel {
+					time.AfterFunc(150*time.Millisecond, cancel)
+				}
+				out, _, err := httpSessionUsageData(ctx, "http://usage.test", "", sessionUsageQuery{SessionID: "remote-session", Wait: true, NoSync: true})
+				if tc.cancel {
+					require.ErrorIs(t, err, context.Canceled)
+					assert.Nil(t, out)
+					return
+				}
+				require.NoError(t, err)
+				require.NotNil(t, out)
+				assert.Equal(t, !tc.progress, out.WaitIncomplete)
+				if tc.progress {
+					assert.GreaterOrEqual(t, time.Since(started), 250*time.Millisecond)
+				} else {
+					assert.Equal(t, sessionUsageWaitTimeout, time.Since(started))
+				}
+			})
 		})
 	}
 }

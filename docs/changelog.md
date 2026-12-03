@@ -58,6 +58,9 @@ The latest release is
 
 **Bug fixes**
 
+- Foreground `serve` replaces a same-version temporary background daemon, so a
+  service can start after a command launched that daemon.
+
 - Archive capture works on Windows ReFS volumes whose directory entries lack
   file identity information.
 
