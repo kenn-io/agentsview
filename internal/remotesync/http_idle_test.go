@@ -160,7 +160,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 			result <- err
 		}()
 		<-started
-		resp, err := idleTestGet(t.Context(), client, server.URL+"/busy")
+		resp, err := idleTestGet(t.Context(), client, server.URL+"/busy") //nolint:bodyclose // Closed below before waiting for the drain goroutine.
 		require.NoError(t, err)
 		defer resp.Body.Close()
 		require.Equal(t, 2, resp.ProtoMajor)
@@ -169,14 +169,14 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		select {
 		case err = <-result:
 		case <-time.After(5 * time.Second):
-			t.Fatal("silent request did not time out while the busy stream continued")
+			require.FailNow(t, "silent request did not time out while the busy stream continued")
 		}
 		var netErr net.Error
 		require.ErrorAs(t, err, &netErr)
 		require.True(t, netErr.Timeout())
 		select {
 		case err := <-drained:
-			t.Fatalf("busy stream ended before the silent request: %v", err)
+			require.FailNowf(t, "busy stream ended before the silent request", "%v", err)
 		default:
 		}
 		require.NoError(t, resp.Body.Close())
