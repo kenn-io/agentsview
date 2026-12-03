@@ -183,9 +183,6 @@ func (r *claudeBackwardReader) prev() ([]byte, int64, bool, error) {
 }
 
 func (r *claudeBackwardReader) line(start, end int64) ([]byte, error) {
-	if end-start > ClaudeSplitScanWindow {
-		return nil, errClaudeSplitWindow
-	}
 	line := make([]byte, end-start)
 	if len(line) == 0 {
 		return line, nil

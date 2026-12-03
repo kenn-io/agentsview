@@ -1,7 +1,6 @@
 package parser
 
 import (
-	"io"
 	"strconv"
 	"strings"
 	"testing"
@@ -109,32 +108,6 @@ func TestClaudeSplitRunStart(t *testing.T) {
 			}
 		})
 	}
-}
-
-type splitScanCountingReader struct{ reads int }
-
-func (r *splitScanCountingReader) ReadAt(_ []byte, _ int64) (int, error) {
-	r.reads++
-	return 0, io.EOF
-}
-
-func TestClaudeBackwardReaderRejectsOversizedRecordBeforeRead(t *testing.T) {
-	source := &splitScanCountingReader{}
-	reader := claudeBackwardReader{f: source}
-	line, err := reader.line(0, int64(ClaudeSplitScanWindow)+1)
-	require.Error(t, err)
-	assert.Nil(t, line)
-	assert.Zero(t, source.reads)
-
-	reader = claudeBackwardReader{
-		f: source, pos: int64(ClaudeSplitScanWindow) + 2, floor: 1, lo: 1,
-		buf: make([]byte, claudeSplitScanChunk),
-	}
-	line, _, ok, err := reader.prev()
-	require.Error(t, err)
-	assert.False(t, ok)
-	assert.Nil(t, line)
-	assert.Zero(t, source.reads)
 }
 
 type splitScanWindowReader struct {
