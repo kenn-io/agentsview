@@ -290,7 +290,7 @@ func BenchmarkRealDBUsageRollupOracle(b *testing.B) {
 				var before, after runtime.MemStats
 				runtime.ReadMemStats(&before)
 				coldStart := time.Now()
-				rollup, rollupErr := database.GetDailyUsage(ctx, tc.filter)
+				rollup, rollupErr := database.getDailyUsageUncached(ctx, tc.filter)
 				require.NoError(b, rollupErr, "rollup usage")
 				coldElapsed := time.Since(coldStart)
 				runtime.ReadMemStats(&after)
@@ -303,7 +303,7 @@ func BenchmarkRealDBUsageRollupOracle(b *testing.B) {
 					"rollup and legacy results must be byte-equivalent")
 
 				warmStart := time.Now()
-				warm, warmErr := database.GetDailyUsage(ctx, tc.filter)
+				warm, warmErr := database.getDailyUsageUncached(ctx, tc.filter)
 				require.NoError(b, warmErr, "warm rollup usage")
 				warmElapsed := time.Since(warmStart)
 				warmJSON, marshalErr := json.Marshal(warm)
