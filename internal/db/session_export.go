@@ -528,7 +528,7 @@ func (db *DB) exportSessionSummariesTx(
 		if opts.Locality {
 			row.Locality = ids.locality(row.Agent, row.Machine, archiveID, local)
 		}
-		if !opts.StartFolders || local == "" || ids.origin(row.Machine, archiveID) != local {
+		if !opts.StartFolders || local == "" || !strings.EqualFold(ids.origin(row.Machine, archiveID), local) {
 			row.StartFolder = ""
 		}
 	}
