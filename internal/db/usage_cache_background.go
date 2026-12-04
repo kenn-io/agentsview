@@ -754,20 +754,24 @@ func (db *DB) advanceUsageCoverage(ctx context.Context, cache *usageCache) {
 		return
 	}
 	locations, err := usageBackfillLocations(ctx, cache, (UsageFilter{}).Location())
-	if err == nil {
-		for i, location := range locations {
-			filter := UsageFilter{}
-			if i > 0 {
-				filter.Timezone = location.String()
-			}
-			_, _, err = db.prepareJournaledUsageWindow(ctx, filter, usageQueryKindDayTotals, false, func(string) {})
-			if err != nil {
-				break
-			}
+	if err != nil {
+		if ctx.Err() == nil && !errors.Is(err, errUsageCacheSourceChanged) {
+			log.Printf("usage cache notification coverage: %v", err)
 		}
+		return
 	}
-	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, errUsageCacheSourceChanged) {
-		log.Printf("usage cache notification coverage: %v", err)
+	for i, location := range locations {
+		filter := UsageFilter{}
+		if i > 0 {
+			filter.Timezone = location.String()
+		}
+		_, _, err = db.prepareJournaledUsageWindow(ctx, filter, usageQueryKindDayTotals, false, func(string) {})
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil && !errors.Is(err, errUsageCacheSourceChanged) {
+			log.Printf("usage cache notification coverage %s: %v", location, err)
+		}
 	}
 }
 

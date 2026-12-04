@@ -1810,18 +1810,14 @@ func (c *usageFillCoordinator) runNotifications() {
 			} else if notification.sessionID != "" && len(pending) < 2*usageFillNotificationCapacity {
 				pending[notification.sessionID] = true
 			}
-			if timer == nil {
-				timer = time.NewTimer(usageFillNotificationDebounce)
-			} else {
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
+			if timerC == nil {
+				if timer == nil {
+					timer = time.NewTimer(usageFillNotificationDebounce)
+				} else {
+					timer.Reset(usageFillNotificationDebounce)
 				}
-				timer.Reset(usageFillNotificationDebounce)
+				timerC = timer.C
 			}
-			timerC = timer.C
 		case <-timerC:
 			timerC = nil
 			c.processNotificationBatch(pending, cursorPending)

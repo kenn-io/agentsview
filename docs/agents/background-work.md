@@ -115,6 +115,7 @@ Codex data-loss bug or a merge blocker.
   rollups and requeues invalidated dedup peers for the same timezones, in
   chunks of 256, then advances coverage for those timezones using the change
   journal. A failed rebuild is retried by the next write or usage request.
+  The debounce starts with the first notification and is not extended by later writes.
   Cursor rollups stay with the request.
 - Session notifications that exceed the channel capacity retain their IDs in a
   deduplicated overflow map capped at 1,024 IDs, including dedup peers.
