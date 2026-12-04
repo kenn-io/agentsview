@@ -19,6 +19,7 @@ type appendAfterFingerprintFactory struct {
 	append       func() error
 	duringParse  func() error
 	parseErr     error
+	parseChecks  int
 	resumeOffset int64
 }
 
@@ -26,19 +27,12 @@ func (p *appendAfterFingerprintProvider) Parse(ctx context.Context, req parser.P
 	if p.factory.duringParse == nil {
 		return p.Provider.Parse(ctx, req)
 	}
-	sink := &appendDuringCodexReadSink{CodexSessionSink: parser.NewCodexCollectingSink(0), append: p.factory.duringParse}
+	probe := &appendDuringCodexReadContext{Context: ctx, append: p.factory.duringParse}
 	p.factory.duringParse = nil
-	sess, msgs, cursor, state, anchor, retry, err := parser.ParseCodexSessionStreaming(ctx, p.Provider, req.Machine, req.Source, sink)
-	p.factory.parseErr = sink.err
-	if err != nil {
-		return parser.ParseOutcome{}, err
-	}
-	result := parser.ParseResultOutcome{Result: parser.ParseResult{Session: *sess, Messages: msgs, Checkpoint: cursor, CheckpointHashState: state, CheckpointAnchorDigest: anchor}, DataVersion: parser.DataVersionCurrent}
-	if retry != "" {
-		result.DataVersion = parser.DataVersionNeedsRetry
-		result.RetryReason = retry
-	}
-	return parser.ParseOutcome{Results: []parser.ParseResultOutcome{result}, ResultSetComplete: true, ForceReplace: true}, nil
+	outcome, err := p.Provider.Parse(probe, req)
+	p.factory.parseErr = probe.err
+	p.factory.parseChecks = probe.checks
+	return outcome, err
 }
 
 func (p *appendAfterFingerprintProvider) ParseIncremental(ctx context.Context, req parser.IncrementalRequest) (parser.IncrementalOutcome, parser.IncrementalStatus, error) {
@@ -142,18 +136,20 @@ func TestCodexCheckpointResumesAfterFingerprintRacesAppend(t *testing.T) {
 	require.Equal(t, wantTotals, gotTotals)
 }
 
-type appendDuringCodexReadSink struct {
-	parser.CodexSessionSink
+type appendDuringCodexReadContext struct {
+	context.Context
 	append func() error
 	err    error
+	checks int
 }
 
-func (s *appendDuringCodexReadSink) AppendMessage(msg parser.ParsedMessage) int {
-	if s.append != nil {
-		s.err = s.append()
-		s.append = nil
+func (c *appendDuringCodexReadContext) Err() error {
+	c.checks++
+	// The seventh check occurs after the reader has consumed its first line.
+	if c.checks == 7 {
+		c.err = c.append()
 	}
-	return s.CodexSessionSink.AppendMessage(msg)
+	return c.Context.Err()
 }
 
 func TestCodexSyncResumesAppendDuringFullRead(t *testing.T) {
@@ -168,29 +164,38 @@ func TestCodexSyncResumesAppendDuringFullRead(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(initial), 0o600))
 	delegate, ok := parser.ProviderFactoryByType(parser.AgentCodex)
 	require.True(t, ok)
-	factory := &appendAfterFingerprintFactory{ProviderFactory: delegate, duringParse: func() error {
+	factory := &appendAfterFingerprintFactory{ProviderFactory: delegate}
+	appendLines := func(lines string) error {
 		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
 			return err
 		}
-		_, err = f.WriteString(testjsonl.JoinJSONL(
-			testjsonl.CodexMsgJSON("assistant", "later", "2024-01-01T10:00:02Z"),
-			testjsonl.CodexTokenCountJSON("2024-01-01T10:00:03Z", 100, 10, 80),
-		))
+		_, err = f.WriteString(lines)
 		return errors.Join(err, f.Close())
-	}}
+	}
 	database := openTestDB(t)
 	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
 	engine := NewEngine(t.Context(), database, cfg)
 	t.Cleanup(engine.Close)
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	beforeParse := testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "another request", "2024-01-01T10:00:02Z"))
+	factory.append = func() error { return appendLines(beforeParse) }
+	factory.duringParse = func() error {
+		return appendLines(testjsonl.JoinJSONL(
+			testjsonl.CodexMsgJSON("assistant", "later", "2024-01-01T10:00:02Z"),
+			testjsonl.CodexTokenCountJSON("2024-01-01T10:00:03Z", 100, 10, 80),
+		))
+	}
+	require.Equal(t, 1, engine.SyncAllForceParse(t.Context(), nil).Synced)
+	require.Nil(t, factory.append)
 	require.Nil(t, factory.duringParse)
 	require.NoError(t, factory.parseErr)
+	require.GreaterOrEqual(t, factory.parseChecks, 7)
 	id := "codex:" + uuid
 	checkpoint, found, err := database.GetParserCheckpoint(t.Context(), id)
 	require.NoError(t, err)
 	require.True(t, found)
-	require.Equal(t, int64(len(initial)), checkpoint.Offset)
+	require.Equal(t, int64(len(initial)+len(beforeParse)), checkpoint.Offset)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	require.Greater(t, info.Size(), checkpoint.Offset)
