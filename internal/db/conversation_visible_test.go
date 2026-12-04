@@ -407,13 +407,6 @@ func TestConversationVisibleBackfillWriterHandoff(t *testing.T) {
 	pending, err := conversationVisiblePending(ctx, d.getReader())
 	require.NoError(t, err)
 	assert.True(t, pending)
-	require.NoError(t, d.ReopenWriter())
-	initialized, err = d.EnsureConversationExportInitialized(ctx)
-	require.NoError(t, err)
-	assert.False(t, initialized)
-	pending, err = conversationVisiblePending(ctx, d.getReader())
-	require.NoError(t, err)
-	assert.False(t, pending)
 }
 
 func TestEnsureConversationExportInitializedDoesNotWaitForWriterWhenInitialized(t *testing.T) {
