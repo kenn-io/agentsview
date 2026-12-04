@@ -399,7 +399,7 @@ func TestPrepareForegroundServeDaemonKeepsLaunchLockThroughDBOpen(
 	require.NoError(t, launchLock.Unlock())
 }
 
-func TestPrepareForegroundServeDaemonTakesOverTemporaryDaemon(t *testing.T) {
+func TestPrepareForegroundServeDaemonTakesOverBackgroundDaemon(t *testing.T) {
 	for _, idle := range []string{"5m", "0s"} {
 		t.Run(idle, func(t *testing.T) {
 			dir := runtimeTestDir(t)
