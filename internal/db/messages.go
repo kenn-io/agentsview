@@ -2213,7 +2213,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	}
 	rawMessages := msgs
 	if sess != nil && db.usageOnlyStorage() {
-		msgs = usageOnlyMessages(msgs, repositoryTouchAgent(sess.Agent))
+		msgs = usageOnlyMessages(msgs, usageBoundaryAgent(sess.Agent), codexUsageAgent(sess.Agent))
 	} else {
 		msgs = db.messagesForStorage(ctx, msgs)
 	}
