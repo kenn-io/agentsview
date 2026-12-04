@@ -52,10 +52,8 @@ as **On · 127.0.0.1:4600**. AgentsView asks the server for the recorded
 dimensions. If the server rejects that request field when AgentsView starts,
 AgentsView leaves it off until the next start, which rebuilds the index if the
 answer changed. A shared
-server that leaves AgentsView off its list changes nothing. If AgentsView can't
-read the saved server, search by meaning stays off and settings explains why
-instead of offering the built-in server, unless your own settings already
-choose a provider or keep search by meaning off.
+server that leaves AgentsView off its list, or that AgentsView can't read,
+changes nothing.
 
 The default recipe uses `nomic-embed-text` with 768 dimensions, 4,000 input
 characters, 2,048 context tokens, `search_query: ` for queries, and

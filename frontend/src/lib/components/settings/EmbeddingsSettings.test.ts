@@ -194,37 +194,6 @@ describe("EmbeddingsSettings", () => {
     },
   );
 
-  it("explains an unreadable shared server instead of offering the built-in one", async () => {
-    const error =
-      "Search by meaning is off because the shared embedding server setting can't be read.";
-    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue({
-      running: false,
-      setup: {
-        enabled: false,
-        action: "",
-        provider: "built-in",
-        missing_bytes: 294570424,
-        busy: false,
-        installing: false,
-        downloaded_bytes: 0,
-        total_bytes: 0,
-        error,
-      },
-    });
-    const component = mount(EmbeddingsSettings, { target: document.body });
-    try {
-      await settle();
-      const row = document.body.querySelector(".kit-search-by-meaning")!;
-      expect(row.textContent).toContain("Off");
-      expect(row.textContent).not.toContain("Downloads");
-      expect(row.querySelector("button")).toBeNull();
-      expect(document.body.querySelector('[role="alert"]')?.textContent).toBe(error);
-      expect(document.body.textContent).not.toContain("Retry");
-    } finally {
-      unmount(component);
-    }
-  });
-
   it("shows an enabled Ollama setup as on, with no switch", async () => {
     embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue({
       running: false,

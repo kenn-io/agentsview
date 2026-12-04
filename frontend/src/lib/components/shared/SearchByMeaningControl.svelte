@@ -13,8 +13,6 @@
   const setup = $derived(status?.setup);
   const rowState = $derived.by((): SearchByMeaningState => {
     if (setup?.busy || setup?.installing) return { kind: "downloading", doneBytes: setup?.downloaded_bytes ?? 0, totalBytes: setup?.total_bytes ?? 0 };
-    // A setup error with nothing to retry leaves the row off; the error says why.
-    if (setup && !setup.enabled && !setup.action && setup.error) return { kind: "downloaded" };
     if (status?.running) return { kind: "indexing", done: status.done, total: status.total, etaMs: status.estimate_ready ? status.eta_milliseconds : undefined };
     if (setup?.action === "turn-on" || !setup?.enabled) return setup?.missing_bytes && setup.provider === "built-in" ? { kind: "off", downloadBytes: setup.missing_bytes } : { kind: "downloaded" };
     if (setup.provider === "ollama") return { kind: "ollama" };
@@ -28,7 +26,7 @@
     on: setup?.server ? m.meaning_on_server({ server: setup.server }) : m.meaning_on(),
     ollama: m.meaning_ollama(),
     turningOn: m.meaning_turning_on(), turnOn: m.meaning_turn_on(),
-    download: m.meaning_download({ size: "{size}" }), downloaded: setup?.error && !setup.action ? "" : setup?.provider === "ollama" ? m.meaning_uses_ollama() : setup?.provider === "configured" ? m.meaning_configured() : m.meaning_downloaded(),
+    download: m.meaning_download({ size: "{size}" }), downloaded: setup?.provider === "ollama" ? m.meaning_uses_ollama() : setup?.provider === "configured" ? m.meaning_configured() : m.meaning_downloaded(),
     // An Ollama setup prints no line: nothing switches providers.
     keepsIndex: "", downloading: m.meaning_downloading({ done: "{done}", total: "{total}" }),
     indexing: m.meaning_indexing({ done: "{done}", total: "{total}", items: "{items}" }), timeLeft: m.meaning_time_left({ time: "{time}" }), meanwhile: m.meaning_meanwhile(),

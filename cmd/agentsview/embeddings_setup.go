@@ -59,26 +59,17 @@ type sharedChoice struct {
 	automatic bool
 	// server is the host and port of the named server in use, if any.
 	server string
-	// unreadable is why a server record could not be read, if it could not.
-	unreadable error
 }
 
 func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database *db.DB) (config.Config, sharedChoice) {
 	var shared sharedChoice
 	if !cfg.Vector.Enabled && cfg.DeploymentEmbeddings == nil && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
-		// An unreadable server record may name a server meant to replace the
-		// built-in one, so it stops the built-in choice too.
-		// Only where settings would follow a shared choice can the record
-		// stop Turn on; a provider or opt-out set in AgentsView wins.
+		// An unreadable server record leaves that server off.
 		named, listed, err := embedlocal.ServerFor(sharedServerApp)
 		if err != nil {
 			log.Printf("search by meaning: read shared server: %v", err)
-			if _, eligible, setupErr := cfg.SharedVectorSetup(nil); setupErr != nil {
-				log.Printf("search by meaning: shared setup: %v", setupErr)
-			} else if eligible {
-				shared.unreadable = err
-			}
-		} else if listed {
+		}
+		if listed {
 			cfg, shared.automatic = sharedVectorSetup(cfg, &named)
 			if shared.automatic {
 				// ServerFor has already validated the URL.
@@ -430,17 +421,9 @@ func (v *liveVectorServing) SetupStatus(ctx context.Context) (server.EmbeddingsS
 	}
 	if shared.server != "" {
 		status.Provider, status.Server = "configured", shared.server
-	} else if shared.unreadable != nil && !status.Enabled {
-		// Turning on here would replace the server the record may name, and
-		// this cause matters more than a failed look at local files.
-		status.Action = ""
-		status.Error = errUnreadableSharedServer
-		err = nil
 	}
 	return status, err
 }
-
-const errUnreadableSharedServer = "Search by meaning is off because the shared embedding server setting can't be read. Save that setting again, then restart agentsview."
 
 // setupEmbeddings returns the embeddings a turn-on would use: the shared
 // server in use, else the saved setup.

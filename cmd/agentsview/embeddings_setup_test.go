@@ -391,7 +391,7 @@ func TestSharedServerStartsIndexing(t *testing.T) {
 	}
 }
 
-func TestUnreadableSharedServerStopsBuiltInChoice(t *testing.T) {
+func TestUnreadableSharedServerFallsBackToBuiltInChoice(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	dir := testDataDir(t)
 	require.NoError(t, embedlocal.RecordChoice())
@@ -405,27 +405,13 @@ func TestUnreadableSharedServerStopsBuiltInChoice(t *testing.T) {
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 	old := inspectLocalEmbeddings
 	t.Cleanup(func() { inspectLocalEmbeddings = old })
-	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) {
-		return embedlocal.Status{OllamaAvailable: true}, nil
-	}
+	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
 	resolved, choice := resolveSharedVectorConfig(t.Context(), cfg, database)
-	assert.False(t, choice.automatic)
-	assert.False(t, resolved.Vector.Enabled)
-	owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
+	assert.True(t, choice.automatic, "the built-in choice still applies")
+	assert.Empty(t, choice.server)
+	_, server, err := resolved.Vector.Embeddings.Server("")
 	require.NoError(t, err)
-	defer func() { require.NoError(t, owner.Close()) }()
-	status, err := owner.SetupStatus(t.Context())
-	require.NoError(t, err)
-	assert.Empty(t, status.Action, "settings must not offer the built-in server over an unreadable record")
-	assert.Equal(t, errUnreadableSharedServer, status.Error)
-	assert.ErrorIs(t, owner.Setup(0), vector.ErrInvalidBuildRequest)
-	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) {
-		return embedlocal.Status{}, errors.New("read model files: permission denied")
-	}
-	status, err = owner.SetupStatus(t.Context())
-	require.NoError(t, err, "the record's cause wins over a failed look at local files")
-	assert.Empty(t, status.Action)
-	assert.Equal(t, errUnreadableSharedServer, status.Error)
+	assert.Empty(t, server.Endpoint, "the unreadable server stays off")
 }
 
 func TestSharedServerStatusNamesOllamaPort(t *testing.T) {
@@ -495,37 +481,6 @@ func TestSharedServerRetriesAfterIndexOpenFailure(t *testing.T) {
 	require.NoError(t, json.Unmarshal(embeddingRequest(t, ts.Client(), ts.URL, "GET", "/api/v1/search/content?pattern=connections&mode=semantic&include_one_shot=true", "application/json", strings.NewReader(""), 200), &result))
 	require.NotEmpty(t, result.Matches)
 	assert.Equal(t, "session-one", result.Matches[0].SessionID)
-}
-
-func TestUnreadableSharedServerKeepsOwnSettings(t *testing.T) {
-	for name, raw := range map[string]string{
-		"local provider": "[vector]\nenabled = false\n[vector.embeddings]\nmodel = 'nomic-embed-text:v1.5'\ndimension = 768\n[vector.embeddings.servers.local]\nlocal = true\n",
-		"opt-out":        "[vector]\nenabled = false\n",
-	} {
-		t.Run(name, func(t *testing.T) {
-			setTestHome(t, t.TempDir())
-			dir := testDataDir(t)
-			writeTestConfig(t, dir, raw)
-			shared, err := embedlocal.DefaultDir()
-			require.NoError(t, err)
-			require.NoError(t, os.MkdirAll(shared, 0o700))
-			record := `{"url":"http://127.0.0.1:1","model":"m","dimensions":4,"apps":["agentsview"],"newer":true}`
-			require.NoError(t, os.WriteFile(filepath.Join(shared, "search-by-meaning-server.json"), []byte(record), 0o600))
-			cfg, err := config.LoadReadOnly()
-			require.NoError(t, err)
-			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-			old := inspectLocalEmbeddings
-			t.Cleanup(func() { inspectLocalEmbeddings = old })
-			inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
-			owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
-			require.NoError(t, err)
-			defer func() { require.NoError(t, owner.Close()) }()
-			status, err := owner.SetupStatus(t.Context())
-			require.NoError(t, err)
-			assert.Equal(t, "turn-on", status.Action, "settings in AgentsView keep their Turn on")
-			assert.Empty(t, status.Error)
-		})
-	}
 }
 
 func TestSharedServerChoosesDimensionsFieldOnce(t *testing.T) {
