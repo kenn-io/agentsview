@@ -95,6 +95,18 @@ func (db *DB) startUsageCacheBackfill(ctx context.Context, rerunIfActive bool) e
 	return nil
 }
 
+// HoldUsageCacheBackfillForUpgrade pauses the pass while an upgrade is pending.
+func (db *DB) HoldUsageCacheBackfillForUpgrade(ctx context.Context) (func(), error) {
+	pending, err := db.ScopedUpgradePending(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if pending || db.NeedsResync() {
+		return db.HoldUsageCacheBackfill(), nil
+	}
+	return func() {}, nil
+}
+
 // HoldUsageCacheBackfill stops the background pass until the returned function runs.
 func (db *DB) HoldUsageCacheBackfill() func() {
 	db.usageBackfillMu.Lock()

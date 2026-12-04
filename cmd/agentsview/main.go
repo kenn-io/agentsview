@@ -1481,9 +1481,12 @@ func newForegroundResyncRunner(
 	return func(
 		ctx context.Context, progress func(sync.Progress),
 	) (sync.SyncStats, error) {
-		// Held across the worker and both in-process fallbacks so the usage
-		// cache rebuild never competes with the re-read.
-		defer database.HoldUsageCacheBackfill()()
+		// Hold across the worker and both in-process fallbacks during upgrades.
+		release, err := database.HoldUsageCacheBackfillForUpgrade(ctx)
+		if err != nil {
+			return sync.SyncStats{}, err
+		}
+		defer release()
 		if !testing.Testing() {
 			result, err, spawnFailed := runWorkerResyncBuild(
 				ctx, daemonCtx, cfg, engine, database, progress, true, nil,
@@ -1591,7 +1594,10 @@ func runWorkerResyncBuild(
 		if !full && !database.NeedsResync() {
 			return nil
 		}
-		releaseUsageBackfill := database.HoldUsageCacheBackfill()
+		releaseUsageBackfill, err := database.HoldUsageCacheBackfillForUpgrade(ctx)
+		if err != nil {
+			return err
+		}
 		defer releaseUsageBackfill()
 		engine.UpdateProgress(sync.Progress{
 			Phase:  sync.PhasePreparingResync,

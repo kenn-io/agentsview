@@ -603,14 +603,7 @@ func (s *Server) holdUsageBackfillForUpgrade(ctx context.Context) (func(), error
 	if !ok {
 		return func() {}, nil
 	}
-	pending, err := local.ScopedUpgradePending(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if pending || local.NeedsResync() {
-		return local.HoldUsageCacheBackfill(), nil
-	}
-	return func() {}, nil
+	return local.HoldUsageCacheBackfillForUpgrade(ctx)
 }
 
 // Manual sync creates attachment state lazily in --no-sync mode. Startup-only

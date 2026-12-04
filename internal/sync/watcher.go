@@ -1624,9 +1624,6 @@ func (w *Watcher) loop() {
 				}
 			} else {
 				lastDispatch = result.startedAt
-				if result.batch.UpgradeRetry {
-					w.eventSink.finishUpgradeRetry()
-				}
 				// A fresh batch succeeding says nothing about the retry still waiting.
 				if dispatchedRetry || w.eventSink.RetryEmpty() {
 					consecutiveFailures = 0
@@ -1634,6 +1631,9 @@ func (w *Watcher) loop() {
 				for _, token := range result.batch.lifecycleTokens {
 					token.gate.acknowledgeLifecycle(token.generation)
 				}
+			}
+			if result.batch.UpgradeRetry {
+				w.eventSink.finishUpgradeRetry()
 			}
 			schedule()
 		}

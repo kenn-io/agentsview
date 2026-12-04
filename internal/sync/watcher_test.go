@@ -91,6 +91,21 @@ func TestWatcherRetainsUpgradeRetryAfterFailure(t *testing.T) {
 	}
 }
 
+func TestWatcherClearsUpgradeRetryAfterDroppedPathFailure(t *testing.T) {
+	called := make(chan struct{})
+	w, err := newWatcherWithBackend(0, 0, func(context.Context, WatchBatch) error {
+		close(called)
+		return errors.New("failed")
+	}, newFakeWatchBackend(), 8, 1000)
+	require.NoError(t, err)
+	w.StartCollecting()
+	t.Cleanup(w.Stop)
+	w.QueueRetryBatch(WatchBatch{Paths: []string{"session"}, UpgradeRetry: true})
+	w.OpenDispatch()
+	requireReceiveWithin(t, called, watcherTestTimeout)
+	require.Eventually(t, func() bool { return !w.HasUpgradeRetry() }, watcherTestTimeout, time.Millisecond)
+}
+
 func requireReceiveWithin[T any](t *testing.T, ch <-chan T, timeout time.Duration) T {
 	t.Helper()
 	select {

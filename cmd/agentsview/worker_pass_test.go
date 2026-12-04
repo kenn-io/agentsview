@@ -538,7 +538,7 @@ func TestRunWorkerResyncBuildHonorsRequiredOnly(t *testing.T) {
 }
 
 func TestSyncAttemptsHoldUsageBackfill(t *testing.T) {
-	for _, mode := range []string{"rebuild", "foreground worker", "foreground in-process", "foreground resync", "audit worker", "full upgrade in-process"} {
+	for _, mode := range []string{"rebuild", "foreground worker", "foreground in-process", "foreground resync", "plain resync", "audit worker", "full upgrade in-process"} {
 		t.Run(mode, func(t *testing.T) {
 			cfg := testConfigWithClaudeFixture(t)
 			if mode == "full upgrade in-process" {
@@ -547,7 +547,7 @@ func TestSyncAttemptsHoldUsageBackfill(t *testing.T) {
 				markArchiveStale(t, cfg.DBPath)
 			}
 			database, lock := openTestWriteDB(t, cfg)
-			if mode == "foreground worker" || mode == "foreground in-process" || mode == "audit worker" {
+			if mode != "full upgrade in-process" && mode != "plain resync" {
 				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 					_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
 					return err
@@ -585,7 +585,7 @@ func TestSyncAttemptsHoldUsageBackfill(t *testing.T) {
 				case "audit worker":
 					_, err := runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "audit", nil)
 					done <- err
-				case "foreground in-process", "foreground resync", "full upgrade in-process":
+				case "foreground in-process", "foreground resync", "plain resync", "full upgrade in-process":
 					entered := false
 					progress := func(sync.Progress) {
 						if !entered {
@@ -594,7 +594,7 @@ func TestSyncAttemptsHoldUsageBackfill(t *testing.T) {
 							<-release
 						}
 					}
-					if mode == "foreground resync" {
+					if mode == "foreground resync" || mode == "plain resync" {
 						_, err := newForegroundResyncRunner(t.Context(), cfg, engine, database)(t.Context(), progress)
 						done <- err
 					} else {
@@ -609,21 +609,31 @@ func TestSyncAttemptsHoldUsageBackfill(t *testing.T) {
 				require.FailNow(t, "sync did not start")
 			}
 			require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
-			select {
-			case <-backfill:
-				require.FailNow(t, "backfill started during sync")
-			default:
+			if mode == "plain resync" {
+				select {
+				case <-backfill:
+				case <-time.After(30 * time.Second):
+					require.FailNow(t, "backfill did not start during ordinary resync")
+				}
+			} else {
+				select {
+				case <-backfill:
+					require.FailNow(t, "backfill started during upgrade")
+				default:
+				}
 			}
 			release <- struct{}{}
-			if mode == "foreground in-process" || mode == "foreground resync" || mode == "full upgrade in-process" {
+			if mode == "foreground in-process" || mode == "foreground resync" || mode == "plain resync" || mode == "full upgrade in-process" {
 				require.NoError(t, <-done)
 			} else {
 				require.Error(t, <-done)
 			}
-			select {
-			case <-backfill:
-			case <-time.After(30 * time.Second):
-				require.FailNow(t, "backfill did not resume after sync")
+			if mode != "plain resync" {
+				select {
+				case <-backfill:
+				case <-time.After(30 * time.Second):
+					require.FailNow(t, "backfill did not resume after sync")
+				}
 			}
 			require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 		})
