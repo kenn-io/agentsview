@@ -165,20 +165,8 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 			return result, fmt.Errorf("%w: invalid conversation position", ErrInvalidCursor)
 		}
 	}
-	// The first export pays for the projection instead of every sync write.
-	// Only writable handles (embedders and tests) build it here; the CLI reads
-	// read-only and builds through the writer owner on
-	// ErrConversationInitializationRequired.
-	if !db.readOnly {
-		active, err := db.ConversationExportActive(ctx)
-		if err != nil {
-			return result, err
-		}
-		if !active {
-			if _, err := db.EnsureConversationExportInitialized(ctx); err != nil {
-				return result, err
-			}
-		}
+	if err := db.prepareConversationExport(ctx, mode); err != nil {
+		return result, err
 	}
 	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -306,6 +294,29 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 	return result, nil
 }
 
+// prepareConversationExport builds the index on demand and asks read-only
+// callers to initialize a pending visible projection through the writer owner.
+func (db *DB) prepareConversationExport(ctx context.Context, mode string) error {
+	if db.readOnly {
+		if mode != "visible" {
+			return nil
+		}
+		pending, err := conversationVisiblePending(ctx, db.getReader())
+		if err == nil && pending {
+			err = ErrConversationInitializationRequired
+		}
+		return err
+	}
+	if mode != "visible" {
+		active, err := db.ConversationExportActive(ctx)
+		if err != nil || active {
+			return err
+		}
+	}
+	_, err := db.EnsureConversationExportInitialized(ctx)
+	return err
+}
+
 func conversationArchiveIdentity(ctx context.Context, tx *sql.Tx) (string, string, error) {
 	for _, table := range []string{"conversation_messages", "conversation_session_changes"} {
 		var present bool
@@ -350,6 +361,11 @@ func (db *DB) GetConversationMessage(ctx context.Context, opts ConversationMessa
 	}
 	if opts.Offset < 0 || opts.MaxBytes < utf8.UTFMax {
 		return result, errors.New("offset must be nonnegative and max bytes must be at least 4")
+	}
+	if mode == "visible" {
+		if err := db.prepareConversationExport(ctx, mode); err != nil {
+			return result, err
+		}
 	}
 	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {

@@ -282,7 +282,7 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 		return err
 	}
 	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
-		return runDeferredConversationBackfillsLocked(ctx, w)
+		return runDeferredConversationBackfillsLocked(ctx, w, db.usageOnlyStorage())
 	}); err != nil {
 		return err
 	}
