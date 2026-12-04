@@ -89,7 +89,8 @@ Declare it in `dataVersionScopes` in `internal/db/data_version_scope.go`:
   the condition cannot change.
 - Use `transcriptContains(text)` only when the text must appear in the
   session's own transcript file. Sources the scanner cannot cover remain
-  eligible for reparse.
+  eligible for reparse. Codex transcripts naming a parent remain eligible
+  because their output can depend on the parent file.
 - Declare only versions from 131. Released binaries treated earlier versions as
   full rebuilds, and their retry rows cannot be told apart from complete rows.
   `TestValidateDataVersionScopes` enforces these limits.

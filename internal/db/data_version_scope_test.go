@@ -39,6 +39,16 @@ func TestTranscriptContains(t *testing.T) {
 	require.NoError(t, os.WriteFile(fork, []byte(`{"type":"session_meta","payload":{"id":"child","forked_from_id":"parent"}}`), 0o600))
 	directory := filepath.Join(root, "directory.jsonl")
 	require.NoError(t, os.Mkdir(directory, 0o700))
+	piChild := filepath.Join(root, "session.jsonl")
+	require.NoError(t, os.WriteFile(piChild, []byte(`{"type":"session"}`), 0o600))
+	piFork := filepath.Join(root, "pi-fork.jsonl")
+	require.NoError(t, os.WriteFile(piFork, []byte(`{"parentSession":"parent.jsonl"}`), 0o600))
+	claudeChild := filepath.Join(root, "agent-child.jsonl")
+	require.NoError(t, os.WriteFile(claudeChild, []byte(`{"type":"user"}`), 0o600))
+	claudeFork := filepath.Join(root, "claude-fork.jsonl")
+	require.NoError(t, os.WriteFile(claudeFork, []byte(`{"sessionKind":"bg"}`), 0o600))
+	claudeOutput := filepath.Join(root, "claude-output.jsonl")
+	require.NoError(t, os.WriteFile(claudeOutput, []byte(`{"persistedOutputPath":"/tool-results/output"}`), 0o600))
 	d := testDB(t)
 	for _, tc := range []struct {
 		name       string
@@ -52,6 +62,11 @@ func TestTranscriptContains(t *testing.T) {
 		{"missing", parser.AgentCodex, filepath.Join(root, "missing.jsonl"), "absent", true},
 		{"directory", parser.AgentCodex, directory, "absent", true},
 		{"cursor supplementary store", parser.AgentCursor, cursor, "store-only-marker", true},
+		{"pi subagent", parser.AgentPi, piChild, "absent", true},
+		{"pi parent", parser.AgentPi, piFork, "absent", true},
+		{"claude subagent", parser.AgentClaude, claudeChild, "absent", true},
+		{"claude fork", parser.AgentClaude, claudeFork, "absent", true},
+		{"claude output", parser.AgentClaude, claudeOutput, "absent", true},
 		{"wrong extension", parser.AgentCodex, filepath.Join(root, "other.txt"), "absent", true},
 		{"NUL in needle", parser.AgentCodex, path, "it's here\x00tail", false},
 	} {
@@ -62,7 +77,15 @@ func TestTranscriptContains(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
-	for agent, ext := range plainTranscripts {
+	for _, tc := range []struct {
+		agent parser.AgentType
+		ext   string
+	}{
+		{parser.AgentCodex, ".jsonl"}, {parser.AgentPi, ".jsonl"}, {parser.AgentClaude, ".jsonl"},
+		{parser.AgentPoolside, ".ndjson"}, {parser.AgentGemini, ".json"}, {parser.AgentAmp, ".json"},
+		{parser.AgentDeepSeekTUI, ".json"}, {parser.AgentQwenPaw, ".json"},
+	} {
+		agent, ext := tc.agent, tc.ext
 		t.Run(string(agent), func(t *testing.T) {
 			file := filepath.Join(root, string(agent)+ext)
 			require.NoError(t, os.WriteFile(file, []byte("ordinary marker"), 0o600))

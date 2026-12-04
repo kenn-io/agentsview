@@ -117,6 +117,11 @@ func transcriptMayContain(agent, path, text string) bool {
 	if ext, ok := plainTranscripts[agentType]; !ok || filepath.Ext(path) != ext {
 		return true
 	}
+	// Pi subagent runs and Claude subagents may draw from other transcripts.
+	if agentType == parser.AgentPi && filepath.Base(path) == "session.jsonl" ||
+		agentType == parser.AgentClaude && strings.HasPrefix(filepath.Base(path), "agent-") {
+		return true
+	}
 	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
 		return true
 	}
@@ -127,10 +132,8 @@ func transcriptMayContain(agent, path, text string) bool {
 	defer f.Close()
 	needle := []byte(text)
 	maxNeedleLen := len(needle)
-	if agentType == parser.AgentCodex {
-		for _, parentMarker := range codexParentMarkers {
-			maxNeedleLen = max(maxNeedleLen, len(parentMarker))
-		}
+	for _, marker := range transcriptDependencyMarkers[agentType] {
+		maxNeedleLen = max(maxNeedleLen, len(marker))
 	}
 	buf := make([]byte, 32*1024+maxNeedleLen)
 	kept := 0
@@ -140,8 +143,14 @@ func transcriptMayContain(agent, path, text string) bool {
 		if bytes.Contains(data, needle) {
 			return true
 		}
-		if agentType == parser.AgentCodex && codexTranscriptMayDependOnParent(data) {
+		// Escaped JSON keys or values can hide a dependency marker.
+		if (agentType == parser.AgentPi || agentType == parser.AgentClaude) && bytes.ContainsRune(data, '\\') {
 			return true
+		}
+		for _, marker := range transcriptDependencyMarkers[agentType] {
+			if bytes.Contains(data, marker) {
+				return true
+			}
 		}
 		if err != nil {
 			return err != io.EOF
@@ -154,22 +163,16 @@ func transcriptMayContain(agent, path, text string) bool {
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
 var dataVersionUsageOnlyScopes = map[int]bool{codexUsageClassificationDataVersion: true}
 
-var codexParentMarkers = [][]byte{
-	[]byte(`"forked_from_id"`),
-	[]byte(`"parent_thread_id"`),
-}
-
-func codexTranscriptMayDependOnParent(data []byte) bool {
-	for _, marker := range codexParentMarkers {
-		if bytes.Contains(data, marker) {
-			return true
-		}
-	}
-	return false
+var transcriptDependencyMarkers = map[parser.AgentType][][]byte{
+	parser.AgentCodex:  {[]byte(`"forked_from_id"`), []byte(`"parent_thread_id"`)},
+	parser.AgentPi:     {[]byte(`"parentSession"`), []byte(`"branchedFrom"`)},
+	parser.AgentClaude: {[]byte(`"sessionKind"`), []byte(`"derived-from"`), []byte(`persisted-output`), []byte(`persistedOutputPath`)},
 }
 
 var plainTranscripts = map[parser.AgentType]string{
 	parser.AgentCodex:       ".jsonl",
+	parser.AgentPi:          ".jsonl",
+	parser.AgentClaude:      ".jsonl",
 	parser.AgentPoolside:    ".ndjson",
 	parser.AgentGemini:      ".json",
 	parser.AgentAmp:         ".json",

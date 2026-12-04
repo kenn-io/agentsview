@@ -2961,6 +2961,69 @@ func TestTranscriptScopedUpgrade(t *testing.T) {
 	}
 }
 
+func TestIndependentTranscriptScopedUpgrade(t *testing.T) {
+	for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentClaude} {
+		t.Run(string(agent), func(t *testing.T) {
+			ctx := t.Context()
+			version := db.CurrentDataVersion()
+			t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: {agent}}))
+			t.Cleanup(db.InstallDataVersionSessionScopesForTest(map[int]string{version: db.TranscriptContainsForTest("scope-marker")}))
+			root := t.TempDir()
+			for i := range 3 {
+				id := fmt.Sprintf("%08d-1111-4111-8111-111111111111", i+1)
+				message := "ordinary message"
+				if i == 0 {
+					message = "scope-marker"
+				}
+				var body string
+				if agent == parser.AgentPi {
+					body = fmt.Sprintf("{\"type\":\"session\",\"version\":3,\"id\":%q,\"timestamp\":\"2026-10-09T10:00:00Z\",\"cwd\":\"/work/project\"}\n{\"type\":\"message\",\"id\":\"m1\",\"timestamp\":\"2026-10-09T10:00:01Z\",\"message\":{\"role\":\"user\",\"content\":%q}}\n", id, message)
+				} else {
+					body = testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2026-10-08T12:00:00Z", message, id).String()
+				}
+				dbtest.WriteTestFile(t, filepath.Join(root, "project", id+".jsonl"), []byte(body))
+			}
+			database := dbtest.OpenTestDB(t)
+			cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{agent: {root}}, DisableFilesystemProjectDiscovery: true}
+			engine := sync.NewEngine(ctx, database, cfg)
+			require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
+			engine.Close()
+			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+				return err
+			}))
+			path := database.Path()
+			require.NoError(t, database.Close())
+			database, err := db.OpenIsolated(ctx, path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			engine = sync.NewEngine(ctx, database, cfg)
+			stats := engine.SyncAll(ctx, nil)
+			engine.Close()
+			assert.Equal(t, 1, stats.Synced)
+			assert.Equal(t, 2, stats.Skipped)
+			fresh := dbtest.OpenTestDB(t)
+			freshEngine := sync.NewEngine(ctx, fresh, cfg)
+			require.Equal(t, 3, freshEngine.SyncAll(ctx, nil).Synced)
+			freshEngine.Close()
+			rows, err := database.Reader().QueryContext(ctx, "SELECT id FROM sessions")
+			require.NoError(t, err)
+			var ids []string
+			for rows.Next() {
+				var id string
+				require.NoError(t, rows.Scan(&id))
+				ids = append(ids, id)
+			}
+			require.NoError(t, rows.Err())
+			require.NoError(t, rows.Close())
+			require.Len(t, ids, 3)
+			for _, id := range ids {
+				assertParsedSessionEqual(t, database, fresh, id)
+			}
+		})
+	}
+}
+
 func assertParsedSessionEqual(t *testing.T, actual, fresh *db.DB, id string) {
 	t.Helper()
 	ctx := t.Context()
