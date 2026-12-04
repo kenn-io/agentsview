@@ -18,6 +18,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestProviderParseFailureIsCachedUntilSourceChanges(t *testing.T) {
@@ -1072,7 +1073,7 @@ func (p rebuildVanishingProvider) Fingerprint(ctx context.Context, source parser
 
 func TestStartupRebuildRetry(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"successful file count", "filtered sources", "second vanish", "vibe promotion", "failure during first pass", "returned source"} {
+	for _, name := range []string{"successful file count", "filtered sources", "second vanish", "vibe promotion", "failure during first pass", "returned source", "parser excluded"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
@@ -1120,6 +1121,12 @@ func TestStartupRebuildRetry(t *testing.T) {
 			initialStats := initial.SyncAll(t.Context(), nil)
 			require.True(t, initialStats.ProcessingComplete())
 			initial.Close()
+			if name == "parser excluded" {
+				probe := filepath.Join(root, "project-b", "usage-probe.jsonl")
+				require.NoError(t, os.MkdirAll(filepath.Dir(probe), 0o755))
+				usage := "<command-name>/usage</command-name>\n<command-message>usage</command-message>\n<command-args></command-args>"
+				require.NoError(t, os.WriteFile(probe, []byte(testjsonl.ClaudeUserJSON(usage, "2026-09-01T10:00:00Z", "/work/project")+"\n"), 0o600))
+			}
 			vanishing := &rebuildVanishingFactory{ProviderFactory: factory, first: first, second: second, unreadable: unreadable, failFirstPass: name == "failure during first pass"}
 			if name == "returned source" {
 				var err error
@@ -1181,6 +1188,12 @@ func TestStartupRebuildRetry(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, session)
 				assert.Nil(t, session.SourceMissingAt)
+			case "parser excluded":
+				assert.True(t, stats.ArchiveRebuilt)
+				session, err := database.GetSessionFull(t.Context(), "vanished")
+				require.NoError(t, err)
+				require.NotNil(t, session)
+				assertSourceMissingState(t, session)
 			default:
 				require.Zero(t, stats.Failed, "%+v", stats)
 				canonical, err := database.GetSession(t.Context(), "vibe:canonical")
