@@ -292,9 +292,6 @@ func writeConversationExportError(command *cobra.Command, cause error) error {
 	switch {
 	case errors.Is(cause, db.ErrConversationInitializationRequired):
 		mode, _ := command.Flags().GetString("text-mode")
-		if mode != "visible" {
-			mode = "stored"
-		}
 		return fmt.Errorf("%w; run `agentsview export conversations changes --text-mode %s` first to prepare conversation text", cause, mode)
 	case errors.Is(cause, db.ErrConversationReconciliationRequired):
 		code, result.Error = sessionExportCursorResetExitCode, "reconciliation_required"

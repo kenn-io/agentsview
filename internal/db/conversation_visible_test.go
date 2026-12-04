@@ -329,9 +329,8 @@ func TestConversationVisibleReadPathsBeforeDeferredMaintenance(t *testing.T) {
 func openPendingVisibleArchive(t *testing.T) (*DB, string, ConversationExportResult) {
 	t.Helper()
 	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "archive.db")
-	d, err := OpenIsolated(ctx, path)
-	require.NoError(t, err)
+	d := testDB(t)
+	path := d.Path()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
 	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "chat", Role: "assistant", Content: "Display", DialogueText: new("Archived dialogue"), SourceUUID: "reply"}}))
 	before, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
@@ -350,9 +349,8 @@ func TestConversationVisibleBackfillUsageOnlySkipsPlaceholder(t *testing.T) {
 	for _, mode := range []string{"startup", "export", "maintenance"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
-			path := filepath.Join(t.TempDir(), "archive.db")
-			d, err := OpenIsolated(ctx, path)
-			require.NoError(t, err)
+			d := testDB(t)
+			path := d.Path()
 			d.SetArchiveContent(config.ArchiveContentUsage)
 			require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
 			require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "chat", Role: "user", TokenUsage: []byte(`{"input_tokens":10}`)}}))
