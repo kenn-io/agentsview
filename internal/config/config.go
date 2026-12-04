@@ -465,7 +465,7 @@ func rejectUnknownVectorKeys(meta toml.MetaData) error {
 
 // VectorEmbedConfig configures when the daemon runs embedding work.
 type VectorEmbedConfig struct {
-	// RunAfterSync enables debounced embedding of sync deltas.
+	// RunAfterSync enables scheduled embedding builds after session syncs.
 	// Defaults to true when unset; read it via RunAfterSyncEnabled.
 	RunAfterSync *bool `toml:"run_after_sync" json:"run_after_sync,omitempty"`
 	// Recall explicitly permits automatic Recall embedding. It defaults to
@@ -3210,7 +3210,7 @@ func (c *Config) resolveSessionSources() error {
 			recordMetadata(def.Type, value, metadataDir)
 			seen[key] = rootState{
 				dir:     value,
-				machine: c.InstallationID,
+				machine: c.LocalSessionMachine(),
 			}
 			dirs = append(dirs, value)
 		}
@@ -3253,7 +3253,7 @@ func (c *Config) resolveSessionSources() error {
 					continue
 				}
 				recordMetadata(def.Type, dir, metadataDir)
-				seen[key] = rootState{dir: dir, machine: c.InstallationID}
+				seen[key] = rootState{dir: dir, machine: c.LocalSessionMachine()}
 				c.AgentDirs[def.Type] = append(c.AgentDirs[def.Type], dir)
 			}
 			c.agentDirSource[def.Type] = dirFile
@@ -3301,7 +3301,7 @@ func (c *Config) resolveSessionSources() error {
 				fmt.Sprintf("entry %d (%s): %v", entry, agent, err))
 			continue
 		}
-		machine := c.InstallationID
+		machine := c.LocalSessionMachine()
 		if input.Machine != nil {
 			machine = strings.TrimSpace(*input.Machine)
 			if machine == "" {
