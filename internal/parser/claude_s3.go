@@ -105,7 +105,7 @@ func claudeS3Scanner() S3SessionScanner {
 		Agent:    AgentClaude,
 		Keep:     keepClaudeS3Session,
 		Project:  func(_ string, segs []string) string { return segs[0] },
-		Sidecars: claudeS3SidecarObjects,
+		Sidecars: claudeS3SidecarMatcher,
 	}
 }
 
@@ -165,28 +165,29 @@ func keepClaudeS3Session(rel string, segs []string) bool {
 		!slices.Contains(segs, "subagents")
 }
 
-// claudeS3SidecarObjects returns the tool-results sidecar objects (under the
-// session's tool-results prefix, plus the parent session's for subagents) whose
-// metadata folds into the transcript's freshness identity. It filters the bulk
-// listing rather than re-listing per prefix, since the scan already holds every
-// object under the root.
-func claudeS3SidecarObjects(uri string, all []S3Object) []S3Object {
-	var matched []S3Object
-	for _, sidecarRoot := range claudeS3SidecarRoots(uri) {
-		prefix := strings.TrimSuffix(sidecarRoot, "/") + "/"
-		for _, candidate := range all {
-			if strings.HasPrefix(candidate.URI, prefix) {
-				matched = append(matched, candidate)
+// claudeS3SidecarMatcher indexes the listing once for all transcripts.
+func claudeS3SidecarMatcher(all []S3Object) func(string) []S3Object {
+	objects := slices.Clone(all)
+	slices.SortStableFunc(objects, func(a, b S3Object) int { return strings.Compare(a.URI, b.URI) })
+	find := func(uri string) int {
+		i, _ := slices.BinarySearchFunc(objects, uri, func(obj S3Object, target string) int {
+			return strings.Compare(obj.URI, target)
+		})
+		return i
+	}
+	return func(uri string) []S3Object {
+		var matched []S3Object
+		for _, root := range claudeS3SidecarRoots(uri) {
+			prefix := strings.TrimSuffix(root, "/") + "/"
+			for i := find(prefix); i < len(objects) && strings.HasPrefix(objects[i].URI, prefix); i++ {
+				matched = append(matched, objects[i])
 			}
 		}
-	}
-	if metaURI, ok := ClaudeS3SubagentMetaURI(uri); ok {
-		for _, candidate := range all {
-			if candidate.URI == metaURI {
-				matched = append(matched, candidate)
-				break
+		if metaURI, ok := ClaudeS3SubagentMetaURI(uri); ok {
+			if i := find(metaURI); i < len(objects) && objects[i].URI == metaURI {
+				matched = append(matched, objects[i])
 			}
 		}
+		return matched
 	}
-	return matched
 }
