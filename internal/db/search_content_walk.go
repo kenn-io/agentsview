@@ -21,9 +21,9 @@ const substringWalkFirstBatch = 16384
 // the session, so the rows of one session are contiguous and every row of an
 // earlier batch sorts before every row of a later one. Reading the batches in
 // order therefore yields the rows in the same order as one statement over the
-// whole scope. A scan and sort over the whole scope reads every tool input
-// and output in it; stopping after the
-// batch that fills the page skips the older sessions.
+// whole scope. Search may still read tool bodies to check indexed candidates,
+// and common searches can have many candidates. Stopping after the batch that
+// fills the page skips older sessions even when the sort carries only row keys.
 func walkContentSessions(
 	ctx context.Context, q messageRowsQuerier, f ContentSearchFilter,
 	visit func(scope string, args []any) (bool, error),

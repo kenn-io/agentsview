@@ -627,11 +627,10 @@ func substringUnion(
 }
 
 // scanContentMatches runs query and assembles a ContentSearchPage, treating
-// the (Limit+1)-th row as the cursor sentinel. The body column is the full
-// source field; makeSnippet derives the (windowed, redacted) snippet from it
-// so redaction sees whole secrets rather than a pre-truncated window. A final
-// text column passes FTS per-term hits to makeSnippet; other queries select an
-// empty string for it. The last column is the matched word count. The
+// the (Limit+1)-th row as the cursor sentinel. Its FTS caller supplies the
+// full message body so makeSnippet can redact whole secrets before windowing.
+// A text column passes FTS per-term hits to makeSnippet. The last column is
+// the matched word count. The
 // returned page then gets its derived unit ranges and lineage assigned by the
 // shared deriveLexicalUnits pass (post-truncation, O(page)).
 func (db *DB) scanContentMatches(
