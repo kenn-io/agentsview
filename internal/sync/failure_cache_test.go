@@ -1078,6 +1078,7 @@ func (p vanishedCodexProvider) Parse(ctx context.Context, req parser.ParseReques
 type rebuildVanishingFactory struct {
 	parser.ProviderFactory
 	first, second string
+	unreadable    string
 	passes        atomic.Int32
 }
 
@@ -1091,8 +1092,12 @@ type rebuildVanishingProvider struct {
 }
 
 func (p rebuildVanishingProvider) Discover(ctx context.Context) ([]parser.SourceRef, error) {
-	if p.factory.passes.Add(1) == 2 && p.factory.second != "" {
-		file, err := os.OpenFile(p.factory.second, os.O_APPEND|os.O_WRONLY, 0)
+	pass := p.factory.passes.Add(1)
+	for _, path := range []string{p.factory.second, p.factory.unreadable} {
+		if pass != 2 || path == "" {
+			continue
+		}
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -1107,12 +1112,33 @@ func (p rebuildVanishingProvider) Discover(ctx context.Context) ([]parser.Source
 
 func (p rebuildVanishingProvider) Fingerprint(ctx context.Context, source parser.SourceRef) (parser.SourceFingerprint, error) {
 	pass := p.factory.passes.Load()
+	if pass == 2 && source.DisplayPath == p.factory.unreadable {
+		return parser.SourceFingerprint{}, os.ErrPermission
+	}
 	if (pass == 1 && source.DisplayPath == p.factory.first) || (pass == 2 && source.DisplayPath == p.factory.second) {
 		if err := os.Remove(source.DisplayPath); err != nil {
 			return parser.SourceFingerprint{}, err
 		}
 	}
 	return p.claudeSyncProvider.Fingerprint(ctx, source)
+}
+
+func TestStartupRebuildRetryKeepsSuccessfulFileCount(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	vanished := writeClaudeProjectSession(t, root, "project-a", "vanished")
+	unreadable := writeClaudeProjectSession(t, root, "project-b", "unreadable")
+	writeClaudeProjectSession(t, root, "project-c", "readable")
+	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	require.True(t, ok)
+	vanishing := &rebuildVanishingFactory{ProviderFactory: factory, first: vanished, unreadable: unreadable}
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{vanishing}})
+	t.Cleanup(engine.Close)
+	stats := engine.ResyncAll(WithStartupReconciliation(t.Context()), nil)
+	require.Equal(t, int32(2), vanishing.passes.Load())
+	require.False(t, stats.Aborted, "%+v", stats)
+	assert.Equal(t, 1, stats.Failed)
 }
 
 func TestStartupRebuildSkipsSecondVanishedSource(t *testing.T) {
@@ -1144,8 +1170,8 @@ func TestStartupRebuildSkipsSecondVanishedSource(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 	_, err = os.Stat(second)
 	require.ErrorIs(t, err, os.ErrNotExist)
-	require.False(t, stats.Aborted, "%+v", stats)
-	require.Zero(t, stats.Failed, "%+v", stats)
+	require.False(t, stats.AuthoritativeDiscoveryComplete(), "%+v", stats)
+	assert.False(t, engine.StartupReconciled())
 	messages, err := database.GetAllMessages(t.Context(), "duplicate")
 	require.NoError(t, err)
 	require.NotEmpty(t, messages)

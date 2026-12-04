@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/sync"
 )
@@ -391,6 +392,36 @@ func TestRunWorkerSyncPassRecordsSyncBookkeeping(t *testing.T) {
 	default:
 		require.FailNow(t, "a worker-backed sync with changes must emit the sync event")
 	}
+}
+
+func TestWorkerSyncRecoversVanishedStartupSource(t *testing.T) {
+	cfg := testConfigWithClaudeFixture(t)
+	database, lock := openTestWriteDB(t, cfg)
+	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
+	defer engine.Close()
+	path := filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0", "session0.jsonl")
+	restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+		var result workerResult
+		removed := false
+		err := runSyncWorkerStartup(ctx, cfg, request, func(line workerLine) {
+			if line.Result != nil {
+				result = *line.Result
+			}
+		}, func(progress sync.Progress) {
+			if !removed && progress.Phase == sync.PhaseSyncing && progress.SessionsTotal > 0 {
+				require.NoError(t, os.Remove(path))
+				removed = true
+			}
+		})
+		require.True(t, removed)
+		return result, err
+	})
+	defer restore()
+	stats, ran, err := runWorkerSyncPass(t.Context(), t.Context(), cfg, engine, database, lock, false, nil)
+	require.NoError(t, err)
+	require.True(t, ran)
+	assert.Zero(t, stats.Failed)
+	assert.True(t, engine.StartupReconciled())
 }
 
 func TestRunForegroundWorkerSyncPassRejectsBusyEngineBeforeWorkerLaunch(

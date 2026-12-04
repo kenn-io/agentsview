@@ -9039,6 +9039,12 @@ func (e *Engine) collectAndBatchWithOptions(
 			if len(r.excludedSessionIDs) > 0 ||
 				len(r.sourceMissingMembers) > 0 {
 				stats.filesOK++
+				if e.archiveRebuildIndex != nil {
+					if stats.rebuildFilesOK == nil {
+						stats.rebuildFilesOK = make(map[db.SessionSourcePath]struct{})
+					}
+					stats.rebuildFilesOK[db.SessionSourcePath{Agent: string(r.agent), FilePath: r.path}] = struct{}{}
+				}
 				stats.parserExcludedFiles++
 			}
 			if !e.cacheClaudeRowlessFreshness(ctx, r) &&
@@ -9079,6 +9085,12 @@ func (e *Engine) collectAndBatchWithOptions(
 			e.clearSkip(ctx, r.skipCacheKey())
 		}
 		stats.filesOK++
+		if e.archiveRebuildIndex != nil {
+			if stats.rebuildFilesOK == nil {
+				stats.rebuildFilesOK = make(map[db.SessionSourcePath]struct{})
+			}
+			stats.rebuildFilesOK[db.SessionSourcePath{Agent: string(r.agent), FilePath: r.path}] = struct{}{}
+		}
 
 		// Drop sessions outside the cwd allow-list before batching so
 		// the sync stats can tell an intentionally filtered file apart
