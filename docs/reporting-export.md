@@ -34,8 +34,8 @@ update it to version 3; if it is pinned to version 4, update it to version 5. In
 either case, refresh your saved digests.
 
 Schema 8 assigns each reply's tokens, cost, and inferred agent time to the last
-repository its tools touched. A reply without a known repository stays under
-the session's starting project.
+repository its tools touched. A reply without a known repository stays under the
+session's starting project.
 
 - A tool call's working directory counts before its file target, and a relative
   file target resolves against that working directory. A directory change in
@@ -45,16 +45,16 @@ the session's starting project.
   checkout adopts its current remote, and a newly discovered nested checkout
   replaces its parent. A checkout deleted before sync first saw it cannot be
   identified.
-- The upgrade reparses Claude and Codex sessions in place. Sessions whose
-  source or checkout is gone stay under the starting repository.
+- The upgrade reparses Claude and Codex sessions in place. Sessions whose source
+  or checkout is gone stay under the starting repository.
 - Each hour's project catalog includes repositories touched in that hour or by
   replies contributing to it, even when they have no charged cell.
 - Repositories without a configured remote, or with an ambiguous one, appear as
   "Local repository" with distinct project keys. A unique local saved name and
   identity retain the schema 7 project key. Schema 8 cannot restore a missing
-  name-to-identity pair for old data or checkouts deleted before sync. Ambiguous
-  names, imported identities, and repositories without a saved match use a
-  generic key; a checkout that later gains a remote has a new identity.
+  name-to-identity pair for old data or checkouts deleted before sync.
+  Ambiguous names, imported identities, and repositories without a saved match
+  use a generic key; a checkout that later gains a remote has a new identity.
 - Sync probes paths only on its own machine, with that machine's path rules. A
   Windows drive path recorded on another platform stays under the session's
   project. Sessions imported through artifact folder sync keep the repository
@@ -84,13 +84,16 @@ canonical identities. If your archive has not recorded its installation identity
 yet, run `agentsview source sync` first.
 
 An archive restored on another computer keeps the installation identity of the
-computer it came from, so its history stays attributed there. Give the new
-host's session sources their own `machine` identity, then set
-`reporting_machine_id` in `config.toml` to that identity:
+computer it came from, so its history stays attributed there. Set
+`reporting_machine_id` in `config.toml` to the new host's machine identity:
 
 ```toml
 reporting_machine_id = "00112233445566778899aabbccddeeff"
 ```
+
+New sessions from the host's own roots, including discovered default roots and
+`[[session_sources]]` entries without `machine`, are stored under that identity.
+Sessions stored before you set it keep their recorded machine.
 
 `local_machine_id` then names the new host. The restored history still appears
 under the original installation's key in `machines`, so a downstream report does
@@ -560,9 +563,9 @@ snapshot even while a sync writes concurrently. Usage deduplication and
 authoritative session-cost allocation run before rows split into hours. For a
 Copilot session with a reported total, allocation covers the whole session,
 including usage on other days. A newly reported total changes the digests of
-earlier affected days.
-All dates in one `digest` call share that read transaction. Each session with a
-reported total selects duplicates across its own full history.
+earlier affected days. All dates in one `digest` call share that read
+transaction. Each session with a reported total selects duplicates across its
+own full history.
 
 Before generic deduplication, usage picks the snapshot with the most output
 tokens for each Claude message or request identity, keeps the earliest session

@@ -96,6 +96,16 @@ func (c *Config) writeInstallationFile(name, content string) error {
 	return atomicfile.Replace(file.Name(), filepath.Join(c.DataDir, name))
 }
 
+// LocalSessionMachine returns the machine key this host stores on its own
+// sessions. An archive restored from another computer keeps that computer's
+// InstallationID, so ReportingMachineID names this host when it is set.
+func (c *Config) LocalSessionMachine() string {
+	if c.ReportingMachineID != "" {
+		return c.ReportingMachineID
+	}
+	return c.InstallationID
+}
+
 // ValidateInstallationID checks a 128-bit hexadecimal identity.
 func ValidateInstallationID(id string) error {
 	decoded, err := hex.DecodeString(id)
