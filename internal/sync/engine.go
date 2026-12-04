@@ -14436,9 +14436,8 @@ func (e *Engine) processAndWriteSessionFile(
 	excluded := e.applyIDPrefixToSessionIDs(res.excludedSessionIDs)
 	resultIDs := make([]string, 0, len(res.results))
 	for _, pr := range res.results {
-		resultIDs = append(resultIDs, pr.Session.ID)
+		resultIDs = append(resultIDs, applyIDPrefixToID(e.idPrefix, pr.Session.ID))
 	}
-	resultIDs = e.applyIDPrefixToSessionIDs(resultIDs)
 	activeResultIDs, sourceCompletionSkipped := e.partitionIntentionalSourceSkips(ctx, resultIDs, reserved)
 	priorChildren, childErr := e.db.SubagentChildSessionIDs(ctx,
 		append(append([]string{}, excluded...), resultIDs...),
