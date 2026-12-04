@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/rawparity"
 )
 
@@ -24,7 +25,7 @@ func (r RawParityReader) Candidates(ctx context.Context) ([]rawparity.Candidate,
 	rows, err := r.Tx.QueryContext(ctx, `SELECT s.id,s.agent,s.machine,s.raw_group_id,
  CASE WHEN s.provenance_kind='legacy' THEN hosted_legacy_alias(s.id)
  ELSE g.base_alias||COALESCE('~'||b.branch,'') END,
- s.agent='piebald' OR s.source_session_id='',COALESCE(b.aliases,'{}'::text[]),COALESCE(b.devices,'{}'::text[])
+ s.agent='piebald' OR s.source_session_id='',array_to_json(COALESCE(b.aliases,'{}'::text[]))::text,array_to_json(COALESCE(b.devices,'{}'::text[]))::text
  FROM sessions s LEFT JOIN raw_session_groups g ON g.group_id=s.raw_group_id
  LEFT JOIN LATERAL (
   SELECT min(b.branch_id) AS branch,array_agg(DISTINCT b.member_id) AS aliases,array_agg(DISTINCT p.device_id) AS devices
@@ -39,7 +40,7 @@ func (r RawParityReader) Candidates(ctx context.Context) ([]rawparity.Candidate,
 	}
 	for rows.Next() {
 		var c rawparity.Candidate
-		if err = rows.Scan(&c.ID, &c.Agent, &c.Machine, &c.Group, &c.PublicID, &c.SourceLocal, &c.Aliases, &c.Devices); err != nil {
+		if err = rows.Scan(&c.ID, &c.Agent, &c.Machine, &c.Group, &c.PublicID, &c.SourceLocal, db.LabelsScanner(&c.Aliases), db.LabelsScanner(&c.Devices)); err != nil {
 			rows.Close()
 			return nil, err
 		}
