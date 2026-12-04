@@ -113,6 +113,10 @@ func transcriptContains(text string) string {
 
 // transcriptMayContain returns false only after reading a plain file to EOF.
 func transcriptMayContain(path, text string) bool {
+	return transcriptMayContainOpen(path, text, func(path string) (io.ReadCloser, error) { return os.Open(path) })
+}
+
+func transcriptMayContainOpen(path, text string, open func(string) (io.ReadCloser, error)) bool {
 	ext := filepath.Ext(path)
 	if ext != ".jsonl" && ext != ".txt" && ext != ".ndjson" {
 		return true
@@ -121,7 +125,7 @@ func transcriptMayContain(path, text string) bool {
 	if err != nil || !info.Mode().IsRegular() {
 		return true
 	}
-	f, err := os.Open(path)
+	f, err := open(path)
 	if err != nil {
 		return true
 	}

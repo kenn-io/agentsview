@@ -3071,6 +3071,71 @@ func TestTranscriptScopedUpgradePlainFormats(t *testing.T) {
 	}
 }
 
+func TestTranscriptScopedUpgradeAppendDuringScan(t *testing.T) {
+	ctx := t.Context()
+	version := db.CurrentDataVersion()
+	restore := db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {parser.AgentCursor}, version: {}})
+	t.Cleanup(restore)
+	root := t.TempDir()
+	var ids, paths []string
+	for i := range 3 {
+		id := fmt.Sprintf("%08d-1111-4111-8111-111111111111", i+1)
+		path := filepath.Join(root, "project", "agent-transcripts", id+".txt")
+		dbtest.WriteTestFile(t, path, []byte("user:\nordinary message\n"))
+		ids, paths = append(ids, "cursor:"+id), append(paths, path)
+	}
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCursor: {root}}, DisableFilesystemProjectDiscovery: true}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+	restore()
+	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {parser.AgentCursor}, version: {parser.AgentCursor}}))
+	t.Cleanup(db.InstallDataVersionSessionScopesForTest(map[int]string{version: db.TranscriptContainsForTest("marker")}))
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	appended := false
+	var appendErr error
+	restoreRead := db.InstallTranscriptReadHookForTest(paths[0], func() {
+		if appended {
+			return
+		}
+		appended = true
+		var f *os.File
+		f, appendErr = os.OpenFile(paths[0], os.O_APPEND|os.O_WRONLY, 0)
+		if appendErr == nil {
+			_, appendErr = f.WriteString("assistant:\nmarker reply\n")
+			if err := f.Close(); appendErr == nil {
+				appendErr = err
+			}
+		}
+	})
+	t.Cleanup(restoreRead)
+	database, err := db.OpenIsolated(ctx, path)
+	restoreRead()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	require.True(t, appended)
+	require.NoError(t, appendErr)
+	engine = sync.NewEngine(ctx, database, cfg)
+	stats := engine.SyncAll(ctx, nil)
+	engine.Close()
+	require.Zero(t, stats.Failed)
+	assert.Equal(t, 1, stats.Synced)
+	assert.Equal(t, 2, stats.Skipped)
+	fresh := dbtest.OpenTestDB(t)
+	freshEngine := sync.NewEngine(ctx, fresh, cfg)
+	require.Equal(t, 3, freshEngine.SyncAll(ctx, nil).Synced)
+	freshEngine.Close()
+	for _, id := range ids {
+		assertParsedSessionEqual(t, database, fresh, id)
+	}
+}
+
 func TestTranscriptScopedUpgradeNonPlainSources(t *testing.T) {
 	ctx := t.Context()
 	version := db.CurrentDataVersion()
