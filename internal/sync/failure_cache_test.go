@@ -867,34 +867,89 @@ type claudeSyncProvider interface {
 	parser.MultiFileStatHasher
 }
 
-func (f vanishedSourceFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	provider := f.ProviderFactory.NewProvider(cfg)
-	claude, ok := provider.(claudeSyncProvider)
-	if !assert.True(f.t, ok, "claude provider lacks a sync interface: %T", provider) {
-		return provider
+// faultProvider keeps provider-specific optional interfaces while sharing the
+// discovery, fingerprint, and parse fault hooks used by recovery tests.
+type faultHooks struct {
+	discover    func() error
+	fingerprint func(parser.SourceRef) error
+	parse       func(parser.ParseRequest) error
+}
+
+type faultProvider struct {
+	parser.Provider
+	hooks faultHooks
+}
+
+func (p faultProvider) Discover(ctx context.Context) ([]parser.SourceRef, error) {
+	if p.hooks.discover != nil {
+		if err := p.hooks.discover(); err != nil {
+			return nil, err
+		}
 	}
-	return vanishedSourceProvider{claudeSyncProvider: claude, path: f.path, stage: f.stage}
+	return p.Provider.Discover(ctx)
 }
 
-type vanishedSourceProvider struct {
-	claudeSyncProvider
-	path, stage string
+func (p faultProvider) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
+	if p.hooks.discover != nil {
+		if err := p.hooks.discover(); err != nil {
+			return err
+		}
+	}
+	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, yield)
 }
 
-func (p vanishedSourceProvider) Fingerprint(ctx context.Context, source parser.SourceRef) (parser.SourceFingerprint, error) {
-	if p.stage == "fingerprint" && source.DisplayPath == p.path {
-		if err := os.Remove(p.path); err != nil {
+func (p faultProvider) Fingerprint(ctx context.Context, source parser.SourceRef) (parser.SourceFingerprint, error) {
+	if p.hooks.fingerprint != nil {
+		if err := p.hooks.fingerprint(source); err != nil {
 			return parser.SourceFingerprint{}, err
 		}
 	}
-	return p.claudeSyncProvider.Fingerprint(ctx, source)
+	return p.Provider.Fingerprint(ctx, source)
 }
 
-func (p vanishedSourceProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
-	if p.stage == "companion" && req.Source.DisplayPath == p.path {
-		return parser.ParseOutcome{}, &os.PathError{Op: "open", Path: filepath.Join(filepath.Dir(p.path), "missing-companion"), Err: os.ErrNotExist}
+func (p faultProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
+	if p.hooks.parse != nil {
+		if err := p.hooks.parse(req); err != nil {
+			return parser.ParseOutcome{}, err
+		}
 	}
-	return p.claudeSyncProvider.Parse(ctx, req)
+	return p.Provider.Parse(ctx, req)
+}
+
+type faultClaudeProvider struct {
+	faultProvider
+	parser.ParseSourceSizer
+	parser.ScopedStreamingDiscoverer
+	parser.MultiFileStatHasher
+}
+
+func withSourceFaults(provider parser.Provider, hooks faultHooks) parser.Provider {
+	base := faultProvider{Provider: provider, hooks: hooks}
+	if claude, ok := provider.(claudeSyncProvider); ok {
+		return faultClaudeProvider{base, claude, claude, claude}
+	}
+	return base
+}
+
+func (f vanishedSourceFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
+	provider := f.ProviderFactory.NewProvider(cfg)
+	if _, ok := provider.(claudeSyncProvider); !assert.True(f.t, ok, "claude provider lacks a sync interface: %T", provider) {
+		return provider
+	}
+	return withSourceFaults(provider, faultHooks{
+		fingerprint: func(source parser.SourceRef) error {
+			if f.stage == "fingerprint" && source.DisplayPath == f.path {
+				return os.Remove(f.path)
+			}
+			return nil
+		},
+		parse: func(req parser.ParseRequest) error {
+			if f.stage == "companion" && req.Source.DisplayPath == f.path {
+				return &os.PathError{Op: "open", Path: filepath.Join(filepath.Dir(f.path), "missing-companion"), Err: os.ErrNotExist}
+			}
+			return nil
+		},
+	})
 }
 
 func TestReconcileVanishedSource(t *testing.T) {
@@ -1024,49 +1079,62 @@ type rebuildVanishingFactory struct {
 }
 
 func (f *rebuildVanishingFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return rebuildVanishingProvider{claudeSyncProvider: f.ProviderFactory.NewProvider(cfg).(claudeSyncProvider), factory: f}
+	return withSourceFaults(f.ProviderFactory.NewProvider(cfg), faultHooks{
+		discover: func() error {
+			pass := f.passes.Add(1)
+			if pass == 2 && f.restore != nil {
+				if err := os.WriteFile(f.first, f.restore, 0o644); err != nil {
+					return err
+				}
+			}
+			for _, path := range []string{f.second, f.unreadable, f.mutate} {
+				if pass != 2 || path == "" {
+					continue
+				}
+				file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+				if err != nil {
+					return err
+				}
+				_, writeErr := file.WriteString("\n")
+				if err := errors.Join(writeErr, file.Close()); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+		fingerprint: func(source parser.SourceRef) error {
+			pass := f.passes.Load()
+			if (pass == 2 || f.failFirstPass) && source.DisplayPath == f.unreadable {
+				return os.ErrPermission
+			}
+			if (pass == 1 && source.DisplayPath == f.first) || (pass == 2 && source.DisplayPath == f.second) {
+				return os.Remove(source.DisplayPath)
+			}
+			return nil
+		},
+	})
 }
 
-type rebuildVanishingProvider struct {
-	claudeSyncProvider
-	factory *rebuildVanishingFactory
+type startupRebuildFixture struct {
+	root     string
+	database *db.DB
+	config   EngineConfig
 }
 
-func (p rebuildVanishingProvider) Discover(ctx context.Context) ([]parser.SourceRef, error) {
-	pass := p.factory.passes.Add(1)
-	if pass == 2 && p.factory.restore != nil {
-		if err := os.WriteFile(p.factory.first, p.factory.restore, 0o644); err != nil {
-			return nil, err
-		}
+func newStartupRebuildFixture(t *testing.T, agent parser.AgentType) startupRebuildFixture {
+	t.Helper()
+	root := t.TempDir()
+	return startupRebuildFixture{
+		root: root, database: openTestDB(t),
+		config: EngineConfig{AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local"},
 	}
-	for _, path := range []string{p.factory.second, p.factory.unreadable, p.factory.mutate} {
-		if pass != 2 || path == "" {
-			continue
-		}
-		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-		if err != nil {
-			return nil, err
-		}
-		_, writeErr := file.WriteString("\n")
-		closeErr := file.Close()
-		if err := errors.Join(writeErr, closeErr); err != nil {
-			return nil, err
-		}
-	}
-	return p.claudeSyncProvider.Discover(ctx)
 }
 
-func (p rebuildVanishingProvider) Fingerprint(ctx context.Context, source parser.SourceRef) (parser.SourceFingerprint, error) {
-	pass := p.factory.passes.Load()
-	if (pass == 2 || p.factory.failFirstPass) && source.DisplayPath == p.factory.unreadable {
-		return parser.SourceFingerprint{}, os.ErrPermission
-	}
-	if (pass == 1 && source.DisplayPath == p.factory.first) || (pass == 2 && source.DisplayPath == p.factory.second) {
-		if err := os.Remove(source.DisplayPath); err != nil {
-			return parser.SourceFingerprint{}, err
-		}
-	}
-	return p.claudeSyncProvider.Fingerprint(ctx, source)
+func (f startupRebuildFixture) start(t *testing.T) *Engine {
+	t.Helper()
+	engine := NewEngine(t.Context(), f.database, f.config)
+	t.Cleanup(engine.Close)
+	return engine
 }
 
 func TestStartupRebuildRetry(t *testing.T) {
@@ -1074,7 +1142,8 @@ func TestStartupRebuildRetry(t *testing.T) {
 	for _, scenario := range []string{"persistent failures", "recovered failure", "changed healthy source", "successes across passes"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
-			root := t.TempDir()
+			fixture := newStartupRebuildFixture(t, parser.AgentGemini)
+			root := fixture.root
 			dir := filepath.Join(root, "tmp", "project", "chats")
 			require.NoError(t, os.MkdirAll(dir, 0o755))
 			write := func(id, content string) string {
@@ -1107,10 +1176,8 @@ func TestStartupRebuildRetry(t *testing.T) {
 				}
 				return nil
 			}
-			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{vanishingGeminiFactory{ProviderFactory: factory, path: vanished, passes: &passes, retry: retry}}}
-			database := openTestDB(t)
-			engine := NewEngine(t.Context(), database, cfg)
-			t.Cleanup(engine.Close)
+			fixture.config.ProviderFactories = []parser.ProviderFactory{vanishingGeminiFactory{ProviderFactory: factory, path: vanished, passes: &passes, retry: retry}}
+			engine := fixture.start(t)
 			stats := engine.ResyncAll(WithStartupReconciliation(t.Context()), nil)
 			assert.Equal(t, int32(2), passes.Load())
 			if scenario == "changed healthy source" {
@@ -1135,7 +1202,8 @@ func TestStartupRebuildRetry(t *testing.T) {
 	for _, name := range []string{"successful file count", "filtered sources", "second vanish", "vibe promotion", "failure during first pass", "returned source", "parser excluded", "changed parser excluded"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			root := t.TempDir()
+			fixture := newStartupRebuildFixture(t, parser.AgentClaude)
+			root := fixture.root
 			firstID := "vanished"
 			if name == "failure during first pass" {
 				firstID = "duplicate"
@@ -1144,7 +1212,7 @@ func TestStartupRebuildRetry(t *testing.T) {
 			var second, unreadable, vibeDir, probe string
 			factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
 			require.True(t, ok)
-			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"}
+			cfg := &fixture.config
 			switch name {
 			case "successful file count":
 				unreadable = writeClaudeProjectSession(t, root, "project-b", "unreadable")
@@ -1169,8 +1237,8 @@ func TestStartupRebuildRetry(t *testing.T) {
 				require.NoError(t, os.MkdirAll(vibeDir, 0o755))
 				require.NoError(t, os.WriteFile(filepath.Join(vibeDir, "messages.jsonl"), []byte(`{"role":"user","content":"hello vibe"}`+"\n"), 0o644))
 			}
-			database := openTestDB(t)
-			initial := NewEngine(t.Context(), database, cfg)
+			database := fixture.database
+			initial := NewEngine(t.Context(), fixture.database, fixture.config)
 			initialStats := initial.SyncAll(t.Context(), nil)
 			require.True(t, initialStats.ProcessingComplete())
 			initial.Close()
@@ -1202,8 +1270,7 @@ func TestStartupRebuildRetry(t *testing.T) {
 				require.True(t, ok)
 				cfg.ProviderFactories = append(cfg.ProviderFactories, vibeFactory)
 			}
-			engine := NewEngine(t.Context(), database, cfg)
-			t.Cleanup(engine.Close)
+			engine := fixture.start(t)
 			stats := engine.ResyncAll(WithStartupReconciliation(t.Context()), nil)
 			require.Equal(t, int32(2), vanishing.passes.Load())
 			if name == "second vanish" {
@@ -1271,52 +1338,23 @@ type vanishingGeminiFactory struct {
 }
 
 func (f vanishingGeminiFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	provider := f.ProviderFactory.NewProvider(cfg)
-	return vanishingGeminiProvider{Provider: provider, StreamingDiscoverer: provider.(parser.StreamingDiscoverer), path: f.path, offlineDir: f.offlineDir, passes: f.passes, retry: f.retry}
-}
-
-type vanishingGeminiProvider struct {
-	parser.Provider
-	parser.StreamingDiscoverer
-	path, offlineDir string
-	passes           *atomic.Int32
-	retry            func() error
-}
-
-func (p vanishingGeminiProvider) beforeDiscovery() error {
-	if p.passes != nil && p.passes.Add(1) == 2 && p.retry != nil {
-		return p.retry()
-	}
-	return nil
-}
-
-func (p vanishingGeminiProvider) Discover(ctx context.Context) ([]parser.SourceRef, error) {
-	if err := p.beforeDiscovery(); err != nil {
-		return nil, err
-	}
-	return p.Provider.Discover(ctx)
-}
-
-func (p vanishingGeminiProvider) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
-	if err := p.beforeDiscovery(); err != nil {
-		return err
-	}
-	return p.StreamingDiscoverer.DiscoverEach(ctx, yield)
-}
-
-func (p vanishingGeminiProvider) Fingerprint(ctx context.Context, source parser.SourceRef) (parser.SourceFingerprint, error) {
-	if source.DisplayPath == p.path {
-		var err error
-		if p.offlineDir != "" {
-			err = os.Rename(p.offlineDir, p.offlineDir+"-away")
-		} else {
-			err = os.Remove(p.path)
-		}
-		if err != nil {
-			return parser.SourceFingerprint{}, err
-		}
-	}
-	return p.Provider.Fingerprint(ctx, source)
+	return withSourceFaults(f.ProviderFactory.NewProvider(cfg), faultHooks{
+		discover: func() error {
+			if f.passes != nil && f.passes.Add(1) == 2 && f.retry != nil {
+				return f.retry()
+			}
+			return nil
+		},
+		fingerprint: func(source parser.SourceRef) error {
+			if source.DisplayPath != f.path {
+				return nil
+			}
+			if f.offlineDir != "" {
+				return os.Rename(f.offlineDir, f.offlineDir+"-away")
+			}
+			return os.Remove(f.path)
+		},
+	})
 }
 
 func TestStartupVanishedSourcePreservesUnavailableGeminiRoot(t *testing.T) {
