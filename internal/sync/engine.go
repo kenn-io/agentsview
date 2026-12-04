@@ -5969,9 +5969,14 @@ func reconciliationWatchRoot(
 	return best
 }
 
-func (e *Engine) markVanishedSourcesMissing(ctx context.Context, paths []db.SessionSourcePath, stats *SyncStats) error {
+func (e *Engine) markVanishedSourcesMissing(ctx context.Context, agent string, roots []string, stats *SyncStats) error {
 	var members []sourceMissingMember
-	for _, source := range paths {
+	for _, source := range stats.vanishedSources {
+		if source.Agent != agent || !slices.ContainsFunc(roots, func(root string) bool {
+			return samePathOrDescendant(validatedProviderSourceStatPath(source.FilePath), root)
+		}) {
+			continue
+		}
 		for _, agent := range parser.ProviderStoredAgents(parser.AgentType(source.Agent)) {
 			found, err := e.completeMultiSessionSourceMissingMembers(ctx, agent, source.FilePath, []string{}, nil)
 			if err != nil {
@@ -6943,15 +6948,7 @@ func (e *Engine) syncAllLocked(
 				return samePathOrDescendant(root, missing) || samePathOrDescendant(missing, root)
 			})
 		})
-		var availableSources []db.SessionSourcePath
-		for _, candidate := range stats.vanishedSources {
-			if candidate.Agent == source.Agent && slices.ContainsFunc(roots, func(root string) bool {
-				return samePathOrDescendant(validatedProviderSourceStatPath(candidate.FilePath), root)
-			}) {
-				availableSources = append(availableSources, candidate)
-			}
-		}
-		if err := e.markVanishedSourcesMissing(ctx, availableSources, &stats); err != nil {
+		if err := e.markVanishedSourcesMissing(ctx, source.Agent, roots, &stats); err != nil {
 			stats.providerFailures++
 			continue
 		}
