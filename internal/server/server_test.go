@@ -2719,6 +2719,7 @@ func TestCORSHeaders(t *testing.T) {
 		withOrigin("http://127.0.0.1:0"))
 	assertStatus(t, w, http.StatusOK)
 
+	assert.Contains(t, w.Header().Get("Access-Control-Expose-Headers"), "X-Agentsview-Not-Collecting")
 	cors := w.Header().Get("Access-Control-Allow-Origin")
 	if cors != "http://127.0.0.1:0" {
 		require.FailNowf(t, "test failed", "expected CORS origin http://127.0.0.1:0, got %q", cors)

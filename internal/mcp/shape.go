@@ -4,12 +4,14 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"slices"
 	"sort"
 	"time"
 
+	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
@@ -97,9 +99,18 @@ func responseSize(out any) int {
 	return len(data)
 }
 
+// responseBudget reserves space for warnings already observed on the call.
+func responseBudget(ctx context.Context) int {
+	budget := responseBudgetBytes
+	for _, warning := range apiclient.ArchiveWarnings(ctx) {
+		budget -= len(apiclient.FormatArchiveWarning(warning))
+	}
+	return budget
+}
+
 // fitsResponse reports whether the encoded response fits the byte budget.
-func fitsResponse(out any) bool {
-	return responseSize(out) <= responseBudgetBytes
+func fitsResponse(ctx context.Context, out any) bool {
+	return responseSize(out) <= responseBudget(ctx)
 }
 
 // fitPrefix selects the largest fitting prefix and leaves it built.
