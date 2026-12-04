@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -102,17 +103,16 @@ func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database 
 // sharedDimensionsField reports whether requests to a shared server carry the
 // dimensions field. It asks once at startup, and the answer joins the
 // generation's identity, so every build and search of a generation use the
-// same requests. Only a server that rejects the field and answers the same
-// request without it correctly goes without it.
+// same requests. A server that rejects the field goes without it only if it
+// answers without it, correctly or with a wrong size that builds then report.
 func sharedDimensionsField(ctx context.Context, c config.VectorEmbeddingsConfig) bool {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	probe := func(c config.VectorEmbeddingsConfig) error {
 		encoder, err := newVectorQueryEncoder(c, "")
-		if err != nil {
-			return err
+		if err == nil {
+			_, err = encoder.Encode(ctx, []string{"search by meaning"})
 		}
-		_, err = encoder.Encode(ctx, []string{"search by meaning"})
 		return err
 	}
 	apiErr, ok := errors.AsType[*embedclient.APIError](probe(c))
@@ -120,7 +120,8 @@ func sharedDimensionsField(ctx context.Context, c config.VectorEmbeddingsConfig)
 		return true
 	}
 	c.RequestDimensions = false
-	return probe(c) != nil
+	err := probe(c)
+	return err != nil && !strings.Contains(err.Error(), "dimensions, expected")
 }
 
 func sharedVectorSetup(cfg config.Config, named *embedlocal.Server) (config.Config, bool) {

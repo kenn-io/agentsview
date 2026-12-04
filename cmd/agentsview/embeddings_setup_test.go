@@ -621,11 +621,17 @@ func TestSharedServerChoosesDimensionsFieldOnce(t *testing.T) {
 		state.size.Store(4)
 		assert.True(t, resolve(t, 4, state).RequestDimensions)
 	})
+	// A wrong-sized plain answer goes without the field, so the size error
+	// reaches the user and the shared setting can be corrected.
 	t.Run("plain request returns the wrong size", func(t *testing.T) {
 		state := &stubState{}
 		state.rejectField.Store(true)
 		state.size.Store(4)
-		assert.True(t, resolve(t, 2, state).RequestDimensions)
+		embeddings := resolve(t, 2, state)
+		assert.False(t, embeddings.RequestDimensions)
+		queryErr, documentErr := encode(t, embeddings)
+		require.ErrorContains(t, queryErr, "has 4 dimensions, expected 2")
+		require.ErrorContains(t, documentErr, "has 4 dimensions, expected 2")
 	})
 }
 
