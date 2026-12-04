@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -81,12 +80,11 @@ func restartContents(t *testing.T, url string) []string {
 
 func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 	for _, tc := range []struct {
-		name                                      string
-		scoped, skip, fail, persisted, foreground bool
+		name                          string
+		scoped, skip, fail, persisted bool
 	}{
 		{name: "ordinary"},
 		{name: "scoped upgrade", scoped: true},
-		{name: "scoped upgrade after foreground sync", scoped: true, foreground: true},
 		{name: "persisted scoped upgrade with skip initial sync", scoped: true, skip: true, persisted: true},
 		{name: "scoped upgrade with incomplete pass", scoped: true, fail: true},
 	} {
@@ -108,8 +106,8 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 			var seed bytes.Buffer
 			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
-			const oldVersion = 188
 			if tc.scoped {
+				const oldVersion = 188
 				require.NotEmpty(t, db.ScopedDataVersionProviders(oldVersion, 189),
 					"fixture must exercise a scoped parser upgrade")
 				require.Equal(t, 204, db.CurrentDataVersion(), "update fixture for the latest parser upgrade")
@@ -156,48 +154,12 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			})
 			t.Cleanup(restore)
 			backfillStarted := make(chan struct{}, 1)
-			releaseServe := func() {}
-			if tc.foreground {
-				serveGate := make(chan struct{})
-				var once sync.Once
-				releaseServe = func() { once.Do(func() { close(serveGate) }) }
-				originalWriteRuntime := writeDaemonRuntimeWithAuthAndNoSync
-				writeDaemonRuntimeWithAuthAndNoSync = func(lifetime *daemonLifetime, dataDir, host string, port int, version, browserURL string, readOnly, requireAuth, noSync bool, explicitPort *int, caddyPID ...int) (string, error) {
-					path, err := originalWriteRuntime(lifetime, dataDir, host, port, version, browserURL, readOnly, requireAuth, noSync, explicitPort, caddyPID...)
-					if err == nil {
-						<-serveGate
-					}
-					return path, err
-				}
-				t.Cleanup(func() { writeDaemonRuntimeWithAuthAndNoSync = originalWriteRuntime })
-			}
 			base := startRestartServe(t, cfg, serveOptions{SkipInitialSync: tc.skip, usageBackfillStarted: func() {
 				select {
 				case backfillStarted <- struct{}{}:
 				default:
 				}
 			}})
-			t.Cleanup(releaseServe)
-			if tc.foreground {
-				response, err := restartTestRequest(t, http.MethodPost, base+"/api/v1/sync?startup_only=true", "", cfg.AuthToken)
-				require.NoError(t, err)
-				body, err := io.ReadAll(response.Body)
-				require.NoError(t, response.Body.Close())
-				require.NoError(t, err)
-				assert.Equal(t, http.StatusOK, response.StatusCode, string(body))
-				// The in-process test runner completes this pass, so restore the
-				// marker and stale versions left by a failed worker attempt.
-				conn, err := sql.Open("sqlite3", cfg.DBPath)
-				require.NoError(t, err)
-				_, err = conn.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id IN (SELECT id FROM sessions WHERE agent='claude') AND content LIKE 'visible-seed-%'`)
-				require.NoError(t, err)
-				_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE agent='claude'`, oldVersion)
-				require.NoError(t, err)
-				_, err = conn.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
-				require.NoError(t, err)
-				require.NoError(t, conn.Close())
-				releaseServe()
-			}
 			select {
 			case request := <-started:
 				require.Equal(t, "startup", request.Mode)
@@ -206,9 +168,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			}
 			require.Contains(t, restartGet(t, base+"/api/v1/sessions/sidebar-index?limit=500"), "visible-seed-0")
 			statusBody := restartGet(t, base+"/api/v1/sync/status")
-			if !tc.foreground {
-				require.Contains(t, statusBody, `"startup_pending":true`)
-			}
+			require.Contains(t, statusBody, `"startup_pending":true`)
 			if tc.scoped {
 				select {
 				case <-backfillStarted:

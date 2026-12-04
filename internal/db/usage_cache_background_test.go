@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/dlclark/regexp2/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -348,81 +349,58 @@ func TestUsageCacheBackfillHold(t *testing.T) {
 }
 
 func TestUsageCacheBackfillHoldStopsActivePass(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		done, unblock := make(chan struct{}), make(chan struct{})
-		database := &DB{usageBackfillCancel: cancel, usageBackfillDone: done, usageBackfillClosed: true}
-		go func() {
-			<-ctx.Done()
-			<-unblock
-			close(done)
-		}()
-		held := make(chan func(), 1)
-		go func() { held <- database.HoldUsageCacheBackfill() }()
-		synctest.Wait()
-		require.ErrorIs(t, ctx.Err(), context.Canceled)
-		select {
-		case release := <-held:
-			release()
-			assert.Fail(t, "hold returned before the active pass stopped")
-		default:
-		}
-		close(unblock)
-		synctest.Wait()
-		select {
-		case release := <-held:
-			release()
-		default:
-			assert.Fail(t, "hold did not return after the active pass stopped")
-		}
-	})
+	// Start regexp2's process-wide timeout clock outside the synctest bubble.
+	pattern := regexp2.MustCompile("model")
+	pattern.MatchTimeout = time.Minute
+	_, err := pattern.MatchString("model")
+	require.NoError(t, err)
 
-	database := testDB(t)
-	insertSession(t, database, "active", "project")
-	snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
-	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
-	require.NoError(t, err)
-	started, unblock := make(chan struct{}), make(chan struct{})
-	var unblockOnce sync.Once
-	unblockPass := func() { unblockOnce.Do(func() { close(unblock) }) }
-	t.Cleanup(unblockPass)
-	var once sync.Once
-	cache.fill.observer.beforeExtract = func([]usageSourceVersion) {
-		once.Do(func() { close(started); <-unblock })
+	for _, stage := range []string{"fill", "rollup"} {
+		t.Run(stage, func(t *testing.T) {
+			database := testDB(t)
+			seedUsageSnapshotSession(t, database, "session", "project-a", "2026-08-10T09:00:00Z", 0, 10, "model-a")
+			snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
+			require.NoError(t, err)
+			cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
+			require.NoError(t, err)
+			synctest.Test(t, func(t *testing.T) {
+				started, unblock := make(chan struct{}), make(chan struct{})
+				var once sync.Once
+				block := func() { once.Do(func() { close(started); <-unblock }) }
+				if stage == "fill" {
+					cache.fill.observer.beforeExtract = func([]usageSourceVersion) { block() }
+				} else {
+					cache.rollup.observer.beforeAttempt = func(map[string]usageFillResult) { block() }
+				}
+				require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
+				<-started
+				held := make(chan func(), 1)
+				go func() { held <- database.HoldUsageCacheBackfill() }()
+				synctest.Wait()
+				var release func()
+				select {
+				case release = <-held:
+					assert.Fail(t, "hold returned before the active pass stopped")
+				default:
+				}
+				close(unblock)
+				if release == nil {
+					release = <-held
+				}
+				require.ErrorIs(t, database.WaitUsageCacheBackfill(t.Context()), context.Canceled)
+				resumed := make(chan struct{}, 1)
+				database.SetUsageCacheBackfillStarted(func() { resumed <- struct{}{} })
+				release()
+				<-resumed
+				require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
+				database.StopUsageCacheBackfill()
+				database.usageBackfillMu.Lock()
+				database.usageBackfillDone = nil
+				database.usageBackfillCancel = nil
+				database.usageBackfillMu.Unlock()
+			})
+		})
 	}
-	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
-	<-started
-	canceled := make(chan struct{})
-	var canceledOnce sync.Once
-	database.usageBackfillMu.Lock()
-	cancel := database.usageBackfillCancel
-	database.usageBackfillCancel = func() { cancel(); canceledOnce.Do(func() { close(canceled) }) }
-	database.usageBackfillMu.Unlock()
-	held := make(chan func(), 1)
-	go func() { held <- database.HoldUsageCacheBackfill() }()
-	select {
-	case <-canceled:
-	case <-time.After(30 * time.Second):
-		require.FailNow(t, "hold did not cancel the active pass")
-	}
-	unblockPass()
-	var release func()
-	select {
-	case release = <-held:
-	case <-time.After(30 * time.Second):
-		require.FailNow(t, "hold did not join the active pass")
-	}
-	require.ErrorIs(t, database.WaitUsageCacheBackfill(t.Context()), context.Canceled)
-	resumed := make(chan struct{}, 1)
-	database.SetUsageCacheBackfillStarted(func() { resumed <- struct{}{} })
-	release()
-	select {
-	case <-resumed:
-	case <-time.After(30 * time.Second):
-		require.FailNow(t, "interrupted pass did not resume")
-	}
-	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 }
 
 func TestUsageCacheBackfillSweepsHardDeletionTombstones(t *testing.T) {
