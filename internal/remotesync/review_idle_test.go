@@ -154,20 +154,14 @@ func TestRemoteOutcomeShutdownLockTimeoutKeepsPriorStatus(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		pass, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		attempts := 0
 		ctx := syncpkg.WithWriteTurn(pass, func(ctx context.Context) (func(), error) {
-			attempts++
-			if attempts == 1 {
-				cancel()
-			} else {
-				_, hasDeadline := ctx.Deadline()
-				require.True(t, hasDeadline)
-			}
+			cancel()
 			<-ctx.Done()
 			return nil, ctx.Err()
 		})
+		start := time.Now()
 		host.recordOutcome(ctx, errors.New("remote unavailable"))
-		require.Equal(t, 2, attempts)
+		require.Equal(t, 5*time.Second, time.Since(start))
 	})
 	statuses, err := database.RemoteSyncStatuses(t.Context())
 	require.NoError(t, err)

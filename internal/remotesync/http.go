@@ -122,33 +122,12 @@ func (hs RemoteSync) recordOutcome(ctx context.Context, err error) {
 	if err != nil {
 		summary = FailureSummary(err)
 	}
-	// Wait through maintenance and expired deadlines, but bound shutdown work.
-	record := func(lockCtx context.Context) error {
-		return serialize(lockCtx, func() error {
-			writeCtx, cancel := context.WithTimeout(context.WithoutCancel(lockCtx), 5*time.Second)
-			defer cancel()
-			return hs.DB.RecordRemoteSyncOutcome(writeCtx, hs.Host, time.Now(), summary)
-		})
-	}
-	afterPass := func() error {
-		lockCtx := context.WithoutCancel(ctx)
-		if ctx.Err() != nil {
-			var cancel context.CancelFunc
-			lockCtx, cancel = context.WithTimeout(lockCtx, 5*time.Second)
-			defer cancel()
-		}
-		return record(lockCtx)
-	}
-	var recordErr error
-	if ctx.Err() == nil {
-		recordErr = record(ctx)
-		if ctx.Err() != nil && errors.Is(recordErr, ctx.Err()) {
-			recordErr = afterPass()
-		}
-	} else {
-		recordErr = afterPass()
-	}
-	if recordErr != nil {
+	// The write turn bounds the lock wait after the pass ends.
+	if recordErr := serialize(context.WithoutCancel(ctx), func() error {
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		return hs.DB.RecordRemoteSyncOutcome(writeCtx, hs.Host, time.Now(), summary)
+	}); recordErr != nil {
 		log.Printf("remote sync status for %s: %v", hs.Host, recordErr)
 	}
 }
