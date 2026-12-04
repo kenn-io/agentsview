@@ -723,7 +723,7 @@ func (c *Capturer) validateForUpload(
 		})
 	}
 	return rawsync.ValidateManifestForUpload(rawsync.Manifest{
-		SchemaVersion:    rawsync.ManifestVersionForAliases(rootAliases),
+		SchemaVersion:    rawsync.ManifestSchemaVersion,
 		Provider:         identity.Provider,
 		ConfiguredRootID: identity.ConfiguredRootID,
 		SourceKey:        identity.SourceKey,
