@@ -715,9 +715,6 @@ func (p *codexProvider) Parse(
 	if p.spec.relabel != nil {
 		p.spec.relabel(sess, msgs, nil)
 	}
-	if req.Fingerprint.Hash != "" {
-		sess.File.Hash = req.Fingerprint.Hash
-	}
 	var checkpoint []byte
 	if safe {
 		checkpoint, err = cursor.MarshalBinary()

@@ -1419,7 +1419,7 @@ func (e *Engine) processProviderFile(
 			)
 		}
 		outcome, err = stagedCodexParseOutcome(
-			ctx, provider, machine, source, fingerprint, stagedSink,
+			ctx, provider, machine, source, stagedSink,
 		)
 		if err == nil {
 			outcome, err = admission.admitAll(outcome)

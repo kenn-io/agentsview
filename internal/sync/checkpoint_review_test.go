@@ -1,8 +1,10 @@
 package sync
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +13,96 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
+
+type appendAfterFingerprintFactory struct {
+	parser.ProviderFactory
+	append func() error
+}
+
+type appendAfterFingerprintProvider struct {
+	parser.Provider
+	factory *appendAfterFingerprintFactory
+}
+
+func (f *appendAfterFingerprintFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
+	return &appendAfterFingerprintProvider{Provider: f.ProviderFactory.NewProvider(cfg), factory: f}
+}
+
+func (p *appendAfterFingerprintProvider) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
+	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, yield)
+}
+
+func (p *appendAfterFingerprintProvider) Fingerprint(ctx context.Context, source parser.SourceRef) (parser.SourceFingerprint, error) {
+	fingerprint, err := p.Provider.Fingerprint(ctx, source)
+	if err == nil && p.factory.append != nil {
+		appendFile := p.factory.append
+		p.factory.append = nil
+		err = appendFile()
+	}
+	return fingerprint, err
+}
+
+func TestCodexCheckpointResumesAfterFingerprintRacesAppend(t *testing.T) {
+	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c98"
+	root := t.TempDir()
+	path := filepath.Join(root, "rollout-2024-01-01T10-00-00-"+uuid+".jsonl")
+	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex_cli_rs", "2024-01-01T10:00:00Z"),
+		testjsonl.CodexMsgJSON("user", "run command", "2024-01-01T10:00:01Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_race", nil, "2024-01-01T10:00:02Z"),
+	)), 0o600))
+	appendLines := func(lines string) error {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		_, err = f.WriteString(lines)
+		return errors.Join(err, f.Close())
+	}
+	delegate, ok := parser.ProviderFactoryByType(parser.AgentCodex)
+	require.True(t, ok)
+	factory := &appendAfterFingerprintFactory{ProviderFactory: delegate}
+	database := openTestDB(t)
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
+	engine := NewEngine(t.Context(), database, cfg)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	factory.append = func() error {
+		return appendLines(testjsonl.JoinJSONL(
+			testjsonl.CodexFunctionCallOutputJSON("call_race", "done", "2024-01-01T10:00:03Z"),
+			testjsonl.CodexTokenCountJSON("2024-01-01T10:00:04Z", 100, 10, 80),
+		))
+	}
+	require.Equal(t, 1, engine.SyncAllForceParse(t.Context(), nil).Synced)
+	require.Nil(t, factory.append)
+	require.NoError(t, appendLines(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "next turn", "2024-01-01T10:00:05Z"))))
+	commits := 0
+	engine.incrementalCommittedHook = func(string) { commits++ }
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, 1, commits)
+
+	freshDB := openTestDB(t)
+	cfg.ProviderFactories = nil
+	fresh := NewEngine(t.Context(), freshDB, cfg)
+	t.Cleanup(fresh.Close)
+	require.Equal(t, 1, fresh.SyncAll(t.Context(), nil).Synced)
+	id := "codex:" + uuid
+	got, err := database.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	want, err := freshDB.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+	gotUsage, err := database.GetUsageEvents(t.Context(), id)
+	require.NoError(t, err)
+	wantUsage, err := freshDB.GetUsageEvents(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, wantUsage, gotUsage)
+	gotTotals, err := database.GetSessionUsage(t.Context(), id, true)
+	require.NoError(t, err)
+	wantTotals, err := freshDB.GetSessionUsage(t.Context(), id, true)
+	require.NoError(t, err)
+	require.Equal(t, wantTotals, gotTotals)
+}
 
 // Regression tests for the review findings on checkpoint consistency:
 //  1. a checkpoint persisted for a committed prefix must hash exactly that

@@ -181,7 +181,7 @@ func TestCodexStagingDropsOrphanResultEvents(t *testing.T) {
 	assert.Zero(t, rowCount, "an orphan event must not be staged either")
 }
 
-func TestStagedCodexParseOutcomeCopiesFingerprintHash(t *testing.T) {
+func TestStagedCodexParseOutcomeUsesParsedHash(t *testing.T) {
 	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b04"
 	root := t.TempDir()
@@ -214,14 +214,17 @@ func TestStagedCodexParseOutcomeCopiesFingerprintHash(t *testing.T) {
 
 	outcome, err := stagedCodexParseOutcome(
 		t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source,
-		parser.SourceFingerprint{Hash: "sha256:abc"},
 		staged,
 	)
 	require.NoError(t, err)
 	require.Len(t, outcome.Results, 1)
-	assert.Equal(t, "sha256:abc",
-		outcome.Results[0].Result.Session.File.Hash,
-		"the staged path must persist the fingerprint hash the collecting path would")
+	result := outcome.Results[0].Result
+	checkpointHash, err := codexHashStateDigest(result.CheckpointHashState)
+	require.NoError(t, err)
+	fileHash, err := ComputeFileHash(path)
+	require.NoError(t, err)
+	assert.Equal(t, fileHash, result.Session.File.Hash)
+	assert.Equal(t, checkpointHash, result.Session.File.Hash)
 }
 
 func TestSyncSingleSessionStagedPublishesRealContent(t *testing.T) {
