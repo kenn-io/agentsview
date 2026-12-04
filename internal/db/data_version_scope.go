@@ -101,6 +101,9 @@ var dataVersionScopes = map[int][]parser.AgentType{
 // sessions outside the condition cannot change.
 var dataVersionSessionScopes = map[int]string{}
 
+// dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
+var dataVersionUsageOnlyScopes = map[int]bool{codexUsageClassificationDataVersion: true}
+
 // firstScopedDataVersion is the oldest version that may be declared. Released
 // binaries treated every earlier version as a full rebuild, and their retry
 // rows cannot be told apart from complete rows at the archive version.
@@ -342,7 +345,7 @@ func promoteUnaffectedSessions(ctx context.Context, tx *sql.Tx, current, target 
 			args = append(args, string(agent))
 		}
 		clause := "agent IN (" + strings.TrimSuffix(strings.Repeat("?,", len(agents)), ",") + ")"
-		if version == codexUsageClassificationDataVersion && !usageOnly {
+		if dataVersionUsageOnlyScopes[version] && !usageOnly {
 			clause += " AND 0"
 		}
 		if condition, ok := dataVersionSessionScopes[version]; ok {

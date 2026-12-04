@@ -335,3 +335,22 @@ func TestCodexUsageVersionScope(t *testing.T) {
 		})
 	}
 }
+
+func TestReplacedCurrentDataVersionScope(t *testing.T) {
+	version := CurrentDataVersion()
+	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: {parser.AgentCodebuff}}))
+	d := testDB(t)
+	for _, agent := range []parser.AgentType{parser.AgentFreebuff, parser.AgentClaude} {
+		id := string(agent)
+		insertSession(t, d, id, "example", func(s *Session) { s.Agent = id })
+		require.NoError(t, d.SetSessionDataVersion(t.Context(), id, version-1))
+	}
+	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
+		if err := writeUserVersion(t.Context(), tx, version-1); err != nil {
+			return err
+		}
+		return advanceDataVersionForArchive(t.Context(), tx, version, false)
+	}))
+	assert.Equal(t, version-1, d.GetSessionDataVersion(t.Context(), string(parser.AgentFreebuff)))
+	assert.Equal(t, version, d.GetSessionDataVersion(t.Context(), string(parser.AgentClaude)))
+}

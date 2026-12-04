@@ -3,9 +3,12 @@ package db
 import "go.kenn.io/agentsview/internal/parser"
 
 func InstallDataVersionScopesForTest(scopes map[int][]parser.AgentType) func() {
-	previous := dataVersionScopes
+	previous, previousUsageOnly := dataVersionScopes, dataVersionUsageOnlyScopes
 	dataVersionScopes = scopes
-	return func() { dataVersionScopes = previous }
+	dataVersionUsageOnlyScopes = nil
+	return func() {
+		dataVersionScopes, dataVersionUsageOnlyScopes = previous, previousUsageOnly
+	}
 }
 
 func InstallDataVersionSessionScopesForTest(scopes map[int]string) func() {
