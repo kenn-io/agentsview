@@ -282,7 +282,7 @@ auto-start; it does not stop a running daemon or bypass its archive lock.
 
 ### Search by meaning
 
-To turn on search by meaning, choose **Settings → Embeddings → Turn on** or run
+To turn on search by meaning, choose **Settings → Search by meaning → Turn on** or run
 `agentsview index embeddings build` and approve the download. Embeddings run
 locally by default, and agents use keyword search until indexing is ready. Use
 `agentsview session search --semantic` or `--hybrid` to search by meaning. See
