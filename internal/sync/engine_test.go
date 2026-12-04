@@ -1907,6 +1907,7 @@ func TestStartupVanishedSourceRetryCompletion(t *testing.T) {
 }
 
 func TestStartupVanishedSourceRetriesAfterDiscoveryFailure(t *testing.T) {
+	t.Parallel()
 	for _, transient := range []bool{false, true} {
 		t.Run(fmt.Sprintf("transient=%t", transient), func(t *testing.T) {
 			testStartupVanishedSourceRetriesAfterDiscoveryFailure(t, transient)
@@ -1915,6 +1916,7 @@ func TestStartupVanishedSourceRetriesAfterDiscoveryFailure(t *testing.T) {
 }
 
 func testStartupVanishedSourceRetriesAfterDiscoveryFailure(t *testing.T, transient bool) {
+	t.Helper()
 	t.Parallel()
 	database, root, sources, deferredPath, provider, _ := missingParentReconciliationFixture(t, parser.AgentCodex, reconciliationPageSize+1)
 	provider.vanishPath = sources[7].Key
