@@ -2833,7 +2833,7 @@ func persistedOutputPathFromContent(content string) string {
 }
 
 // ClaudePersistedToolResultBytes estimates sidecar bytes referenced by a captured transcript range.
-func ClaudePersistedToolResultBytes(ctx context.Context, sessionPath string, start, end, limit int64) (int64, error) {
+func ClaudePersistedToolResultBytes(ctx context.Context, sessionPath string, start, end int64) (int64, error) {
 	var total int64
 	outputs := newClaudeSavedOutputs()
 	_, _, err := readJSONLFromCounting(ctx, sessionPath, start, end, func(line string) {
@@ -2844,7 +2844,7 @@ func ClaudePersistedToolResultBytes(ctx context.Context, sessionPath string, sta
 				}
 				info, err := os.Stat(path)
 				if err == nil {
-					total += min(max(info.Size(), 0), maxPersistedToolResultSize, limit-total)
+					total += min(max(info.Size(), 0), maxPersistedToolResultSize)
 				}
 				return "", false, ctx.Err()
 			})

@@ -517,15 +517,14 @@ func (e *Engine) tryIncrementalJSONL(
 		return processResult{err: leaseErr}, true
 	}
 	if agent == parser.AgentClaude {
-		limit := max(e.retentionBudget().capacity, e.retentionBudget().pendingCapacity)
-		sidecars, err := parser.ClaudePersistedToolResultBytes(ctx, file.Path, inc.FileSize, readEnd, limit)
+		sidecars, err := parser.ClaudePersistedToolResultBytes(ctx, file.Path, inc.FileSize, readEnd)
 		if err != nil {
 			lease.Release()
 			return processResult{err: err}, true
 		}
 		if sidecars > 0 {
 			lease.Release()
-			retentionBytes = min(retentionBytes, limit) + min(sidecars, max(0, limit-retentionBytes))
+			retentionBytes += sidecars
 			lease, leaseErr = e.retentionBudget().acquire(ctx, retentionBytes)
 			if leaseErr != nil {
 				return processResult{err: leaseErr}, true

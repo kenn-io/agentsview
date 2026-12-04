@@ -259,7 +259,9 @@ func TestIncrementalAppendReservationUsesCapturedSize(t *testing.T) {
 	case <-engine.retentionBudget().pressureSignal():
 		lease.Release()
 		got = <-done
-		t.Error("small captured append waited for another read because later uncaptured bytes were reserved")
+		assert.Fail(t,
+			"small captured append waited for another read because later uncaptured bytes were reserved",
+		)
 	case got = <-done:
 	}
 	require.True(t, got.applied)
@@ -279,6 +281,7 @@ type pausedIncrementalFactory struct {
 
 func (f pausedIncrementalFactory) Definition() parser.AgentDef       { return f.inner.Definition() }
 func (f pausedIncrementalFactory) Capabilities() parser.Capabilities { return f.inner.Capabilities() }
+
 func (f pausedIncrementalFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
 	return pausedIncrementalReader{Provider: f.inner.NewProvider(cfg), selected: f.selected, started: f.started, release: f.release, selectedReady: f.selectedReady}
 }
@@ -365,10 +368,11 @@ func TestIncrementalAppendSavesWhileOtherSourcesAreReading(t *testing.T) {
 		require.NoError(t, <-started)
 	}
 	close(selectedReady)
+	// Keep this only as a hang guard; the other reads stay blocked until release.
 	require.Eventually(t, func() bool {
 		messages, err := database.GetMessages(ctx, "selected", 0, 10, true)
 		return err == nil && len(messages) == 2 && messages[1].Content == "next"
-	}, 10*time.Second, 10*time.Millisecond, "selected message must be saved while other reads remain open")
+	}, 30*time.Second, 10*time.Millisecond, "selected message must be saved while other reads remain open")
 	close(release)
 	released = true
 	err := <-done

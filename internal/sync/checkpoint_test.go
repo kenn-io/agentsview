@@ -239,11 +239,13 @@ func TestCodexIncrementalRetentionMatchesCursorAvailability(t *testing.T) {
 	for _, tt := range []struct {
 		name         string
 		cursor       string
+		warmCursor   bool
 		wantPressure bool
 	}{
 		{name: "missing checkpoint", cursor: "missing", wantPressure: true},
 		{name: "empty cursor", cursor: "empty", wantPressure: true},
 		{name: "saved cursor", cursor: "saved"},
+		{name: "warm cursor with missing checkpoint", warmCursor: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -251,27 +253,44 @@ func TestCodexIncrementalRetentionMatchesCursorAvailability(t *testing.T) {
 			initial := strings.Replace(checkpointCodexInitial(), "run command", strings.Repeat("x", 300<<10), 1)
 			path := writeCheckpointCodexSession(t, env, initial)
 			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-			env.engine.Close()
 			sessionID := "codex:" + checkpointTestUUID
-			cp, found, err := env.db.GetParserCheckpoint(t.Context(), sessionID)
-			require.NoError(t, err)
-			require.True(t, found)
-			blobs, found, err := env.db.GetParserCheckpointBlobs(t.Context(), sessionID)
-			require.NoError(t, err)
-			require.True(t, found)
-			require.NotEmpty(t, blobs.Cursor)
-			switch tt.cursor {
-			case "missing":
+			engine := env.engine
+			if tt.warmCursor {
+				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+				require.NoError(t, err)
+				_, err = f.WriteString(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON(
+					"user", "warm", "2024-01-01T10:00:04Z",
+				)))
+				require.NoError(t, err)
+				require.NoError(t, f.Close())
+				require.NoError(t, engine.SyncPathsContext(t.Context(), []string{path}))
+				session, err := env.db.GetSessionFull(t.Context(), sessionID)
+				require.NoError(t, err)
+				require.NotNil(t, session)
+				require.True(t, session.LastWriteIncremental)
 				require.NoError(t, env.db.DeleteParserCheckpoint(t.Context(), sessionID))
-			case "empty":
-				blobs.Cursor = []byte{}
-				require.NoError(t, env.db.UpsertParserCheckpoint(t.Context(), *cp, blobs))
+			} else {
+				engine.Close()
+				cp, found, err := env.db.GetParserCheckpoint(t.Context(), sessionID)
+				require.NoError(t, err)
+				require.True(t, found)
+				blobs, found, err := env.db.GetParserCheckpointBlobs(t.Context(), sessionID)
+				require.NoError(t, err)
+				require.True(t, found)
+				require.NotEmpty(t, blobs.Cursor)
+				switch tt.cursor {
+				case "missing":
+					require.NoError(t, env.db.DeleteParserCheckpoint(t.Context(), sessionID))
+				case "empty":
+					blobs.Cursor = []byte{}
+					require.NoError(t, env.db.UpsertParserCheckpoint(t.Context(), *cp, blobs))
+				}
+				engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {env.codexDir}},
+					Machine:   "local",
+				})
+				t.Cleanup(engine.Close)
 			}
-			engine := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
-				AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {env.codexDir}},
-				Machine:   "local",
-			})
-			t.Cleanup(engine.Close)
 			sync.SetParseRetentionCapacity(engine, 1<<20)
 			syncAppendWhileRetentionIsHeld(
 				t, engine, path,
@@ -281,38 +300,16 @@ func TestCodexIncrementalRetentionMatchesCursorAvailability(t *testing.T) {
 				tt.wantPressure, false,
 			)
 			msgs := fetchMessages(t, env.db, sessionID)
-			require.Len(t, msgs, 3)
-			assert.Equal(t, "after", msgs[2].Content)
+			wantMessages := 3
+			if tt.warmCursor {
+				wantMessages = 4
+			}
+			require.Len(t, msgs, wantMessages)
+			assert.Equal(t, "after", msgs[wantMessages-1].Content)
 			session, err := env.db.GetSessionFull(t.Context(), sessionID)
 			require.NoError(t, err)
 			require.NotNil(t, session)
 			require.True(t, session.LastWriteIncremental)
 		})
 	}
-}
-
-func TestCodexIncrementalRetentionWithWarmCursorAndMissingCheckpoint(t *testing.T) {
-	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
-	initial := strings.Replace(checkpointCodexInitial(), "run command", strings.Repeat("x", 300<<10), 1)
-	path := writeCheckpointCodexSession(t, env, initial)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
-	require.NoError(t, err)
-	_, err = f.WriteString(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "warm", "2024-01-01T10:00:04Z")))
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
-	sessionID := "codex:" + checkpointTestUUID
-	session, err := env.db.GetSessionFull(t.Context(), sessionID)
-	require.NoError(t, err)
-	require.NotNil(t, session)
-	require.True(t, session.LastWriteIncremental)
-	require.NoError(t, env.db.DeleteParserCheckpoint(t.Context(), sessionID))
-	sync.SetParseRetentionCapacity(env.engine, 1<<20)
-	syncAppendWhileRetentionIsHeld(t, env.engine, path,
-		testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "after", "2024-01-01T10:00:05Z")), false, false)
-	msgs := fetchMessages(t, env.db, sessionID)
-	require.Len(t, msgs, 4)
-	assert.Equal(t, "after", msgs[3].Content)
 }

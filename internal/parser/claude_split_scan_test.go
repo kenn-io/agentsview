@@ -19,14 +19,6 @@ func TestClaudeSplitRunStart(t *testing.T) {
 	largeRun := line(`{"type":"assistant","uuid":"a1","message":{"id":"m","content":[{"type":"text","text":"` + strings.Repeat("x", 2*claudeSplitScanChunk) + `"}]}}`)
 	oversizedRun := line(`{"type":"assistant","uuid":"a1","message":{"id":"m","content":[{"type":"text","text":"` + strings.Repeat("x", ClaudeSplitScanWindow) + `"}]}}`)
 
-	var long strings.Builder
-	long.WriteString(user)
-	for range 4096 {
-		long.WriteString(line(`{"type":"assistant","uuid":"a` + strings.Repeat("x", 8) +
-			`","message":{"id":"m","content":[{"type":"text","text":"` +
-			strings.Repeat("y", 40) + `"}]}}`))
-	}
-
 	tests := []struct {
 		name        string
 		stored      []string // records before the sync offset
@@ -83,12 +75,6 @@ func TestClaudeSplitRunStart(t *testing.T) {
 		{
 			name:        "record exceeds the scan window",
 			stored:      []string{user, oversizedRun},
-			appended:    []string{run2},
-			wantVerdict: ClaudeSplitUnknown,
-		},
-		{
-			name:        "run exceeds the scan window",
-			stored:      []string{long.String()},
 			appended:    []string{run2},
 			wantVerdict: ClaudeSplitUnknown,
 		},

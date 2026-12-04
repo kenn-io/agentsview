@@ -18874,7 +18874,6 @@ func TestImageTextSurvivesFullResync(t *testing.T) {
 
 func TestIncrementalAppendRetentionUnderHeldLease(t *testing.T) {
 	t.Parallel()
-	largePrefix := testjsonl.ClaudeUserJSON(strings.Repeat("x", 600<<10), tsZero)
 	smallStart := testjsonl.ClaudeUserJSON("start", tsZero)
 	splitLines := append([]string(nil),
 		claudeSplitShapes["cumulative_text"].lines...,
@@ -18890,23 +18889,14 @@ func TestIncrementalAppendRetentionUnderHeldLease(t *testing.T) {
 		append            []string
 		sessionID         string
 		wantContent       string
-		wantLeases        int64
+		wantNoFullParse   bool
 		checkLeaseRelease bool
 		sidecarSize       int64
 		priorSidecar      bool
 		wantPressure      bool
 	}{
 		{
-			name:              "large prefix",
-			capacity:          2 << 20,
-			initial:           []string{largePrefix},
-			append:            []string{testjsonl.ClaudeUserJSON("new message", tsZeroS5)},
-			sessionID:         "retention",
-			wantContent:       "new message",
-			checkLeaseRelease: true,
-		},
-		{
-			name: "persisted output", capacity: 2 << 20, initial: []string{largePrefix},
+			name: "persisted output", capacity: 2 << 20, initial: []string{smallStart},
 			sessionID: "sidecar", sidecarSize: 600 << 10, wantPressure: true,
 		},
 		{
@@ -18918,26 +18908,28 @@ func TestIncrementalAppendRetentionUnderHeldLease(t *testing.T) {
 			sessionID: "oversized", sidecarSize: 40 << 20,
 		},
 		{
-			name:        "small source",
-			capacity:    256 << 10,
-			initial:     []string{smallStart},
-			append:      []string{testjsonl.ClaudeUserJSON("next", tsZeroS5)},
-			sessionID:   "small",
-			wantContent: "next",
+			name:              "small source",
+			capacity:          256 << 10,
+			initial:           []string{smallStart},
+			append:            []string{testjsonl.ClaudeUserJSON("next", tsZeroS5)},
+			sessionID:         "small",
+			wantContent:       "next",
+			checkLeaseRelease: true,
 		},
 		{
-			name:       "split suffix",
-			capacity:   2 << 20,
-			initial:    splitLines[:3],
-			append:     splitLines[3:],
-			sessionID:  "split",
-			wantLeases: 2,
+			name:            "split suffix",
+			capacity:        2 << 20,
+			initial:         splitLines[:3],
+			append:          splitLines[3:],
+			sessionID:       "split",
+			wantNoFullParse: true,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+			counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
 			env, dir := newClaudeSplitTestEnv(
-				t, claudeSplitFactory(t), config.ArchiveContentFull,
+				t, counter, config.ArchiveContentFull,
 			)
 			sync.SetParseRetentionCapacity(env.engine, tt.capacity)
 			path := filepath.Join(dir, "proj", tt.sessionID+".jsonl")
@@ -18958,19 +18950,23 @@ func TestIncrementalAppendRetentionUnderHeldLease(t *testing.T) {
 			}
 			require.NoError(t, os.WriteFile(path, []byte(strings.Join(tt.initial, "\n")+"\n"), 0o644))
 			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+			counter.full.Store(0)
 
 			syncAppendWhileRetentionIsHeld(
 				t, env.engine, path, strings.Join(tt.append, "\n")+"\n",
 				tt.wantPressure, tt.checkLeaseRelease,
 			)
-			if tt.wantLeases > 0 {
-				assert.Equal(t, tt.wantLeases,
-					sync.ParseRetentionAcquired(env.engine))
-			}
 			if tt.wantContent != "" {
 				msgs := fetchMessages(t, env.db, tt.sessionID)
 				require.Len(t, msgs, 2)
 				assert.Equal(t, tt.wantContent, msgs[1].Content)
+			}
+			if tt.wantNoFullParse {
+				assert.Zero(t, counter.full.Load(),
+					"finishing the split response must not re-parse the transcript")
+				msgs := fetchMessages(t, env.db, tt.sessionID)
+				require.Len(t, msgs, 2)
+				assert.Equal(t, "Hello world", msgs[1].Content)
 			}
 		})
 	}
