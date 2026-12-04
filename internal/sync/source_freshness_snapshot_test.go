@@ -6,6 +6,7 @@ import (
 	"os"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
@@ -138,11 +139,18 @@ func TestSourceFreshnessSnapshotProviderSelection(t *testing.T) {
 
 func TestSourceFreshnessSnapshotInvalidatesOnlyChangedSource(t *testing.T) {
 	fx := newEngineFixture(t)
+	t.Cleanup(fx.engine.Close)
 	first := fx.writeClaudeSession(t, "proj", "first.jsonl", "first")
 	second := fx.writeClaudeSession(t, "proj", "second.jsonl", "second")
 	ctx := fx.engine.withSourceFreshnessSnapshot(t.Context(), []parser.DiscoveredFile{{Agent: parser.AgentClaude, Path: first}, {Agent: parser.AgentClaude, Path: second}})
 	require.NotNil(t, sourceFreshnessSnapshotFor(ctx, first))
-	invalidateSourceFreshnessSnapshot(ctx, first)
+	fx.engine.syncMu.Lock()
+	defer fx.engine.syncMu.Unlock()
+	done := make(chan error, 1)
+	go func() { done <- fx.engine.SyncPathsContext(t.Context(), []string{first}) }()
+	require.Eventually(t, func() bool { return fx.engine.syncMu.liveWaiting() }, 10*time.Second, time.Millisecond)
+	require.True(t, fx.engine.handoffLive(ctx))
+	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
 	require.Nil(t, sourceFreshnessSnapshotFor(ctx, first))
 	require.NotNil(t, sourceFreshnessSnapshotFor(ctx, second))
 }
