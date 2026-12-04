@@ -1995,12 +1995,12 @@ func TestOnDemandUpgradeSyncHoldsUsageBackfill(t *testing.T) {
 			select {
 			case <-entered:
 			case <-time.After(30 * time.Second):
-				t.Fatal("sync did not start")
+				require.FailNow(t, "sync did not start")
 			}
 			require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
 			select {
 			case <-started:
-				t.Error("backfill started during upgrade")
+				assert.Fail(t, "backfill started during upgrade")
 			default:
 			}
 			close(release)
@@ -2008,7 +2008,7 @@ func TestOnDemandUpgradeSyncHoldsUsageBackfill(t *testing.T) {
 			select {
 			case <-started:
 			case <-time.After(30 * time.Second):
-				t.Fatal("backfill did not resume")
+				require.FailNow(t, "backfill did not resume")
 			}
 			require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 		})
