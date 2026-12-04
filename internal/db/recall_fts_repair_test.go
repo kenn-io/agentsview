@@ -89,10 +89,14 @@ func TestRecallFallbackExcludesLookalikesFromBoundedCandidates(t *testing.T) {
 		for _, index := range []string{"entries", "evidence"} {
 			t.Run(state+"/"+index, func(t *testing.T) {
 				searcher := openRecallFallbackSearcherInState(t, index, state == "pending repair", func(d *DB) {
-					for _, item := range []struct{ id, text string }{
-						{"a-lookalike", "Kdragon"}, {"b-lookalike", "dragonfly"},
-						{"c-nul", "\x00Kdragon"}, {"d-ascii", "Kdragon"},
-						{"exact-1", "dragon"}, {"exact-2", "dragon"}, {"exact-3", "dragon"},
+					for _, item := range []struct{ id, text, updatedAt string }{
+						{"a-lookalike", "Kdragon", "2026-02-07T00:00:00Z"},
+						{"b-lookalike", "dragonfly", "2026-02-06T00:00:00Z"},
+						{"c-nul", "\x00Kdragon", "2026-02-05T00:00:00Z"},
+						{"d-ascii", "Kdragon", "2026-02-04T00:00:00Z"},
+						{"exact-1", "dragon", "2026-02-03T00:00:00Z"},
+						{"exact-2", "dragon", "2026-02-02T00:00:00Z"},
+						{"exact-3", "dragon", "2026-02-01T00:00:00Z"},
 					} {
 						entry := RecallEntry{ID: item.id, Type: "fact", Scope: "project", Status: "accepted", Title: "Ordinary note", SourceSessionID: "s"}
 						if index == "entries" {
@@ -101,6 +105,10 @@ func TestRecallFallbackExcludesLookalikesFromBoundedCandidates(t *testing.T) {
 							entry.Evidence = []RecallEvidence{{SessionID: "s", Snippet: item.text}}
 						}
 						_, err := d.InsertRecallEntry(t.Context(), entry)
+						require.NoError(t, err)
+						_, err = d.getWriter().ExecContext(t.Context(),
+							"UPDATE recall_entries SET updated_at = ? WHERE id = ?",
+							item.updatedAt, item.id)
 						require.NoError(t, err)
 					}
 				})
