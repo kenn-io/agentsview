@@ -1551,27 +1551,11 @@ func TestSessionUsage_ServerFlagUsesHTTP(t *testing.T) {
 	assert.Equal(t, service.SyncInput{
 		ID: "remote-session", Subagents: true, UsageRefresh: true,
 	}, reqs.SyncInput)
-	assert.Contains(t, reqs.RequestPath, "/api/v1/session-ids/resolve")
 	assert.Equal(t, tokenUseExitOK, code)
 	assert.Equal(t, "remote-session", out.SessionID)
 	assert.Equal(t, "remote-project", out.Project)
 	assert.Equal(t, 42, out.TotalOutputTokens)
 	assert.True(t, out.ServerRunning)
-}
-
-func TestSessionUsage_BareIDResolutionRequests(t *testing.T) {
-	ts, reqs := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "codex:remote-session"})
-	out, code, err := httpSessionUsageData(t.Context(), ts.URL, "", sessionUsageQuery{SessionID: "remote-session", NoSync: true})
-	require.NoError(t, err)
-	require.NotNil(t, out)
-	assert.Equal(t, tokenUseExitOK, code)
-	assert.Equal(t, "codex:remote-session", out.SessionID)
-	require.NotEmpty(t, reqs.CandidateIDs)
-	assert.Equal(t, "remote-session", reqs.CandidateIDs[0])
-	codex, copilot := slices.Index(reqs.CandidateIDs, "codex:remote-session"), slices.Index(reqs.CandidateIDs, "copilot:remote-session")
-	require.GreaterOrEqual(t, codex, 0)
-	require.GreaterOrEqual(t, copilot, 0)
-	assert.Less(t, codex, copilot)
 }
 
 func TestSessionUsage_NoSyncPreservesAuthenticatedResolution(t *testing.T) {
@@ -1777,7 +1761,6 @@ func TestSessionUsageRemoteCombinedAPIVersionRequirements(t *testing.T) {
 			assert.Equal(t, tokenUseExitOK, code)
 			assert.Equal(t, 42, out.TotalOutputTokens)
 			assert.Empty(t, reqs.SyncInput.ID)
-			assert.Contains(t, reqs.RequestPath, "/api/v1/session-ids/resolve")
 		})
 	}
 }
@@ -1800,7 +1783,6 @@ func TestSessionUsage_ServerFlagOwnOnlySkipsSubagents(t *testing.T) {
 	assert.Equal(t, "breakdown=true", reqs.UsageQuery,
 		"--own-only must not ask the daemon for subagent usage")
 	assert.Empty(t, reqs.SyncInput.ID, "--own-only reads archived usage over HTTP")
-	assert.Contains(t, reqs.RequestPath, "/api/v1/session-ids/resolve")
 	assert.Equal(t, tokenUseExitOK, code)
 }
 
@@ -1920,12 +1902,6 @@ func TestSessionUsage_UsesDiscoveredDaemon(t *testing.T) {
 					switch r.URL.Path {
 					case "/api/v1/session-ids/resolve":
 						writeJSONResponse(w, `{"ids":["remote-session"],"candidate_order":true}`)
-					case "/api/v1/sessions/remote-session":
-						_, _ = w.Write([]byte(`{
-							"id": "remote-session",
-							"agent": "codex",
-							"project": "remote-project"
-						}`))
 					case "/api/v1/sessions/sync":
 						_, _ = w.Write([]byte(`{"id":"remote-session"}`))
 					case "/api/v1/sessions/remote-session/usage":
@@ -1958,7 +1934,7 @@ func TestSessionUsage_UsesDiscoveredDaemon(t *testing.T) {
 			assert.NoFileExists(t, filepath.Join(dataDir, "sessions.db"))
 			if tc.readOnly {
 				assert.False(t, out.RefreshIncomplete)
-				assert.Contains(t, *paths, "/api/v1/session-ids/resolve")
+				assert.Contains(t, *paths, "/api/v1/sessions/sync")
 				return
 			}
 			assert.Equal(t, "remote-session", out.SessionID)
@@ -1977,12 +1953,6 @@ func readOnlySessionUsageRuntimeServer(
 		switch r.URL.Path {
 		case "/api/v1/session-ids/resolve":
 			writeJSONResponse(w, `{"ids":["remote-session"],"candidate_order":true}`)
-		case "/api/v1/sessions/remote-session":
-			writeJSONResponse(w, `{
-				"id":"remote-session",
-				"agent":"codex",
-				"project":"remote-project"
-			}`)
 		case "/api/v1/sessions/sync":
 			assert.Equal(t, http.MethodPost, r.Method)
 			w.WriteHeader(http.StatusNotImplemented)
@@ -2059,7 +2029,7 @@ func TestSessionUsage_ServerFlagResolvesBareID(t *testing.T) {
 	})
 
 	cmd := sessionUsageCommand(t,
-		"session", "usage", bareID, "--server", ts.URL)
+		"session", "usage", bareID, "--server", ts.URL, "--no-sync")
 
 	out, code, err := sessionUsageDataForCommand(cmd, bareID)
 	require.NoError(t, err)
@@ -2067,6 +2037,13 @@ func TestSessionUsage_ServerFlagResolvesBareID(t *testing.T) {
 	assert.Equal(t, tokenUseExitOK, code)
 	assert.Equal(t, canonicalID, out.SessionID)
 	assert.Equal(t, "/api/v1/sessions/"+canonicalID+"/usage", reqs.UsagePath)
+	assert.Equal(t, []string{"/api/v1/version", "/api/v1/session-ids/resolve", "/api/v1/sessions/" + canonicalID + "/usage"}, reqs.RequestPath)
+	require.NotEmpty(t, reqs.CandidateIDs)
+	assert.Equal(t, bareID, reqs.CandidateIDs[0])
+	codex, copilot := slices.Index(reqs.CandidateIDs, "codex:"+bareID), slices.Index(reqs.CandidateIDs, "copilot:"+bareID)
+	require.GreaterOrEqual(t, codex, 0)
+	require.GreaterOrEqual(t, copilot, 0)
+	assert.Less(t, codex, copilot)
 }
 
 func TestSessionUsage_ServerFlagResolvesKimiRawID(t *testing.T) {
@@ -2577,57 +2554,57 @@ func TestSessionUsageResolvesMissingIDsBySyncStatus(t *testing.T) {
 		statusCode                int
 		noSync, ownOnly, imported bool
 		wantErr, wantErrAlso      string
-		wantCode, detailLookups   int
+		wantCode, resolveLookups  int
 		wantStatusChecks          int
 	}{
 		{
 			name: "startup ingestion pending", id: "absent",
 			statusBody: `{"archive_stale":false,"startup_pending":true,"stats":{}}`,
 			wantErr:    "session usage is not ready", wantCode: tokenUseExitErr,
-			detailLookups: 1, wantStatusChecks: 1,
+			resolveLookups: 1, wantStatusChecks: 1,
 		},
 		{
 			name: "idle catch-up pending", id: "absent",
 			statusBody: `{"sync_pending":true,"archive_stale":false,"startup_pending":false,"stats":{}}`,
 			wantErr:    "session usage is not ready", wantCode: tokenUseExitErr,
-			detailLookups: 1, wantStatusChecks: 1,
+			resolveLookups: 1, wantStatusChecks: 1,
 		},
 		{
 			name: "archive rebuild pending", id: "absent",
 			statusBody: `{"archive_stale":true,"startup_pending":false,"stats":{}}`,
 			wantErr:    "session usage is not ready", wantCode: tokenUseExitErr,
-			detailLookups: 1, wantStatusChecks: 1,
+			resolveLookups: 1, wantStatusChecks: 1,
 		},
 		{
 			name: "scoped parser upgrade pending", id: "absent",
 			statusBody: `{"archive_stale":false,"upgrade_pending":true,"writes_paused":true,"startup_pending":false,"stats":{}}`,
 			wantErr:    "parser upgrades", wantCode: tokenUseExitErr,
-			detailLookups: 1, wantStatusChecks: 1,
+			resolveLookups: 1, wantStatusChecks: 1,
 		},
 		{
 			name: "still absent after clear status", id: "absent",
 			statusBody: clearStatus, wantCode: tokenUseExitNotFound,
-			detailLookups: 2, wantStatusChecks: 1,
+			resolveLookups: 2, wantStatusChecks: 1,
 		},
 		{
 			name: "status unavailable", id: "absent",
 			statusCode: http.StatusServiceUnavailable,
 			statusBody: `{"title":"Service Unavailable","status":503,"detail":"status unavailable"}`,
 			wantErr:    "checking sync status:", wantErrAlso: "503",
-			wantCode: tokenUseExitErr, detailLookups: 1, wantStatusChecks: 1,
+			wantCode: tokenUseExitErr, resolveLookups: 1, wantStatusChecks: 1,
 		},
 		{
 			name: "imported after clear status", id: "remote-session",
 			statusBody: clearStatus, imported: true, wantCode: tokenUseExitOK,
-			detailLookups: 2, wantStatusChecks: 1,
+			resolveLookups: 2, wantStatusChecks: 1,
 		},
 		{
 			name: "no-sync skips status", id: "absent", statusBody: clearStatus,
-			noSync: true, wantCode: tokenUseExitNotFound, detailLookups: 1,
+			noSync: true, wantCode: tokenUseExitNotFound, resolveLookups: 1,
 		},
 		{
 			name: "own-only skips status", id: "absent", statusBody: clearStatus,
-			ownOnly: true, wantCode: tokenUseExitNotFound, detailLookups: 1,
+			ownOnly: true, wantCode: tokenUseExitNotFound, resolveLookups: 1,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2636,30 +2613,16 @@ func TestSessionUsageResolvesMissingIDsBySyncStatus(t *testing.T) {
 				canonicalID: "remote-session",
 			})
 			original := ts.Config.Handler
-			detailLookups := 0
+			resolveLookups := 0
 			statusChecks := 0
 			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/v1/session-ids/resolve" {
-					detailLookups++
+					resolveLookups++
 					if tc.imported && statusChecks > 0 {
 						original.ServeHTTP(w, r)
 					} else {
 						writeJSONResponse(w, `{"ids":[],"candidate_order":true}`)
 					}
-					return
-				}
-				if strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") &&
-					r.URL.Path != "/api/v1/sessions/sync" &&
-					!strings.HasSuffix(r.URL.Path, "/usage") {
-					requests.RequestPath = append(requests.RequestPath, r.URL.Path)
-					if r.URL.Path == "/api/v1/sessions/"+tc.id {
-						detailLookups++
-					}
-					if tc.imported && statusChecks > 0 {
-						original.ServeHTTP(w, r)
-						return
-					}
-					http.NotFound(w, r)
 					return
 				}
 				if r.URL.Path == "/api/v1/sync/status" {
@@ -2702,7 +2665,7 @@ func TestSessionUsageResolvesMissingIDsBySyncStatus(t *testing.T) {
 				}
 			}
 			assert.Equal(t, tc.wantCode, code)
-			assert.Equal(t, tc.detailLookups, detailLookups)
+			assert.Equal(t, tc.resolveLookups, resolveLookups)
 			assert.Equal(t, tc.wantStatusChecks, statusChecks)
 			if !tc.imported {
 				assert.Empty(t, requests.SyncInput.ID)
@@ -3139,9 +3102,9 @@ func TestSessionUsageWaitArchiveOnly(t *testing.T) {
 						writeJSONResponse(w, `{}`)
 					}
 					return
-				case "/api/v1/sessions/remote-session":
+				case "/api/v1/session-ids/resolve":
 					if statuses < 3 {
-						http.NotFound(w, r)
+						writeJSONResponse(w, `{"ids":[],"candidate_order":true}`)
 						return
 					}
 				case "/api/v1/sessions/sync", "/api/v1/sync":
@@ -3301,8 +3264,8 @@ func TestSessionUsageWaitCancellation(t *testing.T) {
 			statusSeen := make(chan struct{})
 			var statusOnce sync.Once
 			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if missing && strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") {
-					http.NotFound(w, r)
+				if missing && r.URL.Path == "/api/v1/session-ids/resolve" {
+					writeJSONResponse(w, `{"ids":[],"candidate_order":true}`)
 					return
 				}
 				if r.URL.Path == "/api/v1/sync/status" {
