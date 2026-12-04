@@ -2595,70 +2595,10 @@ components:
         - files
         - has_more
       type: object
-    DbRemoteOriginPathIdentity:
-      additionalProperties: false
-      properties:
-        checkout_state:
-          type: string
-        git_branch:
-          type: string
-        git_remote:
-          type: string
-        git_remote_name:
-          type: string
-        is_git_repo:
-          type: boolean
-        path:
-          type: string
-        project:
-          type: string
-        remote_candidate_count:
-          format: int64
-          type: integer
-        remote_resolution:
-          type: string
-        repository_path:
-          type: string
-        root_path:
-          type: string
-        worktree_name:
-          type: string
-        worktree_relationship:
-          type: string
-        worktree_root_path:
-          type: string
-      required:
-        - path
-      type: object
-    DbRemoteOriginRepositoryTouch:
-      additionalProperties: false
-      properties:
-        call_index:
-          format: int64
-          type: integer
-        message_ordinal:
-          format: int64
-          type: integer
-        repository_touches:
-          items:
-            $ref: "#/components/schemas/ExportProjectReference"
-          type: array
-        session_id:
-          type: string
-        tool_use_id:
-          type: string
-      required:
-        - session_id
-        - message_ordinal
-        - call_index
-        - repository_touches
-      type: object
     DbRemoteOriginSessionIdentity:
       additionalProperties: false
       properties:
         checkout_state:
-          type: string
-        cwd:
           type: string
         file_path:
           type: string
@@ -2670,9 +2610,9 @@ components:
           type: string
         observed_at:
           type: string
-        origin_identity:
-          $ref: "#/components/schemas/ExportProjectIdentity"
         project:
+          type: string
+        recorded_git_remote:
           type: string
         remote_candidate_count:
           format: int64
@@ -5189,16 +5129,6 @@ components:
         - above_input_tokens
         - request_count
       type: object
-    ExportCheckoutReference:
-      additionalProperties: false
-      properties:
-        branch:
-          type: string
-        state:
-          type: string
-      required:
-        - state
-      type: object
     ExportEffectiveModelRate:
       additionalProperties: false
       properties:
@@ -5375,44 +5305,6 @@ components:
       required:
         - display_label
         - resolution
-      type: object
-    ExportProjectReference:
-      additionalProperties: false
-      properties:
-        checkout:
-          $ref: "#/components/schemas/ExportCheckoutReference"
-        display_label:
-          type: string
-        identity:
-          $ref: "#/components/schemas/ExportProjectIdentity"
-        local_ancestor_root_keys:
-          items:
-            type: string
-          type: array
-        project_key:
-          type: string
-        resolution:
-          type: string
-        worktree:
-          $ref: "#/components/schemas/ExportWorktreeReference"
-      required:
-        - project_key
-        - display_label
-        - resolution
-        - worktree
-        - checkout
-      type: object
-    ExportWorktreeReference:
-      additionalProperties: false
-      properties:
-        relationship:
-          type: string
-        repository_key:
-          type: string
-        worktree_key:
-          type: string
-      required:
-        - relationship
       type: object
     FillStats:
       additionalProperties: false
@@ -7157,7 +7049,7 @@ components:
           type: array
         installation_id:
           type: string
-        origin_metadata:
+        origin_metadata_supported:
           type: boolean
         provider_extra_files:
           additionalProperties:
@@ -7212,70 +7104,31 @@ components:
     RemotesyncOriginMetadataRequest:
       additionalProperties: false
       properties:
-        after_observation_revision:
-          format: int64
-          type: integer
-        after_session_change_revision:
-          format: int64
-          type: integer
-        after_snapshot_revision:
-          format: int64
-          type: integer
-        after_touch_change_revision:
-          format: int64
-          type: integer
-        after_touch_id:
+        after_revision:
           format: int64
           type: integer
         database_id:
           type: string
-        paths:
-          items:
-            type: string
-          type: array
       type: object
     RemotesyncOriginMetadataResponse:
       additionalProperties: false
       properties:
+        available:
+          type: boolean
         database_id:
           type: string
         full:
           type: boolean
-        has_db:
-          type: boolean
-        observation_revision:
+        revision:
           format: int64
           type: integer
-        path_identities:
-          items:
-            $ref: "#/components/schemas/DbRemoteOriginPathIdentity"
-          type: array
-        repository_touches:
-          items:
-            $ref: "#/components/schemas/DbRemoteOriginRepositoryTouch"
-          type: array
-        session_change_revision:
-          format: int64
-          type: integer
-        session_deletes:
-          items:
-            type: string
-          type: array
         sessions:
           items:
             $ref: "#/components/schemas/DbRemoteOriginSessionIdentity"
           type: array
-        snapshot_revision:
-          format: int64
-          type: integer
-        touch_change_revision:
-          format: int64
-          type: integer
-        touch_id:
-          format: int64
-          type: integer
-        usage_only:
-          type: boolean
+      required:
+        - available
+        - revision
       type: object
     RemotesyncTargetSet:
       additionalProperties: false
@@ -7308,7 +7161,7 @@ components:
           type: array
         installation_id:
           type: string
-        origin_metadata:
+        origin_metadata_supported:
           type: boolean
         provider_extra_files:
           additionalProperties:

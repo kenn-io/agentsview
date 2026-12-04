@@ -1265,15 +1265,14 @@ func upsertSessionProjectIdentitySnapshotExec(
 	if obs.SourceRecorded {
 		recordedRemote = obs.GitRemote
 	}
-	originIdentityJSON := encodeOriginProjectIdentity(obs.OriginIdentity)
 	_, err = exec.ExecContext(ctx, `
 		INSERT INTO session_project_identity_snapshots (
 			session_id, project, machine, root_path, git_remote,
 			git_remote_name, recorded_git_remote, repository_path, worktree_name,
 			worktree_root_path, worktree_relationship, checkout_state,
 			git_branch, remote_resolution, remote_candidate_count,
-			observed_at, normalized_remote, key_source, key, origin_identity_json
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			observed_at, normalized_remote, key_source, key
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(session_id) DO UPDATE SET
 			project = excluded.project,
 			machine = excluded.machine,
@@ -1293,18 +1292,13 @@ func upsertSessionProjectIdentitySnapshotExec(
 			observed_at = excluded.observed_at,
 			normalized_remote = excluded.normalized_remote,
 			key_source = excluded.key_source,
-			key = excluded.key,
-			origin_identity_json = CASE
-				WHEN excluded.git_remote != '' THEN ''
-				WHEN excluded.origin_identity_json != '' THEN excluded.origin_identity_json
-				ELSE session_project_identity_snapshots.origin_identity_json
-			END`,
+			key = excluded.key`,
 		obs.SessionID, obs.Project, obs.Machine, obs.RootPath,
 		obs.GitRemote, obs.GitRemoteName, recordedRemote, obs.RepositoryPath,
 		obs.WorktreeName, obs.WorktreeRootPath, obs.WorktreeRelationship,
 		obs.CheckoutState, obs.GitBranch, obs.RemoteResolution,
 		obs.RemoteCandidateCount, obs.ObservedAt.UTC().Format(time.RFC3339Nano),
-		obs.NormalizedRemote, obs.KeySource, obs.Key, originIdentityJSON,
+		obs.NormalizedRemote, obs.KeySource, obs.Key,
 	)
 	if err != nil {
 		return fmt.Errorf("upserting session project identity snapshot: %w", err)
@@ -1722,19 +1716,12 @@ func (db *DB) listSessionProjectIdentitySnapshotsFrom(
 		placeholders[i] = "?"
 		args[i] = id
 	}
-	originCol := "''"
-	var hasOriginCol int
-	if err := q.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM pragma_table_info('session_project_identity_snapshots') WHERE name = 'origin_identity_json'`,
-	).Scan(&hasOriginCol); err == nil && hasOriginCol > 0 {
-		originCol = "COALESCE(origin_identity_json, '')"
-	}
 	rows, err := q.QueryContext(ctx, `
 		SELECT session_id, project, machine, root_path, git_remote,
 			git_remote_name, repository_path, worktree_name,
 			worktree_root_path, worktree_relationship, checkout_state,
 			git_branch, remote_resolution, remote_candidate_count,
-			observed_at, normalized_remote, key_source, key, `+originCol+`
+			observed_at, normalized_remote, key_source, key
 		FROM session_project_identity_snapshots
 		WHERE session_id IN (`+strings.Join(placeholders, ",")+`)`, args...)
 	if err != nil {
@@ -1743,14 +1730,14 @@ func (db *DB) listSessionProjectIdentitySnapshotsFrom(
 	defer rows.Close()
 	for rows.Next() {
 		var obs export.ProjectIdentityObservation
-		var observedAt, originIdentityRaw string
+		var observedAt string
 		if err := rows.Scan(
 			&obs.SessionID, &obs.Project, &obs.Machine, &obs.RootPath,
 			&obs.GitRemote, &obs.GitRemoteName, &obs.RepositoryPath,
 			&obs.WorktreeName, &obs.WorktreeRootPath,
 			&obs.WorktreeRelationship, &obs.CheckoutState, &obs.GitBranch,
 			&obs.RemoteResolution, &obs.RemoteCandidateCount, &observedAt,
-			&obs.NormalizedRemote, &obs.KeySource, &obs.Key, &originIdentityRaw,
+			&obs.NormalizedRemote, &obs.KeySource, &obs.Key,
 		); err != nil {
 			return nil, fmt.Errorf("scanning session project identity snapshot: %w", err)
 		}
@@ -1760,7 +1747,6 @@ func (db *DB) listSessionProjectIdentitySnapshotsFrom(
 				"parsing session project identity snapshot timestamp: %w", err,
 			)
 		}
-		obs.OriginIdentity = decodeOriginProjectIdentity(originIdentityRaw)
 		out[obs.SessionID] = obs
 	}
 	if err := rows.Err(); err != nil {

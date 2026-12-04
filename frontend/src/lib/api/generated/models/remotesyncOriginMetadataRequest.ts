@@ -3,11 +3,6 @@
  */
 
 export interface RemotesyncOriginMetadataRequest {
-  after_observation_revision?: number;
-  after_session_change_revision?: number;
-  after_snapshot_revision?: number;
-  after_touch_change_revision?: number;
-  after_touch_id?: number;
+  after_revision?: number;
   database_id?: string;
-  paths?: string[];
 }

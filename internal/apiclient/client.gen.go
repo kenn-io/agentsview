@@ -30135,95 +30135,27 @@ func (d DBRecentEditFile) Validate() error {
 
 type DBRecentEditsResult = db.RecentEditsResult
 
-type DBRemoteOriginPathIdentity struct {
+type DBRemoteOriginSessionIdentity struct {
 	CheckoutState        *string `json:"checkout_state,omitempty"`
+	FilePath             *string `json:"file_path,omitempty"`
 	GitBranch            *string `json:"git_branch,omitempty"`
 	GitRemote            *string `json:"git_remote,omitempty"`
 	GitRemoteName        *string `json:"git_remote_name,omitempty"`
-	IsGitRepo            *bool   `json:"is_git_repo,omitempty"`
-	Path                 string  `json:"path" validate:"required"`
-	Project              *string `json:"project,omitempty"`
+	ObservedAt           *string `json:"observed_at,omitempty"`
+	Project              string  `json:"project" validate:"required"`
+	RecordedGitRemote    *string `json:"recorded_git_remote,omitempty"`
 	RemoteCandidateCount *int64  `json:"remote_candidate_count,omitempty"`
 	RemoteResolution     *string `json:"remote_resolution,omitempty"`
 	RepositoryPath       *string `json:"repository_path,omitempty"`
 	RootPath             *string `json:"root_path,omitempty"`
+	SessionID            string  `json:"session_id" validate:"required"`
 	WorktreeName         *string `json:"worktree_name,omitempty"`
 	WorktreeRelationship *string `json:"worktree_relationship,omitempty"`
 	WorktreeRootPath     *string `json:"worktree_root_path,omitempty"`
 }
 
-func (d DBRemoteOriginPathIdentity) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(d))
-}
-
-type DBRemoteOriginRepositoryTouch struct {
-	CallIndex         int64                    `json:"call_index"`
-	MessageOrdinal    int64                    `json:"message_ordinal"`
-	RepositoryTouches []ExportProjectReference `json:"repository_touches" validate:"required"`
-	SessionID         string                   `json:"session_id" validate:"required"`
-	ToolUseID         *string                  `json:"tool_use_id,omitempty"`
-}
-
-func (d DBRemoteOriginRepositoryTouch) Validate() error {
-	var errors runtime.ValidationErrors
-	if err := typesValidator.Var(d.RepositoryTouches, "required"); err != nil {
-		errors = errors.Append("RepositoryTouches", err)
-	}
-	for i, item := range d.RepositoryTouches {
-		if v, ok := any(item).(runtime.Validator); ok {
-			if err := v.Validate(); err != nil {
-				errors = errors.Append(fmt.Sprintf("RepositoryTouches[%d]", i), err)
-			}
-		}
-	}
-	if err := typesValidator.Var(d.SessionID, "required"); err != nil {
-		errors = errors.Append("SessionID", err)
-	}
-	if len(errors) == 0 {
-		return nil
-	}
-	return errors
-}
-
-type DBRemoteOriginSessionIdentity struct {
-	CheckoutState        *string                `json:"checkout_state,omitempty"`
-	Cwd                  *string                `json:"cwd,omitempty"`
-	FilePath             *string                `json:"file_path,omitempty"`
-	GitBranch            *string                `json:"git_branch,omitempty"`
-	GitRemote            *string                `json:"git_remote,omitempty"`
-	GitRemoteName        *string                `json:"git_remote_name,omitempty"`
-	ObservedAt           *string                `json:"observed_at,omitempty"`
-	OriginIdentity       *ExportProjectIdentity `json:"origin_identity,omitempty"`
-	Project              string                 `json:"project" validate:"required"`
-	RemoteCandidateCount *int64                 `json:"remote_candidate_count,omitempty"`
-	RemoteResolution     *string                `json:"remote_resolution,omitempty"`
-	RepositoryPath       *string                `json:"repository_path,omitempty"`
-	RootPath             *string                `json:"root_path,omitempty"`
-	SessionID            string                 `json:"session_id" validate:"required"`
-	WorktreeName         *string                `json:"worktree_name,omitempty"`
-	WorktreeRelationship *string                `json:"worktree_relationship,omitempty"`
-	WorktreeRootPath     *string                `json:"worktree_root_path,omitempty"`
-}
-
 func (d DBRemoteOriginSessionIdentity) Validate() error {
-	var errors runtime.ValidationErrors
-	if d.OriginIdentity != nil {
-		if v, ok := any(d.OriginIdentity).(runtime.Validator); ok {
-			if err := v.Validate(); err != nil {
-				errors = errors.Append("OriginIdentity", err)
-			}
-		}
-	}
-	if err := typesValidator.Var(d.Project, "required"); err != nil {
-		errors = errors.Append("Project", err)
-	}
-	if err := typesValidator.Var(d.SessionID, "required"); err != nil {
-		errors = errors.Append("SessionID", err)
-	}
-	if len(errors) == 0 {
-		return nil
-	}
-	return errors
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
 type DBScopedDistribution struct {
@@ -31032,15 +30964,6 @@ type ExportAppliedPricingBand struct {
 	RequestCount     int64 `json:"request_count"`
 }
 
-type ExportCheckoutReference struct {
-	Branch *string `json:"branch,omitempty"`
-	State  string  `json:"state" validate:"required"`
-}
-
-func (e ExportCheckoutReference) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(e))
-}
-
 type ExportEffectiveModelRate struct {
 	Application             ExportPricingApplication `json:"application"`
 	Bands                   []ExportPricingBand      `json:"bands" validate:"required"`
@@ -31229,60 +31152,6 @@ func (e ExportProjectIdentity) Validate() error {
 }
 
 type ExportProjectMapEntry = export.ProjectMapEntry
-
-type ExportProjectReference struct {
-	Checkout              ExportCheckoutReference `json:"checkout"`
-	DisplayLabel          string                  `json:"display_label" validate:"required"`
-	Identity              *ExportProjectIdentity  `json:"identity,omitempty"`
-	LocalAncestorRootKeys []string                `json:"local_ancestor_root_keys,omitempty"`
-	ProjectKey            string                  `json:"project_key" validate:"required"`
-	Resolution            string                  `json:"resolution" validate:"required"`
-	Worktree              ExportWorktreeReference `json:"worktree"`
-}
-
-func (e ExportProjectReference) Validate() error {
-	var errors runtime.ValidationErrors
-	if v, ok := any(e.Checkout).(runtime.Validator); ok {
-		if err := v.Validate(); err != nil {
-			errors = errors.Append("Checkout", err)
-		}
-	}
-	if err := typesValidator.Var(e.DisplayLabel, "required"); err != nil {
-		errors = errors.Append("DisplayLabel", err)
-	}
-	if e.Identity != nil {
-		if v, ok := any(e.Identity).(runtime.Validator); ok {
-			if err := v.Validate(); err != nil {
-				errors = errors.Append("Identity", err)
-			}
-		}
-	}
-	if err := typesValidator.Var(e.ProjectKey, "required"); err != nil {
-		errors = errors.Append("ProjectKey", err)
-	}
-	if err := typesValidator.Var(e.Resolution, "required"); err != nil {
-		errors = errors.Append("Resolution", err)
-	}
-	if v, ok := any(e.Worktree).(runtime.Validator); ok {
-		if err := v.Validate(); err != nil {
-			errors = errors.Append("Worktree", err)
-		}
-	}
-	if len(errors) == 0 {
-		return nil
-	}
-	return errors
-}
-
-type ExportWorktreeReference struct {
-	Relationship  string  `json:"relationship" validate:"required"`
-	RepositoryKey *string `json:"repository_key,omitempty"`
-	WorktreeKey   *string `json:"worktree_key,omitempty"`
-}
-
-func (e ExportWorktreeReference) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(e))
-}
 
 type FillStats struct {
 	Chunks    int64 `json:"Chunks"`
@@ -32266,16 +32135,16 @@ func (r RemoteSyncResponse) Validate() error {
 }
 
 type RemotesyncArchiveRequest struct {
-	CodexIndexFiles    map[string][]string     `json:"codex_index_files,omitempty"`
-	DeltaAppends       []RemotesyncDeltaAppend `json:"delta_appends,omitempty"`
-	DeltaFiles         *[]string               `json:"delta_files,omitempty"`
-	Dirs               map[string][]string     `json:"dirs"`
-	ExtraFiles         []string                `json:"extra_files,omitempty"`
-	Files              map[string][]string     `json:"files,omitempty"`
-	ForbiddenRoots     []string                `json:"forbidden_roots,omitempty"`
-	InstallationID     *string                 `json:"installation_id,omitempty"`
-	OriginMetadata     *bool                   `json:"origin_metadata,omitempty"`
-	ProviderExtraFiles map[string][]string     `json:"provider_extra_files,omitempty"`
+	CodexIndexFiles         map[string][]string     `json:"codex_index_files,omitempty"`
+	DeltaAppends            []RemotesyncDeltaAppend `json:"delta_appends,omitempty"`
+	DeltaFiles              *[]string               `json:"delta_files,omitempty"`
+	Dirs                    map[string][]string     `json:"dirs"`
+	ExtraFiles              []string                `json:"extra_files,omitempty"`
+	Files                   map[string][]string     `json:"files,omitempty"`
+	ForbiddenRoots          []string                `json:"forbidden_roots,omitempty"`
+	InstallationID          *string                 `json:"installation_id,omitempty"`
+	OriginMetadataSupported *bool                   `json:"origin_metadata_supported,omitempty"`
+	ProviderExtraFiles      map[string][]string     `json:"provider_extra_files,omitempty"`
 }
 
 func (r RemotesyncArchiveRequest) Validate() error {
@@ -32341,47 +32210,20 @@ func (r RemotesyncManifestEntry) Validate() error {
 }
 
 type RemotesyncOriginMetadataRequest struct {
-	AfterObservationRevision   *int64   `json:"after_observation_revision,omitempty"`
-	AfterSessionChangeRevision *int64   `json:"after_session_change_revision,omitempty"`
-	AfterSnapshotRevision      *int64   `json:"after_snapshot_revision,omitempty"`
-	AfterTouchChangeRevision   *int64   `json:"after_touch_change_revision,omitempty"`
-	AfterTouchID               *int64   `json:"after_touch_id,omitempty"`
-	DatabaseID                 *string  `json:"database_id,omitempty"`
-	Paths                      []string `json:"paths,omitempty"`
+	AfterRevision *int64  `json:"after_revision,omitempty"`
+	DatabaseID    *string `json:"database_id,omitempty"`
 }
 
 type RemotesyncOriginMetadataResponse struct {
-	DatabaseID            *string                         `json:"database_id,omitempty"`
-	Full                  *bool                           `json:"full,omitempty"`
-	HasDB                 *bool                           `json:"has_db,omitempty"`
-	ObservationRevision   *int64                          `json:"observation_revision,omitempty"`
-	PathIdentities        []DBRemoteOriginPathIdentity    `json:"path_identities,omitempty"`
-	RepositoryTouches     []DBRemoteOriginRepositoryTouch `json:"repository_touches,omitempty"`
-	SessionChangeRevision *int64                          `json:"session_change_revision,omitempty"`
-	SessionDeletes        []string                        `json:"session_deletes,omitempty"`
-	Sessions              []DBRemoteOriginSessionIdentity `json:"sessions,omitempty"`
-	SnapshotRevision      *int64                          `json:"snapshot_revision,omitempty"`
-	TouchChangeRevision   *int64                          `json:"touch_change_revision,omitempty"`
-	TouchID               *int64                          `json:"touch_id,omitempty"`
-	UsageOnly             *bool                           `json:"usage_only,omitempty"`
+	Available  bool                            `json:"available"`
+	DatabaseID *string                         `json:"database_id,omitempty"`
+	Full       *bool                           `json:"full,omitempty"`
+	Revision   int64                           `json:"revision"`
+	Sessions   []DBRemoteOriginSessionIdentity `json:"sessions,omitempty"`
 }
 
 func (r RemotesyncOriginMetadataResponse) Validate() error {
 	var errors runtime.ValidationErrors
-	for i, item := range r.PathIdentities {
-		if v, ok := any(item).(runtime.Validator); ok {
-			if err := v.Validate(); err != nil {
-				errors = errors.Append(fmt.Sprintf("PathIdentities[%d]", i), err)
-			}
-		}
-	}
-	for i, item := range r.RepositoryTouches {
-		if v, ok := any(item).(runtime.Validator); ok {
-			if err := v.Validate(); err != nil {
-				errors = errors.Append(fmt.Sprintf("RepositoryTouches[%d]", i), err)
-			}
-		}
-	}
 	for i, item := range r.Sessions {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
@@ -32396,14 +32238,14 @@ func (r RemotesyncOriginMetadataResponse) Validate() error {
 }
 
 type RemotesyncTargetSet struct {
-	CodexIndexFiles    map[string][]string `json:"codex_index_files,omitempty"`
-	Dirs               map[string][]string `json:"dirs"`
-	ExtraFiles         []string            `json:"extra_files,omitempty"`
-	Files              map[string][]string `json:"files,omitempty"`
-	ForbiddenRoots     []string            `json:"forbidden_roots,omitempty"`
-	InstallationID     *string             `json:"installation_id,omitempty"`
-	OriginMetadata     *bool               `json:"origin_metadata,omitempty"`
-	ProviderExtraFiles map[string][]string `json:"provider_extra_files,omitempty"`
+	CodexIndexFiles         map[string][]string `json:"codex_index_files,omitempty"`
+	Dirs                    map[string][]string `json:"dirs"`
+	ExtraFiles              []string            `json:"extra_files,omitempty"`
+	Files                   map[string][]string `json:"files,omitempty"`
+	ForbiddenRoots          []string            `json:"forbidden_roots,omitempty"`
+	InstallationID          *string             `json:"installation_id,omitempty"`
+	OriginMetadataSupported *bool               `json:"origin_metadata_supported,omitempty"`
+	ProviderExtraFiles      map[string][]string `json:"provider_extra_files,omitempty"`
 }
 
 type ResolveSessionIDsResponse struct {

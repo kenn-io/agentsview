@@ -25,13 +25,6 @@ type Source interface {
 	Archive(ctx context.Context, request ArchiveRequest) (*ArchiveStream, error)
 }
 
-// OriginMetadataSource is an optional Source extension implemented by remotes
-// that can return originating-machine project identity, worktree attribution,
-// and tool-call repository touch evidence.
-type OriginMetadataSource interface {
-	OriginMetadata(ctx context.Context, request OriginMetadataRequest) (OriginMetadataResponse, error)
-}
-
 // ProgressReporter is a Source that reports progress of its own, such as an
 // SSH source installing agentsview on its host. RemoteSync hands it the
 // sync's progress callback before the first fetch. That callback is
@@ -39,6 +32,12 @@ type OriginMetadataSource interface {
 // through it.
 type ProgressReporter interface {
 	ReportProgress(progress syncpkg.ProgressFunc)
+}
+
+// OriginMetadataSource is an optional Source capability that fetches
+// originating-machine session identity snapshots from the remote archive.
+type OriginMetadataSource interface {
+	OriginMetadata(ctx context.Context, request OriginMetadataRequest) (OriginMetadataResponse, error)
 }
 
 // ArchiveEncoding names the compression of an ArchiveStream body.

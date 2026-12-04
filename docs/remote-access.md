@@ -113,14 +113,12 @@ identity, so a consumer that receives exports from both can tell they describe
 the same machine and count its activity once. A remote running an older
 AgentsView reports no identity, and its sessions keep `host` in exports too.
 
-When the remote advertises origin metadata support, both HTTP and SSH remote
-sync also fetch the originating machine's project identity, Git remote,
-linked-worktree attribution, and tool-call repository touches (reading the
-remote's local archive read-only when present, or probing live paths on the
-remote filesystem when no archive exists). Collector-side manual project
-assignments and worktree mapping rules still take precedence, and the collector
-never probes remote paths on its own filesystem. Older remotes omit this
-capability and continue to sync normally.
+When the remote has a local AgentsView archive, HTTP and SSH remote sync also
+fetch originating-machine session project identity snapshots (Git remote,
+worktree relationship, and repository project label) incrementally by revision
+and apply them to imported sessions without probing the collector's local
+filesystem. Remotes without an archive or running an older AgentsView continue
+syncing transcripts with unresolved project identity as before.
 
 The daemon on the remote machine must bind to a non-loopback interface by
 setting `host = "0.0.0.0"` with `require_auth = true` in its `config.toml`, or

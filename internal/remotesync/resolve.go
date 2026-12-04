@@ -186,10 +186,10 @@ func ResolveTargets(ctx context.Context, cfg config.Config) (TargetSet, error) {
 	}
 	return filterForbiddenTargets(TargetSet{
 		Dirs: dirs, Files: files, ProviderExtraFiles: providerExtraFiles,
-		CodexIndexFiles: codexIndexFiles,
-		ForbiddenRoots:  forbiddenRoots,
-		InstallationID:  cfg.InstallationID,
-		OriginMetadata:  true,
+		CodexIndexFiles:         codexIndexFiles,
+		ForbiddenRoots:          forbiddenRoots,
+		InstallationID:          cfg.InstallationID,
+		OriginMetadataSupported: true,
 	}), nil
 }
 

@@ -55,10 +55,6 @@ func (e *Engine) projectIdentityObservation(
 		return export.ProjectIdentityObservation{}, false
 	}
 
-	if obs, ok := e.originProjectIdentityObservation(s, project, machine, rootPath); ok {
-		return obs, true
-	}
-
 	cached := e.cachedProjectIdentity(machine, rootPath)
 	obs := export.ProjectIdentityObservation{
 		SessionID:  s.ID,
@@ -92,6 +88,9 @@ func (e *Engine) projectIdentityObservationForWrite(
 ) (export.ProjectIdentityObservation, bool) {
 	if pw.sourceIdentityUnverified {
 		return export.ProjectIdentityObservation{}, false
+	}
+	if obs, ok := e.originProjectIdentityObservation(s, pw.sess.GitRemote); ok {
+		return obs, true
 	}
 	obs, ok := e.projectIdentityObservation(s)
 	if !ok {

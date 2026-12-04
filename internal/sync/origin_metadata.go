@@ -2,138 +2,21 @@ package sync
 
 import (
 	"context"
-	"errors"
-	"os"
-	"path/filepath"
-	"runtime"
+	"log"
 	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
-	"go.kenn.io/agentsview/internal/parser"
 )
 
-// OriginMetadataProvider supplies originating-machine project identity,
-// worktree attribution, and tool-call repository touch evidence captured on a
-// remote source host so remote imports preserve them without touching the
-// collector's local filesystem.
+// OriginMetadataProvider supplies originating-machine session identity
+// snapshots captured on a remote source host so remote imports preserve
+// repository and worktree attribution without probing the collector's
+// filesystem.
 type OriginMetadataProvider interface {
 	SessionIdentity(rawSessionID string) (db.RemoteOriginSessionIdentity, bool)
 	SessionIdentityByFilePath(remoteFilePath string) (db.RemoteOriginSessionIdentity, bool)
-	PathIdentity(remotePath string) (db.RemoteOriginPathIdentity, bool)
-	ToolCallTouches(rawSessionID string, ordinal, callIndex int, toolUseID string) ([]export.ProjectReference, bool)
-}
-
-func normalizeOriginPath(raw string) string {
-	return filepath.Clean(raw)
-}
-
-// ResolveLocalPathIdentity resolves Git repository, remote, worktree, and
-// worktree-mapped project identity for path on the current machine, respecting
-// protected-path and automount rules. Non-Git existing directories return
-// IsGitRepo=false with their lexical project label.
-func ResolveLocalPathIdentity(
-	path string,
-	scanProtectedPaths bool,
-	worktreeMappings []db.WorktreeProjectMapping,
-) (db.RemoteOriginPathIdentity, bool) {
-	trimmed := strings.TrimSpace(path)
-	if trimmed == "" || !safeLocalAbsolutePath(trimmed) {
-		return db.RemoteOriginPathIdentity{}, false
-	}
-	homeDir := userHomeDirOrEmpty()
-	mayProbe := func(p string) bool {
-		switch export.ClassifyLocalPathProbe(runtime.GOOS, homeDir, p, scanProtectedPaths) {
-		case export.LocalPathProbeAutomountNamespace:
-			return false
-		case export.LocalPathProbeProtectedUserData:
-			return scanProtectedPaths
-		case export.LocalPathProbeSafe:
-			return true
-		}
-		return true
-	}
-
-	probe := filepath.Clean(trimmed)
-	exactExists := false
-	for step := 0; ; step++ {
-		if !mayProbe(probe) {
-			return db.RemoteOriginPathIdentity{}, false
-		}
-		info, err := os.Stat(probe)
-		if err == nil {
-			if step == 0 {
-				exactExists = true
-			}
-			if !info.IsDir() {
-				probe = filepath.Dir(probe)
-			}
-			break
-		}
-		parent := filepath.Dir(probe)
-		if !errors.Is(err, os.ErrNotExist) || parent == probe {
-			return db.RemoteOriginPathIdentity{}, false
-		}
-		probe = parent
-	}
-
-	result := db.RemoteOriginPathIdentity{
-		Path:     trimmed,
-		RootPath: normalizeOriginPath(probe),
-	}
-	discovered := discoverLocalGitIdentity(probe, mayProbe)
-	noFS := parser.WithoutFilesystemProjectDiscovery(context.Background())
-	var project string
-	if discovered.rootPath != "" {
-		result.IsGitRepo = true
-		result.RootPath = normalizeOriginPath(discovered.rootPath)
-		if discovered.repositoryPath != "" {
-			result.RepositoryPath = normalizeOriginPath(discovered.repositoryPath)
-		}
-		result.WorktreeRootPath = result.RootPath
-		result.WorktreeName = filepath.Base(discovered.rootPath)
-		result.WorktreeRelationship = discovered.worktreeKind
-		selection := export.ResolveRemoteSelection(discovered.remotes)
-		result.RemoteResolution = selection.Resolution
-		if selection.Resolution == export.ProjectResolutionUnknown {
-			result.RemoteResolution = export.ProjectResolutionResolved
-		}
-		result.RemoteCandidateCount = countNormalizedRemoteCandidates(discovered.remotes)
-		if selection.Resolution == export.ProjectResolutionResolved {
-			result.GitRemoteName = selection.Name
-			result.GitRemote = export.SanitizeGitRemoteForStorage(selection.Raw)
-		}
-		result.CheckoutState, result.GitBranch = readGitCheckout(discovered.gitDir, mayProbe)
-
-		projectPath := discovered.repositoryPath
-		if projectPath == "" {
-			projectPath = discovered.rootPath
-		}
-		if strings.HasSuffix(projectPath, ".git") && len(projectPath) > len(".git") {
-			projectPath = strings.TrimSuffix(projectPath, ".git")
-		}
-		project = parser.ExtractProjectFromCwdWithBranchContext(noFS, projectPath, result.GitBranch)
-	} else {
-		if !exactExists {
-			return db.RemoteOriginPathIdentity{}, false
-		}
-		result.WorktreeName = filepath.Base(probe)
-		result.WorktreeRootPath = result.RootPath
-		result.WorktreeRelationship = export.WorktreeUnknown
-		result.RemoteResolution = export.ProjectResolutionUnknown
-		project = parser.ExtractProjectFromCwdWithBranchContext(noFS, result.RootPath, "")
-	}
-
-	if len(worktreeMappings) > 0 {
-		if mapped, ok := db.ResolveWorktreeProjectFromSortedMappings(worktreeMappings, filepath.Clean(probe), project); ok {
-			project = mapped
-		} else if mapped, ok := db.ResolveWorktreeProjectFromSortedMappings(worktreeMappings, result.RootPath, project); ok {
-			project = mapped
-		}
-	}
-	result.Project = project
-	return result, true
 }
 
 func (e *Engine) rawSessionID(storedID string) string {
@@ -161,40 +44,47 @@ func (e *Engine) lookupOriginSession(rawSessionID string, filePath *string) (db.
 	if e.originMetadata == nil {
 		return db.RemoteOriginSessionIdentity{}, false
 	}
-	if orig, ok := e.originMetadata.SessionIdentity(rawSessionID); ok {
+	if orig, ok := e.originMetadata.SessionIdentity(rawSessionID); ok && orig.HasIdentity() {
 		return orig, true
 	}
 	if fp := e.remoteFilePath(filePath); fp != "" {
-		if orig, ok := e.originMetadata.SessionIdentityByFilePath(fp); ok {
+		if orig, ok := e.originMetadata.SessionIdentityByFilePath(fp); ok && orig.HasIdentity() {
 			return orig, true
 		}
 	}
 	return db.RemoteOriginSessionIdentity{}, false
 }
 
-func (e *Engine) originProjectAndCwd(
+// originSessionProject returns the originating repository project label for a
+// remote session, preferring the current sync's fetched snapshot and falling
+// back to an already-stored resolved snapshot in the collector archive so
+// incremental transcript updates do not regress a worktree session back to its
+// directory basename.
+func (e *Engine) originSessionProject(
+	ctx context.Context,
 	rawSessionID string,
+	storedSessionID string,
 	filePath *string,
-	cwd string,
-) (project string, originCwd string, authoritative bool) {
-	if e.originMetadata == nil {
-		return "", "", false
-	}
+) (string, bool) {
 	if orig, ok := e.lookupOriginSession(rawSessionID, filePath); ok {
-		return strings.TrimSpace(orig.Project), strings.TrimSpace(orig.Cwd), true
-	}
-	lookupCwd := strings.TrimSpace(cwd)
-	if lookupCwd != "" {
-		if pathID, ok := e.originMetadata.PathIdentity(lookupCwd); ok {
-			return strings.TrimSpace(pathID.Project), "", false
+		if proj := strings.TrimSpace(orig.Project); proj != "" {
+			return proj, true
 		}
 	}
-	return "", "", false
+	if e.idPrefix == "" || e.db == nil {
+		return "", false
+	}
+	proj, ok, err := e.db.GetRemoteSessionOriginSnapshotProject(ctx, storedSessionID)
+	if err != nil {
+		log.Printf("origin snapshot project lookup %s: %v", storedSessionID, err)
+		return "", false
+	}
+	return proj, ok
 }
 
-func (e *Engine) snapshotProjectForWrite(pw pendingWrite, s db.Session) string {
-	if e.originMetadata != nil && !pw.sourceIdentityUnverified {
-		if proj, _, _ := e.originProjectAndCwd(pw.sess.ID, s.FilePath, s.Cwd); proj != "" {
+func (e *Engine) snapshotProjectForWrite(ctx context.Context, pw pendingWrite, s db.Session) string {
+	if !pw.sourceIdentityUnverified && e.idPrefix != "" {
+		if proj, ok := e.originSessionProject(ctx, pw.sess.ID, s.ID, s.FilePath); ok {
 			return proj
 		}
 	}
@@ -203,38 +93,23 @@ func (e *Engine) snapshotProjectForWrite(pw pendingWrite, s db.Session) string {
 
 func (e *Engine) originProjectIdentityObservation(
 	s db.Session,
-	project string,
-	machine string,
-	rootPath string,
+	parserRecordedRemote string,
 ) (export.ProjectIdentityObservation, bool) {
 	if e.originMetadata == nil {
 		return export.ProjectIdentityObservation{}, false
 	}
-	rawID := e.rawSessionID(s.ID)
-	if orig, ok := e.lookupOriginSession(rawID, s.FilePath); ok {
-		return observationFromOriginSession(s, project, machine, rootPath, orig), true
+	project := strings.TrimSpace(s.Project)
+	machine := strings.TrimSpace(s.Machine)
+	if project == "" || machine == "" {
+		return export.ProjectIdentityObservation{}, false
 	}
-	if rootPath != "" {
-		if pathID, ok := e.originMetadata.PathIdentity(rootPath); ok {
-			return observationFromOriginPath(s, project, machine, rootPath, pathID), true
-		}
+	orig, ok := e.lookupOriginSession(e.rawSessionID(s.ID), s.FilePath)
+	if !ok {
+		return export.ProjectIdentityObservation{}, false
 	}
-	return export.ProjectIdentityObservation{}, false
-}
-
-func observationFromOriginSession(
-	s db.Session,
-	project string,
-	machine string,
-	fallbackRoot string,
-	orig db.RemoteOriginSessionIdentity,
-) export.ProjectIdentityObservation {
 	root := strings.TrimSpace(orig.RootPath)
 	if root == "" {
-		root = strings.TrimSpace(orig.Cwd)
-	}
-	if root == "" {
-		root = fallbackRoot
+		root = strings.TrimSpace(s.Cwd)
 	}
 	observedAt := time.Now().UTC()
 	if orig.ObservedAt != "" {
@@ -258,46 +133,21 @@ func observationFromOriginSession(
 		RemoteResolution:     orig.RemoteResolution,
 		RemoteCandidateCount: orig.RemoteCandidateCount,
 		ObservedAt:           observedAt,
-		OriginIdentity:       orig.OriginIdentity,
 	}
-	if branch := strings.TrimSpace(s.GitBranch); branch != "" && obs.GitBranch == "" {
-		obs.GitBranch = branch
-		obs.CheckoutState = export.CheckoutBranch
+	if obs.GitBranch == "" {
+		obs.GitBranch = strings.TrimSpace(s.GitBranch)
 	}
-	return obs
-}
-
-func observationFromOriginPath(
-	s db.Session,
-	project string,
-	machine string,
-	fallbackRoot string,
-	pathID db.RemoteOriginPathIdentity,
-) export.ProjectIdentityObservation {
-	root := strings.TrimSpace(pathID.RootPath)
-	if root == "" {
-		root = fallbackRoot
+	if obs.CheckoutState == "" || obs.CheckoutState == export.CheckoutUnknown {
+		if obs.GitBranch != "" {
+			obs.CheckoutState = export.CheckoutBranch
+		}
 	}
-	obs := export.ProjectIdentityObservation{
-		SessionID:            s.ID,
-		Project:              project,
-		Machine:              machine,
-		RootPath:             root,
-		GitRemote:            export.SanitizeGitRemoteForStorage(pathID.GitRemote),
-		GitRemoteName:        strings.TrimSpace(pathID.GitRemoteName),
-		RepositoryPath:       strings.TrimSpace(pathID.RepositoryPath),
-		WorktreeName:         strings.TrimSpace(pathID.WorktreeName),
-		WorktreeRootPath:     strings.TrimSpace(pathID.WorktreeRootPath),
-		WorktreeRelationship: pathID.WorktreeRelationship,
-		CheckoutState:        pathID.CheckoutState,
-		GitBranch:            strings.TrimSpace(pathID.GitBranch),
-		RemoteResolution:     pathID.RemoteResolution,
-		RemoteCandidateCount: pathID.RemoteCandidateCount,
-		ObservedAt:           time.Now().UTC(),
+	recordedRemote := export.SanitizeGitRemoteForStorage(parserRecordedRemote)
+	if recordedRemote == "" {
+		recordedRemote = export.SanitizeGitRemoteForStorage(orig.RecordedGitRemote)
 	}
-	if branch := strings.TrimSpace(s.GitBranch); branch != "" {
-		obs.GitBranch = branch
-		obs.CheckoutState = export.CheckoutBranch
+	if recordedRemote != "" && obs.GitRemote == "" {
+		obs = export.WithRecordedGitRemote(obs, recordedRemote)
 	}
-	return obs
+	return obs, true
 }

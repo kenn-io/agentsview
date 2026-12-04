@@ -309,10 +309,8 @@ type EngineConfig struct {
 	// touching working directories recorded in imported transcripts. Bounded
 	// capture uses lexical metadata instead.
 	DisableFilesystemProjectDiscovery bool
-	// OriginMetadata, when non-nil, supplies originating-machine repository,
-	// worktree, and tool-call touch identity captured on a remote host so
-	// remote imports preserve them while DisableFilesystemProjectDiscovery
-	// remains enabled.
+	// OriginMetadata supplies originating-machine session identity snapshots
+	// captured on a remote source host.
 	OriginMetadata OriginMetadataProvider
 	// StableSourceSnapshots reports that configured source files are immutable
 	// for this engine. Bounded capture sets it after copying quiescent sources.
@@ -12017,15 +12015,9 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	applySourceCwdResolution(
 		&s, pw.sourceCwdResolution, pw.sourceCwdStored, pw.sourceCwdStoredOK,
 	)
-	if !pw.sourceIdentityUnverified && e.originMetadata != nil {
-		origProject, origCwd, authoritative := e.originProjectAndCwd(pw.sess.ID, s.FilePath, s.Cwd)
-		if authoritative {
-			s.Cwd = origCwd
-		} else if s.Cwd == "" && origCwd != "" {
-			s.Cwd = origCwd
-		}
-		if origProject != "" {
-			s.Project = origProject
+	if !pw.sourceIdentityUnverified && e.idPrefix != "" {
+		if origProj, ok := e.originSessionProject(ctx, pw.sess.ID, s.ID, s.FilePath); ok {
+			s.Project = origProj
 		}
 	}
 	if !pw.sourceIdentityUnverified &&
@@ -12657,7 +12649,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			}
 			scanNanos = int64(time.Since(tScan))
 		}
-		snapshotProject := e.snapshotProjectForWrite(pw, s)
+		snapshotProject := e.snapshotProjectForWrite(ctx, pw, s)
 		var checkpoint *db.ParserCheckpoint
 		var checkpointBlobs *db.ParserCheckpointBlobs
 		if isCodexFormatAgent(pw.sess.Agent) && pw.sess.CodexFork == nil {
@@ -12907,7 +12899,7 @@ func (e *Engine) upsertSessionPendingContentForWrite(ctx context.Context,
 		return e.db.UpsertSessionPendingContent(ctx, s)
 	}
 	return e.db.UpsertSessionPendingContentWithProjectIdentity(ctx,
-		s, obs, e.snapshotProjectForWrite(pw, s),
+		s, obs, e.snapshotProjectForWrite(ctx, pw, s),
 	)
 }
 

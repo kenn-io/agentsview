@@ -134,11 +134,7 @@ func (s *Server) remoteSyncOriginMetadataHTTP(w http.ResponseWriter, r *http.Req
 		return
 	}
 	metadata, err := remotesync.ServeOriginMetadata(r.Context(), s.ingestionConfig(), localDB, req)
-	switch {
-	case errors.Is(err, remotesync.ErrOriginMetadataTooManyPaths):
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	case err != nil:
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

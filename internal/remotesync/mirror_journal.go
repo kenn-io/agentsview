@@ -82,10 +82,6 @@ func mirrorAntigravityTitlesPath(mirrorRoot string) string {
 	return filepath.Clean(mirrorRoot) + ".antigravity-titles.json"
 }
 
-func mirrorOriginMetadataPath(mirrorRoot string) string {
-	return filepath.Clean(mirrorRoot) + ".origin-metadata.json"
-}
-
 func mirrorRelativeRemoteChangePath(
 	mirrorRoot, remotePath string,
 ) (string, error) {

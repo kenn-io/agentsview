@@ -5,7 +5,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"os"
-	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -85,24 +84,14 @@ func (o repositoryTouchObserver) observe(session db.Session, msgs []db.Message) 
 	}
 	for i := range msgs {
 		for j := range msgs[i].ToolCalls {
-			o.observeCall(session, msgs[i].Ordinal, &msgs[i].ToolCalls[j])
+			o.observeCall(session, &msgs[i].ToolCalls[j])
 		}
 	}
 }
 
-func (o repositoryTouchObserver) observeCall(session db.Session, ordinal int, call *db.ToolCall) {
+func (o repositoryTouchObserver) observeCall(session db.Session, call *db.ToolCall) {
 	saved := call.RepositoryTouches
 	call.RepositoryTouches = nil
-	if o.e.originMetadata != nil {
-		rawID := o.e.rawSessionID(session.ID)
-		if refs, ok := o.e.originMetadata.ToolCallTouches(rawID, ordinal, call.CallIndex, call.ToolUseID); ok && len(refs) > 0 {
-			if o.e.db.ArchiveContent().UsageOnly() {
-				o.prepareUsageTouch(call, session.ID)
-			}
-			call.RepositoryTouches = db.MergeRemoteRepositoryTouchEvidence(saved, refs)
-			return
-		}
-	}
 	locations := repositoryTouchLocations(session.Cwd, *call)
 	if len(locations) > 0 && o.e.db.ArchiveContent().UsageOnly() {
 		o.prepareUsageTouch(call, session.ID)
@@ -122,30 +111,9 @@ func (o repositoryTouchObserver) observeCall(session db.Session, ordinal int, ca
 		observed = append(observed, ref)
 	}
 	call.RepositoryTouches = observed
-	if o.e.originMetadata != nil {
-		call.RepositoryTouches = db.MergeRemoteRepositoryTouchEvidence(saved, observed)
-	} else if len(saved) > 0 {
+	if len(saved) > 0 {
 		call.RepositoryTouches = db.MergeRepositoryTouchEvidence(saved, call.RepositoryTouches)
 	}
-}
-
-func (o repositoryTouchObserver) originReference(session db.Session, path string) (export.ProjectReference, bool) {
-	pathID, ok := o.e.originMetadata.PathIdentity(path)
-	if !ok || !pathID.IsGitRepo {
-		return export.ProjectReference{}, false
-	}
-	project := strings.TrimSpace(pathID.Project)
-	if project == "" {
-		project = parser.ExtractProjectFromCwdWithBranchContext(
-			parser.WithoutFilesystemProjectDiscovery(context.Background()),
-			pathID.RootPath, pathID.GitBranch,
-		)
-	}
-	if mapped, ok := o.resolve(session.Machine, pathID.RootPath, project); ok {
-		project = mapped
-	}
-	obs := observationFromOriginPath(session, project, session.Machine, pathID.RootPath, pathID)
-	return repositoryTouchReferenceWithRoot(obs, o.scope)
 }
 
 func (o repositoryTouchObserver) prepareUsageTouch(call *db.ToolCall, sessionID string) {
@@ -153,13 +121,6 @@ func (o repositoryTouchObserver) prepareUsageTouch(call *db.ToolCall, sessionID 
 	if o.e.archiveRebuildIndex != nil {
 		db.KeepUsageRebuildTouch(call)
 	}
-}
-
-// RepositoryTouchLocations lists a call's explicit working directory before
-// its file target, resolving a relative target against that directory. Free
-// text such as a shell command is never inspected.
-func RepositoryTouchLocations(sessionCwd string, call db.ToolCall) []string {
-	return repositoryTouchLocations(sessionCwd, call)
 }
 
 // repositoryTouchLocations lists a call's explicit working directory before
@@ -190,95 +151,18 @@ func repositoryTouchLocations(sessionCwd string, call db.ToolCall) []string {
 	return locations
 }
 
-func joinTouchPath(base, target string) string {
-	if isWindowsTouchPath(target) {
-		return cleanWindowsTouchPath(target)
+func joinTouchPath(base, path string) string {
+	if !filepath.IsAbs(path) && (runtime.GOOS == "windows" || !isWindowsTouchPath(path)) {
+		path = filepath.Join(base, path)
 	}
-	if isWindowsTouchPath(base) {
-		return joinWindowsTouchPath(base, target)
-	}
-	if strings.HasPrefix(target, "/") {
-		return path.Clean(target)
-	}
-	if strings.HasPrefix(base, "/") {
-		if target == "" {
-			return path.Clean(base)
-		}
-		return path.Clean(base + "/" + strings.ReplaceAll(target, `\`, "/"))
-	}
-	if !filepath.IsAbs(target) && base != "" {
-		target = filepath.Join(base, target)
-	}
-	return filepath.Clean(target)
+	return filepath.Clean(path)
 }
 
-func isWindowsTouchPath(p string) bool {
-	if len(p) >= 3 && isASCIIAlpha(p[0]) && p[1] == ':' && (p[2] == '\\' || p[2] == '/') {
-		return true
-	}
-	return strings.HasPrefix(p, `\\`)
-}
-
-func isASCIIAlpha(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
-}
-
-func splitWindowsTouchPrefix(p string) (prefix, rest string) {
-	if len(p) >= 3 && isASCIIAlpha(p[0]) && p[1] == ':' && (p[2] == '\\' || p[2] == '/') {
-		return p[:2], strings.ReplaceAll(p[2:], `\`, "/")
-	}
-	if strings.HasPrefix(p, `\\`) {
-		slashed := strings.ReplaceAll(p[2:], `\`, "/")
-		parts := strings.SplitN(slashed, "/", 3)
-		if len(parts) >= 2 && parts[0] != "" && parts[1] != "" {
-			prefix = `\\` + parts[0] + `\` + parts[1]
-			if len(parts) == 3 {
-				return prefix, "/" + parts[2]
-			}
-			return prefix, "/"
-		}
-	}
-	return "", strings.ReplaceAll(p, `\`, "/")
-}
-
-func cleanWindowsTouchPath(p string) string {
-	prefix, rest := splitWindowsTouchPrefix(p)
-	if prefix == "" {
-		return filepath.Clean(p)
-	}
-	cleaned := path.Clean(rest)
-	if !strings.HasPrefix(cleaned, "/") {
-		cleaned = "/" + cleaned
-	}
-	return prefix + strings.ReplaceAll(cleaned, "/", `\`)
-}
-
-func joinWindowsTouchPath(base, target string) string {
-	prefix, baseRest := splitWindowsTouchPrefix(base)
-	if prefix == "" {
-		return filepath.Clean(filepath.Join(base, target))
-	}
-	targetSlash := strings.ReplaceAll(target, `\`, "/")
-	var combined string
-	switch {
-	case targetSlash == "":
-		combined = baseRest
-	case strings.HasPrefix(targetSlash, "/"):
-		combined = targetSlash
-	default:
-		combined = baseRest + "/" + targetSlash
-	}
-	cleaned := path.Clean(combined)
-	if !strings.HasPrefix(cleaned, "/") {
-		cleaned = "/" + cleaned
-	}
-	return prefix + strings.ReplaceAll(cleaned, "/", `\`)
+func isWindowsTouchPath(path string) bool {
+	return len(path) >= 3 && path[1] == ':' && (path[2] == '\\' || path[2] == '/')
 }
 
 func (o repositoryTouchObserver) reference(session db.Session, path string) (export.ProjectReference, bool) {
-	if o.e.originMetadata != nil {
-		return o.originReference(session, path)
-	}
 	if runtime.GOOS != "windows" && isWindowsTouchPath(path) {
 		return export.ProjectReference{}, false
 	}

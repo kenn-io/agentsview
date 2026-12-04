@@ -16,6 +16,6 @@ export interface RemotesyncArchiveRequest {
   files?: RemotesyncArchiveRequestFiles;
   forbidden_roots?: string[];
   installation_id?: string;
-  origin_metadata?: boolean;
+  origin_metadata_supported?: boolean;
   provider_extra_files?: RemotesyncArchiveRequestProviderExtraFiles;
 }
