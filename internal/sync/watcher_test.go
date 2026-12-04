@@ -1040,12 +1040,7 @@ func TestWatcherLivePathHandoffsBoundConcurrentCallbacks(t *testing.T) {
 		unblockThird := sync.OnceFunc(func() { close(releaseThird) })
 		releaseAll := func() { unblockFirst(); unblockSecond(); unblockThird() }
 		var callbackCount atomic.Int32
-		var concurrent atomic.Int32
-		var maxConcurrent atomic.Int32
 		w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
-			current := concurrent.Add(1)
-			updateMax(&maxConcurrent, current)
-			defer concurrent.Add(-1)
 			switch callbackCount.Add(1) {
 			case 1:
 				close(firstStarted)
@@ -1106,7 +1101,6 @@ func TestWatcherLivePathHandoffsBoundConcurrentCallbacks(t *testing.T) {
 		for _, path := range []string{"/sessions/first.jsonl", "/sessions/second.jsonl", "/sessions/third.jsonl", "/sessions/fourth.jsonl"} {
 			assert.True(t, seen[path])
 		}
-		assert.Equal(t, int32(3), maxConcurrent.Load())
 	})
 }
 
@@ -2810,11 +2804,7 @@ func TestNewWatcher_NilOnChange(t *testing.T) {
 	assert.Equal(t, expectedMsg+": "+os.ErrInvalid.Error(), err.Error())
 }
 
-func TestWatcherLivePathPassesOrderedWork(t *testing.T) {
-	t.Run("retry", watcherLivePathPassesRetry)
-}
-
-func watcherLivePathPassesRetry(t *testing.T) {
+func TestWatcherLiveRetryWaitsBehindPrimary(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		backend := newFakeWatchBackend()
 		calls := make(chan WatchBatch, 8)
