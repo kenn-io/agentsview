@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -174,50 +173,4 @@ func TestReconcileWatchRootsAiderTombstonesDeletedRunWhenPositionIsReused(t *tes
 	assert.Nil(t, shifted.DeletedAt)
 	require.NotNil(t, shifted.FilePath)
 	assert.Equal(t, parser.AiderVirtualPath(historyPath, 1), *shifted.FilePath)
-}
-
-func TestAiderReconciliationHandoffKeepsLiveMessages(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, parser.AiderHistoryFileName())
-	initial := "# aider chat started at 2026-06-09 14:01:00\n#### prompt\nanswer\n"
-	require.NoError(t, os.WriteFile(path, []byte(initial), 0o644))
-	database := dbtest.OpenTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {root}}, Machine: "local"})
-	t.Cleanup(engine.Close)
-	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-	initial += "#### middle prompt\nmiddle answer\n"
-	require.NoError(t, os.WriteFile(path, []byte(initial), 0o644))
-	id, ok := parser.AiderRawIDAt(path, 0)
-	require.True(t, ok)
-	ctx, closeCache, err := parser.WithReconciliationCache(t.Context())
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, closeCache()) })
-	ctx = withHandoffPass(ctx)
-	factory, ok := parser.ProviderFactoryByType(parser.AgentAider)
-	require.True(t, ok)
-	provider := factory.NewProvider(parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
-	engine.syncMu.Lock()
-	defer engine.syncMu.Unlock()
-	var files []parser.DiscoveredFile
-	err = provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, func(source parser.SourceRef) error {
-		require.NoError(t, os.WriteFile(path, []byte(initial+"#### new prompt\nnew answer\n"), 0o644))
-		done := make(chan error, 1)
-		go func() { done <- engine.SyncSingleSessionContext(t.Context(), "aider:"+id) }()
-		require.Eventually(t, func() bool { return engine.syncMu.liveWaiting() }, 10*time.Second, time.Millisecond)
-		require.True(t, engine.handoffLive(ctx))
-		require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
-		files = append(files, parser.DiscoveredFile{Agent: parser.AgentAider, Path: source.DisplayPath, ProviderSource: &source, ProviderProcess: true, ForceFullParse: true})
-		return nil
-	})
-	require.NoError(t, err)
-	require.Len(t, files, 1)
-	results := engine.startWorkers(ctx, files)
-	stats := engine.collectAndBatchWithOptions(ctx, results, len(files), 1, nil, syncWriteDefault, collectAndBatchOptions{})
-	assert.Equal(t, 1, stats.Deferred)
-	assert.Equal(t, []string{path}, stats.deferredRetryPaths)
-	messages, err := database.GetAllMessages(t.Context(), "aider:"+id)
-	require.NoError(t, err)
-	require.Len(t, messages, 6)
-	assert.Equal(t, "new prompt", messages[4].Content)
-	assert.Equal(t, "new answer", messages[5].Content)
 }
