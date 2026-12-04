@@ -32,12 +32,9 @@ const (
 
 var errUsageCacheSourceChanged = errors.New("usage cache source archive changed")
 
-const (
-	usageCoverageDefaultInterval = 15 * time.Second
-	usageCoverageTimeout         = 30 * time.Second
-)
+const usageCoverageTimeout = 30 * time.Second
 
-var usageCoverageInterval = usageCoverageDefaultInterval
+var usageCoverageInterval = 15 * time.Second
 
 type usageFillResult struct {
 	InstallRevision int64

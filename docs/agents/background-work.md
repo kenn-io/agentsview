@@ -117,9 +117,10 @@ Codex data-loss bug or a merge blocker.
   request. Cursor rollups stay with the request.
 - When background backfill is enabled, the daemon checks the usage change
   journal every 15 seconds and advances coverage for retained timezones. Each
-  check has 30 seconds to finish. An untrusted timezone uses the existing
-  coalesced startup backfill. Coverage runs independently of notification
-  batches, so a slow check cannot delay later session fills.
+  check has 30 seconds to finish. It covers changes already saved to the
+  archive and does not wake paused collection. An untrusted timezone uses the
+  existing coalesced startup backfill. Coverage runs independently of
+  notification batches, so a slow check cannot delay later session fills.
 - Session notifications that exceed the channel capacity retain their IDs in a
   deduplicated overflow map capped at 1,024 IDs, including dedup peers.
   Pending batches hold at most 2,048 IDs; backfill or requests cover dropped
