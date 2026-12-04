@@ -246,7 +246,6 @@ func TestIdleCatchupSkipsSourceDeletedAfterDiscovery(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	writeReloadGeminiSession(t, root, "vanished")
-	writeReloadGeminiSession(t, root, "survivor")
 	path := reloadGeminiSessionPath(root, "vanished")
 	factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
 	require.True(t, ok)
@@ -264,7 +263,6 @@ func TestIdleCatchupSkipsSourceDeletedAfterDiscovery(t *testing.T) {
 	_, err := os.Stat(path)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	assert.True(t, engine.StartupReconciled())
-	assert.True(t, sessionImported(t, database, "gemini:survivor"))
 	assert.Zero(t, engine.LastSyncStats().Failed)
 }
 

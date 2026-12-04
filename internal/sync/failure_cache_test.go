@@ -1102,6 +1102,9 @@ func TestStartupRebuildRetry(t *testing.T) {
 			t.Cleanup(engine.Close)
 			stats := engine.ResyncAll(WithStartupReconciliation(t.Context()), nil)
 			assert.Equal(t, int32(2), passes.Load())
+			if scenario == "changed healthy source" {
+				assert.Equal(t, 2, stats.Synced, "the changed source is parsed in both passes")
+			}
 			if scenario == "recovered failure" {
 				assert.False(t, stats.Aborted, "%+v", stats)
 				assert.Equal(t, 1, stats.Failed)
