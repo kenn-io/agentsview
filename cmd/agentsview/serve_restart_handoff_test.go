@@ -447,12 +447,21 @@ func TestForegroundServeTakesOverZeroIdleTimeoutDaemon(t *testing.T) {
 	require.NotNil(t, old.IdleTimeout)
 	require.Zero(t, *old.IdleTimeout)
 	waitForBackgroundLaunchLock(t, dataDir)
-	process, _ := startRestartFixture(t, dataDir, "foreground")
+	process, done := startRestartFixture(t, dataDir, "foreground")
 	var current *DaemonRuntime
+	var processErr error
+	var processExited bool
 	require.Eventually(t, func() bool {
+		select {
+		case processErr = <-done:
+			processExited = true
+			return true
+		default:
+		}
 		current = FindDaemonRuntime(t.Context(), dataDir)
 		return current != nil && current.Record.PID == process.Pid
 	}, 30*time.Second, 100*time.Millisecond)
+	require.False(t, processExited, "foreground exited before publishing its runtime: %v", processErr)
 	assert.False(t, daemon.RuntimeProcessAlive(old.Record))
 	assert.NotEmpty(t, restartTestInstance(t, fmt.Sprintf("http://127.0.0.1:%d", current.Port), ""))
 }
