@@ -1068,6 +1068,49 @@ func (p rebuildVanishingProvider) Fingerprint(ctx context.Context, source parser
 
 func TestStartupRebuildRetry(t *testing.T) {
 	t.Parallel()
+	for _, recoverSource := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cached parse failures/recovered=%t", recoverSource), func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			dir := filepath.Join(root, "tmp", "project", "chats")
+			require.NoError(t, os.MkdirAll(dir, 0o755))
+			write := func(id, content string) string {
+				path := filepath.Join(dir, "session-"+id+".json")
+				require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+				return path
+			}
+			valid := `{"sessionId":"healthy","projectHash":"project","startTime":"2026-01-01T00:00:00Z","lastUpdated":"2026-01-01T00:01:00Z","messages":[{"id":"m1","timestamp":"2026-01-01T00:00:00Z","type":"user","content":"hello"}]}`
+			vanished := write("vanished", valid)
+			write("healthy", valid)
+			badA := write("bad-a", "{")
+			write("bad-b", "{")
+			factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
+			require.True(t, ok)
+			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{vanishingGeminiFactory{ProviderFactory: factory, path: vanished}}}
+			database := openTestDB(t)
+			engine := NewEngine(t.Context(), database, cfg)
+			t.Cleanup(engine.Close)
+			passes := 0
+			stats := engine.ResyncAll(WithStartupReconciliation(t.Context()), func(p Progress) {
+				if p.Phase == PhaseSyncing && p.SessionsTotal > 0 && p.SessionsDone == 0 {
+					passes++
+					if passes == 2 && recoverSource {
+						require.NoError(t, os.WriteFile(badA, []byte(valid), 0o600))
+					}
+				}
+			})
+			assert.Equal(t, 2, passes)
+			if recoverSource {
+				assert.False(t, stats.Aborted, "%+v", stats)
+				assert.Equal(t, 1, stats.Failed)
+				assert.True(t, stats.ArchiveRebuilt)
+			} else {
+				assert.True(t, stats.Aborted, "%+v", stats)
+				assert.Equal(t, 2, stats.Failed)
+				assert.False(t, stats.ArchiveRebuilt)
+			}
+		})
+	}
 	for _, name := range []string{"successful file count", "filtered sources", "second vanish", "vibe promotion", "failure during first pass", "returned source", "parser excluded"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
