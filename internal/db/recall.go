@@ -880,13 +880,15 @@ func (db *DB) listRecallEntryLikeCandidates(
 ) ([]RecallEntry, error) {
 	where, args := buildRecallEntryWhere(q, false)
 	textWhere, textArgs := buildRecallEntryTextWhere(terms)
+	scoreExpr, scoreArgs := buildRecallTokenScoreExpr(terms, "coalesce(title, '') || ' ' || coalesce(body, '') || ' ' || coalesce(trigger, '')", false)
 	limit := RecallLimit(q.Limit)
 	query := "SELECT " + recallBaseCols +
 		" FROM recall_entries WHERE " + where +
 		" AND (" + textWhere + ")" +
-		" ORDER BY " + recallStableSQLTieOrder("") +
+		" ORDER BY " + scoreExpr + " DESC, " + recallStableSQLTieOrder("") +
 		", updated_at DESC, id ASC LIMIT ?"
 	args = append(args, textArgs...)
+	args = append(args, scoreArgs...)
 	args = append(args, limit)
 
 	rows, err := db.getReader().QueryContext(ctx, query, args...)
@@ -1626,15 +1628,7 @@ func buildRecallEntryWhere(q RecallQuery, includeText bool) (string, []any) {
 }
 
 func buildRecallEntryTextWhere(terms []string) (string, []any) {
-	preds := make([]string, 0, len(terms))
-	var args []any
-	for _, term := range terms {
-		preds = append(preds, `agentsview_recall_has_token(
-			coalesce(title, '') || ' ' || coalesce(body, '') || ' ' || coalesce(trigger, ''), ?
-		)`)
-		args = append(args, term)
-	}
-	return strings.Join(preds, " OR "), args
+	return buildRecallTextWhere(terms, "coalesce(title, '') || ' ' || coalesce(body, '') || ' ' || coalesce(trigger, '')")
 }
 
 func buildRecallMetadataWhere(terms []string) (string, []any) {
@@ -1669,22 +1663,36 @@ func mergeRecallEntryCandidateSets(sets ...[]RecallEntry) []RecallEntry {
 }
 
 func buildRecallEvidenceTextWhere(terms []string) (string, []any) {
+	return buildRecallTextWhere(terms, "recall_evidence.snippet")
+}
+
+func buildRecallTextWhere(terms []string, text string) (string, []any) {
 	preds := make([]string, 0, len(terms))
 	var args []any
 	for _, term := range terms {
-		preds = append(preds, "agentsview_recall_has_token(recall_evidence.snippet, ?)")
-		args = append(args, term)
+		// Non-ASCII text can lowercase to an ASCII token; SQLite LIKE cannot
+		// perform that fold. NUL also terminates LIKE and GLOB early. A term
+		// prefix keeps the LIKE pattern within SQLite's length limit.
+		preds = append(preds, "CASE WHEN "+text+" LIKE ? ESCAPE '\\' OR "+text+" GLOB ('*[^' || char(1) || '-' || char(127) || ']*') OR instr("+text+", char(0)) > 0 THEN agentsview_recall_has_token("+text+", ?) ELSE 0 END")
+		args = append(args, "%"+escapeLike(term[:min(len(term), 128)])+"%", term)
 	}
 	return strings.Join(preds, " OR "), args
 }
 
 func buildRecallEvidenceMatchScoreExpr(terms []string) (string, []any) {
+	return buildRecallTokenScoreExpr(terms, "recall_evidence.snippet", true)
+}
+
+func buildRecallTokenScoreExpr(terms []string, text string, aggregate bool) (string, []any) {
 	parts := make([]string, 0, len(terms))
 	var args []any
 	for _, term := range terms {
-		like := "%" + escapeLike(term) + "%"
-		parts = append(parts, "MAX(CASE WHEN recall_evidence.snippet LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END)")
-		args = append(args, like)
+		part := "agentsview_recall_has_token(" + text + ", ?)"
+		if aggregate {
+			part = "MAX(" + part + ")"
+		}
+		parts = append(parts, part)
+		args = append(args, term)
 	}
 	return strings.Join(parts, " + "), args
 }
