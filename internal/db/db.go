@@ -749,9 +749,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // Re-parse Antigravity sources in place; source and session identities are
 // unchanged.)
 // (204: restore Codex usage-only row classifications.)
+// (205: protect escaped conversation usage keys from older writers.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = codexUsageClassificationDataVersion
+	dataVersion                         = 205
 )
 
 const archiveOnlyVersionBase = 1 << 20

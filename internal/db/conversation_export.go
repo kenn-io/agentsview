@@ -565,6 +565,11 @@ func reconcileConversationMessagesTx(tx transactionQueries, sessionID string, ms
 // of only the rows at or after fromOrdinal; rows below it are kept as
 // stored. The whole-session reconciler is the same call with no lower bound.
 func reconcileConversationRangeTx(tx transactionQueries, sessionID string, msgs []Message, replace, usageOnly bool, fromOrdinal int) error {
+	if replace {
+		if err := fillPendingConversationUsageKeysTx(tx, sessionID, fromOrdinal); err != nil {
+			return err
+		}
+	}
 	if replace && usageOnly {
 		// Usage storage omits messages and text, so its projection cannot prove
 		// deletion or changed identity. Preserve existing IDs as policy gaps;
