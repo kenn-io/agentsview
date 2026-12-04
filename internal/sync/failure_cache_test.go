@@ -1068,8 +1068,8 @@ func (p rebuildVanishingProvider) Fingerprint(ctx context.Context, source parser
 
 func TestStartupRebuildRetry(t *testing.T) {
 	t.Parallel()
-	for _, recoverSource := range []bool{false, true} {
-		t.Run(fmt.Sprintf("cached parse failures/recovered=%t", recoverSource), func(t *testing.T) {
+	for _, scenario := range []string{"persistent failures", "recovered failure", "changed healthy source"} {
+		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			dir := filepath.Join(root, "tmp", "project", "chats")
@@ -1081,7 +1081,7 @@ func TestStartupRebuildRetry(t *testing.T) {
 			}
 			valid := `{"sessionId":"healthy","projectHash":"project","startTime":"2026-01-01T00:00:00Z","lastUpdated":"2026-01-01T00:01:00Z","messages":[{"id":"m1","timestamp":"2026-01-01T00:00:00Z","type":"user","content":"hello"}]}`
 			vanished := write("vanished", valid)
-			write("healthy", valid)
+			healthy := write("healthy", valid)
 			badA := write("bad-a", "{")
 			write("bad-b", "{")
 			factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
@@ -1094,13 +1094,16 @@ func TestStartupRebuildRetry(t *testing.T) {
 			stats := engine.ResyncAll(WithStartupReconciliation(t.Context()), func(p Progress) {
 				if p.Phase == PhaseSyncing && p.SessionsTotal > 0 && p.SessionsDone == 0 {
 					passes++
-					if passes == 2 && recoverSource {
+					if passes == 2 && scenario == "recovered failure" {
 						require.NoError(t, os.WriteFile(badA, []byte(valid), 0o600))
+					}
+					if passes == 2 && scenario == "changed healthy source" {
+						require.NoError(t, os.WriteFile(healthy, []byte(valid+" "), 0o600))
 					}
 				}
 			})
 			assert.Equal(t, 2, passes)
-			if recoverSource {
+			if scenario == "recovered failure" {
 				assert.False(t, stats.Aborted, "%+v", stats)
 				assert.Equal(t, 1, stats.Failed)
 				assert.True(t, stats.ArchiveRebuilt)
@@ -1247,27 +1250,60 @@ func TestStartupRebuildRetry(t *testing.T) {
 
 type vanishingGeminiFactory struct {
 	parser.ProviderFactory
-	path string
+	path, offlineDir string
 }
 
 func (f vanishingGeminiFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
 	provider := f.ProviderFactory.NewProvider(cfg)
-	return vanishingGeminiProvider{Provider: provider, StreamingDiscoverer: provider.(parser.StreamingDiscoverer), path: f.path}
+	return vanishingGeminiProvider{Provider: provider, StreamingDiscoverer: provider.(parser.StreamingDiscoverer), path: f.path, offlineDir: f.offlineDir}
 }
 
 type vanishingGeminiProvider struct {
 	parser.Provider
 	parser.StreamingDiscoverer
-	path string
+	path, offlineDir string
 }
 
 func (p vanishingGeminiProvider) Fingerprint(ctx context.Context, source parser.SourceRef) (parser.SourceFingerprint, error) {
 	if source.DisplayPath == p.path {
-		if err := os.Remove(p.path); err != nil {
+		var err error
+		if p.offlineDir != "" {
+			err = os.Rename(p.offlineDir, p.offlineDir+"-away")
+		} else {
+			err = os.Remove(p.path)
+		}
+		if err != nil {
 			return parser.SourceFingerprint{}, err
 		}
 	}
 	return p.Provider.Fingerprint(ctx, source)
+}
+
+func TestStartupVanishedSourcePreservesFolderLostAfterDiscovery(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "tmp", "project", "chats", "session-offline.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(`{"sessionId":"offline","projectHash":"project","startTime":"2026-01-01T00:00:00Z","lastUpdated":"2026-01-01T00:01:00Z","messages":[{"id":"m1","timestamp":"2026-01-01T00:00:00Z","type":"user","content":"hello"}]}`), 0o644))
+	factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
+	require.True(t, ok)
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
+	database := openTestDB(t)
+	initial := NewEngine(t.Context(), database, cfg)
+	initialStats := initial.SyncAll(t.Context(), nil)
+	require.True(t, initialStats.ProcessingComplete())
+	initial.Close()
+	require.NoError(t, os.Chtimes(path, time.Unix(300, 0), time.Unix(300, 0)))
+	cfg.ProviderFactories[0] = vanishingGeminiFactory{ProviderFactory: factory, path: path, offlineDir: filepath.Join(root, "tmp")}
+	engine := NewEngine(t.Context(), database, cfg)
+	t.Cleanup(engine.Close)
+	engine.SyncAll(WithStartupReconciliation(t.Context()), nil)
+	_, err := os.Stat(path)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	session, err := database.GetSessionFull(t.Context(), "gemini:offline")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Nil(t, session.SourceMissingAt)
 }
 
 func TestStartupSyncVanishedSourcePreservesUnavailableGeminiSubtree(t *testing.T) {

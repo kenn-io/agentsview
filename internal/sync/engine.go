@@ -6974,15 +6974,8 @@ func (e *Engine) syncAllLocked(
 			group.after = snapshot
 		}
 	}
-	missingErr := e.markVanishedSourcesMissing(ctx, stats.vanishedSources, &stats)
-	if missingErr != nil {
-		stats.providerFailures++
-	}
 	reconciled := make(map[string]bool)
 	for _, source := range stats.vanishedSources {
-		if e.archiveStore != nil || missingErr != nil {
-			break
-		}
 		if reconciled[source.Agent] {
 			continue
 		}
@@ -7019,7 +7012,21 @@ func (e *Engine) syncAllLocked(
 				return samePathOrDescendant(root, missing) || samePathOrDescendant(missing, root)
 			})
 		})
-		e.recoverVanishedAgent(ctx, parser.AgentType(source.Agent), roots, all, &stats)
+		var availableSources []db.SessionSourcePath
+		for _, candidate := range stats.vanishedSources {
+			if candidate.Agent == source.Agent && slices.ContainsFunc(roots, func(root string) bool {
+				return samePathOrDescendant(validatedProviderSourceStatPath(candidate.FilePath), root)
+			}) {
+				availableSources = append(availableSources, candidate)
+			}
+		}
+		if err := e.markVanishedSourcesMissing(ctx, availableSources, &stats); err != nil {
+			stats.providerFailures++
+			continue
+		}
+		if e.archiveStore == nil {
+			e.recoverVanishedAgent(ctx, parser.AgentType(source.Agent), roots, all, &stats)
+		}
 	}
 
 	dbProgress := Progress{
