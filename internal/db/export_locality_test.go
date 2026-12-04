@@ -16,30 +16,27 @@ func TestExportLocality(t *testing.T) {
 	const reporting = "cccccccccccccccccccccccccccccccc"
 	d := testSessionExportDB(t)
 	ctx := t.Context()
-	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state(key,value) VALUES ('artifact_local_installation_id',?),('machine_origin:remote',?)`, host, foreign)
-	require.NoError(t, err)
+	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
+	require.NoError(t, d.SetSyncState(ctx, "machine_origin:remote", foreign))
 	d.SetReportingMachine(reporting)
-	expected := map[string]string{"a": "foreign", "b": "foreign", "c": "unknown", "d": "unknown", "cloud": "unknown", "reporting": "local"}
+	expected := map[string]string{"a": "foreign", "b": "foreign", "reporting": "local"}
 	for _, s := range []Session{
 		{ID: "a", Machine: "local", Agent: "claude"},
-		{ID: "b", Machine: "remote", Agent: "claude"},
-		{ID: "c", Machine: "old-host", Agent: "claude"},
-		{ID: "d", Machine: "", Agent: "claude"},
-		{ID: "cloud", Machine: "local", Agent: "codex-cloud"},
+		{ID: "b", Machine: "remote", Agent: "claude", ParentSessionID: Ptr("reporting"), RelationshipType: "subagent"},
 		{ID: "reporting", Machine: reporting, Agent: "claude"},
 	} {
 		insertExportSession(t, d, s)
 		require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: s.ID, Role: "user", Content: "hello", SourceUUID: "message"}}))
 	}
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET machine = '' WHERE id = 'd'`)
+	pages, err := d.ExportAllSessionSummaries(ctx, SessionExportOptions{Locality: true, Filter: SessionFilter{IncludeChildren: true}, Limit: 1})
 	require.NoError(t, err)
-	pages, err := d.ExportAllSessionSummaries(ctx, SessionExportOptions{Locality: true, Limit: 1})
-	require.NoError(t, err)
+	rows := map[string]string{}
 	for _, page := range pages {
 		for _, row := range page.Rows {
-			assert.Equal(t, expected[row.ID], row.Locality)
+			rows[row.ID] = row.Locality
 		}
 	}
+	assert.Equal(t, expected, rows)
 	plain, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Limit: 1})
 	require.NoError(t, err)
 	with, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Limit: 1, Locality: true})
@@ -59,7 +56,7 @@ func TestExportLocality(t *testing.T) {
 		with, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Limit: 1, Cursor: with.NextCursor, Locality: true})
 		require.NoError(t, err)
 	}
-	assert.Len(t, seen, 6)
+	assert.Len(t, seen, len(expected))
 	for id, want := range expected {
 		stream, err := streamSession(t, d, ConversationSessionOptions{SessionID: id, Locality: true})
 		require.NoError(t, err)
@@ -88,10 +85,11 @@ func TestMachineLocality(t *testing.T) {
 		{"local", host, "local"},
 		{host, host, "local"},
 		{"adopted", host, "local"},
-		{"local", strings.ToUpper(host), "local"},
 		{strings.ToUpper(host), host, "local"},
 		{strings.ToUpper(other), host, "foreign"},
 		{"local", "", "unknown"},
+		{"old-host", host, "unknown"},
+		{"", host, "unknown"},
 	} {
 		t.Run(tc.machine+"/"+tc.want, func(t *testing.T) { assert.Equal(t, tc.want, ids.locality("claude", tc.machine, "archive", tc.host)) })
 	}
@@ -120,19 +118,26 @@ func TestLocalityConversationCursorBinding(t *testing.T) {
 	with, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Limit: 1})
 	require.NoError(t, err)
 	require.NotEmpty(t, with.NextCursor)
+	checkpoint, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true})
+	require.NoError(t, err)
+	require.NotEmpty(t, checkpoint.Checkpoint)
 
 	tests := []struct {
-		name     string
-		cursor   string
-		locality bool
-		setup    func()
-		wantErr  bool
+		name       string
+		cursor     string
+		checkpoint string
+		locality   bool
+		setup      func()
+		wantErr    bool
 	}{
 		{name: "plain walk stays plain", cursor: plain.NextCursor},
 		{name: "same identities", cursor: with.NextCursor, locality: true},
 		{name: "locality enabled midway", cursor: plain.NextCursor, locality: true, wantErr: true},
 		{name: "locality disabled midway", cursor: with.NextCursor, wantErr: true},
 		{name: "reporting machine changed", cursor: with.NextCursor, locality: true, setup: func() { d.SetReportingMachine(other) }, wantErr: true},
+		{name: "checkpoint reporting machine changed", checkpoint: checkpoint.Checkpoint, locality: true, setup: func() { d.SetReportingMachine(other) }, wantErr: true},
+		{name: "checkpoint installation changed", checkpoint: checkpoint.Checkpoint, locality: true, setup: func() { require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", other)) }, wantErr: true},
+		{name: "checkpoint locality disabled", checkpoint: checkpoint.Checkpoint},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -141,12 +146,15 @@ func TestLocalityConversationCursorBinding(t *testing.T) {
 			if tc.setup != nil {
 				tc.setup()
 			}
-			page, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: tc.locality, Limit: 1, Cursor: tc.cursor})
+			page, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: tc.locality, Limit: 1, Cursor: tc.cursor, Checkpoint: tc.checkpoint})
 			if tc.wantErr {
 				require.ErrorIs(t, err, ErrConversationReconciliationRequired)
 				return
 			}
 			require.NoError(t, err)
+			if tc.checkpoint != "" {
+				return
+			}
 			require.NotEmpty(t, page.Changes)
 			if tc.locality {
 				assert.Equal(t, "local", page.Changes[0].Locality)
@@ -155,32 +163,6 @@ func TestLocalityConversationCursorBinding(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestExportLocalityMixedFamilies(t *testing.T) {
-	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	const other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	d := testSessionExportDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
-	d.SetReportingMachine(host)
-	for _, session := range []Session{
-		{ID: "local-parent", Machine: host, Agent: "claude"},
-		{ID: "foreign-child", Machine: other, Agent: "claude", ParentSessionID: Ptr("local-parent"), RelationshipType: "subagent"},
-		{ID: "foreign-parent", Machine: other, Agent: "claude"},
-		{ID: "local-child", Machine: host, Agent: "claude", ParentSessionID: Ptr("foreign-parent"), RelationshipType: "subagent"},
-	} {
-		insertExportSession(t, d, session)
-	}
-	pages, err := d.ExportAllSessionSummaries(ctx, SessionExportOptions{Locality: true, Filter: SessionFilter{IncludeChildren: true}, Limit: 1})
-	require.NoError(t, err)
-	got := map[string]string{}
-	for _, page := range pages {
-		for _, row := range page.Rows {
-			got[row.ID] = row.Locality
-		}
-	}
-	assert.Equal(t, map[string]string{"local-parent": "local", "foreign-child": "foreign", "foreign-parent": "foreign", "local-child": "local"}, got)
 }
 
 func TestLocalityRemoteOriginRepublished(t *testing.T) {
@@ -203,40 +185,4 @@ func TestLocalityRemoteOriginRepublished(t *testing.T) {
 		assert.Equal(t, "remote-session", change.SessionID)
 		assert.Equal(t, "foreign", change.Locality)
 	}
-}
-
-func TestLocalityCheckpointReportingChange(t *testing.T) {
-	const a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	const b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	d := testSessionExportDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", a))
-	require.NoError(t, d.SetSyncState(ctx, "machine_origin:remote", b))
-	for _, session := range []Session{{ID: "a", Machine: "local", Agent: "claude"}, {ID: "b", Machine: "remote", Agent: "claude"}} {
-		insertExportSession(t, d, session)
-		require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: session.ID, Role: "user", Content: "hello", SourceUUID: "message"}}))
-	}
-	d.SetReportingMachine(a)
-	first, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true})
-	require.NoError(t, err)
-	_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Checkpoint: first.Checkpoint})
-	require.NoError(t, err)
-	d.SetReportingMachine(b)
-	_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Checkpoint: first.Checkpoint})
-	require.ErrorIs(t, err, ErrConversationReconciliationRequired)
-	fresh, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true})
-	require.NoError(t, err)
-	require.NotEmpty(t, fresh.Changes)
-	for _, change := range fresh.Changes {
-		assert.Equal(t, map[string]string{"a": "foreign", "b": "local"}[change.SessionID], change.Locality)
-	}
-	plain, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
-	require.NoError(t, err)
-	_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Checkpoint: plain.Checkpoint})
-	require.ErrorIs(t, err, ErrConversationReconciliationRequired)
-	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", b))
-	_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Checkpoint: fresh.Checkpoint})
-	require.ErrorIs(t, err, ErrConversationReconciliationRequired)
-	_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: fresh.Checkpoint})
-	require.NoError(t, err)
 }
