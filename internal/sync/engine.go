@@ -4281,6 +4281,7 @@ func (e *Engine) ReconcileWatchRoots(
 }
 
 type startupReconciliationKey struct{}
+type recoveryAttemptKey struct{}
 
 // WithStartupReconciliation marks sync work performed during daemon startup.
 func WithStartupReconciliation(ctx context.Context) context.Context {
@@ -4516,7 +4517,7 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		ctx, plans, fullCoverage, force, onProgress,
 	)
 	_, incomplete := errors.AsType[*incompleteReconciliationError](err)
-	if len(stats.vanishedSources) > 0 && stats.Failed == 0 && !stats.Aborted && (err == nil || incomplete) {
+	if len(stats.vanishedSources) > 0 && stats.Failed == 0 && !stats.Aborted && (err == nil || incomplete) && ctx.Value(recoveryAttemptKey{}) == nil {
 		// The fresh pass replaces pending work, while earlier writes still count.
 		stats.Deferred = 0
 		accumulated := new(SyncStats)
@@ -6429,10 +6430,15 @@ func mergeReconciliationSyncStats(dst *SyncStats, src SyncStats) {
 	dst.LinksUpdated += src.LinksUpdated
 	dst.Aborted = dst.Aborted || src.Aborted
 	dst.mergeCauses(src)
+	mergeDeferredStats(dst, src)
+}
+
+func mergeDeferredStats(dst *SyncStats, src SyncStats) {
+	mergeDeferredPathCounts(dst, src)
 	if !dst.deferredRetryOverflow {
 		deferred := dst.Deferred
 		for _, path := range src.deferredRetryPaths {
-			dst.recordDeferred(path)
+			dst.retainDeferredRetryPath(path)
 		}
 		dst.Deferred = deferred + src.Deferred
 		dst.deferredRetryOverflow = dst.deferredRetryOverflow ||
@@ -6443,6 +6449,27 @@ func mergeReconciliationSyncStats(dst *SyncStats, src SyncStats) {
 	} else {
 		dst.Deferred += src.Deferred
 	}
+}
+
+func mergeDeferredPathCounts(dst *SyncStats, src SyncStats) {
+	if deferredPathCount(dst.deferredPathCounts) != dst.Deferred || deferredPathCount(src.deferredPathCounts) != src.Deferred {
+		dst.deferredPathCounts = nil
+		return
+	}
+	if len(src.deferredPathCounts) > 0 && dst.deferredPathCounts == nil {
+		dst.deferredPathCounts = make(map[string]int)
+	}
+	for path, count := range src.deferredPathCounts {
+		dst.deferredPathCounts[path] += count
+	}
+}
+
+func deferredPathCount(counts map[string]int) int {
+	total := 0
+	for _, count := range counts {
+		total += count
+	}
+	return total
 }
 
 // SyncAllSince syncs only files whose mtime is at or after
@@ -6934,12 +6961,7 @@ func (e *Engine) syncAllLocked(
 				return samePathOrDescendant(root, missing) || samePathOrDescendant(missing, root)
 			})
 		})
-		recovered, _, _, err := e.reconcileScopedWatchRootsLocked(ctx, parser.AgentType(source.Agent), roots, false, false, nil)
-		mergeReconciliationSyncStats(&stats, recovered)
-		stats.providerFailures += recovered.providerFailures
-		if incomplete, ok := err.(*incompleteReconciliationError); err != nil && recovered.Failed == 0 && (!ok || !incomplete.deferOnly) { //nolint:errorlint // Only a direct deferred error is retryable here.
-			stats.providerFailures++
-		}
+		e.recoverVanishedAgent(ctx, parser.AgentType(source.Agent), roots, all, &stats)
 	}
 
 	dbProgress := Progress{
@@ -7106,6 +7128,52 @@ func (e *Engine) syncAllLocked(
 	// Emission happens in SyncAll / SyncAllSince after syncMu is
 	// released; syncAllLocked runs under the caller's lock.
 	return stats
+}
+
+func (e *Engine) recoverVanishedAgent(ctx context.Context, agent parser.AgentType, roots []string, all []parser.DiscoveredFile, stats *SyncStats) {
+	ctx = context.WithValue(ctx, recoveryAttemptKey{}, true)
+	recovered, _, _, err := e.reconcileScopedWatchRootsLocked(ctx, agent, roots, false, false, nil)
+	if len(recovered.vanishedSources) > 0 {
+		recovered.Aborted = true
+		err = errors.New("watch root reconciliation stopped after another source vanished")
+		if e.onRebuildDeferred != nil && ctx.Err() == nil {
+			e.onRebuildDeferred(WatchBatch{FullSync: true})
+		}
+	}
+	incomplete, deferredOnly := err.(*incompleteReconciliationError) //nolint:errorlint // Only a direct deferred error is retryable here.
+	if !recovered.Aborted && recovered.Failed == 0 && recovered.providerFailures == 0 && (err == nil || (deferredOnly && incomplete.deferOnly)) {
+		clearRecoveredDeferred(stats, agent, roots, all)
+	}
+	mergeReconciliationSyncStats(stats, recovered)
+	stats.providerFailures += recovered.providerFailures
+	if err != nil && recovered.Failed == 0 && (!deferredOnly || !incomplete.deferOnly) {
+		stats.providerFailures++
+	}
+}
+
+func clearRecoveredDeferred(stats *SyncStats, agent parser.AgentType, roots []string, all []parser.DiscoveredFile) {
+	if stats.deferredRetryOverflow || deferredPathCount(stats.deferredPathCounts) != stats.Deferred {
+		return
+	}
+	owners := make(map[string]parser.AgentType, len(stats.deferredPathCounts))
+	for _, file := range all {
+		if _, deferred := stats.deferredPathCounts[file.Path]; !deferred {
+			continue
+		}
+		if previous, exists := owners[file.Path]; exists && previous != file.Agent {
+			owners[file.Path] = ""
+		} else if !exists {
+			owners[file.Path] = file.Agent
+		}
+	}
+	for path, count := range stats.deferredPathCounts {
+		covered := slices.ContainsFunc(roots, func(root string) bool { return samePathOrDescendant(path, root) })
+		if covered && owners[path] == agent {
+			stats.Deferred -= count
+			delete(stats.deferredPathCounts, path)
+			stats.deferredRetryPaths = slices.DeleteFunc(stats.deferredRetryPaths, func(candidate string) bool { return candidate == path })
+		}
+	}
 }
 
 // recordSyncStarted persists the start time of a sync run

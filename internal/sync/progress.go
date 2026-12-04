@@ -133,6 +133,7 @@ type SyncStats struct {
 	providerProcessingFailures int // failures after a source was discovered
 	deferredRetryPaths         []string
 	deferredRetryOverflow      bool
+	deferredPathCounts         map[string]int
 	deferredPreservedIDs       []string
 	// preservedRetryFailures counts the Failed entries that are preserved
 	// Antigravity CLI fallbacks, whose saved rows a rebuild restores.
@@ -474,7 +475,19 @@ func (s *SyncStats) recordProviderProcessingFailure() {
 
 func (s *SyncStats) recordDeferred(path string) {
 	s.Deferred++
+	s.retainDeferredCount(path)
+}
+
+func (s *SyncStats) retainDeferredCount(path string) {
 	s.retainDeferredRetryPath(path)
+	if path == "" || s.deferredRetryOverflow {
+		s.deferredPathCounts = nil
+		return
+	}
+	if s.deferredPathCounts == nil {
+		s.deferredPathCounts = make(map[string]int)
+	}
+	s.deferredPathCounts[path]++
 }
 
 // retryCauseLimit bounds the retry causes a pass logs one by one and keeps

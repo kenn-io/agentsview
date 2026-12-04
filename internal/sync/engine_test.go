@@ -12734,7 +12734,11 @@ func TestStartupFallbackRecovery(t *testing.T) {
 	for _, fault := range []string{"none", "missing source mark", "recovery page", "retry source", "recovered deferred", "second vanish"} {
 		t.Run(fault, func(t *testing.T) {
 			t.Parallel()
-			database, root, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+			sourceCount := 10
+			if fault == "second vanish" {
+				sourceCount = reconciliationPageSize + 1
+			}
+			database, root, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, sourceCount)
 			outcome := provider.parseOutcomes[deferredPath]
 			var retry WatchBatch
 			if fault == "none" {
@@ -12767,6 +12771,7 @@ func TestStartupFallbackRecovery(t *testing.T) {
 				}))
 				provider.faults[deferredPath] = &streamingFault{pass: 1, action: "recover"}
 			case "second vanish":
+				engine.onRebuildDeferred = func(batch WatchBatch) { retry = batch }
 				provider.faults[sources[8].Key] = &streamingFault{pass: 1, action: "vanish", refresh: true}
 			case "recovery page":
 				_, err := os.Stat(sources[9].Key)
@@ -12787,6 +12792,10 @@ func TestStartupFallbackRecovery(t *testing.T) {
 				require.NoError(t, err)
 				assert.Zero(t, stats.Deferred)
 				assert.Empty(t, stats.deferredRetryPaths)
+				child, childErr := database.GetSession(t.Context(), "forked-child")
+				require.NoError(t, childErr)
+				require.NotNil(t, child)
+				assert.Equal(t, db.CurrentDataVersion(), child.DataVersion)
 				pending, pendingErr := database.ScopedUpgradePending(t.Context())
 				require.NoError(t, pendingErr)
 				assert.False(t, pending)
@@ -12807,11 +12816,27 @@ func TestStartupFallbackRecovery(t *testing.T) {
 					assert.True(t, stats.Aborted)
 					assert.Equal(t, 1, stats.providerFailures)
 					_, err := os.Stat(sources[9].Key)
-					assert.ErrorIs(t, err, os.ErrNotExist)
+					assert.NoError(t, err, "the second disappearance must stop recovery before another pass")
 				case "second vanish":
 					assert.True(t, stats.Aborted)
+					assert.True(t, retry.FullSync)
 				}
 			}
 		})
 	}
+}
+
+func TestClearRecoveredDeferredKeepsOtherSources(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	recovered := filepath.Join(root, "recovered.jsonl")
+	other := filepath.Join(root, "other.jsonl")
+	stats := SyncStats{}
+	stats.recordDeferred(recovered)
+	stats.recordDeferred(recovered)
+	stats.recordDeferred(other)
+	all := []parser.DiscoveredFile{{Agent: parser.AgentCodex, Path: recovered}, {Agent: parser.AgentClaude, Path: other}}
+	clearRecoveredDeferred(&stats, parser.AgentCodex, []string{root}, all)
+	assert.Equal(t, 1, stats.Deferred)
+	assert.Equal(t, []string{other}, stats.DeferredRetryBatch().Paths)
 }
