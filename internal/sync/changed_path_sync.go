@@ -222,10 +222,28 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 	fallback.applyFailures(&stats)
 	processErr = errors.Join(processErr, e.finishCodexParentInventoryBatch(processingCtx, &stats))
 	stats.logRetrySummary("sync")
-	if err := affectedSessionIDs.link(ctx, e, &stats); err != nil {
-		stats.RecordFailed()
-		processErr = errors.Join(processErr, err)
+	release()
+	var linkErr error
+	if writeTurnFrom(ctx) != nil {
+		linkErr = affectedSessionIDs.linkRemote(ctx, e, &stats)
+	} else {
+		linkErr = affectedSessionIDs.link(ctx, e, &stats)
 	}
+	if linkErr != nil {
+		stats.RecordFailed()
+		processErr = errors.Join(processErr, linkErr)
+	}
+	if stats.Aborted && writeTurnFrom(ctx) != nil {
+		result.Stats = stats
+		return result, processErr
+	}
+	release, err = HoldWriteTurn(ctx)
+	if err != nil {
+		stats.Aborted = true
+		result.Stats = stats
+		return result, errors.Join(processErr, err)
+	}
+	defer release()
 	e.anomalies.applyTo(&stats)
 	// Pass-level failures cannot be attributed to one container, so they
 	// poison the whole capture; a clean plan subset keeps its verification

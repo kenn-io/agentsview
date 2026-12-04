@@ -85,3 +85,44 @@ func (ids changedSessionLinks) link(ctx context.Context, e *Engine, stats *SyncS
 	stats.RecordLinksUpdated(linked)
 	return nil
 }
+
+// linkRemote releases the archive turn between bounded pages of changed sessions.
+func (ids changedSessionLinks) linkRemote(ctx context.Context, e *Engine, stats *SyncStats) error {
+	return ids.linkRemotePages(ctx, e, stats, batchSize)
+}
+
+func (ids changedSessionLinks) linkRemotePages(ctx context.Context, e *Engine, stats *SyncStats, pageSize int) error {
+	if stats.Aborted {
+		return ids.retainRemoteLinkRetry(ctx, e, stats)
+	}
+	sessionIDs := make([]string, 0, len(ids))
+	for id := range ids {
+		sessionIDs = append(sessionIDs, id)
+	}
+	slices.Sort(sessionIDs)
+	var result error
+	for start := 0; start < len(sessionIDs); start += pageSize {
+		release, err := HoldWriteTurn(ctx)
+		if err != nil {
+			stats.Aborted = true
+			return errors.Join(result, err, ids.retainRemoteLinkRetry(ctx, e, stats))
+		}
+		page := make(changedSessionLinks)
+		for _, id := range sessionIDs[start:min(start+pageSize, len(sessionIDs))] {
+			page[id] = struct{}{}
+		}
+		err = page.link(ctx, e, stats)
+		release()
+		result = errors.Join(result, err)
+	}
+	return result
+}
+
+func (ids changedSessionLinks) retainRemoteLinkRetry(ctx context.Context, e *Engine, stats *SyncStats) error {
+	release, err := HoldWriteTurn(context.WithoutCancel(ctx))
+	if err != nil {
+		return err
+	}
+	defer release()
+	return ids.link(ctx, e, stats)
+}

@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
@@ -20,6 +22,8 @@ func TestRemoteImportUsesWriteTurns(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			remote := newMirrorTestRemote(t)
+			const identity = "fedcba9876543210fedcba9876543210"
+			remote.targets.InstallationID = identity
 			when := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 			for i := range 12 {
 				remote.writeSession(t, fmt.Sprintf("%03d.jsonl", i), when, "first message")
@@ -54,9 +58,13 @@ func TestRemoteImportUsesWriteTurns(t *testing.T) {
 			require.Zero(t, stats.Failed)
 			require.GreaterOrEqual(t, turns, 12)
 			require.NoError(t, engine.TryRunExclusive(func() error { return nil }))
+			origin, err := database.GetSyncState(t.Context(), db.MachineOriginKeyPrefix+host.Host)
+			require.NoError(t, err)
+			require.Equal(t, identity, origin)
 			if !tc.changed {
 				return
 			}
+			turns = 0
 			for i := range 12 {
 				remote.writeSession(t, fmt.Sprintf("%03d.jsonl", i), when.Add(time.Second), "first message", "second message")
 			}
@@ -65,6 +73,7 @@ func TestRemoteImportUsesWriteTurns(t *testing.T) {
 			require.Equal(t, JournalRetired, stats.JournalOutcome)
 			require.Zero(t, stats.Failed)
 			require.Equal(t, 12, stats.FilesProcessed)
+			require.GreaterOrEqual(t, turns, 12)
 		})
 	}
 }
@@ -93,7 +102,7 @@ func TestRemoteOutcomeWaitsForMaintenance(t *testing.T) {
 	}
 	_, hasDeadline := lockCtx.Deadline()
 	close(release)
-	require.False(t, hasDeadline)
+	require.True(t, hasDeadline)
 	require.NoError(t, lockCtx.Err())
 	select {
 	case <-done:
@@ -103,4 +112,21 @@ func TestRemoteOutcomeWaitsForMaintenance(t *testing.T) {
 	statuses, err := database.RemoteSyncStatuses(t.Context())
 	require.NoError(t, err)
 	require.NotEmpty(t, statuses[host.Host].LastSync)
+}
+
+func TestRemoteOutcomeLockTimeoutKeepsPriorStatus(t *testing.T) {
+	remote := newMirrorTestRemote(t)
+	database, host := newMirrorSync(t, remote, t.TempDir())
+	prior := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), host.Host, prior, ""))
+	synctest.Test(t, func(t *testing.T) {
+		ctx := syncpkg.WithWriteTurn(t.Context(), func(ctx context.Context) (func(), error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		host.recordOutcome(ctx, nil)
+	})
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, prior.Format(time.RFC3339), statuses[host.Host].LastSync)
 }

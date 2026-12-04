@@ -6941,23 +6941,12 @@ func (e *Engine) syncAllLocked(
 	}
 	e.reportFinalizingProgress(onProgress, writeMode, finalizingAllLinksDetail)
 	if turn := writeTurnFrom(ctx); turn != nil {
-		ids := slices.Sorted(maps.Keys(turn.links))
-		for start := 0; start < len(ids); start += batchSize {
-			release, err := HoldWriteTurn(ctx)
-			if err != nil {
-				stats.Aborted = true
+		if err := turn.links.linkRemote(ctx, e, &stats); err != nil {
+			if stats.Aborted {
 				return stats
 			}
-			page := make(changedSessionLinks)
-			for _, id := range ids[start:min(start+batchSize, len(ids))] {
-				page[id] = struct{}{}
-			}
-			err = page.link(ctx, e, &stats)
-			release()
-			if err != nil {
-				stats.RecordFailed()
-				log.Printf("link subagent sessions: %v", err)
-			}
+			stats.RecordFailed()
+			log.Printf("link subagent sessions: %v", err)
 		}
 	} else {
 		linked, err := e.linkSubagentSessions(ctx)
@@ -9366,14 +9355,14 @@ flush:
 	}
 
 	turn.drop()
-	if err := turn.hold(postWriteCtx); err != nil {
-		stats.Aborted = true
-		return stats
-	}
 	// Link subagent child sessions to their parents via
 	// tool_calls.subagent_session_id references. Run once
 	// after all batches to avoid repeated full-table scans.
 	if deferred, _ := ctx.Value(deferGlobalLinkContextKey{}).(bool); !deferred {
+		if err := turn.hold(postWriteCtx); err != nil {
+			stats.Aborted = true
+			return stats
+		}
 		e.reportFinalizingProgress(
 			onProgress, writeMode, finalizingFileLinksDetail,
 		)

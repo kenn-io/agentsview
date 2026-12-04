@@ -1432,40 +1432,83 @@ func TestRemoteHostSyncFuncAllowsLocalWorkDuringFetch(t *testing.T) {
 	require.NoError(t, os.MkdirAll(project, 0o700))
 	path := filepath.Join(project, "local.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte(testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "local session").String()), 0o600))
-	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local",
-	})
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
 	t.Cleanup(engine.Close)
-	remoteEntered := make(chan struct{})
-	releaseRemote := make(chan struct{})
-	done := make(chan error, 1)
-	syncFn := remoteHostSyncFunc(t.Context(), config.Config{}, database, engine,
-		config.RemoteHost{Host: "test-host"},
-		func(ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
+
+	remoteRoot := t.TempDir()
+	remoteProject := filepath.Join(remoteRoot, "project")
+	require.NoError(t, os.MkdirAll(remoteProject, 0o700))
+	remotePath := filepath.Join(remoteProject, "remote-session.jsonl")
+	require.NoError(t, os.WriteFile(remotePath, []byte(testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "remote session").String()), 0o600))
+	remoteDir := t.TempDir()
+	remoteDB := dbtest.OpenTestDB(t)
+	remoteCfg := config.Config{Host: "127.0.0.1", DataDir: remoteDir, AuthToken: "remote-token", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {remoteRoot}}}
+	handler := server.New(remoteCfg, remoteDB, nil).Handler()
+	remoteEntered, releaseRemote := make(chan struct{}), make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/remote-sync/archive" {
 			close(remoteEntered)
-			<-releaseRemote
-			release, err := agentsync.HoldWriteTurn(ctx)
-			if err != nil {
-				return remotesync.SyncStats{}, err
+			select {
+			case <-releaseRemote:
+			case <-r.Context().Done():
+				return
 			}
-			defer release()
-			return remotesync.SyncStats{}, engine.TryRunExclusive(func() error { return nil })
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(func() {
+		select {
+		case <-releaseRemote:
+		default:
+			close(releaseRemote)
+		}
+		ts.Close()
+	})
+	cfg := config.Config{DataDir: t.TempDir()}
+	rh := config.RemoteHost{Host: "test-host", Transport: config.RemoteTransportHTTP, URL: ts.URL, Token: "remote-token"}
+	syncFn := remoteHostSyncFunc(t.Context(), cfg, database, engine, rh,
+		func(ctx context.Context, cfg config.Config, database *db.DB, rh config.RemoteHost, full bool) (remotesync.SyncStats, error) {
+			return runRemoteSyncTransportWithCleanup(ctx, cfg, database, rh, full, false)
 		})
-	go func() { _, err := syncFn(); done <- err }()
-	<-remoteEntered
-	localDone := make(chan struct{})
-	go func() { engine.SyncAll(t.Context(), nil); close(localDone) }()
+	type outcome struct {
+		synced int
+		err    error
+	}
+	done := make(chan outcome, 1)
+	go func() { synced, err := syncFn(); done <- outcome{synced, err} }()
 	select {
-	case <-localDone:
+	case <-remoteEntered:
 	case <-time.After(10 * time.Second):
-		close(releaseRemote)
-		require.FailNow(t, "local sync blocked during fetch")
+		require.FailNow(t, "remote transfer did not start")
+	}
+	localDone := make(chan error, 1)
+	go func() {
+		engine.SyncAll(t.Context(), nil)
+		localDone <- engine.RunExclusive(func() error {
+			_, err := database.InsertInsight(t.Context(), db.Insight{Type: "daily_activity", DateFrom: "2025-01-15", DateTo: "2025-01-15", Agent: "claude", Content: "summary"})
+			return err
+		})
+	}()
+	select {
+	case err := <-localDone:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "local work blocked during fetch")
 	}
 	ids, err := database.ListSessionIDsByFilePath(t.Context(), path, "claude")
 	require.NoError(t, err)
 	require.Len(t, ids, 1)
 	close(releaseRemote)
-	require.ErrorIs(t, <-done, agentsync.ErrSyncInProgress)
+	select {
+	case result := <-done:
+		require.NoError(t, result.err)
+		require.Equal(t, 1, result.synced)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "remote sync did not finish")
+	}
+	remoteIDs, err := database.ListSessionIDsByFilePath(t.Context(), "test-host:"+remotePath, "claude")
+	require.NoError(t, err)
+	require.Len(t, remoteIDs, 1)
 }
 
 type scheduledLockOrderRunner struct {
