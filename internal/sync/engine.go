@@ -6974,9 +6974,14 @@ func (e *Engine) syncAllLocked(
 			continue
 		}
 		reconciled[source.Agent] = true
+		factory := e.sources().providerFactories[parser.AgentType(source.Agent)]
+		if factory == nil {
+			stats.providerFailures++
+			continue
+		}
 		var roots, unavailable []string
 		for _, root := range e.ReconciliationRootsForAgent(source.Agent) {
-			provider := e.sources().providerFactories[parser.AgentType(source.Agent)].NewProvider(parser.ProviderConfig{
+			provider := factory.NewProvider(parser.ProviderConfig{
 				Roots: []string{root}, Machine: e.machine,
 				SourceMachines: e.sources().sourceMachines[parser.AgentType(source.Agent)], PathRewriter: e.pathRewriter,
 			})
