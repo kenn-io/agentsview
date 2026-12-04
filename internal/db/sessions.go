@@ -2588,25 +2588,17 @@ func (db *DB) RepairQueuedSubagentParents() error {
 // RepairQueuedSubagentParentsContext is RepairQueuedSubagentParents with
 // caller-controlled cancellation and optional batch progress. Progress counts
 // checked queue entries, including missing sessions and unchanged parents. The
-// final callback precedes commit; an error still rolls back the entire repair.
+// final callback precedes commit. With a yield, each page commits before the
+// archive turn is released; an error leaves later pages queued for retry.
 // The callback runs under the writer lock and must not call back into DB.
 // The returned count includes session rows changed by committed linking and cleanup.
 func (db *DB) RepairQueuedSubagentParentsContext(
-	ctx context.Context, onProgress func(done, total int),
+	ctx context.Context, onProgress func(done, total int), yields ...func() error,
 ) (int, error) {
-	return db.repairQueuedSubagentParents(ctx, onProgress, nil)
-}
-
-// RepairQueuedSubagentParentsBatched commits each page before yielding the archive turn.
-func (db *DB) RepairQueuedSubagentParentsBatched(
-	ctx context.Context, onProgress func(done, total int), yield func() error,
-) (int, error) {
-	return db.repairQueuedSubagentParents(ctx, onProgress, yield)
-}
-
-func (db *DB) repairQueuedSubagentParents(
-	ctx context.Context, onProgress func(done, total int), yield func() error,
-) (int, error) {
+	var yield func() error
+	if len(yields) > 0 {
+		yield = yields[0]
+	}
 	db.mu.Lock()
 	defer db.mu.Unlock()
 

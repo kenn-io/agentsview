@@ -1,11 +1,15 @@
 package sync
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 type writeTurnKey struct{}
 
 type writeTurn struct {
 	acquire func(context.Context) (func(), error)
+	pass    context.Context
 	release func()
 	err     error
 	links   changedSessionLinks
@@ -13,7 +17,7 @@ type writeTurn struct {
 
 // WithWriteTurn coordinates remote import writes with the archive owner.
 func WithWriteTurn(ctx context.Context, acquire func(context.Context) (func(), error)) context.Context {
-	return context.WithValue(ctx, writeTurnKey{}, &writeTurn{acquire: acquire})
+	return context.WithValue(ctx, writeTurnKey{}, &writeTurn{acquire: acquire, pass: ctx})
 }
 
 func (t *writeTurn) hold(ctx context.Context) error {
@@ -26,10 +30,22 @@ func (t *writeTurn) hold(ctx context.Context) error {
 	if t.release != nil {
 		return nil
 	}
-	release, err := t.acquire(ctx)
+	lockCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(t.pass, func() {
+		timer := time.NewTimer(5 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			cancel()
+		case <-lockCtx.Done():
+		}
+	})
+	release, err := t.acquire(lockCtx)
+	stop()
+	cancel()
 	if err == nil {
 		t.release = release
-	} else if ctx.Err() == nil {
+	} else {
 		t.err = err
 	}
 	return err

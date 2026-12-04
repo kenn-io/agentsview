@@ -132,7 +132,7 @@ func (hs RemoteSync) recordOutcome(ctx context.Context, err error) {
 	}
 	afterPass := func() error {
 		lockCtx := context.WithoutCancel(ctx)
-		if errors.Is(ctx.Err(), context.Canceled) {
+		if ctx.Err() != nil {
 			var cancel context.CancelFunc
 			lockCtx, cancel = context.WithTimeout(lockCtx, 5*time.Second)
 			defer cancel()

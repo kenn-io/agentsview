@@ -93,7 +93,7 @@ func (ids changedSessionLinks) linkRemote(ctx context.Context, e *Engine, stats 
 
 func (ids changedSessionLinks) linkRemotePages(ctx context.Context, e *Engine, stats *SyncStats, pageSize int) error {
 	if stats.Aborted {
-		return ids.retainRemoteLinkRetry(ctx, e, stats)
+		return nil
 	}
 	sessionIDs := make([]string, 0, len(ids))
 	for id := range ids {
@@ -105,7 +105,7 @@ func (ids changedSessionLinks) linkRemotePages(ctx context.Context, e *Engine, s
 		release, err := HoldWriteTurn(ctx)
 		if err != nil {
 			stats.Aborted = true
-			return errors.Join(result, err, ids.retainRemoteLinkRetry(ctx, e, stats))
+			return errors.Join(result, err)
 		}
 		page := make(changedSessionLinks)
 		for _, id := range sessionIDs[start:min(start+pageSize, len(sessionIDs))] {
@@ -116,13 +116,4 @@ func (ids changedSessionLinks) linkRemotePages(ctx context.Context, e *Engine, s
 		result = errors.Join(result, err)
 	}
 	return result
-}
-
-func (ids changedSessionLinks) retainRemoteLinkRetry(ctx context.Context, e *Engine, stats *SyncStats) error {
-	release, err := HoldWriteTurn(context.WithoutCancel(ctx))
-	if err != nil {
-		return err
-	}
-	defer release()
-	return ids.link(ctx, e, stats)
 }

@@ -1495,7 +1495,7 @@ func TestBatchedQueuedRepairKeepsFinalPageUntilExternalParentsApply(t *testing.T
 	_, err = d.getWriter().ExecContext(ctx, `CREATE TRIGGER fail_external_parent BEFORE UPDATE OF parent_session_id ON sessions WHEN NEW.id = 'worker' BEGIN SELECT RAISE(FAIL, 'injected external-parent failure'); END`)
 	require.NoError(t, err)
 	yields := 0
-	_, err = d.RepairQueuedSubagentParentsBatched(ctx, nil, func() error { yields++; return nil })
+	_, err = d.RepairQueuedSubagentParentsContext(ctx, nil, func() error { yields++; return nil })
 	require.ErrorContains(t, err, "injected external-parent failure")
 	require.Equal(t, 1, yields)
 	var pending int
@@ -1503,7 +1503,7 @@ func TestBatchedQueuedRepairKeepsFinalPageUntilExternalParentsApply(t *testing.T
 	require.Equal(t, 1, pending)
 	_, err = d.getWriter().ExecContext(ctx, "DROP TRIGGER fail_external_parent")
 	require.NoError(t, err)
-	_, err = d.RepairQueuedSubagentParentsBatched(ctx, nil, func() error { return nil })
+	_, err = d.RepairQueuedSubagentParentsContext(ctx, nil, func() error { return nil })
 	require.NoError(t, err)
 	require.Equal(t, "parent", parentOfSession(t, d, "worker"))
 	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM subagent_parent_repair_queue").Scan(&pending))

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -16,6 +17,26 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
+
+func TestWriteTurnBoundsDetachedCleanupAfterCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pass, cancel := context.WithCancel(t.Context())
+		attempts := 0
+		ctx := WithWriteTurn(pass, func(ctx context.Context) (func(), error) {
+			attempts++
+			cancel()
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		guard, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer stop()
+		start := time.Now()
+		require.Error(t, writeTurnFrom(ctx).hold(guard))
+		require.Equal(t, 5*time.Second, time.Since(start))
+		require.Error(t, writeTurnFrom(ctx).hold(guard))
+		require.Equal(t, 1, attempts)
+	})
+}
 
 func TestWriteTurnHoldDrop(t *testing.T) {
 	acquired, released := 0, 0
@@ -212,34 +233,6 @@ func TestRemoteLinkPagesRetainsFailedRepairs(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, child.ParentSessionID)
 	require.Equal(t, "a-parent", *child.ParentSessionID)
-}
-
-func TestRemoteLinkPagesCancellationRetainsRetry(t *testing.T) {
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
-	t.Cleanup(engine.Close)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	pages := 0
-	turnCtx := WithWriteTurn(ctx, func(ctx context.Context) (func(), error) {
-		release, err := engine.HoldExclusiveCtx(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return func() {
-			release()
-			pages++
-			if pages == 1 {
-				cancel()
-			}
-		}, nil
-	})
-	stats := SyncStats{Synced: 1}
-	err := (changedSessionLinks{"a-parent": {}, "z-child": {}}).linkRemotePages(turnCtx, engine, &stats, 1)
-	require.ErrorIs(t, err, context.Canceled)
-	require.True(t, stats.Aborted)
-	require.True(t, engine.PendingSubagentLinks())
-	require.Equal(t, 2, pages, "cleanup reacquires the turn after cancellation")
 }
 
 func TestRemoteQueuedRepairsYieldAndRetry(t *testing.T) {

@@ -125,24 +125,25 @@ func TestRemoteOutcomeWaitsForMaintenance(t *testing.T) {
 	}
 }
 
-func TestRemoteOutcomeWaitsForExpiredDeadline(t *testing.T) {
+func TestRemoteOutcomeBoundsExpiredDeadline(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	database, host := newMirrorSync(t, remote, t.TempDir())
+	prior := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), host.Host, prior, ""))
 	synctest.Test(t, func(t *testing.T) {
 		expired, cancel := context.WithDeadline(t.Context(), time.Now())
 		defer cancel()
 		ctx := syncpkg.WithWriteTurn(expired, func(ctx context.Context) (func(), error) {
-			_, hasDeadline := ctx.Deadline()
-			require.False(t, hasDeadline)
-			time.Sleep(6 * time.Second)
-			require.NoError(t, ctx.Err())
-			return func() {}, nil
+			<-ctx.Done()
+			return nil, ctx.Err()
 		})
+		start := time.Now()
 		host.recordOutcome(ctx, errors.New("remote unavailable"))
+		require.Equal(t, 5*time.Second, time.Since(start))
 	})
 	statuses, err := database.RemoteSyncStatuses(t.Context())
 	require.NoError(t, err)
-	require.Equal(t, "remote sync failed", statuses[host.Host].LastError)
+	require.Equal(t, prior.Format(time.RFC3339), statuses[host.Host].LastSync)
 }
 
 func TestRemoteOutcomeShutdownLockTimeoutKeepsPriorStatus(t *testing.T) {
@@ -166,7 +167,7 @@ func TestRemoteOutcomeShutdownLockTimeoutKeepsPriorStatus(t *testing.T) {
 			return nil, ctx.Err()
 		})
 		host.recordOutcome(ctx, errors.New("remote unavailable"))
-		require.Equal(t, 2, attempts)
+		require.Equal(t, 1, attempts)
 	})
 	statuses, err := database.RemoteSyncStatuses(t.Context())
 	require.NoError(t, err)

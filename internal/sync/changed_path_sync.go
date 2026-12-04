@@ -196,29 +196,13 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 			},
 		},
 	)
-	if writeTurnFrom(ctx) != nil && ctx.Err() != nil {
-		stats.Aborted = true
-	}
-	if stats.Aborted && ctx.Err() == nil && writeTurnFrom(ctx) != nil {
-		result.Stats = stats
-		return result, errors.New("changed-path write turn failed")
-	}
-	completionCtx := ctx
-	if stats.Aborted && ctx.Err() != nil {
-		completionCtx = context.WithoutCancel(ctx)
-	}
-	release, err := HoldWriteTurn(completionCtx)
+	release, err := HoldWriteTurn(context.WithoutCancel(ctx))
 	if err != nil {
 		result.Stats = stats
 		result.Stats.Aborted = true
 		return result, err
 	}
 	defer release()
-	if stats.Aborted && writeTurnFrom(ctx) != nil {
-		processErr = errors.Join(processErr, e.finishCodexParentInventoryBatch(processingCtx, &stats))
-		result.Stats = stats
-		return result, errors.Join(processErr, ctx.Err())
-	}
 	fallback.applyFailures(&stats)
 	processErr = errors.Join(processErr, e.finishCodexParentInventoryBatch(processingCtx, &stats))
 	stats.logRetrySummary("sync")

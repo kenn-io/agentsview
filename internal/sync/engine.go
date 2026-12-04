@@ -3985,9 +3985,6 @@ func (e *Engine) RunExclusiveCtx(ctx context.Context, work func() error) error {
 
 // HoldExclusiveCtx holds the archive lock until the returned function is called.
 func (e *Engine) HoldExclusiveCtx(ctx context.Context) (func(), error) {
-	if e.refuseWriteInForceParse("HoldExclusiveCtx") {
-		return nil, errors.New("HoldExclusiveCtx refused on report-only parse-diff engine")
-	}
 	if err := lockctx.Lock(ctx, &e.syncMu); err != nil {
 		return nil, err
 	}
@@ -6768,14 +6765,7 @@ func (e *Engine) syncAllLocked(
 	}
 	stats = e.collectAndBatchWithOptions(ctx, e.startWorkers(ctx, all), len(all), progressTotal, onProgress, writeMode, options)
 	stats.filesDiscovered = fileCount
-	if writeTurnFrom(ctx) != nil && stats.Aborted && ctx.Err() == nil {
-		return stats
-	}
-	postFilesCtx := ctx
-	if writeTurnFrom(ctx) != nil && ctx.Err() != nil {
-		postFilesCtx = context.WithoutCancel(ctx)
-	}
-	postFilesTurn, err := HoldWriteTurn(postFilesCtx)
+	postFilesTurn, err := HoldWriteTurn(context.WithoutCancel(ctx))
 	if err != nil {
 		stats.Aborted = true
 		return stats
@@ -7833,11 +7823,6 @@ func (e *Engine) syncProviderDBBacked(
 		if len(baselines) == 0 {
 			return nil
 		}
-		release, err := HoldWriteTurn(ctx)
-		if err != nil {
-			return err
-		}
-		defer release()
 		sources := make([]db.SessionSourcePath, 0, len(baselines))
 		for _, candidate := range baselines {
 			sources = append(sources, candidate.Source)
@@ -8090,17 +8075,7 @@ func (e *Engine) syncProviderDBBackedAgent(
 	var pendingCount, indexedMessages, written int
 	var writeDuration time.Duration
 	flush := func(pending []pendingWrite) bool {
-		release, err := HoldWriteTurn(ctx)
-		if err != nil {
-			return false
-		}
-		defer release()
 		complete := true
-		if turn := writeTurnFrom(ctx); turn != nil && turn.links != nil {
-			for _, pw := range pending {
-				turn.links[applyIDPrefixToID(e.idPrefix, pw.sess.ID)] = struct{}{}
-			}
-		}
 		pendingCount += len(pending)
 		for _, pw := range pending {
 			indexedMessages += len(pw.msgs)
@@ -8193,8 +8168,7 @@ func (e *Engine) syncProviderDBBackedAgent(
 		discovered = max(0, discovered-len(cached.sources))
 	}
 	advanceDBProgress(discovered, indexedMessages)
-	turn := writeTurnFrom(ctx)
-	return ctx.Err() != nil || (turn != nil && turn.err != nil)
+	return ctx.Err() != nil
 }
 
 // startWorkers fans out file processing across a worker pool
@@ -9391,7 +9365,7 @@ flush:
 	var repaired int
 	var err error
 	if turn != nil {
-		repaired, err = e.db.RepairQueuedSubagentParentsBatched(postWriteCtx, repairProgress, func() error {
+		repaired, err = e.db.RepairQueuedSubagentParentsContext(postWriteCtx, repairProgress, func() error {
 			turn.drop()
 			return turn.hold(postWriteCtx)
 		})
