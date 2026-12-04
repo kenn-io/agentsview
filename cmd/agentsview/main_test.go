@@ -3925,7 +3925,7 @@ func TestApplyServeMemoryLimit(t *testing.T) {
 			limits = append(limits, limit)
 			return 0
 		})
-		assert.Equal(t, []int64{4 << 30}, limits)
+		assert.Equal(t, []int64{serveMemoryLimitBytes}, limits)
 	})
 
 	t.Run("respects an operator override", func(t *testing.T) {

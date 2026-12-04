@@ -316,7 +316,7 @@ func prepareAgentsView(ctx context.Context, cfg config) (string, error) {
 	}
 	ldflags := fmt.Sprintf("-X main.version=memory-e2e -X main.commit=%s -X main.buildDate=%s",
 		repositoryRevision(ctx, cfg.repository), time.Now().UTC().Format(time.RFC3339))
-	cmd := consolewindow.CommandContext(ctx, "go", "build", "-tags", "fts5",
+	cmd := exec.CommandContext(ctx, "go", "build", "-tags", "fts5", //nolint:forbidigo // the child writes diagnostics to the parent's console; a hidden console of its own could keep them out of a foreground terminal
 		"-ldflags", ldflags, "-trimpath", "-o", bin, "./cmd/agentsview")
 	cmd.Dir = cfg.repository
 	cmd.Stdout = os.Stdout

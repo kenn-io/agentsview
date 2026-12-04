@@ -93,6 +93,9 @@ func TestDarwinWatcherNativeSinkCollapsesBlockedConsumerOverflow(t *testing.T) {
 	consumerEntered := make(chan struct{})
 	releaseConsumer := make(chan struct{})
 	unblockConsumer := sync.OnceFunc(func() { close(releaseConsumer) })
+	// Small batch limits let a dozen events overflow both the entry and the
+	// path-byte bound.
+	const maxEntries, maxPathBytes = 8, 1024
 	watcher, err := newWatcherWithBackend(
 		0,
 		0,
@@ -105,8 +108,8 @@ func TestDarwinWatcherNativeSinkCollapsesBlockedConsumerOverflow(t *testing.T) {
 			return nil
 		},
 		backend,
-		defaultWatchBatchMaxEntries,
-		defaultWatchBatchMaxPathBytes,
+		maxEntries,
+		maxPathBytes,
 	)
 	require.NoError(t, err)
 	watcher.Start()
@@ -120,7 +123,7 @@ func TestDarwinWatcherNativeSinkCollapsesBlockedConsumerOverflow(t *testing.T) {
 	}}))
 	requireReceiveWithin(t, consumerEntered, time.Second)
 
-	const eventCount = defaultWatchBatchMaxEntries + 1024
+	const eventCount = maxEntries + 4
 	padding := strings.Repeat("x", 256)
 	events := make([]backendEvent, 0, eventCount)
 	for i := range eventCount {
@@ -145,8 +148,8 @@ func TestDarwinWatcherNativeSinkCollapsesBlockedConsumerOverflow(t *testing.T) {
 		watcher.eventSink.absorbHandoff()
 		pending := watcher.eventSink.pending
 		assert.True(t, pending.fullSync)
-		assert.LessOrEqual(t, len(pending.strings), defaultWatchBatchMaxEntries)
-		assert.LessOrEqual(t, pending.pathBytes, defaultWatchBatchMaxPathBytes)
+		assert.LessOrEqual(t, len(pending.strings), maxEntries)
+		assert.LessOrEqual(t, pending.pathBytes, maxPathBytes)
 	}()
 
 	first := requireReceiveWithin(t, batches, time.Second)

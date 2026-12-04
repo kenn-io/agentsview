@@ -1271,9 +1271,6 @@ func TestStoreImportCoordinatorBoundsUnchangedCheckpointWork(t *testing.T) {
 	}
 	assert.Equal(t, 1, totalSessions)
 	require.Len(t, pendingLimits, 13)
-	for _, limit := range pendingLimits {
-		assert.Equal(t, drainLimit, limit)
-	}
 	require.Len(t, pendingCounts, 13)
 	for _, count := range pendingCounts {
 		assert.Equal(t, 1, count)

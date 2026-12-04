@@ -591,6 +591,9 @@ func TestReplicaWatchEmbedPushesSessionsWhileBuildWaits(t *testing.T) {
 				// Watcher dispatch opens before the startup push, so the
 				// scenario starts when that push returns.
 				afterStartup = func() {
+					// Shutdown ends the scenario even when an assertion below
+					// fails, so the test goroutine never waits on a dead watch.
+					defer cancel()
 					select {
 					case <-started:
 					case <-time.After(10 * time.Second):
@@ -613,7 +616,6 @@ func TestReplicaWatchEmbedPushesSessionsWhileBuildWaits(t *testing.T) {
 					require.NoError(t, push(ctx, reasonInterval, nil))
 					assert.Empty(t, embedder.serving.Scheduler.dirty, "interval pushes must leave the build debounce alone")
 					assert.Equal(t, []string{"connect", "push", "push", "push"}, replica.events)
-					cancel()
 				}
 				return func() {}, func() {}, nil
 			},
@@ -624,19 +626,24 @@ func TestReplicaWatchEmbedPushesSessionsWhileBuildWaits(t *testing.T) {
 		go func() {
 			pushDone <- backend.ReplicaPushWatch(ctx, replica, embedTarget(), ReplicaPushConfig{Embed: true}, nil, nil, time.Hour, time.Hour)
 		}()
+		var pushErr error
 		select {
-		case err := <-pushDone:
-			require.FailNowf(t, "push watch returned before shutdown", "err=%v", err)
+		case pushErr = <-pushDone:
+			// Both cases can be ready at once; only a return before shutdown
+			// is a failure.
+			require.Error(t, ctx.Err(), "push watch returned before shutdown")
 		case <-ctx.Done():
+			// The build waits out an hour-long Retry-After unless shutdown
+			// cancels it, so the watch returns within the guard only then.
+			select {
+			case pushErr = <-pushDone:
+			case <-time.After(30 * time.Second): // hang guard; the event is the watch returning
+				require.FailNow(t, "shutdown did not cancel the rate-limited build")
+			}
+		case <-time.After(2 * time.Minute): // hang guard; the event is the startup scenario finishing
+			require.FailNow(t, "startup scenario never finished")
 		}
-		// The build waits out an hour-long Retry-After unless shutdown
-		// cancels it, so the watch returns within the guard only then.
-		select {
-		case err := <-pushDone:
-			require.NoError(t, err)
-		case <-time.After(30 * time.Second): // hang guard; the event is the watch returning
-			require.FailNow(t, "shutdown did not cancel the rate-limited build")
-		}
+		require.NoError(t, pushErr)
 	})
 }
 

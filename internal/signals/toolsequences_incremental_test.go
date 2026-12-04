@@ -8,13 +8,26 @@ import (
 )
 
 func TestToolSequenceContinuationBoundedReplay(t *testing.T) {
-	// Four trailing windows of history: the sequence start leaves the window,
-	// and state that kept every call would pass the size bound below.
-	const history = 4 * TrailingFactCount
-	calls := make([]ToolCallRow, 0, history)
-	for i := range history {
-		calls = append(calls, ToolCallRow{MessageOrdinal: i, ToolName: "Grep", Category: "Grep", InputJSON: `{"pattern":"alpha"}`, ResultContent: "No matches found"})
+	grepCalls := func(n int) []ToolCallRow {
+		calls := make([]ToolCallRow, 0, n)
+		for i := range n {
+			calls = append(calls, ToolCallRow{MessageOrdinal: i, ToolName: "Grep", Category: "Grep", InputJSON: `{"pattern":"alpha"}`, ResultContent: "No matches found"})
+		}
+		return calls
 	}
+	seedBlob := func(calls []ToolCallRow) []byte {
+		t.Helper()
+		state := SeedIncrementalState(calls, nil, "", "", nil, nil, 0, 0, 0)
+		blob, err := state.MarshalBinary()
+		require.NoError(t, err)
+		return blob
+	}
+	// Four trailing windows of history move the sequence start out of the
+	// window. Doubling the history may widen encoded ordinals, but state that
+	// kept even one byte per call would grow by more than the history length.
+	const history = 4 * TrailingFactCount
+	assert.InDelta(t, len(seedBlob(grepCalls(history))), len(seedBlob(grepCalls(2*history))), history-1)
+	calls := grepCalls(history)
 	state := SeedIncrementalState(calls, nil, "", "", nil, nil, 0, 0, 0)
 	require.Len(t, state.Trailing, TrailingFactCount)
 	require.NotNil(t, state.SequencePrefix.Active)
@@ -69,9 +82,6 @@ func TestToolSequenceContinuationBoundedReplay(t *testing.T) {
 	old := factsFor([]ToolCallRow{calls[0]})[0]
 	_, _, ok := state.FoldToolHealth(nil, map[CallPos]ToolFact{old.CallPos: old}, ToolHealthRow{})
 	assert.False(t, ok)
-	blob, err := state.MarshalBinary()
-	require.NoError(t, err)
-	require.Less(t, len(blob), 30000)
 }
 
 type storedSequenceObservation struct {

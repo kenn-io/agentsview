@@ -332,7 +332,7 @@ func startManagedCaddy(
 	// its lifetime, so the serve runtime stops it in order with the HTTP
 	// server shutdown and also releases the process guard.
 	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
-	cmd := consolewindow.CommandContext(
+	cmd := exec.CommandContext( //nolint:forbidigo // the child writes diagnostics to the parent's console; a hidden console of its own could keep them out of a foreground terminal
 		ctx,
 		cfg.Proxy.Bin,
 		"run",

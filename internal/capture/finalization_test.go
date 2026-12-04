@@ -309,13 +309,11 @@ func TestFinishIngestedResultBoundsArchiveCloseByFinalizationDeadline(
 	}}
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond) //nolint:kennlint // deadlinetest: the deadline is the expected result; the open rows hold the archive close until the finalization deadline
 	defer cancel()
-	type finished struct {
-		result Result
-		err    error
-	}
-	done := make(chan finished, 1)
+	var result Result
+	done := make(chan struct{})
 	go func() {
-		result, err := finishIngestedResult(
+		defer close(done)
+		result, err = finishIngestedResult(
 			ctx,
 			state,
 			&ingestedCapture{
@@ -327,15 +325,12 @@ func TestFinishIngestedResultBoundsArchiveCloseByFinalizationDeadline(
 			},
 			"test",
 		)
-		done <- finished{result: result, err: err}
 	}()
-	var got finished
 	select {
-	case got = <-done:
+	case <-done:
 	case <-time.After(time.Minute):
 		require.FailNow(t, "archive close ignored the finalization deadline")
 	}
-	result, err := got.result, got.err
 
 	require.Error(t, err)
 	require.ErrorIs(t, err, context.DeadlineExceeded)

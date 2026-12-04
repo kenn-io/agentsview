@@ -18,7 +18,6 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/sync"
-	"go.kenn.io/kit/consolewindow"
 )
 
 // workerLineMaxBytes caps a single NDJSON line from the worker. A malformed or
@@ -409,7 +408,7 @@ func launchSyncWorkerProcess(
 		)
 	}
 
-	cmd := consolewindow.CommandContext(ctx, exe, syncWorkerChildArgs(os.Args[1:], request)...)
+	cmd := exec.CommandContext(ctx, exe, syncWorkerChildArgs(os.Args[1:], request)...) //nolint:forbidigo // the child writes diagnostics to the parent's console; a hidden console of its own could keep them out of a foreground terminal
 	// Config forwarding mirrors startServeBackgroundProcess: the child inherits
 	// the parent environment (per-agent dir overrides, AGENTSVIEW_* vars), plus
 	// the worker marker and the resolved data dir. syncWorkerChildArgs forwards
