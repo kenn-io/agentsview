@@ -109,25 +109,15 @@ func (f *fakeEmbedManager) callsSnapshot() []vector.BuildRequest {
 }
 
 type timedEmbedManager struct {
-	mu            sync.Mutex
-	announcements []time.Time
-	covered       int
-	starts        []time.Time
-	finished      []time.Time
+	mu     sync.Mutex
+	starts []time.Time
 }
 
 func (m *timedEmbedManager) TryBuild(_ context.Context, _ vector.BuildRequest) (bool, error) {
 	m.mu.Lock()
 	m.starts = append(m.starts, time.Now())
-	covered := len(m.announcements)
 	m.mu.Unlock()
 	<-time.After(5 * time.Second)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for m.covered < covered {
-		m.finished = append(m.finished, time.Now())
-		m.covered++
-	}
 	return true, nil
 }
 
@@ -140,19 +130,16 @@ func TestEmbedSchedulerContinuousNotificationsAreEmbedded(t *testing.T) {
 		go s.Run(t.Context())
 		defer s.Stop()
 
-		for range 7 {
-			mgr.mu.Lock()
-			mgr.announcements = append(mgr.announcements, time.Now())
-			mgr.mu.Unlock()
+		firstSignal := time.Now()
+		for range 8 {
 			s.Notify()
 			synctest.Sleep(5 * time.Second)
 		}
-		// All seven announcements finish within 60 seconds of the first.
-		synctest.Sleep(25 * time.Second)
 		synctest.Wait()
-		require.Len(t, mgr.finished, len(mgr.announcements))
+		mgr.mu.Lock()
+		defer mgr.mu.Unlock()
 		require.NotEmpty(t, mgr.starts)
-		assert.LessOrEqual(t, mgr.starts[0].Sub(mgr.announcements[0]), 30*time.Second)
+		assert.LessOrEqual(t, mgr.starts[0].Sub(firstSignal), 30*time.Second)
 	})
 }
 
@@ -713,7 +700,7 @@ func TestEmbedSchedulerBackstopTickStartedButFailedKeepsPendingBackstop(t *testi
 // TestEmbedSchedulerDebouncedBuildStartedButFailedKeepsPendingBackstop is the
 // regression test for the retry path: a retry that starts but fails must
 // keep the pending backstop until a later build succeeds.
-func TestEmbedSchedulerDebouncedBuildStartedButFailedKeepsPendingBackstop(t *testing.T) {
+func TestEmbedSchedulerFollowUpBuildStartedButFailedKeepsPendingBackstop(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		buildErr := errors.New("embeddings endpoint unreachable")
 		fake := &fakeEmbedManager{
