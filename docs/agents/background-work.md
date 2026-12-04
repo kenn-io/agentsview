@@ -113,8 +113,9 @@ Codex data-loss bug or a merge blocker.
   source fingerprint.
 - After each notification batch, the daemon rebuilds filled sessions' daily
   rollups and requeues invalidated dedup peers for the same timezones, in
-  chunks of 256. A failed rebuild is retried by the next write or usage
-  request. Cursor rollups stay with the request.
+  chunks of 256, then advances coverage for those timezones using the change
+  journal. A failed rebuild is retried by the next write or usage request.
+  Cursor rollups stay with the request.
 - Session notifications that exceed the channel capacity retain their IDs in a
   deduplicated overflow map capped at 1,024 IDs, including dedup peers.
   Pending batches hold at most 2,048 IDs; backfill or requests cover dropped

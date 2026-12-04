@@ -1895,6 +1895,7 @@ func (c *usageFillCoordinator) processNotificationBatch(
 				c.archive.refreshUsageRollups(c.ctx, c.cache, fills)
 			}
 		}
+		c.archive.advanceUsageCoverage(c.ctx, c.cache)
 	}
 }
 

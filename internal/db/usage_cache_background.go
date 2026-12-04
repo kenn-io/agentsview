@@ -749,6 +749,28 @@ func ensureUsageRollupsAcross(ctx context.Context, cache *usageCache, snapshot u
 	return installs, total, nil
 }
 
+func (db *DB) advanceUsageCoverage(ctx context.Context, cache *usageCache) {
+	if !db.isUsageBackfillEnabled() {
+		return
+	}
+	locations, err := usageBackfillLocations(ctx, cache, (UsageFilter{}).Location())
+	if err == nil {
+		for i, location := range locations {
+			filter := UsageFilter{}
+			if i > 0 {
+				filter.Timezone = location.String()
+			}
+			_, _, err = db.prepareJournaledUsageWindow(ctx, filter, usageQueryKindDayTotals, false, func(string) {})
+			if err != nil {
+				break
+			}
+		}
+	}
+	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, errUsageCacheSourceChanged) {
+		log.Printf("usage cache notification coverage: %v", err)
+	}
+}
+
 func (db *DB) refreshUsageRollups(ctx context.Context, cache *usageCache, fills map[string]usageFillResult) {
 	if !db.isUsageBackfillEnabled() {
 		return
