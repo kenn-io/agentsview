@@ -114,7 +114,6 @@ type SyncStats struct {
 
 	vanishedSources []db.SessionSourcePath
 	filesOK         int // unexported: file-level success counter
-	rebuildFilesOK  map[db.SessionSourcePath]struct{}
 	// sourceMissingArchiveMembers carries members discovered in the original
 	// archive while a full resync writes into its replacement. Orphan copy must
 	// materialize them before the rebuild can apply the same guarded source-state

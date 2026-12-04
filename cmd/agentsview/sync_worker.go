@@ -256,9 +256,6 @@ func runSyncWorkerStartup(
 		return refuseWorkerResync(mode, emit)
 	}
 
-	if mode == "startup" || request.Startup {
-		ctx = sync.WithStartupReconciliation(ctx)
-	}
 	var result workerResult
 	switch {
 	case database.NeedsResync():
@@ -303,6 +300,9 @@ func runSyncWorkerStartup(
 			result.Error = auditErr.Error()
 		}
 	default:
+		if mode == "startup" || request.Startup {
+			ctx = sync.WithStartupReconciliation(ctx)
+		}
 		stats := engine.SyncAll(ctx, onProgress)
 		result = workerResultFromStats(ctx, stats)
 	}
