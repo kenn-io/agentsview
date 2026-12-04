@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -458,6 +459,19 @@ func TestAntigravityResolvedTitlesFor(t *testing.T) {
 		require.Error(t, fallbackErr)
 		assert.Equal(t, map[string]string{idSummary: "Summary Title", idBlank: ""}, titles,
 			"a malformed annotation must not clear its session's name")
+	})
+
+	t.Run("oversized annotation keeps the stored name", func(t *testing.T) {
+		root := newRoot(t)
+		annDir := filepath.Join(root, "annotations")
+		require.NoError(t, os.Mkdir(annDir, 0o755))
+		oversized := "title:\"Big\"\n#" + strings.Repeat("x", maxAntigravityAnnotationBytes)
+		require.NoError(t, os.WriteFile(filepath.Join(annDir, idAnn+".pbtxt"), []byte(oversized), 0o600))
+		titles, fallbackErr, err := AntigravityResolvedTitlesFor(t.Context(), filepath.Join(root, AntigravitySummariesDBName), ids)
+		require.NoError(t, err)
+		require.Error(t, fallbackErr)
+		assert.Equal(t, map[string]string{idSummary: "Summary Title", idBlank: ""}, titles,
+			"an annotation too large to read must not clear its session's name")
 	})
 
 	t.Run("annotations is not a directory", func(t *testing.T) {

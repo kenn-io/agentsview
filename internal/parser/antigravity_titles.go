@@ -393,7 +393,9 @@ func readAntigravityAnnotationTitle(path string) (string, bool, error) {
 		return "", false, err
 	}
 	if len(data) > maxAntigravityAnnotationBytes {
-		return "", false, nil
+		// An unread file says nothing about the title, so it must not clear
+		// a stored name.
+		return "", false, fmt.Errorf("%s is larger than %d bytes", path, maxAntigravityAnnotationBytes)
 	}
 	title, ok, err := parseAntigravityAnnotationTitle(string(data))
 	if err != nil {
