@@ -52,6 +52,23 @@ func TestSemanticMutations(t *testing.T) {
 	}
 }
 
+func TestSessionUsageTotalIsCompared(t *testing.T) {
+	a, b := sample(), sample()
+	a.SessionUsageTotal = &db.SessionUsageTotal{
+		Source: "claude",
+		Cost:   &money.Money{Microdollars: 10},
+		Models: []db.SessionUsageTotalModel{{Model: "sonnet", InputTokens: 3}},
+	}
+	b.SessionUsageTotal = &db.SessionUsageTotal{
+		Source: "claude",
+		Cost:   &money.Money{Microdollars: 11},
+		Models: []db.SessionUsageTotalModel{{Model: "sonnet", InputTokens: 3}},
+	}
+	got, err := Compare(a, b)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"usage"}, got.Differing)
+}
+
 func TestRepresentationRewrites(t *testing.T) {
 	propertyTest(t, func(ht *hegel.T) {
 		a, b := sample(), sample()
