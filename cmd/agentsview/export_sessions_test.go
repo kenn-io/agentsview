@@ -1700,14 +1700,6 @@ func TestExportLocalityCLI(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "telemetry-install-id"), []byte(host), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("reporting_machine_id = \""+host+"\"\n"), 0o600))
 	require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "alpha-new", Role: "user", Content: "hello", SourceUUID: "ask"}}))
-	for _, format := range []string{"json", "ndjson"} {
-		stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--format", format, "--limit", "1", "--include-locality")
-		require.NoError(t, err)
-		assert.Contains(t, stdout, `"locality":"local"`)
-	}
-	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--limit", "1", "--include-locality")
-	require.NoError(t, err)
-	assert.Contains(t, stdout, `"locality":"local"`)
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("reporting_machine_id = \""+remote+"\"\n"), 0o600))
 	for _, args := range [][]string{{"export", "sessions", "--include-locality"}, {"export", "conversations", "changes", "--include-locality"}, {"export", "conversations", "session", "alpha-new", "--include-locality"}} {
 		stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)

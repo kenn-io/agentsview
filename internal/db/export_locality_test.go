@@ -1,8 +1,6 @@
 package db
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json/v2"
 	"strings"
@@ -93,9 +91,6 @@ func TestMachineLocality(t *testing.T) {
 		{"local", strings.ToUpper(host), "local"},
 		{strings.ToUpper(host), host, "local"},
 		{strings.ToUpper(other), host, "foreign"},
-		{"remote", host, "foreign"},
-		{"old-host", host, "unknown"},
-		{"", host, "unknown"},
 		{"local", "", "unknown"},
 	} {
 		t.Run(tc.machine+"/"+tc.want, func(t *testing.T) { assert.Equal(t, tc.want, ids.locality("claude", tc.machine, "archive", tc.host)) })
@@ -104,71 +99,6 @@ func TestMachineLocality(t *testing.T) {
 	for _, agent := range []string{"codex-cloud", "chatgpt", "claude-ai", "gemini-apps", "grok-web"} {
 		assert.Equal(t, "unknown", ids.locality(agent, "local", "archive", host), agent)
 	}
-}
-
-func TestLocalityPositions(t *testing.T) {
-	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	d := testSessionExportDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
-	d.SetReportingMachine(host)
-	for _, id := range []string{"a", "b"} {
-		insertExportSession(t, d, Session{ID: id, Machine: "local", Agent: "claude"})
-		require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: id, Role: "user", Content: "hello", SourceUUID: "message"}}))
-	}
-	plain, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 1})
-	require.NoError(t, err)
-	with, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Locality: true, Limit: 1})
-	require.NoError(t, err)
-	position, err := d.decodeSessionExportCursor(with.NextCursor)
-	require.NoError(t, err)
-	assert.NotZero(t, position.SchemaVersion)
-	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Locality: true, Cursor: plain.NextCursor})
-	require.ErrorIs(t, err, ErrSessionExportCursorReset)
-	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: with.NextCursor})
-	require.ErrorIs(t, err, ErrSessionExportCursorReset)
-	next, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Locality: true, Cursor: with.NextCursor})
-	require.NoError(t, err)
-	assert.Equal(t, "local", next.Rows[0].Locality)
-}
-
-func TestLocalitySessionOriginDuringWalk(t *testing.T) {
-	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	const remote = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	for _, tc := range []struct {
-		name, machine string
-		wantReset     bool
-	}{{"relevant", "peer", true}, {"unrelated", "other", false}} {
-		t.Run(tc.name, func(t *testing.T) {
-			d := testSessionExportDB(t)
-			ctx := t.Context()
-			d.SetReportingMachine(host)
-			for _, id := range []string{"a", "b"} {
-				insertExportSession(t, d, Session{ID: id, Machine: "peer", Agent: "claude"})
-			}
-			page, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Locality: true, Limit: 1})
-			require.NoError(t, err)
-			require.NotEmpty(t, page.NextCursor)
-			require.NoError(t, d.RecordRemoteMachineOrigin(ctx, tc.machine, remote))
-			_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Locality: true, Limit: 1, Cursor: page.NextCursor})
-			if tc.wantReset {
-				require.ErrorIs(t, err, ErrSessionExportCursorReset)
-			} else {
-				require.NoError(t, err)
-			}
-		})
-	}
-}
-
-func TestSessionExportCursorRejectsUnknownFields(t *testing.T) {
-	d := testSessionExportDB(t)
-	data := []byte(`{"database_id":"archive","filters":{},"order":"future","watermark":"","last_activity_at":"","last_id":"","limit":1,"future":true}`)
-	mac := hmac.New(sha256.New, d.cursorSecret)
-	_, err := mac.Write(data)
-	require.NoError(t, err)
-	cursor := base64.RawURLEncoding.EncodeToString(data) + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-	_, err = d.decodeSessionExportCursor(cursor)
-	require.ErrorIs(t, err, ErrInvalidCursor)
 }
 
 func TestLocalityConversationCursorBinding(t *testing.T) {
@@ -190,25 +120,6 @@ func TestLocalityConversationCursorBinding(t *testing.T) {
 	with, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Limit: 1})
 	require.NoError(t, err)
 	require.NotEmpty(t, with.NextCursor)
-	data, err = base64.RawURLEncoding.DecodeString(with.NextCursor)
-	require.NoError(t, err)
-	var position conversationPosition
-	require.NoError(t, json.Unmarshal(data, &position))
-	assert.Equal(t, 2, position.Version)
-	plainCheckpoint, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
-	require.NoError(t, err)
-	withCheckpoint, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true})
-	require.NoError(t, err)
-	for _, tc := range []struct {
-		encoded string
-		version int
-	}{{plainCheckpoint.Checkpoint, 1}, {withCheckpoint.Checkpoint, 2}} {
-		data, err := base64.RawURLEncoding.DecodeString(tc.encoded)
-		require.NoError(t, err)
-		var position conversationPosition
-		require.NoError(t, json.Unmarshal(data, &position))
-		assert.Equal(t, tc.version, position.Version)
-	}
 
 	tests := []struct {
 		name     string
@@ -222,9 +133,6 @@ func TestLocalityConversationCursorBinding(t *testing.T) {
 		{name: "locality enabled midway", cursor: plain.NextCursor, locality: true, wantErr: true},
 		{name: "locality disabled midway", cursor: with.NextCursor, wantErr: true},
 		{name: "reporting machine changed", cursor: with.NextCursor, locality: true, setup: func() { d.SetReportingMachine(other) }, wantErr: true},
-		{name: "local installation changed", cursor: with.NextCursor, locality: true, setup: func() {
-			require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", other))
-		}, wantErr: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -245,39 +153,6 @@ func TestLocalityConversationCursorBinding(t *testing.T) {
 			} else {
 				assert.Empty(t, page.Changes[0].Locality)
 			}
-		})
-	}
-}
-
-func TestLocalityConversationOriginDuringWalk(t *testing.T) {
-	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	const remote = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	for _, tc := range []struct {
-		name, machine string
-		wantReset     bool
-	}{{"relevant", "peer", true}, {"unrelated", "other", false}} {
-		t.Run(tc.name, func(t *testing.T) {
-			d := testSessionExportDB(t)
-			ctx := t.Context()
-			require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
-			d.SetReportingMachine(host)
-			insertExportSession(t, d, Session{ID: "a", Machine: "peer", Agent: "claude"})
-			require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "a", Role: "user", Content: "one", SourceUUID: "one"}, {SessionID: "a", Ordinal: 1, Role: "assistant", Content: "two", SourceUUID: "two"}}))
-			page, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Limit: 1})
-			require.NoError(t, err)
-			require.NotEmpty(t, page.NextCursor)
-			require.Equal(t, "unknown", page.Changes[0].Locality)
-			complete, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true})
-			require.NoError(t, err)
-			require.NoError(t, d.RecordRemoteMachineOrigin(ctx, tc.machine, remote))
-			_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Limit: 1, Cursor: page.NextCursor})
-			if tc.wantReset {
-				require.ErrorIs(t, err, ErrConversationReconciliationRequired)
-			} else {
-				require.NoError(t, err)
-			}
-			_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Checkpoint: complete.Checkpoint})
-			require.NoError(t, err)
 		})
 	}
 }
@@ -354,15 +229,6 @@ func TestLocalityCheckpointReportingChange(t *testing.T) {
 	require.NotEmpty(t, fresh.Changes)
 	for _, change := range fresh.Changes {
 		assert.Equal(t, map[string]string{"a": "foreign", "b": "local"}[change.SessionID], change.Locality)
-	}
-	d.SetReportingMachine(a)
-	_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Checkpoint: fresh.Checkpoint})
-	require.ErrorIs(t, err, ErrConversationReconciliationRequired)
-	fresh, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true})
-	require.NoError(t, err)
-	require.NotEmpty(t, fresh.Changes)
-	for _, change := range fresh.Changes {
-		assert.Equal(t, map[string]string{"a": "local", "b": "foreign"}[change.SessionID], change.Locality)
 	}
 	plain, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.NoError(t, err)

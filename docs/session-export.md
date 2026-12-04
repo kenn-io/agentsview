@@ -344,14 +344,13 @@ cursor-reset error so you can restart from a fresh first page. Rows inserted
 under the watermark mid-pagination also trigger a reset instead of slipping into
 the in-flight run.
 
-Version 8 orders by session ID and bounds the walk by the latest creation time among all sessions on the first page. Activity does not move a session. Deletion or a filter change can drop a session. A database ID change resets the cursor; locality checks can also reset it as described below. Later sessions can join if they share the watermark millisecond, the clock moves backward, or an orphan copy retains its original creation time. A session that starts matching the filter later can join if its creation time is within the bound. Version 8 cannot be combined with `--all`.
+Version 8 orders by session ID and bounds the walk by the latest creation time among all sessions on the first page. Activity does not move a session. Deletion or a filter change can drop a session, and only a database ID change resets the cursor. Later sessions can join if they share the watermark millisecond, the clock moves backward, or an orphan copy retains its original creation time. A session that starts matching the filter later can join if its creation time is within the bound. Version 8 cannot be combined with `--all`.
 
 Each page reads its session rows, usage, pricing, project snapshots, worktree
 observations, and archive metadata inside a single SQLite read transaction.
 Version 7 cursor fingerprints track membership and order across separate manual requests,
 not every evidence field across the whole run. An evidence-only update between
-manual requests does not trigger a reset unless it changes a locality identity
-or origin tracked by the cursor. Each page you receive is internally
+manual requests does not trigger a reset, and each page you receive is still internally
 snapshot-consistent. `--all` keeps one read transaction open across every
 internal page, so the combined artifact shares one pricing, identity, and usage
 snapshot.
@@ -371,10 +370,7 @@ Combining `--cursor` with any query-affecting flag is an error. You can pair
 `--agent`, date filters, `--active-since`, message-count filters,
 `--include-one-shot`, `--include-automated`, `--include-children`, `--outcome`,
 `--health-grade`, `--min-tool-failures`, `--has-secret`, `--schema-version`, or `--all`.
-Keep `--include-locality` consistent across every page of a walk. With locality
-enabled, a change to the reporting identity, local installation identity, or an
-origin used by an archived session resets the cursor. Start a new walk to
-refresh locality on earlier pages.
+Repeat `--include-locality` on each page when resuming with a cursor.
 
 If a cursor belongs to another archive or requires a reset for any other reason,
 stdout stays empty, stderr receives one JSON object, and the command exits with

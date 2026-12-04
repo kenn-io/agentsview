@@ -164,7 +164,7 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 		if err := json.Unmarshal(data, &position, json.RejectUnknownMembers(true)); err != nil {
 			return result, fmt.Errorf("%w: malformed conversation position", ErrInvalidCursor)
 		}
-		if position.TextMode != mode || position.Version != 1 && position.Version != 2 || (position.Version == 2) != (position.LocalityBinding != "") || position.Kind != kind || position.DatabaseID == "" || position.After < 0 || position.Through < position.After || kind == "checkpoint" && position.After != position.Through || kind == "cursor" && position.Repositories != opts.Repositories {
+		if position.TextMode != mode || position.Version != 1 || position.Kind != kind || position.DatabaseID == "" || position.After < 0 || position.Through < position.After || kind == "checkpoint" && position.After != position.Through || kind == "cursor" && position.Repositories != opts.Repositories {
 			return result, fmt.Errorf("%w: invalid conversation position", ErrInvalidCursor)
 		}
 	}
@@ -205,26 +205,18 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 		position.Pruned < pruned && position.After < pruned) {
 		return result, ErrConversationReconciliationRequired
 	}
-	// A walk keeps the locality mode and identities it started with, so its
-	// pages never mix labels; a checkpoint may still drop the option.
+	// A walk keeps its locality mode and reporting identities; a checkpoint
+	// may still drop the option.
 	var identities machineIdentities
-	binding, cursorBinding := "", ""
+	binding := ""
 	if opts.Locality {
 		identities, err = loadMachineIdentities(ctx, tx)
 		if err != nil {
 			return result, err
 		}
-		binding = identities.localityBinding(db.reportingMachine)
-		cursorBinding, err = identities.localityCursorBinding(ctx, tx, db.reportingMachine)
-		if err != nil {
-			return result, err
-		}
+		binding = db.reportingMachine + "|" + identities.local
 	}
-	wantBinding := binding
-	if kind == "cursor" {
-		wantBinding = cursorBinding
-	}
-	if position.DatabaseID != "" && position.LocalityBinding != wantBinding && (kind == "cursor" || opts.Locality) {
+	if position.DatabaseID != "" && position.LocalityBinding != binding && (kind == "cursor" || opts.Locality) {
 		return result, ErrConversationReconciliationRequired
 	}
 	position.LocalityBinding = binding
@@ -256,9 +248,6 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 		result.Changes = result.Changes[:opts.Limit]
 	}
 	position.Version, position.DatabaseID, position.TextMode, position.Pruned = 1, result.DatabaseID, mode, pruned
-	if opts.Locality {
-		position.Version = 2
-	}
 	if more {
 		position.After, err = strconv.ParseInt(result.Changes[len(result.Changes)-1].Revision, 10, 64)
 		if err != nil {
@@ -319,7 +308,6 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 	position.Kind = "checkpoint"
 	if more {
 		position.Kind = "cursor"
-		position.LocalityBinding = cursorBinding
 	}
 	data, err := json.Marshal(position)
 	if err != nil {
