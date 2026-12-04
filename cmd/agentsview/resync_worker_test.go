@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"path/filepath"
+	syncstd "sync"
 	"testing"
 	"time"
 
@@ -36,6 +37,58 @@ func TestForegroundResyncRunnerFallsBackInProcess(t *testing.T) {
 	assert.False(t, stats.Aborted)
 	assert.Equal(t, 3, stats.Synced, "in-process resync fallback rebuilds the archive")
 	assert.False(t, database.NeedsResync())
+}
+
+func TestForegroundResyncRunnerHoldsUsageBackfill(t *testing.T) {
+	cfg := testConfigWithClaudeFixture(t)
+	database, err := db.Open(t.Context(), cfg.DBPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
+	t.Cleanup(engine.Close)
+	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
+
+	runner := newForegroundResyncRunner(t.Context(), cfg, engine, database)
+	progressStarted := make(chan struct{})
+	releaseProgress := make(chan struct{})
+	var progressOnce syncstd.Once
+	var releaseOnce syncstd.Once
+	unblock := func() { releaseOnce.Do(func() { close(releaseProgress) }) }
+	t.Cleanup(unblock)
+	done := make(chan error, 1)
+	go func() {
+		_, err := runner(t.Context(), func(sync.Progress) {
+			progressOnce.Do(func() { close(progressStarted); <-releaseProgress })
+		})
+		done <- err
+	}()
+	select {
+	case <-progressStarted:
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "foreground resync did not reach its progress callback")
+	}
+
+	backfillStarted := make(chan struct{}, 1)
+	database.SetUsageCacheBackfillStarted(func() { backfillStarted <- struct{}{} })
+	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
+	startedDuringResync := false
+	select {
+	case <-backfillStarted:
+		startedDuringResync = true
+	default:
+	}
+
+	unblock()
+	require.NoError(t, <-done)
+	if !startedDuringResync {
+		select {
+		case <-backfillStarted:
+		case <-time.After(30 * time.Second):
+			require.FailNow(t, "usage cache backfill did not start after foreground resync")
+		}
+	}
+	assert.False(t, startedDuringResync, "usage cache backfill must wait for foreground resync")
+	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 }
 
 // requireStartupMaintenanceReleased asserts that RunStartupMaintenance is no

@@ -1491,6 +1491,9 @@ func newForegroundResyncRunner(
 	return func(
 		ctx context.Context, progress func(sync.Progress),
 	) (sync.SyncStats, error) {
+		// Held across the worker and both in-process fallbacks so the usage
+		// cache rebuild never competes with the re-read.
+		defer database.HoldUsageCacheBackfill()()
 		if !testing.Testing() {
 			result, err, spawnFailed := runWorkerResyncBuild(
 				ctx, daemonCtx, cfg, engine, database, progress, true, nil,
@@ -1518,10 +1521,7 @@ func newForegroundResyncRunner(
 				}
 				return statsFromWorkerResult(result), err
 			}
-			log.Printf(
-				"foreground resync worker spawn failed: %v "+
-					"(falling back in-process)", err,
-			)
+			log.Printf("foreground resync worker spawn failed: %v (falling back in-process)", err)
 		}
 		// SyncThenRun, not ResyncAll: it keeps the abort-to-incremental
 		// fallback for a safely aborted in-process resync and releases
