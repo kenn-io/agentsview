@@ -10166,3 +10166,51 @@ func TestSessionGroupColumnsMigrateWithoutLosingRuns(t *testing.T) {
 	require.NotNil(t, session)
 	assert.Equal(t, "job-a", session.GroupKey)
 }
+
+func TestGetSessionForIncrementalUsageTargets(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		rows []struct {
+			role     string
+			thinking bool
+			usage    string
+		}
+		pending, reasoning *int
+	}{
+		{"reasoning after reply", []struct {
+			role     string
+			thinking bool
+			usage    string
+		}{{"user", false, ""}, {"assistant", false, ""}, {"assistant", true, ""}}, new(1), new(2)},
+		{"reply after reasoning", []struct {
+			role     string
+			thinking bool
+			usage    string
+		}{{"user", false, ""}, {"assistant", true, ""}, {"assistant", false, ""}}, new(2), nil},
+		{"newest has usage", []struct {
+			role     string
+			thinking bool
+			usage    string
+		}{{"user", false, ""}, {"assistant", false, ""}, {"assistant", true, "{}"}}, new(1), nil},
+		{"user boundary", []struct {
+			role     string
+			thinking bool
+			usage    string
+		}{{"assistant", false, ""}, {"user", false, ""}}, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			path := "/tmp/usage-target.jsonl"
+			require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "target", Agent: "codex", FilePath: &path}))
+			for i, row := range tc.rows {
+				_, err := d.getWriter().Exec(t.Context(), `INSERT INTO messages (session_id, ordinal, role, content, content_length, has_thinking, token_usage) VALUES (?, ?, ?, '', 0, ?, ?)`, "target", i, row.role, row.thinking, row.usage)
+				require.NoError(t, err)
+			}
+			info, ok := d.GetSessionForIncremental(t.Context(), path, "codex")
+			require.True(t, ok)
+			assert.Equal(t, tc.pending, info.PendingUsageOrdinal)
+			assert.Equal(t, tc.reasoning, info.NewestReasoningUsageOrdinal)
+			assert.True(t, info.UsageTargetsExact)
+		})
+	}
+}

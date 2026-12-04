@@ -3325,15 +3325,12 @@ type IncrementalInfo struct {
 	PeakContextTokens    int
 	HasTotalOutputTokens bool
 	HasPeakContextTokens bool
-	// PendingUsageOrdinal identifies the last committed assistant message in
-	// the current turn whose token usage has not yet been persisted. Codex
-	// incremental tails use it to apply the token_count that follows a late
-	// tool result without reparsing the committed prefix. System rows are
-	// never targets. Codex reasoning rows (thinking without tool use) are a
-	// target only while newest, a state an appended row can end, so any
-	// reasoning row after a candidate leaves this nil and an unattached tail
-	// falls back to a full parse, which applies the parser's rule.
+	// PendingUsageOrdinal is the newest usage-less non-reasoning assistant in the current turn.
 	PendingUsageOrdinal *int
+	// NewestReasoningUsageOrdinal is the newest assistant when it is usage-less reasoning.
+	NewestReasoningUsageOrdinal *int
+	// UsageTargetsExact reports whether stored rows retain the information needed to find targets.
+	UsageTargetsExact bool
 }
 
 // MessageTokenUsageUpdate applies token metadata to an assistant message
@@ -3431,7 +3428,7 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 	}
 
 	var info IncrementalInfo
-	var fs, fm, fi, fd, pendingUsageOrdinal sql.NullInt64
+	var fs, fm, fi, fd, pendingUsageOrdinal, reasoningOrdinal sql.NullInt64
 	var firstMsg, lastEntryUUID sql.NullString
 	var linearParse sql.NullBool
 	err = db.getReader().QueryRow(ctx,
@@ -3452,22 +3449,22 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 			   AND m.is_system = 0
 			   AND NOT (m.has_thinking = 1 AND m.has_tool_use = 0)
 			   AND (m.token_usage IS NULL OR length(m.token_usage) = 0)
-			   AND NOT EXISTS (
-			       SELECT 1
-			       FROM messages r
-			       WHERE r.session_id = s.id
-			         AND r.role = 'assistant'
-			         AND r.is_system = 0
-			         AND r.has_thinking = 1 AND r.has_tool_use = 0
-			         AND r.ordinal > m.ordinal
-			   )
 			   AND m.ordinal > COALESCE((
 			       SELECT MAX(u.ordinal)
 			       FROM messages u
 			       WHERE u.session_id = s.id AND u.role = 'user'
 			   ), -1)
 			 ORDER BY m.ordinal DESC
-			 LIMIT 1)
+			 LIMIT 1),
+			(SELECT ordinal FROM (
+			 SELECT m.ordinal, m.has_thinking, m.has_tool_use, m.token_usage
+			 FROM messages m
+			 WHERE m.session_id = s.id AND m.role = 'assistant' AND m.is_system = 0
+			   AND m.ordinal > COALESCE((SELECT MAX(u.ordinal) FROM messages u
+			       WHERE u.session_id = s.id AND u.role = 'user'), -1)
+			 ORDER BY m.ordinal DESC LIMIT 1
+			) WHERE has_thinking = 1 AND has_tool_use = 0
+			  AND (token_usage IS NULL OR length(token_usage) = 0))
 		 FROM sessions s
 		 LEFT JOIN session_project_identity_snapshots snap
 		   ON snap.session_id = s.id
@@ -3487,7 +3484,7 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 		&firstMsg,
 		&info.TotalOutputTokens, &info.PeakContextTokens,
 		&info.HasTotalOutputTokens, &info.HasPeakContextTokens,
-		&pendingUsageOrdinal,
+		&pendingUsageOrdinal, &reasoningOrdinal,
 	)
 	if err != nil {
 		return nil, false
@@ -3517,6 +3514,11 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 		ordinal := int(pendingUsageOrdinal.Int64)
 		info.PendingUsageOrdinal = &ordinal
 	}
+	if reasoningOrdinal.Valid {
+		ordinal := int(reasoningOrdinal.Int64)
+		info.NewestReasoningUsageOrdinal = &ordinal
+	}
+	info.UsageTargetsExact = !db.usageOnlyStorage()
 	info.HasTotalOutputTokens =
 		info.HasTotalOutputTokens || info.TotalOutputTokens != 0
 	info.HasPeakContextTokens =

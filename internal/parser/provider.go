@@ -1168,6 +1168,10 @@ type IncrementalRequest struct {
 	// Codex uses it to attach a token_count that follows a late tool result
 	// without re-reading or rebuilding the committed prefix.
 	StoredPendingUsageOrdinal *int
+	// StoredNewestReasoningUsageOrdinal identifies the newest usage-less reasoning row.
+	StoredNewestReasoningUsageOrdinal *int
+	// StoredUsageTargetsExact permits a usage-only row when neither stored target exists.
+	StoredUsageTargetsExact bool
 }
 
 // IncrementalOutcome is the append-only parse output.

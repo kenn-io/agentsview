@@ -104,6 +104,8 @@ type codexSessionBuilder struct {
 	pendingAgentEvents          map[string][]codexPendingEvent
 	unattachedTokenUsage        bool
 	committedUsageTarget        *int
+	committedReasoningTarget    *int
+	committedUsageExact         bool
 	committedUsageBlockedByUser bool
 	messageUsageUpdates         []ParsedMessageTokenUsageUpdate
 	checkpointUnsafe            bool
@@ -619,6 +621,8 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 			return
 		}
 		b.committedUsageTarget = nil
+		b.committedReasoningTarget = nil
+		b.committedUsageExact = false
 		b.committedUsageBlockedByUser = true
 	}
 
@@ -655,6 +659,8 @@ func (b *codexSessionBuilder) handleAgentMessage(
 		return
 	}
 	b.committedUsageTarget = nil
+	b.committedReasoningTarget = nil
+	b.committedUsageExact = false
 	b.committedUsageBlockedByUser = true
 	b.sink.AppendMessage(ParsedMessage{
 		CodexOrigin:   CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
@@ -802,11 +808,16 @@ func (b *codexSessionBuilder) attachTokenUsage(raw string) {
 	// Attach usage to the last assistant message without usage in the
 	// current turn; the sink stops at the user boundary so turns are
 	// never crossed.
-	if b.sink.ApplyTokenUsageToLastAssistant(raw) {
+	applied, sawResponse := b.sink.ApplyTokenUsageToLastAssistant(raw)
+	if applied {
 		return
 	}
-	if b.committedUsageTarget == nil {
-		if b.incremental && !b.committedUsageBlockedByUser {
+	target := b.committedUsageTarget
+	if !sawResponse && b.committedReasoningTarget != nil {
+		target = b.committedReasoningTarget
+	}
+	if target == nil {
+		if b.incremental && !b.committedUsageBlockedByUser && !b.committedUsageExact {
 			// The target may precede the resume offset; a full parse
 			// decides whether one exists.
 			b.unattachedTokenUsage = true
@@ -816,6 +827,7 @@ func (b *codexSessionBuilder) attachTokenUsage(raw string) {
 		// encrypted-only reasoning or a compaction request. Keep it as a
 		// hidden usage-only row instead of dropping it.
 		b.appendUsageOnlyMessage(raw)
+		b.committedUsageExact = false
 		return
 	}
 	msg := ParsedMessage{}
@@ -823,7 +835,7 @@ func (b *codexSessionBuilder) attachTokenUsage(raw string) {
 	b.messageUsageUpdates = append(
 		b.messageUsageUpdates,
 		ParsedMessageTokenUsageUpdate{
-			Ordinal:          *b.committedUsageTarget,
+			Ordinal:          *target,
 			TokenUsage:       append([]byte(nil), msg.TokenUsage...),
 			ContextTokens:    msg.ContextTokens,
 			OutputTokens:     msg.OutputTokens,
@@ -832,6 +844,8 @@ func (b *codexSessionBuilder) attachTokenUsage(raw string) {
 		},
 	)
 	b.committedUsageTarget = nil
+	b.committedReasoningTarget = nil
+	b.committedUsageExact = false
 }
 
 // appendUsageOnlyMessage appends the hidden row that carries token usage no
@@ -2947,7 +2961,7 @@ func (p *codexProvider) parseSessionFromDetailed(ctx context.Context,
 		)
 	}
 	return p.parseSessionFromSnapshot(ctx,
-		path, offset, startOrdinal, includeExec, f, info, info.Size(), nil,
+		path, offset, startOrdinal, includeExec, f, info, info.Size(), codexStoredUsageTargets{},
 	)
 }
 
@@ -2959,7 +2973,7 @@ func (p *codexProvider) parseSessionFromSnapshot(ctx context.Context,
 	f *os.File,
 	info os.FileInfo,
 	limit int64,
-	committedUsageTarget *int,
+	targets codexStoredUsageTargets,
 ) (codexIncrementalParseResult, error) {
 	return p.parseSessionFromWithSources(ctx,
 		path,
@@ -2976,7 +2990,7 @@ func (p *codexProvider) parseSessionFromSnapshot(ctx context.Context,
 				p.parentTurnResolver(ctx, path),
 			)
 		},
-		committedUsageTarget,
+		targets,
 	)
 }
 
@@ -2992,7 +3006,7 @@ func (p *codexProvider) parseSessionFromCheckpoint(ctx context.Context,
 	info os.FileInfo,
 	limit int64,
 	seed codexCursorState,
-	committedUsageTarget *int,
+	targets codexStoredUsageTargets,
 ) (codexIncrementalParseResult, error) {
 	return p.parseSessionFromWithSources(ctx,
 		path,
@@ -3006,7 +3020,7 @@ func (p *codexProvider) parseSessionFromCheckpoint(ctx context.Context,
 		func() (codexIncrementalSeed, error) {
 			return codexIncrementalSeed{codexCursorState: seed}, nil
 		},
-		committedUsageTarget,
+		targets,
 	)
 }
 
@@ -3053,8 +3067,13 @@ func (p *codexProvider) parseSessionFromWithReaders(ctx context.Context,
 		func() (codexIncrementalSeed, error) {
 			return readSeed(ctx, path, offset)
 		},
-		nil,
+		codexStoredUsageTargets{},
 	)
+}
+
+type codexStoredUsageTargets struct {
+	pending, reasoning *int
+	exact              bool
 }
 
 func (p *codexProvider) parseSessionFromWithSources(ctx context.Context,
@@ -3065,7 +3084,7 @@ func (p *codexProvider) parseSessionFromWithSources(ctx context.Context,
 	info os.FileInfo,
 	readLines func(func(string)) (int64, error),
 	readSeed func() (codexIncrementalSeed, error),
-	committedUsageTarget *int,
+	targets codexStoredUsageTargets,
 ) (codexIncrementalParseResult, error) {
 	inode, device := sourceFileIdentityForPath(path, info)
 	cached, cacheHit := p.cursorCache.Get(path, offset, inode, device)
@@ -3089,10 +3108,9 @@ func (p *codexProvider) parseSessionFromWithSources(ctx context.Context,
 	b.incremental = true
 	b.codexCursorState = seed.codexCursorState
 	b.overflowPendingCalls = seed.overflowPendingCalls
-	if committedUsageTarget != nil {
-		ordinal := *committedUsageTarget
-		b.committedUsageTarget = &ordinal
-	}
+	b.committedUsageTarget = targets.pending
+	b.committedReasoningTarget = targets.reasoning
+	b.committedUsageExact = targets.exact
 	var fallbackErr error
 
 	consumed, err := readLines(
