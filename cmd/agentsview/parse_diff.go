@@ -134,7 +134,7 @@ func doParseDiff(ctx context.Context, cfg ParseDiffConfig) (failed bool) {
 		DisabledAgents:          appCfg.DisabledAgents,
 		IncludeCwdPrefixes:      appCfg.SyncIncludeCwdPrefixes,
 		ScanProtectedPaths:      appCfg.ScanProtectedPaths,
-		Machine:                 appCfg.InstallationID,
+		Machine:                 appCfg.LocalSessionMachine(),
 		BlockedResultCategories: appCfg.ResultContentBlockedCategories,
 		ArchiveContent:          appCfg.ArchiveContent,
 	})

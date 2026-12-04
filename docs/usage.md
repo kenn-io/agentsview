@@ -388,8 +388,12 @@ Each session item shows:
 - **User prompt count.** Number of user messages in the session.
 
 Antigravity sessions show the conversation title Antigravity saves in
-`conversation_summaries.db`. Renames appear shortly after that file changes, or
-on the next `agentsview source sync`. Names set in AgentsView still win.
+`conversation_summaries.db`. If that title is empty, AgentsView uses the title
+in `annotations/<id>.pbtxt`. Renames appear shortly after either file changes,
+or on the next `agentsview source sync`. Names set in AgentsView still win.
+For a standalone Antigravity CLI profile, AgentsView watches `annotations/` only
+if the folder exists at startup. If the CLI creates it later, renames saved only
+there appear at the next sync until you restart AgentsView.
 
 Qoder's database title lookup applies to `~/.qoder/projects` and
 `~/.qoder-cn/projects`. The Qoder app stores titles in `main.sqlite` under its

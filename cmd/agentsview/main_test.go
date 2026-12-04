@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +18,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -3259,7 +3257,7 @@ func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
 			} else {
 				raw, err := sql.Open("sqlite3", path)
 				require.NoError(t, err)
-				_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", db.CurrentDataVersion()-1))
+				_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", db.CurrentDataVersion()-2))
 				require.NoError(t, err)
 				require.NoError(t, raw.Close())
 			}
@@ -3920,22 +3918,22 @@ func TestSyncWatchBatchReportsClassifiedReconciliationRetryScope(t *testing.T) {
 // The serve daemon installs its default soft memory limit only when the
 // operator has not set GOMEMLIMIT themselves.
 func TestApplyServeMemoryLimit(t *testing.T) {
-	prev := debug.SetMemoryLimit(-1)
-	t.Cleanup(func() { debug.SetMemoryLimit(prev) })
-
 	t.Run("sets the default when GOMEMLIMIT is unset", func(t *testing.T) {
 		t.Setenv("GOMEMLIMIT", "")
-		debug.SetMemoryLimit(math.MaxInt64)
-		applyServeMemoryLimit()
-		assert.Equal(t, int64(serveMemoryLimitBytes),
-			debug.SetMemoryLimit(-1))
+		var limits []int64
+		applyServeMemoryLimit(func(limit int64) int64 {
+			limits = append(limits, limit)
+			return 0
+		})
+		assert.Equal(t, []int64{serveMemoryLimitBytes}, limits)
 	})
 
 	t.Run("respects an operator override", func(t *testing.T) {
 		t.Setenv("GOMEMLIMIT", "1GiB")
-		debug.SetMemoryLimit(math.MaxInt64)
-		applyServeMemoryLimit()
-		assert.Equal(t, int64(math.MaxInt64), debug.SetMemoryLimit(-1))
+		applyServeMemoryLimit(func(int64) int64 {
+			assert.Fail(t, "an operator GOMEMLIMIT must leave the limit alone")
+			return 0
+		})
 	})
 }
 

@@ -61,6 +61,14 @@ func setStartProbeTickForTest(t *testing.T, tick time.Duration) {
 	})
 }
 
+// lengthenRuntimeProbeForTest makes each runtime ping wait an hour, so only
+// the caller's context can end a ping to a stalled daemon.
+func lengthenRuntimeProbeForTest(t *testing.T) {
+	t.Helper()
+	old := atomic.SwapInt64(&runtimeProbeNanos, int64(time.Hour))
+	t.Cleanup(func() { atomic.StoreInt64(&runtimeProbeNanos, old) })
+}
+
 // startSleepProcess starts a long-lived child process and reaps it during
 // cleanup. Once signalled, the child becomes a zombie until cleanup reaps it.
 func startSleepProcess(t *testing.T) int {
@@ -1132,7 +1140,14 @@ func TestDaemonDiscoveryRespectsDeadline(t *testing.T) {
 	for _, mode := range []string{"runtime", "incompatible", "legacy", "startup fallback", "startup wait", "external wait"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := runtimeTestDir(t)
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+			// The stall also ends with the test, so a failed hang guard does not
+			// leave server.Close waiting on the hour-long ping.
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				select {
+				case <-r.Context().Done():
+				case <-t.Context().Done():
+				}
+			}))
 			t.Cleanup(server.Close)
 			host, port := splitTestServerURL(t, server.URL)
 			switch mode {
@@ -1154,26 +1169,32 @@ func TestDaemonDiscoveryRespectsDeadline(t *testing.T) {
 					holdExternalStartupLockForTest(t, dir)
 				}
 			}
+			// Pings and startup waits last an hour, so the call returns
+			// within the hang guard only if it stops at the caller's deadline.
+			lengthenRuntimeProbeForTest(t)
 			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond) //nolint:kennlint // deadlinetest: the stalled probe must stop at the deadline.
 			defer cancel()
-			started := time.Now()
-			switch mode {
-			case "runtime":
-				assert.Nil(t, FindDaemonRuntime(ctx, dir))
-			case "incompatible":
-				_, _ = FindIncompatibleDaemonRuntime(ctx, dir)
-			case "legacy":
-				migrateLegacyDaemonRuntimes(ctx, dir)
-			case "startup fallback":
-				assert.Nil(t, findStartupStateFallback(ctx, dir, ""))
-			case "startup wait":
-				assert.False(t, WaitForDaemonStartupContext(ctx, dir, time.Second))
-			case "external wait":
-				_, _, err := waitForExternalServeStartup(ctx, dir, "", time.Second)
-				require.ErrorIs(t, err, context.DeadlineExceeded)
-			}
+			var externalErr error
+			requireReturns(t, mode+" discovery", func() {
+				switch mode {
+				case "runtime":
+					assert.Nil(t, FindDaemonRuntime(ctx, dir))
+				case "incompatible":
+					_, _ = FindIncompatibleDaemonRuntime(ctx, dir)
+				case "legacy":
+					migrateLegacyDaemonRuntimes(ctx, dir)
+				case "startup fallback":
+					assert.Nil(t, findStartupStateFallback(ctx, dir, ""))
+				case "startup wait":
+					assert.False(t, WaitForDaemonStartupContext(ctx, dir, time.Hour))
+				case "external wait":
+					_, _, externalErr = waitForExternalServeStartup(ctx, dir, "", time.Hour)
+				}
+			})
 			require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
-			assert.Less(t, time.Since(started), 500*time.Millisecond)
+			if mode == "external wait" {
+				require.ErrorIs(t, externalErr, context.DeadlineExceeded)
+			}
 		})
 	}
 }

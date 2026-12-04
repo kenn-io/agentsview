@@ -113,6 +113,13 @@ identity, so a consumer that receives exports from both can tell they describe
 the same machine and count its activity once. A remote running an older
 AgentsView reports no identity, and its sessions keep `host` in exports too.
 
+When the remote has a local AgentsView archive, HTTP and SSH remote sync also
+fetch originating-machine session project identity snapshots (Git remote,
+worktree relationship, and repository project label) incrementally by revision
+and apply them to imported sessions without probing the collector's local
+filesystem. Remotes without an archive or running an older AgentsView continue
+syncing transcripts with unresolved project identity as before.
+
 The daemon on the remote machine must bind to a non-loopback interface by
 setting `host = "0.0.0.0"` with `require_auth = true` in its `config.toml`, or
 every sync fails with a connection-refused error. See

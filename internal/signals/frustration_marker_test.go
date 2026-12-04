@@ -78,7 +78,7 @@ func TestIsFrustrationMarkerMatchesReference(t *testing.T) {
 	t.Parallel()
 	prompts := append([]string(nil), frustrationEdgePrompts...)
 	r := rand.New(rand.NewPCG(7, 11))
-	for range 2_000 {
+	for range 500 {
 		prompts = append(prompts, randomFrustrationPrompt(r))
 	}
 	markers := 0

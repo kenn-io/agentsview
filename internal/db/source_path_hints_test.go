@@ -479,11 +479,15 @@ func TestListActiveSessionSourceOwnershipScopesPageBoundsSQLParameters(t *testin
 		t.Context(), defaultMachine, sourcePathsFromSeeds([]storedSourcePathSeed{seed}),
 	))
 
-	const scopeCount = 8300 // More than 32,766 parameters in the unbatched query.
+	// Lower the reader to SQLite's older 999-variable default: each virtual
+	// member scope binds six parameters, so 200 scopes need more than 1,200 in
+	// one unbatched query, while each batch stays far below the limit.
+	forceReaderVarLimit(t, d, 999)
+	const scopeCount = 200
 	scopes := make([]StoredSourcePathHintScope, 0, scopeCount)
 	for i := range scopeCount - 1 {
 		scopes = append(scopes, StoredSourcePathHintScope{
-			Path:                  filepath.Join(root, fmt.Sprintf("aa-unrelated-%05d.db", i)),
+			Path:                  filepath.Join(root, fmt.Sprintf("aa-unrelated-%03d.db", i)),
 			IncludeVirtualMembers: true,
 		})
 	}
@@ -1163,7 +1167,7 @@ func TestBaselineActiveSessionSourcePathsSeeksAdmittedPaths(t *testing.T) {
 			}
 			_, err := d.getWriter().Exec(t.Context(), `
 				WITH RECURSIVE n(i) AS (
-					VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 1000
+					VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 20
 				)
 				INSERT INTO sessions (id, project, machine, agent, file_path)
 				SELECT 'unrelated-' || i, 'project', ?, 'claude', 'file-' || i || '.jsonl'

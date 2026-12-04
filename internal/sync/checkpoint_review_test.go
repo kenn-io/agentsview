@@ -1,16 +1,198 @@
 package sync
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
+
+func clearGeneratedMessageIDs(messages []db.Message) {
+	for i := range messages {
+		messages[i].ID = 0
+		for j := range messages[i].ToolCalls {
+			messages[i].ToolCalls[j].MessageID = 0
+		}
+	}
+}
+
+func clearGeneratedUsageIDs(events []db.UsageEvent) {
+	for i := range events {
+		events[i].ID = 0
+	}
+}
+
+func appendCodexTestLines(path, lines string) error {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(lines)
+	return errors.Join(err, f.Close())
+}
+
+func requireCodexFreshImportParity(t *testing.T, database *db.DB, cfg EngineConfig, id string) {
+	t.Helper()
+	freshDB := openTestDB(t)
+	fresh := NewEngine(t.Context(), freshDB, cfg)
+	t.Cleanup(fresh.Close)
+	require.Equal(t, 1, fresh.SyncAll(t.Context(), nil).Synced)
+	got, err := database.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	want, err := freshDB.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	clearGeneratedMessageIDs(got)
+	clearGeneratedMessageIDs(want)
+	require.Equal(t, want, got)
+	gotUsage, err := database.GetUsageEvents(t.Context(), id)
+	require.NoError(t, err)
+	wantUsage, err := freshDB.GetUsageEvents(t.Context(), id)
+	require.NoError(t, err)
+	clearGeneratedUsageIDs(gotUsage)
+	clearGeneratedUsageIDs(wantUsage)
+	require.Equal(t, wantUsage, gotUsage)
+	gotTotals, err := database.GetSessionUsage(t.Context(), id, true)
+	require.NoError(t, err)
+	wantTotals, err := freshDB.GetSessionUsage(t.Context(), id, true)
+	require.NoError(t, err)
+	require.Equal(t, wantTotals, gotTotals)
+}
+
+type appendAtCodexCallContext struct {
+	context.Context
+	append         func() error
+	functionSuffix string
+	fired          atomic.Bool
+}
+
+func (c *appendAtCodexCallContext) Err() error {
+	if !c.fired.Load() && codexFunctionOnStack(c.functionSuffix) &&
+		c.fired.CompareAndSwap(false, true) {
+		if err := c.append(); err != nil {
+			return err
+		}
+	}
+	return c.Context.Err()
+}
+
+func codexFunctionOnStack(functionSuffix string) bool {
+	var pcs [64]uintptr
+	n := runtime.Callers(2, pcs[:])
+	frames := runtime.CallersFrames(pcs[:n])
+	for {
+		frame, more := frames.Next()
+		if strings.HasSuffix(frame.Function, functionSuffix) {
+			return true
+		}
+		if !more {
+			return false
+		}
+	}
+}
+
+func TestCodexSyncResumesAppendDuringFullRead(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		staged bool
+	}{
+		{name: "collecting"},
+		{name: "staged", staged: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c97"
+			root := t.TempDir()
+			path := filepath.Join(
+				root, "rollout-2024-01-01T10-00-00-"+uuid+".jsonl",
+			)
+			initial := testjsonl.JoinJSONL(
+				testjsonl.CodexSessionMetaJSON(
+					uuid, "/workspace/project", "codex_cli_rs",
+					"2024-01-01T10:00:00Z",
+				),
+				testjsonl.CodexMsgJSON("user", "hello", "2024-01-01T10:00:01Z"),
+			)
+			require.NoError(t, os.WriteFile(path, []byte(initial), 0o600))
+			beforeParse := testjsonl.JoinJSONL(testjsonl.CodexMsgJSON(
+				"user", "another request", "2024-01-01T10:00:02Z",
+			))
+			duringParse := testjsonl.JoinJSONL(
+				testjsonl.CodexMsgJSON(
+					"assistant", "later", "2024-01-01T10:00:03Z",
+				),
+				testjsonl.CodexTokenCountJSON(
+					"2024-01-01T10:00:04Z", 100, 10, 80,
+				),
+			)
+			cfg := EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{
+					parser.AgentCodex: {root},
+				},
+				Machine: "local",
+			}
+			if tc.staged {
+				cfg.StagedCodexParseMinBytes = 1
+				cfg.CodexStagingDir = t.TempDir()
+			}
+			database := openTestDB(t)
+			engine := NewEngine(t.Context(), database, cfg)
+			t.Cleanup(engine.Close)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+			beforeSnapshot := &appendAtCodexCallContext{
+				Context: t.Context(), functionSuffix: ".openCodexRollout",
+				append: func() error {
+					return appendCodexTestLines(path, beforeParse)
+				},
+			}
+			duringSnapshot := &appendAtCodexCallContext{
+				Context:        beforeSnapshot,
+				functionSuffix: ".parseCodexSessionSnapshotStreaming",
+				append: func() error {
+					return appendCodexTestLines(path, duringParse)
+				},
+			}
+			require.Equal(
+				t, 1, engine.SyncAllForceParse(duringSnapshot, nil).Synced,
+			)
+			require.True(t, beforeSnapshot.fired.Load(),
+				"append after fingerprint and before snapshot open")
+			require.True(t, duringSnapshot.fired.Load(),
+				"append after the bounded snapshot opens")
+
+			id := "codex:" + uuid
+			checkpoint, found, err := database.GetParserCheckpoint(
+				t.Context(), id,
+			)
+			require.NoError(t, err)
+			require.True(t, found)
+			require.Equal(
+				t, int64(len(initial)+len(beforeParse)), checkpoint.Offset,
+			)
+
+			commits := 0
+			engine.incrementalCommittedHook = func(string) { commits++ }
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			require.Equal(t, 1, commits)
+
+			parityCfg := cfg
+			parityCfg.StagedCodexParseMinBytes = 0
+			requireCodexFreshImportParity(t, database, parityCfg, id)
+		})
+	}
+}
 
 // Regression tests for the review findings on checkpoint consistency:
 //  1. a checkpoint persisted for a committed prefix must hash exactly that

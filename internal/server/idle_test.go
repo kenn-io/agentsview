@@ -101,62 +101,64 @@ func assertBeginWorkRejected(t *testing.T, tracker *IdleTracker) {
 }
 
 func TestIdleTrackerExternalRequestResetsIdle(t *testing.T) {
-	timeout := 40 * time.Millisecond
-	f := newIdleTrackerFixture(t, timeout)
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	requestDone := make(chan *httptest.ResponseRecorder, 1)
+	synctest.Test(t, func(t *testing.T) {
+		timeout := 40 * time.Millisecond
+		f := newIdleTrackerFixture(t, timeout)
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		requestDone := make(chan *httptest.ResponseRecorder, 1)
 
-	var releaseOnce sync.Once
-	releaseRequest := func() { releaseOnce.Do(func() { close(release) }) }
-	t.Cleanup(releaseRequest)
+		var releaseOnce sync.Once
+		releaseRequest := func() { releaseOnce.Do(func() { close(release) }) }
+		t.Cleanup(releaseRequest)
 
-	go func() {
-		rec := httptest.NewRecorder()
-		f.tracker.Wrap(http.HandlerFunc(func(
-			w http.ResponseWriter, _ *http.Request,
-		) {
-			close(entered)
-			<-release
-			w.WriteHeader(http.StatusNoContent)
-		}), "").ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
-		requestDone <- rec
-	}()
+		go func() {
+			rec := httptest.NewRecorder()
+			f.tracker.Wrap(http.HandlerFunc(func(
+				w http.ResponseWriter, _ *http.Request,
+			) {
+				close(entered)
+				<-release
+				w.WriteHeader(http.StatusNoContent)
+			}), "").ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+			requestDone <- rec
+		}()
 
-	select {
-	case <-entered:
-	case <-time.After(time.Second):
-		require.FailNow(t, "wrapped request did not enter handler")
-	}
+		select {
+		case <-entered:
+		case <-time.After(time.Second):
+			require.FailNow(t, "wrapped request did not enter handler")
+		}
 
-	f.run(t)
-	f.tracker.mu.Lock()
-	lastExternalBeforeRelease := f.tracker.lastExternal
-	f.tracker.mu.Unlock()
+		f.run(t)
+		f.tracker.mu.Lock()
+		lastExternalBeforeRelease := f.tracker.lastExternal
+		f.tracker.mu.Unlock()
 
-	f.requireNotFiredWithin(t, 2*timeout,
-		"idle fired while external request was active")
+		f.requireNotFiredWithin(t, 2*timeout,
+			"idle fired while external request was active")
 
-	releasedAt := time.Now()
-	releaseRequest()
+		releasedAt := time.Now()
+		releaseRequest()
 
-	var rec *httptest.ResponseRecorder
-	select {
-	case rec = <-requestDone:
-	case <-time.After(time.Second):
-		require.FailNow(t, "wrapped request did not complete after release")
-	}
-	assert.Equal(t, http.StatusNoContent, rec.Code)
+		var rec *httptest.ResponseRecorder
+		select {
+		case rec = <-requestDone:
+		case <-time.After(time.Second):
+			require.FailNow(t, "wrapped request did not complete after release")
+		}
+		assert.Equal(t, http.StatusNoContent, rec.Code)
 
-	f.tracker.mu.Lock()
-	lastExternalAfterRelease := f.tracker.lastExternal
-	f.tracker.mu.Unlock()
-	assert.True(t, lastExternalAfterRelease.After(lastExternalBeforeRelease),
-		"request completion did not advance external activity timestamp")
+		f.tracker.mu.Lock()
+		lastExternalAfterRelease := f.tracker.lastExternal
+		f.tracker.mu.Unlock()
+		assert.True(t, lastExternalAfterRelease.After(lastExternalBeforeRelease),
+			"request completion did not advance external activity timestamp")
 
-	firedAt := f.requireFiredWithin(t, time.Second,
-		"idle did not fire after external activity became idle")
-	assert.GreaterOrEqual(t, firedAt.Sub(releasedAt), timeout)
+		firedAt := f.requireFiredWithin(t, time.Second,
+			"idle did not fire after external activity became idle")
+		assert.GreaterOrEqual(t, firedAt.Sub(releasedAt), timeout)
+	})
 }
 
 func TestIdleTrackerInternalWorkBlocksWithoutResettingIdle(t *testing.T) {

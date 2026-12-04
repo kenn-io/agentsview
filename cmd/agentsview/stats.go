@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/kit/consolewindow"
 )
 
 func newStatsCommand() *cobra.Command {
@@ -121,7 +121,7 @@ func resolveGitHubTokenForHost(ctx context.Context, host string) string {
 	if host != "" {
 		args = append(args, "--hostname", host)
 	}
-	cmd := exec.CommandContext(cctx, "gh", args...)
+	cmd := consolewindow.CommandContext(cctx, "gh", args...)
 	cmd.Stderr = io.Discard
 	out, err := cmd.Output()
 	if err != nil {

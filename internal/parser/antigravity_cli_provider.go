@@ -130,7 +130,7 @@ func (p *antigravityCLIProvider) Parse(
 	if req.Source.CwdResolution.State == SourceCwdResolved {
 		cwd = req.Source.CwdResolution.Path
 	}
-	if req.Source.CwdResolution.State == SourceCwdRemote {
+	if p.sources.isRemoteRoot(src.Root) || req.Source.CwdResolution.State == SourceCwdRemote {
 		ctx = WithoutFilesystemProjectDiscovery(ctx)
 	}
 	sess, msgs, usageEvents, status, err := p.parseSessionWithStatus(
@@ -214,6 +214,7 @@ var antigravityCLIContainerSpec = InstanceContainerSpec{
 	DirectMarkers: []string{"conversations", "implicit"},
 	AppDataDirs:   []string{"antigravity-acp", "antigravity-cli"},
 	SessionRootEntries: []string{
+		"annotations",
 		"conversations",
 		"implicit",
 		"brain",
@@ -261,6 +262,10 @@ func (s antigravityCLISourceSet) expandedRoots() ([]string, error) {
 		}
 	}
 	return roots, expandErr
+}
+
+func (s antigravityCLISourceSet) isRemoteRoot(root string) bool {
+	return s.remote || antigravityRemoteRoot(s.remoteRoots, root)
 }
 
 func antigravityRemoteRoot(remoteRoots map[string]bool, root string) bool {
@@ -502,11 +507,25 @@ func (s antigravityCLISourceSet) findSourceFile(root, id string) string {
 }
 
 func (s antigravityCLISourceSet) WatchPlan(context.Context) (WatchPlan, error) {
-	roots := make([]WatchRoot, 0, len(s.roots)*5)
+	roots := make([]WatchRoot, 0, len(s.roots)*6)
 	for _, root := range s.roots {
 		if antigravityCLIContainerSpec.IsContainer(root) {
 			roots = append(roots, antigravityCLIContainerWatchRoot(root))
 			continue
+		}
+		// annotations/ appears only once Antigravity writes a title. A missing
+		// watch root sends the whole configured root to polling on watcher
+		// backends that cannot claim missing roots, so watch it only when it
+		// exists. Title reconciliation still reads a later annotations/,
+		// because its state is part of the native-title cache key.
+		annotations := filepath.Join(root, "annotations")
+		if info, err := os.Stat(annotations); err == nil && info.IsDir() {
+			roots = append(roots, WatchRoot{
+				Path:         annotations,
+				Recursive:    false,
+				IncludeGlobs: []string{"*.pbtxt"},
+				DebounceKey:  string(AgentAntigravityCLI) + ":annotations:" + root,
+			})
 		}
 		roots = append(roots,
 			// brain/<id>/*.md and the plaintext transcript at
@@ -575,6 +594,7 @@ func antigravityCLIContainerWatchRoot(root string) WatchRoot {
 		ExtraDirectories: []string{
 			// Single-profile (<root>/antigravity-{acp,cli}/...) and
 			// direct-instance (<root>/<instance>/...) containers:
+			"*/annotations",
 			"*/conversations",
 			"*/implicit",
 			"*/cache",
@@ -582,12 +602,14 @@ func antigravityCLIContainerWatchRoot(root string) WatchRoot {
 			"*/" + brainLogsSuffix,
 			// Nested-instance (<root>/<instance>/antigravity-{acp,cli}/...) containers:
 			"*/antigravity-acp",
+			"*/antigravity-acp/annotations",
 			"*/antigravity-acp/conversations",
 			"*/antigravity-acp/implicit",
 			"*/antigravity-acp/cache",
 			"*/antigravity-acp/brain/*",
 			"*/antigravity-acp/" + brainLogsSuffix,
 			"*/antigravity-cli",
+			"*/antigravity-cli/annotations",
 			"*/antigravity-cli/conversations",
 			"*/antigravity-cli/implicit",
 			"*/antigravity-cli/cache",
@@ -598,6 +620,7 @@ func antigravityCLIContainerWatchRoot(root string) WatchRoot {
 			"*.db",
 			"*.db-wal",
 			"*.pb",
+			"*.pbtxt",
 			"*.trajectory.json",
 			"*.md",
 			"*.md.metadata.json",
@@ -881,9 +904,7 @@ func (s antigravityCLISourceSet) newSourceRef(
 ) SourceRef {
 	cwd := normalizeAntigravityCLIWorkspace(workspace)
 	resolution := SourceCwdResolution{}
-	if s.remote || antigravityRemoteRoot(s.remoteRoots, root) {
-		resolution.State = SourceCwdRemote
-	} else if workspace != "" && cwd == "" {
+	if workspace != "" && cwd == "" {
 		resolution.State = SourceCwdAmbiguous
 	} else if cwd != "" {
 		resolution = SourceCwdResolution{State: SourceCwdResolved, Path: cwd}
@@ -1007,7 +1028,7 @@ func antigravityCLISessionIDForPath(root, path string) (string, bool) {
 
 func antigravityCLIWatchRootMatches(root, watchRoot string) bool {
 	watchRoot = filepath.Clean(watchRoot)
-	for _, subdir := range []string{"brain", "cache", "conversations", "implicit"} {
+	for _, subdir := range []string{"annotations", "brain", "cache", "conversations", "implicit"} {
 		if samePath(watchRoot, filepath.Join(root, subdir)) {
 			return true
 		}

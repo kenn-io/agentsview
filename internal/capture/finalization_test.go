@@ -293,7 +293,9 @@ func TestFinishIngestedResultBoundsArchiveCloseByFinalizationDeadline(
 	rows, err := database.Reader().Query(t.Context(), "SELECT 1")
 	require.NoError(t, err)
 	require.True(t, rows.Next())
-	restoreTimeout := db.SetCloseDrainTimeoutForTest(2 * time.Second)
+	// An unbounded close would wait out this drain bound while the open rows
+	// hold their connection, far past the hang guard below.
+	restoreTimeout := db.SetCloseDrainTimeoutForTest(time.Hour)
 	t.Cleanup(restoreTimeout)
 	t.Cleanup(func() {
 		require.NoError(t, rows.Close())
@@ -307,23 +309,31 @@ func TestFinishIngestedResultBoundsArchiveCloseByFinalizationDeadline(
 	}}
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond) //nolint:kennlint // deadlinetest: the deadline is the expected result; the open rows hold the archive close until the finalization deadline
 	defer cancel()
-	started := time.Now()
-	result, err := finishIngestedResult(
-		ctx,
-		state,
-		&ingestedCapture{
-			Database: database,
-			Root: &db.Session{
-				ID: "11111111-1111-4111-8111-111111111111",
+	var result Result
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		result, err = finishIngestedResult(
+			ctx,
+			state,
+			&ingestedCapture{
+				Database: database,
+				Root: &db.Session{
+					ID: "11111111-1111-4111-8111-111111111111",
+				},
+				Usage: &db.SessionUsage{},
 			},
-			Usage: &db.SessionUsage{},
-		},
-		"test",
-	)
+			"test",
+		)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Minute):
+		require.FailNow(t, "archive close ignored the finalization deadline")
+	}
 
 	require.Error(t, err)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Less(t, time.Since(started), 500*time.Millisecond)
 	assert.Equal(t, ReportingFailed, result.Reporting.Outcome)
 	assert.Equal(t, ReasonFinalizationTimeout, result.Reporting.Reason)
 }

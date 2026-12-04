@@ -444,7 +444,7 @@ func (s *Server) localWorktreeMappingHumaDB() (*db.DB, string, error) {
 	if !ok || localDB == nil || localDB.ReadOnly() {
 		return nil, "", apiError(http.StatusNotImplemented, "not available in remote mode")
 	}
-	machine := strings.TrimSpace(s.cfg.InstallationID)
+	machine := strings.TrimSpace(s.cfg.LocalSessionMachine())
 	if s.engine != nil {
 		if engineMachine := strings.TrimSpace(s.engine.Machine()); engineMachine != "" {
 			machine = engineMachine

@@ -8,23 +8,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestSemanticAllowedSessionIDsOverSQLiteVarLimit forces the reader pool's
-// SQLite bind-variable limit down to 999 (mirroring
-// forceReaderVarLimit's rationale in activityreport_test.go: some builds
-// compile against SQLite's older 999 default), then asks
-// semanticAllowedSessionIDs to scope a candidate set of 1002 session IDs — a
-// count a deep semantic overfetch (thousands of hits from distinct
-// sessions) can plausibly produce and single-shot IN (...) query would
-// exceed. It must chunk the query and still return exactly the real,
+// TestSemanticAllowedSessionIDsOverSQLiteVarLimit lowers the reader pool's
+// SQLite bind-variable limit to just above one maxSQLVars chunk plus the
+// filter's own arguments (tighter than SQLite's older 999 default some builds
+// compile against; see forceReaderVarLimit in activityreport_test.go), then
+// asks semanticAllowedSessionIDs to scope more session IDs than that limit
+// allows, as a deep semantic overfetch (hits from thousands of distinct
+// sessions) can. A single-shot IN (...) query would exceed the limit; the
+// function must chunk the query and still return exactly the real,
 // filter-passing sessions.
 func TestSemanticAllowedSessionIDsOverSQLiteVarLimit(t *testing.T) {
+	const varLimit = maxSQLVars + 16
 	d := testDB(t)
 	ctx := t.Context()
-	forceReaderVarLimit(t, d, 999)
+	forceReaderVarLimit(t, d, varLimit)
 
 	// Guard: prove the lowered limit is live on the pool, so a setup that
 	// failed to constrain it cannot mask the regression checked below.
-	overLimitPh, overLimitArgs := InPlaceholders(make([]string, 1001))
+	overLimitPh, overLimitArgs := InPlaceholders(make([]string, varLimit+1))
 	var probe int
 	probeErr := d.getReader().QueryRowContext(
 		ctx, "SELECT 1 WHERE '' IN "+overLimitPh, overLimitArgs...).Scan(&probe)
@@ -34,7 +35,7 @@ func TestSemanticAllowedSessionIDsOverSQLiteVarLimit(t *testing.T) {
 	insertSession(t, d, "real-2", "proj")
 
 	ids := []string{"real-1", "real-2"}
-	for i := range 1000 {
+	for i := range varLimit {
 		ids = append(ids, fmt.Sprintf("fake-%d", i))
 	}
 
@@ -47,17 +48,18 @@ func TestSemanticAllowedSessionIDsOverSQLiteVarLimit(t *testing.T) {
 	assert.Len(t, allowed, 2, "no nonexistent id should appear in the result")
 }
 
-// TestEnrichSemanticHitsOverSQLiteVarLimit forces the reader pool's SQLite
-// bind-variable limit down to 999, then asks enrichSemanticHits to enrich
-// 1002 (session_id, ordinal) hits — each binding 2 params in the VALUES CTE,
-// so 2004 total, well past a single query's budget. It must chunk and still
-// resolve exactly the hits with a real backing message/session row.
+// TestEnrichSemanticHitsOverSQLiteVarLimit lowers the reader pool's SQLite
+// bind-variable limit to exactly one enrichHitsChunk of hits (2 params each in
+// the VALUES CTE), then asks enrichSemanticHits to enrich more hits than one
+// query can bind. It must chunk and still resolve exactly the hits with a
+// real backing message/session row.
 func TestEnrichSemanticHitsOverSQLiteVarLimit(t *testing.T) {
+	const varLimit = 2 * enrichHitsChunk
 	d := testDB(t)
 	ctx := t.Context()
-	forceReaderVarLimit(t, d, 999)
+	forceReaderVarLimit(t, d, varLimit)
 
-	overLimitPh, overLimitArgs := InPlaceholders(make([]string, 1001))
+	overLimitPh, overLimitArgs := InPlaceholders(make([]string, varLimit+1))
 	var probe int
 	probeErr := d.getReader().QueryRowContext(
 		ctx, "SELECT 1 WHERE '' IN "+overLimitPh, overLimitArgs...).Scan(&probe)
@@ -81,7 +83,7 @@ func TestEnrichSemanticHitsOverSQLiteVarLimit(t *testing.T) {
 		{SessionID: "real-sess", Ordinal: 0},
 		{SessionID: "real-sess", Ordinal: 1},
 	}
-	for i := range 1000 {
+	for i := range enrichHitsChunk {
 		hits = append(hits, VectorHit{
 			SessionID: fmt.Sprintf("no-such-session-%d", i), Ordinal: i,
 		})

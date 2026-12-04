@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/mattn/go-sqlite3"
+
+	corerecall "go.kenn.io/agentsview/internal/recall"
 )
 
 const (
@@ -152,6 +154,9 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 		return err
 	}
 	if err := conn.RegisterFunc("agentsview_phrase_match", phraseMatch, true); err != nil {
+		return err
+	}
+	if err := conn.RegisterFunc("agentsview_recall_has_token", corerecall.HasToken, true); err != nil {
 		return err
 	}
 	if err := conn.RegisterFunc("agentsview_top_session_started_order", func(raw string) string {

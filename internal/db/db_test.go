@@ -7135,6 +7135,7 @@ func TestCopySyncStateFrom_OnlyCopiesDurableKeys(t *testing.T) {
 
 	srcPath := filepath.Join(dir, "src.db")
 	srcDB := testDBAtPath(t, srcPath, "src")
+	require.NoError(t, srcDB.SetSyncState(t.Context(), CursorAttributionPendingPrefix+"since=,until=", "2026-10-31T00:00:00Z,2026-11-30T22:59:59.999Z,2026-11-30T23:00:00Z"))
 	require.NoError(t, srcDB.SetSyncState(t.Context(), "pg_push_marker_id", "marker-123"),
 		"seed source marker")
 	require.NoError(t, srcDB.SetSyncState(t.Context(), "artifact_origin_id", "laptop-a1b2c3"),
@@ -7167,6 +7168,10 @@ func TestCopySyncStateFrom_OnlyCopiesDurableKeys(t *testing.T) {
 
 	err := dstDB.CopySyncStateFrom(t.Context(), srcPath)
 	require.NoError(t, err, "CopySyncStateFrom")
+
+	gotPending, err := dstDB.GetSyncState(t.Context(), CursorAttributionPendingPrefix+"since=,until=")
+	require.NoError(t, err)
+	assert.Equal(t, "2026-10-31T00:00:00Z,2026-11-30T22:59:59.999Z,2026-11-30T23:00:00Z", gotPending)
 
 	gotMarker, err := dstDB.GetSyncState(t.Context(), "pg_push_marker_id")
 	require.NoError(t, err, "GetSyncState pg_push_marker_id")
@@ -10165,4 +10170,38 @@ func TestSessionGroupColumnsMigrateWithoutLosingRuns(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, session)
 	assert.Equal(t, "job-a", session.GroupKey)
+}
+
+func TestGetSessionForIncrementalUsageTargets(t *testing.T) {
+	type usageRow struct {
+		role     string
+		thinking bool
+		usage    string
+		subtype  string
+	}
+	for _, tc := range []struct {
+		name               string
+		rows               []usageRow
+		pending, reasoning *int
+	}{
+		{"reasoning after reply", []usageRow{{"user", false, "", ""}, {"assistant", false, "", ""}, {"assistant", true, "", ""}}, new(1), new(2)},
+		{"reply after reasoning", []usageRow{{"user", false, "", ""}, {"assistant", true, "", ""}, {"assistant", false, "", ""}}, new(2), nil},
+		{"newest has usage", []usageRow{{"user", false, "", ""}, {"assistant", false, "", ""}, {"assistant", true, "{}", ""}}, new(1), nil},
+		{"orphan tool result", []usageRow{{"user", false, "", ""}, {"assistant", false, "", ""}, {"user", false, "", "tool_result"}}, new(1), nil},
+		{"user boundary", []usageRow{{"assistant", false, "", ""}, {"user", false, "", ""}}, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			path := "/tmp/usage-target.jsonl"
+			require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "target", Agent: "codex", FilePath: &path}))
+			for i, row := range tc.rows {
+				_, err := d.getWriter().Exec(t.Context(), `INSERT INTO messages (session_id, ordinal, role, content, content_length, has_thinking, token_usage, source_subtype) VALUES (?, ?, ?, '', 0, ?, ?, ?)`, "target", i, row.role, row.thinking, row.usage, row.subtype)
+				require.NoError(t, err)
+			}
+			info, ok := d.GetSessionForIncremental(t.Context(), path, "codex")
+			require.True(t, ok)
+			assert.Equal(t, tc.pending, info.PendingUsageOrdinal)
+			assert.Equal(t, tc.reasoning, info.NewestReasoningUsageOrdinal)
+		})
+	}
 }

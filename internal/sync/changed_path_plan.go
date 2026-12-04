@@ -143,6 +143,9 @@ func (e *Engine) planOneChangedPath(
 			}
 			continue
 		}
+		if isAntigravityTitleOnlyAnnotationEventPath(agent, roots, path) {
+			continue
+		}
 		matchingWatchRoots := matchingChangedPathRoots(path, watchRoots)
 		if len(matchingWatchRoots) == 0 {
 			matchingWatchRoots = matchingChangedPathRoots(path, roots)

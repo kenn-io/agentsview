@@ -11,7 +11,207 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/export"
 )
+
+func TestWarmDaemonOpenSkipsSettledMaintenance(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+	require.NoError(t, d.Close())
+	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	assert.False(t, daemon.DeferredMaintenancePending())
+	require.NoError(t, daemon.Close())
+}
+
+func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
+	for _, signal := range []string{
+		conversationVisibleBackfillPendingKey,
+		conversationUsageKeyBackfillPendingKey,
+		"missing cursor index",
+	} {
+		t.Run(signal, func(t *testing.T) {
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			d, err := Open(ctx, path)
+			require.NoError(t, err)
+			require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+			switch signal {
+			case conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey:
+				_, err = d.getWriter().ExecContext(ctx, `INSERT INTO archive_metadata(key, value) VALUES (?, '1')`, signal)
+				require.NoError(t, err)
+			case "missing cursor index":
+				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_cursor_usage_events_account_time`)
+				require.NoError(t, err)
+			}
+			require.NoError(t, d.Close())
+			daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+			require.NoError(t, err)
+			assert.True(t, daemon.DeferredMaintenancePending())
+			require.NoError(t, daemon.Close())
+		})
+	}
+}
+
+func TestSettledDaemonRequeuesInvalidArtifactPublications(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+	require.NoError(t, d.SetSyncState(ctx, "artifact_origin_id", "origin-a"))
+	_, err = d.getWriter().ExecContext(ctx, `
+		INSERT INTO artifact_publications VALUES
+			('origin-a', 'invalid~id', 'hash', 'fingerprint'),
+			('origin-a', 'valid-id', 'hash', 'fingerprint'),
+			('origin-b', 'remote~id', 'hash', 'fingerprint');
+		INSERT INTO artifact_export_queue(session_id, generation, pending, rejected_generation, last_error)
+		VALUES ('invalid~id', 4, 0, 4, 'rejected'), ('valid-id', 4, 0, NULL, ''), ('remote~id', 4, 0, NULL, '')`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+
+	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	var generation int
+	var pending bool
+	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT generation, pending FROM artifact_export_queue WHERE session_id = 'invalid~id'`).Scan(&generation, &pending))
+	assert.Equal(t, 4, generation)
+	assert.False(t, pending)
+	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
+	for _, tc := range []struct {
+		id         string
+		generation int
+		pending    bool
+	}{
+		{"invalid~id", 5, true},
+		{"valid-id", 4, false},
+		{"remote~id", 4, false},
+	} {
+		var generation int
+		var pending bool
+		require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT generation, pending FROM artifact_export_queue WHERE session_id = ?`, tc.id).Scan(&generation, &pending))
+		assert.Equal(t, tc.generation, generation, tc.id)
+		assert.Equal(t, tc.pending, pending, tc.id)
+	}
+	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
+	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT generation FROM artifact_export_queue WHERE session_id = 'invalid~id'`).Scan(&generation))
+	assert.Equal(t, 5, generation)
+	require.NoError(t, daemon.Close())
+}
+
+func TestRepositoryProjectRepairDoesNotQueueFullMaintenance(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	main, mainObs := repositorySession("main", "sample", "https://example.com/team/sample.git")
+	mainObs.RepositoryPath = main.Cwd
+	mainObs.WorktreeRelationship = export.WorktreeMain
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, main, mainObs, main.Project))
+	old, oldObs := repositorySession("old", "pr123", "https://example.com/team/sample.git")
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, old, oldObs, old.Project))
+	require.NoError(t, d.UpsertSession(ctx, old))
+	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key = 'repository_projects_repaired'`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+
+	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	assert.False(t, daemon.DeferredMaintenancePending())
+	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
+	got, err := daemon.GetSessionFull(ctx, "old")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, "sample", got.Project)
+	var done bool
+	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM stats WHERE key = 'repository_projects_repaired' AND value = 1)`).Scan(&done))
+	assert.True(t, done)
+	require.NoError(t, daemon.Close())
+}
+
+func TestSettledDaemonOptimizesAfterArchiveGrows(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+	require.NoError(t, d.Close())
+
+	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
+	var stats int
+	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT count(*) FROM sqlite_stat1 WHERE tbl = 'sessions'`).Scan(&stats))
+	assert.Positive(t, stats)
+	require.NoError(t, daemon.Close())
+}
+
+func TestInterruptedDeferredMaintenanceRetry(t *testing.T) {
+	for _, scenario := range []string{"marker failure", "eager marker", "tool backfill failure"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			d, err := Open(ctx, path)
+			require.NoError(t, err)
+			require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+			if scenario == "tool backfill failure" {
+				_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key IN ('deferred_maintenance_v1', 'tool_call_field_backfill_v1');
+					CREATE TRIGGER reject_tool_backfill BEFORE INSERT ON stats
+					WHEN NEW.key = 'tool_call_field_backfill_v1' BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
+			} else {
+				_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key = 'deferred_maintenance_v1'`)
+			}
+			require.NoError(t, err)
+			if scenario == "marker failure" {
+				_, err = d.getWriter().ExecContext(ctx, `CREATE TRIGGER reject_maintenance_marker BEFORE INSERT ON stats
+					WHEN NEW.key = 'deferred_maintenance_v1' BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
+				require.NoError(t, err)
+			}
+			require.NoError(t, d.Close())
+
+			daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+			require.NoError(t, err)
+			require.True(t, daemon.DeferredMaintenancePending())
+			if scenario == "eager marker" {
+				eager, err := Open(ctx, path)
+				require.NoError(t, err)
+				require.NoError(t, eager.Close())
+				_, err = daemon.getWriter().ExecContext(ctx, `CREATE TRIGGER reject_maintenance_marker BEFORE INSERT ON stats
+					WHEN NEW.key = 'deferred_maintenance_v1' BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
+				require.NoError(t, err)
+			}
+			require.ErrorContains(t, daemon.RunDeferredMaintenance(ctx), "interrupted")
+			if scenario == "tool backfill failure" {
+				var audit, marker int
+				require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT automation_audit FROM sessions WHERE id = 'a'`).Scan(&audit))
+				require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT count(*) FROM stats WHERE key = ?`, deferredMaintenanceStatsKey).Scan(&marker))
+				assert.Zero(t, audit)
+				assert.Zero(t, marker)
+			}
+			_, err = daemon.getWriter().ExecContext(ctx, `DROP TRIGGER IF EXISTS reject_maintenance_marker;
+				DROP TRIGGER IF EXISTS reject_tool_backfill`)
+			require.NoError(t, err)
+			require.NoError(t, daemon.Close())
+
+			daemon, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+			require.NoError(t, err)
+			if scenario == "eager marker" {
+				assert.False(t, daemon.DeferredMaintenancePending())
+			} else {
+				require.True(t, daemon.DeferredMaintenancePending())
+				require.NoError(t, daemon.RunDeferredMaintenance(ctx))
+				require.NoError(t, daemon.Close())
+				daemon, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+				require.NoError(t, err)
+				assert.False(t, daemon.DeferredMaintenancePending())
+			}
+			require.NoError(t, daemon.Close())
+		})
+	}
+}
 
 func TestDaemonOpenDefersPushLinksScan(t *testing.T) {
 	ctx := t.Context()
@@ -528,7 +728,7 @@ func TestDaemonOpenScopesLegacyDevinSourceUUIDsSynchronously(t *testing.T) {
 	assert.Equal(t, "legacy-1:raw-uuid-1", sourceUUID)
 }
 
-func TestDeferredConversationUsageKeyBackfillPublishesUpdates(t *testing.T) {
+func TestDeferredConversationUsageKeyBackfillInitializesNewRowsAndPublishesLegacyEdits(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 
@@ -715,4 +915,177 @@ func TestVectorUnavailableErrorSurfacesOnSemanticAndHybridSearch(t *testing.T) {
 	d.SetVectorUnavailableError(nil)
 	_, err = d.SearchContent(ctx, ContentSearchFilter{Pattern: "hello", Mode: "semantic"})
 	require.ErrorIs(t, err, ErrSemanticUnavailable)
+}
+
+func pendingUsageRewriteFixture(t *testing.T) (*DB, Session, []Message, map[int]string) {
+	t.Helper()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+	session := Session{ID: "chat", Project: "demo", Machine: "local", Agent: "codex"}
+	msgs := []Message{
+		{SessionID: "chat", Ordinal: 0, Role: "assistant", Content: "first", SourceUUID: "first", Model: "model-a", TokenUsage: jsontext.Value(`{"input_tokens":10}`)},
+		{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "second", SourceUUID: "second", Model: "model-b", TokenUsage: jsontext.Value(`{"input_tokens":20}`)},
+	}
+	require.NoError(t, d.UpsertSession(ctx, session))
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "chat", msgs))
+	_, err = d.EnsureConversationExportInitialized(ctx)
+	require.NoError(t, err)
+	ids := map[int]string{}
+	rows, err := d.getReader().QueryContext(ctx, `SELECT ordinal, message_id FROM conversation_messages WHERE session_id='chat' AND removed=0`)
+	require.NoError(t, err)
+	defer rows.Close()
+	for rows.Next() {
+		var ordinal int
+		var id string
+		require.NoError(t, rows.Scan(&ordinal, &id))
+		ids[ordinal] = id
+	}
+	require.NoError(t, rows.Err())
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE conversation_messages SET usage_key=NULL, usage_revision=0 WHERE session_id='chat'`)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO archive_metadata(key,value) VALUES (?, '1') ON CONFLICT(key) DO UPDATE SET value=excluded.value`, conversationUsageKeyBackfillPendingKey)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	db, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	return db, session, msgs, ids
+}
+
+type pendingUsageRevisionState struct {
+	ordinal  int
+	revision int64
+	global   int64
+	keyType  string
+}
+
+func pendingUsageRevision(t *testing.T, db *DB, id string) pendingUsageRevisionState {
+	t.Helper()
+	var state pendingUsageRevisionState
+	require.NoError(t, db.getReader().QueryRowContext(t.Context(), `SELECT ordinal,usage_revision,typeof(usage_key) FROM conversation_messages WHERE session_id='chat' AND message_id=? AND removed=0`, id).Scan(&state.ordinal, &state.revision, &state.keyType))
+	require.NoError(t, db.getReader().QueryRowContext(t.Context(), `SELECT COALESCE((SELECT CAST(value AS INTEGER) FROM archive_metadata WHERE key=?),0)`, conversationUsageRevisionKey).Scan(&state.global))
+	return state
+}
+
+func TestDeferredConversationUsageKeyBackfillEdgeCases(t *testing.T) {
+	t.Run("unchanged touch does not publish", func(t *testing.T) {
+		db, _, _, ids := pendingUsageRewriteFixture(t)
+		before := pendingUsageRevision(t, db, ids[0]).global
+		_, err := db.getWriter().ExecContext(t.Context(), `UPDATE messages SET token_usage=token_usage WHERE session_id='chat' AND ordinal=0`)
+		require.NoError(t, err)
+		after := pendingUsageRevision(t, db, ids[0])
+		assert.Zero(t, after.revision)
+		assert.Equal(t, before, after.global)
+	})
+
+	t.Run("colliding joined keys still publish", func(t *testing.T) {
+		db, _, _, ids := pendingUsageRewriteFixture(t)
+		_, err := db.getWriter().ExecContext(t.Context(), `UPDATE messages SET model=?,provider_id=? WHERE session_id='chat' AND ordinal=0`, "a\x1fb", "c")
+		require.NoError(t, err)
+		_, err = db.getWriter().ExecContext(t.Context(), `UPDATE conversation_messages SET usage_key=NULL,usage_revision=0 WHERE session_id='chat' AND message_id=?`, ids[0])
+		require.NoError(t, err)
+		before := pendingUsageRevision(t, db, ids[0]).global
+		_, err = db.getWriter().ExecContext(t.Context(), `UPDATE messages SET model=?,provider_id=? WHERE session_id='chat' AND ordinal=0`, "a", "b\x1fc")
+		require.NoError(t, err)
+		after := pendingUsageRevision(t, db, ids[0])
+		assert.Greater(t, after.revision, before)
+		assert.Greater(t, after.global, before)
+	})
+}
+
+func TestDeferredConversationUsageKeyRewrites(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		usage, swap, edit bool
+	}{
+		{name: "swap", swap: true},
+		{name: "swap-edit", swap: true, edit: true},
+		{name: "usage-truncate", usage: true},
+		{name: "usage-edit", usage: true, edit: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, _, msgs, ids := pendingUsageRewriteFixture(t)
+			ctx := t.Context()
+			if tc.usage {
+				db.SetArchiveContent(config.ArchiveContentUsage)
+			}
+			before := pendingUsageRevision(t, db, ids[0]).global
+			wantID := ids[0]
+			incoming := msgs[:1]
+			if tc.swap {
+				incoming = []Message{msgs[1], msgs[0]}
+				incoming[0].Ordinal, incoming[1].Ordinal = 0, 1
+				wantID = ids[1]
+			}
+			if tc.edit {
+				incoming[0].TokenUsage = jsontext.Value(`{"input_tokens":42}`)
+			}
+			err := db.ReplaceSessionMessages(ctx, "chat", incoming)
+			require.NoError(t, err)
+			state := pendingUsageRevision(t, db, wantID)
+			assert.Equal(t, 0, state.ordinal)
+			assert.Equal(t, "text", state.keyType)
+			if tc.edit {
+				assert.Positive(t, state.revision)
+				assert.Greater(t, state.global, before)
+			} else {
+				assert.Zero(t, state.revision)
+				assert.Equal(t, before, state.global)
+			}
+			if tc.swap {
+				state = pendingUsageRevision(t, db, ids[0])
+				assert.Equal(t, "text", state.keyType)
+				assert.Equal(t, 1, state.ordinal)
+				assert.Zero(t, state.revision)
+			}
+		})
+	}
+	t.Run("staged writer", func(t *testing.T) {
+		db, session, msgs, ids := pendingUsageRewriteFixture(t)
+		before := pendingUsageRevision(t, db, ids[0]).global
+		msgs[1].TokenUsage = jsontext.Value(`{"input_tokens":42}`)
+		err := db.ReplaceSessionContentStaged(t.Context(), session.ID, msgs, newScratchStagedResults(t), nil, nil)
+		require.NoError(t, err)
+		prefix := pendingUsageRevision(t, db, ids[0])
+		changed := pendingUsageRevision(t, db, ids[1])
+		assert.Zero(t, prefix.revision)
+		assert.Greater(t, changed.revision, before)
+	})
+
+	t.Run("separator rewrite", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, oldProvider, newProvider string
+			changed                        bool
+		}{
+			{name: "settled legacy key unchanged", oldProvider: "p\x1fq", newProvider: "p\x1fq"},
+			{name: "settled escaped key collision", oldProvider: "p\x1e\x1fq", newProvider: "p\x1fq", changed: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				db, _, msgs, ids := pendingUsageRewriteFixture(t)
+				ctx := t.Context()
+				require.NoError(t, db.RunDeferredMaintenance(ctx))
+				_, err := db.getWriter().ExecContext(ctx, `UPDATE messages SET provider_id=? WHERE session_id='chat' AND ordinal=0`, tc.oldProvider)
+				require.NoError(t, err)
+				_, err = db.getWriter().ExecContext(ctx, `UPDATE conversation_messages SET usage_key=(
+					SELECT m.token_usage||char(31)||m.model||char(31)||m.provider_id||char(31)||COALESCE(m.timestamp,'')||char(31)||m.claude_message_id||char(31)||m.claude_request_id||char(31)||m.source_uuid
+					FROM messages m WHERE m.session_id=conversation_messages.session_id AND m.ordinal=conversation_messages.ordinal
+				), usage_revision=0 WHERE session_id='chat' AND message_id=?`, ids[0])
+				require.NoError(t, err)
+				before := pendingUsageRevision(t, db, ids[0]).global
+				msgs[0].ProviderID = tc.newProvider
+				require.NoError(t, db.ReplaceSessionMessages(ctx, "chat", msgs[:1]))
+				after := pendingUsageRevision(t, db, ids[0])
+				if !tc.changed {
+					assert.Zero(t, after.revision)
+					assert.Equal(t, before, after.global)
+					return
+				}
+				assert.Greater(t, after.revision, before)
+				assert.Greater(t, after.global, before)
+			})
+		}
+	})
 }

@@ -205,6 +205,40 @@ func (db *DB) runDeferredWriterStep(ctx context.Context, fn func(w *writerHandle
 	return err
 }
 
+// RunDeferredStartupRepairs runs repairs needed independently of the full pass.
+func (db *DB) RunDeferredStartupRepairs(ctx context.Context) error {
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+		return db.backfillIsAutomatedLocked(ctx, w)
+	}); err != nil {
+		return err
+	}
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+		return requeueInvalidArtifactPublicationsLocked(ctx, w)
+	}); err != nil {
+		return err
+	}
+	if err := db.runDeferredRepositoryProjectRepair(ctx); err != nil {
+		return err
+	}
+	return db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+		return ensureAnalyticsIndexLocked(ctx, w)
+	})
+}
+
+func (db *DB) runDeferredRepositoryProjectRepair(ctx context.Context) error {
+	if !db.deferredRepositoryProjects.Load() {
+		return nil
+	}
+	_, err := RetryAcrossHandoff(ctx, db, func() (struct{}, error) {
+		return struct{}{}, db.migrateRepositoryProjects(ctx, nil)
+	})
+	if err != nil {
+		return err
+	}
+	db.deferredRepositoryProjects.Store(false)
+	return nil
+}
+
 // RunDeferredMaintenance drains secondary index builds, index widenings,
 // statistics optimization, and O(N) backfills that OpenDaemonWithProgress
 // deferred so daemon HTTP startup never blocks on archive-scale work.
@@ -282,7 +316,7 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 		return err
 	}
 	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
-		return runDeferredConversationBackfillsLocked(ctx, w)
+		return runDeferredConversationBackfillsLocked(ctx, w, db.usageOnlyStorage())
 	}); err != nil {
 		return err
 	}
@@ -320,20 +354,19 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	}
 
 	// 5. Deferred repository project repair (when worktree rules are bound).
-	if db.deferredRepositoryProjects.Load() {
-		_, err := RetryAcrossHandoff(ctx, db, func() (struct{}, error) {
-			return struct{}{}, db.migrateRepositoryProjects(ctx, nil)
-		})
-		if err != nil {
-			return err
-		}
-		db.deferredRepositoryProjects.Store(false)
+	if err := db.runDeferredRepositoryProjectRepair(ctx); err != nil {
+		return err
 	}
 
 	// 6. Analytics metadata index and query planner statistics after all
 	// deferred indexes exist so competing indexes are analyzed together.
 	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		return ensureAnalyticsIndexLocked(ctx, w)
+	}); err != nil {
+		return err
+	}
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+		return db.markDeferredMaintenanceDoneLocked(ctx, w)
 	}); err != nil {
 		return err
 	}
@@ -405,51 +438,87 @@ func ensureActiveSessionSourceAndInsightIndexesLocked(ctx context.Context, w *wr
 	return nil
 }
 
+type recallFTSSpec struct {
+	label    string
+	table    string
+	ftsTable string
+	ddl      string
+}
+
 func ensureRecallFTSLocked(ctx context.Context, w *writerHandle, deferRepair bool) (deferred bool, err error) {
-	specs := []struct {
-		label    string
-		table    string
-		ftsTable string
-		ddl      string
-	}{
+	specs := []recallFTSSpec{
 		{"recall entries", "recall_entries", "recall_entries_fts", recallEntriesFTS},
 		{"recall evidence", "recall_evidence", "recall_evidence_fts", recallEvidenceFTS},
 	}
 	for _, spec := range specs {
-		var ftsCount int
-		if err := w.QueryRowContext(ctx,
-			"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",
-			spec.ftsTable,
-		).Scan(&ftsCount); err != nil {
-			return false, fmt.Errorf("checking %s fts table: %w", spec.label, err)
+		specDeferred, err := ensureRecallFTSSpecLocked(ctx, w, spec, deferRepair)
+		if err != nil {
+			return false, err
 		}
-		hadFTS := ftsCount > 0
-		if !hadFTS && deferRepair {
-			populated, err := tableHasRowsLocked(ctx, w, spec.table)
-			if err != nil {
-				return false, fmt.Errorf("checking %s rows: %w", spec.table, err)
-			}
-			if populated {
-				if _, err := w.ExecContext(ctx, fmt.Sprintf(
-					"DROP TRIGGER IF EXISTS %s_ai; DROP TRIGGER IF EXISTS %s_ad; DROP TRIGGER IF EXISTS %s_au;",
-					spec.table, spec.table, spec.table,
-				)); err != nil {
-					return false, fmt.Errorf("dropping orphaned %s FTS triggers: %w", spec.label, err)
-				}
-				deferred = true
-				continue
-			}
+		deferred = deferred || specDeferred
+	}
+	return deferred, nil
+}
+
+func ensureRecallFTSSpecLocked(
+	ctx context.Context, w *writerHandle, spec recallFTSSpec, deferRepair bool,
+) (deferred bool, err error) {
+	populated := false
+	if deferRepair {
+		if populated, err = tableHasRowsLocked(ctx, w, spec.table); err != nil {
+			return false, fmt.Errorf("checking %s rows: %w", spec.table, err)
 		}
-		if _, err := w.ExecContext(ctx, spec.ddl); err != nil {
+	}
+	tx, err := w.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("starting %s FTS maintenance: %w", spec.label, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var ftsCount int
+	if err := tx.QueryRowContext(ctx,
+		"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",
+		spec.ftsTable,
+	).Scan(&ftsCount); err != nil {
+		return false, fmt.Errorf("checking %s fts table: %w", spec.label, err)
+	}
+	hadFTS := ftsCount > 0
+	if hadFTS {
+		var complete bool
+		if err := tx.QueryRowContext(ctx, fmt.Sprintf(
+			"SELECT (SELECT count(*) FROM %s_docsize) = (SELECT count(*) FROM %s)",
+			spec.ftsTable, spec.table,
+		)).Scan(&complete); err != nil {
+			return false, fmt.Errorf("checking %s FTS coverage: %w", spec.label, err)
+		}
+		if !complete {
+			if _, err := tx.ExecContext(ctx, "DROP TABLE "+spec.ftsTable); err != nil {
+				return false, fmt.Errorf("dropping incomplete %s FTS table: %w", spec.label, err)
+			}
+			hadFTS = false
+		}
+	}
+	if !hadFTS && deferRepair && populated {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+			"DROP TRIGGER IF EXISTS %s_ai; DROP TRIGGER IF EXISTS %s_ad; DROP TRIGGER IF EXISTS %s_au;",
+			spec.table, spec.table, spec.table,
+		)); err != nil {
+			return false, fmt.Errorf("dropping orphaned %s FTS triggers: %w", spec.label, err)
+		}
+		deferred = true
+	} else {
+		if _, err := tx.ExecContext(ctx, spec.ddl); err != nil {
 			return false, fmt.Errorf("initializing %s FTS5 (build with -tags fts5): %w", spec.label, err)
 		}
 		if !hadFTS && !deferRepair {
-			if _, err := w.ExecContext(ctx,
+			if _, err := tx.ExecContext(ctx,
 				fmt.Sprintf("INSERT INTO %s(%s) VALUES('rebuild')", spec.ftsTable, spec.ftsTable),
 			); err != nil {
 				return false, fmt.Errorf("backfilling %s FTS: %w", spec.label, err)
 			}
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("committing %s FTS maintenance: %w", spec.label, err)
 	}
 	return deferred, nil
 }

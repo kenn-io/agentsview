@@ -58,7 +58,7 @@ func TestArchiveOnlyRejectsManualSync(t *testing.T) {
 	}))
 	// Source-transfer requests must fail before resolving roots or touching a target.
 	handler := transferServer.Handler()
-	for _, path := range []string{"/api/v1/remote-sync/manifest", "/api/v1/remote-sync/archive", "/api/v1/artifacts/exchange"} {
+	for _, path := range []string{"/api/v1/remote-sync/manifest", "/api/v1/remote-sync/origin-metadata", "/api/v1/remote-sync/archive", "/api/v1/artifacts/exchange"} {
 		response := serveJSON(t, handler, http.MethodPost, path, map[string]any{}, func(r *http.Request) {
 			r.Header.Set("Authorization", "Bearer test-token")
 			remotesync.SetProtocolHeader(r.Header)

@@ -207,7 +207,9 @@ func TestTrendWorkersStopCountingAfterCancellation(t *testing.T) {
 	terms, err := ParseTrendTerms([]string{"seam"})
 	require.NoError(t, err)
 	workers := NewTrendWorkers(ctx, "2024-06-01", "2024-06-01", "day", terms)
-	for range 6400 {
+	// Twelve full 64-message batches: each flush races the canceled context,
+	// so some batches almost surely reach the workers, which must skip them.
+	for range 12 * 64 {
 		workers.Add("seam", time.Date(2024, 6, 1, 9, 0, 0, 0, time.UTC))
 	}
 	_, err = workers.Finish()

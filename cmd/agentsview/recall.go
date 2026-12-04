@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -22,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/consolewindow"
 )
 
 func newRecallCommand() *cobra.Command {
@@ -1239,7 +1239,7 @@ func applyRecallEntryCurrentGitBranch(ctx context.Context, gitBranch *string, cu
 }
 
 func currentGitBranchName(ctx context.Context) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", "symbolic-ref", "--quiet", "--short", "HEAD")
+	cmd := consolewindow.CommandContext(ctx, "git", "symbolic-ref", "--quiet", "--short", "HEAD")
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("resolving current git branch: %w", err)
@@ -1256,7 +1256,7 @@ func currentGitRoot(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolving current git root: %w", err)
 	}
-	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--show-prefix")
+	cmd := consolewindow.CommandContext(ctx, "git", "rev-parse", "--show-prefix")
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("resolving current git root: %w", err)

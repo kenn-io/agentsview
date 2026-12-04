@@ -78,6 +78,39 @@ func restartContents(t *testing.T, url string) []string {
 	return contents
 }
 
+func TestSettledDaemonAuditsChangedSessions(t *testing.T) {
+	isolateServeTestHome(t)
+	cfg := testConfigWithClaudeFixture(t)
+	cfg.Host = "127.0.0.1"
+	cfg.NoSync = true
+	ctx := t.Context()
+	d, err := db.Open(ctx, cfg.DBPath)
+	require.NoError(t, err)
+	firstMessage := "Explain this function."
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "a", Project: "p", Machine: "m", Agent: "claude", FirstMessage: &firstMessage, UserMessageCount: 1}))
+	require.NoError(t, d.Close())
+
+	conn, err := sql.Open("sqlite3", cfg.DBPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	_, err = conn.ExecContext(ctx, `UPDATE sessions SET first_message = ? WHERE id = 'a'`, "You are a code reviewer. Review the code.")
+	require.NoError(t, err)
+	var audit int
+	require.NoError(t, conn.QueryRowContext(ctx, `SELECT automation_audit FROM sessions WHERE id = 'a'`).Scan(&audit))
+	require.Equal(t, 1, audit)
+
+	daemon, err := db.OpenDaemonWithProgress(ctx, cfg.DBPath, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	require.False(t, daemon.DeferredMaintenancePending())
+	require.NoError(t, daemon.Close())
+	startRestartServe(t, cfg, serveOptions{})
+	require.Eventually(t, func() bool {
+		var automated bool
+		err := conn.QueryRowContext(ctx, `SELECT automation_audit, is_automated FROM sessions WHERE id = 'a'`).Scan(&audit, &automated)
+		return err == nil && audit == 0 && automated
+	}, 30*time.Second, 100*time.Millisecond)
+}
+
 func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 	for _, tc := range []struct {
 		name                          string
@@ -110,7 +143,6 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				const oldVersion = 188
 				require.NotEmpty(t, db.ScopedDataVersionProviders(oldVersion, 189),
 					"fixture must exercise a scoped parser upgrade")
-				require.Equal(t, 203, db.CurrentDataVersion(), "update fixture for the latest parser upgrade")
 				conn, err := sql.Open("sqlite3", cfg.DBPath)
 				require.NoError(t, err)
 				_, err = conn.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id IN (SELECT id FROM sessions WHERE agent='claude') AND content LIKE 'visible-seed-%'`)

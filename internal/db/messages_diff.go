@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -281,6 +282,9 @@ func reconcileReplacedConversationTx(
 func reconcileRewrittenConversationTx(
 	tx transactionQueries, sessionID string, stored, msgs []Message, usageOnly bool,
 ) error {
+	if err := fillPendingConversationUsageKeysTx(tx, sessionID, math.MinInt); err != nil {
+		return err
+	}
 	withoutToolCalls := func(in []Message) []Message {
 		out := make([]Message, len(in))
 		for i, m := range in {

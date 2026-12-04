@@ -52,7 +52,6 @@ func TestSandboxKernelControls(t *testing.T) {
 			cmd := exec.CommandContext(childCtx, os.Args[0], "--sandbox-kernel-test", mode, source, jail, outside)
 			cmd.Env = []string{"GOMAXPROCS=2", "GOMEMLIMIT=" + parserGoMemoryLimit}
 			require.NoError(t, configureParserNamespace(cmd))
-			start := time.Now()
 			var checks map[string]bool
 			err := runParserProcess(ctx, stopChild, cmd, nil, parserOutputLimit, parserErrorLimit, func(src io.Reader) error {
 				return json.NewDecoder(src).Decode(&checks)
@@ -66,13 +65,17 @@ func TestSandboxKernelControls(t *testing.T) {
 				}
 			} else {
 				require.Error(t, err)
+				// The child ended before the hang guard, so the guard's
+				// cancellation did not kill it.
 				require.NoError(t, ctx.Err())
-				assert.Less(t, time.Since(start), 38*time.Second)
 				if mode == "cpu" {
 					status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus)
 					require.True(t, ok)
 					assert.Equal(t, syscall.SIGKILL, status.Signal())
-					assert.Greater(t, time.Since(start), 20*time.Second)
+					// The kernel kills at the 30-second RLIMIT_CPU hard limit;
+					// an early kill from the parent leaves less CPU time used.
+					cpu := cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime()
+					assert.GreaterOrEqual(t, cpu, 30*time.Second)
 				} else {
 					assert.Equal(t, 2, cmd.ProcessState.ExitCode(), "Go hard allocation failure")
 				}

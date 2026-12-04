@@ -1,0 +1,153 @@
+package sync
+
+import (
+	"context"
+	"log"
+	"strings"
+	"time"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
+)
+
+// OriginMetadataProvider supplies originating-machine session identity
+// snapshots captured on a remote source host so remote imports preserve
+// repository and worktree attribution without probing the collector's
+// filesystem.
+type OriginMetadataProvider interface {
+	SessionIdentity(rawSessionID string) (db.RemoteOriginSessionIdentity, bool)
+	SessionIdentityByFilePath(remoteFilePath string) (db.RemoteOriginSessionIdentity, bool)
+}
+
+func (e *Engine) rawSessionID(storedID string) string {
+	if e.idPrefix == "" {
+		return storedID
+	}
+	return strings.TrimPrefix(storedID, e.idPrefix)
+}
+
+func (e *Engine) remoteFilePath(filePath *string) string {
+	if filePath == nil {
+		return ""
+	}
+	raw := strings.TrimSpace(*filePath)
+	if raw == "" {
+		return ""
+	}
+	if e.machine != "" && strings.HasPrefix(raw, e.machine+":") {
+		return strings.TrimPrefix(raw, e.machine+":")
+	}
+	return raw
+}
+
+func (e *Engine) lookupOriginSession(rawSessionID string, filePath *string) (db.RemoteOriginSessionIdentity, bool) {
+	if e.originMetadata == nil {
+		return db.RemoteOriginSessionIdentity{}, false
+	}
+	if orig, ok := e.originMetadata.SessionIdentity(rawSessionID); ok && orig.HasIdentity() {
+		return orig, true
+	}
+	if fp := e.remoteFilePath(filePath); fp != "" {
+		if orig, ok := e.originMetadata.SessionIdentityByFilePath(fp); ok && orig.HasIdentity() {
+			return orig, true
+		}
+	}
+	return db.RemoteOriginSessionIdentity{}, false
+}
+
+// originSessionProject returns the originating repository project label for a
+// remote session, preferring the current sync's fetched snapshot and falling
+// back to an already-stored resolved snapshot in the collector archive so
+// incremental transcript updates do not regress a worktree session back to its
+// directory basename.
+func (e *Engine) originSessionProject(
+	ctx context.Context,
+	rawSessionID string,
+	storedSessionID string,
+	filePath *string,
+) (string, bool) {
+	if orig, ok := e.lookupOriginSession(rawSessionID, filePath); ok {
+		if proj := strings.TrimSpace(orig.Project); proj != "" {
+			return proj, true
+		}
+	}
+	if e.idPrefix == "" || e.db == nil {
+		return "", false
+	}
+	proj, ok, err := e.db.GetRemoteSessionOriginSnapshotProject(ctx, storedSessionID)
+	if err != nil {
+		log.Printf("origin snapshot project lookup %s: %v", storedSessionID, err)
+		return "", false
+	}
+	return proj, ok
+}
+
+func (e *Engine) snapshotProjectForWrite(ctx context.Context, pw pendingWrite, s db.Session) string {
+	if !pw.sourceIdentityUnverified && e.idPrefix != "" {
+		if proj, ok := e.originSessionProject(ctx, pw.sess.ID, s.ID, s.FilePath); ok {
+			return proj
+		}
+	}
+	return pw.sess.Project
+}
+
+func (e *Engine) originProjectIdentityObservation(
+	s db.Session,
+	parserRecordedRemote string,
+) (export.ProjectIdentityObservation, bool) {
+	if e.originMetadata == nil {
+		return export.ProjectIdentityObservation{}, false
+	}
+	project := strings.TrimSpace(s.Project)
+	machine := strings.TrimSpace(s.Machine)
+	if project == "" || machine == "" {
+		return export.ProjectIdentityObservation{}, false
+	}
+	orig, ok := e.lookupOriginSession(e.rawSessionID(s.ID), s.FilePath)
+	if !ok {
+		return export.ProjectIdentityObservation{}, false
+	}
+	root := strings.TrimSpace(orig.RootPath)
+	if root == "" {
+		root = strings.TrimSpace(s.Cwd)
+	}
+	observedAt := time.Now().UTC()
+	if orig.ObservedAt != "" {
+		if parsed, err := time.Parse(time.RFC3339Nano, orig.ObservedAt); err == nil {
+			observedAt = parsed.UTC()
+		}
+	}
+	obs := export.ProjectIdentityObservation{
+		SessionID:            s.ID,
+		Project:              project,
+		Machine:              machine,
+		RootPath:             root,
+		GitRemote:            export.SanitizeGitRemoteForStorage(orig.GitRemote),
+		GitRemoteName:        strings.TrimSpace(orig.GitRemoteName),
+		RepositoryPath:       strings.TrimSpace(orig.RepositoryPath),
+		WorktreeName:         strings.TrimSpace(orig.WorktreeName),
+		WorktreeRootPath:     strings.TrimSpace(orig.WorktreeRootPath),
+		WorktreeRelationship: orig.WorktreeRelationship,
+		CheckoutState:        orig.CheckoutState,
+		GitBranch:            strings.TrimSpace(orig.GitBranch),
+		RemoteResolution:     orig.RemoteResolution,
+		RemoteCandidateCount: orig.RemoteCandidateCount,
+		ObservedAt:           observedAt,
+	}
+	if obs.GitBranch == "" {
+		obs.GitBranch = strings.TrimSpace(s.GitBranch)
+	}
+	if obs.CheckoutState == "" || obs.CheckoutState == export.CheckoutUnknown {
+		if obs.GitBranch != "" {
+			obs.CheckoutState = export.CheckoutBranch
+		}
+	}
+	recordedRemote := export.SanitizeGitRemoteForStorage(parserRecordedRemote)
+	if recordedRemote == "" {
+		recordedRemote = export.SanitizeGitRemoteForStorage(orig.RecordedGitRemote)
+	}
+	if recordedRemote != "" && obs.GitRemote == "" {
+		obs = export.WithRecordedGitRemote(obs, recordedRemote)
+	}
+	return obs, true
+}

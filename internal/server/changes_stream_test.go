@@ -572,31 +572,68 @@ func TestChangeStreamReportsTrashedSessionsAsDeleted(t *testing.T) {
 }
 
 func TestChangeStreamInitializesAColdArchive(t *testing.T) {
-	te := setup(t)
-	seedSessionUsagePricing(t, te.db)
-	seedChangeStreamSession(t, te, "cold")
-	active, err := te.db.ConversationExportActive(t.Context())
-	require.NoError(t, err)
-	require.False(t, active, "the archive starts without a conversation index")
+	for _, pending := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pending=%t", pending), func(t *testing.T) {
+			te := setup(t)
+			seedSessionUsagePricing(t, te.db)
+			seedChangeStreamSession(t, te, "cold")
+			if pending {
+				ctx := t.Context()
+				_, err := te.db.EnsureConversationExportInitialized(ctx)
+				require.NoError(t, err)
+				path := te.db.Path()
+				require.NoError(t, te.db.Close())
+				raw, err := sql.Open("sqlite3", path)
+				require.NoError(t, err)
+				_, err = raw.ExecContext(ctx, `DROP TRIGGER conversation_visible_revise;
+ALTER TABLE conversation_messages DROP COLUMN visible_digest;
+ALTER TABLE conversation_messages DROP COLUMN visible_text_bytes;
+ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
+				require.NoError(t, err)
+				require.NoError(t, raw.Close())
+				te.db, err = db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+				require.NoError(t, err)
+				t.Cleanup(func() { assert.NoError(t, te.db.Close()) })
+				require.True(t, te.db.DeferredMaintenancePending())
+				cfg := config.Config{Host: "127.0.0.1", DataDir: te.dataDir}
+				te.srv = server.New(cfg, te.db, nil, server.WithBroadcaster(te.broadcaster))
+				te.handler = wrapTestHandler(cfg, te.srv.Handler())
+			}
+			active, err := te.db.ConversationExportActive(t.Context())
+			require.NoError(t, err)
+			if pending {
+				require.True(t, active)
+			} else {
+				require.False(t, active, "the archive starts without a conversation index")
+			}
 
-	stream := openChangeStream(t, te, "")
-	replay := stream.changes(t, 1)[0]
-	assert.True(t, replay.Reset)
-	require.Len(t, replay.Messages, 2, "the stream builds the index and replays messages")
-	assert.Equal(t, []string{"user", "assistant"}, []string{replay.Messages[0].Role, replay.Messages[1].Role})
-	assert.Equal(t, int64(6975), replay.Messages[1].Usage.CostMicrodollars)
+			stream := openChangeStream(t, te, "")
+			replay := stream.changes(t, 1)[0]
+			if pending {
+				reader, err := db.OpenReadOnly(t.Context(), te.db.Path())
+				require.NoError(t, err)
+				t.Cleanup(func() { assert.NoError(t, reader.Close()) })
+				_, err = reader.ExportConversationChanges(t.Context(), db.ConversationExportOptions{TextMode: "visible"})
+				require.NoError(t, err)
+			}
+			assert.True(t, replay.Reset)
+			require.Len(t, replay.Messages, 2, "the stream builds the index and replays messages")
+			assert.Equal(t, []string{"user", "assistant"}, []string{replay.Messages[0].Role, replay.Messages[1].Role})
+			assert.Equal(t, int64(6975), replay.Messages[1].Usage.CostMicrodollars)
 
-	seedChangeStreamSession(t, te, "warm")
-	te.broadcaster.Emit("messages")
-	live := stream.changesWithMessages(t, len(replay.Messages)+2)[1:]
-	assert.Len(t, messageIDs(live), 2, "later writes keep the index current")
-	cursor := replay.To
-	for _, event := range live {
-		assert.Equal(t, cursor, event.From)
-		cursor = event.To
-		for _, message := range event.Messages {
-			assert.Equal(t, "warm", message.SessionID)
-		}
+			seedChangeStreamSession(t, te, "warm")
+			te.broadcaster.Emit("messages")
+			live := stream.changesWithMessages(t, len(replay.Messages)+2)[1:]
+			assert.Len(t, messageIDs(live), 2, "later writes keep the index current")
+			cursor := replay.To
+			for _, event := range live {
+				assert.Equal(t, cursor, event.From)
+				cursor = event.To
+				for _, message := range event.Messages {
+					assert.Equal(t, "warm", message.SessionID)
+				}
+			}
+		})
 	}
 }
 

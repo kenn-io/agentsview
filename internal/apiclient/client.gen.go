@@ -2216,6 +2216,59 @@ func (o *PostAPIV1RemoteSyncManifestRequestOptions) GetHeader() (map[string]stri
 	return runtime.AsMap[string](o.Header)
 }
 
+// PostAPIV1RemoteSyncOriginMetadataRequestOptions is the options needed to make a request to PostAPIV1RemoteSyncOriginMetadata.
+type PostAPIV1RemoteSyncOriginMetadataRequestOptions struct {
+	Body   *PostAPIV1RemoteSyncOriginMetadataBody
+	Header *PostAPIV1RemoteSyncOriginMetadataHeaders
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *PostAPIV1RemoteSyncOriginMetadataRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Body != nil {
+		if v, ok := any(o.Body).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Body", err)
+			}
+		}
+	}
+
+	if o.Header != nil {
+		if v, ok := any(o.Header).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Header", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *PostAPIV1RemoteSyncOriginMetadataRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *PostAPIV1RemoteSyncOriginMetadataRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *PostAPIV1RemoteSyncOriginMetadataRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *PostAPIV1RemoteSyncOriginMetadataRequestOptions) GetHeader() (map[string]string, error) {
+	return runtime.AsMap[string](o.Header)
+}
+
 // GetAPIV1RemoteSyncTargetsRequestOptions is the options needed to make a request to GetAPIV1RemoteSyncTargets.
 type GetAPIV1RemoteSyncTargetsRequestOptions struct {
 	Header *GetAPIV1RemoteSyncTargetsHeaders
@@ -6391,6 +6444,7 @@ type ClientInterface interface {
 	GetAPIV1RecentEditsWithResponse(ctx context.Context, options *GetAPIV1RecentEditsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1RecentEditsResp, error)
 	PostAPIV1RemoteSyncArchiveWithResponse(ctx context.Context, options *PostAPIV1RemoteSyncArchiveRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1RemoteSyncArchiveResp, error)
 	PostAPIV1RemoteSyncManifestWithResponse(ctx context.Context, options *PostAPIV1RemoteSyncManifestRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1RemoteSyncManifestResp, error)
+	PostAPIV1RemoteSyncOriginMetadataWithResponse(ctx context.Context, options *PostAPIV1RemoteSyncOriginMetadataRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1RemoteSyncOriginMetadataResp, error)
 	GetAPIV1RemoteSyncTargetsWithResponse(ctx context.Context, options *GetAPIV1RemoteSyncTargetsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1RemoteSyncTargetsResp, error)
 	PostAPIV1ResyncWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1ResyncResp, error)
 	PostAPIV1ResyncStreamWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1ResyncResp, error)
@@ -17133,6 +17187,101 @@ func (c *Client) PostAPIV1RemoteSyncManifestWithResponse(ctx context.Context, op
 	}
 }
 
+// PostAPIV1RemoteSyncOriginMetadata Read originating-machine project metadata
+func (c *Client) PostAPIV1RemoteSyncOriginMetadataWithResponse(ctx context.Context, options *PostAPIV1RemoteSyncOriginMetadataRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1RemoteSyncOriginMetadataResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/api/v1/remote-sync/origin-metadata",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/remote-sync/origin-metadata")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &PostAPIV1RemoteSyncOriginMetadataResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(PostAPIV1RemoteSyncOriginMetadataResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1RemoteSyncOriginMetadataResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		out.Headers200 = &PostAPIV1RemoteSyncOriginMetadataResp200Headers{
+			XAgentsViewRemoteSyncVersion: resp.Headers.Get("X-AgentsView-Remote-Sync-Version"),
+		}
+		return out, nil
+	case 400:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponse(resp.Content)
+		out.Text400 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 401:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText(resp.Content)
+		out.Text401 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 403:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText403(resp.Content)
+		out.Text403 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 404:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText404(resp.Content)
+		out.Text404 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 405:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText405(resp.Content)
+		out.Text405 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 413:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText413(resp.Content)
+		out.Text413 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 426:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText426(resp.Content)
+		out.Text426 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 500:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText500(resp.Content)
+		out.Text500 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 501:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText501(resp.Content)
+		out.Text501 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 502:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText502(resp.Content)
+		out.Text502 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 503:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText503(resp.Content)
+		out.Text503 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	default:
+		return out, runtime.NewClientAPIError(fmt.Errorf("unexpected status code: %d", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // GetAPIV1RemoteSyncTargets Resolve remote sync targets
 func (c *Client) GetAPIV1RemoteSyncTargetsWithResponse(ctx context.Context, options *GetAPIV1RemoteSyncTargetsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1RemoteSyncTargetsResp, error) {
 	var err error
@@ -24010,6 +24159,14 @@ func (p PostAPIV1RemoteSyncManifestHeaders) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(p))
 }
 
+type PostAPIV1RemoteSyncOriginMetadataHeaders struct {
+	XAgentsViewRemoteSyncVersion string `json:"X-AgentsView-Remote-Sync-Version" validate:"required"`
+}
+
+func (p PostAPIV1RemoteSyncOriginMetadataHeaders) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
 type GetAPIV1RemoteSyncTargetsHeaders struct {
 	// XAgentsViewRemoteSyncVersion Required remote-sync protocol version
 	XAgentsViewRemoteSyncVersion *string `json:"X-AgentsView-Remote-Sync-Version,omitempty"`
@@ -24261,6 +24418,8 @@ type PostAPIV1RecallQueryBody = ServiceRecallQuery
 type PostAPIV1RemoteSyncArchiveBody = RemotesyncArchiveRequest
 
 type PostAPIV1RemoteSyncManifestBody = RemotesyncTargetSet
+
+type PostAPIV1RemoteSyncOriginMetadataBody = RemotesyncOriginMetadataRequest
 
 type PostAPIV1SessionsSyncBody = ServiceSyncInput
 
@@ -27065,6 +27224,34 @@ type PostAPIV1RemoteSyncManifestErrorResponseText502 string
 
 type PostAPIV1RemoteSyncManifestErrorResponseText503 string
 
+type PostAPIV1RemoteSyncOriginMetadataResponse = RemotesyncOriginMetadataResponse
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponse string
+
+func (r PostAPIV1RemoteSyncOriginMetadataErrorResponse) Error() string {
+	return "unmapped client error"
+}
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponseText string
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponseText403 string
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponseText404 string
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponseText405 string
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponseText413 string
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponseText426 string
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponseText500 string
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponseText501 string
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponseText502 string
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponseText503 string
+
 type GetAPIV1RemoteSyncTargetsResponse = RemotesyncTargetSet
 
 type GetAPIV1RemoteSyncTargetsErrorResponse = APIErrorResponse
@@ -28705,6 +28892,29 @@ type PostAPIV1RemoteSyncManifestResp struct {
 	Text503      *PostAPIV1RemoteSyncManifestErrorResponseText503
 }
 
+type PostAPIV1RemoteSyncOriginMetadataResp200Headers struct {
+	XAgentsViewRemoteSyncVersion string `header:"X-AgentsView-Remote-Sync-Version"`
+}
+
+type PostAPIV1RemoteSyncOriginMetadataResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *PostAPIV1RemoteSyncOriginMetadataResponse
+	Headers200   *PostAPIV1RemoteSyncOriginMetadataResp200Headers
+	Text400      *PostAPIV1RemoteSyncOriginMetadataErrorResponse
+	Text401      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText
+	Text403      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText403
+	Text404      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText404
+	Text405      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText405
+	Text413      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText413
+	Text426      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText426
+	Text500      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText500
+	Text501      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText501
+	Text502      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText502
+	Text503      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText503
+}
+
 type GetAPIV1RemoteSyncTargetsResp200Headers struct {
 	XAgentsViewRemoteSyncVersion string `header:"X-AgentsView-Remote-Sync-Version"`
 }
@@ -30260,6 +30470,29 @@ func (d DBRecentEditFile) Validate() error {
 }
 
 type DBRecentEditsResult = db.RecentEditsResult
+
+type DBRemoteOriginSessionIdentity struct {
+	CheckoutState        *string `json:"checkout_state,omitempty"`
+	FilePath             *string `json:"file_path,omitempty"`
+	GitBranch            *string `json:"git_branch,omitempty"`
+	GitRemote            *string `json:"git_remote,omitempty"`
+	GitRemoteName        *string `json:"git_remote_name,omitempty"`
+	ObservedAt           *string `json:"observed_at,omitempty"`
+	Project              string  `json:"project" validate:"required"`
+	RecordedGitRemote    *string `json:"recorded_git_remote,omitempty"`
+	RemoteCandidateCount *int64  `json:"remote_candidate_count,omitempty"`
+	RemoteResolution     *string `json:"remote_resolution,omitempty"`
+	RepositoryPath       *string `json:"repository_path,omitempty"`
+	RootPath             *string `json:"root_path,omitempty"`
+	SessionID            string  `json:"session_id" validate:"required"`
+	WorktreeName         *string `json:"worktree_name,omitempty"`
+	WorktreeRelationship *string `json:"worktree_relationship,omitempty"`
+	WorktreeRootPath     *string `json:"worktree_root_path,omitempty"`
+}
+
+func (d DBRemoteOriginSessionIdentity) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+}
 
 type DBScopedDistribution struct {
 	Buckets []DBDistributionBucketV1 `json:"buckets" validate:"required"`
@@ -32238,15 +32471,16 @@ func (r RemoteSyncResponse) Validate() error {
 }
 
 type RemotesyncArchiveRequest struct {
-	CodexIndexFiles    map[string][]string     `json:"codex_index_files,omitempty"`
-	DeltaAppends       []RemotesyncDeltaAppend `json:"delta_appends,omitempty"`
-	DeltaFiles         *[]string               `json:"delta_files,omitempty"`
-	Dirs               map[string][]string     `json:"dirs"`
-	ExtraFiles         []string                `json:"extra_files,omitempty"`
-	Files              map[string][]string     `json:"files,omitempty"`
-	ForbiddenRoots     []string                `json:"forbidden_roots,omitempty"`
-	InstallationID     *string                 `json:"installation_id,omitempty"`
-	ProviderExtraFiles map[string][]string     `json:"provider_extra_files,omitempty"`
+	CodexIndexFiles         map[string][]string     `json:"codex_index_files,omitempty"`
+	DeltaAppends            []RemotesyncDeltaAppend `json:"delta_appends,omitempty"`
+	DeltaFiles              *[]string               `json:"delta_files,omitempty"`
+	Dirs                    map[string][]string     `json:"dirs"`
+	ExtraFiles              []string                `json:"extra_files,omitempty"`
+	Files                   map[string][]string     `json:"files,omitempty"`
+	ForbiddenRoots          []string                `json:"forbidden_roots,omitempty"`
+	InstallationID          *string                 `json:"installation_id,omitempty"`
+	OriginMetadataSupported *bool                   `json:"origin_metadata_supported,omitempty"`
+	ProviderExtraFiles      map[string][]string     `json:"provider_extra_files,omitempty"`
 }
 
 func (r RemotesyncArchiveRequest) Validate() error {
@@ -32311,14 +32545,43 @@ func (r RemotesyncManifestEntry) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(r))
 }
 
+type RemotesyncOriginMetadataRequest struct {
+	AfterRevision *int64  `json:"after_revision,omitempty"`
+	DatabaseID    *string `json:"database_id,omitempty"`
+}
+
+type RemotesyncOriginMetadataResponse struct {
+	Available  bool                            `json:"available"`
+	DatabaseID *string                         `json:"database_id,omitempty"`
+	Full       *bool                           `json:"full,omitempty"`
+	Revision   int64                           `json:"revision"`
+	Sessions   []DBRemoteOriginSessionIdentity `json:"sessions,omitempty"`
+}
+
+func (r RemotesyncOriginMetadataResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	for i, item := range r.Sessions {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Sessions[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type RemotesyncTargetSet struct {
-	CodexIndexFiles    map[string][]string `json:"codex_index_files,omitempty"`
-	Dirs               map[string][]string `json:"dirs"`
-	ExtraFiles         []string            `json:"extra_files,omitempty"`
-	Files              map[string][]string `json:"files,omitempty"`
-	ForbiddenRoots     []string            `json:"forbidden_roots,omitempty"`
-	InstallationID     *string             `json:"installation_id,omitempty"`
-	ProviderExtraFiles map[string][]string `json:"provider_extra_files,omitempty"`
+	CodexIndexFiles         map[string][]string `json:"codex_index_files,omitempty"`
+	Dirs                    map[string][]string `json:"dirs"`
+	ExtraFiles              []string            `json:"extra_files,omitempty"`
+	Files                   map[string][]string `json:"files,omitempty"`
+	ForbiddenRoots          []string            `json:"forbidden_roots,omitempty"`
+	InstallationID          *string             `json:"installation_id,omitempty"`
+	OriginMetadataSupported *bool               `json:"origin_metadata_supported,omitempty"`
+	ProviderExtraFiles      map[string][]string `json:"provider_extra_files,omitempty"`
 }
 
 type ResolveSessionIDsResponse struct {

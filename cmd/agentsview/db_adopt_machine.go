@@ -52,7 +52,7 @@ func newDBAdoptMachineCommand() *cobra.Command {
 			}
 			database, lock, err := openWriteDBWith(cmd.Context(), cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
 				applyClassifierConfig(cfg)
-				return db.OpenWithProgress(ctx, cfg.DBPath, config.ArchiveContentFull, nil,
+				return db.OpenWithProgress(ctx, cfg.DBPath, cfg.ArchiveContent, nil,
 					db.WithConfiguredWorktreeMappings(cfg.WorktreeMappings),
 					db.WithArchiveOwnership(func(ctx context.Context, database *db.DB) error {
 						return database.AdoptMachineIdentity(ctx, cfg.InstallationID, machines)

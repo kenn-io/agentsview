@@ -96,6 +96,15 @@ var (
 	toolSubstringLargeBatchBytes int64 = 64 << 20
 )
 
+// SetToolSubstringBatchRowsForTest overrides toolSubstringBatchRows so tests
+// outside this package can cross a batch boundary with a few rows. It returns
+// a func restoring the previous value. Callers must not run in parallel.
+func SetToolSubstringBatchRowsForTest(rows int) (restore func()) {
+	prev := toolSubstringBatchRows
+	toolSubstringBatchRows = rows
+	return func() { toolSubstringBatchRows = prev }
+}
+
 type toolSubstringField struct{ index, source, column string }
 
 var toolSubstringFields = []toolSubstringField{

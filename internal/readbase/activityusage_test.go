@@ -69,7 +69,14 @@ func TestUsageRateScheduleMatchesResolverAtEveryInstant(t *testing.T) {
 		time.Date(2026, 7, 19, 22, 0, 0, 0, time.UTC), time.Date(2026, 7, 20, 1, 59, 59, 999999000, time.UTC),
 		time.Date(2026, 7, 20, 2, 0, 0, 0, time.UTC),
 	}
-	for range 2000 {
+	// Every segment start and the microsecond before it, plus random instants
+	// between them.
+	for _, rate := range schedule.Rates {
+		if at := time.UnixMicro(rate.FromUS).UTC(); !at.Before(start) && at.Before(end) {
+			instants = append(instants, at, at.Add(-time.Microsecond))
+		}
+	}
+	for range 200 {
 		instants = append(instants, start.Add(time.Duration(rng.Int64N(span))*time.Microsecond))
 	}
 	for _, at := range instants {

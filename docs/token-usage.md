@@ -929,8 +929,8 @@ reporting workflow also:
   second index to keep fresh.
 - **Reads committed archive data.** Daily reports can run while the daemon
   imports new source changes. Run `agentsview source sync` first if those
-  changes must be included. Statusline finishes pending startup ingestion
-  before querying, while session usage attempts a targeted refresh by default
+  changes must be included. Statusline reads saved totals without waiting for
+  startup ingestion, while session usage attempts a targeted refresh by default
   and can return saved totals while startup is pending.
 
 <a id="agentsview-usage-daily"></a>
@@ -1269,8 +1269,8 @@ the display label or catalog key, represents project continuity.
 ## `agentsview report usage statusline`
 
 Print today's spend on a single line for shell prompts, tmux status lines, and
-window titles. The command has a 30-second deadline covering startup and the
-report request, and returns an error if that deadline expires.
+window titles. The command has a 30-second deadline covering daemon startup and
+the report request, and returns an error if that deadline expires.
 
 ```bash
 agentsview report usage statusline [flags]
@@ -1363,12 +1363,11 @@ continue serving the retained archive with a stale warning. Scoped upgrades
 serve saved rows while affected agents reparse. Schema repairs finish before
 the daemon serves requests.
 
-`usage statusline` waits for pending startup ingestion to finish before
-querying, even when an earlier daily report started the daemon. After startup
-ingestion finishes, subsequent queries do not repeat a full sync. The daemon's
-file watcher handles later source changes. During a full parser rebuild,
-statusline skips startup ingestion and reads the retained archive with a stale
-warning.
+`usage statusline` reads saved archive totals without waiting for startup
+ingestion, both during routine startup and during a full parser rebuild.
+Sessions imported later can appear on a later refresh. During a full parser
+rebuild, statusline reads the retained archive with a stale warning. The
+daemon's file watcher handles later source changes.
 
 By default, `session usage` (and its `token-use` alias) tries to refresh known
 sessions without waiting. To wait for startup or a rebuild before refreshing,

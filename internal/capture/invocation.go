@@ -353,7 +353,7 @@ func runChild(ctx context.Context,
 		outcome.CompletedAt = &completed
 		return outcome, 0, false, fmt.Errorf("starting producer: %w", err)
 	}
-	cmd := exec.CommandContext(ctx, command, argv[1:]...)
+	cmd := exec.CommandContext(ctx, command, argv[1:]...) //nolint:forbidigo // the producer shares the caller's terminal, and Windows Ctrl-C relay (GenerateConsoleCtrlEvent) needs a shared console
 	cmd.Dir = dir
 	cmd.Env = env
 	cmd.Stdin = streams.Stdin

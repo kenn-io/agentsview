@@ -1377,6 +1377,7 @@ func (e *Engine) processProviderFile(
 		stagedSink.database = e.db
 		stagedSink.idPrefix = e.idPrefix
 		stagedSink.disableSignals = e.disableSignalRecompute
+		stagedSink.afterStageEvent = e.codexStagedEventHook
 		stagedGCRelease = beginStagedColdSync()
 	}
 	admission := &providerResultAdmission{
@@ -1419,7 +1420,7 @@ func (e *Engine) processProviderFile(
 			)
 		}
 		outcome, err = stagedCodexParseOutcome(
-			ctx, provider, machine, source, fingerprint, stagedSink,
+			ctx, provider, machine, source, stagedSink,
 		)
 		if err == nil {
 			outcome, err = admission.admitAll(outcome)

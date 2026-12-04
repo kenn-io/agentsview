@@ -8,10 +8,26 @@ import (
 )
 
 func TestToolSequenceContinuationBoundedReplay(t *testing.T) {
-	calls := make([]ToolCallRow, 0, 2000)
-	for i := range 2000 {
-		calls = append(calls, ToolCallRow{MessageOrdinal: i, ToolName: "Grep", Category: "Grep", InputJSON: `{"pattern":"alpha"}`, ResultContent: "No matches found"})
+	grepCalls := func(n int) []ToolCallRow {
+		calls := make([]ToolCallRow, 0, n)
+		for i := range n {
+			calls = append(calls, ToolCallRow{MessageOrdinal: i, ToolName: "Grep", Category: "Grep", InputJSON: `{"pattern":"alpha"}`, ResultContent: "No matches found"})
+		}
+		return calls
 	}
+	seedBlob := func(calls []ToolCallRow) []byte {
+		t.Helper()
+		state := SeedIncrementalState(calls, nil, "", "", nil, nil, 0, 0, 0)
+		blob, err := state.MarshalBinary()
+		require.NoError(t, err)
+		return blob
+	}
+	// Four trailing windows of history move the sequence start out of the
+	// window. Doubling the history may widen encoded ordinals, but state that
+	// kept even one byte per call would grow by more than the history length.
+	const history = 4 * TrailingFactCount
+	calls := grepCalls(history)
+	assert.InDelta(t, len(seedBlob(calls)), len(seedBlob(grepCalls(2*history))), history-1)
 	state := SeedIncrementalState(calls, nil, "", "", nil, nil, 0, 0, 0)
 	require.Len(t, state.Trailing, TrailingFactCount)
 	require.NotNil(t, state.SequencePrefix.Active)
@@ -48,7 +64,7 @@ func TestToolSequenceContinuationBoundedReplay(t *testing.T) {
 	}
 	fold(nil, nil, true)
 	fold(nil, nil, false)
-	fold([]ToolCallRow{{MessageOrdinal: 2000, ToolName: "Read", Category: "Read", ResultContent: "content"}, {MessageOrdinal: 2000, CallIndex: 1, ToolName: "Grep", Category: "Grep", ResultContent: "No matches found"}}, nil, false)
+	fold([]ToolCallRow{{MessageOrdinal: history, ToolName: "Read", Category: "Read", ResultContent: "content"}, {MessageOrdinal: history, CallIndex: 1, ToolName: "Grep", Category: "Grep", ResultContent: "No matches found"}}, nil, false)
 	// Replacing the recovery joins a sequence whose start has already left the window.
 	changed := calls[len(calls)-2]
 	changed.ResultContent = "No matches found"
@@ -56,7 +72,7 @@ func TestToolSequenceContinuationBoundedReplay(t *testing.T) {
 	fact := factsFor([]ToolCallRow{changed})[0]
 	fold(nil, map[CallPos]ToolFact{fact.CallPos: fact}, true)
 	// A new recovery separates the crossing sequence from the next same-message start.
-	fold([]ToolCallRow{{MessageOrdinal: 2001, ToolName: "Read", ResultContent: "content"}, {MessageOrdinal: 2001, CallIndex: 1, ToolName: "Grep", ResultContent: "No matches found"}}, nil, false)
+	fold([]ToolCallRow{{MessageOrdinal: history + 1, ToolName: "Read", ResultContent: "content"}, {MessageOrdinal: history + 1, CallIndex: 1, ToolName: "Grep", ResultContent: "No matches found"}}, nil, false)
 	changed = calls[len(calls)-1]
 	changed.ContentOutcome = ToolOutcomeContent
 	fact = factsFor([]ToolCallRow{changed})[0]
@@ -66,9 +82,6 @@ func TestToolSequenceContinuationBoundedReplay(t *testing.T) {
 	old := factsFor([]ToolCallRow{calls[0]})[0]
 	_, _, ok := state.FoldToolHealth(nil, map[CallPos]ToolFact{old.CallPos: old}, ToolHealthRow{})
 	assert.False(t, ok)
-	blob, err := state.MarshalBinary()
-	require.NoError(t, err)
-	require.Less(t, len(blob), 30000)
 }
 
 type storedSequenceObservation struct {

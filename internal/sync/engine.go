@@ -309,6 +309,9 @@ type EngineConfig struct {
 	// touching working directories recorded in imported transcripts. Bounded
 	// capture uses lexical metadata instead.
 	DisableFilesystemProjectDiscovery bool
+	// OriginMetadata supplies originating-machine session identity snapshots
+	// captured on a remote source host.
+	OriginMetadata OriginMetadataProvider
 	// StableSourceSnapshots reports that configured source files are immutable
 	// for this engine. Bounded capture sets it after copying quiescent sources.
 	StableSourceSnapshots bool
@@ -447,6 +450,7 @@ type Engine struct {
 	discardWritesOnCancel   bool
 	disableSignalRecompute  bool
 	disableProjectDiscovery bool
+	originMetadata          OriginMetadataProvider
 	stableSourceSnapshots   bool
 	archiveSessionPolicy    func(context.Context, *db.Session, string) (bool, error)
 	archiveWriteProvenance  func(*db.Session, string) (db.ArchiveSessionProvenance, error)
@@ -504,6 +508,9 @@ type Engine struct {
 	// changedPathListedHook is a test seam called after a changed-path
 	// listing and before its re-list check; nil in production.
 	changedPathListedHook func(path string)
+	// codexStagedEventHook is a test seam called after a staged Codex parse
+	// stores a result event row; nil in production.
+	codexStagedEventHook func()
 	// antigravitySummaryDigests is a test seam for simulating transient
 	// conversation_summaries.db read failures; nil uses parser.AntigravitySummaryDigests.
 	antigravitySummaryDigests func(context.Context, string) (map[string]string, error)
@@ -844,6 +851,7 @@ func NewEngine(ctx context.Context,
 		disableSignalRecompute: cfg.DisableSignalRecomputation ||
 			database.ArchiveContent().UsageOnly(),
 		disableProjectDiscovery: cfg.DisableFilesystemProjectDiscovery,
+		originMetadata:          cfg.OriginMetadata,
 		frictionEnabled:         cfg.FrictionEnabled,
 		stableSourceSnapshots:   cfg.StableSourceSnapshots,
 		idPrefix:                cfg.IDPrefix,
@@ -2195,6 +2203,9 @@ func (e *Engine) classifyProviderChangedPathWithSummaryFailures(
 				seen[key] = struct{}{}
 				files = append(files, discovered)
 			}
+			continue
+		}
+		if isAntigravityTitleOnlyAnnotationEventPath(agentType, roots, path) {
 			continue
 		}
 		// Capture the shared container's state before any watermark-only
@@ -12010,6 +12021,11 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	applySourceCwdResolution(
 		&s, pw.sourceCwdResolution, pw.sourceCwdStored, pw.sourceCwdStoredOK,
 	)
+	if !pw.sourceIdentityUnverified && e.idPrefix != "" {
+		if origProj, ok := e.originSessionProject(ctx, pw.sess.ID, s.ID, s.FilePath); ok {
+			s.Project = origProj
+		}
+	}
 	if !pw.sourceIdentityUnverified &&
 		s.Cwd != "" && resolveWorktreeProject != nil {
 		if mapped, ok := resolveWorktreeProject(
@@ -12639,7 +12655,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			}
 			scanNanos = int64(time.Since(tScan))
 		}
-		snapshotProject := pw.sess.Project
+		snapshotProject := e.snapshotProjectForWrite(ctx, pw, s)
 		var checkpoint *db.ParserCheckpoint
 		var checkpointBlobs *db.ParserCheckpointBlobs
 		if isCodexFormatAgent(pw.sess.Agent) && pw.sess.CodexFork == nil {
@@ -12889,7 +12905,7 @@ func (e *Engine) upsertSessionPendingContentForWrite(ctx context.Context,
 		return e.db.UpsertSessionPendingContent(ctx, s)
 	}
 	return e.db.UpsertSessionPendingContentWithProjectIdentity(ctx,
-		s, obs, pw.sess.Project,
+		s, obs, e.snapshotProjectForWrite(ctx, pw, s),
 	)
 }
 

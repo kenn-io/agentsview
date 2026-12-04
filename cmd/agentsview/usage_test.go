@@ -1721,11 +1721,24 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 				_, _ = w.Write([]byte(`{"totalUsageEventsCount":1,"usageEvents":[{"timestamp":"2026-07-28T10:03:00Z","model":"model-a","tokenUsage":{"outputTokens":7}}]}`))
 			}))
 			defer server.Close()
-			stderr := captureStderr(t, func() {
-				require.NoError(t, syncCursorUsage(t, server.URL, "--since", "2026-07-28", "--until", "2026-07-28"))
+			var syncErr error
+			stdout := captureStdout(t, func() {
+				syncErr = syncCursorUsage(t, server.URL, "--since", "2026-07-28", "--until", "2026-07-28")
 			})
 			if tc.secondFails || tc.rosterFails {
-				assert.Contains(t, stderr, "Cursor account reporting could not be refreshed")
+				require.Error(t, syncErr)
+				var stderr bytes.Buffer
+				reportCLIError(contextualizeCLIError(nil, syncErr, false), &stderr)
+				assert.Contains(t, stderr.String(), "hint: rerun the same command to finish account attribution")
+				assert.Contains(t, stderr.String(), "saved the events")
+				assert.Contains(t, stdout, "Fetched 1 Cursor usage events")
+				if tc.rosterFails {
+					assert.Contains(t, stderr.String(), "team roster")
+				} else {
+					assert.Contains(t, stderr.String(), "member 34")
+				}
+			} else {
+				require.NoError(t, syncErr)
 			}
 			if tc.rosterFails {
 				assert.Equal(t, []string{"0"}, requests)
@@ -1751,6 +1764,79 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCursorSyncRetryPreservesWindowAndCutoff(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	path := filepath.Join(cursorUsageTestDataDir(t), "sessions.db")
+	now := time.Date(2026, 11, 30, 21, 58, 0, 0, time.UTC)
+	originalNow := cursorUsageNow
+	cursorUsageNow = func() time.Time { return now }
+	t.Cleanup(func() { cursorUsageNow = originalNow })
+	refused := true
+	laterEventExists := false
+	var starts []int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/teams/daily-usage-data" {
+			if refused {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":[{"userId":12}],"pagination":{"hasNextPage":false}}`))
+			return
+		}
+		var request struct {
+			Start  int64 `json:"startDate"`
+			End    int64 `json:"endDate"`
+			UserID int64 `json:"userId"`
+		}
+		if !assert.NoError(t, json.UnmarshalRead(r.Body, &request)) {
+			return
+		}
+		if request.UserID == 0 {
+			starts = append(starts, request.Start)
+		}
+		var events []map[string]any
+		for _, date := range []string{"2026-10-31T10:00:00Z", "2026-11-30T10:00:00Z", "2026-11-30T22:03:00Z"} {
+			if date == "2026-11-30T22:03:00Z" && !laterEventExists {
+				continue
+			}
+			at, err := time.Parse(time.RFC3339, date)
+			if !assert.NoError(t, err) {
+				return
+			}
+			if at.UnixMilli() >= request.Start && at.UnixMilli() <= request.End {
+				events = append(events, map[string]any{"timestamp": date, "model": "model-a"})
+			}
+		}
+		payload, err := json.Marshal(map[string]any{"totalUsageEventsCount": len(events), "usageEvents": events})
+		if assert.NoError(t, err) {
+			_, _ = w.Write(payload)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	require.Error(t, syncCursorUsage(t, server.URL))
+	now = time.Date(2026, 11, 30, 23, 58, 0, 0, time.UTC)
+	laterEventExists = true
+	require.Error(t, syncCursorUsage(t, server.URL))
+	now = time.Date(2026, 11, 30, 22, 2, 0, 0, time.UTC)
+	refused = false
+	err := syncCursorUsage(t, server.URL)
+	require.ErrorContains(t, err, "waiting for the clock to reach the last sync time")
+	now = time.Date(2026, 12, 1, 0, 2, 0, 0, time.UTC)
+	require.NoError(t, syncCursorUsage(t, server.URL))
+	database := dbtest.OpenTestDBAt(t, path)
+	var count int
+	require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT COUNT(*) FROM cursor_usage_events WHERE account_user_id = '12'").Scan(&count))
+	assert.Equal(t, 3, count)
+	require.NoError(t, database.Close())
+	require.NoError(t, syncCursorUsage(t, server.URL))
+	require.Len(t, starts, 5)
+	assert.Equal(t, starts[0], starts[1])
+	assert.Equal(t, starts[0], starts[2])
+	assert.Equal(t, starts[0], starts[3])
+	assert.Equal(t, starts[0]+int64(24*time.Hour/time.Millisecond), starts[4])
 }
 
 func TestCursorSyncDoesNotCoverIncompleteHours(t *testing.T) {

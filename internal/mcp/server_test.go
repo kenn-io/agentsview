@@ -312,7 +312,11 @@ func TestServer_SearchSessionsBySessionID(t *testing.T) {
 		s.SessionName = new("Root session")
 		s.EndedAt = new("2024-01-01T00:00:00Z")
 	})
-	for i := range 1000 {
+	// Newer decoys sharing the ID's prefix outnumber both the raw-suffix
+	// lookup limit (5) and the largest search page (30), so a lookup that
+	// fell back to listing or prefix matching would miss the root.
+	const decoys = 40
+	for i := range decoys {
 		dbtest.SeedSession(t, d, fmt.Sprintf("remote~U-E%04d", i), "fork-project", func(s *db.Session) {
 			s.EndedAt = new("2025-01-01T00:00:00Z")
 		})
@@ -342,7 +346,7 @@ func TestServer_SearchSessionsBySessionID(t *testing.T) {
 	var out searchSessionsOut
 	raw, err := json.Marshal(res.StructuredContent)
 	require.NoError(t, err)
-	t.Logf("head: fixture_sessions=%d response=%s", 1001, raw)
+	t.Logf("head: fixture_sessions=%d response=%s", decoys+1, raw)
 	require.NoError(t, json.Unmarshal(raw, &out))
 	require.Len(t, out.Results, 1)
 	assert.Equal(t, rootID, out.Results[0].SessionID)
