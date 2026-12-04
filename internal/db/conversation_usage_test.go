@@ -22,8 +22,8 @@ func TestConversationUsageKeysPrepareOnlyReplacedRange(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
 			msgs := []Message{
-				{SessionID: "chat", Ordinal: 0, Role: "assistant", Content: "first", SourceUUID: "first", Model: "model\x1fvariant"},
-				{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "second", SourceUUID: "second", Model: "model\x1fvariant"},
+				{SessionID: "chat", Ordinal: 0, Role: "assistant", Content: "first", SourceUUID: "first", Model: "sample-model"},
+				{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "second", SourceUUID: "second", Model: "sample-model"},
 			}
 			require.NoError(t, d.InsertMessages(t.Context(), msgs))
 			if legacy {
