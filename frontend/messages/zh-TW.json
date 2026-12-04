@@ -3219,5 +3219,11 @@
   "session_toc_search": "搜尋提示",
   "session_toc_no_match": "沒有相符的提示",
   "shortcuts_toggle_session_toc": "跳至提示",
-  "session_diagnostics_hide": "隱藏診斷"
+  "session_diagnostics_hide": "隱藏診斷",
+  "import_chatgpt_sync_scope": "同步範圍",
+  "import_chatgpt_sync_regular": "一般對話",
+  "import_chatgpt_project_url": "ChatGPT 專案連結",
+  "import_chatgpt_project_name": "專案名稱（選填）",
+  "import_chatgpt_save_project": "儲存專案",
+  "import_chatgpt_projects_error": "ChatGPT 專案設定發生錯誤"
 }
