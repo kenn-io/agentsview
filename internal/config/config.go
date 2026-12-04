@@ -4651,8 +4651,9 @@ func (c *Config) VectorExplicitlyDisabled() (bool, error) {
 	return ok && !enabled, nil
 }
 
-// SharedVectorSetup returns an in-memory setup when the current settings permit it.
-func (c *Config) SharedVectorSetup() (Config, bool, error) {
+// SharedVectorSetup returns an in-memory setup when the current settings
+// permit it: the named server when one is given, else the built-in server.
+func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, error) {
 	var candidate Config
 	eligible := false
 	err := c.withConfigLock(func() error {
@@ -4694,6 +4695,15 @@ func (c *Config) SharedVectorSetup() (Config, bool, error) {
 			if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
 				return nil
 			}
+		}
+		if named != nil {
+			_, candidate, err = c.vectorEmbeddingsServerCandidate(named.URL, named.Model, named.Dimensions, "", "", false)
+			if err != nil {
+				return err
+			}
+			candidate.Vector.DBPath = c.Vector.DBPath
+			eligible = true
+			return nil
 		}
 		_, candidate, err = c.vectorSetupCandidate(nil)
 		if err != nil {

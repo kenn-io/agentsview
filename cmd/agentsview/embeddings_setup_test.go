@@ -282,21 +282,85 @@ func TestSharedChoiceRespectsSettings(t *testing.T) {
 		"[pg]\nurl = 'postgres://example.com/db'\n",
 		"[clickhouse]\nurl = 'clickhouse://example.com/db'\n",
 	} {
-		t.Run(strings.Split(raw, "\n")[0]+raw, func(t *testing.T) {
+		for _, record := range []func() error{embedlocal.RecordChoice, recordAgentsViewServer} {
+			t.Run(strings.Split(raw, "\n")[0]+raw, func(t *testing.T) {
+				setTestHome(t, t.TempDir())
+				dir := testDataDir(t)
+				writeTestConfig(t, dir, raw)
+				require.NoError(t, record())
+				cfg, err := config.LoadReadOnly()
+				require.NoError(t, err)
+				database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+				old := inspectLocalEmbeddings
+				t.Cleanup(func() { inspectLocalEmbeddings = old })
+				inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
+				owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
+				require.NoError(t, err)
+				defer func() { require.NoError(t, owner.Close()) }()
+				assert.Nil(t, owner.Manager(""))
+			})
+		}
+	}
+}
+
+func recordAgentsViewServer() error {
+	return embedlocal.RecordServer(embedlocal.Server{URL: "http://127.0.0.1:4600", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}})
+}
+
+func TestSharedServerStartsIndexing(t *testing.T) {
+	for _, apps := range [][]string{{"other", sharedServerApp}, {"other"}} {
+		t.Run(strings.Join(apps, ","), func(t *testing.T) {
 			setTestHome(t, t.TempDir())
 			dir := testDataDir(t)
-			writeTestConfig(t, dir, raw)
-			require.NoError(t, embedlocal.RecordChoice())
 			cfg, err := config.LoadReadOnly()
 			require.NoError(t, err)
 			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-			old := inspectLocalEmbeddings
-			t.Cleanup(func() { inspectLocalEmbeddings = old })
-			inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
+			dbtest.SeedSessionWithMessages(t, database, "session-one", "sample", []db.Message{dbtest.UserMsg("session-one", 0, "reuse database connections")})
+			encoded := make(chan string, 1)
+			stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var request struct {
+					Model string   `json:"model"`
+					Input []string `json:"input"`
+				}
+				if !assert.NoError(t, json.UnmarshalRead(r.Body, &request)) {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				writeEmbeddingsResponse(t, w, len(request.Input), 4)
+				select {
+				case encoded <- request.Model:
+				default:
+				}
+			}))
+			defer stub.Close()
+			require.NoError(t, embedlocal.RecordServer(embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: 4, Apps: apps}))
+			oldInspect, oldEndpoint, oldBattery := inspectLocalEmbeddings, localEmbeddingEndpoint, onBattery
+			t.Cleanup(func() {
+				inspectLocalEmbeddings, localEmbeddingEndpoint, onBattery = oldInspect, oldEndpoint, oldBattery
+			})
+			inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) {
+				return embedlocal.Status{}, errors.New("named server must not look for the built-in server")
+			}
+			localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) {
+				return "", errors.New("named server must not look for the built-in server")
+			}
+			onBattery = func() bool { return false }
 			owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
 			require.NoError(t, err)
 			defer func() { require.NoError(t, owner.Close()) }()
-			assert.Nil(t, owner.Manager(""))
+			if len(apps) == 1 {
+				assert.Nil(t, owner.Manager(""))
+				return
+			}
+			select {
+			case model := <-encoded:
+				assert.Equal(t, "shared-model", model)
+			case <-time.After(45 * time.Second):
+				require.FailNow(t, "shared server did not start indexing")
+			}
+			saved, err := config.LoadReadOnly()
+			require.NoError(t, err)
+			assert.False(t, saved.Vector.Enabled)
 		})
 	}
 }
@@ -307,7 +371,7 @@ func TestSharedChoiceExpandsIndexPath(t *testing.T) {
 	writeTestConfig(t, dir, "[vector]\ndb_path = '~/vectors.db'\n")
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
-	candidate, eligible, err := cfg.SharedVectorSetup()
+	candidate, eligible, err := cfg.SharedVectorSetup(nil)
 	require.NoError(t, err)
 	require.True(t, eligible)
 	assert.Equal(t, filepath.Join(os.Getenv("HOME"), "vectors.db"), candidate.Vector.DBPath)

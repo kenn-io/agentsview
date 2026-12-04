@@ -18,6 +18,10 @@ import (
 	"go.kenn.io/kit/embedlocal"
 )
 
+// sharedServerApp is the name a shared embedding server lists to let
+// AgentsView use it.
+const sharedServerApp = "agentsview"
+
 var (
 	inspectLocalEmbeddings = embedlocal.Inspect
 	onBattery              = power.OnBattery
@@ -49,24 +53,36 @@ type liveVectorServing struct {
 func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database *db.DB) (config.Config, bool) {
 	automatic := false
 	if !cfg.Vector.Enabled && cfg.DeploymentEmbeddings == nil && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
-		chosen, err := embedlocal.ChoiceRecorded()
+		named, listed, err := embedlocal.ServerFor(sharedServerApp)
 		if err != nil {
+			log.Printf("search by meaning: read shared server: %v", err)
+		}
+		if listed {
+			cfg, automatic = sharedVectorSetup(cfg, &named)
+		} else if chosen, err := embedlocal.ChoiceRecorded(); err != nil {
 			log.Printf("search by meaning: read shared choice: %v", err)
 		} else if chosen {
 			status, err := inspectLocalEmbeddings(ctx, embedlocal.Options{SkipOllama: true})
 			if err != nil {
 				log.Printf("search by meaning: inspect shared files: %v", err)
 			} else if status.DownloadBytes == 0 {
-				candidate, eligible, err := cfg.SharedVectorSetup()
-				if err != nil {
-					log.Printf("search by meaning: shared setup: %v", err)
-				} else if eligible {
-					cfg.Vector, automatic = candidate.Vector, true
-				}
+				cfg, automatic = sharedVectorSetup(cfg, nil)
 			}
 		}
 	}
 	return cfg, automatic
+}
+
+func sharedVectorSetup(cfg config.Config, named *embedlocal.Server) (config.Config, bool) {
+	candidate, eligible, err := cfg.SharedVectorSetup(named)
+	if err != nil {
+		log.Printf("search by meaning: shared setup: %v", err)
+		return cfg, false
+	}
+	if eligible {
+		cfg.Vector = candidate.Vector
+	}
+	return cfg, eligible
 }
 
 func newLiveVectorServing(ctx context.Context, cfg config.Config, database *db.DB, idle *server.IdleTracker, reload func() (config.Config, error)) (*liveVectorServing, error) {
