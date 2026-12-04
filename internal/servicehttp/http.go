@@ -311,6 +311,32 @@ func (b *httpBackend) FindSessionIDsByRawSuffix(
 	return response.JSON200.Ids, nil
 }
 
+// ResolveLegacySessionID selects the same ID as ordered exact Get calls.
+func (b *httpBackend) ResolveLegacySessionID(ctx context.Context, raw string) (string, error) {
+	q := &apiclient.GetAPIV1SessionIdsResolveQuery{Partial: raw, LegacyOrder: new(true)}
+	api, err := b.apiClient(b.client)
+	if err != nil {
+		return "", err
+	}
+	response, err := api.GetAPIV1SessionIdsResolveWithResponse(ctx, &apiclient.GetAPIV1SessionIdsResolveRequestOptions{Query: q})
+	if response == nil {
+		return "", err
+	}
+	if err := serviceResponseError(response.HTTPResponse, response.Body, err); err != nil {
+		if errors.Is(err, errHTTPNotFound) {
+			return "", service.ErrRawLookupUnsupported
+		}
+		return "", err
+	}
+	if response.JSON200.LegacyOrder == nil || !*response.JSON200.LegacyOrder {
+		return "", service.ErrRawLookupUnsupported
+	}
+	if len(response.JSON200.Ids) == 0 {
+		return "", nil
+	}
+	return response.JSON200.Ids[0], nil
+}
+
 // CheckCompactionSummaries probes once per request because the daemon can change.
 func (b *httpBackend) CheckCompactionSummaries(ctx context.Context) error {
 	capabilities, err := ProbeHTTPServerCapabilities(ctx, b.baseURL, b.token)

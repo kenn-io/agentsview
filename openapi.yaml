@@ -7189,6 +7189,8 @@ components:
           items:
             type: string
           type: array
+        legacy_order:
+          type: boolean
         raw_suffix:
           type: boolean
       required:
@@ -20868,6 +20870,13 @@ paths:
           name: raw_suffix
           schema:
             description: Use literal exact, colon-suffix, or host-tilde-suffix matching
+            type: boolean
+        - description: Resolve an exact or agent-prefixed ID in registry order
+          explode: false
+          in: query
+          name: legacy_order
+          schema:
+            description: Resolve an exact or agent-prefixed ID in registry order
             type: boolean
       responses:
         "200":

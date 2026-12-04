@@ -228,7 +228,7 @@ func newRemoteUsageHandler(t *testing.T, spec remoteUsageSpec) (http.Handler, *r
 			if strings.HasSuffix(spec.canonicalID, r.URL.Query().Get("partial")) {
 				ids = append(ids, spec.canonicalID)
 			}
-			data, err := json.Marshal(map[string]any{"ids": ids, "raw_suffix": true})
+			data, err := json.Marshal(map[string]any{"ids": ids, "legacy_order": spec.apiVersion >= 45})
 			require.NoError(t, err)
 			writeJSONResponse(w, string(data))
 		case detailPath:
@@ -1539,7 +1539,6 @@ func TestSessionUsage_ServerFlagUsesHTTP(t *testing.T) {
 	}, reqs.SyncInput)
 	assert.Equal(t, []string{
 		"/api/v1/version",
-		"/api/v1/version",
 		"/api/v1/session-ids/resolve",
 		"/api/v1/sessions/sync",
 		"/api/v1/sessions/remote-session/usage",
@@ -1549,6 +1548,16 @@ func TestSessionUsage_ServerFlagUsesHTTP(t *testing.T) {
 	assert.Equal(t, "remote-project", out.Project)
 	assert.Equal(t, 42, out.TotalOutputTokens)
 	assert.True(t, out.ServerRunning)
+}
+
+func TestResolveServiceSessionIDDirect(t *testing.T) {
+	database := dbtest.OpenTestDBAt(t, filepath.Join(t.TempDir(), "sessions.db"))
+	dbtest.SeedSession(t, database, "abc", "project")
+	dbtest.SeedSession(t, database, "codex:abc", "project")
+	require.NoError(t, database.SoftDeleteSession(t.Context(), "abc"))
+	id, err := resolveServiceSessionID(t.Context(), service.NewReadOnlyBackend(database), "abc")
+	require.NoError(t, err)
+	assert.Equal(t, "codex:abc", id)
 }
 
 func TestSessionUsage_BareIDResolutionRequests(t *testing.T) {
@@ -1568,11 +1577,11 @@ func TestSessionUsage_BareIDResolutionRequests(t *testing.T) {
 			assert.Equal(t, tokenUseExitOK, code)
 			assert.Equal(t, "codex:remote-session", out.SessionID)
 			if tc.resolve {
-				assert.Equal(t, []string{"/api/v1/version", "/api/v1/session-ids/resolve", "/api/v1/sessions/codex:remote-session/usage"}, reqs.RequestPath)
+				assert.Equal(t, []string{"/api/v1/session-ids/resolve", "/api/v1/sessions/codex:remote-session/usage"}, reqs.RequestPath)
 			} else {
 				assert.Contains(t, reqs.RequestPath, "/api/v1/sessions/remote-session")
 				assert.Contains(t, reqs.RequestPath, "/api/v1/sessions/codex:remote-session")
-				assert.NotContains(t, reqs.RequestPath, "/api/v1/session-ids/resolve")
+				assert.Contains(t, reqs.RequestPath, "/api/v1/session-ids/resolve")
 			}
 		})
 	}
@@ -1784,7 +1793,7 @@ func TestSessionUsageRemoteCombinedAPIVersionRequirements(t *testing.T) {
 			assert.Empty(t, reqs.SyncInput.ID)
 			assert.Equal(t, []string{
 				"/api/v1/version",
-				"/api/v1/version",
+				"/api/v1/session-ids/resolve",
 				"/api/v1/sessions/remote-session",
 				"/api/v1/sessions/remote-session/usage",
 			}, reqs.RequestPath)
@@ -1811,7 +1820,7 @@ func TestSessionUsage_ServerFlagOwnOnlySkipsSubagents(t *testing.T) {
 		"--own-only must not ask the daemon for subagent usage")
 	assert.Empty(t, reqs.SyncInput.ID, "--own-only reads archived usage over HTTP")
 	assert.Equal(t, []string{
-		"/api/v1/version",
+		"/api/v1/session-ids/resolve",
 		"/api/v1/sessions/remote-session",
 		"/api/v1/sessions/remote-session/usage",
 	}, reqs.RequestPath)
@@ -1935,7 +1944,7 @@ func TestSessionUsage_UsesDiscoveredDaemon(t *testing.T) {
 					case "/api/v1/version":
 						writeJSONResponse(w, `{"api_version":29}`)
 					case "/api/v1/session-ids/resolve":
-						writeJSONResponse(w, `{"ids":["remote-session"],"raw_suffix":true}`)
+						writeJSONResponse(w, `{"ids":["remote-session"],"legacy_order":true}`)
 					case "/api/v1/sessions/remote-session":
 						_, _ = w.Write([]byte(`{
 							"id": "remote-session",
@@ -1975,7 +1984,6 @@ func TestSessionUsage_UsesDiscoveredDaemon(t *testing.T) {
 			if tc.readOnly {
 				assert.False(t, out.RefreshIncomplete)
 				assert.Equal(t, []string{
-					"/api/v1/version",
 					"/api/v1/session-ids/resolve",
 					"/api/v1/sessions/sync",
 					"/api/v1/sessions/remote-session/usage",
@@ -1999,7 +2007,7 @@ func readOnlySessionUsageRuntimeServer(
 		case "/api/v1/version":
 			writeJSONResponse(w, `{"api_version":29}`)
 		case "/api/v1/session-ids/resolve":
-			writeJSONResponse(w, `{"ids":["remote-session"],"raw_suffix":true}`)
+			writeJSONResponse(w, `{"ids":["remote-session"],"legacy_order":true}`)
 		case "/api/v1/sessions/remote-session":
 			writeJSONResponse(w, `{
 				"id":"remote-session",
@@ -2667,7 +2675,7 @@ func TestSessionUsageResolvesMissingIDsBySyncStatus(t *testing.T) {
 					if tc.imported && statusChecks > 0 {
 						original.ServeHTTP(w, r)
 					} else {
-						writeJSONResponse(w, `{"ids":[],"raw_suffix":true}`)
+						writeJSONResponse(w, `{"ids":[],"legacy_order":true}`)
 					}
 					return
 				}
@@ -2982,7 +2990,7 @@ func TestSessionUsageWaitPendingFallback(t *testing.T) {
 					return
 				}
 				if tc.missing && r.URL.Path == "/api/v1/session-ids/resolve" {
-					writeJSONResponse(w, `{"ids":[],"raw_suffix":true}`)
+					writeJSONResponse(w, `{"ids":[],"legacy_order":true}`)
 					return
 				}
 				original.ServeHTTP(w, r)
@@ -3418,7 +3426,7 @@ func TestSessionUsageWaitDoesNotResolveKnownIDTwiceWhenClear(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, out)
 	assert.Equal(t, 42, out.TotalOutputTokens)
-	assert.Equal(t, []string{"/api/v1/version", "/api/v1/session-ids/resolve", "/api/v1/sessions/sync", "/api/v1/sessions/remote-session/usage"}, requests.RequestPath)
+	assert.Equal(t, []string{"/api/v1/session-ids/resolve", "/api/v1/sessions/sync", "/api/v1/sessions/remote-session/usage"}, requests.RequestPath)
 }
 
 func TestSessionUsageWaitKnownSessionRefreshesDuringCatchup(t *testing.T) {
@@ -3471,7 +3479,7 @@ func TestSessionUsageWaitContinuesAfterStartupFailure(t *testing.T) {
 						select {
 						case <-startupFailed:
 						default:
-							writeJSONResponse(w, `{"ids":[],"raw_suffix":true}`)
+							writeJSONResponse(w, `{"ids":[],"legacy_order":true}`)
 							return
 						}
 					}
@@ -3510,7 +3518,7 @@ func TestSessionUsageWaitStartupFailureAtDeadline(t *testing.T) {
 					return
 				case "/api/v1/session-ids/resolve":
 					if missing {
-						writeJSONResponse(w, `{"ids":[],"raw_suffix":true}`)
+						writeJSONResponse(w, `{"ids":[],"legacy_order":true}`)
 						return
 					}
 				}

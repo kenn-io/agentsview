@@ -25072,6 +25072,9 @@ type GetAPIV1SessionIdsResolveQuery struct {
 
 	// RawSuffix Use literal exact, colon-suffix, or host-tilde-suffix matching
 	RawSuffix *bool `json:"raw_suffix,omitempty"`
+
+	// LegacyOrder Resolve an exact or agent-prefixed ID in registry order
+	LegacyOrder *bool `json:"legacy_order,omitempty"`
 }
 
 func (g GetAPIV1SessionIdsResolveQuery) Validate() error {
@@ -32263,8 +32266,9 @@ type RemotesyncTargetSet struct {
 }
 
 type ResolveSessionIDsResponse struct {
-	Ids       []string `json:"ids" validate:"required"`
-	RawSuffix *bool    `json:"raw_suffix,omitempty"`
+	Ids         []string `json:"ids" validate:"required"`
+	LegacyOrder *bool    `json:"legacy_order,omitempty"`
+	RawSuffix   *bool    `json:"raw_suffix,omitempty"`
 }
 
 func (r ResolveSessionIDsResponse) Validate() error {

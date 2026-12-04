@@ -4,5 +4,6 @@
 
 export interface ResolveSessionIDsResponse {
   ids: string[];
+  legacy_order?: boolean;
   raw_suffix?: boolean;
 }

@@ -17,4 +17,8 @@ export type GetApiV1SessionIdsResolveParams = {
    * Use literal exact, colon-suffix, or host-tilde-suffix matching
    */
   raw_suffix?: boolean;
+  /**
+   * Resolve an exact or agent-prefixed ID in registry order
+   */
+  legacy_order?: boolean;
 };

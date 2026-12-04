@@ -303,6 +303,21 @@ func TestFindSessionIDsByRawSuffixProbeFailure(t *testing.T) {
 	assert.NotErrorIs(t, err, service.ErrRawLookupUnsupported)
 }
 
+func TestResolveLegacySessionIDRequests(t *testing.T) {
+	srv, requests := fixedServer(t, http.StatusOK, `{"ids":["codex:abc"],"legacy_order":true}`)
+	backend := NewHTTPBackend(srv.URL, "", false, "").(*httpBackend)
+	for range 3 {
+		id, err := backend.ResolveLegacySessionID(t.Context(), "abc")
+		require.NoError(t, err)
+		assert.Equal(t, "codex:abc", id)
+	}
+	assert.EqualValues(t, 3, requests.Load())
+
+	old, _ := fixedServer(t, http.StatusOK, `{"ids":[]}`)
+	_, err := NewHTTPBackend(old.URL, "", false, "").(*httpBackend).ResolveLegacySessionID(t.Context(), "abc")
+	require.ErrorIs(t, err, service.ErrRawLookupUnsupported)
+}
+
 func TestFindSessionIDsByRawSuffixVersionGate(t *testing.T) {
 	t.Run("unacknowledged response", func(t *testing.T) {
 		srv, _ := fixedServer(t, http.StatusOK, `{"ids":["claude:xabc"]}`)

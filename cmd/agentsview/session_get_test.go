@@ -59,9 +59,6 @@ type stubGetService struct {
 	// (nil) slice defaults to []string{} to avoid panicking in
 	// callers that iterate the result.
 	partialIDs []string
-	rawIDs     []string
-	rawErr     error
-	rawCalls   int
 	// partialCalls records every (partial, limit) pair.
 	partialCalls []struct {
 		partial string
@@ -95,59 +92,55 @@ func (s *stubGetService) FindSessionIDsByPartial(
 	return s.partialIDs, nil
 }
 
-func (s *stubGetService) FindSessionIDsByRawSuffix(
-	context.Context, string, int,
-) ([]string, error) {
-	s.rawCalls++
-	return s.rawIDs, s.rawErr
+func (s *stubGetService) FindSessionIDsByRawSuffix(context.Context, string, int) ([]string, error) {
+	panic("FindSessionIDsByRawSuffix not expected")
+}
+
+type stubLegacyResolver struct {
+	*stubGetService
+	id    string
+	err   error
+	calls int
+}
+
+func (s *stubLegacyResolver) ResolveLegacySessionID(context.Context, string) (string, error) {
+	s.calls++
+	return s.id, s.err
 }
 
 func TestResolveServiceSessionID(t *testing.T) {
 	lookupErr := errors.New("lookup failed")
-	cases := []struct {
-		name    string
-		ids     []string
-		err     error
-		want    string
-		wantErr error
+	for _, tc := range []struct {
+		name, id     string
+		err, wantErr error
 	}{
-		{name: "exact", ids: []string{"codex:abc", "abc"}, want: "abc"},
-		{name: "registry order", ids: []string{"host~codex:abc", "copilot:abc", "codex:abc"}, want: "codex:abc"},
-		{name: "remote only", ids: []string{"host~codex:abc"}, wantErr: errSessionNotFound},
+		{name: "found", id: "codex:abc"},
 		{name: "missing", wantErr: errSessionNotFound},
 		{name: "error", err: lookupErr, wantErr: lookupErr},
-	}
-	for _, tc := range cases {
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			svc := &stubGetService{rawIDs: tc.ids, rawErr: tc.err}
+			svc := &stubLegacyResolver{stubGetService: &stubGetService{}, id: tc.id, err: tc.err}
 			got, err := resolveServiceSessionID(t.Context(), svc, "abc")
-			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.id, got)
 			assert.ErrorIs(t, err, tc.wantErr)
-			assert.Equal(t, 1, svc.rawCalls)
+			assert.Equal(t, 1, svc.calls)
 			assert.Empty(t, svc.getCalls)
 		})
 	}
 	t.Run("old server", func(t *testing.T) {
-		svc := &stubGetService{rawErr: service.ErrRawLookupUnsupported, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}}
+		svc := &stubLegacyResolver{stubGetService: &stubGetService{getDetails: map[string]*service.SessionDetail{"codex:abc": {}}}, err: service.ErrRawLookupUnsupported}
 		got, err := resolveServiceSessionID(t.Context(), svc, "abc")
 		require.NoError(t, err)
 		assert.Equal(t, "codex:abc", got)
 		assert.Contains(t, svc.getCalls, "abc")
 		assert.Contains(t, svc.getCalls, "codex:abc")
 	})
-	t.Run("full page", func(t *testing.T) {
-		svc := &stubGetService{rawIDs: make([]string, 1000), getDetails: map[string]*service.SessionDetail{"codex:abc": {}}}
-		got, err := resolveServiceSessionID(t.Context(), svc, "abc")
-		require.NoError(t, err)
-		assert.Equal(t, "codex:abc", got)
-		assert.Contains(t, svc.getCalls, "codex:abc")
-	})
 	t.Run("canonical", func(t *testing.T) {
-		svc := &stubGetService{getDetails: map[string]*service.SessionDetail{"codex:abc": {}}}
+		svc := &stubLegacyResolver{stubGetService: &stubGetService{getDetails: map[string]*service.SessionDetail{"codex:abc": {}}}}
 		got, err := resolveServiceSessionID(t.Context(), svc, "codex:abc")
 		require.NoError(t, err)
 		assert.Equal(t, "codex:abc", got)
-		assert.Zero(t, svc.rawCalls)
+		assert.Zero(t, svc.calls)
 	})
 }
 

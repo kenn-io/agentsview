@@ -180,14 +180,16 @@ type searchSessionInput struct {
 }
 
 type resolveSessionIDsInput struct {
-	Partial   string `query:"partial" required:"true" doc:"Session ID substring or raw suffix"`
-	Limit     int    `query:"limit" minimum:"0" maximum:"1000" doc:"Maximum number of matching IDs"`
-	RawSuffix bool   `query:"raw_suffix" doc:"Use literal exact, colon-suffix, or host-tilde-suffix matching"`
+	Partial     string `query:"partial" required:"true" doc:"Session ID substring or raw suffix"`
+	Limit       int    `query:"limit" minimum:"0" maximum:"1000" doc:"Maximum number of matching IDs"`
+	RawSuffix   bool   `query:"raw_suffix" doc:"Use literal exact, colon-suffix, or host-tilde-suffix matching"`
+	LegacyOrder bool   `query:"legacy_order" doc:"Resolve an exact or agent-prefixed ID in registry order"`
 }
 
 type resolveSessionIDsResponse struct {
-	IDs       []string `json:"ids"`
-	RawSuffix bool     `json:"raw_suffix,omitempty"`
+	IDs         []string `json:"ids"`
+	RawSuffix   bool     `json:"raw_suffix,omitempty"`
+	LegacyOrder bool     `json:"legacy_order,omitempty"`
 }
 
 func (in *sessionFilterInput) listFilter() (service.ListFilter, error) {
@@ -349,6 +351,17 @@ func (s *Server) humaResolveSessionIDs(
 	ctx context.Context,
 	in *resolveSessionIDsInput,
 ) (*jsonOutput[resolveSessionIDsResponse], error) {
+	if in.LegacyOrder {
+		id, err := s.resolveLegacySessionID(ctx, in.Partial)
+		if err != nil {
+			return nil, serverError(err)
+		}
+		ids := []string{}
+		if id != "" {
+			ids = append(ids, id)
+		}
+		return &jsonOutput[resolveSessionIDsResponse]{Body: resolveSessionIDsResponse{IDs: ids, LegacyOrder: true}}, nil
+	}
 	var ids []string
 	var err error
 	if in.RawSuffix {
@@ -368,6 +381,10 @@ func (s *Server) humaResolveSessionIDs(
 	return &jsonOutput[resolveSessionIDsResponse]{
 		Body: resolveSessionIDsResponse{IDs: ids, RawSuffix: in.RawSuffix},
 	}, nil
+}
+
+func (s *Server) resolveLegacySessionID(ctx context.Context, raw string) (string, error) {
+	return service.ResolveLegacySessionID(ctx, s.db, s.sessions, raw)
 }
 
 func (s *Server) humaGetSession(

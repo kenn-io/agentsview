@@ -80,7 +80,7 @@ func newSessionGetCommand() *cobra.Command {
 var errSessionNotFound = errors.New("session not found")
 
 // resolveServiceSessionID returns the canonical session ID matching id,
-// accommodating bare UUIDs with a raw-suffix lookup, or prefix probes
+// accommodating bare UUIDs with an exact-ID batch lookup, or prefix probes
 // on older servers. Stored IDs are prefixed for non-Claude agents, so a user
 // copying a UUID from a session file name would otherwise see a
 // confusing "not found" error. Returns an error whose message
@@ -96,24 +96,19 @@ func resolveServiceSessionID(
 	id string,
 ) (string, error) {
 	if !isCanonicalServiceSessionID(id) {
-		const limit = 1000
-		ids, err := svc.FindSessionIDsByRawSuffix(ctx, id, limit)
-		if err == nil {
-			if slices.Contains(ids, id) {
-				return id, nil
-			}
-			// A full page may omit a candidate earlier in registry order.
-			if len(ids) < limit {
-				for _, def := range parser.Registry {
-					if def.IDPrefix != "" && slices.Contains(ids, def.IDPrefix+id) {
-						return def.IDPrefix + id, nil
-					}
+		if resolver, ok := svc.(interface {
+			ResolveLegacySessionID(context.Context, string) (string, error)
+		}); ok {
+			resolved, err := resolver.ResolveLegacySessionID(ctx, id)
+			if err == nil {
+				if resolved != "" {
+					return resolved, nil
 				}
 				return "", fmt.Errorf("%w: %s", errSessionNotFound, id)
 			}
-		}
-		if err != nil && !errors.Is(err, service.ErrRawLookupUnsupported) {
-			return "", err
+			if !errors.Is(err, service.ErrRawLookupUnsupported) {
+				return "", err
+			}
 		}
 	}
 	detail, err := svc.Get(ctx, id)
