@@ -1,6 +1,8 @@
 package sync_test
 
 import (
+	"bytes"
+	"log"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,7 +17,6 @@ import (
 )
 
 func TestIncrementalSync_CodexLateUsageParity(t *testing.T) {
-	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229fb"
 	const ts = "2024-01-01T10:01:00Z"
 	reasoning := `{"timestamp":"2024-01-01T10:01:00Z","type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"thinking"}]}}`
@@ -41,7 +42,6 @@ func TestIncrementalSync_CodexLateUsageParity(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			root := t.TempDir()
 			path := filepath.Join(root, "2024", "01", "01", "rollout-2024-01-01T10-00-00-"+uuid+".jsonl")
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -61,7 +61,15 @@ func TestIncrementalSync_CodexLateUsageParity(t *testing.T) {
 			_, err = f.WriteString(tail)
 			require.NoError(t, err)
 			require.NoError(t, f.Close())
+			var logs bytes.Buffer
+			previous := log.Writer()
+			log.SetOutput(&logs)
 			incremental.SyncPathsContext(t.Context(), []string{path})
+			log.SetOutput(previous)
+			if tc.incremental {
+				assert.Contains(t, logs.String(), "sync: changed paths:")
+				assert.NotContains(t, logs.String(), "late token count")
+			}
 			id := string(tc.agent) + ":" + uuid
 			got, err := incrementalDB.GetSessionFull(t.Context(), id)
 			require.NoError(t, err)
