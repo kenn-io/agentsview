@@ -1446,7 +1446,12 @@ func TestRemoteHostSyncFuncAllowsLocalWorkDuringFetch(t *testing.T) {
 		require.FailNow(t, "remote fetch did not start")
 	}
 	localDone := make(chan error, 1)
-	go func() { localDone <- engine.RunExclusive(func() error { return nil }) }()
+	go func() {
+		localDone <- engine.RunExclusive(func() error {
+			_, err := database.InsertInsight(t.Context(), db.Insight{Type: "daily_activity", DateFrom: "2025-01-15", DateTo: "2025-01-15", Agent: "claude", Content: "summary"})
+			return err
+		})
+	}()
 	select {
 	case err := <-localDone:
 		require.NoError(t, err)
