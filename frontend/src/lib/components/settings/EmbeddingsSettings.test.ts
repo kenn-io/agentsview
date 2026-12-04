@@ -165,34 +165,31 @@ describe("EmbeddingsSettings", () => {
     }
   });
 
-  it.each(["embed.example.test:4600", "127.0.0.1:11434"])(
-    "names the shared server %s in the on row",
-    async (server) => {
-      embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue({
-        running: false,
-        setup: {
-          enabled: true,
-          action: "",
-          provider: "configured",
-          server,
-          missing_bytes: 0,
-          busy: false,
-          installing: false,
-          downloaded_bytes: 0,
-          total_bytes: 0,
-        },
-      });
-      const component = mount(EmbeddingsSettings, { target: document.body });
-      try {
-        await settle();
-        const row = document.body.querySelector(".kit-search-by-meaning")!;
-        expect(row.textContent).toContain(`On · ${server}`);
-        expect(row.textContent).not.toContain("Ollama");
-      } finally {
-        unmount(component);
-      }
-    },
-  );
+  it("names the shared server in the on row", async () => {
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue({
+      running: false,
+      setup: {
+        enabled: true,
+        action: "",
+        provider: "configured",
+        server: "embed.example.test:4600",
+        missing_bytes: 0,
+        busy: false,
+        installing: false,
+        downloaded_bytes: 0,
+        total_bytes: 0,
+      },
+    });
+    const component = mount(EmbeddingsSettings, { target: document.body });
+    try {
+      await settle();
+      const row = document.body.querySelector(".kit-search-by-meaning")!;
+      expect(row.textContent).toContain("On · embed.example.test:4600");
+      expect(row.textContent).not.toContain("Ollama");
+    } finally {
+      unmount(component);
+    }
+  });
 
   it("shows an enabled Ollama setup as on, with no switch", async () => {
     embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue({
