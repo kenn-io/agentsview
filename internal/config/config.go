@@ -3210,7 +3210,7 @@ func (c *Config) resolveSessionSources() error {
 			recordMetadata(def.Type, value, metadataDir)
 			seen[key] = rootState{
 				dir:     value,
-				machine: c.InstallationID,
+				machine: c.LocalSessionMachine(),
 			}
 			dirs = append(dirs, value)
 		}
@@ -3253,7 +3253,7 @@ func (c *Config) resolveSessionSources() error {
 					continue
 				}
 				recordMetadata(def.Type, dir, metadataDir)
-				seen[key] = rootState{dir: dir, machine: c.InstallationID}
+				seen[key] = rootState{dir: dir, machine: c.LocalSessionMachine()}
 				c.AgentDirs[def.Type] = append(c.AgentDirs[def.Type], dir)
 			}
 			c.agentDirSource[def.Type] = dirFile
@@ -3301,7 +3301,7 @@ func (c *Config) resolveSessionSources() error {
 				fmt.Sprintf("entry %d (%s): %v", entry, agent, err))
 			continue
 		}
-		machine := c.InstallationID
+		machine := c.LocalSessionMachine()
 		if input.Machine != nil {
 			machine = strings.TrimSpace(*input.Machine)
 			if machine == "" {

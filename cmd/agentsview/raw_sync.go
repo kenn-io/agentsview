@@ -459,7 +459,7 @@ func rawSyncProviderConfig(cfg config.Config, agent parser.AgentType) (parser.Pr
 		roots[index] = absoluteRoot
 	}
 	return parser.ProviderConfig{
-		Roots: roots, Machine: cfg.InstallationID,
+		Roots: roots, Machine: cfg.LocalSessionMachine(),
 		SourceMachines: cfg.SourceMachines[agent],
 	}, nil
 }

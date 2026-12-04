@@ -178,7 +178,7 @@ func (s *Server) localMachineName() string {
 			return machine
 		}
 	}
-	return s.cfg.InstallationID
+	return s.cfg.LocalSessionMachine()
 }
 
 func (s *Server) humaDataProjectRules(

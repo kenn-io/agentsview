@@ -1939,7 +1939,8 @@ per-agent arrays, defaults, and environment variables above. AgentsView
 deduplicates equivalent roots, using the structured entry's `machine` key when
 it duplicates a shorthand root. For a remote root, pass the peer's ID from
 `telemetry-install-id`. For a local root, omit `machine` to use this
-installation's ID, and remove `machine` from any existing local source that sets
+installation's ID, or `reporting_machine_id` when it is set (see
+[reporting export](/docs/reporting-export/)), and remove `machine` from any existing local source that sets
 it to a hostname. Source keys are used literally, so filter aliases and display
 labels do not make a source local.
 
