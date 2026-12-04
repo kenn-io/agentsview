@@ -1000,6 +1000,7 @@ type rebuildVanishingFactory struct {
 	parser.ProviderFactory
 	first, second string
 	unreadable    string
+	failFirstPass bool
 	passes        atomic.Int32
 }
 
@@ -1033,7 +1034,7 @@ func (p rebuildVanishingProvider) Discover(ctx context.Context) ([]parser.Source
 
 func (p rebuildVanishingProvider) Fingerprint(ctx context.Context, source parser.SourceRef) (parser.SourceFingerprint, error) {
 	pass := p.factory.passes.Load()
-	if pass == 2 && source.DisplayPath == p.factory.unreadable {
+	if (pass == 2 || p.factory.failFirstPass) && source.DisplayPath == p.factory.unreadable {
 		return parser.SourceFingerprint{}, os.ErrPermission
 	}
 	if (pass == 1 && source.DisplayPath == p.factory.first) || (pass == 2 && source.DisplayPath == p.factory.second) {
@@ -1046,12 +1047,12 @@ func (p rebuildVanishingProvider) Fingerprint(ctx context.Context, source parser
 
 func TestStartupRebuildRetry(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"successful file count", "filtered sources", "second vanish", "vibe promotion"} {
+	for _, name := range []string{"successful file count", "filtered sources", "second vanish", "vibe promotion", "failure during first pass"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			firstID := "vanished"
-			if name == "second vanish" {
+			if name == "second vanish" || name == "failure during first pass" {
 				firstID = "duplicate"
 			}
 			first := writeClaudeProjectSession(t, root, "project-a", firstID)
@@ -1073,6 +1074,15 @@ func TestStartupRebuildRetry(t *testing.T) {
 				require.NoError(t, os.WriteFile(survivor, []byte(strings.ReplaceAll(string(contents), "hi duplicate", "yo duplicate")), 0o644))
 				require.NoError(t, os.Chtimes(first, time.Unix(200, 0), time.Unix(200, 0)))
 				require.NoError(t, os.Chtimes(survivor, time.Unix(100, 0), time.Unix(100, 0)))
+			case "failure during first pass":
+				survivor := writeClaudeProjectSession(t, root, "project-b", "duplicate")
+				contents, err := os.ReadFile(survivor)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(survivor, []byte(strings.ReplaceAll(string(contents), "hi duplicate", "yo duplicate")), 0o644))
+				require.NoError(t, os.Chtimes(first, time.Unix(200, 0), time.Unix(200, 0)))
+				require.NoError(t, os.Chtimes(survivor, time.Unix(100, 0), time.Unix(100, 0)))
+				unreadable = writeClaudeProjectSession(t, root, "project-c", "unreadable")
+				writeClaudeProjectSession(t, root, "project-d", "readable")
 			case "vibe promotion":
 				vibeRoot := t.TempDir()
 				cfg.AgentDirs[parser.AgentVibe] = []string{vibeRoot}
@@ -1085,7 +1095,7 @@ func TestStartupRebuildRetry(t *testing.T) {
 			initialStats := initial.SyncAll(t.Context(), nil)
 			require.True(t, initialStats.ProcessingComplete())
 			initial.Close()
-			vanishing := &rebuildVanishingFactory{ProviderFactory: factory, first: first, second: second, unreadable: unreadable}
+			vanishing := &rebuildVanishingFactory{ProviderFactory: factory, first: first, second: second, unreadable: unreadable, failFirstPass: name == "failure during first pass"}
 			cfg.ProviderFactories = []parser.ProviderFactory{vanishing}
 			if name == "filtered sources" {
 				cfg.IncludeCwdPrefixes = []string{"/allowed"}
@@ -1120,6 +1130,16 @@ func TestStartupRebuildRetry(t *testing.T) {
 			switch name {
 			case "successful file count":
 				assert.Equal(t, 1, stats.Failed)
+			case "failure during first pass":
+				assert.Equal(t, 1, stats.Failed)
+				session, err := database.GetSessionFull(t.Context(), "duplicate")
+				require.NoError(t, err)
+				require.NotNil(t, session)
+				assert.Nil(t, session.SourceMissingAt)
+				messages, err := database.GetAllMessages(t.Context(), "duplicate")
+				require.NoError(t, err)
+				require.NotEmpty(t, messages)
+				assert.Equal(t, "yo duplicate", messages[0].Content)
 			case "filtered sources":
 				for _, id := range []string{"vanished", "filtered"} {
 					session, err := database.GetSessionFull(t.Context(), id)
