@@ -4577,6 +4577,7 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		metrics, eligibility, wakePaths, err = retryMetrics, retryEligibility, append(wakePaths, retryWakePaths...), retryErr
 		if len(retry.vanishedSources) > 0 {
 			// Unwrapped, so the retry covers every root, not only deferred paths.
+			stats.Aborted = true
 			err = errors.New("watch root reconciliation stopped after another source vanished")
 		}
 	}
@@ -4930,8 +4931,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 				baselineTracker.listRejected(),
 				baselineTracker.listRejectedExactOwnerships(),
 			)
-			// Source failures remain counted; only an interrupted page or failed cleanup aborts the pass.
-			stats.Aborted = stats.Aborted || cleanupErr != nil
+			stats.Aborted = true
 			retErr = errors.Join(
 				fmt.Errorf(
 					"watch root reconciliation failed processing page: %d failures",
