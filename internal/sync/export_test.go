@@ -36,6 +36,3 @@ func HoldParseRetention(ctx context.Context, e *Engine, n int64) (func(), error)
 
 // ParseRetentionPressure reports a waiting admission.
 func ParseRetentionPressure(e *Engine) <-chan struct{} { return e.retentionBudget().pressureSignal() }
-
-// ParseRetentionAcquired reports the number of successful admissions.
-func ParseRetentionAcquired(e *Engine) int64 { return e.retentionBudget().acquired.Load() }

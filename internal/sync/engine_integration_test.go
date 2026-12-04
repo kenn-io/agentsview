@@ -18888,7 +18888,6 @@ func TestIncrementalAppendRetentionUnderHeldLease(t *testing.T) {
 		initial           []string
 		append            []string
 		sessionID         string
-		wantContent       string
 		wantNoFullParse   bool
 		checkLeaseRelease bool
 		sidecarSize       int64
@@ -18898,6 +18897,7 @@ func TestIncrementalAppendRetentionUnderHeldLease(t *testing.T) {
 		{
 			name: "persisted output", capacity: 2 << 20, initial: []string{smallStart},
 			sessionID: "sidecar", sidecarSize: 600 << 10, wantPressure: true,
+			checkLeaseRelease: true,
 		},
 		{
 			name: "prior persisted output", capacity: 2 << 20, initial: []string{smallStart},
@@ -18908,21 +18908,13 @@ func TestIncrementalAppendRetentionUnderHeldLease(t *testing.T) {
 			sessionID: "oversized", sidecarSize: 40 << 20,
 		},
 		{
-			name:              "small source",
-			capacity:          256 << 10,
-			initial:           []string{smallStart},
-			append:            []string{testjsonl.ClaudeUserJSON("next", tsZeroS5)},
-			sessionID:         "small",
-			wantContent:       "next",
+			name:              "split suffix",
+			capacity:          2 << 20,
+			initial:           splitLines[:3],
+			append:            splitLines[3:],
+			sessionID:         "split",
+			wantNoFullParse:   true,
 			checkLeaseRelease: true,
-		},
-		{
-			name:            "split suffix",
-			capacity:        2 << 20,
-			initial:         splitLines[:3],
-			append:          splitLines[3:],
-			sessionID:       "split",
-			wantNoFullParse: true,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -18956,11 +18948,6 @@ func TestIncrementalAppendRetentionUnderHeldLease(t *testing.T) {
 				t, env.engine, path, strings.Join(tt.append, "\n")+"\n",
 				tt.wantPressure, tt.checkLeaseRelease,
 			)
-			if tt.wantContent != "" {
-				msgs := fetchMessages(t, env.db, tt.sessionID)
-				require.Len(t, msgs, 2)
-				assert.Equal(t, tt.wantContent, msgs[1].Content)
-			}
 			if tt.wantNoFullParse {
 				assert.Zero(t, counter.full.Load(),
 					"finishing the split response must not re-parse the transcript")

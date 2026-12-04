@@ -194,10 +194,6 @@ func (e *Engine) tryProviderIncrementalAppend(
 		// range cannot be trusted as an append.
 		return processResult{forceReplace: true, fullParseReason: "source shrank after fingerprint"}, false
 	}
-	parseFingerprint := fingerprint
-	// A truncation after fingerprinting can make the later stat smaller.
-	// Keep reads within the size used to estimate the reservation.
-	parseFingerprint.Size = min(fingerprint.Size, info.Size())
 	var prefixReserved, prefixNeeded bool
 	var sidecarSizes map[string]int64
 	parseFn := func(
@@ -216,7 +212,7 @@ func (e *Engine) tryProviderIncrementalAppend(
 			ctx,
 			parser.IncrementalRequest{
 				Source:                    source,
-				Fingerprint:               parseFingerprint,
+				Fingerprint:               fingerprint,
 				SessionID:                 inc.ID,
 				Offset:                    inc.FileSize,
 				StartOrdinal:              inc.NextOrdinal,
@@ -283,7 +279,7 @@ func (e *Engine) tryProviderIncrementalAppend(
 	}
 	run := func() (processResult, bool) {
 		return e.tryIncrementalJSONL(
-			ctx, file, info, parseFingerprint.Size, file.Agent, parseFn,
+			ctx, file, info, fingerprint.Size, file.Agent, parseFn,
 			checkpoint, fullHash, hashState, currentHash, metaTitleChanged, prefixReserved, &sidecarSizes,
 		)
 	}
