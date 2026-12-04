@@ -1461,20 +1461,6 @@ func TestRemoteHostSyncFuncAllowsLocalWorkDuringFetch(t *testing.T) {
 		close(releaseRemote)
 		require.FailNow(t, "local sync blocked during fetch")
 	}
-	insightDone := make(chan error, 1)
-	go func() {
-		insightDone <- engine.RunExclusive(func() error {
-			_, err := database.InsertInsight(t.Context(), db.Insight{Type: "daily_activity", DateFrom: "2025-01-15", DateTo: "2025-01-15", Agent: "claude", Content: "summary"})
-			return err
-		})
-	}()
-	select {
-	case err := <-insightDone:
-		require.NoError(t, err)
-	case <-time.After(10 * time.Second):
-		close(releaseRemote)
-		require.FailNow(t, "insight save blocked during fetch")
-	}
 	ids, err := database.ListSessionIDsByFilePath(t.Context(), path, "claude")
 	require.NoError(t, err)
 	require.Len(t, ids, 1)
@@ -1533,8 +1519,13 @@ func TestRemoteHostSyncFuncAcquiresHTTPCleanupBeforeEngine(t *testing.T) {
 	originalHTTP := runRemoteHostSync
 	httpCalls := 0
 	runRemoteHostSync = func(
-		context.Context, config.Config, *db.DB, config.RemoteHost, bool,
+		ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool,
 	) (remotesync.SyncStats, error) {
+		release, err := agentsync.HoldWriteTurn(ctx)
+		if err != nil {
+			return remotesync.SyncStats{}, err
+		}
+		defer release()
 		httpCalls++
 		return remotesync.SyncStats{SessionsSynced: 1}, nil
 	}

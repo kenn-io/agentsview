@@ -695,25 +695,27 @@ func (p *PreparedRemote) RebuildContributor(
 	config.ArchiveContent = p.sync.DB.ArchiveContent()
 	config.CompleteSourceMirror = true
 	persistSkipCache := func(engine *syncpkg.Engine, database *db.DB) error {
-		err := serialize(ctx, func() error {
-			if p.mirrorImport != nil {
-				return p.mirrorImport.pending.persistSkipCache(ctx, database, engine)
-			}
-			return saveEngineSkipCache(ctx, database, engine, layout.paths)
-		})
+		var err error
+		if p.mirrorImport != nil {
+			err = p.mirrorImport.pending.persistSkipCache(ctx, database, engine)
+		} else {
+			err = saveEngineSkipCache(ctx, database, engine, layout.paths)
+		}
 		if err != nil {
 			return &rebuildCachePersistError{err: err}
 		}
 		return nil
 	}
-	persistRetrySafeSkipCache := func(engine *syncpkg.Engine, database *db.DB) error {
-		err := serialize(ctx, func() error {
-			if p.mirrorImport != nil {
-				return p.mirrorImport.pending.persistRetrySafeSkipCache(ctx, database, engine)
-			}
+	persistRetrySafeSkipCache := func(
+		engine *syncpkg.Engine, database *db.DB,
+	) error {
+		var err error
+		if p.mirrorImport != nil {
+			err = p.mirrorImport.pending.persistRetrySafeSkipCache(ctx, database, engine)
+		} else {
 			remoteCache := remoteRetrySafeEngineSkipCache(engine, layout.paths)
-			return database.ReplaceRemoteSkippedFiles(ctx, layout.paths.host, remoteCache)
-		})
+			err = database.ReplaceRemoteSkippedFiles(ctx, layout.paths.host, remoteCache)
+		}
 		if err != nil {
 			return &rebuildCachePersistError{err: err}
 		}
@@ -728,9 +730,9 @@ func (p *PreparedRemote) RebuildContributor(
 		if p.mirrorImport == nil {
 			return nil
 		}
-		if err := serialize(ctx, func() error {
-			return p.mirrorImport.pending.persistImportDataVersion(ctx, database)
-		}); err != nil {
+		if err := p.mirrorImport.pending.persistImportDataVersion(
+			ctx, database,
+		); err != nil {
 			return &rebuildCachePersistError{err: err}
 		}
 		p.mirrorImport.pending.antigravityTitleStates = engine.SnapshotAntigravityTitleStates()

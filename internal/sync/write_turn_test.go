@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -32,47 +33,38 @@ func TestWriteTurnHoldDrop(t *testing.T) {
 	release()
 }
 
-func TestWriteTurnFailureAbortsBatch(t *testing.T) {
-	want := errors.New("lock failed")
-	ctx := WithWriteTurn(t.Context(), func(context.Context) (func(), error) { return nil, want })
-	e := &Engine{}
-	results := make(chan syncJob, 1)
-	results <- syncJob{}
-	stats := e.collectAndBatchWithOptions(ctx, results, 1, 1, nil, syncWriteDefault, collectAndBatchOptions{})
-	require.True(t, stats.Aborted)
-	require.Zero(t, stats.Synced)
-}
-
 func TestWriteTurnLaterFailureAbortsSync(t *testing.T) {
 	for _, route := range []string{"full", "changed"} {
-		t.Run(route, func(t *testing.T) {
-			root := t.TempDir()
-			project := filepath.Join(root, "project")
-			require.NoError(t, os.MkdirAll(project, 0o700))
-			path := filepath.Join(project, "session.jsonl")
-			content := testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "session").String()
-			require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-			database := openTestDB(t)
-			engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", Ephemeral: true})
-			t.Cleanup(engine.Close)
-			attempts := 0
-			ctx := WithWriteTurn(t.Context(), func(context.Context) (func(), error) {
-				attempts++
-				if attempts == 2 {
-					return nil, errors.New("turn failed")
+		for _, failAt := range []int{1, 2} {
+			t.Run(fmt.Sprintf("%s/turn_%d", route, failAt), func(t *testing.T) {
+				root := t.TempDir()
+				project := filepath.Join(root, "project")
+				require.NoError(t, os.MkdirAll(project, 0o700))
+				path := filepath.Join(project, "session.jsonl")
+				content := testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "session").String()
+				require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+				database := openTestDB(t)
+				engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", Ephemeral: true})
+				t.Cleanup(engine.Close)
+				attempts := 0
+				ctx := WithWriteTurn(t.Context(), func(context.Context) (func(), error) {
+					attempts++
+					if attempts == failAt {
+						return nil, errors.New("turn failed")
+					}
+					return func() {}, nil
+				})
+				if route == "full" {
+					stats := engine.SyncAll(ctx, nil)
+					require.True(t, stats.Aborted)
+				} else {
+					result, err := engine.SyncChangedPathPlanContext(ctx, ChangedPathPlan{Files: []parser.DiscoveredFile{{Path: path, Agent: parser.AgentClaude}}}, nil)
+					require.Error(t, err)
+					require.True(t, result.Stats.Aborted)
 				}
-				return func() {}, nil
+				require.Equal(t, failAt, attempts)
 			})
-			if route == "full" {
-				stats := engine.SyncAll(ctx, nil)
-				require.True(t, stats.Aborted)
-			} else {
-				result, err := engine.SyncChangedPathPlanContext(ctx, ChangedPathPlan{Files: []parser.DiscoveredFile{{Path: path, Agent: parser.AgentClaude}}}, nil)
-				require.Error(t, err)
-				require.True(t, result.Stats.Aborted)
-			}
-			require.Equal(t, 2, attempts)
-		})
+		}
 	}
 }
 

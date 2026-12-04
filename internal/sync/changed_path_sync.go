@@ -118,25 +118,13 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 	}
 	if len(files) == 0 {
 		// A title store change alone plans no session files.
-		release, err := HoldWriteTurn(ctx)
-		if err != nil {
-			return result, err
-		}
 		e.syncMu.Lock()
 		e.invalidateNativeTitleCache(changedPaths)
-		release()
 		failedTitleStores := e.reconcileNativeTitlesLocked(ctx, &result.Stats)
-		release, err = HoldWriteTurn(ctx)
-		if err != nil {
-			result.Stats.Aborted = true
-			e.syncMu.Unlock()
-			return result, err
-		}
 		e.recordFailedAntigravitySummaryStoresLocked(
 			ctx, plan.failedSummaryStores(), failedTitleStores, &result.Stats,
 		)
 		e.recordNativeTitleUpdates(result.Stats)
-		release()
 		e.syncMu.Unlock()
 		fallback.applyFailures(&result.Stats)
 		if result.Stats.TitlesUpdated > 0 {
