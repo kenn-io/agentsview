@@ -64,19 +64,13 @@ export class MessagesStore {
    */
   loadedRevision: string | null = $state(null);
   private reloading: boolean = $state(false);
-  private _stableMainModelInfo: ModelEffort = $state({
-    model: "",
-    reasoningEffort: "",
-  });
-  // The grouped counterpart of _stableMainModelInfo. Grouping changes which
-  // model wins, so it cannot be derived from the raw winner alone.
-  private _stableDisplayMainModelInfo: ModelEffort = $state({
-    model: "",
-    reasoningEffort: "",
-  });
-  mainModelInfo: ModelEffort = $derived(
-    this.loading ? this._stableMainModelInfo : computeMainModelInfo(this.messages),
-  );
+  // The last fully loaded transcript. While a load replaces messages, the
+  // header models come from here so they do not flicker. Keeping messages,
+  // not a computed winner, lets the grouped model follow an alias map that
+  // arrives after the transcript.
+  private _stableMessages: Message[] = $state.raw([]);
+  private modelSource: Message[] = $derived(this.loading ? this._stableMessages : this.messages);
+  mainModelInfo: ModelEffort = $derived(computeMainModelInfo(this.modelSource));
   mainModel: string = $derived(this.mainModelInfo.model);
   /**
    * The main model grouped through [model_aliases], for display. Resume uses
@@ -84,9 +78,7 @@ export class MessagesStore {
    * CLI accepts.
    */
   displayMainModelInfo: ModelEffort = $derived(
-    this.loading
-      ? this._stableDisplayMainModelInfo
-      : computeMainModelInfo(this.messages, modelAliases.map),
+    computeMainModelInfo(this.modelSource, modelAliases.map),
   );
   displayMainModel: string = $derived(this.displayMainModelInfo.model);
   private abortController: AbortController | null = null;
@@ -216,7 +208,7 @@ export class MessagesStore {
     } finally {
       if (this.sessionId === id && this.loadingOwner === owner) {
         this.loading = false;
-        this.updateStableMainModelInfo();
+        this.updateStableMessages();
       }
     }
   }
@@ -308,8 +300,7 @@ export class MessagesStore {
     this.sessionId = null;
     this.cancelledSessionId = null;
     this.loading = false;
-    this._stableMainModelInfo = { model: "", reasoningEffort: "" };
-    this._stableDisplayMainModelInfo = { model: "", reasoningEffort: "" };
+    this._stableMessages = [];
     this.messageCount = 0;
     this.activeSessionToken = null;
     this.activeSessionUnreadOrdinal = null;
@@ -389,7 +380,7 @@ export class MessagesStore {
       this.messages = [...this.messages.map((m) => updates.get(m.ordinal) ?? m), ...appended];
     }
     this.loadedRevision = page.revision;
-    this.updateStableMainModelInfo();
+    this.updateStableMessages();
     return true;
   }
 
@@ -1013,14 +1004,13 @@ export class MessagesStore {
         if (showLoading && this.loadingOwner === owner) {
           this.loading = false;
         }
-        this.updateStableMainModelInfo();
+        this.updateStableMessages();
       }
     }
   }
 
-  private updateStableMainModelInfo() {
-    this._stableMainModelInfo = computeMainModelInfo(this.messages);
-    this._stableDisplayMainModelInfo = computeMainModelInfo(this.messages, modelAliases.map);
+  private updateStableMessages() {
+    this._stableMessages = this.messages;
   }
 }
 

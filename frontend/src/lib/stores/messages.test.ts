@@ -729,7 +729,6 @@ describe("MessagesStore", () => {
   });
 
   it("keeps the grouped main model while a reload is in flight", async () => {
-    modelAliases.set({ "m-00000000a1": "vendor/group", "m-00000000a2": "vendor/group" });
     try {
       // Two keys with two messages each form a group of four, which beats
       // the three messages of "solo". The raw winner alone is "solo".
@@ -749,6 +748,9 @@ describe("MessagesStore", () => {
         reasoning_effort: model === "solo" ? "low" : "high",
       }));
       await setupSession("s1", msgs.length, msgs);
+      // The session page usually gets the alias map from the usage response,
+      // after the transcript has loaded.
+      modelAliases.set({ "m-00000000a1": "vendor/group", "m-00000000a2": "vendor/group" });
       expect(messages.mainModel).toBe("solo");
       expect(messages.displayMainModelInfo).toEqual({
         model: "vendor/group",
@@ -765,6 +767,7 @@ describe("MessagesStore", () => {
         model: "vendor/group",
         reasoningEffort: "high",
       });
+      expect(messages.mainModel).toBe("solo");
 
       resolveHang(makeMessagesResponse(msgs.slice(0, 2)));
       await p;
