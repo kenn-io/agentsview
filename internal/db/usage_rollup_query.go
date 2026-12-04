@@ -92,8 +92,8 @@ func (cache *usageCache) usageRollupQuery(
 	if err != nil {
 		return usageFactsResult{}, err
 	}
-	if prepared.partial && usageCursorIncluded(filter) {
-		snapshot.CursorHighWater, err = readInstalledUsageCursor(ctx, conn, timezoneID)
+	if prepared.snapshot.catchingUp && usageCursorIncluded(filter) {
+		snapshot.CursorHighWater, _, err = readInstalledUsageCursor(ctx, conn, timezoneID)
 		if err != nil {
 			return usageFactsResult{}, err
 		}

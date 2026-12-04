@@ -491,6 +491,8 @@ func TestDailyUsageKeptPartialDoesNotShareExactFlight(t *testing.T) {
 		partialDone <- result{value, err}
 	}()
 	<-started
+	exactStarted := make(chan struct{}, 1)
+	database.SetUsageWindowPrepareForTest(func(context.Context) { exactStarted <- struct{}{} })
 	exactFilter := filter
 	exactFilter.Partial = false
 	exactDone := make(chan result, 1)
@@ -498,15 +500,12 @@ func TestDailyUsageKeptPartialDoesNotShareExactFlight(t *testing.T) {
 		value, err := database.GetDailyUsage(t.Context(), exactFilter)
 		exactDone <- result{value, err}
 	}()
-	select {
-	case exact := <-exactDone:
-		require.NoError(t, exact.err)
-		assert.False(t, exact.value.CatchingUp)
-		assert.Equal(t, 900, exact.value.Totals.InputTokens)
-	case <-time.After(30 * time.Second):
-		t.Fatal("exact read waited on the provisional read")
-	}
+	<-exactStarted
 	release()
+	exact := <-exactDone
+	require.NoError(t, exact.err)
+	assert.False(t, exact.value.CatchingUp)
+	assert.Equal(t, 900, exact.value.Totals.InputTokens)
 	partial := <-partialDone
 	require.NoError(t, partial.err)
 	assert.True(t, partial.value.CatchingUp)

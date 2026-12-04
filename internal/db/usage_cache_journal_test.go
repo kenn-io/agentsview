@@ -359,7 +359,7 @@ func TestUsageJournaledRestoreBetweenCaptureAndFill(t *testing.T) {
 	require.NoError(t, database.InsertMessages(t.Context(), []Message{{SessionID: "b", Ordinal: 1, Role: "assistant", Timestamp: "2026-08-11T01:00:00Z", Model: "journal-model", TokenUsage: []byte(`{"input_tokens":50}`)}}))
 
 	identity := usageTimezoneIdentityFor(filter.Location(), nil)
-	zone, lost, window, err := cache.captureUsageZoneWindow(t.Context(), identity, filter, usageQueryKindToken)
+	zone, lost, window, err := cache.captureUsageZoneWindow(t.Context(), identity, filter, usageQueryKindToken, -1)
 	require.NoError(t, err)
 	databaseID, err := database.GetDatabaseID(t.Context())
 	require.NoError(t, err)
@@ -544,7 +544,7 @@ func TestUsageJournaledClaimSurvivingInstalls(t *testing.T) {
 				require.True(t, after.revision.Valid)
 				assert.Less(t, after.revision.Int64, snapshot.ChangeRevision, "a missing single-batch install must prevent the coverage claim")
 			} else {
-				zone, lost, window, err := cache.captureUsageZoneWindow(t.Context(), identity, filter, usageQueryKindToken)
+				zone, lost, window, err := cache.captureUsageZoneWindow(t.Context(), identity, filter, usageQueryKindToken, -1)
 				require.NoError(t, err)
 				databaseID, err := database.GetDatabaseID(t.Context())
 				require.NoError(t, err)

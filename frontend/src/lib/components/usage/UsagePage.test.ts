@@ -134,7 +134,6 @@ afterEach(() => {
   usage.referenceSummary = null;
   usage.lastUpdatedAt = null;
   usage.hasNewData = false;
-  usage.catchingUp = false;
   usage.querying.summary = false;
   usage.topSessions = null;
   usage.errors.summary = null;
@@ -176,7 +175,6 @@ describe("UsagePage refresh behavior", () => {
   it("labels provisional totals and holds empty conclusions", async () => {
     vi.spyOn(usage, "fetchAll").mockResolvedValue();
     usage.summary = { ...usageSummaryWithUnsupported("copilot-no-token-data"), catchingUp: true };
-    usage.catchingUp = true;
     usage.errors.summary = "Refresh failed";
     component = mount(UsagePage, { target: document.body });
     await flushEffects();

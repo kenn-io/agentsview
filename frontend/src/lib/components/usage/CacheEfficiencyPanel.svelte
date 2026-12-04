@@ -60,7 +60,7 @@
 
   {#if bars.length === 0}
     <!-- Without a current summary, the summary error or refresh status says why. -->
-    {#if usage.summary !== null && !usage.errors.summary && !usage.catchingUp && !usage.summary.catchingUp}
+    {#if usage.summary !== null && !usage.errors.summary && !usage.catchingUp}
       <div class="empty">{m.usage_no_token_data()}</div>
     {/if}
   {:else}

@@ -212,7 +212,7 @@
     modelPickerItems(knownModels, usage.excludedModels, usage.modelAliases),
   );
   const unsupportedUsageMessage = $derived.by(() => {
-    const kind = usage.isTimeRangeSummaryProvisional || usage.catchingUp || usage.summary?.catchingUp
+    const kind = usage.isTimeRangeSummaryProvisional || usage.catchingUp
       ? undefined
       : usage.summary?.unsupportedUsage?.kind;
     if (kind === "copilot-no-token-data") {

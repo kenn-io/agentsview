@@ -157,7 +157,12 @@ func (db *DB) prepareJournaledUsageWindow(ctx context.Context, filter UsageFilte
 	}
 	defer release()
 	identity := usageTimezoneIdentityFor(filter.Location(), nil)
-	zone, lost, window, err := cache.captureUsageZoneWindow(ctx, identity, filter, kind)
+	limit := -1
+	partial := filter.Partial && (kind == usageQueryKindDayTotals || kind == usageQueryKindToken) && db.usageSource == nil
+	if partial {
+		limit = 1
+	}
+	zone, lost, window, err := cache.captureUsageZoneWindow(ctx, identity, filter, kind, limit)
 	if err != nil {
 		return usagePreparedWindow{}, false, err
 	}
@@ -182,8 +187,8 @@ func (db *DB) prepareJournaledUsageWindow(ctx context.Context, filter UsageFilte
 	if !zone.revision.Valid || zone.foreignPricing {
 		return usagePreparedWindow{claimZone: &zone, claimDatabaseID: databaseID}, false, fallback()
 	}
-	if filter.Partial && (kind == usageQueryKindDayTotals || kind == usageQueryKindToken) && db.usageSource == nil {
-		installedCursor, err := readInstalledUsageCursor(ctx, cache.db, zone.id)
+	if partial {
+		installedCursor, _, err := readInstalledUsageCursor(ctx, cache.db, zone.id)
 		if err != nil {
 			return usagePreparedWindow{}, false, err
 		}
@@ -209,7 +214,13 @@ func (db *DB) prepareJournaledUsageWindow(ctx context.Context, filter UsageFilte
 			snapshot.resetEpoch = zone.resetEpoch
 			snapshot.CursorHighWater = installedCursor
 			snapshot.catchingUp = true
-			return usagePreparedWindow{snapshot: snapshot, journaled: true, partial: true, kind: kind, installSeq: zone.installSeq}, true, nil
+			return usagePreparedWindow{snapshot: snapshot, journaled: true, kind: kind, installSeq: zone.installSeq}, true, nil
+		}
+	}
+	if partial && len(lost) > 0 {
+		zone, lost, window, err = cache.captureUsageZoneWindow(ctx, identity, filter, kind, -1)
+		if err != nil {
+			return usagePreparedWindow{}, false, err
 		}
 	}
 	if summarizer, ok := db.usageSource.(UsageChangeSummarizer); ok && usageWorkDeferred(ctx) {
@@ -258,7 +269,7 @@ func (db *DB) prepareJournaledUsageWindow(ctx context.Context, filter UsageFilte
 	return usagePreparedWindow{snapshot: snapshot, installs: installs, timings: timings, journaled: true, kind: kind, installSeq: zone.installSeq}, true, nil
 }
 
-func (cache *usageCache) captureUsageZoneWindow(ctx context.Context, identity usageTimezoneIdentity, filter UsageFilter, kind usageQueryKind) (usageZoneCoverage, []string, []string, error) {
+func (cache *usageCache) captureUsageZoneWindow(ctx context.Context, identity usageTimezoneIdentity, filter UsageFilter, kind usageQueryKind, limit int) (usageZoneCoverage, []string, []string, error) {
 	// Window discovery and missing-install discovery share the same cache view.
 	var zone usageZoneCoverage
 	tx, err := cache.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -273,7 +284,7 @@ func (cache *usageCache) captureUsageZoneWindow(ctx context.Context, identity us
 	if !zone.revision.Valid || zone.foreignPricing {
 		return zone, nil, nil, nil
 	}
-	lost, err := usageSessionsWithoutRollup(ctx, tx, zone.id, -1)
+	lost, err := usageSessionsWithoutRollup(ctx, tx, zone.id, limit)
 	if err != nil {
 		return zone, nil, nil, err
 	}
@@ -424,7 +435,7 @@ func usageRollupWindowSessions(ctx context.Context, q sessionExportQuerier, time
 }
 
 func verifyPreparedUsageRollup(ctx context.Context, conn *sql.Conn, key string, prepared usagePreparedWindow) (int64, error) {
-	if prepared.partial {
+	if prepared.snapshot.catchingUp {
 		zone, err := readUsageZoneCoverage(ctx, conn, key)
 		if err != nil {
 			return 0, err
@@ -445,10 +456,13 @@ func verifyPreparedUsageRollup(ctx context.Context, conn *sql.Conn, key string, 
 	return verifyUsageRollupQuery(ctx, conn, key, prepared.snapshot, prepared.installs)
 }
 
-func readInstalledUsageCursor(ctx context.Context, q sessionExportQuerier, timezoneID int64) (int64, error) {
+func readInstalledUsageCursor(ctx context.Context, q sessionExportQuerier, timezoneID int64) (int64, bool, error) {
 	var revision int64
-	err := q.QueryRowContext(ctx, `SELECT COALESCE((SELECT fact_install_revision FROM usage_rollup_installs WHERE timezone_id = ? AND session_id = ?), 0)`, timezoneID, usageRollupCursorSessionID).Scan(&revision)
-	return revision, err
+	err := q.QueryRowContext(ctx, `SELECT fact_install_revision FROM usage_rollup_installs WHERE timezone_id = ? AND session_id = ?`, timezoneID, usageRollupCursorSessionID).Scan(&revision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	return revision, err == nil, err
 }
 
 func verifyJournaledUsageRollup(ctx context.Context, conn *sql.Conn, prepared usagePreparedWindow, key string) (int64, error) {

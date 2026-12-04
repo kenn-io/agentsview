@@ -121,8 +121,12 @@ class UsageStore {
   private timeSeriesContextSummary = $state<UsageSummaryResponse | null>(null);
   // A full-window refresh is in flight, so a brush must refetch the window instead of slicing old data.
   private fullWindowPending = false;
+  private summaryScope = "";
   isTimeRangeSummaryProvisional = $state(false);
-  catchingUp = $state(false);
+  get catchingUp(): boolean {
+    return [this.summary, this.attributionSummary, this.referenceSummary, this.timeSeriesContextSummary]
+      .some((summary) => summary?.catchingUp);
+  }
   pairwiseComparison = $state<ServiceUsagePairwiseComparisonResponse | null>(null);
   pairwiseSelection = $state<UsagePairwiseSelection>(emptyPairwiseSelection());
   private zoomed = $state(false);
@@ -191,7 +195,6 @@ class UsageStore {
   private fetchAllVersion = 0;
   private currentPairwisePromise: Promise<FetchResult> = Promise.resolve("ok");
   private pairwiseScope = "";
-  private summaryScope = "";
   private pairwiseNeedsValidation = false;
   private abortControllers: Partial<Record<UsagePanel, AbortController>> = {};
 
@@ -887,7 +890,6 @@ class UsageStore {
     const recoverProjectScope = options.recoverProjectScope ?? true;
     const attributionParams = this.attributionParams();
     const v = ++this.versions.summary;
-    this.catchingUp = false;
     this.abortPanel("comparison");
     const signal = this.nextAbortSignal("summary");
     const getSummary = (params: UsageParams, partial = false) =>
@@ -918,7 +920,6 @@ class UsageStore {
       : 0;
     let status: Extract<PerfEntryStatus, "ok" | "error" | "aborted"> = "ok";
     const params = options.params ?? this.baseParams();
-    let appliedPartial = false;
     if (this.summary?.catchingUp && this.summaryScope !== refreshScopeKey(params)) {
       this.summary = { ...this.summary, catchingUp: false };
     }
@@ -934,14 +935,10 @@ class UsageStore {
         attributionParams ? getSummary(attributionParams, partial) : null,
         referenceParams ? getSummary(referenceParams, partial) : null,
       ]);
-      [data, contextData, attributionData, referenceData] = await getBatch(isFirstLoad);
-      if (isFirstLoad && [data, contextData, attributionData, referenceData].some((result) => result?.catchingUp)) {
-        if (this.versions.summary !== v) return null;
-        appliedPartial = true;
-        this.catchingUp = true;
-        const scope = refreshScopeKey(params);
+      const applyBatch = () => {
         this.summary = data;
-        this.summaryScope = scope;
+        this.summaryScope = refreshScopeKey(params);
+        if (contextData !== null || this.selectedTimeRange === null) this.fullWindowPending = false;
         this.attributionSummary = attributionData;
         if (!attributionParams) this.referenceSummary = null;
         else if (referenceData || !this.selectedTimeRange)
@@ -950,17 +947,15 @@ class UsageStore {
         else if (this.selectedTimeRange === null) this.timeSeriesContextSummary = null;
         this.loading.summary = false;
         this.errors.summary = null;
+      };
+      [data, contextData, attributionData, referenceData] = await getBatch(true);
+      if (this.versions.summary !== v) return null;
+      if ([data, contextData, attributionData, referenceData].some((result) => result?.catchingUp)) {
+        applyBatch();
         [data, contextData, attributionData, referenceData] = await getBatch(false);
       }
       if (this.versions.summary === v) {
-        this.catchingUp = false;
-        this.summary = data;
-        this.summaryScope = refreshScopeKey(params);
-        if (contextData !== null || this.selectedTimeRange === null) this.fullWindowPending = false;
-        this.attributionSummary = attributionData;
-        if (!attributionParams) this.referenceSummary = null;
-        else if (referenceData || !this.selectedTimeRange)
-          this.referenceSummary = referenceData ?? attributionData;
+        applyBatch();
         // Both responses are applied together, so each request's apply
         // phase starts once the later body has arrived; the earlier one
         // shows a gap while it waited for its sibling.
@@ -989,11 +984,6 @@ class UsageStore {
             applyStartedAt,
           );
         this.isTimeRangeSummaryProvisional = false;
-        if (contextData !== null) {
-          this.timeSeriesContextSummary = contextData;
-        } else if (this.selectedTimeRange === null) {
-          this.timeSeriesContextSummary = null;
-        }
         this.errors.summary = null;
         const loaded = {
           version: v,
@@ -1010,7 +1000,6 @@ class UsageStore {
       return null;
     } catch (e) {
       if (isAbortError(e)) {
-        if (this.versions.summary === v) this.catchingUp = false;
         status = "aborted";
         return null;
       }
@@ -1086,11 +1075,6 @@ class UsageStore {
           // stands the summary cards show no totals and no panel claims the
           // period is empty.
           this.errors.summary = e instanceof Error ? e.message : m.shared_failed_to_load();
-        }
-        if (this.versions.summary === v) {
-          this.catchingUp = (appliedPartial || this.summaryScope === refreshScopeKey(params)) &&
-            [this.summary, this.attributionSummary, this.referenceSummary, this.timeSeriesContextSummary]
-              .some((summary) => summary?.catchingUp);
         }
       }
     } finally {
@@ -1373,7 +1357,6 @@ class UsageStore {
 
   cancelInFlightReads(): void {
     this.fetchAllVersion++;
-    this.catchingUp = false;
     this.liveQuery.end();
     this.versions.summary++;
     this.versions.pairwise++;

@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -68,7 +67,6 @@ func usageWorkDeferred(ctx context.Context) bool {
 }
 
 type usagePreparedWindow struct {
-	partial         bool
 	claimDatabaseID string
 	claimZone       *usageZoneCoverage
 	snapshot        usageQuerySnapshot
@@ -301,14 +299,8 @@ func (cache *usageCache) usageRefreshReady(
 	if stored != cursorHighWater {
 		return false, nil
 	}
-	var installed int64
-	err := cache.db.QueryRowContext(ctx, `SELECT fact_install_revision
-		FROM usage_rollup_installs WHERE timezone_id = ? AND session_id = ?`,
-		zoneID, usageRollupCursorSessionID).Scan(&installed)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	return err == nil && installed >= cursorHighWater, err
+	installed, found, err := readInstalledUsageCursor(ctx, cache.db, zoneID)
+	return found && installed >= cursorHighWater, err
 }
 
 func (cache *usageCache) fillAndRollupUsageWindow(ctx context.Context, snapshot, window *usageQuerySnapshot, report func(string)) (map[string]usageRollupInstall, usageRollupRequestTimings, error) {
