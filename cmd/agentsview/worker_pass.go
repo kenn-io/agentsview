@@ -140,7 +140,7 @@ func runWorkerWritePassExclusive(
 			}
 		}
 		var workerErr error
-		result, workerErr = workerWritePassLocked(
+		result, workerErr = workerUpgradeWritePassLocked(
 			ctx, recoveryCtx, cfg, engine, database, lock, mode, relayLine,
 		)
 		return workerErr
@@ -222,7 +222,7 @@ func runWorkerSyncPassExclusive(
 				onLine(line)
 			}
 		}
-		result, workerErr := workerUpgradeSyncPassLocked(
+		result, workerErr := workerUpgradeWritePassLocked(
 			ctx, recoveryCtx, cfg, engine, database, lock, "sync", relayLine,
 		)
 		if workerNeverRan(workerErr) {
@@ -240,27 +240,26 @@ func runWorkerSyncPassExclusive(
 	return stats, ran, err
 }
 
-// holdUsageBackfillForScopedUpgrade pauses the usage cache backfill while a
-// scoped upgrade is pending and returns the function that releases the hold.
-func holdUsageBackfillForScopedUpgrade(ctx context.Context, database *db.DB) (func(), error) {
+// holdUsageBackfillForUpgrade pauses the usage cache backfill while an
+// upgrade is pending and returns the function that releases the hold.
+func holdUsageBackfillForUpgrade(ctx context.Context, database *db.DB) (func(), error) {
 	pending, err := database.ScopedUpgradePending(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if !pending {
+	if !pending && !database.NeedsResync() {
 		return func() {}, nil
 	}
 	return database.HoldUsageCacheBackfill(), nil
 }
 
 // syncInProcessHoldingUsageBackfill runs the in-process foreground sync and
-// keeps the usage cache backfill paused until it finishes when a scoped
-// upgrade is pending.
+// keeps the usage cache backfill paused until it finishes when an upgrade is pending.
 func syncInProcessHoldingUsageBackfill(
 	ctx context.Context, engine *sync.Engine, database *db.DB,
 	progress func(sync.Progress),
 ) (sync.SyncStats, error) {
-	release, err := holdUsageBackfillForScopedUpgrade(ctx, database)
+	release, err := holdUsageBackfillForUpgrade(ctx, database)
 	if err != nil {
 		return sync.SyncStats{}, err
 	}
@@ -270,8 +269,8 @@ func syncInProcessHoldingUsageBackfill(
 	)
 }
 
-func workerUpgradeSyncPassLocked(ctx, recoveryCtx context.Context, cfg config.Config, engine *sync.Engine, database *db.DB, lock *writeOwnerLock, mode string, onLine func(workerLine)) (workerResult, error) {
-	release, err := holdUsageBackfillForScopedUpgrade(ctx, database)
+func workerUpgradeWritePassLocked(ctx, recoveryCtx context.Context, cfg config.Config, engine *sync.Engine, database *db.DB, lock *writeOwnerLock, mode string, onLine func(workerLine)) (workerResult, error) {
+	release, err := holdUsageBackfillForUpgrade(ctx, database)
 	if err != nil {
 		return workerResult{}, fmt.Errorf("%w: %w", errWorkerHandoff, err)
 	}

@@ -538,11 +538,16 @@ func TestRunWorkerResyncBuildHonorsRequiredOnly(t *testing.T) {
 }
 
 func TestSyncAttemptsHoldUsageBackfill(t *testing.T) {
-	for _, mode := range []string{"rebuild", "foreground worker", "foreground in-process", "foreground resync"} {
+	for _, mode := range []string{"rebuild", "foreground worker", "foreground in-process", "foreground resync", "audit worker", "full upgrade in-process"} {
 		t.Run(mode, func(t *testing.T) {
 			cfg := testConfigWithClaudeFixture(t)
+			if mode == "full upgrade in-process" {
+				seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
+				require.NoError(t, seed.Close())
+				markArchiveStale(t, cfg.DBPath)
+			}
 			database, lock := openTestWriteDB(t, cfg)
-			if mode == "foreground worker" || mode == "foreground in-process" {
+			if mode == "foreground worker" || mode == "foreground in-process" || mode == "audit worker" {
 				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 					_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
 					return err
@@ -554,7 +559,7 @@ func TestSyncAttemptsHoldUsageBackfill(t *testing.T) {
 			t.Cleanup(engine.Close)
 			started, release := make(chan struct{}), make(chan struct{}, 1)
 			defer close(release)
-			if mode == "rebuild" || mode == "foreground worker" {
+			if mode == "rebuild" || mode == "foreground worker" || mode == "audit worker" {
 				restore := stubLaunchSyncWorker(t, func(ctx context.Context, _ config.Config, _ syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
 					close(started)
 					select {
@@ -577,7 +582,10 @@ func TestSyncAttemptsHoldUsageBackfill(t *testing.T) {
 				case "foreground worker":
 					_, _, err := runForegroundWorkerSyncPass(t.Context(), t.Context(), cfg, engine, database, lock, nil)
 					done <- err
-				case "foreground in-process", "foreground resync":
+				case "audit worker":
+					_, err := runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "audit", nil)
+					done <- err
+				case "foreground in-process", "foreground resync", "full upgrade in-process":
 					entered := false
 					progress := func(sync.Progress) {
 						if !entered {
@@ -607,7 +615,7 @@ func TestSyncAttemptsHoldUsageBackfill(t *testing.T) {
 			default:
 			}
 			release <- struct{}{}
-			if mode == "foreground in-process" || mode == "foreground resync" {
+			if mode == "foreground in-process" || mode == "foreground resync" || mode == "full upgrade in-process" {
 				require.NoError(t, <-done)
 			} else {
 				require.Error(t, <-done)
