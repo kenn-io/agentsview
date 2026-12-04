@@ -192,8 +192,11 @@ func TestSearchContentSubstringPageParity(t *testing.T) {
 func TestSubstringBatchRowsSkipsSentinelBody(t *testing.T) {
 	d := testDB(t)
 	seedSearchSession(t, d, "session", "demo", [][2]string{
-		{"user", "needle first"}, {"user", "needle second"},
-		{"user", "needle third"}, {"user", "needle fourth"}, {"user", "needle fifth"},
+		{"user", "needle first"},
+		{"user", "needle second"},
+		{"user", "needle third"},
+		{"user", "needle fourth"},
+		{"user", "needle fifth"},
 	})
 	ctx := t.Context()
 	snapshot, err := d.BeginMessageSnapshot(ctx)
