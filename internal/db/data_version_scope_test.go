@@ -26,6 +26,8 @@ func TestTranscriptContains(t *testing.T) {
 	require.NoError(t, os.WriteFile(cursor, []byte("ordinary transcript"), 0o600))
 	parent := filepath.Join(root, "parent.jsonl")
 	require.NoError(t, os.WriteFile(parent, []byte("parent-only-marker"), 0o600))
+	wrongExtension := filepath.Join(root, "other.txt")
+	require.NoError(t, os.WriteFile(wrongExtension, []byte("ordinary transcript"), 0o600))
 	fork := filepath.Join(root, "child.jsonl")
 	require.NoError(t, os.WriteFile(fork, []byte(`{"type":"session_meta","payload":{"id":"child","forked_from_id":"parent"}}`), 0o600))
 	directory := filepath.Join(root, "directory.jsonl")
@@ -73,7 +75,7 @@ func TestTranscriptContains(t *testing.T) {
 		{"claude subagent", parser.AgentClaude, claudeChild, "absent", true},
 		{"claude fork", parser.AgentClaude, claudeFork, "absent", true},
 		{"claude output", parser.AgentClaude, claudeOutput, "absent", true},
-		{"wrong extension", parser.AgentCodex, filepath.Join(root, "other.txt"), "absent", true},
+		{"wrong extension", parser.AgentCodex, wrongExtension, "absent", true},
 		{"NUL in needle", parser.AgentCodex, path, "it's here\x00tail", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -87,9 +89,15 @@ func TestTranscriptContains(t *testing.T) {
 		agent parser.AgentType
 		ext   string
 	}{
-		{parser.AgentCodex, ".jsonl"}, {parser.AgentPi, ".jsonl"}, {parser.AgentClaude, ".jsonl"},
-		{parser.AgentPoolside, ".ndjson"}, {parser.AgentGemini, ".json"}, {parser.AgentGemini, ".jsonl"}, {parser.AgentAmp, ".json"},
-		{parser.AgentDeepSeekTUI, ".json"}, {parser.AgentQwenPaw, ".json"},
+		{parser.AgentCodex, ".jsonl"},
+		{parser.AgentPi, ".jsonl"},
+		{parser.AgentClaude, ".jsonl"},
+		{parser.AgentPoolside, ".ndjson"},
+		{parser.AgentGemini, ".json"},
+		{parser.AgentGemini, ".jsonl"},
+		{parser.AgentAmp, ".json"},
+		{parser.AgentDeepSeekTUI, ".json"},
+		{parser.AgentQwenPaw, ".json"},
 	} {
 		agent, ext := tc.agent, tc.ext
 		t.Run(string(agent)+ext, func(t *testing.T) {
