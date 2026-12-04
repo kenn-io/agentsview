@@ -2205,8 +2205,7 @@ func (e *Engine) classifyProviderChangedPathWithSummaryFailures(
 			}
 			continue
 		}
-		if isAntigravityCLIAnnotationEventPath(agentType, roots, path) {
-			// Antigravity CLI annotations carry only titles, reconciled in syncChangedPathsLocked.
+		if isAntigravityTitleOnlyAnnotationEventPath(agentType, roots, path) {
 			continue
 		}
 		// Capture the shared container's state before any watermark-only

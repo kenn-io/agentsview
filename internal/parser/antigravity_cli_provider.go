@@ -509,13 +509,21 @@ func (s antigravityCLISourceSet) WatchPlan(context.Context) (WatchPlan, error) {
 			roots = append(roots, antigravityCLIContainerWatchRoot(root))
 			continue
 		}
-		roots = append(roots,
-			WatchRoot{
-				Path:         filepath.Join(root, "annotations"),
+		// annotations/ appears only once Antigravity writes a title. A missing
+		// watch root sends the whole configured root to polling on watcher
+		// backends that cannot claim missing roots, so watch it only when it
+		// exists. Title reconciliation still reads a later annotations/,
+		// because its state is part of the native-title cache key.
+		annotations := filepath.Join(root, "annotations")
+		if info, err := os.Stat(annotations); err == nil && info.IsDir() {
+			roots = append(roots, WatchRoot{
+				Path:         annotations,
 				Recursive:    false,
 				IncludeGlobs: []string{"*.pbtxt"},
 				DebounceKey:  string(AgentAntigravityCLI) + ":annotations:" + root,
-			},
+			})
+		}
+		roots = append(roots,
 			// brain/<id>/*.md and the plaintext transcript at
 			// brain/<id>/.system_generated/logs/transcript.jsonl are parsed.
 			WatchRoot{

@@ -18,16 +18,21 @@ type appliedNativeTitleStore struct {
 	primaryExists bool
 	annState      parser.AntigravityAnnotationsState
 	readAt        time.Time
+	// pendingAnnotationIDs names annotation files changed since the titles
+	// were applied. While the primary store is unchanged, only these are read.
+	pendingAnnotationIDs []string
 }
 
 type nativeTitleRetryContextKey struct{}
 
 type nativeTitleSource struct {
-	agent               parser.AgentType
-	expandRoots         func(string) ([]string, error)
-	storePath           func(string) (string, bool)
-	ownsStore           func(configuredRoot, store string) bool
-	read                func(context.Context, string) (map[string]string, parser.SQLiteContainerState, error, error)
+	agent       parser.AgentType
+	expandRoots func(string) ([]string, error)
+	storePath   func(string) (string, bool)
+	ownsStore   func(configuredRoot, store string) bool
+	read        func(context.Context, string) (map[string]string, parser.SQLiteContainerState, error, error)
+	// readIDs resolves titles for the given IDs only. Set when hasAnnotations is.
+	readIDs             func(ctx context.Context, store string, ids []string) (map[string]string, error, error)
 	sessionRoot         func(string) (string, bool)
 	hasAnnotations      bool
 	blankClears         bool
@@ -42,6 +47,7 @@ var nativeTitleSources = []nativeTitleSource{
 			return filepath.Join(root, parser.AntigravitySummariesDBName), true
 		},
 		read:                parser.AntigravityResolvedTitles,
+		readIDs:             parser.AntigravityResolvedTitlesFor,
 		sessionRoot:         parser.AntigravitySessionRoot,
 		hasAnnotations:      true,
 		blankClears:         true,
@@ -56,6 +62,7 @@ var nativeTitleSources = []nativeTitleSource{
 		},
 		ownsStore:           parser.AntigravityCLITitleStoreOwner,
 		read:                parser.AntigravityResolvedTitles,
+		readIDs:             parser.AntigravityResolvedTitlesFor,
 		sessionRoot:         parser.AntigravityCLISessionRoot,
 		hasAnnotations:      true,
 		blankClears:         true,
@@ -115,38 +122,60 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 					annState = parser.StatAntigravityAnnotationsState(root)
 				}
 				now := time.Now()
-				if prior, ok := e.appliedNativeTitles[store]; ok {
-					primaryOK := (exists && prior.primaryExists && prior.state == state && now.Sub(prior.readAt) < parser.SQLiteContainerDigestVerifyInterval) ||
-						(!exists && !prior.primaryExists && annState.Exists && now.Sub(prior.readAt) < parser.SQLiteContainerDigestVerifyInterval)
+				prior, cached := e.appliedNativeTitles[store]
+				targeted := false
+				if cached {
+					fresh := now.Sub(prior.readAt) < parser.SQLiteContainerDigestVerifyInterval
+					primaryOK := fresh &&
+						(exists && prior.primaryExists && prior.state == state ||
+							!exists && !prior.primaryExists && annState.Exists)
 					annOK := !source.hasAnnotations || prior.annState == annState
-					if primaryOK && annOK {
+					if primaryOK && annOK && len(prior.pendingAnnotationIDs) == 0 {
 						continue
 					}
+					// Watch events named every changed annotation, so read only those.
+					targeted = primaryOK && len(prior.pendingAnnotationIDs) > 0
 				}
-				delete(e.appliedNativeTitles, store)
-				parser.InvalidateSQLiteTitles(store)
-				titles, state, fallbackErr, err := source.read(ctx, store)
+				var (
+					titles      map[string]string
+					fallbackErr error
+					err         error
+				)
+				if targeted {
+					titles, fallbackErr, err = source.readIDs(ctx, store, prior.pendingAnnotationIDs)
+				} else {
+					delete(e.appliedNativeTitles, store)
+					parser.InvalidateSQLiteTitles(store)
+					titles, state, fallbackErr, err = source.read(ctx, store)
+				}
 				if err == nil {
 					var n int
 					n, err = e.applyNativeStoreTitles(ctx, source, root, titles)
 					stats.TitlesUpdated += n
 				}
 				if err != nil {
+					delete(e.appliedNativeTitles, store)
 					if failedStores == nil {
 						failedStores = make(map[string]bool)
 					}
 					failedStores[store] = true
 					stats.RecordFailed()
-					// Stores outside watched roots are retried by the next sync.
-					if retry, ok := ctx.Value(nativeTitleRetryContextKey{}).(*WatchBatch); ok && !source.outsideWatchedRoots {
-						retry.Paths = watchAppendUniqueString(retry.Paths, store)
-					}
+					queueNativeTitleRetry(ctx, source, store)
 					parser.InvalidateSQLiteTitles(store)
 					log.Printf("%s titles %s: %v", source.agent, store, err)
 					continue
 				}
 				if fallbackErr != nil {
+					// Titles that were read applied; the rest wait for the retry.
+					delete(e.appliedNativeTitles, store)
+					queueNativeTitleRetry(ctx, source, store)
 					log.Printf("%s annotation titles %s: %v", source.agent, store, fallbackErr)
+					continue
+				}
+				if targeted {
+					prior.annState = annState
+					prior.pendingAnnotationIDs = nil
+					e.appliedNativeTitles[store] = prior
 					continue
 				}
 				primaryExists := state != (parser.SQLiteContainerState{})
@@ -162,6 +191,15 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 		}
 	}
 	return failedStores
+}
+
+// queueNativeTitleRetry asks a watcher batch to retry a store whose titles
+// could not all be read. Stores outside watched roots are retried by the next
+// sync.
+func queueNativeTitleRetry(ctx context.Context, source nativeTitleSource, store string) {
+	if retry, ok := ctx.Value(nativeTitleRetryContextKey{}).(*WatchBatch); ok && !source.outsideWatchedRoots {
+		retry.Paths = watchAppendUniqueString(retry.Paths, store)
+	}
 }
 
 func (e *Engine) invalidateNativeTitleCache(paths []string) {
@@ -196,10 +234,19 @@ func (e *Engine) invalidateNativeTitleCache(paths []string) {
 		for _, path := range paths {
 			if source.hasAnnotations {
 				for _, root := range configuredRoots {
-					if store, ok := parser.AntigravityAnnotationTitleStore(source.agent, root, path); ok {
-						delete(e.appliedNativeTitles, store)
-						break
+					store, id, ok := parser.AntigravityAnnotationTitleStore(source.agent, root, path)
+					if !ok {
+						continue
 					}
+					// An uncached store is read in full anyway. An in-place
+					// rewrite leaves the directory mtime alone, so the event
+					// is the only signal that this file changed.
+					if applied, cached := e.appliedNativeTitles[store]; cached &&
+						!slices.Contains(applied.pendingAnnotationIDs, id) {
+						applied.pendingAnnotationIDs = append(slices.Clip(applied.pendingAnnotationIDs), id)
+						e.appliedNativeTitles[store] = applied
+					}
+					break
 				}
 			}
 			store := strings.TrimSuffix(filepath.Clean(path), "-wal")

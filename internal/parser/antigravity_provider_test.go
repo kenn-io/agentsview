@@ -214,6 +214,14 @@ func TestAntigravityCLIProviderSourceMethods(t *testing.T) {
 
 	plan, err := provider.WatchPlan(t.Context())
 	require.NoError(t, err)
+	for _, watched := range plan.Roots {
+		assert.NotEqual(t, filepath.Join(root, "annotations"), watched.Path,
+			"a missing annotations directory must not become a watch root")
+	}
+
+	require.NoError(t, os.Mkdir(filepath.Join(root, "annotations"), 0o755))
+	plan, err = provider.WatchPlan(t.Context())
+	require.NoError(t, err)
 	require.Len(t, plan.Roots, 6)
 	assert.Equal(t, filepath.Join(root, "annotations"), plan.Roots[0].Path)
 	assert.False(t, plan.Roots[0].Recursive)

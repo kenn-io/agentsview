@@ -19,7 +19,7 @@ import (
 // Antigravity IDE sessions live under ~/.gemini/antigravity/:
 //
 //   conversations/<uuid>.db        SQLite, one per session
-//   annotations/<uuid>.pbtxt       last_user_view_time + flags
+//   annotations/<uuid>.pbtxt       title, last_user_view_time, flags
 //   brain/<uuid>/*.md(+.json)      plaintext task/plan artifacts
 //   implicit/<uuid>.pb             encrypted (handled like CLI)
 //

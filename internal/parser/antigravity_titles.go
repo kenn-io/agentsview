@@ -3,6 +3,7 @@ package parser
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"maps"
@@ -29,9 +30,16 @@ const antigravityTitleQuery = "SELECT conversation_id, title FROM conversation_s
 // AntigravityAnnotationsState captures lightweight change markers for a root's
 // annotations directory so unchanged roots skip rescanning every .pbtxt file.
 type AntigravityAnnotationsState struct {
-	Exists   bool
-	MtimeSec int64
-	MtimeNS  int64
+	Exists   bool  `json:"Exists"`
+	MtimeSec int64 `json:"MtimeSec"`
+	MtimeNS  int64 `json:"MtimeNS"`
+}
+
+// AntigravityTitleState is the change-marker state of one root's two title
+// inputs. A zero Summary means conversation_summaries.db was absent.
+type AntigravityTitleState struct {
+	Summary     SQLiteContainerState        `json:"summary"`
+	Annotations AntigravityAnnotationsState `json:"annotations"`
 }
 
 // StatAntigravityAnnotationsState returns the directory stat markers for
@@ -60,9 +68,10 @@ func AntigravityStoreTitles(ctx context.Context, path string) (map[string]string
 //  2. annotations/<uuid>.pbtxt title.
 //
 // An unreadable primary store returns err so callers preserve archived titles.
-// An unreadable annotations directory or file is reported in fallbackErr and
-// suppresses blank clears so a transient read error never wipes a previously
-// imported title.
+// Annotation read failures are reported in fallbackErr. Titles that were read
+// still apply, but a blank summary entry is dropped when its own annotation
+// file, or the whole annotations directory, could not be read, so a read error
+// never wipes a previously imported title.
 func AntigravityResolvedTitles(
 	ctx context.Context, storePath string,
 ) (titles map[string]string, state SQLiteContainerState, fallbackErr, err error) {
@@ -70,25 +79,55 @@ func AntigravityResolvedTitles(
 	if err != nil {
 		return nil, state, nil, err
 	}
-	if len(storeTitles) > 0 {
-		titles = make(map[string]string, len(storeTitles))
-		maps.Copy(titles, storeTitles)
+	titles = maps.Clone(storeTitles)
+	scan := readAntigravityAnnotationTitles(ctx, filepath.Dir(storePath))
+	if err := ctx.Err(); err != nil {
+		return nil, state, nil, err
 	}
-	root := filepath.Dir(storePath)
-	annTitles, annErr := readAntigravityAnnotationTitles(root)
-	if annErr != nil {
-		fallbackErr = errors.Join(fallbackErr, annErr)
-	} else {
-		titles = mergeFallbackTitles(titles, annTitles)
+	titles = mergeFallbackTitles(titles, scan.titles)
+	if scan.dirErr != nil {
+		maps.DeleteFunc(titles, func(_, title string) bool { return title == "" })
+		return titles, state, scan.dirErr, nil
 	}
-	if fallbackErr != nil && len(titles) > 0 {
-		for id, title := range titles {
-			if title == "" {
-				delete(titles, id)
-			}
+	for id := range scan.failed {
+		if title, ok := titles[id]; ok && title == "" {
+			delete(titles, id)
 		}
 	}
-	return titles, state, fallbackErr, nil
+	return titles, state, scan.fileErr, nil
+}
+
+// AntigravityResolvedTitlesFor resolves titles for the given conversation IDs
+// with the same precedence and clearing rules as AntigravityResolvedTitles,
+// reading only those IDs' annotation files. An ID with no title signal is
+// absent from the result.
+func AntigravityResolvedTitlesFor(
+	ctx context.Context, storePath string, ids []string,
+) (titles map[string]string, fallbackErr, err error) {
+	storeTitles, _, err := AntigravityStoreTitles(ctx, storePath)
+	if err != nil {
+		return nil, nil, err
+	}
+	root := filepath.Dir(storePath)
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		summaryTitle, hasSummary := storeTitles[id]
+		title, present, readErr := resolveAntigravityTitle(root, id, summaryTitle, hasSummary)
+		if readErr != nil {
+			fallbackErr = errors.Join(fallbackErr, readErr)
+			continue
+		}
+		if !present {
+			continue
+		}
+		if titles == nil {
+			titles = make(map[string]string, len(ids))
+		}
+		titles[id] = title
+	}
+	return titles, fallbackErr, nil
 }
 
 func mergeFallbackTitles(dst, fallback map[string]string) map[string]string {
@@ -147,57 +186,123 @@ func AntigravityCLITitleStoreOwner(root, store string) bool {
 }
 
 // AntigravityAnnotationTitleStore maps an annotations/<uuid>.pbtxt path beneath
-// configuredRoot to the owning root's conversation_summaries.db path used as
-// the native-title cache key.
-func AntigravityAnnotationTitleStore(agent AgentType, configuredRoot, path string) (string, bool) {
+// configuredRoot to the owning root's conversation_summaries.db path, used as
+// the native-title cache key, and the annotation's conversation ID.
+func AntigravityAnnotationTitleStore(agent AgentType, configuredRoot, path string) (store, id string, ok bool) {
 	cleanPath := filepath.Clean(path)
 	annDir := filepath.Dir(cleanPath)
 	if filepath.Base(annDir) != "annotations" {
-		return "", false
+		return "", "", false
 	}
 	leafRoot := filepath.Dir(annDir)
-	if _, ok := antigravityAnnotationID(leafRoot, cleanPath); !ok {
-		return "", false
+	id, ok = antigravityAnnotationID(leafRoot, cleanPath)
+	if !ok {
+		return "", "", false
 	}
-	store := filepath.Join(leafRoot, AntigravitySummariesDBName)
+	store = filepath.Join(leafRoot, AntigravitySummariesDBName)
 	if agent == AgentAntigravity && samePath(leafRoot, filepath.Clean(configuredRoot)) {
-		return store, true
+		return store, id, true
 	}
 	if agent == AgentAntigravityCLI && AntigravityCLITitleStoreOwner(configuredRoot, store) {
-		return store, true
+		return store, id, true
 	}
-	return "", false
+	return "", "", false
+}
+
+// AntigravityAnnotationIsTitleOnly reports whether a change to an annotation
+// file can affect only the session's title. CLI annotations always are. An IDE
+// annotation also feeds the parse of conversations/<uuid>.db, so it is
+// title-only only when that database is absent, as for brain-only sessions.
+func AntigravityAnnotationIsTitleOnly(agent AgentType, store, id string) bool {
+	if agent == AgentAntigravityCLI {
+		return true
+	}
+	return agent == AgentAntigravity &&
+		!IsRegularFile(filepath.Join(filepath.Dir(store), "conversations", id+".db"))
 }
 
 // applyAntigravityTitle sets the session's title from its root's summary store,
-// falling back to annotations/<uuid>.pbtxt. An unreadable store or missing
-// entry leaves no title signal, so the stored name survives the write.
+// falling back to annotations/<uuid>.pbtxt. An unreadable store, an unreadable
+// annotation, or a missing entry leaves no title signal, so the stored name
+// survives the write.
 func applyAntigravityTitle(ctx context.Context, sess *ParsedSession, root, id string) {
 	titles, _, err := AntigravityStoreTitles(ctx, filepath.Join(root, AntigravitySummariesDBName))
 	if err != nil {
 		return
 	}
 	summaryTitle, hasSummary := titles[id]
-	if summaryTitle != "" {
-		sess.SessionName = summaryTitle
-		sess.SessionNamePresent = true
+	title, present, err := resolveAntigravityTitle(root, id, summaryTitle, hasSummary)
+	if err != nil || !present {
 		return
 	}
-	annTitle, annOK, annErr := readAntigravityAnnotationTitle(
+	sess.SessionName = title
+	sess.SessionNamePresent = true
+}
+
+// resolveAntigravityTitle applies the title precedence for one conversation.
+// present is false when nothing says what the title is. A blank result clears
+// the stored name, so it is returned only when the summary row exists and the
+// annotations directory provably holds no title for the conversation.
+func resolveAntigravityTitle(root, id, summaryTitle string, hasSummary bool) (title string, present bool, err error) {
+	if summaryTitle != "" {
+		return summaryTitle, true, nil
+	}
+	annTitle, annOK, err := readAntigravityAnnotationTitle(
 		filepath.Join(root, "annotations", id+".pbtxt"),
 	)
-	if annErr != nil {
-		return
+	if err != nil {
+		return "", false, err
 	}
 	if annOK {
-		sess.SessionName = annTitle
-		sess.SessionNamePresent = true
-		return
+		return annTitle, true, nil
 	}
-	if hasSummary {
-		sess.SessionName = ""
-		sess.SessionNamePresent = true
+	if !hasSummary {
+		return "", false, nil
 	}
+	// A missing file proves nothing when the directory cannot be listed: Lstat
+	// through an unlistable directory, or through a regular file on Windows,
+	// reports the file as absent.
+	if err := checkAntigravityAnnotationsDir(root); err != nil {
+		return "", false, err
+	}
+	return "", true, nil
+}
+
+// checkAntigravityAnnotationsDir returns nil when <root>/annotations is absent
+// or is a directory that can be listed.
+func checkAntigravityAnnotationsDir(root string) error {
+	dir, err := openAntigravityAnnotationsDir(root)
+	if err != nil || dir == nil {
+		return err
+	}
+	defer dir.Close()
+	if _, err := dir.Readdirnames(1); err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	return nil
+}
+
+// openAntigravityAnnotationsDir opens <root>/annotations, returning nil and no
+// error when it does not exist and an error when it is not a directory.
+func openAntigravityAnnotationsDir(root string) (*os.File, error) {
+	path := filepath.Join(root, "annotations")
+	dir, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	info, err := dir.Stat()
+	if err != nil {
+		dir.Close()
+		return nil, err
+	}
+	if !info.IsDir() {
+		dir.Close()
+		return nil, fmt.Errorf("%s is not a directory", path)
+	}
+	return dir, nil
 }
 
 // PreservesStoredSessionName reports whether a parse carries no title signal
@@ -209,18 +314,38 @@ func PreservesStoredSessionName(sess ParsedSession) bool {
 		sess.Agent == AgentQoder) && !sess.SessionNamePresent
 }
 
-func readAntigravityAnnotationTitles(root string) (map[string]string, error) {
-	dir := filepath.Join(root, "annotations")
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+// antigravityAnnotationScan is the result of reading every annotation title
+// in one root.
+type antigravityAnnotationScan struct {
+	titles map[string]string
+	// failed holds the IDs whose annotation file could not be read.
+	failed  map[string]struct{}
+	fileErr error
+	// dirErr is set when annotations/ exists but could not be listed, so no
+	// ID is known to lack a title.
+	dirErr error
+}
+
+func readAntigravityAnnotationTitles(ctx context.Context, root string) antigravityAnnotationScan {
+	var scan antigravityAnnotationScan
+	dir, err := openAntigravityAnnotationsDir(root)
 	if err != nil {
-		return nil, err
+		scan.dirErr = err
+		return scan
 	}
-	var titles map[string]string
-	var readErrs error
+	if dir == nil {
+		return scan
+	}
+	entries, err := dir.ReadDir(-1)
+	dir.Close()
+	if err != nil {
+		scan.dirErr = err
+		return scan
+	}
 	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return scan
+		}
 		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
 			continue
 		}
@@ -232,20 +357,24 @@ func readAntigravityAnnotationTitles(root string) (map[string]string, error) {
 		if !IsValidSessionID(id) {
 			continue
 		}
-		title, ok, readErr := readAntigravityAnnotationTitle(filepath.Join(dir, name))
+		title, ok, readErr := readAntigravityAnnotationTitle(filepath.Join(root, "annotations", name))
 		if readErr != nil {
-			readErrs = errors.Join(readErrs, readErr)
+			if scan.failed == nil {
+				scan.failed = make(map[string]struct{})
+			}
+			scan.failed[id] = struct{}{}
+			scan.fileErr = errors.Join(scan.fileErr, readErr)
 			continue
 		}
 		if !ok {
 			continue
 		}
-		if titles == nil {
-			titles = make(map[string]string)
+		if scan.titles == nil {
+			scan.titles = make(map[string]string)
 		}
-		titles[id] = title
+		scan.titles[id] = title
 	}
-	return titles, readErrs
+	return scan
 }
 
 func readAntigravityAnnotationTitle(path string) (string, bool, error) {

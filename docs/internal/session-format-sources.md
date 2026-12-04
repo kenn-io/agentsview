@@ -5632,14 +5632,21 @@ schemas keep their existing ordering behavior.
   `~/.t3/userdata/providers/antigravity/<hash>/antigravity-acp`, where
   `conversation_summaries.title` holds generated conversation titles, and
   standalone `~/.gemini/antigravity-cli/conversation_summaries.db`, where
-  `title` was empty `""`). When `conversation_summaries.title` is missing or
-  empty `""`, Agentsview falls back to `<root>/annotations/<uuid>.pbtxt`
-  (`title:"..."`, verified 2026-12-03 across 1,168 local `.pbtxt` files).
-  Titles stay out of the transcript fingerprint: parsing copies the saved
-  title, and each sync pass copies changed titles onto stored sessions,
-  including those whose transcript is gone. A NULL title or unreadable store
-  keeps the stored title; a blank summary title clears it only when no
-  annotation supplies a title and the annotations directory reads cleanly.
+  `title` was empty `""`). When `conversation_summaries.title` is NULL, empty
+  `""`, or has no row, AgentsView falls back to
+  `<root>/annotations/<uuid>.pbtxt` (`title:"..."`; reverified 2026-12-04:
+  all 1,333 local `antigravity-cli` and `antigravity-acp` annotation files
+  have a `title:"..."` line). IDE annotation titles are read the same way but
+  remain unconfirmed. Parsing copies the resolved title, and each sync pass
+  copies changed titles onto stored sessions, including those whose transcript
+  is gone. CLI titles stay out of the transcript fingerprint. For IDE sessions
+  backed by `conversations/<uuid>.db`, the annotation file is a fingerprint
+  companion (it also carries `last_user_view_time`), so an annotation change
+  reparses the session; for brain-only IDE sessions it updates only the title.
+  An unreadable store keeps the stored title. A blank summary title clears it
+  only when the annotations directory can be listed and holds no title for the
+  conversation; an unreadable annotation file or directory keeps the stored
+  title of each affected conversation.
   Rechecked 2026-10-13 with synthetic stores: missing tables or columns
   preserve archived titles; 17 roots retain applied title states; checkpointed
   renames with matching markers refresh on main-file or framed-WAL events,

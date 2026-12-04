@@ -1451,9 +1451,13 @@ func originTargetDirsKey(targets TargetSet) string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// antigravityTitleVerificationVersion 2 added annotations/ state, so a
+// version 1 record forces one title read that backfills annotation titles.
+const antigravityTitleVerificationVersion = 2
+
 type antigravityTitleVerification struct {
-	Version int                                    `json:"version"`
-	States  map[string]parser.SQLiteContainerState `json:"states"`
+	Version int                                     `json:"version"`
+	States  map[string]parser.AntigravityTitleState `json:"states"`
 }
 
 func loadAntigravityTitleVerification(root string) antigravityTitleVerification {
@@ -1462,7 +1466,7 @@ func loadAntigravityTitleVerification(root string) antigravityTitleVerification 
 		return antigravityTitleVerification{}
 	}
 	var applied antigravityTitleVerification
-	if json.Unmarshal(data, &applied) != nil || applied.Version != 1 {
+	if json.Unmarshal(data, &applied) != nil || applied.Version != antigravityTitleVerificationVersion {
 		return antigravityTitleVerification{}
 	}
 	return applied
@@ -1477,7 +1481,7 @@ func (p *PreparedRemote) antigravityTitlesPending() (bool, error) {
 	if !p.hasAntigravityTitleTargets() || p.sync.DB.ArchiveContent().UsageOnly() {
 		return false, nil
 	}
-	current := make(map[string]parser.SQLiteContainerState)
+	current := make(map[string]parser.AntigravityTitleState)
 	for _, agent := range []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI} {
 		for _, remoteRoot := range p.targets.Dirs[agent] {
 			root, err := safeRemappedRemotePath(p.root, remoteRoot)
@@ -1494,14 +1498,19 @@ func (p *PreparedRemote) antigravityTitlesPending() (bool, error) {
 			}
 			for _, leaf := range roots {
 				store := filepath.Join(leaf, parser.AntigravitySummariesDBName)
-				if state, ok := parser.StatSQLiteContainerState(store); ok {
+				var state parser.AntigravityTitleState
+				if summary, ok := parser.StatSQLiteContainerState(store); ok {
+					state.Summary = summary
+				}
+				state.Annotations = parser.StatAntigravityAnnotationsState(leaf)
+				if state != (parser.AntigravityTitleState{}) {
 					current[store] = state
 				}
 			}
 		}
 	}
 	applied := loadAntigravityTitleVerification(p.root)
-	if applied.Version != 1 {
+	if applied.Version != antigravityTitleVerificationVersion {
 		return true, nil
 	}
 	return !maps.Equal(current, applied.States), nil
@@ -1515,11 +1524,11 @@ func (p *PreparedRemote) persistAntigravityTitleStates() error {
 		var applied struct {
 			Version int `json:"version"`
 		}
-		if json.Unmarshal(data, &applied) == nil && applied.Version > 1 {
+		if json.Unmarshal(data, &applied) == nil && applied.Version > antigravityTitleVerificationVersion {
 			return nil
 		}
 	}
-	data, err := json.Marshal(antigravityTitleVerification{Version: 1, States: p.mirrorImport.pending.antigravityTitleStates})
+	data, err := json.Marshal(antigravityTitleVerification{Version: antigravityTitleVerificationVersion, States: p.mirrorImport.pending.antigravityTitleStates})
 	if err != nil {
 		return err
 	}

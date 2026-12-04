@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -313,9 +314,14 @@ func TestAntigravityAnnotationTitleStore(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			store, ok := AntigravityAnnotationTitleStore(tc.agent, tc.root, tc.path)
+			store, gotID, ok := AntigravityAnnotationTitleStore(tc.agent, tc.root, tc.path)
 			assert.Equal(t, tc.wantOK, ok)
 			assert.Equal(t, tc.wantStore, store)
+			wantID := ""
+			if tc.wantOK {
+				wantID = id
+			}
+			assert.Equal(t, wantID, gotID)
 		})
 	}
 }
@@ -371,4 +377,122 @@ func TestAntigravityResolvedTitlesPrecedence(t *testing.T) {
 	assert.Equal(t, "Summary Title", titles[idSummary])
 	assert.NotContains(t, titles, idBlank, "blank summary entries must be suppressed when annotations fail to read")
 	assert.NotContains(t, titles, idAnn)
+}
+
+func writeAntigravityTitleRows(t *testing.T, root string, rows map[string]string) string {
+	t.Helper()
+	storePath := filepath.Join(root, AntigravitySummariesDBName)
+	conn, err := sql.Open("sqlite3", storePath)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, conn.Close()) }()
+	_, err = conn.ExecContext(t.Context(), testjsonl.AntigravityTitleSchema)
+	require.NoError(t, err)
+	for id, title := range rows {
+		_, err = conn.ExecContext(t.Context(), `INSERT INTO conversation_summaries VALUES (?, ?)`, id, title)
+		require.NoError(t, err)
+	}
+	return storePath
+}
+
+func TestAntigravityResolvedTitlesKeepsReadableAnnotationsWhenOneFails(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("chmod 000 permission test requires non-root unix")
+	}
+	const (
+		idReadable   = "11111111-1111-1111-1111-111111111111"
+		idUnreadable = "22222222-2222-2222-2222-222222222222"
+		idNoFile     = "33333333-3333-3333-3333-333333333333"
+	)
+	root := t.TempDir()
+	storePath := writeAntigravityTitleRows(t, root, map[string]string{
+		idReadable: "", idUnreadable: "", idNoFile: "",
+	})
+	annDir := filepath.Join(root, "annotations")
+	require.NoError(t, os.Mkdir(annDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(annDir, idReadable+".pbtxt"), []byte(`title:"Readable"`), 0o600))
+	unreadable := filepath.Join(annDir, idUnreadable+".pbtxt")
+	require.NoError(t, os.WriteFile(unreadable, []byte(`title:"Hidden"`), 0o600))
+	require.NoError(t, os.Chmod(unreadable, 0))
+	t.Cleanup(func() { _ = os.Chmod(unreadable, 0o600) })
+
+	titles, _, fallbackErr, err := AntigravityResolvedTitles(t.Context(), storePath)
+	require.NoError(t, err)
+	require.Error(t, fallbackErr)
+	assert.Equal(t, map[string]string{idReadable: "Readable", idNoFile: ""}, titles,
+		"the unreadable file's blank summary must not clear its name, and other titles still apply")
+}
+
+func TestAntigravityResolvedTitlesFor(t *testing.T) {
+	const (
+		idSummary = "11111111-1111-1111-1111-111111111111"
+		idAnn     = "22222222-2222-2222-2222-222222222222"
+		idBlank   = "33333333-3333-3333-3333-333333333333"
+		idUnknown = "44444444-4444-4444-4444-444444444444"
+	)
+	ids := []string{idSummary, idAnn, idBlank, idUnknown}
+	newRoot := func(t *testing.T) string {
+		t.Helper()
+		root := t.TempDir()
+		writeAntigravityTitleRows(t, root, map[string]string{
+			idSummary: "Summary Title", idAnn: "", idBlank: "",
+		})
+		return root
+	}
+
+	t.Run("annotations present", func(t *testing.T) {
+		root := newRoot(t)
+		annDir := filepath.Join(root, "annotations")
+		require.NoError(t, os.Mkdir(annDir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(annDir, idSummary+".pbtxt"), []byte(`title:"Ignored"`), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(annDir, idAnn+".pbtxt"), []byte(`title:"Annotation Title"`), 0o600))
+		titles, fallbackErr, err := AntigravityResolvedTitlesFor(t.Context(), filepath.Join(root, AntigravitySummariesDBName), ids)
+		require.NoError(t, err)
+		require.NoError(t, fallbackErr)
+		assert.Equal(t, map[string]string{
+			idSummary: "Summary Title", idAnn: "Annotation Title", idBlank: "",
+		}, titles)
+	})
+
+	t.Run("annotations absent", func(t *testing.T) {
+		root := newRoot(t)
+		titles, fallbackErr, err := AntigravityResolvedTitlesFor(t.Context(), filepath.Join(root, AntigravitySummariesDBName), ids)
+		require.NoError(t, err)
+		require.NoError(t, fallbackErr)
+		assert.Equal(t, map[string]string{idSummary: "Summary Title", idAnn: "", idBlank: ""}, titles)
+	})
+
+	t.Run("annotations is not a directory", func(t *testing.T) {
+		root := newRoot(t)
+		require.NoError(t, os.WriteFile(filepath.Join(root, "annotations"), []byte("not a directory"), 0o600))
+		titles, fallbackErr, err := AntigravityResolvedTitlesFor(t.Context(), filepath.Join(root, AntigravitySummariesDBName), ids)
+		require.NoError(t, err)
+		require.Error(t, fallbackErr)
+		assert.Equal(t, map[string]string{idSummary: "Summary Title"}, titles,
+			"blank summaries must not clear names when annotations cannot be listed")
+	})
+}
+
+func TestAntigravityResolvedTitlesForUnlistableAnnotations(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("chmod permission test requires non-root unix")
+	}
+	const id = "11111111-1111-1111-1111-111111111111"
+	root := t.TempDir()
+	storePath := writeAntigravityTitleRows(t, root, map[string]string{id: ""})
+	annDir := filepath.Join(root, "annotations")
+	require.NoError(t, os.Mkdir(annDir, 0o755))
+	// Traversable but not listable: a lookup of the missing file reports
+	// ENOENT, which alone would look like "no title".
+	require.NoError(t, os.Chmod(annDir, 0o111))
+	t.Cleanup(func() { _ = os.Chmod(annDir, 0o755) })
+
+	titles, fallbackErr, err := AntigravityResolvedTitlesFor(t.Context(), storePath, []string{id})
+	require.NoError(t, err)
+	require.Error(t, fallbackErr)
+	assert.Empty(t, titles, "a blank summary must not clear the name when annotations cannot be listed")
+
+	all, _, fallbackErr, err := AntigravityResolvedTitles(t.Context(), storePath)
+	require.NoError(t, err)
+	require.Error(t, fallbackErr)
+	assert.Empty(t, all)
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -450,4 +451,131 @@ func TestAntigravityIDEAnnotationFallbackOnBlankSummary(t *testing.T) {
 	engine := newNativeTitleEngine(t, archive, parser.AgentAntigravity, root)
 	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{transcript}))
 	assert.Equal(t, new("IDE Annotation Title"), nativeStoredTitle(t, archive, "antigravity:"+dbtest.AntigravityTitleID))
+}
+
+func TestAntigravityIDEBrainOnlyAnnotationEventIsTitleOnly(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	transcript := dbtest.WriteAntigravityTitleTranscript(t, root, "hello")
+	writeAntigravitySummaryRow(t, root, dbtest.AntigravityTitleID, "")
+	annDir := filepath.Join(root, "annotations")
+	require.NoError(t, os.MkdirAll(annDir, 0o755))
+	annPath := filepath.Join(annDir, dbtest.AntigravityTitleID+".pbtxt")
+	require.NoError(t, os.WriteFile(annPath, []byte(`title:"First"`), 0o600))
+
+	archive := dbtest.OpenTestDB(t)
+	engine := newNativeTitleEngine(t, archive, parser.AgentAntigravity, root)
+	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{transcript}))
+	require.Equal(t, new("First"), nativeStoredTitle(t, archive, "antigravity:"+dbtest.AntigravityTitleID))
+
+	// No conversations/<id>.db exists, so the annotation feeds only the title.
+	require.NoError(t, os.WriteFile(annPath, []byte(`title:"Second"`), 0o600))
+	plan, err := engine.PlanChangedPathsContext(t.Context(), []string{annPath})
+	require.NoError(t, err)
+	assert.Empty(t, plan.Files)
+	assert.Empty(t, plan.FallbackProviders, "a brain-only annotation change must not scan the provider")
+	result, err := engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, result.Stats.TitlesUpdated)
+	assert.Equal(t, new("Second"), nativeStoredTitle(t, archive, "antigravity:"+dbtest.AntigravityTitleID))
+}
+
+func TestAntigravityCLIAnnotationEventReadsOnlyNamedFile(t *testing.T) {
+	t.Parallel()
+	const (
+		idA = "11111111-1111-1111-1111-111111111111"
+		idB = "22222222-2222-2222-2222-222222222222"
+	)
+	root := t.TempDir()
+	dbA := writeAntigravityCLIConversationByID(t, root, idA, "hello a")
+	dbB := writeAntigravityCLIConversationByID(t, root, idB, "hello b")
+	writeAntigravitySummaryRow(t, root, idA, "")
+	writeAntigravitySummaryRow(t, root, idB, "")
+	annDir := filepath.Join(root, "annotations")
+	require.NoError(t, os.MkdirAll(annDir, 0o755))
+	annA := filepath.Join(annDir, idA+".pbtxt")
+	annB := filepath.Join(annDir, idB+".pbtxt")
+	require.NoError(t, os.WriteFile(annA, []byte(`title:"A1"`), 0o600))
+	require.NoError(t, os.WriteFile(annB, []byte(`title:"B1"`), 0o600))
+
+	archive := dbtest.OpenTestDB(t)
+	engine := newNativeTitleEngine(t, archive, parser.AgentAntigravityCLI, root)
+	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{dbA, dbB}))
+	require.Equal(t, new("A1"), nativeStoredTitle(t, archive, "antigravity-cli:"+idA))
+	require.Equal(t, new("B1"), nativeStoredTitle(t, archive, "antigravity-cli:"+idB))
+
+	// Rewriting existing files in place leaves the directory mtime unchanged,
+	// so only the event for A says anything changed.
+	require.NoError(t, os.WriteFile(annA, []byte(`title:"A2"`), 0o600))
+	require.NoError(t, os.WriteFile(annB, []byte(`title:"B2"`), 0o600))
+	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{annA}))
+	assert.Equal(t, new("A2"), nativeStoredTitle(t, archive, "antigravity-cli:"+idA))
+	assert.Equal(t, new("B1"), nativeStoredTitle(t, archive, "antigravity-cli:"+idB),
+		"an annotation event reads only the annotation it names")
+
+	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{annB}))
+	assert.Equal(t, new("B2"), nativeStoredTitle(t, archive, "antigravity-cli:"+idB))
+}
+
+func TestAntigravityCLIUnreadableAnnotationsKeepStoredTitle(t *testing.T) {
+	t.Parallel()
+	const id = "11111111-1111-1111-1111-111111111111"
+	for _, mode := range []string{"not a directory", "unlistable"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			if mode == "unlistable" && (runtime.GOOS == "windows" || os.Geteuid() == 0) {
+				t.Skip("chmod permission test requires non-root unix")
+			}
+			root := t.TempDir()
+			conversation := writeAntigravityCLIConversationByID(t, root, id, "hello")
+			writeAntigravitySummaryRow(t, root, id, "Saved title")
+			archive := dbtest.OpenTestDB(t)
+			engine := newNativeTitleEngine(t, archive, parser.AgentAntigravityCLI, root)
+			require.NoError(t, engine.SyncPathsContext(t.Context(), []string{conversation}))
+			require.Equal(t, new("Saved title"), nativeStoredTitle(t, archive, "antigravity-cli:"+id))
+
+			writeAntigravitySummaryRow(t, root, id, "")
+			annDir := filepath.Join(root, "annotations")
+			if mode == "not a directory" {
+				require.NoError(t, os.WriteFile(annDir, []byte("not a directory"), 0o600))
+			} else {
+				require.NoError(t, os.Mkdir(annDir, 0o755))
+				require.NoError(t, os.Chmod(annDir, 0o111))
+				t.Cleanup(func() { _ = os.Chmod(annDir, 0o755) })
+			}
+			// A transcript change reparses the session, which reads its title.
+			writeAntigravityCLIConversationByID(t, root, id, "hello again")
+			require.NoError(t, engine.SyncPathsContext(t.Context(), []string{conversation}))
+			assert.Equal(t, new("Saved title"), nativeStoredTitle(t, archive, "antigravity-cli:"+id),
+				"a reparse must not clear the name while annotations cannot be read")
+			engine.SyncAll(t.Context(), nil)
+			assert.Equal(t, new("Saved title"), nativeStoredTitle(t, archive, "antigravity-cli:"+id),
+				"title reconciliation must not clear the name while annotations cannot be read")
+		})
+	}
+}
+
+func TestAntigravityInjectedTitleStatesBackfillExistingAnnotations(t *testing.T) {
+	t.Parallel()
+	const id = "11111111-1111-1111-1111-111111111111"
+	root := t.TempDir()
+	conversation := writeAntigravityCLIConversationByID(t, root, id, "hello")
+	store := writeAntigravitySummaryRow(t, root, id, "")
+	archive := dbtest.OpenTestDB(t)
+	first := newNativeTitleEngine(t, archive, parser.AgentAntigravityCLI, root)
+	require.NoError(t, first.SyncPathsContext(t.Context(), []string{conversation}))
+	require.Nil(t, nativeStoredTitle(t, archive, "antigravity-cli:"+id))
+	states := first.SnapshotAntigravityTitleStates()
+	require.Contains(t, states, store)
+
+	// The annotation arrives after the states were saved, as when a mirror
+	// extracted it before this build recorded annotations state.
+	annDir := filepath.Join(root, "annotations")
+	require.NoError(t, os.MkdirAll(annDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(annDir, id+".pbtxt"), []byte(`title:"Backfilled"`), 0o600))
+
+	second := newNativeTitleEngine(t, archive, parser.AgentAntigravityCLI, root)
+	second.InjectAntigravityTitleStates(states)
+	require.NoError(t, second.SyncPathsContext(t.Context(), []string{store + "-shm"}))
+	assert.Equal(t, new("Backfilled"), nativeStoredTitle(t, archive, "antigravity-cli:"+id))
 }

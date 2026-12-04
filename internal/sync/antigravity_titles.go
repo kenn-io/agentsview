@@ -16,13 +16,13 @@ func isAntigravitySummariesEventPath(agent parser.AgentType, path string) bool {
 		strings.TrimSuffix(filepath.Base(path), "-wal") == parser.AntigravitySummariesDBName
 }
 
-func isAntigravityCLIAnnotationEventPath(agent parser.AgentType, roots []string, path string) bool {
-	if agent != parser.AgentAntigravityCLI {
-		return false
-	}
+// isAntigravityTitleOnlyAnnotationEventPath reports whether path is an
+// annotation file whose change can affect only a title, which
+// reconcileNativeTitlesLocked applies after the changed-path plan runs.
+func isAntigravityTitleOnlyAnnotationEventPath(agent parser.AgentType, roots []string, path string) bool {
 	for _, root := range roots {
-		if _, ok := parser.AntigravityAnnotationTitleStore(agent, root, path); ok {
-			return true
+		if store, id, ok := parser.AntigravityAnnotationTitleStore(agent, root, path); ok {
+			return parser.AntigravityAnnotationIsTitleOnly(agent, store, id)
 		}
 	}
 	return false
@@ -202,15 +202,20 @@ func antigravityTitleRoots(agent parser.AgentType, configured []string) []string
 	return roots
 }
 
-func (e *Engine) SnapshotAntigravityTitleStates() map[string]parser.SQLiteContainerState {
+// SnapshotAntigravityTitleStates returns the title-input state each root's
+// titles were last applied from, keyed by conversation_summaries.db path.
+func (e *Engine) SnapshotAntigravityTitleStates() map[string]parser.AntigravityTitleState {
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
-	states := make(map[string]parser.SQLiteContainerState)
+	states := make(map[string]parser.AntigravityTitleState)
 	for _, agent := range []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI} {
 		for _, root := range antigravityTitleRoots(agent, e.sources().agentDirs[agent]) {
 			path := filepath.Join(root, parser.AntigravitySummariesDBName)
-			if applied, ok := e.appliedNativeTitles[path]; ok && applied.primaryExists {
-				states[path] = applied.state
+			if applied, ok := e.appliedNativeTitles[path]; ok {
+				states[path] = parser.AntigravityTitleState{
+					Summary:     applied.state,
+					Annotations: applied.annState,
+				}
 			}
 		}
 	}
@@ -218,7 +223,7 @@ func (e *Engine) SnapshotAntigravityTitleStates() map[string]parser.SQLiteContai
 }
 
 // Mirror snapshots change only on extraction, so persisted states can seed a delta engine.
-func (e *Engine) InjectAntigravityTitleStates(states map[string]parser.SQLiteContainerState) {
+func (e *Engine) InjectAntigravityTitleStates(states map[string]parser.AntigravityTitleState) {
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
 	if e.appliedNativeTitles == nil {
@@ -231,9 +236,9 @@ func (e *Engine) InjectAntigravityTitleStates(states map[string]parser.SQLiteCon
 			delete(e.appliedNativeTitles, path)
 			if state, ok := states[path]; ok {
 				e.appliedNativeTitles[path] = appliedNativeTitleStore{
-					state:         state,
-					primaryExists: true,
-					annState:      parser.StatAntigravityAnnotationsState(root),
+					state:         state.Summary,
+					primaryExists: state.Summary != (parser.SQLiteContainerState{}),
+					annState:      state.Annotations,
 					readAt:        now,
 				}
 			}
