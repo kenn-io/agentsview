@@ -449,7 +449,7 @@ func substringBatchRows(
 	words, skip, need int,
 ) ([]ContentMatch, int, error) {
 	query := `SELECT session_id, project, agent, transcript_revision, location, role, tool_name,
-			ordinal, ts, CASE WHEN rn > ? AND rn <= ? THEN CASE src
+			ordinal, ts, CASE WHEN rn > ? AND rn < ? THEN CASE src
 			WHEN 0 THEN (SELECT COALESCE(dialogue_text, content) FROM messages WHERE id = row_id)
 			WHEN 1 THEN (SELECT input_json FROM tool_calls WHERE id = row_id)
 			WHEN 2 THEN (SELECT result_content FROM tool_calls WHERE id = row_id)
