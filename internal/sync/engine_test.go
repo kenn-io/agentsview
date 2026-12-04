@@ -1706,12 +1706,12 @@ func (provider *manyStreamingProvider) Parse(
 	}, nil
 }
 
-func missingParentReconciliationFixture(t *testing.T, agent parser.AgentType) (*db.DB, string, []parser.SourceRef, string, *manyStreamingProvider, *Engine) {
+const deferredFixtureIndex = 8
+
+func missingParentReconciliationFixture(t *testing.T, agent parser.AgentType, sourceCount int) (*db.DB, string, []parser.SourceRef, string, *manyStreamingProvider, *Engine) {
 	t.Helper()
 	database := openTestDB(t)
 	root := t.TempDir()
-	const sourceCount = reconciliationPageSize + 1
-	const deferredIndex = 8
 	sources := make([]parser.SourceRef, sourceCount)
 	outcomes := make(map[string]parser.ParseOutcome, sourceCount)
 	started := time.Unix(1704067200, 0)
@@ -1733,7 +1733,7 @@ func missingParentReconciliationFixture(t *testing.T, agent parser.AgentType) (*
 			}}, ResultSetComplete: true,
 		}
 	}
-	deferredPath := sources[deferredIndex].Key
+	deferredPath := sources[deferredFixtureIndex].Key
 	deferred := outcomes[deferredPath]
 	deferred.Results[0].Result.Session.ID = "forked-child"
 	deferred.Results[0].Result.Session.ParentSessionID = "codex:missing-parent"
@@ -1773,16 +1773,15 @@ func testIssue1476MissingParentForkDoesNotStarveLaterPages(
 ) {
 	t.Helper()
 
-	database, root, sources, deferredPath, _, engine := missingParentReconciliationFixture(t, agent)
-	const deferredIndex = 8
+	database, root, sources, deferredPath, _, engine := missingParentReconciliationFixture(t, agent, reconciliationPageSize+1)
 
 	err := engine.ReconcileWatchRoots(t.Context(), []string{root}, false)
 	var retry interface{ ReconciliationRetryPaths() []string }
 	require.ErrorAs(t, err, &retry)
 	assert.Equal(t, []string{deferredPath}, retry.ReconciliationRetryPaths())
 	healthySamePageID := strings.TrimSuffix(
-		filepath.Base(sources[deferredIndex-1].DisplayPath),
-		filepath.Ext(sources[deferredIndex-1].DisplayPath),
+		filepath.Base(sources[deferredFixtureIndex-1].DisplayPath),
+		filepath.Ext(sources[deferredFixtureIndex-1].DisplayPath),
 	)
 	healthySamePage, getErr := database.GetSession(t.Context(), healthySamePageID)
 	require.NoError(t, getErr)
@@ -1871,7 +1870,7 @@ func TestStartupVanishedSourceRetryCompletion(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, root, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex)
+			_, root, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
 			provider.vanishPath = sources[7].Key
 			if tc.secondVanish {
 				provider.secondVanishPath = sources[9].Key
@@ -1917,7 +1916,7 @@ func TestStartupVanishedSourceRetriesAfterDiscoveryFailure(t *testing.T) {
 
 func testStartupVanishedSourceRetriesAfterDiscoveryFailure(t *testing.T, transient bool) {
 	t.Parallel()
-	database, root, sources, deferredPath, provider, _ := missingParentReconciliationFixture(t, parser.AgentCodex)
+	database, root, sources, deferredPath, provider, _ := missingParentReconciliationFixture(t, parser.AgentCodex, reconciliationPageSize+1)
 	provider.vanishPath = sources[7].Key
 	if transient {
 		provider.recoverDeferredPath = deferredPath
@@ -3280,6 +3279,15 @@ type cancelOnLaterPageSpool struct {
 	cancel context.CancelFunc
 }
 
+func (spool *cancelOnLaterPageSpool) Page(
+	ctx context.Context, cursor reconciliationCursor, limit int,
+) ([]reconciliationCandidate, error) {
+	if cursor.Identity != "" {
+		spool.cancel()
+	}
+	return spool.reconciliationSpoolStore.Page(ctx, cursor, limit)
+}
+
 type removeCursorOnPageSpool struct {
 	reconciliationSpoolStore
 	path    string
@@ -3326,15 +3334,6 @@ func TestStartupReconcilesCursorDeletedAfterDiscovery(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, session)
 	assertSourceMissingState(t, session)
-}
-
-func (spool *cancelOnLaterPageSpool) Page(
-	ctx context.Context, cursor reconciliationCursor, limit int,
-) ([]reconciliationCandidate, error) {
-	if cursor.Identity != "" {
-		spool.cancel()
-	}
-	return spool.reconciliationSpoolStore.Page(ctx, cursor, limit)
 }
 
 func TestReconcileWatchRootsRemoteOnlyIncrementalScopeIsBoundedNoOp(t *testing.T) {
