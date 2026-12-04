@@ -126,18 +126,22 @@ func (e *Engine) handoffTouchedSource(ctx context.Context, agent parser.AgentTyp
 	return touched
 }
 
-func (e *Engine) handoffSourceContext(ctx context.Context, file parser.DiscoveredFile) context.Context {
-	if e.handoffTouchedSource(ctx, file.Agent, file.Path) {
-		return parser.WithoutReconciliationCache(ctx)
-	}
-	return ctx
+func withHandoffPass(ctx context.Context) context.Context {
+	return context.WithValue(ctx, handoffPassKey{}, &handoffPassState{})
 }
 
 func (e *Engine) processHandoffSource(ctx context.Context, file parser.DiscoveredFile) processResult {
-	if reconciliationBaselineTrackerFor(ctx) != nil && e.handoffTouchedSource(ctx, file.Agent, file.Path) {
-		return processResult{skip: true, needsRetry: true, noCacheSkip: true}
+	if e.handoffTouchedSource(ctx, file.Agent, file.Path) {
+		return processResult{skip: true, needsRetry: true, noCacheSkip: true, deferredCount: 1}
 	}
-	return e.processFile(e.handoffSourceContext(ctx, file), file)
+	return e.processFile(ctx, file)
+}
+
+func (e *Engine) handoffRetryPath(ctx context.Context, job syncJob) string {
+	if e.handoffTouchedSource(ctx, job.agent, job.path) {
+		return e.handoffPhysicalSource(job.agent, job.path)
+	}
+	return job.path
 }
 
 // handoffSharedSource limits withheld membership proof to a shared source.

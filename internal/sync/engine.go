@@ -1855,7 +1855,7 @@ func (e *Engine) applyChangedPathSyncLocked(
 		Detail:        "Syncing changed session paths",
 		SessionsTotal: len(prepared.files),
 	})
-	processingCtx := context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
+	processingCtx := withHandoffPass(context.WithValue(ctx, deferGlobalLinkContextKey{}, true))
 	processingCtx = e.withPassGate(processingCtx, syncWriteDefault)
 	results := e.startWorkers(processingCtx, prepared.files)
 	affectedSessionIDs := make(changedSessionLinks)
@@ -9008,7 +9008,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			stats.Warnings = append(stats.Warnings, codexForkUnresolvedWarning)
 		}
 		for range r.deferredCount {
-			stats.recordDeferred(r.path)
+			stats.recordDeferred(e.handoffRetryPath(ctx, r))
 		}
 		for _, cause := range r.retryCauses {
 			cause.sessionID = applyIDPrefixToID(e.idPrefix, cause.sessionID)
