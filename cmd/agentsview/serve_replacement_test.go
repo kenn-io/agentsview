@@ -400,26 +400,30 @@ func TestPrepareForegroundServeDaemonKeepsLaunchLockThroughDBOpen(
 }
 
 func TestPrepareForegroundServeDaemonTakesOverTemporaryDaemon(t *testing.T) {
-	dir := runtimeTestDir(t)
-	t.Cleanup(func() { UnmarkDaemonStarting(dir) })
-	host, port := testPingServer(t)
-	writeRuntimeRecordFixture(t, dir, daemonRuntimeRecord(host, port,
-		withRuntimeVersion("1.1.0"), withRuntimeMetadata(runtimePersistent, "false"),
-		withRuntimeMetadata(runtimeIdleTimeout, "5m"),
-	))
-	setTestVersion(t, "1.1.0")
-	var stoppedPID int
-	stubStopDaemonRuntimeForUpgrade(t, func(_ context.Context, _ config.Config, rt *DaemonRuntime) error {
-		stoppedPID = rt.Record.PID
-		RemoveDaemonRuntime(dir)
-		return nil
-	})
-	cfg := config.Config{DataDir: dir}
-	cont, release, err := prepareForegroundServeDaemon(t.Context(), &cfg, serveReplacementOptions{TakeOverTemporary: true})
-	t.Cleanup(release)
-	require.NoError(t, err)
-	assert.True(t, cont)
-	assert.Equal(t, os.Getpid(), stoppedPID)
+	for _, idle := range []string{"5m", "0s"} {
+		t.Run(idle, func(t *testing.T) {
+			dir := runtimeTestDir(t)
+			t.Cleanup(func() { UnmarkDaemonStarting(dir) })
+			host, port := testPingServer(t)
+			writeRuntimeRecordFixture(t, dir, daemonRuntimeRecord(host, port,
+				withRuntimeVersion("1.1.0"), withRuntimeMetadata(runtimePersistent, "false"),
+				withRuntimeMetadata(runtimeIdleTimeout, idle),
+			))
+			setTestVersion(t, "1.1.0")
+			var stoppedPID int
+			stubStopDaemonRuntimeForUpgrade(t, func(_ context.Context, _ config.Config, rt *DaemonRuntime) error {
+				stoppedPID = rt.Record.PID
+				RemoveDaemonRuntime(dir)
+				return nil
+			})
+			cfg := config.Config{DataDir: dir}
+			cont, release, err := prepareForegroundServeDaemon(t.Context(), &cfg, serveReplacementOptions{TakeOverTemporary: true})
+			t.Cleanup(release)
+			require.NoError(t, err)
+			assert.True(t, cont)
+			assert.Equal(t, os.Getpid(), stoppedPID)
+		})
+	}
 }
 
 func TestPrepareForegroundServeDaemonRefusesDaemonPromotedDuringTakeover(t *testing.T) {

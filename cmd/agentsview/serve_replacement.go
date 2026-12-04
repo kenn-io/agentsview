@@ -240,9 +240,9 @@ func decideCompatibleServeDaemonReplacement(
 		decision.Reason = serveDaemonVersionMismatchReason(rt)
 		return decision
 	}
-	if opts.TakeOverTemporary && rt.temporary() && rt.Record.Version == version {
+	if opts.TakeOverTemporary && !rt.Persistent && rt.IdleTimeout != nil && *rt.IdleTimeout >= 0 && rt.Record.Version == version {
 		decision.Action = serveReplacementAuto
-		decision.Reason = "temporary background daemon; foreground server takes over"
+		decision.Reason = "background daemon; foreground server takes over"
 		return decision
 	}
 	decision.Action = serveReplacementUseExisting
