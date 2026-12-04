@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func newNativeTitleEngine(t *testing.T, archive *db.DB, agent parser.AgentType, roots ...string) *sync.Engine {
@@ -351,24 +352,9 @@ func writeAntigravityCLIConversationByID(t *testing.T, root, id, prompt string) 
 	require.NoError(t, os.MkdirAll(convDir, 0o755))
 	dbPath := filepath.Join(convDir, id+".db")
 	createAntigravityCLIDisplayStepDB(t, dbPath, prompt)
-	brainDir := filepath.Join(root, "brain", id, ".system_generated", "logs")
-	require.NoError(t, os.MkdirAll(brainDir, 0o755))
 	line := fmt.Sprintf(`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-03T12:00:00Z","content":%q}`+"\n", prompt)
-	require.NoError(t, os.WriteFile(filepath.Join(brainDir, "transcript.jsonl"), []byte(line), 0o600))
+	testjsonl.WriteAntigravityBrainTranscript(t, root, id, line)
 	return dbPath
-}
-
-func writeAntigravitySummaryRow(t *testing.T, root, id, title string) string {
-	t.Helper()
-	store := filepath.Join(root, parser.AntigravitySummariesDBName)
-	conn, err := sql.Open("sqlite3", store)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, conn.Close()) }()
-	_, err = conn.ExecContext(t.Context(), `CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '')`)
-	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), `INSERT OR REPLACE INTO conversation_summaries (conversation_id, title) VALUES (?, ?)`, id, title)
-	require.NoError(t, err)
-	return store
 }
 
 func TestAntigravityCLIAnnotationTitleFallback(t *testing.T) {
@@ -394,9 +380,9 @@ func TestAntigravityCLIAnnotationTitleFallback(t *testing.T) {
 			dbAnn := writeAntigravityCLIConversationByID(t, root, idAnn, "hello annotation")
 			dbLate := writeAntigravityCLIConversationByID(t, root, idLate, "hello late")
 
-			writeAntigravitySummaryRow(t, root, idSummary, "Summary Title")
-			writeAntigravitySummaryRow(t, root, idAnn, "")
-			writeAntigravitySummaryRow(t, root, idLate, "")
+			dbtest.SetAntigravityTitleFor(t, root, idSummary, "Summary Title")
+			dbtest.SetAntigravityTitleFor(t, root, idAnn, "")
+			dbtest.SetAntigravityTitleFor(t, root, idLate, "")
 
 			annDir := filepath.Join(root, "annotations")
 			require.NoError(t, os.MkdirAll(annDir, 0o755))
@@ -442,7 +428,7 @@ func TestAntigravityIDEAnnotationFallbackOnBlankSummary(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	transcript := dbtest.WriteAntigravityTitleTranscript(t, root, "hello")
-	writeAntigravitySummaryRow(t, root, dbtest.AntigravityTitleID, "")
+	dbtest.SetAntigravityTitleFor(t, root, dbtest.AntigravityTitleID, "")
 	annDir := filepath.Join(root, "annotations")
 	require.NoError(t, os.MkdirAll(annDir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(annDir, dbtest.AntigravityTitleID+".pbtxt"), []byte(`title:"IDE Annotation Title"`), 0o600))
@@ -457,7 +443,7 @@ func TestAntigravityIDEBrainOnlyAnnotationEventIsTitleOnly(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	transcript := dbtest.WriteAntigravityTitleTranscript(t, root, "hello")
-	writeAntigravitySummaryRow(t, root, dbtest.AntigravityTitleID, "")
+	dbtest.SetAntigravityTitleFor(t, root, dbtest.AntigravityTitleID, "")
 	annDir := filepath.Join(root, "annotations")
 	require.NoError(t, os.MkdirAll(annDir, 0o755))
 	annPath := filepath.Join(annDir, dbtest.AntigravityTitleID+".pbtxt")
@@ -489,8 +475,8 @@ func TestAntigravityCLIAnnotationEventReadsOnlyNamedFile(t *testing.T) {
 	root := t.TempDir()
 	dbA := writeAntigravityCLIConversationByID(t, root, idA, "hello a")
 	dbB := writeAntigravityCLIConversationByID(t, root, idB, "hello b")
-	writeAntigravitySummaryRow(t, root, idA, "")
-	writeAntigravitySummaryRow(t, root, idB, "")
+	dbtest.SetAntigravityTitleFor(t, root, idA, "")
+	dbtest.SetAntigravityTitleFor(t, root, idB, "")
 	annDir := filepath.Join(root, "annotations")
 	require.NoError(t, os.MkdirAll(annDir, 0o755))
 	annA := filepath.Join(annDir, idA+".pbtxt")
@@ -528,13 +514,13 @@ func TestAntigravityCLIUnreadableAnnotationsKeepStoredTitle(t *testing.T) {
 			}
 			root := t.TempDir()
 			conversation := writeAntigravityCLIConversationByID(t, root, id, "hello")
-			writeAntigravitySummaryRow(t, root, id, "Saved title")
+			dbtest.SetAntigravityTitleFor(t, root, id, "Saved title")
 			archive := dbtest.OpenTestDB(t)
 			engine := newNativeTitleEngine(t, archive, parser.AgentAntigravityCLI, root)
 			require.NoError(t, engine.SyncPathsContext(t.Context(), []string{conversation}))
 			require.Equal(t, new("Saved title"), nativeStoredTitle(t, archive, "antigravity-cli:"+id))
 
-			writeAntigravitySummaryRow(t, root, id, "")
+			dbtest.SetAntigravityTitleFor(t, root, id, "")
 			annDir := filepath.Join(root, "annotations")
 			if mode == "not a directory" {
 				require.NoError(t, os.WriteFile(annDir, []byte("not a directory"), 0o600))
@@ -560,7 +546,7 @@ func TestAntigravityInjectedTitleStatesBackfillExistingAnnotations(t *testing.T)
 	const id = "11111111-1111-1111-1111-111111111111"
 	root := t.TempDir()
 	conversation := writeAntigravityCLIConversationByID(t, root, id, "hello")
-	store := writeAntigravitySummaryRow(t, root, id, "")
+	store := dbtest.SetAntigravityTitleFor(t, root, id, "")
 	archive := dbtest.OpenTestDB(t)
 	first := newNativeTitleEngine(t, archive, parser.AgentAntigravityCLI, root)
 	require.NoError(t, first.SyncPathsContext(t.Context(), []string{conversation}))

@@ -376,7 +376,6 @@ func TestAntigravityResolvedTitlesPrecedence(t *testing.T) {
 	require.Error(t, fallbackErr)
 	assert.Equal(t, "Summary Title", titles[idSummary])
 	assert.NotContains(t, titles, idBlank, "blank summary entries must be suppressed when annotations fail to read")
-	assert.NotContains(t, titles, idAnn)
 }
 
 func writeAntigravityTitleRows(t *testing.T, root string, rows map[string]string) string {

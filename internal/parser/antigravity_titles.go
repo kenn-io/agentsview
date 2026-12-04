@@ -84,7 +84,15 @@ func AntigravityResolvedTitles(
 	if err := ctx.Err(); err != nil {
 		return nil, state, nil, err
 	}
-	titles = mergeFallbackTitles(titles, scan.titles)
+	if titles == nil && len(scan.titles) > 0 {
+		titles = make(map[string]string, len(scan.titles))
+	}
+	// Annotation titles are never blank; they fill only blank or missing summaries.
+	for id, title := range scan.titles {
+		if titles[id] == "" {
+			titles[id] = title
+		}
+	}
 	if scan.dirErr != nil {
 		maps.DeleteFunc(titles, func(_, title string) bool { return title == "" })
 		return titles, state, scan.dirErr, nil
@@ -128,21 +136,6 @@ func AntigravityResolvedTitlesFor(
 		titles[id] = title
 	}
 	return titles, fallbackErr, nil
-}
-
-func mergeFallbackTitles(dst, fallback map[string]string) map[string]string {
-	if len(fallback) == 0 {
-		return dst
-	}
-	if dst == nil {
-		dst = make(map[string]string, len(fallback))
-	}
-	for id, title := range fallback {
-		if title != "" && dst[id] == "" {
-			dst[id] = title
-		}
-	}
-	return dst
 }
 
 // AntigravitySessionRoot returns the Antigravity root that owns a stored
