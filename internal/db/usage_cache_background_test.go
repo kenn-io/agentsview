@@ -376,6 +376,12 @@ func TestUsageCacheBackfillHoldStopsActivePass(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		require.FailNow(t, "hold did not cancel the active pass")
 	}
+	select {
+	case release := <-held:
+		release()
+		require.FailNow(t, "hold returned before the active pass stopped")
+	case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: blocked extraction must keep the hold waiting
+	}
 	unblockPass()
 	var release func()
 	select {
