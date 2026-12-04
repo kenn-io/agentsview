@@ -3891,7 +3891,7 @@ func startRemoteHostSync(
 }
 
 type remoteSyncExclusiveRunner interface {
-	RunExclusive(func() error) error
+	RunExclusiveCtx(context.Context, func() error) error
 }
 
 type remoteSyncRunner func(
@@ -3919,7 +3919,7 @@ func remoteHostSyncFunc(
 		}
 		runExclusive := func() (remotesync.SyncStats, error) {
 			var stats remotesync.SyncStats
-			err := runner.RunExclusive(func() error {
+			err := runner.RunExclusiveCtx(ctx, func() error {
 				var err error
 				stats, err = runRemote(
 					ctx, cfg, database, rh, false,
@@ -3928,8 +3928,24 @@ func remoteHostSyncFunc(
 			})
 			return stats, err
 		}
-		stats, err := httpRemoteCleanupRegistry.Run(runExclusive)
-		return stats.SessionsSynced, err
+		stats, err := httpRemoteCleanupRegistry.RunCtx(ctx, runExclusive)
+		if stats.ChangedArchive() {
+			return 1, err
+		}
+		return 0, err
+	}
+}
+
+// boundedRemoteRun starts the host budget only after admission to the shared locks.
+func boundedRemoteRun(run remoteSyncRunner) remoteSyncRunner {
+	return func(ctx context.Context, cfg config.Config, database *db.DB, host config.RemoteHost, full bool) (remotesync.SyncStats, error) {
+		attempt, release := startRemoteAttempt(ctx, host)
+		defer release()
+		stats, err := run(attempt, cfg, database, host, full)
+		if ctx.Err() == nil && errors.Is(context.Cause(attempt), context.DeadlineExceeded) {
+			return stats, &remotesync.AttemptDeadlineError{Err: errors.Join(err, context.DeadlineExceeded)}
+		}
+		return stats, err
 	}
 }
 

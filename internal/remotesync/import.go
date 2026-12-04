@@ -53,6 +53,7 @@ func (im Importer) ImportExtracted(
 		engineStats = engine.SyncAll(ctx, hostProgress(im.Host, im.Progress))
 	}
 	stats.SessionsSynced = engineStats.Synced + engineStats.TitlesUpdated
+	stats.ArchiveChanged = engineStats.ChangedArchive()
 	stats.SessionsTotal = engineStats.TotalSessions
 	stats.Skipped = engineStats.Skipped
 	stats.Failed = engineStats.Failed

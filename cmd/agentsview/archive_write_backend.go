@@ -735,6 +735,17 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 	interval time.Duration,
 ) error {
 	debounce, interval = watchTimings(debounce, interval)
+	var hosts []config.RemoteHost
+	if backend.Name() == "pg" {
+		if err := b.appCfg.ValidateAutomaticRemoteHosts(); err != nil {
+			return err
+		}
+		for _, host := range b.appCfg.RemoteHosts {
+			if host.Interval > 0 {
+				hosts = append(hosts, host)
+			}
+		}
+	}
 	var embedder *replicaEmbedder
 	var emitter syncpkg.Emitter
 	if cfg.Embed {
@@ -812,7 +823,7 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 		}
 		return err
 	}
-	return archivePushWatch{
+	watch := archivePushWatch{
 		hooks:    b.watchHooks,
 		appCfg:   b.appCfg,
 		engine:   engine,
@@ -823,7 +834,41 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 		full:     cfg.Full,
 		push:     ignoreWatchBatch(push),
 		wake:     cfg.LifecycleWake,
-	}.run(ctx)
+	}
+	if len(hosts) > 0 {
+		watch.startupSync = pgWatchStartupSync(b.appCfg, b.database, hosts)
+		watch.startRemotes = func(ctx context.Context, loop *pushLoop) {
+			emitter := notifyTeeEmitter{notify: loop.NotifyDirty}
+			if embedder != nil {
+				emitter.primary = embedder
+			}
+			var workers stdsync.WaitGroup
+			for _, host := range hosts {
+				workers.Go(func() {
+					attempt := scheduledRemoteAttempt(ctx, b.appCfg, b.database, engine, host)
+					runRemoteHostSyncLoop(ctx, host.Host, host.Interval, notifyPartialRemote(attempt, emitter), emitter, nil, nil)
+				})
+			}
+			workers.Wait()
+		}
+	}
+	return watch.run(ctx)
+}
+
+// scheduledRemoteAttempt is one watcher pull of host: the shared locks first,
+// then the host's time budget, so waiting for the locks is never charged.
+func scheduledRemoteAttempt(ctx context.Context, cfg config.Config, database *db.DB, engine *syncpkg.Engine, host config.RemoteHost) func() (int, error) {
+	return remoteHostSyncFunc(ctx, cfg, database, engine, host, boundedRemoteRun(runRemoteHostSync))
+}
+
+func notifyPartialRemote(attempt func() (int, error), emitter syncpkg.Emitter) func() (int, error) {
+	return func() (int, error) {
+		n, err := attempt()
+		if n > 0 && err != nil {
+			emitter.Emit("sessions")
+		}
+		return n, err
+	}
 }
 
 // startWatchEngine prepares a watch that owns the archive and returns the sync

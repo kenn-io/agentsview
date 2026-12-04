@@ -2765,6 +2765,8 @@ host = "devbox1"
 transport = " ssh "
 destination = "  user@a.example.test  "
 interval = "5m"
+sync_timeout = "2m"
+full_sync_timeout = "30m"
 
 [[remote_hosts]]
 host = "laptop2"
@@ -2775,10 +2777,12 @@ transport = "ssh"
 
 	require.Len(t, cfg.RemoteHosts, 2)
 	assert.Equal(t, RemoteHost{
-		Host:        "devbox1",
-		Transport:   RemoteTransportSSH,
-		Destination: "user@a.example.test",
-		Interval:    5 * time.Minute,
+		Host:            "devbox1",
+		Transport:       RemoteTransportSSH,
+		Destination:     "user@a.example.test",
+		Interval:        5 * time.Minute,
+		SyncTimeout:     2 * time.Minute,
+		FullSyncTimeout: 30 * time.Minute,
 	}, cfg.RemoteHosts[0])
 	assert.Equal(t, "user@a.example.test", cfg.RemoteHosts[0].SSHDestination())
 	assert.Equal(t, "laptop2", cfg.RemoteHosts[1].SSHDestination())
@@ -2802,43 +2806,53 @@ transport = "http"
 func TestValidateRemoteHosts(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name    string
-		hosts   []RemoteHost
-		wantErr []string // substrings expected in error; empty => no error
+		name      string
+		hosts     []RemoteHost
+		wantErr   []string // substrings expected in error; empty => no error
+		automatic bool     // validate with ValidateAutomaticRemoteHosts
 	}{
-		{"omitted transport uses http", []RemoteHost{{Host: "a", URL: "https://a.example.test", Token: "token"}}, nil},
-		{"omitted transport requires credentials", []RemoteHost{{Host: "a"}}, []string{"url is required", "token is required"}},
-		{"empty host", []RemoteHost{{Host: ""}}, []string{"host is required"}},
-		{"aggregates entries", []RemoteHost{{Host: ""}, {Host: "b", Interval: -1}}, []string{"entry 1: host is required", "entry 2 (\"b\"): invalid interval"}},
-		{"duplicate host", []RemoteHost{{Host: "a"}, {Host: "a"}}, []string{"duplicate host"}},
-		{"none configured", nil, nil},
-		{"negative interval", []RemoteHost{{Host: "a", Interval: -1}}, []string{"invalid interval"}},
-		{"zero interval ok", []RemoteHost{{Host: "a", URL: "https://a.example.test", Token: "token", Interval: 0}}, nil},
-		{"http valid", []RemoteHost{{Host: "a", Transport: RemoteTransportHTTP, URL: "https://a.example.test", Token: "token"}}, nil},
-		{"http requires url", []RemoteHost{{Host: "a", Transport: RemoteTransportHTTP}}, []string{"url is required"}},
-		{"http requires token", []RemoteHost{{Host: "a", Transport: RemoteTransportHTTP, URL: "https://a.example.test"}}, []string{"token is required"}},
-		{"http rejects bad scheme", []RemoteHost{{Host: "a", Transport: RemoteTransportHTTP, URL: "ftp://a.example.test"}}, []string{"url must use http or https"}},
-		{"http rejects empty hostname with port", []RemoteHost{{Host: "a", Transport: RemoteTransportHTTP, URL: "http://:8080"}}, []string{"url must include a host"}},
-		{"http rejects query", []RemoteHost{{Host: "a", Transport: RemoteTransportHTTP, URL: "https://a.example.test?token=x"}}, []string{"url must not include query"}},
-		{"http rejects empty query delimiter", []RemoteHost{{Host: "a", Transport: RemoteTransportHTTP, URL: "https://a.example.test?", Token: "token"}}, []string{"url must not include query"}},
-		{"http rejects fragment", []RemoteHost{{Host: "a", Transport: RemoteTransportHTTP, URL: "https://a.example.test/#remote"}}, []string{"url must not include fragment"}},
-		{"http rejects empty fragment delimiter", []RemoteHost{{Host: "a", Transport: RemoteTransportHTTP, URL: "https://a.example.test#", Token: "token"}}, []string{"url must not include fragment"}},
-		{"http rejects userinfo", []RemoteHost{{Host: "a", Transport: RemoteTransportHTTP, URL: "https://alice@a.example.test"}}, []string{"url must not include userinfo"}},
-		{"ssh valid", []RemoteHost{{Host: "a", Transport: RemoteTransportSSH}}, nil},
-		{"ssh with destination", []RemoteHost{{Host: "a", Transport: RemoteTransportSSH, Destination: "user@a.example.test"}}, nil},
-		{"ssh rejects url", []RemoteHost{{Host: "a", Transport: RemoteTransportSSH, URL: "https://a.example.test"}}, []string{"url is only valid for http"}},
-		{"ssh rejects token", []RemoteHost{{Host: "a", Transport: RemoteTransportSSH, Token: "token"}}, []string{"token is only valid for http"}},
-		{"ssh rejects option-shaped destination", []RemoteHost{{Host: "a", Transport: RemoteTransportSSH, Destination: "-oProxyCommand=x"}}, []string{"destination must not start with -"}},
-		{"ssh rejects option-shaped host without destination", []RemoteHost{{Host: "-a", Transport: RemoteTransportSSH}}, []string{"destination must not start with -"}},
-		{"http rejects destination", []RemoteHost{{Host: "a", Transport: RemoteTransportHTTP, URL: "https://a.example.test", Token: "token", Destination: "a"}}, []string{"destination is only valid for ssh"}},
-		{"omitted transport rejects destination", []RemoteHost{{Host: "a", URL: "https://a.example.test", Token: "token", Destination: "a"}}, []string{"destination is only valid for ssh"}},
-		{"duplicate host across transports", []RemoteHost{{Host: "a", URL: "https://a.example.test", Token: "token"}, {Host: "a", Transport: RemoteTransportSSH}}, []string{"duplicate host"}},
-		{"unknown transport", []RemoteHost{{Host: "a", Transport: RemoteTransport("sftp")}}, []string{"invalid transport \"sftp\"", "use http or ssh"}},
+		{"omitted transport uses http", []RemoteHost{{Host: "a", URL: "https://a.example.test", Token: "token"}}, nil, false},
+		{"omitted transport requires credentials", []RemoteHost{{Host: "a"}}, []string{"url is required", "token is required"}, false},
+		{"empty host", []RemoteHost{{Host: ""}}, []string{"host is required"}, false},
+		{"aggregates entries", []RemoteHost{{Host: ""}, {Host: "b", Interval: -1}}, []string{"entry 1: host is required", "entry 2 (\"b\"): invalid interval"}, false},
+		{"duplicate host", []RemoteHost{{Host: "a"}, {Host: "a"}}, []string{"duplicate host"}, false},
+		{"none configured", nil, nil, false},
+		{"negative interval", []RemoteHost{{Host: "a", Interval: -1}}, []string{"invalid interval"}, false},
+		{"zero interval ok", []RemoteHost{{Host: "a", URL: "https://a.example.test", Token: "token", Interval: 0}}, nil, false},
+		{"http valid", []RemoteHost{{Host: "a", Transport: RemoteTransportHTTP, URL: "https://a.example.test", Token: "token"}}, nil, false},
+		{"http requires url", []RemoteHost{{Host: "a", Transport: RemoteTransportHTTP}}, []string{"url is required"}, false},
+		{"http requires token", []RemoteHost{{Host: "a", Transport: RemoteTransportHTTP, URL: "https://a.example.test"}}, []string{"token is required"}, false},
+		{"http rejects bad scheme", []RemoteHost{{Host: "a", Transport: RemoteTransportHTTP, URL: "ftp://a.example.test"}}, []string{"url must use http or https"}, false},
+		{"http rejects empty hostname with port", []RemoteHost{{Host: "a", Transport: RemoteTransportHTTP, URL: "http://:8080"}}, []string{"url must include a host"}, false},
+		{"http rejects query", []RemoteHost{{Host: "a", Transport: RemoteTransportHTTP, URL: "https://a.example.test?token=x"}}, []string{"url must not include query"}, false},
+		{"http rejects empty query delimiter", []RemoteHost{{Host: "a", Transport: RemoteTransportHTTP, URL: "https://a.example.test?", Token: "token"}}, []string{"url must not include query"}, false},
+		{"http rejects fragment", []RemoteHost{{Host: "a", Transport: RemoteTransportHTTP, URL: "https://a.example.test/#remote"}}, []string{"url must not include fragment"}, false},
+		{"http rejects empty fragment delimiter", []RemoteHost{{Host: "a", Transport: RemoteTransportHTTP, URL: "https://a.example.test#", Token: "token"}}, []string{"url must not include fragment"}, false},
+		{"http rejects userinfo", []RemoteHost{{Host: "a", Transport: RemoteTransportHTTP, URL: "https://alice@a.example.test"}}, []string{"url must not include userinfo"}, false},
+		{"ssh valid", []RemoteHost{{Host: "a", Transport: RemoteTransportSSH}}, nil, false},
+		{"ssh with destination", []RemoteHost{{Host: "a", Transport: RemoteTransportSSH, Destination: "user@a.example.test"}}, nil, false},
+		{"ssh rejects url", []RemoteHost{{Host: "a", Transport: RemoteTransportSSH, URL: "https://a.example.test"}}, []string{"url is only valid for http"}, false},
+		{"ssh rejects token", []RemoteHost{{Host: "a", Transport: RemoteTransportSSH, Token: "token"}}, []string{"token is only valid for http"}, false},
+		{"ssh rejects option-shaped destination", []RemoteHost{{Host: "a", Transport: RemoteTransportSSH, Destination: "-oProxyCommand=x"}}, []string{"destination must not start with -"}, false},
+		{"ssh rejects option-shaped host without destination", []RemoteHost{{Host: "-a", Transport: RemoteTransportSSH}}, []string{"destination must not start with -"}, false},
+		{"http rejects destination", []RemoteHost{{Host: "a", Transport: RemoteTransportHTTP, URL: "https://a.example.test", Token: "token", Destination: "a"}}, []string{"destination is only valid for ssh"}, false},
+		{"omitted transport rejects destination", []RemoteHost{{Host: "a", URL: "https://a.example.test", Token: "token", Destination: "a"}}, []string{"destination is only valid for ssh"}, false},
+		{"duplicate host across transports", []RemoteHost{{Host: "a", URL: "https://a.example.test", Token: "token"}, {Host: "a", Transport: RemoteTransportSSH}}, []string{"duplicate host"}, false},
+		{"unknown transport", []RemoteHost{{Host: "a", Transport: RemoteTransport("sftp")}}, []string{"invalid transport \"sftp\"", "use http or ssh"}, false},
+		{"negative sync timeout", []RemoteHost{{Host: "a", Transport: RemoteTransportSSH, SyncTimeout: -1}}, []string{"timeouts must not be negative"}, false},
+		{"automatic skips manual transport", []RemoteHost{{Host: "manual"}, {Host: "a", Transport: RemoteTransportSSH, Interval: time.Minute}}, nil, true},
+		{"automatic rejects negative full sync timeout", []RemoteHost{{Host: "manual", FullSyncTimeout: -1}}, []string{"timeouts must not be negative"}, true},
+		{"automatic rejects duplicate of manual host", []RemoteHost{{Host: "a"}, {Host: "a", Transport: RemoteTransportSSH, Interval: time.Minute}}, []string{"duplicate host"}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			err := Config{RemoteHosts: tt.hosts}.ValidateRemoteHosts()
+			cfg := Config{RemoteHosts: tt.hosts}
+			validate := cfg.ValidateRemoteHosts
+			if tt.automatic {
+				validate = cfg.ValidateAutomaticRemoteHosts
+			}
+			err := validate()
 			if len(tt.wantErr) == 0 {
 				require.NoError(t, err)
 				return

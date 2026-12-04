@@ -157,7 +157,8 @@ stop them.
 Run `agentsview source sync` on the collector to sync local sessions and every
 configured host. To have a running collector daemon sync a host periodically,
 set `interval` on its `[[remote_hosts]]` entry; omit `interval` or set it to
-`0s` for manual sync only. See
+`0s` for manual sync only. A PostgreSQL push watcher that owns the archive also
+collects scheduled hosts at startup and on their intervals. See
 [`agentsview source sync`](/docs/commands/#agentsview-sync) for single-host
 selection and failure behavior.
 
@@ -278,6 +279,8 @@ AgentsView reports that as a failure instead of skipping the host.
 
 - Remotes must run Linux or macOS on amd64 or arm64. Windows remotes are not
   supported.
+- The remote account needs `sh`, `tar`, `gzip`, `mktemp`, `find`, and `uname`
+  on its `PATH`.
 - Release Linux binaries link against glibc. On a remote with an older glibc,
   the check after install fails and the error shows its output.
 - Discovery sees the environment of a non-interactive SSH session. Variables set
