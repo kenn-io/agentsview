@@ -671,7 +671,7 @@ func TestStartupWorkerQueuesMissingParentAfterRestart(t *testing.T) {
 	engine := sync.NewEngine(t.Context(), database, engineCfg)
 	t.Cleanup(engine.Close)
 	completeWorkerStartupReconciliation(t.Context(), reconcileRootPaths(cfg), statsFromWorkerResult(result),
-		engine.RetainSubagentLinkRetry, engine.ReconcileStartupWatchRoots,
+		engine.RetainSubagentLinkRetry, engine,
 		func(batch sync.WatchBatch) { retries = append(retries, batch) }, engine.RecordStartupReconciled)
 	assert.True(t, engine.StartupReconciled())
 	require.NotEmpty(t, retries)

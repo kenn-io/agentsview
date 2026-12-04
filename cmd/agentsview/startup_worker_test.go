@@ -78,6 +78,12 @@ func TestStartupWorkerPathOpensWatcherDispatch(t *testing.T) {
 	}
 }
 
+type startupReconcilerFunc func(context.Context, []string, bool) error
+
+func (f startupReconcilerFunc) ReconcileStartupWatchRoots(ctx context.Context, roots []string, full bool) error {
+	return f(ctx, roots, full)
+}
+
 func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -104,10 +110,10 @@ func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 			var recordedErr error
 			completeWorkerStartupReconciliation(
 				t.Context(), tc.roots, syncpkg.SyncStats{}, func(bool) {},
-				func(context.Context, []string, bool) error {
+				startupReconcilerFunc(func(context.Context, []string, bool) error {
 					reconcileCalls++
 					return tc.err
-				},
+				}),
 				func(syncpkg.WatchBatch) { queued = true },
 				func(_ syncpkg.SyncStats, errorValue error) { recordedErr = errorValue },
 			)
@@ -512,7 +518,7 @@ func TestStartupWorkerLostResultRetriesParentLinks(t *testing.T) {
 	require.NotNil(t, child)
 	require.Nil(t, child.ParentSessionID)
 	completeWorkerStartupReconciliation(t.Context(), reconcileRootPaths(cfg), statsFromWorkerResult(carried),
-		engine.RetainSubagentLinkRetry, engine.ReconcileWatchRoots, func(syncpkg.WatchBatch) { assert.Fail(t, "unchanged gap should succeed") },
+		engine.RetainSubagentLinkRetry, engine, func(syncpkg.WatchBatch) { assert.Fail(t, "unchanged gap should succeed") },
 		engine.RecordStartupReconciled)
 	child, err = database.GetSession(t.Context(), "startup-child")
 	require.NoError(t, err)
