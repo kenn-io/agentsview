@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestRemoteImportUsesWriteTurns(t *testing.T) {
@@ -21,7 +25,12 @@ func TestRemoteImportUsesWriteTurns(t *testing.T) {
 		remote.writeSession(t, fmt.Sprintf("%03d.jsonl", i), when, "first message")
 	}
 	database, host := newMirrorSync(t, remote, t.TempDir())
-	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{Machine: "local"})
+	localRoot := t.TempDir()
+	localProject := filepath.Join(localRoot, "project")
+	require.NoError(t, os.MkdirAll(localProject, 0o755))
+	localSession := testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2024-01-01T00:00:00Z", "local message", "local-session").String()
+	require.NoError(t, os.WriteFile(filepath.Join(localProject, "local-session.jsonl"), []byte(localSession), 0o600))
+	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {localRoot}}})
 	t.Cleanup(engine.Close)
 	entered, releaseFetch := make(chan struct{}, 1), make(chan struct{})
 	remote.onArchive = func(ArchiveRequest) {
@@ -56,15 +65,35 @@ func TestRemoteImportUsesWriteTurns(t *testing.T) {
 		close(releaseFetch)
 		require.FailNow(t, "remote fetch did not start")
 	}
-	err := engine.TryRunExclusive(func() error { return nil })
+	localDone := make(chan syncpkg.SyncStats, 1)
+	go func() { localDone <- engine.SyncAll(t.Context(), nil) }()
+	var localStats syncpkg.SyncStats
+	select {
+	case localStats = <-localDone:
+	case <-time.After(10 * time.Second):
+		close(releaseFetch)
+		select {
+		case <-localDone:
+		case <-time.After(10 * time.Second):
+		}
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+		}
+		require.FailNow(t, "local sync waited for remote fetch")
+	}
 	close(releaseFetch)
-	require.NoError(t, err)
 	var result outcome
 	select {
 	case result = <-done:
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "remote import did not finish")
 	}
+	require.True(t, localStats.ProcessingComplete())
+	require.Equal(t, 1, localStats.Synced)
+	local, err := database.GetSession(t.Context(), "local-session")
+	require.NoError(t, err)
+	require.NotNil(t, local)
 	require.NoError(t, result.err)
 	require.Equal(t, JournalRetired, result.stats.JournalOutcome)
 	require.Zero(t, result.stats.Failed)
