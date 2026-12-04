@@ -240,15 +240,42 @@ func runWorkerSyncPassExclusive(
 	return stats, ran, err
 }
 
-func workerUpgradeSyncPassLocked(ctx, recoveryCtx context.Context, cfg config.Config, engine *sync.Engine, database *db.DB, lock *writeOwnerLock, mode string, onLine func(workerLine)) (workerResult, error) {
+// holdUsageBackfillForScopedUpgrade pauses the usage cache backfill while a
+// scoped upgrade is pending and returns the function that releases the hold.
+func holdUsageBackfillForScopedUpgrade(ctx context.Context, database *db.DB) (func(), error) {
 	pending, err := database.ScopedUpgradePending(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !pending {
+		return func() {}, nil
+	}
+	return database.HoldUsageCacheBackfill(), nil
+}
+
+// syncInProcessHoldingUsageBackfill runs the in-process foreground sync and
+// keeps the usage cache backfill paused until it finishes when a scoped
+// upgrade is pending.
+func syncInProcessHoldingUsageBackfill(
+	ctx context.Context, engine *sync.Engine, database *db.DB,
+	progress func(sync.Progress),
+) (sync.SyncStats, error) {
+	release, err := holdUsageBackfillForScopedUpgrade(ctx, database)
+	if err != nil {
+		return sync.SyncStats{}, err
+	}
+	defer release()
+	return engine.SyncThenRun(
+		ctx, false, progress, func(bool) error { return nil },
+	)
+}
+
+func workerUpgradeSyncPassLocked(ctx, recoveryCtx context.Context, cfg config.Config, engine *sync.Engine, database *db.DB, lock *writeOwnerLock, mode string, onLine func(workerLine)) (workerResult, error) {
+	release, err := holdUsageBackfillForScopedUpgrade(ctx, database)
 	if err != nil {
 		return workerResult{}, fmt.Errorf("%w: %w", errWorkerHandoff, err)
 	}
-	if pending {
-		release := database.HoldUsageCacheBackfill()
-		defer release()
-	}
+	defer release()
 	return workerWritePassLocked(ctx, recoveryCtx, cfg, engine, database, lock, mode, onLine)
 }
 

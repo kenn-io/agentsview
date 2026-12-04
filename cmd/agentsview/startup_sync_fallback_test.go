@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -115,6 +116,51 @@ func TestForegroundSyncRunnerReconcilesStartup(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		require.FailNow(t, "foreground runner did not open watcher dispatch")
 	}
+}
+
+func TestForegroundSyncRunnerHoldsUsageBackfillDuringScopedFallback(t *testing.T) {
+	cfg := testConfigWithClaudeFixture(t)
+	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(),
+			"INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+		return err
+	}))
+
+	var reconciled bool
+	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{
+		AgentDirs:               cfg.AgentDirs,
+		Machine:                 "local",
+		DeferStartupMaintenance: true,
+		OnStartupReconciled: func(syncpkg.SyncStats, error) {
+			reconciled = true
+		},
+	})
+	t.Cleanup(engine.Close)
+	var backfillStarted, backfillStartedBeforeReconciliation bool
+	database.SetUsageCacheBackfillStarted(func() {
+		backfillStarted = true
+		if !reconciled {
+			backfillStartedBeforeReconciliation = true
+		}
+	})
+	runner := newForegroundSyncRunner(t.Context(), cfg, engine, database, nil)
+	requested := false
+	progress := func(syncpkg.Progress) {
+		if requested {
+			return
+		}
+		requested = true
+		require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
+	}
+	_, err := runner(t.Context(), progress)
+	require.NoError(t, err)
+	assert.True(t, requested, "sync progress should request the deferred backfill")
+	assert.True(t, reconciled, "foreground runner should finish startup reconciliation")
+	assert.False(t, backfillStartedBeforeReconciliation,
+		"usage cache backfill must wait for the scoped reread to finish")
+	assert.True(t, backfillStarted)
+	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 }
 
 func TestFirstImportProbe(t *testing.T) {

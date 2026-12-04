@@ -301,7 +301,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	}
 	workerAfterListen := !startupRebuild && !skipInitialSync && !cfg.NoSync && !archiveOnly
 	var releaseUsageBackfill func()
-	if startupRebuild || scopedStartupPending {
+	if scopedStartupPending {
 		releaseUsageBackfill = database.HoldUsageCacheBackfill()
 		defer releaseUsageBackfill()
 	}
@@ -1475,9 +1475,7 @@ func newForegroundSyncRunner(
 					"(falling back in-process)", err,
 			)
 		}
-		return engine.SyncThenRun(
-			ctx, false, progress, func(bool) error { return nil },
-		)
+		return syncInProcessHoldingUsageBackfill(ctx, engine, database, progress)
 	}
 }
 
