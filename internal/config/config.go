@@ -465,7 +465,7 @@ func rejectUnknownVectorKeys(meta toml.MetaData) error {
 
 // VectorEmbedConfig configures when the daemon runs embedding work.
 type VectorEmbedConfig struct {
-	// RunAfterSync enables debounced embedding of sync deltas.
+	// RunAfterSync enables scheduled embedding builds after session syncs.
 	// Defaults to true when unset; read it via RunAfterSyncEnabled.
 	RunAfterSync *bool `toml:"run_after_sync" json:"run_after_sync,omitempty"`
 	// Recall explicitly permits automatic Recall embedding. It defaults to
