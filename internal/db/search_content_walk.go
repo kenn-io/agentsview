@@ -23,7 +23,7 @@ const substringWalkFirstBatch = 16384
 // order therefore yields the rows in the same order as one statement over the
 // whole scope. Search may still read tool bodies to check indexed candidates,
 // and common searches can have many candidates. Stopping after the batch that
-// fills the page skips older sessions even when the sort carries only row keys.
+// fills the page skips older sessions even when the sort carries slim rows.
 func walkContentSessions(
 	ctx context.Context, q messageRowsQuerier, f ContentSearchFilter,
 	visit func(scope string, args []any) (bool, error),

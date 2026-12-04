@@ -630,8 +630,8 @@ func substringUnion(
 // the (Limit+1)-th row as the cursor sentinel. Its FTS caller supplies the
 // full message body so makeSnippet can redact whole secrets before windowing.
 // A text column passes FTS per-term hits to makeSnippet. The last column is
-// the matched word count. The
-// returned page then gets its derived unit ranges and lineage assigned by the
+// the matched word count. The returned page gets its derived unit ranges and
+// lineage assigned by the
 // shared deriveLexicalUnits pass (post-truncation, O(page)).
 func (db *DB) scanContentMatches(
 	ctx context.Context, query string, args []any, limit, cursor int,
