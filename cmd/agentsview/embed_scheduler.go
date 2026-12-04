@@ -198,7 +198,7 @@ func (s *embedScheduler) run(
 	}
 	var pendingRelease func()
 	var buildErrorRetries int
-	var armed, batteryWaiting bool
+	var armed bool
 	var waitC <-chan struct{}
 	arm := func(delay time.Duration) {
 		armed = true
@@ -216,6 +216,9 @@ func (s *embedScheduler) run(
 		}
 	}
 	followUp := func() {
+		stopTimer(debounceTimer)
+		armed = false
+		waitC = nil
 		s.dirtyMu.Lock()
 		defer s.dirtyMu.Unlock()
 		s.duringBuild = false
@@ -264,28 +267,22 @@ func (s *embedScheduler) run(
 			s.duringBuild = false
 			s.dirtyMu.Unlock()
 			if duringBuild && waitC == nil {
-				stopTimer(debounceTimer)
-				armed = false
-				batteryWaiting = false
 				retryCollision()
-			} else if batteryWaiting || (!armed && waitC == nil) {
+			} else if !armed && waitC == nil {
 				arm(s.debounce)
-				batteryWaiting = false
 			}
 		case <-waitC:
 			waitC = nil
 			arm(0)
 		case <-debounceTimer.C:
 			armed = false
-			batteryWaiting = false
 			if s.onBattery != nil && s.onBattery() {
 				if pendingRelease != nil {
 					s.setBatteryDeferred(true)
 					pendingRelease()
 					pendingRelease = nil
 				}
-				arm(batteryRecheckInterval)
-				batteryWaiting = true
+				resetTimer(debounceTimer, batteryRecheckInterval)
 				continue
 			}
 			if pendingRelease == nil {
@@ -329,9 +326,6 @@ func (s *embedScheduler) run(
 			}
 			pendingBackstop = false
 			buildErrorRetries = 0
-			stopTimer(debounceTimer)
-			armed = false
-			waitC = nil
 			followUp()
 		case <-backstopC:
 			if buildErrorRetries > 0 {
@@ -351,8 +345,8 @@ func (s *embedScheduler) run(
 					pendingRelease = nil
 				}
 				pendingBackstop = true
-				arm(batteryRecheckInterval)
-				batteryWaiting = true
+				armed = false
+				resetTimer(debounceTimer, batteryRecheckInterval)
 				continue
 			}
 			// With no error retry pending, a periodic reconciliation gets a
@@ -380,8 +374,6 @@ func (s *embedScheduler) run(
 				if err != nil {
 					arm(s.debounce)
 				} else {
-					stopTimer(debounceTimer)
-					armed = false
 					retryCollision()
 				}
 				continue
@@ -398,9 +390,6 @@ func (s *embedScheduler) run(
 				pendingRelease()
 				pendingRelease = nil
 			}
-			stopTimer(debounceTimer)
-			armed = false
-			waitC = nil
 			followUp()
 		}
 	}
