@@ -967,6 +967,10 @@ func TestDeferredConversationUsageKeySeparatorEdits(t *testing.T) {
 			require.NoError(t, err)
 			_, err = db.getWriter().ExecContext(ctx, `UPDATE conversation_messages SET usage_key=NULL,usage_revision=0 WHERE session_id='chat' AND message_id=?`, ids[0])
 			require.NoError(t, err)
+			msgs[0].Model, msgs[0].ProviderID = "a\x1fb", "c"
+			require.NoError(t, db.ReplaceSessionMessages(ctx, "chat", msgs[:1]))
+			_, err = db.getWriter().ExecContext(ctx, `UPDATE conversation_messages SET usage_key=NULL,usage_revision=0 WHERE session_id='chat' AND message_id=?`, ids[0])
+			require.NoError(t, err)
 			initial, err := db.ReadChangeStream(ctx, "", nil)
 			require.NoError(t, err)
 			_, _, before, _ := pendingUsageRevision(t, db, ids[0])
