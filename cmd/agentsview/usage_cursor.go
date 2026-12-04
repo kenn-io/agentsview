@@ -267,7 +267,7 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 							continue
 						}
 						key := db.CursorUsageEventDedupKey(row)
-						if row.ConversationID == "" && len(fetched[key]) == 1 && storedCounts[key] > 1 {
+						if row.ConversationID == "" && cursorAccountUnresolved(id, hour, storedCounts[key], fetched[key], ambiguous) {
 							continue
 						}
 						for conversation := range fetched[key] {
@@ -333,6 +333,14 @@ imported:
 		len(rows),
 	)
 	return withCLIHint(attributionErr, "rerun the same command to finish account attribution")
+}
+
+func cursorAccountUnresolved(id string, hour time.Time, storedCount int, fetched map[string]bool, ambiguous map[db.CursorAccountHour]bool) bool {
+	if storedCount > 1 {
+		ambiguous[db.CursorAccountHour{UserID: id, Start: hour, Preserve: true}] = true
+		return len(fetched) <= 1
+	}
+	return false
 }
 
 func cursorUsageMemberMatches(conversations map[string]bool, conversation, memberConversation string) bool {

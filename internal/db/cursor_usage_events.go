@@ -120,8 +120,9 @@ func (db *DB) CursorUsageConversations(ctx context.Context, key string) ([]strin
 }
 
 type CursorAccountHour struct {
-	UserID string
-	Start  time.Time
+	UserID   string
+	Start    time.Time
+	Preserve bool
 }
 
 const cursorAccountHoursQuery = `SELECT account_user_id, hour_start FROM cursor_account_polls WHERE hour_start >= ? AND hour_start < ?`
@@ -160,6 +161,16 @@ var (
 func (db *DB) RecordCursorAccountPoll(ctx context.Context, assignments map[string][]string, polledAt time.Time, hours []CursorAccountHour) error {
 	stamp := polledAt.UTC().Format("2006-01-02T15:04:05.000000Z")
 	return db.Update(ctx, func(tx *sql.Tx) error {
+		priorPolls := map[CursorAccountHour]string{}
+		for _, hour := range hours {
+			if hour.Preserve {
+				var prior string
+				if err := tx.QueryRowContext(ctx, `SELECT max(COALESCE((SELECT polled_at FROM cursor_account_polls WHERE account_user_id=? AND hour_start=?),''), COALESCE((SELECT max(account_polled_at) FROM cursor_usage_events WHERE agent='cursor' AND account_user_id=? AND occurred_at >= ? AND occurred_at < ? AND `+reportingCursorHour+` = ?),''))`, hour.UserID, hour.Start.Unix(), hour.UserID, hour.Start.Add(-time.Second).UTC().Format(time.RFC3339), hour.Start.Add(time.Hour+time.Second).UTC().Format(time.RFC3339), hour.Start.Unix()).Scan(&prior); err != nil {
+					return err
+				}
+				priorPolls[hour] = prior
+			}
+		}
 		for id, keys := range assignments {
 			encoded, err := json.Marshal(keys)
 			if err != nil {
@@ -170,6 +181,11 @@ func (db *DB) RecordCursorAccountPoll(ctx context.Context, assignments map[strin
 			}
 			if _, err := tx.ExecContext(ctx, cursorAccountAssignQuery, id, stamp, string(encoded), stamp); err != nil {
 				return fmt.Errorf("assigning Cursor usage account: %w", err)
+			}
+		}
+		for hour, prior := range priorPolls {
+			if _, err := tx.ExecContext(ctx, `UPDATE cursor_usage_events SET account_polled_at=? WHERE agent='cursor' AND account_user_id=? AND account_polled_at != '' AND account_polled_at >= ? AND account_polled_at < ? AND occurred_at >= ? AND occurred_at < ? AND `+reportingCursorHour+` = ?`, stamp, hour.UserID, prior, stamp, hour.Start.Add(-time.Second).UTC().Format(time.RFC3339), hour.Start.Add(time.Hour+time.Second).UTC().Format(time.RFC3339), hour.Start.Unix()); err != nil {
+				return fmt.Errorf("preserving unresolved Cursor account usage: %w", err)
 			}
 		}
 		for _, hour := range hours {
