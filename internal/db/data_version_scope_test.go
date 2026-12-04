@@ -85,7 +85,7 @@ func TestUsageKeyCompatibilityVersion(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	var version int
 	require.NoError(t, reopened.getWriter().QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version))
-	assert.Greater(t, version, legacyVersion, "older writers must reject escaped usage keys")
+	assert.Greater(t, version, legacyVersion, "usage key storage changes require a data version bump")
 	assert.False(t, reopened.NeedsResync())
 	assert.Equal(t, version, reopened.GetSessionDataVersion(t.Context(), "complete"))
 }

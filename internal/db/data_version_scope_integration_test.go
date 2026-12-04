@@ -443,7 +443,7 @@ func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
 		version, marker int
 	}{
 		{"full rebuild with marker", 133, 133},
-		{"unpromoted", 203, 0},
+		{"unpromoted", db.CurrentDataVersion() - 2, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			database := dbtest.OpenTestDB(t)
