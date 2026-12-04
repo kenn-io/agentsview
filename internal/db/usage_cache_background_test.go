@@ -363,13 +363,19 @@ func TestUsageCacheBackfillHoldStopsActivePass(t *testing.T) {
 	}
 	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
 	<-started
+	canceled := make(chan struct{})
+	var canceledOnce sync.Once
+	database.usageBackfillMu.Lock()
+	cancel := database.usageBackfillCancel
+	database.usageBackfillCancel = func() { cancel(); canceledOnce.Do(func() { close(canceled) }) }
+	database.usageBackfillMu.Unlock()
 	held := make(chan func(), 1)
 	go func() { held <- database.HoldUsageCacheBackfill() }()
-	require.Eventually(t, func() bool {
-		database.usageBackfillMu.Lock()
-		defer database.usageBackfillMu.Unlock()
-		return database.usageBackfillHolds > 0
-	}, 30*time.Second, 100*time.Millisecond)
+	select {
+	case <-canceled:
+	case <-time.After(30 * time.Second):
+		t.Fatal("hold did not cancel the active pass")
+	}
 	unblockPass()
 	var release func()
 	select {
@@ -377,6 +383,7 @@ func TestUsageCacheBackfillHoldStopsActivePass(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("hold did not join the active pass")
 	}
+	require.ErrorIs(t, database.WaitUsageCacheBackfill(t.Context()), context.Canceled)
 	resumed := make(chan struct{}, 1)
 	database.SetUsageCacheBackfillStarted(func() { resumed <- struct{}{} })
 	release()

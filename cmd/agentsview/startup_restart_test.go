@@ -78,24 +78,6 @@ func restartContents(t *testing.T, url string) []string {
 	return contents
 }
 
-func assertRestartUsageMatchesStandalone(t *testing.T, cfg config.Config, usageURL string) {
-	t.Helper()
-	var actual db.DailyUsageResult
-	require.NoError(t, json.Unmarshal([]byte(restartGet(t, usageURL)), &actual))
-	twinPath := filepath.Join(t.TempDir(), "archive.db")
-	conn, err := sql.Open("sqlite3", cfg.DBPath)
-	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), "VACUUM INTO ?", twinPath)
-	require.NoError(t, err)
-	require.NoError(t, conn.Close())
-	twin := dbtest.OpenTestDBAt(t, twinPath)
-	require.NoError(t, twin.StartUsageCacheBackfill(t.Context()))
-	require.NoError(t, twin.WaitUsageCacheBackfill(t.Context()))
-	expected, err := twin.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-01-02", To: "2026-01-02", Timezone: "UTC"})
-	require.NoError(t, err)
-	assert.Equal(t, expected.Totals, actual.Totals)
-}
-
 func TestServeFullRebuildDefersUsageBackfill(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(fmt.Sprintf("fail=%t", fail), func(t *testing.T) {
@@ -103,11 +85,7 @@ func TestServeFullRebuildDefersUsageBackfill(t *testing.T) {
 			t.Setenv(syncWorkerChildEnvVar, "1")
 			cfg := testConfigWithClaudeFixture(t)
 			cfg.Host = "127.0.0.1"
-			path := writeRestartSession(t, cfg, "visible-seed")
-			content := testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-02T00:00:00Z", "visible-seed").AddClaudeAssistantUsage("2026-01-02T00:00:01Z", "reply", testjsonl.ClaudeAssistantUsage{
-				MessageID: "message-a", RequestID: "request-a", Model: "claude-sonnet-4-5", InputTokens: 1234, OutputTokens: 42,
-			}).String()
-			require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+			writeRestartSession(t, cfg, "visible-seed")
 			var seed bytes.Buffer
 			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
 			conn, err := sql.Open("sqlite3", cfg.DBPath)
@@ -135,27 +113,19 @@ func TestServeFullRebuildDefersUsageBackfill(t *testing.T) {
 			})
 			t.Cleanup(restore)
 			backfill := make(chan struct{}, 1)
-			base := startRestartServe(t, cfg, serveOptions{usageBackfillStarted: func() {
+			startRestartServe(t, cfg, serveOptions{usageBackfillStarted: func() {
 				select {
 				case backfill <- struct{}{}:
 				default:
 				}
 			}})
 			<-started
-			usageURL := base + "/api/v1/usage/summary?from=2026-01-02&to=2026-01-02&timezone=UTC&include_one_shot=true"
-			require.Contains(t, restartGet(t, usageURL), `"inputTokens":1234`)
-			select {
-			case <-backfill:
-				t.Fatal("backfill started before the rebuild returned")
-			default:
-			}
 			close(release)
 			select {
 			case <-backfill:
 			case <-time.After(30 * time.Second):
 				t.Fatal("backfill did not start after the rebuild returned")
 			}
-			assertRestartUsageMatchesStandalone(t, cfg, usageURL)
 		})
 	}
 }

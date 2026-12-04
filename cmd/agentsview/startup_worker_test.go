@@ -85,6 +85,7 @@ func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 		err         error
 		wantOutcome string
 		wantQueued  bool
+		upgrade     bool
 	}{
 		{name: "no roots", wantOutcome: "completed"},
 		{
@@ -93,6 +94,7 @@ func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 			err:         errors.New("reconciliation failed"),
 			wantOutcome: "failed",
 			wantQueued:  true,
+			upgrade:     true,
 		},
 	}
 
@@ -101,6 +103,7 @@ func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 			logs := captureLogOutput(t)
 			reconcileCalls := 0
 			queued := false
+			var queuedBatch syncpkg.WatchBatch
 			var recordedErr error
 			completeWorkerStartupReconciliation(
 				t.Context(), tc.roots, syncpkg.SyncStats{}, func(bool) {},
@@ -108,8 +111,8 @@ func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 					reconcileCalls++
 					return tc.err
 				},
-				func(syncpkg.WatchBatch) { queued = true },
-				func(_ syncpkg.SyncStats, errorValue error) { recordedErr = errorValue }, false,
+				func(batch syncpkg.WatchBatch) { queued = true; queuedBatch = batch },
+				func(_ syncpkg.SyncStats, errorValue error) { recordedErr = errorValue }, tc.upgrade,
 			)
 
 			output := logs.String()
@@ -120,6 +123,9 @@ func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 			assert.Contains(t, output, "outcome="+tc.wantOutcome)
 			assert.Equal(t, len(tc.roots) > 0, reconcileCalls > 0)
 			assert.Equal(t, tc.wantQueued, queued)
+			if tc.upgrade {
+				assert.True(t, queuedBatch.UpgradeRetry)
+			}
 			assert.Equal(t, tc.err, recordedErr)
 		})
 	}
