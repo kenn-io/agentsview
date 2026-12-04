@@ -951,7 +951,7 @@ func TestReconcileVanishedSource(t *testing.T) {
 			}
 			if tc.cleanupFails {
 				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-					_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_baseline_cleanup BEFORE DELETE ON local_session_source_baselines BEGIN SELECT RAISE(FAIL, 'baseline cleanup failed'); END`)
+					_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_baseline_cleanup BEFORE DELETE ON local_session_source_baselines WHEN OLD.session_id = 'session' BEGIN SELECT RAISE(FAIL, 'baseline cleanup failed'); END`)
 					return err
 				}))
 			}
@@ -982,6 +982,8 @@ func TestReconcileVanishedSource(t *testing.T) {
 					assert.Positive(t, stats.Failed, "%+v", stats)
 				} else if tc.cleanupFails {
 					assert.False(t, stats.ProcessingComplete())
+					assert.Zero(t, stats.Failed)
+					assert.Positive(t, stats.providerFailures)
 				} else {
 					require.Zero(t, stats.Failed, "%+v", stats)
 					require.True(t, stats.ProcessingComplete())
@@ -1015,6 +1017,7 @@ type rebuildVanishingFactory struct {
 	parser.ProviderFactory
 	first, second string
 	unreadable    string
+	mutate        string
 	failFirstPass bool
 	passes        atomic.Int32
 	restore       []byte
@@ -1036,7 +1039,7 @@ func (p rebuildVanishingProvider) Discover(ctx context.Context) ([]parser.Source
 			return nil, err
 		}
 	}
-	for _, path := range []string{p.factory.second, p.factory.unreadable} {
+	for _, path := range []string{p.factory.second, p.factory.unreadable, p.factory.mutate} {
 		if pass != 2 || path == "" {
 			continue
 		}
@@ -1129,7 +1132,7 @@ func TestStartupRebuildRetry(t *testing.T) {
 			}
 		})
 	}
-	for _, name := range []string{"successful file count", "filtered sources", "second vanish", "vibe promotion", "failure during first pass", "returned source", "parser excluded"} {
+	for _, name := range []string{"successful file count", "filtered sources", "second vanish", "vibe promotion", "failure during first pass", "returned source", "parser excluded", "changed parser excluded"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
@@ -1138,7 +1141,7 @@ func TestStartupRebuildRetry(t *testing.T) {
 				firstID = "duplicate"
 			}
 			first := writeClaudeProjectSession(t, root, "project-a", firstID)
-			var second, unreadable, vibeDir string
+			var second, unreadable, vibeDir, probe string
 			factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
 			require.True(t, ok)
 			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"}
@@ -1171,13 +1174,16 @@ func TestStartupRebuildRetry(t *testing.T) {
 			initialStats := initial.SyncAll(t.Context(), nil)
 			require.True(t, initialStats.ProcessingComplete())
 			initial.Close()
-			if name == "parser excluded" {
-				probe := filepath.Join(root, "project-b", "usage-probe.jsonl")
+			if name == "parser excluded" || name == "changed parser excluded" {
+				probe = filepath.Join(root, "project-b", "usage-probe.jsonl")
 				require.NoError(t, os.MkdirAll(filepath.Dir(probe), 0o755))
 				usage := "<command-name>/usage</command-name>\n<command-message>usage</command-message>\n<command-args></command-args>"
 				require.NoError(t, os.WriteFile(probe, []byte(testjsonl.ClaudeUserJSON(usage, "2026-09-01T10:00:00Z", "/work/project")+"\n"), 0o600))
 			}
 			vanishing := &rebuildVanishingFactory{ProviderFactory: factory, first: first, second: second, unreadable: unreadable, failFirstPass: name == "failure during first pass"}
+			if name == "changed parser excluded" {
+				vanishing.mutate = probe
+			}
 			if name == "returned source" {
 				var err error
 				vanishing.restore, err = os.ReadFile(first)
@@ -1238,7 +1244,7 @@ func TestStartupRebuildRetry(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, session)
 				assert.Nil(t, session.SourceMissingAt)
-			case "parser excluded":
+			case "parser excluded", "changed parser excluded":
 				assert.True(t, stats.ArchiveRebuilt)
 				session, err := database.GetSessionFull(t.Context(), "vanished")
 				require.NoError(t, err)

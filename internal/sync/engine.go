@@ -6475,6 +6475,7 @@ func mergeReconciliationSyncStats(dst *SyncStats, src SyncStats) {
 	dst.preservedRetryFailures += src.preservedRetryFailures
 	dst.deferredPreservedIDs = append(dst.deferredPreservedIDs, src.deferredPreservedIDs...)
 	dst.parserExcludedIDs = append(dst.parserExcludedIDs, src.parserExcludedIDs...)
+	dst.vanishedSources = append(dst.vanishedSources, src.vanishedSources...)
 	dst.Tombstoned += src.Tombstoned
 	dst.sourceMissingArchiveMembers = append(
 		dst.sourceMissingArchiveMembers, src.sourceMissingArchiveMembers...,
@@ -7171,6 +7172,7 @@ func (e *Engine) syncAllLocked(
 	// double-count.
 	persisted := stats
 	persisted.rebuildSuccessfulSources = nil
+	persisted.rebuildExcludedSources = nil
 	e.anomalies.applyTo(&persisted)
 	e.mu.Lock()
 	e.lastSync = time.Now()
@@ -9403,6 +9405,12 @@ func (e *Engine) collectAndBatchWithOptions(
 				len(r.sourceMissingMembers) > 0 {
 				recordFileOK(r)
 				stats.parserExcludedFiles++
+				if e.archiveStore != nil {
+					if stats.rebuildExcludedSources == nil {
+						stats.rebuildExcludedSources = make(map[machineSessionSource]struct{})
+					}
+					stats.rebuildExcludedSources[machineSessionSource{Machine: r.machine, Source: db.SessionSourcePath{Agent: string(r.agent), FilePath: r.path}}] = struct{}{}
+				}
 			}
 			if !e.cacheClaudeRowlessFreshness(ctx, r) &&
 				r.cacheSkip && !r.noCacheSkip {

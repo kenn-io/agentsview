@@ -388,7 +388,13 @@ func (e *Engine) resyncBuildLocked(
 			stats.rebuildSuccessfulSources[source] = struct{}{}
 		}
 		stats.filesOK = len(stats.rebuildSuccessfulSources)
-		stats.parserExcludedFiles += first.parserExcludedFiles
+		for source := range first.rebuildExcludedSources {
+			if stats.rebuildExcludedSources == nil {
+				stats.rebuildExcludedSources = make(map[machineSessionSource]struct{})
+			}
+			stats.rebuildExcludedSources[source] = struct{}{}
+		}
+		stats.parserExcludedFiles = len(stats.rebuildExcludedSources)
 		stats.Synced += first.Synced
 		stats.Tombstoned += first.Tombstoned
 		stats.LinksUpdated += first.LinksUpdated
@@ -407,6 +413,7 @@ func (e *Engine) resyncBuildLocked(
 		stats.nonContainerDiscovered = max(stats.nonContainerDiscovered, first.nonContainerDiscovered)
 	}
 	stats.rebuildSuccessfulSources = nil
+	stats.rebuildExcludedSources = nil
 	e.db = origDB // restore immediately
 	e.archiveStore = nil
 	e.archiveRebuildIndex = nil
