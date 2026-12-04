@@ -750,9 +750,6 @@ func ensureUsageRollupsAcross(ctx context.Context, cache *usageCache, snapshot u
 }
 
 func (db *DB) advanceUsageCoverage(ctx context.Context, cache *usageCache) {
-	if !db.isUsageBackfillEnabled() {
-		return
-	}
 	locations, err := usageBackfillLocations(ctx, cache, (UsageFilter{}).Location())
 	if err != nil {
 		if ctx.Err() == nil && !errors.Is(err, errUsageCacheSourceChanged) {
