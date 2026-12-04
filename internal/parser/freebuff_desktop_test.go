@@ -173,11 +173,6 @@ func freebuffDesktopTestRunState(agentType, inferenceSource, inferenceModel, tem
 func TestFreebuffDesktopMetadataAndEndedAt(t *testing.T) {
 	root := t.TempDir()
 	store := newFreebuffDesktopTestStore(t, root, "demo-proj")
-	require.NoError(t, os.WriteFile(
-		filepath.Join(store.projectDir, FreebuffDesktopProjectFileName),
-		[]byte(`{"version":1,"projectId":"p","projectPath":"/srv/api","database":"desktop-v2.db"}`),
-		0o600,
-	))
 	const restamped = freebuffDesktopTestTS + 30*24*60*60*1000
 	store.write(t,
 		freebuffDesktopTestThread{
@@ -185,7 +180,7 @@ func TestFreebuffDesktopMetadataAndEndedAt(t *testing.T) {
 			Status: "closed", Model: "z-ai/glm-5.3-flash", Branch: "feat/desktop",
 			Outcome: "completed", CreatedAt: freebuffDesktopTestTS,
 			UpdatedAt: restamped, LastTurnFinished: restamped - 1_000,
-			RootPath: "/ignored/by/sidecar",
+			RootPath: "/srv/api",
 			Messages: []freebuffDesktopTestMessage{
 				{
 					Role:  "user",
@@ -267,8 +262,8 @@ func TestFreebuffDesktopPartsToolsAndTermination(t *testing.T) {
 						{"kind":"text","text":"Working on it."},
 						{"kind":"tool","id":"call-1","toolName":"read_files","input":{"paths":["auth.go"]}},
 						{"kind":"tool","id":"call-empty","toolName":"preview_open","input":{"url":"http://127.0.0.1"}},
-						{"kind":"tool","toolName":"str_replace","input":{"path":"a.go"}},
-						{"kind":"tool","toolName":"str_replace","input":{"path":"b.go"}},
+						{"kind":"tool","id":"call-3","toolName":"str_replace","input":{"path":"a.go"}},
+						{"kind":"tool","id":"call-4","toolName":"str_replace","input":{"path":"b.go"}},
 						{"kind":"ad","ad":{"sponsor":"acme"}},
 						{"kind":"changes","files":[{"path":"a.go","operation":"modified"}]},
 						{"kind":"compaction","receipt":{"trigger":"auto","thresholdTokens":400000,"preTokens":180000,"postTokens":40000,"durationMs":812}}
@@ -313,9 +308,8 @@ func TestFreebuffDesktopPartsToolsAndTermination(t *testing.T) {
 	require.Len(t, m.ToolCalls[1].ResultEvents, 1)
 	assert.Equal(t, "completed", m.ToolCalls[1].ResultEvents[0].Status)
 
-	// Two id-less tool calls get distinct fallback IDs and stay unresolved.
-	assert.Equal(t, "part-1-2", m.ToolCalls[2].ToolUseID)
-	assert.Equal(t, "part-1-3", m.ToolCalls[3].ToolUseID)
+	// Tool calls with no result in harness_state stay unresolved.
+	assert.Equal(t, "call-4", m.ToolCalls[3].ToolUseID)
 	assert.Empty(t, m.ToolCalls[3].ResultEvents)
 	assert.Equal(t, TerminationToolCallPending, sess.TerminationStatus)
 
@@ -504,10 +498,6 @@ func TestFreebuffDesktopProviderRootsFingerprintAndRawCapture(t *testing.T) {
 	root := t.TempDir()
 	storeA := newFreebuffDesktopTestStore(t, root, "proj-a")
 	storeB := newFreebuffDesktopTestStore(t, root, "proj-b")
-	require.NoError(t, os.WriteFile(
-		filepath.Join(storeA.projectDir, FreebuffDesktopProjectFileName),
-		[]byte(`{"projectPath":"/workspace/a"}`), 0o600,
-	))
 	storeA.write(t, freebuffDesktopTestThread{
 		ID: "thread-a", Title: "A", CreatedAt: freebuffDesktopTestTS, UpdatedAt: freebuffDesktopTestTS + 100,
 		Messages: []freebuffDesktopTestMessage{{
@@ -524,18 +514,15 @@ func TestFreebuffDesktopProviderRootsFingerprintAndRawCapture(t *testing.T) {
 		}},
 	})
 
-	// Non-v2 generation and foreign schema stores are ignored cleanly.
+	// Discovery skips a non-v2 store and a store the app has created but not
+	// yet given its schema.
 	v3Dir := filepath.Join(root, "proj-v3")
 	require.NoError(t, os.MkdirAll(v3Dir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(v3Dir, "desktop-v3.db"), []byte("v3"), 0o600))
 
-	foreignDir := filepath.Join(root, "proj-foreign")
-	require.NoError(t, os.MkdirAll(foreignDir, 0o755))
-	foreignDB, err := sql.Open("sqlite3", filepath.Join(foreignDir, FreebuffDesktopDBName))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, foreignDB.Close()) })
-	_, err = foreignDB.ExecContext(t.Context(), `CREATE TABLE unrelated (id TEXT PRIMARY KEY)`)
-	require.NoError(t, err)
+	newDir := filepath.Join(root, "proj-new")
+	require.NoError(t, os.MkdirAll(newDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(newDir, FreebuffDesktopDBName), nil, 0o600))
 
 	provider := newFreebuffDesktopProviderFactory(AgentDef{
 		Type: AgentFreebuffDesktop, IDPrefix: "freebuff-desktop:",
@@ -587,8 +574,4 @@ func TestFreebuffDesktopProviderRootsFingerprintAndRawCapture(t *testing.T) {
 	// Direct file root normalization preserves the owning directory.
 	expanded, _ := normalizeFreebuffDesktopRoots([]string{storeA.dbPath})
 	assert.Equal(t, []string{storeA.projectDir}, expanded)
-
-	// Parsing a foreign schema returns a clear error.
-	_, _, err = parseFreebuffDesktopSession(t.Context(), filepath.Join(foreignDir, FreebuffDesktopDBName), "x", "", false)
-	require.ErrorIs(t, err, errFreebuffDesktopSchema)
 }

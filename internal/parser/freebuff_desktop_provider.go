@@ -357,7 +357,7 @@ func freebuffDesktopDBPath(dir string) string {
 
 const freebuffDesktopSessionMetaQuery = `
 	SELECT t.id,
-	       MAX(COALESCE(t.updated_at, 0),
+	       MAX(t.updated_at,
 	           COALESCE((SELECT MAX(m.ts) FROM messages m WHERE m.thread_id = t.id), 0))
 	  FROM threads t`
 
@@ -447,9 +447,6 @@ func freebuffDesktopThreadFingerprint(
 		return 0, "", false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if ok, err := freebuffDesktopHasTables(ctx, tx); err != nil || !ok {
-		return 0, "", false, err
-	}
 	thread, err := scanFreebuffDesktopThread(tx.QueryRowContext(
 		ctx, freebuffDesktopThreadSelect+" WHERE t.id = ?", threadID,
 	))
@@ -469,15 +466,13 @@ func freebuffDesktopThreadFingerprint(
 	for _, v := range []string{
 		thread.id, thread.projectID, thread.title, thread.status, thread.model,
 		thread.branch, thread.lastTurnOutcome, strconv.FormatInt(thread.createdAt, 10),
-		thread.harnessState, freebuffDesktopProjectPath(ctx, tx, dbPath, thread.projectID),
+		thread.harnessState, thread.projectPath,
 	} {
 		writeField(v)
 	}
 
 	rows, err := tx.QueryContext(ctx, `
-		SELECT CAST(seq AS TEXT), COALESCE(role, ''), COALESCE(parts_json, ''),
-		       COALESCE(attachments_json, ''), COALESCE(metrics_json, ''),
-		       COALESCE(ts, 0)
+		SELECT CAST(seq AS TEXT), role, parts_json, attachments_json, metrics_json, ts
 		  FROM messages WHERE thread_id = ? ORDER BY seq
 	`, threadID)
 	if err != nil {
@@ -521,7 +516,7 @@ func freebuffDesktopCursorSchema(ctx context.Context, db *sql.DB) (int, []sqlite
 		{name: "threads", rowID: "rowid", sessionID: "id", identity: "CAST(id AS TEXT)"},
 		{
 			name: "messages", rowID: "rowid", sessionID: "thread_id",
-			identity: "thread_id || char(31) || COALESCE(role, '') || char(31) || CAST(COALESCE(ts, 0) AS TEXT)",
+			identity: "thread_id || char(31) || role || char(31) || CAST(ts AS TEXT)",
 		},
 	}, nil
 }

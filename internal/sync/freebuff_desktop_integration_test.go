@@ -96,11 +96,9 @@ func TestSyncFreebuffDesktopLifecycle(t *testing.T) {
 	assert.Equal(t, 450, updated.TotalOutputTokens)
 	assert.Equal(t, 8000, updated.PeakContextTokens)
 
-	// Updating project.json refreshes Cwd on next sync.
-	require.NoError(t, os.WriteFile(
-		filepath.Join(filepath.Dir(dbPath), parser.FreebuffDesktopProjectFileName),
-		[]byte(`{"projectPath":"/workspace/renamed"}`), 0o600,
-	))
+	// When the project moves, the app rewrites threads.project_path, and the
+	// next sync picks up the new Cwd.
+	mustExecProcessProviderSQL(t, store, `UPDATE threads SET project_path = '/workspace/renamed' WHERE id = 'thread-001'`)
 	runSyncAndAssert(t, engine, SyncStats{TotalSessions: 1, Synced: 1})
 	renamed, err := archive.GetSession(t.Context(), "freebuff-desktop:thread-001")
 	require.NoError(t, err)
