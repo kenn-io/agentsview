@@ -7135,6 +7135,7 @@ func TestCopySyncStateFrom_OnlyCopiesDurableKeys(t *testing.T) {
 
 	srcPath := filepath.Join(dir, "src.db")
 	srcDB := testDBAtPath(t, srcPath, "src")
+	require.NoError(t, srcDB.SetSyncState(t.Context(), CursorAttributionPendingPrefix+"since=,until=", "2026-10-31T00:00:00Z,2026-11-30T22:59:59.999Z,2026-11-30T23:00:00Z"))
 	require.NoError(t, srcDB.SetSyncState(t.Context(), "pg_push_marker_id", "marker-123"),
 		"seed source marker")
 	require.NoError(t, srcDB.SetSyncState(t.Context(), "artifact_origin_id", "laptop-a1b2c3"),
@@ -7167,6 +7168,10 @@ func TestCopySyncStateFrom_OnlyCopiesDurableKeys(t *testing.T) {
 
 	err := dstDB.CopySyncStateFrom(t.Context(), srcPath)
 	require.NoError(t, err, "CopySyncStateFrom")
+
+	gotPending, err := dstDB.GetSyncState(t.Context(), CursorAttributionPendingPrefix+"since=,until=")
+	require.NoError(t, err)
+	assert.Equal(t, "2026-10-31T00:00:00Z,2026-11-30T22:59:59.999Z,2026-11-30T23:00:00Z", gotPending)
 
 	gotMarker, err := dstDB.GetSyncState(t.Context(), "pg_push_marker_id")
 	require.NoError(t, err, "GetSyncState pg_push_marker_id")
