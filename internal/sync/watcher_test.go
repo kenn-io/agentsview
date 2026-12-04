@@ -2964,7 +2964,7 @@ func TestWatchEventSinkSplitPreservesCapacityAndOrderedWork(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			sink := newWatchEventSink(3, 4096)
 			tt.setup(sink)
-			live, ok := sink.TakePathsOnly(nil)
+			live, ok := sink.TakePathsOnly()
 			require.True(t, ok)
 			assert.Equal(t, []string{"/other"}, live.Paths)
 			ordered, ok := sink.TakePending(nil)
