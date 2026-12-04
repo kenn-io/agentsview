@@ -92,7 +92,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	200: {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentOpenClaude, parser.AgentAmp, parser.AgentCursor, parser.AgentFactory, parser.AgentIflow, parser.AgentOpenClaw, parser.AgentQClaw, parser.AgentDevin, parser.AgentOpenHands, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent, parser.AgentKimi, parser.AgentKimiWork, parser.AgentCline, parser.AgentCrush, parser.AgentGoose, parser.AgentGrok, parser.AgentKiloLegacy, parser.AgentPoolside, parser.AgentRooCode, parser.AgentZCode},
 	201: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	202: {parser.AgentClaude, parser.AgentCodex},
-	203: {parser.AgentAntigravity, parser.AgentAntigravityCLI},
+	203: {parser.AgentAntigravity, parser.AgentAntigravityCLI, parser.AgentEvener},
 	204: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	205: {}, // Stored usage keys need no source reparse.
 	206: {parser.AgentAntigravity, parser.AgentAntigravityCLI},
