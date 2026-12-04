@@ -319,13 +319,16 @@ func TestSharedServerStartsIndexing(t *testing.T) {
 			encoded := make(chan string, 1)
 			stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var request struct {
-					Model string   `json:"model"`
-					Input []string `json:"input"`
+					Model      string   `json:"model"`
+					Dimensions int      `json:"dimensions"`
+					Input      []string `json:"input"`
 				}
 				if !assert.NoError(t, json.UnmarshalRead(r.Body, &request)) {
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
+				// A server like text-embedding-3-small returns its default size without this.
+				assert.Equal(t, 4, request.Dimensions)
 				writeEmbeddingsResponse(t, w, len(request.Input), 4)
 				select {
 				case encoded <- request.Model:
@@ -345,6 +348,8 @@ func TestSharedServerStartsIndexing(t *testing.T) {
 				return "", errors.New("named server must not look for the built-in server")
 			}
 			onBattery = func() bool { return false }
+			// An index built with another model is replaced, not reused.
+			buildTestVectorsDB(t, cfg)
 			owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
 			require.NoError(t, err)
 			defer func() { require.NoError(t, owner.Close()) }()
@@ -358,6 +363,14 @@ func TestSharedServerStartsIndexing(t *testing.T) {
 			case <-time.After(45 * time.Second):
 				require.FailNow(t, "shared server did not start indexing")
 			}
+			owner.serving.manager.Wait()
+			generations, err := owner.serving.manager.Generations(t.Context())
+			require.NoError(t, err)
+			states := map[string]string{}
+			for _, generation := range generations {
+				states[generation.Model] = generation.State
+			}
+			assert.Equal(t, map[string]string{"fake-model": "retired", "shared-model": "active"}, states)
 			saved, err := config.LoadReadOnly()
 			require.NoError(t, err)
 			assert.False(t, saved.Vector.Enabled)
@@ -415,6 +428,84 @@ func TestSharedServerStatusNamesOllamaPort(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "configured", status.Provider)
 	assert.Equal(t, "127.0.0.1:11434", status.Server)
+}
+
+func TestSharedServerRetriesAfterIndexOpenFailure(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	dir := testDataDir(t)
+	cfg, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	dbtest.SeedSessionWithMessages(t, database, "session-one", "sample", []db.Message{dbtest.UserMsg("session-one", 0, "reuse database connections")})
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Input []string `json:"input"`
+		}
+		if !assert.NoError(t, json.UnmarshalRead(r.Body, &request)) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		writeEmbeddingsResponse(t, w, len(request.Input), 4)
+	}))
+	defer stub.Close()
+	require.NoError(t, embedlocal.RecordServer(embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}}))
+	host := strings.TrimPrefix(stub.URL, "http://")
+	oldBattery := onBattery
+	t.Cleanup(func() { onBattery = oldBattery })
+	onBattery = func() bool { return false }
+	// A directory where the index file belongs makes opening it fail.
+	blocker := filepath.Join(dir, "vectors.db")
+	require.NoError(t, os.MkdirAll(filepath.Join(blocker, "x"), 0o700))
+	owner, err := newDeferredLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, owner.Close()) }()
+	owner.Start()
+	owner.waitStartup()
+	status, err := owner.SetupStatus(t.Context())
+	require.NoError(t, err)
+	require.NotEmpty(t, status.Error)
+	assert.Equal(t, host, status.Server)
+	require.NoError(t, os.RemoveAll(blocker))
+	require.NoError(t, owner.Setup(0))
+	<-owner.done
+	status, err = owner.SetupStatus(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, status.Error)
+	assert.Equal(t, host, status.Server)
+	manager := owner.Manager("")
+	require.NotNil(t, manager)
+	owner.serving.manager.Wait()
+	ln, port := listenLoopback(t)
+	cfg.Host, cfg.Port = "127.0.0.1", port
+	ts := startTestServer(t, ln, server.New(cfg, database, nil, owner.ServerOptions()...).Handler())
+	var result db.ContentSearchPage
+	require.NoError(t, json.Unmarshal(embeddingRequest(t, ts.Client(), ts.URL, "GET", "/api/v1/search/content?pattern=connections&mode=semantic&include_one_shot=true", "application/json", strings.NewReader(""), 200), &result))
+	require.NotEmpty(t, result.Matches)
+	assert.Equal(t, "session-one", result.Matches[0].SessionID)
+}
+
+func TestUnreadableSharedServerKeepsOwnProvider(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	dir := testDataDir(t)
+	writeTestConfig(t, dir, "[vector]\nenabled = false\n[vector.embeddings]\nmodel = 'nomic-embed-text:v1.5'\ndimension = 768\n[vector.embeddings.servers.local]\nlocal = true\n")
+	shared, err := embedlocal.DefaultDir()
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(shared, 0o700))
+	raw := `{"url":"http://127.0.0.1:1","model":"m","dimensions":4,"apps":["agentsview"],"newer":true}`
+	require.NoError(t, os.WriteFile(filepath.Join(shared, "search-by-meaning-server.json"), []byte(raw), 0o600))
+	cfg, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	old := inspectLocalEmbeddings
+	t.Cleanup(func() { inspectLocalEmbeddings = old })
+	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
+	owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, owner.Close()) }()
+	status, err := owner.SetupStatus(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "turn-on", status.Action, "a provider set in AgentsView keeps its Turn on")
+	assert.Empty(t, status.Error)
 }
 
 func TestSharedServerSurvivesWriteLockRetry(t *testing.T) {

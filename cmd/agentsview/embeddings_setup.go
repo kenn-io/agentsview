@@ -65,13 +65,20 @@ func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database 
 	if !cfg.Vector.Enabled && cfg.DeploymentEmbeddings == nil && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
 		// An unreadable server record may name a server meant to replace the
 		// built-in one, so it stops the built-in choice too.
+		// A provider set in AgentsView wins, so the record can't stop it.
 		named, listed, err := embedlocal.ServerFor(sharedServerApp)
 		if err != nil {
 			log.Printf("search by meaning: read shared server: %v", err)
-			shared.unreadable = err
+			if own, ownErr := cfg.HasOwnEmbeddingsProvider(); ownErr != nil {
+				log.Printf("search by meaning: read settings: %v", ownErr)
+			} else if !own {
+				shared.unreadable = err
+			}
 		} else if listed {
 			cfg, shared.automatic = sharedVectorSetup(cfg, &named)
-			if u, err := url.Parse(named.URL); err == nil && shared.automatic {
+			if shared.automatic {
+				// ServerFor has already validated the URL.
+				u, _ := url.Parse(named.URL)
 				shared.server = u.Host
 			}
 		} else if chosen, err := embedlocal.ChoiceRecorded(); err != nil {
@@ -190,6 +197,10 @@ func (v *liveVectorServing) Start() {
 		defer v.mu.Unlock()
 		v.startupPending = false
 		v.shared = shared
+		if shared.server != "" {
+			// A retry needs the config the shared server chose.
+			v.cfg = resolvedCfg
+		}
 		if err != nil {
 			if v.ctx.Err() == nil {
 				reason := fmt.Sprintf("search by meaning could not start: %v. Fix the cause, then restart agentsview", err)
