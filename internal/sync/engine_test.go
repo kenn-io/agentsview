@@ -1884,11 +1884,11 @@ func TestStartupVanishedSourceRetryCompletion(t *testing.T) {
 		{name: "transient discovery failure", discoveryFailure: true, transient: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			if tc.discoveryFailure {
 				testStartupVanishedSourceRetriesAfterDiscoveryFailure(t, tc.transient)
 				return
 			}
-			t.Parallel()
 			_, root, sources, _, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
 			provider.faults = map[string]*streamingFault{sources[7].Key: {action: "vanish"}, sources[9].Key: {pass: 2, action: "vanish"}}
 			err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false)
@@ -1907,7 +1907,6 @@ func TestStartupVanishedSourceRetryCompletion(t *testing.T) {
 
 func testStartupVanishedSourceRetriesAfterDiscoveryFailure(t *testing.T, transient bool) {
 	t.Helper()
-	t.Parallel()
 	database, root, sources, deferredPath, provider, _ := missingParentReconciliationFixture(t, parser.AgentCodex, reconciliationPageSize+1)
 	provider.faults = map[string]*streamingFault{sources[7].Key: {action: "vanish"}}
 	if transient {

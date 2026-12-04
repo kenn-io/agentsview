@@ -1117,15 +1117,16 @@ func TestStartupRebuildRetry(t *testing.T) {
 				return
 			}
 			require.False(t, stats.Aborted, "%+v", stats)
-			if name == "successful file count" {
+			switch name {
+			case "successful file count":
 				assert.Equal(t, 1, stats.Failed)
-			} else if name == "filtered sources" {
+			case "filtered sources":
 				for _, id := range []string{"vanished", "filtered"} {
 					session, err := database.GetSessionFull(t.Context(), id)
 					require.NoError(t, err)
 					require.NotNil(t, session)
 				}
-			} else {
+			default:
 				require.Zero(t, stats.Failed, "%+v", stats)
 				canonical, err := database.GetSession(t.Context(), "vibe:canonical")
 				require.NoError(t, err)
