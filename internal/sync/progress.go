@@ -475,10 +475,6 @@ func (s *SyncStats) recordProviderProcessingFailure() {
 
 func (s *SyncStats) recordDeferred(path string) {
 	s.Deferred++
-	s.retainDeferredCount(path)
-}
-
-func (s *SyncStats) retainDeferredCount(path string) {
 	s.retainDeferredRetryPath(path)
 	if path == "" || s.deferredRetryOverflow {
 		s.deferredPathCounts = nil
