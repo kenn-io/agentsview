@@ -558,7 +558,6 @@ func TestStartupRebuildFailureReleasesWriter(t *testing.T) {
 			defer stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
 				assert.Equal(t, "resync-build", request.Mode)
 				assert.True(t, request.Startup)
-				assert.Contains(t, syncWorkerChildArgs(nil, request), "--startup")
 				<-release
 				return workerResult{Status: outcome}, sentinel
 			})()

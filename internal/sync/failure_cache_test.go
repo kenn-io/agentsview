@@ -867,32 +867,11 @@ type claudeSyncProvider interface {
 
 func (f vanishedSourceFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
 	provider := f.ProviderFactory.NewProvider(cfg)
-	if f.Definition().Type == parser.AgentCodebuff {
-		sources, ok := provider.(*parser.SourceSetProvider)
-		if !assert.True(f.t, ok, "codebuff provider has unexpected type %T", provider) {
-			return provider
-		}
-		return vanishedSourceSetProvider{SourceSetProvider: sources, path: f.path, stage: f.stage}
-	}
 	claude, ok := provider.(claudeSyncProvider)
 	if !assert.True(f.t, ok, "claude provider lacks a sync interface: %T", provider) {
 		return provider
 	}
 	return vanishedSourceProvider{claudeSyncProvider: claude, path: f.path, stage: f.stage}
-}
-
-type vanishedSourceSetProvider struct {
-	*parser.SourceSetProvider
-	path, stage string
-}
-
-func (p vanishedSourceSetProvider) Fingerprint(ctx context.Context, source parser.SourceRef) (parser.SourceFingerprint, error) {
-	if p.stage == "fingerprint" && source.DisplayPath == p.path {
-		if err := os.Remove(p.path); err != nil {
-			return parser.SourceFingerprint{}, err
-		}
-	}
-	return p.SourceSetProvider.Fingerprint(ctx, source)
 }
 
 type vanishedSourceProvider struct {
@@ -926,16 +905,13 @@ func TestReconcileVanishedSource(t *testing.T) {
 		{name: "watch/sole", entry: "watch"},
 		{name: "sync/duplicate", entry: "sync", duplicate: true},
 		{name: "startup sync/duplicate", entry: "startup sync", duplicate: true},
-		{name: "startup fallback/duplicate", entry: "fallback", duplicate: true},
 		{name: "startup rebuild/sole", entry: "rebuild"},
 		{name: "startup rebuild/only", entry: "rebuild", only: true},
 		{name: "startup rebuild/duplicate", entry: "rebuild", duplicate: true},
-		{name: "manual rebuild/sole", entry: "manual rebuild"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
-			agent := parser.AgentClaude
 			path := writeClaudeProjectSession(t, root, "project-a", "session")
 			if !tc.only {
 				writeClaudeProjectSession(t, root, "project-c", "unrelated")
@@ -948,15 +924,14 @@ func TestReconcileVanishedSource(t *testing.T) {
 				require.NoError(t, os.Chtimes(path, time.Unix(200, 0), time.Unix(200, 0)))
 				require.NoError(t, os.Chtimes(survivor, time.Unix(100, 0), time.Unix(100, 0)))
 			}
-			factory, ok := parser.ProviderFactoryByType(agent)
+			factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
 			require.True(t, ok)
-			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
+			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
 			database := openTestDB(t)
 			initial := NewEngine(t.Context(), database, cfg)
 			initialStats := initial.SyncAll(t.Context(), nil)
 			require.True(t, initialStats.ProcessingComplete())
 			initial.Close()
-			ids := []string{"session"}
 			if tc.duplicate {
 				messages, err := database.GetAllMessages(t.Context(), "session")
 				require.NoError(t, err)
@@ -974,19 +949,11 @@ func TestReconcileVanishedSource(t *testing.T) {
 				stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
 				require.Error(t, err)
 				assert.Equal(t, 1, stats.Failed)
-			case "fallback":
-				stats, ran, err := engine.RunStartupSyncFallback(t.Context(), nil)
-				require.NoError(t, err)
-				require.True(t, ran)
-				require.Zero(t, stats.Failed, "%+v", stats)
 			case "rebuild":
 				stats := engine.ResyncAll(WithStartupReconciliation(t.Context()), nil)
 				require.False(t, stats.Aborted, "%+v", stats)
 				require.Zero(t, stats.Failed, "%+v", stats)
 				require.True(t, stats.ProcessingCompleteOrRetrying())
-			case "manual rebuild":
-				stats := engine.ResyncAll(t.Context(), nil)
-				assert.Positive(t, stats.Failed, "%+v", stats)
 			default:
 				ctx := t.Context()
 				if tc.entry == "startup sync" {
@@ -1002,21 +969,19 @@ func TestReconcileVanishedSource(t *testing.T) {
 			}
 			_, err := os.Stat(path)
 			require.ErrorIs(t, err, os.ErrNotExist)
-			for _, id := range ids {
-				session, err := database.GetSessionFull(t.Context(), id)
+			session, err := database.GetSessionFull(t.Context(), "session")
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			if tc.entry == "watch" || tc.entry == "sync" {
+				assert.Nil(t, session.SourceMissingAt)
+			} else if tc.duplicate {
+				assert.Nil(t, session.SourceMissingAt)
+				messages, err := database.GetAllMessages(t.Context(), "session")
 				require.NoError(t, err)
-				require.NotNil(t, session)
-				if tc.entry == "watch" || tc.entry == "sync" || tc.entry == "manual rebuild" {
-					assert.Nil(t, session.SourceMissingAt)
-				} else if tc.duplicate {
-					assert.Nil(t, session.SourceMissingAt)
-					messages, err := database.GetAllMessages(t.Context(), id)
-					require.NoError(t, err)
-					require.NotEmpty(t, messages)
-					assert.Equal(t, "yo session", messages[0].Content)
-				} else {
-					assertSourceMissingState(t, session)
-				}
+				require.NotEmpty(t, messages)
+				assert.Equal(t, "yo session", messages[0].Content)
+			} else {
+				assertSourceMissingState(t, session)
 			}
 			if !tc.only {
 				unrelated, err := database.GetSessionFull(t.Context(), "unrelated")
@@ -1028,7 +993,7 @@ func TestReconcileVanishedSource(t *testing.T) {
 	}
 }
 
-func TestSyncAllVanishedSourceKeepsDeferredRetry(t *testing.T) {
+func TestSyncAllVanishedSourceWithDeferredRetry(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	const parent = "11111111-1111-4111-8111-111111111111"

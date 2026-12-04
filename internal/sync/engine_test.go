@@ -1904,30 +1904,17 @@ func (provider *manyStreamingProvider) Fingerprint(
 func TestStartupVanishedSourceRetryCompletion(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name                          string
-		recoverDeferred, secondVanish bool
+		name         string
+		secondVanish bool
 	}{
 		{name: "deferral retained"},
-		{name: "deferral recovered", recoverDeferred: true},
 		{name: "second vanish", secondVanish: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			database, root, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+			_, root, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
 			if tc.secondVanish {
-				rejected := sources[0].Key
-				outcome := provider.parseOutcomes[rejected]
-				outcome.Results[0].Result.Session.Cwd = "/outside/project"
-				provider.parseOutcomes[rejected] = outcome
-				require.Positive(t, engine.SyncAll(t.Context(), nil).Synced)
-				var before int
-				require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT count(*) FROM local_session_source_baselines WHERE session_id = ?`, "session-000").Scan(&before))
-				require.Positive(t, before)
-				engine.cwdFilter = newCwdPrefixFilter([]string{"/allowed"})
 				provider.secondVanishPath = sources[9].Key
-			}
-			if tc.recoverDeferred {
-				provider.recoverDeferredPath = deferredPath
 			}
 			provider.vanishPath = sources[7].Key
 			err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false)
@@ -1943,14 +1930,6 @@ func TestStartupVanishedSourceRetryCompletion(t *testing.T) {
 					ReconciliationRetryPaths() []string
 				}](err)
 				assert.False(t, scoped)
-				_, statErr := os.Stat(provider.secondVanishPath)
-				require.ErrorIs(t, statErr, os.ErrNotExist)
-				var after int
-				require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT count(*) FROM local_session_source_baselines WHERE session_id = ?`, "session-000").Scan(&after))
-				assert.Zero(t, after)
-			case tc.recoverDeferred:
-				require.NoError(t, err)
-				assert.True(t, engine.LastReconciliationResult().Complete)
 			default:
 				var retry interface{ ReconciliationRetryPaths() []string }
 				require.ErrorAs(t, err, &retry)

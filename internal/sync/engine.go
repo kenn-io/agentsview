@@ -8036,9 +8036,8 @@ func (e *Engine) syncProviderDBBacked(
 			var found bool
 			piebaldFailure, found = e.preparePiebaldFailure(ctx, source, e.forceParseBypassesCache(parser.DiscoveredFile{}))
 			if found {
-				//nolint:nilerr // Skip the unchanged failure without promoting its source baseline.
 				if piebaldFailure.err != nil {
-					return nil
+					return nil //nolint:nilerr // Skip the unchanged failure without promoting its source baseline.
 				}
 				piebaldRetry = piebaldFailure.retry
 			}
