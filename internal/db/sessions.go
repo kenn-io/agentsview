@@ -2619,11 +2619,7 @@ func (db *DB) RepairQueuedSubagentParentsContext(
 	if err != nil {
 		return 0, fmt.Errorf("beginning queued subagent parent repair: %w", err)
 	}
-	defer func() {
-		if tx != nil {
-			_ = tx.Rollback()
-		}
-	}()
+	defer func() { _ = tx.Rollback() }()
 	if err := migrateLegacySubagentParentRepairQueueTx(ctx, tx); err != nil {
 		return 0, err
 	}
@@ -2748,10 +2744,11 @@ func (db *DB) RepairQueuedSubagentParentsContext(
 				if err != nil {
 					return updated, err
 				}
-				tx, err = db.getWriter().BeginTx(ctx, nil)
+				next, err := db.getWriter().BeginTx(ctx, nil)
 				if err != nil {
 					return updated, fmt.Errorf("beginning queued subagent parent repair: %w", err)
 				}
+				tx = next
 			}
 		}
 	}

@@ -136,9 +136,12 @@ func TestRemoteQueuedRepairLinksWrittenSession(t *testing.T) {
 	}}))
 	path := filepath.Join(t.TempDir(), "child.jsonl")
 	results := make(chan syncJob, 1)
-	results <- syncJob{agent: parser.AgentZencoder, path: path, machine: "remote", processResult: processResult{results: []parser.ParseResult{{
+	job := syncJob{agent: parser.AgentZencoder, path: path, machine: "remote"}
+	result := processResult{results: []parser.ParseResult{{
 		Session: parser.ParsedSession{ID: "child", Project: "project", Machine: "remote", Agent: parser.AgentZencoder, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}},
-	}}}}
+	}}}
+	job.processResult = result
+	results <- job
 	close(results)
 	turnCtx := WithWriteTurn(ctx, owner.HoldExclusiveCtx)
 	turnCtx = context.WithValue(turnCtx, deferGlobalLinkContextKey{}, true)
@@ -149,6 +152,58 @@ func TestRemoteQueuedRepairLinksWrittenSession(t *testing.T) {
 	require.NotNil(t, child)
 	require.NotNil(t, child.ParentSessionID)
 	require.Equal(t, "parent", *child.ParentSessionID)
+}
+
+func TestRemoteReplacementRepairsChildrenAfterQueueDrained(t *testing.T) {
+	ctx := t.Context()
+	database := openTestDB(t)
+	owner := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+	remote := NewEngine(ctx, database, EngineConfig{Machine: "remote", Ephemeral: true})
+	t.Cleanup(owner.Close)
+	t.Cleanup(remote.Close)
+	for _, id := range []string{"parent", "other", "child"} {
+		require.NoError(t, database.UpsertSession(ctx, db.Session{ID: id, Agent: "zencoder", Project: "project", Machine: "remote"}))
+	}
+	for _, id := range []string{"parent", "other"} {
+		require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: id, Ordinal: 0, Role: "assistant", Content: "spawn", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Agent", Category: "Task", SubagentSessionID: "child"}}}}))
+	}
+	require.NoError(t, database.QueueSubagentParentRepairs(ctx, []string{"child"}))
+	_, err := database.RepairQueuedSubagentParentsContext(ctx, nil)
+	require.NoError(t, err)
+	child, err := database.GetSession(ctx, "child")
+	require.NoError(t, err)
+	require.NotNil(t, child.ParentSessionID)
+	parent := *child.ParentSessionID
+	path := filepath.Join(t.TempDir(), "parent.jsonl")
+	results := make(chan syncJob, 2)
+	job := syncJob{agent: parser.AgentZencoder, path: path, machine: "remote"}
+	result := processResult{forceReplace: true, results: []parser.ParseResult{{Session: parser.ParsedSession{ID: parent, Project: "project", Machine: "remote", Agent: parser.AgentZencoder, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}}}}}
+	job.processResult = result
+	results <- job
+	results <- syncJob{skip: true}
+	close(results)
+	attempts := 0
+	turnCtx := WithWriteTurn(ctx, func(ctx context.Context) (func(), error) {
+		release, err := owner.HoldExclusiveCtx(ctx)
+		if err == nil {
+			attempts++
+			if attempts == 2 {
+				_, err = database.RepairQueuedSubagentParentsContext(ctx, nil)
+				if err != nil {
+					release()
+					return nil, err
+				}
+			}
+		}
+		return release, err
+	})
+	turnCtx = context.WithValue(turnCtx, deferGlobalLinkContextKey{}, true)
+	stats := remote.collectAndBatch(turnCtx, results, 2, 2, nil, syncWriteDefault)
+	require.True(t, stats.ProcessingComplete())
+	child, err = database.GetSession(ctx, "child")
+	require.NoError(t, err)
+	require.NotNil(t, child.ParentSessionID)
+	require.NotEqual(t, parent, *child.ParentSessionID)
 }
 
 func TestRemoteWriteQueuesRepairBeforeOwnerBlocksCleanup(t *testing.T) {
@@ -165,9 +220,12 @@ func TestRemoteWriteQueuesRepairBeforeOwnerBlocksCleanup(t *testing.T) {
 	}}))
 	path := filepath.Join(t.TempDir(), "child.jsonl")
 	results := make(chan syncJob, 1)
-	results <- syncJob{agent: parser.AgentZencoder, path: path, machine: "remote", processResult: processResult{results: []parser.ParseResult{{
+	job := syncJob{agent: parser.AgentZencoder, path: path, machine: "remote"}
+	result := processResult{results: []parser.ParseResult{{
 		Session: parser.ParsedSession{ID: "child", Project: "project", Machine: "remote", Agent: parser.AgentZencoder, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}},
-	}}}}
+	}}}
+	job.processResult = result
+	results <- job
 	close(results)
 	pass, cancel := context.WithCancel(ctx)
 	defer cancel()

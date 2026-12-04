@@ -179,9 +179,7 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 		}, syncWriteDefault, collectAndBatchOptions{
 			observeResult: func(job syncJob) {
 				result.FilesProcessed++
-				if writeTurnFrom(ctx) == nil {
-					affectedSessionIDs.observe(job, e.idPrefix)
-				}
+				affectedSessionIDs.observe(job, e.idPrefix)
 				if !job.cachedSkip {
 					return
 				}
@@ -208,24 +206,15 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 	fallback.applyFailures(&stats)
 	processErr = errors.Join(processErr, e.finishCodexParentInventoryBatch(processingCtx, &stats))
 	stats.logRetrySummary("sync")
-	release()
 	if writeTurnFrom(ctx) == nil {
 		if linkErr := affectedSessionIDs.link(ctx, e, &stats); linkErr != nil {
 			stats.RecordFailed()
 			processErr = errors.Join(processErr, linkErr)
 		}
-	}
-	if stats.Aborted && writeTurnFrom(ctx) != nil {
+	} else if stats.Aborted {
 		result.Stats = stats
 		return result, processErr
 	}
-	release, err = HoldWriteTurn(ctx)
-	if err != nil {
-		stats.Aborted = true
-		result.Stats = stats
-		return result, errors.Join(processErr, err)
-	}
-	defer release()
 	e.anomalies.applyTo(&stats)
 	// Pass-level failures cannot be attributed to one container, so they
 	// poison the whole capture; a clean plan subset keeps its verification
@@ -240,18 +229,11 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 	processingComplete := stats.ProcessingComplete()
 	release()
 	failedTitleStores := e.reconcileNativeTitlesLocked(ctx, &stats)
-	if turn := writeTurnFrom(ctx); turn != nil && turn.err != nil {
-		stats.Aborted = true
-		result.Stats = stats
-		return result, turn.err
-	}
-	release, err = HoldWriteTurn(ctx)
-	if err != nil {
+	if _, err := HoldWriteTurn(ctx); err != nil {
 		stats.Aborted = true
 		result.Stats = stats
 		return result, err
 	}
-	defer release()
 	e.recordFailedAntigravitySummaryStoresLocked(
 		ctx, plan.failedSummaryStores(), failedTitleStores, &stats,
 	)

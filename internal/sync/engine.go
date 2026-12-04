@@ -6938,10 +6938,6 @@ func (e *Engine) syncAllLocked(
 		}
 	}
 	e.reconcileNativeTitlesLocked(ctx, &stats)
-	if turn := writeTurnFrom(ctx); turn != nil && turn.err != nil {
-		stats.Aborted = true
-		return stats
-	}
 	releaseTurn, err := HoldWriteTurn(ctx)
 	if err != nil {
 		stats.Aborted = true
@@ -8547,6 +8543,16 @@ func (e *Engine) collectAndBatchWithOptions(
 				for _, pw := range pending {
 					ids = append(ids, applyIDPrefixToID(e.idPrefix, pw.sess.ID))
 				}
+				children, err := e.db.SubagentChildSessionIDs(completionCtx, ids)
+				if err == nil {
+					err = e.db.QueueSubagentParentCleanupRepairs(completionCtx, children)
+				}
+				if err != nil {
+					log.Printf("queue remote child repairs: %v", err)
+					stats.RecordFailed()
+					stats.Aborted = true
+					return
+				}
 				if err := e.db.QueueSubagentParentRepairs(completionCtx, ids); err != nil {
 					log.Printf("queue remote parent repairs: %v", err)
 					stats.RecordFailed()
@@ -8912,7 +8918,8 @@ func (e *Engine) collectAndBatchWithOptions(
 		}
 		if turn != nil {
 			// Retain repair intent before incremental writes or exclusions.
-			ids := append(resultIDs, excluded...)
+			ids := append([]string{}, resultIDs...)
+			ids = append(ids, excluded...)
 			if r.incremental != nil {
 				ids = append(ids, r.incremental.sessionID)
 			}
@@ -9382,16 +9389,11 @@ flush:
 			e.reportSubagentRepairProgress(onProgress, done, total)
 		}
 	}
-	var repaired int
-	var err error
+	var yield func() error
 	if turn != nil {
-		repaired, err = e.db.RepairQueuedSubagentParentsContext(postWriteCtx, repairProgress, func() error {
-			turn.drop()
-			return turn.hold(postWriteCtx)
-		})
-	} else {
-		repaired, err = e.db.RepairQueuedSubagentParentsContext(postWriteCtx, repairProgress)
+		yield = func() error { turn.drop(); return turn.hold(postWriteCtx) }
 	}
+	repaired, err := e.db.RepairQueuedSubagentParentsContext(postWriteCtx, repairProgress, yield)
 	if err != nil {
 		log.Printf("repair queued subagent parents: %v", err)
 		stats.RecordFailed()

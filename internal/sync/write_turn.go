@@ -31,15 +31,7 @@ func (t *writeTurn) hold(ctx context.Context) error {
 		return nil
 	}
 	lockCtx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(t.pass, func() {
-		timer := time.NewTimer(5 * time.Second)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-			cancel()
-		case <-lockCtx.Done():
-		}
-	})
+	stop := context.AfterFunc(t.pass, func() { time.AfterFunc(5*time.Second, cancel) })
 	release, err := t.acquire(lockCtx)
 	stop()
 	cancel()
