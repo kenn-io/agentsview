@@ -1167,6 +1167,8 @@ func TestWatcherLivePathsWaitBehindOrderedCallbacks(t *testing.T) {
 				}
 				backend.sendEvent(t, "/other/new.jsonl")
 				synctest.Wait()
+				time.Sleep(time.Second)
+				synctest.Wait()
 				assert.Equal(t, int32(1), callbackCount.Load())
 				releaseOnce()
 				fresh := receiveWatchBatch(t, calls)
