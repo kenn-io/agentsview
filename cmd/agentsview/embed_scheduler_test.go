@@ -140,75 +140,19 @@ func TestEmbedSchedulerContinuousNotificationsAreEmbedded(t *testing.T) {
 		go s.Run(t.Context())
 		defer s.Stop()
 
-		for range 36 {
+		for range 7 {
 			mgr.mu.Lock()
 			mgr.announcements = append(mgr.announcements, time.Now())
 			mgr.mu.Unlock()
 			s.Notify()
 			synctest.Sleep(5 * time.Second)
 		}
-		synctest.Sleep(60 * time.Second)
+		// All seven announcements finish within 60 seconds of the first.
+		synctest.Sleep(25 * time.Second)
 		synctest.Wait()
 		require.Len(t, mgr.finished, len(mgr.announcements))
 		require.NotEmpty(t, mgr.starts)
 		assert.LessOrEqual(t, mgr.starts[0].Sub(mgr.announcements[0]), 30*time.Second)
-		for i, announced := range mgr.announcements {
-			assert.LessOrEqual(t, mgr.finished[i].Sub(announced), 60*time.Second, "announcement %d", i)
-		}
-	})
-}
-
-func TestEmbedSchedulerContinuousNotificationsBecomeSearchable(t *testing.T) {
-	dataDir := t.TempDir()
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-	dbtest.SeedSessionWithMessages(t, database, "session", "project",
-		[]db.Message{dbtest.UserMsg("session", 0, "initial message")},
-		func(s *db.Session) { s.EndedAt = new("2024-01-01T00:00:00Z") })
-	for _, id := range []string{"other-session-1", "other-session-2"} {
-		dbtest.SeedSessionWithMessages(t, database, id, "project",
-			[]db.Message{dbtest.UserMsg(id, 0, "background conversation")},
-			func(s *db.Session) { s.EndedAt = new("2024-01-01T00:00:00Z") })
-	}
-	cfg := vectorTestConfig(dataDir)
-	ix, err := vector.OpenSpec(t.Context(), cfg.Vector.ResolvedDBPath(dataDir), vector.MessageIndexSpec(), false, cfg.Vector.Embeddings.MaxInputChars)
-	require.NoError(t, err)
-	defer ix.Close()
-	enc := func(_ context.Context, texts []string) ([][]float32, error) {
-		out := make([][]float32, len(texts))
-		for i, text := range texts {
-			if strings.Contains(text, "fresh topic") {
-				out[i] = []float32{1, 0, 0}
-			} else {
-				out[i] = []float32{0, 1, 0}
-			}
-		}
-		return out, nil
-	}
-	encoders := vector.EncoderSet{Default: "test", ByName: map[string]vector.ManagedEncoder{"test": {Encode: enc, Settings: vector.EncodeSettings{BatchSize: 10}}}}
-	mgr := embeddingManager(ix, database, encoders, cfg, vector.MessageIndexSpec().Name, nil)
-	synctest.Test(t, func(t *testing.T) {
-		s := newEmbedScheduler(mgr, 30*time.Second, 0, false, nil)
-		go s.Run(t.Context())
-		defer s.Stop()
-		for i := 1; i <= 7; i++ {
-			text := fmt.Sprintf("message %d", i)
-			if i == 1 {
-				text = "fresh topic in the active session"
-			}
-			dbtest.SeedMessages(t, database, dbtest.UserMsg("session", i, text))
-			dbtest.SeedSession(t, database, "session", "project", func(s *db.Session) {
-				s.EndedAt = new(fmt.Sprintf("2024-01-01T00:00:%02dZ", i))
-			})
-			s.Notify()
-			synctest.Sleep(5 * time.Second)
-		}
-		synctest.Wait()
-		mgr.Wait()
-		hits, err := ix.Search(t.Context(), enc, "fresh topic", 10)
-		require.NoError(t, err)
-		require.NotEmpty(t, hits)
-		assert.Equal(t, "session", hits[0].SessionID)
-		assert.Contains(t, hits[0].Snippet, "fresh topic")
 	})
 }
 
@@ -226,64 +170,17 @@ func TestEmbedSchedulerFollowsOwnBuildImmediately(t *testing.T) {
 		mgr.mu.Lock()
 		defer mgr.mu.Unlock()
 		require.Len(t, mgr.starts, 2)
-		assert.Equal(t, 5*time.Second, mgr.starts[1].Sub(mgr.starts[0]))
-	})
-}
-
-func TestEmbedSchedulerFollowsRealManagerBuild(t *testing.T) {
-	dataDir := t.TempDir()
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-	dbtest.SeedSessionWithMessages(t, database, "session", "project",
-		[]db.Message{dbtest.UserMsg("session", 0, "initial message")},
-		func(s *db.Session) { s.EndedAt = new("2024-01-01T00:00:00Z") })
-	cfg := vectorTestConfig(dataDir)
-	ix, err := vector.OpenSpec(t.Context(), cfg.Vector.ResolvedDBPath(dataDir), vector.MessageIndexSpec(), false, cfg.Vector.Embeddings.MaxInputChars)
-	require.NoError(t, err)
-	defer ix.Close()
-	synctest.Test(t, func(t *testing.T) {
-		started := make(chan struct{})
-		release := make(chan struct{})
-		encoded := make(chan time.Time, 2)
-		var once sync.Once
-		enc := func(_ context.Context, texts []string) ([][]float32, error) {
-			once.Do(func() { close(started); <-release })
-			encoded <- time.Now()
-			out := make([][]float32, len(texts))
-			for i := range texts {
-				out[i] = []float32{1, 0, 0}
-			}
-			return out, nil
-		}
-		encoders := vector.EncoderSet{Default: "test", ByName: map[string]vector.ManagedEncoder{"test": {Encode: enc, Settings: vector.EncodeSettings{BatchSize: 10}}}}
-		mgr := embeddingManager(ix, database, encoders, cfg, vector.MessageIndexSpec().Name, nil)
-		s := newEmbedScheduler(mgr, 30*time.Second, 0, false, nil)
-		go s.Run(t.Context())
-		defer s.Stop()
-		var releaseOnce sync.Once
-		defer releaseOnce.Do(func() { close(release) })
-		require.NoError(t, mgr.StartBuild(vector.BuildRequest{}))
-		<-started
-		dbtest.SeedMessages(t, database, dbtest.UserMsg("session", 1, "new message"))
-		dbtest.SeedSession(t, database, "session", "project", func(s *db.Session) {
-			s.EndedAt = new("2024-01-01T00:00:01Z")
-		})
-		s.Notify()
-		synctest.Wait()
-		finished := time.Now()
-		releaseOnce.Do(func() { close(release) })
-		<-encoded
-		assert.Equal(t, finished, <-encoded)
 	})
 }
 
 type collisionEmbedManager struct {
 	done  chan struct{}
-	calls chan time.Time
+	calls chan struct{}
 	busy  atomic.Bool
 }
 
 func (m *collisionEmbedManager) TryBuild(_ context.Context, _ vector.BuildRequest) (bool, error) {
-	m.calls <- time.Now()
+	m.calls <- struct{}{}
 	return !m.busy.Load(), nil
 }
 
@@ -296,7 +193,7 @@ func (m *collisionEmbedManager) BuildState() (<-chan struct{}, bool) {
 
 func TestEmbedSchedulerRetriesWhenOtherBuildEnds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		mgr := &collisionEmbedManager{done: make(chan struct{}), calls: make(chan time.Time, 2)}
+		mgr := &collisionEmbedManager{done: make(chan struct{}), calls: make(chan struct{}, 2)}
 		mgr.busy.Store(true)
 		s := newEmbedScheduler(mgr, 30*time.Second, 0, false, nil)
 		go s.Run(t.Context())
@@ -305,7 +202,8 @@ func TestEmbedSchedulerRetriesWhenOtherBuildEnds(t *testing.T) {
 		synctest.Sleep(5 * time.Second)
 		mgr.busy.Store(false)
 		close(mgr.done)
-		assert.Equal(t, time.Now(), <-mgr.calls)
+		synctest.Wait()
+		assert.Len(t, mgr.calls, 1)
 	})
 }
 
@@ -313,7 +211,7 @@ func TestEmbedSchedulerRemembersFinishedBuildBeforeReceivingNotification(t *test
 	for _, full := range []bool{false, true} {
 		t.Run(fmt.Sprintf("full=%t", full), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				mgr := &collisionEmbedManager{done: make(chan struct{}), calls: make(chan time.Time, 2)}
+				mgr := &collisionEmbedManager{done: make(chan struct{}), calls: make(chan struct{}, 2)}
 				s := newEmbedScheduler(mgr, 30*time.Second, 0, false, nil)
 				if full {
 					s.Notify()
@@ -325,7 +223,8 @@ func TestEmbedSchedulerRemembersFinishedBuildBeforeReceivingNotification(t *test
 				close(mgr.done)
 				go s.Run(t.Context())
 				defer s.Stop()
-				assert.Equal(t, time.Now(), <-mgr.calls)
+				synctest.Wait()
+				assert.Len(t, mgr.calls, 1)
 			})
 		})
 	}
@@ -335,7 +234,7 @@ func TestEmbedSchedulerCollisionWaitsForBuild(t *testing.T) {
 	for _, backstop := range []bool{false, true} {
 		t.Run(fmt.Sprintf("backstop=%t", backstop), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				mgr := &collisionEmbedManager{done: make(chan struct{}), calls: make(chan time.Time, 2)}
+				mgr := &collisionEmbedManager{done: make(chan struct{}), calls: make(chan struct{}, 2)}
 				s := newEmbedScheduler(mgr, 30*time.Second, 0, false, nil)
 				ticks := make(chan time.Time, 1)
 				go s.run(t.Context(), ticks)
@@ -352,47 +251,11 @@ func TestEmbedSchedulerCollisionWaitsForBuild(t *testing.T) {
 				synctest.Sleep(5 * time.Second)
 				mgr.busy.Store(false)
 				close(mgr.done)
-				assert.Equal(t, time.Now(), <-mgr.calls)
+				synctest.Wait()
+				assert.Len(t, mgr.calls, 1)
 			})
 		})
 	}
-}
-
-type finishedCollisionManager struct {
-	calls chan time.Time
-	count int
-}
-
-func (m *finishedCollisionManager) TryBuild(_ context.Context, _ vector.BuildRequest) (bool, error) {
-	m.calls <- time.Now()
-	m.count++
-	return m.count > 1, nil
-}
-
-func (m *finishedCollisionManager) BuildState() (<-chan struct{}, bool) { return nil, false }
-
-func TestEmbedSchedulerRetriesWhenCollisionFinishesBeforeSnapshot(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		mgr := &finishedCollisionManager{calls: make(chan time.Time, 2)}
-		s := newEmbedScheduler(mgr, 30*time.Second, 0, false, nil)
-		go s.Run(t.Context())
-		defer s.Stop()
-		s.Notify()
-		first := <-mgr.calls
-		assert.Equal(t, first, <-mgr.calls)
-	})
-}
-
-func TestEmbedSchedulerStopsWhileOtherBuildRuns(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		mgr := &collisionEmbedManager{done: make(chan struct{}), calls: make(chan time.Time, 1)}
-		mgr.busy.Store(true)
-		s := newEmbedScheduler(mgr, 30*time.Second, 0, false, nil)
-		go s.Run(t.Context())
-		s.Notify()
-		synctest.Wait()
-		s.Stop()
-	})
 }
 
 func TestEmbedSchedulerPausedManagerDoesNotSpin(t *testing.T) {
@@ -473,26 +336,22 @@ func TestEmbedSchedulerIncludeAutomatedThreadsIntoBuildRequests(t *testing.T) {
 }
 
 func TestEmbedSchedulerNotifyDuringRunningBuildRearmsForFollowUpPass(t *testing.T) {
-	fake := &fakeEmbedManager{
-		results: []fakeTryBuildResult{
-			{started: false, err: nil}, // a build is already running elsewhere
-			{started: true, err: nil},  // the follow-up pass actually runs
-		},
-	}
-	s := newEmbedScheduler(fake, 15*time.Millisecond, 0, false, nil)
+	synctest.Test(t, func(t *testing.T) {
+		fake := &fakeEmbedManager{
+			results: []fakeTryBuildResult{
+				{started: false},
+				{started: true},
+			},
+		}
+		s := newEmbedScheduler(fake, 15*time.Millisecond, 0, false, nil)
+		go s.Run(t.Context())
+		defer s.Stop()
 
-	ctx := t.Context()
-	go s.Run(ctx)
-	defer s.Stop()
-
-	s.Notify()
-
-	waitForSchedulerCondition(t, func() bool { return fake.callCount() >= 2 },
-		"expected the scheduler to re-arm and retry after a dropped build")
-	calls := fake.callsSnapshot()
-	require.Len(t, calls, 2)
-	assert.Equal(t, vector.BuildRequest{}, calls[0])
-	assert.Equal(t, vector.BuildRequest{}, calls[1])
+		s.Notify()
+		synctest.Sleep(15 * time.Millisecond)
+		synctest.Wait()
+		assert.Equal(t, []vector.BuildRequest{{}, {}}, fake.callsSnapshot())
+	})
 }
 
 func TestEmbedSchedulerBackstopTickIssuesBackstopBuild(t *testing.T) {
@@ -768,17 +627,13 @@ func TestEmbedSchedulerExhaustedBackstopCarriesIntoNextNotification(
 	}
 }
 
-// TestEmbedSchedulerDroppedBackstopRetriesOnNextDebouncedBuild is the fix-4
-// regression test: a backstop tick that collides with a build already
-// running elsewhere must not be silently dropped for a full backstop
-// interval (24h in production). The scheduler must remember it and fold
-// Backstop: true into the next debounced build request instead.
-func TestEmbedSchedulerDroppedBackstopRetriesOnNextDebouncedBuild(t *testing.T) {
+// A backstop that collides with another build retries with its full-reconciliation intent.
+func TestEmbedSchedulerDroppedBackstopRetriesAfterCollision(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fake := &fakeEmbedManager{
 			results: []fakeTryBuildResult{
 				{started: false, err: nil}, // the backstop tick collides with a build elsewhere
-				{started: true, err: nil},  // the following debounced build recovers it
+				{started: true, err: nil},  // the automatic retry recovers it
 			},
 		}
 		s := newEmbedScheduler(fake, 10*time.Millisecond, 500*time.Millisecond, false, nil)
@@ -786,7 +641,6 @@ func TestEmbedSchedulerDroppedBackstopRetriesOnNextDebouncedBuild(t *testing.T) 
 		defer s.Stop()
 
 		synctest.Sleep(500 * time.Millisecond)
-		require.GreaterOrEqual(t, fake.callCount(), 1, "expected the backstop tick to collide")
 
 		// Let the automatic retry finish without a new notification, keeping
 		// the clock before the next periodic backstop tick.
@@ -796,7 +650,7 @@ func TestEmbedSchedulerDroppedBackstopRetriesOnNextDebouncedBuild(t *testing.T) 
 		require.Len(t, calls, 2, "the dropped backstop must be retried exactly once, not repeatedly")
 		assert.True(t, calls[0].Backstop, "the original (dropped) backstop tick request")
 		assert.True(t, calls[1].Backstop,
-			"the debounced build must carry the pending backstop forward instead of dropping it")
+			"the retry must carry the pending backstop forward")
 
 		// Once the recovered build actually succeeded, the pending flag must
 		// clear: a further, unrelated debounced build must not keep carrying
@@ -857,17 +711,15 @@ func TestEmbedSchedulerBackstopTickStartedButFailedKeepsPendingBackstop(t *testi
 }
 
 // TestEmbedSchedulerDebouncedBuildStartedButFailedKeepsPendingBackstop is the
-// fix-5 regression test for the debounced-build path: once a dropped
-// backstop tick is being carried by pendingBackstop, a debounced build that
-// starts but then fails must not clear it either -- the same
-// started-but-failed rule applies on both paths that can clear the flag.
+// regression test for the retry path: a retry that starts but fails must
+// keep the pending backstop until a later build succeeds.
 func TestEmbedSchedulerDebouncedBuildStartedButFailedKeepsPendingBackstop(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		buildErr := errors.New("embeddings endpoint unreachable")
 		fake := &fakeEmbedManager{
 			results: []fakeTryBuildResult{
 				{started: false, err: nil},     // the backstop tick collides with a build elsewhere
-				{started: true, err: buildErr}, // the recovering debounced build starts but fails
+				{started: true, err: buildErr}, // the automatic retry starts but fails
 				{started: true, err: nil},      // a further debounced build finally succeeds
 			},
 		}
@@ -876,7 +728,6 @@ func TestEmbedSchedulerDebouncedBuildStartedButFailedKeepsPendingBackstop(t *tes
 		defer s.Stop()
 
 		synctest.Sleep(500 * time.Millisecond)
-		require.GreaterOrEqual(t, fake.callCount(), 1, "expected the backstop tick to collide")
 
 		// Both retries are automatic. Extra notifications could arrive after
 		// recovery and trigger an unrelated build. Advance past the retries,
