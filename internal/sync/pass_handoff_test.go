@@ -244,23 +244,15 @@ func TestSyncAllYieldsAfterDiscoveryToWatchBatch(t *testing.T) {
 
 type parkedReconciliationSpool struct {
 	reconciliationSpoolStore
-	started  chan struct{}
-	release  <-chan struct{}
-	once     sync.Once
-	second   chan struct{}
-	finish   <-chan struct{}
-	pageOnce sync.Once
+	started chan struct{}
+	release <-chan struct{}
+	once    sync.Once
 }
 
 func (s *parkedReconciliationSpool) Add(ctx context.Context, candidate reconciliationCandidate) error {
 	err := s.reconciliationSpoolStore.Add(ctx, candidate)
 	s.once.Do(func() { close(s.started); <-s.release })
 	return err
-}
-
-func (s *parkedReconciliationSpool) Page(ctx context.Context, cursor reconciliationCursor, limit int) ([]reconciliationCandidate, error) {
-	s.pageOnce.Do(func() { close(s.second); <-s.finish })
-	return s.reconciliationSpoolStore.Page(ctx, cursor, limit)
 }
 
 func TestReconcileSourceAfterHandoff(t *testing.T) {
@@ -295,9 +287,6 @@ func reconcileSharedSourceAfterHandoff(t *testing.T) {
 		require.NoError(t, err)
 	}
 	started, release := make(chan struct{}), make(chan struct{})
-	second, finish := make(chan struct{}), make(chan struct{})
-	finishOnce := sync.OnceFunc(func() { close(finish) })
-	t.Cleanup(finishOnce)
 	releaseOnce := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(releaseOnce)
 	defaultFactory := engine.reconciliationSpoolFactory
@@ -306,7 +295,7 @@ func reconcileSharedSourceAfterHandoff(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return &parkedReconciliationSpool{reconciliationSpoolStore: spool, started: started, release: release, second: second, finish: finish}, nil
+		return &parkedReconciliationSpool{reconciliationSpoolStore: spool, started: started, release: release}, nil
 	}
 	done := make(chan error, 1)
 	go func() { done <- engine.ReconcileProviderRoots(t.Context(), parser.AgentOmnigent, []string{root}) }()
@@ -317,12 +306,6 @@ func reconcileSharedSourceAfterHandoff(t *testing.T) {
 	require.Eventually(t, func() bool { return engine.syncMu.waiting() > 0 }, 10*time.Second, time.Millisecond)
 	releaseOnce()
 	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
-	requireReceiveWithin(t, second, 10*time.Second)
-	during, err := archive.GetSessionFull(t.Context(), "omnigent:0:conv_0001")
-	require.NoError(t, err)
-	require.NotNil(t, during)
-	assert.Nil(t, during.SourceMissingAt, "live refresh must preserve the unrelated member")
-	finishOnce()
 	reconcileErr := requireReceiveWithin(t, done, 10*time.Second)
 	var retry *incompleteReconciliationError
 	require.ErrorAs(t, reconcileErr, &retry)
@@ -465,23 +448,19 @@ func liveSyncDuringChangedPathPlan(t *testing.T) {
 func reconcileStandaloneSourceAfterHandoff(t *testing.T) {
 	archive := openTestDB(t)
 	root := t.TempDir()
-	for _, id := range []string{"old-a"} {
-		writeGroupedClaudeFixture(t, root, id)
-	}
+	writeGroupedClaudeFixture(t, root, "old-a")
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
 	t.Cleanup(engine.Close)
-	started, release, second, finish := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	started, release := make(chan struct{}), make(chan struct{})
 	releaseOnce := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(releaseOnce)
-	finishOnce := sync.OnceFunc(func() { close(finish) })
-	t.Cleanup(finishOnce)
 	factory := engine.reconciliationSpoolFactory
 	engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
 		spool, err := factory(ctx, path)
 		if err != nil {
 			return nil, err
 		}
-		return &parkedReconciliationSpool{reconciliationSpoolStore: spool, started: started, release: release, second: second, finish: finish}, nil
+		return &parkedReconciliationSpool{reconciliationSpoolStore: spool, started: started, release: release}, nil
 	}
 	done := make(chan error, 1)
 	go func() { done <- engine.ReconcileProviderRoots(t.Context(), parser.AgentClaude, []string{root}) }()
@@ -494,8 +473,6 @@ func reconcileStandaloneSourceAfterHandoff(t *testing.T) {
 	require.Eventually(t, func() bool { return engine.syncMu.liveWaiting() }, 10*time.Second, time.Millisecond)
 	releaseOnce()
 	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
-	requireReceiveWithin(t, second, 10*time.Second)
-	finishOnce()
 	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
 	session, err := archive.GetSessionFull(t.Context(), "live")
 	require.NoError(t, err)

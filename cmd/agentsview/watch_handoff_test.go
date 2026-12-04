@@ -41,10 +41,10 @@ func TestStartFileWatcherEnablesEngineLiveHandoffs(t *testing.T) {
 	require.Empty(t, watcher.unwatchedDirs)
 	watcher.openDispatch()
 	first := filepath.Join(project, "first.jsonl")
-	require.NoError(t, os.WriteFile(first, []byte("first\n"), 0o600))
+	require.NoError(t, os.WriteFile(first, nil, 0o600))
 	require.Contains(t, receiveArchiveTest(t, calls).Paths, first)
 	second := filepath.Join(project, "second.jsonl")
-	require.NoError(t, os.WriteFile(second, []byte("second\n"), 0o600))
+	require.NoError(t, os.WriteFile(second, nil, 0o600))
 	deadline := time.After(10 * time.Second)
 	for {
 		select {
