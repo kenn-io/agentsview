@@ -37,7 +37,10 @@ func promoteRawMemberState(ctx context.Context, tx *sql.Tx, previous rawBranch, 
 	}
 	for _, query := range []string{
 		`INSERT INTO raw_curation(group_id,branch_id,field,value)
- SELECT $3,$4,field,value FROM (SELECT DISTINCT ON (field) field,value FROM raw_curation WHERE group_id=$1 AND branch_id IN ('',$2) ORDER BY field,branch_id DESC) old
+ SELECT $3,$4,old.field,CASE WHEN old.field IN ('trashed','excluded') AND EXISTS (
+   SELECT 1 FROM raw_curation d WHERE d.group_id=$3 AND d.branch_id='' AND d.field=old.field AND d.value='true'::jsonb
+ ) THEN 'true'::jsonb ELSE old.value END
+ FROM (SELECT DISTINCT ON (field) field,value FROM raw_curation WHERE group_id=$1 AND branch_id IN ('',$2) ORDER BY field,branch_id DESC) old
  ON CONFLICT(group_id,branch_id,field) DO UPDATE SET value=CASE
    WHEN raw_curation.field IN ('trashed','excluded') AND raw_curation.value='true'::jsonb THEN raw_curation.value
    ELSE EXCLUDED.value END`,
