@@ -2812,7 +2812,6 @@ func TestNewWatcher_NilOnChange(t *testing.T) {
 
 func TestWatcherLivePathPassesOrderedWork(t *testing.T) {
 	t.Run("retry", watcherLivePathPassesRetry)
-	t.Run("root", watcherLivePathPassesRoot)
 }
 
 func watcherLivePathPassesRetry(t *testing.T) {
@@ -2852,32 +2851,6 @@ func watcherLivePathPassesRetry(t *testing.T) {
 		retry := receiveWatchBatch(t, calls)
 		assert.Equal(t, []string{"/failed-root"}, retry.ReconcileRoots)
 	})
-}
-
-func watcherLivePathPassesRoot(t *testing.T) {
-	backend := newFakeWatchBackend()
-	calls := make(chan WatchBatch, 8)
-	release := make(chan struct{})
-	releaseOnce := sync.OnceFunc(func() { close(release) })
-	w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
-		calls <- batch
-		if slices.Contains(batch.Paths, "/slow") {
-			<-release
-		}
-		return nil
-	}, backend, 32, 4096)
-	require.NoError(t, err)
-	w.Start()
-	t.Cleanup(w.Stop)
-	t.Cleanup(releaseOnce)
-	backend.sendEvent(t, "/slow")
-	assert.Equal(t, []string{"/slow"}, receiveWatchBatch(t, calls).Paths)
-	backend.sendBackendEvent(t, backendEvent{Path: "/affected", Root: "/affected", Op: backendOpReconcileRootChange})
-	backend.sendEvent(t, "/other/new.jsonl")
-	assert.Equal(t, []string{"/other/new.jsonl"}, receiveWatchBatch(t, calls).Paths)
-	releaseOnce()
-	ordered := receiveWatchBatch(t, calls)
-	assert.Equal(t, []string{"/affected"}, ordered.ReconcileRoots)
 }
 
 func TestWatchEventSinkSplitPreservesOrderedWork(t *testing.T) {

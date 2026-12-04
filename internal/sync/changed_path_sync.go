@@ -163,7 +163,7 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 		return result, err
 	}
 	e.beginSQLiteContainerPass(files, preContainerStates)
-	processingCtx := withHandoffPass(context.WithValue(ctx, deferGlobalLinkContextKey{}, true))
+	processingCtx := context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
 	processingCtx = parser.WithClaudeSubagentIndex(processingCtx, parser.NewLazyClaudeSubagentIndex())
 	processingCtx = parser.WithProjectRootMemo(processingCtx)
 	processingCtx = parser.WithCodexParentInventoryBatch(processingCtx)
