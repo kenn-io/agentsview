@@ -72,9 +72,9 @@ func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database 
 		if listed {
 			cfg, shared.automatic = sharedVectorSetup(cfg, &named)
 			if shared.automatic {
-				// ServerFor has already validated the URL.
-				u, _ := url.Parse(named.URL)
-				shared.server = u.Host
+				if u, err := url.Parse(named.URL); err == nil {
+					shared.server = u.Host
+				}
 				cfg.Vector.Embeddings.RequestDimensions = sharedDimensionsField(ctx, cfg.Vector.Embeddings)
 			}
 		} else if chosen, err := embedlocal.ChoiceRecorded(); err != nil {
