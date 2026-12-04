@@ -922,14 +922,22 @@ func TestDeferredConversationUsageKeyTailEditKeepsPrefixRevision(t *testing.T) {
 func TestConversationUsageKeyLegacySeparatorRewrite(t *testing.T) {
 	for _, tc := range []struct {
 		name, oldProvider, newProvider string
-		changed                        bool
+		changed, settled               bool
 	}{
 		{name: "unchanged", oldProvider: "p\x1fq", newProvider: "p\x1fq"},
 		{name: "escaped key collision", oldProvider: "p\x1e\x1fq", newProvider: "p\x1fq", changed: true},
+		{name: "settled unchanged", oldProvider: "p\x1fq", newProvider: "p\x1fq", settled: true},
+		{name: "settled escaped key collision", oldProvider: "p\x1e\x1fq", newProvider: "p\x1fq", changed: true, settled: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, _, msgs, ids := pendingUsageRewriteFixture(t)
 			ctx := t.Context()
+			if tc.settled {
+				require.NoError(t, db.RunDeferredMaintenance(ctx))
+				var pending bool
+				require.NoError(t, db.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key=?)`, conversationUsageKeyBackfillPendingKey).Scan(&pending))
+				require.False(t, pending)
+			}
 			_, err := db.getWriter().ExecContext(ctx, `UPDATE messages SET provider_id=? WHERE session_id='chat' AND ordinal=0`, tc.oldProvider)
 			require.NoError(t, err)
 			// The released key format joined the raw fields with char(31).
