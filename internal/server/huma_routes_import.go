@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 
@@ -43,6 +44,12 @@ func (s *Server) registerImportRoutes() {
 		next(ctx)
 	}
 	registerRoute(group, http.MethodGet, "/claude-ai/chrome", "Get Chrome Sync status", s.humaChromeStatus,
+		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localChrome) })
+	registerRoute(group, http.MethodGet, "/chatgpt/projects", "List saved ChatGPT Projects", s.humaListChatGPTProjects,
+		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localChrome) })
+	registerRoute(group, http.MethodPost, "/chatgpt/projects", "Save a ChatGPT Project", s.humaSaveChatGPTProject,
+		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localChrome) })
+	registerRoute(group, http.MethodPut, "/chatgpt/projects/selection", "Save the selected ChatGPT Projects", s.humaSaveChatGPTProjectSelection,
 		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localChrome) })
 	s.stream(group, http.MethodPost, "/{platform}/sync", "Sync browser conversations",
 		func(ctx context.Context, in *browserSyncInput) (*huma.StreamResponse, error) {
@@ -102,8 +109,10 @@ func (s *Server) humaChromeStatus(_ context.Context, _ *struct{}) (*chromeStatus
 }
 
 type browserSyncInput struct {
-	Platform string `path:"platform" doc:"Platform to sync, named by its agent type, such as claude-ai"`
-	Browser  string `query:"browser" enum:"chrome" doc:"Fetch through the Chrome extension. Required except for claude-ai, which a client can relay"`
+	Platform       string `path:"platform" doc:"Platform to sync, named by its agent type, such as claude-ai"`
+	Browser        string `query:"browser" enum:"chrome" doc:"Fetch through the Chrome extension. Required except for claude-ai, which a client can relay"`
+	ProjectIDs     string `query:"project_ids" doc:"Comma-separated ChatGPT Project IDs to sync."`
+	IncludeRegular bool   `query:"include_regular" doc:"Also sync the ordinary ChatGPT chat lists alongside the selected Projects."`
 }
 
 type browserSyncResultInput struct {
@@ -129,6 +138,20 @@ func (s *Server) humaSyncBrowser(ctx context.Context, in *browserSyncInput, resu
 		return nil, apiError(http.StatusUnprocessableEntity, "unsupported sync platform: "+in.Platform)
 	}
 	chrome := in.Browser == "chrome"
+	if (in.IncludeRegular || in.ProjectIDs != "") && (!chrome || platform.Agent != parser.AgentChatGPT) {
+		return nil, apiError(http.StatusBadRequest, "ChatGPT sync scopes require ChatGPT through Chrome")
+	}
+	var projectIDs []string
+	if in.ProjectIDs != "" {
+		for id := range strings.SplitSeq(in.ProjectIDs, ",") {
+			if !importer.ValidChatGPTProjectID(id) {
+				return nil, apiError(http.StatusBadRequest, "Invalid ChatGPT Project ID")
+			}
+			if !slices.Contains(projectIDs, id) {
+				projectIDs = append(projectIDs, id)
+			}
+		}
+	}
 	if !chrome && !platform.ClientRelay {
 		return nil, apiError(http.StatusBadRequest, platform.Label+" Sync requires browser=chrome")
 	}
@@ -145,7 +168,11 @@ func (s *Server) humaSyncBrowser(ctx context.Context, in *browserSyncInput, resu
 	if !ok {
 		return nil, apiError(http.StatusNotImplemented, "sync requires a local archive")
 	}
-	opts := importer.BrowserSyncOptions{Machine: s.cfg.InstallationID}
+	opts := importer.BrowserSyncOptions{
+		Machine:               s.cfg.InstallationID,
+		ChatGPTProjects:       projectIDs,
+		ChatGPTIncludeRegular: in.IncludeRegular,
+	}
 	if platform.Agent == parser.AgentClaudeAI {
 		if err := s.cfg.ClaudeAI.Err; err != nil {
 			return nil, apiErrorWithCode(http.StatusConflict, "claude_ai_config_invalid", err.Error())
@@ -183,6 +210,10 @@ func (s *Server) humaSyncBrowser(ctx context.Context, in *browserSyncInput, resu
 		if chrome {
 			fetch = func(ctx context.Context, path string) (importer.BrowserResponse, error) {
 				response, err := s.chrome.fetch(ctx, string(platform.Agent), path)
+				// Older extensions know ChatGPT but do not allow the Project list path.
+				if len(projectIDs) != 0 && err != nil && err.Error() == "Unsupported browser fetch path" {
+					err = chromehost.ErrCompatibility
+				}
 				if errors.Is(err, chromehost.ErrCompatibility) && compatibilityErr == nil {
 					compatibilityErr = err
 					cancel()
