@@ -379,8 +379,7 @@ func (e *Engine) resyncBuildLocked(
 		if len(stats.vanishedSources) > 0 {
 			stats.abort("source vanished during rebuild retry")
 		}
-		stats.filesOK += first.filesOK - first.cwdFilteredFiles
-		stats.parserExcludedFiles += first.parserExcludedFiles
+		stats.filesOK += first.filesOK - first.cwdFilteredFiles - first.parserExcludedFiles - len(first.deferredPreservedIDs)
 		stats.Synced += first.Synced
 		stats.Tombstoned += first.Tombstoned
 		stats.LinksUpdated += first.LinksUpdated
@@ -388,7 +387,17 @@ func (e *Engine) resyncBuildLocked(
 		stats.Skipped += len(first.vanishedSources)
 		stats.vanishedSources = append(stats.vanishedSources, first.vanishedSources...)
 		stats.parserExcludedIDs = append(stats.parserExcludedIDs, first.parserExcludedIDs...)
-		stats.sourceMissingArchiveMembers = append(stats.sourceMissingArchiveMembers, first.sourceMissingArchiveMembers...)
+		for _, member := range first.sourceMissingArchiveMembers {
+			restored, err := newDB.GetSessionFull(ctx, member.sessionID)
+			if err != nil {
+				stats.abort("read retried source: " + err.Error())
+				break
+			}
+			if restored != nil && restored.Machine == member.machine && restored.Agent == string(member.agent) && restored.FilePath != nil && *restored.FilePath == member.filePath && restored.SourceMissingAt == nil {
+				continue
+			}
+			stats.sourceMissingArchiveMembers = append(stats.sourceMissingArchiveMembers, member)
+		}
 		stats.nonContainerDiscovered = max(stats.nonContainerDiscovered, first.nonContainerDiscovered)
 	}
 	e.db = origDB // restore immediately
