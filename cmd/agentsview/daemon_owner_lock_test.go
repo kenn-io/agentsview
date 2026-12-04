@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -663,15 +664,61 @@ func TestServeEndToEndRecoversFromHardKilledForeignOwnerRecord(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- runServe(ctx, cfg, serveOptions{SkipInitialSync: true}, 0) }()
 
-	var rt *DaemonRuntime
+	// Poll the runtime file directly instead of calling Find* helpers, which
+	// themselves reclaim stale records and would mask broken startup recovery.
+	var (
+		liveRec  daemon.RuntimeRecord
+		serveErr error
+		exited   bool
+	)
 	require.Eventually(t, func() bool {
-		rt = FindWritableDaemonRuntime(t.Context(), dataDir, cfg.AuthToken)
-		return rt != nil
-	}, 30*time.Second, 100*time.Millisecond, "serve should reclaim stale foreign record and become reachable")
+		select {
+		case err := <-done:
+			serveErr = err
+			exited = true
+			return true
+		default:
+		}
+		data, err := os.ReadFile(stalePath)
+		if err != nil {
+			return false
+		}
+		var rec daemon.RuntimeRecord
+		if err := json.Unmarshal(data, &rec); err != nil {
+			return false
+		}
+		if rec.PID != os.Getpid() || rec.ProcessIdentityV2 == staleRec.ProcessIdentityV2 {
+			return false
+		}
+		rec.SourcePath = stalePath
+		liveRec = rec
+		return true
+	}, 30*time.Second, 100*time.Millisecond, "serve should reclaim stale foreign record and publish a replacement record")
+	require.False(t, exited, "serve exited before replacing stale foreign record: %v", serveErr)
 
-	assert.Equal(t, os.Getpid(), rt.Record.PID)
-	assert.NotEqual(t, staleRec.ProcessIdentityV2, rt.Record.ProcessIdentityV2)
-	assert.True(t, runtimeRecordHasOwnerLock(rt.Record))
+	var ping runtimePing
+	require.Eventually(t, func() bool {
+		select {
+		case err := <-done:
+			serveErr = err
+			exited = true
+			return true
+		default:
+		}
+		var err error
+		ping, err = probeRuntime(t.Context(), liveRec, cfg.AuthToken, daemon.ProbeOptions{
+			ExpectedService: daemonService,
+			Timeout:         runtimeProbeTimeout(),
+		})
+		return err == nil && ping.PID == os.Getpid()
+	}, 30*time.Second, 100*time.Millisecond, "replaced runtime record should answer readiness probe")
+	require.False(t, exited, "serve exited before answering readiness probe: %v", serveErr)
+
+	assert.Equal(t, os.Getpid(), liveRec.PID)
+	assert.Equal(t, os.Getpid(), ping.PID)
+	assert.NotEqual(t, staleRec.ProcessIdentityV2, liveRec.ProcessIdentityV2)
+	assert.False(t, daemonRuntimeFromRecord(liveRec).ReadOnly)
+	assert.True(t, runtimeRecordHasOwnerLock(liveRec))
 	assert.True(t, ownsDaemonOwnerLock(dataDir))
 
 	probe := flock.New(daemonOwnerLockPath(dataDir), flock.SetFlag(ownerLockOpenFlag()))
