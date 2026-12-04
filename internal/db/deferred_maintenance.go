@@ -248,6 +248,7 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	if !db.deferredMaintenancePending.Load() {
 		return nil
 	}
+
 	// 1. Drop legacy Claude snapshot index and build missing secondary indexes
 	// one index per writer hold so no single step monopolizes the writer.
 	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
