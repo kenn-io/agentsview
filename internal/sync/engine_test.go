@@ -12778,7 +12778,8 @@ func TestStartupFallbackRecovery(t *testing.T) {
 					assert.True(t, injected.fired.Load())
 				}
 			}
-			if fault == "recovered deferred" {
+			switch fault {
+			case "recovered deferred":
 				require.NoError(t, err)
 				assert.Zero(t, stats.Deferred)
 				assert.Empty(t, stats.deferredRetryPaths)
@@ -12789,11 +12790,11 @@ func TestStartupFallbackRecovery(t *testing.T) {
 				pending, pendingErr := database.ScopedUpgradePending(t.Context())
 				require.NoError(t, pendingErr)
 				assert.False(t, pending)
-			} else if fault == "none" {
+			case "none":
 				require.NoError(t, err)
 				assert.Contains(t, retry.Paths, deferredPath)
 				assert.True(t, engine.StartupReconciled())
-			} else {
+			default:
 				assert.False(t, engine.StartupReconciled(), "stats=%+v err=%v", stats, err)
 				switch fault {
 				case "missing source mark":
