@@ -1619,6 +1619,12 @@ type manyStreamingProvider struct {
 	vanished            atomic.Bool
 	secondVanishPath    string
 	recoverDeferredPath string
+	recoveryFailurePath string
+	recoveryFailed      atomic.Bool
+	recoveryVanishPath  string
+	recoveryVanished    atomic.Bool
+	retryVanishPath     string
+	retryVanished       atomic.Bool
 }
 
 func (provider *manyStreamingProvider) Discover(
@@ -1631,8 +1637,26 @@ func (provider *manyStreamingProvider) Discover(
 func (provider *manyStreamingProvider) DiscoverEach(
 	ctx context.Context, yield func(parser.SourceRef) error,
 ) error {
-	provider.streamCalls.Add(1)
+	pass := provider.streamCalls.Add(1)
+	var changed string
+	switch pass {
+	case 1:
+		changed = provider.recoveryVanishPath
+		if provider.recoveryFailurePath != "" {
+			changed = provider.recoveryFailurePath
+		}
+	case 2:
+		changed = provider.retryVanishPath
+	}
+	if changed != "" {
+		if err := os.WriteFile(changed, []byte("changed during recovery"), 0o600); err != nil {
+			return err
+		}
+	}
 	for _, source := range provider.sources {
+		if source.DisplayPath == provider.recoveryVanishPath && provider.recoveryVanished.Load() {
+			continue
+		}
 		if source.DisplayPath == provider.vanishPath && provider.vanished.Load() {
 			continue
 		}
@@ -1673,6 +1697,22 @@ func (provider *manyStreamingProvider) Parse(
 			return parser.ParseOutcome{}, err
 		}
 		return parser.ParseOutcome{}, &os.PathError{Op: "open", Path: req.Source.DisplayPath, Err: os.ErrNotExist}
+	}
+	if req.Source.DisplayPath == provider.recoveryVanishPath && provider.streamCalls.Load() == 1 && provider.recoveryVanished.CompareAndSwap(false, true) {
+		if err := os.Remove(req.Source.DisplayPath); err != nil {
+			return parser.ParseOutcome{}, err
+		}
+		return parser.ParseOutcome{}, &os.PathError{Op: "open", Path: req.Source.DisplayPath, Err: os.ErrNotExist}
+	}
+	if req.Source.DisplayPath == provider.retryVanishPath && provider.streamCalls.Load() == 2 && provider.retryVanished.CompareAndSwap(false, true) {
+		if err := os.Remove(req.Source.DisplayPath); err != nil {
+			return parser.ParseOutcome{}, err
+		}
+		return parser.ParseOutcome{}, &os.PathError{Op: "open", Path: req.Source.DisplayPath, Err: os.ErrNotExist}
+	}
+	if req.Source.DisplayPath == provider.recoveryFailurePath && provider.streamCalls.Load() > 0 {
+		provider.recoveryFailed.Store(true)
+		return parser.ParseOutcome{}, os.ErrPermission
 	}
 	if req.Source.DisplayPath == provider.secondVanishPath && provider.streamCalls.Load() >= 2 {
 		if err := os.Remove(req.Source.DisplayPath); err != nil {
@@ -1852,9 +1892,12 @@ func TestReconcileUnsupportedSourceMarkersStayPageBounded(t *testing.T) {
 		"unsupported source cardinality must not create pass-wide in-memory state")
 }
 
-func (*manyStreamingProvider) Fingerprint(
-	context.Context, parser.SourceRef,
+func (provider *manyStreamingProvider) Fingerprint(
+	_ context.Context, source parser.SourceRef,
 ) (parser.SourceFingerprint, error) {
+	if (source.DisplayPath == provider.recoveryFailurePath || source.DisplayPath == provider.recoveryVanishPath || source.DisplayPath == provider.retryVanishPath) && provider.streamCalls.Load() > 0 {
+		return parser.SourceFingerprint{Hash: "changed"}, nil
+	}
 	return parser.SourceFingerprint{Hash: "stable"}, nil
 }
 
@@ -1870,14 +1913,23 @@ func TestStartupVanishedSourceRetryCompletion(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, root, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
-			provider.vanishPath = sources[7].Key
+			database, root, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
 			if tc.secondVanish {
+				rejected := sources[0].Key
+				outcome := provider.parseOutcomes[rejected]
+				outcome.Results[0].Result.Session.Cwd = "/outside/project"
+				provider.parseOutcomes[rejected] = outcome
+				require.Positive(t, engine.SyncAll(t.Context(), nil).Synced)
+				var before int
+				require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT count(*) FROM local_session_source_baselines WHERE session_id = ?`, "session-000").Scan(&before))
+				require.Positive(t, before)
+				engine.cwdFilter = newCwdPrefixFilter([]string{"/allowed"})
 				provider.secondVanishPath = sources[9].Key
 			}
 			if tc.recoverDeferred {
 				provider.recoverDeferredPath = deferredPath
 			}
+			provider.vanishPath = sources[7].Key
 			err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false)
 			require.True(t, provider.vanished.Load())
 			// One configured root gives each reconciliation pass one traversal group.
@@ -1891,6 +1943,11 @@ func TestStartupVanishedSourceRetryCompletion(t *testing.T) {
 					ReconciliationRetryPaths() []string
 				}](err)
 				assert.False(t, scoped)
+				_, statErr := os.Stat(provider.secondVanishPath)
+				require.ErrorIs(t, statErr, os.ErrNotExist)
+				var after int
+				require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT count(*) FROM local_session_source_baselines WHERE session_id = ?`, "session-000").Scan(&after))
+				assert.Zero(t, after)
 			case tc.recoverDeferred:
 				require.NoError(t, err)
 				assert.True(t, engine.LastReconciliationResult().Complete)
@@ -12741,4 +12798,40 @@ func TestDBBackedProcessingFailureCountsWithoutLosingDiscovery(t *testing.T) {
 	require.True(t, stats.AuthoritativeDiscoveryComplete())
 	stats.providerFailures++
 	require.False(t, stats.AuthoritativeDiscoveryComplete())
+}
+
+func TestStartupFallbackDoesNotAcknowledgeFailedRecoveryPage(t *testing.T) {
+	t.Parallel()
+	_, _, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+	outcome := provider.parseOutcomes[deferredPath]
+	outcome.Results[0].DataVersion = parser.DataVersionCurrent
+	provider.parseOutcomes[deferredPath] = outcome
+	provider.vanishPath = sources[7].Key
+	provider.recoveryFailurePath = sources[9].Key
+
+	stats, ran, err := engine.RunStartupSyncFallback(t.Context(), nil)
+	require.True(t, ran)
+	require.True(t, provider.vanished.Load())
+	require.True(t, provider.recoveryFailed.Load(), "the second source must fail during recovery")
+	require.Equal(t, 1, stats.Failed)
+	assert.False(t, engine.StartupReconciled(), "startup must remain pending after recovery fails: stats=%+v err=%v", stats, err)
+}
+
+func TestStartupFallbackDoesNotAcknowledgeVanishedRetrySource(t *testing.T) {
+	t.Parallel()
+	_, _, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+	outcome := provider.parseOutcomes[deferredPath]
+	outcome.Results[0].DataVersion = parser.DataVersionCurrent
+	provider.parseOutcomes[deferredPath] = outcome
+	provider.vanishPath = sources[7].Key
+	provider.recoveryVanishPath = sources[8].Key
+	provider.retryVanishPath = sources[9].Key
+
+	stats, ran, err := engine.RunStartupSyncFallback(t.Context(), nil)
+	require.True(t, ran)
+	require.True(t, provider.vanished.Load())
+	require.True(t, provider.recoveryVanished.Load())
+	require.True(t, provider.retryVanished.Load())
+	require.Equal(t, int32(2), provider.streamCalls.Load())
+	assert.False(t, engine.StartupReconciled(), "startup must remain pending when the bounded retry loses a source: stats=%+v err=%v", stats, err)
 }
