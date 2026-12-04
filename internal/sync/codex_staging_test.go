@@ -208,12 +208,16 @@ func TestStagedCodexParseOutcomeUsesParsedHash(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.True(t, found)
+	fingerprint, err := provider.Fingerprint(t.Context(), source)
+	require.NoError(t, err)
+	beforeParse := testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "another request", "2024-01-01T10:00:03Z"))
+	require.NoError(t, appendCodexTestLines(path, beforeParse))
 	// The shared poll fires during the staged parser loop after the snapshot
 	// opens; the size assertions below detect an append outside that snapshot.
 	probe := &appendDuringCodexReadContext{Context: t.Context(), append: func() error {
 		return appendCodexTestLines(path, testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "later", "2024-01-01T10:00:03Z")))
 	}}
-	snapshotSize := int64(len(initial))
+	snapshotSize := int64(len(initial) + len(beforeParse))
 	staged, err := newCodexStagingSink(t.Context(), t.TempDir(), map[string]bool{})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = staged.Close() })
@@ -225,6 +229,8 @@ func TestStagedCodexParseOutcomeUsesParsedHash(t *testing.T) {
 	parsedHash, err := ComputeFileHashPrefix(path, snapshotSize)
 	require.NoError(t, err)
 	assert.Equal(t, parsedHash, outcome.Results[0].Result.Session.File.Hash)
+	assert.NotEqual(t, fingerprint.Hash, outcome.Results[0].Result.Session.File.Hash)
+	assert.Less(t, fingerprint.Size, outcome.Results[0].Result.Session.File.Size)
 	require.Equal(t, snapshotSize, outcome.Results[0].Result.Session.File.Size)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
