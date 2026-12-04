@@ -227,18 +227,13 @@ func newRemoteUsageHandler(t *testing.T, spec remoteUsageSpec) (http.Handler, *r
 				`{"api_version":%d}`, spec.apiVersion))
 		case "/api/v1/session-ids/resolve":
 			ids := []string{}
-			raw := r.URL.Query().Get("partial")
 			if spec.apiVersion >= server.APIVersion {
 				if !assert.NoError(t, json.Unmarshal([]byte(r.URL.Query().Get("candidates")), &reqs.CandidateIDs)) {
 					return
 				}
-			}
-			matches := spec.canonicalID == raw || spec.canonicalID == "codex:"+raw || spec.canonicalID == "kimi:"+raw
-			if spec.apiVersion >= server.APIVersion {
-				matches = slices.Contains(reqs.CandidateIDs, spec.canonicalID)
-			}
-			if matches {
-				ids = append(ids, spec.canonicalID)
+				if slices.Contains(reqs.CandidateIDs, spec.canonicalID) {
+					ids = append(ids, spec.canonicalID)
+				}
 			}
 			data, err := json.Marshal(map[string]any{"ids": ids, "candidate_order": spec.apiVersion >= server.APIVersion})
 			if !assert.NoError(t, err) {
