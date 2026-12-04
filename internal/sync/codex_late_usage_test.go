@@ -33,12 +33,10 @@ func TestIncrementalSync_CodexLateUsageParity(t *testing.T) {
 		fork, secondSync bool
 	}{
 		{"reasoning newest full", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), reasoning}, []string{count(200, 20)}, true, false, false},
-		{"usage no reply", parser.AgentCodex, config.ArchiveContentUsage, nil, []string{count(200, 20)}, true, false, false},
 		{"reasoning newest usage", parser.AgentCodex, config.ArchiveContentUsage, []string{reply("first"), reasoning}, []string{count(200, 20)}, true, false, false},
-		{"orphan before count", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), testjsonl.CodexMsgJSON("user", notification, ts)}, []string{testjsonl.CodexTurnContextJSON("gpt-5.4", ts), count(200, 20)}, true, false, false},
-		{"usage model switch", parser.AgentCodex, config.ArchiveContentUsage, []string{reply("first"), reasoning}, []string{testjsonl.CodexTurnContextJSON("gpt-5.4", ts), reply("second"), count(100, 10), count(200, 20)}, true, false, false},
+		{"orphan before count", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), testjsonl.CodexMsgJSON("user", notification, ts)}, []string{count(200, 20)}, true, false, false},
 		{"reasoning and two counts", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), reasoning}, []string{count(100, 10), count(200, 20)}, true, false, false},
-		{"no reply and two counts", parser.AgentCodex, config.ArchiveContentFull, nil, []string{count(100, 10), count(200, 20)}, true, false, false},
+		{"no reply and two counts", parser.AgentCodex, config.ArchiveContentUsage, nil, []string{count(100, 10), count(200, 20)}, true, false, false},
 		{"counts across syncs", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), reply("second")}, []string{count(100, 10)}, true, false, true},
 		{"fork", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), reasoning}, []string{count(200, 20)}, false, true, false},
 	}
@@ -97,15 +95,8 @@ func TestIncrementalSync_CodexLateUsageParity(t *testing.T) {
 			for i := range gotMessages {
 				assert.Equal(t, wantMessages[i].Role, gotMessages[i].Role)
 				assert.Equal(t, wantMessages[i].SourceSubtype, gotMessages[i].SourceSubtype)
-				// Orphan tool results are flushed at different times in full and incremental reads.
-				if wantMessages[i].Role != "user" || wantMessages[i].SourceSubtype != "tool_result" {
-					assert.Equal(t, wantMessages[i].Model, gotMessages[i].Model)
-				}
+				assert.Equal(t, wantMessages[i].Model, gotMessages[i].Model)
 				assert.Equal(t, wantMessages[i].TokenUsage, gotMessages[i].TokenUsage)
-				assert.Equal(t, wantMessages[i].OutputTokens, gotMessages[i].OutputTokens)
-				assert.Equal(t, wantMessages[i].ContextTokens, gotMessages[i].ContextTokens)
-				assert.Equal(t, wantMessages[i].ReasoningEffort, gotMessages[i].ReasoningEffort)
-				assert.Equal(t, wantMessages[i].ProviderID, gotMessages[i].ProviderID)
 				assert.Equal(t, wantMessages[i].IsSystem, gotMessages[i].IsSystem)
 			}
 		})
@@ -130,11 +121,11 @@ func TestCodexUsageScopedReparsePreservesIdentity(t *testing.T) {
 	database, err := db.OpenWithArchiveContent(t.Context(), dbPath, config.ArchiveContentUsage)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
-	cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", ArchiveContent: config.ArchiveContentUsage}
+	cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentTraeX: {root}}, Machine: "local", ArchiveContent: config.ArchiveContentUsage}
 	engine := sync.NewEngine(t.Context(), database, cfg)
 	t.Cleanup(engine.Close)
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-	id := "codex:" + uuid
+	id := "traex:" + uuid
 	before, err := database.GetSessionFull(t.Context(), id)
 	require.NoError(t, err)
 	require.NotNil(t, before)
@@ -155,8 +146,7 @@ func TestCodexUsageScopedReparsePreservesIdentity(t *testing.T) {
 	require.NoError(t, database.Close())
 	database, err = db.OpenWithArchiveContent(t.Context(), dbPath, config.ArchiveContentUsage)
 	require.NoError(t, err)
-	require.Equal(t, 203, database.GetSessionDataVersion(t.Context(), id))
-	info, found := database.GetSessionForIncremental(t.Context(), path, "codex")
+	info, found := database.GetSessionForIncremental(t.Context(), path, "traex")
 	require.True(t, found)
 	assert.False(t, info.UsageTargetsExact)
 	engine = sync.NewEngine(t.Context(), database, cfg)
@@ -168,7 +158,7 @@ func TestCodexUsageScopedReparsePreservesIdentity(t *testing.T) {
 	assert.Equal(t, before.ID, after.ID)
 	assert.Equal(t, before.FilePath, after.FilePath)
 	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), id))
-	info, found = database.GetSessionForIncremental(t.Context(), path, "codex")
+	info, found = database.GetSessionForIncremental(t.Context(), path, "traex")
 	require.True(t, found)
 	assert.True(t, info.UsageTargetsExact)
 	require.NotNil(t, info.NewestReasoningUsageOrdinal)

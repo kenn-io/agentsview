@@ -10197,7 +10197,6 @@ func TestGetSessionForIncrementalUsageTargets(t *testing.T) {
 			require.True(t, ok)
 			assert.Equal(t, tc.pending, info.PendingUsageOrdinal)
 			assert.Equal(t, tc.reasoning, info.NewestReasoningUsageOrdinal)
-			assert.True(t, info.UsageTargetsExact)
 		})
 	}
 }

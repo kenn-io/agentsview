@@ -2549,15 +2549,15 @@ func TestCodexProviderIncrementalStoredUsageTargets(t *testing.T) {
 		name               string
 		tail               []string
 		pending, reasoning *int
-		exact              bool
 		status             IncrementalStatus
 		ordinal            *int
 		messages           int
 	}{
-		{"reasoning newest", []string{count}, &pending, &reasoning, true, IncrementalApplied, &reasoning, 0},
-		{"new response", []string{testjsonl.CodexMsgJSON("assistant", "new", tsLate), count, count2}, &pending, &reasoning, true, IncrementalApplied, &pending, 1},
-		{"no target exact", []string{count}, nil, nil, true, IncrementalApplied, nil, 1},
-		{"second count", []string{count, count2}, &pending, nil, true, IncrementalNeedsFullParse, nil, 0},
+		{"reasoning newest", []string{count}, &pending, &reasoning, IncrementalApplied, &reasoning, 0},
+		{"new response", []string{testjsonl.CodexMsgJSON("assistant", "new", tsLate), count, count2}, &pending, &reasoning, IncrementalApplied, &pending, 1},
+		{"no target exact", []string{count}, nil, nil, IncrementalApplied, nil, 1},
+		// The first count consumes the pending target; the next needs a full parse.
+		{"second count", []string{count, count2}, &pending, nil, IncrementalNeedsFullParse, nil, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -2586,7 +2586,7 @@ func TestCodexProviderIncrementalStoredUsageTargets(t *testing.T) {
 			outcome, status, err := provider.ParseIncremental(t.Context(), IncrementalRequest{
 				Source: source, Fingerprint: fingerprint, SessionID: "codex:" + uuid,
 				Offset: before.Size, StartOrdinal: startOrdinal, StoredPendingUsageOrdinal: tc.pending,
-				StoredReasoningOrdinal: tc.reasoning, StoredUsageTargetsExact: tc.exact,
+				StoredReasoningOrdinal: tc.reasoning, StoredUsageTargetsExact: true,
 			})
 			require.NoError(t, err)
 			require.Equal(t, tc.status, status)

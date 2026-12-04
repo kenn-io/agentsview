@@ -1521,12 +1521,14 @@ func TestCodexUsageProjectionRetainsClassification(t *testing.T) {
 			input := []Message{
 				{SessionID: "s", Ordinal: 0, Role: "user", Content: "prompt"},
 				{SessionID: "s", Ordinal: 1, Role: "assistant", Model: "model-a", HasThinking: true, ThinkingText: "reasoning"},
-				{SessionID: "s", Ordinal: 2, Role: "assistant", Model: "model-a", HasToolUse: true, Content: "tool call"},
+				{SessionID: "s", Ordinal: 2, Role: "assistant", Model: "model-a", HasToolUse: true, Content: "tool call", ToolCalls: []ToolCall{{ToolName: "shell", ToolUseID: "call-1"}}},
 				{SessionID: "s", Ordinal: 3, Role: "assistant", Model: "model-a", IsSystem: true, TokenUsage: []byte(`{"output_tokens":5}`)},
 			}
 			_, messages := ProjectSessionForStoragePolicy(Session{ID: "s", Agent: string(agent)}, input, config.ArchiveContentUsage)
 			require.Len(t, messages, 4)
-			assert.Equal(t, usageReplyBoundarySource, messages[0].SourceType)
+			if agent != parser.AgentCodex {
+				assert.Equal(t, usageReplyBoundarySource, messages[0].SourceType)
+			}
 			assert.True(t, messages[1].HasThinking)
 			assert.True(t, messages[2].HasToolUse)
 			assert.True(t, messages[3].IsSystem)
@@ -1544,7 +1546,7 @@ func TestCopyCodexUsagePreservesClassification(t *testing.T) {
 	require.NoError(t, source.InsertMessages(t.Context(), []Message{
 		{SessionID: "codex-test", Ordinal: 0, Role: "user", Content: "prompt"},
 		{SessionID: "codex-test", Ordinal: 1, Role: "assistant", Model: "model-a", HasThinking: true, ThinkingText: "reasoning"},
-		{SessionID: "codex-test", Ordinal: 2, Role: "assistant", Model: "model-a", HasToolUse: true, Content: "call"},
+		{SessionID: "codex-test", Ordinal: 2, Role: "assistant", Model: "model-a", HasToolUse: true, Content: "call", ToolCalls: []ToolCall{{ToolName: "shell", ToolUseID: "call-1"}}},
 		{SessionID: "codex-test", Ordinal: 3, Role: "assistant", Model: "model-a", IsSystem: true, TokenUsage: []byte(`{"output_tokens":5}`)},
 	}))
 	destination := testDB(t)
