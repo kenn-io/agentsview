@@ -2389,34 +2389,60 @@ func TestCursorSyncDefersMemberEventsUntilTeamPoll(t *testing.T) {
 
 func TestCursorSyncUnresolvedMemberPreservesExport(t *testing.T) {
 	t.Setenv("TZ", "UTC")
-	dataDir := cursorUsageTestDataDir(t)
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-	a := db.CursorUsageEvent{OccurredAt: "2026-07-28T10:03:00Z", Model: "a", ConversationID: "a", OutputTokens: 10}
-	b := a
-	b.ConversationID = "b"
-	require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{a, b}))
-	hour := time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)
-	require.NoError(t, database.RecordCursorAccountPoll(t.Context(), map[string][]string{"12": {db.CursorUsageEventDedupKey(a) + ":a"}}, time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), []db.CursorAccountHour{{UserID: "12", Start: hour}}))
-	require.NoError(t, database.Close())
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/teams/daily-usage-data" {
-			_, _ = w.Write([]byte(`{"data":[{"userId":12}],"pagination":{"hasNextPage":false}}`))
-			return
-		}
-		var body map[string]any
-		if !assert.NoError(t, json.UnmarshalRead(r.Body, &body)) {
-			return
-		}
-		conversation := "a"
-		if _, filtered := body["userId"]; filtered {
-			conversation = ""
-		}
-		_, _ = fmt.Fprintf(w, `{"totalUsageEventsCount":2,"usageEvents":[{"timestamp":"2026-07-28T10:03:00Z","model":"a","conversationId":%q,"tokenUsage":{"outputTokens":10}},{"timestamp":"2026-07-28T10:04:00Z","model":"c","conversationId":"c","tokenUsage":{"outputTokens":7}}]}`, conversation)
-	}))
-	t.Cleanup(server.Close)
-	require.NoError(t, syncCursorUsage(t, server.URL, "--since", "2026-07-28", "--until", "2026-07-28"))
-	database = dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-	day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: hour.Truncate(24 * time.Hour), Now: hour.Add(48 * time.Hour), SchemaVersion: 6, ByMachine: true})
-	require.NoError(t, err)
-	assert.EqualValues(t, 17, day.Hours[10].Machines["cursor-account:12"].Usage.Totals.OutputTokens)
+	for _, tc := range []struct {
+		name         string
+		team, member []string
+		storedB      bool
+	}{
+		{name: "named team and unnamed member", team: []string{"a"}, member: []string{""}, storedB: true},
+		{name: "unnamed team and named member", team: []string{""}, member: []string{"a"}, storedB: true},
+		{name: "mixed team and unnamed member", team: []string{"", "a"}, member: []string{""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := cursorUsageTestDataDir(t)
+			database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+			a := db.CursorUsageEvent{OccurredAt: "2026-07-28T10:03:00Z", Model: "a", ConversationID: "a", OutputTokens: 10}
+			rows := []db.CursorUsageEvent{a}
+			if tc.storedB {
+				b := a
+				b.ConversationID = "b"
+				rows = append(rows, b)
+			}
+			require.NoError(t, database.InsertCursorUsageEvents(t.Context(), rows))
+			hour := time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)
+			require.NoError(t, database.RecordCursorAccountPoll(t.Context(), map[string][]string{"12": {db.CursorUsageEventDedupKey(a) + ":a"}}, time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), []db.CursorAccountHour{{UserID: "12", Start: hour}}))
+			require.NoError(t, database.Close())
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/teams/daily-usage-data" {
+					_, _ = w.Write([]byte(`{"data":[{"userId":12}],"pagination":{"hasNextPage":false}}`))
+					return
+				}
+				var body map[string]any
+				if !assert.NoError(t, json.UnmarshalRead(r.Body, &body)) {
+					return
+				}
+				conversations := tc.team
+				if _, filtered := body["userId"]; filtered {
+					conversations = tc.member
+				}
+				var events []string
+				for _, conversation := range conversations {
+					events = append(events, fmt.Sprintf(`{"timestamp":"2026-07-28T10:03:00Z","model":"a","conversationId":%q,"tokenUsage":{"outputTokens":10}}`, conversation))
+				}
+				events = append(events, `{"timestamp":"2026-07-28T10:04:00Z","model":"c","conversationId":"c","tokenUsage":{"outputTokens":7}}`)
+				_, _ = fmt.Fprintf(w, `{"totalUsageEventsCount":%d,"usageEvents":[%s]}`, len(events), strings.Join(events, ","))
+			}))
+			t.Cleanup(server.Close)
+			require.NoError(t, syncCursorUsage(t, server.URL, "--since", "2026-07-28", "--until", "2026-07-28"))
+			database = dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+			day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: hour.Truncate(24 * time.Hour), Now: hour.Add(48 * time.Hour), SchemaVersion: 6, ByMachine: true})
+			require.NoError(t, err)
+			assert.EqualValues(t, 17, day.Hours[10].Machines["cursor-account:12"].Usage.Totals.OutputTokens)
+			if tc.storedB {
+				var owner string
+				require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT account_user_id FROM cursor_usage_events WHERE conversation_id='b'`).Scan(&owner))
+				assert.Empty(t, owner)
+			}
+		})
+	}
 }
