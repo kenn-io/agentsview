@@ -96,16 +96,12 @@ func AntigravityResolvedTitles(
 			titles[id] = title
 		}
 	}
-	if scan.dirErr != nil {
-		maps.DeleteFunc(titles, func(_, title string) bool { return title == "" })
-		return titles, state, scan.dirErr, nil
-	}
-	for id := range scan.failed {
-		if title, ok := titles[id]; ok && title == "" {
-			delete(titles, id)
-		}
-	}
-	return titles, state, scan.fileErr, nil
+	// Without a listing, no blank entry is known to lack an annotation title.
+	maps.DeleteFunc(titles, func(id, title string) bool {
+		_, failed := scan.failed[id]
+		return title == "" && (scan.dirErr != nil || failed)
+	})
+	return titles, state, errors.Join(scan.dirErr, scan.fileErr), nil
 }
 
 // AntigravityResolvedTitlesFor resolves titles for the given conversation IDs

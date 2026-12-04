@@ -424,26 +424,11 @@ func TestAntigravityCLIAnnotationTitleFallback(t *testing.T) {
 	}
 }
 
-func TestAntigravityIDEAnnotationFallbackOnBlankSummary(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	transcript := dbtest.WriteAntigravityTitleTranscript(t, root, "hello")
-	dbtest.SetAntigravityTitleFor(t, root, dbtest.AntigravityTitleID, "")
-	annDir := filepath.Join(root, "annotations")
-	require.NoError(t, os.MkdirAll(annDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(annDir, dbtest.AntigravityTitleID+".pbtxt"), []byte(`title:"IDE Annotation Title"`), 0o600))
-
-	archive := dbtest.OpenTestDB(t)
-	engine := newNativeTitleEngine(t, archive, parser.AgentAntigravity, root)
-	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{transcript}))
-	assert.Equal(t, new("IDE Annotation Title"), nativeStoredTitle(t, archive, "antigravity:"+dbtest.AntigravityTitleID))
-}
-
 func TestAntigravityIDEBrainOnlyAnnotationEventIsTitleOnly(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	transcript := dbtest.WriteAntigravityTitleTranscript(t, root, "hello")
-	dbtest.SetAntigravityTitleFor(t, root, dbtest.AntigravityTitleID, "")
+	dbtest.SetAntigravityTitle(t, root, "")
 	annDir := filepath.Join(root, "annotations")
 	require.NoError(t, os.MkdirAll(annDir, 0o755))
 	annPath := filepath.Join(annDir, dbtest.AntigravityTitleID+".pbtxt")
@@ -529,9 +514,11 @@ func TestAntigravityCLIUnreadableAnnotationsKeepStoredTitle(t *testing.T) {
 				require.NoError(t, os.Chmod(annDir, 0o111))
 				t.Cleanup(func() { _ = os.Chmod(annDir, 0o755) })
 			}
-			// A transcript change reparses the session, which reads its title.
+			// A transcript change reparses the session, which reads its title. The
+			// watcher path must not fail the batch, which would block pushes.
 			writeAntigravityCLIConversationByID(t, root, id, "hello again")
-			require.NoError(t, engine.SyncPathsContext(t.Context(), []string{conversation}))
+			_, err := engine.SyncWatchBatchThenRun(t.Context(), sync.WatchBatch{Paths: []string{conversation}}, nil, nil)
+			require.NoError(t, err, "an unreadable annotation must not fail the watch batch")
 			assert.Equal(t, new("Saved title"), nativeStoredTitle(t, archive, "antigravity-cli:"+id),
 				"a reparse must not clear the name while annotations cannot be read")
 			engine.SyncAll(t.Context(), nil)

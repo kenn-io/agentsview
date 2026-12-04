@@ -378,21 +378,6 @@ func TestAntigravityResolvedTitlesPrecedence(t *testing.T) {
 	assert.NotContains(t, titles, idBlank, "blank summary entries must be suppressed when annotations fail to read")
 }
 
-func writeAntigravityTitleRows(t *testing.T, root string, rows map[string]string) string {
-	t.Helper()
-	storePath := filepath.Join(root, AntigravitySummariesDBName)
-	conn, err := sql.Open("sqlite3", storePath)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, conn.Close()) }()
-	_, err = conn.ExecContext(t.Context(), testjsonl.AntigravityTitleSchema)
-	require.NoError(t, err)
-	for id, title := range rows {
-		_, err = conn.ExecContext(t.Context(), `INSERT INTO conversation_summaries VALUES (?, ?)`, id, title)
-		require.NoError(t, err)
-	}
-	return storePath
-}
-
 func TestAntigravityResolvedTitlesKeepsReadableAnnotationsWhenOneFails(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("chmod 000 permission test requires non-root unix")
@@ -403,8 +388,8 @@ func TestAntigravityResolvedTitlesKeepsReadableAnnotationsWhenOneFails(t *testin
 		idNoFile     = "33333333-3333-3333-3333-333333333333"
 	)
 	root := t.TempDir()
-	storePath := writeAntigravityTitleRows(t, root, map[string]string{
-		idReadable: "", idUnreadable: "", idNoFile: "",
+	storePath := testjsonl.WriteAntigravitySummaries(t, root, map[string]testjsonl.AntigravitySummary{
+		idReadable: {}, idUnreadable: {}, idNoFile: {},
 	})
 	annDir := filepath.Join(root, "annotations")
 	require.NoError(t, os.Mkdir(annDir, 0o755))
@@ -432,8 +417,8 @@ func TestAntigravityResolvedTitlesFor(t *testing.T) {
 	newRoot := func(t *testing.T) string {
 		t.Helper()
 		root := t.TempDir()
-		writeAntigravityTitleRows(t, root, map[string]string{
-			idSummary: "Summary Title", idAnn: "", idBlank: "",
+		testjsonl.WriteAntigravitySummaries(t, root, map[string]testjsonl.AntigravitySummary{
+			idSummary: {Title: "Summary Title"}, idAnn: {}, idBlank: {},
 		})
 		return root
 	}
@@ -477,7 +462,7 @@ func TestAntigravityResolvedTitlesForUnlistableAnnotations(t *testing.T) {
 	}
 	const id = "11111111-1111-1111-1111-111111111111"
 	root := t.TempDir()
-	storePath := writeAntigravityTitleRows(t, root, map[string]string{id: ""})
+	storePath := testjsonl.WriteAntigravitySummaries(t, root, map[string]testjsonl.AntigravitySummary{id: {}})
 	annDir := filepath.Join(root, "annotations")
 	require.NoError(t, os.Mkdir(annDir, 0o755))
 	// Traversable but not listable: a lookup of the missing file reports

@@ -160,16 +160,20 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 					}
 					failedStores[store] = true
 					stats.RecordFailed()
-					queueNativeTitleRetry(ctx, source, store)
+					// Stores outside watched roots are retried by the next sync.
+					if retry, ok := ctx.Value(nativeTitleRetryContextKey{}).(*WatchBatch); ok && !source.outsideWatchedRoots {
+						retry.Paths = watchAppendUniqueString(retry.Paths, store)
+					}
 					parser.InvalidateSQLiteTitles(store)
 					log.Printf("%s titles %s: %v", source.agent, store, err)
 					continue
 				}
 				if fallbackErr != nil {
-					// Titles that were read applied; the rest wait for the retry.
+					// Titles that were read applied. Leaving the store uncached makes
+					// the next pass reread it; a watcher retry would fail every batch
+					// and block pushes while the file stays unreadable.
 					delete(e.appliedNativeTitles, store)
-					queueNativeTitleRetry(ctx, source, store)
-					log.Printf("%s annotation titles %s: %v", source.agent, store, fallbackErr)
+					log.Printf("%s annotation titles %s: %v; stored names kept", source.agent, store, fallbackErr)
 					continue
 				}
 				if targeted {
@@ -191,15 +195,6 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 		}
 	}
 	return failedStores
-}
-
-// queueNativeTitleRetry asks a watcher batch to retry a store whose titles
-// could not all be read. Stores outside watched roots are retried by the next
-// sync.
-func queueNativeTitleRetry(ctx context.Context, source nativeTitleSource, store string) {
-	if retry, ok := ctx.Value(nativeTitleRetryContextKey{}).(*WatchBatch); ok && !source.outsideWatchedRoots {
-		retry.Paths = watchAppendUniqueString(retry.Paths, store)
-	}
 }
 
 func (e *Engine) invalidateNativeTitleCache(paths []string) {
