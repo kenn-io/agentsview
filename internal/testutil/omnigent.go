@@ -53,7 +53,7 @@ func WriteOmnigentSplitSyncDB(t *testing.T, root string, count int) string {
 		`CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)`,
 	)
 	require.NoError(t, err)
-	for _, statement := range strings.Split(omnigentSplitSyncDDL, ";") {
+	for statement := range strings.SplitSeq(omnigentSplitSyncDDL, ";") {
 		if strings.TrimSpace(statement) == "" {
 			continue
 		}
