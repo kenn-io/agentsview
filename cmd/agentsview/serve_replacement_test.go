@@ -463,9 +463,9 @@ func TestPrepareForegroundServeDaemonRefusesCompatibleDaemon(t *testing.T) {
 		takeOverBackground              bool
 	}{
 		{name: "persistent", persistent: "true", idle: "0s", takeOverBackground: true},
-		{name: "newer temporary", version: "1.2.0", persistent: "false", idle: "5m", takeOverBackground: true},
+		{name: "newer background", version: "1.2.0", persistent: "false", idle: "5m", takeOverBackground: true},
 		{name: "unknown lifetime", takeOverBackground: true},
-		{name: "temporary, takeover not requested", persistent: "false", idle: "5m"},
+		{name: "takeover not requested", persistent: "false", idle: "5m"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := runtimeTestDir(t)
