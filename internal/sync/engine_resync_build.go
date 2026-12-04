@@ -375,6 +375,8 @@ func (e *Engine) resyncBuildLocked(
 	if len(stats.vanishedSources) > 0 && !stats.Aborted {
 		// Rediscover once so a surviving duplicate can be imported into the replacement.
 		first := stats
+		// Retry parse failures as well so the swap guard sees unresolved failures.
+		e.failures.Reset()
 		stats = e.syncAllLocked(ctx, reportResyncProgress, time.Time{}, nil, syncWriteBulk, true, false)
 		if len(stats.vanishedSources) > 0 {
 			stats.abort("source vanished during rebuild retry")
