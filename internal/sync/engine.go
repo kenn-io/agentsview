@@ -6907,7 +6907,7 @@ func (e *Engine) syncAllLocked(
 		reconciled[source.Agent] = true
 		var roots, unavailable []string
 		for _, root := range e.ReconciliationRootsForAgent(source.Agent) {
-			if _, err := os.Stat(root); err == nil {
+			if reachableDir(root) {
 				roots = append(roots, root)
 			} else {
 				unavailable = append(unavailable, root)
