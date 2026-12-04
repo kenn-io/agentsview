@@ -374,16 +374,15 @@ func (e *Engine) resyncBuildLocked(
 	)
 	if len(stats.vanishedSources) > 0 && stats.Failed == 0 && stats.providerFailures == 0 && !stats.Aborted {
 		// Rediscover once so a surviving duplicate can be imported into the replacement.
-		// A second disappearance remains a failure, and the orphan copy preserves old rows.
 		first := stats
-		retryCtx := context.WithValue(ctx, startupReconciliationKey{}, false)
-		stats = e.syncAllLocked(retryCtx, reportResyncProgress, time.Time{}, nil, syncWriteBulk, true, false)
+		stats = e.syncAllLocked(ctx, reportResyncProgress, time.Time{}, nil, syncWriteBulk, true, false)
 		stats.Synced += first.Synced
 		stats.Tombstoned += first.Tombstoned
 		stats.LinksUpdated += first.LinksUpdated
 		stats.TotalSessions += len(first.vanishedSources)
 		stats.Skipped += len(first.vanishedSources)
-		stats.vanishedSources = first.vanishedSources
+		stats.vanishedSources = append(stats.vanishedSources, first.vanishedSources...)
+		stats.parserExcludedIDs = append(stats.parserExcludedIDs, first.parserExcludedIDs...)
 		stats.sourceMissingArchiveMembers = append(stats.sourceMissingArchiveMembers, first.sourceMissingArchiveMembers...)
 		stats.nonContainerDiscovered = max(stats.nonContainerDiscovered, first.nonContainerDiscovered)
 	}
