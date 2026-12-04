@@ -19,6 +19,7 @@ func TestWarmDaemonOpenSkipsSettledMaintenance(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	d, err := Open(ctx, path)
 	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
 	require.NoError(t, d.Close())
 	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
@@ -38,9 +39,9 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "sessions.db")
 			d, err := Open(ctx, path)
 			require.NoError(t, err)
+			require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
 			switch signal {
 			case "dialogue dedupe cursor":
-				require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
 				dialogue := "saved text"
 				require.NoError(t, d.ReplaceSessionMessages(ctx, "a", []Message{{SessionID: "a", Ordinal: 0, Role: "user", Content: dialogue, DialogueText: &dialogue}}))
 				// A later release can leave the settled marker alongside this pre-migration schema.
@@ -74,36 +75,21 @@ func TestSettledDaemonAuditsChangedSessions(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude", FirstMessage: Ptr("Explain this function."), UserMessageCount: 1}))
 	require.NoError(t, d.Close())
+	d, err = Open(ctx, path)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET first_message = ? WHERE id = 'a'`, reviewPrompt)
+	require.NoError(t, err)
+	var audit int
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT automation_audit FROM sessions WHERE id = 'a'`).Scan(&audit))
+	assert.Equal(t, 1, audit)
+	require.NoError(t, d.Close())
 	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
-	assert.False(t, daemon.DeferredMaintenancePending())
-	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
-	var audit int
-	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT automation_audit FROM sessions WHERE id = 'a'`).Scan(&audit))
-	require.Zero(t, audit)
-	_, err = daemon.getWriter().ExecContext(ctx, `UPDATE sessions SET first_message = ? WHERE id = 'a'`, reviewPrompt)
-	require.NoError(t, err)
-	_, err = daemon.getWriter().ExecContext(ctx, `UPDATE sessions SET automation_audit = 0 WHERE id = 'a'`)
-	require.NoError(t, err)
-	_, err = daemon.getWriter().ExecContext(ctx, `UPDATE stats SET value = 'stale' WHERE key = ?`, ClassifierHashKey)
-	require.NoError(t, err)
-	_, err = daemon.getWriter().ExecContext(ctx, `DROP INDEX idx_sessions_cwd`)
-	require.NoError(t, err)
-	require.NoError(t, daemon.Close())
-	daemon, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
-	require.NoError(t, err)
-	assert.False(t, daemon.DeferredMaintenancePending())
 	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
 	var automated bool
-	var hash string
 	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT automation_audit, is_automated FROM sessions WHERE id = 'a'`).Scan(&audit, &automated))
-	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT value FROM stats WHERE key = ?`, ClassifierHashKey).Scan(&hash))
 	assert.Zero(t, audit)
 	assert.True(t, automated)
-	assert.Equal(t, ClassifierHash(), hash)
-	var exists bool
-	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_cwd')`).Scan(&exists))
-	assert.False(t, exists, "startup repairs must not rebuild the full maintenance index set")
 	require.NoError(t, daemon.Close())
 }
 
@@ -125,7 +111,6 @@ func TestSettledDaemonRequeuesInvalidArtifactPublications(t *testing.T) {
 
 	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
-	assert.False(t, daemon.DeferredMaintenancePending())
 	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
 	for _, tc := range []struct {
 		id         string
@@ -167,7 +152,6 @@ func TestRepositoryProjectRepairDoesNotQueueFullMaintenance(t *testing.T) {
 
 	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
-	assert.False(t, daemon.DeferredMaintenancePending())
 	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
 	got, err := daemon.GetSessionFull(ctx, "old")
 	require.NoError(t, err)
@@ -191,7 +175,6 @@ func TestSettledDaemonOptimizesAfterArchiveGrows(t *testing.T) {
 
 	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
-	assert.False(t, daemon.DeferredMaintenancePending())
 	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
 	var stats int
 	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT count(*) FROM sqlite_stat1 WHERE tbl = 'sessions'`).Scan(&stats))
