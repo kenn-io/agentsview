@@ -1,6 +1,8 @@
 package main
 
 import (
+	"database/sql"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -10,6 +12,30 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 )
+
+func TestDBAdoptMachinePreservesUsageClassificationRepair(t *testing.T) {
+	isolateDirectCLISources(t)
+	dir := testDataDir(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("archive_content = 'usage'\n"), 0o600))
+	path := filepath.Join(dir, "sessions.db")
+	database, err := db.OpenWithArchiveContent(t.Context(), path, config.ArchiveContentUsage)
+	require.NoError(t, err)
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "codex:example", Agent: "codex", Machine: "oldhost.example", Project: "project"}))
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = 203 WHERE id = 'codex:example'`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(t.Context(), `PRAGMA user_version = 203`)
+		return err
+	}))
+	require.NoError(t, database.Close())
+	_, err = executeCommand(newRootCommand(), "db", "adopt-machine", "oldhost.example")
+	require.NoError(t, err)
+	database, err = db.OpenWithArchiveContent(t.Context(), path, config.ArchiveContentUsage)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	assert.Equal(t, 203, database.GetSessionDataVersion(t.Context(), "codex:example"))
+}
 
 func TestDBAdoptMachineRepairsSelectedHistoryAndBareCodebuffLookup(t *testing.T) {
 	isolateDirectCLISources(t)

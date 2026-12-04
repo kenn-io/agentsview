@@ -48,7 +48,11 @@ func TestIncrementalSync_CodexLateUsageParity(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 			rows := []string{testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", ts), testjsonl.CodexTurnContextJSON("gpt-5.5", ts), testjsonl.CodexMsgJSON("user", "question", ts)}
 			if tc.fork {
-				rows[0] = testjsonl.CodexForkedSessionMetaJSON(uuid, "019eb791-cf7d-75c1-8439-9ed74c1229fa", "/workspace/project-a", "codex_cli_rs", ts)
+				const parent = "019eb791-cf7d-75c1-8439-9ed74c1229fa"
+				rows[0] = testjsonl.CodexForkedSessionMetaJSON(uuid, parent, "/workspace/project-a", "codex_cli_rs", ts)
+				parentPath := filepath.Join(filepath.Dir(path), "rollout-2024-01-01T09-00-00-"+parent+".jsonl")
+				parentRows := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(parent, "/workspace/project-a", "codex_cli_rs", ts), testjsonl.CodexMsgJSON("user", "parent question", ts))
+				require.NoError(t, os.WriteFile(parentPath, []byte(parentRows), 0o600))
 			}
 			prefix := testjsonl.JoinJSONL(append(rows, tc.prefix...)...)
 			tail := testjsonl.JoinJSONL(tc.tail...)
@@ -56,14 +60,24 @@ func TestIncrementalSync_CodexLateUsageParity(t *testing.T) {
 			incrementalDB := dbtest.OpenTestDB(t)
 			incremental := sync.NewEngine(t.Context(), incrementalDB, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}, Machine: "local", ArchiveContent: tc.policy})
 			t.Cleanup(incremental.Close)
-			require.Equal(t, 1, incremental.SyncAll(t.Context(), nil).Synced)
+			initial := incremental.SyncAll(t.Context(), nil)
+			require.Zero(t, initial.Failed)
+			if tc.fork {
+				require.Equal(t, 2, initial.Synced)
+				parent, err := incrementalDB.GetSession(t.Context(), "codex:019eb791-cf7d-75c1-8439-9ed74c1229fa")
+				require.NoError(t, err)
+				require.NotNil(t, parent)
+			} else {
+				require.Equal(t, 1, initial.Synced)
+			}
+			id := string(tc.agent) + ":" + uuid
+			require.Equal(t, db.CurrentDataVersion(), incrementalDB.GetSessionDataVersion(t.Context(), id))
 			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
 			require.NoError(t, err)
 			_, err = f.WriteString(tail)
 			require.NoError(t, err)
 			require.NoError(t, f.Close())
 			incremental.SyncPathsContext(t.Context(), []string{path})
-			id := string(tc.agent) + ":" + uuid
 			got, err := incrementalDB.GetSessionFull(t.Context(), id)
 			require.NoError(t, err)
 			require.NotNil(t, got)
@@ -83,7 +97,13 @@ func TestIncrementalSync_CodexLateUsageParity(t *testing.T) {
 			fullDB := dbtest.OpenTestDB(t)
 			full := sync.NewEngine(t.Context(), fullDB, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}, Machine: "local", ArchiveContent: tc.policy})
 			t.Cleanup(full.Close)
-			require.Equal(t, 1, full.SyncAll(t.Context(), nil).Synced)
+			fullResult := full.SyncAll(t.Context(), nil)
+			require.Zero(t, fullResult.Failed)
+			if tc.fork {
+				require.Equal(t, 2, fullResult.Synced)
+			} else {
+				require.Equal(t, 1, fullResult.Synced)
+			}
 			want, err := fullDB.GetSessionFull(t.Context(), id)
 			require.NoError(t, err)
 			require.NotNil(t, want)
