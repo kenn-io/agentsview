@@ -20,8 +20,16 @@ import (
 // collector's local filesystem.
 type OriginMetadataProvider interface {
 	SessionIdentity(rawSessionID string) (db.RemoteOriginSessionIdentity, bool)
+	SessionIdentityByFilePath(remoteFilePath string) (db.RemoteOriginSessionIdentity, bool)
 	PathIdentity(remotePath string) (db.RemoteOriginPathIdentity, bool)
 	ToolCallTouches(rawSessionID string, ordinal, callIndex int, toolUseID string) ([]export.ProjectReference, bool)
+}
+
+func normalizeOriginPath(raw string) string {
+	if normalized, ok, err := export.NormalizeRootPath(raw); err == nil && ok {
+		return normalized
+	}
+	return filepath.Clean(raw)
 }
 
 // ResolveLocalPathIdentity resolves Git repository, remote, worktree, and
@@ -75,19 +83,18 @@ func ResolveLocalPathIdentity(
 
 	result := db.RemoteOriginPathIdentity{
 		Path:     trimmed,
-		RootPath: probe,
-	}
-	if normalized, ok, err := export.NormalizeRootPath(probe); err == nil && ok {
-		result.RootPath = normalized
+		RootPath: normalizeOriginPath(probe),
 	}
 	discovered := discoverLocalGitIdentity(probe, mayProbe)
 	noFS := parser.WithoutFilesystemProjectDiscovery(context.Background())
 	var project string
 	if discovered.rootPath != "" {
 		result.IsGitRepo = true
-		result.RootPath = discovered.rootPath
-		result.RepositoryPath = discovered.repositoryPath
-		result.WorktreeRootPath = discovered.rootPath
+		result.RootPath = normalizeOriginPath(discovered.rootPath)
+		if discovered.repositoryPath != "" {
+			result.RepositoryPath = normalizeOriginPath(discovered.repositoryPath)
+		}
+		result.WorktreeRootPath = result.RootPath
 		result.WorktreeName = filepath.Base(discovered.rootPath)
 		result.WorktreeRelationship = discovered.worktreeKind
 		selection := export.ResolveRemoteSelection(discovered.remotes)
@@ -98,7 +105,7 @@ func ResolveLocalPathIdentity(
 		result.RemoteCandidateCount = countNormalizedRemoteCandidates(discovered.remotes)
 		if selection.Resolution == export.ProjectResolutionResolved {
 			result.GitRemoteName = selection.Name
-			result.GitRemote = selection.Raw
+			result.GitRemote = export.SanitizeGitRemoteForStorage(selection.Raw)
 		}
 		result.CheckoutState, result.GitBranch = readGitCheckout(discovered.gitDir, mayProbe)
 
@@ -114,7 +121,7 @@ func ResolveLocalPathIdentity(
 		if !exactExists {
 			return db.RemoteOriginPathIdentity{}, false
 		}
-		result.WorktreeName = filepath.Base(result.RootPath)
+		result.WorktreeName = filepath.Base(probe)
 		result.WorktreeRootPath = result.RootPath
 		result.WorktreeRelationship = export.WorktreeUnknown
 		result.RemoteResolution = export.ProjectResolutionUnknown
@@ -137,14 +144,44 @@ func (e *Engine) rawSessionID(storedID string) string {
 	return strings.TrimPrefix(storedID, e.idPrefix)
 }
 
+func (e *Engine) remoteFilePath(filePath *string) string {
+	if filePath == nil {
+		return ""
+	}
+	raw := strings.TrimSpace(*filePath)
+	if raw == "" {
+		return ""
+	}
+	if e.machine != "" && strings.HasPrefix(raw, e.machine+":") {
+		return strings.TrimPrefix(raw, e.machine+":")
+	}
+	return raw
+}
+
+func (e *Engine) lookupOriginSession(rawSessionID string, filePath *string) (db.RemoteOriginSessionIdentity, bool) {
+	if e.originMetadata == nil {
+		return db.RemoteOriginSessionIdentity{}, false
+	}
+	if orig, ok := e.originMetadata.SessionIdentity(rawSessionID); ok {
+		return orig, true
+	}
+	if fp := e.remoteFilePath(filePath); fp != "" {
+		if orig, ok := e.originMetadata.SessionIdentityByFilePath(fp); ok {
+			return orig, true
+		}
+	}
+	return db.RemoteOriginSessionIdentity{}, false
+}
+
 func (e *Engine) originProjectAndCwd(
 	rawSessionID string,
+	filePath *string,
 	cwd string,
 ) (project string, originCwd string) {
 	if e.originMetadata == nil {
 		return "", ""
 	}
-	if orig, ok := e.originMetadata.SessionIdentity(rawSessionID); ok {
+	if orig, ok := e.lookupOriginSession(rawSessionID, filePath); ok {
 		project = strings.TrimSpace(orig.Project)
 		originCwd = strings.TrimSpace(orig.Cwd)
 		if project != "" || originCwd != "" {
@@ -165,7 +202,7 @@ func (e *Engine) originProjectAndCwd(
 
 func (e *Engine) snapshotProjectForWrite(pw pendingWrite, s db.Session) string {
 	if e.originMetadata != nil && !pw.sourceIdentityUnverified {
-		if proj, _ := e.originProjectAndCwd(pw.sess.ID, s.Cwd); proj != "" {
+		if proj, _ := e.originProjectAndCwd(pw.sess.ID, s.FilePath, s.Cwd); proj != "" {
 			return proj
 		}
 	}
@@ -182,7 +219,7 @@ func (e *Engine) originProjectIdentityObservation(
 		return export.ProjectIdentityObservation{}, false
 	}
 	rawID := e.rawSessionID(s.ID)
-	if orig, ok := e.originMetadata.SessionIdentity(rawID); ok {
+	if orig, ok := e.lookupOriginSession(rawID, s.FilePath); ok {
 		return observationFromOriginSession(s, project, machine, rootPath, orig), true
 	}
 	if rootPath != "" {
@@ -218,7 +255,7 @@ func observationFromOriginSession(
 		Project:              project,
 		Machine:              machine,
 		RootPath:             root,
-		GitRemote:            strings.TrimSpace(orig.GitRemote),
+		GitRemote:            export.SanitizeGitRemoteForStorage(orig.GitRemote),
 		GitRemoteName:        strings.TrimSpace(orig.GitRemoteName),
 		RepositoryPath:       strings.TrimSpace(orig.RepositoryPath),
 		WorktreeName:         strings.TrimSpace(orig.WorktreeName),
@@ -253,7 +290,7 @@ func observationFromOriginPath(
 		Project:              project,
 		Machine:              machine,
 		RootPath:             root,
-		GitRemote:            strings.TrimSpace(pathID.GitRemote),
+		GitRemote:            export.SanitizeGitRemoteForStorage(pathID.GitRemote),
 		GitRemoteName:        strings.TrimSpace(pathID.GitRemoteName),
 		RepositoryPath:       strings.TrimSpace(pathID.RepositoryPath),
 		WorktreeName:         strings.TrimSpace(pathID.WorktreeName),

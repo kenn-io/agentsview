@@ -2099,6 +2099,70 @@ AFTER DELETE ON session_project_identity_snapshots BEGIN
 END;
 `
 
+// originMetadataChangeSchemaSQL installs change-tracking triggers for
+// originating-machine remote sync. Executed in migrateColumns after
+// schemaColumnMigrations ensures tool_calls.repository_touches and
+// sessions.cwd exist on legacy archives.
+const originMetadataChangeSchemaSQL = `
+CREATE TABLE IF NOT EXISTS session_origin_metadata_changes (
+    session_id  TEXT PRIMARY KEY,
+    revision    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_session_origin_metadata_changes_revision
+    ON session_origin_metadata_changes(revision);
+CREATE TABLE IF NOT EXISTS repository_touch_changes (
+    session_id  TEXT PRIMARY KEY,
+    revision    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_repository_touch_changes_revision
+    ON repository_touch_changes(revision);
+DROP TRIGGER IF EXISTS trg_sessions_origin_metadata_update;
+DROP TRIGGER IF EXISTS trg_tool_calls_repository_touches_insert;
+DROP TRIGGER IF EXISTS trg_tool_calls_repository_touches_update;
+CREATE TRIGGER IF NOT EXISTS trg_sessions_origin_metadata_update
+AFTER UPDATE OF project, cwd ON sessions
+WHEN OLD.project IS NOT NEW.project OR OLD.cwd IS NOT NEW.cwd
+BEGIN
+    INSERT INTO archive_metadata (key, value) VALUES ('origin_metadata_publication_revision', '1')
+    ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');
+    INSERT INTO session_origin_metadata_changes (session_id, revision)
+    VALUES (
+        NEW.id,
+        (SELECT CAST(value AS INTEGER) FROM archive_metadata
+         WHERE key = 'origin_metadata_publication_revision')
+    ) ON CONFLICT(session_id) DO UPDATE SET revision = excluded.revision;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_tool_calls_repository_touches_insert
+AFTER INSERT ON tool_calls
+WHEN NEW.repository_touches IS NOT NULL AND NEW.repository_touches != ''
+BEGIN
+    INSERT INTO archive_metadata (key, value) VALUES ('repository_touch_publication_revision', '1')
+    ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');
+    INSERT INTO repository_touch_changes (session_id, revision)
+    VALUES (
+        NEW.session_id,
+        (SELECT CAST(value AS INTEGER) FROM archive_metadata
+         WHERE key = 'repository_touch_publication_revision')
+    ) ON CONFLICT(session_id) DO UPDATE SET revision = excluded.revision;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_tool_calls_repository_touches_update
+AFTER UPDATE OF repository_touches ON tool_calls
+WHEN OLD.repository_touches IS NOT NEW.repository_touches
+BEGIN
+    INSERT INTO archive_metadata (key, value) VALUES ('repository_touch_publication_revision', '1')
+    ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');
+    INSERT INTO repository_touch_changes (session_id, revision)
+    VALUES (
+        NEW.session_id,
+        (SELECT CAST(value AS INTEGER) FROM archive_metadata
+         WHERE key = 'repository_touch_publication_revision')
+    ) ON CONFLICT(session_id) DO UPDATE SET revision = excluded.revision;
+END;
+`
+
 const projectIdentitySnapshotInvariantSchemaSQL = `
 CREATE TRIGGER IF NOT EXISTS trg_sessions_create_project_identity_snapshot
 AFTER INSERT ON sessions BEGIN
@@ -4099,6 +4163,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	}
 	if _, err := w.ExecContext(ctx, projectIdentityRevisionSchemaSQL); err != nil {
 		return fmt.Errorf("creating project identity revision triggers: %w", err)
+	}
+	if _, err := w.ExecContext(ctx, originMetadataChangeSchemaSQL); err != nil {
+		return fmt.Errorf("creating origin metadata change triggers: %w", err)
 	}
 	if _, err := w.ExecContext(ctx, projectIdentitySnapshotInvariantSchemaSQL); err != nil {
 		return fmt.Errorf("creating project identity snapshot trigger: %w", err)

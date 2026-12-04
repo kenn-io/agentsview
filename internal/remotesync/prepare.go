@@ -454,6 +454,7 @@ type PreparedRemote struct {
 	mirrorImport              *preparedMirrorImport
 	originMetadata            *originMetadataCache
 	originMetadataDelta       *db.RemoteOriginMetadataApply
+	pendingMirrorScanned      bool
 	replaceJournal            func(string, MirrorChangeJournal) error
 	retireJournal             func(string) error
 	replaceRemoteSkippedFiles func(context.Context, string, map[string]int64) error
@@ -533,7 +534,7 @@ func (hs RemoteSync) prepare(
 		}
 		prepared.cleanupRoot = true
 		prepared.legacy = true
-		if err := hs.prepareOriginMetadata(ctx, targets, prepared.root, "", nil, prepared); err != nil {
+		if err := hs.prepareOriginMetadata(ctx, targets, prepared.root, "", originScanFull, nil, prepared); err != nil {
 			return nil, err
 		}
 		return prepared, nil
@@ -580,7 +581,7 @@ func (hs RemoteSync) prepare(
 		}
 		prepared.cleanupRoot = true
 		prepared.legacy = true
-		if err := hs.prepareOriginMetadata(ctx, targets, prepared.root, "", nil, prepared); err != nil {
+		if err := hs.prepareOriginMetadata(ctx, targets, prepared.root, "", originScanFull, nil, prepared); err != nil {
 			return nil, err
 		}
 		return prepared, nil
@@ -1261,7 +1262,7 @@ func (hs RemoteSync) prepareMirror(
 		return nil, err
 	}
 	if !mutatesMirror && !hasPending && !pendingTitles {
-		if err := hs.prepareOriginMetadata(ctx, prepared.targets, mirrorRoot, mirrorRoot, nil, prepared); err != nil {
+		if err := hs.prepareOriginMetadata(ctx, prepared.targets, mirrorRoot, mirrorRoot, originScanIdle, nil, prepared); err != nil {
 			return nil, err
 		}
 		return nil, nil
@@ -1307,14 +1308,16 @@ func (hs RemoteSync) prepareMirror(
 			return nil, err
 		}
 	}
+	scanMode := originScanFull
 	var changedRelPaths []string
 	if !journal.FullImport && !bootstrap {
+		scanMode = originScanDelta
 		changedRelPaths = make([]string, 0, len(journal.Entries))
 		for _, entry := range journal.Entries {
 			changedRelPaths = append(changedRelPaths, entry.Path)
 		}
 	}
-	if err := hs.prepareOriginMetadata(ctx, prepared.targets, mirrorRoot, mirrorRoot, changedRelPaths, prepared); err != nil {
+	if err := hs.prepareOriginMetadata(ctx, prepared.targets, mirrorRoot, mirrorRoot, scanMode, changedRelPaths, prepared); err != nil {
 		return nil, err
 	}
 	if journal.FullImport {
@@ -1453,11 +1456,20 @@ func (p *PreparedRemote) persistAntigravityTitleStates() error {
 	return nil
 }
 
+type originScanMode int
+
+const (
+	originScanIdle originScanMode = iota
+	originScanDelta
+	originScanFull
+)
+
 func (hs RemoteSync) prepareOriginMetadata(
 	ctx context.Context,
 	targets TargetSet,
 	mirrorRoot string,
 	persistRoot string,
+	scanMode originScanMode,
 	changedRelPaths []string,
 	prepared *PreparedRemote,
 ) error {
@@ -1471,12 +1483,17 @@ func (hs RemoteSync) prepareOriginMetadata(
 		return nil
 	}
 
+	// Detect previously cached but unapplied updates before merging fresh
+	// responses so an interrupted sync cannot lose pending updates on retry.
+	hadPending := cache.pendingApply()
+
 	req := OriginMetadataRequest{
-		DatabaseID:               cache.DatabaseID,
-		AfterSnapshotRevision:    cache.SnapshotRevision,
-		AfterObservationRevision: cache.ObservationRevision,
-		AfterTouchID:             cache.TouchID,
-		AfterTouchChangeRevision: cache.TouchChangeRevision,
+		DatabaseID:                 cache.DatabaseID,
+		AfterSnapshotRevision:      cache.SnapshotRevision,
+		AfterSessionChangeRevision: cache.SessionChangeRevision,
+		AfterObservationRevision:   cache.ObservationRevision,
+		AfterTouchID:               cache.TouchID,
+		AfterTouchChangeRevision:   cache.TouchChangeRevision,
 	}
 
 	started := time.Now()
@@ -1490,23 +1507,29 @@ func (hs RemoteSync) prepareOriginMetadata(
 		return nil
 	}
 	delta, changed := cache.merge(resp)
+	anyFull := resp.Full
 
-	// When the remote has no populated SQLite archive (for example an SSH-only
-	// host or a --no-sync daemon), probe live paths discovered from the mirror
-	// and from already-imported sessions on the remote filesystem. For a
-	// DB-backed remote, probe only uncached paths from newly changed files in
-	// case the remote daemon has not indexed them yet.
-	emptyRemoteArchive := !resp.HasDB || (len(cache.Sessions) == 0 && len(cache.Paths) == 0)
+	// Decide whether mirrored transcripts need inspection for sessions lacking
+	// authoritative source metadata or tool calls lacking DB touch evidence:
+	// - Full scans always inspect the entire mirror (even when the source DB
+	//   contains older sessions, e.g. SSH-only or --no-sync hosts).
+	// - Idle syncs inspect the mirror at most once until MirrorScanned is
+	//   persisted after apply, avoiding repeated full parses on idle hosts.
+	// - Delta syncs inspect only changed files and revalidate their exact paths.
+	needFullScan := scanMode == originScanFull || (scanMode == originScanIdle && !cache.MirrorScanned)
+	needDeltaScan := scanMode == originScanDelta && len(changedRelPaths) > 0
+
 	var missing []string
 	seenMissing := make(map[string]struct{})
-	lookup := &originMetadataLookup{cache: cache}
-	addMissing := func(raw string) {
+	addProbePath := func(raw string, requireUncached bool) {
 		key := normalizeCachePathKey(raw)
 		if key == "" {
 			return
 		}
-		if _, ok := lookup.PathIdentity(key); ok {
-			return
+		if requireUncached {
+			if _, exact := cache.Paths[key]; exact {
+				return
+			}
 		}
 		if _, dup := seenMissing[key]; dup {
 			return
@@ -1514,33 +1537,48 @@ func (hs RemoteSync) prepareOriginMetadata(
 		seenMissing[key] = struct{}{}
 		missing = append(missing, key)
 	}
-	if emptyRemoteArchive && hs.DB != nil {
+
+	emptyRemoteArchive := !resp.HasDB || (len(cache.Sessions) == 0 && len(cache.Paths) == 0)
+	if needFullScan && emptyRemoteArchive && hs.DB != nil {
 		if existingCwds, err := hs.DB.ListRemoteHostCwds(ctx, hs.Host); err == nil {
 			for _, cwd := range existingCwds {
-				addMissing(cwd)
+				addProbePath(cwd, true)
 			}
 		}
 	}
-	if mirrorRoot != "" && (emptyRemoteArchive || len(changedRelPaths) > 0) {
-		scanPaths := changedRelPaths
-		if emptyRemoteArchive && cache.AppliedDigest == "" {
-			scanPaths = nil
+
+	var callLocations []db.RemoteOriginCallLocations
+	if mirrorRoot != "" && (needFullScan || needDeltaScan) {
+		var scanPaths []string
+		revalidate := false
+		if !needFullScan {
+			scanPaths = changedRelPaths
+			revalidate = true
 		}
-		for _, p := range collectUncachedMirrorPaths(ctx, hs.Host, targets, mirrorRoot, scanPaths, cache) {
-			addMissing(p)
+		hintPaths, hintCalls := collectMirrorOriginHints(
+			ctx, hs.Host, targets, mirrorRoot, scanPaths, revalidate, cache,
+		)
+		for _, p := range hintPaths {
+			addProbePath(p, false)
+		}
+		callLocations = hintCalls
+		if needFullScan {
+			prepared.pendingMirrorScanned = true
 		}
 	}
+
 	for len(missing) > 0 {
 		chunkLen := min(len(missing), maxOriginMetadataPaths)
 		chunk := missing[:chunkLen]
 		missing = missing[chunkLen:]
 		pathReq := OriginMetadataRequest{
-			DatabaseID:               cache.DatabaseID,
-			AfterSnapshotRevision:    cache.SnapshotRevision,
-			AfterObservationRevision: cache.ObservationRevision,
-			AfterTouchID:             cache.TouchID,
-			AfterTouchChangeRevision: cache.TouchChangeRevision,
-			Paths:                    chunk,
+			DatabaseID:                 cache.DatabaseID,
+			AfterSnapshotRevision:      cache.SnapshotRevision,
+			AfterSessionChangeRevision: cache.SessionChangeRevision,
+			AfterObservationRevision:   cache.ObservationRevision,
+			AfterTouchID:               cache.TouchID,
+			AfterTouchChangeRevision:   cache.TouchChangeRevision,
+			Paths:                      chunk,
 		}
 		pathResp, pathErr := metaSrc.OriginMetadata(ctx, pathReq)
 		if pathErr != nil {
@@ -1551,12 +1589,10 @@ func (hs RemoteSync) prepareOriginMetadata(
 			break
 		}
 		pathDelta, pathChanged := cache.merge(pathResp)
+		anyFull = anyFull || pathResp.Full
 		if pathChanged {
 			changed = true
-			if delta.PathIdentities == nil && len(pathDelta.PathIdentities) > 0 {
-				delta.PathIdentities = make(map[string]db.RemoteOriginPathIdentity, len(pathDelta.PathIdentities))
-			}
-			maps.Copy(delta.PathIdentities, pathDelta.PathIdentities)
+			mergeOriginApply(&delta, pathDelta)
 		}
 	}
 
@@ -1565,11 +1601,23 @@ func (hs RemoteSync) prepareOriginMetadata(
 			log.Printf("Origin metadata cache save (%s): %v", hs.Host, err)
 		}
 	}
-	if cache.pendingApply() {
-		if cache.AppliedDigest == "" || resp.Full || !changed {
+
+	hasCallRepair := len(callLocations) > 0 && len(cache.Paths) > 0
+	if cache.pendingApply() || (hasCallRepair && scanMode == originScanIdle && !cache.MirrorScanned) {
+		if hadPending || cache.AppliedDigest == "" || anyFull || !changed {
 			full := cache.fullApply()
+			if hasCallRepair {
+				full.CallLocations = callLocations
+			}
 			prepared.originMetadataDelta = &full
 		} else {
+			cache.attachAuthoritativeCoverage(&delta)
+			if hasCallRepair {
+				delta.CallLocations = callLocations
+				mergedPaths := maps.Clone(cache.Paths)
+				maps.Copy(mergedPaths, delta.PathIdentities)
+				delta.PathIdentities = mergedPaths
+			}
 			prepared.originMetadataDelta = &delta
 		}
 	}
@@ -1591,7 +1639,15 @@ func (p *PreparedRemote) originMetadataForRebuild() *originMetadataCache {
 }
 
 func (p *PreparedRemote) applyPendingOriginMetadata(ctx context.Context) error {
-	if p.originMetadataDelta == nil || p.sync.DB == nil {
+	if p.originMetadataDelta == nil {
+		if p.pendingMirrorScanned && p.originMetadata != nil && !p.originMetadata.MirrorScanned {
+			if err := p.markOriginMetadataApplied(); err != nil {
+				log.Printf("Origin metadata cache update (%s): %v", p.sync.Host, err)
+			}
+		}
+		return nil
+	}
+	if p.sync.DB == nil {
 		return nil
 	}
 	if _, err := p.sync.DB.ApplyRemoteOriginMetadata(ctx, p.sync.Host, *p.originMetadataDelta); err != nil {
@@ -1605,15 +1661,25 @@ func (p *PreparedRemote) applyPendingOriginMetadata(ctx context.Context) error {
 }
 
 func (p *PreparedRemote) markOriginMetadataApplied() error {
-	if p.originMetadata == nil || p.originMetadata.isEmpty() {
+	if p.originMetadata == nil || p.originMetadataDelta != nil {
 		return nil
 	}
-	nextDigest := p.originMetadata.digest()
-	if p.originMetadata.AppliedDigest == nextDigest {
-		return nil
+	dirty := false
+	if !p.originMetadata.isEmpty() {
+		nextDigest := p.originMetadata.digest()
+		if p.originMetadata.AppliedDigest != nextDigest {
+			p.originMetadata.AppliedDigest = nextDigest
+			dirty = true
+		}
 	}
-	p.originMetadata.AppliedDigest = nextDigest
-	if p.legacy || p.root == "" {
+	if p.pendingMirrorScanned {
+		if !p.originMetadata.MirrorScanned {
+			p.originMetadata.MirrorScanned = true
+			dirty = true
+		}
+		p.pendingMirrorScanned = false
+	}
+	if !dirty || p.legacy || p.root == "" {
 		return nil
 	}
 	return saveOriginMetadataCache(p.root, p.originMetadata)

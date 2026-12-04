@@ -5,17 +5,20 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // RemoteOriginSessionIdentity carries originating-machine project, working
 // directory, Git remote, and worktree identity for one raw session.
 type RemoteOriginSessionIdentity struct {
 	SessionID            string                      `json:"session_id"`
+	FilePath             string                      `json:"file_path,omitempty"`
 	Project              string                      `json:"project"`
 	Cwd                  string                      `json:"cwd,omitempty"`
 	RootPath             string                      `json:"root_path,omitempty"`
@@ -61,37 +64,55 @@ type RemoteOriginRepositoryTouch struct {
 	RepositoryTouches []export.ProjectReference `json:"repository_touches"`
 }
 
+// RemoteOriginCallLocations records remote path locations referenced by one
+// mirrored tool call so idle catch-up on DB-less remotes can repair existing
+// tool_calls.repository_touches rows after paths resolve.
+type RemoteOriginCallLocations struct {
+	SessionID      string
+	MessageOrdinal int
+	CallIndex      int
+	ToolUseID      string
+	Locations      []string
+}
+
 // LocalOriginMetadataCursor records the serving archive watermarks already
 // observed by a collector.
 type LocalOriginMetadataCursor struct {
-	DatabaseID               string
-	AfterSnapshotRevision    int64
-	AfterObservationRevision int64
-	AfterTouchID             int64
-	AfterTouchChangeRevision int64
+	DatabaseID                 string
+	AfterSnapshotRevision      int64
+	AfterSessionChangeRevision int64
+	AfterObservationRevision   int64
+	AfterTouchID               int64
+	AfterTouchChangeRevision   int64
 }
 
 // LocalOriginMetadataSnapshot holds originating-machine identity and touch
 // records read from the local SQLite archive.
 type LocalOriginMetadataSnapshot struct {
-	Full                bool
-	DatabaseID          string
-	SnapshotRevision    int64
-	ObservationRevision int64
-	TouchID             int64
-	TouchChangeRevision int64
-	Sessions            []RemoteOriginSessionIdentity
-	SessionDeletes      []string
-	PathIdentities      []RemoteOriginPathIdentity
-	RepositoryTouches   []RemoteOriginRepositoryTouch
+	Full                  bool
+	UsageOnly             bool
+	DatabaseID            string
+	SnapshotRevision      int64
+	SessionChangeRevision int64
+	ObservationRevision   int64
+	TouchID               int64
+	TouchChangeRevision   int64
+	Sessions              []RemoteOriginSessionIdentity
+	SessionDeletes        []string
+	PathIdentities        []RemoteOriginPathIdentity
+	RepositoryTouches     []RemoteOriginRepositoryTouch
 }
 
 // RemoteOriginMetadataApply carries decoded origin identity updates to apply
 // to already-imported sessions on a collector.
 type RemoteOriginMetadataApply struct {
-	Sessions          []RemoteOriginSessionIdentity
-	PathIdentities    map[string]RemoteOriginPathIdentity
-	RepositoryTouches []RemoteOriginRepositoryTouch
+	SourceUsageOnly         bool
+	AuthoritativeSessionIDs map[string]struct{}
+	AuthoritativeFilePaths  map[string]struct{}
+	Sessions                []RemoteOriginSessionIdentity
+	PathIdentities          map[string]RemoteOriginPathIdentity
+	RepositoryTouches       []RemoteOriginRepositoryTouch
+	CallLocations           []RemoteOriginCallLocations
 }
 
 // LoadLocalOriginMetadata reads originating-machine session identity snapshots,
@@ -104,7 +125,9 @@ func (db *DB) LoadLocalOriginMetadata(
 	cursor LocalOriginMetadataCursor,
 ) (LocalOriginMetadataSnapshot, error) {
 	reader := db.getReader()
-	var snap LocalOriginMetadataSnapshot
+	snap := LocalOriginMetadataSnapshot{
+		UsageOnly: db.usageOnlyStorage(),
+	}
 
 	dbID, _, err := databaseIDAndUsagePricingRevisionFrom(ctx, reader)
 	if err != nil {
@@ -121,6 +144,14 @@ func (db *DB) LoadLocalOriginMetadata(
 	).Scan(&snap.SnapshotRevision); err != nil {
 		return snap, fmt.Errorf("reading snapshot change watermark: %w", err)
 	}
+	hasSessionChanges := false
+	if err := reader.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(revision), 0) FROM session_origin_metadata_changes`,
+	).Scan(&snap.SessionChangeRevision); err == nil {
+		hasSessionChanges = true
+	} else {
+		snap.SessionChangeRevision = 0
+	}
 	if err := reader.QueryRowContext(ctx,
 		`SELECT COALESCE(MAX(revision), 0) FROM project_identity_observation_changes`,
 	).Scan(&snap.ObservationRevision); err != nil {
@@ -131,15 +162,20 @@ func (db *DB) LoadLocalOriginMetadata(
 	).Scan(&snap.TouchID); err != nil {
 		return snap, fmt.Errorf("reading repository touch watermark: %w", err)
 	}
+	hasTouchChanges := false
 	if err := reader.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(revision), 0) FROM repository_touch_changes`,
+	).Scan(&snap.TouchChangeRevision); err == nil {
+		hasTouchChanges = true
+	} else if err := reader.QueryRowContext(ctx,
 		`SELECT COALESCE(MAX(revision), 0) FROM conversation_tool_changes`,
 	).Scan(&snap.TouchChangeRevision); err != nil {
-		// Older archives may not yet have conversation_tool_changes; keep 0.
 		snap.TouchChangeRevision = 0
 	}
 
 	snap.Full = cursor.DatabaseID == "" || cursor.DatabaseID != dbID ||
-		cursor.AfterSnapshotRevision < 0 || cursor.AfterObservationRevision < 0 ||
+		cursor.AfterSnapshotRevision < 0 || cursor.AfterSessionChangeRevision < 0 ||
+		cursor.AfterObservationRevision < 0 ||
 		cursor.AfterTouchID < 0 || cursor.AfterTouchChangeRevision < 0
 
 	if snap.Full {
@@ -162,9 +198,12 @@ func (db *DB) LoadLocalOriginMetadata(
 	}
 
 	var changedSessionIDs []string
-	if snap.SnapshotRevision > cursor.AfterSnapshotRevision {
+	if snap.SnapshotRevision > cursor.AfterSnapshotRevision ||
+		(hasSessionChanges && snap.SessionChangeRevision > cursor.AfterSessionChangeRevision) {
 		sessions, deletes, err := loadDeltaLocalOriginSessions(
-			ctx, reader, localMachines, cursor.AfterSnapshotRevision, snap.SnapshotRevision,
+			ctx, reader, localMachines,
+			cursor.AfterSnapshotRevision, snap.SnapshotRevision,
+			hasSessionChanges, cursor.AfterSessionChangeRevision, snap.SessionChangeRevision,
 		)
 		if err != nil {
 			return snap, err
@@ -188,7 +227,9 @@ func (db *DB) LoadLocalOriginMetadata(
 		snap.TouchChangeRevision > cursor.AfterTouchChangeRevision ||
 		len(changedSessionIDs) > 0 {
 		touches, err := loadDeltaLocalOriginTouches(
-			ctx, reader, localMachines, cursor.AfterTouchID, cursor.AfterTouchChangeRevision, changedSessionIDs,
+			ctx, reader, localMachines,
+			cursor.AfterTouchID, hasTouchChanges, cursor.AfterTouchChangeRevision,
+			changedSessionIDs,
 		)
 		if err != nil {
 			return snap, err
@@ -265,6 +306,24 @@ func localMachineArgs(machines []string) []any {
 	return args
 }
 
+const originSessionSelectCols = `
+	s.id,
+	CASE WHEN s.agent = 'aider' THEN COALESCE(s.file_path, '') ELSE '' END,
+	COALESCE(NULLIF(s.project, ''), COALESCE(snap.project, '')),
+	COALESCE(s.cwd, ''),
+	COALESCE(snap.root_path, ''),
+	COALESCE(snap.git_remote, ''),
+	COALESCE(snap.git_remote_name, ''),
+	COALESCE(snap.repository_path, ''),
+	COALESCE(snap.worktree_name, ''),
+	COALESCE(snap.worktree_root_path, ''),
+	COALESCE(snap.worktree_relationship, 'unknown'),
+	COALESCE(snap.checkout_state, 'unknown'),
+	COALESCE(snap.git_branch, ''),
+	COALESCE(snap.remote_resolution, 'unknown'),
+	COALESCE(snap.remote_candidate_count, 0),
+	COALESCE(snap.observed_at, '')`
+
 func loadAllLocalOriginSessions(
 	ctx context.Context,
 	reader *readerHandle,
@@ -272,22 +331,7 @@ func loadAllLocalOriginSessions(
 ) ([]RemoteOriginSessionIdentity, error) {
 	inClause := sqlInPlaceholders(len(localMachines))
 	query := `
-		SELECT
-			s.id,
-			COALESCE(NULLIF(s.project, ''), COALESCE(snap.project, '')),
-			COALESCE(s.cwd, ''),
-			COALESCE(snap.root_path, ''),
-			COALESCE(snap.git_remote, ''),
-			COALESCE(snap.git_remote_name, ''),
-			COALESCE(snap.repository_path, ''),
-			COALESCE(snap.worktree_name, ''),
-			COALESCE(snap.worktree_root_path, ''),
-			COALESCE(snap.worktree_relationship, 'unknown'),
-			COALESCE(snap.checkout_state, 'unknown'),
-			COALESCE(snap.git_branch, ''),
-			COALESCE(snap.remote_resolution, 'unknown'),
-			COALESCE(snap.remote_candidate_count, 0),
-			COALESCE(snap.observed_at, '')
+		SELECT` + originSessionSelectCols + `
 		FROM sessions s
 		LEFT JOIN session_project_identity_snapshots snap
 		  ON snap.session_id = s.id
@@ -307,72 +351,138 @@ func loadDeltaLocalOriginSessions(
 	ctx context.Context,
 	reader *readerHandle,
 	localMachines []string,
-	afterRevision, throughRevision int64,
+	afterSnapRev, throughSnapRev int64,
+	hasSessionChanges bool,
+	afterSessionRev, throughSessionRev int64,
 ) ([]RemoteOriginSessionIdentity, []string, error) {
 	inClause := sqlInPlaceholders(len(localMachines))
-	args := make([]any, 0, 2+len(localMachines))
-	args = append(args, afterRevision, throughRevision)
-	args = append(args, localMachineArgs(localMachines)...)
-	query := `
-		SELECT
-			s.id,
-			COALESCE(NULLIF(s.project, ''), COALESCE(snap.project, '')),
-			COALESCE(s.cwd, ''),
-			COALESCE(snap.root_path, ''),
-			COALESCE(snap.git_remote, ''),
-			COALESCE(snap.git_remote_name, ''),
-			COALESCE(snap.repository_path, ''),
-			COALESCE(snap.worktree_name, ''),
-			COALESCE(snap.worktree_root_path, ''),
-			COALESCE(snap.worktree_relationship, 'unknown'),
-			COALESCE(snap.checkout_state, 'unknown'),
-			COALESCE(snap.git_branch, ''),
-			COALESCE(snap.remote_resolution, 'unknown'),
-			COALESCE(snap.remote_candidate_count, 0),
-			COALESCE(snap.observed_at, '')
-		FROM session_project_identity_snapshot_changes c
-		JOIN sessions s ON s.id = c.session_id
-		JOIN session_project_identity_snapshots snap ON snap.session_id = s.id
-		WHERE c.revision > ? AND c.revision <= ? AND c.deleted = 0
-		  AND s.deleted_at IS NULL
-		  AND COALESCE(s.machine, '') IN (` + inClause + `)
-		GROUP BY s.id
-		ORDER BY s.id`
-	sessions, err := func() ([]RemoteOriginSessionIdentity, error) {
-		rows, err := reader.QueryContext(ctx, query, args...)
-		if err != nil {
-			return nil, fmt.Errorf("listing changed local origin session identities: %w", err)
+	sessionIDSet := make(map[string]struct{})
+
+	if throughSnapRev > afterSnapRev {
+		if err := func() error {
+			args := make([]any, 0, 2+len(localMachines))
+			args = append(args, afterSnapRev, throughSnapRev)
+			args = append(args, localMachineArgs(localMachines)...)
+			rows, err := reader.QueryContext(ctx, `
+				SELECT DISTINCT c.session_id
+				FROM session_project_identity_snapshot_changes c
+				JOIN sessions s ON s.id = c.session_id
+				WHERE c.revision > ? AND c.revision <= ? AND c.deleted = 0
+				  AND s.deleted_at IS NULL
+				  AND COALESCE(s.machine, '') IN (`+inClause+`)`, args...)
+			if err != nil {
+				return fmt.Errorf("listing changed local origin snapshot ids: %w", err)
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					return fmt.Errorf("scanning changed snapshot session id: %w", err)
+				}
+				sessionIDSet[id] = struct{}{}
+			}
+			return rows.Err()
+		}(); err != nil {
+			return nil, nil, err
 		}
-		defer rows.Close()
-		return scanOriginSessionIdentities(rows)
-	}()
-	if err != nil {
-		return nil, nil, err
 	}
 
-	delRows, err := reader.QueryContext(ctx, `
-		SELECT DISTINCT c.session_id
-		FROM session_project_identity_snapshot_changes c
-		WHERE c.revision > ? AND c.revision <= ? AND c.deleted = 1
-		  AND NOT EXISTS (
-			SELECT 1 FROM session_project_identity_snapshots snap
-			WHERE snap.session_id = c.session_id
-		  )
-		ORDER BY c.session_id`, afterRevision, throughRevision)
-	if err != nil {
-		return nil, nil, fmt.Errorf("listing deleted local origin session identities: %w", err)
-	}
-	defer delRows.Close()
-	var deletes []string
-	for delRows.Next() {
-		var id string
-		if err := delRows.Scan(&id); err != nil {
-			return nil, nil, fmt.Errorf("scanning deleted local origin session id: %w", err)
+	if hasSessionChanges && throughSessionRev > afterSessionRev {
+		if err := func() error {
+			args := make([]any, 0, 2+len(localMachines))
+			args = append(args, afterSessionRev, throughSessionRev)
+			args = append(args, localMachineArgs(localMachines)...)
+			rows, err := reader.QueryContext(ctx, `
+				SELECT DISTINCT c.session_id
+				FROM session_origin_metadata_changes c
+				JOIN sessions s ON s.id = c.session_id
+				WHERE c.revision > ? AND c.revision <= ?
+				  AND s.deleted_at IS NULL
+				  AND COALESCE(s.machine, '') IN (`+inClause+`)`, args...)
+			if err != nil {
+				return fmt.Errorf("listing changed local origin session metadata ids: %w", err)
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					return fmt.Errorf("scanning changed session metadata id: %w", err)
+				}
+				sessionIDSet[id] = struct{}{}
+			}
+			return rows.Err()
+		}(); err != nil {
+			return nil, nil, err
 		}
-		deletes = append(deletes, id)
 	}
-	if err := delRows.Err(); err != nil {
-		return nil, nil, fmt.Errorf("iterating deleted local origin session ids: %w", err)
+
+	var sessions []RemoteOriginSessionIdentity
+	if len(sessionIDSet) > 0 {
+		ids := make([]string, 0, len(sessionIDSet))
+		for id := range sessionIDSet {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		if err := queryChunked(ids, func(chunk []string) error {
+			placeholders := sqlInPlaceholders(len(chunk))
+			args := make([]any, len(chunk))
+			for i, id := range chunk {
+				args[i] = id
+			}
+			rows, err := reader.QueryContext(ctx, `
+				SELECT`+originSessionSelectCols+`
+				FROM sessions s
+				LEFT JOIN session_project_identity_snapshots snap
+				  ON snap.session_id = s.id
+				WHERE s.id IN (`+placeholders+`)
+				  AND s.deleted_at IS NULL
+				ORDER BY s.id`, args...)
+			if err != nil {
+				return fmt.Errorf("loading changed local origin session identities: %w", err)
+			}
+			defer rows.Close()
+			part, err := scanOriginSessionIdentities(rows)
+			if err != nil {
+				return err
+			}
+			sessions = append(sessions, part...)
+			return nil
+		}); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	var deletes []string
+	if throughSnapRev > afterSnapRev {
+		if err := func() error {
+			delRows, err := reader.QueryContext(ctx, `
+				SELECT DISTINCT c.session_id
+				FROM session_project_identity_snapshot_changes c
+				WHERE c.revision > ? AND c.revision <= ? AND c.deleted = 1
+				  AND NOT EXISTS (
+					SELECT 1 FROM session_project_identity_snapshots snap
+					WHERE snap.session_id = c.session_id
+				  )
+				  AND NOT EXISTS (
+					SELECT 1 FROM sessions s
+					WHERE s.id = c.session_id AND s.deleted_at IS NULL
+				  )
+				ORDER BY c.session_id`, afterSnapRev, throughSnapRev)
+			if err != nil {
+				return fmt.Errorf("listing deleted local origin session identities: %w", err)
+			}
+			defer delRows.Close()
+			for delRows.Next() {
+				var id string
+				if err := delRows.Scan(&id); err != nil {
+					return fmt.Errorf("scanning deleted local origin session id: %w", err)
+				}
+				deletes = append(deletes, id)
+			}
+			return delRows.Err()
+		}(); err != nil {
+			return nil, nil, err
+		}
 	}
 	return sessions, deletes, nil
 }
@@ -384,6 +494,7 @@ func scanOriginSessionIdentities(rows *sql.Rows) ([]RemoteOriginSessionIdentity,
 		var worktreeRel, checkoutState, remoteRes string
 		if err := rows.Scan(
 			&item.SessionID,
+			&item.FilePath,
 			&item.Project,
 			&item.Cwd,
 			&item.RootPath,
@@ -401,6 +512,7 @@ func scanOriginSessionIdentities(rows *sql.Rows) ([]RemoteOriginSessionIdentity,
 		); err != nil {
 			return nil, fmt.Errorf("scanning local origin session identity: %w", err)
 		}
+		item.GitRemote = export.SanitizeGitRemoteForStorage(item.GitRemote)
 		item.WorktreeRelationship = export.WorktreeRelationship(worktreeRel)
 		item.CheckoutState = export.CheckoutState(checkoutState)
 		item.RemoteResolution = export.ProjectResolution(remoteRes)
@@ -488,6 +600,7 @@ func scanOriginPathIdentities(rows *sql.Rows) ([]RemoteOriginPathIdentity, error
 		); err != nil {
 			return nil, fmt.Errorf("scanning local origin path identity: %w", err)
 		}
+		item.GitRemote = export.SanitizeGitRemoteForStorage(item.GitRemote)
 		item.Path = item.RootPath
 		if _, exists := seen[item.Path]; exists {
 			continue
@@ -535,7 +648,9 @@ func loadDeltaLocalOriginTouches(
 	ctx context.Context,
 	reader *readerHandle,
 	localMachines []string,
-	afterTouchID, afterTouchChangeRev int64,
+	afterTouchID int64,
+	hasTouchChanges bool,
+	afterTouchChangeRev int64,
 	changedSessionIDs []string,
 ) ([]RemoteOriginRepositoryTouch, error) {
 	sessionSet := make(map[string]struct{}, len(changedSessionIDs))
@@ -568,29 +683,33 @@ func loadDeltaLocalOriginTouches(
 				}
 				sessionSet[id] = struct{}{}
 			}
-			if err := rows.Err(); err != nil {
-				return fmt.Errorf("iterating touched session ids: %w", err)
-			}
-			return nil
+			return rows.Err()
 		}(); err != nil {
 			return nil, err
 		}
 	}
 
 	if afterTouchChangeRev >= 0 {
+		table := "conversation_tool_changes"
+		if hasTouchChanges {
+			table = "repository_touch_changes"
+		}
 		args := make([]any, 0, 1+len(localMachines))
 		args = append(args, afterTouchChangeRev)
 		args = append(args, localMachineArgs(localMachines)...)
 		if err := func() error {
 			rows, err := reader.QueryContext(ctx, `
 				SELECT DISTINCT c.session_id
-				FROM conversation_tool_changes c
+				FROM `+table+` c
 				JOIN sessions s ON s.id = c.session_id
 				WHERE c.revision > ?
 				  AND s.deleted_at IS NULL
 				  AND COALESCE(s.machine, '') IN (`+inClause+`)`, args...)
 			if err != nil {
-				return nil
+				if !hasTouchChanges {
+					return nil
+				}
+				return fmt.Errorf("listing changed repository touch sessions: %w", err)
 			}
 			defer rows.Close()
 			for rows.Next() {
@@ -600,10 +719,7 @@ func loadDeltaLocalOriginTouches(
 				}
 				sessionSet[id] = struct{}{}
 			}
-			if err := rows.Err(); err != nil {
-				return fmt.Errorf("iterating changed touch session ids: %w", err)
-			}
-			return nil
+			return rows.Err()
 		}(); err != nil {
 			return nil, err
 		}
@@ -661,14 +777,35 @@ func scanOriginTouches(rows *sql.Rows) ([]RemoteOriginRepositoryTouch, error) {
 		); err != nil {
 			return nil, fmt.Errorf("scanning local origin repository touch: %w", err)
 		}
-		refs, err := decodeArtifactRepositoryTouches(raw)
+		refs, err := decodeRepositoryTouches(raw)
 		if err != nil {
 			return nil, err
 		}
 		if len(refs) == 0 {
 			continue
 		}
-		item.RepositoryTouches = refs
+		// Keep RootKey intact on the wire only when needed to reconcile
+		// local_repo -> git_remote upgrades; sanitize archive-local ancestor
+		// lists and strip credentials on storage.
+		cleaned := make([]export.ProjectReference, 0, len(refs))
+		for _, ref := range refs {
+			if ref.Identity == nil {
+				continue
+			}
+			idCopy := *ref.Identity
+			if idCopy.Kind == export.ProjectKindGitRemote && idCopy.NormalizedRemote != "" {
+				if norm, ok := export.NormalizeGitRemote(idCopy.NormalizedRemote); ok {
+					idCopy.NormalizedRemote = norm
+				}
+			}
+			ref.Identity = &idCopy
+			ref.LocalAncestorRootKeys = nil
+			cleaned = append(cleaned, ref)
+		}
+		if len(cleaned) == 0 {
+			continue
+		}
+		item.RepositoryTouches = cleaned
 		out = append(out, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -677,20 +814,123 @@ func scanOriginTouches(rows *sql.Rows) ([]RemoteOriginRepositoryTouch, error) {
 	return out, nil
 }
 
-// SanitizeRemoteRepositoryTouches normalizes imported repository touches by
-// dropping archive-local root keys on git_remote entries and clearing
-// archive-local ancestor root keys.
-func SanitizeRemoteRepositoryTouches(refs []export.ProjectReference) []export.ProjectReference {
+// normalizeRemoteRepositoryTouches clears archive-local ancestor root keys while
+// retaining each reference's opaque checkout RootKey so later observations can
+// still recognize local-to-remote upgrades on the collector. Artifact export
+// strips git_remote RootKeys via decodeArtifactRepositoryTouches.
+func normalizeRemoteRepositoryTouches(refs []export.ProjectReference) []export.ProjectReference {
 	if len(refs) == 0 {
 		return nil
 	}
-	out := make([]export.ProjectReference, len(refs))
-	for i, ref := range refs {
-		ref.Identity = export.ProjectCatalogIdentity(ref.Identity)
+	out := make([]export.ProjectReference, 0, len(refs))
+	for _, ref := range refs {
+		if ref.Identity == nil {
+			continue
+		}
+		idCopy := *ref.Identity
+		if idCopy.Kind == export.ProjectKindGitRemote && idCopy.NormalizedRemote != "" {
+			if norm, ok := export.NormalizeGitRemote(idCopy.NormalizedRemote); ok {
+				idCopy.NormalizedRemote = norm
+			}
+		}
+		ref.Identity = &idCopy
 		ref.LocalAncestorRootKeys = nil
-		out[i] = ref
+		out = append(out, ref)
 	}
 	return out
+}
+
+// MergeRemoteRepositoryTouchEvidence reconciles previously saved touch
+// evidence on a collector with fresh origin-sourced evidence. Unlike
+// MergeRepositoryTouchEvidence, it accepts git_remote references whose
+// archive-local RootKey was omitted, upgrades machine_root entries when the
+// same checkout gains a Git remote, and preserves attribution order and saved
+// evidence for deleted checkouts.
+func MergeRemoteRepositoryTouchEvidence(
+	saved, incoming []export.ProjectReference,
+) []export.ProjectReference {
+	if len(incoming) == 0 {
+		return normalizeRemoteRepositoryTouches(saved)
+	}
+	if len(saved) == 0 {
+		return normalizeRemoteRepositoryTouches(incoming)
+	}
+
+	matched := make([]int, len(incoming))
+	replaced := make([]bool, len(saved))
+
+	sameCheckout := func(old, fresh export.ProjectReference) bool {
+		if old.Identity == nil || fresh.Identity == nil {
+			return false
+		}
+		if old.Identity.RootKey != "" && fresh.Identity.RootKey != "" &&
+			old.Identity.RootKey == fresh.Identity.RootKey {
+			return true
+		}
+		if old.Identity.Key != "" && old.Identity.Key == fresh.Identity.Key {
+			return true
+		}
+		if old.Identity.NormalizedRemote != "" &&
+			old.Identity.NormalizedRemote == fresh.Identity.NormalizedRemote {
+			return true
+		}
+		return false
+	}
+
+	for i, old := range saved {
+		if old.Identity == nil {
+			continue
+		}
+		for _, exact := range []bool{true, false} {
+			for j, fresh := range incoming {
+				if matched[j] != 0 || fresh.Identity == nil {
+					continue
+				}
+				hit := sameCheckout(old, fresh)
+				if !exact {
+					hit = old.Identity.RootKey != "" &&
+						slices.Contains(fresh.LocalAncestorRootKeys, old.Identity.RootKey)
+				}
+				if hit {
+					matched[j], replaced[i] = i+1, true
+					break
+				}
+			}
+			if replaced[i] {
+				break
+			}
+		}
+	}
+
+	var result []export.ProjectReference
+	next := 0
+	if !slices.ContainsFunc(matched, func(idx int) bool { return idx != 0 }) {
+		result = append(result, saved...)
+		next = len(saved)
+	}
+	for i, fresh := range incoming {
+		if fresh.Identity == nil {
+			continue
+		}
+		parentOfSaved := fresh.Identity.RootKey != "" && slices.ContainsFunc(saved, func(old export.ProjectReference) bool {
+			return slices.Contains(old.LocalAncestorRootKeys, fresh.Identity.RootKey)
+		})
+		if matched[i] != 0 || !parentOfSaved {
+			for next < len(saved) && next < matched[i]-1 {
+				if !replaced[next] {
+					result = append(result, saved[next])
+				}
+				next++
+			}
+			result = append(result, fresh)
+		}
+	}
+	for ; next < len(saved); next++ {
+		if !replaced[next] {
+			result = append(result, saved[next])
+		}
+	}
+	return normalizeRemoteRepositoryTouches(result)
 }
 
 // ListRemoteHostCwds returns distinct non-empty working directories stored for
@@ -726,7 +966,8 @@ func (db *DB) ApplyRemoteOriginMetadata(
 	host string,
 	apply RemoteOriginMetadataApply,
 ) (int, error) {
-	if len(apply.Sessions) == 0 && len(apply.PathIdentities) == 0 && len(apply.RepositoryTouches) == 0 {
+	if len(apply.Sessions) == 0 && len(apply.PathIdentities) == 0 &&
+		len(apply.RepositoryTouches) == 0 && len(apply.CallLocations) == 0 {
 		return 0, nil
 	}
 	prefix := host + "~"
@@ -735,6 +976,7 @@ func (db *DB) ApplyRemoteOriginMetadata(
 		return 0, fmt.Errorf("loading collector worktree mappings for %s: %w", host, err)
 	}
 
+	usageOnly := db.usageOnlyStorage()
 	updated := 0
 	err = db.Update(ctx, func(tx *sql.Tx) error {
 		assigned, err := loadAssignedProjectsInTx(ctx, tx, host)
@@ -742,10 +984,32 @@ func (db *DB) ApplyRemoteOriginMetadata(
 			return err
 		}
 
+		// Protect every session that has authoritative per-session origin
+		// identity on the source (even when absent from this incremental
+		// delta) so path-level fallback never rewrites historical remotes.
+		handled := make(map[string]struct{}, len(apply.Sessions)+len(apply.AuthoritativeSessionIDs))
+		for rawID := range apply.AuthoritativeSessionIDs {
+			handled[prefix+rawID] = struct{}{}
+		}
+		handledFilePaths := make(map[string]struct{}, len(apply.AuthoritativeFilePaths)*2)
+		for fp := range apply.AuthoritativeFilePaths {
+			trimmed := strings.TrimSpace(fp)
+			if trimmed == "" {
+				continue
+			}
+			handledFilePaths[host+":"+trimmed] = struct{}{}
+			handledFilePaths[host+":"+strings.ReplaceAll(trimmed, `\`, "/")] = struct{}{}
+		}
+
 		// 1. Apply per-session authoritative snapshots.
-		handled := make(map[string]struct{}, len(apply.Sessions))
 		for _, item := range apply.Sessions {
-			storedID := prefix + item.SessionID
+			storedID, err := resolveCollectorSessionIDTx(ctx, tx, host, prefix, item.SessionID, item.FilePath)
+			if err != nil {
+				return err
+			}
+			if storedID == "" {
+				continue
+			}
 			handled[storedID] = struct{}{}
 			changed, err := applyOriginSessionTx(ctx, tx, host, storedID, item, assigned, collectorMappings)
 			if err != nil {
@@ -757,16 +1021,19 @@ func (db *DB) ApplyRemoteOriginMetadata(
 		}
 
 		// 2. Apply path-level identities to existing sessions for host not
-		// already covered by a per-session snapshot (e.g. DB-less remote host).
+		// already covered by an authoritative per-session snapshot.
 		if len(apply.PathIdentities) > 0 {
 			type candidate struct {
-				id, project, cwd string
+				id, project, cwd, filePath, existingNormRemote string
 			}
 			candidates, err := func() ([]candidate, error) {
 				rows, err := tx.QueryContext(ctx, `
-					SELECT id, project, COALESCE(cwd, '')
-					FROM sessions
-					WHERE machine = ? AND deleted_at IS NULL AND TRIM(COALESCE(cwd, '')) != ''`, host)
+					SELECT s.id, s.project, COALESCE(s.cwd, ''), COALESCE(s.file_path, ''),
+					       COALESCE(snap.normalized_remote, '')
+					FROM sessions s
+					LEFT JOIN session_project_identity_snapshots snap
+					  ON snap.session_id = s.id
+					WHERE s.machine = ? AND s.deleted_at IS NULL AND TRIM(COALESCE(s.cwd, '')) != ''`, host)
 				if err != nil {
 					return nil, fmt.Errorf("listing host sessions for path origin metadata: %w", err)
 				}
@@ -774,12 +1041,21 @@ func (db *DB) ApplyRemoteOriginMetadata(
 				var out []candidate
 				for rows.Next() {
 					var c candidate
-					if err := rows.Scan(&c.id, &c.project, &c.cwd); err != nil {
+					if err := rows.Scan(&c.id, &c.project, &c.cwd, &c.filePath, &c.existingNormRemote); err != nil {
 						return nil, fmt.Errorf("scanning host session for path origin metadata: %w", err)
 					}
-					if _, ok := handled[c.id]; !ok {
-						out = append(out, c)
+					if _, ok := handled[c.id]; ok {
+						continue
 					}
+					if c.filePath != "" {
+						if _, ok := handledFilePaths[c.filePath]; ok {
+							continue
+						}
+						if _, ok := handledFilePaths[strings.ReplaceAll(c.filePath, `\`, "/")]; ok {
+							continue
+						}
+					}
+					out = append(out, c)
 				}
 				return out, rows.Err()
 			}()
@@ -790,6 +1066,14 @@ func (db *DB) ApplyRemoteOriginMetadata(
 				pathID, ok := matchOriginPathIdentity(apply.PathIdentities, c.cwd)
 				if !ok {
 					continue
+				}
+				// Never let a newer path-level fallback overwrite a session
+				// that already captured a different resolved Git remote.
+				if c.existingNormRemote != "" {
+					nextNorm, normOK := export.NormalizeGitRemote(pathID.GitRemote)
+					if !normOK || nextNorm != c.existingNormRemote {
+						continue
+					}
 				}
 				synth := RemoteOriginSessionIdentity{
 					SessionID:            strings.TrimPrefix(c.id, prefix),
@@ -817,9 +1101,35 @@ func (db *DB) ApplyRemoteOriginMetadata(
 			}
 		}
 
-		// 3. Apply tool-call repository touches to existing sessions.
-		if len(apply.RepositoryTouches) > 0 {
-			touchUpdated, err := applyOriginTouchesTx(ctx, tx, prefix, apply.RepositoryTouches)
+		// 3. Synthesize tool-call touches from DB-less mirror call locations
+		// using resolved path identities so idle catch-up repairs existing calls.
+		allTouches := apply.RepositoryTouches
+		if len(apply.CallLocations) > 0 && len(apply.PathIdentities) > 0 {
+			archiveID, archiveSalt, scopeErr := reportingArchiveScope(ctx, tx)
+			if scopeErr == nil {
+				scope := export.IdentityScope{
+					ArchiveID:   archiveID,
+					ArchiveSalt: archiveSalt,
+					MachineID:   host,
+				}
+				synthesized := synthesizeTouchesFromCallLocations(
+					host, apply.CallLocations, apply.PathIdentities, collectorMappings, scope,
+				)
+				if len(synthesized) > 0 {
+					allTouches = append(slices.Clone(allTouches), synthesized...)
+				}
+			}
+		}
+
+		// 4. Apply tool-call repository touches to existing sessions.
+		if len(allTouches) > 0 {
+			var archiveSalt string
+			if usageOnly {
+				_, archiveSalt, _ = reportingArchiveScope(ctx, tx)
+			}
+			touchUpdated, err := applyOriginTouchesTx(
+				ctx, tx, prefix, allTouches, usageOnly, apply.SourceUsageOnly, archiveSalt,
+			)
 			if err != nil {
 				return err
 			}
@@ -828,6 +1138,125 @@ func (db *DB) ApplyRemoteOriginMetadata(
 		return nil
 	})
 	return updated, err
+}
+
+func resolveCollectorSessionIDTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	host, prefix, rawSessionID, originFilePath string,
+) (string, error) {
+	storedID := prefix + rawSessionID
+	var found string
+	err := tx.QueryRowContext(ctx,
+		`SELECT id FROM sessions WHERE id = ? AND machine = ? AND deleted_at IS NULL`,
+		storedID, host,
+	).Scan(&found)
+	if err == nil {
+		return found, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("looking up remote session %s: %w", storedID, err)
+	}
+	originFilePath = strings.TrimSpace(originFilePath)
+	if originFilePath == "" {
+		return "", nil
+	}
+	// Providers such as Aider hash the rewritten host-prefixed history path
+	// when computing the collector's session ID. Fall back to matching the
+	// rewritten remote file_path stored on the collector.
+	candidates := []string{host + ":" + originFilePath}
+	if slashed := strings.ReplaceAll(originFilePath, `\`, "/"); slashed != originFilePath {
+		candidates = append(candidates, host+":"+slashed)
+	}
+	if native := filepath.ToSlash(originFilePath); native != originFilePath && !slices.Contains(candidates, host+":"+native) {
+		candidates = append(candidates, host+":"+native)
+	}
+	for _, fp := range candidates {
+		err := tx.QueryRowContext(ctx,
+			`SELECT id FROM sessions WHERE machine = ? AND file_path = ? AND deleted_at IS NULL LIMIT 1`,
+			host, fp,
+		).Scan(&found)
+		if err == nil {
+			return found, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return "", fmt.Errorf("looking up remote session by path %s: %w", fp, err)
+		}
+	}
+	return "", nil
+}
+
+func synthesizeTouchesFromCallLocations(
+	host string,
+	calls []RemoteOriginCallLocations,
+	paths map[string]RemoteOriginPathIdentity,
+	collectorMappings []WorktreeProjectMapping,
+	scope export.IdentityScope,
+) []RemoteOriginRepositoryTouch {
+	noFS := parser.WithoutFilesystemProjectDiscovery(context.Background())
+	var out []RemoteOriginRepositoryTouch
+	for _, call := range calls {
+		refs := make([]export.ProjectReference, 0, len(call.Locations))
+		for _, loc := range call.Locations {
+			pathID, ok := matchOriginPathIdentity(paths, loc)
+			if !ok || !pathID.IsGitRepo {
+				continue
+			}
+			project := strings.TrimSpace(pathID.Project)
+			if project == "" {
+				project = parser.ExtractProjectFromCwdWithBranchContext(noFS, pathID.RootPath, pathID.GitBranch)
+			}
+			if len(collectorMappings) > 0 {
+				if mapped, matched := ResolveWorktreeProjectFromSortedMappings(collectorMappings, pathID.RootPath, project); matched {
+					project = mapped
+				}
+			}
+			obs := export.ProjectIdentityObservation{
+				Project:              project,
+				Machine:              host,
+				RootPath:             pathID.RootPath,
+				GitRemote:            export.SanitizeGitRemoteForStorage(pathID.GitRemote),
+				GitRemoteName:        pathID.GitRemoteName,
+				RepositoryPath:       pathID.RepositoryPath,
+				WorktreeName:         pathID.WorktreeName,
+				WorktreeRootPath:     pathID.WorktreeRootPath,
+				WorktreeRelationship: pathID.WorktreeRelationship,
+				CheckoutState:        pathID.CheckoutState,
+				GitBranch:            pathID.GitBranch,
+				RemoteResolution:     pathID.RemoteResolution,
+				RemoteCandidateCount: pathID.RemoteCandidateCount,
+				ObservedAt:           time.Now().UTC(),
+			}
+			ref, ok := export.RepositoryTouchReference(obs, scope)
+			if !ok || ref.Identity == nil {
+				continue
+			}
+			if ref.Identity.Kind == export.ProjectKindGitRemote {
+				original := export.ResolveProjectReferenceFromObservation(obs, scope)
+				if original.Identity != nil {
+					ref.Identity.RootKey = original.Identity.RootKey
+				}
+			}
+			if n := len(refs); n > 0 &&
+				refs[n-1].Identity != nil &&
+				refs[n-1].Identity.Key == ref.Identity.Key &&
+				refs[n-1].Identity.RootKey == ref.Identity.RootKey {
+				continue
+			}
+			refs = append(refs, ref)
+		}
+		if len(refs) == 0 {
+			continue
+		}
+		out = append(out, RemoteOriginRepositoryTouch{
+			SessionID:         call.SessionID,
+			MessageOrdinal:    call.MessageOrdinal,
+			CallIndex:         call.CallIndex,
+			ToolUseID:         call.ToolUseID,
+			RepositoryTouches: refs,
+		})
+	}
+	return out
 }
 
 func loadAssignedProjectsInTx(
@@ -882,11 +1311,15 @@ func applyOriginSessionTx(
 	if nextCwd == "" && strings.TrimSpace(item.Cwd) != "" {
 		nextCwd = strings.TrimSpace(item.Cwd)
 	}
+	// Preserve the unmapped source project for session_project_identity_snapshots
+	// so removing a collector worktree mapping or assignment later restores the
+	// source project instead of retaining a stale receiver override.
+	originProject := strings.TrimSpace(item.Project)
 	nextProject := curProject
 	if manual, hasManual := assigned[storedID]; hasManual {
 		nextProject = manual
 	} else {
-		baseProject := strings.TrimSpace(item.Project)
+		baseProject := originProject
 		if baseProject == "" {
 			baseProject = curProject
 		}
@@ -925,12 +1358,12 @@ func applyOriginSessionTx(
 	if rootPath == "" {
 		rootPath = nextCwd
 	}
-	obs := export.ProjectIdentityObservation{
+	baseObs := export.ProjectIdentityObservation{
 		SessionID:            storedID,
 		Project:              nextProject,
 		Machine:              host,
 		RootPath:             rootPath,
-		GitRemote:            strings.TrimSpace(item.GitRemote),
+		GitRemote:            export.SanitizeGitRemoteForStorage(item.GitRemote),
 		GitRemoteName:        strings.TrimSpace(item.GitRemoteName),
 		RepositoryPath:       strings.TrimSpace(item.RepositoryPath),
 		WorktreeName:         strings.TrimSpace(item.WorktreeName),
@@ -958,28 +1391,61 @@ func applyOriginSessionTx(
 	if snapErr != nil && !errors.Is(snapErr, sql.ErrNoRows) {
 		return changed, fmt.Errorf("reading existing snapshot for %s: %w", storedID, snapErr)
 	}
-	if obs.GitRemote == "" && strings.TrimSpace(existingRecordedRemote) != "" {
-		obs = export.WithRecordedGitRemote(obs, existingRecordedRemote)
+	if baseObs.GitRemote == "" && strings.TrimSpace(existingRecordedRemote) != "" {
+		baseObs = export.WithRecordedGitRemote(baseObs, existingRecordedRemote)
 	}
-	normalized, err := normalizeProjectIdentityObservation(obs)
+
+	// Aggregate observations use the effective receiver project; immutable
+	// per-session snapshots preserve the unmapped origin project.
+	normalizedObs, err := normalizeProjectIdentityObservation(baseObs)
+	if err != nil {
+		return changed, err
+	}
+	snapshotProject := originProject
+	if snapshotProject == "" {
+		snapshotProject = existingProject
+	}
+	if snapshotProject == "" {
+		snapshotProject = nextProject
+	}
+	snapObs := baseObs
+	snapObs.Project = snapshotProject
+	normalizedSnap, err := normalizeProjectIdentityObservation(snapObs)
 	if err != nil {
 		return changed, err
 	}
 
 	// Skip no-op snapshot rewrites when every meaningful field already matches.
 	if hasExisting &&
-		existingProject == normalized.Project &&
-		existingRoot == normalized.RootPath &&
-		existingRemote == normalized.GitRemote &&
-		existingRepoPath == normalized.RepositoryPath &&
-		existingWorktreeRel == string(normalized.WorktreeRelationship) &&
-		existingResolution == string(normalized.RemoteResolution) {
+		existingProject == normalizedSnap.Project &&
+		existingRoot == normalizedSnap.RootPath &&
+		existingRemote == normalizedSnap.GitRemote &&
+		existingRepoPath == normalizedSnap.RepositoryPath &&
+		existingWorktreeRel == string(normalizedSnap.WorktreeRelationship) &&
+		existingResolution == string(normalizedSnap.RemoteResolution) {
+		if changed {
+			if err := upsertProjectIdentityObservationExec(
+				ctx, tx, func(ctx context.Context, query string, args ...any) rowScanner {
+					return tx.QueryRowContext(ctx, query, args...)
+				}, normalizedObs,
+			); err != nil {
+				return changed, fmt.Errorf("upserting origin project identity observation for %s: %w", storedID, err)
+			}
+			if curProject != normalizedObs.Project {
+				if err := reconcileProjectIdentityAggregateKeyExec(
+					ctx, tx, host, existingRoot, existingRemote,
+					[]string{existingProject, curProject, normalizedObs.Project},
+				); err != nil {
+					return changed, fmt.Errorf("reconciling previous origin identity aggregate for %s: %w", storedID, err)
+				}
+			}
+		}
 		return changed, nil
 	}
 
 	recordedRemote := existingRecordedRemote
-	if normalized.SourceRecorded && normalized.GitRemote != "" {
-		recordedRemote = normalized.GitRemote
+	if normalizedSnap.SourceRecorded && normalizedSnap.GitRemote != "" {
+		recordedRemote = normalizedSnap.GitRemote
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO session_project_identity_snapshots (
@@ -1009,12 +1475,12 @@ func applyOriginSessionTx(
 			normalized_remote = excluded.normalized_remote,
 			key_source = excluded.key_source,
 			key = excluded.key`,
-		normalized.SessionID, normalized.Project, normalized.Machine, normalized.RootPath,
-		normalized.GitRemote, normalized.GitRemoteName, recordedRemote, normalized.RepositoryPath,
-		normalized.WorktreeName, normalized.WorktreeRootPath, normalized.WorktreeRelationship,
-		normalized.CheckoutState, normalized.GitBranch, normalized.RemoteResolution,
-		normalized.RemoteCandidateCount, normalized.ObservedAt.UTC().Format(time.RFC3339Nano),
-		normalized.NormalizedRemote, normalized.KeySource, normalized.Key,
+		normalizedSnap.SessionID, normalizedSnap.Project, normalizedSnap.Machine, normalizedSnap.RootPath,
+		normalizedSnap.GitRemote, normalizedSnap.GitRemoteName, recordedRemote, normalizedSnap.RepositoryPath,
+		normalizedSnap.WorktreeName, normalizedSnap.WorktreeRootPath, normalizedSnap.WorktreeRelationship,
+		normalizedSnap.CheckoutState, normalizedSnap.GitBranch, normalizedSnap.RemoteResolution,
+		normalizedSnap.RemoteCandidateCount, normalizedSnap.ObservedAt.UTC().Format(time.RFC3339Nano),
+		normalizedSnap.NormalizedRemote, normalizedSnap.KeySource, normalizedSnap.Key,
 	); err != nil {
 		return changed, fmt.Errorf("upserting origin identity snapshot for %s: %w", storedID, err)
 	}
@@ -1022,18 +1488,223 @@ func applyOriginSessionTx(
 	if err := upsertProjectIdentityObservationExec(
 		ctx, tx, func(ctx context.Context, query string, args ...any) rowScanner {
 			return tx.QueryRowContext(ctx, query, args...)
-		}, normalized,
+		}, normalizedObs,
 	); err != nil {
 		return changed, fmt.Errorf("upserting origin project identity observation for %s: %w", storedID, err)
 	}
 
-	if hasExisting && (existingProject != normalized.Project || existingRoot != normalized.RootPath || existingRemote != normalized.GitRemote) {
+	if hasExisting && (existingProject != normalizedSnap.Project ||
+		curProject != normalizedObs.Project ||
+		existingRoot != normalizedSnap.RootPath ||
+		existingRemote != normalizedSnap.GitRemote) {
 		if err := reconcileProjectIdentityAggregateKeyExec(
 			ctx, tx, host, existingRoot, existingRemote,
-			[]string{existingProject, curProject, normalized.Project},
+			[]string{existingProject, curProject, normalizedObs.Project, normalizedSnap.Project},
 		); err != nil {
 			return changed, fmt.Errorf("reconciling previous origin identity aggregate for %s: %w", storedID, err)
 		}
+	}
+	return true, nil
+}
+
+type touchCallRowMatch struct {
+	rowID       int64
+	existingRaw string
+}
+
+func findCollectorTouchCallRowTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	sessionID string,
+	touch RemoteOriginRepositoryTouch,
+	originIDCount int,
+	originPosCount int,
+	collectorUsageOnly bool,
+	sourceUsageOnly bool,
+	archiveSalt string,
+) (touchCallRowMatch, bool, error) {
+	candidateIDs := []string{touch.ToolUseID}
+	if collectorUsageOnly && touch.ToolUseID != "" && archiveSalt != "" {
+		hashed := usageRepositoryTouchKey(touch.ToolUseID, sessionID, archiveSalt)
+		if hashed != "" && hashed != touch.ToolUseID {
+			candidateIDs = append(candidateIDs, hashed)
+		}
+	}
+
+	// 1. Exact (ordinal, call_index, tool_use_id) match (checking both raw and
+	// collector-salted usage-only tool_use_id).
+	for _, cid := range candidateIDs {
+		var rowID int64
+		var raw sql.NullString
+		err := tx.QueryRowContext(ctx, `
+			SELECT t.id, t.repository_touches
+			FROM tool_calls t
+			JOIN messages m ON m.id = t.message_id
+			WHERE t.session_id = ? AND m.ordinal = ?
+			  AND COALESCE(t.tool_use_id, '') = ? AND COALESCE(t.call_index, 0) = ?
+			LIMIT 1`,
+			sessionID, touch.MessageOrdinal, cid, touch.CallIndex,
+		).Scan(&rowID, &raw)
+		if err == nil {
+			return touchCallRowMatch{rowID: rowID, existingRaw: raw.String}, true, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return touchCallRowMatch{}, false, fmt.Errorf("matching tool call by position and id: %w", err)
+		}
+	}
+
+	// 2. Fallback to unique (tool_use_id, call_index) across shifted message
+	// ordinals (for example Codex conversation branch divergence).
+	if touch.ToolUseID != "" && originIDCount == 1 {
+		for _, cid := range candidateIDs {
+			matches, err := func() ([]touchCallRowMatch, error) {
+				rows, err := tx.QueryContext(ctx, `
+					SELECT t.id, COALESCE(t.repository_touches, '')
+					FROM tool_calls t
+					WHERE t.session_id = ?
+					  AND COALESCE(t.tool_use_id, '') = ?
+					  AND COALESCE(t.call_index, 0) = ?
+					LIMIT 2`,
+					sessionID, cid, touch.CallIndex,
+				)
+				if err != nil {
+					return nil, fmt.Errorf("matching tool call by unique id: %w", err)
+				}
+				defer rows.Close()
+				var out []touchCallRowMatch
+				for rows.Next() {
+					var m touchCallRowMatch
+					if err := rows.Scan(&m.rowID, &m.existingRaw); err != nil {
+						return nil, err
+					}
+					out = append(out, m)
+				}
+				return out, rows.Err()
+			}()
+			if err != nil {
+				return touchCallRowMatch{}, false, err
+			}
+			if len(matches) == 1 {
+				return matches[0], true, nil
+			}
+		}
+	}
+
+	// 3. Fallback to unambiguous (ordinal, call_index) position when archives
+	// hash tool_use_id differently (usage-only archives) or omit tool_use_id.
+	sourceOpaque := sourceUsageOnly || strings.HasPrefix(touch.ToolUseID, repositoryTouchKeyPrefix)
+	if originPosCount == 1 && (collectorUsageOnly || sourceOpaque || touch.ToolUseID == "") {
+		matches, err := func() ([]touchCallRowMatch, error) {
+			rows, err := tx.QueryContext(ctx, `
+				SELECT t.id, COALESCE(t.repository_touches, ''), COALESCE(t.tool_use_id, '')
+				FROM tool_calls t
+				JOIN messages m ON m.id = t.message_id
+				WHERE t.session_id = ? AND m.ordinal = ? AND COALESCE(t.call_index, 0) = ?
+				LIMIT 2`,
+				sessionID, touch.MessageOrdinal, touch.CallIndex,
+			)
+			if err != nil {
+				return nil, fmt.Errorf("matching tool call by unambiguous position: %w", err)
+			}
+			defer rows.Close()
+			var out []touchCallRowMatch
+			rowCount := 0
+			for rows.Next() {
+				rowCount++
+				var m touchCallRowMatch
+				var storedID string
+				if err := rows.Scan(&m.rowID, &m.existingRaw, &storedID); err != nil {
+					return nil, err
+				}
+				if !sourceOpaque && storedID != "" && touch.ToolUseID != "" && !slices.Contains(candidateIDs, storedID) {
+					continue
+				}
+				out = append(out, m)
+			}
+			if rowCount > 1 {
+				return nil, rows.Err()
+			}
+			return out, rows.Err()
+		}()
+		if err != nil {
+			return touchCallRowMatch{}, false, err
+		}
+		if len(matches) == 1 {
+			return matches[0], true, nil
+		}
+	}
+
+	return touchCallRowMatch{}, false, nil
+}
+
+func insertUsageOriginTouchCallTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	sessionID string,
+	touch RemoteOriginRepositoryTouch,
+	sourceUsageOnly bool,
+	archiveSalt string,
+	encoded any,
+) (bool, error) {
+	msgIDs, err := func() ([]int64, error) {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT id
+			FROM messages
+			WHERE session_id = ? AND ordinal = ?
+			LIMIT 2`,
+			sessionID, touch.MessageOrdinal,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("finding message for usage origin touch: %w", err)
+		}
+		defer rows.Close()
+		var out []int64
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				return nil, err
+			}
+			out = append(out, id)
+		}
+		return out, rows.Err()
+	}()
+	if err != nil {
+		return false, err
+	}
+	if len(msgIDs) != 1 {
+		return false, nil
+	}
+	msgID := msgIDs[0]
+	var existing int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		FROM tool_calls
+		WHERE message_id = ? AND COALESCE(call_index, 0) = ?`,
+		msgID, touch.CallIndex,
+	).Scan(&existing); err != nil {
+		return false, fmt.Errorf("checking existing usage tool call: %w", err)
+	}
+	if existing > 0 {
+		return false, nil
+	}
+	var toolUseID string
+	if !sourceUsageOnly && touch.ToolUseID != "" && !strings.HasPrefix(touch.ToolUseID, repositoryTouchKeyPrefix) && archiveSalt != "" {
+		toolUseID = usageRepositoryTouchKey(touch.ToolUseID, sessionID, archiveSalt)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO tool_calls (
+			message_id, session_id, tool_name, category, tool_use_id,
+			call_index, repository_touches
+		) VALUES (?, ?, '', '', ?, ?, ?)`,
+		msgID, sessionID, nilIfEmpty(toolUseID), touch.CallIndex, encoded,
+	); err != nil {
+		return false, fmt.Errorf("inserting usage origin repository touch: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE messages SET has_tool_use = 1 WHERE id = ? AND has_tool_use = 0`,
+		msgID,
+	); err != nil {
+		return false, fmt.Errorf("marking message has_tool_use for usage origin touch: %w", err)
 	}
 	return true, nil
 }
@@ -1043,6 +1714,9 @@ func applyOriginTouchesTx(
 	tx *sql.Tx,
 	prefix string,
 	touches []RemoteOriginRepositoryTouch,
+	collectorUsageOnly bool,
+	sourceUsageOnly bool,
+	archiveSalt string,
 ) (int, error) {
 	ctxTx := contextTransaction{ctx: ctx, tx: tx}
 	bySession := make(map[string][]RemoteOriginRepositoryTouch)
@@ -1059,6 +1733,15 @@ func applyOriginTouchesTx(
 	}
 	slices.Sort(sessionIDs)
 
+	type idKey struct {
+		toolUseID string
+		callIndex int
+	}
+	type posKey struct {
+		ordinal   int
+		callIndex int
+	}
+
 	updated := 0
 	for _, sessionID := range sessionIDs {
 		var exists int
@@ -1070,47 +1753,73 @@ func applyOriginTouchesTx(
 			return updated, fmt.Errorf("checking session %s for origin touches: %w", sessionID, err)
 		}
 
+		items := bySession[sessionID]
+		idCounts := make(map[idKey]int, len(items))
+		posCounts := make(map[posKey]int, len(items))
+		for _, touch := range items {
+			if touch.ToolUseID != "" {
+				idCounts[idKey{touch.ToolUseID, touch.CallIndex}]++
+			}
+			posCounts[posKey{touch.MessageOrdinal, touch.CallIndex}]++
+		}
+
 		sessionChanged := false
-		for _, touch := range bySession[sessionID] {
-			refs := SanitizeRemoteRepositoryTouches(touch.RepositoryTouches)
-			if len(refs) == 0 {
+		for _, touch := range items {
+			if len(touch.RepositoryTouches) == 0 {
 				continue
 			}
-			var existingRaw sql.NullString
-			err := tx.QueryRowContext(ctx, `
-				SELECT t.repository_touches
-				FROM tool_calls t
-				JOIN messages m ON m.id = t.message_id
-				WHERE t.session_id = ? AND m.ordinal = ?
-				  AND COALESCE(t.tool_use_id, '') = ? AND COALESCE(t.call_index, 0) = ?
-				LIMIT 1`,
-				sessionID, touch.MessageOrdinal, touch.ToolUseID, touch.CallIndex,
-			).Scan(&existingRaw)
-			if errors.Is(err, sql.ErrNoRows) {
-				continue
-			}
+			match, ok, err := findCollectorTouchCallRowTx(
+				ctx, tx, sessionID, touch,
+				idCounts[idKey{touch.ToolUseID, touch.CallIndex}],
+				posCounts[posKey{touch.MessageOrdinal, touch.CallIndex}],
+				collectorUsageOnly, sourceUsageOnly, archiveSalt,
+			)
 			if err != nil {
-				return updated, fmt.Errorf("reading existing tool call touches for %s: %w", sessionID, err)
+				return updated, err
 			}
-			if existingRaw.Valid && existingRaw.String != "" {
-				saved, decErr := decodeRepositoryTouches(existingRaw.String)
-				if decErr == nil && len(saved) > 0 {
-					refs = MergeRepositoryTouchEvidence(saved, refs)
+			if !ok {
+				if collectorUsageOnly && posCounts[posKey{touch.MessageOrdinal, touch.CallIndex}] == 1 {
+					merged := normalizeRemoteRepositoryTouches(touch.RepositoryTouches)
+					if len(merged) == 0 {
+						continue
+					}
+					value, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: merged})
+					if err != nil {
+						return updated, err
+					}
+					inserted, err := insertUsageOriginTouchCallTx(
+						ctx, tx, sessionID, touch, sourceUsageOnly, archiveSalt, value,
+					)
+					if err != nil {
+						return updated, err
+					}
+					if inserted {
+						sessionChanged = true
+						updated++
+					}
+				}
+				continue
+			}
+			var saved []export.ProjectReference
+			if match.existingRaw != "" {
+				if dec, decErr := decodeRepositoryTouches(match.existingRaw); decErr == nil {
+					saved = dec
 				}
 			}
-			value, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: refs})
+			merged := MergeRemoteRepositoryTouchEvidence(saved, touch.RepositoryTouches)
+			if len(merged) == 0 {
+				continue
+			}
+			value, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: merged})
 			if err != nil {
 				return updated, err
 			}
 			res, err := tx.ExecContext(ctx, `
 				UPDATE tool_calls
 				SET repository_touches = ?
-				WHERE session_id = ?
-				  AND message_id IN (SELECT id FROM messages WHERE session_id = ? AND ordinal = ?)
-				  AND COALESCE(tool_use_id, '') = ? AND COALESCE(call_index, 0) = ?
+				WHERE id = ?
 				  AND (repository_touches IS NULL OR repository_touches <> ?)`,
-				value, sessionID, sessionID, touch.MessageOrdinal,
-				touch.ToolUseID, touch.CallIndex, value,
+				value, match.rowID, value,
 			)
 			if err != nil {
 				return updated, fmt.Errorf("updating origin repository touches for %s: %w", sessionID, err)

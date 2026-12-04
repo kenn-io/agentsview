@@ -256,6 +256,9 @@ func (s HTTPSource) OriginMetadata(
 	if req.AfterSnapshotRevision != 0 {
 		body.AfterSnapshotRevision = new(req.AfterSnapshotRevision)
 	}
+	if req.AfterSessionChangeRevision != 0 {
+		body.AfterSessionChangeRevision = new(req.AfterSessionChangeRevision)
+	}
 	if req.AfterObservationRevision != 0 {
 		body.AfterObservationRevision = new(req.AfterObservationRevision)
 	}

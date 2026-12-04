@@ -16,13 +16,19 @@ import (
 )
 
 type stubOriginMetadataProvider struct {
-	sessions map[string]db.RemoteOriginSessionIdentity
-	paths    map[string]db.RemoteOriginPathIdentity
-	touches  map[string][]export.ProjectReference
+	sessions   map[string]db.RemoteOriginSessionIdentity
+	byFilePath map[string]db.RemoteOriginSessionIdentity
+	paths      map[string]db.RemoteOriginPathIdentity
+	touches    map[string][]export.ProjectReference
 }
 
 func (s stubOriginMetadataProvider) SessionIdentity(rawSessionID string) (db.RemoteOriginSessionIdentity, bool) {
 	item, ok := s.sessions[rawSessionID]
+	return item, ok
+}
+
+func (s stubOriginMetadataProvider) SessionIdentityByFilePath(remoteFilePath string) (db.RemoteOriginSessionIdentity, bool) {
+	item, ok := s.byFilePath[remoteFilePath]
 	return item, ok
 }
 
@@ -86,8 +92,8 @@ func TestResolveLocalPathIdentity(t *testing.T) {
 		got, ok := ResolveLocalPathIdentity(nestedFile, true, nil)
 		require.True(t, ok)
 		assert.True(t, got.IsGitRepo)
-		assert.Equal(t, mainRepo, got.RootPath)
-		assert.Equal(t, mainRepo, got.RepositoryPath)
+		assert.Equal(t, normalizeOriginPath(mainRepo), got.RootPath)
+		assert.Equal(t, normalizeOriginPath(mainRepo), got.RepositoryPath)
 		assert.Equal(t, "https://github.com/example/demo-app.git", got.GitRemote)
 		assert.Equal(t, "origin", got.GitRemoteName)
 		assert.Equal(t, export.WorktreeMain, got.WorktreeRelationship)
@@ -100,9 +106,9 @@ func TestResolveLocalPathIdentity(t *testing.T) {
 		got, ok := ResolveLocalPathIdentity(worktreeDir, true, nil)
 		require.True(t, ok)
 		assert.True(t, got.IsGitRepo)
-		assert.Equal(t, worktreeDir, got.RootPath)
-		assert.Equal(t, mainRepo, got.RepositoryPath)
-		assert.Equal(t, worktreeDir, got.WorktreeRootPath)
+		assert.Equal(t, normalizeOriginPath(worktreeDir), got.RootPath)
+		assert.Equal(t, normalizeOriginPath(mainRepo), got.RepositoryPath)
+		assert.Equal(t, normalizeOriginPath(worktreeDir), got.WorktreeRootPath)
 		assert.Equal(t, "feat-auth", got.WorktreeName)
 		assert.Equal(t, export.WorktreeLinked, got.WorktreeRelationship)
 		assert.Equal(t, export.CheckoutBranch, got.CheckoutState)
@@ -128,7 +134,7 @@ func TestResolveLocalPathIdentity(t *testing.T) {
 		got, ok := ResolveLocalPathIdentity(plainDir, true, nil)
 		require.True(t, ok)
 		assert.False(t, got.IsGitRepo)
-		assert.Equal(t, plainDir, got.RootPath)
+		assert.Equal(t, normalizeOriginPath(plainDir), got.RootPath)
 		assert.Equal(t, "notes", got.Project)
 	})
 
@@ -136,6 +142,29 @@ func TestResolveLocalPathIdentity(t *testing.T) {
 		missing := filepath.Join(root, "worktrees", "deleted-wt")
 		_, ok := ResolveLocalPathIdentity(missing, true, nil)
 		assert.False(t, ok)
+	})
+
+	t.Run("https remote strips credentials query and fragment", func(t *testing.T) {
+		secretRepo := filepath.Join(root, "code", "secret-app")
+		require.NoError(t, os.MkdirAll(filepath.Join(secretRepo, ".git"), 0o755))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(secretRepo, ".git", "config"),
+			[]byte("[remote \"origin\"]\n\turl = https://alice:super-secret-token@github.com/example/secret-app.git?token=xyz#frag\n"),
+			0o644,
+		))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(secretRepo, ".git", "HEAD"),
+			[]byte("ref: refs/heads/main\n"),
+			0o644,
+		))
+		got, ok := ResolveLocalPathIdentity(secretRepo, true, nil)
+		require.True(t, ok)
+		assert.True(t, got.IsGitRepo)
+		assert.Equal(t, "https://github.com/example/secret-app.git", got.GitRemote)
+		assert.NotContains(t, got.GitRemote, "alice")
+		assert.NotContains(t, got.GitRemote, "super-secret-token")
+		assert.NotContains(t, got.GitRemote, "token=xyz")
+		assert.NotContains(t, got.GitRemote, "#frag")
 	})
 }
 
@@ -313,7 +342,9 @@ func TestEngineCollectorOverridesTakePrecedenceOverOriginMetadata(t *testing.T) 
 	require.NotNil(t, stored)
 	assert.Equal(t, "collector_rule_project", stored.Project)
 
-	// A manual session assignment on the collector must also survive re-apply.
+	// A manual session assignment on the collector must also survive re-apply,
+	// while session_project_identity_snapshots retains the unmapped source
+	// project so removing collector overrides restores the source label.
 	_, err = database.AssignSessionProject(t.Context(), storedID, "manual_override")
 	require.NoError(t, err)
 	_, err = database.ApplyRemoteOriginMetadata(t.Context(), "workbox", db.RemoteOriginMetadataApply{
@@ -324,4 +355,170 @@ func TestEngineCollectorOverridesTakePrecedenceOverOriginMetadata(t *testing.T) 
 	stored, err = database.GetSessionFull(t.Context(), storedID)
 	require.NoError(t, err)
 	assert.Equal(t, "manual_override", stored.Project)
+
+	var snapProject string
+	require.NoError(t, database.Reader().QueryRowContext(t.Context(),
+		`SELECT project FROM session_project_identity_snapshots WHERE session_id = ?`, storedID,
+	).Scan(&snapProject))
+	assert.Equal(t, "origin_project", snapProject)
+
+	_, err = database.ClearSessionProjectAssignment(t.Context(), storedID)
+	require.NoError(t, err)
+	mappings, err := database.ListActiveWorktreeProjectMappings(t.Context(), "workbox")
+	require.NoError(t, err)
+	for _, m := range mappings {
+		require.NoError(t, database.DeleteWorktreeProjectMapping(t.Context(), "workbox", m.ID))
+	}
+	_, err = database.RestoreSessionProjectsFromIdentitySnapshots(t.Context())
+	require.NoError(t, err)
+	stored, err = database.GetSessionFull(t.Context(), storedID)
+	require.NoError(t, err)
+	assert.Equal(t, "origin_project", stored.Project)
+}
+
+func TestMergeRemoteRepositoryTouchEvidence(t *testing.T) {
+	scope := export.IdentityScope{ArchiveID: "arch-1", ArchiveSalt: "salt-1", MachineID: "workbox"}
+	deletedObs := export.ProjectIdentityObservation{
+		Project: "deleted_repo", Machine: "workbox", RootPath: "/remote/deleted",
+		RepositoryPath: "/remote/deleted", WorktreeRelationship: export.WorktreeMain,
+	}
+	localObs := export.ProjectIdentityObservation{
+		Project: "app", Machine: "workbox", RootPath: "/remote/app",
+		RepositoryPath: "/remote/app", WorktreeRelationship: export.WorktreeMain,
+	}
+	gitObs := localObs
+	gitObs.GitRemote = "https://github.com/example/app.git"
+	gitObs.GitRemoteName = "origin"
+	gitObs.RemoteResolution = export.ProjectResolutionResolved
+
+	deletedRef, ok := repositoryTouchReferenceWithRoot(deletedObs, scope)
+	require.True(t, ok)
+	localRef, ok := repositoryTouchReferenceWithRoot(localObs, scope)
+	require.True(t, ok)
+	gitRef, ok := repositoryTouchReferenceWithRoot(gitObs, scope)
+	require.True(t, ok)
+
+	// Adding a Git remote upgrades the matching machine_root checkout in place
+	// while keeping attribution order and previously saved deleted checkouts.
+	merged := db.MergeRemoteRepositoryTouchEvidence(
+		[]export.ProjectReference{deletedRef, localRef},
+		[]export.ProjectReference{gitRef},
+	)
+	require.Len(t, merged, 2)
+	assert.Equal(t, export.ProjectKindMachineRoot, merged[0].Identity.Kind)
+	assert.Equal(t, deletedRef.Identity.Key, merged[0].Identity.Key)
+	assert.Equal(t, export.ProjectKindGitRemote, merged[1].Identity.Kind)
+	assert.Equal(t, "github.com/example/app", merged[1].Identity.NormalizedRemote)
+
+	// A sanitized git_remote ref without RootKey must not be dropped when saved
+	// evidence exists.
+	sanitizedNew, ok := export.RepositoryTouchReference(export.ProjectIdentityObservation{
+		Project: "extra", Machine: "workbox", RootPath: "/remote/extra",
+		GitRemote: "https://github.com/example/extra.git", RemoteResolution: export.ProjectResolutionResolved,
+	}, scope)
+	require.True(t, ok)
+	require.Empty(t, sanitizedNew.Identity.RootKey)
+
+	merged2 := db.MergeRemoteRepositoryTouchEvidence(
+		[]export.ProjectReference{deletedRef},
+		[]export.ProjectReference{sanitizedNew},
+	)
+	require.Len(t, merged2, 2)
+	assert.Equal(t, deletedRef.Identity.Key, merged2[0].Identity.Key)
+	assert.Equal(t, "github.com/example/extra", merged2[1].Identity.NormalizedRemote)
+}
+
+func TestEngineAiderOriginMetadataCorrelatesByFilePath(t *testing.T) {
+	remoteDir := filepath.Join(t.TempDir(), "remote-aider")
+	repoDir := filepath.Join(remoteDir, "my-repo")
+	require.NoError(t, os.MkdirAll(repoDir, 0o755))
+	histPath := filepath.Join(repoDir, parser.AiderHistoryFileName())
+	histContent := "# aider chat started at 2026-07-28 12:00:00\n" +
+		"\n#### first prompt\nfirst reply\n" +
+		"# aider chat started at 2026-07-28 13:00:00\n" +
+		"\n#### second prompt\nsecond reply\n"
+	require.NoError(t, os.WriteFile(histPath, []byte(histContent), 0o644))
+
+	// Source archive indexes locally and assigns distinct projects to each run.
+	sourceDB := openTestDB(t)
+	sourceEngine := NewEngine(t.Context(), sourceDB, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {remoteDir}},
+		Machine:   "local",
+	})
+	sourceStats := sourceEngine.SyncAll(t.Context(), nil)
+	sourceEngine.Close()
+	require.Equal(t, 2, sourceStats.Synced)
+
+	sourceSnap, err := sourceDB.LoadLocalOriginMetadata(t.Context(), nil, db.LocalOriginMetadataCursor{})
+	require.NoError(t, err)
+	require.Len(t, sourceSnap.Sessions, 2)
+	for _, s := range sourceSnap.Sessions {
+		require.NotEmpty(t, s.FilePath)
+		if filepath.Base(s.FilePath) == parser.AiderHistoryFileName()+"#0" {
+			_, err = sourceDB.AssignSessionProject(t.Context(), s.SessionID, "source_run_zero")
+			require.NoError(t, err)
+		} else {
+			_, err = sourceDB.AssignSessionProject(t.Context(), s.SessionID, "source_run_one")
+			require.NoError(t, err)
+		}
+	}
+	sourceSnap, err = sourceDB.LoadLocalOriginMetadata(t.Context(), nil, db.LocalOriginMetadataCursor{})
+	require.NoError(t, err)
+
+	origin := stubOriginMetadataProvider{
+		sessions:   make(map[string]db.RemoteOriginSessionIdentity, len(sourceSnap.Sessions)),
+		byFilePath: make(map[string]db.RemoteOriginSessionIdentity, len(sourceSnap.Sessions)),
+	}
+	for _, s := range sourceSnap.Sessions {
+		origin.sessions[s.SessionID] = s
+		origin.byFilePath[s.FilePath] = s
+	}
+
+	// Collector imports with a host-prefixed PathRewriter (changing Aider's
+	// hashed session IDs) and must still apply both runs' distinct source projects.
+	collectorDB := openTestDB(t)
+	collectorEngine := NewEngine(t.Context(), collectorDB, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {remoteDir}},
+		Machine:   "workbox",
+		IDPrefix:  "workbox~",
+		PathRewriter: func(p string) string {
+			return "workbox:" + p
+		},
+		DisableFilesystemProjectDiscovery: true,
+		OriginMetadata:                    origin,
+	})
+	collectorStats := collectorEngine.SyncAll(t.Context(), nil)
+	collectorEngine.Close()
+	require.Equal(t, 2, collectorStats.Synced)
+
+	projectsByFile := map[string]string{}
+	collectorIDsByFile := map[string]string{}
+	rows, err := collectorDB.Reader().QueryContext(t.Context(),
+		`SELECT id, project, COALESCE(file_path, '') FROM sessions WHERE machine = 'workbox'`)
+	require.NoError(t, err)
+	defer rows.Close()
+	for rows.Next() {
+		var id, proj, fp string
+		require.NoError(t, rows.Scan(&id, &proj, &fp))
+		projectsByFile[fp] = proj
+		collectorIDsByFile[fp] = id
+	}
+	require.NoError(t, rows.Err())
+	assert.Equal(t, "source_run_zero", projectsByFile["workbox:"+histPath+"#0"])
+	assert.Equal(t, "source_run_one", projectsByFile["workbox:"+histPath+"#1"])
+
+	// Subsequent catch-up updates via ApplyRemoteOriginMetadata must also match
+	// by FilePath while keeping the collector's existing session IDs intact.
+	updatedRunZero := origin.byFilePath[histPath+"#0"]
+	updatedRunZero.Project = "source_run_zero_v2"
+	n, err := collectorDB.ApplyRemoteOriginMetadata(t.Context(), "workbox", db.RemoteOriginMetadataApply{
+		Sessions: []db.RemoteOriginSessionIdentity{updatedRunZero},
+	})
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, n, 1)
+
+	gotSess, err := collectorDB.GetSessionFull(t.Context(), collectorIDsByFile["workbox:"+histPath+"#0"])
+	require.NoError(t, err)
+	require.NotNil(t, gotSess)
+	assert.Equal(t, "source_run_zero_v2", gotSess.Project)
 }

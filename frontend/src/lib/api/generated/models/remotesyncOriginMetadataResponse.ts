@@ -12,9 +12,11 @@ export interface RemotesyncOriginMetadataResponse {
   observation_revision?: number;
   path_identities?: DbRemoteOriginPathIdentity[];
   repository_touches?: DbRemoteOriginRepositoryTouch[];
+  session_change_revision?: number;
   session_deletes?: string[];
   sessions?: DbRemoteOriginSessionIdentity[];
   snapshot_revision?: number;
   touch_change_revision?: number;
   touch_id?: number;
+  usage_only?: boolean;
 }

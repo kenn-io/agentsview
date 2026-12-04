@@ -30188,6 +30188,7 @@ func (d DBRemoteOriginRepositoryTouch) Validate() error {
 type DBRemoteOriginSessionIdentity struct {
 	CheckoutState        *string `json:"checkout_state,omitempty"`
 	Cwd                  *string `json:"cwd,omitempty"`
+	FilePath             *string `json:"file_path,omitempty"`
 	GitBranch            *string `json:"git_branch,omitempty"`
 	GitRemote            *string `json:"git_remote,omitempty"`
 	GitRemoteName        *string `json:"git_remote_name,omitempty"`
@@ -32322,26 +32323,29 @@ func (r RemotesyncManifestEntry) Validate() error {
 }
 
 type RemotesyncOriginMetadataRequest struct {
-	AfterObservationRevision *int64   `json:"after_observation_revision,omitempty"`
-	AfterSnapshotRevision    *int64   `json:"after_snapshot_revision,omitempty"`
-	AfterTouchChangeRevision *int64   `json:"after_touch_change_revision,omitempty"`
-	AfterTouchID             *int64   `json:"after_touch_id,omitempty"`
-	DatabaseID               *string  `json:"database_id,omitempty"`
-	Paths                    []string `json:"paths,omitempty"`
+	AfterObservationRevision   *int64   `json:"after_observation_revision,omitempty"`
+	AfterSessionChangeRevision *int64   `json:"after_session_change_revision,omitempty"`
+	AfterSnapshotRevision      *int64   `json:"after_snapshot_revision,omitempty"`
+	AfterTouchChangeRevision   *int64   `json:"after_touch_change_revision,omitempty"`
+	AfterTouchID               *int64   `json:"after_touch_id,omitempty"`
+	DatabaseID                 *string  `json:"database_id,omitempty"`
+	Paths                      []string `json:"paths,omitempty"`
 }
 
 type RemotesyncOriginMetadataResponse struct {
-	DatabaseID          *string                         `json:"database_id,omitempty"`
-	Full                *bool                           `json:"full,omitempty"`
-	HasDB               *bool                           `json:"has_db,omitempty"`
-	ObservationRevision *int64                          `json:"observation_revision,omitempty"`
-	PathIdentities      []DBRemoteOriginPathIdentity    `json:"path_identities,omitempty"`
-	RepositoryTouches   []DBRemoteOriginRepositoryTouch `json:"repository_touches,omitempty"`
-	SessionDeletes      []string                        `json:"session_deletes,omitempty"`
-	Sessions            []DBRemoteOriginSessionIdentity `json:"sessions,omitempty"`
-	SnapshotRevision    *int64                          `json:"snapshot_revision,omitempty"`
-	TouchChangeRevision *int64                          `json:"touch_change_revision,omitempty"`
-	TouchID             *int64                          `json:"touch_id,omitempty"`
+	DatabaseID            *string                         `json:"database_id,omitempty"`
+	Full                  *bool                           `json:"full,omitempty"`
+	HasDB                 *bool                           `json:"has_db,omitempty"`
+	ObservationRevision   *int64                          `json:"observation_revision,omitempty"`
+	PathIdentities        []DBRemoteOriginPathIdentity    `json:"path_identities,omitempty"`
+	RepositoryTouches     []DBRemoteOriginRepositoryTouch `json:"repository_touches,omitempty"`
+	SessionChangeRevision *int64                          `json:"session_change_revision,omitempty"`
+	SessionDeletes        []string                        `json:"session_deletes,omitempty"`
+	Sessions              []DBRemoteOriginSessionIdentity `json:"sessions,omitempty"`
+	SnapshotRevision      *int64                          `json:"snapshot_revision,omitempty"`
+	TouchChangeRevision   *int64                          `json:"touch_change_revision,omitempty"`
+	TouchID               *int64                          `json:"touch_id,omitempty"`
+	UsageOnly             *bool                           `json:"usage_only,omitempty"`
 }
 
 func (r RemotesyncOriginMetadataResponse) Validate() error {

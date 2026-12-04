@@ -2660,6 +2660,8 @@ components:
           type: string
         cwd:
           type: string
+        file_path:
+          type: string
         git_branch:
           type: string
         git_remote:
@@ -7211,6 +7213,9 @@ components:
         after_observation_revision:
           format: int64
           type: integer
+        after_session_change_revision:
+          format: int64
+          type: integer
         after_snapshot_revision:
           format: int64
           type: integer
@@ -7247,6 +7252,9 @@ components:
           items:
             $ref: "#/components/schemas/DbRemoteOriginRepositoryTouch"
           type: array
+        session_change_revision:
+          format: int64
+          type: integer
         session_deletes:
           items:
             type: string
@@ -7264,6 +7272,8 @@ components:
         touch_id:
           format: int64
           type: integer
+        usage_only:
+          type: boolean
       type: object
     RemotesyncTargetSet:
       additionalProperties: false

@@ -68,7 +68,18 @@ func (db *DB) ClearHostSources(ctx context.Context) error {
 				return err
 			}
 		}
-		return relabelCopiedProjects(ctx, tx)
+		if err := relabelCopiedProjects(ctx, tx); err != nil {
+			return err
+		}
+		for _, statement := range []string{
+			`DELETE FROM session_origin_metadata_changes`,
+			`DELETE FROM repository_touch_changes`,
+		} {
+			if _, err := tx.ExecContext(ctx, statement); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

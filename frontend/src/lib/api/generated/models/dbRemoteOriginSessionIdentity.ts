@@ -5,6 +5,7 @@
 export interface DbRemoteOriginSessionIdentity {
   checkout_state?: string;
   cwd?: string;
+  file_path?: string;
   git_branch?: string;
   git_remote?: string;
   git_remote_name?: string;

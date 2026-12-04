@@ -1176,6 +1176,26 @@ AFTER DELETE ON session_project_identity_snapshots BEGIN
         revision = excluded.revision, deleted = 1;
 END;
 
+CREATE TABLE IF NOT EXISTS session_origin_metadata_changes (
+    session_id  TEXT PRIMARY KEY,
+    revision    INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_session_origin_metadata_changes_revision
+    ON session_origin_metadata_changes(revision);
+
+CREATE TABLE IF NOT EXISTS repository_touch_changes (
+    session_id  TEXT PRIMARY KEY,
+    revision    INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_repository_touch_changes_revision
+    ON repository_touch_changes(revision);
+
+-- Triggers for session_origin_metadata_changes and repository_touch_changes
+-- live in originMetadataChangeSchemaSQL (internal/db/db.go), installed in
+-- migrateColumns after schemaColumnMigrations adds tool_calls.repository_touches.
+
 CREATE TRIGGER IF NOT EXISTS trg_sessions_create_project_identity_snapshot
 AFTER INSERT ON sessions BEGIN
     INSERT INTO session_project_identity_snapshots (

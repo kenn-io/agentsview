@@ -21,28 +21,31 @@ var ErrOriginMetadataTooManyPaths = errors.New("too many paths in origin metadat
 // OriginMetadataRequest asks a remote host for originating-machine project
 // identity, worktree attribution, and tool-call repository touch evidence.
 type OriginMetadataRequest struct {
-	DatabaseID               string   `json:"database_id,omitempty"`
-	AfterSnapshotRevision    int64    `json:"after_snapshot_revision,omitempty"`
-	AfterObservationRevision int64    `json:"after_observation_revision,omitempty"`
-	AfterTouchID             int64    `json:"after_touch_id,omitempty"`
-	AfterTouchChangeRevision int64    `json:"after_touch_change_revision,omitempty"`
-	Paths                    []string `json:"paths,omitempty"`
+	DatabaseID                 string   `json:"database_id,omitempty"`
+	AfterSnapshotRevision      int64    `json:"after_snapshot_revision,omitempty"`
+	AfterSessionChangeRevision int64    `json:"after_session_change_revision,omitempty"`
+	AfterObservationRevision   int64    `json:"after_observation_revision,omitempty"`
+	AfterTouchID               int64    `json:"after_touch_id,omitempty"`
+	AfterTouchChangeRevision   int64    `json:"after_touch_change_revision,omitempty"`
+	Paths                      []string `json:"paths,omitempty"`
 }
 
 // OriginMetadataResponse carries originating-machine project identity and
 // repository touch evidence back to a collector.
 type OriginMetadataResponse struct {
-	HasDB               bool                             `json:"has_db,omitempty"`
-	Full                bool                             `json:"full,omitempty"`
-	DatabaseID          string                           `json:"database_id,omitempty"`
-	SnapshotRevision    int64                            `json:"snapshot_revision,omitempty"`
-	ObservationRevision int64                            `json:"observation_revision,omitempty"`
-	TouchID             int64                            `json:"touch_id,omitempty"`
-	TouchChangeRevision int64                            `json:"touch_change_revision,omitempty"`
-	Sessions            []db.RemoteOriginSessionIdentity `json:"sessions,omitempty"`
-	SessionDeletes      []string                         `json:"session_deletes,omitempty"`
-	PathIdentities      []db.RemoteOriginPathIdentity    `json:"path_identities,omitempty"`
-	RepositoryTouches   []db.RemoteOriginRepositoryTouch `json:"repository_touches,omitempty"`
+	HasDB                 bool                             `json:"has_db,omitempty"`
+	Full                  bool                             `json:"full,omitempty"`
+	UsageOnly             bool                             `json:"usage_only,omitempty"`
+	DatabaseID            string                           `json:"database_id,omitempty"`
+	SnapshotRevision      int64                            `json:"snapshot_revision,omitempty"`
+	SessionChangeRevision int64                            `json:"session_change_revision,omitempty"`
+	ObservationRevision   int64                            `json:"observation_revision,omitempty"`
+	TouchID               int64                            `json:"touch_id,omitempty"`
+	TouchChangeRevision   int64                            `json:"touch_change_revision,omitempty"`
+	Sessions              []db.RemoteOriginSessionIdentity `json:"sessions,omitempty"`
+	SessionDeletes        []string                         `json:"session_deletes,omitempty"`
+	PathIdentities        []db.RemoteOriginPathIdentity    `json:"path_identities,omitempty"`
+	RepositoryTouches     []db.RemoteOriginRepositoryTouch `json:"repository_touches,omitempty"`
 }
 
 // ServeOriginMetadata serves originating-machine identity metadata for cfg.
@@ -84,18 +87,21 @@ func ServeOriginMetadata(
 		resp.HasDB = true
 		extraMachines := []string{cfg.InstallationID}
 		snap, err := readDB.LoadLocalOriginMetadata(ctx, extraMachines, db.LocalOriginMetadataCursor{
-			DatabaseID:               req.DatabaseID,
-			AfterSnapshotRevision:    req.AfterSnapshotRevision,
-			AfterObservationRevision: req.AfterObservationRevision,
-			AfterTouchID:             req.AfterTouchID,
-			AfterTouchChangeRevision: req.AfterTouchChangeRevision,
+			DatabaseID:                 req.DatabaseID,
+			AfterSnapshotRevision:      req.AfterSnapshotRevision,
+			AfterSessionChangeRevision: req.AfterSessionChangeRevision,
+			AfterObservationRevision:   req.AfterObservationRevision,
+			AfterTouchID:               req.AfterTouchID,
+			AfterTouchChangeRevision:   req.AfterTouchChangeRevision,
 		})
 		if err != nil {
 			return OriginMetadataResponse{}, err
 		}
 		resp.Full = snap.Full
+		resp.UsageOnly = snap.UsageOnly
 		resp.DatabaseID = snap.DatabaseID
 		resp.SnapshotRevision = snap.SnapshotRevision
+		resp.SessionChangeRevision = snap.SessionChangeRevision
 		resp.ObservationRevision = snap.ObservationRevision
 		resp.TouchID = snap.TouchID
 		resp.TouchChangeRevision = snap.TouchChangeRevision
@@ -153,12 +159,6 @@ func ServeOriginMetadata(
 				continue
 			}
 			seen[p] = struct{}{}
-			if idx, exists := byPath[p]; exists {
-				existing := resp.PathIdentities[idx]
-				if existing.IsGitRepo || existing.GitRemote != "" {
-					continue
-				}
-			}
 			resolved, ok := syncpkg.ResolveLocalPathIdentity(p, cfg.ScanProtectedPaths, worktreeMappings)
 			if !ok {
 				continue

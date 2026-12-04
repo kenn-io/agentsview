@@ -69,14 +69,10 @@ func (o repositoryTouchObserver) observeCall(session db.Session, ordinal int, ca
 	if o.e.originMetadata != nil {
 		rawID := o.e.rawSessionID(session.ID)
 		if refs, ok := o.e.originMetadata.ToolCallTouches(rawID, ordinal, call.CallIndex, call.ToolUseID); ok && len(refs) > 0 {
-			sanitized := db.SanitizeRemoteRepositoryTouches(refs)
 			if o.e.db.ArchiveContent().UsageOnly() {
 				o.prepareUsageTouch(call, session.ID)
 			}
-			call.RepositoryTouches = sanitized
-			if len(saved) > 0 {
-				call.RepositoryTouches = db.MergeRepositoryTouchEvidence(saved, call.RepositoryTouches)
-			}
+			call.RepositoryTouches = db.MergeRemoteRepositoryTouchEvidence(saved, refs)
 			return
 		}
 	}
@@ -99,7 +95,9 @@ func (o repositoryTouchObserver) observeCall(session db.Session, ordinal int, ca
 		observed = append(observed, ref)
 	}
 	call.RepositoryTouches = observed
-	if len(saved) > 0 {
+	if o.e.originMetadata != nil {
+		call.RepositoryTouches = db.MergeRemoteRepositoryTouchEvidence(saved, observed)
+	} else if len(saved) > 0 {
 		call.RepositoryTouches = db.MergeRepositoryTouchEvidence(saved, call.RepositoryTouches)
 	}
 }
@@ -120,11 +118,7 @@ func (o repositoryTouchObserver) originReference(session db.Session, path string
 		project = mapped
 	}
 	obs := observationFromOriginPath(session, project, session.Machine, pathID.RootPath, pathID)
-	ref, ok := repositoryTouchReferenceWithRoot(obs, o.scope)
-	if ok && ref.Identity != nil {
-		ref.Identity = export.ProjectCatalogIdentity(ref.Identity)
-	}
-	return ref, ok
+	return repositoryTouchReferenceWithRoot(obs, o.scope)
 }
 
 func (o repositoryTouchObserver) prepareUsageTouch(call *db.ToolCall, sessionID string) {
