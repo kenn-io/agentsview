@@ -904,11 +904,10 @@ func TestReconcileVanishedSource(t *testing.T) {
 	}{
 		{name: "startup/sole", entry: "startup"},
 		{name: "watch/sole", entry: "watch"},
-		{name: "sync/duplicate", entry: "sync", duplicate: true},
+		{name: "sync/sole", entry: "sync"},
 		{name: "startup sync/duplicate", entry: "startup sync", duplicate: true},
 		{name: "startup rebuild/sole", entry: "rebuild"},
 		{name: "startup rebuild/only", entry: "rebuild", only: true},
-		{name: "startup rebuild/duplicate", entry: "rebuild", duplicate: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

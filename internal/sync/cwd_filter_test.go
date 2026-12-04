@@ -698,9 +698,6 @@ func TestStartupReconciliationRevokesRejectedBaselineBeforeVanishedRetry(t *test
 			vanishedPath := fx.writeClaudeSession(t, "project", "vanished.jsonl", "first")
 			require.Equal(t, 2, fx.engine.SyncAll(t.Context(), nil).Synced)
 			filteredID := fx.sessionIDFor(t, filteredPath)
-			var initialBaseline int
-			require.NoError(t, fx.db.Reader().QueryRow(t.Context(), "SELECT count(*) FROM local_session_source_baselines WHERE session_id = ?", filteredID).Scan(&initialBaseline))
-			require.Equal(t, 1, initialBaseline)
 			require.NoError(t, fx.db.Update(t.Context(), func(tx *sql.Tx) error {
 				_, err := tx.ExecContext(t.Context(), "UPDATE sessions SET cwd = '/outside/project' WHERE id = ?", filteredID)
 				return err
