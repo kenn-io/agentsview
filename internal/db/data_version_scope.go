@@ -93,12 +93,16 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	201: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	202: {parser.AgentClaude, parser.AgentCodex},
 	203: {parser.AgentAntigravity, parser.AgentAntigravityCLI},
+	204: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
 // matching a SQL condition over stored rows. A regression test must prove that
 // sessions outside the condition cannot change.
 var dataVersionSessionScopes = map[int]string{}
+
+// dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
+var dataVersionUsageOnlyScopes = map[int]bool{codexUsageClassificationDataVersion: true}
 
 // firstScopedDataVersion is the oldest version that may be declared. Released
 // binaries treated every earlier version as a full rebuild, and their retry
@@ -244,6 +248,10 @@ func (db *DB) CompleteScopedUpgrade(ctx context.Context) error {
 }
 
 func advanceDataVersion(ctx context.Context, tx *sql.Tx, target int) error {
+	return advanceDataVersionForArchive(ctx, tx, target, false)
+}
+
+func advanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, usageOnly bool) error {
 	current, _, err := readUserVersion(ctx, tx)
 	if err != nil {
 		return fmt.Errorf("reading data version: %w", err)
@@ -253,6 +261,9 @@ func advanceDataVersion(ctx context.Context, tx *sql.Tx, target int) error {
 	if len(providers) > 0 {
 		var allAgents, cacheAgents []parser.AgentType
 		for version := current + 1; version <= target; version++ {
+			if dataVersionUsageOnlyScopes[version] && !usageOnly {
+				continue
+			}
 			_, hasCondition := dataVersionSessionScopes[version]
 			conditioned = conditioned || hasCondition
 			for _, provider := range dataVersionScopes[version] {
@@ -263,24 +274,26 @@ func advanceDataVersion(ctx context.Context, tx *sql.Tx, target int) error {
 				}
 			}
 		}
-		if err := invalidateAgentParseCaches(ctx, tx, "source_failures", "cache_key", allAgents); err != nil {
-			return err
-		}
-		if len(cacheAgents) > 0 {
-			if err := invalidateAgentParseCaches(ctx, tx, "skipped_files", "file_path", cacheAgents); err != nil {
+		if len(allAgents) > 0 {
+			if err := invalidateAgentParseCaches(ctx, tx, "source_failures", "cache_key", allAgents); err != nil {
 				return err
 			}
-		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO stats(key, value) VALUES (?, ?)
-			 ON CONFLICT(key) DO UPDATE SET value = max(value, excluded.value)`,
-			scopedUpgradePendingKey, target,
-		); err != nil {
-			return fmt.Errorf("recording pending scoped upgrade: %w", err)
+			if len(cacheAgents) > 0 {
+				if err := invalidateAgentParseCaches(ctx, tx, "skipped_files", "file_path", cacheAgents); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO stats(key, value) VALUES (?, ?)
+				 ON CONFLICT(key) DO UPDATE SET value = max(value, excluded.value)`,
+				scopedUpgradePendingKey, target,
+			); err != nil {
+				return fmt.Errorf("recording pending scoped upgrade: %w", err)
+			}
 		}
 	}
 	if providers != nil {
-		if err := promoteUnaffectedSessions(ctx, tx, current, target); err != nil {
+		if err := promoteUnaffectedSessions(ctx, tx, current, target, usageOnly); err != nil {
 			return err
 		}
 		if conditioned {
@@ -325,7 +338,7 @@ func invalidateStaleSkippedFiles(ctx context.Context, tx *sql.Tx, target int) er
 // promoteUnaffectedSessions stamps complete unaffected session rows with the
 // target version. Rows below the archive version are retry markers and stay
 // stale.
-func promoteUnaffectedSessions(ctx context.Context, tx *sql.Tx, current, target int) error {
+func promoteUnaffectedSessions(ctx context.Context, tx *sql.Tx, current, target int, usageOnly bool) error {
 	args := []any{target, current, target}
 	var affected []string
 	for version := current + 1; version <= target; version++ {
@@ -337,6 +350,9 @@ func promoteUnaffectedSessions(ctx context.Context, tx *sql.Tx, current, target 
 			args = append(args, string(agent))
 		}
 		clause := "agent IN (" + strings.TrimSuffix(strings.Repeat("?,", len(agents)), ",") + ")"
+		if dataVersionUsageOnlyScopes[version] && !usageOnly {
+			clause += " AND 0"
+		}
 		if condition, ok := dataVersionSessionScopes[version]; ok {
 			clause += " AND COALESCE((" + condition + "), 0)"
 		}
