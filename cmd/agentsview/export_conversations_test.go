@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
@@ -141,6 +142,50 @@ func TestExportConversationsFirstExportBuildsProjection(t *testing.T) {
 			assertFirstConversationExportBuildsProjection(t, filepath.Join(dataDir, "sessions.db"))
 		})
 	}
+	t.Run("pending visible backfill", func(t *testing.T) {
+		path := filepath.Join(testDataDir(t), "sessions.db")
+		database := dbtest.OpenTestDBAt(t, path)
+		insertExportSessionsTestSession(t, database, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "sample-agent"})
+		require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "assistant", SourceUUID: "reply", Content: "Saved reply", DialogueText: new("Saved reply")}}))
+		page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+		require.NoError(t, err)
+		require.Len(t, page.Changes, 1)
+		require.NoError(t, database.Close())
+		raw, err := sql.Open("sqlite3", path)
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, raw.Close()) })
+		_, err = raw.ExecContext(t.Context(), `DROP TRIGGER conversation_visible_revise;
+ALTER TABLE conversation_messages DROP COLUMN visible_digest;
+ALTER TABLE conversation_messages DROP COLUMN visible_text_bytes;
+ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
+		require.NoError(t, err)
+		require.NoError(t, raw.Close())
+		daemon, err := db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+		require.NoError(t, err)
+		require.True(t, daemon.DeferredMaintenancePending())
+		require.NoError(t, daemon.Close())
+		change := page.Changes[0]
+		stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "message", "chat", change.MessageID, "--database-id", page.DatabaseID, "--revision", change.Revision, "--text-mode", "visible")
+		require.ErrorIs(t, err, db.ErrConversationRevisionChanged)
+		assert.Empty(t, stdout)
+		stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--text-mode", "visible")
+		require.NoError(t, err)
+		var visible db.ConversationExportResult
+		require.NoError(t, json.Unmarshal([]byte(stdout), &visible))
+		var revision string
+		for _, item := range visible.Changes {
+			if item.MessageID == change.MessageID {
+				revision = item.Revision
+			}
+		}
+		require.NotEmpty(t, revision)
+		stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "message", "chat", change.MessageID, "--database-id", visible.DatabaseID, "--revision", revision, "--text-mode", "visible")
+		require.NoError(t, err)
+		var body db.ConversationMessage
+		require.NoError(t, json.Unmarshal([]byte(stdout), &body))
+		require.NotNil(t, body.Text)
+		assert.Equal(t, "Saved reply", *body.Text)
+	})
 }
 
 func assertFirstConversationExportBuildsProjection(t *testing.T, path string) {

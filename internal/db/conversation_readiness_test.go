@@ -44,8 +44,6 @@ func TestVisibleExportChecksPendingBackfillOnce(t *testing.T) {
 	ctx := t.Context()
 	_, err := d.EnsureConversationExportInitialized(ctx)
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO archive_metadata(key, value) VALUES (?, '1')`, conversationVisibleBackfillPendingKey)
-	require.NoError(t, err)
 
 	recorder := &readinessConnector{dsn: makeDSN(d.Path(), true)}
 	reader := sql.OpenDB(recorder)

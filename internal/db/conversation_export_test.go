@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1258,17 +1257,8 @@ func TestEnsureConversationExportInitializedWithClosedWriter(t *testing.T) {
 			if tc.lockWriter {
 				d.mu.Lock()
 				defer d.mu.Unlock()
-				done := make(chan error, 1)
-				go func() {
-					_, err := d.EnsureConversationExportInitialized(t.Context())
-					done <- err
-				}()
-				select {
-				case err := <-done:
-					require.NoError(t, err)
-				case <-time.After(5 * time.Second):
-					require.FailNow(t, "initialized export waited for the writer")
-				}
+				_, err := d.EnsureConversationExportInitialized(t.Context())
+				require.NoError(t, err)
 				return
 			}
 			require.NoError(t, d.CloseWriter())
