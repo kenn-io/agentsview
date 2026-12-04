@@ -1118,10 +1118,11 @@ type IncrementalRequest struct {
 	// means cold-start reconstruction. A seed the provider cannot decode
 	// must be treated as IncrementalNeedsFullParse.
 	Seed []byte
-	// PrefixReserved says the caller reserved memory for rescanning the
-	// committed prefix. Without it, a provider whose in-memory cursor missed
-	// returns ErrIncrementalPrefixNotReserved before reading the prefix.
-	PrefixReserved bool
+	// ForbidPrefixRescan makes a provider whose in-memory cursor missed
+	// return ErrIncrementalPrefixNotReserved before reading the committed
+	// prefix. The zero value permits the rescan; the sync engine sets it
+	// until it has reserved memory for one.
+	ForbidPrefixRescan bool
 	// LastEntryUUID is the UUID of the last entry stored for this
 	// session, used by DAG-aware parsers (Claude) to detect when an
 	// appended tail forks away from the stored tip and must trigger a

@@ -221,7 +221,7 @@ func (e *Engine) tryProviderIncrementalAppend(
 				StartOrdinal:              inc.NextOrdinal,
 				Machine:                   inc.Machine,
 				Seed:                      seed,
-				PrefixReserved:            prefixReserved,
+				ForbidPrefixRescan:        !prefixReserved,
 				LastEntryUUID:             inc.LastEntryUUID,
 				StoredAgentLabel:          inc.AgentLabel,
 				StoredEntrypoint:          inc.Entrypoint,
