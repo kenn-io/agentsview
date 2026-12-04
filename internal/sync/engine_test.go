@@ -1908,13 +1908,24 @@ func TestStartupVanishedSourceRetryCompletion(t *testing.T) {
 }
 
 func TestStartupVanishedSourceRetriesAfterDiscoveryFailure(t *testing.T) {
+	for _, transient := range []bool{false, true} {
+		t.Run(fmt.Sprintf("transient=%t", transient), func(t *testing.T) {
+			testStartupVanishedSourceRetriesAfterDiscoveryFailure(t, transient)
+		})
+	}
+}
+
+func testStartupVanishedSourceRetriesAfterDiscoveryFailure(t *testing.T, transient bool) {
 	t.Parallel()
-	database, root, sources, _, provider, _ := missingParentReconciliationFixture(t, parser.AgentCodex)
+	database, root, sources, deferredPath, provider, _ := missingParentReconciliationFixture(t, parser.AgentCodex)
 	provider.vanishPath = sources[7].Key
+	if transient {
+		provider.recoverDeferredPath = deferredPath
+	}
 	failedRoot := t.TempDir()
 	failing := &failingDBBackedProvider{
 		Def: parser.AgentDef{Type: parser.AgentWarp, FileBased: false},
-		err: errors.New("discovery unavailable"), alwaysFail: true,
+		err: errors.New("discovery unavailable"), failOnCall: 1, alwaysFail: !transient,
 	}
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}, parser.AgentWarp: {failedRoot}},
@@ -1923,9 +1934,14 @@ func TestStartupVanishedSourceRetriesAfterDiscoveryFailure(t *testing.T) {
 	})
 	t.Cleanup(engine.Close)
 	err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root, failedRoot}, false)
-	var retry interface{ ReconciliationRetryRoots() []string }
-	require.ErrorAs(t, err, &retry)
-	assert.Contains(t, retry.ReconciliationRetryRoots(), failedRoot)
+	if transient {
+		require.NoError(t, err)
+		assert.True(t, engine.LastReconciliationResult().Complete)
+	} else {
+		var retry interface{ ReconciliationRetryRoots() []string }
+		require.ErrorAs(t, err, &retry)
+		assert.Contains(t, retry.ReconciliationRetryRoots(), failedRoot)
+	}
 	require.True(t, provider.vanished.Load())
 	assert.Equal(t, int32(2), provider.streamCalls.Load())
 	laterID := strings.TrimSuffix(filepath.Base(sources[len(sources)-1].DisplayPath), ".jsonl")
@@ -3262,6 +3278,54 @@ func TestCanonicalReconciliationSourceIdentityWindowsCollisions(t *testing.T) {
 type cancelOnLaterPageSpool struct {
 	reconciliationSpoolStore
 	cancel context.CancelFunc
+}
+
+type removeCursorOnPageSpool struct {
+	reconciliationSpoolStore
+	path    string
+	removed *atomic.Bool
+}
+
+func (spool *removeCursorOnPageSpool) Page(ctx context.Context, cursor reconciliationCursor, limit int) ([]reconciliationCandidate, error) {
+	page, err := spool.reconciliationSpoolStore.Page(ctx, cursor, limit)
+	if err == nil && len(page) > 0 && spool.removed.CompareAndSwap(false, true) {
+		err = os.Remove(spool.path)
+	}
+	return page, err
+}
+
+func TestStartupReconcilesCursorDeletedAfterDiscovery(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	const sessionID = "cccccccc-dddd-4eee-8fff-000000000000"
+	path := filepath.Join(root, "project-a", "agent-transcripts", sessionID+".jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(`{"role":"user","message":{"content":"hello"}}`+"\n"), 0o644))
+	factory, ok := parser.ProviderFactoryByType(parser.AgentCursor)
+	require.True(t, ok)
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCursor: {root}}, Machine: "local",
+		ProviderFactories: []parser.ProviderFactory{factory},
+	})
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(t.Context(), nil)
+	require.True(t, stats.ProcessingComplete())
+	var removed atomic.Bool
+	baseFactory := engine.reconciliationSpoolFactory
+	engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
+		spool, err := baseFactory(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		return &removeCursorOnPageSpool{reconciliationSpoolStore: spool, path: filepath.Join(root, "project-a", "agent-transcripts", sessionID+".jsonl"), removed: &removed}, nil
+	}
+	require.NoError(t, engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false))
+	require.True(t, removed.Load())
+	session, err := database.GetSessionFull(t.Context(), "cursor:"+sessionID)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assertSourceMissingState(t, session)
 }
 
 func (spool *cancelOnLaterPageSpool) Page(
