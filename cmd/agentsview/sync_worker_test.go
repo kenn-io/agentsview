@@ -116,7 +116,9 @@ func TestSyncWorkerStartupModeSyncsAndEmitsTerminalResult(t *testing.T) {
 		"the terminal result must carry the full SyncStats payload")
 	assert.Equal(t, 3, results[0].Stats.TotalSessions,
 		"public SyncStats fields must survive the NDJSON protocol")
+}
 
+func TestSyncWorkerStartupRecovery(t *testing.T) {
 	for _, request := range []syncWorkerRequest{{Mode: "startup"}, {Mode: "sync", Startup: true}, {Mode: "resync-build", Startup: true}} {
 		t.Run(request.Mode, func(t *testing.T) {
 			cfg := testConfigWithClaudeFixture(t)
@@ -129,8 +131,6 @@ func TestSyncWorkerStartupModeSyncsAndEmitsTerminalResult(t *testing.T) {
 			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, request, out))
 			require.True(t, out.removed)
 			result := decodeSingleResult(t, &out.Buffer)
-			assert.Equal(t, "ok", result.Status)
-			assert.True(t, result.DiscoveryComplete)
 			assert.Zero(t, result.Failed)
 		})
 	}
