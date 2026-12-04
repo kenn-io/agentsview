@@ -365,13 +365,37 @@ func TestRemoteSyncOriginMetadataRetryLegacyAndRebuild(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "https://example.com/acme/gadgets.git", legacySnaps["devbox~sess-r1"].GitRemote)
 
-	// RebuildContributor (full atomic resync) preserves identity and cursor in newDB.
+	// A full rebuild over an archive whose sessions never received origin
+	// identity, as on the first sync after an upgrade. Copying historical
+	// metadata restores the old unresolved snapshot, so the next sync must
+	// receive every identity again and apply it.
+	staleDataDir := filepath.Join(root, "stale-collector-data")
+	require.NoError(t, os.MkdirAll(staleDataDir, 0o755))
+	staleDB := dbtest.OpenTestDBAt(t, filepath.Join(staleDataDir, "sessions.db"))
+	failing := &flakyOriginSource{}
+	failing.HTTPSource = remotesync.HTTPSource{URL: ts.URL, Token: "remote-token"}
+	failing.failOrigin.Store(true)
+	pStale, err := (remotesync.RemoteSync{
+		Host:    "devbox",
+		Source:  failing,
+		DB:      staleDB,
+		DataDir: staleDataDir,
+	}).Prepare(ctx)
+	require.NoError(t, err)
+	_, err = pStale.ImportActive(ctx)
+	require.NoError(t, err)
+	require.NoError(t, pStale.Close())
+	sStale, err := staleDB.GetSession(ctx, "devbox~sess-r1")
+	require.NoError(t, err)
+	require.Equal(t, "gadgets_wt", sStale.Project)
+
+	source := remotesync.HTTPSource{URL: ts.URL, Token: "remote-token"}
 	rebuiltDB := dbtest.OpenTestDBAt(t, filepath.Join(root, "rebuilt.db"))
 	pRebuild, err := (remotesync.RemoteSync{
 		Host:    "devbox",
-		Source:  remotesync.HTTPSource{URL: ts.URL, Token: "remote-token"},
-		DB:      collectorDB,
-		DataDir: collectorDataDir,
+		Source:  source,
+		DB:      staleDB,
+		DataDir: staleDataDir,
 		Full:    true,
 	}).Prepare(ctx)
 	require.NoError(t, err)
@@ -383,11 +407,25 @@ func TestRemoteSyncOriginMetadataRetryLegacyAndRebuild(t *testing.T) {
 	require.NoError(t, contrib.AfterSync(rebuildEngine, rebuiltDB))
 	rebuildEngine.Close()
 	require.NoError(t, pRebuild.Close())
+	require.NoError(t, rebuiltDB.CopySessionMetadataFrom(ctx, staleDB.Path()))
+	_, err = rebuiltDB.RestoreSessionProjectsFromIdentitySnapshots(ctx)
+	require.NoError(t, err)
+
+	pNext, err := (remotesync.RemoteSync{
+		Host:    "devbox",
+		Source:  source,
+		DB:      rebuiltDB,
+		DataDir: staleDataDir,
+	}).Prepare(ctx)
+	require.NoError(t, err)
+	_, err = pNext.ImportActive(ctx)
+	require.NoError(t, err)
+	require.NoError(t, pNext.Close())
 
 	sRebuilt, err := rebuiltDB.GetSession(ctx, "devbox~sess-r1")
 	require.NoError(t, err)
 	assert.Equal(t, "gadgets", sRebuilt.Project)
-	rebuiltCursor, err := rebuiltDB.LoadRemoteOriginMetadataCursor(ctx, "devbox")
+	rebuiltSnaps, err := rebuiltDB.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"devbox~sess-r1"})
 	require.NoError(t, err)
-	assert.Equal(t, cursor2, rebuiltCursor)
+	assert.Equal(t, "https://example.com/acme/gadgets.git", rebuiltSnaps["devbox~sess-r1"].GitRemote)
 }

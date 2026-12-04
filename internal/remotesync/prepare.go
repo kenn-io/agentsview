@@ -749,8 +749,11 @@ func (p *PreparedRemote) RebuildContributor(
 		if err := persistSkipCache(engine, database); err != nil {
 			return err
 		}
-		advanceCursor := p.mirrorImport == nil || !p.mirrorImport.deferredFileScopedRefresh
-		if err := p.applyOriginMetadata(ctx, database, advanceCursor); err != nil {
+		// A rebuild never records origin identities as received. Copying
+		// historical metadata runs after this and can restore an older
+		// unresolved snapshot over an identity applied here, so the next
+		// sync asks for every identity again and applies it in place.
+		if err := p.applyOriginMetadata(ctx, database, false); err != nil {
 			log.Printf("remote sync (%s): apply origin metadata during rebuild: %v", p.sync.Host, err)
 		}
 		if p.mirrorImport == nil {
