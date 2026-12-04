@@ -181,7 +181,7 @@ func TestCodexStagingDropsOrphanResultEvents(t *testing.T) {
 	assert.Zero(t, rowCount, "an orphan event must not be staged either")
 }
 
-func TestStagedCodexParseOutcomeUsesParsedHash(t *testing.T) {
+func TestStagedCodexSyncResumesAppendAfterFingerprint(t *testing.T) {
 	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b04"
 	root := t.TempDir()
@@ -198,43 +198,51 @@ func TestStagedCodexParseOutcomeUsesParsedHash(t *testing.T) {
 		testjsonl.CodexMsgJSON("assistant", "hello", "2024-01-01T10:00:02Z"),
 	)
 	require.NoError(t, os.WriteFile(path, []byte(initial), 0o644))
-	cfg := parser.ProviderConfig{Roots: []string{root}, Machine: "local"}
-	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
-	require.True(t, ok)
-	source, found, err := provider.FindSource(
-		t.Context(), parser.FindSourceRequest{
-			FullSessionID: "codex:" + uuid,
-		},
+	beforeParse := testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "another request", "2024-01-01T10:00:03Z"))
+	stagingDir := t.TempDir()
+	cfg := EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},
+		Machine:   "local", StagedCodexParseMinBytes: 1,
+		CodexStagingDir: stagingDir,
+	}
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, cfg)
+	t.Cleanup(engine.Close)
+	probe := &appendAtCodexCallContext{
+		Context: t.Context(), functionSuffix: ".openCodexRollout",
+		append: func() error { return appendCodexTestLines(path, beforeParse) },
+	}
+	require.Equal(t, 1, engine.SyncAllForceParse(probe, nil).Synced)
+	require.True(t, probe.fired, "append after fingerprint and before snapshot open")
+	snapshotSize := int64(len(initial) + len(beforeParse))
+	checkpoint, found, err := database.GetParserCheckpoint(
+		t.Context(), "codex:"+uuid,
 	)
 	require.NoError(t, err)
 	require.True(t, found)
-	fingerprint, err := provider.Fingerprint(t.Context(), source)
-	require.NoError(t, err)
-	beforeParse := testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "another request", "2024-01-01T10:00:03Z"))
-	require.NoError(t, appendCodexTestLines(path, beforeParse))
-	// The shared poll fires during the staged parser loop after the snapshot
-	// opens; the size assertions below detect an append outside that snapshot.
-	probe := &appendDuringCodexReadContext{Context: t.Context(), append: func() error {
-		return appendCodexTestLines(path, testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "later", "2024-01-01T10:00:03Z")))
-	}}
-	snapshotSize := int64(len(initial) + len(beforeParse))
-	staged, err := newCodexStagingSink(t.Context(), t.TempDir(), map[string]bool{})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = staged.Close() })
-	outcome, err := stagedCodexParseOutcome(
-		probe, provider, cfg.Machine, source, staged,
-	)
-	require.NoError(t, err)
-	require.Len(t, outcome.Results, 1)
-	parsedHash, err := ComputeFileHashPrefix(path, snapshotSize)
-	require.NoError(t, err)
-	assert.Equal(t, parsedHash, outcome.Results[0].Result.Session.File.Hash)
-	assert.NotEqual(t, fingerprint.Hash, outcome.Results[0].Result.Session.File.Hash)
-	assert.Less(t, fingerprint.Size, outcome.Results[0].Result.Session.File.Size)
-	require.Equal(t, snapshotSize, outcome.Results[0].Result.Session.File.Size)
+	require.Equal(t, snapshotSize, checkpoint.Offset)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	require.Greater(t, info.Size(), snapshotSize)
+	require.Equal(t, snapshotSize, info.Size())
+	stored, err := database.GetSessionFull(t.Context(), "codex:"+uuid)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	parsedHash, err := ComputeFileHashPrefix(path, snapshotSize)
+	require.NoError(t, err)
+	require.NotNil(t, stored.FileHash)
+	require.Equal(t, parsedHash, *stored.FileHash)
+
+	tail := testjsonl.JoinJSONL(testjsonl.CodexMsgJSON(
+		"assistant", "later", "2024-01-01T10:00:04Z",
+	))
+	require.NoError(t, appendCodexTestLines(path, tail))
+	commits := 0
+	engine.incrementalCommittedHook = func(string) { commits++ }
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, 1, commits, "the next pass should resume from the staged checkpoint")
+	parityCfg := cfg
+	parityCfg.StagedCodexParseMinBytes = 0
+	requireCodexFreshImportParity(t, database, parityCfg, "codex:"+uuid)
 }
 
 func TestSyncSingleSessionStagedPublishesRealContent(t *testing.T) {

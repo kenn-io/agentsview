@@ -7,6 +7,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -80,9 +82,12 @@ func (p *appendAfterFingerprintProvider) Parse(ctx context.Context, req parser.P
 	if p.factory.duringParse == nil {
 		return p.Provider.Parse(ctx, req)
 	}
-	// The context poll appends after the bounded snapshot opens. The checkpoint
-	// and file-size assertions below catch a poll that moves before that point.
-	probe := &appendDuringCodexReadContext{Context: ctx, append: p.factory.duringParse}
+	// The context gate appends when parsing enters the bounded snapshot reader.
+	// The checkpoint and file-size assertions below catch a moved gate.
+	probe := &appendAtCodexCallContext{
+		Context: ctx, append: p.factory.duringParse,
+		functionSuffix: ".parseCodexSessionSnapshotStreaming",
+	}
 	p.factory.duringParse = nil
 	return p.Provider.Parse(probe, req)
 }
@@ -115,22 +120,36 @@ func (p *appendAfterFingerprintProvider) Fingerprint(ctx context.Context, source
 	return fingerprint, err
 }
 
-type appendDuringCodexReadContext struct {
+type appendAtCodexCallContext struct {
 	context.Context
-	append func() error
-	checks int
+	append         func() error
+	functionSuffix string
+	fired          bool
 }
 
-const codexAppendDuringReadPoll = 7
-
-func (c *appendDuringCodexReadContext) Err() error {
-	c.checks++
-	if c.checks == codexAppendDuringReadPoll {
+func (c *appendAtCodexCallContext) Err() error {
+	if !c.fired && codexFunctionOnStack(c.functionSuffix) {
+		c.fired = true
 		if err := c.append(); err != nil {
 			return err
 		}
 	}
 	return c.Context.Err()
+}
+
+func codexFunctionOnStack(functionSuffix string) bool {
+	var pcs [64]uintptr
+	n := runtime.Callers(2, pcs[:])
+	frames := runtime.CallersFrames(pcs[:n])
+	for {
+		frame, more := frames.Next()
+		if strings.HasSuffix(frame.Function, functionSuffix) {
+			return true
+		}
+		if !more {
+			return false
+		}
+	}
 }
 
 func TestCodexSyncResumesAppendDuringFullRead(t *testing.T) {
