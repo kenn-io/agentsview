@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/stacktest"
@@ -238,6 +239,93 @@ func TestUsageCoverageTick(t *testing.T) {
 			assert.Zero(t, installs.Load())
 		})
 	}
+}
+
+func TestUsageCoverageDeadline(t *testing.T) {
+	assert.LessOrEqual(t, usageCoverageDefaultInterval+usageCoverageTimeout, time.Minute)
+}
+
+func TestUsageCoverageTickDoesNotBlockNotifications(t *testing.T) {
+	oldInterval := usageCoverageInterval
+	usageCoverageInterval = time.Second
+	t.Cleanup(func() { usageCoverageInterval = oldInterval })
+	database := testDB(t)
+	seedLiveWriteSession(t, database, "first", "project", "2026-08-10T09:00:00Z", 0, 10)
+	seedLiveWriteSession(t, database, "second", "project", "2026-08-10T09:00:00Z", 0, 10)
+	cache := warmJournaledUsage(t, database, UsageFilter{Timezone: "UTC"})
+	entered, release, extracted := make(chan struct{}), make(chan struct{}), make(chan struct{}, 1)
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+	var held atomic.Bool
+	cache.rollup.observer.beforeEnsure = func() {
+		if !held.Swap(true) {
+			close(entered)
+			<-release
+		}
+	}
+	cache.fill.observer.afterExtract = func(versions []usageSourceVersion) {
+		for _, version := range versions {
+			if version.SessionID == "second" {
+				select {
+				case extracted <- struct{}{}:
+				default:
+				}
+			}
+		}
+	}
+	_, err := cache.db.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE session_id = 'first'`)
+	require.NoError(t, err)
+	waitUsageNotification(t, entered)
+	appendLiveWriteMessage(t, database, "second", "2026-08-10T10:00:00Z", 1, 7)
+	select {
+	case <-extracted:
+	case <-time.After(3 * time.Second):
+		require.FailNow(t, "notification did not fill the later session while coverage was blocked")
+	}
+	closed := make(chan struct{})
+	go func() { cache.fill.Close(); close(closed) }()
+	waitUsageNotification(t, closed)
+}
+
+func TestUsageCoverageSkipsStalePricingCapture(t *testing.T) {
+	database := testDB(t)
+	seedLiveWriteSession(t, database, "session", "project", "2026-08-10T09:00:00Z", 0, 10)
+	cache := warmJournaledUsage(t, database, UsageFilter{Timezone: "UTC"})
+	_, err := cache.db.ExecContext(t.Context(), `UPDATE usage_rollup_timezones SET change_pricing = 'stale'`)
+	require.NoError(t, err)
+	_, err = cache.db.ExecContext(t.Context(), `UPDATE usage_rollup_installs SET source_pricing = 'stale'`)
+	require.NoError(t, err)
+	zone, err := readUsageZoneCoverage(t.Context(), cache.db, usageTimezoneIdentityFor((UsageFilter{Timezone: "UTC"}).Location(), nil).Key)
+	require.NoError(t, err)
+	require.True(t, zone.revision.Valid)
+	require.Equal(t, "stale", zone.pricing)
+	require.False(t, zone.foreignPricing)
+	// Keep the fallback pass active so the check cannot race its own rebuild.
+	active := make(chan struct{})
+	database.usageBackfillMu.Lock()
+	database.usageBackfillDone = active
+	database.usageBackfillCancel = nil
+	database.usageBackfillMu.Unlock()
+	t.Cleanup(func() { close(active) })
+	database.rawReader().SetMaxOpenConns(1)
+	conn, err := database.getReader().Conn(t.Context())
+	require.NoError(t, err)
+	var sessionReads atomic.Int32
+	require.NoError(t, conn.Raw(func(raw any) error {
+		raw.(interface {
+			RegisterAuthorizer(func(int, string, string, string) int)
+		}).RegisterAuthorizer(func(op int, table, _, _ string) int {
+			if op == sqlite3.SQLITE_READ && table == "sessions" {
+				sessionReads.Add(1)
+			}
+			return sqlite3.SQLITE_OK
+		})
+		return nil
+	}))
+	require.NoError(t, conn.Close())
+	database.advanceUsageCoverage(t.Context(), cache)
+	assert.Zero(t, sessionReads.Load(), "stale pricing should defer session discovery to the backfill")
 }
 
 func TestUsageCoverageTickUnderNotifications(t *testing.T) {

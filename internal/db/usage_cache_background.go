@@ -757,12 +757,30 @@ func (db *DB) advanceUsageCoverage(ctx context.Context, cache *usageCache) {
 		}
 		return
 	}
+	var pricing string
+	if db.usageSource == nil {
+		snapshot, captureErr := db.captureUsageSnapshot(ctx, UsageFilter{}, func(context.Context, *sql.Tx, *usageQuerySnapshot) error { return nil })
+		if captureErr != nil {
+			if ctx.Err() == nil && !errors.Is(captureErr, errUsageCacheSourceChanged) {
+				log.Printf("usage cache notification coverage pricing: %v", captureErr)
+			}
+			return
+		}
+		pricing = snapshot.PricingIdentity
+	}
 	for i, location := range locations {
 		filter := UsageFilter{}
 		if i > 0 {
 			filter.Timezone = location.String()
 		}
-		_, _, err = db.prepareJournaledUsageWindow(ctx, filter, usageQueryKindDayTotals, false, func(string) {})
+		zone, zoneErr := readUsageZoneCoverage(ctx, cache.db, usageTimezoneIdentityFor(filter.Location(), nil).Key)
+		if zoneErr != nil {
+			err = zoneErr
+		} else if pricing != "" && zone.revision.Valid && zone.pricing != pricing {
+			err = db.startUsageCacheBackfill(context.Background(), false)
+		} else {
+			_, _, err = db.prepareJournaledUsageWindow(ctx, filter, usageQueryKindDayTotals, false, func(string) {})
+		}
 		if ctx.Err() != nil {
 			return
 		}

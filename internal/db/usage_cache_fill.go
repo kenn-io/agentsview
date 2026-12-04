@@ -32,7 +32,12 @@ const (
 
 var errUsageCacheSourceChanged = errors.New("usage cache source archive changed")
 
-var usageCoverageInterval = 15 * time.Second
+const (
+	usageCoverageDefaultInterval = 15 * time.Second
+	usageCoverageTimeout         = 30 * time.Second
+)
+
+var usageCoverageInterval = usageCoverageDefaultInterval
 
 type usageFillResult struct {
 	InstallRevision int64
@@ -83,6 +88,7 @@ type usageFillCoordinator struct {
 	notify       chan usageFillNotification
 	overflow     map[string]bool
 	done         chan struct{}
+	coverageDone chan struct{}
 
 	notificationDone func()
 }
@@ -98,17 +104,20 @@ func newUsageFillCoordinator(
 	ctx, cancel := context.WithCancel(parent)
 	c := &usageFillCoordinator{
 		archive: archive, cache: cache, ctx: ctx, cancel: cancel,
-		calls:  make(map[string]*usageFillCall),
-		notify: make(chan usageFillNotification, usageFillNotificationCapacity),
-		done:   make(chan struct{}),
+		calls:        make(map[string]*usageFillCall),
+		notify:       make(chan usageFillNotification, usageFillNotificationCapacity),
+		done:         make(chan struct{}),
+		coverageDone: make(chan struct{}),
 	}
 	go c.runNotifications()
+	go c.runCoverage()
 	return c
 }
 
 func (c *usageFillCoordinator) Close() {
 	c.cancel()
 	<-c.done
+	<-c.coverageDone
 }
 
 // Ensure makes the requested source versions and Cursor prefix available in
@@ -1766,10 +1775,42 @@ func (db *DB) notifyCursorUsage() {
 	}
 }
 
-func (c *usageFillCoordinator) runNotifications() {
-	defer close(c.done)
+func (c *usageFillCoordinator) runCoverage() {
+	defer close(c.coverageDone)
 	ticker := time.NewTicker(usageCoverageInterval)
 	defer ticker.Stop()
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-ticker.C:
+			if !c.archive.isUsageBackfillEnabled() {
+				continue
+			}
+			c.archive.usageBackfillMu.Lock()
+			begin := c.archive.usageNotifyWork
+			c.archive.usageBackfillMu.Unlock()
+			done := func() {}
+			if begin != nil {
+				var ok bool
+				done, ok = begin()
+				if !ok {
+					continue
+				}
+			}
+			ctx, cancel := context.WithTimeout(c.ctx, usageCoverageTimeout)
+			c.archive.advanceUsageCoverage(ctx, c.cache)
+			cancel()
+			done()
+			if c.observer.afterCoverage != nil {
+				c.observer.afterCoverage()
+			}
+		}
+	}
+}
+
+func (c *usageFillCoordinator) runNotifications() {
+	defer close(c.done)
 	defer func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -1809,21 +1850,6 @@ func (c *usageFillCoordinator) runNotifications() {
 				timer.Stop()
 			}
 			return
-		case <-ticker.C:
-			if !c.archive.isUsageBackfillEnabled() {
-				continue
-			}
-			c.mu.Lock()
-			allowed := c.beginNotificationWork()
-			c.mu.Unlock()
-			if allowed {
-				ctx, cancel := context.WithTimeout(c.ctx, 30*time.Second)
-				c.archive.advanceUsageCoverage(ctx, c.cache)
-				cancel()
-				if c.observer.afterCoverage != nil {
-					c.observer.afterCoverage()
-				}
-			}
 		case notification := <-c.notify:
 			if notification.cursor {
 				cursorPending = true
