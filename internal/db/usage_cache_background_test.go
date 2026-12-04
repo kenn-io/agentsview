@@ -360,7 +360,7 @@ func TestUsageCacheBackfillHoldStopsActivePass(t *testing.T) {
 		held := make(chan func(), 1)
 		go func() { held <- database.HoldUsageCacheBackfill() }()
 		synctest.Wait()
-		assert.ErrorIs(t, ctx.Err(), context.Canceled)
+		require.ErrorIs(t, ctx.Err(), context.Canceled)
 		select {
 		case release := <-held:
 			release()
