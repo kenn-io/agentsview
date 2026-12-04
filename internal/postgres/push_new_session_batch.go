@@ -122,6 +122,7 @@ type newSessionBatch struct {
 	markerID             string
 	legacyMarkerMachines []string
 	externalParents      map[string]string
+	receivedByPush       map[string]bool
 	writes               []newSessionWrite
 }
 
@@ -132,6 +133,7 @@ func (s *Sync) prepareNewSessionBatch(
 	ctx context.Context, conn *sql.Conn, tx *sql.Tx, batch []db.Session,
 	comparisons *pushMessageComparison,
 	markerID string, legacyMarkerMachines []string, externalParents map[string]string,
+	receivedByPush map[string]bool,
 ) (*newSessionBatch, error) {
 	if s.local.ArchiveContent().UsageOnly() {
 		return nil, nil
@@ -155,6 +157,7 @@ func (s *Sync) prepareNewSessionBatch(
 		sync: s, exec: &pgBatchExecer{conn: conn, batch: &pgx.Batch{}},
 		created: created, published: published, markerID: markerID,
 		legacyMarkerMachines: legacyMarkerMachines, externalParents: externalParents,
+		receivedByPush: receivedByPush,
 	}, nil
 }
 
@@ -165,7 +168,7 @@ func (b *newSessionBatch) has(sess db.Session) bool {
 
 // queue adds sess's writes.
 func (b *newSessionBatch) queue(ctx context.Context, sess db.Session) error {
-	write, err := b.sync.queueNewSession(ctx, b.exec, sess, b.markerID, b.legacyMarkerMachines, b.externalParents[sess.ID], b.published[sess.ID])
+	write, err := b.sync.queueNewSession(ctx, b.exec, sess, b.markerID, b.legacyMarkerMachines, b.externalParents[sess.ID], b.receivedByPush[sess.ID], b.published[sess.ID])
 	if err != nil {
 		return wrapNewSessionBatchErr(fmt.Errorf("session %s: %w", sess.ID, err))
 	}
@@ -290,7 +293,7 @@ func existingPGSessionIDs(ctx context.Context, tx *sql.Tx, ids []string) (map[st
 func (s *Sync) queueNewSession(
 	ctx context.Context, exec *pgBatchExecer, sess db.Session,
 	markerID string, legacyMarkerMachines []string, externalParent string,
-	publishedLinks map[publishedCommitLink]struct{},
+	receivedByPush bool, publishedLinks map[publishedCommitLink]struct{},
 ) (newSessionWrite, error) {
 	imageRows, err := s.local.SessionImageTextRows(ctx, sess.ID)
 	if err != nil {
@@ -299,8 +302,8 @@ func (s *Sync) queueNewSession(
 	mirrored := sess
 	mirrored.DataVersion = db.MirrorDataVersion(sess.DataVersion, len(imageRows) > 0)
 	query, args, err := pgSessionUpsert(mirrored, markerID, legacyMarkerMachines, pgSessionWriteOptions{
-		ExternalParent: externalParent,
-		Machine:        s.machine, ArchiveID: s.archiveID, DatabaseGeneration: s.databaseGeneration,
+		ExternalParent: externalParent, ReceivedByPush: receivedByPush,
+		Machine: s.machine, ArchiveID: s.archiveID, DatabaseGeneration: s.databaseGeneration,
 		InsertOnly: true,
 	})
 	if err != nil {
