@@ -1720,7 +1720,16 @@ func (provider *manyStreamingProvider) Parse(
 
 const deferredFixtureIndex = 8
 
-func missingParentReconciliationFixture(t *testing.T, agent parser.AgentType, sourceCount int) (*db.DB, string, []parser.SourceRef, string, *manyStreamingProvider, *Engine) {
+type missingParentFixture struct {
+	database     *db.DB
+	root         string
+	sources      []parser.SourceRef
+	deferredPath string
+	provider     *manyStreamingProvider
+	engine       *Engine
+}
+
+func missingParentReconciliationFixture(t *testing.T, agent parser.AgentType, sourceCount int) missingParentFixture {
 	t.Helper()
 	database := openTestDB(t)
 	root := t.TempDir()
@@ -1767,7 +1776,7 @@ func missingParentReconciliationFixture(t *testing.T, agent parser.AgentType, so
 		},
 	})
 	t.Cleanup(engine.Close)
-	return database, root, sources, deferredPath, provider, engine
+	return missingParentFixture{database, root, sources, deferredPath, provider, engine}
 }
 
 func TestIssue1476MissingParentForkDoesNotStarveLaterPages(t *testing.T) {
@@ -1785,7 +1794,8 @@ func testIssue1476MissingParentForkDoesNotStarveLaterPages(
 ) {
 	t.Helper()
 
-	database, root, sources, deferredPath, _, engine := missingParentReconciliationFixture(t, agent, reconciliationPageSize+1)
+	fixture := missingParentReconciliationFixture(t, agent, reconciliationPageSize+1)
+	database, root, sources, deferredPath, engine := fixture.database, fixture.root, fixture.sources, fixture.deferredPath, fixture.engine
 
 	err := engine.ReconcileWatchRoots(t.Context(), []string{root}, false)
 	var retry interface{ ReconciliationRetryPaths() []string }
@@ -1884,7 +1894,8 @@ func TestStartupVanishedSourceDiscoveryFailure(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			database, root, sources, deferredPath, provider, _ := missingParentReconciliationFixture(t, parser.AgentCodex, reconciliationPageSize+1)
+			fixture := missingParentReconciliationFixture(t, parser.AgentCodex, reconciliationPageSize+1)
+			database, root, sources, deferredPath, provider := fixture.database, fixture.root, fixture.sources, fixture.deferredPath, fixture.provider
 			provider.faults = map[string]*streamingFault{sources[7].Key: {action: "vanish"}}
 			if tc.transient {
 				provider.faults[deferredPath] = &streamingFault{pass: 2, action: "recover"}
@@ -1920,7 +1931,8 @@ func TestStartupVanishedSourceDiscoveryFailure(t *testing.T) {
 
 func TestStartupVanishedSourceRetrySecondVanish(t *testing.T) {
 	t.Parallel()
-	_, root, sources, _, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+	root, sources, provider, engine := fixture.root, fixture.sources, fixture.provider, fixture.engine
 	provider.faults = map[string]*streamingFault{sources[7].Key: {action: "vanish"}, sources[9].Key: {pass: 2, action: "vanish"}}
 	err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false)
 	require.True(t, provider.faults[sources[7].Key].fired.Load())
@@ -12732,7 +12744,8 @@ func TestStartupFallbackRecovery(t *testing.T) {
 	for _, fault := range []string{"none", "missing source mark", "recovery page", "recovered deferred", "second vanish"} {
 		t.Run(fault, func(t *testing.T) {
 			t.Parallel()
-			database, root, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+			fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+			database, root, sources, deferredPath, provider, engine := fixture.database, fixture.root, fixture.sources, fixture.deferredPath, fixture.provider, fixture.engine
 			outcome := provider.parseOutcomes[deferredPath]
 			var retry WatchBatch
 			if fault == "none" {
