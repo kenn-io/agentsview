@@ -441,19 +441,6 @@ func ensureRecallFTSSpecLocked(
 		return false, fmt.Errorf("starting %s FTS maintenance: %w", spec.label, err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	deferred, err = ensureRecallFTSSpecTx(ctx, tx, spec, deferRepair, populated)
-	if err != nil {
-		return false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("committing %s FTS maintenance: %w", spec.label, err)
-	}
-	return deferred, nil
-}
-
-func ensureRecallFTSSpecTx(
-	ctx context.Context, tx *sql.Tx, spec recallFTSSpec, deferRepair, populated bool,
-) (deferred bool, err error) {
 	var ftsCount int
 	if err := tx.QueryRowContext(ctx,
 		"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",
@@ -484,17 +471,21 @@ func ensureRecallFTSSpecTx(
 		)); err != nil {
 			return false, fmt.Errorf("dropping orphaned %s FTS triggers: %w", spec.label, err)
 		}
-		return true, nil
-	}
-	if _, err := tx.ExecContext(ctx, spec.ddl); err != nil {
-		return false, fmt.Errorf("initializing %s FTS5 (build with -tags fts5): %w", spec.label, err)
-	}
-	if !hadFTS && !deferRepair {
-		if _, err := tx.ExecContext(ctx,
-			fmt.Sprintf("INSERT INTO %s(%s) VALUES('rebuild')", spec.ftsTable, spec.ftsTable),
-		); err != nil {
-			return false, fmt.Errorf("backfilling %s FTS: %w", spec.label, err)
+		deferred = true
+	} else {
+		if _, err := tx.ExecContext(ctx, spec.ddl); err != nil {
+			return false, fmt.Errorf("initializing %s FTS5 (build with -tags fts5): %w", spec.label, err)
+		}
+		if !hadFTS && !deferRepair {
+			if _, err := tx.ExecContext(ctx,
+				fmt.Sprintf("INSERT INTO %s(%s) VALUES('rebuild')", spec.ftsTable, spec.ftsTable),
+			); err != nil {
+				return false, fmt.Errorf("backfilling %s FTS: %w", spec.label, err)
+			}
 		}
 	}
-	return false, nil
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("committing %s FTS maintenance: %w", spec.label, err)
+	}
+	return deferred, nil
 }

@@ -1678,9 +1678,8 @@ func buildRecallEvidenceMatchScoreExpr(terms []string) (string, []any) {
 	parts := make([]string, 0, len(terms))
 	var args []any
 	for _, term := range terms {
-		like := "%" + escapeLike(term) + "%"
-		parts = append(parts, "MAX(CASE WHEN recall_evidence.snippet LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END)")
-		args = append(args, like)
+		parts = append(parts, "MAX(agentsview_recall_has_token(recall_evidence.snippet, ?))")
+		args = append(args, term)
 	}
 	return strings.Join(parts, " + "), args
 }

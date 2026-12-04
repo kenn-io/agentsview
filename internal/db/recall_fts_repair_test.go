@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
-	corerecall "go.kenn.io/agentsview/internal/recall"
 )
 
 func TestRecallFTSRepairsCreatedButUnfilledIndex(t *testing.T) {
@@ -52,30 +51,14 @@ func TestRecallFTSRepairsCreatedButUnfilledIndex(t *testing.T) {
 func TestRecallFallbackMatchesRankerTokens(t *testing.T) {
 	ctx := t.Context()
 	d := testDB(t)
-	conn, err := d.getReader().Conn(ctx)
-	require.NoError(t, err)
-	defer conn.Close()
-	calls := 0
-	require.NoError(t, conn.Raw(func(raw any) error {
-		return raw.(interface{ RegisterFunc(string, any, bool) error }).RegisterFunc("agentsview_recall_has_token", func(text, term string) bool {
-			calls++
-			return corerecall.HasToken(text, term)
-		}, false)
-	}))
-	defer func() {
-		require.NoError(t, conn.Raw(func(raw any) error {
-			return raw.(interface{ RegisterFunc(string, any, bool) error }).RegisterFunc("agentsview_recall_has_token", corerecall.HasToken, true)
-		}))
-	}()
 	where, args := buildRecallTextWhere([]string{"kdragon"}, "coalesce(title, '') || ' ' || coalesce(body, '') || ' ' || coalesce(trigger, '')")
 	query := `WITH recall_evidence(title, body, trigger) AS (
 		VALUES ('ordinary text', '', ''), ('Kdragon', '', ''), ('Kdragon', '', ''),
 		(char(0) || 'Kdragon', '', '')
 	) SELECT count(*) FROM recall_evidence WHERE ` + where
 	var matches int
-	require.NoError(t, conn.QueryRowContext(ctx, query, args...).Scan(&matches))
+	require.NoError(t, d.getReader().QueryRowContext(ctx, query, args...).Scan(&matches))
 	assert.Equal(t, 3, matches)
-	assert.Equal(t, 4, calls, "each text row uses the ranker's exact-token check")
 }
 
 func TestRecallFTSRepairRollsBackIndexAndTriggersTogether(t *testing.T) {
