@@ -18,6 +18,7 @@ func TestNativeIdentityUpgradePreservesArchiveSessions(t *testing.T) {
 	const native = "11111111-1111-4111-8111-111111111111"
 	providers := []parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentEvener}
 	require.ElementsMatch(t, providers[:3], db.ScopedDataVersionProviders(163, 164))
+	require.ElementsMatch(t, providers, db.ScopedDataVersionProviders(202, 203))
 	for _, agent := range providers {
 		t.Run(string(agent), func(t *testing.T) {
 			root := t.TempDir()
