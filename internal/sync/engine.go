@@ -2848,7 +2848,7 @@ func resyncSwapAbortReason(
 	// still be accounted for, and the only failures allowed are the preserved
 	// fallbacks, whose saved rows the orphan copy restores.
 	deferredOnly := stats.Synced == 0 && stats.Failed == stats.preservedRetryFailures &&
-		stats.filesOK > 0 && stats.filesDiscovered == stats.filesOK &&
+		stats.filesOK > 0 && stats.filesDiscovered == stats.filesOK+len(stats.vanishedSources) &&
 		stats.deferredPreservedFiles > 0 &&
 		stats.deferredPreservedFiles+stats.cwdFilteredFiles+stats.parserExcludedFiles+stats.sessionPushReservedFiles == stats.filesOK
 	// A known ownership reservation writes no source rows. The archived push
@@ -6976,7 +6976,21 @@ func (e *Engine) syncAllLocked(
 		reconciled[source.Agent] = true
 		var roots, unavailable []string
 		for _, root := range e.ReconciliationRootsForAgent(source.Agent) {
-			if reachableDir(root) {
+			provider := e.sources().providerFactories[parser.AgentType(source.Agent)].NewProvider(parser.ProviderConfig{
+				Roots: []string{root}, Machine: e.machine,
+				SourceMachines: e.sources().sourceMachines[parser.AgentType(source.Agent)], PathRewriter: e.pathRewriter,
+			})
+			watchRoots, err := parser.ResolveWatchRoots(ctx, provider)
+			if err != nil {
+				stats.providerFailures++
+			}
+			available := err == nil && reachableDir(root)
+			for _, watchRoot := range watchRoots {
+				if !reachableDir(watchRoot.Path) {
+					available = false
+				}
+			}
+			if available {
 				roots = append(roots, root)
 			} else {
 				unavailable = append(unavailable, root)
