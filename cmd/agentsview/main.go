@@ -782,7 +782,6 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if ctx.Err() != nil {
 		return nil
 	}
-	configureDaemonUsageCacheBackfill(ctx, database, idleTracker, opts.usageBackfillStarted)
 	startupProgress.SetPhase("starting HTTP server")
 	rt, err := startServerWithOptionalCaddy(ctx, cfg, srv, rtOpts)
 	if err != nil {
@@ -824,6 +823,19 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if idleTracker != nil {
 		go idleTracker.Run(ctx)
 	}
+	startDaemonUsageCacheBackfill(ctx, database, idleTracker, opts.usageBackfillStarted)
+	if releaseUsageBackfill != nil {
+		usageReleaseDone := make(chan struct{})
+		go func() {
+			defer close(usageReleaseDone)
+			select {
+			case <-engine.StartupAttemptDone():
+			case <-ctx.Done():
+			}
+			releaseUsageBackfill()
+		}()
+		defer func() { requestRestart(nil); <-usageReleaseDone }()
+	}
 	workerStartupDone := make(chan struct{})
 	if completeWorkerStartup == nil {
 		close(workerStartupDone)
@@ -860,17 +872,6 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	defer func() { requestRestart(nil); <-maintenanceDone }()
 	prLinksDone := startDeferredArchiveTaskAfter(ctx, workerStartupDone, idleTracker, "pull request link backfill", database.BackfillPRLinks)
 	defer func() { requestRestart(nil); <-prLinksDone }()
-	var usageReady <-chan struct{}
-	if startupRebuild || scopedStartupPending {
-		usageReady = engine.StartupAttemptDone()
-	}
-	usageBackfillDone := startDeferredArchiveTaskAfter(ctx, usageReady, idleTracker, "usage cache backfill", func(ctx context.Context) error {
-		if releaseUsageBackfill != nil {
-			releaseUsageBackfill()
-		}
-		return database.StartUsageCacheBackfill(ctx)
-	})
-	defer func() { requestRestart(nil); <-usageBackfillDone }()
 	if imageTextManager == nil {
 		imageTextClearDone := make(chan struct{})
 		go func() {
@@ -1027,7 +1028,7 @@ type usageCacheBackfiller interface {
 	SetUsageCacheNotificationWork(func() (func(), bool))
 }
 
-func configureDaemonUsageCacheBackfill(ctx context.Context, backfiller usageCacheBackfiller, idleTracker *server.IdleTracker, started func()) {
+func startDaemonUsageCacheBackfill(ctx context.Context, backfiller usageCacheBackfiller, idleTracker *server.IdleTracker, started func()) {
 	backfiller.SetUsageCacheNotificationWork(idleTracker.BeginWork)
 	backfiller.SetUsageCacheBackfillStarted(func() {
 		if started != nil {
@@ -1045,6 +1046,9 @@ func configureDaemonUsageCacheBackfill(ctx context.Context, backfiller usageCach
 			}
 		}()
 	})
+	if err := backfiller.StartUsageCacheBackfill(ctx); err != nil && ctx.Err() == nil {
+		log.Printf("usage cache backfill: %v", err)
+	}
 }
 
 func isFirstImport(ctx context.Context, cfg config.Config) (bool, error) {
