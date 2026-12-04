@@ -9,8 +9,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/dlclark/regexp2/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -369,43 +371,50 @@ func TestUsageCacheBackfillHold(t *testing.T) {
 }
 
 func TestUsageCacheBackfillHoldStopsActivePass(t *testing.T) {
+	pattern := regexp2.MustCompile("model")
+	pattern.MatchTimeout = time.Minute
+	_, err := pattern.MatchString("model")
+	require.NoError(t, err)
 	for _, stage := range []string{"fill", "rollup"} {
 		t.Run(stage, func(t *testing.T) {
-			database := testDB(t)
-			seedUsageSnapshotSession(t, database, "session", "project-a", "2026-08-10T09:00:00Z", 0, 10, "model-a")
-			snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
-			require.NoError(t, err)
-			cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
-			require.NoError(t, err)
-			started, unblock := make(chan struct{}), make(chan struct{})
-			var once sync.Once
-			block := func() { once.Do(func() { close(started); <-unblock }) }
-			if stage == "fill" {
-				cache.fill.observer.beforeExtract = func([]usageSourceVersion) { block() }
-			} else {
-				cache.rollup.observer.beforeAttempt = func(map[string]usageFillResult) { block() }
-			}
-			require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
-			<-started
-			held := make(chan func(), 1)
-			go func() { held <- database.HoldUsageCacheBackfill() }()
-			var release func()
-			select {
-			case release = <-held:
-				assert.Fail(t, "hold returned before the active pass stopped")
-			case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: blocked work must keep the hold waiting
-			}
-			close(unblock)
-			if release == nil {
-				release = <-held
-			}
-			require.ErrorIs(t, database.WaitUsageCacheBackfill(t.Context()), context.Canceled)
-			resumed := make(chan struct{}, 1)
-			database.SetUsageCacheBackfillStarted(func() { resumed <- struct{}{} })
-			release()
-			<-resumed
-			require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
-			database.StopUsageCacheBackfill()
+			synctest.Test(t, func(t *testing.T) {
+				database := testDB(t)
+				seedUsageSnapshotSession(t, database, "session", "project-a", "2026-08-10T09:00:00Z", 0, 10, "model-a")
+				snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
+				require.NoError(t, err)
+				cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
+				require.NoError(t, err)
+				started, unblock := make(chan struct{}), make(chan struct{})
+				var once sync.Once
+				block := func() { once.Do(func() { close(started); <-unblock }) }
+				if stage == "fill" {
+					cache.fill.observer.beforeExtract = func([]usageSourceVersion) { block() }
+				} else {
+					cache.rollup.observer.beforeAttempt = func(map[string]usageFillResult) { block() }
+				}
+				require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
+				<-started
+				held := make(chan func(), 1)
+				go func() { held <- database.HoldUsageCacheBackfill() }()
+				synctest.Wait()
+				var release func()
+				select {
+				case release = <-held:
+					assert.Fail(t, "hold returned before the active pass stopped")
+				default:
+				}
+				close(unblock)
+				if release == nil {
+					release = <-held
+				}
+				require.ErrorIs(t, database.WaitUsageCacheBackfill(t.Context()), context.Canceled)
+				resumed := make(chan struct{}, 1)
+				database.SetUsageCacheBackfillStarted(func() { resumed <- struct{}{} })
+				release()
+				<-resumed
+				require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
+				database.StopUsageCacheBackfill()
+			})
 		})
 	}
 }
