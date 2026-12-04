@@ -552,3 +552,33 @@ func TestAntigravityInjectedTitleStatesBackfillExistingAnnotations(t *testing.T)
 	require.NoError(t, second.SyncPathsContext(t.Context(), []string{store + "-shm"}))
 	assert.Equal(t, new("Backfilled"), nativeStoredTitle(t, archive, "antigravity-cli:"+id))
 }
+
+func TestAntigravityCLILostEventRecoveryRereadsAnnotations(t *testing.T) {
+	t.Parallel()
+	const id = "11111111-1111-1111-1111-111111111111"
+	root := t.TempDir()
+	conversation := writeAntigravityCLIConversationByID(t, root, id, "hello")
+	dbtest.SetAntigravityTitleFor(t, root, id, "")
+	annDir := filepath.Join(root, "annotations")
+	require.NoError(t, os.MkdirAll(annDir, 0o755))
+	annPath := filepath.Join(annDir, id+".pbtxt")
+	require.NoError(t, os.WriteFile(annPath, []byte(`title:"Before"`), 0o600))
+
+	archive := dbtest.OpenTestDB(t)
+	engine := newNativeTitleEngine(t, archive, parser.AgentAntigravityCLI, root)
+	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{conversation}))
+	require.Equal(t, new("Before"), nativeStoredTitle(t, archive, "antigravity-cli:"+id))
+
+	// The transcript goes away, so only title reconciliation can rename the
+	// archived session.
+	require.NoError(t, os.Remove(conversation))
+	require.NoError(t, os.RemoveAll(filepath.Join(root, "brain")))
+	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{conversation}))
+	require.Equal(t, new("Before"), nativeStoredTitle(t, archive, "antigravity-cli:"+id))
+
+	// An in-place rewrite leaves every directory and store marker unchanged,
+	// and its event is lost, so only the recovery pass can notice it.
+	require.NoError(t, os.WriteFile(annPath, []byte(`title:"After"`), 0o600))
+	require.NoError(t, engine.ReconcileWatchRootsAfterLostEvents(t.Context(), []string{root}, false))
+	assert.Equal(t, new("After"), nativeStoredTitle(t, archive, "antigravity-cli:"+id))
+}
