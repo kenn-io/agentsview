@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -236,14 +237,45 @@ func TestForeignOwnerLockedRecordPreservedWhileHeldAndReclaimedAfterHardKill(t *
 			},
 		},
 		{
-			name: "discovery and live records clear stale record",
+			name: "FindDaemonRuntime clears stale record",
 			run: func(t *testing.T, dir string, _ config.Config, recordPath string) {
 				t.Helper()
 				assert.Nil(t, FindDaemonRuntime(t.Context(), dir))
 				assert.NoFileExists(t, recordPath)
+			},
+		},
+		{
+			name: "FindIncompatibleDaemonRuntime clears stale record",
+			run: func(t *testing.T, dir string, _ config.Config, recordPath string) {
+				t.Helper()
+				rt, err := FindIncompatibleDaemonRuntime(t.Context(), dir)
+				require.NoError(t, err)
+				assert.Nil(t, rt)
+				assert.NoFileExists(t, recordPath)
+			},
+		},
+		{
+			name: "liveDaemonRecords clears stale record",
+			run: func(t *testing.T, dir string, _ config.Config, recordPath string) {
+				t.Helper()
 				assert.Empty(t, liveDaemonRecords(t.Context(), dir))
+				assert.NoFileExists(t, recordPath)
+			},
+		},
+		{
+			name: "IsLocalDaemonActive clears stale record",
+			run: func(t *testing.T, dir string, _ config.Config, recordPath string) {
+				t.Helper()
 				assert.False(t, IsLocalDaemonActive(t.Context(), dir))
+				assert.NoFileExists(t, recordPath)
+			},
+		},
+		{
+			name: "IsDaemonActive clears stale record",
+			run: func(t *testing.T, dir string, _ config.Config, recordPath string) {
+				t.Helper()
 				assert.False(t, IsDaemonActive(t.Context(), dir))
+				assert.NoFileExists(t, recordPath)
 			},
 		},
 		{
@@ -344,6 +376,97 @@ func TestForeignRecordWithoutOwnerLockOrMissingLockFileFailsClosed(t *testing.T)
 
 		assert.True(t, hasLiveWritableDaemonRuntime(t.Context(), dir))
 		assert.FileExists(t, path)
+	})
+}
+
+func TestStartupWithMissingOwnerLockRejectsUnresolvedRecordWithoutCreatingLock(t *testing.T) {
+	assertMissingLockRejected := func(t *testing.T, dir string, cfg config.Config, lockPath, recordPath string) {
+		t.Helper()
+		require.NoFileExists(t, lockPath)
+
+		release, acquired, err := tryAcquireDaemonOwnerLock(t.Context(), dir)
+		require.NoError(t, err)
+		assert.False(t, acquired)
+		assert.Nil(t, release)
+		assert.NoFileExists(t, lockPath)
+		assert.FileExists(t, recordPath)
+
+		_, err = acquireServeDaemonOwnerLock(t.Context(), cfg)
+		require.ErrorContains(t, err, "local daemon owns the SQLite archive")
+		assert.NoFileExists(t, lockPath)
+		assert.FileExists(t, recordPath)
+
+		assertOpenWriteDBRefused(t, cfg, "local daemon owns the SQLite archive")
+		assert.NoFileExists(t, lockPath)
+		assert.FileExists(t, recordPath)
+
+		deps := defaultDaemonCommandDeps()
+		deps.resolveDataDir = func() (string, error) { return dir, nil }
+		deps.loadConfig = func() (config.Config, error) { return cfg, nil }
+		var stopOut bytes.Buffer
+		err = runDaemonStop(t.Context(), &stopOut, deps)
+		require.ErrorContains(t, err, "cannot confirm every writable agentsview daemon")
+		assert.NoFileExists(t, lockPath)
+		assert.FileExists(t, recordPath)
+	}
+
+	t.Run("missing owner lock file with unresolved record blocks sibling startup", func(t *testing.T) {
+		dir := runtimeTestDir(t)
+		cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db")}
+		lockPath := daemonOwnerLockPath(dir)
+		_, recordPath := writeUnjudgedOwnerLockedRecord(t, dir, os.Getpid())
+
+		assertMissingLockRejected(t, dir, cfg, lockPath, recordPath)
+	})
+
+	t.Run("unlinked owner lock file while live daemon runs blocks sibling startup", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows refuses unlinking an open lock file")
+		}
+		dir := runtimeTestDir(t)
+		cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db")}
+		lockPath := daemonOwnerLockPath(dir)
+		_ = startExternalLockHolderForHardKill(t, lockPath)
+		_, recordPath := writeUnjudgedOwnerLockedRecord(t, dir, os.Getpid())
+
+		// Deleting daemon.lock.owner while the holder still runs unlinks the
+		// original inode; a sibling starting up must not create a fresh inode
+		// and use it to delete the unresolved runtime record.
+		require.NoError(t, os.Remove(lockPath))
+		assertMissingLockRejected(t, dir, cfg, lockPath, recordPath)
+	})
+
+	t.Run("freshly created owner lock does not authorize reclaiming an unresolved record", func(t *testing.T) {
+		dir := runtimeTestDir(t)
+		lockPath := daemonOwnerLockPath(dir)
+		require.NoFileExists(t, lockPath)
+
+		release, acquired, err := tryAcquireDaemonOwnerLock(t.Context(), dir)
+		require.NoError(t, err)
+		require.True(t, acquired)
+		defer release()
+
+		rec, recordPath := writeUnjudgedOwnerLockedRecord(t, dir, os.Getpid())
+
+		reclaimed, err := reclaimStaleOwnerLockedRecord(runtimeStore(dir), rec, true)
+		require.NoError(t, err)
+		assert.False(t, reclaimed)
+		assert.True(t, hasLiveWritableDaemonRuntime(t.Context(), dir))
+		assert.FileExists(t, recordPath)
+	})
+
+	t.Run("clean first startup creates owner lock when no unresolved records exist", func(t *testing.T) {
+		dir, cfg := writeDBConfigForTest(t)
+		lockPath := daemonOwnerLockPath(dir)
+		require.NoFileExists(t, lockPath)
+
+		release, err := acquireServeDaemonOwnerLock(t.Context(), cfg)
+		require.NoError(t, err)
+		defer release()
+		assert.FileExists(t, lockPath)
+
+		database, writeLock := requireOpenWriteDBForTest(t, cfg)
+		closeWriteDB(database, writeLock)
 	})
 }
 

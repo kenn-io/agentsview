@@ -1039,7 +1039,8 @@ func ownerLockOpenFlag() int {
 }
 
 type heldDaemonOwnerLock struct {
-	lock *flock.Flock
+	lock    *flock.Flock
+	existed bool
 }
 
 var (
@@ -1050,11 +1051,40 @@ var (
 	daemonOwnerLocks  = map[string]heldDaemonOwnerLock{}
 )
 
+// hasUnresolvedOwnerLockedWritableRecord reports whether store contains a
+// writable owner_lock record whose process identity cannot be judged locally.
+// Creating a fresh daemon.lock.owner while such a record exists would give a
+// new inode that does not contend with a live daemon still holding a deleted
+// lock file.
+func hasUnresolvedOwnerLockedWritableRecord(store daemonRuntimeStore) bool {
+	records, err := store.List()
+	if err != nil {
+		return true
+	}
+	for _, rec := range records {
+		if rec.Service != "" && rec.Service != daemonService {
+			continue
+		}
+		if !daemon.RuntimeProcessAlive(rec) {
+			continue
+		}
+		if daemonRuntimeFromRecord(rec).ReadOnly || !runtimeRecordHasOwnerLock(rec) {
+			continue
+		}
+		if runtimeRecordIdentityState(rec) == processCreateTimeUnknown {
+			return true
+		}
+	}
+	return false
+}
+
 // tryAcquireDaemonOwnerLock acquires an exclusive flock on daemon.lock.owner
 // for the full lifetime of a writable daemon. Unlike db.write.lock, this lock
 // is never yielded during sync-worker passes and stays held until after
 // RemoveDaemonRuntime finishes on shutdown, so another process in any PID
 // namespace that can acquire it knows the prior owner-locked daemon is gone.
+// When daemon.lock.owner is missing while an unjudged owner_lock writable
+// record exists, it refuses to create a replacement lock inode.
 func tryAcquireDaemonOwnerLock(ctx context.Context, dataDir string) (release func(), acquired bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
@@ -1072,17 +1102,34 @@ func tryAcquireDaemonOwnerLock(ctx context.Context, dataDir string) (release fun
 	if _, ok := daemonOwnerLocks[path]; ok {
 		return nil, false, nil
 	}
-	lock := flock.New(path)
+
+	// Prefer locking an existing daemon.lock.owner inode without O_CREATE so
+	// we can distinguish acquiring the prior owner's lock from creating a fresh
+	// file after the original lock file was deleted out from under a live daemon.
+	existed := true
+	lock := flock.New(path, flock.SetFlag(ownerLockOpenFlag()))
 	locked, err := lock.TryLock()
 	if err != nil {
 		_ = lock.Close()
-		return nil, false, fmt.Errorf("acquiring daemon owner lock %s: %w", path, err)
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, false, fmt.Errorf("acquiring daemon owner lock %s: %w", path, err)
+		}
+		if hasUnresolvedOwnerLockedWritableRecord(store) {
+			return nil, false, nil
+		}
+		existed = false
+		lock = flock.New(path)
+		locked, err = lock.TryLock()
+		if err != nil {
+			_ = lock.Close()
+			return nil, false, fmt.Errorf("acquiring daemon owner lock %s: %w", path, err)
+		}
 	}
 	if !locked {
 		_ = lock.Close()
 		return nil, false, nil
 	}
-	daemonOwnerLocks[path] = heldDaemonOwnerLock{lock: lock}
+	daemonOwnerLocks[path] = heldDaemonOwnerLock{lock: lock, existed: existed}
 	var releaseOnce sync.Once
 	release = func() {
 		releaseOnce.Do(func() {
@@ -1154,7 +1201,11 @@ func reclaimStaleOwnerLockedRecord(
 
 	daemonOwnerLockMu.Lock()
 	defer daemonOwnerLockMu.Unlock()
-	if _, ownedHere := daemonOwnerLocks[lockPath]; !ownedHere {
+	if held, ownedHere := daemonOwnerLocks[lockPath]; ownedHere {
+		if !held.existed {
+			return false, nil
+		}
+	} else {
 		lock := flock.New(lockPath, flock.SetFlag(ownerLockOpenFlag()))
 		locked, err := lock.TryLock()
 		if err != nil || !locked {

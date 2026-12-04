@@ -2223,6 +2223,9 @@ func writeLockDataDir(cfg config.Config) string {
 }
 
 func acquireServeDaemonOwnerLock(ctx context.Context, cfg config.Config) (func(), error) {
+	if err := rejectLiveWritableDaemonBeforeDirectWrite(ctx, cfg); err != nil {
+		return nil, err
+	}
 	dataDir := writeLockDataDir(cfg)
 	release, acquired, err := tryAcquireDaemonOwnerLock(ctx, dataDir)
 	if err != nil {
