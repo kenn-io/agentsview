@@ -939,30 +939,44 @@ func (p failingSourceProvider) Parse(ctx context.Context, req parser.ParseReques
 
 func TestResyncVanishedSourceWithUnreadableSource(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-	vanished := writeClaudeProjectSession(t, root, "project", "vanished")
-	unreadable := writeClaudeProjectSession(t, root, "project", "unreadable")
-	writeClaudeProjectSession(t, root, "project", "readable-a")
-	writeClaudeProjectSession(t, root, "project", "readable-b")
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-	require.True(t, ok)
-	database := openTestDB(t)
-	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
-	initial := NewEngine(t.Context(), database, cfg)
-	initialStats := initial.SyncAll(t.Context(), nil)
-	require.True(t, initialStats.ProcessingComplete())
-	initial.Close()
-	cfg.ProviderFactories[0] = failingSourceFactory{vanishedSourceFactory{factory, t, vanished, "fingerprint"}, unreadable}
-	engine := NewEngine(t.Context(), database, cfg)
-	t.Cleanup(engine.Close)
-	stats := engine.ResyncAll(t.Context(), nil)
-	assert.True(t, stats.ArchiveRebuilt, "%+v", stats)
-	assert.False(t, stats.Aborted, "%+v", stats)
-	assert.Greater(t, stats.Failed, 0)
-	for _, id := range []string{"readable-a", "readable-b", "unreadable", "vanished"} {
-		session, err := database.GetSessionFull(t.Context(), id)
-		require.NoError(t, err)
-		require.NotNil(t, session)
+	for _, cleanupFails := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cleanupFails=%t", cleanupFails), func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			vanished := writeClaudeProjectSession(t, root, "project", "vanished")
+			unreadable := writeClaudeProjectSession(t, root, "project", "unreadable")
+			writeClaudeProjectSession(t, root, "project", "readable-a")
+			writeClaudeProjectSession(t, root, "project", "readable-b")
+			factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+			require.True(t, ok)
+			database := openTestDB(t)
+			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
+			initial := NewEngine(t.Context(), database, cfg)
+			initialStats := initial.SyncAll(t.Context(), nil)
+			require.True(t, initialStats.ProcessingComplete())
+			initial.Close()
+			cfg.ProviderFactories[0] = failingSourceFactory{vanishedSourceFactory{factory, t, vanished, "fingerprint"}, unreadable}
+			engine := NewEngine(t.Context(), database, cfg)
+			t.Cleanup(engine.Close)
+			if cleanupFails {
+				engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
+					spool, err := newReconciliationSpool(ctx, path)
+					if err != nil {
+						return nil, err
+					}
+					return &cleanupErrorReconciliationSpool{reconciliationSpoolStore: spool, err: errors.New("cleanup failed")}, nil
+				}
+			}
+			stats := engine.ResyncAll(t.Context(), nil)
+			assert.Equal(t, !cleanupFails, stats.ArchiveRebuilt, "%+v", stats)
+			assert.Equal(t, cleanupFails, stats.Aborted, "%+v", stats)
+			assert.Greater(t, stats.Failed, 0)
+			for _, id := range []string{"readable-a", "readable-b", "unreadable", "vanished"} {
+				session, err := database.GetSessionFull(t.Context(), id)
+				require.NoError(t, err)
+				require.NotNil(t, session)
+			}
+		})
 	}
 }
 
