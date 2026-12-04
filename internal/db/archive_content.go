@@ -131,7 +131,7 @@ func ProjectSessionForStoragePolicy(
 			IsAutomatedTranscript(
 				session.UserMessageCount, messages, session.FirstMessage,
 			)
-		return sessionForStoragePolicy(session, policy), usageOnlyMessages(messages, repositoryTouchAgent(session.Agent))
+		return sessionForStoragePolicy(session, policy), usageOnlyMessages(messages, usageBoundaryAgent(session.Agent), codexUsageAgent(session.Agent))
 	case config.ArchiveContentTranscripts:
 		return session, transcriptMessages(messages)
 	default:
@@ -186,6 +186,14 @@ func repositoryTouchAgent(agent string) bool {
 	return agent == string(parser.AgentClaude) || agent == string(parser.AgentCodex)
 }
 
+func codexUsageAgent(agent string) bool {
+	return parser.IsCodexFormatAgent(parser.AgentType(agent))
+}
+
+func usageBoundaryAgent(agent string) bool {
+	return repositoryTouchAgent(agent) || codexUsageAgent(agent)
+}
+
 func (db *DB) usageMessagesForStorage(ctx context.Context, messages []Message) []Message {
 	if len(messages) == 0 {
 		return messages
@@ -194,7 +202,7 @@ func (db *DB) usageMessagesForStorage(ctx context.Context, messages []Message) [
 	err := db.getReader().QueryRowContext(ctx, `SELECT agent FROM sessions WHERE id=?`, messages[0].SessionID).Scan(&agent)
 	// Preserve attribution if the session cannot yet be read; the write still
 	// validates its context and session in its own transaction.
-	return usageOnlyMessages(messages, err != nil || repositoryTouchAgent(agent))
+	return usageOnlyMessages(messages, err != nil || usageBoundaryAgent(agent), codexUsageAgent(agent))
 }
 
 func (db *DB) subagentLinksForStorage(
@@ -362,13 +370,13 @@ func transcriptSubagentLinks(
 	return stored
 }
 
-func usageOnlyMessages(messages []Message, keepBoundaries bool) []Message {
+func usageOnlyMessages(messages []Message, keepBoundaries, keepCodexType bool) []Message {
 	if messages == nil {
 		return nil
 	}
 	stored := make([]Message, 0, len(messages))
 	for _, message := range messages {
-		if projected, ok := usageOnlyMessage(message, keepBoundaries); ok {
+		if projected, ok := usageOnlyMessage(message, keepBoundaries, keepCodexType); ok {
 			stored = append(stored, projected)
 		}
 	}
@@ -378,7 +386,7 @@ func usageOnlyMessages(messages []Message, keepBoundaries bool) []Message {
 const usageReplyBoundarySource = "usage_reply_boundary"
 
 // usageOnlyMessage retains only content-free reply boundaries and usage facts.
-func usageOnlyMessage(message Message, keepBoundaries bool) (Message, bool) {
+func usageOnlyMessage(message Message, keepBoundaries, keepCodexType bool) (Message, bool) {
 	if keepBoundaries && message.Role == "user" && !message.IsSystem && message.SourceSubtype != "tool_result" {
 		return Message{SessionID: message.SessionID, Ordinal: message.Ordinal, Role: "user", Timestamp: message.Timestamp, SourceType: usageReplyBoundarySource}, true
 	}
@@ -390,10 +398,12 @@ func usageOnlyMessage(message Message, keepBoundaries bool) (Message, bool) {
 	message.DialogueText = nil
 	message.ToolCalls = usageOnlyToolCalls(message.ToolCalls)
 	message.ToolResults = nil
-	message.HasThinking = false
-	message.HasToolUse = len(message.ToolCalls) > 0
+	if !keepCodexType {
+		message.HasThinking = false
+		message.HasToolUse = len(message.ToolCalls) > 0
+		message.IsSystem = false
+	}
 	message.ContentLength = 0
-	message.IsSystem = false
 	message.SourceType = ""
 	message.SourceSubtype = ""
 	message.PromptSource = ""
@@ -798,6 +808,12 @@ func compactCopiedSessionsForUsageTx(
 	ctx context.Context, tx *sql.Tx, tempIDsTable string,
 ) error {
 	inCopied := ` IN (SELECT id FROM ` + tempIDsTable + `)`
+	var agents []string
+	for _, agent := range parser.CodexFormatAgents() {
+		agents = append(agents, "'"+string(agent)+"'")
+	}
+	codexSessions := `SELECT id FROM sessions WHERE agent IN (` + strings.Join(agents, ",") + `)`
+	boundarySessions := `SELECT id FROM sessions WHERE agent = 'claude' OR agent IN (` + strings.Join(agents, ",") + `)`
 	if err := prepareCopiedUsageTouches(ctx, tx, inCopied); err != nil {
 		return err
 	}
@@ -830,17 +846,17 @@ func compactCopiedSessionsForUsageTx(
 			    (length(token_usage) > 0 AND model != ''
 			       AND model != '<synthetic>')
 			    OR (role = 'assistant' AND model != '<synthetic>')
-			    OR (role = 'user' AND is_system=0 AND source_subtype!='tool_result' AND session_id IN (SELECT id FROM sessions WHERE agent IN ('claude','codex')))
+			    OR (role = 'user' AND is_system=0 AND source_subtype!='tool_result' AND session_id IN (` + boundarySessions + `))
 			    OR EXISTS (SELECT 1 FROM tool_calls tc
 			               WHERE tc.message_id = messages.id))`},
 		{"message payloads", `
 			UPDATE messages
-			SET content = '', dialogue_text = NULL, dialogue_is_content = 0, thinking_text = '', has_thinking = 0,
-			    has_tool_use = EXISTS (SELECT 1 FROM tool_calls tc
-			                           WHERE tc.message_id = messages.id),
-			    content_length = 0, is_system = 0,
+			SET content = '', dialogue_text = NULL, dialogue_is_content = 0, thinking_text = '',
+			    has_thinking = CASE WHEN session_id IN (` + codexSessions + `) THEN has_thinking ELSE 0 END,
+			    has_tool_use = CASE WHEN session_id IN (` + codexSessions + `) THEN has_tool_use ELSE EXISTS (SELECT 1 FROM tool_calls tc WHERE tc.message_id = messages.id) END,
+			    content_length = 0, is_system = CASE WHEN session_id IN (` + codexSessions + `) THEN is_system ELSE 0 END,
 			    source_uuid = CASE WHEN role='user' THEN '' ELSE source_uuid END,
-			    source_type = CASE WHEN role='user' AND is_system=0 AND source_subtype!='tool_result' AND session_id IN (SELECT id FROM sessions WHERE agent IN ('claude','codex')) THEN 'usage_reply_boundary' ELSE '' END, source_subtype = '', prompt_source = '',
+			    source_type = CASE WHEN role='user' AND is_system=0 AND source_subtype!='tool_result' AND session_id IN (` + boundarySessions + `) THEN 'usage_reply_boundary' ELSE '' END, source_subtype = '', prompt_source = '',
 			    source_parent_uuid = '', is_sidechain = 0,
 			    is_compact_boundary = 0
 			WHERE session_id` + inCopied},
