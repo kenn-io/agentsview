@@ -6894,7 +6894,7 @@ func (e *Engine) syncAllLocked(
 	}
 	reconciled := make(map[string]bool)
 	for _, source := range stats.vanishedSources {
-		if e.archiveStore != nil && ctx.Value(startupReconciliationKey{}) == true {
+		if e.archiveStore != nil {
 			break
 		}
 		if reconciled[source.Agent] {
