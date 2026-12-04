@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,6 +32,7 @@ type benchmarkRemoteSource struct {
 func (s benchmarkRemoteSource) Targets(context.Context) (remotesync.TargetSet, error) {
 	return s.targets, nil
 }
+
 func (s benchmarkRemoteSource) Manifest(_ context.Context, _ remotesync.TargetSet, visit func(remotesync.ManifestEntry) error) (bool, error) {
 	for _, entry := range s.manifest.Files {
 		if err := visit(entry); err != nil {
@@ -39,12 +41,13 @@ func (s benchmarkRemoteSource) Manifest(_ context.Context, _ remotesync.TargetSe
 	}
 	return true, nil
 }
+
 func (s benchmarkRemoteSource) Archive(ctx context.Context, _ remotesync.ArchiveRequest) (*remotesync.ArchiveStream, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.url, nil)
 	if err != nil {
 		return nil, err
 	}
-	response, err := http.DefaultClient.Do(req)
+	response, err := http.DefaultClient.Do(req) //nolint:bodyclose // The remote sync consumer closes the returned body.
 	if err != nil {
 		return nil, err
 	}
@@ -67,26 +70,54 @@ func BenchmarkScheduledRemoteLocalWriteWait(b *testing.B) {
 	require.NoError(b, err)
 	var archive bytes.Buffer
 	require.NoError(b, remotesync.WriteArchive(ctx, &archive, targets))
-	database := dbtest.OpenTestDB(b)
-	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Machine: "local"})
-	b.Cleanup(engine.Close)
-	dataDir := b.TempDir()
-	var totalWait, totalImport time.Duration
+	var totalWait, totalApplyWait, totalFinalWait, totalImport time.Duration
 	b.ResetTimer()
 	for range b.N {
+		b.StopTimer()
+		database := dbtest.OpenTestDB(b)
+		engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Machine: "local"})
+		dataDir := b.TempDir()
+		b.StartTimer()
 		started := make(chan struct{})
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			body := archive.Bytes()
 			_, _ = w.Write(body[:1024])
 			w.(http.Flusher).Flush()
 			close(started)
-			time.Sleep(2 * time.Second)
+			time.Sleep(2 * time.Second) //nolint:kennlint // sleeptest: keep the archive transfer open for the measurement
 			_, _ = io.Copy(w, bytes.NewReader(body[1024:]))
 		}))
 		source := benchmarkRemoteSource{targets: targets, manifest: manifest, url: server.URL}
+		type waitResult struct {
+			duration time.Duration
+			err      error
+		}
+		applyWait, finalWait := make(chan waitResult, 1), make(chan waitResult, 1)
+		var applyOnce, finalOnce sync.Once
+		measure := func(result chan<- waitResult) {
+			started := make(chan struct{})
+			go func() {
+				start := time.Now()
+				close(started)
+				err := engine.RunExclusive(func() error {
+					_, err := database.InsertInsight(ctx, db.Insight{Type: "daily_activity", DateFrom: "2025-01-15", DateTo: "2025-01-15", Agent: "claude", Content: "summary"})
+					return err
+				})
+				result <- waitResult{time.Since(start), err}
+			}()
+			<-started
+		}
+		progress := func(p agentsync.Progress) {
+			if p.Phase == agentsync.PhaseSyncing && p.SessionsDone > 0 {
+				applyOnce.Do(func() { measure(applyWait) })
+			}
+			if p.Phase == agentsync.PhaseSyncing && p.SessionsTotal > 0 && p.SessionsDone == p.SessionsTotal {
+				finalOnce.Do(func() { measure(finalWait) })
+			}
+		}
 		remote := remoteHostSyncFunc(ctx, config.Config{}, database, engine, config.RemoteHost{Host: "remote"},
 			func(ctx context.Context, _ config.Config, db *db.DB, _ config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
-				return (remotesync.RemoteSync{Host: "remote", Source: source, DB: db, DataDir: dataDir}).Run(ctx)
+				return (remotesync.RemoteSync{Host: "remote", Source: source, DB: db, DataDir: dataDir, Progress: progress}).Run(ctx)
 			})
 		done := make(chan error, 1)
 		start := time.Now()
@@ -101,9 +132,18 @@ func BenchmarkScheduledRemoteLocalWriteWait(b *testing.B) {
 		require.NoError(b, err)
 		require.NoError(b, <-done)
 		totalImport += time.Since(start)
+		apply := <-applyWait
+		final := <-finalWait
+		require.NoError(b, apply.err)
+		require.NoError(b, final.err)
+		totalApplyWait += apply.duration
+		totalFinalWait += final.duration
 		server.Close()
+		engine.Close()
 	}
 	b.StopTimer()
 	b.ReportMetric(float64(totalWait.Microseconds())/float64(b.N)/1000, "local_wait_ms")
+	b.ReportMetric(float64(totalApplyWait.Microseconds())/float64(b.N)/1000, "apply_wait_ms")
+	b.ReportMetric(float64(totalFinalWait.Microseconds())/float64(b.N)/1000, "final_wait_ms")
 	b.ReportMetric(float64(totalImport.Microseconds())/float64(b.N)/1000, "import_ms")
 }

@@ -6752,6 +6752,11 @@ func (e *Engine) syncAllLocked(
 		writeMode = syncWriteBatched
 	}
 	options := collectAndBatchOptions{}
+	if turn := writeTurnFrom(ctx); turn != nil {
+		turn.links = make(changedSessionLinks)
+		options.observeResult = func(job syncJob) { turn.links.observe(job, e.idPrefix) }
+		ctx = context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
+	}
 	if wave != nil || pendingUpgrade {
 		sortDiscoveredFilesByMtime(ctx, all)
 	}
@@ -6763,11 +6768,14 @@ func (e *Engine) syncAllLocked(
 	}
 	stats = e.collectAndBatchWithOptions(ctx, e.startWorkers(ctx, all), len(all), progressTotal, onProgress, writeMode, options)
 	stats.filesDiscovered = fileCount
-	if writeTurnFrom(ctx) != nil && (stats.Aborted || ctx.Err() != nil) {
-		stats.Aborted = true
+	if writeTurnFrom(ctx) != nil && stats.Aborted && ctx.Err() == nil {
 		return stats
 	}
-	postFilesTurn, err := HoldWriteTurn(ctx)
+	postFilesCtx := ctx
+	if writeTurnFrom(ctx) != nil && ctx.Err() != nil {
+		postFilesCtx = context.WithoutCancel(ctx)
+	}
+	postFilesTurn, err := HoldWriteTurn(postFilesCtx)
 	if err != nil {
 		stats.Aborted = true
 		return stats
@@ -6931,29 +6939,46 @@ func (e *Engine) syncAllLocked(
 			return stats
 		}
 	}
+	e.reportFinalizingProgress(onProgress, writeMode, finalizingAllLinksDetail)
+	if turn := writeTurnFrom(ctx); turn != nil {
+		ids := slices.Sorted(maps.Keys(turn.links))
+		for start := 0; start < len(ids); start += batchSize {
+			release, err := HoldWriteTurn(ctx)
+			if err != nil {
+				stats.Aborted = true
+				return stats
+			}
+			page := make(changedSessionLinks)
+			for _, id := range ids[start:min(start+batchSize, len(ids))] {
+				page[id] = struct{}{}
+			}
+			err = page.link(ctx, e, &stats)
+			release()
+			if err != nil {
+				stats.RecordFailed()
+				log.Printf("link subagent sessions: %v", err)
+			}
+		}
+	} else {
+		linked, err := e.linkSubagentSessions(ctx)
+		if err != nil {
+			log.Printf("link subagent sessions: %v", err)
+			stats.RecordFailed()
+		} else {
+			stats.RecordLinksUpdated(linked)
+		}
+	}
+	e.reconcileNativeTitlesLocked(ctx, &stats)
+	if turn := writeTurnFrom(ctx); turn != nil && turn.err != nil {
+		stats.Aborted = true
+		return stats
+	}
 	releaseTurn, err := HoldWriteTurn(ctx)
 	if err != nil {
 		stats.Aborted = true
 		return stats
 	}
 	defer releaseTurn()
-	// Link subagent child sessions to their parents after all DB-backed
-	// agent writes (including provider-authoritative Crush, Forge, Goose,
-	// Piebald, and ZCode).
-	// LinkSubagentSessions is idempotent — its WHERE filter and partial index
-	// make it a cheap no-op when nothing new was written — so no guard is
-	// needed.
-	e.reportFinalizingProgress(
-		onProgress, writeMode, finalizingAllLinksDetail,
-	)
-	linked, err := e.linkSubagentSessions(ctx)
-	if err != nil {
-		log.Printf("link subagent sessions: %v", err)
-		stats.RecordFailed()
-	} else {
-		stats.RecordLinksUpdated(linked)
-	}
-	e.reconcileNativeTitlesLocked(ctx, &stats)
 
 	e.reportFinalizingProgress(
 		onProgress, writeMode, finalizingSkipCacheDetail,
@@ -7819,6 +7844,11 @@ func (e *Engine) syncProviderDBBacked(
 		if len(baselines) == 0 {
 			return nil
 		}
+		release, err := HoldWriteTurn(ctx)
+		if err != nil {
+			return err
+		}
+		defer release()
 		sources := make([]db.SessionSourcePath, 0, len(baselines))
 		for _, candidate := range baselines {
 			sources = append(sources, candidate.Source)
@@ -8077,6 +8107,11 @@ func (e *Engine) syncProviderDBBackedAgent(
 		}
 		defer release()
 		complete := true
+		if turn := writeTurnFrom(ctx); turn != nil && turn.links != nil {
+			for _, pw := range pending {
+				turn.links[applyIDPrefixToID(e.idPrefix, pw.sess.ID)] = struct{}{}
+			}
+		}
 		pendingCount += len(pending)
 		for _, pw := range pending {
 			indexedMessages += len(pw.msgs)
@@ -8169,7 +8204,8 @@ func (e *Engine) syncProviderDBBackedAgent(
 		discovered = max(0, discovered-len(cached.sources))
 	}
 	advanceDBProgress(discovered, indexedMessages)
-	return ctx.Err() != nil
+	turn := writeTurnFrom(ctx)
+	return ctx.Err() != nil || (turn != nil && turn.err != nil)
 }
 
 // startWorkers fans out file processing across a worker pool
@@ -9329,6 +9365,11 @@ flush:
 		postWriteCtx = context.WithoutCancel(ctx)
 	}
 
+	turn.drop()
+	if err := turn.hold(postWriteCtx); err != nil {
+		stats.Aborted = true
+		return stats
+	}
 	// Link subagent child sessions to their parents via
 	// tool_calls.subagent_session_id references. Run once
 	// after all batches to avoid repeated full-table scans.
@@ -9343,6 +9384,11 @@ flush:
 		} else {
 			stats.RecordLinksUpdated(linked)
 		}
+	}
+	turn.drop()
+	if err := turn.hold(postWriteCtx); err != nil {
+		stats.Aborted = true
+		return stats
 	}
 	e.reportFinalizingProgress(
 		onProgress, writeMode, finalizingParentRepairDetail,

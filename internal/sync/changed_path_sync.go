@@ -122,14 +122,21 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 		if err != nil {
 			return result, err
 		}
-		defer release()
 		e.syncMu.Lock()
 		e.invalidateNativeTitleCache(changedPaths)
+		release()
 		failedTitleStores := e.reconcileNativeTitlesLocked(ctx, &result.Stats)
+		release, err = HoldWriteTurn(ctx)
+		if err != nil {
+			result.Stats.Aborted = true
+			e.syncMu.Unlock()
+			return result, err
+		}
 		e.recordFailedAntigravitySummaryStoresLocked(
 			ctx, plan.failedSummaryStores(), failedTitleStores, &result.Stats,
 		)
 		e.recordNativeTitleUpdates(result.Stats)
+		release()
 		e.syncMu.Unlock()
 		fallback.applyFailures(&result.Stats)
 		if result.Stats.TitlesUpdated > 0 {
@@ -201,13 +208,29 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 			},
 		},
 	)
-	release, err := HoldWriteTurn(ctx)
+	if writeTurnFrom(ctx) != nil && ctx.Err() != nil {
+		stats.Aborted = true
+	}
+	if stats.Aborted && ctx.Err() == nil && writeTurnFrom(ctx) != nil {
+		result.Stats = stats
+		return result, errors.New("changed-path write turn failed")
+	}
+	completionCtx := ctx
+	if stats.Aborted && ctx.Err() != nil {
+		completionCtx = context.WithoutCancel(ctx)
+	}
+	release, err := HoldWriteTurn(completionCtx)
 	if err != nil {
 		result.Stats = stats
 		result.Stats.Aborted = true
 		return result, err
 	}
 	defer release()
+	if stats.Aborted && writeTurnFrom(ctx) != nil {
+		processErr = errors.Join(processErr, e.finishCodexParentInventoryBatch(processingCtx, &stats))
+		result.Stats = stats
+		return result, errors.Join(processErr, ctx.Err())
+	}
 	fallback.applyFailures(&stats)
 	processErr = errors.Join(processErr, e.finishCodexParentInventoryBatch(processingCtx, &stats))
 	stats.logRetrySummary("sync")
@@ -227,7 +250,20 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 		e.persistSkipCache(ctx)
 	}
 	processingComplete := stats.ProcessingComplete()
+	release()
 	failedTitleStores := e.reconcileNativeTitlesLocked(ctx, &stats)
+	if turn := writeTurnFrom(ctx); turn != nil && turn.err != nil {
+		stats.Aborted = true
+		result.Stats = stats
+		return result, turn.err
+	}
+	release, err = HoldWriteTurn(ctx)
+	if err != nil {
+		stats.Aborted = true
+		result.Stats = stats
+		return result, err
+	}
+	defer release()
 	e.recordFailedAntigravitySummaryStoresLocked(
 		ctx, plan.failedSummaryStores(), failedTitleStores, &stats,
 	)

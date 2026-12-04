@@ -7,6 +7,8 @@ type writeTurnKey struct{}
 type writeTurn struct {
 	acquire func(context.Context) (func(), error)
 	release func()
+	err     error
+	links   changedSessionLinks
 }
 
 // WithWriteTurn coordinates remote import writes with the archive owner.
@@ -15,12 +17,20 @@ func WithWriteTurn(ctx context.Context, acquire func(context.Context) (func(), e
 }
 
 func (t *writeTurn) hold(ctx context.Context) error {
-	if t == nil || t.release != nil {
+	if t == nil {
+		return nil
+	}
+	if t.err != nil {
+		return t.err
+	}
+	if t.release != nil {
 		return nil
 	}
 	release, err := t.acquire(ctx)
 	if err == nil {
 		t.release = release
+	} else if ctx.Err() == nil {
+		t.err = err
 	}
 	return err
 }

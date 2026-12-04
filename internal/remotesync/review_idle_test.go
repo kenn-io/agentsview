@@ -102,20 +102,28 @@ func TestRemoteImportUsesWriteTurns(t *testing.T) {
 	require.Zero(t, stats.Failed)
 }
 
-func TestRemoteOutcomeLockWaitIsBounded(t *testing.T) {
+func TestRemoteOutcomeWaitsForMaintenance(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	database, host := newMirrorSync(t, remote, t.TempDir())
-	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{Machine: "local"})
-	t.Cleanup(engine.Close)
-	release, err := engine.HoldExclusiveCtx(t.Context())
-	require.NoError(t, err)
-	defer release()
-	ctx := syncpkg.WithWriteTurn(t.Context(), engine.HoldExclusiveCtx)
+	waiting := make(chan context.Context, 1)
+	release := make(chan struct{})
+	ctx := syncpkg.WithWriteTurn(t.Context(), func(ctx context.Context) (func(), error) {
+		waiting <- ctx
+		<-release
+		return func() {}, nil
+	})
 	done := make(chan struct{})
 	go func() { host.recordOutcome(ctx, nil); close(done) }()
+	lockCtx := <-waiting
+	_, hasDeadline := lockCtx.Deadline()
+	close(release)
+	require.False(t, hasDeadline)
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):
-		t.Fatal("remote outcome waited indefinitely for the archive lock")
+		require.FailNow(t, "remote outcome did not finish after maintenance")
 	}
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	require.NotEmpty(t, statuses[host.Host].LastSync)
 }

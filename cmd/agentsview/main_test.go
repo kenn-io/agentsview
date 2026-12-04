@@ -1459,7 +1459,7 @@ func TestRemoteHostSyncFuncAllowsLocalWorkDuringFetch(t *testing.T) {
 	case <-localDone:
 	case <-time.After(10 * time.Second):
 		close(releaseRemote)
-		t.Fatal("local sync blocked during fetch")
+		require.FailNow(t, "local sync blocked during fetch")
 	}
 	insightDone := make(chan error, 1)
 	go func() {
@@ -1473,7 +1473,7 @@ func TestRemoteHostSyncFuncAllowsLocalWorkDuringFetch(t *testing.T) {
 		require.NoError(t, err)
 	case <-time.After(10 * time.Second):
 		close(releaseRemote)
-		t.Fatal("insight save blocked during fetch")
+		require.FailNow(t, "insight save blocked during fetch")
 	}
 	ids, err := database.ListSessionIDsByFilePath(t.Context(), path, "claude")
 	require.NoError(t, err)

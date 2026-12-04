@@ -258,7 +258,13 @@ func (e *Engine) applyNativeStoreTitles(ctx context.Context, source nativeTitleS
 			continue
 		}
 		// Trashed sessions take the title too, so restoring one needs no store change.
-		if err := e.db.RefreshNativeSessionName(ctx, id, name); err != nil {
+		release, err := HoldWriteTurn(ctx)
+		if err != nil {
+			return updated, err
+		}
+		err = e.db.RefreshNativeSessionName(ctx, id, name)
+		release()
+		if err != nil {
 			return updated, err
 		}
 		updated++

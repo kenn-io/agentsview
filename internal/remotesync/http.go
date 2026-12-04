@@ -122,11 +122,12 @@ func (hs RemoteSync) recordOutcome(ctx context.Context, err error) {
 	if err != nil {
 		summary = FailureSummary(err)
 	}
-	// The pass can finish with a deadline; bound the detached lock wait and write.
-	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
+	// The pass can finish with a deadline; record its outcome after that deadline.
+	recordCtx := context.WithoutCancel(ctx)
 	if recordErr := serialize(recordCtx, func() error {
-		return hs.DB.RecordRemoteSyncOutcome(recordCtx, hs.Host, time.Now(), summary)
+		writeCtx, cancel := context.WithTimeout(recordCtx, 5*time.Second)
+		defer cancel()
+		return hs.DB.RecordRemoteSyncOutcome(writeCtx, hs.Host, time.Now(), summary)
 	}); recordErr != nil {
 		log.Printf("remote sync status for %s: %v", hs.Host, recordErr)
 	}
