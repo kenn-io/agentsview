@@ -261,6 +261,9 @@ func advanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, u
 	if len(providers) > 0 {
 		var allAgents, cacheAgents []parser.AgentType
 		for version := current + 1; version <= target; version++ {
+			if dataVersionUsageOnlyScopes[version] && !usageOnly {
+				continue
+			}
 			_, hasCondition := dataVersionSessionScopes[version]
 			conditioned = conditioned || hasCondition
 			for _, provider := range dataVersionScopes[version] {
@@ -271,20 +274,22 @@ func advanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, u
 				}
 			}
 		}
-		if err := invalidateAgentParseCaches(ctx, tx, "source_failures", "cache_key", allAgents); err != nil {
-			return err
-		}
-		if len(cacheAgents) > 0 {
-			if err := invalidateAgentParseCaches(ctx, tx, "skipped_files", "file_path", cacheAgents); err != nil {
+		if len(allAgents) > 0 {
+			if err := invalidateAgentParseCaches(ctx, tx, "source_failures", "cache_key", allAgents); err != nil {
 				return err
 			}
-		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO stats(key, value) VALUES (?, ?)
-			 ON CONFLICT(key) DO UPDATE SET value = max(value, excluded.value)`,
-			scopedUpgradePendingKey, target,
-		); err != nil {
-			return fmt.Errorf("recording pending scoped upgrade: %w", err)
+			if len(cacheAgents) > 0 {
+				if err := invalidateAgentParseCaches(ctx, tx, "skipped_files", "file_path", cacheAgents); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO stats(key, value) VALUES (?, ?)
+				 ON CONFLICT(key) DO UPDATE SET value = max(value, excluded.value)`,
+				scopedUpgradePendingKey, target,
+			); err != nil {
+				return fmt.Errorf("recording pending scoped upgrade: %w", err)
+			}
 		}
 	}
 	if providers != nil {

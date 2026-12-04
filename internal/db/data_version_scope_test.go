@@ -319,12 +319,29 @@ func TestCodexUsageVersionScope(t *testing.T) {
 				insertSession(t, d, id, "example", func(s *Session) { s.Agent = id })
 				require.NoError(t, d.SetSessionDataVersion(t.Context(), id, 203))
 			}
+			skips := map[string]int64{"path?agent=codex": 1, "path?agent=claude": 1}
+			failures := map[string]SourceFailure{"path?agent=codex": {MTimeNS: 1}, "path?agent=claude": {MTimeNS: 1}}
+			require.NoError(t, d.ReplaceSkippedFiles(t.Context(), skips))
+			require.NoError(t, d.ReplaceSourceFailures(t.Context(), failures))
 			require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
 				if err := writeUserVersion(t.Context(), tx, 203); err != nil {
 					return err
 				}
 				return advanceDataVersionForArchive(t.Context(), tx, 204, usageOnly)
 			}))
+			pending, err := d.ScopedUpgradePending(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, usageOnly, pending)
+			if usageOnly {
+				delete(skips, "path?agent=codex")
+				delete(failures, "path?agent=codex")
+			}
+			gotSkips, err := d.LoadSkippedFiles(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, skips, gotSkips)
+			gotFailures, err := d.LoadSourceFailures(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, failures, gotFailures)
 			for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentClaude} {
 				want := 204
 				if usageOnly && parser.IsCodexFormatAgent(agent) {
@@ -353,4 +370,29 @@ func TestReplacedCurrentDataVersionScope(t *testing.T) {
 	}))
 	assert.Equal(t, version-1, d.GetSessionDataVersion(t.Context(), string(parser.AgentFreebuff)))
 	assert.Equal(t, version, d.GetSessionDataVersion(t.Context(), string(parser.AgentClaude)))
+}
+
+func TestCodexUsageVersionScopeKeepsEarlierUpgrade(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentAntigravity} {
+		id := string(agent)
+		insertSession(t, d, id, "example", func(s *Session) { s.Agent = id })
+		require.NoError(t, d.SetSessionDataVersion(ctx, id, 202))
+	}
+	require.NoError(t, d.ReplaceSkippedFiles(ctx, map[string]int64{"path?agent=codex": 1, "path?agent=antigravity": 1}))
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if err := writeUserVersion(ctx, tx, 202); err != nil {
+			return err
+		}
+		return advanceDataVersionForArchive(ctx, tx, 204, false)
+	}))
+	pending, err := d.ScopedUpgradePending(ctx)
+	require.NoError(t, err)
+	assert.True(t, pending)
+	assert.Equal(t, 204, d.GetSessionDataVersion(ctx, string(parser.AgentCodex)))
+	assert.Equal(t, 202, d.GetSessionDataVersion(ctx, string(parser.AgentAntigravity)))
+	skips, err := d.LoadSkippedFiles(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int64{"path?agent=codex": 1}, skips)
 }
