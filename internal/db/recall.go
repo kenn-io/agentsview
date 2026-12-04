@@ -1671,10 +1671,9 @@ func buildRecallTextWhere(terms []string, text string) (string, []any) {
 	var args []any
 	for _, term := range terms {
 		// Non-ASCII text can lowercase to an ASCII token; SQLite LIKE cannot
-		// perform that fold. NUL also terminates LIKE and GLOB early. A term
-		// prefix keeps the LIKE pattern within SQLite's length limit.
+		// perform that fold.
 		preds = append(preds, "CASE WHEN "+text+" LIKE ? ESCAPE '\\' OR "+text+" GLOB ('*[^' || char(1) || '-' || char(127) || ']*') OR instr("+text+", char(0)) > 0 THEN agentsview_recall_has_token("+text+", ?) ELSE 0 END")
-		args = append(args, "%"+escapeLike(term[:min(len(term), 128)])+"%", term)
+		args = append(args, "%"+escapeLike(term)+"%", term)
 	}
 	return strings.Join(preds, " OR "), args
 }

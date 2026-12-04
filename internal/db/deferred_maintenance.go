@@ -178,11 +178,11 @@ var widenedArchiveIndexSpecs = []struct {
 }
 
 func hasArchiveRowsLocked(ctx context.Context, w *writerHandle) (bool, error) {
-	hasSessions, err := tableHasRowsLocked(ctx, w.QueryRow, "sessions")
+	hasSessions, err := tableHasRowsLocked(ctx, w, "sessions")
 	if err != nil || hasSessions {
 		return hasSessions, err
 	}
-	return tableHasRowsLocked(ctx, w.QueryRow, "messages")
+	return tableHasRowsLocked(ctx, w, "messages")
 }
 
 // DeferredMaintenancePending reports whether background archive maintenance
@@ -430,12 +430,18 @@ func ensureRecallFTSLocked(ctx context.Context, w *writerHandle, deferRepair boo
 func ensureRecallFTSSpecLocked(
 	ctx context.Context, w *writerHandle, spec recallFTSSpec, deferRepair bool,
 ) (deferred bool, err error) {
+	populated := false
+	if deferRepair {
+		if populated, err = tableHasRowsLocked(ctx, w, spec.table); err != nil {
+			return false, fmt.Errorf("checking %s rows: %w", spec.table, err)
+		}
+	}
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("starting %s FTS maintenance: %w", spec.label, err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	deferred, err = ensureRecallFTSSpecTx(ctx, tx, spec, deferRepair)
+	deferred, err = ensureRecallFTSSpecTx(ctx, tx, spec, deferRepair, populated)
 	if err != nil {
 		return false, err
 	}
@@ -446,7 +452,7 @@ func ensureRecallFTSSpecLocked(
 }
 
 func ensureRecallFTSSpecTx(
-	ctx context.Context, tx *sql.Tx, spec recallFTSSpec, deferRepair bool,
+	ctx context.Context, tx *sql.Tx, spec recallFTSSpec, deferRepair, populated bool,
 ) (deferred bool, err error) {
 	var ftsCount int
 	if err := tx.QueryRowContext(ctx,
@@ -471,22 +477,14 @@ func ensureRecallFTSSpecTx(
 			hadFTS = false
 		}
 	}
-	if !hadFTS && deferRepair {
-		populated, err := tableHasRowsLocked(ctx, func(ctx context.Context, query string, args ...any) rowScanner {
-			return tx.QueryRowContext(ctx, query, args...)
-		}, spec.table)
-		if err != nil {
-			return false, fmt.Errorf("checking %s rows: %w", spec.table, err)
+	if !hadFTS && deferRepair && populated {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+			"DROP TRIGGER IF EXISTS %s_ai; DROP TRIGGER IF EXISTS %s_ad; DROP TRIGGER IF EXISTS %s_au;",
+			spec.table, spec.table, spec.table,
+		)); err != nil {
+			return false, fmt.Errorf("dropping orphaned %s FTS triggers: %w", spec.label, err)
 		}
-		if populated {
-			if _, err := tx.ExecContext(ctx, fmt.Sprintf(
-				"DROP TRIGGER IF EXISTS %s_ai; DROP TRIGGER IF EXISTS %s_ad; DROP TRIGGER IF EXISTS %s_au;",
-				spec.table, spec.table, spec.table,
-			)); err != nil {
-				return false, fmt.Errorf("dropping orphaned %s FTS triggers: %w", spec.label, err)
-			}
-			return true, nil
-		}
+		return true, nil
 	}
 	if _, err := tx.ExecContext(ctx, spec.ddl); err != nil {
 		return false, fmt.Errorf("initializing %s FTS5 (build with -tags fts5): %w", spec.label, err)

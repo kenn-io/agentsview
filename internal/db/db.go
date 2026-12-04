@@ -4683,7 +4683,7 @@ func dropLegacyClaudeSnapshotIndexLocked(ctx context.Context, w *writerHandle) e
 	if !strings.Contains(normalized, "claude_request_id != ''") {
 		return nil
 	}
-	populated, err := tableHasRowsLocked(ctx, w.QueryRow, "messages")
+	populated, err := tableHasRowsLocked(ctx, w, "messages")
 	if err != nil {
 		return fmt.Errorf("checking rows for Claude snapshot index: %w", err)
 	}
@@ -4725,7 +4725,7 @@ func ensureIndexColumnsWithHookLocked(ctx context.Context,
 		populated := false
 		if columns.Valid && columns.String != "" && table.Valid {
 			var err error
-			if populated, err = tableHasRowsLocked(ctx, w.QueryRow, table.String); err != nil {
+			if populated, err = tableHasRowsLocked(ctx, w, table.String); err != nil {
 				return fmt.Errorf("checking rows for index %s: %w", name, err)
 			}
 		}
@@ -4761,9 +4761,9 @@ func ensureIndexColumnsWithHookLocked(ctx context.Context,
 	return nil
 }
 
-func tableHasRowsLocked(ctx context.Context, queryRow func(context.Context, string, ...any) rowScanner, table string) (bool, error) {
+func tableHasRowsLocked(ctx context.Context, w *writerHandle, table string) (bool, error) {
 	var populated bool
-	if err := queryRow(ctx,
+	if err := w.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM "`+table+`")`,
 	).Scan(&populated); err != nil {
 		return false, err
