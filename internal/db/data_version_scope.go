@@ -1,9 +1,13 @@
 package db
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -97,9 +101,46 @@ var dataVersionScopes = map[int][]parser.AgentType{
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
-// matching a SQL condition over stored rows. A regression test must prove that
-// sessions outside the condition cannot change.
+// matching a SQL condition. A regression test must prove that sessions outside
+// the condition cannot change. For transcriptContains, the text must appear
+// byte-for-byte in each affected session's own file.
 var dataVersionSessionScopes = map[int]string{}
+
+func transcriptContains(text string) string {
+	return "agentsview_transcript_may_contain(COALESCE(file_path, ''), '" + strings.ReplaceAll(text, "'", "''") + "')"
+}
+
+// transcriptMayContain returns false only after reading a plain file to EOF.
+func transcriptMayContain(path, text string) bool {
+	ext := filepath.Ext(path)
+	if ext != ".jsonl" && ext != ".json" {
+		return true
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return true
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return true
+	}
+	defer f.Close()
+	needle := []byte(text)
+	buf := make([]byte, 32*1024+len(needle))
+	kept := 0
+	for {
+		n, err := f.Read(buf[kept:])
+		data := buf[:kept+n]
+		if bytes.Contains(data, needle) {
+			return true
+		}
+		if err != nil {
+			return err != io.EOF
+		}
+		kept = min(len(data), max(0, len(needle)-1))
+		copy(buf, data[len(data)-kept:])
+	}
+}
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
 var dataVersionUsageOnlyScopes = map[int]bool{codexUsageClassificationDataVersion: true}

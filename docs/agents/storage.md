@@ -87,6 +87,10 @@ Declare it in `dataVersionScopes` in `internal/db/data_version_scope.go`:
 - To reparse only some sessions, add a SQL condition over stored rows to
   `dataVersionSessionScopes`. Add a regression test proving sessions outside
   the condition cannot change.
+- Use `transcriptContains(text)` when every affected session's own transcript
+  contains the text byte-for-byte. Prove this for sessions whose output depends
+  on another file, such as a Codex fork with changes in its parent. Database,
+  compressed, missing, and unreadable sources remain eligible for reparse.
 - Declare only versions from 131. Released binaries treated earlier versions as
   full rebuilds, and their retry rows cannot be told apart from complete rows.
   `TestValidateDataVersionScopes` enforces these limits.

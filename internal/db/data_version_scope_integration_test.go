@@ -2906,6 +2906,139 @@ func TestSkillScopedUpgradeRereadsOnlyMatchingSources(t *testing.T) {
 	}
 }
 
+func TestTranscriptScopedUpgrade(t *testing.T) {
+	ctx := t.Context()
+	version := db.CurrentDataVersion()
+	restore := db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {parser.AgentCodex}, version: {}})
+	t.Cleanup(restore)
+	root := t.TempDir()
+	var ids, paths []string
+	for i := range 5 {
+		id := fmt.Sprintf("%08d-1111-4111-8111-111111111111", i+1)
+		message := "ordinary message"
+		if i < 2 {
+			message = "marker's message"
+		}
+		path := filepath.Join(root, "rollout-2026-09-01T10-00-00-"+id+".jsonl")
+		dbtest.WriteTestFile(t, path, []byte(testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", "2026-09-01T10:00:00Z"),
+			testjsonl.CodexMsgJSON("user", message, "2026-09-01T10:00:01Z"),
+		)))
+		ids, paths = append(ids, "codex:"+id), append(paths, path)
+	}
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, DisableFilesystemProjectDiscovery: true}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 5, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+	restore()
+	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {parser.AgentCodex}, version: {parser.AgentCodex}}))
+	t.Cleanup(db.InstallDataVersionSessionScopesForTest(map[int]string{version: db.TranscriptContainsForTest("marker's")}))
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "UPDATE messages SET content = 'obsolete' WHERE session_id IN (?, ?)", ids[0], ids[1]); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Equal(t, 2, stats.Synced)
+	assert.Equal(t, 3, stats.Skipped)
+	fresh := dbtest.OpenTestDB(t)
+	freshEngine := sync.NewEngine(ctx, fresh, cfg)
+	require.Equal(t, 5, freshEngine.SyncAll(ctx, nil).Synced)
+	freshEngine.Close()
+	for _, id := range ids {
+		assertParsedSessionEqual(t, database, fresh, id)
+	}
+
+	engine.Close()
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1)); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, "UPDATE sessions SET data_version = ? WHERE id = ?", version-2, ids[3])
+		return err
+	}))
+	f, err := os.OpenFile(paths[2], os.O_APPEND|os.O_WRONLY, 0)
+	require.NoError(t, err)
+	_, err = fmt.Fprintln(f, testjsonl.CodexMsgJSON("user", "appended", "2026-09-01T10:00:02Z"))
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	require.NoError(t, os.Remove(paths[4]))
+	require.NoError(t, database.Close())
+	database, err = db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	assert.Equal(t, version-2, database.GetSessionDataVersion(ctx, ids[3]))
+	assert.Equal(t, version-1, database.GetSessionDataVersion(ctx, ids[4]))
+	engine = sync.NewEngine(ctx, database, cfg)
+	stats = engine.SyncAll(ctx, nil)
+	assert.Zero(t, stats.Failed)
+	assert.Equal(t, 4, stats.Synced)
+	assert.Equal(t, version, database.GetSessionDataVersion(ctx, ids[3]))
+	messages, err := database.GetAllMessages(ctx, ids[2])
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "appended", messages[1].Content)
+	engine.Close()
+}
+
+func TestTranscriptScopedUpgradeNonPlainSources(t *testing.T) {
+	ctx := t.Context()
+	version := db.CurrentDataVersion()
+	agents := []parser.AgentType{parser.AgentCodexCloud, parser.AgentCursorIDE}
+	restore := db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: agents, version: {}})
+	t.Cleanup(restore)
+	cloud, cursor := t.TempDir(), t.TempDir()
+	_, err := mirror.Append(filepath.Join(cloud, "account", "thread-a.jsonl.zstd"), 0, []mirror.Record{
+		{Kind: mirror.KindThread, FetchedAt: time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC), Data: jsontext.Value(`{"id":"thread-a","createdAt":1759320000,"updatedAt":1759323600,"cwd":"/workspace/project-a"}`)},
+		{Kind: mirror.KindItem, Data: jsontext.Value(`{"turnId":"turn-1","startedAtMs":1759320000000,"item":{"type":"userMessage","id":"u1","content":[{"type":"inputText","text":"hello"}]}}`)},
+	})
+	require.NoError(t, err)
+	container, err := sql.Open("sqlite3", filepath.Join(cursor, "state.vscdb"))
+	require.NoError(t, err)
+	_, err = container.ExecContext(ctx, `CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value BLOB)`)
+	require.NoError(t, err)
+	_, err = container.ExecContext(ctx, `INSERT INTO cursorDiskKV VALUES (?, ?), (?, ?)`, "composerData:example", `{"name":"Original","createdAt":1782026756842,"lastUpdatedAt":1782026791522,"fullConversationHeadersOnly":[{"bubbleId":"b1","type":1}]}`, "bubbleId:example:b1", `{"type":1,"text":"hello","createdAt":"2026-06-21T07:27:29.606Z"}`)
+	require.NoError(t, err)
+	require.NoError(t, container.Close())
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodexCloud: {cloud}, parser.AgentCursorIDE: {cursor}}, DisableFilesystemProjectDiscovery: true}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+	for _, agent := range agents {
+		var count int
+		require.NoError(t, database.Reader().QueryRow(ctx, "SELECT count(*) FROM sessions WHERE agent = ?", agent).Scan(&count))
+		require.Positive(t, count)
+	}
+	restore()
+	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: agents, version: agents}))
+	t.Cleanup(db.InstallDataVersionSessionScopesForTest(map[int]string{version: db.TranscriptContainsForTest("missing marker")}))
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err = db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(ctx, nil)
+	assert.Zero(t, stats.Failed)
+	assert.Equal(t, 2, stats.Synced)
+}
+
 func assertParsedSessionEqual(t *testing.T, actual, fresh *db.DB, id string) {
 	t.Helper()
 	ctx := t.Context()

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -13,6 +14,36 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 )
+
+func TestTranscriptContains(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "transcript.jsonl")
+	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("a", 32767)+"it's here"), 0600))
+	directory := filepath.Join(root, "directory.json")
+	require.NoError(t, os.Mkdir(directory, 0700))
+	d := testDB(t)
+	for _, tc := range []struct {
+		path, text string
+		want       bool
+	}{
+		{path, "it's here", true},
+		{path, "absent", false},
+		{filepath.Join(root, "missing.json"), "absent", true},
+		{directory, "absent", true},
+		{path + ".zst", "absent", true},
+		{filepath.Join(root, "state.vscdb#session"), "absent", true},
+	} {
+		t.Run(tc.path+tc.text, func(t *testing.T) {
+			var got bool
+			query := "SELECT " + strings.ReplaceAll(transcriptContains(tc.text), "file_path", "?")
+			require.NoError(t, d.Reader().QueryRow(t.Context(), query, tc.path).Scan(&got))
+			assert.Equal(t, tc.want, got)
+		})
+	}
+	var got bool
+	require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT "+strings.ReplaceAll(transcriptContains("absent"), "file_path", "NULL")).Scan(&got))
+	assert.True(t, got)
+}
 
 func TestScopedDataVersionProviders(t *testing.T) {
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(196, 197))
