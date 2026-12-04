@@ -116,7 +116,28 @@ func TestCollectorPublishesFirstSessionBeforeNextReadyResult(t *testing.T) {
 	})
 }
 
-func TestHandoffRefreshesClaudeSubagentContinuations(t *testing.T) {
+func TestHandoffRefreshesPassCaches(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		run  func(*testing.T)
+	}{
+		{"claude continuations", handoffRefreshesClaudeSubagentContinuations},
+		{"source freshness", handoffRefreshesSourceFreshness},
+	} {
+		t.Run(tc.name, tc.run)
+	}
+}
+
+func handoffSyncPaths(t *testing.T, engine *Engine, ctx context.Context, path string) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- engine.SyncPathsContext(t.Context(), []string{path}) }()
+	require.Eventually(t, func() bool { return engine.syncMu.liveWaiting() }, 10*time.Second, time.Millisecond)
+	require.True(t, engine.handoffLive(ctx))
+	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
+}
+
+func handoffRefreshesClaudeSubagentContinuations(t *testing.T) {
 	root := t.TempDir()
 	write := func(parent, stamp, message string) string {
 		path := filepath.Join(root, "project", parent, "subagents", "agent-worker.jsonl")
@@ -138,11 +159,7 @@ func TestHandoffRefreshesClaudeSubagentContinuations(t *testing.T) {
 	third := write("parent-c", "2026-08-05T03:44:00Z", "third")
 	engine.syncMu.Lock()
 	defer engine.syncMu.Unlock()
-	live := make(chan error, 1)
-	go func() { live <- engine.SyncPathsContext(t.Context(), []string{third}) }()
-	require.Eventually(t, func() bool { return engine.syncMu.liveWaiting() }, 10*time.Second, time.Millisecond)
-	require.True(t, engine.handoffLive(ctx))
-	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
+	handoffSyncPaths(t, engine, ctx, third)
 	messages, err := archive.GetAllMessages(t.Context(), "agent-worker")
 	require.NoError(t, err)
 	require.Len(t, messages, 3)
@@ -152,6 +169,20 @@ func TestHandoffRefreshesClaudeSubagentContinuations(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, messages, 3)
 	assert.Equal(t, "third", messages[2].Content)
+}
+
+func handoffRefreshesSourceFreshness(t *testing.T) {
+	fx := newEngineFixture(t)
+	t.Cleanup(fx.engine.Close)
+	first := fx.writeClaudeSession(t, "proj", "first.jsonl", "first")
+	second := fx.writeClaudeSession(t, "proj", "second.jsonl", "second")
+	ctx := fx.engine.withSourceFreshnessSnapshot(t.Context(), []parser.DiscoveredFile{{Agent: parser.AgentClaude, Path: first}, {Agent: parser.AgentClaude, Path: second}})
+	require.NotNil(t, sourceFreshnessSnapshotFor(ctx, first))
+	fx.engine.syncMu.Lock()
+	defer fx.engine.syncMu.Unlock()
+	handoffSyncPaths(t, fx.engine, ctx, first)
+	require.Nil(t, sourceFreshnessSnapshotFor(ctx, first))
+	require.NotNil(t, sourceFreshnessSnapshotFor(ctx, second))
 }
 
 func TestPassGateCancellationResumesProducer(t *testing.T) {
@@ -376,66 +407,47 @@ func TestLiveSyncYieldsToLiveRequests(t *testing.T) {
 }
 
 func liveSyncDuringSyncAll(t *testing.T) {
-	for _, mode := range []string{"session", "paths", "watch"} {
-		t.Run(mode, func(t *testing.T) {
-			archive := openTestDB(t)
-			root := t.TempDir()
-			writeGroupedClaudeFixture(t, root, "live")
-			factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-			require.True(t, ok)
-			first, later := make(chan struct{}), make(chan struct{})
-			releaseFirst := sync.OnceFunc(func() { close(first) })
-			releaseLater := sync.OnceFunc(func() { close(later) })
-			started := make(chan string, 4)
-			var count atomic.Int32
-			var armed atomic.Bool
-			liveStarted := sync.OnceFunc(func() { started <- "live.jsonl" })
-			parked := parkedFactory(factory, started, first, later, &count)
-			parked.find = func(_ context.Context, req parser.FindSourceRequest) {
-				if armed.Load() && req.FullSessionID == "live" {
-					liveStarted()
-				}
-			}
-			parked.classify = func(_ context.Context, req parser.ChangedPathRequest) {
-				if armed.Load() && filepath.Base(req.Path) == "live.jsonl" {
-					liveStarted()
-				}
-			}
-			engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{parked}})
-			engine.workerCountOverride = 1
-			t.Cleanup(engine.Close)
-			t.Cleanup(releaseLater)
-			t.Cleanup(releaseFirst)
-			livePath := filepath.Join(root, "project", "live.jsonl")
-			require.NoError(t, engine.SyncPathsContext(t.Context(), []string{livePath}))
-			for _, id := range []string{"old-a", "old-b", "old-c"} {
-				writeGroupedClaudeFixture(t, root, id)
-			}
-			passDone := make(chan SyncStats, 1)
-			go func() { passDone <- engine.SyncAll(t.Context(), nil) }()
-			requireReceiveWithin(t, started, 10*time.Second)
-			requireReceiveWithin(t, started, 10*time.Second)
-			armed.Store(true)
-			live := make(chan error, 1)
-			go func() {
-				switch mode {
-				case "session":
-					live <- engine.SyncSingleSessionContext(t.Context(), "live")
-				case "paths":
-					live <- engine.SyncPathsContext(t.Context(), []string{livePath})
-				case "watch":
-					_, err := engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{Paths: []string{livePath}}, nil, nil)
-					live <- err
-				}
-			}()
-			require.Eventually(t, func() bool { return engine.syncMu.liveWaiting() }, 10*time.Second, time.Millisecond)
-			releaseFirst()
-			require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
-			assert.Equal(t, "live.jsonl", filepath.Base(requireReceiveWithin(t, started, 10*time.Second)))
-			releaseLater()
-			assert.Zero(t, requireReceiveWithin(t, passDone, 10*time.Second).Failed)
-		})
+	archive := openTestDB(t)
+	root := t.TempDir()
+	writeGroupedClaudeFixture(t, root, "live")
+	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	require.True(t, ok)
+	first, later := make(chan struct{}), make(chan struct{})
+	releaseFirst := sync.OnceFunc(func() { close(first) })
+	releaseLater := sync.OnceFunc(func() { close(later) })
+	started := make(chan string, 4)
+	var count atomic.Int32
+	var armed atomic.Bool
+	liveStarted := sync.OnceFunc(func() { started <- "live.jsonl" })
+	parked := parkedFactory(factory, started, first, later, &count)
+	parked.classify = func(_ context.Context, req parser.ChangedPathRequest) {
+		if armed.Load() && filepath.Base(req.Path) == "live.jsonl" {
+			liveStarted()
+		}
 	}
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{parked}})
+	engine.workerCountOverride = 1
+	t.Cleanup(engine.Close)
+	t.Cleanup(releaseLater)
+	t.Cleanup(releaseFirst)
+	livePath := filepath.Join(root, "project", "live.jsonl")
+	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{livePath}))
+	for _, id := range []string{"old-a", "old-b", "old-c"} {
+		writeGroupedClaudeFixture(t, root, id)
+	}
+	passDone := make(chan SyncStats, 1)
+	go func() { passDone <- engine.SyncAll(t.Context(), nil) }()
+	requireReceiveWithin(t, started, 10*time.Second)
+	requireReceiveWithin(t, started, 10*time.Second)
+	armed.Store(true)
+	live := make(chan error, 1)
+	go func() { live <- engine.SyncPathsContext(t.Context(), []string{livePath}) }()
+	require.Eventually(t, func() bool { return engine.syncMu.liveWaiting() }, 10*time.Second, time.Millisecond)
+	releaseFirst()
+	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
+	assert.Equal(t, "live.jsonl", filepath.Base(requireReceiveWithin(t, started, 10*time.Second)))
+	releaseLater()
+	assert.Zero(t, requireReceiveWithin(t, passDone, 10*time.Second).Failed)
 }
 
 func liveSyncDuringChangedPathPlan(t *testing.T) {

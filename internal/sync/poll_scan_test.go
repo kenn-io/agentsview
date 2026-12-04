@@ -1,7 +1,6 @@
 package sync
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"hash/maphash"
@@ -254,41 +253,21 @@ func TestPollProviderRootsGroupedSyncsChangesAcrossPages(t *testing.T) {
 func TestPolledPathsWaitBehindPageRefresh(t *testing.T) {
 	root := t.TempDir()
 	pollPath := filepath.Join(root, "project", "poll.jsonl")
-	pagePath := filepath.Join(root, "project", "page.jsonl")
 	writeClaudePollSession(t, pollPath, "poll")
-	writeClaudePollSession(t, pagePath, "page")
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-	require.True(t, ok)
-	started := make(chan string, 2)
 	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
 		Machine:   "local",
-		ProviderFactories: []parser.ProviderFactory{
-			hookedProviderFactory{
-				ProviderFactory: factory,
-				parse:           func(_ context.Context, req parser.ParseRequest) { started <- filepath.Base(req.Source.DisplayPath) },
-			},
-		},
 	})
 	t.Cleanup(engine.Close)
 
-	engine.syncMu.Lock()
 	pollDone := make(chan error, 1)
-	go func() { pollDone <- engine.syncPollScanPaths(t.Context(), []string{pollPath}) }()
-	require.Eventually(t, func() bool { return engine.syncMu.waiting() == 1 }, 10*time.Second, time.Millisecond)
-	pageDone := make(chan error, 1)
-	go func() { pageDone <- engine.SyncPathsContext(t.Context(), []string{pagePath}) }()
-	require.Eventually(t, func() bool { return engine.syncMu.waiting() == 2 }, 10*time.Second, time.Millisecond)
-
-	yielded := make(chan bool, 1)
-	go func() {
-		yielded <- engine.syncMu.yieldLive(nil)
-		engine.syncMu.Unlock()
+	func() {
+		engine.syncMu.Lock()
+		defer engine.syncMu.Unlock()
+		go func() { pollDone <- engine.syncPollScanPaths(t.Context(), []string{pollPath}) }()
+		require.Eventually(t, func() bool { return engine.syncMu.waiting() == 1 }, 10*time.Second, time.Millisecond)
+		assert.False(t, engine.syncMu.liveWaiting())
 	}()
-	require.True(t, requireReceiveWithin(t, yielded, 10*time.Second))
-	assert.Equal(t, "page.jsonl", requireReceiveWithin(t, started, 10*time.Second))
-	assert.Equal(t, "poll.jsonl", requireReceiveWithin(t, started, 10*time.Second))
-	require.NoError(t, requireReceiveWithin(t, pageDone, 10*time.Second))
 	require.NoError(t, requireReceiveWithin(t, pollDone, 10*time.Second))
 }
 

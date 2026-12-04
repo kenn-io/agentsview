@@ -1139,7 +1139,7 @@ func TestWatcherLivePathsWaitBehindOrderedCallbacks(t *testing.T) {
 				release := make(chan struct{})
 				releaseOnce := sync.OnceFunc(func() { close(release) })
 				var callbackCount atomic.Int32
-				w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+				w, err := newLiveWatcherWithBackend(time.Second, 0, func(_ context.Context, batch WatchBatch) error {
 					if callbackCount.Add(1) == 1 {
 						calls <- batch
 						<-release
@@ -1156,7 +1156,15 @@ func TestWatcherLivePathsWaitBehindOrderedCallbacks(t *testing.T) {
 				})
 
 				backend.sendBackendEvent(t, tt.event)
-				receiveWatchBatch(t, calls)
+				if tt.name == "full-sync" {
+					assert.False(t, watchBatchAllowsLiveHandoff(WatchBatch{Paths: []string{"/ordered/file.jsonl"}, FullSync: true}))
+				} else {
+					backend.sendEvent(t, "/ordered/file.jsonl")
+				}
+				ordered := receiveWatchBatch(t, calls)
+				if tt.name != "full-sync" {
+					require.Equal(t, []string{"/ordered/file.jsonl"}, ordered.Paths)
+				}
 				backend.sendEvent(t, "/other/new.jsonl")
 				synctest.Wait()
 				assert.Equal(t, int32(1), callbackCount.Load())
