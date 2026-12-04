@@ -10,7 +10,11 @@ import (
 )
 
 func newPGRawRolloutCommand() *cobra.Command {
-	root := &cobra.Command{Use: "raw-rollout", Short: "Inspect or shadow hosted rollout scopes"}
+	root := &cobra.Command{
+		Use:   "raw-rollout",
+		Short: "Inspect or shadow hosted rollout scopes",
+		Long:  "Inspect or record the rollout scopes that select hosted raw sessions for shadow evaluation.",
+	}
 	for _, action := range []string{"list", "shadow", "clear"} {
 		var device, provider string
 		cmd := &cobra.Command{Use: action + " [target]", Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {

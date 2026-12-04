@@ -67,6 +67,9 @@ func LoadRawParityLinks(ctx context.Context, tx *sql.Tx, id string) ([]rawparity
 		if err := rows.Scan(&link.Kind, &link.Ordinal, &link.CallIndex, &link.EventIndex, db.LabelsScanner(&link.Targets), &link.Missing); err != nil {
 			return nil, err
 		}
+		if link.Targets == nil {
+			link.Targets = []string{}
+		}
 		links = append(links, link)
 	}
 	return links, rows.Err()

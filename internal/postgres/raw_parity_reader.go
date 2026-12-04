@@ -38,6 +38,7 @@ func (r RawParityReader) Candidates(ctx context.Context) ([]rawparity.Candidate,
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	for rows.Next() {
 		var c rawparity.Candidate
 		if err = rows.Scan(&c.ID, &c.Agent, &c.Machine, &c.Group, &c.PublicID, &c.SourceLocal, db.LabelsScanner(&c.Aliases), db.LabelsScanner(&c.Devices)); err != nil {
@@ -47,7 +48,6 @@ func (r RawParityReader) Candidates(ctx context.Context) ([]rawparity.Candidate,
 		out = append(out, c)
 	}
 	err = rows.Err()
-	rows.Close()
 	if err != nil {
 		return nil, err
 	}

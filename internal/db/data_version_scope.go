@@ -102,7 +102,9 @@ var dataVersionScopes = map[int][]parser.AgentType{
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
 // matching a SQL condition over stored rows. A regression test must prove that
 // sessions outside the condition cannot change.
-var dataVersionSessionScopes = map[int]string{}
+var dataVersionSessionScopes = map[int]string{
+	207: "source_session_id = ''",
+}
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
 var dataVersionUsageOnlyScopes = map[int]bool{codexUsageClassificationDataVersion: true}
