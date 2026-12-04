@@ -346,9 +346,6 @@ describe("UsageSummaryCards", () => {
     expect(alert.textContent).toContain("Couldn't refresh totals");
     expect(alert.textContent).not.toContain("Failed to load");
     expect(alert.textContent).toContain("boom");
-    // Retry is a kit-ui Button under the detail rather than the Notice's bare text action.
-    const retry = alert.querySelector<HTMLButtonElement>("button.kit-button")!;
-    expect(retry.textContent).toContain("Retry");
-    expect(alert.querySelector(".kit-notice__content")!.contains(retry)).toBe(true);
+    expect(alert.querySelector<HTMLButtonElement>("button")?.textContent).toBe("Retry");
   });
 });

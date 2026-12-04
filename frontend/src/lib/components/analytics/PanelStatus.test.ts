@@ -27,7 +27,7 @@ it("shows loading, or the error with Retry that is withheld while a retry runs",
         if (pending) {
           expect(button).toBeNull();
         } else {
-          expect(button!.textContent?.trim()).toBe("Retry");
+          expect(button!.textContent).toBe("Retry");
           button!.click();
           expect(retry).toHaveBeenCalledOnce();
         }
