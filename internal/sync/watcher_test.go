@@ -2847,6 +2847,8 @@ func TestWatcherLiveRetryWaitsBehindPrimary(t *testing.T) {
 		time.Sleep(watcherRetryDelay(0, 1))
 		backend.sendEvent(t, "/coalesced")
 		synctest.Wait()
+		time.Sleep(2 * time.Millisecond)
+		synctest.Wait()
 		select {
 		case retry := <-calls:
 			require.FailNow(t, "retry ran while the primary callback was blocked", retry)
