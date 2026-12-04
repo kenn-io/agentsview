@@ -880,17 +880,13 @@ func (db *DB) listRecallEntryLikeCandidates(
 ) ([]RecallEntry, error) {
 	where, args := buildRecallEntryWhere(q, false)
 	textWhere, textArgs := buildRecallEntryTextWhere(terms)
-	scoreExpr, scoreArgs := buildRecallExactTokenScoreExpr(
-		"title || ' ' || body || ' ' || trigger", terms, false,
-	)
 	limit := RecallLimit(q.Limit)
 	query := "SELECT " + recallBaseCols +
 		" FROM recall_entries WHERE " + where +
 		" AND (" + textWhere + ")" +
-		" ORDER BY " + scoreExpr + " DESC, " + recallStableSQLTieOrder("") +
+		" ORDER BY " + recallStableSQLTieOrder("") +
 		", updated_at DESC, id ASC LIMIT ?"
 	args = append(args, textArgs...)
-	args = append(args, scoreArgs...)
 	args = append(args, limit)
 
 	rows, err := db.getReader().QueryContext(ctx, query, args...)
@@ -999,9 +995,6 @@ func (db *DB) listRecallEvidenceLikeCandidates(
 ) ([]RecallEntry, error) {
 	where, args := buildRecallEntryWhere(q, false)
 	textWhere, textArgs := buildRecallEvidenceTextWhere(terms)
-	exactScoreExpr, exactScoreArgs := buildRecallExactTokenScoreExpr(
-		"recall_evidence.snippet", terms, true,
-	)
 	scoreExpr, scoreArgs := buildRecallEvidenceMatchScoreExpr(terms)
 	limit := RecallLimit(q.Limit)
 	query := "SELECT " + recallBaseColsQualified +
@@ -1010,11 +1003,10 @@ func (db *DB) listRecallEvidenceLikeCandidates(
 		" WHERE " + where +
 		" AND (" + textWhere + ")" +
 		" GROUP BY recall_entries.id" +
-		" ORDER BY " + exactScoreExpr + " DESC, " + scoreExpr + " DESC, " +
+		" ORDER BY " + scoreExpr + " DESC, " +
 		recallStableSQLTieOrder("recall_entries") +
 		", recall_entries.updated_at DESC, recall_entries.id ASC LIMIT ?"
 	args = append(args, textArgs...)
-	args = append(args, exactScoreArgs...)
 	args = append(args, scoreArgs...)
 	args = append(args, limit)
 
@@ -1637,16 +1629,10 @@ func buildRecallEntryTextWhere(terms []string) (string, []any) {
 	preds := make([]string, 0, len(terms))
 	var args []any
 	for _, term := range terms {
-		like := "%" + escapeLike(term) + "%"
-		preds = append(preds, `(
-			title LIKE ? ESCAPE '\'
-			OR body LIKE ? ESCAPE '\'
-			OR trigger LIKE ? ESCAPE '\'
-			OR agentsview_recall_has_token(
-				coalesce(title, '') || ' ' || coalesce(body, '') || ' ' || coalesce(trigger, ''), ?
-			)
+		preds = append(preds, `agentsview_recall_has_token(
+			coalesce(title, '') || ' ' || coalesce(body, '') || ' ' || coalesce(trigger, ''), ?
 		)`)
-		args = append(args, like, like, like, term)
+		args = append(args, term)
 	}
 	return strings.Join(preds, " OR "), args
 }
@@ -1686,9 +1672,8 @@ func buildRecallEvidenceTextWhere(terms []string) (string, []any) {
 	preds := make([]string, 0, len(terms))
 	var args []any
 	for _, term := range terms {
-		like := "%" + escapeLike(term) + "%"
-		preds = append(preds, "(recall_evidence.snippet LIKE ? ESCAPE '\\' OR agentsview_recall_has_token(recall_evidence.snippet, ?))")
-		args = append(args, like, term)
+		preds = append(preds, "agentsview_recall_has_token(recall_evidence.snippet, ?)")
+		args = append(args, term)
 	}
 	return strings.Join(preds, " OR "), args
 }
@@ -1698,22 +1683,8 @@ func buildRecallEvidenceMatchScoreExpr(terms []string) (string, []any) {
 	var args []any
 	for _, term := range terms {
 		like := "%" + escapeLike(term) + "%"
-		parts = append(parts, "MAX(CASE WHEN recall_evidence.snippet LIKE ? ESCAPE '\\' OR agentsview_recall_has_token(recall_evidence.snippet, ?) THEN 1 ELSE 0 END)")
-		args = append(args, like, term)
-	}
-	return strings.Join(parts, " + "), args
-}
-
-func buildRecallExactTokenScoreExpr(textExpr string, terms []string, aggregate bool) (string, []any) {
-	parts := make([]string, 0, len(terms))
-	args := make([]any, 0, len(terms))
-	for _, term := range terms {
-		part := "agentsview_recall_has_token(" + textExpr + ", ?)"
-		if aggregate {
-			part = "MAX(" + part + ")"
-		}
-		parts = append(parts, part)
-		args = append(args, term)
+		parts = append(parts, "MAX(CASE WHEN recall_evidence.snippet LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END)")
+		args = append(args, like)
 	}
 	return strings.Join(parts, " + "), args
 }

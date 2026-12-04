@@ -22,6 +22,8 @@ func TestRecallFTSRepairsCreatedButUnfilledIndex(t *testing.T) {
 			for i := range 3 {
 				insertRecallSearchEntry(t, d, fmt.Sprintf("entry-%d", i), index == "entries", index == "evidence")
 			}
+			_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key IN ('recall_entries_fts_ready_v1', 'recall_evidence_fts_ready_v1')`)
+			require.NoError(t, err)
 			leaveRecallFTSUnfilled(t, d, index)
 			require.NoError(t, d.Close())
 
@@ -74,6 +76,8 @@ func TestRecallFTSRepairRollsBackIndexAndTriggersTogether(t *testing.T) {
 	).Scan(&index, &trigger))
 	assert.False(t, index)
 	assert.False(t, trigger)
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE broken_recall_entries SET title = 'updated'`)
+	require.NoError(t, err)
 }
 
 func TestRecallFallbackRanksExactWordsBeforeLookalikes(t *testing.T) {
@@ -143,6 +147,14 @@ func TestRecallFallbackMatchesUnicodeRankerTokens(t *testing.T) {
 				}
 				_, err = d.InsertRecallEntry(ctx, entry)
 				require.NoError(t, err)
+				entry.ID = "ascii"
+				if index == "entries" {
+					entry.Title = "Kdragon clue"
+				} else {
+					entry.Evidence[0].Snippet = "Kdragon clue"
+				}
+				_, err = d.InsertRecallEntry(ctx, entry)
+				require.NoError(t, err)
 				if openMode == "read-only missing index" {
 					dropRecallFTS(t, d, index)
 				} else {
@@ -162,8 +174,8 @@ func TestRecallFallbackMatchesUnicodeRankerTokens(t *testing.T) {
 				t.Cleanup(func() { assert.NoError(t, searcher.Close()) })
 				page, err := searcher.QueryRecallEntries(ctx, RecallQuery{Text: "kdragon"})
 				require.NoError(t, err)
-				require.Len(t, page.RecallEntries, 1)
-				assert.Equal(t, "unicode", page.RecallEntries[0].ID)
+				require.Len(t, page.RecallEntries, 2)
+				assert.ElementsMatch(t, []string{"unicode", "ascii"}, []string{page.RecallEntries[0].ID, page.RecallEntries[1].ID})
 			})
 		}
 	}
