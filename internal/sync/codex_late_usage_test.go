@@ -1,6 +1,7 @@
 package sync_test
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
@@ -8,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -31,9 +33,10 @@ func TestIncrementalSync_CodexLateUsageParity(t *testing.T) {
 		fork, secondSync bool
 	}{
 		{"reasoning newest full", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), reasoning}, []string{count(200, 20)}, true, false, false},
-		{"reasoning newest usage", parser.AgentCodex, config.ArchiveContentUsage, []string{reply("first"), reasoning}, []string{count(200, 20)}, false, false, false},
+		{"usage no reply", parser.AgentCodex, config.ArchiveContentUsage, nil, []string{count(200, 20)}, true, false, false},
+		{"reasoning newest usage", parser.AgentCodex, config.ArchiveContentUsage, []string{reply("first"), reasoning}, []string{count(200, 20)}, true, false, false},
 		{"orphan before count", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), testjsonl.CodexMsgJSON("user", notification, ts)}, []string{testjsonl.CodexTurnContextJSON("gpt-5.4", ts), count(200, 20)}, true, false, false},
-		{"usage model switch", parser.AgentCodex, config.ArchiveContentUsage, []string{reply("first"), reasoning}, []string{testjsonl.CodexTurnContextJSON("gpt-5.4", ts), reply("second"), count(100, 10), count(200, 20)}, false, false, false},
+		{"usage model switch", parser.AgentCodex, config.ArchiveContentUsage, []string{reply("first"), reasoning}, []string{testjsonl.CodexTurnContextJSON("gpt-5.4", ts), reply("second"), count(100, 10), count(200, 20)}, true, false, false},
 		{"reasoning and two counts", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), reasoning}, []string{count(100, 10), count(200, 20)}, true, false, false},
 		{"no reply and two counts", parser.AgentCodex, config.ArchiveContentFull, nil, []string{count(100, 10), count(200, 20)}, true, false, false},
 		{"counts across syncs", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), reply("second")}, []string{count(100, 10)}, true, false, true},
@@ -107,4 +110,70 @@ func TestIncrementalSync_CodexLateUsageParity(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCodexUsageScopedReparsePreservesIdentity(t *testing.T) {
+	t.Parallel()
+	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229fc"
+	const ts = "2024-01-01T10:00:00Z"
+	root := t.TempDir()
+	path := filepath.Join(root, "2024", "01", "01", "rollout-2024-01-01T10-00-00-"+uuid+".jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	content := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", ts),
+		testjsonl.CodexTurnContextJSON("gpt-5.5", ts),
+		testjsonl.CodexMsgJSON("user", "question", ts),
+		`{"timestamp":"2024-01-01T10:00:00Z","type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"thinking"}]}}`,
+	)
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	dbPath := filepath.Join(t.TempDir(), "archive.db")
+	database, err := db.OpenWithArchiveContent(t.Context(), dbPath, config.ArchiveContentUsage)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close() })
+	cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", ArchiveContent: config.ArchiveContentUsage}
+	engine := sync.NewEngine(t.Context(), database, cfg)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	id := "codex:" + uuid
+	before, err := database.GetSessionFull(t.Context(), id)
+	require.NoError(t, err)
+	require.NotNil(t, before)
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(t.Context(), `UPDATE messages SET has_thinking = 0 WHERE session_id = ?`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(t.Context(), `DELETE FROM messages WHERE session_id = ? AND role = 'user'`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = 203 WHERE id = ?`, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(t.Context(), `PRAGMA user_version = 203`)
+		return err
+	}))
+	engine.Close()
+	require.NoError(t, database.Close())
+	database, err = db.OpenWithArchiveContent(t.Context(), dbPath, config.ArchiveContentUsage)
+	require.NoError(t, err)
+	require.Equal(t, 203, database.GetSessionDataVersion(t.Context(), id))
+	info, found := database.GetSessionForIncremental(t.Context(), path, "codex")
+	require.True(t, found)
+	assert.False(t, info.UsageTargetsExact)
+	engine = sync.NewEngine(t.Context(), database, cfg)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	after, err := database.GetSessionFull(t.Context(), id)
+	require.NoError(t, err)
+	require.NotNil(t, after)
+	assert.Equal(t, before.ID, after.ID)
+	assert.Equal(t, before.FilePath, after.FilePath)
+	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), id))
+	info, found = database.GetSessionForIncremental(t.Context(), path, "codex")
+	require.True(t, found)
+	assert.True(t, info.UsageTargetsExact)
+	require.NotNil(t, info.NewestReasoningUsageOrdinal)
+	messages := fetchMessages(t, database, id)
+	require.Len(t, messages, 2)
+	assert.True(t, messages[1].HasThinking)
+	assert.Empty(t, messages[1].ThinkingText)
 }

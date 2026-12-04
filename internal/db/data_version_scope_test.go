@@ -309,3 +309,29 @@ func TestCompleteScopedUpgradeWithoutPending(t *testing.T) {
 	require.NoError(t, d.CompleteScopedUpgrade(ctx))
 	assert.True(t, d.SearchRepairPending())
 }
+
+func TestCodexUsageVersionScope(t *testing.T) {
+	for _, usageOnly := range []bool{false, true} {
+		t.Run(strconv.FormatBool(usageOnly), func(t *testing.T) {
+			d := testDB(t)
+			for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentClaude} {
+				id := string(agent)
+				insertSession(t, d, id, "example", func(s *Session) { s.Agent = id })
+				require.NoError(t, d.SetSessionDataVersion(t.Context(), id, 203))
+			}
+			require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
+				if err := writeUserVersion(t.Context(), tx, 203); err != nil {
+					return err
+				}
+				return advanceDataVersionForArchive(t.Context(), tx, 204, usageOnly)
+			}))
+			for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentClaude} {
+				want := 204
+				if usageOnly && parser.IsCodexFormatAgent(agent) {
+					want = 203
+				}
+				assert.Equal(t, want, d.GetSessionDataVersion(t.Context(), string(agent)), string(agent))
+			}
+		})
+	}
+}

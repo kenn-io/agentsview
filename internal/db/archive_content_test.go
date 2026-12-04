@@ -1514,3 +1514,53 @@ func TestUsageOnlyReplyBoundariesOnlySupportedAgents(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexUsageProjectionRetainsClassification(t *testing.T) {
+	for _, agent := range parser.CodexFormatAgents() {
+		t.Run(string(agent), func(t *testing.T) {
+			input := []Message{
+				{SessionID: "s", Ordinal: 0, Role: "user", Content: "prompt"},
+				{SessionID: "s", Ordinal: 1, Role: "assistant", Model: "model-a", HasThinking: true, ThinkingText: "reasoning"},
+				{SessionID: "s", Ordinal: 2, Role: "assistant", Model: "model-a", HasToolUse: true, Content: "tool call"},
+				{SessionID: "s", Ordinal: 3, Role: "assistant", Model: "model-a", IsSystem: true, TokenUsage: []byte(`{"output_tokens":5}`)},
+			}
+			_, messages := ProjectSessionForStoragePolicy(Session{ID: "s", Agent: string(agent)}, input, config.ArchiveContentUsage)
+			require.Len(t, messages, 4)
+			assert.Equal(t, usageReplyBoundarySource, messages[0].SourceType)
+			assert.True(t, messages[1].HasThinking)
+			assert.True(t, messages[2].HasToolUse)
+			assert.True(t, messages[3].IsSystem)
+			for _, msg := range messages {
+				assert.Empty(t, msg.Content)
+				assert.Empty(t, msg.ThinkingText)
+			}
+		})
+	}
+}
+
+func TestCopyCodexUsagePreservesClassification(t *testing.T) {
+	source := testDB(t)
+	require.NoError(t, source.UpsertSession(t.Context(), Session{ID: "codex-test", Agent: "traex", FilePath: new("/synthetic/session.jsonl")}))
+	require.NoError(t, source.InsertMessages(t.Context(), []Message{
+		{SessionID: "codex-test", Ordinal: 0, Role: "user", Content: "prompt"},
+		{SessionID: "codex-test", Ordinal: 1, Role: "assistant", Model: "model-a", HasThinking: true, ThinkingText: "reasoning"},
+		{SessionID: "codex-test", Ordinal: 2, Role: "assistant", Model: "model-a", HasToolUse: true, Content: "call"},
+		{SessionID: "codex-test", Ordinal: 3, Role: "assistant", Model: "model-a", IsSystem: true, TokenUsage: []byte(`{"output_tokens":5}`)},
+	}))
+	destination := testDB(t)
+	destination.SetArchiveContent(config.ArchiveContentUsage)
+	copied, err := destination.CopyOrphanedDataFromExcluding(t.Context(), source.Path(), nil)
+	require.NoError(t, err)
+	require.Len(t, copied, 1)
+	messages, err := destination.GetAllMessages(t.Context(), "codex-test")
+	require.NoError(t, err)
+	require.Len(t, messages, 4)
+	assert.Equal(t, usageReplyBoundarySource, messages[0].SourceType)
+	assert.True(t, messages[1].HasThinking)
+	assert.True(t, messages[2].HasToolUse)
+	assert.True(t, messages[3].IsSystem)
+	for _, msg := range messages {
+		assert.Empty(t, msg.Content)
+		assert.Empty(t, msg.ThinkingText)
+	}
+}

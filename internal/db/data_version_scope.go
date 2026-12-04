@@ -89,10 +89,11 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	198:                         {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	199:                         {parser.AgentAntigravity, parser.AgentAntigravityCLI},
 	// Every provider whose parser infers a skill name from a SKILL.md read.
-	200: {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentOpenClaude, parser.AgentAmp, parser.AgentCursor, parser.AgentFactory, parser.AgentIflow, parser.AgentOpenClaw, parser.AgentQClaw, parser.AgentDevin, parser.AgentOpenHands, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent, parser.AgentKimi, parser.AgentKimiWork, parser.AgentCline, parser.AgentCrush, parser.AgentGoose, parser.AgentGrok, parser.AgentKiloLegacy, parser.AgentPoolside, parser.AgentRooCode, parser.AgentZCode},
-	201: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
-	202: {parser.AgentClaude, parser.AgentCodex},
-	203: {parser.AgentAntigravity, parser.AgentAntigravityCLI},
+	200:                                 {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentOpenClaude, parser.AgentAmp, parser.AgentCursor, parser.AgentFactory, parser.AgentIflow, parser.AgentOpenClaw, parser.AgentQClaw, parser.AgentDevin, parser.AgentOpenHands, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent, parser.AgentKimi, parser.AgentKimiWork, parser.AgentCline, parser.AgentCrush, parser.AgentGoose, parser.AgentGrok, parser.AgentKiloLegacy, parser.AgentPoolside, parser.AgentRooCode, parser.AgentZCode},
+	201:                                 {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
+	202:                                 {parser.AgentClaude, parser.AgentCodex},
+	203:                                 {parser.AgentAntigravity, parser.AgentAntigravityCLI},
+	codexUsageClassificationDataVersion: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -244,6 +245,10 @@ func (db *DB) CompleteScopedUpgrade(ctx context.Context) error {
 }
 
 func advanceDataVersion(ctx context.Context, tx *sql.Tx, target int) error {
+	return advanceDataVersionForArchive(ctx, tx, target, false)
+}
+
+func advanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, usageOnly bool) error {
 	current, _, err := readUserVersion(ctx, tx)
 	if err != nil {
 		return fmt.Errorf("reading data version: %w", err)
@@ -280,7 +285,7 @@ func advanceDataVersion(ctx context.Context, tx *sql.Tx, target int) error {
 		}
 	}
 	if providers != nil {
-		if err := promoteUnaffectedSessions(ctx, tx, current, target); err != nil {
+		if err := promoteUnaffectedSessions(ctx, tx, current, target, usageOnly); err != nil {
 			return err
 		}
 		if conditioned {
@@ -325,7 +330,7 @@ func invalidateStaleSkippedFiles(ctx context.Context, tx *sql.Tx, target int) er
 // promoteUnaffectedSessions stamps complete unaffected session rows with the
 // target version. Rows below the archive version are retry markers and stay
 // stale.
-func promoteUnaffectedSessions(ctx context.Context, tx *sql.Tx, current, target int) error {
+func promoteUnaffectedSessions(ctx context.Context, tx *sql.Tx, current, target int, usageOnly bool) error {
 	args := []any{target, current, target}
 	var affected []string
 	for version := current + 1; version <= target; version++ {
@@ -337,6 +342,9 @@ func promoteUnaffectedSessions(ctx context.Context, tx *sql.Tx, current, target 
 			args = append(args, string(agent))
 		}
 		clause := "agent IN (" + strings.TrimSuffix(strings.Repeat("?,", len(agents)), ",") + ")"
+		if version == codexUsageClassificationDataVersion && !usageOnly {
+			clause += " AND 0"
+		}
 		if condition, ok := dataVersionSessionScopes[version]; ok {
 			clause += " AND COALESCE((" + condition + "), 0)"
 		}

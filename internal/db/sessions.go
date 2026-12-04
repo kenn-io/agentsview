@@ -3326,6 +3326,7 @@ type IncrementalInfo struct {
 	HasTotalOutputTokens bool
 	HasPeakContextTokens bool
 	// PendingUsageOrdinal is the newest usage-less non-reasoning assistant in the current turn.
+	// Reasoning can take usage only while it is the newest assistant; see CodexCollectingSink.
 	PendingUsageOrdinal *int
 	// NewestReasoningUsageOrdinal is the newest assistant when it is usage-less reasoning.
 	NewestReasoningUsageOrdinal *int
@@ -3431,7 +3432,9 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 	var fs, fm, fi, fd, pendingUsageOrdinal, reasoningOrdinal sql.NullInt64
 	var firstMsg, lastEntryUUID sql.NullString
 	var linearParse sql.NullBool
+	var storedDataVersion int
 	err = db.getReader().QueryRow(ctx,
+		// Orphan tool results are flushed after the parser assigns usage, so they are not turn boundaries.
 		`WITH turn_boundary AS MATERIALIZED (
 			SELECT MAX(u.ordinal) AS ordinal FROM messages u
 			WHERE u.session_id = (SELECT id FROM sessions WHERE file_path = ? AND agent = ? AND deleted_at IS NULL AND source_missing_at IS NULL)
@@ -3446,7 +3449,7 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 			message_count, user_message_count,
 			first_message,
 			total_output_tokens, peak_context_tokens,
-			has_total_output_tokens, has_peak_context_tokens,
+			has_total_output_tokens, has_peak_context_tokens, s.data_version,
 			(SELECT m.ordinal
 			 FROM messages m
 			 WHERE m.session_id = s.id
@@ -3483,7 +3486,7 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 		&info.MsgCount, &info.UserMsgCount,
 		&firstMsg,
 		&info.TotalOutputTokens, &info.PeakContextTokens,
-		&info.HasTotalOutputTokens, &info.HasPeakContextTokens,
+		&info.HasTotalOutputTokens, &info.HasPeakContextTokens, &storedDataVersion,
 		&pendingUsageOrdinal, &reasoningOrdinal,
 	)
 	if err != nil {
@@ -3510,7 +3513,7 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 	if fd.Valid {
 		info.FileDevice = fd.Int64
 	}
-	info.UsageTargetsExact = !db.usageOnlyStorage()
+	info.UsageTargetsExact = !db.usageOnlyStorage() || (codexUsageAgent(agent) && storedDataVersion >= codexUsageClassificationDataVersion)
 	if info.UsageTargetsExact && pendingUsageOrdinal.Valid {
 		ordinal := int(pendingUsageOrdinal.Int64)
 		info.PendingUsageOrdinal = &ordinal

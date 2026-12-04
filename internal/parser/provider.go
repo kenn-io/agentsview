@@ -1164,7 +1164,8 @@ type IncrementalRequest struct {
 	// StoredPRLinks lets repeated PR URLs stay incremental; nil reparses any appended valid pr-link.
 	StoredPRLinks map[string]struct{}
 	// StoredPendingUsageOrdinal is the newest usage-less non-reasoning assistant
-	// in the current turn. Codex uses it to attach a late token count.
+	// in the current turn. Codex uses it to attach a late token count; reasoning
+	// is eligible only while newest, as in CodexCollectingSink.
 	StoredPendingUsageOrdinal *int
 	// StoredNewestReasoningUsageOrdinal identifies the newest usage-less reasoning row.
 	StoredNewestReasoningUsageOrdinal *int
