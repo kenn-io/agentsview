@@ -101,6 +101,24 @@ func (budget *parseRetentionBudget) acquire(
 	}, nil
 }
 
+// tryAcquire reserves sourceBytes only when capacity is free right now. It
+// never waits, so a caller already holding a lease cannot deadlock against
+// other holders doing the same.
+func (budget *parseRetentionBudget) tryAcquire(
+	sourceBytes int64,
+) *parseRetentionLease {
+	weight := budget.weight(sourceBytes)
+	if !budget.weighted.TryAcquire(weight) {
+		return nil
+	}
+	budget.noteKnownLargeSource(sourceBytes)
+	budget.acquired.Add(1)
+	return &parseRetentionLease{
+		budget: budget, weight: weight,
+		retainedBytes: budget.retainedBytes(sourceBytes),
+	}
+}
+
 func (budget *parseRetentionBudget) noteKnownLargeSource(sourceBytes int64) {
 	if budget.scavengeEveryAcquire || sourceBytes >= parseRetentionScavengeThreshold {
 		budget.scavengePending.Store(true)
@@ -225,6 +243,13 @@ func (lease *parseRetentionLease) Release() {
 	lease.once.Do(func() {
 		lease.budget.weighted.Release(lease.weight)
 	})
+}
+
+// absorb moves extra's reservation into lease, so one Release frees both.
+func (lease *parseRetentionLease) absorb(extra *parseRetentionLease) {
+	lease.weight += extra.weight
+	lease.retainedBytes += extra.retainedBytes
+	extra.once.Do(func() {})
 }
 
 func releaseParseRetentionLeases(leases []*parseRetentionLease) {

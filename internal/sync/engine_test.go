@@ -7160,6 +7160,7 @@ func TestProjectIdentityIncrementalStatePreservesExplicitSourceProject(
 				t.Context(),
 				parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path},
 				appendedInfo,
+				appendedInfo.Size(),
 				parser.AgentClaude,
 				func(
 					_ string,
@@ -7170,7 +7171,7 @@ func TestProjectIdentityIncrementalStatePreservesExplicitSourceProject(
 						Ordinal: inc.NextOrdinal,
 					}}, nil, nil, nil, appendedInfo.ModTime(), int64(len(appended)), nil, nil, nil
 				},
-				nil, "", nil, "", false,
+				nil, "", nil, "", false, false, nil,
 			)
 			require.True(t, ok)
 			require.NotNil(t, result.incremental)
@@ -7263,6 +7264,7 @@ func TestProjectIdentityLegacyMappedSnapshotReparsesBeforeIncrementalAppend(
 		t.Context(),
 		parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path},
 		appendedInfo,
+		appendedInfo.Size(),
 		parser.AgentClaude,
 		func(
 			_ string,
@@ -7271,7 +7273,7 @@ func TestProjectIdentityLegacyMappedSnapshotReparsesBeforeIncrementalAppend(
 			parseCalled = true
 			return nil, nil, nil, nil, time.Time{}, 0, nil, nil, nil
 		},
-		nil, "", nil, "", false,
+		nil, "", nil, "", false, false, nil,
 	)
 	assert.False(t, ok,
 		"legacy snapshots must fall through to a source-aware full parse")

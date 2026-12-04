@@ -18871,3 +18871,139 @@ func TestImageTextSurvivesFullResync(t *testing.T) {
 		})
 	}
 }
+
+func TestIncrementalAppendRetentionUnderHeldLease(t *testing.T) {
+	t.Parallel()
+	smallStart := testjsonl.ClaudeUserJSON("start", tsZero)
+	splitLines := append([]string(nil),
+		claudeSplitShapes["cumulative_text"].lines...,
+	)
+	splitLines[0] = strings.ReplaceAll(
+		splitLines[0], "context", strings.Repeat("x", 600<<10),
+	)
+
+	for _, tt := range []struct {
+		name              string
+		capacity          int64
+		initial           []string
+		append            []string
+		sessionID         string
+		wantNoFullParse   bool
+		checkLeaseRelease bool
+		sidecarSize       int64
+		priorSidecar      bool
+		wantPressure      bool
+	}{
+		{
+			name: "persisted output", capacity: 2 << 20, initial: []string{smallStart},
+			sessionID: "sidecar", sidecarSize: 600 << 10, wantPressure: true,
+			checkLeaseRelease: true,
+		},
+		{
+			name: "prior persisted output", capacity: 2 << 20, initial: []string{smallStart},
+			append: []string{testjsonl.ClaudeUserJSON("next", tsZeroS5)}, sessionID: "prior", sidecarSize: 600 << 10, priorSidecar: true,
+		},
+		{
+			name: "oversized persisted output", capacity: 128 << 20, initial: []string{smallStart},
+			sessionID: "oversized", sidecarSize: 40 << 20,
+		},
+		{
+			name:              "split suffix",
+			capacity:          2 << 20,
+			initial:           splitLines[:3],
+			append:            splitLines[3:],
+			sessionID:         "split",
+			wantNoFullParse:   true,
+			checkLeaseRelease: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
+			env, dir := newClaudeSplitTestEnv(
+				t, counter, config.ArchiveContentFull,
+			)
+			sync.SetParseRetentionCapacity(env.engine, tt.capacity)
+			path := filepath.Join(dir, "proj", tt.sessionID+".jsonl")
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+			if tt.sidecarSize > 0 {
+				sidecar := filepath.Join(dir, "proj", tt.sessionID, "tool-results", "output.txt")
+				require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o755))
+				f, err := os.Create(sidecar)
+				require.NoError(t, err)
+				require.NoError(t, f.Truncate(tt.sidecarSize))
+				require.NoError(t, f.Close())
+				line := fmt.Sprintf(`{"type":"user","timestamp":"2024-01-01T10:00:03Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"<persisted-output>"}]},"toolUseResult":{"persistedOutputPath":%q}}`, sidecar)
+				if tt.priorSidecar {
+					tt.initial = append(tt.initial, line)
+				} else {
+					tt.append = []string{line}
+				}
+			}
+			require.NoError(t, os.WriteFile(path, []byte(strings.Join(tt.initial, "\n")+"\n"), 0o644))
+			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+			counter.full.Store(0)
+
+			syncAppendWhileRetentionIsHeld(
+				t, env.engine, path, strings.Join(tt.append, "\n")+"\n",
+				tt.wantPressure, tt.checkLeaseRelease,
+			)
+			if tt.wantNoFullParse {
+				assert.Zero(t, counter.full.Load(),
+					"finishing the split response must not re-parse the transcript")
+				msgs := fetchMessages(t, env.db, tt.sessionID)
+				require.Len(t, msgs, 2)
+				assert.Equal(t, "Hello world", msgs[1].Content)
+			}
+		})
+	}
+}
+
+func syncAppendWhileRetentionIsHeld(
+	t *testing.T, engine *sync.Engine, path, appended string,
+	wantPressure, checkLeaseRelease bool,
+) {
+	t.Helper()
+	release, err := sync.HoldParseRetention(t.Context(), engine, 1)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	completed := false
+	started := false
+	t.Cleanup(func() {
+		cancel()
+		release()
+		if started && !completed {
+			<-done
+		}
+	})
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(appended)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	started = true
+	go func() { done <- engine.SyncPathsContext(ctx, []string{path}) }()
+	select {
+	case <-sync.ParseRetentionPressure(engine):
+		require.True(t, wantPressure,
+			"an admitted append waited for the held retention lease")
+		release()
+		err = <-done
+		completed = true
+		require.NoError(t, err)
+	case err = <-done:
+		completed = true
+		require.False(t, wantPressure,
+			"a prefix rebuild should wait for the held retention lease")
+		require.NoError(t, err)
+	}
+	if checkLeaseRelease {
+		release()
+		cancelled, cancelNow := context.WithCancel(t.Context())
+		cancelNow()
+		releaseAll, err := sync.HoldParseRetention(cancelled, engine, -1)
+		require.NoError(t, err, "the append lease must be released after sync")
+		releaseAll()
+	}
+}
