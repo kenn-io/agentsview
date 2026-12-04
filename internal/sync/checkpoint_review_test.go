@@ -17,7 +17,28 @@ import (
 type appendAfterFingerprintFactory struct {
 	parser.ProviderFactory
 	append       func() error
+	duringParse  func() error
+	parseErr     error
 	resumeOffset int64
+}
+
+func (p *appendAfterFingerprintProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
+	if p.factory.duringParse == nil {
+		return p.Provider.Parse(ctx, req)
+	}
+	sink := &appendDuringCodexReadSink{CodexSessionSink: parser.NewCodexCollectingSink(0), append: p.factory.duringParse}
+	p.factory.duringParse = nil
+	sess, msgs, cursor, state, anchor, retry, err := parser.ParseCodexSessionStreaming(ctx, p.Provider, req.Machine, req.Source, sink)
+	p.factory.parseErr = sink.err
+	if err != nil {
+		return parser.ParseOutcome{}, err
+	}
+	result := parser.ParseResultOutcome{Result: parser.ParseResult{Session: *sess, Messages: msgs, Checkpoint: cursor, CheckpointHashState: state, CheckpointAnchorDigest: anchor}, DataVersion: parser.DataVersionCurrent}
+	if retry != "" {
+		result.DataVersion = parser.DataVersionNeedsRetry
+		result.RetryReason = retry
+	}
+	return parser.ParseOutcome{Results: []parser.ParseResultOutcome{result}, ResultSetComplete: true, ForceReplace: true}, nil
 }
 
 func (p *appendAfterFingerprintProvider) ParseIncremental(ctx context.Context, req parser.IncrementalRequest) (parser.IncrementalOutcome, parser.IncrementalStatus, error) {
@@ -135,7 +156,7 @@ func (s *appendDuringCodexReadSink) AppendMessage(msg parser.ParsedMessage) int 
 	return s.CodexSessionSink.AppendMessage(msg)
 }
 
-func TestCodexSnapshotExcludesAppendDuringRead(t *testing.T) {
+func TestCodexSyncResumesAppendDuringFullRead(t *testing.T) {
 	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c97"
 	root := t.TempDir()
@@ -145,33 +166,63 @@ func TestCodexSnapshotExcludesAppendDuringRead(t *testing.T) {
 		testjsonl.CodexMsgJSON("user", "hello", "2024-01-01T10:00:01Z"),
 	)
 	require.NoError(t, os.WriteFile(path, []byte(initial), 0o600))
-	provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+	delegate, ok := parser.ProviderFactoryByType(parser.AgentCodex)
 	require.True(t, ok)
-	source, found, err := provider.FindSource(t.Context(), parser.FindSourceRequest{FullSessionID: "codex:" + uuid})
-	require.NoError(t, err)
-	require.True(t, found)
-	sink := &appendDuringCodexReadSink{CodexSessionSink: parser.NewCodexCollectingSink(0), append: func() error {
+	factory := &appendAfterFingerprintFactory{ProviderFactory: delegate, duringParse: func() error {
 		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
 			return err
 		}
-		_, err = f.WriteString(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("assistant", "later", "2024-01-01T10:00:02Z")))
+		_, err = f.WriteString(testjsonl.JoinJSONL(
+			testjsonl.CodexMsgJSON("assistant", "later", "2024-01-01T10:00:02Z"),
+			testjsonl.CodexTokenCountJSON("2024-01-01T10:00:03Z", 100, 10, 80),
+		))
 		return errors.Join(err, f.Close())
 	}}
-	session, _, _, hashState, _, _, err := parser.ParseCodexSessionStreaming(t.Context(), provider, "local", source, sink)
+	database := openTestDB(t)
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
+	engine := NewEngine(t.Context(), database, cfg)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	require.Nil(t, factory.duringParse)
+	require.NoError(t, factory.parseErr)
+	id := "codex:" + uuid
+	checkpoint, found, err := database.GetParserCheckpoint(t.Context(), id)
 	require.NoError(t, err)
-	require.Nil(t, sink.append)
-	require.NoError(t, sink.err)
-	require.Equal(t, int64(len(initial)), session.File.Size)
+	require.True(t, found)
+	require.Equal(t, int64(len(initial)), checkpoint.Offset)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	require.Greater(t, info.Size(), session.File.Size)
-	checkpointHash, err := codexHashStateDigest(hashState)
+	require.Greater(t, info.Size(), checkpoint.Offset)
+	prefixHash, err := ComputeFileHashPrefix(path, checkpoint.Offset)
 	require.NoError(t, err)
-	prefixHash, err := ComputeFileHashPrefix(path, session.File.Size)
+	require.Equal(t, prefixHash, checkpoint.Hash)
+	commits := 0
+	engine.incrementalCommittedHook = func(string) { commits++ }
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, 1, commits)
+	require.Equal(t, checkpoint.Offset, factory.resumeOffset)
+
+	freshDB := openTestDB(t)
+	cfg.ProviderFactories = nil
+	fresh := NewEngine(t.Context(), freshDB, cfg)
+	t.Cleanup(fresh.Close)
+	require.Equal(t, 1, fresh.SyncAll(t.Context(), nil).Synced)
+	got, err := database.GetAllMessages(t.Context(), id)
 	require.NoError(t, err)
-	require.Equal(t, checkpointHash, session.File.Hash)
-	require.Equal(t, prefixHash, session.File.Hash)
+	want, err := freshDB.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+	gotUsage, err := database.GetUsageEvents(t.Context(), id)
+	require.NoError(t, err)
+	wantUsage, err := freshDB.GetUsageEvents(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, wantUsage, gotUsage)
+	gotTotals, err := database.GetSessionUsage(t.Context(), id, true)
+	require.NoError(t, err)
+	wantTotals, err := freshDB.GetSessionUsage(t.Context(), id, true)
+	require.NoError(t, err)
+	require.Equal(t, wantTotals, gotTotals)
 }
 
 // Regression tests for the review findings on checkpoint consistency:
