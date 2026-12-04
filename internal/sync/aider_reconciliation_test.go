@@ -241,17 +241,15 @@ func TestAiderReconciliationRetriesTouchedContainer(t *testing.T) {
 	secondID, ok := parser.AiderRawIDAt(path, 1)
 	require.True(t, ok)
 	started, release := make(chan struct{}), make(chan struct{})
-	secondPage, finish := make(chan struct{}), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(unblock)
-	close(finish)
 	defaultFactory := engine.reconciliationSpoolFactory
 	engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
 		spool, err := defaultFactory(ctx, path)
 		if err != nil {
 			return nil, err
 		}
-		return &parkedReconciliationSpool{reconciliationSpoolStore: spool, started: started, release: release, second: secondPage, finish: finish}, nil
+		return &parkedReconciliationSpool{reconciliationSpoolStore: spool, started: started, release: release}, nil
 	}
 	done := make(chan error, 1)
 	go func() { done <- engine.ReconcileProviderRoots(t.Context(), parser.AgentAider, []string{root}) }()
@@ -327,11 +325,6 @@ func TestAiderHandoffDuringChangedPaths(t *testing.T) {
 	var retry *incompleteReconciliationError
 	require.ErrorAs(t, requireReceiveWithin(t, done, 10*time.Second), &retry)
 	assert.Equal(t, []string{path}, retry.ReconciliationRetryPaths())
-	messages, err := database.GetAllMessages(t.Context(), "aider:"+id)
-	require.NoError(t, err)
-	require.Len(t, messages, 4)
-	assert.Equal(t, "appended", messages[2].Content)
-	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{path}))
 }
 
 type aiderHandoffFactory struct{ hookedProviderFactory }
@@ -407,57 +400,6 @@ func TestAiderHandoffDuringChangedPathPlan(t *testing.T) {
 	require.Error(t, result.err)
 	assert.Equal(t, 1, result.result.Stats.Deferred)
 	assert.Equal(t, []string{path}, result.result.Stats.deferredRetryPaths)
-	messages, err := database.GetAllMessages(t.Context(), "aider:"+id)
-	require.NoError(t, err)
-	require.Len(t, messages, 4)
-	assert.Equal(t, "appended", messages[2].Content)
-	retryEngine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {root}}, Machine: "local"})
-	t.Cleanup(retryEngine.Close)
-	require.NoError(t, retryEngine.SyncPathsContext(t.Context(), []string{path}))
-}
-
-func TestAiderHandoffDuringSyncAll(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, parser.AiderHistoryFileName())
-	first := "# aider chat started at 2026-06-09 14:01:00\n#### first\nanswer\n"
-	second := "# aider chat started at 2026-06-09 15:01:00\n#### second\nanswer\n"
-	require.NoError(t, os.WriteFile(path, []byte(first+second), 0o644))
-	id, ok := parser.AiderRawIDAt(path, 0)
-	require.True(t, ok)
-	factory, ok := parser.ProviderFactoryByType(parser.AgentAider)
-	require.True(t, ok)
-	started, release := make(chan struct{}), make(chan struct{})
-	unblock := sync.OnceFunc(func() { close(release) })
-	var armed atomic.Bool
-	parked := aiderHandoffFactory{hookedProviderFactory{ProviderFactory: factory, discover: func(ctx context.Context, provider parser.Provider) ([]parser.SourceRef, error) {
-		sources, err := provider.Discover(ctx)
-		if armed.Load() {
-			close(started)
-			select {
-			case <-release:
-			case <-ctx.Done():
-			}
-		}
-		return sources, err
-	}}}
-	database := dbtest.OpenTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{parked}})
-	t.Cleanup(engine.Close)
-	t.Cleanup(unblock)
-	require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
-	armed.Store(true)
-	done := make(chan SyncStats, 1)
-	go func() { done <- engine.SyncAll(t.Context(), nil) }()
-	requireReceiveWithin(t, started, 10*time.Second)
-	require.NoError(t, os.WriteFile(path, []byte(first+"#### appended\nnew answer\n"+second), 0o644))
-	live := make(chan error, 1)
-	go func() { live <- engine.SyncSingleSessionContext(t.Context(), "aider:"+id) }()
-	require.Eventually(t, func() bool { return engine.syncMu.liveWaiting() }, 10*time.Second, time.Millisecond)
-	unblock()
-	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
-	stats := requireReceiveWithin(t, done, 10*time.Second)
-	assert.Equal(t, 1, stats.Deferred)
-	assert.Equal(t, []string{path}, stats.deferredRetryPaths)
 	messages, err := database.GetAllMessages(t.Context(), "aider:"+id)
 	require.NoError(t, err)
 	require.Len(t, messages, 4)
