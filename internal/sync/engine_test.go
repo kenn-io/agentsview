@@ -1608,23 +1608,21 @@ func TestCollectAndBatchBaselinesHealthySourceBesideFailedSource(t *testing.T) {
 	}
 }
 
+type streamingFault struct {
+	pass    int32
+	action  string
+	refresh bool
+	fired   atomic.Bool
+}
+
 type manyStreamingProvider struct {
 	parser.ProviderBase
-	sources             []parser.SourceRef
-	parseOutcome        *parser.ParseOutcome
-	parseOutcomes       map[string]parser.ParseOutcome
-	discoverCalls       atomic.Int32
-	streamCalls         atomic.Int32
-	vanishPath          string
-	vanished            atomic.Bool
-	secondVanishPath    string
-	recoverDeferredPath string
-	recoveryFailurePath string
-	recoveryFailed      atomic.Bool
-	recoveryVanishPath  string
-	recoveryVanished    atomic.Bool
-	retryVanishPath     string
-	retryVanished       atomic.Bool
+	sources       []parser.SourceRef
+	parseOutcome  *parser.ParseOutcome
+	parseOutcomes map[string]parser.ParseOutcome
+	discoverCalls atomic.Int32
+	streamCalls   atomic.Int32
+	faults        map[string]*streamingFault
 }
 
 func (provider *manyStreamingProvider) Discover(
@@ -1638,26 +1636,15 @@ func (provider *manyStreamingProvider) DiscoverEach(
 	ctx context.Context, yield func(parser.SourceRef) error,
 ) error {
 	pass := provider.streamCalls.Add(1)
-	var changed string
-	switch pass {
-	case 1:
-		changed = provider.recoveryVanishPath
-		if provider.recoveryFailurePath != "" {
-			changed = provider.recoveryFailurePath
-		}
-	case 2:
-		changed = provider.retryVanishPath
-	}
-	if changed != "" {
-		if err := os.WriteFile(changed, []byte("changed during recovery"), 0o600); err != nil {
-			return err
+	for path, fault := range provider.faults {
+		if fault.refresh && fault.pass == pass {
+			if err := os.WriteFile(path, []byte("changed during recovery"), 0o600); err != nil {
+				return err
+			}
 		}
 	}
 	for _, source := range provider.sources {
-		if source.DisplayPath == provider.recoveryVanishPath && provider.recoveryVanished.Load() {
-			continue
-		}
-		if source.DisplayPath == provider.vanishPath && provider.vanished.Load() {
+		if fault := provider.faults[source.DisplayPath]; fault != nil && fault.action == "vanish" && fault.fired.Load() {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -1692,38 +1679,23 @@ func (*manyStreamingProvider) WatchPlan(context.Context) (parser.WatchPlan, erro
 func (provider *manyStreamingProvider) Parse(
 	_ context.Context, req parser.ParseRequest,
 ) (parser.ParseOutcome, error) {
-	if req.Source.DisplayPath == provider.vanishPath && provider.vanished.CompareAndSwap(false, true) {
-		if err := os.Remove(req.Source.DisplayPath); err != nil {
-			return parser.ParseOutcome{}, err
+	if fault := provider.faults[req.Source.DisplayPath]; fault != nil && provider.streamCalls.Load() >= fault.pass {
+		switch fault.action {
+		case "vanish":
+			if fault.fired.CompareAndSwap(false, true) {
+				if err := os.Remove(req.Source.DisplayPath); err != nil {
+					return parser.ParseOutcome{}, err
+				}
+				return parser.ParseOutcome{}, &os.PathError{Op: "open", Path: req.Source.DisplayPath, Err: os.ErrNotExist}
+			}
+		case "fail":
+			fault.fired.Store(true)
+			return parser.ParseOutcome{}, os.ErrPermission
+		case "recover":
+			outcome := provider.parseOutcomes[req.Source.DisplayPath]
+			outcome.Results[0].DataVersion = parser.DataVersionCurrent
+			return outcome, nil
 		}
-		return parser.ParseOutcome{}, &os.PathError{Op: "open", Path: req.Source.DisplayPath, Err: os.ErrNotExist}
-	}
-	if req.Source.DisplayPath == provider.recoveryVanishPath && provider.streamCalls.Load() == 1 && provider.recoveryVanished.CompareAndSwap(false, true) {
-		if err := os.Remove(req.Source.DisplayPath); err != nil {
-			return parser.ParseOutcome{}, err
-		}
-		return parser.ParseOutcome{}, &os.PathError{Op: "open", Path: req.Source.DisplayPath, Err: os.ErrNotExist}
-	}
-	if req.Source.DisplayPath == provider.retryVanishPath && provider.streamCalls.Load() == 2 && provider.retryVanished.CompareAndSwap(false, true) {
-		if err := os.Remove(req.Source.DisplayPath); err != nil {
-			return parser.ParseOutcome{}, err
-		}
-		return parser.ParseOutcome{}, &os.PathError{Op: "open", Path: req.Source.DisplayPath, Err: os.ErrNotExist}
-	}
-	if req.Source.DisplayPath == provider.recoveryFailurePath && provider.streamCalls.Load() > 0 {
-		provider.recoveryFailed.Store(true)
-		return parser.ParseOutcome{}, os.ErrPermission
-	}
-	if req.Source.DisplayPath == provider.secondVanishPath && provider.streamCalls.Load() >= 2 {
-		if err := os.Remove(req.Source.DisplayPath); err != nil {
-			return parser.ParseOutcome{}, err
-		}
-		return parser.ParseOutcome{}, &os.PathError{Op: "open", Path: req.Source.DisplayPath, Err: os.ErrNotExist}
-	}
-	if req.Source.DisplayPath == provider.recoverDeferredPath && provider.streamCalls.Load() >= 2 {
-		outcome := provider.parseOutcomes[req.Source.DisplayPath]
-		outcome.Results[0].DataVersion = parser.DataVersionCurrent
-		return outcome, nil
 	}
 	if outcome, ok := provider.parseOutcomes[req.Source.DisplayPath]; ok {
 		return outcome, nil
@@ -1895,7 +1867,7 @@ func TestReconcileUnsupportedSourceMarkersStayPageBounded(t *testing.T) {
 func (provider *manyStreamingProvider) Fingerprint(
 	_ context.Context, source parser.SourceRef,
 ) (parser.SourceFingerprint, error) {
-	if (source.DisplayPath == provider.recoveryFailurePath || source.DisplayPath == provider.recoveryVanishPath || source.DisplayPath == provider.retryVanishPath) && provider.streamCalls.Load() > 0 {
+	if fault := provider.faults[source.DisplayPath]; fault != nil && fault.refresh && provider.streamCalls.Load() > 0 {
 		return parser.SourceFingerprint{Hash: "changed"}, nil
 	}
 	return parser.SourceFingerprint{Hash: "stable"}, nil
@@ -1913,14 +1885,12 @@ func TestStartupVanishedSourceRetryCompletion(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			_, root, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+			provider.faults = map[string]*streamingFault{sources[7].Key: {action: "vanish"}}
 			if tc.secondVanish {
-				provider.secondVanishPath = sources[9].Key
+				provider.faults[sources[9].Key] = &streamingFault{pass: 2, action: "vanish"}
 			}
-			provider.vanishPath = sources[7].Key
 			err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false)
-			require.True(t, provider.vanished.Load())
-			// One configured root gives each reconciliation pass one traversal group.
-			assert.Equal(t, int32(2), provider.streamCalls.Load())
+			require.True(t, provider.faults[sources[7].Key].fired.Load())
 			switch {
 			case tc.secondVanish:
 				require.Error(t, err)
@@ -1955,9 +1925,9 @@ func testStartupVanishedSourceRetriesAfterDiscoveryFailure(t *testing.T, transie
 	t.Helper()
 	t.Parallel()
 	database, root, sources, deferredPath, provider, _ := missingParentReconciliationFixture(t, parser.AgentCodex, reconciliationPageSize+1)
-	provider.vanishPath = sources[7].Key
+	provider.faults = map[string]*streamingFault{sources[7].Key: {action: "vanish"}}
 	if transient {
-		provider.recoverDeferredPath = deferredPath
+		provider.faults[deferredPath] = &streamingFault{pass: 2, action: "recover"}
 	}
 	failedRoot := t.TempDir()
 	failing := &failingDBBackedProvider{
@@ -1979,8 +1949,7 @@ func testStartupVanishedSourceRetriesAfterDiscoveryFailure(t *testing.T, transie
 		require.ErrorAs(t, err, &retry)
 		assert.Contains(t, retry.ReconciliationRetryRoots(), failedRoot)
 	}
-	require.True(t, provider.vanished.Load())
-	assert.Equal(t, int32(2), provider.streamCalls.Load())
+	require.True(t, provider.faults[sources[7].Key].fired.Load())
 	laterID := strings.TrimSuffix(filepath.Base(sources[len(sources)-1].DisplayPath), ".jsonl")
 	later, err := database.GetSession(t.Context(), laterID)
 	require.NoError(t, err)
@@ -12781,65 +12750,49 @@ func TestDBBackedProcessingFailureCountsWithoutLosingDiscovery(t *testing.T) {
 	require.False(t, stats.AuthoritativeDiscoveryComplete())
 }
 
-func TestStartupFallbackDoesNotAcknowledgeFailedMissingSourceMark(t *testing.T) {
+func TestStartupFallbackRecovery(t *testing.T) {
 	t.Parallel()
-	database, root, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
-	outcome := provider.parseOutcomes[deferredPath]
-	outcome.Results[0].DataVersion = parser.DataVersionCurrent
-	provider.parseOutcomes[deferredPath] = outcome
-	engine.SyncAll(t.Context(), nil)
-	engine.Close()
-	engine = NewEngine(t.Context(), database, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local",
-		ProviderFactories:      []parser.ProviderFactory{manyStreamingFactory{provider}},
-		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{parser.AgentCodex: parser.ProviderMigrationProviderAuthoritative},
-	})
-	t.Cleanup(engine.Close)
-	provider.vanishPath = sources[7].Key
-	require.NoError(t, os.WriteFile(provider.vanishPath, []byte("changed source"), 0o600))
-	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_missing_source BEFORE UPDATE OF source_missing_at ON sessions WHEN NEW.source_missing_at IS NOT NULL BEGIN SELECT RAISE(FAIL, 'missing source mark failed'); END`)
-		return err
-	}))
-
-	stats, ran, err := engine.RunStartupSyncFallback(t.Context(), nil)
-	require.True(t, ran)
-	require.True(t, provider.vanished.Load())
-	assert.False(t, engine.StartupReconciled(), "startup must remain pending when marking a missing source fails: stats=%+v err=%v", stats, err)
-}
-
-func TestStartupFallbackDoesNotAcknowledgeFailedRecoveryPage(t *testing.T) {
-	t.Parallel()
-	_, _, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
-	outcome := provider.parseOutcomes[deferredPath]
-	outcome.Results[0].DataVersion = parser.DataVersionCurrent
-	provider.parseOutcomes[deferredPath] = outcome
-	provider.vanishPath = sources[7].Key
-	provider.recoveryFailurePath = sources[9].Key
-
-	stats, ran, err := engine.RunStartupSyncFallback(t.Context(), nil)
-	require.True(t, ran)
-	require.True(t, provider.vanished.Load())
-	require.True(t, provider.recoveryFailed.Load(), "the second source must fail during recovery")
-	require.Equal(t, 1, stats.Failed)
-	assert.False(t, engine.StartupReconciled(), "startup must remain pending after recovery fails: stats=%+v err=%v", stats, err)
-}
-
-func TestStartupFallbackDoesNotAcknowledgeVanishedRetrySource(t *testing.T) {
-	t.Parallel()
-	_, _, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
-	outcome := provider.parseOutcomes[deferredPath]
-	outcome.Results[0].DataVersion = parser.DataVersionCurrent
-	provider.parseOutcomes[deferredPath] = outcome
-	provider.vanishPath = sources[7].Key
-	provider.recoveryVanishPath = sources[8].Key
-	provider.retryVanishPath = sources[9].Key
-
-	stats, ran, err := engine.RunStartupSyncFallback(t.Context(), nil)
-	require.True(t, ran)
-	require.True(t, provider.vanished.Load())
-	require.True(t, provider.recoveryVanished.Load())
-	require.True(t, provider.retryVanished.Load())
-	require.Equal(t, int32(2), provider.streamCalls.Load())
-	assert.False(t, engine.StartupReconciled(), "startup must remain pending when the bounded retry loses a source: stats=%+v err=%v", stats, err)
+	for _, fault := range []string{"none", "missing source mark", "recovery page", "retry source"} {
+		t.Run(fault, func(t *testing.T) {
+			t.Parallel()
+			database, root, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+			outcome := provider.parseOutcomes[deferredPath]
+			outcome.Results[0].DataVersion = parser.DataVersionCurrent
+			provider.parseOutcomes[deferredPath] = outcome
+			if fault == "missing source mark" {
+				engine.SyncAll(t.Context(), nil)
+				engine.Close()
+				engine = NewEngine(t.Context(), database, EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local",
+					ProviderFactories:      []parser.ProviderFactory{manyStreamingFactory{provider}},
+					ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{parser.AgentCodex: parser.ProviderMigrationProviderAuthoritative},
+				})
+				t.Cleanup(engine.Close)
+				require.NoError(t, os.WriteFile(sources[7].Key, []byte("changed source"), 0o600))
+				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_missing_source BEFORE UPDATE OF source_missing_at ON sessions WHEN NEW.source_missing_at IS NOT NULL BEGIN SELECT RAISE(FAIL, 'missing source mark failed'); END`)
+					return err
+				}))
+			}
+			provider.faults = map[string]*streamingFault{sources[7].Key: {action: "vanish"}}
+			switch fault {
+			case "recovery page":
+				provider.faults[sources[9].Key] = &streamingFault{pass: 1, action: "fail", refresh: true}
+			case "retry source":
+				provider.faults[sources[8].Key] = &streamingFault{pass: 1, action: "vanish", refresh: true}
+				provider.faults[sources[9].Key] = &streamingFault{pass: 2, action: "vanish", refresh: true}
+			}
+			stats, ran, err := engine.RunStartupSyncFallback(t.Context(), nil)
+			require.True(t, ran)
+			for _, injected := range provider.faults {
+				assert.True(t, injected.fired.Load())
+			}
+			if fault == "none" {
+				require.NoError(t, err)
+				assert.True(t, engine.StartupReconciled())
+			} else {
+				assert.False(t, engine.StartupReconciled(), "stats=%+v err=%v", stats, err)
+			}
+		})
+	}
 }

@@ -519,8 +519,9 @@ func TestRunWorkerResyncBuildHonorsRequiredOnly(t *testing.T) {
 			t.Cleanup(engine.Close)
 			launched := false
 			sentinel := errors.New("build stopped")
-			restore := stubLaunchSyncWorker(t, func(context.Context, config.Config, syncWorkerRequest, func(workerLine)) (workerResult, error) {
+			restore := stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
 				launched = true
+				assert.False(t, request.Startup)
 				return workerResult{}, sentinel
 			})
 			defer restore()
