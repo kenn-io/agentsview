@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -684,4 +685,42 @@ func TestSyncWorkerMainHelperProcess(t *testing.T) {
 		}
 	}
 	require.FailNow(t, "missing helper args")
+}
+
+func TestStartDeferredArchiveTaskAfterWaitsForStartupWorker(t *testing.T) {
+	t.Run("waits until ready closes", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ready := make(chan struct{})
+			started := make(chan struct{}, 1)
+			done := startDeferredArchiveTaskAfter(t.Context(), ready, nil, "test task", func(context.Context) error {
+				started <- struct{}{}
+				return nil
+			})
+			synctest.Wait()
+			select {
+			case <-started:
+				require.FailNow(t, "deferred archive task started before startup worker completed")
+			default:
+			}
+			close(ready)
+			<-started
+			<-done
+		})
+	})
+
+	t.Run("stops cleanly on context cancel before ready", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			ready := make(chan struct{})
+			ran := false
+			done := startDeferredArchiveTaskAfter(ctx, ready, nil, "test task", func(context.Context) error {
+				ran = true
+				return nil
+			})
+			synctest.Wait()
+			cancel()
+			<-done
+			assert.False(t, ran)
+		})
+	})
 }

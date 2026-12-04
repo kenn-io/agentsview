@@ -18,11 +18,13 @@ func TestDeleteSession_LargeSessionFTSDelete(t *testing.T) {
 	d := openBulkFTSDeleteFixtureDB(t, true)
 	requireFTS(t, d)
 
+	schemaBefore := readSchemaVersion(t, d)
 	require.NoError(t, d.DeleteSession(t.Context(), largeSessionFixtureID), "DeleteSession")
 
 	requireSessionGone(t, d, largeSessionFixtureID)
 	assertNoFTSLeak(t, d, largeSessionFixtureToken)
-	requireMessagesDeleteTriggerRestored(t, d)
+	assert.Equal(t, schemaBefore, readSchemaVersion(t, d),
+		"deleting a session should not run DDL or bump schema_version")
 
 	var neighborPins int
 	err := d.getReader().QueryRow(t.Context(),
@@ -44,12 +46,14 @@ func BenchmarkDeleteSessionLargeFTS(b *testing.B) {
 			d, cleanup := openLargeSessionFixtureDB(b, parentDir, true)
 			defer cleanup()
 			requireFTS(b, d)
+			schemaBefore := readSchemaVersion(b, d)
 			b.StartTimer()
 			require.NoError(b, d.DeleteSession(b.Context(), largeSessionFixtureID))
 			b.StopTimer()
 			requireSessionGone(b, d, largeSessionFixtureID)
 			assertNoFTSLeak(b, d, largeSessionFixtureToken)
-			requireMessagesDeleteTriggerRestored(b, d)
+			assert.Equal(b, schemaBefore, readSchemaVersion(b, d),
+				"deleting a session should not run DDL or bump schema_version")
 			cleanup()
 			b.StartTimer()
 		}()

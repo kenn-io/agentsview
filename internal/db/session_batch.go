@@ -46,6 +46,11 @@ type SessionBatchWrite struct {
 	SkipSignalUpdates bool
 	DataVersion       int
 	ReplaceMessages   bool
+	// ReplaceIfStale promotes a complete transcript write to replacement when
+	// the stored session has an older nonzero data_version. Leave false for
+	// append, stored-row completion, and metadata-only writes so omitted rows
+	// are never deleted.
+	ReplaceIfStale bool
 	// KeepTrashedCopyOnlyOnPinLoss limits ReplaceSessionKeepingTrashedCopy to replacements that lose a pin or note.
 	KeepTrashedCopyOnlyOnPinLoss bool
 	// CompleteStoredRows lets an append write complete stored rows at stored ordinals: it sets results on stored calls that are still empty, replaces stored text with longer text that starts with it (IsTextExtension), and fills a missing model or source identity. Rows keep their IDs; other stored rows are untouched.
@@ -542,7 +547,8 @@ func (db *DB) writeOneSessionBatchTx(
 		return 0, err
 	}
 	replaceMessages := write.ReplaceMessages ||
-		upsertResult.sourceMissing
+		upsertResult.sourceMissing ||
+		(write.ReplaceIfStale && upsertResult.stale)
 	queueGenerationBefore, queueExistedBefore, err := artifactExportGenerationTx(
 		queries, write.Session.ID,
 	)
@@ -551,9 +557,6 @@ func (db *DB) writeOneSessionBatchTx(
 	}
 	sessionExists := !upsertResult.inserted
 	replacementTranscriptChanged := false
-	// A transcript whose rows only gain source IDs changes in place, so the
-	// rows keep their pins and notes; the revision still advances.
-	sourceIDsOnly := false
 	var stored []Message
 	if replaceMessages && sessionExists {
 		stored, err = sessionMessagesTx(
@@ -573,8 +576,6 @@ func (db *DB) writeOneSessionBatchTx(
 		replacementTranscriptChanged = !transcriptMessagesEqual(
 			stored, write.Messages,
 		)
-		sourceIDsOnly = replacementTranscriptChanged &&
-			transcriptMessagesGainSourceIDs(stored, write.Messages)
 	}
 
 	if err := db.writeSessionBatchMetadataTx(ctx, tx, queries, write, upsertResult); err != nil {
@@ -585,7 +586,12 @@ func (db *DB) writeOneSessionBatchTx(
 	var pins []savedPin
 	filled, completed := 0, 0
 	var imageDiff *messageDiffPlan
+	useDiff := false
+	var diffPlan messageDiffPlan
 	if replaceMessages && sessionExists {
+		if !write.SkipSignalUpdates {
+			ApplyToolObservations(msgs, write.Signals.ToolObservations)
+		}
 		carry := carryRepositoryTouches
 		if write.artifactImport {
 			carry = saveObservedRepositoryTouches
@@ -593,10 +599,33 @@ func (db *DB) writeOneSessionBatchTx(
 		if err := carry(queries, write.Session.ID, msgs); err != nil {
 			return 0, err
 		}
-		if err := reconcileRewrittenConversationTx(queries, write.Session.ID, stored, msgs, usageOnly); err != nil {
+		diffPlan, useDiff = planSessionMessageDiff(stored, msgs)
+		// Batch replacements keep message rowids in place when ordinal
+		// structure and message bodies are unchanged (metadata, dialogue,
+		// token-usage, or source-id upgrades). Transcript growth or body
+		// rewrites keep the full delete+reinsert path so ordinal-drift
+		// recovery and mirror push semantics match non-diff replacements.
+		if useDiff && (diffPlan.bodyChanged || len(diffPlan.inserts) > 0) {
+			useDiff = false
+		}
+		if useDiff {
+			needsPinRemap, err := messageDiffNeedsPinRemapTx(ctx, tx, diffPlan)
+			if err != nil {
+				return 0, err
+			}
+			if needsPinRemap {
+				useDiff = false
+			}
+		}
+		if !write.SkipSignalUpdates && write.Signals.ToolObservations != nil {
+			if !useDiff || retainedToolObservationsMatch(stored, msgs, diffPlan) {
+				write.Signals.ToolObservations = nil
+			}
+		}
+		if err := reconcileReplacedConversationTx(queries, write.Session.ID, msgs, diffPlan, useDiff, usageOnly); err != nil {
 			return 0, err
 		}
-		if replacementTranscriptChanged && !sourceIDsOnly {
+		if !useDiff {
 			pins, err = savePinsTx(queries, write.Session.ID, msgs)
 			if err != nil {
 				return 0, err
@@ -618,23 +647,10 @@ func (db *DB) writeOneSessionBatchTx(
 				}
 				*pinSnapshot = snapshot
 			}
-			// Keep IDs held by open clients. Parser metadata can still change
-			// without changing the transcript, so refresh those rows in place.
-			byOrdinal := make(map[int]Message, len(stored))
-			for _, msg := range stored {
-				byOrdinal[msg.Ordinal] = msg
-			}
-			var plan messageDiffPlan
-			for _, msg := range msgs {
-				old := byOrdinal[msg.Ordinal]
-				if !messageRowEqual(old, msg) {
-					plan.updates = append(plan.updates, messageDiffUpdate{id: old.ID, msg: msg})
-				}
-			}
-			if err := applySessionMessageDiffTx(ctx, tx, write.Session.ID, plan); err != nil {
+			if err := applySessionMessageDiffTx(ctx, tx, write.Session.ID, diffPlan); err != nil {
 				return 0, err
 			}
-			imageDiff = &plan
+			imageDiff = &diffPlan
 			msgs = nil
 		}
 	} else {
@@ -709,9 +725,17 @@ func (db *DB) writeOneSessionBatchTx(
 		if err := bump(queries, write.Session.ID); err != nil {
 			return 0, err
 		}
+	} else if replaceMessages && sessionExists && dialogueMessagesChanged(stored, write.Messages) {
+		if err := bumpSearchChangeRevisionTx(queries); err != nil {
+			return 0, err
+		}
 	}
 	if !usageOnly {
-		if replaceMessages || completed > 0 || upsertResult.structuredPRLinksChanged {
+		if replaceMessages {
+			if err := refreshSessionPromptPRLinksFromMessagesTx(ctx, queries, write.Session.ID, write.Messages); err != nil {
+				return 0, err
+			}
+		} else if completed > 0 || upsertResult.structuredPRLinksChanged {
 			if err := refreshSessionPromptPRLinksTx(ctx, queries, write.Session.ID); err != nil {
 				return 0, err
 			}
@@ -729,7 +753,7 @@ func (db *DB) writeOneSessionBatchTx(
 	if err != nil {
 		return 0, err
 	}
-	if replaceMessages && sessionExists || filled > 0 || completed > 0 {
+	if (replaceMessages && sessionExists && (!useDiff || len(diffPlan.updates) > 0 || len(diffPlan.inserts) > 0)) || filled > 0 || completed > 0 {
 		if err := reconcileRecallEvidenceForSessionTx(
 			ctx,
 			tx,
@@ -787,7 +811,7 @@ func (db *DB) writeOneSessionBatchTx(
 			return 0, err
 		}
 	}
-	if write.ReplaceMessages {
+	if replaceMessages {
 		if write.Checkpoint == nil || write.CheckpointBlobs == nil {
 			if err := deleteParserCheckpointTx(ctx, tx, write.Session.ID); err != nil {
 				return 0, err
@@ -808,6 +832,9 @@ func (db *DB) writeOneSessionBatchTx(
 		return 0, err
 	}
 
+	if useDiff {
+		return len(write.Messages), nil
+	}
 	return len(msgs), nil
 }
 

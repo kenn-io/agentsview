@@ -223,6 +223,9 @@ func TestPromptPRLinks(t *testing.T) {
 		{"https://r.example/go/https://evil.example/a/b/pull/1", nil},
 		{"https://r.example/?u=https://evil.example/a/b/pull/1 https://github.com/o/r/pull/2", []string{"https://github.com/o/r/pull/2"}},
 		{"https://github.com/o/r/pull/1?u=https://evil.example/a/b/pull/2", []string{"https://github.com/o/r/pull/1"}},
+		{"plain text with no scheme at all", nil},
+		{"ftp://example.com/owner/repo/pull/1 and custom://host/o/r/pull/2", nil},
+		{"HTTPS://github.com/owner/repo/pull/42", []string{"https://github.com/owner/repo/pull/42"}},
 	} {
 		t.Run(tt.text, func(t *testing.T) {
 			links, err := PromptPRLinksContext(t.Context(), tt.text)
@@ -248,6 +251,12 @@ func TestCombinePRLinksDeduplicatesIdentity(t *testing.T) {
 }
 
 func TestPromptPRLinksLongTokenAndCancellation(t *testing.T) {
+	padded := strings.Repeat("word ", 5000) + "https://github.com/owner/repo/pull/99" + strings.Repeat(" tail", 5000)
+	paddedLinks, err := PromptPRLinksContext(t.Context(), padded)
+	require.NoError(t, err)
+	require.Len(t, paddedLinks, 1)
+	assert.Equal(t, "https://github.com/owner/repo/pull/99", paddedLinks[0].URL)
+
 	text := strings.Repeat("https://", 100000) + " https://github.com/o/r/pull/1"
 	links, err := PromptPRLinksContext(t.Context(), text)
 	require.NoError(t, err)

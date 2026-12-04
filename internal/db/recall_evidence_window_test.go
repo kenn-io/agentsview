@@ -1334,3 +1334,58 @@ func TestRecallEvidenceReconciliationUpdatesDeltaOnlyWhenPointerChanges(t *testi
 	require.Len(t, entries[0].Evidence, 1)
 	assert.Equal(t, 11, entries[0].Evidence[0].MessageStartOrdinal)
 }
+
+func TestWriteSessionBatchInsertOnlyReplacementReconcilesRecallEvidence(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name         string
+		appendedUUID string
+		wantTrusted  bool
+	}{
+		{name: "distinct_source_uuid_preserves_trust", appendedUUID: "distinct-tail-uuid", wantTrusted: true},
+		{name: "duplicate_boundary_source_uuid_revokes_trust", appendedUUID: "stable-10", wantTrusted: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			d := testDB(t)
+			const sessionID = "batch-insert-only-evidence"
+			seedRecallEvidenceWindow(t, d, sessionID, 10, "stable", "")
+			insertVerifiedRecallSelection(t, d, "entry-1", sessionID, 10, 11, []string{"tool-a"})
+
+			existing, err := d.GetAllMessages(ctx, sessionID)
+			require.NoError(t, err)
+			require.NotEmpty(t, existing)
+			session, err := d.GetSessionFull(ctx, sessionID)
+			require.NoError(t, err)
+			require.NotNil(t, session)
+
+			// Keep every stored message identical and only append one new ordinal
+			// so planSessionMessageDiff produces zero updates and one insert.
+			next := append([]Message(nil), existing...)
+			next = append(next, Message{
+				SessionID:     sessionID,
+				Ordinal:       existing[len(existing)-1].Ordinal + 1,
+				Role:          "user",
+				Content:       "appended follow-up",
+				ContentLength: len("appended follow-up"),
+				Timestamp:     "2026-06-20T10:05:00Z",
+				SourceUUID:    tt.appendedUUID,
+			})
+			session.MessageCount = len(next)
+
+			res, err := d.WriteSessionBatchContext(ctx, []SessionBatchWrite{{
+				Session:           *session,
+				Messages:          next,
+				SkipSignalUpdates: true,
+				DataVersion:       CurrentDataVersion(),
+				ReplaceMessages:   true,
+			}})
+			require.NoError(t, err)
+			require.Equal(t, 1, res.WrittenSessions)
+
+			entry := requireRecallEntry(t, d, "entry-1")
+			assert.Equal(t, tt.wantTrusted, entry.ProvenanceOK)
+		})
+	}
+}
