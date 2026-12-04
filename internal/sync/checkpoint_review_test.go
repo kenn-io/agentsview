@@ -30,6 +30,43 @@ func clearGeneratedUsageIDs(events []db.UsageEvent) {
 	}
 }
 
+func appendCodexTestLines(path, lines string) error {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(lines)
+	return errors.Join(err, f.Close())
+}
+
+func requireCodexFreshImportParity(t *testing.T, database *db.DB, cfg EngineConfig, id string) {
+	t.Helper()
+	freshDB := openTestDB(t)
+	cfg.ProviderFactories = nil
+	fresh := NewEngine(t.Context(), freshDB, cfg)
+	t.Cleanup(fresh.Close)
+	require.Equal(t, 1, fresh.SyncAll(t.Context(), nil).Synced)
+	got, err := database.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	want, err := freshDB.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	clearGeneratedMessageIDs(got)
+	clearGeneratedMessageIDs(want)
+	require.Equal(t, want, got)
+	gotUsage, err := database.GetUsageEvents(t.Context(), id)
+	require.NoError(t, err)
+	wantUsage, err := freshDB.GetUsageEvents(t.Context(), id)
+	require.NoError(t, err)
+	clearGeneratedUsageIDs(gotUsage)
+	clearGeneratedUsageIDs(wantUsage)
+	require.Equal(t, wantUsage, gotUsage)
+	gotTotals, err := database.GetSessionUsage(t.Context(), id, true)
+	require.NoError(t, err)
+	wantTotals, err := freshDB.GetSessionUsage(t.Context(), id, true)
+	require.NoError(t, err)
+	require.Equal(t, wantTotals, gotTotals)
+}
+
 type appendAfterFingerprintFactory struct {
 	parser.ProviderFactory
 	append       func() error
@@ -88,14 +125,6 @@ func TestCodexCheckpointResumesAfterFingerprintRacesAppend(t *testing.T) {
 		testjsonl.CodexMsgJSON("user", "run command", "2024-01-01T10:00:01Z"),
 		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_race", nil, "2024-01-01T10:00:02Z"),
 	)), 0o600))
-	appendLines := func(lines string) error {
-		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
-		if err != nil {
-			return err
-		}
-		_, err = f.WriteString(lines)
-		return errors.Join(err, f.Close())
-	}
 	delegate, ok := parser.ProviderFactoryByType(parser.AgentCodex)
 	require.True(t, ok)
 	factory := &appendAfterFingerprintFactory{ProviderFactory: delegate}
@@ -106,7 +135,7 @@ func TestCodexCheckpointResumesAfterFingerprintRacesAppend(t *testing.T) {
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	// Append after fingerprinting and before the parser opens its snapshot.
 	factory.append = func() error {
-		return appendLines(testjsonl.JoinJSONL(
+		return appendCodexTestLines(path, testjsonl.JoinJSONL(
 			testjsonl.CodexFunctionCallOutputJSON("call_race", "done", "2024-01-01T10:00:03Z"),
 			testjsonl.CodexTokenCountJSON("2024-01-01T10:00:04Z", 100, 10, 80),
 		))
@@ -122,38 +151,14 @@ func TestCodexCheckpointResumesAfterFingerprintRacesAppend(t *testing.T) {
 	storedHash, found := database.GetFileHashByAgentPath(t.Context(), path, string(parser.AgentCodex))
 	require.True(t, found)
 	require.Equal(t, checkpoint.Hash, storedHash)
-	require.NoError(t, appendLines(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "next turn", "2024-01-01T10:00:05Z"))))
+	require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "next turn", "2024-01-01T10:00:05Z"))))
 	commits := 0
 	engine.incrementalCommittedHook = func(string) { commits++ }
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	require.Equal(t, 1, commits)
 	require.Equal(t, checkpoint.Offset, factory.resumeOffset)
 
-	freshDB := openTestDB(t)
-	cfg.ProviderFactories = nil
-	fresh := NewEngine(t.Context(), freshDB, cfg)
-	t.Cleanup(fresh.Close)
-	require.Equal(t, 1, fresh.SyncAll(t.Context(), nil).Synced)
-	id := "codex:" + uuid
-	got, err := database.GetAllMessages(t.Context(), id)
-	require.NoError(t, err)
-	want, err := freshDB.GetAllMessages(t.Context(), id)
-	require.NoError(t, err)
-	clearGeneratedMessageIDs(got)
-	clearGeneratedMessageIDs(want)
-	require.Equal(t, want, got)
-	gotUsage, err := database.GetUsageEvents(t.Context(), id)
-	require.NoError(t, err)
-	wantUsage, err := freshDB.GetUsageEvents(t.Context(), id)
-	require.NoError(t, err)
-	clearGeneratedUsageIDs(gotUsage)
-	clearGeneratedUsageIDs(wantUsage)
-	require.Equal(t, wantUsage, gotUsage)
-	gotTotals, err := database.GetSessionUsage(t.Context(), id, true)
-	require.NoError(t, err)
-	wantTotals, err := freshDB.GetSessionUsage(t.Context(), id, true)
-	require.NoError(t, err)
-	require.Equal(t, wantTotals, gotTotals)
+	requireCodexFreshImportParity(t, database, cfg, "codex:"+uuid)
 }
 
 type appendDuringCodexReadContext struct {
@@ -185,23 +190,15 @@ func TestCodexSyncResumesAppendDuringFullRead(t *testing.T) {
 	delegate, ok := parser.ProviderFactoryByType(parser.AgentCodex)
 	require.True(t, ok)
 	factory := &appendAfterFingerprintFactory{ProviderFactory: delegate}
-	appendLines := func(lines string) error {
-		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
-		if err != nil {
-			return err
-		}
-		_, err = f.WriteString(lines)
-		return errors.Join(err, f.Close())
-	}
 	database := openTestDB(t)
 	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
 	engine := NewEngine(t.Context(), database, cfg)
 	t.Cleanup(engine.Close)
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	beforeParse := testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "another request", "2024-01-01T10:00:02Z"))
-	factory.append = func() error { return appendLines(beforeParse) }
+	factory.append = func() error { return appendCodexTestLines(path, beforeParse) }
 	factory.duringParse = func() error {
-		return appendLines(testjsonl.JoinJSONL(
+		return appendCodexTestLines(path, testjsonl.JoinJSONL(
 			testjsonl.CodexMsgJSON("assistant", "later", "2024-01-01T10:00:02Z"),
 			testjsonl.CodexTokenCountJSON("2024-01-01T10:00:03Z", 100, 10, 80),
 		))
@@ -228,30 +225,7 @@ func TestCodexSyncResumesAppendDuringFullRead(t *testing.T) {
 	require.Equal(t, 1, commits)
 	require.Equal(t, checkpoint.Offset, factory.resumeOffset)
 
-	freshDB := openTestDB(t)
-	cfg.ProviderFactories = nil
-	fresh := NewEngine(t.Context(), freshDB, cfg)
-	t.Cleanup(fresh.Close)
-	require.Equal(t, 1, fresh.SyncAll(t.Context(), nil).Synced)
-	got, err := database.GetAllMessages(t.Context(), id)
-	require.NoError(t, err)
-	want, err := freshDB.GetAllMessages(t.Context(), id)
-	require.NoError(t, err)
-	clearGeneratedMessageIDs(got)
-	clearGeneratedMessageIDs(want)
-	require.Equal(t, want, got)
-	gotUsage, err := database.GetUsageEvents(t.Context(), id)
-	require.NoError(t, err)
-	wantUsage, err := freshDB.GetUsageEvents(t.Context(), id)
-	require.NoError(t, err)
-	clearGeneratedUsageIDs(gotUsage)
-	clearGeneratedUsageIDs(wantUsage)
-	require.Equal(t, wantUsage, gotUsage)
-	gotTotals, err := database.GetSessionUsage(t.Context(), id, true)
-	require.NoError(t, err)
-	wantTotals, err := freshDB.GetSessionUsage(t.Context(), id, true)
-	require.NoError(t, err)
-	require.Equal(t, wantTotals, gotTotals)
+	requireCodexFreshImportParity(t, database, cfg, "codex:"+uuid)
 }
 
 // Regression tests for the review findings on checkpoint consistency:

@@ -3,7 +3,6 @@ package sync
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -211,20 +210,12 @@ func TestStagedCodexParseOutcomeUsesParsedHash(t *testing.T) {
 	require.True(t, found)
 	fingerprint, err := provider.Fingerprint(t.Context(), source)
 	require.NoError(t, err)
-	appendLines := func(lines string) error {
-		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
-		if err != nil {
-			return err
-		}
-		_, err = f.WriteString(lines)
-		return errors.Join(err, f.Close())
-	}
-	require.NoError(t, appendLines(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "another request", "2024-01-01T10:00:03Z"))))
+	require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "another request", "2024-01-01T10:00:03Z"))))
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	snapshotSize := info.Size()
 	probe := &appendDuringCodexReadContext{Context: t.Context(), trigger: 5, append: func() error {
-		return appendLines(testjsonl.JoinJSONL(
+		return appendCodexTestLines(path, testjsonl.JoinJSONL(
 			testjsonl.CodexMsgJSON("assistant", "done", "2024-01-01T10:00:04Z"),
 			testjsonl.CodexTokenCountJSON("2024-01-01T10:00:05Z", 100, 10, 80),
 		))
@@ -278,29 +269,7 @@ func TestStagedCodexParseOutcomeUsesParsedHash(t *testing.T) {
 	info, err = os.Stat(path)
 	require.NoError(t, err)
 	require.Equal(t, info.Size(), after.Offset)
-	freshDB := openTestDB(t)
-	fresh := NewEngine(t.Context(), freshDB, engineConfig)
-	t.Cleanup(fresh.Close)
-	require.Equal(t, 1, fresh.SyncAll(t.Context(), nil).Synced)
-	got, err := database.GetAllMessages(t.Context(), id)
-	require.NoError(t, err)
-	want, err := freshDB.GetAllMessages(t.Context(), id)
-	require.NoError(t, err)
-	clearGeneratedMessageIDs(got)
-	clearGeneratedMessageIDs(want)
-	assert.Equal(t, want, got)
-	gotUsage, err := database.GetUsageEvents(t.Context(), id)
-	require.NoError(t, err)
-	wantUsage, err := freshDB.GetUsageEvents(t.Context(), id)
-	require.NoError(t, err)
-	clearGeneratedUsageIDs(gotUsage)
-	clearGeneratedUsageIDs(wantUsage)
-	assert.Equal(t, wantUsage, gotUsage)
-	gotTotals, err := database.GetSessionUsage(t.Context(), id, true)
-	require.NoError(t, err)
-	wantTotals, err := freshDB.GetSessionUsage(t.Context(), id, true)
-	require.NoError(t, err)
-	assert.Equal(t, wantTotals, gotTotals)
+	requireCodexFreshImportParity(t, database, engineConfig, id)
 }
 
 func TestSyncSingleSessionStagedPublishesRealContent(t *testing.T) {
