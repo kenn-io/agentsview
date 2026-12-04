@@ -505,12 +505,6 @@ func (e *Engine) tryIncrementalJSONL(
 	if agent == parser.AgentClaude {
 		// The same reservation covers a bounded split scan and suffix reparse.
 		retentionBytes += min(parser.ClaudeSplitScanWindow, inc.FileSize)
-		limit := max(e.retentionBudget().capacity, e.retentionBudget().pendingCapacity)
-		sidecars, err := parser.ClaudePersistedToolResultBytes(ctx, file.Path, max(0, inc.FileSize-parser.ClaudeSplitScanWindow), currentSize, limit)
-		if err != nil {
-			return processResult{err: err}, true
-		}
-		retentionBytes = min(retentionBytes, limit) + min(sidecars, max(0, limit-retentionBytes))
 	}
 	if rebuildsPrefix {
 		retentionBytes = currentSize
@@ -520,6 +514,22 @@ func (e *Engine) tryIncrementalJSONL(
 	)
 	if leaseErr != nil {
 		return processResult{err: leaseErr}, true
+	}
+	if agent == parser.AgentClaude {
+		limit := max(e.retentionBudget().capacity, e.retentionBudget().pendingCapacity)
+		sidecars, err := parser.ClaudePersistedToolResultBytes(ctx, file.Path, inc.FileSize, currentSize, limit)
+		if err != nil {
+			lease.Release()
+			return processResult{err: err}, true
+		}
+		if sidecars > 0 {
+			lease.Release()
+			retentionBytes = min(retentionBytes, limit) + min(sidecars, max(0, limit-retentionBytes))
+			lease, leaseErr = e.retentionBudget().acquire(ctx, retentionBytes)
+			if leaseErr != nil {
+				return processResult{err: leaseErr}, true
+			}
+		}
 	}
 
 	newMsgs, links, toolCallUpdates, messageUsageUpdates, endedAt, consumed, terminationStatus, cursor, err := parseFn(

@@ -2844,7 +2844,7 @@ func ClaudePersistedToolResultBytes(ctx context.Context, sessionPath string, sta
 				}
 				info, err := os.Stat(path)
 				if err == nil {
-					total += min(max(info.Size(), 0), limit-total)
+					total += min(max(info.Size(), 0), maxPersistedToolResultSize, limit-total)
 				}
 				return "", false, ctx.Err()
 			})
