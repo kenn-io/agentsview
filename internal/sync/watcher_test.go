@@ -1072,11 +1072,14 @@ func TestWatcherLivePathHandoffsBoundConcurrentCallbacks(t *testing.T) {
 	calls := make(chan WatchBatch, 32)
 	firstStarted := make(chan struct{})
 	secondStarted := make(chan struct{})
+	thirdStarted := make(chan struct{})
 	releaseFirst := make(chan struct{})
 	releaseSecond := make(chan struct{})
+	releaseThird := make(chan struct{})
 	releaseAll := sync.OnceFunc(func() {
 		close(releaseFirst)
 		close(releaseSecond)
+		close(releaseThird)
 	})
 	var callbackCount atomic.Int32
 	var concurrent atomic.Int32
@@ -1092,6 +1095,9 @@ func TestWatcherLivePathHandoffsBoundConcurrentCallbacks(t *testing.T) {
 		case 2:
 			close(secondStarted)
 			<-releaseSecond
+		case 3:
+			close(thirdStarted)
+			<-releaseThird
 		}
 		calls <- batch
 		return nil
@@ -1107,11 +1113,13 @@ func TestWatcherLivePathHandoffsBoundConcurrentCallbacks(t *testing.T) {
 	requireReceiveWithin(t, firstStarted, watcherTestTimeout)
 	backend.sendEvent(t, "/sessions/second.jsonl")
 	requireReceiveWithin(t, secondStarted, watcherTestTimeout)
+	backend.sendEvent(t, "/sessions/third.jsonl")
+	requireReceiveWithin(t, thirdStarted, watcherTestTimeout)
 	for i := range 20 {
 		backend.sendEvent(t, fmt.Sprintf("/sessions/storm-%02d.jsonl", i))
 	}
-	assert.Never(t, func() bool { return callbackCount.Load() > 2 }, 150*time.Millisecond, 5*time.Millisecond)
-	assert.Equal(t, int32(2), callbackCount.Load())
+	assert.Never(t, func() bool { return callbackCount.Load() > 3 }, 150*time.Millisecond, 5*time.Millisecond)
+	assert.Equal(t, int32(3), callbackCount.Load())
 	assert.Equal(t, 20, func() int {
 		w.eventSink.mu.Lock()
 		defer w.eventSink.mu.Unlock()
@@ -1120,13 +1128,13 @@ func TestWatcherLivePathHandoffsBoundConcurrentCallbacks(t *testing.T) {
 
 	releaseAll()
 	seen := make(map[string]bool)
-	for len(seen) < 22 {
+	for len(seen) < 23 {
 		batch := receiveWatchBatch(t, calls)
 		for _, path := range batch.Paths {
 			seen[path] = true
 		}
 	}
-	assert.Equal(t, int32(2), maxConcurrent.Load())
+	assert.Equal(t, int32(3), maxConcurrent.Load())
 }
 
 func TestWatcherLivePathsWaitBehindOrderedCallbacks(t *testing.T) {

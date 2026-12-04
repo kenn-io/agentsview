@@ -74,6 +74,10 @@ type WatchBatch struct {
 	preparedRecovery *Engine
 }
 
+// Keep nested live handoffs bounded while allowing a later path batch to pass
+// an in-progress handoff.
+const maxLivePathHandoffs = 2
+
 func watchBatchAllowsLiveHandoff(batch WatchBatch) bool {
 	return len(batch.Paths) > 0 && len(batch.Renames) == 0 &&
 		len(batch.ReconcileRoots) == 0 && !batch.FullSync && !batch.LostEvents &&
@@ -1420,7 +1424,7 @@ func (w *Watcher) loop() {
 		secondary bool
 		retry     bool
 	}
-	callbackDone := make(chan callbackResult, 2)
+	callbackDone := make(chan callbackResult, 1+maxLivePathHandoffs)
 	var worker sync.WaitGroup
 	var lastDispatch time.Time
 	startCallback := func(batch WatchBatch, secondary, retry bool) {
@@ -1453,11 +1457,10 @@ func (w *Watcher) loop() {
 	var callbackBatch WatchBatch
 	callbackRetry := false
 	liveHandoffAllowed := func() bool {
-		if !w.livePathHandoffs || !callbackBusy || liveBusy > 0 ||
-			!watchBatchAllowsLiveHandoff(callbackBatch) || callbackRetry {
-			return false
-		}
-		return w.eventSink.RetryEmpty() || time.Now().Before(retryDueAt)
+		return w.livePathHandoffs && (callbackBusy || liveBusy > 0) &&
+			liveBusy < maxLivePathHandoffs &&
+			(!callbackBusy || watchBatchAllowsLiveHandoff(callbackBatch) && !callbackRetry) &&
+			(w.eventSink.RetryEmpty() || time.Now().Before(retryDueAt))
 	}
 	immediatePending := false
 	var flush chan error
