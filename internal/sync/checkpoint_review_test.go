@@ -10,9 +10,25 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
+
+func clearGeneratedMessageIDs(messages []db.Message) {
+	for i := range messages {
+		messages[i].ID = 0
+		for j := range messages[i].ToolCalls {
+			messages[i].ToolCalls[j].MessageID = 0
+		}
+	}
+}
+
+func clearGeneratedUsageIDs(events []db.UsageEvent) {
+	for i := range events {
+		events[i].ID = 0
+	}
+}
 
 type appendAfterFingerprintFactory struct {
 	parser.ProviderFactory
@@ -27,7 +43,7 @@ func (p *appendAfterFingerprintProvider) Parse(ctx context.Context, req parser.P
 	if p.factory.duringParse == nil {
 		return p.Provider.Parse(ctx, req)
 	}
-	probe := &appendDuringCodexReadContext{Context: ctx, append: p.factory.duringParse}
+	probe := &appendDuringCodexReadContext{Context: ctx, append: p.factory.duringParse, trigger: 7}
 	p.factory.duringParse = nil
 	outcome, err := p.Provider.Parse(probe, req)
 	p.factory.parseErr = probe.err
@@ -123,11 +139,15 @@ func TestCodexCheckpointResumesAfterFingerprintRacesAppend(t *testing.T) {
 	require.NoError(t, err)
 	want, err := freshDB.GetAllMessages(t.Context(), id)
 	require.NoError(t, err)
+	clearGeneratedMessageIDs(got)
+	clearGeneratedMessageIDs(want)
 	require.Equal(t, want, got)
 	gotUsage, err := database.GetUsageEvents(t.Context(), id)
 	require.NoError(t, err)
 	wantUsage, err := freshDB.GetUsageEvents(t.Context(), id)
 	require.NoError(t, err)
+	clearGeneratedUsageIDs(gotUsage)
+	clearGeneratedUsageIDs(wantUsage)
 	require.Equal(t, wantUsage, gotUsage)
 	gotTotals, err := database.GetSessionUsage(t.Context(), id, true)
 	require.NoError(t, err)
@@ -138,15 +158,15 @@ func TestCodexCheckpointResumesAfterFingerprintRacesAppend(t *testing.T) {
 
 type appendDuringCodexReadContext struct {
 	context.Context
-	append func() error
-	err    error
-	checks int
+	append  func() error
+	err     error
+	checks  int
+	trigger int
 }
 
 func (c *appendDuringCodexReadContext) Err() error {
 	c.checks++
-	// The seventh check occurs after the reader has consumed its first line.
-	if c.checks == 7 {
+	if c.checks == c.trigger {
 		c.err = c.append()
 	}
 	return c.Context.Err()
@@ -217,11 +237,15 @@ func TestCodexSyncResumesAppendDuringFullRead(t *testing.T) {
 	require.NoError(t, err)
 	want, err := freshDB.GetAllMessages(t.Context(), id)
 	require.NoError(t, err)
+	clearGeneratedMessageIDs(got)
+	clearGeneratedMessageIDs(want)
 	require.Equal(t, want, got)
 	gotUsage, err := database.GetUsageEvents(t.Context(), id)
 	require.NoError(t, err)
 	wantUsage, err := freshDB.GetUsageEvents(t.Context(), id)
 	require.NoError(t, err)
+	clearGeneratedUsageIDs(gotUsage)
+	clearGeneratedUsageIDs(wantUsage)
 	require.Equal(t, wantUsage, gotUsage)
 	gotTotals, err := database.GetSessionUsage(t.Context(), id, true)
 	require.NoError(t, err)

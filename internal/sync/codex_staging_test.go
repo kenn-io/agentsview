@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -208,25 +209,98 @@ func TestStagedCodexParseOutcomeUsesParsedHash(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.True(t, found)
+	fingerprint, err := provider.Fingerprint(t.Context(), source)
+	require.NoError(t, err)
+	appendLines := func(lines string) error {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		_, err = f.WriteString(lines)
+		return errors.Join(err, f.Close())
+	}
+	require.NoError(t, appendLines(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "another request", "2024-01-01T10:00:03Z"))))
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	snapshotSize := info.Size()
+	probe := &appendDuringCodexReadContext{Context: t.Context(), trigger: 5, append: func() error {
+		return appendLines(testjsonl.JoinJSONL(
+			testjsonl.CodexMsgJSON("assistant", "done", "2024-01-01T10:00:04Z"),
+			testjsonl.CodexTokenCountJSON("2024-01-01T10:00:05Z", 100, 10, 80),
+		))
+	}}
 
 	staged, err := newCodexStagingSink(t.Context(), "", map[string]bool{})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = staged.Close() })
 
 	outcome, err := stagedCodexParseOutcome(
-		t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source,
+		probe, newCodexTestProvider(t, cfg), cfg.Machine, source,
 		staged,
 	)
 	require.NoError(t, err)
+	require.NoError(t, probe.err)
+	require.GreaterOrEqual(t, probe.checks, probe.trigger)
 	require.Len(t, outcome.Results, 1)
 	result := outcome.Results[0].Result
 	checkpointHash, err := codexHashStateDigest(result.CheckpointHashState)
 	require.NoError(t, err)
-	fileHash, err := ComputeFileHash(path)
+	fileHash, err := ComputeFileHashPrefix(path, snapshotSize)
 	require.NoError(t, err)
 	assert.Equal(t, fileHash, result.Session.File.Hash)
 	assert.Equal(t, checkpointHash, result.Session.File.Hash)
-
+	assert.NotEqual(t, fingerprint.Hash, result.Session.File.Hash)
+	require.Equal(t, snapshotSize, result.Session.File.Size)
+	database := openTestDB(t)
+	engineConfig := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", StagedCodexParseMinBytes: 1}
+	engine := NewEngine(t.Context(), database, engineConfig)
+	t.Cleanup(engine.Close)
+	staged.database = database
+	written := engine.writeBatchWithOutcomeContext(t.Context(), []pendingWrite{{
+		sess: result.Session, msgs: result.Messages, usageEvents: result.UsageEvents,
+		checkpoint: result.Checkpoint, checkpointHashState: result.CheckpointHashState,
+		checkpointAnchorDigest: result.CheckpointAnchorDigest, staged: staged,
+	}}, syncWriteBatched, true)
+	require.NoError(t, written.err)
+	require.Equal(t, 1, written.writtenSessions)
+	id := "codex:" + uuid
+	checkpoint, found, err := database.GetParserCheckpoint(t.Context(), id)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, snapshotSize, checkpoint.Offset)
+	commits := 0
+	engine.incrementalCommittedHook = func(string) { commits++ }
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, 1, commits)
+	after, found, err := database.GetParserCheckpoint(t.Context(), id)
+	require.NoError(t, err)
+	require.True(t, found)
+	info, err = os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, info.Size(), after.Offset)
+	freshDB := openTestDB(t)
+	fresh := NewEngine(t.Context(), freshDB, engineConfig)
+	t.Cleanup(fresh.Close)
+	require.Equal(t, 1, fresh.SyncAll(t.Context(), nil).Synced)
+	got, err := database.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	want, err := freshDB.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	clearGeneratedMessageIDs(got)
+	clearGeneratedMessageIDs(want)
+	assert.Equal(t, want, got)
+	gotUsage, err := database.GetUsageEvents(t.Context(), id)
+	require.NoError(t, err)
+	wantUsage, err := freshDB.GetUsageEvents(t.Context(), id)
+	require.NoError(t, err)
+	clearGeneratedUsageIDs(gotUsage)
+	clearGeneratedUsageIDs(wantUsage)
+	assert.Equal(t, wantUsage, gotUsage)
+	gotTotals, err := database.GetSessionUsage(t.Context(), id, true)
+	require.NoError(t, err)
+	wantTotals, err := freshDB.GetSessionUsage(t.Context(), id, true)
+	require.NoError(t, err)
+	assert.Equal(t, wantTotals, gotTotals)
 }
 
 func TestSyncSingleSessionStagedPublishesRealContent(t *testing.T) {
