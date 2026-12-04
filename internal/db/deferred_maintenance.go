@@ -405,66 +405,96 @@ func ensureActiveSessionSourceAndInsightIndexesLocked(ctx context.Context, w *wr
 	return nil
 }
 
+type recallFTSSpec struct {
+	label    string
+	table    string
+	ftsTable string
+	ddl      string
+}
+
 func ensureRecallFTSLocked(ctx context.Context, w *writerHandle, deferRepair bool) (deferred bool, err error) {
-	specs := []struct {
-		label    string
-		table    string
-		ftsTable string
-		ddl      string
-	}{
+	specs := []recallFTSSpec{
 		{"recall entries", "recall_entries", "recall_entries_fts", recallEntriesFTS},
 		{"recall evidence", "recall_evidence", "recall_evidence_fts", recallEvidenceFTS},
 	}
 	for _, spec := range specs {
-		var ftsCount int
-		if err := w.QueryRowContext(ctx,
-			"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",
-			spec.ftsTable,
-		).Scan(&ftsCount); err != nil {
-			return false, fmt.Errorf("checking %s fts table: %w", spec.label, err)
+		specDeferred, err := ensureRecallFTSSpecLocked(ctx, w, spec, deferRepair)
+		if err != nil {
+			return false, err
 		}
-		hadFTS := ftsCount > 0
-		if hadFTS {
-			var complete bool
-			if err := w.QueryRowContext(ctx, fmt.Sprintf(
-				"SELECT (SELECT count(*) FROM %s_docsize) = (SELECT count(*) FROM %s)",
-				spec.ftsTable, spec.table,
-			)).Scan(&complete); err != nil {
-				return false, fmt.Errorf("checking %s FTS coverage: %w", spec.label, err)
-			}
-			if !complete {
-				if _, err := w.ExecContext(ctx, "DROP TABLE "+spec.ftsTable); err != nil {
-					return false, fmt.Errorf("dropping incomplete %s FTS table: %w", spec.label, err)
-				}
-				hadFTS = false
-			}
-		}
-		if !hadFTS && deferRepair {
-			populated, err := tableHasRowsLocked(ctx, w, spec.table)
-			if err != nil {
-				return false, fmt.Errorf("checking %s rows: %w", spec.table, err)
-			}
-			if populated {
-				if _, err := w.ExecContext(ctx, fmt.Sprintf(
-					"DROP TRIGGER IF EXISTS %s_ai; DROP TRIGGER IF EXISTS %s_ad; DROP TRIGGER IF EXISTS %s_au;",
-					spec.table, spec.table, spec.table,
-				)); err != nil {
-					return false, fmt.Errorf("dropping orphaned %s FTS triggers: %w", spec.label, err)
-				}
-				deferred = true
-				continue
-			}
-		}
-		if _, err := w.ExecContext(ctx, spec.ddl); err != nil {
-			return false, fmt.Errorf("initializing %s FTS5 (build with -tags fts5): %w", spec.label, err)
-		}
-		if !hadFTS && !deferRepair {
-			if _, err := w.ExecContext(ctx,
-				fmt.Sprintf("INSERT INTO %s(%s) VALUES('rebuild')", spec.ftsTable, spec.ftsTable),
-			); err != nil {
-				return false, fmt.Errorf("backfilling %s FTS: %w", spec.label, err)
-			}
-		}
+		deferred = deferred || specDeferred
 	}
 	return deferred, nil
+}
+
+func ensureRecallFTSSpecLocked(
+	ctx context.Context, w *writerHandle, spec recallFTSSpec, deferRepair bool,
+) (deferred bool, err error) {
+	tx, err := w.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("starting %s FTS maintenance: %w", spec.label, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	deferred, err = ensureRecallFTSSpecTx(ctx, tx, spec, deferRepair)
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("committing %s FTS maintenance: %w", spec.label, err)
+	}
+	return deferred, nil
+}
+
+func ensureRecallFTSSpecTx(
+	ctx context.Context, tx *sql.Tx, spec recallFTSSpec, deferRepair bool,
+) (deferred bool, err error) {
+	var ftsCount int
+	if err := tx.QueryRowContext(ctx,
+		"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",
+		spec.ftsTable,
+	).Scan(&ftsCount); err != nil {
+		return false, fmt.Errorf("checking %s fts table: %w", spec.label, err)
+	}
+	hadFTS := ftsCount > 0
+	if hadFTS {
+		var complete bool
+		if err := tx.QueryRowContext(ctx, fmt.Sprintf(
+			"SELECT (SELECT count(*) FROM %s_docsize) = (SELECT count(*) FROM %s)",
+			spec.ftsTable, spec.table,
+		)).Scan(&complete); err != nil {
+			return false, fmt.Errorf("checking %s FTS coverage: %w", spec.label, err)
+		}
+		if !complete {
+			if _, err := tx.ExecContext(ctx, "DROP TABLE "+spec.ftsTable); err != nil {
+				return false, fmt.Errorf("dropping incomplete %s FTS table: %w", spec.label, err)
+			}
+			hadFTS = false
+		}
+	}
+	if !hadFTS && deferRepair {
+		var populated bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM \""+spec.table+"\")").Scan(&populated); err != nil {
+			return false, fmt.Errorf("checking %s rows: %w", spec.table, err)
+		}
+		if populated {
+			if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+				"DROP TRIGGER IF EXISTS %s_ai; DROP TRIGGER IF EXISTS %s_ad; DROP TRIGGER IF EXISTS %s_au;",
+				spec.table, spec.table, spec.table,
+			)); err != nil {
+				return false, fmt.Errorf("dropping orphaned %s FTS triggers: %w", spec.label, err)
+			}
+			return true, nil
+		}
+	}
+	if _, err := tx.ExecContext(ctx, spec.ddl); err != nil {
+		return false, fmt.Errorf("initializing %s FTS5 (build with -tags fts5): %w", spec.label, err)
+	}
+	if !hadFTS && !deferRepair {
+		if _, err := tx.ExecContext(ctx,
+			fmt.Sprintf("INSERT INTO %s(%s) VALUES('rebuild')", spec.ftsTable, spec.ftsTable),
+		); err != nil {
+			return false, fmt.Errorf("backfilling %s FTS: %w", spec.label, err)
+		}
+	}
+	return false, nil
 }

@@ -1642,8 +1642,11 @@ func buildRecallEntryTextWhere(terms []string) (string, []any) {
 			title LIKE ? ESCAPE '\'
 			OR body LIKE ? ESCAPE '\'
 			OR trigger LIKE ? ESCAPE '\'
+			OR agentsview_recall_has_token(
+				coalesce(title, '') || ' ' || coalesce(body, '') || ' ' || coalesce(trigger, ''), ?
+			)
 		)`)
-		args = append(args, like, like, like)
+		args = append(args, like, like, like, term)
 	}
 	return strings.Join(preds, " OR "), args
 }
@@ -1684,8 +1687,8 @@ func buildRecallEvidenceTextWhere(terms []string) (string, []any) {
 	var args []any
 	for _, term := range terms {
 		like := "%" + escapeLike(term) + "%"
-		preds = append(preds, "recall_evidence.snippet LIKE ? ESCAPE '\\'")
-		args = append(args, like)
+		preds = append(preds, "(recall_evidence.snippet LIKE ? ESCAPE '\\' OR agentsview_recall_has_token(recall_evidence.snippet, ?))")
+		args = append(args, like, term)
 	}
 	return strings.Join(preds, " OR "), args
 }
@@ -1695,8 +1698,8 @@ func buildRecallEvidenceMatchScoreExpr(terms []string) (string, []any) {
 	var args []any
 	for _, term := range terms {
 		like := "%" + escapeLike(term) + "%"
-		parts = append(parts, "MAX(CASE WHEN recall_evidence.snippet LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END)")
-		args = append(args, like)
+		parts = append(parts, "MAX(CASE WHEN recall_evidence.snippet LIKE ? ESCAPE '\\' OR agentsview_recall_has_token(recall_evidence.snippet, ?) THEN 1 ELSE 0 END)")
+		args = append(args, like, term)
 	}
 	return strings.Join(parts, " + "), args
 }

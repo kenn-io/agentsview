@@ -48,6 +48,34 @@ func TestRecallFTSRepairsCreatedButUnfilledIndex(t *testing.T) {
 	}
 }
 
+func TestRecallFTSRepairRollsBackIndexAndTriggersTogether(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	_, err := d.getWriter().ExecContext(ctx, `CREATE TABLE broken_recall_entries(title TEXT);
+		INSERT INTO broken_recall_entries(title) VALUES ('saved')`)
+	require.NoError(t, err)
+	spec := recallFTSSpec{
+		label:    "broken test entries",
+		table:    "broken_recall_entries",
+		ftsTable: "broken_recall_entries_fts",
+		ddl: `CREATE VIRTUAL TABLE IF NOT EXISTS broken_recall_entries_fts USING fts5(
+			title, body, content='broken_recall_entries', content_rowid='rowid'
+		);
+		CREATE TRIGGER IF NOT EXISTS broken_recall_entries_ai AFTER INSERT ON broken_recall_entries BEGIN
+			INSERT INTO broken_recall_entries_fts(rowid, title, body) VALUES (new.rowid, new.title, '');
+		END;`,
+	}
+	_, err = ensureRecallFTSSpecLocked(ctx, d.getWriter(), spec, false)
+	require.Error(t, err)
+	var index, trigger bool
+	require.NoError(t, d.getReader().QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='broken_recall_entries_fts'),
+		 EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='broken_recall_entries_ai')`,
+	).Scan(&index, &trigger))
+	assert.False(t, index)
+	assert.False(t, trigger)
+}
+
 func TestRecallFallbackRanksExactWordsBeforeLookalikes(t *testing.T) {
 	for _, index := range []string{"entries", "evidence"} {
 		for _, openMode := range []string{"read-only missing index", "daemon with unfilled index"} {
@@ -91,6 +119,51 @@ func TestRecallFallbackRanksExactWordsBeforeLookalikes(t *testing.T) {
 				require.NoError(t, err)
 				require.NotEmpty(t, page.RecallEntries)
 				assert.Equal(t, "exact", page.RecallEntries[0].ID)
+			})
+		}
+	}
+}
+
+func TestRecallFallbackMatchesUnicodeRankerTokens(t *testing.T) {
+	for _, index := range []string{"entries", "evidence"} {
+		for _, openMode := range []string{"read-only missing index", "daemon with unfilled index"} {
+			t.Run(index+"/"+openMode, func(t *testing.T) {
+				ctx := t.Context()
+				path := filepath.Join(t.TempDir(), "archive.db")
+				d, err := OpenIsolated(ctx, path)
+				require.NoError(t, err)
+				require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Project: "p", Machine: "m", Agent: "claude"}))
+				entry := RecallEntry{
+					ID: "unicode", Type: "fact", Scope: "project", Status: "accepted",
+					Title: "Kdragon clue", SourceSessionID: "s",
+				}
+				if index == "evidence" {
+					entry.Title = "Ordinary clue"
+					entry.Evidence = []RecallEvidence{{SessionID: "s", Snippet: "Kdragon clue"}}
+				}
+				_, err = d.InsertRecallEntry(ctx, entry)
+				require.NoError(t, err)
+				if openMode == "read-only missing index" {
+					dropRecallFTS(t, d, index)
+				} else {
+					leaveRecallFTSUnfilled(t, d, index)
+				}
+				require.NoError(t, d.Close())
+
+				var searcher *DB
+				if openMode == "read-only missing index" {
+					searcher, err = OpenReadOnly(ctx, path)
+				} else {
+					searcher, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+					require.NoError(t, err)
+					assert.True(t, searcher.SearchRepairPending())
+				}
+				require.NoError(t, err)
+				t.Cleanup(func() { assert.NoError(t, searcher.Close()) })
+				page, err := searcher.QueryRecallEntries(ctx, RecallQuery{Text: "kdragon"})
+				require.NoError(t, err)
+				require.Len(t, page.RecallEntries, 1)
+				assert.Equal(t, "unicode", page.RecallEntries[0].ID)
 			})
 		}
 	}

@@ -229,7 +229,8 @@ intact, and FTS5 indexes that cover their saved rows do not need rebuilding. A
 writable open checks that coverage and queues a rebuild when an index is
 incomplete; Recall uses a slower text lookup until repair finishes. Read-only
 archives keep their existing indexes and use the text lookup when an index table
-is missing.
+is missing. They do not check row coverage, so an existing incomplete index can
+omit older entries until a writable open repairs it.
 
 ## Vector and hybrid retrieval
 
