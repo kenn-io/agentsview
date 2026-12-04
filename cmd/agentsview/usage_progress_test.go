@@ -142,7 +142,7 @@ func TestDailyUsageDefersReconciliationUntilFreshQuery(t *testing.T) {
 	require.NoError(t, err)
 	session, err := database.GetSession(t.Context(), "session0")
 	require.NoError(t, err)
-	require.NotNil(t, session, "statusline must query after startup ingestion")
+	require.NotNil(t, session, "fresh query must reconcile startup ingestion")
 	lastSync := engine.LastSyncStartedAt(t.Context())
 	_, cleanup, err := resolveArchiveQueryBackendWithConfig(t.Context(), cfg, policy)
 	require.NoError(t, err)
