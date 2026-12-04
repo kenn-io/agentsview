@@ -217,7 +217,12 @@ func (db *DB) RunDeferredStartupRepairs(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	return db.runDeferredRepositoryProjectRepair(ctx)
+	if err := db.runDeferredRepositoryProjectRepair(ctx); err != nil {
+		return err
+	}
+	return db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+		return ensureAnalyticsIndexLocked(ctx, w)
+	})
 }
 
 func (db *DB) runDeferredRepositoryProjectRepair(ctx context.Context) error {

@@ -201,6 +201,26 @@ func TestRepositoryProjectRepairDoesNotQueueFullMaintenance(t *testing.T) {
 	require.NoError(t, daemon.Close())
 }
 
+func TestSettledDaemonOptimizesAfterArchiveGrows(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	for i := range 40 {
+		require.NoError(t, d.UpsertSession(ctx, Session{ID: fmt.Sprintf("session-%d", i), Project: "p", Machine: "m", Agent: "claude"}))
+	}
+	require.NoError(t, d.Close())
+
+	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	assert.False(t, daemon.DeferredMaintenancePending())
+	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
+	var stats int
+	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT count(*) FROM sqlite_stat1 WHERE tbl = 'sessions'`).Scan(&stats))
+	assert.Positive(t, stats)
+	require.NoError(t, daemon.Close())
+}
+
 func TestInterruptedDeferredMaintenanceRetries(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
