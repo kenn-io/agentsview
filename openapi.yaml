@@ -7185,12 +7185,12 @@ components:
     ResolveSessionIDsResponse:
       additionalProperties: false
       properties:
+        candidate_order:
+          type: boolean
         ids:
           items:
             type: string
           type: array
-        legacy_order:
-          type: boolean
         raw_suffix:
           type: boolean
       required:
@@ -20871,13 +20871,13 @@ paths:
           schema:
             description: Use literal exact, colon-suffix, or host-tilde-suffix matching
             type: boolean
-        - description: Resolve an exact or agent-prefixed ID in registry order
+        - description: JSON array of candidate IDs in lookup order
           explode: false
           in: query
-          name: legacy_order
+          name: candidates
           schema:
-            description: Resolve an exact or agent-prefixed ID in registry order
-            type: boolean
+            description: JSON array of candidate IDs in lookup order
+            type: string
       responses:
         "200":
           content:

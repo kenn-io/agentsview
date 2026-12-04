@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/csv"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log"
@@ -180,16 +181,16 @@ type searchSessionInput struct {
 }
 
 type resolveSessionIDsInput struct {
-	Partial     string `query:"partial" required:"true" doc:"Session ID substring or raw suffix"`
-	Limit       int    `query:"limit" minimum:"0" maximum:"1000" doc:"Maximum number of matching IDs"`
-	RawSuffix   bool   `query:"raw_suffix" doc:"Use literal exact, colon-suffix, or host-tilde-suffix matching"`
-	LegacyOrder bool   `query:"legacy_order" doc:"Resolve an exact or agent-prefixed ID in registry order"`
+	Partial    string `query:"partial" required:"true" doc:"Session ID substring or raw suffix"`
+	Limit      int    `query:"limit" minimum:"0" maximum:"1000" doc:"Maximum number of matching IDs"`
+	RawSuffix  bool   `query:"raw_suffix" doc:"Use literal exact, colon-suffix, or host-tilde-suffix matching"`
+	Candidates string `query:"candidates" doc:"JSON array of candidate IDs in lookup order"`
 }
 
 type resolveSessionIDsResponse struct {
-	IDs         []string `json:"ids"`
-	RawSuffix   bool     `json:"raw_suffix,omitempty"`
-	LegacyOrder bool     `json:"legacy_order,omitempty"`
+	IDs            []string `json:"ids"`
+	RawSuffix      bool     `json:"raw_suffix,omitempty"`
+	CandidateOrder bool     `json:"candidate_order,omitempty"`
 }
 
 func (in *sessionFilterInput) listFilter() (service.ListFilter, error) {
@@ -354,9 +355,18 @@ func (s *Server) humaResolveSessionIDs(
 	var ids []string
 	var err error
 	switch {
-	case in.LegacyOrder:
+	case in.Candidates != "":
+		var candidates []string
+		if json.Unmarshal([]byte(in.Candidates), &candidates) != nil || len(candidates) == 0 || len(candidates) > db.MaxSessionLimit {
+			return nil, apiError(http.StatusBadRequest, "candidates must be a non-empty JSON array of session IDs")
+		}
+		for _, candidate := range candidates {
+			if candidate == "" {
+				return nil, apiError(http.StatusBadRequest, "candidates must be a non-empty JSON array of session IDs")
+			}
+		}
 		var id string
-		id, err = service.ResolveLegacySessionID(ctx, s.db, s.sessions, in.Partial)
+		id, err = service.ResolveLegacySessionID(ctx, s.db, s.sessions, candidates)
 		if id != "" {
 			ids = []string{id}
 		}
@@ -375,7 +385,7 @@ func (s *Server) humaResolveSessionIDs(
 		return nil, serverError(err)
 	}
 	return &jsonOutput[resolveSessionIDsResponse]{
-		Body: resolveSessionIDsResponse{IDs: ids, RawSuffix: in.RawSuffix, LegacyOrder: in.LegacyOrder},
+		Body: resolveSessionIDsResponse{IDs: ids, RawSuffix: in.RawSuffix && in.Candidates == "", CandidateOrder: in.Candidates != ""},
 	}, nil
 }
 

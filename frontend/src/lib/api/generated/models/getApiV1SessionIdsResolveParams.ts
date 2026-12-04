@@ -18,7 +18,7 @@ export type GetApiV1SessionIdsResolveParams = {
    */
   raw_suffix?: boolean;
   /**
-   * Resolve an exact or agent-prefixed ID in registry order
+   * JSON array of candidate IDs in lookup order
    */
-  legacy_order?: boolean;
+  candidates?: string;
 };

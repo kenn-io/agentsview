@@ -6,12 +6,10 @@ import (
 	"slices"
 
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/parser"
 )
 
-// ResolveLegacySessionID selects an exact ID, then an agent-prefixed ID in registry order.
-func ResolveLegacySessionID(ctx context.Context, store db.Store, sessions SessionService, raw string) (string, error) {
-	ids := parser.SessionIDCandidates(raw)
+// ResolveLegacySessionID selects the first existing ID from the given candidates.
+func ResolveLegacySessionID(ctx context.Context, store db.Store, sessions SessionService, ids []string) (string, error) {
 	// Exact filtering keeps host copies from crowding out candidates. Hosted
 	// aliases can map a requested ID to another ID or report ambiguity, so
 	// ordered Get calls decide those cases as the per-prefix lookup did.

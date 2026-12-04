@@ -29,7 +29,7 @@ func (unexpectedResolveGet) Get(context.Context, string) (*service.SessionDetail
 
 func TestResolveLegacySessionIDUsesExactBatch(t *testing.T) {
 	store := &exactResolveStore{page: db.SessionPage{Sessions: []db.Session{{ID: "copilot:abc"}, {ID: "codex:abc"}}}}
-	id, err := service.ResolveLegacySessionID(t.Context(), store, unexpectedResolveGet{}, "abc")
+	id, err := service.ResolveLegacySessionID(t.Context(), store, unexpectedResolveGet{}, []string{"abc", "codex:abc", "copilot:abc"})
 	require.NoError(t, err)
 	assert.Equal(t, "codex:abc", id)
 	assert.True(t, store.filter.IDsExact)
@@ -57,7 +57,7 @@ func (*aliasResolveStore) SessionLookupIDsMayDiffer() bool { return true }
 func TestResolveLegacySessionIDHandlesHostedAliases(t *testing.T) {
 	store := &aliasResolveStore{&exactResolveStore{page: db.SessionPage{Sessions: []db.Session{{ID: "copilot:abc"}}}}}
 	sessions := &resolveGetService{}
-	id, err := service.ResolveLegacySessionID(t.Context(), store, sessions, "abc")
+	id, err := service.ResolveLegacySessionID(t.Context(), store, sessions, []string{"abc", "codex:abc", "copilot:abc"})
 	require.NoError(t, err)
 	assert.Equal(t, "codex:abc", id)
 }

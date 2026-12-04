@@ -11,14 +11,15 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/requestsign"
 	"go.kenn.io/agentsview/internal/service"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -97,10 +98,9 @@ type httpBackend struct {
 	recallQueries     bool
 	docbankEnabled    bool
 	// apiVersion is the probed server API version, or 0 when unknown.
-	apiVersion              int
-	legacyLookupUnsupported atomic.Bool
-	friction                bool
-	token                   string
+	apiVersion int
+	friction   bool
+	token      string
 }
 
 const recallNonRecordingAPIVersion = 4
@@ -315,10 +315,12 @@ func (b *httpBackend) FindSessionIDsByRawSuffix(
 
 // ResolveLegacySessionID selects the same ID as ordered exact Get calls.
 func (b *httpBackend) ResolveLegacySessionID(ctx context.Context, raw string) (string, error) {
-	if b.legacyLookupUnsupported.Load() {
-		return "", service.ErrRawLookupUnsupported
+	ids := parser.SessionIDCandidates(raw)
+	candidates, err := json.Marshal(ids)
+	if err != nil {
+		return "", err
 	}
-	q := &apiclient.GetAPIV1SessionIdsResolveQuery{Partial: raw, LegacyOrder: new(true)}
+	q := &apiclient.GetAPIV1SessionIdsResolveQuery{Partial: raw, Candidates: new(string(candidates))}
 	api, err := b.apiClient(b.client)
 	if err != nil {
 		return "", err
@@ -329,17 +331,18 @@ func (b *httpBackend) ResolveLegacySessionID(ctx context.Context, raw string) (s
 	}
 	if err := serviceResponseError(response.HTTPResponse, response.Body, err); err != nil {
 		if errors.Is(err, errHTTPNotFound) {
-			b.legacyLookupUnsupported.Store(true)
 			return "", service.ErrRawLookupUnsupported
 		}
 		return "", err
 	}
-	if response.JSON200.LegacyOrder == nil || !*response.JSON200.LegacyOrder {
-		b.legacyLookupUnsupported.Store(true)
+	if response.JSON200.CandidateOrder == nil || !*response.JSON200.CandidateOrder {
 		return "", service.ErrRawLookupUnsupported
 	}
 	if len(response.JSON200.Ids) == 0 {
 		return "", nil
+	}
+	if !slices.Contains(ids, response.JSON200.Ids[0]) {
+		return "", errors.New("server returned an unexpected session ID")
 	}
 	return response.JSON200.Ids[0], nil
 }

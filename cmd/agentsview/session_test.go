@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -166,10 +167,11 @@ type remoteUsageSpec struct {
 
 // remoteUsageRequests records what the fake usage server observed.
 type remoteUsageRequests struct {
-	UsagePath   string
-	UsageQuery  string
-	SyncInput   service.SyncInput
-	RequestPath []string
+	UsagePath    string
+	UsageQuery   string
+	SyncInput    service.SyncInput
+	RequestPath  []string
+	CandidateIDs []string
 }
 
 // newRemoteUsageServer stands in for a remote agentsview server answering
@@ -232,14 +234,14 @@ func newRemoteUsageHandler(t *testing.T, spec remoteUsageSpec) (http.Handler, *r
 			}
 			ids := []string{}
 			raw := r.URL.Query().Get("partial")
-			matches := spec.canonicalID == raw
-			for _, def := range parser.Registry {
-				matches = matches || def.IDPrefix != "" && spec.canonicalID == def.IDPrefix+raw
+			if spec.apiVersion >= server.APIVersion {
+				require.NoError(t, json.Unmarshal([]byte(r.URL.Query().Get("candidates")), &reqs.CandidateIDs))
 			}
+			matches := spec.canonicalID == raw || spec.canonicalID == "codex:"+raw || spec.canonicalID == "kimi:"+raw
 			if matches {
 				ids = append(ids, spec.canonicalID)
 			}
-			data, err := json.Marshal(map[string]any{"ids": ids, "legacy_order": spec.apiVersion >= server.APIVersion})
+			data, err := json.Marshal(map[string]any{"ids": ids, "candidate_order": spec.apiVersion >= server.APIVersion})
 			require.NoError(t, err)
 			writeJSONResponse(w, string(data))
 		case detailPath:
@@ -1589,6 +1591,12 @@ func TestSessionUsage_BareIDResolutionRequests(t *testing.T) {
 			assert.Equal(t, "codex:remote-session", out.SessionID)
 			if tc.resolve {
 				assert.Equal(t, []string{"/api/v1/session-ids/resolve", "/api/v1/sessions/codex:remote-session/usage"}, reqs.RequestPath)
+				require.NotEmpty(t, reqs.CandidateIDs)
+				assert.Equal(t, "remote-session", reqs.CandidateIDs[0])
+				codex, copilot := slices.Index(reqs.CandidateIDs, "codex:remote-session"), slices.Index(reqs.CandidateIDs, "copilot:remote-session")
+				require.GreaterOrEqual(t, codex, 0)
+				require.GreaterOrEqual(t, copilot, 0)
+				assert.Less(t, codex, copilot)
 			} else {
 				assert.Contains(t, reqs.RequestPath, "/api/v1/sessions/remote-session")
 				assert.Contains(t, reqs.RequestPath, "/api/v1/sessions/codex:remote-session")
@@ -1600,7 +1608,16 @@ func TestSessionUsage_BareIDResolutionRequests(t *testing.T) {
 					require.NoError(t, err)
 					assert.Equal(t, "codex:remote-session", id)
 				}
-				assert.Equal(t, 1, strings.Count(strings.Join(reqs.RequestPath, ","), "/api/v1/session-ids/resolve"))
+				assert.Equal(t, 2, strings.Count(strings.Join(reqs.RequestPath, ","), "/api/v1/session-ids/resolve"))
+				reqs.RequestPath = nil
+				ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					reqs.RequestPath = append(reqs.RequestPath, r.URL.Path)
+					writeJSONResponse(w, `{"ids":["codex:remote-session"],"candidate_order":true}`)
+				})
+				id, err := resolveServiceSessionID(t.Context(), backend, "remote-session")
+				require.NoError(t, err)
+				assert.Equal(t, "codex:remote-session", id)
+				assert.Equal(t, []string{"/api/v1/session-ids/resolve"}, reqs.RequestPath)
 			}
 		})
 	}
@@ -1960,7 +1977,7 @@ func TestSessionUsage_UsesDiscoveredDaemon(t *testing.T) {
 					w.Header().Set("Content-Type", "application/json")
 					switch r.URL.Path {
 					case "/api/v1/session-ids/resolve":
-						writeJSONResponse(w, `{"ids":["remote-session"],"legacy_order":true}`)
+						writeJSONResponse(w, `{"ids":["remote-session"],"candidate_order":true}`)
 					case "/api/v1/sessions/remote-session":
 						_, _ = w.Write([]byte(`{
 							"id": "remote-session",
@@ -2021,7 +2038,7 @@ func readOnlySessionUsageRuntimeServer(
 		paths = append(paths, r.URL.Path)
 		switch r.URL.Path {
 		case "/api/v1/session-ids/resolve":
-			writeJSONResponse(w, `{"ids":["remote-session"],"legacy_order":true}`)
+			writeJSONResponse(w, `{"ids":["remote-session"],"candidate_order":true}`)
 		case "/api/v1/sessions/remote-session":
 			writeJSONResponse(w, `{
 				"id":"remote-session",
@@ -2689,7 +2706,7 @@ func TestSessionUsageResolvesMissingIDsBySyncStatus(t *testing.T) {
 					if tc.imported && statusChecks > 0 {
 						original.ServeHTTP(w, r)
 					} else {
-						writeJSONResponse(w, `{"ids":[],"legacy_order":true}`)
+						writeJSONResponse(w, `{"ids":[],"candidate_order":true}`)
 					}
 					return
 				}
@@ -3004,7 +3021,7 @@ func TestSessionUsageWaitPendingFallback(t *testing.T) {
 					return
 				}
 				if tc.missing && r.URL.Path == "/api/v1/session-ids/resolve" {
-					writeJSONResponse(w, `{"ids":[],"legacy_order":true}`)
+					writeJSONResponse(w, `{"ids":[],"candidate_order":true}`)
 					return
 				}
 				original.ServeHTTP(w, r)
@@ -3493,7 +3510,7 @@ func TestSessionUsageWaitContinuesAfterStartupFailure(t *testing.T) {
 						select {
 						case <-startupFailed:
 						default:
-							writeJSONResponse(w, `{"ids":[],"legacy_order":true}`)
+							writeJSONResponse(w, `{"ids":[],"candidate_order":true}`)
 							return
 						}
 					}
@@ -3532,7 +3549,7 @@ func TestSessionUsageWaitStartupFailureAtDeadline(t *testing.T) {
 					return
 				case "/api/v1/session-ids/resolve":
 					if missing {
-						writeJSONResponse(w, `{"ids":[],"legacy_order":true}`)
+						writeJSONResponse(w, `{"ids":[],"candidate_order":true}`)
 						return
 					}
 				}
