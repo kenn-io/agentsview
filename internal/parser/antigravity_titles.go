@@ -9,10 +9,13 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"unicode/utf16"
-	"unicode/utf8"
+
+	"google.golang.org/protobuf/encoding/prototext"
+	"google.golang.org/protobuf/reflect/protodesc"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/descriptorpb"
+	"google.golang.org/protobuf/types/dynamicpb"
 
 	"go.kenn.io/agentsview/internal/stringutil"
 )
@@ -400,210 +403,39 @@ func readAntigravityAnnotationTitle(path string) (string, bool, error) {
 	return title, ok, nil
 }
 
-// parseAntigravityAnnotationTitle extracts a top-level `title:"..."` string
-// field from a protobuf text format annotation file.
+// antigravityAnnotationDescriptor describes the one annotation field AgentsView
+// reads. Unmarshaling discards every other field, including nested messages
+// that have their own title field. proto2 syntax skips UTF-8 validation, so
+// invalid bytes reach SanitizeUTF8 instead of failing the parse.
+var antigravityAnnotationDescriptor = func() protoreflect.MessageDescriptor {
+	file, err := protodesc.NewFile(&descriptorpb.FileDescriptorProto{
+		Name:    new("agentsview/antigravity_annotation.proto"),
+		Package: new("agentsview.antigravity"),
+		Syntax:  new("proto2"),
+		MessageType: []*descriptorpb.DescriptorProto{{
+			Name: new("Annotation"),
+			Field: []*descriptorpb.FieldDescriptorProto{{
+				Name:   new("title"),
+				Number: new(int32(1)),
+				Label:  descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
+				Type:   descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+			}},
+		}},
+	}, nil)
+	if err != nil {
+		panic(fmt.Sprintf("antigravity annotation descriptor: %v", err))
+	}
+	return file.Messages().Get(0)
+}()
+
+// parseAntigravityAnnotationTitle extracts the top-level title field from a
+// protobuf text format annotation file. A malformed file has no title.
 func parseAntigravityAnnotationTitle(text string) (string, bool) {
-	i := 0
-	depth := 0
-	n := len(text)
-	for i < n {
-		c := text[i]
-		switch {
-		case c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ',' || c == ';':
-			i++
-		case c == '#':
-			for i < n && text[i] != '\n' {
-				i++
-			}
-		case c == '{' || c == '<':
-			depth++
-			i++
-		case c == '}' || c == '>':
-			if depth > 0 {
-				depth--
-			}
-			i++
-		case c == '"' || c == '\'':
-			_, next, ok := parseProtoTextString(text, i)
-			if !ok {
-				return "", false
-			}
-			i = next
-		case isProtoIdentStart(c):
-			start := i
-			for i < n && isProtoIdentChar(text[i]) {
-				i++
-			}
-			ident := text[start:i]
-			if depth != 0 || ident != "title" {
-				continue
-			}
-			j := skipProtoTextSpace(text, i)
-			if j >= n || text[j] != ':' {
-				continue
-			}
-			j = skipProtoTextSpace(text, j+1)
-			if j >= n || (text[j] != '"' && text[j] != '\'') {
-				continue
-			}
-			var combined strings.Builder
-			for j < n && (text[j] == '"' || text[j] == '\'') {
-				part, next, ok := parseProtoTextString(text, j)
-				if !ok {
-					return "", false
-				}
-				combined.WriteString(part)
-				j = skipProtoTextSpace(text, next)
-			}
-			cleaned := strings.TrimSpace(stringutil.SanitizeUTF8(combined.String()))
-			if cleaned == "" {
-				return "", false
-			}
-			return cleaned, true
-		default:
-			i++
-		}
+	msg := dynamicpb.NewMessage(antigravityAnnotationDescriptor)
+	if err := (prototext.UnmarshalOptions{DiscardUnknown: true}).Unmarshal([]byte(text), msg); err != nil {
+		return "", false
 	}
-	return "", false
-}
-
-func skipProtoTextSpace(s string, i int) int {
-	for i < len(s) {
-		switch s[i] {
-		case ' ', '\t', '\r', '\n':
-			i++
-		case '#':
-			for i < len(s) && s[i] != '\n' {
-				i++
-			}
-		default:
-			return i
-		}
-	}
-	return i
-}
-
-func isProtoIdentStart(b byte) bool {
-	return b == '_' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z'
-}
-
-func isProtoIdentChar(b byte) bool {
-	return isProtoIdentStart(b) || b >= '0' && b <= '9'
-}
-
-// parseProtoTextString parses a single- or double-quoted protobuf text format
-// string literal starting at s[start], returning the decoded value and the
-// index immediately after the closing quote.
-func parseProtoTextString(s string, start int) (string, int, bool) {
-	if start >= len(s) {
-		return "", start, false
-	}
-	quote := s[start]
-	if quote != '"' && quote != '\'' {
-		return "", start, false
-	}
-	var out []byte
-	i := start + 1
-	for i < len(s) {
-		c := s[i]
-		if c == quote {
-			return string(out), i + 1, true
-		}
-		if c == '\n' || c == '\r' {
-			return "", start, false
-		}
-		if c != '\\' {
-			out = append(out, c)
-			i++
-			continue
-		}
-		i++
-		if i >= len(s) {
-			return "", start, false
-		}
-		switch esc := s[i]; esc {
-		case 'a':
-			out = append(out, '\a')
-			i++
-		case 'b':
-			out = append(out, '\b')
-			i++
-		case 'f':
-			out = append(out, '\f')
-			i++
-		case 'n':
-			out = append(out, '\n')
-			i++
-		case 'r':
-			out = append(out, '\r')
-			i++
-		case 't':
-			out = append(out, '\t')
-			i++
-		case 'v':
-			out = append(out, '\v')
-			i++
-		case '\\', '\'', '"', '?':
-			out = append(out, esc)
-			i++
-		case '0', '1', '2', '3', '4', '5', '6', '7':
-			val := int(esc - '0')
-			i++
-			for digits := 1; digits < 3 && i < len(s) && s[i] >= '0' && s[i] <= '7'; digits++ {
-				val = val*8 + int(s[i]-'0')
-				i++
-			}
-			out = append(out, byte(val))
-		case 'x', 'X':
-			i++
-			hexStart := i
-			for digits := 0; digits < 2 && i < len(s) && isHexDigit(s[i]); digits++ {
-				i++
-			}
-			if i == hexStart {
-				return "", start, false
-			}
-			v, err := strconv.ParseUint(s[hexStart:i], 16, 8)
-			if err != nil {
-				return "", start, false
-			}
-			out = append(out, byte(v))
-		case 'u':
-			if i+5 > len(s) {
-				return "", start, false
-			}
-			v, err := strconv.ParseUint(s[i+1:i+5], 16, 32)
-			if err != nil {
-				return "", start, false
-			}
-			r := rune(v)
-			i += 5
-			if utf16.IsSurrogate(r) && i+6 <= len(s) && s[i] == '\\' && s[i+1] == 'u' {
-				if low, err := strconv.ParseUint(s[i+2:i+6], 16, 32); err == nil {
-					if combined := utf16.DecodeRune(r, rune(low)); combined != utf8.RuneError {
-						r = combined
-						i += 6
-					}
-				}
-			}
-			out = utf8.AppendRune(out, r)
-		case 'U':
-			if i+9 > len(s) {
-				return "", start, false
-			}
-			v, err := strconv.ParseUint(s[i+1:i+9], 16, 32)
-			if err != nil || v > utf8.MaxRune {
-				return "", start, false
-			}
-			out = utf8.AppendRune(out, rune(v))
-			i += 9
-		default:
-			return "", start, false
-		}
-	}
-	return "", start, false
-}
-
-func isHexDigit(b byte) bool {
-	return b >= '0' && b <= '9' || b >= 'a' && b <= 'f' || b >= 'A' && b <= 'F'
+	title := antigravityAnnotationDescriptor.Fields().ByName("title")
+	cleaned := strings.TrimSpace(stringutil.SanitizeUTF8(msg.Get(title).String()))
+	return cleaned, cleaned != ""
 }
