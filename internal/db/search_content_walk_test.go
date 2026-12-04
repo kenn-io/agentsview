@@ -2,7 +2,10 @@ package db
 
 import (
 	"fmt"
+	"strings"
 	"testing"
+
+	"go.kenn.io/docbank/document/ocr"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -94,4 +97,63 @@ func TestSearchContentWalksSessionBatchesInOrder(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
+}
+
+func TestSearchContentSubstringPageParity(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
+	insertSession(t, d, "session", "demo")
+	images := `[{"type":"input_image","image_url":"data:image/png;base64,AwQF"},{"type":"input_image","image_url":"data:image/png;base64,BgcI"}]`
+	require.NoError(t, d.InsertMessages(ctx, []Message{
+		{SessionID: "session", Ordinal: 0, Role: "user", Content: "needle message"},
+		{SessionID: "session", Ordinal: 1, Role: "assistant", Content: "ok", ThinkingText: "needle thinking"},
+		{SessionID: "session", Ordinal: 2, Role: "assistant", Content: "ok", ToolCalls: []ToolCall{{ToolName: "Input", InputJSON: "needle input"}}},
+		{SessionID: "session", Ordinal: 3, Role: "assistant", Content: "ok", ToolCalls: []ToolCall{{ToolName: "Output", ResultContent: "needle output"}}},
+		{SessionID: "session", Ordinal: 4, Role: "assistant", Content: "ok", ToolCalls: []ToolCall{{ToolName: "Event", ToolUseID: "event", ResultEvents: []ToolResultEvent{{ToolUseID: "event", Source: "tool", Status: "completed", Content: "needle event"}}}}},
+		{SessionID: "session", Ordinal: 5, Role: "assistant", Content: "ok", ToolCalls: []ToolCall{{ToolName: "Images", ResultContent: images}}},
+	}))
+	identity, err := ocr.NewIdentity("test", "model", "revision")
+	require.NoError(t, err)
+	for i, text := range []string{"needle zebra", "needle apple"} {
+		require.NoError(t, d.SaveImageText(ctx, RetainedToolResultImages(images)[i].SHA256, identity, text, false))
+	}
+	all := []string{"session/message/0//needle message", "session/thinking/1//needle thinking", "session/tool_input/2/Input/needle input", "session/tool_result/3/Output/needle output", "session/tool_result/4//needle event", "session/tool_result/5/Images/needle apple", "session/tool_result/5/Images/needle zebra"}
+	for _, tc := range []struct {
+		name, pattern string
+		sources       []string
+		want          []string
+	}{
+		{"all", "needle", nil, all},
+		{"results", "needle", []string{"tool_result"}, all[3:]},
+		{"two words", "needle output", nil, []string{all[3], all[0]}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			cursor := 0
+			for {
+				page, err := d.SearchContent(ctx, ContentSearchFilter{Pattern: tc.pattern, Sources: tc.sources, Limit: 2, Cursor: cursor, IncludeOneShot: true, IncludeAutomated: true})
+				require.NoError(t, err)
+				for _, m := range page.Matches {
+					got = append(got, fmt.Sprintf("%s/%s/%d/%s/%s", m.SessionID, m.Location, m.Ordinal, m.ToolName, m.Snippet))
+				}
+				if page.NextCursor == 0 {
+					break
+				}
+				require.Equal(t, cursor+2, page.NextCursor)
+				cursor = page.NextCursor
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
+	pem := "-----BEGIN RSA PRIVATE KEY-----\n" + strings.Repeat("MIIBSECRETKEYMATERIAL0123456789ABCDEF\n", 5) + "-----END RSA PRIVATE KEY-----"
+	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "session", Ordinal: 6, Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Large", ResultContent: "large needle " + pem + strings.Repeat("x", 128*1024)}}}}))
+	page, err := d.SearchContent(ctx, ContentSearchFilter{Pattern: "large needle", Sources: []string{"tool_result"}, Limit: 2, IncludeOneShot: true, IncludeAutomated: true})
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 1)
+	assert.Equal(t, "Large", page.Matches[0].ToolName)
+	assert.Equal(t, 6, page.Matches[0].Ordinal)
+	assert.Contains(t, page.Matches[0].Snippet, "large needle")
+	assert.NotContains(t, page.Matches[0].Snippet, "SECRETKEYMATERIAL")
+	assert.Zero(t, page.NextCursor)
 }

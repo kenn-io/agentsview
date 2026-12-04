@@ -506,11 +506,7 @@ func substringUnion(
 	var branches []string
 	var args []any
 
-	// The snippet column carries the full source field; the snippet is built in
-	// Go (substringSnippet) so secret redaction sees whole secrets, not a window
-	// pre-truncated in SQL that could split a secret and leak a fragment. Only
-	// the Limit+1 returned rows ship a full body.
-	snippetExpr := func(col string) string { return col }
+	// Read bodies after choosing the page; image text stays for ordering within a call.
 
 	sysPred := "1=1"
 	if f.ExcludeSystem {
@@ -523,13 +519,13 @@ func substringUnion(
 				s.transcript_revision AS transcript_revision,
 				'message' AS location,
 				m.role AS role, '' AS tool_name, m.ordinal,
-				COALESCE(m.timestamp,'') AS ts, %s AS snippet,
+				COALESCE(m.timestamp,'') AS ts, '' AS snippet,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				0 AS src, m.id AS row_id
 			FROM messages m
 			JOIN sessions s ON s.id = m.session_id
 			WHERE m.%s AND %s LIKE ? ESCAPE '\'%s AND %s`,
-			snippetExpr("COALESCE(m.dialogue_text, m.content)"), scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()),
+			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()),
 			"COALESCE(m.dialogue_text, m.content)", candidates.message.sql, sysPred))
 		args = append(args, scopeArgs...)
 		args = append(args, like)
@@ -541,12 +537,12 @@ func substringUnion(
 				s.transcript_revision AS transcript_revision,
 				'thinking' AS location,
 				m.role AS role, '' AS tool_name, m.ordinal,
-				COALESCE(m.timestamp,'') AS ts, %s AS snippet,
+				COALESCE(m.timestamp,'') AS ts, '' AS snippet,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				4 AS src, m.id AS row_id
 			FROM messages m JOIN sessions s ON s.id = m.session_id
 			WHERE m.%s AND (%t OR m.dialogue_text IS NOT NULL OR m.content NOT LIKE ? ESCAPE '\') AND m.thinking_text LIKE ? ESCAPE '\'%s AND %s`,
-			snippetExpr("m.thinking_text"), scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()),
+			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()),
 			!hasSource(f, "messages"), candidates.thinking.sql, sysPred))
 		args = append(args, scopeArgs...)
 		args = append(args, like, like)
@@ -558,14 +554,14 @@ func substringUnion(
 				s.transcript_revision AS transcript_revision,
 				'tool_input' AS location,
 				'assistant' AS role, tc.tool_name, mm.ordinal,
-				COALESCE(mm.timestamp,'') AS ts, %s AS snippet,
+				COALESCE(mm.timestamp,'') AS ts, '' AS snippet,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				1 AS src, tc.id AS row_id
 			FROM tool_calls tc
 			JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
 			WHERE tc.%s%s AND tc.input_json LIKE ? ESCAPE '\'`,
-			snippetExpr("tc.input_json"), scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolInput.sql))
+			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolInput.sql))
 		args = append(args, scopeArgs...)
 		args = append(args, candidates.toolInput.args...)
 		args = append(args, like)
@@ -585,7 +581,7 @@ func substringUnion(
 				s.transcript_revision AS transcript_revision,
 				'tool_result' AS location,
 				'assistant' AS role, tc.tool_name, mm.ordinal,
-				COALESCE(mm.timestamp,'') AS ts, %s AS snippet,
+				COALESCE(mm.timestamp,'') AS ts, '' AS snippet,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				2 AS src, tc.id AS row_id
 			FROM tool_calls tc
@@ -596,7 +592,7 @@ func substringUnion(
 			    WHERE tre.session_id = tc.session_id
 			      AND tre.tool_use_id = tc.tool_use_id
 			      AND tc.tool_use_id <> '')`,
-			snippetExpr("tc.result_content"), scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolResult.sql))
+			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolResult.sql))
 		args = append(args, scopeArgs...)
 		args = append(args, candidates.toolResult.args...)
 		args = append(args, like)
@@ -606,14 +602,14 @@ func substringUnion(
 				'tool_result' AS location,
 				'assistant' AS role, '' AS tool_name,
 				tre.tool_call_message_ordinal AS ordinal,
-				COALESCE(tre.timestamp,'') AS ts, %s AS snippet,
+				COALESCE(tre.timestamp,'') AS ts, '' AS snippet,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				3 AS src, tre.id AS row_id
 			FROM tool_result_events tre
 			JOIN sessions s ON s.id = tre.session_id
 			`+eventAnchorJoin+`
 			WHERE tre.%s%s AND tre.content LIKE ? ESCAPE '\'`,
-			snippetExpr("tre.content"), scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), candidates.toolEvent.sql))
+			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), candidates.toolEvent.sql))
 		args = append(args, scopeArgs...)
 		args = append(args, candidates.toolEvent.args...)
 		args = append(args, like)
