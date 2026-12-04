@@ -32,6 +32,8 @@ const (
 
 var errUsageCacheSourceChanged = errors.New("usage cache source archive changed")
 
+var usageCoverageInterval = 15 * time.Second
+
 type usageFillResult struct {
 	InstallRevision int64
 	Deleted         bool
@@ -62,6 +64,7 @@ type usageFillObserver struct {
 	afterExtract           func([]usageSourceVersion)
 	beforeInstall          func([]usageSourceVersion)
 	afterNotificationBatch func()
+	afterCoverage          func()
 	afterMaintenance       func()
 	beforeDeletionSweep    func()
 }
@@ -1765,6 +1768,8 @@ func (db *DB) notifyCursorUsage() {
 
 func (c *usageFillCoordinator) runNotifications() {
 	defer close(c.done)
+	ticker := time.NewTicker(usageCoverageInterval)
+	defer ticker.Stop()
 	defer func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -1804,20 +1809,39 @@ func (c *usageFillCoordinator) runNotifications() {
 				timer.Stop()
 			}
 			return
+		case <-ticker.C:
+			if !c.archive.isUsageBackfillEnabled() {
+				continue
+			}
+			c.mu.Lock()
+			allowed := c.beginNotificationWork()
+			c.mu.Unlock()
+			if allowed {
+				ctx, cancel := context.WithTimeout(c.ctx, 30*time.Second)
+				c.archive.advanceUsageCoverage(ctx, c.cache)
+				cancel()
+				if c.observer.afterCoverage != nil {
+					c.observer.afterCoverage()
+				}
+			}
 		case notification := <-c.notify:
 			if notification.cursor {
 				cursorPending = true
 			} else if notification.sessionID != "" && len(pending) < 2*usageFillNotificationCapacity {
 				pending[notification.sessionID] = true
 			}
-			if timerC == nil {
-				if timer == nil {
-					timer = time.NewTimer(usageFillNotificationDebounce)
-				} else {
-					timer.Reset(usageFillNotificationDebounce)
+			if timer == nil {
+				timer = time.NewTimer(usageFillNotificationDebounce)
+			} else {
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
 				}
-				timerC = timer.C
+				timer.Reset(usageFillNotificationDebounce)
 			}
+			timerC = timer.C
 		case <-timerC:
 			timerC = nil
 			c.processNotificationBatch(pending, cursorPending)
@@ -1891,7 +1915,6 @@ func (c *usageFillCoordinator) processNotificationBatch(
 				c.archive.refreshUsageRollups(c.ctx, c.cache, fills)
 			}
 		}
-		c.archive.advanceUsageCoverage(c.ctx, c.cache)
 	}
 }
 

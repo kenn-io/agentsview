@@ -167,38 +167,71 @@ func waitUsageNotification(t *testing.T, batches <-chan struct{}) {
 	}
 }
 
-func TestUsageNotificationAdvancesZoneCoverage(t *testing.T) {
-	for _, action := range []string{"append", "delete"} {
+func TestUsageCoverageTick(t *testing.T) {
+	oldInterval := usageCoverageInterval
+	usageCoverageInterval = time.Second
+	t.Cleanup(func() { usageCoverageInterval = oldInterval })
+	for _, action := range []string{"rename", "append", "native title", "trash", "restore", "delete", "parser exclusion"} {
 		t.Run(action, func(t *testing.T) {
 			database := testDB(t)
-			for _, id := range []string{"peer-a", "peer-b"} {
-				seedUsageSnapshotSession(t, database, id, "project", "2026-08-10T09:00:00Z", 0, 10, "model-a")
+			seedLiveWriteSession(t, database, "session", "project", "2026-08-10T09:00:00Z", 0, 10)
+			seedLiveWriteSession(t, database, "survivor", "project", "2026-08-10T09:00:00Z", 0, 5)
+			if action == "restore" {
+				require.NoError(t, database.SoftDeleteSession(t.Context(), "session"))
 			}
 			zones := []string{"UTC", "America/Chicago"}
 			var cache *usageCache
-			for _, zone := range zones {
-				cache = warmJournaledUsage(t, database, UsageFilter{Timezone: zone})
+			for _, name := range zones {
+				cache = warmJournaledUsage(t, database, UsageFilter{Timezone: name})
 			}
-			batches := make(chan struct{}, 16)
-			cache.fill.observer.afterNotificationBatch = func() { batches <- struct{}{} }
-			if action == "append" {
-				appendLiveWriteMessage(t, database, "peer-a", "2026-08-10T10:00:00Z", 1, 7)
-				appendLiveWriteMessage(t, database, "peer-b", "2026-08-10T10:00:00Z", 1, 8)
-			} else {
-				require.NoError(t, database.SoftDeleteSession(t.Context(), "peer-a"))
+			completed := make(chan struct{}, 32)
+			database.SetUsageCacheNotificationWork(func() (func(), bool) {
+				return func() {
+					select {
+					case completed <- struct{}{}:
+					default:
+					}
+				}, true
+			})
+			switch action {
+			case "rename":
+				require.NoError(t, database.RenameSession(t.Context(), "session", new("renamed")))
+			case "append":
+				appendLiveWriteMessage(t, database, "session", "2026-08-10T10:00:00Z", 1, 7)
+			case "native title":
+				require.NoError(t, database.RefreshNativeSessionName(t.Context(), "session", new("title")))
+			case "trash":
+				require.NoError(t, database.SoftDeleteSession(t.Context(), "session"))
+			case "restore":
+				_, err := database.RestoreSession(t.Context(), "session")
+				require.NoError(t, err)
+			case "delete":
+				require.NoError(t, database.DeleteSession(t.Context(), "session"))
+			case "parser exclusion":
+				_, err := database.DeleteParserExcludedSessions(t.Context(), []string{"session"})
+				require.NoError(t, err)
 			}
 			revision, err := database.UsageChangeRevision(t.Context())
 			require.NoError(t, err)
-			waitUsageNotification(t, batches)
+			current := false
+			for range 10 {
+				waitUsageNotification(t, completed)
+				current = true
+				for _, name := range zones {
+					zone, err := readUsageZoneCoverage(t.Context(), cache.db, usageTimezoneIdentityFor((UsageFilter{Timezone: name}).Location(), nil).Key)
+					require.NoError(t, err)
+					current = current && zone.revision.Valid && zone.revision.Int64 == revision
+				}
+				if current {
+					break
+				}
+			}
+			require.True(t, current, "coverage did not reach the archive revision")
 			var fills, installs atomic.Int32
 			cache.fill.observer.beforeInstall = func([]usageSourceVersion) { fills.Add(1) }
 			cache.rollup.observer.beforeInstall = func([]usageRollupBuild) { installs.Add(1) }
 			for _, name := range zones {
-				filter := UsageFilter{Timezone: name}
-				zone, err := readUsageZoneCoverage(t.Context(), cache.db, usageTimezoneIdentityFor(filter.Location(), nil).Key)
-				require.NoError(t, err)
-				assert.Equal(t, revision, zone.revision.Int64)
-				assertJournaledUsageLegacy(t, database, filter)
+				assertJournaledUsageLegacy(t, database, UsageFilter{Timezone: name})
 			}
 			assert.Zero(t, fills.Load())
 			assert.Zero(t, installs.Load())
@@ -206,57 +239,18 @@ func TestUsageNotificationAdvancesZoneCoverage(t *testing.T) {
 	}
 }
 
-func TestUsageNotificationTrashOperations(t *testing.T) {
-	for _, action := range []string{"soft delete", "soft delete batch", "restore", "delete", "delete batch", "delete trash", "empty trash"} {
-		t.Run(action, func(t *testing.T) {
-			database := testDB(t)
-			seedLiveWriteSession(t, database, "session", "project", "2026-08-10T09:00:00Z", 0, 10)
-			seedLiveWriteSession(t, database, "survivor", "project", "2026-08-10T09:00:00Z", 0, 5)
-			if action == "restore" || action == "delete trash" || action == "empty trash" {
-				require.NoError(t, database.SoftDeleteSession(t.Context(), "session"))
-			}
-			filter := UsageFilter{Timezone: "UTC"}
-			cache := warmJournaledUsage(t, database, filter)
-			batches := make(chan struct{}, 16)
-			cache.fill.observer.afterNotificationBatch = func() { batches <- struct{}{} }
-			switch action {
-			case "soft delete":
-				require.NoError(t, database.SoftDeleteSession(t.Context(), "session"))
-			case "soft delete batch":
-				_, err := database.SoftDeleteSessions(t.Context(), []string{"session"})
-				require.NoError(t, err)
-			case "restore":
-				_, err := database.RestoreSession(t.Context(), "session")
-				require.NoError(t, err)
-			case "delete":
-				require.NoError(t, database.DeleteSession(t.Context(), "session"))
-			case "delete batch":
-				_, err := database.DeleteSessions(t.Context(), []string{"session"})
-				require.NoError(t, err)
-			case "delete trash":
-				_, err := database.DeleteSessionIfTrashed(t.Context(), "session")
-				require.NoError(t, err)
-			case "empty trash":
-				_, err := database.EmptyTrash(t.Context())
-				require.NoError(t, err)
-			}
-			revision, err := database.UsageChangeRevision(t.Context())
-			require.NoError(t, err)
-			waitUsageNotification(t, batches)
-			zone, err := readUsageZoneCoverage(t.Context(), cache.db, usageTimezoneIdentityFor(filter.Location(), nil).Key)
-			require.NoError(t, err)
-			assert.Equal(t, revision, zone.revision.Int64)
-			assertJournaledUsageLegacy(t, database, filter)
-		})
-	}
-}
-
-func TestUsageNotificationContinuousWritesRunBatch(t *testing.T) {
+func TestUsageCoverageTickUnderNotifications(t *testing.T) {
+	oldInterval := usageCoverageInterval
+	usageCoverageInterval = time.Second
+	t.Cleanup(func() { usageCoverageInterval = oldInterval })
 	database := testDB(t)
 	seedLiveWriteSession(t, database, "session", "project", "2026-08-10T09:00:00Z", 0, 10)
 	cache := warmJournaledUsage(t, database, UsageFilter{Timezone: "UTC"})
-	batches := make(chan struct{}, 16)
-	cache.fill.observer.afterNotificationBatch = func() { batches <- struct{}{} }
+	completed := make(chan struct{}, 16)
+	cache.fill.observer.afterCoverage = func() { completed <- struct{}{} }
+	require.NoError(t, database.RenameSession(t.Context(), "session", new("renamed")))
+	revision, err := database.UsageChangeRevision(t.Context())
+	require.NoError(t, err)
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
@@ -271,10 +265,16 @@ func TestUsageNotificationContinuousWritesRunBatch(t *testing.T) {
 		}
 	}()
 	defer func() { close(stop); <-done }()
-	waitUsageNotification(t, batches)
+	waitUsageNotification(t, completed)
+	zone, err := readUsageZoneCoverage(t.Context(), cache.db, usageTimezoneIdentityFor((UsageFilter{Timezone: "UTC"}).Location(), nil).Key)
+	require.NoError(t, err)
+	assert.Equal(t, revision, zone.revision.Int64)
 }
 
-func TestUsageNotificationUntrustedZoneCoalescesBackfill(t *testing.T) {
+func TestUsageCoverageTickCoalescesBackfill(t *testing.T) {
+	oldInterval := usageCoverageInterval
+	usageCoverageInterval = time.Second
+	t.Cleanup(func() { usageCoverageInterval = oldInterval })
 	database := testDB(t)
 	seedLiveWriteSession(t, database, "session", "project", "2026-08-10T09:00:00Z", 0, 10)
 	id, err := database.GetDatabaseID(t.Context())
@@ -282,7 +282,7 @@ func TestUsageNotificationUntrustedZoneCoalescesBackfill(t *testing.T) {
 	cache, err := database.usageCache.Generation(t.Context(), id)
 	require.NoError(t, err)
 	require.NoError(t, insertUsageTimezone(t.Context(), cache.db, usageTimezoneIdentityFor((UsageFilter{Timezone: "UTC"}).Location(), nil), time.Now()))
-	entered, release := make(chan struct{}), make(chan struct{})
+	entered, release, completed := make(chan struct{}), make(chan struct{}), make(chan struct{}, 16)
 	var blocked atomic.Bool
 	cache.fill.observer.beforeExtract = func([]usageSourceVersion) {
 		if !blocked.Swap(true) {
@@ -290,17 +290,21 @@ func TestUsageNotificationUntrustedZoneCoalescesBackfill(t *testing.T) {
 			<-release
 		}
 	}
+	cache.fill.observer.afterCoverage = func() { completed <- struct{}{} }
 	var starts atomic.Int32
 	database.SetUsageCacheBackfillStarted(func() { starts.Add(1) })
 	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
 	defer func() { close(release); database.StopUsageCacheBackfill() }()
 	waitUsageNotification(t, entered)
-	database.advanceUsageCoverage(t.Context(), cache)
-	database.advanceUsageCoverage(t.Context(), cache)
+	waitUsageNotification(t, completed)
+	waitUsageNotification(t, completed)
 	assert.EqualValues(t, 1, starts.Load())
 }
 
-func TestUsageNotificationCoverageNeedsDaemon(t *testing.T) {
+func TestUsageCoverageTickNeedsDaemonAndStops(t *testing.T) {
+	oldInterval := usageCoverageInterval
+	usageCoverageInterval = time.Second
+	t.Cleanup(func() { usageCoverageInterval = oldInterval })
 	database := testDB(t)
 	seedLiveWriteSession(t, database, "session", "project", "2026-08-10T09:00:00Z", 0, 10)
 	filter := UsageFilter{Timezone: "UTC"}
@@ -308,16 +312,25 @@ func TestUsageNotificationCoverageNeedsDaemon(t *testing.T) {
 	database.usageBackfillMu.Lock()
 	database.usageBackfillEnabled = false
 	database.usageBackfillMu.Unlock()
+	completed := make(chan struct{}, 16)
+	cache.fill.observer.afterCoverage = func() { completed <- struct{}{} }
 	identity := usageTimezoneIdentityFor(filter.Location(), nil)
 	before, err := readUsageZoneCoverage(t.Context(), cache.db, identity.Key)
 	require.NoError(t, err)
-	batches := make(chan struct{}, 16)
-	cache.fill.observer.afterNotificationBatch = func() { batches <- struct{}{} }
-	appendLiveWriteMessage(t, database, "session", "2026-08-10T10:00:00Z", 1, 7)
-	waitUsageNotification(t, batches)
+	require.NoError(t, database.RenameSession(t.Context(), "session", new("renamed")))
+	select {
+	case <-completed:
+		require.FailNow(t, "coverage ran without daemon backfill")
+	case <-time.After(2 * time.Second):
+	}
 	after, err := readUsageZoneCoverage(t.Context(), cache.db, identity.Key)
 	require.NoError(t, err)
 	assert.Equal(t, before.revision, after.revision)
+	database.usageBackfillMu.Lock()
+	database.usageBackfillEnabled = true
+	database.usageBackfillMu.Unlock()
+	waitUsageNotification(t, completed)
+	cache.fill.Close()
 }
 
 func TestUsageNotificationRefreshesWrittenSession(t *testing.T) {

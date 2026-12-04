@@ -113,10 +113,12 @@ Codex data-loss bug or a merge blocker.
   source fingerprint.
 - After each notification batch, the daemon rebuilds filled sessions' daily
   rollups and requeues invalidated dedup peers for the same timezones, in
-  chunks of 256, then advances coverage for those timezones using the change
-  journal. A failed rebuild is retried by the next write or usage request.
-  The debounce starts with the first notification and is not extended by later writes.
-  Cursor rollups stay with the request.
+  chunks of 256. A failed rebuild is retried by the next write or usage
+  request. Cursor rollups stay with the request.
+- When background backfill is enabled, the daemon checks the usage change
+  journal every 15 seconds and advances coverage for retained timezones. Each
+  check has 30 seconds to finish. An untrusted timezone uses the existing
+  coalesced startup backfill.
 - Session notifications that exceed the channel capacity retain their IDs in a
   deduplicated overflow map capped at 1,024 IDs, including dedup peers.
   Pending batches hold at most 2,048 IDs; backfill or requests cover dropped

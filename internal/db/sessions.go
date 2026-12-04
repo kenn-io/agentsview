@@ -6026,17 +6026,10 @@ func (db *DB) DeleteSession(ctx context.Context, id string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	n, err := deleteSessionsTx(ctx, tx, "id = ?", id)
-	if err != nil {
+	if _, err := deleteSessionsTx(ctx, tx, "id = ?", id); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	if n > 0 {
-		db.notifyUsageSessions([]string{id})
-	}
-	return nil
+	return tx.Commit()
 }
 
 // deleteSessionsTx preserves the scope of legacy trash before removing its
@@ -6237,9 +6230,6 @@ func (db *DB) DeleteSessionIfTrashed(ctx context.Context, id string) (int64, err
 
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit delete-if-trashed: %w", err)
-	}
-	if n > 0 {
-		db.notifyUsageSessions([]string{id})
 	}
 	return n, nil
 }
@@ -6604,19 +6594,12 @@ func (db *DB) FindPruneCandidates(ctx context.Context,
 func (db *DB) SoftDeleteSession(ctx context.Context, id string) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
-	res, err := db.getWriter().Exec(ctx,
+	_, err := db.getWriter().Exec(ctx,
 		`UPDATE sessions
 		 SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
 		     local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		 WHERE id = ? AND deleted_at IS NULL`, id,
 	)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err == nil && n > 0 {
-		db.notifyUsageSessions([]string{id})
-	}
 	return err
 }
 
@@ -6665,9 +6648,6 @@ func (db *DB) SoftDeleteSessions(ctx context.Context, ids []string) (int, error)
 
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("committing soft-delete tx: %w", err)
-	}
-	if total > 0 {
-		db.notifyUsageSessions(ids)
 	}
 	return total, nil
 }
@@ -6744,9 +6724,6 @@ func (db *DB) RestoreSession(ctx context.Context, id string) (int64, error) {
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	if n > 0 {
-		db.notifyUsageSessions([]string{id})
-	}
 	return n, nil
 }
 
@@ -6820,10 +6797,6 @@ func (db *DB) EmptyTrash(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("locking trashed sessions: %w", err)
 	}
 
-	ids, err := sessionIDsTx(ctx, tx, "deleted_at IS NOT NULL")
-	if err != nil {
-		return 0, err
-	}
 	n, err := deleteSessionsTx(ctx, tx, "deleted_at IS NOT NULL")
 	if err != nil {
 		return 0, err
@@ -6832,7 +6805,6 @@ func (db *DB) EmptyTrash(ctx context.Context) (int, error) {
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit empty-trash: %w", err)
 	}
-	db.notifyUsageSessions(ids)
 	return int(n), nil
 }
 
@@ -6879,9 +6851,6 @@ func (db *DB) DeleteSessions(ctx context.Context, ids []string) (int, error) {
 
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("committing transaction: %w", err)
-	}
-	if total > 0 {
-		db.notifyUsageSessions(ids)
 	}
 	return total, nil
 }
