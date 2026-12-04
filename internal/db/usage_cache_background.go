@@ -773,14 +773,7 @@ func (db *DB) advanceUsageCoverage(ctx context.Context, cache *usageCache) {
 		if i > 0 {
 			filter.Timezone = location.String()
 		}
-		zone, zoneErr := readUsageZoneCoverage(ctx, cache.db, usageTimezoneIdentityFor(filter.Location(), nil).Key)
-		if zoneErr != nil {
-			err = zoneErr
-		} else if pricing != "" && zone.revision.Valid && zone.pricing != pricing {
-			err = db.startUsageCacheBackfill(context.Background(), false)
-		} else {
-			_, _, err = db.prepareJournaledUsageWindow(ctx, filter, usageQueryKindDayTotals, false, func(string) {})
-		}
+		_, _, err = db.prepareJournaledUsageWindowWithPricing(ctx, filter, usageQueryKindDayTotals, false, func(string) {}, pricing)
 		if ctx.Err() != nil {
 			return
 		}

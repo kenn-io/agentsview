@@ -36,6 +36,20 @@ const usageCoverageTimeout = 30 * time.Second
 
 var usageCoverageInterval = 15 * time.Second
 
+type usageCoverageWorkKey struct{}
+
+// A coverage lease must outlive shared work even when its waiter times out.
+func waitUsageCoverageWork(ctx context.Context, done <-chan struct{}) {
+	coordinatorDone, ok := ctx.Value(usageCoverageWorkKey{}).(<-chan struct{})
+	if !ok {
+		return
+	}
+	select {
+	case <-done:
+	case <-coordinatorDone:
+	}
+}
+
 type usageFillResult struct {
 	InstallRevision int64
 	Deleted         bool
@@ -162,9 +176,15 @@ func (c *usageFillCoordinator) Ensure(
 	for id, call := range waiting {
 		select {
 		case <-ctx.Done():
+			for _, pending := range waiting {
+				waitUsageCoverageWork(ctx, pending.done)
+			}
 			return nil, ctx.Err()
 		case <-call.done:
 			if call.err != nil {
+				for _, pending := range waiting {
+					waitUsageCoverageWork(ctx, pending.done)
+				}
 				return nil, call.err
 			}
 			results[id] = call.result
@@ -1487,6 +1507,7 @@ func (c *usageFillCoordinator) ensureCursor(ctx context.Context, target int64) e
 		c.mu.Unlock()
 		select {
 		case <-ctx.Done():
+			waitUsageCoverageWork(ctx, call.done)
 			return ctx.Err()
 		case <-call.done:
 			if call.err != nil {
@@ -1781,28 +1802,36 @@ func (c *usageFillCoordinator) runCoverage() {
 		case <-c.ctx.Done():
 			return
 		case <-ticker.C:
-			if !c.archive.isUsageBackfillEnabled() {
-				continue
-			}
-			c.archive.usageBackfillMu.Lock()
-			begin := c.archive.usageNotifyWork
-			c.archive.usageBackfillMu.Unlock()
-			done := func() {}
-			if begin != nil {
-				var ok bool
-				done, ok = begin()
-				if !ok {
-					continue
-				}
-			}
 			ctx, cancel := context.WithTimeout(c.ctx, usageCoverageTimeout)
-			c.archive.advanceUsageCoverage(ctx, c.cache)
+			c.runCoveragePass(ctx)
 			cancel()
-			done()
-			if c.observer.afterCoverage != nil {
-				c.observer.afterCoverage()
-			}
 		}
+	}
+}
+
+func (c *usageFillCoordinator) runCoveragePass(ctx context.Context) {
+	if !c.archive.isUsageBackfillEnabled() {
+		return
+	}
+	c.archive.usageBackfillMu.Lock()
+	begin := c.archive.usageNotifyWork
+	c.archive.usageBackfillMu.Unlock()
+	done := func() {}
+	if begin != nil {
+		var ok bool
+		done, ok = begin()
+		if !ok {
+			return
+		}
+	}
+	ctx = context.WithValue(ctx, usageCoverageWorkKey{}, c.ctx.Done())
+	c.archive.advanceUsageCoverage(ctx, c.cache)
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) && c.ctx.Err() == nil {
+		log.Printf("usage cache coverage: %v", ctx.Err())
+	}
+	done()
+	if c.observer.afterCoverage != nil {
+		c.observer.afterCoverage()
 	}
 }
 
