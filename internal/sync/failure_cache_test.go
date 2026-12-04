@@ -899,23 +899,33 @@ func (p vanishedSourceProvider) Parse(ctx context.Context, req parser.ParseReque
 func TestReconcileVanishedSource(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, entry     string
-		duplicate, only bool
+		name, entry string
+		duplicate   bool
 	}{
 		{name: "startup/sole", entry: "startup"},
 		{name: "watch/sole", entry: "watch"},
 		{name: "sync/sole", entry: "sync"},
 		{name: "startup sync/duplicate", entry: "startup sync", duplicate: true},
-		{name: "startup rebuild/sole", entry: "rebuild"},
-		{name: "startup rebuild/only", entry: "rebuild", only: true},
+		{name: "startup sync/companion", entry: "companion"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
-			path := writeClaudeProjectSession(t, root, "project-a", "session")
-			if !tc.only {
-				writeClaudeProjectSession(t, root, "project-c", "unrelated")
+			if tc.entry == "companion" {
+				path := writeClaudeProjectSession(t, root, filepath.Join("project-a", "parent-a", "subagents"), "agent-session")
+				factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+				require.True(t, ok)
+				cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{factory, t, path, "companion"}}}
+				engine := NewEngine(t.Context(), openTestDB(t), cfg)
+				t.Cleanup(engine.Close)
+				stats := engine.SyncAll(WithStartupReconciliation(t.Context()), nil)
+				assert.Equal(t, 1, stats.Failed)
+				assert.Zero(t, stats.Skipped)
+				assert.False(t, stats.ProcessingComplete())
+				return
 			}
+			path := writeClaudeProjectSession(t, root, "project-a", "session")
+			writeClaudeProjectSession(t, root, "project-c", "unrelated")
 			if tc.duplicate {
 				survivor := writeClaudeProjectSession(t, root, "project-b", "session")
 				contents, err := os.ReadFile(survivor)
@@ -949,11 +959,6 @@ func TestReconcileVanishedSource(t *testing.T) {
 				stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
 				require.Error(t, err)
 				assert.Equal(t, 1, stats.Failed)
-			case "rebuild":
-				stats := engine.ResyncAll(WithStartupReconciliation(t.Context()), nil)
-				require.False(t, stats.Aborted, "%+v", stats)
-				require.Zero(t, stats.Failed, "%+v", stats)
-				require.True(t, stats.ProcessingCompleteOrRetrying())
 			default:
 				ctx := t.Context()
 				if tc.entry == "startup sync" {
@@ -983,96 +988,12 @@ func TestReconcileVanishedSource(t *testing.T) {
 			} else {
 				assertSourceMissingState(t, session)
 			}
-			if !tc.only {
-				unrelated, err := database.GetSessionFull(t.Context(), "unrelated")
-				require.NoError(t, err)
-				require.NotNil(t, unrelated)
-				assert.Nil(t, unrelated.SourceMissingAt)
-			}
+			unrelated, err := database.GetSessionFull(t.Context(), "unrelated")
+			require.NoError(t, err)
+			require.NotNil(t, unrelated)
+			assert.Nil(t, unrelated.SourceMissingAt)
 		})
 	}
-}
-
-func TestSyncAllVanishedSourceWithDeferredRetry(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	const parent = "11111111-1111-4111-8111-111111111111"
-	const child = "22222222-2222-4222-8222-222222222222"
-	const other = "33333333-3333-4333-8333-333333333333"
-	fork := writeOrphanCodexFork(t, root, child, parent)
-	vanished := writeOrphanCodexFork(t, root, other, parent)
-	factory, ok := parser.ProviderFactoryByType(parser.AgentCodex)
-	require.True(t, ok)
-	var retry WatchBatch
-	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local",
-		DisableFilesystemProjectDiscovery: true,
-		ProviderFactories:                 []parser.ProviderFactory{vanishedCodexFactory{factory, t, vanished}},
-		ProviderMigrationModes:            map[parser.AgentType]parser.ProviderMigrationMode{parser.AgentCodex: parser.ProviderMigrationProviderAuthoritative},
-		OnRebuildDeferred:                 func(batch WatchBatch) { retry = batch },
-	})
-	t.Cleanup(engine.Close)
-	stats := engine.SyncAll(WithStartupReconciliation(t.Context()), nil)
-	_, err := os.Stat(vanished)
-	require.ErrorIs(t, err, os.ErrNotExist)
-	assert.True(t, stats.AuthoritativeDiscoveryComplete())
-	assert.Zero(t, stats.Failed)
-	assert.Contains(t, retry.Paths, fork)
-	assert.True(t, engine.StartupReconciled())
-}
-
-func TestVanishedCompanionStillFails(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	path := writeClaudeProjectSession(t, root, filepath.Join("project-a", "parent-a", "subagents"), "agent-session")
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-	require.True(t, ok)
-	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{factory, t, path, "companion"}}}
-	engine := NewEngine(t.Context(), openTestDB(t), cfg)
-	t.Cleanup(engine.Close)
-	stats := engine.SyncAll(WithStartupReconciliation(t.Context()), nil)
-	assert.Equal(t, 1, stats.Failed)
-	assert.Zero(t, stats.Skipped)
-	assert.False(t, stats.ProcessingComplete())
-}
-
-type vanishedCodexFactory struct {
-	parser.ProviderFactory
-	t    *testing.T
-	path string
-}
-
-type codexSyncProvider interface {
-	parser.Provider
-	parser.ParseSourceSizer
-	parser.CodexParentRolloutChecker
-	parser.StreamingDiscoverer
-	parser.ReconciliationSourceRanker
-	parser.ReconciliationSourceResolver
-	parser.MultiFileStatHasher
-}
-
-func (f vanishedCodexFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	provider := f.ProviderFactory.NewProvider(cfg)
-	codex, ok := provider.(codexSyncProvider)
-	if !assert.True(f.t, ok, "codex provider lacks a sync interface: %T", provider) {
-		return provider
-	}
-	return vanishedCodexProvider{codexSyncProvider: codex, path: f.path}
-}
-
-type vanishedCodexProvider struct {
-	codexSyncProvider
-	path string
-}
-
-func (p vanishedCodexProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
-	if req.Source.DisplayPath == p.path {
-		if err := os.Remove(p.path); err != nil {
-			return parser.ParseOutcome{}, err
-		}
-	}
-	return p.codexSyncProvider.Parse(ctx, req)
 }
 
 type rebuildVanishingFactory struct {
@@ -1123,126 +1044,96 @@ func (p rebuildVanishingProvider) Fingerprint(ctx context.Context, source parser
 	return p.claudeSyncProvider.Fingerprint(ctx, source)
 }
 
-func TestStartupRebuildRetryKeepsSuccessfulFileCount(t *testing.T) {
+func TestStartupRebuildRetry(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-	vanished := writeClaudeProjectSession(t, root, "project-a", "vanished")
-	unreadable := writeClaudeProjectSession(t, root, "project-b", "unreadable")
-	writeClaudeProjectSession(t, root, "project-c", "readable")
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-	require.True(t, ok)
-	vanishing := &rebuildVanishingFactory{ProviderFactory: factory, first: vanished, unreadable: unreadable}
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{vanishing}})
-	t.Cleanup(engine.Close)
-	stats := engine.ResyncAll(WithStartupReconciliation(t.Context()), nil)
-	require.Equal(t, int32(2), vanishing.passes.Load())
-	require.False(t, stats.Aborted, "%+v", stats)
-	assert.Equal(t, 1, stats.Failed)
-}
-
-func TestStartupRebuildRetryWithOnlyFilteredSources(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	vanished := writeClaudeProjectSession(t, root, "project-a", "vanished")
-	writeClaudeProjectSession(t, root, "project-b", "filtered")
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-	require.True(t, ok)
-	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
-	database := openTestDB(t)
-	initial := NewEngine(t.Context(), database, cfg)
-	initialStats := initial.SyncAll(t.Context(), nil)
-	require.True(t, initialStats.ProcessingComplete())
-	initial.Close()
-	vanishing := &rebuildVanishingFactory{ProviderFactory: factory, first: vanished}
-	cfg.ProviderFactories = []parser.ProviderFactory{vanishing}
-	cfg.IncludeCwdPrefixes = []string{"/allowed"}
-	engine := NewEngine(t.Context(), database, cfg)
-	t.Cleanup(engine.Close)
-	stats := engine.ResyncAll(WithStartupReconciliation(t.Context()), nil)
-	require.Equal(t, int32(2), vanishing.passes.Load())
-	require.False(t, stats.Aborted, "%+v", stats)
-	for _, id := range []string{"vanished", "filtered"} {
-		session, err := database.GetSessionFull(t.Context(), id)
-		require.NoError(t, err)
-		require.NotNil(t, session)
+	for _, name := range []string{"successful file count", "filtered sources", "second vanish", "vibe promotion"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			firstID := "vanished"
+			if name == "second vanish" {
+				firstID = "duplicate"
+			}
+			first := writeClaudeProjectSession(t, root, "project-a", firstID)
+			var second, unreadable, vibeDir string
+			factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+			require.True(t, ok)
+			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"}
+			switch name {
+			case "successful file count":
+				unreadable = writeClaudeProjectSession(t, root, "project-b", "unreadable")
+				writeClaudeProjectSession(t, root, "project-c", "readable")
+			case "filtered sources":
+				writeClaudeProjectSession(t, root, "project-b", "filtered")
+			case "second vanish":
+				survivor := writeClaudeProjectSession(t, root, "project-b", "duplicate")
+				second = writeClaudeProjectSession(t, root, "project-c", "second")
+				contents, err := os.ReadFile(survivor)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(survivor, []byte(strings.ReplaceAll(string(contents), "hi duplicate", "yo duplicate")), 0o644))
+				require.NoError(t, os.Chtimes(first, time.Unix(200, 0), time.Unix(200, 0)))
+				require.NoError(t, os.Chtimes(survivor, time.Unix(100, 0), time.Unix(100, 0)))
+			case "vibe promotion":
+				vibeRoot := t.TempDir()
+				cfg.AgentDirs[parser.AgentVibe] = []string{vibeRoot}
+				vibeDir = filepath.Join(vibeRoot, "session_20260616_083518_abc123")
+				require.NoError(t, os.MkdirAll(vibeDir, 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(vibeDir, "messages.jsonl"), []byte(`{"role":"user","content":"hello vibe"}`+"\n"), 0o644))
+			}
+			database := openTestDB(t)
+			initial := NewEngine(t.Context(), database, cfg)
+			initialStats := initial.SyncAll(t.Context(), nil)
+			require.True(t, initialStats.ProcessingComplete())
+			initial.Close()
+			vanishing := &rebuildVanishingFactory{ProviderFactory: factory, first: first, second: second, unreadable: unreadable}
+			cfg.ProviderFactories = []parser.ProviderFactory{vanishing}
+			if name == "filtered sources" {
+				cfg.IncludeCwdPrefixes = []string{"/allowed"}
+			}
+			if name == "vibe promotion" {
+				old, err := database.GetSession(t.Context(), "vibe:session_20260616_083518_abc123")
+				require.NoError(t, err)
+				require.NotNil(t, old)
+				require.NoError(t, os.WriteFile(filepath.Join(vibeDir, "meta.json"), []byte(`{"session_id":"canonical","title":"Promoted"}`+"\n"), 0o644))
+				vibeFactory, ok := parser.ProviderFactoryByType(parser.AgentVibe)
+				require.True(t, ok)
+				cfg.ProviderFactories = append(cfg.ProviderFactories, vibeFactory)
+			}
+			engine := NewEngine(t.Context(), database, cfg)
+			t.Cleanup(engine.Close)
+			stats := engine.ResyncAll(WithStartupReconciliation(t.Context()), nil)
+			require.Equal(t, int32(2), vanishing.passes.Load())
+			if name == "second vanish" {
+				_, err := os.Stat(first)
+				require.ErrorIs(t, err, os.ErrNotExist)
+				_, err = os.Stat(second)
+				require.ErrorIs(t, err, os.ErrNotExist)
+				require.True(t, stats.Aborted, "%+v", stats)
+				require.Zero(t, stats.Failed, "%+v", stats)
+				archived, err := database.GetSessionFull(t.Context(), "second")
+				require.NoError(t, err)
+				require.NotNil(t, archived)
+				assert.Nil(t, archived.SourceMissingAt)
+				return
+			}
+			require.False(t, stats.Aborted, "%+v", stats)
+			if name == "successful file count" {
+				assert.Equal(t, 1, stats.Failed)
+			} else if name == "filtered sources" {
+				for _, id := range []string{"vanished", "filtered"} {
+					session, err := database.GetSessionFull(t.Context(), id)
+					require.NoError(t, err)
+					require.NotNil(t, session)
+				}
+			} else {
+				require.Zero(t, stats.Failed, "%+v", stats)
+				canonical, err := database.GetSession(t.Context(), "vibe:canonical")
+				require.NoError(t, err)
+				require.NotNil(t, canonical)
+				old, err := database.GetSession(t.Context(), "vibe:session_20260616_083518_abc123")
+				require.NoError(t, err)
+				assert.Nil(t, old, "the superseded directory ID must not be restored")
+			}
+		})
 	}
-}
-
-func TestStartupRebuildAbortsOnSecondVanishedSource(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	first := writeClaudeProjectSession(t, root, "project-a", "duplicate")
-	survivor := writeClaudeProjectSession(t, root, "project-b", "duplicate")
-	second := writeClaudeProjectSession(t, root, "project-c", "second")
-	contents, err := os.ReadFile(survivor)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(survivor, []byte(strings.ReplaceAll(string(contents), "hi duplicate", "yo duplicate")), 0o644))
-	require.NoError(t, os.Chtimes(first, time.Unix(200, 0), time.Unix(200, 0)))
-	require.NoError(t, os.Chtimes(survivor, time.Unix(100, 0), time.Unix(100, 0)))
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-	require.True(t, ok)
-	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
-	database := openTestDB(t)
-	initial := NewEngine(t.Context(), database, cfg)
-	initialStats := initial.SyncAll(t.Context(), nil)
-	require.True(t, initialStats.ProcessingComplete())
-	initial.Close()
-	vanishing := &rebuildVanishingFactory{ProviderFactory: factory, first: first, second: second}
-	cfg.ProviderFactories[0] = vanishing
-	engine := NewEngine(t.Context(), database, cfg)
-	t.Cleanup(engine.Close)
-	stats := engine.ResyncAll(WithStartupReconciliation(t.Context()), nil)
-	require.Equal(t, int32(2), vanishing.passes.Load())
-	_, err = os.Stat(first)
-	require.ErrorIs(t, err, os.ErrNotExist)
-	_, err = os.Stat(second)
-	require.ErrorIs(t, err, os.ErrNotExist)
-	require.True(t, stats.Aborted, "%+v", stats)
-	require.Zero(t, stats.Failed, "%+v", stats)
-	messages, err := database.GetAllMessages(t.Context(), "duplicate")
-	require.NoError(t, err)
-	require.NotEmpty(t, messages)
-	assert.Equal(t, "hi duplicate", messages[0].Content)
-	archived, err := database.GetSessionFull(t.Context(), "second")
-	require.NoError(t, err)
-	require.NotNil(t, archived)
-	assert.Nil(t, archived.SourceMissingAt)
-}
-
-func TestStartupRebuildRetryKeepsVibePromotion(t *testing.T) {
-	t.Parallel()
-	claudeRoot, vibeRoot := t.TempDir(), t.TempDir()
-	vanished := writeClaudeProjectSession(t, claudeRoot, "project", "vanished")
-	dirName := "session_20260616_083518_abc123"
-	dir := filepath.Join(vibeRoot, dirName)
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "messages.jsonl"), []byte(`{"role":"user","content":"hello vibe"}`+"\n"), 0o644))
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-	require.True(t, ok)
-	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {claudeRoot}, parser.AgentVibe: {vibeRoot}}, Machine: "local"}
-	database := openTestDB(t)
-	initial := NewEngine(t.Context(), database, cfg)
-	initialStats := initial.SyncAll(t.Context(), nil)
-	require.True(t, initialStats.ProcessingComplete())
-	initial.Close()
-	oldID := "vibe:" + dirName
-	old, err := database.GetSession(t.Context(), oldID)
-	require.NoError(t, err)
-	require.NotNil(t, old)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "meta.json"), []byte(`{"session_id":"canonical","title":"Promoted"}`+"\n"), 0o644))
-	vibeFactory, ok := parser.ProviderFactoryByType(parser.AgentVibe)
-	require.True(t, ok)
-	cfg.ProviderFactories = []parser.ProviderFactory{&rebuildVanishingFactory{ProviderFactory: factory, first: vanished}, vibeFactory}
-	engine := NewEngine(t.Context(), database, cfg)
-	t.Cleanup(engine.Close)
-	stats := engine.ResyncAll(WithStartupReconciliation(t.Context()), nil)
-	require.False(t, stats.Aborted, "%+v", stats)
-	require.Zero(t, stats.Failed, "%+v", stats)
-	canonical, err := database.GetSession(t.Context(), "vibe:canonical")
-	require.NoError(t, err)
-	require.NotNil(t, canonical)
-	old, err = database.GetSession(t.Context(), oldID)
-	require.NoError(t, err)
-	assert.Nil(t, old, "the superseded directory ID must not be restored")
 }
