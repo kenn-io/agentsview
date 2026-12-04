@@ -87,6 +87,10 @@ func (rt *DaemonRuntime) temporary() bool {
 	return !rt.Persistent && rt.IdleTimeout != nil && *rt.IdleTimeout > 0
 }
 
+func (rt *DaemonRuntime) collectionOff() bool {
+	return rt.API <= daemonAPIVersion && server.CollectionOff(rt.NoSync, rt.ReadOnly)
+}
+
 type daemonRuntimeStore struct {
 	daemon.RuntimeStore
 	legacyDir string
@@ -419,7 +423,7 @@ func localWritableDaemonRecordsWithFallback(
 	)
 }
 
-func findStartupStateFallback(ctx context.Context, dataDir, authToken string) *DaemonRuntime {
+func validatedStartupFallback(ctx context.Context, dataDir string) *startupState {
 	if !IsDaemonStarting(ctx, dataDir) {
 		return nil
 	}
@@ -428,6 +432,14 @@ func findStartupStateFallback(ctx context.Context, dataDir, authToken string) *D
 		st.RuntimeError == "" || st.CreateTime == "" ||
 		!daemon.ProcessAlive(st.PID) ||
 		!processCreateTimeMatches(st.PID, st.CreateTime) {
+		return nil
+	}
+	return st
+}
+
+func findStartupStateFallback(ctx context.Context, dataDir, authToken string) *DaemonRuntime {
+	st := validatedStartupFallback(ctx, dataDir)
+	if st == nil {
 		return nil
 	}
 	rec := daemon.NewRuntimeRecord(daemonService, "", daemon.Endpoint{

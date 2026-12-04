@@ -11,51 +11,74 @@ import (
 // that only gain source IDs must stay in place there too, so pins and notes
 // survive, including on system rows that the legacy pin match skips.
 func TestWriteSessionBatchKeepsRowsThatGainSourceUUIDs(t *testing.T) {
-	d := testDB(t)
-	const sessionID = "batch-gain"
-	v1 := []Message{
-		diffTestMsg(sessionID, 0, "user", "be brief", func(m *Message) { m.IsSystem = true }),
-		diffTestMsg(sessionID, 1, "user", "question"),
-		diffTestMsg(sessionID, 2, "assistant", "answer"),
+	tests := []struct {
+		name    string
+		refresh func(*Message)
+	}{
+		{name: "only ids change"},
+		{
+			// A data-version upgrade can add native IDs and reclassify
+			// dialogue in the same reparse. The bodies are unchanged, so
+			// the rows are still the same messages.
+			name:    "dialogue refreshes too",
+			refresh: func(m *Message) { m.DialogueText = new("dialogue: " + m.Content) },
+		},
 	}
-	write := SessionBatchWrite{
-		Session:         Session{ID: sessionID, Project: "project", Agent: "deepseek-harness", Machine: "local"},
-		Messages:        v1,
-		ReplaceMessages: true,
-	}
-	result, err := d.WriteSessionBatchContext(t.Context(), []SessionBatchWrite{write})
-	require.NoError(t, err)
-	require.Equal(t, 1, result.WrittenSessions)
-	ids := messageIDsByOrdinal(t, d, sessionID)
-	note := "keep the prompt"
-	_, err = d.PinMessage(t.Context(), sessionID, ids[0], &note)
-	require.NoError(t, err)
-	revisionBefore, err := d.TranscriptRevision(t.Context(), sessionID)
-	require.NoError(t, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := testDB(t)
+			const sessionID = "batch-gain"
+			v1 := []Message{
+				diffTestMsg(sessionID, 0, "user", "be brief", func(m *Message) { m.IsSystem = true }),
+				diffTestMsg(sessionID, 1, "user", "question"),
+				diffTestMsg(sessionID, 2, "assistant", "answer"),
+			}
+			write := SessionBatchWrite{
+				Session:         Session{ID: sessionID, Project: "project", Agent: "deepseek-harness", Machine: "local"},
+				Messages:        v1,
+				ReplaceMessages: true,
+			}
+			result, err := d.WriteSessionBatchContext(t.Context(), []SessionBatchWrite{write})
+			require.NoError(t, err)
+			require.Equal(t, 1, result.WrittenSessions)
+			ids := messageIDsByOrdinal(t, d, sessionID)
+			note := "keep the prompt"
+			_, err = d.PinMessage(t.Context(), sessionID, ids[0], &note)
+			require.NoError(t, err)
+			revisionBefore, err := d.TranscriptRevision(t.Context(), sessionID)
+			require.NoError(t, err)
 
-	write.Messages = append([]Message(nil), v1...)
-	for i, id := range []string{"s-1", "u-1", "a-1"} {
-		write.Messages[i].SourceUUID = id
-	}
-	result, err = d.WriteSessionBatchContext(t.Context(), []SessionBatchWrite{write})
-	require.NoError(t, err)
-	require.Equal(t, 1, result.WrittenSessions)
+			write.Messages = append([]Message(nil), v1...)
+			for i, id := range []string{"s-1", "u-1", "a-1"} {
+				write.Messages[i].SourceUUID = id
+				if tt.refresh != nil {
+					tt.refresh(&write.Messages[i])
+				}
+			}
+			result, err = d.WriteSessionBatchContext(t.Context(), []SessionBatchWrite{write})
+			require.NoError(t, err)
+			require.Equal(t, 1, result.WrittenSessions)
 
-	assert.Equal(t, ids, messageIDsByOrdinal(t, d, sessionID))
-	stored, err := d.GetAllMessages(t.Context(), sessionID)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"s-1", "u-1", "a-1"},
-		[]string{stored[0].SourceUUID, stored[1].SourceUUID, stored[2].SourceUUID})
-	pins, err := d.ListPinnedMessages(t.Context(), sessionID, "")
-	require.NoError(t, err)
-	require.Len(t, pins, 1)
-	assert.Equal(t, ids[0], pins[0].MessageID)
-	require.NotNil(t, pins[0].Note)
-	assert.Equal(t, note, *pins[0].Note)
-	revisionAfter, err := d.TranscriptRevision(t.Context(), sessionID)
-	require.NoError(t, err)
-	assert.NotEqual(t, revisionBefore, revisionAfter,
-		"mirrors must still see the new source IDs")
+			assert.Equal(t, ids, messageIDsByOrdinal(t, d, sessionID))
+			stored, err := d.GetAllMessages(t.Context(), sessionID)
+			require.NoError(t, err)
+			require.Len(t, stored, 3)
+			for i, want := range write.Messages {
+				assert.Equal(t, want.SourceUUID, stored[i].SourceUUID)
+				assert.Equal(t, want.DialogueText, stored[i].DialogueText)
+			}
+			pins, err := d.ListPinnedMessages(t.Context(), sessionID, "")
+			require.NoError(t, err)
+			require.Len(t, pins, 1)
+			assert.Equal(t, ids[0], pins[0].MessageID)
+			require.NotNil(t, pins[0].Note)
+			assert.Equal(t, note, *pins[0].Note)
+			revisionAfter, err := d.TranscriptRevision(t.Context(), sessionID)
+			require.NoError(t, err)
+			assert.NotEqual(t, revisionBefore, revisionAfter,
+				"mirrors must still see the new source IDs")
+		})
+	}
 }
 
 // A gained ID that an earlier export row already held is a returning native

@@ -1871,53 +1871,55 @@ func testGenerateInsightLogDrainTimeoutReportsBufferedDrops(t *testing.T, wait f
 }
 
 func TestGenerateInsight_LogDrainTimeoutBoundedWhenWriterStuck(t *testing.T) {
-	stubGen := func(
-		_ context.Context, _ string, _ string, onLog insight.LogFunc,
-	) (insight.Result, error) {
-		onLog(insight.LogEvent{Stream: "stdout", Line: "stuck-line"})
-		return insight.Result{Content: "# Insight", Agent: "claude"}, nil
-	}
-	te := setupWithServerOpts(t, []server.Option{
-		server.WithGenerateStreamFunc(stubGen),
-		fastInsightLogDrainTimeouts(),
+	synctest.Test(t, func(t *testing.T) {
+		stubGen := func(
+			_ context.Context, _ string, _ string, onLog insight.LogFunc,
+		) (insight.Result, error) {
+			onLog(insight.LogEvent{Stream: "stdout", Line: "stuck-line"})
+			return insight.Result{Content: "# Insight", Agent: "claude"}, nil
+		}
+		te := setupWithServerOpts(t, []server.Option{
+			server.WithGenerateStreamFunc(stubGen),
+			fastInsightLogDrainTimeouts(),
+		})
+
+		req := httptest.NewRequestWithContext(t.Context(),
+			http.MethodPost, "/api/v1/insights/generate",
+			strings.NewReader(
+				`{"type":"daily_activity","date_from":"2025-01-15","date_to":"2025-01-15","agent":"claude"}`,
+			),
+		)
+		req.Header.Set("Content-Type", "application/json")
+		release := make(chan struct{})
+		w := &blockingLogRecorder{
+			ResponseRecorder: httptest.NewRecorder(),
+			release:          release,
+		}
+
+		started := time.Now()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			te.handler.ServeHTTP(w, req)
+		}()
+
+		select {
+		case <-done:
+		case <-time.After(7 * time.Second):
+			require.Fail(t, "timed out waiting for bounded timeout behavior")
+		}
+		elapsed := time.Since(started)
+		require.LessOrEqual(t, elapsed, 6*time.Second,
+			"handler returned too slowly for stuck writer path")
+		close(release)
+
+		assertStatus(t, w.ResponseRecorder, http.StatusOK)
+		events := parseSSE(w.BodyString())
+		for _, ev := range events {
+			require.NotEqual(t, "done", ev.Event,
+				"did not expect done event on stuck writer timeout path")
+		}
 	})
-
-	req := httptest.NewRequestWithContext(t.Context(),
-		http.MethodPost, "/api/v1/insights/generate",
-		strings.NewReader(
-			`{"type":"daily_activity","date_from":"2025-01-15","date_to":"2025-01-15","agent":"claude"}`,
-		),
-	)
-	req.Header.Set("Content-Type", "application/json")
-	release := make(chan struct{})
-	w := &blockingLogRecorder{
-		ResponseRecorder: httptest.NewRecorder(),
-		release:          release,
-	}
-
-	started := time.Now()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		te.handler.ServeHTTP(w, req)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(7 * time.Second):
-		require.Fail(t, "timed out waiting for bounded timeout behavior")
-	}
-	elapsed := time.Since(started)
-	require.LessOrEqual(t, elapsed, 6*time.Second,
-		"handler returned too slowly for stuck writer path")
-	close(release)
-
-	assertStatus(t, w.ResponseRecorder, http.StatusOK)
-	events := parseSSE(w.BodyString())
-	for _, ev := range events {
-		require.NotEqual(t, "done", ev.Event,
-			"did not expect done event on stuck writer timeout path")
-	}
 }
 
 func TestGenerateInsight_LogDrainTimeoutForceUnblocksAndNoPostReturnWrites(t *testing.T) {

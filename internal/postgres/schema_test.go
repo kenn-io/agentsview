@@ -34,21 +34,26 @@ type schemaProbeQueryError struct {
 }
 
 type schemaProbeState struct {
-	mu                  sync.Mutex
-	informationQueries  int
-	execs               []string
-	queries             []string
-	execArgs            [][]driver.NamedValue
-	alterTableExecs     []string
-	currentSchema       string
-	existingColumnNames map[string][]string
-	existingTables      map[string]bool
-	existingIndexes     map[string]bool
-	syncMetadataKeys    map[string]bool
-	maxDataVersion      int
-	maxDataVersionErr   error
-	execErrors          []schemaProbeQueryError
-	queryErrors         []schemaProbeQueryError
+	mu                      sync.Mutex
+	informationQueries      int
+	execs                   []string
+	queries                 []string
+	execArgs                [][]driver.NamedValue
+	alterTableExecs         []string
+	currentSchema           string
+	serverVersion           string
+	existingColumnNames     map[string][]string
+	existingTables          map[string]bool
+	existingIndexes         map[string]bool
+	invalidIndexes          map[string]bool
+	advisoryLockBusy        bool
+	syncMetadataKeys        map[string]bool
+	hasLegacySourceMissing  bool
+	maxDataVersion          int
+	maxDataVersionErr       error
+	execErrors              []schemaProbeQueryError
+	queryErrors             []schemaProbeQueryError
+	noUnfilledUsageCounters bool
 }
 
 var (
@@ -170,7 +175,42 @@ func (c *schemaProbeConn) QueryContext(
 	}
 	switch {
 	case strings.Contains(normalized, "select version()"):
-		return &schemaProbeRows{columns: []string{"version"}, values: [][]driver.Value{{"PostgreSQL 18"}}}, nil
+		ver := c.state.serverVersion
+		if ver == "" {
+			ver = "PostgreSQL 18"
+		}
+		return &schemaProbeRows{columns: []string{"version"}, values: [][]driver.Value{{ver}}}, nil
+	case strings.Contains(normalized, "pg_try_advisory_lock"):
+		return &schemaProbeRows{columns: []string{"ok"}, values: [][]driver.Value{{!c.state.advisoryLockBusy}}}, nil
+	case strings.Contains(normalized, "pg_advisory_unlock"):
+		return &schemaProbeRows{columns: []string{"ok"}, values: [][]driver.Value{{true}}}, nil
+	case strings.Contains(normalized, "from pg_extension") && strings.Contains(normalized, "pg_trgm"):
+		return &schemaProbeRows{columns: []string{"nspname"}, values: [][]driver.Value{{"public"}}}, nil
+	case strings.Contains(normalized, "from pg_index i"):
+		if len(args) >= 2 {
+			if name, ok := args[1].Value.(string); ok {
+				c.state.mu.Lock()
+				invalid := c.state.invalidIndexes[name]
+				exists := c.state.existingIndexes[name]
+				c.state.mu.Unlock()
+				if invalid {
+					return &schemaProbeRows{columns: []string{"indisvalid"}, values: [][]driver.Value{{false}}}, nil
+				}
+				if exists {
+					return &schemaProbeRows{columns: []string{"indisvalid"}, values: [][]driver.Value{{true}}}, nil
+				}
+			}
+		}
+		return &schemaProbeRows{columns: []string{"indisvalid"}}, nil
+	case strings.Contains(normalized, "has_schema_privilege"):
+		return &schemaProbeRows{columns: []string{"usable"}, values: [][]driver.Value{{true}}}, nil
+	case strings.Contains(normalized, "insert into insights default values"):
+		return &schemaProbeRows{columns: []string{"id"}, values: [][]driver.Value{{int64(1)}}}, nil
+	case strings.Contains(normalized, "deletion_cause = 'source_missing'"):
+		return &schemaProbeRows{
+			columns: []string{"exists"},
+			values:  [][]driver.Value{{c.state.hasLegacySourceMissing}},
+		}, nil
 	case strings.Contains(normalized, "information_schema.tables"):
 		name := ""
 		if len(args) > 0 {
@@ -191,6 +231,12 @@ func (c *schemaProbeConn) QueryContext(
 			if v, ok := args[0].Value.(string); ok {
 				name = v
 			}
+		}
+		if strings.HasPrefix(normalized, "select exists") {
+			return &schemaProbeRows{
+				columns: []string{"exists"},
+				values:  [][]driver.Value{{c.state.existingIndexes[name]}},
+			}, nil
 		}
 		if c.state.existingIndexes[name] {
 			return &schemaProbeRows{
@@ -267,6 +313,14 @@ func (c *schemaProbeConn) QueryContext(
 		return &schemaProbeRows{
 			columns: []string{"exists"},
 			values:  [][]driver.Value{{done}},
+		}, nil
+	case strings.Contains(normalized, "select exists") && strings.Contains(normalized, "usage_output_tokens is null"):
+		c.state.mu.Lock()
+		noUnfilled := c.state.noUnfilledUsageCounters
+		c.state.mu.Unlock()
+		return &schemaProbeRows{
+			columns: []string{"exists"},
+			values:  [][]driver.Value{{!noUnfilled}},
 		}, nil
 	case strings.Contains(normalized, "select exists"):
 		return &schemaProbeRows{

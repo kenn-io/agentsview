@@ -109,35 +109,36 @@ func (e *Engine) s3SourceMetadataChanged(ctx context.Context, file parser.Discov
 	if err != nil || storedID == "" {
 		return true
 	}
-	return e.s3SourceMetadataChangedFromInfo(ctx,
+	changed, _ := e.s3SourceMetadataChangedFromInfo(ctx,
 		file, storedID, file.SourceSize, file.SourceMtime, file.SourceFingerprint,
 	)
+	return changed
 }
 
 func (e *Engine) s3SourceMetadataChangedFromInfo(ctx context.Context,
 	file parser.DiscoveredFile, sessionID string,
 	size, mtime int64, sourceFingerprint string,
-) bool {
+) (changed, stored bool) {
 	if sessionID == "" {
-		return false
-	}
-	if !parser.SharesSessionIDs(file.Agent) && e.db.GetSessionFilePath(ctx, sessionID) != file.Path {
-		return true
+		return false, false
 	}
 	storedSize, storedMtime, ok := e.db.GetSessionFileInfo(ctx, sessionID)
 	if !ok {
-		return true
+		return true, false
+	}
+	if !parser.SharesSessionIDs(file.Agent) && e.db.GetSessionFilePath(ctx, sessionID) != file.Path {
+		return true, true
 	}
 	if storedSize != size || storedMtime != mtime {
-		return true
+		return true, true
 	}
 	if sourceFingerprint != "" {
 		storedHash, ok := e.db.GetSessionFileHash(ctx, sessionID)
 		if !ok || storedHash != sourceFingerprint {
-			return true
+			return true, true
 		}
 	}
-	return false
+	return false, true
 }
 
 // Shared-ID sources must compare metadata with the row owned by this object.

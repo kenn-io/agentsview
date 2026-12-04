@@ -2708,8 +2708,16 @@ ______________________________________________________________________
 
 ### `agentsview friction`
 
-Build and read the [Friction Log](/docs/configuration/#friction-log). To use
-it, enable review with `[friction] enabled = true`.
+Build and read the [Friction Log](/docs/quality/#friction-log). Turn it on
+first:
+
+- On a server that can build digests and restart itself, choose **Turn on** on
+  the empty **Friction Log** page. AgentsView saves the setting and restarts.
+- On an archive that can build digests but runs where AgentsView cannot restart
+  itself, set `[friction] enabled = true` in
+  [`config.toml`](/docs/configuration/#friction-log) and restart the daemon.
+- A read-only or usage-only archive cannot build digests, and changing the
+  setting does not change that.
 
 ```bash
 agentsview friction run [--date YYYY-MM-DD] [--rebuild] [--dry-run] [--format human|json | --json]

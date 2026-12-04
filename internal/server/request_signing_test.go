@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/requestsign"
 	"go.kenn.io/agentsview/internal/testutil"
@@ -28,6 +30,7 @@ func TestRestrictedIngressGrantsRequireNativeAuth(t *testing.T) {
 	fixture := newSyncRouteFixture(t, withStaleDB())
 	require.True(t, fixture.db.NeedsResync())
 	srv := fixture.srv
+	srv.restartDaemon = func(context.Context, config.Config) error { return nil }
 	srv.cfg.AuthToken = "test-bearer"
 	// Main stays unsigned; the machine listener must independently require auth.
 	srv.cfg.RequireAuth = false
@@ -111,6 +114,7 @@ func TestRestrictedIngressGrantsRequireNativeAuth(t *testing.T) {
 			assert.Equal(t, tc.status, resp.StatusCode, string(body))
 			if tc.path == "/api/v1/version" && tc.status == 200 {
 				assert.Contains(t, string(body), `"read_only":true`)
+				assert.Contains(t, string(body), `"friction_can_enable":false`)
 				assert.NotContains(t, string(body), `"friction_readable":true`,
 					"the restricted allowlist serves no friction routes")
 				assert.Empty(t, resp.Header.Get("X-Agentsview-Archive-Stale"))

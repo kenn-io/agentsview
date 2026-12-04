@@ -465,7 +465,7 @@ func rejectUnknownVectorKeys(meta toml.MetaData) error {
 
 // VectorEmbedConfig configures when the daemon runs embedding work.
 type VectorEmbedConfig struct {
-	// RunAfterSync enables debounced embedding of sync deltas.
+	// RunAfterSync enables scheduled embedding builds after session syncs.
 	// Defaults to true when unset; read it via RunAfterSyncEnabled.
 	RunAfterSync *bool `toml:"run_after_sync" json:"run_after_sync,omitempty"`
 	// Recall explicitly permits automatic Recall embedding. It defaults to
@@ -4202,6 +4202,8 @@ func (c *Config) SaveTerminalConfig(tc TerminalConfig) error {
 // the keys present in patch are written; other config keys are preserved.
 func (c *Config) SaveSettings(patch map[string]any) error {
 	patch = maps.Clone(patch)
+	frictionEnabled, hasFriction := patch["friction_enabled"]
+	delete(patch, "friction_enabled")
 	if value, ok := patch["tool_result_images"]; ok {
 		policy, ok := value.(ToolResultImages)
 		if !ok {
@@ -4281,6 +4283,13 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 		if err := setAgentList(existing, "dirs", agentDirs); err != nil {
 			return err
 		}
+		if hasFriction {
+			table, err := configTable(existing, "friction")
+			if err != nil {
+				return err
+			}
+			table["enabled"] = frictionEnabled
+		}
 		for key, value := range patch {
 			if value == nil {
 				delete(existing, key)
@@ -4300,6 +4309,9 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 		}
 
 		// Update in-memory config for known keys.
+		if hasFriction {
+			c.Friction.Enabled = frictionEnabled.(bool)
+		}
 		if v, ok := patch["terminal"]; ok {
 			if tc, ok := v.(TerminalConfig); ok {
 				c.Terminal = tc

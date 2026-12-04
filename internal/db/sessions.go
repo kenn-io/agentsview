@@ -1919,6 +1919,7 @@ type sessionUpsertResult struct {
 	inserted                 bool
 	structuredPRLinksChanged bool
 	sourceMissing            bool
+	stale                    bool
 	previousProject          string
 	currentProject           string
 }
@@ -1953,17 +1954,19 @@ func upsertSessionExec(
 	var previousParent sql.NullString
 	var previousRelationship, previousStructuredPRLinks string
 	var previousSpawnLinked bool
+	var previousDataVersion int
 	var deletedAt, sourceMissingAt sql.NullString
 	err = queryRow(ctx,
-		"SELECT project, session_name, deleted_at, source_missing_at, is_automated, parent_session_id, relationship_type, structured_pr_links, spawn_linked "+
+		"SELECT project, session_name, deleted_at, source_missing_at, is_automated, parent_session_id, relationship_type, structured_pr_links, spawn_linked, data_version "+
 			"FROM sessions WHERE id = ?", s.ID,
 	).Scan(
 		&previousProject, &previousSessionName, &deletedAt, &sourceMissingAt, &previousAutomated,
-		&previousParent, &previousRelationship, &previousStructuredPRLinks, &previousSpawnLinked,
+		&previousParent, &previousRelationship, &previousStructuredPRLinks, &previousSpawnLinked, &previousDataVersion,
 	)
 	result := sessionUpsertResult{
 		inserted:                 errors.Is(err, sql.ErrNoRows),
 		structuredPRLinksChanged: err == nil && previousStructuredPRLinks != EncodePRLinks(s.PRLinks),
+		stale:                    err == nil && previousDataVersion > 0 && previousDataVersion < dataVersion,
 		previousProject:          previousProject,
 		currentProject:           s.Project,
 	}

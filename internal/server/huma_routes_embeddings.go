@@ -75,6 +75,11 @@ func WithEmbeddingsUnavailableReason(reason string) Option {
 // no manager is wired, carrying the recorded cause when one exists.
 func (s *Server) embeddingsUnavailableError() error {
 	msg := s.embeddingsUnavailableReason
+	if provider, ok := s.embeddingsRuntime.(interface{ UnavailableReason() string }); ok {
+		if dynamic := provider.UnavailableReason(); dynamic != "" {
+			msg = dynamic
+		}
+	}
 	if msg == "" {
 		msg = "embeddings manager not available"
 	}
@@ -259,7 +264,7 @@ func (s *Server) humaEmbeddingsStatus(ctx context.Context, in *embeddingsStoreIn
 	}
 	manager := s.embeddingsManagerFor(in.Store)
 	if manager == nil {
-		if setup != nil && setup.Action != "" {
+		if setup != nil && (setup.Action != "" || setup.Busy) {
 			return &jsonOutput[vector.BuildStatus]{Body: vector.BuildStatus{Setup: setup}}, nil
 		}
 		return nil, s.embeddingsUnavailableError()

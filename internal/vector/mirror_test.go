@@ -90,13 +90,13 @@ func runDoc(
 	}
 }
 
-func openTestIndex(t *testing.T) *Index {
-	t.Helper()
-	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "vectors.db")
+func openTestIndex(tb testing.TB) *Index {
+	tb.Helper()
+	ctx := tb.Context()
+	path := filepath.Join(tb.TempDir(), "vectors.db")
 	ix, err := Open(ctx, path, false, 4000)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, ix.Close()) })
+	require.NoError(tb, err)
+	tb.Cleanup(func() { require.NoError(tb, ix.Close()) })
 	return ix
 }
 

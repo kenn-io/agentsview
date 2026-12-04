@@ -31,9 +31,9 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-func openTestDB(t *testing.T) *db.DB {
-	t.Helper()
-	return dbtest.OpenTestDB(t)
+func openTestDB(tb testing.TB) *db.DB {
+	tb.Helper()
+	return dbtest.OpenTestDB(tb)
 }
 
 func TestIncrementalClaudeLateResultLinkScansDefiniteSecret(t *testing.T) {
@@ -119,11 +119,11 @@ func requireClassifyPaths(
 }
 
 func requireClassifyProviderChangedPath(
-	t *testing.T, engine *Engine, path string,
+	tb testing.TB, engine *Engine, path string,
 ) []parser.DiscoveredFile {
-	t.Helper()
-	files, err := engine.classifyProviderChangedPath(t.Context(), path)
-	require.NoError(t, err)
+	tb.Helper()
+	files, err := engine.classifyProviderChangedPath(tb.Context(), path)
+	require.NoError(tb, err)
 	return files
 }
 

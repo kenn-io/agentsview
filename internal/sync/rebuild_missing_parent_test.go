@@ -16,7 +16,6 @@ import (
 )
 
 func TestRebuildKeepsHealthyHistoryWhenCodexParentIsMissing(t *testing.T) {
-	t.Parallel()
 	const parent = "11111111-1111-4111-8111-111111111111"
 	const child = "22222222-2222-4222-8222-222222222222"
 	const healthy = "33333333-3333-4333-8333-333333333333"
@@ -66,9 +65,11 @@ func TestRebuildKeepsHealthyHistoryWhenCodexParentIsMissing(t *testing.T) {
 	require.True(t, partial.Aborted)
 	assert.Equal(t, []string{"child answer"}, messageContents(t, database, "codex:"+child))
 	assert.Empty(t, retry.Paths)
+	logs := captureCompressedRolloutLog(t)
 	rebuilt := engine.ResyncAll(t.Context(), nil)
 	require.False(t, rebuilt.Aborted)
 	require.True(t, rebuilt.ArchiveRebuilt)
+	assert.Contains(t, logs.String(), "full parse codex "+healthyPath+": archive rebuild")
 	assert.Equal(t, 1, rebuilt.Deferred)
 	assert.Equal(t, []string{"healthy answer"}, messageContents(t, database, "codex:"+healthy))
 	assert.Equal(t, []string{"parent answer"}, messageContents(t, database, "codex:"+parent))

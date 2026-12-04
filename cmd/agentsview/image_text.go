@@ -14,11 +14,26 @@ import (
 )
 
 func setupImageText(ctx context.Context, cfg config.Config, database *db.DB) (*imagetext.Manager, error) {
+	manager, err := setupDaemonImageText(cfg, database)
+	if err != nil {
+		return nil, err
+	}
+	if manager == nil {
+		return nil, database.ClearImageText(ctx)
+	}
+	return manager, nil
+}
+
+// setupDaemonImageText configures image-text OCR without running synchronous
+// database deletes before HTTP readiness. When image text is disabled or
+// disallowed by archive content policy it returns nil; callers schedule
+// ClearImageText after HTTP listen (which is a read-only no-op when empty).
+func setupDaemonImageText(cfg config.Config, database *db.DB) (*imagetext.Manager, error) {
 	if !cfg.ImageText.Enabled || cfg.ArchiveContent.OmitsToolContent() || database.ArchiveContent().OmitsToolContent() {
 		if cfg.ImageText.Enabled {
 			log.Print("image_text: disabled because archive_content omits tool results; clearing image text")
 		}
-		return nil, database.ClearImageText(ctx)
+		return nil, nil
 	}
 	policy, err := cfg.ImageText.Policy()
 	if err != nil {

@@ -1108,6 +1108,9 @@ func (db *DB) queryRecallEntriesVector(
 ) (RecallPage, error) {
 	searcher := db.getRecallVectorSearcher()
 	if searcher == nil {
+		if err := db.vectorUnavailableError(); err != nil {
+			return RecallPage{}, err
+		}
 		return RecallPage{}, NewSemanticUnavailableError(
 			"recall index is not available; run 'agentsview index embeddings build --store recall'",
 		)

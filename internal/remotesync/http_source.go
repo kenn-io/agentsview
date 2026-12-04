@@ -3,12 +3,16 @@ package remotesync
 import (
 	"compress/gzip"
 	"context"
+	"crypto/tls"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
+	"sync"
 	"time"
 
 	"go.kenn.io/agentsview/internal/apiclient"
@@ -35,17 +39,118 @@ func (e *invalidTargetsError) FailureSummary() string {
 // than refusing, so without it every sync would wait the default 30 seconds.
 const httpConnectTimeout = 10 * time.Second
 
-// defaultHTTPClient is shared so connections to a remote are reused. It sets
-// no overall timeout: archive responses can stream for hours, and ctx governs
-// their lifetime.
-var defaultHTTPClient = func() *http.Client {
+// httpIdleTimeout frees the local sync lock after a few minutes of silence,
+// allowing time for a remote to build its manifest or stage its snapshot.
+const httpIdleTimeout = 3 * time.Minute
+
+// defaultHTTPClient has no overall timeout: archive responses can stream for
+// hours. Only silence is bounded, and ctx governs their lifetime.
+var defaultHTTPClient = newHTTPClient(httpIdleTimeout)
+
+func newHTTPClient(idle time.Duration) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.DialContext = (&net.Dialer{
+	dialer := &net.Dialer{
 		Timeout:   httpConnectTimeout,
 		KeepAlive: 30 * time.Second,
-	}).DialContext
-	return &http.Client{Transport: transport}
-}()
+	}
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := dialer.DialContext(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		return &idleConn{Conn: conn, idle: idle}, nil
+	}
+	return &http.Client{Transport: idleTransport{transport}}
+}
+
+type idleTransport struct {
+	transport *http.Transport
+}
+
+func (t idleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	transport := t.transport
+	if req.URL.Scheme == "https" {
+		// HTTP/2 multiplexes requests, so give each HTTPS request its own
+		// transport and connection before applying a connection deadline.
+		transport = t.transport.Clone()
+		transport.DisableKeepAlives = true
+	}
+	var conn *idleConn
+	// A pooled connection may already have a pending read. Give each request
+	// a fresh wait once, without letting its upload extend that wait.
+	trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+		c := info.Conn
+		for {
+			tlsConn, ok := c.(*tls.Conn)
+			if !ok {
+				break
+			}
+			c = tlsConn.NetConn()
+		}
+		conn = c.(*idleConn)
+		conn.setActive(true)
+	}}
+	resp, err := transport.RoundTrip(req.Clone(httptrace.WithClientTrace(req.Context(), trace)))
+	// net/http can replace a read timeout with a write error or flatten it
+	// while parsing headers.
+	if err != nil && conn != nil && req.Context().Err() == nil {
+		conn.mu.Lock()
+		if conn.readErr != nil {
+			err = conn.readErr
+		}
+		conn.mu.Unlock()
+	}
+	if err == nil && req.URL.Scheme == "https" {
+		conn.setActive(false)
+		resp.Body = &idleBody{ReadCloser: resp.Body, conn: conn} //nolint:nilaway // A successful transport returns a response.
+	}
+	return resp, err
+}
+
+type idleConn struct {
+	net.Conn
+	idle    time.Duration
+	mu      sync.Mutex
+	paused  bool
+	readErr error
+}
+
+func (c *idleConn) Read(p []byte) (int, error) {
+	c.mu.Lock()
+	if !c.paused {
+		_ = c.SetReadDeadline(time.Now().Add(c.idle))
+	}
+	c.mu.Unlock()
+	n, err := c.Conn.Read(p)
+	if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {
+		c.mu.Lock()
+		c.readErr = err
+		c.mu.Unlock()
+	}
+	return n, err
+}
+
+func (c *idleConn) setActive(active bool) {
+	c.mu.Lock() //nolint:nilaway // Successful HTTP transport requests invoke GotConn before setActive.
+	defer c.mu.Unlock()
+	c.paused = !active
+	deadline := time.Time{}
+	if active {
+		deadline = time.Now().Add(c.idle)
+	}
+	_ = c.SetReadDeadline(deadline)
+}
+
+type idleBody struct {
+	io.ReadCloser
+	conn *idleConn
+}
+
+func (b *idleBody) Read(p []byte) (int, error) {
+	b.conn.setActive(true)
+	defer b.conn.setActive(false)
+	return b.ReadCloser.Read(p)
+}
 
 func (s HTTPSource) client() *http.Client {
 	if s.Client != nil {

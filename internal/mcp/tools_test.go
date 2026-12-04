@@ -641,7 +641,7 @@ func TestGetMessages_BodyCursorSplitsMessageOverBudget(t *testing.T) {
 		_, out, err := ts.getMessages(t.Context(), nil, in)
 		require.NoError(t, err)
 		require.Len(t, out.Messages, 1)
-		assert.True(t, fitsResponse(out))
+		assert.True(t, fitsResponse(t.Context(), out))
 		if in.BodyCursor == "" {
 			assert.Equal(t, maxMaxCharsPerMessage+5, out.Messages[0].FullLength)
 			assert.True(t, out.Messages[0].Truncated)
@@ -666,7 +666,7 @@ func TestGetMessages_AroundBodyCursorSplitsMessageOverBudget(t *testing.T) {
 	_, out, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: "oversized", Around: &anchor, MaxCharsPerMessage: maxMaxCharsPerMessage})
 	require.NoError(t, err)
 	require.Len(t, out.Messages, 1)
-	assert.True(t, fitsResponse(out))
+	assert.True(t, fitsResponse(t.Context(), out))
 	require.NotEmpty(t, out.Messages[0].BodyCursor)
 	var got strings.Builder
 	got.WriteString(out.Messages[0].Content)
@@ -2499,7 +2499,7 @@ func TestGetMessages_BudgetPages(t *testing.T) {
 				require.Less(t, i, len(messages)+1, "message pagination did not end")
 				_, out, err := ts.getMessages(t.Context(), nil, in)
 				require.NoError(t, err)
-				assert.True(t, fitsResponse(out))
+				assert.True(t, fitsResponse(t.Context(), out))
 				filtered += out.Filtered
 				if out.Omitted > 0 {
 					assert.Equal(t, 101, out.MessageCount)
@@ -2593,7 +2593,7 @@ func TestSearchContent_BudgetTotal(t *testing.T) {
 			ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
 			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: "needle", Mode: tc.mode, IncludeActive: !tc.legacy, Limit: 20, Context: 4})
 			require.NoError(t, err)
-			assert.True(t, fitsResponse(out))
+			assert.True(t, fitsResponse(t.Context(), out))
 			assert.Equal(t, tc.want, out.Total)
 			assert.Equal(t, tc.capped, out.TotalCapped)
 			if tc.mode != "" {
@@ -2641,7 +2641,7 @@ func TestGetMessages_BudgetAroundLinearContinuation(t *testing.T) {
 	in := getMessagesIn{SessionID: "around-budget", Around: &anchor, Before: &before, After: &after, MaxCharsPerMessage: 5000}
 	_, out, err := ts.getMessages(t.Context(), nil, in)
 	require.NoError(t, err)
-	assert.True(t, fitsResponse(out))
+	assert.True(t, fitsResponse(t.Context(), out))
 	require.NotEmpty(t, out.Messages)
 	assert.Equal(t, anchor, out.Messages[0].Ordinal)
 	require.NotNil(t, out.NextFrom)
@@ -2821,7 +2821,7 @@ func TestSearchContentCountFailure(t *testing.T) {
 			require.Len(t, fake.deadlines, 2)
 			assert.NotEmpty(t, out.Matches)
 			assert.Positive(t, out.Omitted)
-			assert.True(t, fitsResponse(out))
+			assert.True(t, fitsResponse(t.Context(), out))
 			require.NotNil(t, out.NextCursor)
 			assert.Equal(t, out.Matches[len(out.Matches)-1].Ordinal+1, *out.NextCursor)
 			encoded, err := json.Marshal(out)

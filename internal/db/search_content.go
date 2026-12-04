@@ -1728,6 +1728,9 @@ func (db *DB) searchContentSemantic(
 	}
 	searcher := db.getVectorSearcher()
 	if searcher == nil {
+		if err := db.vectorUnavailableError(); err != nil {
+			return ContentSearchPage{}, err
+		}
 		return ContentSearchPage{}, ErrSemanticUnavailable
 	}
 
@@ -1921,6 +1924,9 @@ func (db *DB) searchContentHybrid(
 	var searcher VectorSearcher
 	if !f.KeywordOnly {
 		if searcher = db.getVectorSearcher(); searcher == nil {
+			if err := db.vectorUnavailableError(); err != nil {
+				return ContentSearchPage{}, err
+			}
 			return ContentSearchPage{}, ErrSemanticUnavailable
 		}
 	}

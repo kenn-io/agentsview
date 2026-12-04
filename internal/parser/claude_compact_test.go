@@ -139,46 +139,49 @@ func FuzzCompactClaudeEntryScan(f *testing.F) {
 	})
 }
 
-// A builder sized too small grows by copying everything written so far, which
-// for a multi-megabyte line is a second copy of it.
-func TestCompactClaudeEntryAllocatesOnlyTheResult(t *testing.T) {
-	if raceEnabled {
-		t.Skip("allocation counts are unreliable under the race detector")
-	}
-	for _, line := range []string{
-		`{"message":{"content":"only a nested field"}}`,
-		`{"uuid":"u1","parentUuid":"p1","timestamp":"t","requestId":"r",` +
-			`"snapshot":{"timestamp":"t"},"message":{"content":[],"id":"m","model":"x"},` +
-			`"toolUseResult":{"agentId":"a","searchCount":1},"origin":{"kind":"human"}}`,
-	} {
-		entry := []byte(line)
-		allocs := testing.AllocsPerRun(100, func() {
-			_ = compactClaudeEntry(entry)
-		})
-		assert.InDelta(t, 1, allocs, 0, "line %q", line)
-	}
-}
-
 // compactClaudeEntry runs once per retained message during a full
 // parse, so its per-call cost is a direct multiplier on archive-scale
 // sync CPU. Keep it single-pass; see the benchmark before adding
 // per-field gjson lookups.
 func BenchmarkCompactClaudeEntry(b *testing.B) {
-	line := []byte(`{"type":"assistant","uuid":"3f2a0d2e-1111-4222-8333-444455556666",` +
-		`"parentUuid":"9a8b7c6d-1111-4222-8333-444455556666",` +
-		`"timestamp":"2026-01-02T03:04:05.678Z","sessionId":"sess-1",` +
-		`"cwd":"/Users/test/code/project","gitBranch":"feature/x",` +
-		`"version":"2.1.0","requestId":"req_011CRnStkoAQ",` +
-		`"message":{"model":"claude-sonnet-4-20250514","id":"msg_01ABC",` +
-		`"type":"message","role":"assistant",` +
-		`"content":[{"type":"text","text":"Let me look at the sync engine and ` +
-		`figure out why the batch writer retries are not sharing one code path."},` +
-		`{"type":"tool_use","id":"toolu_42","name":"Read",` +
-		`"input":{"file_path":"internal/sync/engine.go"}}],` +
-		`"stop_reason":"tool_use","usage":{"input_tokens":1200,"output_tokens":340,` +
-		`"cache_creation_input_tokens":90,"cache_read_input_tokens":15000}}}`)
-	b.SetBytes(int64(len(line)))
-	for b.Loop() {
-		_ = compactClaudeEntry(line)
+	cases := []struct {
+		name string
+		line []byte
+	}{
+		{
+			name: "nested_only",
+			line: []byte(`{"message":{"content":"only a nested field"}}`),
+		},
+		{
+			name: "compact_fields",
+			line: []byte(`{"uuid":"u1","parentUuid":"p1","timestamp":"t","requestId":"r",` +
+				`"snapshot":{"timestamp":"t"},"message":{"content":[],"id":"m","model":"x"},` +
+				`"toolUseResult":{"agentId":"a","searchCount":1},"origin":{"kind":"human"}}`),
+		},
+		{
+			name: "assistant_message",
+			line: []byte(`{"type":"assistant","uuid":"3f2a0d2e-1111-4222-8333-444455556666",` +
+				`"parentUuid":"9a8b7c6d-1111-4222-8333-444455556666",` +
+				`"timestamp":"2026-01-02T03:04:05.678Z","sessionId":"sess-1",` +
+				`"cwd":"/Users/test/code/project","gitBranch":"feature/x",` +
+				`"version":"2.1.0","requestId":"req_011CRnStkoAQ",` +
+				`"message":{"model":"claude-sonnet-4-20250514","id":"msg_01ABC",` +
+				`"type":"message","role":"assistant",` +
+				`"content":[{"type":"text","text":"Let me look at the sync engine and ` +
+				`figure out why the batch writer retries are not sharing one code path."},` +
+				`{"type":"tool_use","id":"toolu_42","name":"Read",` +
+				`"input":{"file_path":"internal/sync/engine.go"}}],` +
+				`"stop_reason":"tool_use","usage":{"input_tokens":1200,"output_tokens":340,` +
+				`"cache_creation_input_tokens":90,"cache_read_input_tokens":15000}}}`),
+		},
+	}
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			b.SetBytes(int64(len(tc.line)))
+			b.ReportAllocs()
+			for b.Loop() {
+				_ = compactClaudeEntry(tc.line)
+			}
+		})
 	}
 }

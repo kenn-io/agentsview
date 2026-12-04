@@ -96,7 +96,13 @@ func (db *DB) BlockingSearchRepairPending() bool {
 
 // SearchRepairPending reports whether deferred search index repair is owed.
 func (db *DB) SearchRepairPending() bool {
-	return db.BlockingSearchRepairPending() || db.toolSubstringRepairPending.Load()
+	return db.BlockingSearchRepairPending() || db.toolSubstringRepairPending.Load() || db.recallFTSRepairPending.Load()
+}
+
+// SetRepairBatchHookForTest observes RepairMessageFTS after each committed
+// batch, outside the writer lock. Call before starting RepairMessageFTS.
+func (db *DB) SetRepairBatchHookForTest(afterBatch func()) {
+	db.repairBatchHook = afterBatch
 }
 
 // RepairMessageFTS rebuilds deferred search indexes. Writers wait while it holds db.mu.
@@ -148,6 +154,12 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 				}
 				db.searchIndexRepairPending.Store(false)
 			}
+			if db.recallFTSRepairPending.Load() {
+				if _, err := ensureRecallFTSLocked(ctx, w, false); err != nil {
+					return false, err
+				}
+				db.recallFTSRepairPending.Store(false)
+			}
 			if db.toolSubstringRepairPending.Load() {
 				done, err := repairToolSubstringBatch(ctx, w, &toolBuilder)
 				if err != nil {
@@ -173,6 +185,9 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 		}
 		if done {
 			return nil
+		}
+		if db.repairBatchHook != nil {
+			db.repairBatchHook()
 		}
 	}
 }

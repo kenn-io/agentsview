@@ -62,6 +62,7 @@ interface AppSettings extends Omit<
   scan_dirs?: Record<string, string[]>;
   /** Agents whose saved scan folders go back to the built-in list. */
   reset_scan_dirs?: string[];
+  friction_enabled?: true;
   terminal: TerminalConfig;
   chart_palette: ChartPalette;
 }
@@ -123,6 +124,7 @@ class SettingsStore {
   restarting: boolean = $state(false);
   restartFailed: boolean = $state(false);
   restartCanRetry: boolean = $state(false);
+  frictionEnableServer: string | null = $state(null);
   private originalInstance = "";
   private restartUncertain = false;
   /** The server the last restart attempt was sent to, kept for rechecks. */
@@ -138,9 +140,7 @@ class SettingsStore {
     if (serverUrl !== this.serverUrl) {
       this.serverUrl = serverUrl;
       insights.resetAgent();
-      this.restartFailed = false;
-      this.restartCanRetry = false;
-      this.restartError = null;
+      if (this.frictionEnableServer !== serverUrl) this.clearRestartRecovery();
     }
     if (this.saving && this.mutationQueue) {
       await this.mutationQueue;
@@ -228,7 +228,11 @@ class SettingsStore {
 
   /** Restart the daemon and reload once a new instance answers. Queued
    *  behind saves so it restarts with the settings just written. */
-  restartDaemon(): Promise<void> {
+  restartDaemon(expectedServer: string | null = this.frictionEnableServer): Promise<void> {
+    if (expectedServer !== null && expectedServer !== getServerUrl()) {
+      if (this.frictionEnableServer === expectedServer) this.clearRestartRecovery();
+      return Promise.resolve();
+    }
     if (this.restarting) return Promise.resolve();
     this.restarting = true;
     this.restartFailed = false;
@@ -237,6 +241,13 @@ class SettingsStore {
     this.restartUncertain = false;
     this.restartTargetUsed = restartTarget();
     return this.runMutation(() => this.performRestart(true, this.restartTargetUsed));
+  }
+
+  private clearRestartRecovery(): void {
+    this.frictionEnableServer = null;
+    this.restartFailed = false;
+    this.restartCanRetry = false;
+    this.restartError = null;
   }
 
   /** Check again for the same replacement without sending another restart. */

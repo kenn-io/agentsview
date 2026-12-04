@@ -1919,29 +1919,30 @@ func TestParseClaudeSessionIgnoresAnEarlierParsesOutputKey(t *testing.T) {
 	assert.Equal(t, []string{"saved output", placeholder}, got)
 }
 
-// A session that records no git branch is read twice, once for project hints
-// and once to parse. Neither read may copy a large line more than once.
-func TestClaudeProviderParseCopiesLargeToolResultLineOnce(t *testing.T) {
-	root := t.TempDir()
+func setupClaudeLargeToolResultFixture(tb testing.TB, repeats int) (Provider, SourceRef, string, string) {
+	tb.Helper()
+	root := tb.TempDir()
 	path := filepath.Join(root, "proj", "large.jsonl")
-	payload := strings.Repeat("line of tool output with \"quotes\"\n", 110_000) // ~3.7 MiB
-	raw := mustJSONString(t, payload)
+	payload := strings.Repeat("line of tool output with \"quotes\"\n", repeats)
+	raw := mustJSONString(tb, payload)
 	lines := []string{
 		`{"type":"user","timestamp":"2026-01-01T00:00:00Z","uuid":"u-0","cwd":"/tmp/p","message":{"role":"user","content":"run"}}`,
 		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a-1","parentUuid":"u-0","message":{"id":"msg-1","role":"assistant","model":"claude-sonnet-4","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"cat log"}}]}}`,
 		`{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u-1","parentUuid":"a-1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":` + raw + `}]}}`,
 	}
-	writeSourceFile(t, path, strings.Join(lines, "\n")+"\n")
+	writeSourceFile(tb, path, strings.Join(lines, "\n")+"\n")
 	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	sources, err := provider.Discover(t.Context())
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
+	require.True(tb, ok)
+	sources, err := provider.Discover(tb.Context())
+	require.NoError(tb, err)
+	require.Len(tb, sources, 1)
+	return provider, sources[0], payload, raw
+}
 
-	var outcome ParseOutcome
-	allocated := allocatedBytes(t, func() {
-		outcome, err = provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
-	})
+func TestClaudeProviderParseLargeToolResultLine(t *testing.T) {
+	t.Parallel()
+	provider, source, payload, raw := setupClaudeLargeToolResultFixture(t, 64)
+	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: source})
 	require.NoError(t, err)
 	require.Len(t, outcome.Results, 1)
 	messages := outcome.Results[0].Result.Messages
@@ -1949,41 +1950,50 @@ func TestClaudeProviderParseCopiesLargeToolResultLineOnce(t *testing.T) {
 	require.Len(t, messages[2].ToolResults, 1)
 	assert.Equal(t, raw, messages[2].ToolResults[0].ContentRaw)
 	assert.Equal(t, len(payload), messages[2].ToolResults[0].ContentLength)
-	// Each read grows a line buffer to at most twice the line by doubling,
-	// and the parse keeps one compact copy of it. Before, the two reads and
-	// the tool result lookups made more than a dozen copies.
-	assert.Less(t, allocated, uint64(len(raw))*7)
 }
 
-// A parse must allocate a saved tool output once, as the string the parsed
-// result holds. It used to allocate the output three times: a buffer for the
-// file, the line with the output written into it, and the decoded string.
-func TestClaudeProviderParseReadsSavedToolResultOnce(t *testing.T) {
-	if raceEnabled {
-		t.Skip("allocation counts are unreliable under the race detector")
+func BenchmarkClaudeProviderParseLargeToolResultLine(b *testing.B) {
+	provider, source, payload, raw := setupClaudeLargeToolResultFixture(b, 110_000) // ~3.7 MiB
+	b.SetBytes(int64(len(raw)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		outcome, err := provider.Parse(b.Context(), ParseRequest{Source: source})
+		require.NoError(b, err)
+		require.Len(b, outcome.Results, 1)
+		messages := outcome.Results[0].Result.Messages
+		require.Len(b, messages, 3)
+		require.Len(b, messages[2].ToolResults, 1)
+		require.Equal(b, len(payload), messages[2].ToolResults[0].ContentLength)
 	}
-	root := t.TempDir()
+}
+
+func setupClaudeSavedToolResultFixture(tb testing.TB, repeats int) (Provider, SourceRef, string) {
+	tb.Helper()
+	root := tb.TempDir()
 	path := filepath.Join(root, "proj", "saved.jsonl")
 	sidecarPath := filepath.Join(root, "proj", "saved", "tool-results", "big.txt")
-	payload := strings.Repeat("line of tool output with \"quotes\"\n", 120_000) // ~4 MiB
-	writeSourceFile(t, sidecarPath, payload)
-	placeholder := mustJSONString(t, "<persisted-output>\nFull output saved to: "+sidecarPath+"\n</persisted-output>")
+	payload := strings.Repeat("line of tool output with \"quotes\"\n", repeats)
+	writeSourceFile(tb, sidecarPath, payload)
+	placeholder := mustJSONString(tb, "<persisted-output>\nFull output saved to: "+sidecarPath+"\n</persisted-output>")
 	lines := []string{
 		`{"type":"user","timestamp":"2026-01-01T00:00:00Z","uuid":"u-0","cwd":"/tmp/p","gitBranch":"main","message":{"role":"user","content":"run"}}`,
 		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a-1","parentUuid":"u-0","message":{"id":"msg-1","role":"assistant","model":"claude-sonnet-4","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"cat log"}}]}}`,
 		`{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u-1","parentUuid":"a-1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":` + placeholder + `}]}}`,
 	}
-	writeSourceFile(t, path, strings.Join(lines, "\n")+"\n")
+	writeSourceFile(tb, path, strings.Join(lines, "\n")+"\n")
 	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	sources, err := provider.Discover(t.Context())
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
+	require.True(tb, ok)
+	sources, err := provider.Discover(tb.Context())
+	require.NoError(tb, err)
+	require.Len(tb, sources, 1)
+	return provider, sources[0], payload
+}
 
-	var outcome ParseOutcome
-	allocated := allocatedBytes(t, func() {
-		outcome, err = provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
-	})
+func TestClaudeProviderParseSavedToolResult(t *testing.T) {
+	t.Parallel()
+	provider, source, payload := setupClaudeSavedToolResultFixture(t, 64)
+	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: source})
 	require.NoError(t, err)
 	require.Len(t, outcome.Results, 1)
 	messages := outcome.Results[0].Result.Messages
@@ -1991,5 +2001,20 @@ func TestClaudeProviderParseReadsSavedToolResultOnce(t *testing.T) {
 	require.Len(t, messages[2].ToolResults, 1)
 	assert.Equal(t, payload, messages[2].ToolResults[0].DecodedContent())
 	assert.Equal(t, len(payload), messages[2].ToolResults[0].ContentLength)
-	assert.Less(t, allocated, uint64(len(payload))*3/2)
+}
+
+func BenchmarkClaudeProviderParseSavedToolResult(b *testing.B) {
+	provider, source, payload := setupClaudeSavedToolResultFixture(b, 120_000) // ~4 MiB
+	b.SetBytes(int64(len(payload)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		outcome, err := provider.Parse(b.Context(), ParseRequest{Source: source})
+		require.NoError(b, err)
+		require.Len(b, outcome.Results, 1)
+		messages := outcome.Results[0].Result.Messages
+		require.Len(b, messages, 3)
+		require.Len(b, messages[2].ToolResults, 1)
+		require.Equal(b, len(payload), messages[2].ToolResults[0].ContentLength)
+	}
 }

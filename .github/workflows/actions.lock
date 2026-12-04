@@ -28,8 +28,6 @@ workflows:
         - 'actions/setup-go@v7.0.0'
         - 'actions/upload-artifact@v7.0.2'
         - 'kenn-io/kit@v0.62.0'
-    '.github/workflows/delete-waiting-runs.yml':
-        - 'kenn-io/actions@main'
     '.github/workflows/desktop-artifacts-pr.yml': []
     '.github/workflows/desktop-artifacts.yml':
         - 'actions/cache@v6.1.0'

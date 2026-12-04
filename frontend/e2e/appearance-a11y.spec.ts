@@ -756,6 +756,17 @@ test.describe("Named kit-ui themes", () => {
     await expect(page.locator("html")).toHaveClass(/\bdark\b/);
     expect(await kitTheme(page)).toBeNull();
     expect(await rootToken(page, "--bg-primary")).toBe("#000");
+
+    // Dark transcript cards stay lifted at or above --bg-surface, while code
+    // blocks sit recessed darker than their parent assistant cards.
+    const root = page.locator("html");
+    const bgSurface = await resolvedColor(root, "--bg-surface");
+    const assistantBg = await resolvedColor(root, "--assistant-bg");
+    const toolBg = await resolvedColor(root, "--tool-bg");
+    const codeBg = await resolvedColor(root, "--code-bg");
+    expect(luminance(assistantBg)).toBeGreaterThanOrEqual(luminance(bgSurface));
+    expect(luminance(toolBg)).toBeGreaterThanOrEqual(luminance(assistantBg));
+    expect(luminance(codeBg)).toBeLessThan(luminance(assistantBg));
   });
 
   test("a selected quiet theme keeps the app's teal, fonts, and selection ink", async ({

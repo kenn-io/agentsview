@@ -1,23 +1,28 @@
 <!-- A settings notice with the daemon restart beside it. Settings notices
      share one restart, so the busy and failed states live in the store.
      Where the server cannot restart itself, the notice says to
-     restart the way AgentsView was started, unless `manual` is off because
-     the notice needs no restart. -->
+     restart the way AgentsView was started, and `recoverySteps` off keeps
+     only the manual-restart step after a failed restart. -->
 <script lang="ts">
   import { Button } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { settings } from "../../stores/settings.svelte.js";
   import InlineCode from "../shared/InlineCode.svelte";
 
-  let { notice, manual = true }: { notice: string; manual?: boolean } = $props();
+  let { notice, recoverySteps = true }: { notice: string; recoverySteps?: boolean } = $props();
 </script>
 
 <div class="restart-action">
   {#if !settings.restartSupported}
     <p class="restart-text" role="status" aria-live="polite">
       {notice}
-      {#if manual}{m.settings_restart_manual()}{/if}
+      {m.settings_restart_manual()}
     </p>
+    {#if !recoverySteps}
+      <Button disabled={settings.restarting} onclick={() => settings.checkConnection()}>
+        {settings.restarting ? m.settings_restart_restarting() : m.settings_restart_check_connection()}
+      </Button>
+    {/if}
   {:else if settings.restartFailed && !settings.restartError}
     <p class="restart-text" role="status" aria-live="polite">
       {notice}
@@ -59,10 +64,14 @@
           {m.settings_restart_reason({ error: settings.restartError.replace(/[.\s]+$/, "") })}
         </p>
       {/if}
-      <ol class="restart-text restart-steps">
-        <li>{#each m.settings_restart_address({ command: "agentsview serve status" }).split("agentsview serve status") as part, i}{#if i}<InlineCode>agentsview serve status</InlineCode>{/if}{part}{/each}</li>
-        <li>{m.settings_restart_if_stopped()}</li>
-      </ol>
+      {#if recoverySteps}
+        <ol class="restart-text restart-steps">
+          <li>{#each m.settings_restart_address({ command: "agentsview serve status" }).split("agentsview serve status") as part, i}{#if i}<InlineCode>agentsview serve status</InlineCode>{/if}{part}{/each}</li>
+          <li>{m.settings_restart_if_stopped()}</li>
+        </ol>
+      {:else}
+        <p class="restart-text">{m.settings_restart_if_stopped()}</p>
+      {/if}
     </div>
   {/if}
 </div>

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -41,11 +42,11 @@ func TestCLIArchiveStaleWarning(t *testing.T) {
 			require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "list", "--server", ts.URL, "--json"}, &stdout, &stderr))
 			decodeCLIJSON[cliSessionList](t, stdout.String())
 			assert.NotContains(t, stdout.String(), apiclient.ArchiveStaleWarning)
-			wantWarnings := 0
+			wantWarning := ""
 			if stale {
-				wantWarnings = 1
+				wantWarning = "Archive results may be stale.\n"
 			}
-			assert.Equal(t, wantWarnings, strings.Count(stderr.String(), apiclient.ArchiveStaleWarning))
+			assert.Equal(t, wantWarning, stderr.String())
 		})
 	}
 }
@@ -401,5 +402,63 @@ func TestServeCommandsAcceptHiddenPprofFlag(t *testing.T) {
 			assert.True(t, cmd.Flags().Lookup("pprof").Hidden,
 				"--pprof is a developer flag and stays out of help")
 		})
+	}
+}
+
+func TestCLICollectionOffMissing(t *testing.T) {
+	newAgentDataDir(t)
+	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(apiclient.NotCollectingHeader, "true")
+		http.NotFound(w, r)
+	})
+	var stdout, stderr bytes.Buffer
+	err := executeCLIWithLegacyFlagCompat([]string{"session", "get", "codex:missing", "--server", ts.URL, "--json"}, &stdout, &stderr)
+	require.Error(t, err)
+	writeCLIDiagnostic(&stderr, err)
+	lines := strings.SplitN(strings.TrimSpace(stderr.String()), "\n", 2)
+	require.Len(t, lines, 2)
+	assert.Equal(t, "Warning: "+apiclient.NotCollectingWarning, lines[0])
+	var diagnostic map[string]any
+	require.NoError(t, json.Unmarshal([]byte(lines[1]), &diagnostic))
+}
+
+func TestCLICollectionOffWatchLookupWarnsBeforeEnd(t *testing.T) {
+	newAgentDataDir(t)
+	release := make(chan struct{})
+	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/sessions/codex:watch":
+			w.Header().Set(apiclient.NotCollectingHeader, "true")
+			writeJSONResponse(w, `{"id":"codex:watch"}`)
+		case "/api/v1/sessions/codex:watch/watch":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			<-release
+		default:
+			assert.Fail(t, "unexpected request", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	})
+	started := make(chan string, 1)
+	var stdout, stderr bytes.Buffer
+	previous := sessionWatchStarted
+	sessionWatchStarted = func() { started <- stderr.String() }
+	t.Cleanup(func() { sessionWatchStarted = previous })
+	done := make(chan error, 1)
+	go func() {
+		done <- executeCLIWithLegacyFlagCompat([]string{"session", "watch", "codex:watch", "--server", ts.URL}, &stdout, &stderr)
+	}()
+	select {
+	case warning := <-started:
+		assert.Equal(t, 1, strings.Count(warning, "Warning: "+apiclient.NotCollectingWarning))
+	case <-time.After(10 * time.Second):
+		assert.Fail(t, "watch did not start")
+	}
+	close(release)
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "watch did not stop")
 	}
 }

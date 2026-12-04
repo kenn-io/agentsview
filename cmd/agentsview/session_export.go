@@ -14,11 +14,39 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
+	"go.kenn.io/kit/daemon"
 )
+
+func exportCollectionWarning(ctx context.Context, cfg config.Config) string {
+	records, _ := runtimeStore(cfg.DataDir).List()
+	writable := false
+	var warning string
+	for _, record := range records {
+		if (record.Service != "" && record.Service != daemonService) || !daemon.RuntimeProcessAlive(record) || runtimeRecordIdentityState(record) == processCreateTimeMismatch {
+			continue
+		}
+		rt := daemonRuntimeFromRecord(record)
+		if !rt.ReadOnly {
+			writable = true
+			if rt.collectionOff() {
+				warning = apiclient.NotCollectingWarning
+			}
+		}
+	}
+	if writable {
+		return warning
+	}
+	st := validatedStartupFallback(ctx, cfg.DataDir)
+	if st != nil && st.APIVersion <= daemonAPIVersion && st.NoSyncKnown && st.NoSync {
+		return apiclient.NotCollectingWarning
+	}
+	return ""
+}
 
 func newSessionExportCommand() *cobra.Command {
 	var reveal bool
@@ -53,6 +81,9 @@ func newSessionExportCommand() *cobra.Command {
 			}
 			if cfg.ArchiveContent.UsageOnly() {
 				return errors.New("session export is unavailable with archive_content=usage")
+			}
+			if warning := exportCollectionWarning(cmd.Context(), cfg); warning != "" {
+				fmt.Fprintln(cmd.ErrOrStderr(), apiclient.FormatArchiveWarning(warning))
 			}
 			d, err := openReadOnlyDBAllowScoped(cmd.Context(), cfg)
 			if err != nil {

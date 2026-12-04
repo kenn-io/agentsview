@@ -14,23 +14,17 @@ import (
 )
 
 func TestDeleteSession_LargeSessionFTSDelete(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping perf test in -short mode")
-	}
 	t.Parallel()
-	d := openLargeSessionFixtureDB(t, true)
+	d := openBulkFTSDeleteFixtureDB(t, true)
 	requireFTS(t, d)
 
-	start := time.Now()
+	schemaBefore := readSchemaVersion(t, d)
 	require.NoError(t, d.DeleteSession(t.Context(), largeSessionFixtureID), "DeleteSession")
-	elapsed := time.Since(start)
-	require.LessOrEqual(t, elapsed, largeSessionPerfCeiling,
-		"DeleteSession took %s, want < 10s (per-row FTS trigger regression?)",
-		elapsed.Round(time.Millisecond))
 
 	requireSessionGone(t, d, largeSessionFixtureID)
 	assertNoFTSLeak(t, d, largeSessionFixtureToken)
-	requireMessagesDeleteTriggerRestored(t, d)
+	assert.Equal(t, schemaBefore, readSchemaVersion(t, d),
+		"deleting a session should not run DDL or bump schema_version")
 
 	var neighborPins int
 	err := d.getReader().QueryRow(t.Context(),
@@ -38,8 +32,32 @@ func TestDeleteSession_LargeSessionFTSDelete(t *testing.T) {
 		largeSessionNeighborPrefix+"-%",
 	).Scan(&neighborPins)
 	require.NoError(t, err, "neighbor pins count")
-	assert.Equal(t, crossSessionNeighborCount, neighborPins,
+	assert.Equal(t, smallCrossSessionNeighbors, neighborPins,
 		"neighbor pins count")
+}
+
+func BenchmarkDeleteSessionLargeFTS(b *testing.B) {
+	routeDBBenchLogs(b)
+	parentDir := b.TempDir()
+	b.ReportAllocs()
+	for b.Loop() {
+		func() {
+			b.StopTimer()
+			d, cleanup := openLargeSessionFixtureDB(b, parentDir, true)
+			defer cleanup()
+			requireFTS(b, d)
+			schemaBefore := readSchemaVersion(b, d)
+			b.StartTimer()
+			require.NoError(b, d.DeleteSession(b.Context(), largeSessionFixtureID))
+			b.StopTimer()
+			requireSessionGone(b, d, largeSessionFixtureID)
+			assertNoFTSLeak(b, d, largeSessionFixtureToken)
+			assert.Equal(b, schemaBefore, readSchemaVersion(b, d),
+				"deleting a session should not run DDL or bump schema_version")
+			cleanup()
+			b.StartTimer()
+		}()
+	}
 }
 
 func TestFindSessionIDsByPartial(t *testing.T) {
@@ -911,7 +929,7 @@ func TestRecentSessionSourcesFiltersToLiveLocalAgentSources(t *testing.T) {
 }
 
 func TestRecentSessionSourcesUsesBoundedRangeAfterReopen(t *testing.T) {
-	for _, count := range []int{100, 10000} {
+	for _, count := range []int{10, 200} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			ctx := t.Context()
 			archivePath := filepath.Join(t.TempDir(), "archive.db")

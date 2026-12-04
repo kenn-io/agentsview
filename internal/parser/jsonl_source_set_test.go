@@ -638,11 +638,11 @@ func TestJSONLSourceSetMissingRootAndInvalidLookupAreNoops(t *testing.T) {
 	assert.Empty(t, found)
 }
 
-func writeSourceFile(t *testing.T, path, content string) {
-	t.Helper()
+func writeSourceFile(tb testing.TB, path, content string) {
+	tb.Helper()
 
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	require.NoError(tb, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(tb, os.WriteFile(path, []byte(content), 0o644))
 }
 
 func mustRelSlash(t *testing.T, root, path string) string {

@@ -1,6 +1,7 @@
 package sync_test
 
 import (
+	"log"
 	"path/filepath"
 	"testing"
 
@@ -26,7 +27,10 @@ func storedPRURLs(t *testing.T, d *db.DB, id string) []string {
 }
 
 func TestIncrementalSync_ClaudePRLinkAppends(t *testing.T) {
-	t.Parallel()
+	var logs lockedLogBuffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
 	env := setupTestEnv(t)
 	prLink := func(n string) string {
 		return `{"type":"pr-link","prNumber":` + n +
@@ -47,11 +51,16 @@ func TestIncrementalSync_ClaudePRLinkAppends(t *testing.T) {
 	// A new link reaches the session through a full reparse.
 	appendClaudeSplitLines(t, path, prLink("2"))
 	env.engine.SyncPaths([]string{path})
+	assert.Contains(t, logs.String(), "full parse claude "+path+": new PR link")
 	assert.Equal(t, []string{
 		"https://github.com/owner/repo/pull/1",
 		"https://github.com/owner/repo/pull/2",
 	}, storedPRURLs(t, env.db, "pr-link-append"))
 	assertSessionMessageCount(t, env.db, "pr-link-append", 2)
+	logs.Reset()
+	appendClaudeSplitLines(t, path, testjsonl.ClaudeUserJSON("Continue", "2024-01-01T00:00:03Z"))
+	env.engine.SyncPaths([]string{path})
+	assert.NotContains(t, logs.String(), "full parse claude")
 }
 
 func TestParseDiffIgnoresLauncherParents(t *testing.T) {

@@ -53,8 +53,8 @@ AFTER UPDATE OF content, dialogue_text, thinking_text ON messages BEGIN
 END;
 `
 
-// messagesTrigramADTriggerDDL is dropped and restored around bulk session
-// deletes, like messagesADTriggerDDL.
+// messagesTrigramADTriggerDDL mirrors message row removals into the trigram
+// substring FTS tables.
 const messagesTrigramADTriggerDDL = `
 CREATE TRIGGER IF NOT EXISTS messages_trigram_ad AFTER DELETE ON messages BEGIN
     INSERT INTO message_trigram_fts(message_trigram_fts, rowid, content)
@@ -63,15 +63,6 @@ CREATE TRIGGER IF NOT EXISTS messages_trigram_ad AFTER DELETE ON messages BEGIN
         VALUES ('delete', old.id, old.thinking_text);
 END;
 `
-
-// substringIndexBulkDeleteSQL removes one session's rows from both tables
-// before its messages are deleted with messages_trigram_ad dropped.
-var substringIndexBulkDeleteSQL = []string{
-	`INSERT INTO message_trigram_fts(message_trigram_fts, rowid, content)
-	 SELECT 'delete', id, content FROM message_trigram_source WHERE session_id = ?`,
-	`INSERT INTO thinking_trigram_fts(thinking_trigram_fts, rowid, thinking)
-	 SELECT 'delete', id, thinking FROM message_trigram_source WHERE session_id = ?`,
-}
 
 var dropSubstringIndexSQL = []string{
 	"DROP TRIGGER IF EXISTS messages_trigram_ai",
@@ -86,7 +77,6 @@ const (
 	toolSubstringStateKey         = "tool_substring_index_ready"
 	toolSubstringVersion          = "1"
 	toolSubstringReady            = toolSubstringVersion + ":ready"
-	toolSubstringBatchRows        = 1024
 	toolSubstringSmallBatchBytes  = 1 << 20
 	toolSubstringPackedBatchBytes = toolSubstringSmallBatchBytes
 	toolSubstringPackMinBytes     = 8 << 10
@@ -97,12 +87,14 @@ const (
 	toolSubstringDefaultAutomerge = 4
 )
 
-// toolSubstringLargeBatchBytes bounds raw bytes of large (>= 8 KiB) rows a
-// batch selects. Packing then ends the batch once it has queued
-// toolSubstringPackedBatchBytes for SQLite, so rows that barely shrink keep
-// each writer hold near the 1 MiB of text a small-row batch indexes. Tests
-// shrink it.
-var toolSubstringLargeBatchBytes int64 = 64 << 20
+// toolSubstringBatchRows and toolSubstringLargeBatchBytes bound rows and raw
+// bytes of large (>= 8 KiB) rows per build batch. Packing then ends the batch
+// once it has queued toolSubstringPackedBatchBytes for SQLite. Serial unit
+// tests shrink them and must not call t.Parallel().
+var (
+	toolSubstringBatchRows             = 1024
+	toolSubstringLargeBatchBytes int64 = 64 << 20
+)
 
 type toolSubstringField struct{ index, source, column string }
 

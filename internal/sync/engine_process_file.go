@@ -37,6 +37,7 @@ type sourceMissingMember struct {
 }
 
 type processResult struct {
+	fullParseReason string
 	// sourceBytes is the physical source size used to acquire the retention
 	// lease and to account this result against the pending write batch byte
 	// cap. Zero on lease-free skips.
@@ -1136,11 +1137,11 @@ func (e *Engine) processProviderFile(
 	var incRes processResult
 	var incOK bool
 	if codexForceFullParse {
-		incRes = processResult{forceReplace: true}
+		incRes = processResult{forceReplace: true, fullParseReason: "invalid checkpoint"}
 	} else if codexAuditDeepVerify {
 		// The audit content-hashes the full source below and repairs only
 		// on mismatch; never tail-apply against a prefix it cannot prove.
-		incRes = processResult{}
+		incRes = processResult{fullParseReason: "checkpoint audit"}
 	} else if !forceSourceCwdParse {
 		incRes, incOK = e.tryProviderIncrementalAppend(
 			ctx, provider, source, file, fingerprint,
@@ -1384,6 +1385,32 @@ func (e *Engine) processProviderFile(
 		policy:          providerSemantics.UnchangedResults,
 		codexIdentities: isCodexFormatAgent(file.Agent) && stagedSink == nil,
 	}
+	if !e.forceParse && (file.Agent == parser.AgentClaude || isCodexFormatAgent(file.Agent)) {
+		reason := incRes.fullParseReason
+		if reason == "" {
+			switch {
+			case e.forceFullParse:
+				reason = "forced full sync"
+			case file.ForceFullParse:
+				reason = "source refresh"
+			case forceSourceCwdParse:
+				reason = "cwd filter changed"
+			case sourceForceReplace:
+				reason = "subagent title changed"
+			}
+		}
+		if e.archiveRebuildIndex != nil && reason == "no single stored session for source" {
+			reason = "archive rebuild"
+		}
+		if reason != "" {
+			logPath := file.Path
+			if e.pathRewriter != nil {
+				logPath = "remote source"
+			}
+			log.Printf("full parse %s %s: %s", file.Agent, logPath, reason)
+		}
+	}
+
 	var outcome parser.ParseOutcome
 	if stagedSink != nil {
 		if e.forceParseRequested(file) {

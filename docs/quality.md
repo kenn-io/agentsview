@@ -55,15 +55,23 @@ from rules rather than a model, check the session before acting on one.
 
 To turn on the Friction Log:
 
-1. Add the following to `config.toml`:
-
-   ```toml
-   [friction]
-   enabled = true
-   ```
-
-1. Restart the daemon.
 1. Open **Friction Log** from the header, or go to `/friction`.
+1. Choose **Turn on**. AgentsView saves the setting, restarts, and returns you
+   to the page.
+
+The page offers **Turn on** only when the server can restart itself and build
+digests. A read-only or usage-only archive cannot build digests, and editing
+`config.toml` does not change that. If your archive can build digests but
+AgentsView cannot restart itself, add the following to `config.toml` and restart
+the daemon instead:
+
+```toml
+[friction]
+enabled = true
+```
+
+If AgentsView does not reconnect after the restart, the page shows controls to
+recover the connection.
 
 AgentsView builds one digest for each completed day and never builds today's. To
 build missing days without waiting for the hourly job, choose **Build now**.
