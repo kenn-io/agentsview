@@ -89,7 +89,8 @@ max_retries = 3                   # attempts on 408/5xx/network errors; other 4x
 # ollama_cpu_fallback = true      # Ollama only: retry invalid Metal vectors once on CPU
 
 [vector.embed]
-run_after_sync = true             # daemon starts a build within ~30s of the first sync on AC (default true)
+run_after_sync = true             # build within ~30s of the first sync on AC
+                                   # when no other build runs (default true)
 recall = false                    # default; set true to permit automatic Recall embedding
 backstop_interval = "24h"         # periodic full reconciliation scan; negative disables (default "24h")
 ```
@@ -115,11 +116,12 @@ archive sync notifications and does not suppress Recall startup or Recall
 corpus-mutation refreshes once Recall embedding is enabled. You can still run
 `agentsview index embeddings build --store recall` manually without this setting
 because that command is an explicit one-time request. Automatic Recall builds
-start about 30 seconds after the first change in a burst. A change during a build
-triggers another build as soon as the current one finishes. Recall vector and
-hybrid queries fail closed as unavailable once the served Recall corpus is more than
-`recall_max_revision_lag` revisions newer than the last completed build, while
-lexical queries stay available as an automatic or manual refresh catches up. See
+start about 30 seconds after the first change in a burst. A change during a
+build triggers another build as soon as the current one finishes. Recall vector
+and hybrid queries fail closed as unavailable once the served Recall corpus is
+more than `recall_max_revision_lag` revisions newer than the last completed
+build, while lexical queries stay available as an automatic or manual refresh
+catches up. See
 [Recall](/docs/recall/#vector-and-hybrid-retrieval).
 
 ### Named embeddings servers
