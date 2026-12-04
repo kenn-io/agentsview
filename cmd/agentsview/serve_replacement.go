@@ -24,8 +24,8 @@ const (
 )
 
 type serveReplacementOptions struct {
-	Replace           bool
-	TakeOverTemporary bool
+	Replace            bool
+	TakeOverBackground bool
 }
 
 type serveReplacementDecision struct {
@@ -241,7 +241,7 @@ func decideCompatibleServeDaemonReplacement(
 		return decision
 	}
 	// A zero timeout keeps the daemon alive, but doesn't make it persistent.
-	if opts.TakeOverTemporary && !rt.Persistent && rt.IdleTimeout != nil && rt.Record.Version == version {
+	if opts.TakeOverBackground && rt.replaceableByForeground() && rt.Record.Version == version {
 		decision.Action = serveReplacementAuto
 		decision.Reason = "background daemon; foreground server takes over"
 		return decision

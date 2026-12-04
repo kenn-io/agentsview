@@ -96,6 +96,10 @@ func (rt *DaemonRuntime) temporary() bool {
 	return !rt.Persistent && rt.IdleTimeout != nil && *rt.IdleTimeout > 0
 }
 
+func (rt *DaemonRuntime) replaceableByForeground() bool {
+	return !rt.Persistent && rt.IdleTimeout != nil
+}
+
 func (rt *DaemonRuntime) collectionOff() bool {
 	return rt.API <= daemonAPIVersion && server.CollectionOff(rt.NoSync, rt.ReadOnly)
 }
