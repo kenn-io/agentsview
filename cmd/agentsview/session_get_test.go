@@ -59,6 +59,9 @@ type stubGetService struct {
 	// (nil) slice defaults to []string{} to avoid panicking in
 	// callers that iterate the result.
 	partialIDs []string
+	rawIDs     []string
+	rawErr     error
+	rawCalls   int
 	// partialCalls records every (partial, limit) pair.
 	partialCalls []struct {
 		partial string
@@ -95,7 +98,57 @@ func (s *stubGetService) FindSessionIDsByPartial(
 func (s *stubGetService) FindSessionIDsByRawSuffix(
 	context.Context, string, int,
 ) ([]string, error) {
-	panic("FindSessionIDsByRawSuffix not expected")
+	s.rawCalls++
+	return s.rawIDs, s.rawErr
+}
+
+func TestResolveServiceSessionID(t *testing.T) {
+	lookupErr := errors.New("lookup failed")
+	cases := []struct {
+		name    string
+		ids     []string
+		err     error
+		want    string
+		wantErr error
+	}{
+		{name: "exact", ids: []string{"codex:abc", "abc"}, want: "abc"},
+		{name: "registry order", ids: []string{"host~codex:abc", "copilot:abc", "codex:abc"}, want: "codex:abc"},
+		{name: "remote only", ids: []string{"host~codex:abc"}, wantErr: errSessionNotFound},
+		{name: "missing", wantErr: errSessionNotFound},
+		{name: "error", err: lookupErr, wantErr: lookupErr},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &stubGetService{rawIDs: tc.ids, rawErr: tc.err}
+			got, err := resolveServiceSessionID(t.Context(), svc, "abc")
+			assert.Equal(t, tc.want, got)
+			assert.ErrorIs(t, err, tc.wantErr)
+			assert.Equal(t, 1, svc.rawCalls)
+			assert.Empty(t, svc.getCalls)
+		})
+	}
+	t.Run("old server", func(t *testing.T) {
+		svc := &stubGetService{rawErr: service.ErrRawLookupUnsupported, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}}
+		got, err := resolveServiceSessionID(t.Context(), svc, "abc")
+		require.NoError(t, err)
+		assert.Equal(t, "codex:abc", got)
+		assert.Contains(t, svc.getCalls, "abc")
+		assert.Contains(t, svc.getCalls, "codex:abc")
+	})
+	t.Run("full page", func(t *testing.T) {
+		svc := &stubGetService{rawIDs: make([]string, 1000), getDetails: map[string]*service.SessionDetail{"codex:abc": {}}}
+		got, err := resolveServiceSessionID(t.Context(), svc, "abc")
+		require.NoError(t, err)
+		assert.Equal(t, "codex:abc", got)
+		assert.Contains(t, svc.getCalls, "codex:abc")
+	})
+	t.Run("canonical", func(t *testing.T) {
+		svc := &stubGetService{getDetails: map[string]*service.SessionDetail{"codex:abc": {}}}
+		got, err := resolveServiceSessionID(t.Context(), svc, "codex:abc")
+		require.NoError(t, err)
+		assert.Equal(t, "codex:abc", got)
+		assert.Zero(t, svc.rawCalls)
+	})
 }
 
 // Stubs for the remaining SessionService methods — resolveBareCodebuffID
