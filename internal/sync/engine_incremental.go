@@ -391,19 +391,25 @@ func (e *Engine) reserveClaudeSidecars(
 	return lease, retentionBytes, err
 }
 
+// errSplitScanNoCapacity reports that the retention budget could not extend a
+// lease without waiting.
+var errSplitScanNoCapacity = errors.New("no retention capacity for split scan")
+
 // reserveClaudeSplitScan extends lease to also cover the bounded backward scan
-// and suffix reparse of a split reply. lease stays held while the extra
-// capacity is awaited, because the parsed append data it covers is still live;
-// it is released on error.
+// and suffix reparse of a split reply. It never waits while holding lease:
+// several split reads waiting on each other's leases would deadlock. When the
+// budget cannot extend now it releases lease and returns
+// errSplitScanNoCapacity, so the caller falls back to a whole-transcript
+// parse, which waits for its own reservation holding nothing.
 func (e *Engine) reserveClaudeSplitScan(
-	ctx context.Context, lease *parseRetentionLease, offset int64,
+	lease *parseRetentionLease, offset int64,
 ) (*parseRetentionLease, error) {
-	extra, err := e.retentionBudget().acquire(
-		ctx, min(parser.ClaudeSplitScanWindow, offset),
+	extra := e.retentionBudget().tryAcquire(
+		min(parser.ClaudeSplitScanWindow, offset),
 	)
-	if err != nil {
+	if extra == nil {
 		lease.Release()
-		return nil, err
+		return nil, errSplitScanNoCapacity
 	}
 	lease.absorb(extra)
 	return lease, nil
@@ -840,9 +846,9 @@ func (e *Engine) tryIncrementalJSONL(
 				first.ClaudeMessageID {
 			// Only this work scans backward and reparses the run, so a plain
 			// append never reserves the window.
-			lease, leaseErr = e.reserveClaudeSplitScan(ctx, lease, inc.FileSize)
+			lease, leaseErr = e.reserveClaudeSplitScan(lease, inc.FileSize)
 			if leaseErr != nil {
-				return processResult{err: leaseErr}, true
+				return processResult{forceReplace: true, fullParseReason: "split reply"}, false
 			}
 			runStart, verdict := parser.ClaudeSplitRunStart(
 				file.Path, inc.FileSize, first.ClaudeMessageID,

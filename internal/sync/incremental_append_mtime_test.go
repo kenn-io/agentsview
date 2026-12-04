@@ -167,13 +167,11 @@ func TestClaudePlainAppendDoesNotReserveSplitScanWindow(t *testing.T) {
 		"a plain append should reserve only the captured appended bytes")
 }
 
-func TestClaudeSplitScanKeepsAppendLeaseWhileWaiting(t *testing.T) {
+func TestClaudeSplitScanDoesNotWaitWhenBudgetCannotExtend(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithCancel(t.Context())
-	t.Cleanup(cancel)
 	budget := newParseRetentionBudget(1 << 20)
 	engine := &Engine{parseRetentionBudget: budget}
-	appendLease, err := budget.acquire(ctx, 1)
+	appendLease, err := budget.acquire(t.Context(), 1)
 	require.NoError(t, err)
 	t.Cleanup(appendLease.Release)
 	otherWeight := budget.capacity - appendLease.weight
@@ -181,23 +179,16 @@ func TestClaudeSplitScanKeepsAppendLeaseWhileWaiting(t *testing.T) {
 	otherLease := &parseRetentionLease{budget: budget, weight: otherWeight}
 	t.Cleanup(otherLease.Release)
 
-	done := make(chan error, 1)
-	go func() {
-		_, err := engine.reserveClaudeSplitScan(
-			ctx, appendLease, parser.ClaudeSplitScanWindow,
-		)
-		done <- err
-	}()
-
+	lease, err := engine.reserveClaudeSplitScan(
+		appendLease, parser.ClaudeSplitScanWindow,
+	)
+	require.ErrorIs(t, err, errSplitScanNoCapacity)
+	assert.Nil(t, lease)
 	select {
 	case <-budget.pressureSignal():
-	case err := <-done:
-		t.Fatalf("split scan should wait for capacity: %v", err)
+		t.Fatal("split scan waited for capacity while holding the append lease")
+	default:
 	}
-	assert.False(t, budget.weighted.TryAcquire(appendLease.weight),
-		"split scan released the append lease while waiting")
-	cancel()
-	require.ErrorIs(t, <-done, context.Canceled)
 	require.True(t, budget.weighted.TryAcquire(appendLease.weight),
 		"a failed split scan should release the append lease")
 	budget.weighted.Release(appendLease.weight)
@@ -208,7 +199,7 @@ func (p growingIncrementalProvider) ParseIncremental(ctx context.Context, req pa
 	return p.Provider.ParseIncremental(ctx, req)
 }
 
-func TestCodexIncrementalAppendClampsStaleFingerprint(t *testing.T) {
+func TestCodexIncrementalAppendFallsBackWhenSourceShrank(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	database := openTestDB(t)
@@ -228,26 +219,15 @@ func TestCodexIncrementalAppendClampsStaleFingerprint(t *testing.T) {
 	large, err := os.Stat(path)
 	require.NoError(t, err)
 	require.NoError(t, os.Truncate(path, int64(len(initial)+len(first))))
-	grown := false
 	provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
 	require.True(t, ok)
-	provider = growingIncrementalProvider{Provider: provider, grow: func() {
-		if !grown {
-			grown = true
-			appendFile(t, path, later)
-		}
-	}}
 	source := parser.SourceRef{Provider: parser.AgentCodex, Key: path, DisplayPath: path, FingerprintKey: path}
 	result, applied := engine.tryProviderIncrementalAppend(ctx, provider, source,
 		parser.DiscoveredFile{Agent: parser.AgentCodex, Path: path},
 		parser.SourceFingerprint{Key: path, Size: large.Size(), MTimeNS: large.ModTime().UnixNano()}, nil, "", nil, nil)
-	require.True(t, applied)
-	require.True(t, grown)
-	require.NotNil(t, result.incremental)
-	t.Cleanup(result.retentionLease.Release)
-	require.Len(t, result.incremental.msgs, 1)
-	assert.Equal(t, "next", result.incremental.msgs[0].Content)
-	assert.Equal(t, int64(len(initial)+len(first)), result.incremental.fileSize)
+	require.False(t, applied, "a source that shrank after fingerprinting needs a full parse")
+	assert.True(t, result.forceReplace)
+	assert.Equal(t, "source shrank after fingerprint", result.fullParseReason)
 }
 
 // TestIncrementalAppendStoresMtimeForTheParsedOffset covers a transcript that
