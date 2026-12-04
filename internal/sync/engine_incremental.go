@@ -249,6 +249,8 @@ func (e *Engine) tryProviderIncrementalAppend(
 				StoredSessionName:         storedSessionName,
 				StoredPRLinks:             storedPRLinks,
 				StoredPendingUsageOrdinal: inc.PendingUsageOrdinal,
+				StoredReasoningOrdinal:    inc.NewestReasoningUsageOrdinal,
+				StoredUsageTargetsExact:   inc.UsageTargetsExact,
 			},
 		)
 		if perr != nil {

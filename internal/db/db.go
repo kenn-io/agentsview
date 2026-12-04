@@ -748,7 +748,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // dialogue without leaking thinking, tool renderings, or system rows.
 // Re-parse Antigravity sources in place; source and session identities are
 // unchanged.)
-const dataVersion = 203
+// (204: restore Codex usage-only row classifications.)
+const (
+	codexUsageClassificationDataVersion = 204
+	dataVersion                         = codexUsageClassificationDataVersion
+)
 
 const archiveOnlyVersionBase = 1 << 20
 
@@ -6005,7 +6009,7 @@ func (db *DB) setDataVersionWithOptions(ctx context.Context, deferPRLinksBackfil
 		if err := db.upgradePRLinksOptionsTx(ctx, tx, deferPRLinksBackfill); err != nil {
 			return err
 		}
-		return advanceDataVersion(ctx, tx, dataVersion)
+		return advanceDataVersionForArchive(ctx, tx, dataVersion, db.usageOnlyStorage())
 	})
 }
 

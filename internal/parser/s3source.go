@@ -436,15 +436,16 @@ func s3SourceRefFromDiscoveredFile(root string, file DiscoveredFile) SourceRef {
 // the root, derives the source machine from that layout, and emits a
 // DiscoveredFile for each object Keep accepts. Keep and Project receive both the
 // raw relative path and its pre-split segments so a provider expresses its
-// selection and project rules without re-splitting. Sidecars, when set, returns
-// the companion objects whose size/mtime/fingerprint fold into the session's
-// freshness identity; providers without sidecars leave it nil, and providers
-// that derive the project from session content leave Project nil.
+// selection and project rules without re-splitting. Sidecars, when set, builds
+// a matcher for companion objects whose size, mtime, and fingerprint fold into
+// the session's freshness identity. Match order is unspecified; the fold is
+// order-insensitive. Providers without sidecars leave it nil; providers that
+// derive the project from session content leave Project nil.
 type S3SessionScanner struct {
 	Agent    AgentType
 	Keep     func(rel string, segs []string) bool
 	Project  func(rel string, segs []string) string
-	Sidecars func(uri string, all []S3Object) []S3Object
+	Sidecars func(all []S3Object) func(uri string) []S3Object
 }
 
 // s3PrefixScan is the shared S3 discovery body for the
@@ -456,6 +457,10 @@ func s3PrefixScan(root string, scan S3SessionScanner) []DiscoveredFile {
 		return nil
 	}
 	machine := s3MachineFromRoot(root, string(scan.Agent))
+	var sidecars func(string) []S3Object
+	if scan.Sidecars != nil {
+		sidecars = scan.Sidecars(objects)
+	}
 	var out []DiscoveredFile
 	for _, obj := range objects {
 		rel, ok := s3RelativePath(root, obj.URI)
@@ -467,8 +472,8 @@ func s3PrefixScan(root string, scan S3SessionScanner) []DiscoveredFile {
 			continue
 		}
 		source := obj
-		if scan.Sidecars != nil {
-			for _, sidecar := range scan.Sidecars(obj.URI, objects) {
+		if sidecars != nil {
+			for _, sidecar := range sidecars(obj.URI) {
 				source = foldS3ObjectMetadata(source, sidecar)
 			}
 		}
