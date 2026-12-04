@@ -214,6 +214,8 @@ func TestStagedCodexParseOutcomeUsesParsedHash(t *testing.T) {
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	snapshotSize := info.Size()
+	// The staged entry opens the snapshot directly, so its fifth check reaches
+	// the parser loop after the first read, two checks before the collecting path.
 	probe := &appendDuringCodexReadContext{Context: t.Context(), trigger: 5, append: func() error {
 		return appendCodexTestLines(path, testjsonl.JoinJSONL(
 			testjsonl.CodexMsgJSON("assistant", "done", "2024-01-01T10:00:04Z"),

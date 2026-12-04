@@ -80,6 +80,8 @@ func (p *appendAfterFingerprintProvider) Parse(ctx context.Context, req parser.P
 	if p.factory.duringParse == nil {
 		return p.Provider.Parse(ctx, req)
 	}
+	// Parse and parseSessionWithCursor each check once before opening the
+	// snapshot. The seventh check reaches the parser loop after its first read.
 	probe := &appendDuringCodexReadContext{Context: ctx, append: p.factory.duringParse, trigger: 7}
 	p.factory.duringParse = nil
 	outcome, err := p.Provider.Parse(probe, req)
@@ -114,51 +116,6 @@ func (p *appendAfterFingerprintProvider) Fingerprint(ctx context.Context, source
 		err = appendFile()
 	}
 	return fingerprint, err
-}
-
-func TestCodexCheckpointResumesAfterFingerprintRacesAppend(t *testing.T) {
-	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c98"
-	root := t.TempDir()
-	path := filepath.Join(root, "rollout-2024-01-01T10-00-00-"+uuid+".jsonl")
-	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex_cli_rs", "2024-01-01T10:00:00Z"),
-		testjsonl.CodexMsgJSON("user", "run command", "2024-01-01T10:00:01Z"),
-		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_race", nil, "2024-01-01T10:00:02Z"),
-	)), 0o600))
-	delegate, ok := parser.ProviderFactoryByType(parser.AgentCodex)
-	require.True(t, ok)
-	factory := &appendAfterFingerprintFactory{ProviderFactory: delegate}
-	database := openTestDB(t)
-	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
-	engine := NewEngine(t.Context(), database, cfg)
-	t.Cleanup(engine.Close)
-	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-	// Append after fingerprinting and before the parser opens its snapshot.
-	factory.append = func() error {
-		return appendCodexTestLines(path, testjsonl.JoinJSONL(
-			testjsonl.CodexFunctionCallOutputJSON("call_race", "done", "2024-01-01T10:00:03Z"),
-			testjsonl.CodexTokenCountJSON("2024-01-01T10:00:04Z", 100, 10, 80),
-		))
-	}
-	require.Equal(t, 1, engine.SyncAllForceParse(t.Context(), nil).Synced)
-	require.Nil(t, factory.append)
-	checkpoint, ok, err := database.GetParserCheckpoint(t.Context(), "codex:"+uuid)
-	require.NoError(t, err)
-	require.True(t, ok)
-	info, err := os.Stat(path)
-	require.NoError(t, err)
-	require.Equal(t, info.Size(), checkpoint.Offset)
-	storedHash, found := database.GetFileHashByAgentPath(t.Context(), path, string(parser.AgentCodex))
-	require.True(t, found)
-	require.Equal(t, checkpoint.Hash, storedHash)
-	require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "next turn", "2024-01-01T10:00:05Z"))))
-	commits := 0
-	engine.incrementalCommittedHook = func(string) { commits++ }
-	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-	require.Equal(t, 1, commits)
-	require.Equal(t, checkpoint.Offset, factory.resumeOffset)
-
-	requireCodexFreshImportParity(t, database, cfg, "codex:"+uuid)
 }
 
 type appendDuringCodexReadContext struct {
@@ -219,6 +176,9 @@ func TestCodexSyncResumesAppendDuringFullRead(t *testing.T) {
 	prefixHash, err := ComputeFileHashPrefix(path, checkpoint.Offset)
 	require.NoError(t, err)
 	require.Equal(t, prefixHash, checkpoint.Hash)
+	storedHash, found := database.GetFileHashByAgentPath(t.Context(), path, string(parser.AgentCodex))
+	require.True(t, found)
+	require.Equal(t, checkpoint.Hash, storedHash)
 	commits := 0
 	engine.incrementalCommittedHook = func(string) { commits++ }
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
