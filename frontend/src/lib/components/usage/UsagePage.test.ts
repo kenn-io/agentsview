@@ -135,6 +135,7 @@ afterEach(() => {
   usage.lastUpdatedAt = null;
   usage.hasNewData = false;
   usage.catchingUp = false;
+  usage.querying.summary = false;
   usage.topSessions = null;
   usage.errors.summary = null;
   usage.errors.topSessions = null;
@@ -163,13 +164,24 @@ afterEach(() => {
 });
 
 describe("UsagePage refresh behavior", () => {
+  it("labels the existing summary while an exact refresh runs", async () => {
+    vi.spyOn(usage, "fetchAll").mockResolvedValue();
+    usage.summary = usageSummaryWithUnsupported();
+    usage.querying.summary = true;
+    component = mount(UsagePage, { target: document.body });
+    await flushEffects();
+    expect(document.body.textContent).toContain("Refreshing…");
+  });
+
   it("labels provisional totals and holds empty conclusions", async () => {
     vi.spyOn(usage, "fetchAll").mockResolvedValue();
-    usage.summary = usageSummaryWithUnsupported("copilot-no-token-data");
+    usage.summary = { ...usageSummaryWithUnsupported("copilot-no-token-data"), catchingUp: true };
     usage.catchingUp = true;
+    usage.errors.summary = "Refresh failed";
     component = mount(UsagePage, { target: document.body });
     await flushEffects();
     expect(document.body.textContent).toContain("Catching up on recent sessions");
+    expect(document.body.textContent).toContain("Refresh failed");
     expect(document.body.textContent).not.toContain("No data for this period");
     expect(document.body.textContent).not.toContain("No token data");
   });

@@ -918,6 +918,7 @@ class UsageStore {
       : 0;
     let status: Extract<PerfEntryStatus, "ok" | "error" | "aborted"> = "ok";
     const params = options.params ?? this.baseParams();
+    let appliedPartial = false;
     if (this.summary?.catchingUp && this.summaryScope !== refreshScopeKey(params)) {
       this.summary = { ...this.summary, catchingUp: false };
     }
@@ -933,13 +934,13 @@ class UsageStore {
         attributionParams ? getSummary(attributionParams, partial) : null,
         referenceParams ? getSummary(referenceParams, partial) : null,
       ]);
-      [data, contextData, attributionData, referenceData] = await getBatch(true);
-      if ([data, contextData, attributionData, referenceData].some((result) => result?.catchingUp)) {
+      [data, contextData, attributionData, referenceData] = await getBatch(isFirstLoad);
+      if (isFirstLoad && [data, contextData, attributionData, referenceData].some((result) => result?.catchingUp)) {
         if (this.versions.summary !== v) return null;
+        appliedPartial = true;
         this.catchingUp = true;
         const scope = refreshScopeKey(params);
-        const comparison = scope === this.summaryScope ? this.summary?.comparison : undefined;
-        this.summary = comparison ? { ...data, comparison } : data;
+        this.summary = data;
         this.summaryScope = scope;
         this.attributionSummary = attributionData;
         if (!attributionParams) this.referenceSummary = null;
@@ -1043,7 +1044,6 @@ class UsageStore {
         return loaded === null ? null : { ...loaded, projectScopeRecovered: true };
       }
       if (this.versions.summary === v) {
-        this.catchingUp = false;
         // Rejected machine filters invalidate every cached scope.
         if (e instanceof ApiError && e.code === "invalid_machine_filter") {
           this.summary = null;
@@ -1086,6 +1086,11 @@ class UsageStore {
           // stands the summary cards show no totals and no panel claims the
           // period is empty.
           this.errors.summary = e instanceof Error ? e.message : m.shared_failed_to_load();
+        }
+        if (this.versions.summary === v) {
+          this.catchingUp = (appliedPartial || this.summaryScope === refreshScopeKey(params)) &&
+            [this.summary, this.attributionSummary, this.referenceSummary, this.timeSeriesContextSummary]
+              .some((summary) => summary?.catchingUp);
         }
       }
     } finally {

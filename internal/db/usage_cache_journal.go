@@ -182,13 +182,18 @@ func (db *DB) prepareJournaledUsageWindow(ctx context.Context, filter UsageFilte
 	if !zone.revision.Valid || zone.foreignPricing {
 		return usagePreparedWindow{claimZone: &zone, claimDatabaseID: databaseID}, false, fallback()
 	}
-	if filter.Partial && kind == usageQueryKindDayTotals && db.usageSource == nil {
+	if filter.Partial && (kind == usageQueryKindDayTotals || kind == usageQueryKindToken) && db.usageSource == nil {
 		installedCursor, err := readInstalledUsageCursor(ctx, cache.db, zone.id)
 		if err != nil {
 			return usagePreparedWindow{}, false, err
 		}
 		snapshot, err := db.captureUsageSnapshot(ctx, filter, func(ctx context.Context, tx *sql.Tx, snapshot *usageQuerySnapshot) error {
 			snapshot.Intervals = usageQueryIntervals(filter)
+			if kind == usageQueryKindToken {
+				if err := loadUsageSnapshotSessions(ctx, tx, window, filter, true, snapshot); err != nil {
+					return err
+				}
+			}
 			if cursor {
 				return loadUsageCursorHighWater(ctx, tx, snapshot)
 			}

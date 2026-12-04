@@ -435,3 +435,80 @@ func TestDailyUsageKeptJoinerSurvivesRepeatedCancel(t *testing.T) {
 	}
 	assert.EqualValues(t, 3, prepares.Load())
 }
+
+func TestDailyUsageKeptPartialAndExact(t *testing.T) {
+	database := testDB(t)
+	seedJournaledUsage(t, database, "session")
+	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Partial: true, Breakdowns: true}
+	warmJournaledUsage(t, database, filter)
+	var prepares atomic.Int32
+	database.SetUsageWindowPrepareForTest(func(context.Context) { prepares.Add(1) })
+	first, err := database.GetDailyUsage(t.Context(), filter)
+	require.NoError(t, err)
+	assert.False(t, first.CatchingUp)
+	assert.Equal(t, 100, first.Totals.InputTokens)
+	assert.EqualValues(t, 1, prepares.Load())
+	filter.Partial = false
+	_, err = database.GetDailyUsage(t.Context(), filter)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, prepares.Load(), "the exact read reuses the complete provisional request")
+	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Ordinal: 0, Role: "assistant", Model: "journal-model", Timestamp: "2026-08-10T23:30:00Z", TokenUsage: []byte(`{"input_tokens":900}`)}}))
+	filter.Partial = true
+	stale, err := database.GetDailyUsage(t.Context(), filter)
+	require.NoError(t, err)
+	assert.True(t, stale.CatchingUp)
+	assert.Equal(t, 100, stale.Totals.InputTokens)
+	filter.Partial = false
+	exact, err := database.GetDailyUsage(t.Context(), filter)
+	require.NoError(t, err)
+	assert.False(t, exact.CatchingUp)
+	assert.Equal(t, 900, exact.Totals.InputTokens)
+}
+
+func TestDailyUsageKeptPartialDoesNotShareExactFlight(t *testing.T) {
+	database := testDB(t)
+	seedJournaledUsage(t, database, "session")
+	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Partial: true}
+	warmJournaledUsage(t, database, filter)
+	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Ordinal: 0, Role: "assistant", Model: "journal-model", Timestamp: "2026-08-10T23:30:00Z", TokenUsage: []byte(`{"input_tokens":900}`)}}))
+	started, resume := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	defer release()
+	var first atomic.Bool
+	database.usageCache.usageWindowObserver.afterRead = func(bool) {
+		if first.CompareAndSwap(false, true) {
+			close(started)
+			<-resume
+		}
+	}
+	type result struct {
+		value DailyUsageResult
+		err   error
+	}
+	partialDone := make(chan result, 1)
+	go func() {
+		value, err := database.GetDailyUsage(t.Context(), filter)
+		partialDone <- result{value, err}
+	}()
+	<-started
+	exactFilter := filter
+	exactFilter.Partial = false
+	exactDone := make(chan result, 1)
+	go func() {
+		value, err := database.GetDailyUsage(t.Context(), exactFilter)
+		exactDone <- result{value, err}
+	}()
+	select {
+	case exact := <-exactDone:
+		require.NoError(t, exact.err)
+		assert.False(t, exact.value.CatchingUp)
+		assert.Equal(t, 900, exact.value.Totals.InputTokens)
+	case <-time.After(30 * time.Second):
+		t.Fatal("exact read waited on the provisional read")
+	}
+	release()
+	partial := <-partialDone
+	require.NoError(t, partial.err)
+	assert.True(t, partial.value.CatchingUp)
+	assert.Equal(t, 100, partial.value.Totals.InputTokens)
+}

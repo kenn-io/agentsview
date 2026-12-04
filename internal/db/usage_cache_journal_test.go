@@ -1537,3 +1537,42 @@ func TestUsageJournaledRepricesSavedZeroCostGemini4AfterUpgrade(t *testing.T) {
 		})
 	}
 }
+
+func TestUsageJournaledPartialSessionFilters(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		filter UsageFilter
+		want   int
+	}{
+		{"recent", UsageFilter{ActiveSince: "2026-08-01T00:00:00Z"}, 100},
+		{"not recent", UsageFilter{ActiveSince: "2026-09-01T00:00:00Z"}, 0},
+		{"clean termination", UsageFilter{Termination: "clean"}, 100},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database := testDB(t)
+			seedJournaledUsage(t, database, "session")
+			session, err := database.GetSession(t.Context(), "session")
+			require.NoError(t, err)
+			session.TerminationStatus = new("clean")
+			require.NoError(t, database.UpsertSession(t.Context(), *session))
+			filter := tc.filter
+			filter.From, filter.To, filter.Timezone = "2026-08-10", "2026-08-10", "UTC"
+			warmJournaledUsage(t, database, filter)
+			require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Ordinal: 0, Role: "assistant", Model: "journal-model", Timestamp: "2026-08-10T23:30:00Z", TokenUsage: []byte(`{"input_tokens":900}`)}}))
+			filter.Partial = true
+			partial, err := database.GetDailyUsage(t.Context(), filter)
+			require.NoError(t, err)
+			assert.True(t, partial.CatchingUp)
+			assert.Equal(t, tc.want, partial.Totals.InputTokens)
+			filter.Partial = false
+			exact, err := database.GetDailyUsage(t.Context(), filter)
+			require.NoError(t, err)
+			assert.False(t, exact.CatchingUp)
+			if tc.want > 0 {
+				assert.Equal(t, 900, exact.Totals.InputTokens)
+			} else {
+				assert.Zero(t, exact.Totals.InputTokens)
+			}
+		})
+	}
+}

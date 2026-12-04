@@ -588,8 +588,8 @@
         queryDurationMs={usage.lastQueryDurationMs}
         querySteps={usage.lastQuerySteps}
         liveQuery={usage.liveQuery}
-        status={usage.catchingUp ? m.usage_catching_up() : undefined}
-        statusWidthSamples={[m.usage_catching_up()]}
+        status={usage.catchingUp ? m.usage_catching_up() : usage.querying.summary && usage.summary !== null ? m.shared_refresh_in_progress() : undefined}
+        statusWidthSamples={[m.usage_catching_up(), m.shared_refresh_in_progress()]}
         busy={usage.isQuerying}
         onRefresh={(reason) => reason === "manual" ? refreshUsage() : usage.markNewData()}
         label={m.usage_refresh()}

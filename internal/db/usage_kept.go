@@ -59,9 +59,6 @@ func (db *DB) keptDailyUsage(ctx context.Context, filter UsageFilter) (DailyUsag
 	// memo into a flight, or bypass flights for progress streams.
 	rows, ok := db.usageKept.Get(slot, version)
 	if !ok {
-		if filter.Partial {
-			return db.getDailyUsageUncached(ctx, filter)
-		}
 		full := filter
 		full.SkipSessionCounts = false
 		full.PairwiseSides = filter.PairwiseSides || filter.Breakdowns
@@ -71,15 +68,15 @@ func (db *DB) keptDailyUsage(ctx context.Context, filter UsageFilter) (DailyUsag
 			if err != nil {
 				return DailyUsageResult{}, err
 			}
-			if db.dailyUsageVersion(ctx) == version {
+			if !result.CatchingUp && db.dailyUsageVersion(ctx) == version {
 				db.usageKept.Put(slot, version, []DailyUsageResult{result})
 			}
 			return result, nil
 		}
 		var result DailyUsageResult
 		var err error
-		if filter.Progress != nil {
-			// A progress stream reports only its own build, so it never joins.
+		if filter.Progress != nil || filter.Partial {
+			// Progress and provisional reads must not share an exact caller's flight.
 			result, err = build(ctx)
 		} else {
 			// The flight carries the starting request's memo, so concurrent
