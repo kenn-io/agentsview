@@ -2213,7 +2213,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	}
 	rawMessages := msgs
 	if sess != nil && db.usageOnlyStorage() {
-		msgs = usageOnlyMessages(msgs, repositoryTouchAgent(sess.Agent))
+		msgs = usageOnlyMessages(msgs, usageBoundaryAgent(sess.Agent), codexUsageAgent(sess.Agent))
 	} else {
 		msgs = db.messagesForStorage(ctx, msgs)
 	}
@@ -2498,97 +2498,18 @@ func bumpTranscriptRevision(
 	return nil
 }
 
-func sessionHasFTSTableTx(tx transactionQueries, table string) (bool, error) {
-	var ftsCount int
-	if err := tx.QueryRow(
-		`SELECT count(*) FROM sqlite_master
-		 WHERE type='table' AND name=?`, table,
-	).Scan(&ftsCount); err != nil {
-		return false, fmt.Errorf("probing fts table %s: %w", table, err)
-	}
-	return ftsCount > 0, nil
-}
-
-func sessionHasCurrentCJKFTSTx(
-	tx transactionQueries,
-) (bool, error) {
-	exists, err := sessionHasFTSTableTx(tx, "messages_cjk_fts")
-	if err != nil || !exists || !simpleFTSRuntimeConfig.available() {
-		return false, err
-	}
-	var storedFingerprint string
-	err = tx.QueryRow(
-		"SELECT CAST(value AS TEXT) FROM stats WHERE key = ?",
-		cjkFTSFingerprintStatsKey,
-	).Scan(&storedFingerprint)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf(
-			"reading CJK fts fingerprint: %w", err,
-		)
-	}
-	return storedFingerprint == simpleFTSRuntimeConfig.fingerprint, nil
-}
-
 func deleteSessionMessageRowsTx(
 	tx transactionQueries, sessionID string,
 ) error {
-	searchContentDelete := func(table string) []string {
-		return []string{`INSERT INTO ` + table + `(` + table + `, rowid, rendered, content)
-			 SELECT 'delete', id, rendered, content FROM message_search_content WHERE session_id = ?`}
-	}
-	tables := []struct {
-		name       string
-		deleteName string
-		deleteDDL  string
-		bulkDelete []string
-	}{
-		{"messages_fts", "messages_ad", messagesADTriggerDDL, searchContentDelete("messages_fts")},
-		{"messages_cjk_fts", "messages_cjk_ad", messagesCJKADTriggerDDL, searchContentDelete("messages_cjk_fts")},
-		{"message_trigram_fts", "messages_trigram_ad", messagesTrigramADTriggerDDL, substringIndexBulkDeleteSQL},
-	}
-	active := tables[:0]
-	for _, table := range tables {
-		var exists bool
-		var err error
-		if table.name == "messages_cjk_fts" {
-			exists, err = sessionHasCurrentCJKFTSTx(tx)
-		} else {
-			exists, err = sessionHasFTSTableTx(tx, table.name)
-		}
-		if err != nil {
-			return err
-		}
-		if exists {
-			active = append(active, table)
-		}
-	}
-
-	for _, table := range active {
-		// Bulk-delete the FTS entries first so the later row delete
-		// does not re-tokenize large message blobs through delete triggers.
-		for _, stmt := range table.bulkDelete {
-			if _, err := tx.Exec(stmt, sessionID); err != nil {
-				return fmt.Errorf("bulk-deleting %s entries: %w", table.name, err)
-			}
-		}
-		if _, err := tx.Exec(
-			"DROP TRIGGER IF EXISTS " + table.deleteName,
-		); err != nil {
-			return fmt.Errorf("dropping %s trigger: %w", table.deleteName, err)
-		}
-	}
+	// Rely on the AFTER DELETE triggers (messages_ad, messages_cjk_ad,
+	// messages_trigram_ad) instead of dropping and recreating them per session.
+	// DDL inside a write transaction bumps PRAGMA schema_version on every
+	// session, invalidating prepared statement caches and forcing every reader
+	// and writer connection to re-parse sqlite_master.
 	if _, err := tx.Exec(
 		"DELETE FROM messages WHERE session_id = ?", sessionID,
 	); err != nil {
 		return fmt.Errorf("deleting old messages: %w", err)
-	}
-	for _, table := range active {
-		if _, err := tx.Exec(table.deleteDDL); err != nil {
-			return fmt.Errorf("restoring %s trigger: %w", table.deleteName, err)
-		}
 	}
 	return nil
 }
@@ -2704,6 +2625,11 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	db.mu.Lock()
 	defer db.mu.Unlock()
 
+	// Apply tool observations before planning so rebuilt or newly inserted
+	// tool rows carry their classifications in one pass while retained rows
+	// are updated in place by updateToolObservationsTx only when they differ.
+	ApplyToolObservations(msgs, signals.ToolObservations)
+
 	// Same diff-vs-full decision as ReplaceSessionMessages: this is
 	// the hot path for streaming chunk-merge full-parse fallbacks.
 	plan, stored, useDiff, storedLoaded := db.planStoredMessageDiff(
@@ -2726,6 +2652,11 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 			useDiff = false
 		}
 	}
+	if signals.ToolObservations != nil {
+		if !useDiff || retainedToolObservationsMatch(stored, msgs, plan) {
+			signals.ToolObservations = nil
+		}
+	}
 	queueGenerationBefore, queueExistedBefore, err := artifactExportGenerationTx(
 		tx, sessionID,
 	)
@@ -2745,11 +2676,9 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 			return err
 		}
 	} else {
-		ApplyToolObservations(msgs, signals.ToolObservations)
 		if err := replaceSessionMessagesTx(tx, sessionID, msgs); err != nil {
 			return err
 		}
-		signals.ToolObservations = nil
 	}
 	if transcriptChanged {
 		if err := bumpTranscriptRevisionTx(tx, sessionID); err != nil {

@@ -9,12 +9,18 @@ import (
 )
 
 const (
-	conversationChurnScanKey    = "conversation_churn_scan"
-	conversationChurnRatio      = 10
+	conversationChurnScanKey   = "conversation_churn_scan"
+	conversationChurnRatio     = 10
+	conversationChurnPageLimit = 1_000
+	conversationChurnVersion   = 1
+)
+
+// conversationChurnPage and conversationChurnBatchLimit are package variables
+// so serial unit tests can exercise page and batch boundaries on small
+// fixtures. Tests overriding them must not call t.Parallel().
+var (
 	conversationChurnPage       = 10_000
-	conversationChurnPageLimit  = 1_000
 	conversationChurnBatchLimit = 1_000
-	conversationChurnVersion    = 1
 )
 
 type conversationChurnScan struct {

@@ -136,14 +136,19 @@ func TestDaemonOpenDefersUsageCounterFill(t *testing.T) {
 }
 
 func TestMessageUsageCounterFillResumesByCursor(t *testing.T) {
+	// Mutates package-level usageCounterFillBatchSize; keep this test serial.
+	origBatch := usageCounterFillBatchSize
+	usageCounterFillBatchSize = 16
+	t.Cleanup(func() { usageCounterFillBatchSize = origBatch })
+
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "source")
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 	insertSession(t, d, "s", "proj")
 	w := d.getWriter()
-	_, err := w.Exec(t.Context(), `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<5002)
+	_, err := w.Exec(t.Context(), `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<18)
  INSERT INTO messages(id, session_id, ordinal, role, content, token_usage, model, timestamp, claude_message_id, claude_request_id)
- SELECT x, 's', x, 'assistant', '', CASE WHEN x=1 THEN '{"output_tokens":4}' WHEN x=5001 THEN '{"output_tokens":10}' ELSE '' END, 'claude-sonnet', '2024-01-01T00:00:00Z', 'message', 'request' FROM n;
+ SELECT x, 's', x, 'assistant', '', CASE WHEN x=1 THEN '{"output_tokens":4}' WHEN x=17 THEN '{"output_tokens":10}' ELSE '' END, 'claude-sonnet', '2024-01-01T00:00:00Z', 'message', 'request' FROM n;
  INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0);
  CREATE TABLE counter_updates(id INTEGER);
  CREATE TRIGGER count_counter_updates AFTER UPDATE ON messages BEGIN INSERT INTO counter_updates VALUES(new.id); END;`)
@@ -165,12 +170,12 @@ func TestMessageUsageCounterFillResumesByCursor(t *testing.T) {
 	assert.False(t, done)
 	var cursor, count int
 	require.NoError(t, d.Reader().QueryRow(t.Context(), `SELECT value FROM stats WHERE key='usage_counter_fill_cursor'`).Scan(&cursor))
-	assert.Equal(t, 5000, cursor)
+	assert.Equal(t, 16, cursor)
 	// A row already filled is not rewritten on resume.
 	_, err = w.Exec(t.Context(), `UPDATE messages SET usage_output_tokens=9 WHERE id=1;
- DELETE FROM messages WHERE id=5002;
- INSERT INTO messages(id, session_id, ordinal, role, content, token_usage, usage_output_tokens) VALUES(5002, 's', 5002, 'assistant', '', '{"output_tokens":6}', 6);
- INSERT INTO messages(id, session_id, ordinal, role, content, token_usage, usage_output_tokens) VALUES(5003, 's', 5003, 'assistant', '', '{"output_tokens":4}', 4);`)
+ DELETE FROM messages WHERE id=18;
+ INSERT INTO messages(id, session_id, ordinal, role, content, token_usage, usage_output_tokens) VALUES(18, 's', 18, 'assistant', '', '{"output_tokens":6}', 6);
+ INSERT INTO messages(id, session_id, ordinal, role, content, token_usage, usage_output_tokens) VALUES(19, 's', 19, 'assistant', '', '{"output_tokens":4}', 4);`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 	var progress []string
@@ -182,7 +187,7 @@ func TestMessageUsageCounterFillResumesByCursor(t *testing.T) {
 	pending, err := usageCounterFillPending(d.getReader().QueryRowContext(t.Context(), usageCounterFillPendingSQL))
 	require.NoError(t, err)
 	assert.False(t, pending)
-	rows, err := d.Reader().Query(t.Context(), `SELECT usage_output_tokens FROM messages WHERE id IN (1, 5001, 5002, 5003) ORDER BY id`)
+	rows, err := d.Reader().Query(t.Context(), `SELECT usage_output_tokens FROM messages WHERE id IN (1, 17, 18, 19) ORDER BY id`)
 	require.NoError(t, err)
 	defer rows.Close()
 	var values []int

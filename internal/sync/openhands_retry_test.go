@@ -3,8 +3,8 @@ package sync
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -52,22 +52,18 @@ func TestProcessFileOpenHandsUsesSnapshotMtimeForRetryCache(t *testing.T) {
 		providerFactories: providerFactoryMap(parser.ProviderFactories()),
 	})
 
-	for range 10_000 {
-		dbtest.WriteTestFile(t, eventPath, []byte(`{
+	dbtest.WriteTestFile(t, eventPath, []byte(`{
 		"id":"e0",
 		"timestamp":"2026-04-02T15:25:41.706887",
 		"source":"user",
 		"llm_message":{"role":"user","content":[{"type":"text","text":"Updated version"}]},
 		"kind":"MessageEvent"
 	}`))
-		require.NoError(t, os.Chtimes(sessionDir, oldDirMtime, oldDirMtime))
-		snapshot, err := parser.OpenHandsSnapshot(sessionDir)
-		require.NoError(t, err)
-		if snapshot.Mtime != oldDirMtime.UnixNano() {
-			break
-		}
-		runtime.Gosched()
-	}
+	// The event file is newer than the session directory, whose mtime stays
+	// at the cached value.
+	eventMtime := oldDirMtime.Add(time.Second)
+	require.NoError(t, os.Chtimes(eventPath, eventMtime, eventMtime))
+	require.NoError(t, os.Chtimes(sessionDir, oldDirMtime, oldDirMtime))
 
 	snapshot, err := parser.OpenHandsSnapshot(sessionDir)
 	require.NoError(t, err)

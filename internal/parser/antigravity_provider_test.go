@@ -214,32 +214,43 @@ func TestAntigravityCLIProviderSourceMethods(t *testing.T) {
 
 	plan, err := provider.WatchPlan(t.Context())
 	require.NoError(t, err)
-	require.Len(t, plan.Roots, 5)
-	assert.Equal(t, filepath.Join(root, "brain"), plan.Roots[0].Path)
-	assert.True(t, plan.Roots[0].Recursive)
-	assert.Equal(t, 1, plan.Roots[0].MaxDepth)
+	for _, watched := range plan.Roots {
+		assert.NotEqual(t, filepath.Join(root, "annotations"), watched.Path,
+			"a missing annotations directory must not become a watch root")
+	}
+
+	require.NoError(t, os.Mkdir(filepath.Join(root, "annotations"), 0o755))
+	plan, err = provider.WatchPlan(t.Context())
+	require.NoError(t, err)
+	require.Len(t, plan.Roots, 6)
+	assert.Equal(t, filepath.Join(root, "annotations"), plan.Roots[0].Path)
+	assert.False(t, plan.Roots[0].Recursive)
+	assert.Equal(t, []string{"*.pbtxt"}, plan.Roots[0].IncludeGlobs)
+	assert.Equal(t, filepath.Join(root, "brain"), plan.Roots[1].Path)
+	assert.True(t, plan.Roots[1].Recursive)
+	assert.Equal(t, 1, plan.Roots[1].MaxDepth)
 	assert.Equal(t, []string{
 		"*/.system_generated/logs",
-	}, plan.Roots[0].ExtraDirectories)
+	}, plan.Roots[1].ExtraDirectories)
 	assert.Equal(t, []string{
 		"*.md",
 		"*.md.metadata.json",
 		"transcript.jsonl",
-	}, plan.Roots[0].IncludeGlobs)
-	assert.Equal(t, filepath.Join(root, "conversations"), plan.Roots[1].Path)
-	assert.False(t, plan.Roots[1].Recursive)
-	assert.Equal(t, filepath.Clean(root), filepath.Clean(plan.Roots[2].Path))
+	}, plan.Roots[1].IncludeGlobs)
+	assert.Equal(t, filepath.Join(root, "conversations"), plan.Roots[2].Path)
 	assert.False(t, plan.Roots[2].Recursive)
+	assert.Equal(t, filepath.Clean(root), filepath.Clean(plan.Roots[3].Path))
+	assert.False(t, plan.Roots[3].Recursive)
 	assert.Equal(t, []string{
 		"history.jsonl",
 		AntigravitySummariesDBName,
 		AntigravitySummariesDBName + "-wal",
-	}, plan.Roots[2].IncludeGlobs)
-	assert.Equal(t, filepath.Join(root, "cache"), plan.Roots[3].Path)
-	assert.False(t, plan.Roots[3].Recursive)
-	assert.Equal(t, []string{"last_conversations.json"}, plan.Roots[3].IncludeGlobs)
-	assert.Equal(t, filepath.Join(root, "implicit"), plan.Roots[4].Path)
+	}, plan.Roots[3].IncludeGlobs)
+	assert.Equal(t, filepath.Join(root, "cache"), plan.Roots[4].Path)
 	assert.False(t, plan.Roots[4].Recursive)
+	assert.Equal(t, []string{"last_conversations.json"}, plan.Roots[4].IncludeGlobs)
+	assert.Equal(t, filepath.Join(root, "implicit"), plan.Roots[5].Path)
+	assert.False(t, plan.Roots[5].Recursive)
 
 	discovered, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -359,7 +370,7 @@ func TestAntigravityCLIProviderUsesLastConversationsWorkspace(t *testing.T) {
 	assert.NotEqual(t, before.Hash, after.Hash)
 }
 
-func TestAntigravityCLIProviderMarksRemoteCwd(t *testing.T) {
+func TestAntigravityCLIProviderPreservesRemoteCwd(t *testing.T) {
 	tests := map[string]func(string) ProviderConfig{
 		"path rewriter": func(root string) ProviderConfig {
 			return ProviderConfig{
@@ -392,9 +403,13 @@ func TestAntigravityCLIProviderMarksRemoteCwd(t *testing.T) {
 			})
 			require.NoError(t, err)
 			require.True(t, ok)
-			assert.Equal(t, SourceCwdRemote, source.CwdResolution.State)
-			assert.Empty(t, source.CwdResolution.Path)
+			assert.Equal(t, SourceCwdResolution{State: SourceCwdResolved, Path: "/tmp/db-proj"}, source.CwdResolution)
 			assert.Equal(t, "/tmp/db-proj", source.ProjectHint)
+
+			outcome, err := provider.Parse(t.Context(), ParseRequest{Source: source})
+			require.NoError(t, err)
+			require.Len(t, outcome.Results, 1)
+			assert.Equal(t, "/tmp/db-proj", outcome.Results[0].Result.Session.Cwd)
 		})
 	}
 }

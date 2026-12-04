@@ -1443,6 +1443,7 @@ func TestWorkerSyncRelaysSessionRefreshBeforeCompletion(t *testing.T) {
 }
 
 func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
+	t.Cleanup(db.SetToolSubstringBatchRowsForTest(4))
 	ctx := t.Context()
 	cfg := testConfigWithClaudeFixture(t)
 	seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
@@ -1457,9 +1458,12 @@ func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20000)
+		// Seed 4 padding rows (+1 existing = 5) to exceed the 4-row batch
+		// set below so RepairMessageFTS commits a batch and pauses before
+		// finishing.
+		_, err = tx.ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<4)
 			INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json)
-			SELECT m.id,m.session_id,'Read','Read',? FROM messages m,n WHERE m.session_id='saved'`, strings.Repeat("padding ", 64))
+			SELECT m.id,m.session_id,'Read','Read','pad' FROM messages m,n WHERE m.session_id='saved'`)
 		return err
 	}))
 	// An archive can reach a scoped upgrade without a completed tool index.
@@ -1503,26 +1507,68 @@ func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 	require.NoError(t, reader.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state))
 	require.NotEqual(t, "1:ready", state)
 	require.True(t, database.SearchRepairPending())
+	batchCommitted := make(chan struct{})
+	hookErr := make(chan error, 1)
+	resumeRepair := make(chan struct{})
+	paused := false
 	repairCtx, cancelRepair := context.WithCancel(ctx)
+	database.SetRepairBatchHookForTest(func() {
+		if paused {
+			return
+		}
+		var progress string
+		if err := reader.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&progress); err != nil {
+			if !errors.Is(err, sql.ErrNoRows) {
+				select {
+				case hookErr <- err:
+				default:
+				}
+			}
+			return
+		}
+		if !strings.HasPrefix(progress, "1:0:") || progress == "1:0:0" {
+			return
+		}
+		paused = true
+		close(batchCommitted)
+		select {
+		case <-resumeRepair:
+		case <-repairCtx.Done():
+		}
+	})
 	repairDone := make(chan error, 1)
 	go func() { repairDone <- database.RepairMessageFTS(repairCtx) }()
 	defer func() {
 		cancelRepair()
 		<-repairDone
+		database.SetRepairBatchHookForTest(nil)
 	}()
-	require.Eventually(t, func() bool {
-		var state string
-		if err := reader.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state); err != nil {
-			return false
-		}
-		return strings.HasPrefix(state, "1:0:") && state != "1:0:0"
-	}, 30*time.Second, time.Millisecond, "repair must commit a batch")
-	require.NoError(t, writeOneSession(ctx, database))
+	select {
+	case <-batchCommitted:
+	case err := <-hookErr:
+		require.NoError(t, err, "reading repair progress in batch hook")
+	case err := <-repairDone:
+		repairDone <- err
+		require.FailNowf(t, "repair exited before committing a batch", "err=%v", err)
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "repair did not commit a batch")
+	}
+	writeDone := make(chan error, 1)
+	go func() { writeDone <- writeOneSession(ctx, database) }()
+	select {
+	case err := <-writeDone:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		cancelRepair()
+		<-writeDone
+		require.FailNow(t, "writeOneSession blocked while repair was paused between batches")
+	}
 	written, err := database.GetSession(ctx, "worker-pass-write")
 	require.NoError(t, err)
 	require.NotNil(t, written)
 	require.True(t, database.SearchRepairPending(), "the session must be readable before repair finishes")
 	require.NoError(t, database.SetSessionDataVersion(ctx, "saved", db.CurrentDataVersion()))
+	close(resumeRepair)
 	select {
 	case err := <-repairDone:
 		repairDone <- err

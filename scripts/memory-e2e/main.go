@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/kit/consolewindow"
 )
 
 type clientName string
@@ -315,7 +316,7 @@ func prepareAgentsView(ctx context.Context, cfg config) (string, error) {
 	}
 	ldflags := fmt.Sprintf("-X main.version=memory-e2e -X main.commit=%s -X main.buildDate=%s",
 		repositoryRevision(ctx, cfg.repository), time.Now().UTC().Format(time.RFC3339))
-	cmd := exec.CommandContext(ctx, "go", "build", "-tags", "fts5",
+	cmd := exec.CommandContext(ctx, "go", "build", "-tags", "fts5", //nolint:forbidigo // the child writes diagnostics to the parent's console; a hidden console of its own could keep them out of a foreground terminal
 		"-ldflags", ldflags, "-trimpath", "-o", bin, "./cmd/agentsview")
 	cmd.Dir = cfg.repository
 	cmd.Stdout = os.Stdout
@@ -428,7 +429,7 @@ func initFixtureProject(ctx context.Context, dir string) error {
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Synthetic memory verification project\n"), 0o600); err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, "git", "init", "-q", "-b", "main")
+	cmd := consolewindow.CommandContext(ctx, "git", "init", "-q", "-b", "main")
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("memory-e2e: git init: %w: %s", err, out)
@@ -595,7 +596,7 @@ func startFixtureServer(
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, bin, "serve", "--host", "127.0.0.1",
+	cmd := consolewindow.CommandContext(ctx, bin, "serve", "--host", "127.0.0.1",
 		"--port", strconv.Itoa(port), "--no-browser", "--no-sync", "--no-update-check")
 	cmd.Env = append(os.Environ(), "AGENTSVIEW_DATA_DIR="+dataDir, "DO_NOT_TRACK=1")
 	cmd.Stdout, cmd.Stderr = logFile, logFile
@@ -704,7 +705,7 @@ func runBehaviorSession(
 func executeAgent(
 	ctx context.Context, dir string, extraEnv []string, name string, args ...string,
 ) ([]byte, []byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := consolewindow.CommandContext(ctx, name, args...)
 	if dir != "" {
 		cmd.Dir = dir
 	}
@@ -939,7 +940,7 @@ func newUUID() string {
 }
 
 func commandOutput(ctx context.Context, dir, name string, args ...string) string {
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := consolewindow.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {

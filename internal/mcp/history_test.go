@@ -341,7 +341,7 @@ func TestGetToolCalls_BudgetPages(t *testing.T) {
 		require.Less(t, i, len(messages)+1, "tool call pagination did not end")
 		_, out, err := ts.toolCalls(t.Context(), nil, in)
 		require.NoError(t, err)
-		assert.True(t, fitsResponse(out))
+		assert.True(t, fitsResponse(t.Context(), out))
 		for _, call := range out.ToolCalls {
 			ordinals = append(ordinals, call.Ordinal)
 		}
@@ -379,7 +379,7 @@ func TestGetToolCalls_BudgetOversized(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Len(t, out.ToolCalls, 1)
-			assert.True(t, fitsResponse(out))
+			assert.True(t, fitsResponse(t.Context(), out))
 			assert.True(t, out.ToolCalls[0].InputTruncated)
 			require.NotNil(t, out.ToolCalls[0].Input)
 			assert.True(t, strings.HasPrefix(input, *out.ToolCalls[0].Input))
@@ -412,7 +412,7 @@ func TestGetToolCalls_BudgetShortEvents(t *testing.T) {
 			}))
 			_, out, err := ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: tc.session, IncludeResults: true, MaxInputChars: tc.maxInput, MaxResultChars: tc.maxResult})
 			require.NoError(t, err)
-			assert.True(t, fitsResponse(out))
+			assert.True(t, fitsResponse(t.Context(), out))
 			require.Len(t, out.ToolCalls, 1)
 			require.Len(t, out.ToolCalls[0].ResultEvents, tc.count)
 			for _, event := range out.ToolCalls[0].ResultEvents {
@@ -825,7 +825,7 @@ func TestGetToolCalls_ResumedCursorFitsLargerPages(t *testing.T) {
 			_, page, err := ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "resume", IncludeResults: true, MaxResultChars: 10000})
 			require.NoError(t, err)
 			require.Len(t, page.ToolCalls, 1)
-			assert.True(t, fitsResponse(page))
+			assert.True(t, fitsResponse(t.Context(), page))
 			got, cursor := read(page.ToolCalls[0])
 			var recovered strings.Builder
 			recovered.WriteString(got)
@@ -836,7 +836,7 @@ func TestGetToolCalls_ResumedCursorFitsLargerPages(t *testing.T) {
 				_, page, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "resume", ResultCursor: cursor, MaxResultChars: 10000})
 				require.NoError(t, err)
 				require.Len(t, page.ToolCalls, 1)
-				assert.True(t, fitsResponse(page))
+				assert.True(t, fitsResponse(t.Context(), page))
 				got, cursor = read(page.ToolCalls[0])
 				require.NotEmpty(t, got)
 				recovered.WriteString(got)

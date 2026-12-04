@@ -2,6 +2,8 @@ package db
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 )
@@ -41,23 +43,58 @@ const (
 	sqliteDialogueExprBare = `CASE WHEN dialogue_is_content THEN content ELSE dialogue_text END`
 )
 
-// addDialogueIsContent adds messages.dialogue_is_content and moves existing
-// duplicate dialogue into it. Both happen in one transaction, so the column's
-// presence means the rewrite finished.
+const (
+	dialogueDedupeCursorKey = "dialogue_dedupe_cursor"
+	dialogueDedupeBatchSize = 5000
+)
+
+// addDialogueIsContent adds messages.dialogue_is_content and either moves
+// existing duplicate dialogue synchronously or queues batched background
+// deduplication when deferRewrite is true on a populated archive.
 //
 // The rewrite leaves COALESCE(dialogue_text, content) unchanged on every row,
 // so the full-text indexes need no work. messages_au and the writer's CJK temp
 // trigger compare dialogue_text itself and would delete and reinsert each
 // row's identical index entry, so they are dropped for the UPDATE and
 // restored.
-func addDialogueIsContent(ctx context.Context, w *writerHandle, progress OpenProgressFunc) error {
+func addDialogueIsContent(ctx context.Context, w *writerHandle, progress OpenProgressFunc, deferRewrite bool) error {
 	var present bool
 	if err := w.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages')
 		WHERE name = 'dialogue_is_content')`).Scan(&present); err != nil {
 		return fmt.Errorf("probing messages.dialogue_is_content: %w", err)
 	}
 	if present {
+		if !deferRewrite {
+			for {
+				done, err := dedupeDialogueBatchLocked(ctx, w)
+				if err != nil {
+					return err
+				}
+				if done {
+					return nil
+				}
+			}
+		}
 		return nil
+	}
+	populated, err := tableHasRowsLocked(ctx, w, "messages")
+	if err != nil {
+		return fmt.Errorf("checking messages for dialogue storage migration: %w", err)
+	}
+	if deferRewrite && populated {
+		tx, err := w.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("starting deferred dialogue storage migration: %w", err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.ExecContext(ctx, "ALTER TABLE messages ADD COLUMN dialogue_is_content INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return fmt.Errorf("adding messages.dialogue_is_content: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO stats(key, value) VALUES (?, 0)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, dialogueDedupeCursorKey); err != nil {
+			return fmt.Errorf("queueing dialogue deduplication: %w", err)
+		}
+		return tx.Commit()
 	}
 	progress.report("Removing duplicate dialogue text")
 	tx, err := w.BeginTx(ctx, nil)
@@ -108,4 +145,79 @@ func addDialogueIsContent(ctx context.Context, w *writerHandle, progress OpenPro
 	}
 	log.Printf("migration: added column messages.dialogue_is_content; dropped %d duplicate dialogue copies", moved)
 	return nil
+}
+
+// dedupeDialogueBatchLocked deduplicates one bounded rowid batch of duplicate
+// dialogue copies when dialogue_dedupe_cursor is pending in stats.
+func dedupeDialogueBatchLocked(ctx context.Context, w *writerHandle) (bool, error) {
+	var cursor int64
+	err := w.QueryRowContext(ctx, `SELECT value FROM stats WHERE key = ?`, dialogueDedupeCursorKey).Scan(&cursor)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("reading dialogue deduplication cursor: %w", err)
+	}
+	var maxID int64
+	var count int
+	if err := w.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0), COUNT(*) FROM (
+		SELECT id FROM messages WHERE id > ? ORDER BY id LIMIT ?
+	)`, cursor, dialogueDedupeBatchSize).Scan(&maxID, &count); err != nil {
+		return false, fmt.Errorf("scanning dialogue deduplication batch: %w", err)
+	}
+	tx, err := w.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("starting dialogue deduplication batch: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if count == 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key = ?`, dialogueDedupeCursorKey); err != nil {
+			return false, fmt.Errorf("clearing dialogue deduplication cursor: %w", err)
+		}
+		return true, tx.Commit()
+	}
+	var hadUpdateTrigger bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master
+		WHERE type = 'trigger' AND name = 'messages_au')`).Scan(&hadUpdateTrigger); err != nil {
+		return false, fmt.Errorf("probing message update FTS trigger: %w", err)
+	}
+	var hadCJKUpdateTrigger bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_temp_master
+		WHERE type = 'trigger' AND name = 'messages_cjk_au')`).Scan(&hadCJKUpdateTrigger); err != nil {
+		return false, fmt.Errorf("probing CJK update FTS trigger: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS messages_au"); err != nil {
+		return false, fmt.Errorf("dropping message update FTS trigger: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS temp.messages_cjk_au"); err != nil {
+		return false, fmt.Errorf("dropping CJK update FTS trigger: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE messages SET dialogue_text = NULL, dialogue_is_content = 1
+		WHERE id > ? AND id <= ? AND dialogue_text = content AND thinking_text = ''`, cursor, maxID); err != nil {
+		return false, fmt.Errorf("deduplicating dialogue text batch: %w", err)
+	}
+	if hadUpdateTrigger {
+		if _, err := tx.ExecContext(ctx, messagesAUTriggerDDL); err != nil {
+			return false, fmt.Errorf("restoring message update FTS trigger: %w", err)
+		}
+	}
+	if hadCJKUpdateTrigger {
+		if _, err := tx.ExecContext(ctx, schemaCJKFTSTriggers); err != nil {
+			return false, fmt.Errorf("restoring CJK update FTS trigger: %w", err)
+		}
+	}
+	done := count < dialogueDedupeBatchSize
+	if done {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key = ?`, dialogueDedupeCursorKey); err != nil {
+			return false, fmt.Errorf("clearing dialogue deduplication cursor: %w", err)
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, `UPDATE stats SET value = ? WHERE key = ?`, maxID, dialogueDedupeCursorKey); err != nil {
+			return false, fmt.Errorf("advancing dialogue deduplication cursor: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("committing dialogue deduplication batch: %w", err)
+	}
+	return done, nil
 }

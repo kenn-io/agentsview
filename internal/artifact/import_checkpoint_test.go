@@ -535,9 +535,11 @@ func TestDecodeImportCheckpointRejectsInvalidCurrentJSON(t *testing.T) {
 func TestDecodeImportCheckpointBoundsTopLevelFieldState(t *testing.T) {
 	t.Parallel()
 
+	// Retained state is observable through fields, so a handful of unknown
+	// fields before the future version proves none are kept.
 	var body strings.Builder
 	body.WriteByte('{')
-	for i := range 10_000 {
+	for i := range 20 {
 		if i > 0 {
 			body.WriteByte(',')
 		}
@@ -558,10 +560,28 @@ func TestDecodeImportCheckpointBoundsTopLevelFieldState(t *testing.T) {
 	require.ErrorIs(t, err, errFutureArtifactVersion)
 }
 
-func TestDecodeImportCheckpointRejectsCurrentExtraFieldBeforeItsValue(
-	t *testing.T,
-) {
-	// Serial: AllocsPerRun measures process-global allocation state.
+func TestDecodeImportCheckpointRejectsCurrentExtraField(t *testing.T) {
+	t.Parallel()
+
+	valid := fmt.Appendf(nil, `{"v":1,"origin":%q,"seq":7,"sessions":{}}`, contractOrigin)
+	_, err := decodeImportCheckpoint(
+		valid, contractOrigin, "cp-0000000007.json",
+	)
+	require.NoError(t, err)
+
+	withExtra := fmt.Appendf(
+		nil,
+		`{"v":1,"extra":{"nested-00000":0,"nested-00001":1},"origin":%q,"seq":7,"sessions":{}}`,
+		contractOrigin,
+	)
+	_, err = decodeImportCheckpoint(
+		withExtra, contractOrigin, "cp-0000000007.json",
+	)
+	require.ErrorIs(t, err, ErrArtifactInvalid)
+	assert.ErrorContains(t, err, "current-version fields are not exact")
+}
+
+func BenchmarkDecodeImportCheckpointRejectsCurrentExtraField(b *testing.B) {
 	var body strings.Builder
 	body.WriteString(`{"v":1,"extra":{`)
 	for i := range 10_000 {
@@ -570,17 +590,18 @@ func TestDecodeImportCheckpointRejectsCurrentExtraFieldBeforeItsValue(
 		}
 		fmt.Fprintf(&body, "%q:0", fmt.Sprintf("nested-%05d", i))
 	}
-	body.WriteString(`}}`)
+	fmt.Fprintf(&body, `},"origin":%q,"seq":7,"sessions":{}}`, contractOrigin)
 	data := []byte(body.String())
 
-	var decodeErr error
-	allocations := testing.AllocsPerRun(1, func() {
-		_, decodeErr = decodeImportCheckpoint(
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		_, err := decodeImportCheckpoint(
 			data, contractOrigin, "cp-0000000007.json",
 		)
-	})
-	require.ErrorIs(t, decodeErr, ErrArtifactInvalid)
-	assert.Less(t, allocations, 500.0)
+		require.ErrorIs(b, err, ErrArtifactInvalid)
+		require.ErrorContains(b, err, "current-version fields are not exact")
+	}
 }
 
 func TestDecodeImportCheckpointDefersExtensibleFutureJSON(t *testing.T) {

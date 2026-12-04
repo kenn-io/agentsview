@@ -2538,3 +2538,69 @@ func TestCodexRecordedLabelReadErrorRetries(t *testing.T) {
 	assert.Empty(t, outcome.SourceErrors)
 	assert.Empty(t, outcome.Results)
 }
+
+func TestCodexProviderIncrementalStoredUsageTargets(t *testing.T) {
+	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229f9"
+	reasoningRow := `{"timestamp":"2024-01-01T10:01:00Z","type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"thinking"}]}}`
+	count := testjsonl.CodexTokenCountJSON(tsLateS5, 100_000, 250, 64_000)
+	count2 := testjsonl.CodexTokenCountJSON(tsLateS5, 110_000, 300, 64_000)
+	pending, reasoning := 1, 2
+	for _, tc := range []struct {
+		name               string
+		tail               []string
+		pending, reasoning *int
+		status             IncrementalStatus
+		ordinal            *int
+		messages           int
+	}{
+		{"reasoning newest", []string{count}, &pending, &reasoning, IncrementalApplied, &reasoning, 0},
+		{"new response", []string{testjsonl.CodexMsgJSON("assistant", "new", tsLate), count, count2}, &pending, &reasoning, IncrementalApplied, &pending, 1},
+		{"no target exact", []string{count}, nil, nil, IncrementalApplied, nil, 1},
+		// The first count consumes the pending target; the next needs a full parse.
+		{"second count", []string{count, count2}, &pending, nil, IncrementalNeedsFullParse, nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			rows := []string{
+				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", tsEarly),
+				testjsonl.CodexMsgJSON("user", "question", tsEarlyS1),
+			}
+			startOrdinal := 1
+			if tc.pending != nil {
+				rows = append(rows, testjsonl.CodexMsgJSON("assistant", "answer", tsEarlyS5))
+				startOrdinal++
+			}
+			if tc.reasoning != nil {
+				rows = append(rows, reasoningRow)
+				startOrdinal++
+			}
+			path := writeCodexProviderSessionContent(t, root, uuid, testjsonl.JoinJSONL(rows...))
+			provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			source := requireCodexProviderSource(t, provider, uuid)
+			before, err := provider.Fingerprint(t.Context(), source)
+			require.NoError(t, err)
+			appendCodexProviderContent(t, path, testjsonl.JoinJSONL(tc.tail...))
+			fingerprint, err := provider.Fingerprint(t.Context(), source)
+			require.NoError(t, err)
+			outcome, status, err := provider.ParseIncremental(t.Context(), IncrementalRequest{
+				Source: source, Fingerprint: fingerprint, SessionID: "codex:" + uuid,
+				Offset: before.Size, StartOrdinal: startOrdinal, StoredPendingUsageOrdinal: tc.pending,
+				StoredReasoningOrdinal: tc.reasoning, StoredUsageTargetsExact: true,
+			})
+			require.NoError(t, err)
+			require.Equal(t, tc.status, status)
+			if tc.status != IncrementalApplied {
+				return
+			}
+			assert.Len(t, outcome.Messages, tc.messages)
+			if tc.ordinal != nil {
+				require.Len(t, outcome.MessageTokenUsageUpdates, 1)
+				assert.Equal(t, *tc.ordinal, outcome.MessageTokenUsageUpdates[0].Ordinal)
+			} else {
+				assert.Empty(t, outcome.MessageTokenUsageUpdates)
+				assert.NotEmpty(t, outcome.Messages[0].TokenUsage)
+			}
+		})
+	}
+}

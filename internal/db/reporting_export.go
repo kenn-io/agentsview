@@ -444,6 +444,7 @@ func reportingHoursFromMachineSource(
 	if err != nil {
 		return nil, err
 	}
+	sessionUsage = append(sessionUsage, source.reportedUsage...)
 	standaloneUsage := source.standaloneUsage
 	if machine == "" {
 		standaloneUsage = slices.Clone(standaloneUsage)
@@ -955,9 +956,8 @@ func finalizeReportingUsage(
 		query.RangeStart, query.RangeEnd, query.EffectiveEnd, rows,
 	)
 	survivors := make([]activity.UsageRow, 0, len(rows))
-	for i, keep := range mask {
-		if keep {
-			row := rows[i]
+	for i, row := range rows {
+		if mask[i] {
 			row.SessionID = attribution[i]
 			if row.CostSource == export.CostSourceComputed &&
 				webSearchRequests[i] > row.WebSearchRequests {
@@ -981,7 +981,7 @@ func finalizeReportingUsage(
 			survivors = append(survivors, row)
 		}
 	}
-	return allocateReportingUsageCosts(survivors)
+	return survivors, nil
 }
 
 func compareReportingMoneyPointers(a, b *money.Money) int {

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/mattn/go-sqlite3"
+
+	corerecall "go.kenn.io/agentsview/internal/recall"
 )
 
 const (
@@ -34,6 +36,58 @@ func init() {
 	}
 	sql.Register(sqliteArchiveDriverName, drv)
 	archiveSQLiteDriver = drv
+}
+
+type archiveWriterConnector struct {
+	dsn string
+}
+
+func (c *archiveWriterConnector) Driver() driver.Driver { return archiveSQLiteDriver }
+
+func (c *archiveWriterConnector) Connect(context.Context) (driver.Conn, error) {
+	conn, err := archiveSQLiteDriver.Open(c.dsn)
+	if err != nil {
+		return nil, err
+	}
+	sqlite := conn.(*sqlite3.SQLiteConn)
+	if err := configureArchiveWriterConnection(sqlite); err != nil {
+		_ = sqlite.Close()
+		return nil, err
+	}
+	return sqlite, nil
+}
+
+func configureArchiveWriterConnection(conn *sqlite3.SQLiteConn) error {
+	if _, err := conn.Exec(fmt.Sprintf("PRAGMA journal_size_limit = %d", walJournalSizeLimitBytes), nil); err != nil {
+		return fmt.Errorf("setting journal_size_limit: %w", err)
+	}
+	if !simpleFTSRuntimeConfig.available() {
+		return nil
+	}
+	// A new archive has no schema yet. Initialization installs the triggers
+	// after creating the index; replacements restore them when it exists.
+	rows, err := conn.Query("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('messages_cjk_fts', 'messages', 'image_text_cache', 'sessions', 'messages_cjk_fts_pending_sessions', 'stats')", nil)
+	if err != nil {
+		return fmt.Errorf("checking CJK FTS schema: %w", err)
+	}
+	values := make([]driver.Value, 1)
+	err = rows.Next(values)
+	_ = rows.Close()
+	if err != nil {
+		return fmt.Errorf("checking CJK FTS schema: %w", err)
+	}
+	if values[0].(int64) == 6 {
+		if _, err := conn.Exec(schemaCJKFTSTriggers, nil); err != nil {
+			return fmt.Errorf("installing CJK FTS triggers: %w", err)
+		}
+	}
+	return nil
+}
+
+func openArchiveWriter(path string) *sql.DB {
+	writer := sql.OpenDB(&archiveWriterConnector{dsn: makeDSN(path, false)})
+	writer.SetMaxOpenConns(1)
+	return writer
 }
 
 // Each pool uses the configured archive driver and the DB's shared registry,
@@ -100,6 +154,9 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 		return err
 	}
 	if err := conn.RegisterFunc("agentsview_phrase_match", phraseMatch, true); err != nil {
+		return err
+	}
+	if err := conn.RegisterFunc("agentsview_recall_has_token", corerecall.HasToken, true); err != nil {
 		return err
 	}
 	if err := conn.RegisterFunc("agentsview_top_session_started_order", func(raw string) string {

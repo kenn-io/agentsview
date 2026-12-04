@@ -165,20 +165,8 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 			return result, fmt.Errorf("%w: invalid conversation position", ErrInvalidCursor)
 		}
 	}
-	// The first export pays for the projection instead of every sync write.
-	// Only writable handles (embedders and tests) build it here; the CLI reads
-	// read-only and builds through the writer owner on
-	// ErrConversationInitializationRequired.
-	if !db.readOnly {
-		active, err := db.ConversationExportActive(ctx)
-		if err != nil {
-			return result, err
-		}
-		if !active {
-			if _, err := db.EnsureConversationExportInitialized(ctx); err != nil {
-				return result, err
-			}
-		}
+	if err := db.prepareConversationExport(ctx, mode); err != nil {
+		return result, err
 	}
 	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -306,6 +294,29 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 	return result, nil
 }
 
+// prepareConversationExport builds the index on demand and asks read-only
+// callers to initialize a pending visible projection through the writer owner.
+func (db *DB) prepareConversationExport(ctx context.Context, mode string) error {
+	if db.readOnly {
+		if mode != "visible" {
+			return nil
+		}
+		pending, err := conversationVisiblePending(ctx, db.getReader())
+		if err == nil && pending {
+			err = ErrConversationInitializationRequired
+		}
+		return err
+	}
+	if mode != "visible" {
+		active, err := db.ConversationExportActive(ctx)
+		if err != nil || active {
+			return err
+		}
+	}
+	_, err := db.EnsureConversationExportInitialized(ctx)
+	return err
+}
+
 func conversationArchiveIdentity(ctx context.Context, tx *sql.Tx) (string, string, error) {
 	for _, table := range []string{"conversation_messages", "conversation_session_changes"} {
 		var present bool
@@ -350,6 +361,11 @@ func (db *DB) GetConversationMessage(ctx context.Context, opts ConversationMessa
 	}
 	if opts.Offset < 0 || opts.MaxBytes < utf8.UTFMax {
 		return result, errors.New("offset must be nonnegative and max bytes must be at least 4")
+	}
+	if mode == "visible" {
+		if err := db.prepareConversationExport(ctx, mode); err != nil {
+			return result, err
+		}
 	}
 	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -485,6 +501,7 @@ type conversationRow struct {
 	ConversationChange
 	sourceID         string
 	body             *string
+	hasStoredBody    bool
 	visibleDigest    string
 	visibleTextBytes int64
 	visibleGap       string
@@ -493,7 +510,7 @@ type conversationRow struct {
 // conversationRowsFromTx returns the live projection rows at or after
 // fromOrdinal.
 func conversationRowsFromTx(tx transactionQueries, sessionID string, fromOrdinal int) ([]conversationRow, error) {
-	rows, err := tx.Query(`SELECT `+conversationChangeColumns+`, source_id,visible_digest,visible_text_bytes,visible_gap FROM conversation_messages WHERE session_id = ? AND removed = 0 AND ordinal >= ? ORDER BY ordinal`, sessionID, fromOrdinal)
+	rows, err := tx.Query(`SELECT `+conversationChangeColumns+`, source_id,visible_digest,visible_text_bytes,visible_gap,body IS NOT NULL FROM conversation_messages WHERE session_id = ? AND removed = 0 AND ordinal >= ? ORDER BY ordinal`, sessionID, fromOrdinal)
 	if err != nil {
 		return nil, err
 	}
@@ -501,7 +518,7 @@ func conversationRowsFromTx(tx transactionQueries, sessionID string, fromOrdinal
 	var result []conversationRow
 	for rows.Next() {
 		var row conversationRow
-		if err := rows.Scan(&row.SessionID, &row.MessageID, &row.Revision, &row.Ordinal, &row.Role, &row.Timestamp, &row.Deleted, &row.Gap, &row.Digest, &row.TextBytes, &row.sourceID, &row.visibleDigest, &row.visibleTextBytes, &row.visibleGap); err != nil {
+		if err := rows.Scan(&row.SessionID, &row.MessageID, &row.Revision, &row.Ordinal, &row.Role, &row.Timestamp, &row.Deleted, &row.Gap, &row.Digest, &row.TextBytes, &row.sourceID, &row.visibleDigest, &row.visibleTextBytes, &row.visibleGap, &row.hasStoredBody); err != nil {
 			return nil, err
 		}
 		result = append(result, row)
@@ -548,6 +565,11 @@ func reconcileConversationMessagesTx(tx transactionQueries, sessionID string, ms
 // of only the rows at or after fromOrdinal; rows below it are kept as
 // stored. The whole-session reconciler is the same call with no lower bound.
 func reconcileConversationRangeTx(tx transactionQueries, sessionID string, msgs []Message, replace, usageOnly bool, fromOrdinal int) error {
+	if replace {
+		if err := fillPendingConversationUsageKeysTx(tx, sessionID, fromOrdinal); err != nil {
+			return err
+		}
+	}
 	if replace && usageOnly {
 		// Usage storage omits messages and text, so its projection cannot prove
 		// deletion or changed identity. Preserve existing IDs as policy gaps;
@@ -716,7 +738,34 @@ func projectConversationMessagesTx(tx transactionQueries, sessionID string, msgs
 			}
 		}
 	}
-	return putConversationRowsTx(tx, incoming, fresh)
+	toWrite := incoming
+	if replace && len(old) > 0 && len(incoming) > 0 {
+		var sessionDeleted bool
+		if err := tx.QueryRow(`SELECT COALESCE((SELECT deleted_at IS NOT NULL FROM sessions WHERE id = ?), 0)`, sessionID).Scan(&sessionDeleted); err != nil {
+			return err
+		}
+		toWrite = make([]conversationRow, 0, len(incoming))
+		for _, row := range incoming {
+			previous, exists := oldByOrdinal[row.Ordinal]
+			if exists && previous.MessageID == row.MessageID &&
+				!previous.hasStoredBody &&
+				previous.Deleted == sessionDeleted &&
+				conversationRowsPersistedEqual(previous, row) {
+				continue
+			}
+			toWrite = append(toWrite, row)
+		}
+	}
+	return putConversationRowsTx(tx, toWrite, fresh)
+}
+
+func conversationRowsPersistedEqual(a, b conversationRow) bool {
+	return conversationRowsEqual(a, b) &&
+		a.TextBytes == b.TextBytes &&
+		a.Gap == b.Gap &&
+		a.visibleDigest == b.visibleDigest &&
+		a.visibleTextBytes == b.visibleTextBytes &&
+		a.visibleGap == b.visibleGap
 }
 
 // keepConversationIdentity retains identity gaps while refreshing policy gaps.

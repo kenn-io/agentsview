@@ -310,8 +310,9 @@ func TestReadActivityHintsCapsDecodingAndKeepsNewestRecords(t *testing.T) {
 	t.Parallel()
 	now := time.Unix(1_800_000_000, 0).UTC()
 	path := filepath.Join(t.TempDir(), "history.jsonl")
+	const maxIDs = 4
 	var records strings.Builder
-	for i := range activityHintMaxIDsPerPoll + 1 {
+	for i := range maxIDs + 1 {
 		records.WriteString(hintRecord(fmt.Sprintf("id-%05d", i), now))
 	}
 	require.NoError(t, os.WriteFile(path, []byte(records.String()), 0o644))
@@ -321,15 +322,15 @@ func TestReadActivityHintsCapsDecodingAndKeepsNewestRecords(t *testing.T) {
 	got, err := readActivityHints(
 		t.Context(), parser.ActivityHintSource{Path: path},
 		decoder, cursor, now,
-		activityHintMaxReadBytes, activityHintMaxIDsPerPoll,
+		activityHintMaxReadBytes, maxIDs,
 	)
 
 	require.NoError(t, err)
 	assert.True(t, got.Overflow)
-	assert.Equal(t, activityHintMaxIDsPerPoll, got.RecordsDecoded)
-	assert.Equal(t, activityHintMaxIDsPerPoll, decoder.decoded)
-	assert.Len(t, got.Hints, activityHintMaxIDsPerPoll)
-	assert.Equal(t, "id-08192", got.Hints[0].RawSessionID)
+	assert.Equal(t, maxIDs, got.RecordsDecoded)
+	assert.Equal(t, maxIDs, decoder.decoded)
+	assert.Len(t, got.Hints, maxIDs)
+	assert.Equal(t, "id-00004", got.Hints[0].RawSessionID)
 	assert.Equal(t, int64(records.Len()), cursor.offset)
 }
 

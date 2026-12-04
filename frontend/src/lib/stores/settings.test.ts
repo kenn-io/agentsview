@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { DaemonService, HealthService, SettingsService } from "../api/generated/index";
-import { ApiError, setServerUrl } from "../api/runtime.js";
+import { ApiError, getServerUrl, SERVER_URL_KEY, setServerUrl } from "../api/runtime.js";
 
 let settings: typeof import("./settings.svelte.js").settings;
 let ui: typeof import("./ui.svelte.js").ui;
@@ -625,6 +625,36 @@ describe("SettingsStore.restartDaemon", () => {
     Object.defineProperty(window, "location", { value: originalLocation, writable: true });
   });
 
+  it("only restarts the server where Friction was enabled", async () => {
+    setServerUrl("https://first.example");
+    settings.frictionEnableServer = getServerUrl();
+    settings.restartFailed = true;
+    settings.restartCanRetry = true;
+    settings.restartError = "failed";
+    localStorage.setItem(SERVER_URL_KEY, "https://second.example");
+    ping.mockResolvedValue({ healthy: true, ok: true, pid: 100, instance_id: "old" });
+    restartDaemon.mockRejectedValue(new ApiError(500, "restart failed"));
+    await settings.restartDaemon();
+    expect(restartDaemon).not.toHaveBeenCalled();
+    expect(settings.frictionEnableServer).toBeNull();
+    expect(settings.restartFailed).toBe(false);
+    expect(settings.restartCanRetry).toBe(false);
+    expect(settings.restartError).toBeNull();
+
+    settings.frictionEnableServer = getServerUrl();
+    settings.restartFailed = true;
+    settings.restartError = "second server failed";
+    await settings.restartDaemon("https://first.example");
+    expect(restartDaemon).not.toHaveBeenCalled();
+    expect(settings.frictionEnableServer).toBe("https://second.example");
+    expect(settings.restartFailed).toBe(true);
+    expect(settings.restartError).toBe("second server failed");
+
+    settings.frictionEnableServer = getServerUrl();
+    await settings.restartDaemon();
+    expect(restartDaemon).toHaveBeenCalledOnce();
+  });
+
   it.each([false, true])(
     "sends restart to its original server with queued save %s",
     async (queued) => {
@@ -704,28 +734,45 @@ describe("SettingsStore.restartDaemon", () => {
     });
   });
 
-  it("clears restart recovery when settings are loaded for another server", async () => {
-    setServerUrl("https://first.example");
-    settingsService.getApiV1Settings.mockResolvedValue({
-      agent_dirs: {},
-      chart_palette: "agentsview",
-      terminal: { mode: "auto" },
-      restart_required: true,
-      restart_supported: true,
-    });
-    await settings.load();
-    ping.mockResolvedValue({ healthy: true, ok: true, pid: 100, instance_id: "old" });
-    restartDaemon.mockResolvedValue({ restarting: true });
-    const restart = settings.restartDaemon();
-    await vi.advanceTimersByTimeAsync(30_000);
-    await restart;
-    expect(settings.restartFailed).toBe(true);
-    setServerUrl("https://second.example");
-    await settings.load();
-    expect(settings.restartFailed).toBe(false);
-    expect(settings.restartSupported).toBe(true);
-    expect(settings.restartRequired).toBe(true);
-  });
+  it.each([false, true])(
+    "keeps restart recovery for the selected server: %s",
+    async (newServerOwnsRecovery) => {
+      setServerUrl("https://first.example");
+      settingsService.getApiV1Settings.mockResolvedValue({
+        agent_dirs: {},
+        chart_palette: "agentsview",
+        terminal: { mode: "auto" },
+        restart_required: true,
+        restart_supported: true,
+      });
+      await settings.load();
+      if (newServerOwnsRecovery) {
+        localStorage.setItem(SERVER_URL_KEY, "https://second.example");
+        settings.frictionEnableServer = getServerUrl();
+      }
+      ping.mockResolvedValue({ healthy: true, ok: true, pid: 100, instance_id: "old" });
+      if (newServerOwnsRecovery) {
+        restartDaemon.mockRejectedValue(new ApiError(500, "restart failed"));
+        await settings.restartDaemon();
+        expect(settings.restartError).toBe("restart failed");
+      } else {
+        restartDaemon.mockResolvedValue({ restarting: true });
+        const restart = settings.restartDaemon();
+        await vi.advanceTimersByTimeAsync(30_000);
+        await restart;
+        setServerUrl("https://second.example");
+      }
+      expect(settings.restartFailed).toBe(true);
+      await settings.load();
+      expect(settings.frictionEnableServer).toBe(
+        newServerOwnsRecovery ? "https://second.example" : null,
+      );
+      expect(settings.restartFailed).toBe(newServerOwnsRecovery);
+      expect(settings.restartError).toBe(newServerOwnsRecovery ? "restart failed" : null);
+      expect(settings.restartSupported).toBe(true);
+      expect(settings.restartRequired).toBe(true);
+    },
+  );
 
   it("queues restart behind saves and reconnects after a lost response", async () => {
     let finishSave!: () => void;

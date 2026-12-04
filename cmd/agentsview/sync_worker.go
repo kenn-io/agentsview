@@ -461,7 +461,10 @@ func openWorkerWriteDB(ctx context.Context, cfg config.Config, deferSearchRepair
 		if deferSearchRepair {
 			open = db.OpenDaemonWithProgress
 		}
-		return openDBWithOpener(ctx, cfg, open, progress, db.WithDeferredToolIndex())
+		return openDBWithOpener(ctx, cfg, open, progress,
+			db.WithDeferredToolIndex(),
+			db.WithEagerRepositoryProjectRepair(),
+		)
 	})
 }
 
@@ -478,7 +481,7 @@ func workerEngineConfig(cfg config.Config) sync.EngineConfig {
 		DisabledAgents:          cfg.DisabledAgents,
 		IncludeCwdPrefixes:      cfg.SyncIncludeCwdPrefixes,
 		ScanProtectedPaths:      cfg.ScanProtectedPaths,
-		Machine:                 cfg.InstallationID,
+		Machine:                 cfg.LocalSessionMachine(),
 		BlockedResultCategories: cfg.ResultContentBlockedCategories,
 		ToolResultImages:        cfg.ToolResultImages,
 		AssetsDir:               filepath.Join(cfg.DataDir, "assets"),

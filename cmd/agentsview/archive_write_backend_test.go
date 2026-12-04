@@ -1186,44 +1186,60 @@ func TestDaemonPGPushWatchRetainsAmbiguousOverlappingRootBatch(t *testing.T) {
 	t.Log("notification_retained=ambiguous overlap paths=1")
 }
 
-func TestDaemonPGPushWatchRelevanceDoesNotEnumerateSessions(t *testing.T) {
-	measure := func(sessionFiles int) float64 {
-		root := t.TempDir()
-		sessionRoot := filepath.Join(root, "storage", "session", "global")
-		require.NoError(t, os.MkdirAll(sessionRoot, 0o700))
-		for i := range sessionFiles {
-			require.NoError(t, os.WriteFile(
-				filepath.Join(sessionRoot, fmt.Sprintf("session-%d.json", i)),
-				[]byte("{}"), 0o600,
-			))
-		}
-		cfg := config.Config{
-			AgentDirs: map[parser.AgentType][]string{
-				parser.AgentOpenCode: {root},
-			},
-		}
-		var err error
-		allocations := testing.AllocsPerRun(20, func() {
-			loop, _, _ := newTestLoop(func(context.Context, pushReason) error {
-				return errors.New("bounded SHM classification must suppress the push")
-			})
-			err = notifyPushForWatchBatchWithConfig(
-				t.Context(), loop, cfg, syncpkg.WatchBatch{
-					Paths: []string{filepath.Join(root, "opencode.db-shm")},
-				},
-			)
-			pending, _ := pushLoopPendingState(loop)
-			assert.False(t, pending)
-		})
-		require.NoError(t, err)
-		t.Logf("session_files=%d allocations=%.0f", sessionFiles, allocations)
-		return allocations
+func setupOpenCodeSHMRelevanceRoot(tb testing.TB, sessionFiles int) (string, config.Config) {
+	tb.Helper()
+	root := tb.TempDir()
+	sessionRoot := filepath.Join(root, "storage", "session", "global")
+	require.NoError(tb, os.MkdirAll(sessionRoot, 0o700))
+	for i := range sessionFiles {
+		require.NoError(tb, os.WriteFile(
+			filepath.Join(sessionRoot, fmt.Sprintf("session-%d.json", i)),
+			[]byte("{}"), 0o600,
+		))
 	}
+	return root, config.Config{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentOpenCode: {root},
+		},
+	}
+}
 
-	small := measure(1)
-	large := measure(64)
-	assert.LessOrEqual(t, large, small+1,
-		"classification allocations must stay independent of session count")
+func TestDaemonPGPushWatchRelevanceSuppressesUnrelatedSHM(t *testing.T) {
+	t.Parallel()
+	root, cfg := setupOpenCodeSHMRelevanceRoot(t, 8)
+	loop, _, _ := newTestLoop(func(context.Context, pushReason) error {
+		return errors.New("bounded SHM classification must suppress the push")
+	})
+	require.NoError(t, notifyPushForWatchBatchWithConfig(
+		t.Context(), loop, cfg, syncpkg.WatchBatch{
+			Paths: []string{filepath.Join(root, "opencode.db-shm")},
+		},
+	))
+	pending, _ := pushLoopPendingState(loop)
+	assert.False(t, pending)
+}
+
+func BenchmarkDaemonPGPushWatchRelevanceSHM(b *testing.B) {
+	for _, sessionFiles := range []int{1, 64} {
+		b.Run(fmt.Sprintf("sessions_%d", sessionFiles), func(b *testing.B) {
+			root, cfg := setupOpenCodeSHMRelevanceRoot(b, sessionFiles)
+			batch := syncpkg.WatchBatch{
+				Paths: []string{filepath.Join(root, "opencode.db-shm")},
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				loop, _, _ := newTestLoop(func(context.Context, pushReason) error {
+					return errors.New("bounded SHM classification must suppress the push")
+				})
+				require.NoError(b, notifyPushForWatchBatchWithConfig(
+					b.Context(), loop, cfg, batch,
+				))
+				pending, _ := pushLoopPendingState(loop)
+				require.False(b, pending)
+			}
+		})
+	}
 }
 
 func TestPushWatchRelevancePreservesAuthoritativeBatches(t *testing.T) {

@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pathutil"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -177,11 +178,19 @@ func (s *Server) humaUpdateSettings(
 		return nil, apiError(http.StatusNotImplemented,
 			"settings cannot be modified in read-only mode")
 	}
+	if in.Body.FrictionEnabled != nil {
+		if !s.restartSupported() || !review.Supported(s.db, false) {
+			return nil, apiError(http.StatusNotImplemented, "friction cannot be enabled on this server")
+		}
+	}
 	if in.Body.Terminal != nil {
 		return nil, apiError(http.StatusBadRequest,
 			"terminal config must be updated via POST /api/v1/config/terminal")
 	}
 	patch := make(map[string]any)
+	if in.Body.FrictionEnabled != nil {
+		patch["friction_enabled"] = *in.Body.FrictionEnabled
+	}
 	if in.Body.ChartPalette != nil {
 		palette, err := config.ParseChartPalette(*in.Body.ChartPalette)
 		if err != nil {
@@ -405,6 +414,9 @@ func (s *Server) ingestionRollbackLocked(patch map[string]any) map[string]any {
 	if len(rollback) == 0 {
 		return nil
 	}
+	if _, ok := patch["friction_enabled"]; ok {
+		rollback["friction_enabled"] = s.cfg.Friction.Enabled
+	}
 	return rollback
 }
 
@@ -432,7 +444,7 @@ func (s *Server) localWorktreeMappingHumaDB() (*db.DB, string, error) {
 	if !ok || localDB == nil || localDB.ReadOnly() {
 		return nil, "", apiError(http.StatusNotImplemented, "not available in remote mode")
 	}
-	machine := strings.TrimSpace(s.cfg.InstallationID)
+	machine := strings.TrimSpace(s.cfg.LocalSessionMachine())
 	if s.engine != nil {
 		if engineMachine := strings.TrimSpace(s.engine.Machine()); engineMachine != "" {
 			machine = engineMachine

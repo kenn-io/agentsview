@@ -1577,14 +1577,14 @@ func TestOpenCodeFamilyProviderFallsBackToProjectMetadata(t *testing.T) {
 }
 
 func writeOpenCodeProviderStorageSession(
-	t *testing.T,
+	tb testing.TB,
 	root, sessionSubdir, sessionID, project, title string,
 ) string {
-	t.Helper()
+	tb.Helper()
 	sessionPath := filepath.Join(
 		root, "storage", sessionSubdir, "global", sessionID+".json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	writeOpenCodeStorageFile(tb, sessionPath, map[string]any{
 		"id":        sessionID,
 		"directory": filepath.Join("/home/user/code", project),
 		"title":     title,
@@ -1593,7 +1593,7 @@ func writeOpenCodeProviderStorageSession(
 			"updated": int64(1700000060000),
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	writeOpenCodeStorageFile(tb, filepath.Join(
 		root, "storage", "message", sessionID, "msg_1.json",
 	), map[string]any{
 		"id":        "msg_1",
@@ -1603,7 +1603,7 @@ func writeOpenCodeProviderStorageSession(
 			"created": int64(1700000000000),
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	writeOpenCodeStorageFile(tb, filepath.Join(
 		root, "storage", "part", "msg_1", "prt_1.json",
 	), map[string]any{
 		"id":        "prt_1",

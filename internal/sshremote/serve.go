@@ -119,6 +119,16 @@ func serveOp(ctx context.Context, op Op, cfg config.Config, req serveRequest, ou
 			return err
 		}
 		return plan.Write(ctx, out)
+	case OpOriginMetadata:
+		var metaReq remotesync.OriginMetadataRequest
+		if req.OriginMetadata != nil {
+			metaReq = *req.OriginMetadata
+		}
+		metaResp, err := remotesync.ServeOriginMetadata(ctx, cfg, nil, metaReq)
+		if err != nil {
+			return err
+		}
+		return json.MarshalWrite(out, metaResp)
 	default:
 		return fmt.Errorf("unknown remote-sync operation %q", op)
 	}

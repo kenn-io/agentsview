@@ -1363,13 +1363,13 @@ func TestHTTPUnchangedMirrorBackfillsAntigravityTitles(t *testing.T) {
 					require.NoError(t, err)
 					var record antigravityTitleVerification
 					require.NoError(t, json.Unmarshal(raw, &record))
-					assert.Equal(t, 1, record.Version)
+					assert.Equal(t, 2, record.Version)
 					idle, err := hs.Run(t.Context())
 					require.NoError(t, err)
 					assert.Equal(t, SyncStats{}, idle)
 				}
 
-				newer := []byte(`{"version":2,"states":{}}`)
+				newer := []byte(`{"version":3,"states":{}}`)
 				require.NoError(t, os.WriteFile(sidecar, newer, 0o600))
 				_, err = hs.Run(t.Context())
 				require.NoError(t, err)
@@ -2475,6 +2475,7 @@ func TestHTTPDeltaProgressSeparatesTransferPendingAndImportScope(t *testing.T) {
 	assert.Contains(t, joined, "Synced 1 sessions from devbox")
 	assert.NotContains(t, joined, changed)
 	assert.NotContains(t, logs.String(), changed)
+	assert.Contains(t, logs.String(), "full parse claude remote source: source refresh")
 	for _, field := range []string{
 		"phase=targets", "phase=manifest",
 		"download_duration=", "extract_duration=", "wire_bytes=",
@@ -3163,6 +3164,9 @@ func TestHTTPSyncDisarmedFullReplayKeepsALargeFileScopedSnapshot(t *testing.T) {
 	require.NoError(t, database.ReplaceRemoteSkippedFiles(t.Context(), hs.Host, skipped))
 	// The manifest never lists file-scoped exports, so each of these looks
 	// deleted. There are more than the journal holds as entries.
+	previousMaxEntries := mirrorJournalMaxEntries
+	mirrorJournalMaxEntries = 4
+	t.Cleanup(func() { mirrorJournalMaxEntries = previousMaxEntries })
 	mirroredStateDB, err := safeRemappedRemotePath(mirrorRoot, stateDB)
 	require.NoError(t, err)
 	exports := filepath.Join(filepath.Dir(mirroredStateDB), "exports")

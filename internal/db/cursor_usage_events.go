@@ -15,6 +15,8 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 )
 
+const CursorAttributionPendingPrefix = "cursor_attribution_pending_v1:"
+
 // CursorUsageEvent stores authoritative account billing data. Agent defaults
 // to cursor for Cursor admin API imports; xAI CSV imports identify each product.
 // Events are deduped by a stable fingerprint; account attribution can update existing rows.
@@ -49,7 +51,7 @@ CREATE TABLE IF NOT EXISTS cursor_account_polls (
 const cursorAccountEventIndexSQL = `CREATE INDEX IF NOT EXISTS idx_cursor_usage_events_account_time
 ON cursor_usage_events(agent, account_user_id, occurred_at, account_polled_at)`
 
-func (db *DB) ensureCursorUsageEventsSchemaLocked(ctx context.Context, w *writerHandle) error {
+func (db *DB) ensureCursorUsageEventsSchemaLocked(ctx context.Context, w *writerHandle, deferIndexes bool) error {
 	if _, err := w.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS cursor_usage_events (
 			id INTEGER PRIMARY KEY,
@@ -81,8 +83,10 @@ func (db *DB) ensureCursorUsageEventsSchemaLocked(ctx context.Context, w *writer
 	`); err != nil {
 		return fmt.Errorf("creating cursor_usage_events: %w", err)
 	}
-	if _, err := w.Exec(ctx, cursorAccountEventIndexSQL); err != nil {
-		return fmt.Errorf("indexing Cursor account usage: %w", err)
+	if !deferIndexes {
+		if _, err := w.Exec(ctx, cursorAccountEventIndexSQL); err != nil {
+			return fmt.Errorf("indexing Cursor account usage: %w", err)
+		}
 	}
 	return nil
 }

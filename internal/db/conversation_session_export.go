@@ -112,18 +112,8 @@ func (db *DB) ExportConversationSession(ctx context.Context, opts ConversationSe
 	if opts.MaxBytes < utf8.UTFMax {
 		return errors.New("max bytes must be at least 4")
 	}
-	// As with the changes listing, only a writable handle builds a cold
-	// archive's projection here; the CLI builds it through the writer owner.
-	if !db.readOnly {
-		active, err := db.ConversationExportActive(ctx)
-		if err != nil {
-			return err
-		}
-		if !active {
-			if _, err := db.EnsureConversationExportInitialized(ctx); err != nil {
-				return err
-			}
-		}
+	if err := db.prepareConversationExport(ctx, mode); err != nil {
+		return err
 	}
 	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {

@@ -113,6 +113,13 @@ identity, so a consumer that receives exports from both can tell they describe
 the same machine and count its activity once. A remote running an older
 AgentsView reports no identity, and its sessions keep `host` in exports too.
 
+When the remote has a local AgentsView archive, HTTP and SSH remote sync also
+fetch originating-machine session project identity snapshots (Git remote,
+worktree relationship, and repository project label) incrementally by revision
+and apply them to imported sessions without probing the collector's local
+filesystem. Remotes without an archive or running an older AgentsView continue
+syncing transcripts with unresolved project identity as before.
+
 The daemon on the remote machine must bind to a non-loopback interface by
 setting `host = "0.0.0.0"` with `require_auth = true` in its `config.toml`, or
 every sync fails with a connection-refused error. See
@@ -141,6 +148,10 @@ specific fix:
   loopback, or uses a different port than the URL.
 - DNS and timeout messages point back to the configured `url`.
 
+An HTTP remote that sends nothing for three minutes times out; transfers that
+keep making progress can take longer.
+Each HTTPS sync request opens a fresh connection, including a new TLS handshake.
+
 A bare `agentsview source sync` treats offline, unreachable, and timed-out
 configured HTTP hosts as absent fleet members. It prints a skipped-host progress
 line, continues with local and reachable remote sources, and exits with success
@@ -156,6 +167,13 @@ set `interval` on its `[[remote_hosts]]` entry; omit `interval` or set it to
 `0s` for manual sync only. See
 [`agentsview source sync`](/docs/commands/#agentsview-sync) for single-host
 selection and failure behavior.
+
+When a remote host stops syncing, the web UI status bar highlights that host in
+red (and adds **Sync failed** on narrow screens). Click, tap, or press Enter on
+the status indicator to view the cause (such as a rejected token, an outdated
+remote, or an unreachable host) and when that host last synced successfully.
+`GET /api/v1/sync/status` exposes the same per-host status for scripts and
+monitoring.
 
 ## SSH remote sync
 

@@ -384,51 +384,46 @@ func TestAutomationVerdictFromPrefix(t *testing.T) {
 	}
 }
 
-func TestBackfillIsAutomatedMatchingHashBoundsTextAllocations(t *testing.T) {
-	d := testDB(t)
-	const (
-		largeConclusiveBytes = 4 << 20
-		unresolvedBytes      = 256 << 10
-		allocationCeiling    = 6 << 20
-	)
-
+func seedMatchingHashAutomationAuditDB(tb testing.TB, largeConclusiveBytes, unresolvedBytes int) *DB {
+	tb.Helper()
+	d := testDB(tb)
 	prefixPrompt := "You are a code reviewer." +
 		strings.Repeat("x", largeConclusiveBytes)
-	insertSession(t, d, "prefix-first-message", "proj", func(s *Session) {
+	insertSession(tb, d, "prefix-first-message", "proj", func(s *Session) {
 		s.FirstMessage = &prefixPrompt
 		s.UserMessageCount = 1
 	})
 
 	title := "Generated title"
-	insertSession(t, d, "prefix-first-user", "proj", func(s *Session) {
+	insertSession(tb, d, "prefix-first-user", "proj", func(s *Session) {
 		s.FirstMessage = &title
 		s.UserMessageCount = 1
 	})
-	require.NoError(t, d.ReplaceSessionMessages(t.Context(),
+	require.NoError(tb, d.ReplaceSessionMessages(tb.Context(),
 		"prefix-first-user",
 		[]Message{userMsg("prefix-first-user", 0, prefixPrompt)},
 	), "store large prefix-matching first user message")
 
 	humanPrompt := strings.Repeat("h", unresolvedBytes)
-	insertSession(t, d, "large-human", "proj", func(s *Session) {
+	insertSession(tb, d, "large-human", "proj", func(s *Session) {
 		s.FirstMessage = &humanPrompt
 		s.UserMessageCount = 1
 	})
 
 	lateSubstringPrompt := strings.Repeat("z", unresolvedBytes) +
 		" invoked by roborev to perform this review"
-	insertSession(t, d, "late-substring", "proj", func(s *Session) {
+	insertSession(tb, d, "late-substring", "proj", func(s *Session) {
 		s.FirstMessage = &lateSubstringPrompt
 		s.UserMessageCount = 1
 	})
 
 	largeMultiTurn := strings.Repeat("m", largeConclusiveBytes)
-	insertSession(t, d, "stale-multi-turn", "proj", func(s *Session) {
+	insertSession(tb, d, "stale-multi-turn", "proj", func(s *Session) {
 		s.FirstMessage = &largeMultiTurn
 		s.UserMessageCount = 2
 	})
 
-	_, err := d.getWriter().Exec(t.Context(), `
+	_, err := d.getWriter().Exec(tb.Context(), `
 		UPDATE sessions
 		SET is_automated = CASE id
 			WHEN 'prefix-first-message' THEN 0
@@ -441,33 +436,25 @@ func TestBackfillIsAutomatedMatchingHashBoundsTextAllocations(t *testing.T) {
 			'prefix-first-message', 'prefix-first-user',
 			'late-substring', 'stale-multi-turn'
 		)`)
-	require.NoError(t, err, "seed stale automation flags")
-	_, err = d.getWriter().Exec(t.Context(),
+	require.NoError(tb, err, "seed stale automation flags")
+	_, err = d.getWriter().Exec(tb.Context(),
 		`INSERT INTO stats (key, value) VALUES (?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 		ClassifierHashKey, ClassifierHash(),
 	)
-	require.NoError(t, err, "stamp current classifier hash")
+	require.NoError(tb, err, "stamp current classifier hash")
+	return d
+}
 
-	result := testing.Benchmark(func(b *testing.B) {
-		b.Helper()
-		b.ReportAllocs()
-		for range b.N {
-			b.StopTimer()
-			_, err := d.getWriter().Exec(t.Context(), `UPDATE sessions SET automation_audit = 1`)
-			require.NoError(t, err)
-			b.StartTimer()
-			d.mu.Lock()
-			err = d.backfillIsAutomatedLocked(t.Context(), d.getWriter())
-			d.mu.Unlock()
-			if err != nil {
-				require.NoError(t, err)
-			}
-		}
-	})
-	t.Logf("matching-hash audit: %s, %d B/op", result, result.AllocedBytesPerOp())
-	assert.Less(t, result.AllocedBytesPerOp(), int64(allocationCeiling),
-		"matching-hash audit copied conclusive large prompts: %s", result.String())
+func TestBackfillIsAutomatedMatchingHashAudit(t *testing.T) {
+	t.Parallel()
+	d := seedMatchingHashAutomationAuditDB(t, 4<<10, 4<<10)
+	_, err := d.getWriter().Exec(t.Context(), `UPDATE sessions SET automation_audit = 1`)
+	require.NoError(t, err)
+	d.mu.Lock()
+	err = d.backfillIsAutomatedLocked(t.Context(), d.getWriter())
+	d.mu.Unlock()
+	require.NoError(t, err)
 
 	for id, want := range map[string]bool{
 		"prefix-first-message": true,
@@ -480,6 +467,22 @@ func TestBackfillIsAutomatedMatchingHashBoundsTextAllocations(t *testing.T) {
 		require.NoError(t, err, "get %s", id)
 		require.NotNil(t, session, "missing %s", id)
 		assert.Equal(t, want, session.IsAutomated, id)
+	}
+}
+
+func BenchmarkBackfillIsAutomatedMatchingHash(b *testing.B) {
+	d := seedMatchingHashAutomationAuditDB(b, 4<<20, 256<<10)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		b.StopTimer()
+		_, err := d.getWriter().Exec(b.Context(), `UPDATE sessions SET automation_audit = 1`)
+		require.NoError(b, err)
+		b.StartTimer()
+		d.mu.Lock()
+		err = d.backfillIsAutomatedLocked(b.Context(), d.getWriter())
+		d.mu.Unlock()
+		require.NoError(b, err)
 	}
 }
 

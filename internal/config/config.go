@@ -465,7 +465,7 @@ func rejectUnknownVectorKeys(meta toml.MetaData) error {
 
 // VectorEmbedConfig configures when the daemon runs embedding work.
 type VectorEmbedConfig struct {
-	// RunAfterSync enables debounced embedding of sync deltas.
+	// RunAfterSync enables scheduled embedding builds after session syncs.
 	// Defaults to true when unset; read it via RunAfterSyncEnabled.
 	RunAfterSync *bool `toml:"run_after_sync" json:"run_after_sync,omitempty"`
 	// Recall explicitly permits automatic Recall embedding. It defaults to
@@ -1945,7 +1945,7 @@ func (c *Config) migrateJSONToTOML() error {
 		if err := toml.NewEncoder(&buf).Encode(m); err != nil {
 			return fmt.Errorf("encoding config.toml: %w", err)
 		}
-		if err := os.WriteFile(tomlPath, buf.Bytes(), 0o600); err != nil {
+		if err := writeConfigFileAtomically(tomlPath, buf.Bytes()); err != nil {
 			return fmt.Errorf("writing config.toml: %w", err)
 		}
 		if err := atomicfile.Replace(jsonPath, jsonPath+".bak"); err != nil {
@@ -2780,10 +2780,18 @@ func (c *Config) writeConfigMap(m map[string]any) error {
 	if err := toml.NewEncoder(&buf).Encode(m); err != nil {
 		return fmt.Errorf("marshaling config: %w", err)
 	}
-	if err := os.WriteFile(c.configPath(), buf.Bytes(), 0o600); err != nil {
+	if err := writeConfigFileAtomically(c.configPath(), buf.Bytes()); err != nil {
 		return fmt.Errorf("writing config: %w", err)
 	}
 	return nil
+}
+
+// writeConfigFileAtomically replaces the config so a failed write leaves the
+// old file intact. It writes through a symlinked config and keeps the
+// existing file's mode. Callers hold the config lock.
+func writeConfigFileAtomically(path string, data []byte) error {
+	return atomicfile.WriteFile(path, data,
+		atomicfile.WithFollowLink(), atomicfile.WithPreserveMode())
 }
 
 func (c *Config) withConfigLock(fn func() error) error {
@@ -3210,7 +3218,7 @@ func (c *Config) resolveSessionSources() error {
 			recordMetadata(def.Type, value, metadataDir)
 			seen[key] = rootState{
 				dir:     value,
-				machine: c.InstallationID,
+				machine: c.LocalSessionMachine(),
 			}
 			dirs = append(dirs, value)
 		}
@@ -3253,7 +3261,7 @@ func (c *Config) resolveSessionSources() error {
 					continue
 				}
 				recordMetadata(def.Type, dir, metadataDir)
-				seen[key] = rootState{dir: dir, machine: c.InstallationID}
+				seen[key] = rootState{dir: dir, machine: c.LocalSessionMachine()}
 				c.AgentDirs[def.Type] = append(c.AgentDirs[def.Type], dir)
 			}
 			c.agentDirSource[def.Type] = dirFile
@@ -3301,7 +3309,7 @@ func (c *Config) resolveSessionSources() error {
 				fmt.Sprintf("entry %d (%s): %v", entry, agent, err))
 			continue
 		}
-		machine := c.InstallationID
+		machine := c.LocalSessionMachine()
 		if input.Machine != nil {
 			machine = strings.TrimSpace(*input.Machine)
 			if machine == "" {
@@ -4202,6 +4210,8 @@ func (c *Config) SaveTerminalConfig(tc TerminalConfig) error {
 // the keys present in patch are written; other config keys are preserved.
 func (c *Config) SaveSettings(patch map[string]any) error {
 	patch = maps.Clone(patch)
+	frictionEnabled, hasFriction := patch["friction_enabled"]
+	delete(patch, "friction_enabled")
 	if value, ok := patch["tool_result_images"]; ok {
 		policy, ok := value.(ToolResultImages)
 		if !ok {
@@ -4281,6 +4291,13 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 		if err := setAgentList(existing, "dirs", agentDirs); err != nil {
 			return err
 		}
+		if hasFriction {
+			table, err := configTable(existing, "friction")
+			if err != nil {
+				return err
+			}
+			table["enabled"] = frictionEnabled
+		}
 		for key, value := range patch {
 			if value == nil {
 				delete(existing, key)
@@ -4300,6 +4317,9 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 		}
 
 		// Update in-memory config for known keys.
+		if hasFriction {
+			c.Friction.Enabled = frictionEnabled.(bool)
+		}
 		if v, ok := patch["terminal"]; ok {
 			if tc, ok := v.(TerminalConfig); ok {
 				c.Terminal = tc

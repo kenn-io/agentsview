@@ -36,6 +36,47 @@ func blockingEncoder(release <-chan struct{}) kitvec.EncodeFunc {
 	}
 }
 
+func TestManagerBuildState(t *testing.T) {
+	ix := openTestIndex(t)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+	m := NewManager(ix, twoDocSource(), soloEncoders(blockingEncoder(release)), fakeGeneration("fake-model"))
+	done, paused := m.BuildState()
+	assert.Nil(t, done)
+	assert.False(t, paused)
+	require.NoError(t, m.StartBuild(BuildRequest{}))
+	done, paused = m.BuildState()
+	require.NotNil(t, done)
+	assert.False(t, paused)
+	select {
+	case <-done:
+		require.FailNow(t, "build completed before release")
+	default:
+	}
+	pausing := make(chan struct{})
+	resumed := make(chan func(), 1)
+	go func() {
+		resume, err := m.Pause(t.Context(), func() { close(pausing) })
+		assert.NoError(t, err)
+		resumed <- resume
+	}()
+	<-pausing
+	current, paused := m.BuildState()
+	assert.Equal(t, done, current)
+	assert.True(t, paused)
+	releaseOnce.Do(func() { close(release) })
+	<-done
+	resume := <-resumed
+	current, paused = m.BuildState()
+	assert.Nil(t, current)
+	assert.True(t, paused)
+	resume()
+	current, paused = m.BuildState()
+	assert.Nil(t, current)
+	assert.False(t, paused)
+}
+
 // waitFor polls cond until it returns true or the deadline passes, failing
 // the test otherwise. Used instead of a fixed sleep to avoid flakiness.
 func waitFor(t *testing.T, cond func() bool, msg string) {

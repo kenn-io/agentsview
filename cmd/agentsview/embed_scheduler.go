@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	stdsync "sync"
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
@@ -68,9 +69,8 @@ func acquireVectorsWriteLockWithRetry(
 	return nil, false, nil
 }
 
-// embedDebounceInterval is the fixed quiet period the after-sync scheduler
-// waits, after the last sync-completion signal, before running a build.
-const embedDebounceInterval = 30 * time.Second
+// embedDebounceInterval bounds the wait from the first sync-completion signal.
+var embedDebounceInterval = 30 * time.Second
 
 // embedBuildErrorRetryLimit bounds retries for one scheduled work item. A
 // fresh notification, backstop tick, or daemon restart gets a fresh attempt;
@@ -83,11 +83,12 @@ const embedBuildErrorRetryLimit = 1
 // driving a real build.
 type embedManager interface {
 	TryBuild(ctx context.Context, req vector.BuildRequest) (bool, error)
+	BuildState() (done <-chan struct{}, paused bool)
 }
 
 // embedScheduler debounces sync-completion signals into background
 // embedding builds: a burst of Notify calls collapses into one TryBuild
-// after debounce has elapsed with no further signal, and a backstop ticker
+// after debounce has elapsed from the first signal, and a backstop ticker
 // periodically forces a full mirror reconciliation regardless of sync
 // activity.
 type embedScheduler struct {
@@ -106,8 +107,11 @@ type embedScheduler struct {
 	batteryDeferredPath string
 
 	dirty chan func()
-	stop  chan struct{}
-	done  chan struct{}
+	// dirtyMu keeps a notification's build state and queued lease together.
+	dirtyMu     stdsync.Mutex
+	duringBuild bool
+	stop        chan struct{}
+	done        chan struct{}
 }
 
 // newEmbedScheduler builds a scheduler over mgr. backstop <= 0 disables the
@@ -139,6 +143,10 @@ func (s *embedScheduler) Notify() {
 	if !ok {
 		return
 	}
+	s.dirtyMu.Lock()
+	defer s.dirtyMu.Unlock()
+	done, _ := s.mgr.BuildState()
+	s.duringBuild = s.duringBuild || done != nil
 	select {
 	case s.dirty <- release:
 	default:
@@ -190,6 +198,37 @@ func (s *embedScheduler) run(
 	}
 	var pendingRelease func()
 	var buildErrorRetries int
+	var armed bool
+	var waitC <-chan struct{}
+	arm := func(delay time.Duration) {
+		armed = true
+		resetTimer(debounceTimer, delay)
+	}
+	retryCollision := func() {
+		var paused bool
+		waitC, paused = s.mgr.BuildState()
+		if waitC == nil {
+			if paused {
+				arm(s.debounce)
+			} else {
+				arm(0)
+			}
+		}
+	}
+	followUp := func() {
+		stopTimer(debounceTimer)
+		armed = false
+		waitC = nil
+		s.dirtyMu.Lock()
+		defer s.dirtyMu.Unlock()
+		s.duringBuild = false
+		select {
+		case release := <-s.dirty:
+			pendingRelease = release
+			arm(0)
+		default:
+		}
+	}
 	defer func() {
 		if pendingRelease != nil {
 			pendingRelease()
@@ -211,9 +250,6 @@ func (s *embedScheduler) run(
 		case <-s.stop:
 			return
 		case release := <-s.dirty:
-			// A new mutation is a new work item, even if an earlier attempt is
-			// still waiting to retry.
-			buildErrorRetries = 0
 			if pendingRelease == nil {
 				pendingRelease = release
 			} else {
@@ -223,8 +259,20 @@ func (s *embedScheduler) run(
 				// coalesced work.
 				release()
 			}
-			resetTimer(debounceTimer, s.debounce)
+			s.dirtyMu.Lock()
+			duringBuild := s.duringBuild
+			s.duringBuild = false
+			s.dirtyMu.Unlock()
+			if duringBuild && waitC == nil {
+				retryCollision()
+			} else if !armed && waitC == nil {
+				arm(s.debounce)
+			}
+		case <-waitC:
+			waitC = nil
+			arm(0)
 		case <-debounceTimer.C:
+			armed = false
 			if s.onBattery != nil && s.onBattery() {
 				if pendingRelease != nil {
 					s.setBatteryDeferred(true)
@@ -258,14 +306,14 @@ func (s *embedScheduler) run(
 					continue
 				}
 				buildErrorRetries++
-				resetTimer(debounceTimer, s.debounce)
+				arm(s.debounce)
 				continue
 			}
 			if !started {
 				// A collision leaves the scheduled work pending. Keep its
 				// idle lease and retry without requiring another external
 				// notification.
-				resetTimer(debounceTimer, s.debounce)
+				retryCollision()
 				continue
 			}
 			s.setBatteryDeferred(false)
@@ -275,6 +323,7 @@ func (s *embedScheduler) run(
 			}
 			pendingBackstop = false
 			buildErrorRetries = 0
+			followUp()
 		case <-backstopC:
 			if buildErrorRetries > 0 {
 				// A failed work item already owns the retained lease and
@@ -293,6 +342,7 @@ func (s *embedScheduler) run(
 					pendingRelease = nil
 				}
 				pendingBackstop = true
+				armed = false
 				resetTimer(debounceTimer, batteryRecheckInterval)
 				continue
 			}
@@ -318,7 +368,11 @@ func (s *embedScheduler) run(
 				} else {
 					release()
 				}
-				resetTimer(debounceTimer, s.debounce)
+				if err != nil {
+					arm(s.debounce)
+				} else {
+					retryCollision()
+				}
 				continue
 			}
 
@@ -333,7 +387,7 @@ func (s *embedScheduler) run(
 				pendingRelease()
 				pendingRelease = nil
 			}
-			stopTimer(debounceTimer)
+			followUp()
 		}
 	}
 }

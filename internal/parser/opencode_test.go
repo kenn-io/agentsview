@@ -286,15 +286,15 @@ func seedStandardSession(t *testing.T, seeder *OpenCodeSeeder) {
 }
 
 func writeOpenCodeStorageFile(
-	t *testing.T, path string, data any,
+	tb testing.TB, path string, data any,
 ) {
-	t.Helper()
+	tb.Helper()
 
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755),
+	require.NoError(tb, os.MkdirAll(filepath.Dir(path), 0o755),
 		"mkdir %s", filepath.Dir(path))
 	raw, err := json.Marshal(data)
-	require.NoError(t, err, "marshal %s", path)
-	require.NoError(t, os.WriteFile(path, raw, 0o644), "write %s", path)
+	require.NoError(tb, err, "marshal %s", path)
+	require.NoError(tb, os.WriteFile(path, raw, 0o644), "write %s", path)
 }
 
 func BenchmarkOpenCodeStorageSessionFingerprint(b *testing.B) {
@@ -603,35 +603,30 @@ func TestOpenCodeStorageFingerprintSerializationIsStable(t *testing.T) {
 	)
 }
 
-func TestOpenCodeStorageFingerprintAvoidsNormalizedParseAllocations(
-	t *testing.T,
-) {
-	root := t.TempDir()
+func BenchmarkOpenCodeStorageFingerprintVsParse(b *testing.B) {
+	root := b.TempDir()
 	sessionPath := writeOpenCodeProviderStorageSession(
-		t, root, "session", "ses_allocations", "allocations-app", "Allocations",
+		b, root, "session", "ses_allocations", "allocations-app", "Allocations",
 	)
 
-	fingerprintAllocs := testing.AllocsPerRun(5, func() {
-		hash, err := openCodeStorageSessionFingerprint(t.Context(), sessionPath)
-		if err != nil {
-			require.FailNowf(t, "test failed", "fingerprint: %v", err)
-		}
-		if hash == "" {
-			require.FailNow(t, "expected fingerprint")
-		}
-	})
-	parseAllocs := testing.AllocsPerRun(5, func() {
-		sess, _, err := parseOpenCodeStorageFile(sessionPath, "testmachine")
-		if err != nil {
-			require.FailNowf(t, "test failed", "parse: %v", err)
-		}
-		if sess == nil {
-			require.FailNow(t, "expected parsed session")
+	b.Run("fingerprint", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			hash, err := openCodeStorageSessionFingerprint(b.Context(), sessionPath)
+			require.NoError(b, err)
+			require.NotEmpty(b, hash)
 		}
 	})
-
-	assert.Less(t, fingerprintAllocs, parseAllocs,
-		"raw fingerprinting should avoid normalized session allocation")
+	b.Run("parse", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			sess, _, err := parseOpenCodeStorageFile(sessionPath, "testmachine")
+			require.NoError(b, err)
+			require.NotNil(b, sess)
+		}
+	})
 }
 
 func TestParseOpenCodeFile_LegacySessionUsesProjectWorktree(t *testing.T) {

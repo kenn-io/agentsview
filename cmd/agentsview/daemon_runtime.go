@@ -51,15 +51,23 @@ const (
 	runtimeCaddyPID        = "caddy_pid"
 	runtimeCaddyCreateTime = "caddy_create_time"
 	defaultStartProbeTick  = 250 * time.Millisecond
+	defaultRuntimeProbe    = 500 * time.Millisecond
 )
 
 var (
 	startProbeTickNanos int64 = int64(defaultStartProbeTick)
+	// runtimeProbeNanos bounds one runtime ping. Tests lengthen it to show a
+	// stalled daemon is abandoned at the caller's deadline, not this bound.
+	runtimeProbeNanos   int64 = int64(defaultRuntimeProbe)
 	tryAcquireStartLock       = daemon.RuntimeStore.TryAcquireStartLock
 )
 
 func startProbeTick() time.Duration {
 	return time.Duration(atomic.LoadInt64(&startProbeTickNanos))
+}
+
+func runtimeProbeTimeout() time.Duration {
+	return time.Duration(atomic.LoadInt64(&runtimeProbeNanos))
 }
 
 // DaemonRuntime is the agentsview-specific view of a kit daemon runtime record.
@@ -85,6 +93,10 @@ type DaemonRuntime struct {
 
 func (rt *DaemonRuntime) temporary() bool {
 	return !rt.Persistent && rt.IdleTimeout != nil && *rt.IdleTimeout > 0
+}
+
+func (rt *DaemonRuntime) collectionOff() bool {
+	return rt.API <= daemonAPIVersion && server.CollectionOff(rt.NoSync, rt.ReadOnly)
 }
 
 type daemonRuntimeStore struct {
@@ -338,7 +350,7 @@ func FindDaemonRuntime(ctx context.Context, dataDir string, authToken ...string)
 		}
 		info, err := probeRuntime(ctx, rec, token, daemon.ProbeOptions{
 			ExpectedService: daemonService,
-			Timeout:         500 * time.Millisecond,
+			Timeout:         runtimeProbeTimeout(),
 		})
 		if err != nil || info.PID != rec.PID {
 			continue
@@ -419,7 +431,7 @@ func localWritableDaemonRecordsWithFallback(
 	)
 }
 
-func findStartupStateFallback(ctx context.Context, dataDir, authToken string) *DaemonRuntime {
+func validatedStartupFallback(ctx context.Context, dataDir string) *startupState {
 	if !IsDaemonStarting(ctx, dataDir) {
 		return nil
 	}
@@ -428,6 +440,14 @@ func findStartupStateFallback(ctx context.Context, dataDir, authToken string) *D
 		st.RuntimeError == "" || st.CreateTime == "" ||
 		!daemon.ProcessAlive(st.PID) ||
 		!processCreateTimeMatches(st.PID, st.CreateTime) {
+		return nil
+	}
+	return st
+}
+
+func findStartupStateFallback(ctx context.Context, dataDir, authToken string) *DaemonRuntime {
+	st := validatedStartupFallback(ctx, dataDir)
+	if st == nil {
 		return nil
 	}
 	rec := daemon.NewRuntimeRecord(daemonService, "", daemon.Endpoint{
@@ -467,7 +487,7 @@ func findStartupStateFallback(ctx context.Context, dataDir, authToken string) *D
 		rec.Metadata[runtimeCaddyCreateTime] = st.CaddyCreateTime
 	}
 	info, err := probeRuntime(ctx, rec, authToken,
-		daemon.ProbeOptions{ExpectedService: daemonService, Timeout: 500 * time.Millisecond})
+		daemon.ProbeOptions{ExpectedService: daemonService, Timeout: runtimeProbeTimeout()})
 	if err != nil || info.PID != st.PID {
 		return nil
 	}
@@ -532,7 +552,7 @@ func findIncompatibleDaemonRuntime(
 		}
 		info, err := probeRuntime(ctx, rec, token, daemon.ProbeOptions{
 			ExpectedService: daemonService,
-			Timeout:         500 * time.Millisecond,
+			Timeout:         runtimeProbeTimeout(),
 		})
 		if err != nil || info.PID != rec.PID {
 			continue
@@ -859,7 +879,7 @@ func migrateLegacyDaemonRuntimes(ctx context.Context, dataDir string, authToken 
 		rec := legacyRuntimeRecord(sf)
 		info, err := probeRuntime(ctx, rec, token, daemon.ProbeOptions{
 			ExpectedService: daemonService,
-			Timeout:         500 * time.Millisecond,
+			Timeout:         runtimeProbeTimeout(),
 		})
 		if err != nil || info.PID != sf.PID {
 			continue

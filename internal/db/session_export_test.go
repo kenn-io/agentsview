@@ -1919,17 +1919,20 @@ func TestSessionExportIDOrderContinuesDuringActivity(t *testing.T) {
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	seedSessionExportPricing(t, d)
-	for i := range 2000 {
+	// 20 sessions in pages of 5 take four reads, so activity lands between
+	// every pair of pages.
+	const sessions, pageSize = 20, 5
+	for i := range sessions {
 		insertExportSession(t, d, Session{ID: fmt.Sprintf("session-%04d", i), Project: "alpha", StartedAt: Ptr("2026-01-01T00:00:00Z")})
 	}
 	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET created_at = '2020-01-01T00:00:00.000Z'`)
 	require.NoError(t, err)
 	insertMessages(t, d, Message{
-		SessionID: "session-1000", Ordinal: 0, Role: "assistant",
+		SessionID: "session-0010", Ordinal: 0, Role: "assistant",
 		Timestamp: "2026-01-01T00:00:00Z", Model: "model-computed",
 		TokenUsage: jsontext.Value(`{"input_tokens":1000}`), HasContextTokens: true,
 	})
-	opts := SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion, Limit: 500}
+	opts := SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion, Limit: pageSize}
 	finished := false
 	seen := make(map[string]bool)
 	for page := range 5 {
@@ -1940,11 +1943,11 @@ func TestSessionExportIDOrderContinuesDuringActivity(t *testing.T) {
 		assert.NotEmpty(t, result.DatabaseID)
 		assert.NotEmpty(t, result.Projects)
 		assert.NotNil(t, result.Pricing)
-		require.LessOrEqual(t, len(result.Rows), 500)
+		require.LessOrEqual(t, len(result.Rows), pageSize)
 		for _, row := range result.Rows {
 			assert.False(t, seen[row.ID], row.ID)
 			seen[row.ID] = true
-			if row.ID == "session-1000" {
+			if row.ID == "session-0010" {
 				require.NotNil(t, row.ModelUsage)
 				require.Contains(t, row.ModelUsage.ByModel, "model-computed")
 				assert.Equal(t, 1000, row.ModelUsage.ByModel["model-computed"].InputTokens)
@@ -1956,14 +1959,14 @@ func TestSessionExportIDOrderContinuesDuringActivity(t *testing.T) {
 		}
 		opts.Cursor = result.NextCursor
 		opts.SchemaVersion = export.SessionSummarySchemaVersion
-		for _, id := range []string{result.Rows[0].ID, "session-1999"} {
+		for _, id := range []string{result.Rows[0].ID, "session-0019"} {
 			insertExportSession(t, d, Session{ID: id, Project: "alpha", StartedAt: Ptr("2026-01-01T00:00:00Z"), EndedAt: Ptr("2026-12-01T00:00:00Z")})
 		}
 		insertExportSession(t, d, Session{ID: fmt.Sprintf("zzz-new-%d", page), Project: "alpha"})
 	}
 	assert.True(t, finished)
-	require.Len(t, seen, 2000)
-	for i := range 2000 {
+	require.Len(t, seen, sessions)
+	for i := range sessions {
 		assert.True(t, seen[fmt.Sprintf("session-%04d", i)])
 	}
 }

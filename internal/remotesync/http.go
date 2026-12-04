@@ -131,7 +131,7 @@ func (hs RemoteSync) recordOutcome(ctx context.Context, err error) {
 }
 
 func (hs RemoteSync) importRoot(
-	ctx context.Context, targets TargetSet, root string,
+	ctx context.Context, targets TargetSet, root string, originMetadata syncpkg.OriginMetadataProvider,
 ) (SyncStats, error) {
 	stats, err := Importer{
 		Host:                    hs.Host,
@@ -141,6 +141,7 @@ func (hs RemoteSync) importRoot(
 		DB:                      hs.DB,
 		BlockedResultCategories: hs.BlockedResultCategories,
 		Progress:                hs.Progress,
+		OriginMetadata:          originMetadata,
 	}.ImportExtracted(ctx, targets, root)
 	stats.FullReason = hs.FullReason
 	if stats.FullReason == "" {

@@ -203,10 +203,15 @@ func prepareServeStore(ctx context.Context, store *Store, schema string) error {
 	if err != nil {
 		return err
 	}
-	if err := EnsureSchema(ctx, pool, schema); err != nil {
+	readOnly := false
+	base, err := EnsureServeBaseSchema(ctx, pool, schema)
+	if err != nil {
 		if !IsReadOnlyError(err) {
 			return fmt.Errorf("schema migration failed: %w", err)
 		}
+		readOnly = true
+	} else {
+		store.scheduleServeMaintenance(schema, base)
 	}
 	if err := checkSchemaUsage(ctx, pool, schema); err != nil {
 		if errors.Is(err, errNoSchemaUsage) {
@@ -219,6 +224,15 @@ func prepareServeStore(ctx context.Context, store *Store, schema string) error {
 	}
 	if err := CheckDataVersionCompat(ctx, pool); err != nil {
 		return err
+	}
+	if readOnly {
+		pending, err := pgUsageCountersBackfillPending(ctx, pool, schema, false)
+		if err != nil {
+			return fmt.Errorf("checking PostgreSQL usage counter readiness: %w", err)
+		}
+		if pending {
+			store.scheduleReadOnlyUsageCounterWatch(schema)
+		}
 	}
 	if err := store.DetectInsightGenerationAvailability(ctx); err != nil {
 		return fmt.Errorf(

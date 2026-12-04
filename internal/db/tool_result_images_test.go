@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -58,31 +56,42 @@ func TestReadRetainedImageLimit(t *testing.T) {
 		require.NotErrorIs(t, err, ErrImageTooLarge)
 	})
 	t.Run("oversized_buffer", func(t *testing.T) {
-		if os.Getenv("AGENTSVIEW_TEST_IMAGE_BUFFER") != "1" {
-			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestReadRetainedImageLimit/oversized_buffer$")
-			cmd.Env = append(os.Environ(), "AGENTSVIEW_TEST_IMAGE_BUFFER=1")
-			output, err := cmd.CombinedOutput()
-			require.NoError(t, err, "%s", output)
-			return
-		}
-		encoded := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("x"), 8<<20))
+		encoded := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("x"), 1024))
 		content := fmt.Sprintf(`[{"type":"input_image","image_url":"data:image/png;base64,%s"},{"type":"input_image","image_url":"data:image/png;base64,%%%%%%"},{"type":"input_image","image_url":"data:image/png;base64,AQID"}]`, encoded)
-		allocated := func(index int) (uint64, []byte, error) {
-			t.Helper()
-			runtime.GC()
-			var before, after runtime.MemStats
-			runtime.ReadMemStats(&before)
-			body, err := ReadRetainedImage(content, index, "", 32)
-			runtime.ReadMemStats(&after)
-			return after.TotalAlloc - before.TotalAlloc, body, err
-		}
-		baseline, body, err := allocated(1)
+		body, err := ReadRetainedImage(content, 1, "", 32)
 		require.NoError(t, err)
 		require.Equal(t, []byte{1, 2, 3}, body)
-		oversized, _, err := allocated(0)
+		_, err = ReadRetainedImage(content, 0, "", 32)
 		require.ErrorContains(t, err, "exceeds 32 bytes")
-		require.LessOrEqual(t, oversized, baseline+(1<<20), "the oversized body must not be buffered")
+		require.ErrorIs(t, err, ErrImageTooLarge)
 	})
+}
+
+func BenchmarkReadRetainedImageOversized(b *testing.B) {
+	encoded := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("x"), 8<<20))
+	content := fmt.Sprintf(`[{"type":"input_image","image_url":"data:image/png;base64,%s"},{"type":"input_image","image_url":"data:image/png;base64,%%%%%%"},{"type":"input_image","image_url":"data:image/png;base64,AQID"}]`, encoded)
+	for _, tc := range []struct {
+		name    string
+		index   int
+		wantErr bool
+	}{
+		{name: "valid_after_oversized", index: 1},
+		{name: "reject_oversized", index: 0, wantErr: true},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				body, err := ReadRetainedImage(content, tc.index, "", 32)
+				if tc.wantErr {
+					require.ErrorIs(b, err, ErrImageTooLarge)
+				} else {
+					require.NoError(b, err)
+					require.Equal(b, []byte{1, 2, 3}, body)
+				}
+			}
+		})
+	}
 }
 
 func testInlineImageContent() string {

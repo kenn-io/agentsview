@@ -116,7 +116,7 @@ range across pages automatically can make some pages run much more expensive
 queries.
 
 To share your date selection across Sessions, Usage, Activity, and Quality, turn
-on **Settings > Date ranges > Link date ranges across pages**. An explicit dated
+on **Settings > General > Link date ranges across pages**. An explicit dated
 URL always controls the page you open. With linking enabled, that selection can
 then carry over to date-aware pages you open later at their bare URLs.
 
@@ -388,8 +388,12 @@ Each session item shows:
 - **User prompt count.** Number of user messages in the session.
 
 Antigravity sessions show the conversation title Antigravity saves in
-`conversation_summaries.db`. Renames appear shortly after that file changes, or
-on the next `agentsview source sync`. Names set in AgentsView still win.
+`conversation_summaries.db`. If that title is empty, AgentsView uses the title
+in `annotations/<id>.pbtxt`. Renames appear shortly after either file changes,
+or on the next `agentsview source sync`. Names set in AgentsView still win.
+For a standalone Antigravity CLI profile, AgentsView watches `annotations/` only
+if the folder exists at startup. If the CLI creates it later, renames saved only
+there appear at the next sync until you restart AgentsView.
 
 Qoder's database title lookup applies to `~/.qoder/projects` and
 `~/.qoder-cn/projects`. The Qoder app stores titles in `main.sqlite` under its
@@ -934,7 +938,9 @@ state instead of a score. See
 
 The signal panel also includes **Observed tool sequences**, where you can follow
 a failed or empty tool result through later retries, tool switches, and
-recovery, and open each call in the transcript. See
+recovery, and open each call in the transcript. Select **Hide diagnostics**
+beside **Session health** to close the panel and return focus to the grade badge
+(or session actions for an ungraded session). See
 [Tool sequences](/docs/session-intelligence/#tool-sequences) for the evidence
 and timing details.
 
@@ -1382,24 +1388,29 @@ ______________________________________________________________________
 ## Settings
 
 Click the gear icon in the header to open the Settings page, which is organized
-into these sections:
+into three groups:
 
 ![Settings page](/docs/assets/generated/screenshots/settings.png)
 
-| Section            | What You Can Configure                                                                                   |
-| ------------------ | -------------------------------------------------------------------------------------------------------- |
-| Language           | Interface language (Azerbaijani, English, French, Japanese, Korean, Spanish, Simplified Chinese, or Traditional Chinese)       |
-| Appearance         | Theme (Match device, light, or dark), high-contrast mode, chart colors, message colors, message layout, reading width, zoom, always show year, block visibility |
-| Date ranges        | Browser-local checkbox for linking date selections across Sessions, Usage, Activity, and Quality          |
-| Session Providers  | Enable session providers, inspect their session directories, and add alternate agent homes               |
-| Tool-result images | Choose whether future imports keep, drop, or offload tool-result images; preview and remove images already stored |
-| Terminal           | Default terminal emulator for session resume                                                             |
-| Embeddings         | Current semantic-index build phase, progress, throughput, ETA, last result, and local generations        |
-| GitHub             | Personal access token for Gist publishing                                                                |
-| Remote Access      | Remote connections toggle, auth token, connect to remote server                                          |
+| Group       | Section            | What You Can Configure                                                                                                                                    |
+| ----------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Preferences | Appearance         | Theme (Match device, light, or dark), high-contrast mode, chart colors, message colors, message layout, reading width, zoom, always show year, block visibility |
+| Preferences | General            | Interface language (Azerbaijani, English, French, Japanese, Korean, Spanish, Simplified Chinese, or Traditional Chinese), browser-local **Link date ranges across pages** toggle, and default terminal emulator for session resume |
+| Data        | Session providers  | Enable session providers, edit primary scan folders (or reset with **Use defaults**), inspect read-only environment or `session_sources` folders, and add alternate agent homes |
+| Data        | Sync               | Choose sync intervals **While open** and **When nobody is watching** without editing `config.toml` or restarting                                          |
+| Data        | Tool-result images | Choose whether future imports keep, drop, or offload tool-result images; preview and **Move to files**, **Remove** stored images, or run **Compact archive** to reclaim space |
+| Data        | Search by meaning  | Turn on local semantic search, inspect current build phase, progress, throughput, ETA, last result, and local generations                                 |
+| Connections | GitHub             | Personal access token for Gist publishing                                                                                                                 |
+| Connections | Remote access      | Remote connections toggle (`require_auth`), auth token, and connecting the frontend to another AgentsView server                                          |
 
-Choose **Español** for Spanish. A browser set to Spanish selects it on first
-load, and a saved language preference takes precedence.
+Older Settings URLs (`/settings?panel=language`, `/settings?panel=date-ranges`,
+and `/settings?panel=terminal`) open **General**, and searching Settings for
+previous names such as "Embeddings", "language", or "terminal" still finds the
+matching section.
+
+Choose **Español** in **Settings > General** for Spanish. A browser set to
+Spanish selects it on first load, and a saved language preference takes
+precedence.
 
 ![Settings with Spanish selected](/docs/assets/generated/screenshots/settings-spanish.png)
 
@@ -1416,11 +1427,26 @@ profile keeps its own choices. The optional `zoom_level` setting supplies a
 default when no local zoom or text-size preference exists.
 
 Chart colors use the server-wide `chart_palette` setting in
-`~/.agentsview/config.toml`. Agent directory overrides, terminal settings, the
-saved GitHub token, and the local server's remote-access authentication settings
-live in that file too. Worktree mapping rules moved to the
-[Data page](/docs/data/#rules) and live in the local archive database. See
+`~/.agentsview/config.toml`. Agent scan folder overrides, alternate homes, sync
+intervals (`sync_interval` and `background_sync_interval`), terminal settings,
+the saved GitHub token, and the local server's remote-access authentication
+settings live in that file too. Scan folder and sync interval changes take
+effect after the current sync finishes, and remote-access auth changes apply on
+save. Worktree mapping rules live on the [Data page](/docs/data/#rules) and can
+also be declared in `config.toml` under `[[worktree_mappings]]`. See
 [Remote Access](/docs/remote-access/) for details on remote access settings.
+
+## Status bar and updates
+
+The status bar at the bottom of the window shows sync state and the running
+AgentsView version. When a configured `[[remote_hosts]]` collector fails to sync
+a remote host, the status bar highlights that host in red (and shows **Sync
+failed** on narrow screens). Click, tap, or press Enter on the indicator to open
+its failure cause and last successful sync time; the warning clears once you
+dismiss it or the host syncs again.
+
+When a newer AgentsView release is available, the update notice directs you back
+to the source you used to install AgentsView.
 
 ______________________________________________________________________
 

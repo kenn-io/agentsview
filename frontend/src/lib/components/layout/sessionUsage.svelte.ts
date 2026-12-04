@@ -4,7 +4,7 @@ import {
   type DbCaptureCoverageView,
   type DbPlanUsageView,
 } from "../../api/generated/index";
-import { isAbortError } from "../../api/runtime.js";
+import { ApiError, isAbortError } from "../../api/runtime.js";
 import { m } from "../../i18n/index.js";
 import type { Money } from "../../money.js";
 import { modelAliases } from "../../stores/modelAliases.svelte.js";
@@ -101,6 +101,8 @@ export class SessionUsage {
   private costFetchKey: string | null = null;
   private costSessionId: string | null = null;
   private breakdownFetchKey: string | null = null;
+  private costRetryNonce = $state(0);
+  private costRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly getSession: () => Session | undefined;
 
   constructor(getSession: () => Session | undefined) {
@@ -112,6 +114,7 @@ export class SessionUsage {
     $effect(() => this.readBreakdown());
     $effect(() => this.readRootTitle());
     $effect(() => () => {
+      this.clearCostRetry();
       this.rootRead.cancel();
       this.costRead.cancel();
       this.breakdownRead.cancel();
@@ -221,9 +224,17 @@ export class SessionUsage {
     this.breakdownFetchKey = null;
   }
 
+  private clearCostRetry() {
+    if (this.costRetryTimer !== null) {
+      clearTimeout(this.costRetryTimer);
+      this.costRetryTimer = null;
+    }
+  }
+
   private readUsage() {
     const session = this.getSession();
     if (!session) {
+      this.clearCostRetry();
       this.costRead.cancel();
       this.cost = null;
       this.costIsRollup = false;
@@ -234,6 +245,8 @@ export class SessionUsage {
       this.costSessionId = null;
       return;
     }
+    // Track retry ticks so a scheduled 503 data_preparing retry reruns this effect.
+    void this.costRetryNonce;
     const id = session.id;
     const key = usageFetchKey(session);
     if (id !== this.costSessionId) {
@@ -249,6 +262,7 @@ export class SessionUsage {
       this.costFetchKey = null;
     }
     if (key === this.costFetchKey) return;
+    this.clearCostRetry();
     const signal = this.costRead.begin();
     this.costSessionId = id;
     SessionsService.getApiV1SessionsByIdUsage({ id }, { rollup: true }, { signal })
@@ -267,6 +281,13 @@ export class SessionUsage {
       .catch((e) => {
         if (isAbortError(e) || !this.costRead.isCurrent(signal)) return;
         this.breakdownCount = 0;
+        if (e instanceof ApiError && e.status === 503 && e.code === "data_preparing") {
+          const delayMs = Math.min(Math.max(e.retryAfterMs ?? 2000, 1000), 30_000);
+          this.costRetryTimer = setTimeout(() => {
+            this.costRetryTimer = null;
+            this.costRetryNonce += 1;
+          }, delayMs);
+        }
         // Leave the fetch key unset so the next
         // session refresh retries the lookup.
       })

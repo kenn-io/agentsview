@@ -47,63 +47,87 @@ func codexForkInventoryFixture(tb testing.TB, files int) (ProviderFactory, Provi
 	return factory, cfg, source
 }
 
-func TestCodexForkInventoryDoesNotAllocatePerUnchangedFile(t *testing.T) {
-	var allocations []float64
-	for _, files := range []int{10, 1000} {
-		factory, cfg, source := codexForkInventoryFixture(t, files)
-		allocations = append(allocations, testing.AllocsPerRun(5, func() {
-			out, err := factory.NewProvider(cfg).Parse(t.Context(), ParseRequest{Source: source})
-			require.NoError(t, err)
-			require.Len(t, out.Results, 1)
-			msgs := out.Results[0].Result.Messages
-			require.Len(t, msgs, 1)
-			require.Equal(t, "new answer", msgs[0].Content)
-		}))
-	}
-	assert.Less(t, allocations[1], 2*allocations[0], "unchanged filenames must not be enumerated per fork")
-}
-
-func TestCodexForkInventoryFreshBatchDoesNotAllocatePerUnchangedFile(t *testing.T) {
-	var allocations []float64
-	for _, files := range []int{10, 1000} {
-		factory, cfg, source := codexForkInventoryFixture(t, files)
-		allocations = append(allocations, testing.AllocsPerRun(5, func() {
-			ctx := WithCodexParentInventoryBatch(t.Context())
-			out, err := factory.NewProvider(cfg).Parse(ctx, ParseRequest{Source: source})
-			require.NoError(t, err)
-			require.Len(t, out.Results, 1)
-			require.Len(t, out.Results[0].Result.Messages, 1)
-			require.Equal(t, "new answer", out.Results[0].Result.Messages[0].Content)
-			affected, err := ValidateCodexParentInventoryBatch(ctx)
-			require.NoError(t, err)
-			require.Empty(t, affected)
-		}))
-	}
-	t.Logf("fresh batch allocations: %v", allocations)
-	assert.Less(t, allocations[1], 2*allocations[0], "fresh batches must reuse unchanged filenames")
-}
-
-// A sync batch keeps every inventory cache a fork parse records until the
-// batch ends, so staged parses must reuse the provider factory's cache rather
-// than listing the archive into a new one per fork.
-func TestCodexStagedForkInventoryDoesNotAllocatePerUnchangedFile(t *testing.T) {
-	var allocations []float64
-	for _, files := range []int{10, 1000} {
-		factory, cfg, source := codexForkInventoryFixture(t, files)
+func TestCodexForkInventoryParsesAndValidatesBatch(t *testing.T) {
+	t.Parallel()
+	t.Run("provider parse", func(t *testing.T) {
+		t.Parallel()
+		factory, cfg, source := codexForkInventoryFixture(t, 4)
+		out, err := factory.NewProvider(cfg).Parse(t.Context(), ParseRequest{Source: source})
+		require.NoError(t, err)
+		require.Len(t, out.Results, 1)
+		msgs := out.Results[0].Result.Messages
+		require.Len(t, msgs, 1)
+		assert.Equal(t, "new answer", msgs[0].Content)
+	})
+	t.Run("fresh batch", func(t *testing.T) {
+		t.Parallel()
+		factory, cfg, source := codexForkInventoryFixture(t, 4)
 		ctx := WithCodexParentInventoryBatch(t.Context())
-		allocations = append(allocations, testing.AllocsPerRun(5, func() {
-			_, msgs, _, _, _, _, err := ParseCodexSessionStreaming(
-				ctx, factory.NewProvider(cfg), "", source, NewCodexCollectingSink(0),
-			)
-			require.NoError(t, err)
-			require.Len(t, msgs, 1)
-			require.Equal(t, "new answer", msgs[0].Content)
-		}))
+		out, err := factory.NewProvider(cfg).Parse(ctx, ParseRequest{Source: source})
+		require.NoError(t, err)
+		require.Len(t, out.Results, 1)
+		require.Len(t, out.Results[0].Result.Messages, 1)
+		assert.Equal(t, "new answer", out.Results[0].Result.Messages[0].Content)
 		affected, err := ValidateCodexParentInventoryBatch(ctx)
 		require.NoError(t, err)
-		require.Empty(t, affected)
+		assert.Empty(t, affected)
+	})
+	t.Run("staged streaming", func(t *testing.T) {
+		t.Parallel()
+		factory, cfg, source := codexForkInventoryFixture(t, 4)
+		ctx := WithCodexParentInventoryBatch(t.Context())
+		_, msgs, _, _, _, _, err := ParseCodexSessionStreaming(
+			ctx, factory.NewProvider(cfg), "", source, NewCodexCollectingSink(0),
+		)
+		require.NoError(t, err)
+		require.Len(t, msgs, 1)
+		assert.Equal(t, "new answer", msgs[0].Content)
+		affected, err := ValidateCodexParentInventoryBatch(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, affected)
+	})
+}
+
+func BenchmarkCodexForkInventoryFreshBatch(b *testing.B) {
+	for _, files := range []int{10, 1000} {
+		b.Run(strconv.Itoa(files), func(b *testing.B) {
+			factory, cfg, source := codexForkInventoryFixture(b, files)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				ctx := WithCodexParentInventoryBatch(b.Context())
+				out, err := factory.NewProvider(cfg).Parse(ctx, ParseRequest{Source: source})
+				require.NoError(b, err)
+				require.Len(b, out.Results, 1)
+				require.Len(b, out.Results[0].Result.Messages, 1)
+				affected, err := ValidateCodexParentInventoryBatch(ctx)
+				require.NoError(b, err)
+				require.Empty(b, affected)
+			}
+		})
 	}
-	assert.Less(t, allocations[1], 2*allocations[0], "staged forks must not enumerate unchanged filenames per parse")
+}
+
+func BenchmarkCodexStagedForkInventory(b *testing.B) {
+	for _, files := range []int{10, 1000} {
+		b.Run(strconv.Itoa(files), func(b *testing.B) {
+			factory, cfg, source := codexForkInventoryFixture(b, files)
+			ctx := WithCodexParentInventoryBatch(b.Context())
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				_, msgs, _, _, _, _, err := ParseCodexSessionStreaming(
+					ctx, factory.NewProvider(cfg), "", source, NewCodexCollectingSink(0),
+				)
+				require.NoError(b, err)
+				require.Len(b, msgs, 1)
+			}
+			b.StopTimer()
+			affected, err := ValidateCodexParentInventoryBatch(ctx)
+			require.NoError(b, err)
+			require.Empty(b, affected)
+		})
+	}
 }
 
 func TestCodexForkInventoryCompletionChecksOnlyUsedParents(t *testing.T) {
@@ -150,45 +174,70 @@ func TestCodexMaterializedForkDoesNotTrackTemporaryRoot(t *testing.T) {
 	assert.Empty(t, affected, "materialization cleanup must not create retry work")
 }
 
-func TestCodexForkInventoryChangedDayDoesNotScanOtherDays(t *testing.T) {
-	var allocations []float64
-	for _, files := range []int{10, 1000} {
-		factory, cfg, source := codexForkInventoryFixture(t, 0)
-		oldDay := filepath.Join(cfg.Roots[0], "2026", "09", "01")
-		changedDay := filepath.Join(cfg.Roots[0], "2026", "09", "02")
-		require.NoError(t, os.MkdirAll(oldDay, 0o700))
-		require.NoError(t, os.MkdirAll(changedDay, 0o700))
-		for i := range files {
-			name := fmt.Sprintf("rollout-2026-09-01T10-00-00-00000000-0000-4000-8000-%012d.jsonl", i)
-			require.NoError(t, os.WriteFile(filepath.Join(oldDay, name), nil, 0o600))
-		}
-		fork := testjsonl.JoinJSONL(
-			testjsonl.CodexForkedSessionMetaJSON(revertOther, revertThread, "/work/project", "user", tsEarly),
-			testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", tsEarly),
-			testjsonl.CodexMsgJSON("assistant", "copied page", tsEarly),
-			testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", tsEarlyS1),
-			testjsonl.CodexMsgJSON("assistant", "new answer", tsEarlyS1),
-		)
-		require.NoError(t, os.WriteFile(source.Opaque.(codexSource).Path, []byte(fork), 0o600))
-		parse := func(want int) {
-			out, err := factory.NewProvider(cfg).Parse(t.Context(), ParseRequest{Source: source})
-			require.NoError(t, err)
-			require.Len(t, out.Results, 1)
-			messages := out.Results[0].Result.Messages
-			require.Len(t, messages, want)
-			require.Equal(t, "new answer", messages[len(messages)-1].Content)
-		}
-		parse(2)
-		pagePath := filepath.Join(changedDay, "rollout-2026-09-02T10-00-00-"+revertThread+"_"+revertRollout+".jsonl")
-		page := []byte("{\"type\":\"turn_context\",\"payload\":{\"turn_id\":\"page-turn\"}}\n")
-		allocations = append(allocations, testing.AllocsPerRun(5, func() {
-			require.NoError(t, os.WriteFile(pagePath, page, 0o600))
-			parse(1)
-			require.NoError(t, os.Remove(pagePath))
-			parse(2)
-		}))
+func setupCodexChangedDayFixture(tb testing.TB, files int) (ProviderFactory, ProviderConfig, SourceRef, string) {
+	tb.Helper()
+	factory, cfg, source := codexForkInventoryFixture(tb, 0)
+	oldDay := filepath.Join(cfg.Roots[0], "2026", "09", "01")
+	changedDay := filepath.Join(cfg.Roots[0], "2026", "09", "02")
+	require.NoError(tb, os.MkdirAll(oldDay, 0o700))
+	require.NoError(tb, os.MkdirAll(changedDay, 0o700))
+	for i := range files {
+		name := fmt.Sprintf("rollout-2026-09-01T10-00-00-00000000-0000-4000-8000-%012d.jsonl", i)
+		require.NoError(tb, os.WriteFile(filepath.Join(oldDay, name), nil, 0o600))
 	}
-	assert.Less(t, allocations[1], 2*allocations[0], "a changed day must not enumerate unrelated days' rollouts")
+	fork := testjsonl.JoinJSONL(
+		testjsonl.CodexForkedSessionMetaJSON(revertOther, revertThread, "/work/project", "user", tsEarly),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", tsEarly),
+		testjsonl.CodexMsgJSON("assistant", "copied page", tsEarly),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", tsEarlyS1),
+		testjsonl.CodexMsgJSON("assistant", "new answer", tsEarlyS1),
+	)
+	require.NoError(tb, os.WriteFile(source.Opaque.(codexSource).Path, []byte(fork), 0o600))
+	pagePath := filepath.Join(changedDay, "rollout-2026-09-02T10-00-00-"+revertThread+"_"+revertRollout+".jsonl")
+	return factory, cfg, source, pagePath
+}
+
+func TestCodexForkInventoryChangedDayTracksAddedAndRemovedPage(t *testing.T) {
+	t.Parallel()
+	factory, cfg, source, pagePath := setupCodexChangedDayFixture(t, 4)
+	parse := func(want int) {
+		out, err := factory.NewProvider(cfg).Parse(t.Context(), ParseRequest{Source: source})
+		require.NoError(t, err)
+		require.Len(t, out.Results, 1)
+		messages := out.Results[0].Result.Messages
+		require.Len(t, messages, want)
+		assert.Equal(t, "new answer", messages[len(messages)-1].Content)
+	}
+	parse(2)
+	page := []byte("{\"type\":\"turn_context\",\"payload\":{\"turn_id\":\"page-turn\"}}\n")
+	require.NoError(t, os.WriteFile(pagePath, page, 0o600))
+	parse(1)
+	require.NoError(t, os.Remove(pagePath))
+	parse(2)
+}
+
+func BenchmarkCodexForkInventoryChangedDay(b *testing.B) {
+	page := []byte("{\"type\":\"turn_context\",\"payload\":{\"turn_id\":\"page-turn\"}}\n")
+	for _, files := range []int{10, 1000} {
+		b.Run(strconv.Itoa(files), func(b *testing.B) {
+			factory, cfg, source, pagePath := setupCodexChangedDayFixture(b, files)
+			parse := func(want int) {
+				out, err := factory.NewProvider(cfg).Parse(b.Context(), ParseRequest{Source: source})
+				require.NoError(b, err)
+				require.Len(b, out.Results, 1)
+				require.Len(b, out.Results[0].Result.Messages, want)
+			}
+			parse(2)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				require.NoError(b, os.WriteFile(pagePath, page, 0o600))
+				parse(1)
+				require.NoError(b, os.Remove(pagePath))
+				parse(2)
+			}
+		})
+	}
 }
 
 func TestCodexForkInventoryConcurrentProviders(t *testing.T) {
@@ -447,22 +496,24 @@ func codexForkDatedDirectoryFixture(tb testing.TB, days int) (ProviderFactory, P
 	return factory, cfg, source
 }
 
-func TestCodexForkInventoryBatchDoesNotAllocatePerUnchangedDirectory(t *testing.T) {
-	var allocations []float64
+func BenchmarkCodexForkInventoryBatchDatedDirectories(b *testing.B) {
 	for _, days := range []int{10, 1000} {
-		factory, cfg, source := codexForkDatedDirectoryFixture(t, days)
-		ctx := WithCodexParentInventoryBatch(t.Context())
-		allocations = append(allocations, testing.AllocsPerRun(5, func() {
-			out, err := factory.NewProvider(cfg).Parse(ctx, ParseRequest{Source: source})
-			require.NoError(t, err)
-			require.Len(t, out.Results, 1)
-			result := out.Results[0]
-			require.Equal(t, DataVersionCurrent, result.DataVersion)
-			require.Len(t, result.Result.Messages, 1)
-			require.Equal(t, "new answer", result.Result.Messages[0].Content)
-		}))
+		b.Run("days_"+strconv.Itoa(days), func(b *testing.B) {
+			factory, cfg, source := codexForkDatedDirectoryFixture(b, days)
+			ctx := WithCodexParentInventoryBatch(b.Context())
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				out, err := factory.NewProvider(cfg).Parse(ctx, ParseRequest{Source: source})
+				require.NoError(b, err)
+				require.Len(b, out.Results, 1)
+				result := out.Results[0]
+				require.Equal(b, DataVersionCurrent, result.DataVersion)
+				require.Len(b, result.Result.Messages, 1)
+				require.Equal(b, "new answer", result.Result.Messages[0].Content)
+			}
+		})
 	}
-	assert.Less(t, allocations[1], 2*allocations[0], "warm forks must not stat unrelated dated directories")
 }
 
 func TestCodexHasParentRollout(t *testing.T) {

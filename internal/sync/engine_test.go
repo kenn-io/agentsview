@@ -31,9 +31,9 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-func openTestDB(t *testing.T) *db.DB {
-	t.Helper()
-	return dbtest.OpenTestDB(t)
+func openTestDB(tb testing.TB) *db.DB {
+	tb.Helper()
+	return dbtest.OpenTestDB(tb)
 }
 
 func TestIncrementalClaudeLateResultLinkScansDefiniteSecret(t *testing.T) {
@@ -119,11 +119,11 @@ func requireClassifyPaths(
 }
 
 func requireClassifyProviderChangedPath(
-	t *testing.T, engine *Engine, path string,
+	tb testing.TB, engine *Engine, path string,
 ) []parser.DiscoveredFile {
-	t.Helper()
-	files, err := engine.classifyProviderChangedPath(t.Context(), path)
-	require.NoError(t, err)
+	tb.Helper()
+	files, err := engine.classifyProviderChangedPath(tb.Context(), path)
+	require.NoError(tb, err)
 	return files
 }
 
@@ -766,7 +766,7 @@ func TestClassifyProviderChangedPathWatchRootPlanCached(t *testing.T) {
 		},
 	})
 
-	for i := range 1000 {
+	for i := range 3 {
 		path := filepath.Join(root, "archive", fmt.Sprintf("session-%04d.jsonl", i))
 		assert.Empty(t, requireClassifyProviderChangedPath(t, engine, path))
 	}

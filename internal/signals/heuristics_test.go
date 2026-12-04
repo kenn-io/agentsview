@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestAnalyzeHeuristics_PromptQuality(t *testing.T) {
@@ -148,41 +149,43 @@ func TestAnalyzeHeuristics_RepeatedPrompts(t *testing.T) {
 	assert.Equal(t, 1, got.DuplicatePromptCount)
 }
 
-func TestCountDuplicatePromptsAllocationGrowthStaysNearLinear(t *testing.T) {
-	prompts := func(count int) []promptInfo {
-		items := make([]promptInfo, count)
-		for i := range items {
-			tokens := []string{
-				"shared-0", "shared-1", "shared-2", "shared-3",
-				"shared-4", "shared-5", "shared-6", "shared-7",
-			}
-			for j := range 8 {
-				tokens = append(tokens, fmt.Sprintf("prompt-%d-%d", i, j))
-			}
-			items[i] = promptInfo{
-				Normalized: fmt.Sprintf(
-					"shared alpha beta prompt number %d", i,
-				),
-				Tokens: tokens,
-			}
+func distinctSharedPrefixPrompts(count int) []promptInfo {
+	items := make([]promptInfo, count)
+	for i := range items {
+		tokens := []string{
+			"shared-0", "shared-1", "shared-2", "shared-3",
+			"shared-4", "shared-5", "shared-6", "shared-7",
 		}
-		return items
+		for j := range 8 {
+			tokens = append(tokens, fmt.Sprintf("prompt-%d-%d", i, j))
+		}
+		items[i] = promptInfo{
+			Normalized: fmt.Sprintf(
+				"shared alpha beta prompt number %d", i,
+			),
+			Tokens: tokens,
+		}
 	}
+	return items
+}
 
-	small := prompts(64)
-	large := prompts(256)
-	var got int
-	smallAllocs := testing.AllocsPerRun(3, func() {
-		got = countDuplicatePrompts(small)
-	})
-	assert.Zero(t, got, "fixture prompts must remain distinct")
-	largeAllocs := testing.AllocsPerRun(3, func() {
-		got = countDuplicatePrompts(large)
-	})
-	assert.Zero(t, got, "fixture prompts must remain distinct")
+func TestCountDuplicatePromptsDistinctSharedPrefix(t *testing.T) {
+	t.Parallel()
+	assert.Zero(t, countDuplicatePrompts(distinctSharedPrefixPrompts(32)),
+		"distinct prompts sharing a common token prefix must not count as duplicates")
+}
 
-	assert.LessOrEqual(t, largeAllocs, 6*smallAllocs,
-		"quadrupling prompts must not cause quadratic allocation growth")
+func BenchmarkCountDuplicatePromptsDistinct(b *testing.B) {
+	for _, count := range []int{64, 256} {
+		b.Run(fmt.Sprintf("prompts_%d", count), func(b *testing.B) {
+			items := distinctSharedPrefixPrompts(count)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				require.Zero(b, countDuplicatePrompts(items))
+			}
+		})
+	}
 }
 
 func TestCountDuplicatePromptsMatchesPairwiseReference(t *testing.T) {

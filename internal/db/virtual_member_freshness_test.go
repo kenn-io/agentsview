@@ -2,9 +2,8 @@ package db
 
 import (
 	"fmt"
-	"slices"
+	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -105,13 +104,11 @@ func TestVirtualContainerMemberFreshnessStreamingPlan(t *testing.T) {
 	}
 }
 
-func TestVirtualContainerMemberFreshnessGrowth(t *testing.T) {
-	if testing.Short() {
-		t.Skip("measures full container scans")
-	}
+func TestVirtualContainerMemberFreshnessPagingUsesIndexSeek(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	const container = "/data/opencode.db"
-	const members = 50000
+	const members = 65
 	_, err := d.getWriter().Exec(t.Context(), `
 		WITH RECURSIVE members(n) AS (
 			SELECT 1 UNION ALL SELECT n + 1 FROM members WHERE n < ?
@@ -120,44 +117,74 @@ func TestVirtualContainerMemberFreshnessGrowth(t *testing.T) {
 		SELECT printf('member-%05d', n), 'proj', 'opencode',
 			? || printf('#%05d', n), 100, 5, 'hash' FROM members`, members, container)
 	require.NoError(t, err)
-	listAll := func(limit int) time.Duration {
-		start := time.Now()
-		after, total := "", 0
-		for {
-			page, done, err := d.ListVirtualContainerMemberFreshnessPage(t.Context(), container, "opencode:", after, limit)
-			require.NoError(t, err)
-			total += len(page)
-			if done {
-				break
+	_, err = d.getWriter().Exec(t.Context(), "ANALYZE")
+	require.NoError(t, err)
+
+	for _, op := range []string{">=", ">"} {
+		plan := strings.Join(explainQueryPlan(t, d,
+			fmt.Sprintf(virtualContainerMemberFreshnessQuery, op),
+			container+"#00016", container,
+		), "\n")
+		assert.Contains(t, plan, "SEARCH sessions USING", "op=%s plan=%s", op, plan)
+		assert.NotContains(t, plan, "SCAN sessions", "op=%s plan=%s", op, plan)
+		assert.NotContains(t, plan, "TEMP B-TREE", "op=%s plan=%s", op, plan)
+	}
+
+	after, total, pages := "", 0, 0
+	for {
+		page, done, err := d.ListVirtualContainerMemberFreshnessPage(t.Context(), container, "opencode:", after, 16)
+		require.NoError(t, err)
+		require.NotEmpty(t, page)
+		pages++
+		total += len(page)
+		if done {
+			break
+		}
+		after = page[len(page)-1].Path
+	}
+	assert.Equal(t, members, total)
+	assert.Equal(t, 5, pages)
+}
+
+func BenchmarkVirtualContainerMemberFreshnessPaging(b *testing.B) {
+	d := testDB(b)
+	const container = "/data/opencode.db"
+	const members = 50000
+	_, err := d.getWriter().Exec(b.Context(), `
+		WITH RECURSIVE members(n) AS (
+			SELECT 1 UNION ALL SELECT n + 1 FROM members WHERE n < ?
+		)
+		INSERT INTO sessions (id, project, agent, file_path, file_mtime, data_version, file_hash)
+		SELECT printf('member-%05d', n), 'proj', 'opencode',
+			? || printf('#%05d', n), 100, 5, 'hash' FROM members`, members, container)
+	require.NoError(b, err)
+
+	for _, tc := range []struct {
+		name  string
+		limit int
+	}{
+		{"paged_256", 256},
+		{"unpaged", members + 1},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				after, total := "", 0
+				for {
+					page, done, err := d.ListVirtualContainerMemberFreshnessPage(b.Context(), container, "opencode:", after, tc.limit)
+					require.NoError(b, err)
+					total += len(page)
+					if done {
+						break
+					}
+					require.NotEmpty(b, page)
+					after = page[len(page)-1].Path
+				}
+				require.Equal(b, members, total)
 			}
-			require.NotEmpty(t, page)
-			after = page[len(page)-1].Path
-		}
-		duration := time.Since(start)
-		require.Equal(t, members, total)
-		return duration
+		})
 	}
-	// Compare paging with one unpaged pass over the same rows. Both read the
-	// same pages, so their ratio does not depend on whether the container
-	// fits in SQLite's page cache, which makes absolute timings at two sizes
-	// grow faster than the row count on some machines.
-	var paged, unpaged []time.Duration
-	for pass := range 8 {
-		pagedPass, unpagedPass := listAll(256), listAll(members+1)
-		if pass > 0 {
-			paged = append(paged, pagedPass)
-			unpaged = append(unpaged, unpagedPass)
-		}
-	}
-	slices.Sort(paged)
-	slices.Sort(unpaged)
-	pagedMedian, unpagedMedian := paged[len(paged)/2], unpaged[len(unpaged)/2]
-	ratio := float64(pagedMedian) / float64(unpagedMedian)
-	t.Logf("%d members: paged %s; unpaged %s; ratio: %.2fx", members, pagedMedian, unpagedMedian, ratio)
-	// Paging that resumes from the previous page costs about one unpaged
-	// pass. Rescanning the rest of the container on every page reads about
-	// members/(2*256), roughly 100, times as many rows.
-	assert.LessOrEqual(t, ratio, 10.0, "paging must not rescan the container on each page")
 }
 
 // TestListVirtualContainerMemberFreshnessPageMarksTrashedAndExcluded pins the

@@ -346,6 +346,7 @@ func runUsageStatuslineResult(ctx context.Context, cfg UsageStatuslineConfig) er
 		Offline:              cfg.Offline,
 		NoSync:               cfg.NoSync,
 		AutoStart:            true,
+		SkipInitialSync:      true,
 		ReadOnlyDaemon:       archiveQuerySkipReadOnlyDaemon,
 		DirectReadOnlyAction: "refresh usage directly",
 	})
@@ -448,7 +449,7 @@ func ensureFreshData(
 			DisabledAgents:     appCfg.DisabledAgents,
 			IncludeCwdPrefixes: appCfg.SyncIncludeCwdPrefixes,
 			ScanProtectedPaths: appCfg.ScanProtectedPaths,
-			Machine:            appCfg.InstallationID,
+			Machine:            appCfg.LocalSessionMachine(),
 			ArchiveContent:     appCfg.ArchiveContent,
 		})
 		defer engine.Close()
@@ -487,7 +488,7 @@ func ensureFreshData(
 		DisabledAgents:     appCfg.DisabledAgents,
 		IncludeCwdPrefixes: appCfg.SyncIncludeCwdPrefixes,
 		ScanProtectedPaths: appCfg.ScanProtectedPaths,
-		Machine:            appCfg.InstallationID,
+		Machine:            appCfg.LocalSessionMachine(),
 		ArchiveContent:     appCfg.ArchiveContent,
 	})
 	defer engine.Close()

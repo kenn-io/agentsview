@@ -520,6 +520,10 @@ func (e *Engine) clearWatcherOverflowCaches(ctx context.Context) {
 	e.clearVerifiedSources()
 	e.unresolvedCodexForks.clear()
 	parser.EvictAllCodexSessionIndexes()
+	// An in-place annotation rewrite leaves every title-store marker
+	// unchanged, so a lost event would otherwise keep its old title until
+	// the cache check expires.
+	e.invalidateNativeTitleCache(nil)
 }
 
 // InjectSkipCache merges entries into the in-memory skip

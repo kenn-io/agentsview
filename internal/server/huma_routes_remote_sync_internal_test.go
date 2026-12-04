@@ -369,6 +369,7 @@ func TestRemoteSyncRoutesRejectMissingProtocolHandshake(t *testing.T) {
 	}{
 		{method: http.MethodGet, path: "/api/v1/remote-sync/targets"},
 		{method: http.MethodPost, path: "/api/v1/remote-sync/manifest"},
+		{method: http.MethodPost, path: "/api/v1/remote-sync/origin-metadata"},
 		{method: http.MethodPost, path: "/api/v1/remote-sync/archive"},
 	} {
 		t.Run(test.path, func(t *testing.T) {
@@ -1137,7 +1138,7 @@ func TestRemoteSyncArchiveExplicitEmptyDeltaReturnsEmptyTar(t *testing.T) {
 func TestRemoteSyncTransfersRejectUnsupportedMethods(t *testing.T) {
 	t.Parallel()
 	_, handler, _ := newRemoteSyncServer(t)
-	for _, path := range []string{"/api/v1/remote-sync/manifest", "/api/v1/remote-sync/archive"} {
+	for _, path := range []string{"/api/v1/remote-sync/manifest", "/api/v1/remote-sync/origin-metadata", "/api/v1/remote-sync/archive"} {
 		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPut} {
 			t.Run(method+path, func(t *testing.T) {
 				t.Parallel()

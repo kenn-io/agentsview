@@ -19,7 +19,7 @@ import (
 // Antigravity IDE sessions live under ~/.gemini/antigravity/:
 //
 //   conversations/<uuid>.db        SQLite, one per session
-//   annotations/<uuid>.pbtxt       last_user_view_time + flags
+//   annotations/<uuid>.pbtxt       title, last_user_view_time, flags
 //   brain/<uuid>/*.md(+.json)      plaintext task/plan artifacts
 //   implicit/<uuid>.pb             encrypted (handled like CLI)
 //
@@ -512,7 +512,7 @@ func restoreAntigravityClearedToolCalls(steps []antigravityLoadedStep) {
 		p := &steps[planner]
 		if !p.decoded {
 			// A cleared planner whose body is gone shows its calls again.
-			p.msg = ParsedMessage{Role: RoleAssistant, Timestamp: p.createdAt}
+			p.msg = ParsedMessage{Role: RoleAssistant, DialogueText: new(""), Timestamp: p.createdAt}
 			p.decoded = true
 		}
 		// A turn without prose shows its call headers as its text, and only
@@ -1380,6 +1380,16 @@ func decodeAntigravityStep(
 	return decodeAntigravityParsedStep(step)
 }
 
+// antigravityDialogueText returns the visible dialogue projection for a user
+// prompt or assistant prose field, using an explicit empty string when there
+// is no non-whitespace text so visible exports record no_visible_text.
+func antigravityDialogueText(s string) *string {
+	if strings.TrimSpace(s) == "" {
+		return new("")
+	}
+	return new(s)
+}
+
 // decodeAntigravityParsedStep renders a step by its body:
 //   - user_input: a user message with the typed prompt.
 //   - planner_response: an assistant message with the reply, thinking, and
@@ -1407,6 +1417,7 @@ func decodeAntigravityParsedStep(
 		msg := ParsedMessage{
 			Role:          RoleUser,
 			Content:       text,
+			DialogueText:  antigravityDialogueText(text),
 			ContentLength: len(text),
 			Timestamp:     step.timestamp,
 		}
@@ -1423,8 +1434,9 @@ func decodeAntigravityParsedStep(
 			return ParsedMessage{}, false
 		}
 		return ParsedMessage{
-			Role:      RoleUser,
-			Timestamp: step.timestamp,
+			Role:         RoleUser,
+			DialogueText: new(""),
+			Timestamp:    step.timestamp,
 			ToolResults: []ParsedToolResult{{
 				ToolUseID:     callID,
 				ContentRaw:    string(raw),
@@ -1500,6 +1512,7 @@ func decodeAntigravityPlannerResponse(
 	return ParsedMessage{
 		Role:          RoleAssistant,
 		Content:       content,
+		DialogueText:  antigravityDialogueText(response),
 		ContentLength: len(content),
 		ThinkingText:  thinking,
 		HasThinking:   thinking != "",

@@ -113,7 +113,7 @@ mode = "auto"
 			if runtime.GOOS != "windows" {
 				info, err := os.Stat(path)
 				require.NoError(t, err)
-				assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+				assert.Equal(t, os.FileMode(0o644), info.Mode().Perm())
 			}
 			var saved struct {
 				Port     int                             `toml:"port"`

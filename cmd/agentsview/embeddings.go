@@ -200,6 +200,21 @@ func runEmbeddingsSwitch(
 		}
 		client.store = daemonEmbeddingStore(store)
 		err := client.startBuild(ctx, req)
+		if apiErr, ok := errors.AsType[*daemonAPIError](err); ok && apiErr.status == http.StatusNotImplemented {
+			status, waitErr := waitDaemonBuild(ctx, out, client, true, &waiting)
+			if waitErr == nil && status.Setup != nil && status.Setup.Error != "" {
+				buildErrors = append(buildErrors, fmt.Errorf(
+					"embedding server saved, but search by meaning could not start: %s; fix it, then rerun 'agentsview index embeddings switch' to start the rebuild",
+					status.Setup.Error,
+				))
+				break
+			}
+			if waitErr != nil {
+				buildErrors = append(buildErrors, fmt.Errorf("starting %s embeddings: %w", store, waitErr))
+				continue
+			}
+			err = client.startBuild(ctx, req)
+		}
 		if apiErr, ok := errors.AsType[*daemonAPIError](err); ok && apiErr.status == http.StatusConflict {
 			conflicts = append(conflicts, req)
 		} else if err != nil {

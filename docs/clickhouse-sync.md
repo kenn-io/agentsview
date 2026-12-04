@@ -342,9 +342,9 @@ matches a pushed generation.
 
 #### Enabling semantic search
 
-On the machine that owns the sessions, go to **Settings → Embeddings → Turn on**
-to approve the download and build the local index without restarting. To set it
-up from the CLI instead, follow these steps:
+On the machine that owns the sessions, go to **Settings → Search by meaning →
+Turn on** to approve the download and build the local index without restarting.
+To set it up from the CLI instead, follow these steps:
 
 1. Build the local index. AgentsView discovers Ollama with Nomic or uses Kit's
    shared local server. For other providers, see
@@ -547,14 +547,17 @@ to the schema compatibility check. Serve also treats a role that lacks a
 system-table grant the schema step reads as read-only, so it skips the upgrade
 without saying why; see [Required grants](#required-grants).
 
-The first push or serve after upgrading to this schema also fills two derived
-tables before serving: `usage_messages` and `terminal_event_snapshots`. The
-Activity report reads these tables instead of parsing usage JSON and scanning
+The first push or writable serve after upgrading to this schema also fills two
+derived tables: `usage_messages` and `terminal_event_snapshots`. Usage and the
+Activity report read these tables instead of parsing usage JSON and scanning
 tool events on every request. The fill runs once per mirror, keeps the source
-tables unchanged, and resumes from the start if interrupted. Until it completes,
-a read-only serve role fails the compatibility check with a message naming the
-missing fill; run `agentsview replica clickhouse push` with a role that can
-create tables to finish it.
+tables unchanged, and resumes from the start if interrupted. `push` finishes the
+fill before exiting; a writable `serve` binds HTTP first, fills both tables in
+the background, and returns retryable HTTP 503 responses for usage and Activity
+requests until the fill completes. Until it completes, a read-only serve role
+fails the compatibility check with a message naming the missing fill; run
+`agentsview replica clickhouse push` with a role that can create tables to
+finish it.
 
 If `clickhouse serve` runs with a read-only role, upgrade the machine that
 pushes first, run `agentsview replica clickhouse push` once, and then upgrade

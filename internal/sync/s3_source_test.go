@@ -19,6 +19,87 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
+func TestProcessS3ChangedSourceFullParseCause(t *testing.T) {
+	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentCodex} {
+		t.Run(string(agent), func(t *testing.T) {
+			database := openTestDB(t)
+			e := &Engine{db: database, machine: "central"}
+			contents := map[string]string{}
+			var files []parser.DiscoveredFile
+			for i, id := range []string{"11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"} {
+				var path, content string
+				if agent == parser.AgentClaude {
+					path = "s3://bucket/laptop/raw/claude/project/" + id + ".jsonl"
+					content = testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "hello").String()
+				} else {
+					path = "s3://bucket/laptop/raw/codex/2026/06/24/rollout-2026-06-24T00-00-00-" + id + ".jsonl"
+					content = testjsonl.NewSessionBuilder().AddCodexMeta("2024-01-01T00:00:00Z", id, "/repo", "codex").AddCodexMessage("2024-01-01T00:00:01Z", "user", "hello").String()
+				}
+				contents[path] = content
+				files = append(files, parser.DiscoveredFile{Agent: agent, Path: path, Project: "project", Machine: "laptop", SourceSize: int64(len(content)), SourceMtime: int64(i+1) * int64(time.Second), SourceFingerprint: "initial"})
+			}
+			oldFetch, oldStat := fetchS3Object, statS3Object
+			t.Cleanup(func() { fetchS3Object, statS3Object = oldFetch, oldStat })
+			fetchS3Object = func(path string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(contents[path])), nil }
+			statS3Object = func(string) (parser.S3Object, error) { return parser.S3Object{}, missingS3ObjectError() }
+			logs := captureCompressedRolloutLog(t)
+			for _, file := range files {
+				res := e.processFile(t.Context(), file)
+				require.NoError(t, res.err)
+				require.Len(t, res.results, 1)
+				written, _, failed, _ := e.writeBatch([]pendingWrite{{sess: res.results[0].Session, msgs: res.results[0].Messages, forceReplace: res.forceReplace}}, syncWriteDefault, false)
+				res.retentionLease.Release()
+				res.releaseStaged()
+				require.Equal(t, 1, written)
+				require.Zero(t, failed)
+			}
+			assert.NotContains(t, logs.String(), "full parse "+string(agent)+" ")
+			id := "laptop~11111111-1111-4111-8111-111111111111"
+			if agent == parser.AgentCodex {
+				id = "laptop~codex:11111111-1111-4111-8111-111111111111"
+			}
+			require.NoError(t, database.BaselineActiveSessionSourceOwnerships(t.Context(), []db.SessionSourceOwnership{{ID: id, Machine: "laptop", Agent: string(agent), FilePath: files[0].Path}}))
+			marked, err := database.MarkSessionSourceMissing(t.Context(), "laptop", string(agent), id, files[0].Path)
+			require.NoError(t, err)
+			require.True(t, marked)
+			restored := e.processFile(t.Context(), files[0])
+			require.NoError(t, restored.err)
+			require.False(t, restored.skip)
+			require.Len(t, restored.results, 1)
+			assert.Contains(t, logs.String(), "full parse "+string(agent)+" "+files[0].Path+": source restored")
+			written, _, failed, _ := e.writeBatch([]pendingWrite{{sess: restored.results[0].Session, msgs: restored.results[0].Messages, forceReplace: restored.forceReplace}}, syncWriteDefault, false)
+			restored.retentionLease.Release()
+			restored.releaseStaged()
+			require.Equal(t, 1, written)
+			require.Zero(t, failed)
+			files[0].SourceFingerprint = "changed"
+			changed := e.processFile(t.Context(), files[0])
+			require.NoError(t, changed.err)
+			require.False(t, changed.skip)
+			changed.retentionLease.Release()
+			changed.releaseStaged()
+			unchanged := e.processFile(t.Context(), files[1])
+			require.NoError(t, unchanged.err)
+			assert.True(t, unchanged.skip)
+			unchanged.retentionLease.Release()
+			unchanged.releaseStaged()
+			assert.Equal(t, 2, strings.Count(logs.String(), "full parse "+string(agent)+" "))
+			assert.Contains(t, logs.String(), "full parse "+string(agent)+" "+files[0].Path+": source changed")
+			require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), "UPDATE sessions SET project = '' WHERE id = ?", id)
+				return err
+			}))
+			files[0].SourceFingerprint = "initial"
+			repair := e.processFile(t.Context(), files[0])
+			require.NoError(t, repair.err)
+			require.False(t, repair.skip)
+			repair.retentionLease.Release()
+			repair.releaseStaged()
+			assert.Contains(t, logs.String(), "full parse "+string(agent)+" "+files[0].Path+": project needs reparse")
+		})
+	}
+}
+
 func TestProcessFileS3UsesObjectMetadataToSkipBeforeFetch(t *testing.T) {
 	database := openTestDB(t)
 	const uuid = "11111111-1111-4111-8111-111111111111"

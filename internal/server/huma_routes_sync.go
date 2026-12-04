@@ -49,6 +49,7 @@ type remoteHostStatus struct {
 
 type syncStatusResponse struct {
 	RemoteHosts    []remoteHostStatus `json:"remote_hosts"`
+	CollectionOff  bool               `json:"collection_off" doc:"Local session collection is off"`
 	SyncPending    bool               `json:"sync_pending" doc:"Local ingestion is catching up after an idle period"`
 	ArchiveStale   bool               `json:"archive_stale" doc:"Results may reflect the archive before a required parser rebuild"`
 	UpgradePending bool               `json:"upgrade_pending" doc:"Some session results may be out of date after a scoped parser upgrade"`
@@ -232,6 +233,7 @@ func (s *Server) humaSyncStatus(
 	if engine == nil {
 		return &jsonOutput[syncStatusResponse]{Body: syncStatusResponse{
 			RemoteHosts:    remoteHosts,
+			CollectionOff:  s.collectionOff(),
 			ArchiveStale:   s.archiveStale(),
 			SyncPending:    s.syncPending(),
 			UpgradePending: upgradePending,
@@ -252,6 +254,7 @@ func (s *Server) humaSyncStatus(
 	return &jsonOutput[syncStatusResponse]{
 		Body: syncStatusResponse{
 			RemoteHosts:    remoteHosts,
+			CollectionOff:  s.collectionOff(),
 			ArchiveStale:   s.archiveStale(),
 			SyncPending:    s.syncPending(),
 			UpgradePending: upgradePending,
@@ -334,7 +337,7 @@ func (s *Server) syncEngineForLocal(ctx context.Context, local *db.DB) *syncpkg.
 		DisabledAgents:          cfg.DisabledAgents,
 		IncludeCwdPrefixes:      cfg.SyncIncludeCwdPrefixes,
 		ScanProtectedPaths:      cfg.ScanProtectedPaths,
-		Machine:                 cfg.InstallationID,
+		Machine:                 cfg.LocalSessionMachine(),
 		BlockedResultCategories: cfg.ResultContentBlockedCategories,
 		ArchiveContent:          cfg.ArchiveContent,
 		FrictionEnabled:         cfg.Friction.Enabled,

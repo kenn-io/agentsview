@@ -60,6 +60,11 @@ func addMessageUsageCounters(ctx context.Context, w *writerHandle, progress Open
 
 const usageCounterFillPendingSQL = `SELECT EXISTS(SELECT 1 FROM stats WHERE key='usage_counter_fill_cursor')`
 
+// usageCounterFillBatchSize is a package variable so serial unit tests can
+// exercise multi-batch cursor resume on small fixtures. Tests overriding it
+// must not call t.Parallel().
+var usageCounterFillBatchSize = 5000
+
 func usageCounterFillPending(row rowScanner) (bool, error) {
 	var pending bool
 	err := row.Scan(&pending)
@@ -99,7 +104,7 @@ func fillMessageUsageCounterBatch(ctx context.Context, w *writerHandle) (bool, e
 	}
 	var hi sql.NullInt64
 	var count int
-	if err := tx.QueryRowContext(ctx, `SELECT MAX(id), COUNT(*) FROM (SELECT id FROM messages WHERE id > ? ORDER BY id LIMIT 5000)`, cursor.Int64).Scan(&hi, &count); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT MAX(id), COUNT(*) FROM (SELECT id FROM messages WHERE id > ? ORDER BY id LIMIT ?)`, cursor.Int64, usageCounterFillBatchSize).Scan(&hi, &count); err != nil {
 		return false, err
 	}
 	if hi.Valid {
@@ -108,7 +113,7 @@ func fillMessageUsageCounterBatch(ctx context.Context, w *writerHandle) (bool, e
 			return false, err
 		}
 	}
-	done := count < 5000
+	done := count < usageCounterFillBatchSize
 	if done {
 		if _, err = tx.ExecContext(ctx, `DELETE FROM stats WHERE key='usage_counter_fill_cursor'`); err != nil {
 			return false, err

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"runtime"
@@ -14,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/kit/consolewindow"
 )
 
 // serviceKind names one background auto-push service: PostgreSQL or
@@ -241,7 +241,7 @@ type cmdRunner func(ctx context.Context, name string, args ...string) (string, e
 func defaultRunner(
 	ctx context.Context, name string, args ...string,
 ) (string, error) {
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	out, err := consolewindow.CommandContext(ctx, name, args...).CombinedOutput()
 	return string(out), err
 }
 

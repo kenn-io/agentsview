@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -28,6 +27,7 @@ import (
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/stringutil"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/kit/consolewindow"
 )
 
 func (s *Server) registerSessionRoutes() {
@@ -832,6 +832,17 @@ func (s *Server) humaSessionUsage(
 func sessionUsageQueryError(err error) error {
 	if handled := handleHumaContextError(err); handled != nil {
 		return handled
+	}
+	if errors.Is(err, db.ErrDataPreparing) {
+		headers := http.Header{}
+		headers.Add("Retry-After", writerClosedRetryAfterSeconds)
+		return huma.ErrorWithHeaders(&sessionUsageError{
+			Status: http.StatusServiceUnavailable,
+			Body: sessionUsageErrorBody{
+				Code:    "data_preparing",
+				Message: "Usage data is still being prepared. Retry shortly.",
+			},
+		}, headers)
 	}
 	if identity, ok := errors.AsType[*db.SessionIdentityError](err); ok && identity.State == "ambiguous" {
 		return &sessionUsageError{Status: http.StatusConflict, Body: sessionUsageErrorBody{
@@ -1892,7 +1903,7 @@ func (s *Server) humaResumeSession(
 			return nil, err
 		}
 		// A resumed terminal belongs to the user and outlives this request.
-		proc := exec.CommandContext(context.WithoutCancel(ctx), termBin, termArgs...)
+		proc := consolewindow.CommandContext(context.WithoutCancel(ctx), termBin, termArgs...)
 		proc.Stdout = nil
 		proc.Stderr = nil
 		proc.Stdin = nil
@@ -2021,7 +2032,7 @@ func (s *Server) humaResumeSession(
 		return nil, err
 	}
 	// A resumed terminal belongs to the user and outlives this request.
-	proc := exec.CommandContext(context.WithoutCancel(ctx), termBin, termArgs...)
+	proc := consolewindow.CommandContext(context.WithoutCancel(ctx), termBin, termArgs...)
 	proc.Stdout = nil
 	proc.Stderr = nil
 	proc.Stdin = nil
