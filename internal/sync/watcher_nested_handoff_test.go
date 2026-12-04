@@ -13,51 +13,10 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-type nestedParkFactory struct {
-	parser.ProviderFactory
-	started                                        chan string
-	releasePrimary, releaseSecondary, releaseLater <-chan struct{}
-}
-
-func (f nestedParkFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return nestedParkProvider{Provider: f.ProviderFactory.NewProvider(cfg), nestedParkFactory: f}
-}
-
-type nestedParkProvider struct {
-	parser.Provider
-	nestedParkFactory
-}
-
-func (p nestedParkProvider) DiscoverEach(ctx context.Context, visit func(parser.SourceRef) error) error {
-	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, visit)
-}
-
-func (p nestedParkProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
-	name := strings.TrimSuffix(filepath.Base(req.Source.DisplayPath), ".jsonl")
-	var release <-chan struct{}
-	switch name {
-	case "primary1", "primary2":
-		release = p.releasePrimary
-	case "secondary1", "secondary2":
-		release = p.releaseSecondary
-	case "primary3", "primary4", "secondary3", "secondary4":
-		release = p.releaseLater
-	}
-	if release != nil {
-		p.started <- name
-		select {
-		case <-release:
-		case <-ctx.Done():
-			return parser.ParseOutcome{}, ctx.Err()
-		}
-	}
-	return p.Provider.Parse(ctx, req)
-}
-
 func TestWatcherDispatchesDuringNestedPass(t *testing.T) {
 	archive := openTestDB(t)
 	root := t.TempDir()
-	names := []string{"primary1", "primary2", "primary3", "primary4", "secondary1", "secondary2", "secondary3", "secondary4", "live"}
+	names := []string{"primary1", "primary2", "primary3", "secondary1", "secondary2", "secondary3", "live"}
 	for _, name := range names {
 		writeGroupedClaudeFixture(t, root, name)
 	}
@@ -68,7 +27,25 @@ func TestWatcherDispatchesDuringNestedPass(t *testing.T) {
 	releaseSecondary := sync.OnceFunc(func() { close(secondary) })
 	releaseLater := sync.OnceFunc(func() { close(later) })
 	started := make(chan string, 12)
-	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{nestedParkFactory{factory, started, primary, secondary, later}}})
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{hookedProviderFactory{ProviderFactory: factory, parse: func(ctx context.Context, req parser.ParseRequest) {
+		name := strings.TrimSuffix(filepath.Base(req.Source.DisplayPath), ".jsonl")
+		var release <-chan struct{}
+		switch name {
+		case "primary1", "primary2":
+			release = primary
+		case "secondary1", "secondary2":
+			release = secondary
+		case "primary3", "secondary3":
+			release = later
+		}
+		if release != nil {
+			started <- name
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		}
+	}}}})
 	engine.workerCountOverride = 2
 	t.Cleanup(engine.Close)
 	backend := newFakeWatchBackend()
@@ -88,11 +65,11 @@ func TestWatcherDispatchesDuringNestedPass(t *testing.T) {
 		}
 		w.eventSink.signal()
 	}
-	send("primary1", "primary2", "primary3", "primary4")
+	send("primary1", "primary2", "primary3")
 	for range 2 {
 		require.Contains(t, requireReceiveWithin(t, started, 10*time.Second), "primary")
 	}
-	send("secondary1", "secondary2", "secondary3", "secondary4")
+	send("secondary1", "secondary2", "secondary3")
 	require.Eventually(t, func() bool { return engine.syncMu.liveWaiting() }, 10*time.Second, time.Millisecond)
 	releasePrimary()
 	for range 2 {

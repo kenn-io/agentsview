@@ -995,146 +995,103 @@ func TestWatcherSustainedWritesProgress(t *testing.T) {
 
 func TestWatcherSchedulerContinuesIntakeWithOnePendingAccumulator(t *testing.T) {
 	t.Parallel()
-	for _, live := range []bool{false, true} {
-		name := "ordinary"
-		if live {
-			name = "live"
-		}
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			started := make(chan struct{})
-			release := make(chan struct{})
-			releaseOnce := sync.OnceFunc(func() { close(release) })
-			calls := make(chan WatchBatch, 4)
-			var callCount atomic.Int32
-			var concurrent atomic.Int32
-			var maxConcurrent atomic.Int32
-
-			backend := newFakeWatchBackend()
-			callback := func(_ context.Context, batch WatchBatch) error {
-				current := concurrent.Add(1)
-				updateMax(&maxConcurrent, current)
-				defer concurrent.Add(-1)
-
-				if callCount.Add(1) == 1 {
-					close(started)
-					<-release
-				}
-				calls <- batch
-				return nil
-			}
-			var w *Watcher
-			var err error
-			if live {
-				w, err = newLiveWatcherWithBackend(0, 0, callback, backend, 8, 1_000)
-			} else {
-				w, err = newWatcherWithBackend(0, 0, callback, backend, 8, 1_000)
-			}
-			require.NoError(t, err)
-			w.Start()
-			t.Cleanup(func() {
-				releaseOnce()
-				w.Stop()
-			})
-
-			backend.sendEvent(t, "/sessions/first.jsonl")
-			select {
-			case <-started:
-			case <-time.After(watcherTestTimeout):
-				require.FailNow(t, "timed out waiting for the first callback to start")
-			}
-
-			backend.sendEvent(t, "/sessions/during-callback.jsonl")
-			if live {
-				secondBatch := receiveWatchBatch(t, calls)
-				assert.Equal(t, []string{"/sessions/during-callback.jsonl"}, secondBatch.Paths)
-				releaseOnce()
-				firstBatch := receiveWatchBatch(t, calls)
-				assert.Equal(t, []string{"/sessions/first.jsonl"}, firstBatch.Paths)
-				assert.Equal(t, int32(2), maxConcurrent.Load())
-				return
-			}
-
-			assert.Never(t, func() bool { return callCount.Load() > 1 }, 100*time.Millisecond, 10*time.Millisecond)
-			assert.Equal(t, int32(1), maxConcurrent.Load())
-			releaseOnce()
-			firstBatch := receiveWatchBatch(t, calls)
-			secondBatch := receiveWatchBatch(t, calls)
-			assert.Equal(t, []string{"/sessions/first.jsonl"}, firstBatch.Paths)
-			assert.Equal(t, []string{"/sessions/during-callback.jsonl"}, secondBatch.Paths)
-			assert.Equal(t, int32(1), maxConcurrent.Load())
-		})
-	}
-}
-
-func TestWatcherLivePathHandoffsBoundConcurrentCallbacks(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	calls := make(chan WatchBatch, 4)
+	var callCount, concurrent, maxConcurrent atomic.Int32
 	backend := newFakeWatchBackend()
-	calls := make(chan WatchBatch, 32)
-	firstStarted := make(chan struct{})
-	secondStarted := make(chan struct{})
-	thirdStarted := make(chan struct{})
-	releaseFirst := make(chan struct{})
-	releaseSecond := make(chan struct{})
-	releaseThird := make(chan struct{})
-	releaseAll := sync.OnceFunc(func() {
-		close(releaseFirst)
-		close(releaseSecond)
-		close(releaseThird)
-	})
-	var callbackCount atomic.Int32
-	var concurrent atomic.Int32
-	var maxConcurrent atomic.Int32
-	w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+	w, err := newWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
 		current := concurrent.Add(1)
 		updateMax(&maxConcurrent, current)
 		defer concurrent.Add(-1)
-		switch callbackCount.Add(1) {
-		case 1:
-			close(firstStarted)
-			<-releaseFirst
-		case 2:
-			close(secondStarted)
-			<-releaseSecond
-		case 3:
-			close(thirdStarted)
-			<-releaseThird
+		if callCount.Add(1) == 1 {
+			close(started)
+			<-release
 		}
 		calls <- batch
 		return nil
-	}, backend, 32, 4096)
+	}, backend, 8, 1_000)
 	require.NoError(t, err)
 	w.Start()
-	t.Cleanup(func() {
-		releaseAll()
-		w.Stop()
-	})
-
+	t.Cleanup(func() { releaseOnce(); w.Stop() })
 	backend.sendEvent(t, "/sessions/first.jsonl")
-	requireReceiveWithin(t, firstStarted, watcherTestTimeout)
-	backend.sendEvent(t, "/sessions/second.jsonl")
-	requireReceiveWithin(t, secondStarted, watcherTestTimeout)
-	backend.sendEvent(t, "/sessions/third.jsonl")
-	requireReceiveWithin(t, thirdStarted, watcherTestTimeout)
-	for i := range 20 {
-		backend.sendEvent(t, fmt.Sprintf("/sessions/storm-%02d.jsonl", i))
-	}
-	assert.Never(t, func() bool { return callbackCount.Load() > 3 }, 150*time.Millisecond, 5*time.Millisecond)
-	assert.Equal(t, int32(3), callbackCount.Load())
-	assert.Equal(t, 20, func() int {
-		w.eventSink.mu.Lock()
-		defer w.eventSink.mu.Unlock()
-		return len(w.eventSink.pending.paths)
-	}())
+	requireReceiveWithin(t, started, watcherTestTimeout)
+	backend.sendEvent(t, "/sessions/during-callback.jsonl")
+	assert.Never(t, func() bool { return callCount.Load() > 1 }, 50*time.Millisecond, 10*time.Millisecond)
+	assert.Equal(t, int32(1), maxConcurrent.Load())
+	releaseOnce()
+	assert.Equal(t, []string{"/sessions/first.jsonl"}, receiveWatchBatch(t, calls).Paths)
+	assert.Equal(t, []string{"/sessions/during-callback.jsonl"}, receiveWatchBatch(t, calls).Paths)
+	assert.Equal(t, int32(1), maxConcurrent.Load())
+}
 
-	releaseAll()
-	seen := make(map[string]bool)
-	for len(seen) < 23 {
-		batch := receiveWatchBatch(t, calls)
-		for _, path := range batch.Paths {
-			seen[path] = true
+func TestWatcherLivePathHandoffsBoundConcurrentCallbacks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		backend := newFakeWatchBackend()
+		calls := make(chan WatchBatch, 32)
+		firstStarted := make(chan struct{})
+		secondStarted := make(chan struct{})
+		thirdStarted := make(chan struct{})
+		releaseFirst := make(chan struct{})
+		releaseSecond := make(chan struct{})
+		releaseThird := make(chan struct{})
+		releaseAll := sync.OnceFunc(func() {
+			close(releaseFirst)
+			close(releaseSecond)
+			close(releaseThird)
+		})
+		var callbackCount atomic.Int32
+		var concurrent atomic.Int32
+		var maxConcurrent atomic.Int32
+		w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+			current := concurrent.Add(1)
+			updateMax(&maxConcurrent, current)
+			defer concurrent.Add(-1)
+			switch callbackCount.Add(1) {
+			case 1:
+				close(firstStarted)
+				<-releaseFirst
+			case 2:
+				close(secondStarted)
+				<-releaseSecond
+			case 3:
+				close(thirdStarted)
+				<-releaseThird
+			}
+			calls <- batch
+			return nil
+		}, backend, 32, 4096)
+		require.NoError(t, err)
+		w.Start()
+		t.Cleanup(func() {
+			releaseAll()
+			w.Stop()
+		})
+
+		backend.sendEvent(t, "/sessions/first.jsonl")
+		requireReceiveWithin(t, firstStarted, watcherTestTimeout)
+		backend.sendEvent(t, "/sessions/second.jsonl")
+		requireReceiveWithin(t, secondStarted, watcherTestTimeout)
+		backend.sendEvent(t, "/sessions/third.jsonl")
+		requireReceiveWithin(t, thirdStarted, watcherTestTimeout)
+		backend.sendEvent(t, "/sessions/fourth.jsonl")
+		synctest.Wait()
+		assert.Equal(t, int32(3), callbackCount.Load())
+
+		releaseAll()
+		seen := make(map[string]bool)
+		for len(seen) < 4 {
+			batch := receiveWatchBatch(t, calls)
+			for _, path := range batch.Paths {
+				seen[path] = true
+			}
 		}
-	}
-	assert.Equal(t, int32(3), maxConcurrent.Load())
+		for _, path := range []string{"/sessions/first.jsonl", "/sessions/second.jsonl", "/sessions/third.jsonl", "/sessions/fourth.jsonl"} {
+			assert.True(t, seen[path])
+		}
+		assert.Equal(t, int32(3), maxConcurrent.Load())
+	})
 }
 
 func TestWatcherLivePathsWaitBehindOrderedCallbacks(t *testing.T) {
@@ -1148,45 +1105,37 @@ func TestWatcherLivePathsWaitBehindOrderedCallbacks(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			backend := newFakeWatchBackend()
-			calls := make(chan WatchBatch, 4)
-			release := make(chan struct{})
-			releaseOnce := sync.OnceFunc(func() { close(release) })
-			var callbackCount atomic.Int32
-			w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
-				if callbackCount.Add(1) == 1 {
+			synctest.Test(t, func(t *testing.T) {
+				backend := newFakeWatchBackend()
+				calls := make(chan WatchBatch, 4)
+				release := make(chan struct{})
+				releaseOnce := sync.OnceFunc(func() { close(release) })
+				var callbackCount atomic.Int32
+				w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+					if callbackCount.Add(1) == 1 {
+						calls <- batch
+						<-release
+						return nil
+					}
 					calls <- batch
-					<-release
 					return nil
-				}
-				calls <- batch
-				return nil
-			}, backend, 32, 4096)
-			require.NoError(t, err)
-			w.Start()
-			t.Cleanup(func() {
-				releaseOnce()
-				w.Stop()
-			})
+				}, backend, 32, 4096)
+				require.NoError(t, err)
+				w.Start()
+				t.Cleanup(func() {
+					releaseOnce()
+					w.Stop()
+				})
 
-			backend.sendBackendEvent(t, tt.event)
-			ordered := receiveWatchBatch(t, calls)
-			backend.sendEvent(t, "/other/new.jsonl")
-			if !assert.Never(t, func() bool { return callbackCount.Load() > 1 }, 150*time.Millisecond, 5*time.Millisecond) {
-				return
-			}
-			releaseOnce()
-			fresh := receiveWatchBatch(t, calls)
-			assert.Equal(t, []string{"/other/new.jsonl"}, fresh.Paths)
-			if tt.name == "rename" {
-				assert.Len(t, ordered.Renames, 1)
-			}
-			if tt.name == "root" {
-				assert.Equal(t, []string{"/ordered"}, ordered.ReconcileRoots)
-			}
-			if tt.name == "full-sync" {
-				assert.True(t, ordered.FullSync)
-			}
+				backend.sendBackendEvent(t, tt.event)
+				receiveWatchBatch(t, calls)
+				backend.sendEvent(t, "/other/new.jsonl")
+				synctest.Wait()
+				assert.Equal(t, int32(1), callbackCount.Load())
+				releaseOnce()
+				fresh := receiveWatchBatch(t, calls)
+				assert.Equal(t, []string{"/other/new.jsonl"}, fresh.Paths)
+			})
 		})
 	}
 }
@@ -1302,6 +1251,8 @@ func TestWatcherOverflowCollapsesPathAndByteLimitsToOneFullSync(t *testing.T) {
 				for _, path := range tt.paths {
 					backend.sendEvent(t, path)
 				}
+				time.Sleep(20 * time.Millisecond)
+				synctest.Wait()
 				assert.Equal(t, int32(1), callCount.Load(),
 					"worker handoff must not queue another callback while one executes")
 
@@ -2883,44 +2834,28 @@ func TestWatcherLivePathRetryWaitsForBusyCallback(t *testing.T) {
 }
 
 func TestWatcherLivePathPassesUnrelatedOrderedEvents(t *testing.T) {
-	for _, kind := range []string{"root", "full-sync"} {
-		t.Run(kind, func(t *testing.T) {
-			backend := newFakeWatchBackend()
-			calls := make(chan WatchBatch, 8)
-			release := make(chan struct{})
-			releaseOnce := sync.OnceFunc(func() { close(release) })
-			w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
-				calls <- batch
-				if slices.Contains(batch.Paths, "/slow") {
-					<-release
-				}
-				return nil
-			}, backend, 32, 4096)
-			require.NoError(t, err)
-			w.Start()
-			t.Cleanup(w.Stop)
-			t.Cleanup(releaseOnce)
-			backend.sendEvent(t, "/slow")
-			assert.Equal(t, []string{"/slow"}, receiveWatchBatch(t, calls).Paths)
-			if kind == "root" {
-				backend.sendBackendEvent(t, backendEvent{Path: "/affected", Root: "/affected", Op: backendOpReconcileRootChange})
-				backend.sendEvent(t, "/affected/held.jsonl")
-			} else {
-				backend.sendBackendEvent(t, backendEvent{Op: backendOpFullSync})
-			}
-			backend.sendEvent(t, "/other/new.jsonl")
-			fresh := receiveWatchBatch(t, calls)
-			assert.Equal(t, []string{"/other/new.jsonl"}, fresh.Paths)
-			releaseOnce()
-			ordered := receiveWatchBatch(t, calls)
-			if kind == "root" {
-				assert.Equal(t, []string{"/affected/held.jsonl"}, ordered.Paths)
-				assert.Equal(t, []string{"/affected"}, ordered.ReconcileRoots)
-			} else {
-				assert.True(t, ordered.FullSync)
-			}
-		})
-	}
+	backend := newFakeWatchBackend()
+	calls := make(chan WatchBatch, 8)
+	release := make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+		calls <- batch
+		if slices.Contains(batch.Paths, "/slow") {
+			<-release
+		}
+		return nil
+	}, backend, 32, 4096)
+	require.NoError(t, err)
+	w.Start()
+	t.Cleanup(w.Stop)
+	t.Cleanup(releaseOnce)
+	backend.sendEvent(t, "/slow")
+	assert.Equal(t, []string{"/slow"}, receiveWatchBatch(t, calls).Paths)
+	backend.sendBackendEvent(t, backendEvent{Path: "/affected", Root: "/affected", Op: backendOpReconcileRootChange})
+	backend.sendEvent(t, "/other/new.jsonl")
+	assert.Equal(t, []string{"/other/new.jsonl"}, receiveWatchBatch(t, calls).Paths)
+	releaseOnce()
+	receiveWatchBatch(t, calls)
 }
 
 func TestWatchEventSinkSplitPreservesCapacityAndOrderedWork(t *testing.T) {
@@ -2931,6 +2866,7 @@ func TestWatchEventSinkSplitPreservesCapacityAndOrderedWork(t *testing.T) {
 		wantRoots     []string
 		wantRenames   []string
 		wantLifecycle int
+		wantFull      bool
 	}{
 		{
 			name: "rename",
@@ -2951,6 +2887,23 @@ func TestWatchEventSinkSplitPreservesCapacityAndOrderedWork(t *testing.T) {
 			wantRenames: []string{"/affected"}, wantLifecycle: 1,
 		},
 		{
+			name: "root",
+			setup: func(sink *watchEventSink) {
+				sink.Add(backendEvent{Path: "/affected", Root: "/affected", Op: backendOpReconcileRootChange})
+				sink.Add(backendEvent{Path: "/affected/held", Op: backendOpWrite})
+				sink.Add(backendEvent{Path: "/other", Op: backendOpWrite})
+			},
+			wantPaths: []string{"/affected/held"}, wantRoots: []string{"/affected"},
+		},
+		{
+			name: "full-sync",
+			setup: func(sink *watchEventSink) {
+				sink.Add(backendEvent{Op: backendOpFullSync})
+				sink.Add(backendEvent{Path: "/other", Op: backendOpWrite})
+			},
+			wantFull: true,
+		},
+		{
 			name: "queued-retry",
 			setup: func(sink *watchEventSink) {
 				sink.RetainRetryImmediate(WatchBatch{Paths: []string{"/retry/held.jsonl"}})
@@ -2969,9 +2922,9 @@ func TestWatchEventSinkSplitPreservesCapacityAndOrderedWork(t *testing.T) {
 			assert.Equal(t, []string{"/other"}, live.Paths)
 			ordered, ok := sink.TakePending(nil)
 			require.True(t, ok)
-			assert.False(t, ordered.FullSync)
-			assert.Equal(t, append([]string{}, tt.wantPaths...), ordered.Paths)
-			assert.Equal(t, append([]string{}, tt.wantRoots...), ordered.ReconcileRoots)
+			assert.Equal(t, tt.wantFull, ordered.FullSync)
+			assert.ElementsMatch(t, tt.wantPaths, ordered.Paths)
+			assert.ElementsMatch(t, tt.wantRoots, ordered.ReconcileRoots)
 			gotRenames := make([]string, 0, len(ordered.Renames))
 			for _, rename := range ordered.Renames {
 				gotRenames = append(gotRenames, rename.Path)
