@@ -2867,36 +2867,25 @@ func claudeToolResultAllowed(sessionPath, resultPath string) bool {
 func readClaudePersistedToolResultContext(
 	ctx context.Context, sessionPath, resultPath string,
 ) (string, bool, error) {
-	if resultPath == "" {
+	if err := ctx.Err(); err != nil {
+		return "", false, err
+	}
+	if !claudeToolResultAllowed(sessionPath, resultPath) {
 		return "", false, nil
 	}
-	if !filepath.IsAbs(resultPath) {
-		return "", false, nil
+	f, err := os.Open(filepath.Clean(resultPath))
+	if err != nil {
+		return "", false, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
 	}
-	cleanResult := filepath.Clean(resultPath)
-	for _, dir := range claudeToolResultDirs(sessionPath) {
-		if err := ctx.Err(); err != nil {
-			return "", false, err
-		}
-		if !pathWithinDir(cleanResult, dir) {
-			continue
-		}
-		f, err := os.Open(cleanResult)
-		if err != nil {
-			return "", false, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
-		}
-		text, readErr := readPersistedToolResultText(ctx, f)
-		closeErr := f.Close()
-		if errors.Is(readErr, context.Canceled) ||
-			errors.Is(readErr, context.DeadlineExceeded) {
-			return "", false, readErr
-		}
-		if readErr != nil || closeErr != nil {
-			return "", false, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
-		}
-		return text, true, nil
+	text, readErr := readPersistedToolResultText(ctx, f)
+	closeErr := f.Close()
+	if errors.Is(readErr, context.Canceled) || errors.Is(readErr, context.DeadlineExceeded) {
+		return "", false, readErr
 	}
-	return "", false, nil
+	if readErr != nil || closeErr != nil {
+		return "", false, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
+	}
+	return text, true, nil
 }
 
 func claudeToolResultDirs(sessionPath string) []string {

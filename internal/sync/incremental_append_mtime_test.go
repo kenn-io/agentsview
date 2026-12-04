@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -220,4 +221,149 @@ func TestIncrementalAppendUnchangedSourceStillSkips(t *testing.T) {
 	assert.Equal(t, 1, unchanged.Skipped,
 		"the second sync must skip the unchanged transcript")
 	assert.Zero(t, unchanged.Synced)
+}
+
+func TestIncrementalAppendReservationUsesCapturedSize(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database := openTestDB(t)
+	root := t.TempDir()
+	path := filepath.Join(root, "project-a", "captured.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	initial := testjsonl.ClaudeUserJSON("start", "2024-01-01T10:00:00Z") + "\n"
+	require.NoError(t, os.WriteFile(path, []byte(initial), 0o644))
+	engine := NewEngine(ctx, database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	engine.parseRetentionBudget = newParseRetentionBudget(2 << 20)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	appendFile(t, path, testjsonl.ClaudeUserJSON("next", "2024-01-01T10:00:01Z")+"\n")
+	captured, err := os.Stat(path)
+	require.NoError(t, err)
+	appendFile(t, path, testjsonl.ClaudeUserJSON(strings.Repeat("x", 600<<10), "2024-01-01T10:00:02Z")+"\n")
+	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+	require.True(t, ok)
+	lease, err := engine.retentionBudget().acquire(ctx, 1)
+	require.NoError(t, err)
+	defer lease.Release()
+	type result struct {
+		value   processResult
+		applied bool
+	}
+	done := make(chan result, 1)
+	go func() {
+		value, applied := engine.tryProviderIncrementalAppend(ctx, provider, parser.SourceRef{Provider: parser.AgentClaude, Key: path, DisplayPath: path, FingerprintKey: path}, parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path}, parser.SourceFingerprint{Key: path, Size: captured.Size(), MTimeNS: captured.ModTime().UnixNano()}, nil, "", nil, nil)
+		done <- result{value, applied}
+	}()
+	var got result
+	select {
+	case <-engine.retentionBudget().pressureSignal():
+		lease.Release()
+		got = <-done
+		t.Error("small captured append waited for another read because later uncaptured bytes were reserved")
+	case got = <-done:
+	}
+	require.True(t, got.applied)
+	require.NotNil(t, got.value.incremental)
+	defer got.value.retentionLease.Release()
+	require.Len(t, got.value.incremental.msgs, 1)
+	assert.Equal(t, "next", got.value.incremental.msgs[0].Content)
+}
+
+type pausedIncrementalReader struct {
+	parser.Provider
+	started chan<- error
+	release <-chan struct{}
+}
+
+func (p pausedIncrementalReader) ParseIncremental(ctx context.Context, req parser.IncrementalRequest) (parser.IncrementalOutcome, parser.IncrementalStatus, error) {
+	f, err := os.Open(req.Source.DisplayPath)
+	if err != nil {
+		p.started <- err
+		return parser.IncrementalOutcome{}, 0, err
+	}
+	defer f.Close()
+	var b [1]byte
+	_, err = f.Read(b[:])
+	p.started <- err
+	if err != nil {
+		return parser.IncrementalOutcome{}, 0, err
+	}
+	select {
+	case <-p.release:
+	case <-ctx.Done():
+		return parser.IncrementalOutcome{}, 0, ctx.Err()
+	}
+	return p.Provider.ParseIncremental(ctx, req)
+}
+
+func TestIncrementalAppendSavesWhileOtherSourcesAreReading(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	database := openTestDB(t)
+	root := t.TempDir()
+	project := filepath.Join(root, "project-a")
+	require.NoError(t, os.MkdirAll(project, 0o755))
+	paths := []string{filepath.Join(project, "selected.jsonl"), filepath.Join(project, "other-a.jsonl"), filepath.Join(project, "other-b.jsonl")}
+	for i, path := range paths {
+		content := "start"
+		if i == 0 {
+			content = strings.Repeat("x", 600<<10)
+		}
+		require.NoError(t, os.WriteFile(path, []byte(testjsonl.ClaudeUserJSON(content, "2024-01-01T10:00:00Z")+"\n"), 0o644))
+	}
+	engine := NewEngine(ctx, database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	engine.parseRetentionBudget = newParseRetentionBudget(2 << 20)
+	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
+	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+	require.True(t, ok)
+	for _, path := range paths {
+		appendFile(t, path, testjsonl.ClaudeUserJSON("next", "2024-01-01T10:00:01Z")+"\n")
+	}
+	started := make(chan error, 2)
+	release := make(chan struct{})
+	done := make(chan processResult, 2)
+	count := 0
+	t.Cleanup(func() {
+		cancel()
+		close(release)
+		for range count {
+			result := <-done
+			result.retentionLease.Release()
+		}
+	})
+	for _, path := range paths[1:] {
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		count++
+		go func() {
+			result, _ := engine.tryProviderIncrementalAppend(ctx, pausedIncrementalReader{Provider: provider, started: started, release: release}, parser.SourceRef{Provider: parser.AgentClaude, Key: path, DisplayPath: path, FingerprintKey: path}, parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path}, parser.SourceFingerprint{Key: path, Size: info.Size(), MTimeNS: info.ModTime().UnixNano()}, nil, "", nil, nil)
+			done <- result
+		}()
+	}
+	for range 2 {
+		require.NoError(t, <-started)
+	}
+	info, err := os.Stat(paths[0])
+	require.NoError(t, err)
+	selected := make(chan processResult, 1)
+	go func() {
+		result, _ := engine.tryProviderIncrementalAppend(ctx, provider, parser.SourceRef{Provider: parser.AgentClaude, Key: paths[0], DisplayPath: paths[0], FingerprintKey: paths[0]}, parser.DiscoveredFile{Agent: parser.AgentClaude, Path: paths[0]}, parser.SourceFingerprint{Key: paths[0], Size: info.Size(), MTimeNS: info.ModTime().UnixNano()}, nil, "", nil, nil)
+		selected <- result
+	}()
+	var result processResult
+	select {
+	case <-engine.retentionBudget().pressureSignal():
+		cancel()
+		result = <-selected
+		t.Fatal("selected append waited for the other reads")
+	case result = <-selected:
+	}
+	require.NotNil(t, result.incremental)
+	defer result.retentionLease.Release()
+	require.NoError(t, engine.writeIncremental(ctx, result.incremental))
+	messages, err := database.GetMessages(ctx, result.incremental.sessionID, 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "next", messages[1].Content)
 }

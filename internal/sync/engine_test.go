@@ -7160,6 +7160,7 @@ func TestProjectIdentityIncrementalStatePreservesExplicitSourceProject(
 				t.Context(),
 				parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path},
 				appendedInfo,
+				appendedInfo.Size(),
 				parser.AgentClaude,
 				func(
 					_ string,
@@ -7263,6 +7264,7 @@ func TestProjectIdentityLegacyMappedSnapshotReparsesBeforeIncrementalAppend(
 		t.Context(),
 		parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path},
 		appendedInfo,
+		appendedInfo.Size(),
 		parser.AgentClaude,
 		func(
 			_ string,

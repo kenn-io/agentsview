@@ -302,7 +302,7 @@ func (e *Engine) tryProviderIncrementalAppend(
 	}
 	run := func() (processResult, bool) {
 		return e.tryIncrementalJSONL(
-			ctx, file, info, file.Agent, parseFn,
+			ctx, file, info, parseFingerprint.Size, file.Agent, parseFn,
 			checkpoint, fullHash, hashState, currentHash, metaTitleChanged, prefixReserved,
 		)
 	}
@@ -363,6 +363,7 @@ func (e *Engine) tryIncrementalJSONL(
 	ctx context.Context,
 	file parser.DiscoveredFile,
 	info os.FileInfo,
+	readEnd int64,
 	agent parser.AgentType,
 	parseFn incrementalParseFunc,
 	checkpoint *db.ParserCheckpoint,
@@ -500,14 +501,14 @@ func (e *Engine) tryIncrementalJSONL(
 	// retention lease estimated from the stat snapshot. It is attached to the
 	// incremental results below and released on every decline (fall-through to
 	// a full parse re-acquires at the provider parse seam) or skip return.
-	sourceBytes := currentSize - inc.FileSize
+	sourceBytes := readEnd - inc.FileSize
 	retentionBytes := sourceBytes
 	if agent == parser.AgentClaude {
 		// The same reservation covers a bounded split scan and suffix reparse.
 		retentionBytes += min(parser.ClaudeSplitScanWindow, inc.FileSize)
 	}
 	if rebuildsPrefix {
-		retentionBytes = currentSize
+		retentionBytes = readEnd
 	}
 	lease, leaseErr := e.retentionBudget().acquire(
 		ctx, retentionBytes,
@@ -517,7 +518,7 @@ func (e *Engine) tryIncrementalJSONL(
 	}
 	if agent == parser.AgentClaude {
 		limit := max(e.retentionBudget().capacity, e.retentionBudget().pendingCapacity)
-		sidecars, err := parser.ClaudePersistedToolResultBytes(ctx, file.Path, inc.FileSize, currentSize, limit)
+		sidecars, err := parser.ClaudePersistedToolResultBytes(ctx, file.Path, inc.FileSize, readEnd, limit)
 		if err != nil {
 			lease.Release()
 			return processResult{err: err}, true
