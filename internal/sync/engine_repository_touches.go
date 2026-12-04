@@ -165,8 +165,6 @@ func repositoryTouchLocations(sessionCwd string, call db.ToolCall) []string {
 }
 
 func joinTouchPath(base, target string) string {
-	base = strings.TrimSpace(base)
-	target = strings.TrimSpace(target)
 	if isWindowsTouchPath(target) {
 		return cleanWindowsTouchPath(target)
 	}
