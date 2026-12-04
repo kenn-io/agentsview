@@ -153,6 +153,9 @@
     });
   });
 
+  // Saved totals stay readable beside the error when the exact refresh fails.
+  const hideValues = $derived(!!usage.errors.summary && !usage.summary?.catchingUp);
+
   function fmtCredits(v: number): string {
     return String(v.toFixed(0));
   }
@@ -303,7 +306,7 @@
       sub={card.sub?.() ?? ""}
       tier={card.featured ? "lead" : card.context ? "context" : "standard"}
       featured={card.featured}
-      error={!!usage.errors.summary}
+      error={hideValues}
     />
   {/each}
 </div>

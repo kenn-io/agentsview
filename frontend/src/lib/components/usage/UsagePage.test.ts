@@ -184,6 +184,25 @@ describe("UsagePage refresh behavior", () => {
     expect(document.body.textContent).not.toContain("No token data");
   });
 
+  it("keeps saved totals visible beside an exact-refresh error", async () => {
+    vi.spyOn(usage, "fetchAll").mockResolvedValue();
+    const saved = usageSummaryWithUnsupported();
+    usage.summary = {
+      ...saved,
+      totals: { ...saved.totals, inputTokens: 150 },
+      catchingUp: true,
+    };
+    usage.errors.summary = "Refresh failed";
+    component = mount(UsagePage, { target: document.body });
+    await flushEffects();
+    const values = [...document.querySelectorAll(".summary-cards .card-value")]
+      .map((el) => el.textContent?.trim());
+    expect(values).toContain("150");
+    expect(values).not.toContain("--");
+    expect(document.body.textContent).toContain("Refresh failed");
+    expect(document.body.textContent).toContain("Retry");
+  });
+
   it.each(["sessions", "sync"] as const)("refreshes filter choices on %s events", async (scope) => {
     const refresh = vi.spyOn(sessions, "refreshFilterOptions").mockResolvedValue();
     const stats = vi.spyOn(sync, "loadStats").mockResolvedValue();
