@@ -35,6 +35,8 @@ func TestIncrementalSync_CodexLateUsageParity(t *testing.T) {
 		{"reply in tail", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), reasoning}, []string{reply("second"), count(100, 10), count(200, 20)}, true},
 		{"no eligible reply", parser.AgentCodex, config.ArchiveContentFull, nil, []string{count(200, 20)}, true},
 		{"orphan notification", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), testjsonl.CodexMsgJSON("user", notification, ts), reasoning}, []string{count(200, 20)}, true},
+		{"counts across syncs", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), reply("second")}, []string{count(100, 10)}, true},
+		{"fork", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), reasoning}, []string{count(200, 20)}, false},
 		{"two counts", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), reply("second")}, []string{count(100, 10), count(200, 20)}, false},
 	}
 	for _, tc := range cases {
@@ -44,6 +46,9 @@ func TestIncrementalSync_CodexLateUsageParity(t *testing.T) {
 			path := filepath.Join(root, "2024", "01", "01", "rollout-2024-01-01T10-00-00-"+uuid+".jsonl")
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 			rows := []string{testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", ts), testjsonl.CodexTurnContextJSON("gpt-5.5", ts), testjsonl.CodexMsgJSON("user", "question", ts)}
+			if tc.name == "fork" {
+				rows[0] = testjsonl.CodexForkedSessionMetaJSON(uuid, "019eb791-cf7d-75c1-8439-9ed74c1229fa", "/workspace/project-a", "codex_cli_rs", ts)
+			}
 			prefix := testjsonl.JoinJSONL(append(rows, tc.prefix...)...)
 			tail := testjsonl.JoinJSONL(tc.tail...)
 			require.NoError(t, os.WriteFile(path, []byte(prefix), 0o600))
@@ -62,6 +67,18 @@ func TestIncrementalSync_CodexLateUsageParity(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, got)
 			assert.Equal(t, tc.incremental, got.LastWriteIncremental)
+			if tc.name == "counts across syncs" {
+				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+				require.NoError(t, err)
+				_, err = f.WriteString(testjsonl.JoinJSONL(count(200, 20)))
+				require.NoError(t, err)
+				require.NoError(t, f.Close())
+				incremental.SyncPathsContext(t.Context(), []string{path})
+				got, err = incrementalDB.GetSessionFull(t.Context(), id)
+				require.NoError(t, err)
+				require.NotNil(t, got)
+				assert.True(t, got.LastWriteIncremental)
+			}
 			fullDB := dbtest.OpenTestDB(t)
 			full := sync.NewEngine(t.Context(), fullDB, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}, Machine: "local", ArchiveContent: tc.policy})
 			t.Cleanup(full.Close)
