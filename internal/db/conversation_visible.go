@@ -52,7 +52,8 @@ func ensureConversationVisibleSchema(ctx context.Context, tx *sql.Tx, deferBackf
 
 func conversationVisiblePending(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}) (bool, error) {
+},
+) (bool, error) {
 	var pending bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key=?)`, conversationVisibleBackfillPendingKey).Scan(&pending)
 	return pending, err

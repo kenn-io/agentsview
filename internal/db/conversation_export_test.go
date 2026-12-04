@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1235,20 +1236,48 @@ func TestConversationExportActiveArchiveExportsWhileWriterClosed(t *testing.T) {
 }
 
 func TestEnsureConversationExportInitializedWithClosedWriter(t *testing.T) {
-	for _, active := range []bool{false, true} {
-		t.Run(fmt.Sprintf("active=%v", active), func(t *testing.T) {
+	for _, tc := range []struct {
+		name, wantError             string
+		active, pending, lockWriter bool
+	}{
+		{name: "cold writer closed", wantError: "closed"},
+		{name: "active writer closed", active: true},
+		{name: "pending writer closed", active: true, pending: true, wantError: "closed"},
+		{name: "active while writer locked", active: true, lockWriter: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)
-			if active {
+			if tc.active {
 				_, err := d.EnsureConversationExportInitialized(t.Context())
 				require.NoError(t, err)
+			}
+			if tc.pending {
+				_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO archive_metadata(key, value) VALUES (?, '1')`, conversationVisibleBackfillPendingKey)
+				require.NoError(t, err)
+			}
+			if tc.lockWriter {
+				d.mu.Lock()
+				defer d.mu.Unlock()
+				done := make(chan error, 1)
+				go func() {
+					_, err := d.EnsureConversationExportInitialized(t.Context())
+					done <- err
+				}()
+				select {
+				case err := <-done:
+					require.NoError(t, err)
+				case <-time.After(5 * time.Second):
+					require.FailNow(t, "initialized export waited for the writer")
+				}
+				return
 			}
 			require.NoError(t, d.CloseWriter())
 			initialized, err := d.EnsureConversationExportInitialized(t.Context())
 			assert.False(t, initialized)
-			if active {
-				require.NoError(t, err)
-			} else {
+			if tc.wantError != "" {
 				require.ErrorIs(t, err, ErrWriterClosed)
+			} else {
+				require.NoError(t, err)
 			}
 			require.NoError(t, d.ReopenWriter())
 		})

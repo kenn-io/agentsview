@@ -297,33 +297,23 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 // prepareConversationExport builds the index on demand and asks read-only
 // callers to initialize a pending visible projection through the writer owner.
 func (db *DB) prepareConversationExport(ctx context.Context, mode string) error {
-	if !db.readOnly && mode == "visible" {
-		_, err := db.EnsureConversationExportInitialized(ctx)
-		return err
-	}
-	if db.readOnly && mode != "visible" {
-		return nil
-	}
-	active, err := db.ConversationExportActive(ctx)
-	if err != nil {
-		return err
-	}
 	if db.readOnly {
-		if !active {
+		if mode != "visible" {
 			return nil
 		}
 		pending, err := conversationVisiblePending(ctx, db.getReader())
-		if err != nil {
+		if err == nil && pending {
+			err = ErrConversationInitializationRequired
+		}
+		return err
+	}
+	if mode != "visible" {
+		active, err := db.ConversationExportActive(ctx)
+		if err != nil || active {
 			return err
 		}
-		if pending {
-			return ErrConversationInitializationRequired
-		}
-		return nil
 	}
-	if !active {
-		_, err = db.EnsureConversationExportInitialized(ctx)
-	}
+	_, err := db.EnsureConversationExportInitialized(ctx)
 	return err
 }
 
