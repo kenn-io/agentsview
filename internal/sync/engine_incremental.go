@@ -391,16 +391,22 @@ func (e *Engine) reserveClaudeSidecars(
 	return lease, retentionBytes, err
 }
 
-// reserveClaudeSplitScan replaces lease with one that also covers the bounded
-// backward scan and suffix reparse of a split reply, and releases lease on
-// error.
+// reserveClaudeSplitScan extends lease to also cover the bounded backward scan
+// and suffix reparse of a split reply. lease stays held while the extra
+// capacity is awaited, because the parsed append data it covers is still live;
+// it is released on error.
 func (e *Engine) reserveClaudeSplitScan(
-	ctx context.Context, lease *parseRetentionLease, retentionBytes, offset int64,
+	ctx context.Context, lease *parseRetentionLease, offset int64,
 ) (*parseRetentionLease, error) {
-	lease.Release()
-	return e.retentionBudget().acquire(
-		ctx, retentionBytes+min(parser.ClaudeSplitScanWindow, offset),
+	extra, err := e.retentionBudget().acquire(
+		ctx, min(parser.ClaudeSplitScanWindow, offset),
 	)
+	if err != nil {
+		lease.Release()
+		return nil, err
+	}
+	lease.absorb(extra)
+	return lease, nil
 }
 
 // incrementalParseFunc reads new JSONL lines from a file
@@ -834,7 +840,7 @@ func (e *Engine) tryIncrementalJSONL(
 				first.ClaudeMessageID {
 			// Only this work scans backward and reparses the run, so a plain
 			// append never reserves the window.
-			lease, leaseErr = e.reserveClaudeSplitScan(ctx, lease, retentionBytes, inc.FileSize)
+			lease, leaseErr = e.reserveClaudeSplitScan(ctx, lease, inc.FileSize)
 			if leaseErr != nil {
 				return processResult{err: leaseErr}, true
 			}

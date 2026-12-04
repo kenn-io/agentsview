@@ -227,6 +227,13 @@ func (lease *parseRetentionLease) Release() {
 	})
 }
 
+// absorb moves extra's reservation into lease, so one Release frees both.
+func (lease *parseRetentionLease) absorb(extra *parseRetentionLease) {
+	lease.weight += extra.weight
+	lease.retainedBytes += extra.retainedBytes
+	extra.once.Do(func() {})
+}
+
 func releaseParseRetentionLeases(leases []*parseRetentionLease) {
 	for _, lease := range leases {
 		lease.Release()

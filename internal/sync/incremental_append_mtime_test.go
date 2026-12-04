@@ -162,8 +162,45 @@ func TestClaudePlainAppendDoesNotReserveSplitScanWindow(t *testing.T) {
 	require.True(t, applied)
 	require.NotNil(t, result.retentionLease)
 	t.Cleanup(result.retentionLease.Release)
-	assert.Equal(t, int64(info.Size()-int64(len(initial))), result.retentionLease.retainedBytes,
+	assert.Equal(t, engine.retentionBudget().retainedBytes(
+		info.Size()-int64(len(initial))), result.retentionLease.retainedBytes,
 		"a plain append should reserve only the captured appended bytes")
+}
+
+func TestClaudeSplitScanKeepsAppendLeaseWhileWaiting(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	budget := newParseRetentionBudget(1 << 20)
+	engine := &Engine{parseRetentionBudget: budget}
+	appendLease, err := budget.acquire(ctx, 1)
+	require.NoError(t, err)
+	t.Cleanup(appendLease.Release)
+	otherWeight := budget.capacity - appendLease.weight
+	require.True(t, budget.weighted.TryAcquire(otherWeight))
+	otherLease := &parseRetentionLease{budget: budget, weight: otherWeight}
+	t.Cleanup(otherLease.Release)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := engine.reserveClaudeSplitScan(
+			ctx, appendLease, parser.ClaudeSplitScanWindow,
+		)
+		done <- err
+	}()
+
+	select {
+	case <-budget.pressureSignal():
+	case err := <-done:
+		t.Fatalf("split scan should wait for capacity: %v", err)
+	}
+	assert.False(t, budget.weighted.TryAcquire(appendLease.weight),
+		"split scan released the append lease while waiting")
+	cancel()
+	require.ErrorIs(t, <-done, context.Canceled)
+	require.True(t, budget.weighted.TryAcquire(appendLease.weight),
+		"a failed split scan should release the append lease")
+	budget.weighted.Release(appendLease.weight)
 }
 
 func (p growingIncrementalProvider) ParseIncremental(ctx context.Context, req parser.IncrementalRequest) (parser.IncrementalOutcome, parser.IncrementalStatus, error) {
