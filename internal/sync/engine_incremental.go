@@ -586,7 +586,7 @@ func (e *Engine) tryIncrementalJSONL(
 		return processResult{err: leaseErr}, true
 	}
 	if agent == parser.AgentClaude {
-		lease, retentionBytes, leaseErr = e.reserveClaudeSidecars(
+		lease, _, leaseErr = e.reserveClaudeSidecars(
 			ctx, lease, file.Path, inc.FileSize, readEnd, retentionBytes, sidecarSizes,
 		)
 		if leaseErr != nil {

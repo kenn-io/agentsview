@@ -186,7 +186,7 @@ func TestClaudeSplitScanDoesNotWaitWhenBudgetCannotExtend(t *testing.T) {
 	assert.Nil(t, lease)
 	select {
 	case <-budget.pressureSignal():
-		t.Fatal("split scan waited for capacity while holding the append lease")
+		assert.Fail(t, "split scan waited for capacity while holding the append lease")
 	default:
 	}
 	require.True(t, budget.weighted.TryAcquire(appendLease.weight),
