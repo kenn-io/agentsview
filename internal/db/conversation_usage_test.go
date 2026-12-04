@@ -22,8 +22,8 @@ func TestConversationUsageKeysPrepareOnlyReplacedRange(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
 			msgs := []Message{
-				{SessionID: "chat", Ordinal: 0, Role: "assistant", Content: "first", SourceUUID: "first", Model: "sample-model"},
-				{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "second", SourceUUID: "second", Model: "sample-model"},
+				{SessionID: "chat", Ordinal: 0, Role: "assistant", Content: "first", SourceUUID: "first", Model: "sample\x1fmodel"},
+				{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "second", SourceUUID: "second", Model: "sample\x1fmodel"},
 			}
 			require.NoError(t, d.InsertMessages(t.Context(), msgs))
 			if legacy {
@@ -46,6 +46,13 @@ func TestConversationUsageKeysPrepareOnlyReplacedRange(t *testing.T) {
 			assert.Equal(t, second, key(1))
 			head, err := d.ReadChangeStreamHead(t.Context())
 			require.NoError(t, err)
+			_, err = d.WriteSessionIncremental(t.Context(), "chat", msgs[1:], IncrementalSessionUpdate{ReplaceFromOrdinal: new(1), MsgCount: 2, NextOrdinal: 2})
+			require.NoError(t, err)
+			var revision int64
+			require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT usage_revision FROM conversation_messages WHERE session_id='chat' AND ordinal=1 AND removed=0`).Scan(&revision))
+			assert.Zero(t, revision, "unchanged replacement must not publish usage")
+			assert.Equal(t, first, key(0))
+			assert.NotEqual(t, second, key(1))
 			msgs[1].TokenUsage = []byte(`{"input_tokens":20,"output_tokens":5}`)
 			_, err = d.WriteSessionIncremental(t.Context(), "chat", msgs[1:], IncrementalSessionUpdate{ReplaceFromOrdinal: new(1), MsgCount: 2, NextOrdinal: 2})
 			require.NoError(t, err)
