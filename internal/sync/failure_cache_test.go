@@ -911,15 +911,10 @@ func TestReconcileVanishedSource(t *testing.T) {
 		{name: "startup sync/accepted", entry: "startup sync"},
 		{name: "startup sync/filtered", entry: "startup sync", filtered: true},
 		{name: "startup sync/cleanup failure", entry: "startup sync", filtered: true, cleanupFails: true},
-		{name: "startup sync/unavailable Gemini subtree", entry: "gemini"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
-			if tc.entry == "gemini" {
-				testStartupSyncVanishedSourcePreservesUnavailableGeminiSubtree(t)
-				return
-			}
 			if tc.entry == "companion" {
 				path := writeClaudeProjectSession(t, root, filepath.Join("project-a", "parent-a", "subagents"), "agent-session")
 				factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
@@ -1232,8 +1227,8 @@ func (p vanishingGeminiProvider) Fingerprint(ctx context.Context, source parser.
 	return p.Provider.Fingerprint(ctx, source)
 }
 
-func testStartupSyncVanishedSourcePreservesUnavailableGeminiSubtree(t *testing.T) {
-	t.Helper()
+func TestStartupSyncVanishedSourcePreservesUnavailableGeminiSubtree(t *testing.T) {
+	t.Parallel()
 	root, offline := t.TempDir(), t.TempDir()
 	write := func(root, id string) string {
 		path := filepath.Join(root, "tmp", "project", "chats", "session-"+id+".json")

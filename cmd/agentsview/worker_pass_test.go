@@ -365,6 +365,7 @@ func TestRunWorkerSyncPassRecordsSyncBookkeeping(t *testing.T) {
 	) (workerResult, error) {
 		mode := request.Mode
 		assert.Equal(t, "sync", mode)
+		assert.True(t, request.Startup)
 		return workerResult{
 			Status: "ok", Synced: 3, DiscoveryComplete: true,
 			Stats: &workerStats,
@@ -391,24 +392,6 @@ func TestRunWorkerSyncPassRecordsSyncBookkeeping(t *testing.T) {
 	default:
 		require.FailNow(t, "a worker-backed sync with changes must emit the sync event")
 	}
-}
-
-func TestWorkerSyncPassMarksStartupRequest(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
-	database, lock := openTestWriteDB(t, cfg)
-	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
-	defer engine.Close()
-	restore := stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
-		assert.Equal(t, "sync", request.Mode)
-		assert.True(t, request.Startup)
-		return workerResult{Status: "ok", DiscoveryComplete: true}, nil
-	})
-	defer restore()
-	stats, ran, err := runWorkerSyncPass(t.Context(), t.Context(), cfg, engine, database, lock, false, nil)
-	require.NoError(t, err)
-	require.True(t, ran)
-	assert.Zero(t, stats.Failed)
-	assert.True(t, engine.StartupReconciled())
 }
 
 func TestRunForegroundWorkerSyncPassRejectsBusyEngineBeforeWorkerLaunch(

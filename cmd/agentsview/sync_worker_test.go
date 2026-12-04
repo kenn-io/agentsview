@@ -70,6 +70,23 @@ func decodeSingleResult(t *testing.T, out *bytes.Buffer) workerResult {
 	return results[0]
 }
 
+type vanishOnSyncProgress struct {
+	bytes.Buffer
+	path    string
+	removed bool
+}
+
+func (w *vanishOnSyncProgress) Write(p []byte) (int, error) {
+	var line workerLine
+	if !w.removed && json.Unmarshal(bytes.TrimSpace(p), &line) == nil && line.Progress != nil && line.Progress.Phase == sync.PhaseSyncing && line.Progress.SessionsTotal > 0 {
+		if err := os.Remove(w.path); err != nil {
+			return 0, err
+		}
+		w.removed = true
+	}
+	return w.Buffer.Write(p)
+}
+
 func TestSyncWorkerStartupModeSyncsAndEmitsTerminalResult(t *testing.T) {
 	cfg := testConfigWithClaudeFixture(t)
 	var out bytes.Buffer
@@ -99,6 +116,24 @@ func TestSyncWorkerStartupModeSyncsAndEmitsTerminalResult(t *testing.T) {
 		"the terminal result must carry the full SyncStats payload")
 	assert.Equal(t, 3, results[0].Stats.TotalSessions,
 		"public SyncStats fields must survive the NDJSON protocol")
+
+	for _, request := range []syncWorkerRequest{{Mode: "startup"}, {Mode: "sync", Startup: true}, {Mode: "resync-build", Startup: true}} {
+		t.Run(request.Mode, func(t *testing.T) {
+			cfg := testConfigWithClaudeFixture(t)
+			if request.Mode == "resync-build" {
+				database, err := db.Open(t.Context(), cfg.DBPath)
+				require.NoError(t, err)
+				require.NoError(t, database.Close())
+			}
+			out := &vanishOnSyncProgress{path: filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0", "session0.jsonl")}
+			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, request, out))
+			require.True(t, out.removed)
+			result := decodeSingleResult(t, &out.Buffer)
+			assert.Equal(t, "ok", result.Status)
+			assert.True(t, result.DiscoveryComplete)
+			assert.Zero(t, result.Failed)
+		})
+	}
 }
 
 func TestPrepareScopedConversationExport(t *testing.T) {
