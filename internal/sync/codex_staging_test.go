@@ -207,6 +207,13 @@ func TestStagedCodexParseOutcomeUsesParsedHash(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.True(t, found)
+	fingerprint, err := provider.Fingerprint(t.Context(), source)
+	require.NoError(t, err)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	_, err = f.WriteString(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("assistant", "hello", "2024-01-01T10:00:02Z")))
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
 
 	staged, err := newCodexStagingSink(t.Context(), "", map[string]bool{})
 	require.NoError(t, err)
@@ -225,6 +232,7 @@ func TestStagedCodexParseOutcomeUsesParsedHash(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, fileHash, result.Session.File.Hash)
 	assert.Equal(t, checkpointHash, result.Session.File.Hash)
+	assert.NotEqual(t, fingerprint.Hash, result.Session.File.Hash)
 }
 
 func TestSyncSingleSessionStagedPublishesRealContent(t *testing.T) {

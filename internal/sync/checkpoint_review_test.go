@@ -16,7 +16,19 @@ import (
 
 type appendAfterFingerprintFactory struct {
 	parser.ProviderFactory
-	append func() error
+	append       func() error
+	fullParses   int
+	resumeOffset int64
+}
+
+func (p *appendAfterFingerprintProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
+	p.factory.fullParses++
+	return p.Provider.Parse(ctx, req)
+}
+
+func (p *appendAfterFingerprintProvider) ParseIncremental(ctx context.Context, req parser.IncrementalRequest) (parser.IncrementalOutcome, parser.IncrementalStatus, error) {
+	p.factory.resumeOffset = req.Offset
+	return p.Provider.ParseIncremental(ctx, req)
 }
 
 type appendAfterFingerprintProvider struct {
@@ -67,6 +79,8 @@ func TestCodexCheckpointResumesAfterFingerprintRacesAppend(t *testing.T) {
 	engine := NewEngine(t.Context(), database, cfg)
 	t.Cleanup(engine.Close)
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	// The stale fingerprint and newer parse snapshot are the same whether the
+	// append happens here or after the parser opens the growing file.
 	factory.append = func() error {
 		return appendLines(testjsonl.JoinJSONL(
 			testjsonl.CodexFunctionCallOutputJSON("call_race", "done", "2024-01-01T10:00:03Z"),
@@ -75,11 +89,22 @@ func TestCodexCheckpointResumesAfterFingerprintRacesAppend(t *testing.T) {
 	}
 	require.Equal(t, 1, engine.SyncAllForceParse(t.Context(), nil).Synced)
 	require.Nil(t, factory.append)
+	checkpoint, ok, err := database.GetParserCheckpoint(t.Context(), "codex:"+uuid)
+	require.NoError(t, err)
+	require.True(t, ok)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, info.Size(), checkpoint.Offset)
 	require.NoError(t, appendLines(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "next turn", "2024-01-01T10:00:05Z"))))
 	commits := 0
 	engine.incrementalCommittedHook = func(string) { commits++ }
+	fullParses := factory.fullParses
+	checkedBytes := engine.contentCheckBytes.Load()
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	require.Equal(t, 1, commits)
+	require.Equal(t, fullParses, factory.fullParses)
+	require.Equal(t, checkpoint.Offset, factory.resumeOffset)
+	require.Equal(t, checkedBytes, engine.contentCheckBytes.Load())
 
 	freshDB := openTestDB(t)
 	cfg.ProviderFactories = nil
