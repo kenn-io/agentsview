@@ -1068,7 +1068,7 @@ func (p rebuildVanishingProvider) Fingerprint(ctx context.Context, source parser
 
 func TestStartupRebuildRetry(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"persistent failures", "recovered failure", "changed healthy source"} {
+	for _, scenario := range []string{"persistent failures", "recovered failure", "changed healthy source", "successes across passes"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
@@ -1083,7 +1083,13 @@ func TestStartupRebuildRetry(t *testing.T) {
 			vanished := write("vanished", valid)
 			healthy := write("healthy", valid)
 			badA := write("bad-a", "{")
-			write("bad-b", "{")
+			badB := write("bad-b", "{")
+			if scenario == "successes across passes" {
+				write("healthy-2", geminiRetrySession("healthy-2"))
+				for _, id := range []string{"bad-c", "bad-d", "bad-e"} {
+					write(id, "{")
+				}
+			}
 			factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
 			require.True(t, ok)
 			var passes atomic.Int32
@@ -1093,6 +1099,8 @@ func TestStartupRebuildRetry(t *testing.T) {
 					return os.WriteFile(badA, []byte(valid), 0o600)
 				case "changed healthy source":
 					return os.WriteFile(healthy, []byte(valid+" "), 0o600)
+				case "successes across passes":
+					return errors.Join(os.WriteFile(badA, []byte(geminiRetrySession("recovered-a")), 0o600), os.WriteFile(badB, []byte(geminiRetrySession("recovered-b")), 0o600))
 				}
 				return nil
 			}
@@ -1105,7 +1113,11 @@ func TestStartupRebuildRetry(t *testing.T) {
 			if scenario == "changed healthy source" {
 				assert.Equal(t, 2, stats.Synced, "the changed source is parsed in both passes")
 			}
-			if scenario == "recovered failure" {
+			if scenario == "successes across passes" {
+				assert.False(t, stats.Aborted, "%+v", stats)
+				assert.Equal(t, 3, stats.Failed)
+				assert.True(t, stats.ArchiveRebuilt)
+			} else if scenario == "recovered failure" {
 				assert.False(t, stats.Aborted, "%+v", stats)
 				assert.Equal(t, 1, stats.Failed)
 				assert.True(t, stats.ArchiveRebuilt)

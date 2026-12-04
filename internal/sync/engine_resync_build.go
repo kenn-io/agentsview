@@ -381,7 +381,13 @@ func (e *Engine) resyncBuildLocked(
 		if len(stats.vanishedSources) > 0 {
 			stats.abort("source vanished during rebuild retry")
 		}
-		stats.filesOK = max(stats.filesOK, first.filesOK-first.cwdFilteredFiles-len(first.deferredPreservedIDs))
+		for source := range first.rebuildSuccessfulSources {
+			if stats.rebuildSuccessfulSources == nil {
+				stats.rebuildSuccessfulSources = make(map[machineSessionSource]struct{})
+			}
+			stats.rebuildSuccessfulSources[source] = struct{}{}
+		}
+		stats.filesOK = len(stats.rebuildSuccessfulSources)
 		stats.parserExcludedFiles += first.parserExcludedFiles
 		stats.Synced += first.Synced
 		stats.Tombstoned += first.Tombstoned
@@ -400,6 +406,7 @@ func (e *Engine) resyncBuildLocked(
 		}
 		stats.nonContainerDiscovered = max(stats.nonContainerDiscovered, first.nonContainerDiscovered)
 	}
+	stats.rebuildSuccessfulSources = nil
 	e.db = origDB // restore immediately
 	e.archiveStore = nil
 	e.archiveRebuildIndex = nil
