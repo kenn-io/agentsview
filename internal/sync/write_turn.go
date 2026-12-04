@@ -13,7 +13,6 @@ type writeTurn struct {
 	pass    context.Context
 	release func()
 	err     error
-	links   changedSessionLinks
 }
 
 // WithWriteTurn coordinates remote import writes with the archive owner.

@@ -179,7 +179,9 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 		}, syncWriteDefault, collectAndBatchOptions{
 			observeResult: func(job syncJob) {
 				result.FilesProcessed++
-				affectedSessionIDs.observe(job, e.idPrefix)
+				if writeTurnFrom(ctx) == nil {
+					affectedSessionIDs.observe(job, e.idPrefix)
+				}
 				if !job.cachedSkip {
 					return
 				}
@@ -207,15 +209,11 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 	processErr = errors.Join(processErr, e.finishCodexParentInventoryBatch(processingCtx, &stats))
 	stats.logRetrySummary("sync")
 	release()
-	var linkErr error
-	if writeTurnFrom(ctx) != nil {
-		linkErr = affectedSessionIDs.linkRemote(ctx, e, &stats)
-	} else {
-		linkErr = affectedSessionIDs.link(ctx, e, &stats)
-	}
-	if linkErr != nil {
-		stats.RecordFailed()
-		processErr = errors.Join(processErr, linkErr)
+	if writeTurnFrom(ctx) == nil {
+		if linkErr := affectedSessionIDs.link(ctx, e, &stats); linkErr != nil {
+			stats.RecordFailed()
+			processErr = errors.Join(processErr, linkErr)
+		}
 	}
 	if stats.Aborted && writeTurnFrom(ctx) != nil {
 		result.Stats = stats

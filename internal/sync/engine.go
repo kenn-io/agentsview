@@ -6749,9 +6749,7 @@ func (e *Engine) syncAllLocked(
 		writeMode = syncWriteBatched
 	}
 	options := collectAndBatchOptions{}
-	if turn := writeTurnFrom(ctx); turn != nil {
-		turn.links = make(changedSessionLinks)
-		options.observeResult = func(job syncJob) { turn.links.observe(job, e.idPrefix) }
+	if writeTurnFrom(ctx) != nil {
 		ctx = context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
 	}
 	if wave != nil || pendingUpgrade {
@@ -6929,16 +6927,8 @@ func (e *Engine) syncAllLocked(
 			return stats
 		}
 	}
-	e.reportFinalizingProgress(onProgress, writeMode, finalizingAllLinksDetail)
-	if turn := writeTurnFrom(ctx); turn != nil {
-		if err := turn.links.linkRemote(ctx, e, &stats); err != nil {
-			if stats.Aborted {
-				return stats
-			}
-			stats.RecordFailed()
-			log.Printf("link subagent sessions: %v", err)
-		}
-	} else {
+	if writeTurnFrom(ctx) == nil {
+		e.reportFinalizingProgress(onProgress, writeMode, finalizingAllLinksDetail)
 		linked, err := e.linkSubagentSessions(ctx)
 		if err != nil {
 			log.Printf("link subagent sessions: %v", err)

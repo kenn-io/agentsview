@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -123,196 +122,33 @@ func TestWriteTurnLaterFailureAbortsSync(t *testing.T) {
 	}
 }
 
-func TestRemoteFinalizationLetsLocalWriteRun(t *testing.T) {
-	root := t.TempDir()
-	project := filepath.Join(root, "project")
-	require.NoError(t, os.MkdirAll(project, 0o700))
-	path := filepath.Join(project, "session.jsonl")
-	content := testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "session").String()
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+func TestRemoteQueuedRepairLinksWrittenSession(t *testing.T) {
+	ctx := t.Context()
 	database := openTestDB(t)
-	owner := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
-	remote := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "remote", Ephemeral: true})
+	owner := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+	remote := NewEngine(ctx, database, EngineConfig{Machine: "remote", Ephemeral: true})
 	t.Cleanup(owner.Close)
 	t.Cleanup(remote.Close)
-	ctx := WithWriteTurn(t.Context(), owner.HoldExclusiveCtx)
-	finalizing, resume := make(chan struct{}), make(chan struct{})
-	done := make(chan SyncStats, 1)
-	go func() {
-		var stats SyncStats
-		_ = remote.RunExclusive(func() error {
-			stats = remote.syncAllLocked(ctx, func(p Progress) {
-				if p.Detail == finalizingAllLinksDetail {
-					close(finalizing)
-					<-resume
-				}
-			}, time.Time{}, nil, syncWriteBulk, false, false)
-			return nil
-		})
-		done <- stats
-	}()
-	select {
-	case <-finalizing:
-	case <-time.After(10 * time.Second):
-		require.FailNow(t, "remote finalization did not start")
-	}
-	localDone := make(chan error, 1)
-	go func() {
-		localDone <- owner.RunExclusive(func() error {
-			_, err := database.InsertInsight(t.Context(), db.Insight{Type: "daily_activity", DateFrom: "2025-01-15", DateTo: "2025-01-15", Agent: "claude", Content: "summary"})
-			return err
-		})
-	}()
-	select {
-	case err := <-localDone:
-		require.NoError(t, err)
-	case <-time.After(10 * time.Second):
-		close(resume)
-		require.FailNow(t, "local write waited for paused finalization")
-	}
-	close(resume)
-	select {
-	case stats := <-done:
-		require.True(t, stats.ProcessingComplete())
-	case <-time.After(10 * time.Second):
-		require.FailNow(t, "remote finalization did not finish")
-	}
-}
-
-func TestRemoteLinkPagesAllowLocalWrite(t *testing.T) {
-	database := openTestDB(t)
-	ctx := t.Context()
-	for _, id := range []string{"a-parent", "z-child"} {
-		require.NoError(t, database.UpsertSession(ctx, db.Session{ID: id, Agent: "claude", Project: "project", Machine: "remote"}))
-	}
+	require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "parent", Agent: "zencoder", Project: "project", Machine: "remote"}))
 	require.NoError(t, database.InsertMessages(ctx, []db.Message{{
-		SessionID: "a-parent", Ordinal: 0, Role: "assistant", Content: "spawn", HasToolUse: true,
-		ToolCalls: []db.ToolCall{{ToolName: "Agent", Category: "Task", SubagentSessionID: "z-child"}},
+		SessionID: "parent", Ordinal: 0, Role: "assistant", Content: "spawn", HasToolUse: true,
+		ToolCalls: []db.ToolCall{{ToolName: "Agent", Category: "Task", SubagentSessionID: "child"}},
 	}}))
-	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
-	t.Cleanup(engine.Close)
-	firstReleased := make(chan struct{})
-	localDone := make(chan error, 1)
-	go func() {
-		<-firstReleased
-		localDone <- engine.RunExclusive(func() error {
-			_, err := database.InsertInsight(ctx, db.Insight{Type: "daily_activity", DateFrom: "2025-01-15", DateTo: "2025-01-15", Agent: "claude", Content: "summary"})
-			return err
-		})
-	}()
-	pages := 0
-	var localErr error
-	turnCtx := WithWriteTurn(ctx, func(ctx context.Context) (func(), error) {
-		release, err := engine.HoldExclusiveCtx(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return func() {
-			release()
-			pages++
-			if pages == 1 {
-				close(firstReleased)
-				select {
-				case localErr = <-localDone:
-				case <-time.After(10 * time.Second):
-					localErr = errors.New("local write waited between pages")
-				}
-			}
-		}, nil
-	})
-	stats := SyncStats{}
-	err := (changedSessionLinks{"a-parent": {}, "z-child": {}}).linkRemotePages(turnCtx, engine, &stats, 1)
-	require.NoError(t, err)
-	require.NoError(t, localErr)
-	require.Equal(t, 2, pages)
-	child, err := database.GetSession(ctx, "z-child")
+	path := filepath.Join(t.TempDir(), "child.jsonl")
+	results := make(chan syncJob, 1)
+	results <- syncJob{agent: parser.AgentZencoder, path: path, machine: "remote", processResult: processResult{results: []parser.ParseResult{{
+		Session: parser.ParsedSession{ID: "child", Project: "project", Machine: "remote", Agent: parser.AgentZencoder, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}},
+	}}}}
+	close(results)
+	turnCtx := WithWriteTurn(ctx, owner.HoldExclusiveCtx)
+	turnCtx = context.WithValue(turnCtx, deferGlobalLinkContextKey{}, true)
+	stats := remote.collectAndBatch(turnCtx, results, 1, 1, nil, syncWriteDefault)
+	require.True(t, stats.ProcessingComplete())
+	child, err := database.GetSession(ctx, "child")
 	require.NoError(t, err)
 	require.NotNil(t, child)
 	require.NotNil(t, child.ParentSessionID)
-	require.Equal(t, "a-parent", *child.ParentSessionID)
-}
-
-func TestRemoteLinkPagesRetainsFailedRepairs(t *testing.T) {
-	database := openTestDB(t)
-	ctx := t.Context()
-	for _, id := range []string{"a-parent", "z-child"} {
-		require.NoError(t, database.UpsertSession(ctx, db.Session{ID: id, Agent: "claude", Project: "project", Machine: "remote"}))
-	}
-	require.NoError(t, database.InsertMessages(ctx, []db.Message{{
-		SessionID: "a-parent", Ordinal: 0, Role: "assistant", Content: "spawn", HasToolUse: true,
-		ToolCalls: []db.ToolCall{{ToolName: "Agent", Category: "Task", SubagentSessionID: "z-child"}},
-	}}))
-	raw, err := sql.Open("sqlite3", database.Path())
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, raw.Close()) })
-	_, err = raw.ExecContext(ctx, `CREATE TRIGGER fail_remote_link BEFORE UPDATE OF parent_session_id ON sessions WHEN NEW.id = 'z-child' AND NEW.parent_session_id = 'a-parent' BEGIN SELECT RAISE(FAIL, 'injected link failure'); END`)
-	require.NoError(t, err)
-	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
-	t.Cleanup(engine.Close)
-	turnCtx := WithWriteTurn(ctx, engine.HoldExclusiveCtx)
-	stats := SyncStats{}
-	err = (changedSessionLinks{"a-parent": {}, "z-child": {}}).linkRemotePages(turnCtx, engine, &stats, 1)
-	require.ErrorContains(t, err, "injected link failure")
-	require.True(t, engine.PendingSubagentLinks())
-	var queued int
-	require.NoError(t, database.Reader().QueryRowContext(ctx, `SELECT count(*) FROM subagent_parent_repair_queue`).Scan(&queued))
-	require.Positive(t, queued)
-	_, err = raw.ExecContext(ctx, `DROP TRIGGER fail_remote_link`)
-	require.NoError(t, err)
-	_, err = database.RepairQueuedSubagentParentsContext(ctx, nil)
-	require.NoError(t, err)
-	child, err := database.GetSession(ctx, "z-child")
-	require.NoError(t, err)
-	require.NotNil(t, child.ParentSessionID)
-	require.Equal(t, "a-parent", *child.ParentSessionID)
-}
-
-func TestRemoteLinkPagesCancellationQueuesRemaining(t *testing.T) {
-	for _, beforeFirst := range []bool{true, false} {
-		t.Run(fmt.Sprintf("before_first_%t", beforeFirst), func(t *testing.T) {
-			database := openTestDB(t)
-			ctx := t.Context()
-			for _, id := range []string{"a-unrelated", "y-child", "z-parent"} {
-				require.NoError(t, database.UpsertSession(ctx, db.Session{ID: id, Agent: "claude", Project: "project", Machine: "remote"}))
-			}
-			require.NoError(t, database.InsertMessages(ctx, []db.Message{{
-				SessionID: "z-parent", Ordinal: 0, Role: "assistant", Content: "spawn", HasToolUse: true,
-				ToolCalls: []db.ToolCall{{ToolName: "Agent", Category: "Task", SubagentSessionID: "y-child"}},
-			}}))
-			engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
-			t.Cleanup(engine.Close)
-			pass, cancel := context.WithCancel(ctx)
-			defer cancel()
-			pages := 0
-			turnCtx := WithWriteTurn(pass, func(ctx context.Context) (func(), error) {
-				release, err := engine.HoldExclusiveCtx(ctx)
-				if err != nil {
-					return nil, err
-				}
-				return func() {
-					release()
-					pages++
-					if !beforeFirst && pages == 1 {
-						cancel()
-					}
-				}, nil
-			})
-			if beforeFirst {
-				cancel()
-			}
-			stats := SyncStats{Aborted: beforeFirst}
-			_ = (changedSessionLinks{"a-unrelated": {}, "y-child": {}, "z-parent": {}}).linkRemotePages(turnCtx, engine, &stats, 1)
-			child, err := database.GetSession(ctx, "y-child")
-			require.NoError(t, err)
-			require.Nil(t, child.ParentSessionID)
-			_, err = database.RepairQueuedSubagentParentsContext(ctx, nil)
-			require.NoError(t, err)
-			child, err = database.GetSession(ctx, "y-child")
-			require.NoError(t, err)
-			require.NotNil(t, child.ParentSessionID)
-			require.Equal(t, "z-parent", *child.ParentSessionID)
-		})
-	}
+	require.Equal(t, "parent", *child.ParentSessionID)
 }
 
 func TestRemoteWriteQueuesRepairBeforeOwnerBlocksCleanup(t *testing.T) {
