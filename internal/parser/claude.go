@@ -2630,6 +2630,13 @@ func resolveClaudePersistedToolResultsContext(
 	ctx context.Context, sessionPath, line string,
 	pathResolver func(string) (string, bool), outputs *claudeSavedOutputs,
 ) (string, error) {
+	return resolveClaudePersistedToolResultsWithReader(ctx, sessionPath, line, pathResolver, outputs, readClaudePersistedToolResultContext)
+}
+
+func resolveClaudePersistedToolResultsWithReader(
+	ctx context.Context, sessionPath, line string, pathResolver func(string) (string, bool),
+	outputs *claudeSavedOutputs, read func(context.Context, string, string) (string, bool, error),
+) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -2694,9 +2701,7 @@ func resolveClaudePersistedToolResultsContext(
 				path = resolved
 			}
 		}
-		output, ok, err := readClaudePersistedToolResultContext(
-			ctx, sessionPath, path,
-		)
+		output, ok, err := read(ctx, sessionPath, path)
 		if err != nil {
 			outputs.truncate(kept)
 			return "", err
@@ -2825,6 +2830,38 @@ func persistedOutputPathFromContent(content string) string {
 		return ""
 	}
 	return strings.TrimSpace(match[1])
+}
+
+// ClaudePersistedToolResultBytes estimates sidecar bytes referenced by a captured transcript range.
+func ClaudePersistedToolResultBytes(ctx context.Context, sessionPath string, start, end, limit int64) (int64, error) {
+	var total int64
+	outputs := newClaudeSavedOutputs()
+	_, _, err := readJSONLFromCounting(ctx, sessionPath, start, end, func(line string) {
+		_, _ = resolveClaudePersistedToolResultsWithReader(ctx, sessionPath, line, nil, outputs,
+			func(ctx context.Context, sessionPath, path string) (string, bool, error) {
+				if !claudeToolResultAllowed(sessionPath, path) {
+					return "", false, nil
+				}
+				info, err := os.Stat(path)
+				if err == nil {
+					total += min(max(info.Size(), 0), limit-total)
+				}
+				return "", false, ctx.Err()
+			})
+	})
+	return total, err
+}
+
+func claudeToolResultAllowed(sessionPath, resultPath string) bool {
+	if !filepath.IsAbs(resultPath) {
+		return false
+	}
+	for _, dir := range claudeToolResultDirs(sessionPath) {
+		if pathWithinDir(filepath.Clean(resultPath), dir) {
+			return true
+		}
+	}
+	return false
 }
 
 func readClaudePersistedToolResultContext(

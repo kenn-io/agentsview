@@ -18892,6 +18892,7 @@ func TestIncrementalAppendRetentionUnderHeldLease(t *testing.T) {
 		wantContent       string
 		wantLeases        int64
 		checkLeaseRelease bool
+		sidecar           bool
 	}{
 		{
 			name:              "large prefix",
@@ -18901,6 +18902,10 @@ func TestIncrementalAppendRetentionUnderHeldLease(t *testing.T) {
 			sessionID:         "retention",
 			wantContent:       "new message",
 			checkLeaseRelease: true,
+		},
+		{
+			name: "persisted output", capacity: 2 << 20, initial: []string{largePrefix},
+			sessionID: "sidecar", sidecar: true,
 		},
 		{
 			name:        "small source",
@@ -18932,9 +18937,15 @@ func TestIncrementalAppendRetentionUnderHeldLease(t *testing.T) {
 			))
 			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
 
+			if tt.sidecar {
+				sidecar := filepath.Join(dir, "proj", tt.sessionID, "tool-results", "output.txt")
+				require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o755))
+				require.NoError(t, os.WriteFile(sidecar, []byte(strings.Repeat("x", 600<<10)), 0o644))
+				tt.append = []string{fmt.Sprintf(`{"type":"user","timestamp":"2024-01-01T10:00:03Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"<persisted-output>"}]},"toolUseResult":{"persistedOutputPath":%q}}`, sidecar)}
+			}
 			syncAppendWhileRetentionIsHeld(
 				t, env.engine, path, strings.Join(tt.append, "\n")+"\n",
-				false, tt.checkLeaseRelease,
+				tt.sidecar, tt.checkLeaseRelease,
 			)
 			if tt.wantLeases > 0 {
 				assert.Equal(t, tt.wantLeases,
