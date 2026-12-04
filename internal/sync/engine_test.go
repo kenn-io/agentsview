@@ -12733,7 +12733,7 @@ func TestDBBackedProcessingFailureCountsWithoutLosingDiscovery(t *testing.T) {
 
 func TestStartupFallbackRecovery(t *testing.T) {
 	t.Parallel()
-	for _, fault := range []string{"none", "missing source mark", "recovery page", "retry source"} {
+	for _, fault := range []string{"none", "missing source mark", "recovery page", "retry source", "recovered deferred", "second vanish"} {
 		t.Run(fault, func(t *testing.T) {
 			t.Parallel()
 			database, root, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
@@ -12741,7 +12741,7 @@ func TestStartupFallbackRecovery(t *testing.T) {
 			var retry WatchBatch
 			if fault == "none" {
 				engine.onRebuildDeferred = func(batch WatchBatch) { retry = batch }
-			} else {
+			} else if fault != "recovered deferred" {
 				outcome.Results[0].DataVersion = parser.DataVersionCurrent
 			}
 			provider.parseOutcomes[deferredPath] = outcome
@@ -12762,6 +12762,14 @@ func TestStartupFallbackRecovery(t *testing.T) {
 			}
 			provider.faults = map[string]*streamingFault{sources[7].Key: {action: "vanish"}}
 			switch fault {
+			case "recovered deferred":
+				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
+					return err
+				}))
+				provider.faults[deferredPath] = &streamingFault{pass: 1, action: "recover"}
+			case "second vanish":
+				provider.faults[sources[8].Key] = &streamingFault{pass: 1, action: "vanish", refresh: true}
 			case "recovery page":
 				_, err := os.Stat(sources[9].Key)
 				require.NoError(t, err)
@@ -12772,12 +12780,19 @@ func TestStartupFallbackRecovery(t *testing.T) {
 			}
 			stats, ran, err := engine.RunStartupSyncFallback(t.Context(), nil)
 			require.True(t, ran)
-			if fault != "retry source" {
+			if fault != "retry source" && fault != "recovered deferred" {
 				for _, injected := range provider.faults {
 					assert.True(t, injected.fired.Load())
 				}
 			}
-			if fault == "none" {
+			if fault == "recovered deferred" {
+				require.NoError(t, err)
+				assert.Zero(t, stats.Deferred)
+				assert.Empty(t, stats.deferredRetryPaths)
+				pending, pendingErr := database.ScopedUpgradePending(t.Context())
+				require.NoError(t, pendingErr)
+				assert.False(t, pending)
+			} else if fault == "none" {
 				require.NoError(t, err)
 				assert.Contains(t, retry.Paths, deferredPath)
 				assert.True(t, engine.StartupReconciled())
@@ -12795,6 +12810,8 @@ func TestStartupFallbackRecovery(t *testing.T) {
 					assert.Equal(t, 1, stats.providerFailures)
 					_, err := os.Stat(sources[9].Key)
 					assert.ErrorIs(t, err, os.ErrNotExist)
+				case "second vanish":
+					assert.True(t, stats.Aborted)
 				}
 			}
 		})
