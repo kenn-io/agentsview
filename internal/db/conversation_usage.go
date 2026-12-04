@@ -75,6 +75,11 @@ const conversationUsageEventMarkSQL = `
  UPDATE conversation_messages SET usage_revision=(SELECT CAST(value AS INTEGER) FROM archive_metadata WHERE key='conversation_usage_revision')
   WHERE session_id={{session}} AND ordinal={{ordinal}} AND removed=0;`
 
+// The message UPDATE trigger already proved the escaped fingerprint changed, so
+// its mark skips the stored-key comparison; a pre-escape stored key can equal
+// the new escaped key and would hide a real edit.
+var conversationUsageUpdateMarkSQL = strings.ReplaceAll(conversationUsageMarkSQL, " AND usage_key IS NOT ({{key}})", "")
+
 func conversationUsageSchemaSQL() string {
 	fill := func(body, row, ordinal string) string {
 		return strings.NewReplacer("{{session}}", row+".session_id", "{{ordinal}}", row+"."+ordinal,
@@ -92,7 +97,7 @@ func conversationUsageSchemaSQL() string {
 	trigger("conversation_usage_message_update",
 		"UPDATE OF token_usage,model,provider_id,timestamp,claude_message_id,claude_request_id,source_uuid", "messages",
 		conversationUsageKeyExpr("OLD")+" IS NOT "+conversationUsageKeyExpr("NEW"),
-		fill(conversationUsageMarkSQL, "NEW", "ordinal"))
+		fill(conversationUsageUpdateMarkSQL, "NEW", "ordinal"))
 	trigger("conversation_usage_event_insert", "INSERT", "usage_events", "NEW.message_ordinal IS NOT NULL",
 		fill(conversationUsageEventMarkSQL, "NEW", "message_ordinal"))
 	trigger("conversation_usage_event_delete", "DELETE", "usage_events", "OLD.message_ordinal IS NOT NULL",
