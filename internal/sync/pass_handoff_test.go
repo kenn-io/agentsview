@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -113,6 +114,44 @@ func TestCollectorPublishesFirstSessionBeforeNextReadyResult(t *testing.T) {
 			}
 		},
 	})
+}
+
+func TestHandoffRefreshesClaudeSubagentContinuations(t *testing.T) {
+	root := t.TempDir()
+	write := func(parent, stamp, message string) string {
+		path := filepath.Join(root, "project", parent, "subagents", "agent-worker.jsonl")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		content := fmt.Sprintf(`{"type":"user","uuid":%q,"sessionId":"agent-worker","timestamp":%q,"message":{"content":%q}}`+"\n", parent, stamp, message)
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+		return path
+	}
+	first := write("parent-a", "2026-08-05T03:40:00Z", "first")
+	second := write("parent-b", "2026-08-05T03:42:00Z", "second")
+	archive := openTestDB(t)
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{first, second}))
+	ctx := parser.WithClaudeSubagentIndex(t.Context(), parser.NewLazyClaudeSubagentIndex())
+	paths, err := parser.ClaudeSubagentMetaPaths(ctx, first)
+	require.NoError(t, err)
+	require.Len(t, paths, 2)
+	third := write("parent-c", "2026-08-05T03:44:00Z", "third")
+	engine.syncMu.Lock()
+	defer engine.syncMu.Unlock()
+	live := make(chan error, 1)
+	go func() { live <- engine.SyncPathsContext(t.Context(), []string{third}) }()
+	require.Eventually(t, func() bool { return engine.syncMu.liveWaiting() }, 10*time.Second, time.Millisecond)
+	require.True(t, engine.handoffLive(ctx))
+	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
+	messages, err := archive.GetAllMessages(t.Context(), "agent-worker")
+	require.NoError(t, err)
+	require.Len(t, messages, 3)
+	files := []parser.DiscoveredFile{{Agent: parser.AgentClaude, Path: first, ForceFullParse: true}}
+	engine.collectAndBatchWithOptions(ctx, engine.startWorkers(ctx, files), 1, 1, nil, syncWriteDefault, collectAndBatchOptions{})
+	messages, err = archive.GetAllMessages(t.Context(), "agent-worker")
+	require.NoError(t, err)
+	require.Len(t, messages, 3)
+	assert.Equal(t, "third", messages[2].Content)
 }
 
 func TestPassGateCancellationResumesProducer(t *testing.T) {
