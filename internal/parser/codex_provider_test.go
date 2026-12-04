@@ -2562,7 +2562,7 @@ func TestCodexProviderIncrementalStoredUsageTargets(t *testing.T) {
 		{"new response", []string{testjsonl.CodexMsgJSON("assistant", "new", tsLate), count, count2}, &pending, &reasoning, true, IncrementalApplied, &pending, 1},
 		{"no target exact", []string{count}, nil, nil, true, IncrementalApplied, nil, 1},
 		{"no target inexact", []string{count}, nil, nil, false, IncrementalNeedsFullParse, nil, 0},
-		{"second count", []string{count, count2}, &pending, &reasoning, true, IncrementalNeedsFullParse, nil, 0},
+		{"second count", []string{count, count2}, &pending, nil, true, IncrementalNeedsFullParse, nil, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()

@@ -869,6 +869,11 @@ func (p *codexProvider) ParseIncremental(
 		return IncrementalOutcome{}, IncrementalNoNewData, nil
 	}
 
+	targets := codexStoredUsageTargets{
+		pending:   req.StoredPendingUsageOrdinal,
+		reasoning: req.StoredNewestReasoningUsageOrdinal,
+		exact:     req.StoredUsageTargetsExact,
+	}
 	var result codexIncrementalParseResult
 	if len(req.Seed) > 0 {
 		var seed codexCursorState
@@ -887,7 +892,7 @@ func (p *codexProvider) ParseIncremental(
 			info,
 			req.Fingerprint.Size,
 			seed,
-			codexStoredUsageTargets{req.StoredPendingUsageOrdinal, req.StoredNewestReasoningUsageOrdinal, req.StoredUsageTargetsExact},
+			targets,
 		)
 	} else {
 		result, err = p.parseSessionFromSnapshot(ctx,
@@ -898,7 +903,7 @@ func (p *codexProvider) ParseIncremental(
 			f,
 			info,
 			req.Fingerprint.Size,
-			codexStoredUsageTargets{req.StoredPendingUsageOrdinal, req.StoredNewestReasoningUsageOrdinal, req.StoredUsageTargetsExact},
+			targets,
 		)
 	}
 	if err != nil {

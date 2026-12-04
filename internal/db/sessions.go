@@ -3432,7 +3432,12 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 	var firstMsg, lastEntryUUID sql.NullString
 	var linearParse sql.NullBool
 	err = db.getReader().QueryRow(ctx,
-		`SELECT s.id, s.project, COALESCE(snap.project, ''),
+		`WITH turn_boundary AS MATERIALIZED (
+			SELECT MAX(u.ordinal) AS ordinal FROM messages u
+			WHERE u.session_id = (SELECT id FROM sessions WHERE file_path = ? AND agent = ? AND deleted_at IS NULL AND source_missing_at IS NULL)
+			  AND u.role = 'user' AND u.source_subtype <> 'tool_result'
+		)
+		SELECT s.id, s.project, COALESCE(snap.project, ''),
 			COALESCE(snap.recorded_git_remote, ''),
 			s.machine, s.cwd, s.agent_label, s.entrypoint, s.session_kind,
 			file_size, file_mtime,
@@ -3449,19 +3454,14 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 			   AND m.is_system = 0
 			   AND NOT (m.has_thinking = 1 AND m.has_tool_use = 0)
 			   AND (m.token_usage IS NULL OR length(m.token_usage) = 0)
-			   AND m.ordinal > COALESCE((
-			       SELECT MAX(u.ordinal)
-			       FROM messages u
-			       WHERE u.session_id = s.id AND u.role = 'user'
-			   ), -1)
+			   AND m.ordinal > COALESCE((SELECT ordinal FROM turn_boundary), -1)
 			 ORDER BY m.ordinal DESC
 			 LIMIT 1),
 			(SELECT ordinal FROM (
 			 SELECT m.ordinal, m.has_thinking, m.has_tool_use, m.token_usage
 			 FROM messages m
 			 WHERE m.session_id = s.id AND m.role = 'assistant' AND m.is_system = 0
-			   AND m.ordinal > COALESCE((SELECT MAX(u.ordinal) FROM messages u
-			       WHERE u.session_id = s.id AND u.role = 'user'), -1)
+			   AND m.ordinal > COALESCE((SELECT ordinal FROM turn_boundary), -1)
 			 ORDER BY m.ordinal DESC LIMIT 1
 			) WHERE has_thinking = 1 AND has_tool_use = 0
 			  AND (token_usage IS NULL OR length(token_usage) = 0))
@@ -3472,7 +3472,7 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 		   AND s.agent = ?
 		   AND s.deleted_at IS NULL
 		   AND s.source_missing_at IS NULL`,
-		path, agent,
+		path, agent, path, agent,
 	).Scan(
 		&info.ID, &info.Project, &info.SourceProject,
 		&info.RecordedGitRemote,
@@ -3510,15 +3510,15 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 	if fd.Valid {
 		info.FileDevice = fd.Int64
 	}
-	if pendingUsageOrdinal.Valid {
+	info.UsageTargetsExact = !db.usageOnlyStorage()
+	if info.UsageTargetsExact && pendingUsageOrdinal.Valid {
 		ordinal := int(pendingUsageOrdinal.Int64)
 		info.PendingUsageOrdinal = &ordinal
 	}
-	if reasoningOrdinal.Valid {
+	if info.UsageTargetsExact && reasoningOrdinal.Valid {
 		ordinal := int(reasoningOrdinal.Int64)
 		info.NewestReasoningUsageOrdinal = &ordinal
 	}
-	info.UsageTargetsExact = !db.usageOnlyStorage()
 	info.HasTotalOutputTokens =
 		info.HasTotalOutputTokens || info.TotalOutputTokens != 0
 	info.HasPeakContextTokens =

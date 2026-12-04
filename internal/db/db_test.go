@@ -10168,35 +10168,20 @@ func TestSessionGroupColumnsMigrateWithoutLosingRuns(t *testing.T) {
 }
 
 func TestGetSessionForIncrementalUsageTargets(t *testing.T) {
+	type usageRow struct {
+		role     string
+		thinking bool
+		usage    string
+	}
 	for _, tc := range []struct {
-		name string
-		rows []struct {
-			role     string
-			thinking bool
-			usage    string
-		}
+		name               string
+		rows               []usageRow
 		pending, reasoning *int
 	}{
-		{"reasoning after reply", []struct {
-			role     string
-			thinking bool
-			usage    string
-		}{{"user", false, ""}, {"assistant", false, ""}, {"assistant", true, ""}}, new(1), new(2)},
-		{"reply after reasoning", []struct {
-			role     string
-			thinking bool
-			usage    string
-		}{{"user", false, ""}, {"assistant", true, ""}, {"assistant", false, ""}}, new(2), nil},
-		{"newest has usage", []struct {
-			role     string
-			thinking bool
-			usage    string
-		}{{"user", false, ""}, {"assistant", false, ""}, {"assistant", true, "{}"}}, new(1), nil},
-		{"user boundary", []struct {
-			role     string
-			thinking bool
-			usage    string
-		}{{"assistant", false, ""}, {"user", false, ""}}, nil, nil},
+		{"reasoning after reply", []usageRow{{"user", false, ""}, {"assistant", false, ""}, {"assistant", true, ""}}, new(1), new(2)},
+		{"reply after reasoning", []usageRow{{"user", false, ""}, {"assistant", true, ""}, {"assistant", false, ""}}, new(2), nil},
+		{"newest has usage", []usageRow{{"user", false, ""}, {"assistant", false, ""}, {"assistant", true, "{}"}}, new(1), nil},
+		{"user boundary", []usageRow{{"assistant", false, ""}, {"user", false, ""}}, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)

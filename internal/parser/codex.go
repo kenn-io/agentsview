@@ -827,7 +827,6 @@ func (b *codexSessionBuilder) attachTokenUsage(raw string) {
 		// encrypted-only reasoning or a compaction request. Keep it as a
 		// hidden usage-only row instead of dropping it.
 		b.appendUsageOnlyMessage(raw)
-		b.committedUsageExact = false
 		return
 	}
 	msg := ParsedMessage{}
@@ -843,9 +842,11 @@ func (b *codexSessionBuilder) attachTokenUsage(raw string) {
 			HasOutputTokens:  msg.HasOutputTokens,
 		},
 	)
-	b.committedUsageTarget = nil
+	if target == b.committedUsageTarget {
+		b.committedUsageTarget = nil
+		b.committedUsageExact = false
+	}
 	b.committedReasoningTarget = nil
-	b.committedUsageExact = false
 }
 
 // appendUsageOnlyMessage appends the hidden row that carries token usage no
