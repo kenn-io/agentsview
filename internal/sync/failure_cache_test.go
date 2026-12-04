@@ -919,21 +919,26 @@ func (p vanishedSourceProvider) Parse(ctx context.Context, req parser.ParseReque
 func TestReconcileVanishedSource(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, entry string
-		duplicate   bool
+		name, entry     string
+		duplicate, only bool
 	}{
 		{name: "startup/sole", entry: "startup"},
 		{name: "watch/sole", entry: "watch"},
 		{name: "sync/duplicate", entry: "sync", duplicate: true},
 		{name: "startup sync/duplicate", entry: "startup sync", duplicate: true},
 		{name: "startup fallback/duplicate", entry: "fallback", duplicate: true},
+		{name: "startup rebuild/sole", entry: "rebuild"},
+		{name: "startup rebuild/only", entry: "rebuild", only: true},
+		{name: "startup rebuild/duplicate", entry: "rebuild", duplicate: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			agent := parser.AgentClaude
 			path := writeClaudeProjectSession(t, root, "project-a", "session")
-			writeClaudeProjectSession(t, root, "project-c", "unrelated")
+			if !tc.only {
+				writeClaudeProjectSession(t, root, "project-c", "unrelated")
+			}
 			if tc.duplicate {
 				survivor := writeClaudeProjectSession(t, root, "project-b", "session")
 				contents, err := os.ReadFile(survivor)
@@ -973,6 +978,11 @@ func TestReconcileVanishedSource(t *testing.T) {
 				require.NoError(t, err)
 				require.True(t, ran)
 				require.Zero(t, stats.Failed, "%+v", stats)
+			case "rebuild":
+				stats := engine.ResyncAll(WithStartupReconciliation(t.Context()), nil)
+				require.False(t, stats.Aborted, "%+v", stats)
+				require.Zero(t, stats.Failed, "%+v", stats)
+				require.True(t, stats.ProcessingCompleteOrRetrying())
 			default:
 				ctx := t.Context()
 				if tc.entry == "startup sync" {
@@ -1004,10 +1014,12 @@ func TestReconcileVanishedSource(t *testing.T) {
 					assertSourceMissingState(t, session)
 				}
 			}
-			unrelated, err := database.GetSessionFull(t.Context(), "unrelated")
-			require.NoError(t, err)
-			require.NotNil(t, unrelated)
-			assert.Nil(t, unrelated.SourceMissingAt)
+			if !tc.only {
+				unrelated, err := database.GetSessionFull(t.Context(), "unrelated")
+				require.NoError(t, err)
+				require.NotNil(t, unrelated)
+				assert.Nil(t, unrelated.SourceMissingAt)
+			}
 		})
 	}
 }
