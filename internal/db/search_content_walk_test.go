@@ -193,7 +193,7 @@ func TestSubstringBatchRowsSkipsSentinelBody(t *testing.T) {
 	d := testDB(t)
 	seedSearchSession(t, d, "session", "demo", [][2]string{
 		{"user", "needle first"}, {"user", "needle second"},
-		{"user", "needle third"}, {"user", "needle fourth"},
+		{"user", "needle third"}, {"user", "needle fourth"}, {"user", "needle fifth"},
 	})
 	ctx := t.Context()
 	snapshot, err := d.BeginMessageSnapshot(ctx)
@@ -204,13 +204,21 @@ func TestSubstringBatchRowsSkipsSentinelBody(t *testing.T) {
 	rows, total, err := substringBatchRows(ctx, snapshot.tx, f, union, args, 0, 0, 3)
 	require.NoError(t, err)
 	require.Len(t, rows, 3)
-	assert.Equal(t, 4, total)
+	assert.Equal(t, 5, total)
 	assert.Equal(t, "needle first", rows[0].Snippet)
 	assert.Equal(t, "needle second", rows[1].Snippet)
 	assert.Empty(t, rows[2].Snippet)
 
-	rows, total, err = substringBatchRows(ctx, snapshot.tx, f, union, args, 0, 5, 3)
+	rows, total, err = substringBatchRows(ctx, snapshot.tx, f, union, args, 0, 1, 3)
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	assert.Equal(t, 5, total)
+	assert.Equal(t, "needle second", rows[0].Snippet)
+	assert.Equal(t, "needle third", rows[1].Snippet)
+	assert.Empty(t, rows[2].Snippet)
+
+	rows, total, err = substringBatchRows(ctx, snapshot.tx, f, union, args, 0, 6, 3)
 	require.NoError(t, err)
 	assert.Empty(t, rows)
-	assert.Equal(t, 4, total)
+	assert.Equal(t, 5, total)
 }

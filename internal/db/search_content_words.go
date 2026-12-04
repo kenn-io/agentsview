@@ -448,6 +448,7 @@ func substringBatchRows(
 	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, union string, args []any,
 	words, skip, need int,
 ) ([]ContentMatch, int, error) {
+	// Keep source IDs and body columns aligned with substringUnion.
 	query := `SELECT session_id, project, agent, transcript_revision, location, role, tool_name,
 			ordinal, ts, CASE WHEN rn > ? AND rn < ? THEN CASE src
 			WHEN 0 THEN (SELECT COALESCE(dialogue_text, content) FROM messages WHERE id = row_id)
