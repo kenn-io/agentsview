@@ -491,6 +491,7 @@ func (db *DB) substringSearchPage(
 }
 
 // substringOrder sorts substring matches by session recency, then position.
+// Snippet breaks ties only for image text; other rows are unique by src and row_id.
 const substringOrder = "julianday(sort_ts) DESC, session_id ASC, ordinal ASC, src ASC, row_id ASC, snippet ASC"
 
 // substringUnion selects matches from every chosen source in the sessions
