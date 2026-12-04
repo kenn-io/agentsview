@@ -12800,6 +12800,33 @@ func TestDBBackedProcessingFailureCountsWithoutLosingDiscovery(t *testing.T) {
 	require.False(t, stats.AuthoritativeDiscoveryComplete())
 }
 
+func TestStartupFallbackDoesNotAcknowledgeFailedMissingSourceMark(t *testing.T) {
+	t.Parallel()
+	database, root, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+	outcome := provider.parseOutcomes[deferredPath]
+	outcome.Results[0].DataVersion = parser.DataVersionCurrent
+	provider.parseOutcomes[deferredPath] = outcome
+	engine.SyncAll(t.Context(), nil)
+	engine.Close()
+	engine = NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local",
+		ProviderFactories:      []parser.ProviderFactory{manyStreamingFactory{provider}},
+		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{parser.AgentCodex: parser.ProviderMigrationProviderAuthoritative},
+	})
+	t.Cleanup(engine.Close)
+	provider.vanishPath = sources[7].Key
+	require.NoError(t, os.WriteFile(provider.vanishPath, []byte("changed source"), 0o600))
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_missing_source BEFORE UPDATE OF source_missing_at ON sessions WHEN NEW.source_missing_at IS NOT NULL BEGIN SELECT RAISE(FAIL, 'missing source mark failed'); END`)
+		return err
+	}))
+
+	stats, ran, err := engine.RunStartupSyncFallback(t.Context(), nil)
+	require.True(t, ran)
+	require.True(t, provider.vanished.Load())
+	assert.False(t, engine.StartupReconciled(), "startup must remain pending when marking a missing source fails: stats=%+v err=%v", stats, err)
+}
+
 func TestStartupFallbackDoesNotAcknowledgeFailedRecoveryPage(t *testing.T) {
 	t.Parallel()
 	_, _, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)

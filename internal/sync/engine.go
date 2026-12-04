@@ -6887,7 +6887,7 @@ func (e *Engine) syncAllLocked(
 		}
 	}
 	if err := e.markVanishedSourcesMissing(ctx, stats.vanishedSources, &stats); err != nil {
-		stats.RecordFailed()
+		stats.providerFailures++
 	}
 	reconciled := make(map[string]bool)
 	for _, source := range stats.vanishedSources {
@@ -6899,7 +6899,7 @@ func (e *Engine) syncAllLocked(
 		mergeReconciliationSyncStats(&stats, recovered)
 		stats.providerFailures += recovered.providerFailures
 		if incomplete, ok := err.(*incompleteReconciliationError); err != nil && recovered.Failed == 0 && (!ok || !incomplete.deferOnly) { //nolint:errorlint // Only a direct deferred error is retryable here.
-			stats.RecordFailed()
+			stats.providerFailures++
 		}
 	}
 
