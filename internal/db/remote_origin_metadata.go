@@ -55,6 +55,9 @@ func (s RemoteOriginSessionIdentity) HasIdentity() bool {
 type RemoteOriginMetadataCursor struct {
 	DatabaseID string `json:"database_id,omitempty"`
 	Revision   int64  `json:"revision"`
+	// TargetDirs identifies the directories the remote served when the
+	// collector saved this cursor. Only the collector sets it.
+	TargetDirs string `json:"target_dirs,omitempty"`
 }
 
 // RemoteOriginMetadataSnapshot is one full or incremental export of local
@@ -65,6 +68,9 @@ type RemoteOriginMetadataSnapshot struct {
 	Revision   int64                         `json:"revision"`
 	Full       bool                          `json:"full,omitempty"`
 	Sessions   []RemoteOriginSessionIdentity `json:"sessions,omitempty"`
+	// TargetDirs is saved with the cursor when the collector applies the
+	// snapshot. The remote never sends it.
+	TargetDirs string `json:"-"`
 }
 
 // LoadLocalOriginMetadata exports originating-machine session identity snapshots
@@ -432,6 +438,7 @@ func (db *DB) ApplyRemoteOriginMetadata(
 			encoded, err := json.Marshal(RemoteOriginMetadataCursor{
 				DatabaseID: strings.TrimSpace(snap.DatabaseID),
 				Revision:   snap.Revision,
+				TargetDirs: snap.TargetDirs,
 			})
 			if err != nil {
 				return fmt.Errorf("encoding origin metadata cursor for %s: %w", host, err)

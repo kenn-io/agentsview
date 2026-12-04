@@ -429,3 +429,101 @@ func TestRemoteSyncOriginMetadataRetryLegacyAndRebuild(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "https://example.com/acme/gadgets.git", rebuiltSnaps["devbox~sess-r1"].GitRemote)
 }
+
+// A remote can start advertising a directory whose sessions its archive
+// indexed long ago. Their identities are older than the collector's cursor, so
+// an incremental request would never return them.
+func TestRemoteSyncOriginMetadataResendsWhenRemoteAddsDirectory(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	root := t.TempDir()
+	sourceDataDir := filepath.Join(root, "source-data")
+	collectorDataDir := filepath.Join(root, "collector-data")
+	require.NoError(t, os.MkdirAll(sourceDataDir, 0o755))
+	require.NoError(t, os.MkdirAll(collectorDataDir, 0o755))
+
+	_, wtDir := initTestGitRepoWithWorktree(
+		t, filepath.Join(root, "repos"),
+		"sprockets", "https://example.com/acme/sprockets.git",
+		"sprockets-wt", "feat/dirs",
+	)
+	writeSession := func(claudeRoot, sessionID string) {
+		t.Helper()
+		projDir := filepath.Join(claudeRoot, "-repos-sprockets-wt")
+		require.NoError(t, os.MkdirAll(projDir, 0o755))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(projDir, sessionID+".jsonl"),
+			[]byte(testjsonl.NewSessionBuilder().
+				AddClaudeUser("2026-07-06T10:00:00Z", "work in "+sessionID, wtDir).
+				AddClaudeAssistant("2026-07-06T10:00:05Z", "ok").
+				String()),
+			0o644,
+		))
+	}
+	firstRoot := filepath.Join(root, "source-claude-first")
+	secondRoot := filepath.Join(root, "source-claude-second")
+	writeSession(firstRoot, "sess-first")
+	writeSession(secondRoot, "sess-second")
+
+	// The remote's archive indexes both directories from the start.
+	bothDirs := map[parser.AgentType][]string{parser.AgentClaude: {firstRoot, secondRoot}}
+	sourceDB := dbtest.OpenTestDBAt(t, filepath.Join(sourceDataDir, "sessions.db"))
+	srcEngine := syncpkg.NewEngine(ctx, sourceDB, syncpkg.EngineConfig{
+		AgentDirs: bothDirs,
+		Machine:   "local",
+	})
+	require.Zero(t, srcEngine.SyncAll(ctx, nil).Failed)
+	srcEngine.Close()
+
+	serve := func(dirs map[parser.AgentType][]string) remotesync.HTTPSource {
+		t.Helper()
+		srv := server.New(config.Config{
+			Host:        "127.0.0.1",
+			Port:        0,
+			DataDir:     sourceDataDir,
+			DBPath:      filepath.Join(sourceDataDir, "sessions.db"),
+			AuthToken:   "remote-token",
+			RequireAuth: true,
+			AgentDirs:   dirs,
+		}, sourceDB, nil)
+		ts := httptest.NewServer(srv.Handler())
+		t.Cleanup(ts.Close)
+		return remotesync.HTTPSource{URL: ts.URL, Token: "remote-token"}
+	}
+	collectorDB := dbtest.OpenTestDBAt(t, filepath.Join(collectorDataDir, "sessions.db"))
+	runSync := func(source remotesync.HTTPSource) {
+		t.Helper()
+		prepared, err := (remotesync.RemoteSync{
+			Host:    "devbox",
+			Source:  source,
+			DB:      collectorDB,
+			DataDir: collectorDataDir,
+		}).Prepare(ctx)
+		require.NoError(t, err)
+		_, err = prepared.ImportActive(ctx)
+		require.NoError(t, err)
+		require.NoError(t, prepared.Close())
+	}
+
+	// The remote serves only the first directory. The collector receives both
+	// identities, has a transcript for one, and records them as received.
+	runSync(serve(map[parser.AgentType][]string{parser.AgentClaude: {firstRoot}}))
+	first, err := collectorDB.GetSession(ctx, "devbox~sess-first")
+	require.NoError(t, err)
+	require.Equal(t, "sprockets", first.Project)
+	cursor, err := collectorDB.LoadRemoteOriginMetadataCursor(ctx, "devbox")
+	require.NoError(t, err)
+	require.Positive(t, cursor.Revision)
+
+	// The remote now serves the second directory too. Nothing changed in its
+	// archive, so the session's identity only arrives if the collector asks for
+	// every identity again.
+	runSync(serve(bothDirs))
+	second, err := collectorDB.GetSession(ctx, "devbox~sess-second")
+	require.NoError(t, err)
+	assert.Equal(t, "sprockets", second.Project)
+	snaps, err := collectorDB.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"devbox~sess-second"})
+	require.NoError(t, err)
+	assert.Equal(t, "https://example.com/acme/sprockets.git", snaps["devbox~sess-second"].GitRemote)
+}

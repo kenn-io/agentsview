@@ -3,6 +3,8 @@ package remotesync
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -461,6 +463,7 @@ type PreparedRemote struct {
 	recordRebuildOutcome      func(error)
 	originMetadata            *OriginMetadataResponse
 	originMetadataCursor      db.RemoteOriginMetadataCursor
+	originTargetDirs          string
 }
 
 type preparedMirrorImport struct {
@@ -1377,11 +1380,15 @@ func (p *PreparedRemote) fetchOriginMetadata(ctx context.Context) {
 		return
 	}
 	p.originMetadataCursor = cursor
+	p.originTargetDirs = originTargetDirsKey(p.targets)
 	req := OriginMetadataRequest{
 		DatabaseID:    cursor.DatabaseID,
 		AfterRevision: cursor.Revision,
 	}
-	if p.sync.Full {
+	// A directory the remote starts serving can hold sessions its archive
+	// indexed long ago. Their identities are older than the cursor, so ask
+	// for every identity again whenever the served directories change.
+	if p.sync.Full || cursor.TargetDirs != p.originTargetDirs {
 		req = OriginMetadataRequest{}
 	}
 	started := time.Now()
@@ -1415,7 +1422,8 @@ func (p *PreparedRemote) applyOriginMetadata(
 	resp := *p.originMetadata
 	cursorUnchanged := resp.DatabaseID != "" &&
 		resp.DatabaseID == p.originMetadataCursor.DatabaseID &&
-		resp.Revision == p.originMetadataCursor.Revision
+		resp.Revision == p.originMetadataCursor.Revision &&
+		p.originTargetDirs == p.originMetadataCursor.TargetDirs
 	if database == p.sync.DB && len(resp.Sessions) == 0 && (cursorUnchanged || !advanceCursor) {
 		return nil
 	}
@@ -1425,8 +1433,22 @@ func (p *PreparedRemote) applyOriginMetadata(
 		Revision:   resp.Revision,
 		Full:       resp.Full,
 		Sessions:   resp.Sessions,
+		TargetDirs: p.originTargetDirs,
 	}, advanceCursor)
 	return err
+}
+
+// originTargetDirsKey identifies the set of directories a remote serves.
+func originTargetDirsKey(targets TargetSet) string {
+	var dirs []string
+	for agent, agentDirs := range targets.Dirs {
+		for _, dir := range agentDirs {
+			dirs = append(dirs, string(agent)+"\x00"+dir)
+		}
+	}
+	slices.Sort(dirs)
+	sum := sha256.Sum256([]byte(strings.Join(slices.Compact(dirs), "\x01")))
+	return hex.EncodeToString(sum[:8])
 }
 
 type antigravityTitleVerification struct {
