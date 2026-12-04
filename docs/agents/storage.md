@@ -90,11 +90,8 @@ Declare it in `dataVersionScopes` in `internal/db/data_version_scope.go`:
 - Use `transcriptContains(text)` when every affected session's own transcript
   contains the text byte-for-byte. Prove this for sessions whose output depends
   on another file, such as a Codex fork with changes in its parent. The scan
-  supports `.jsonl`, `.ndjson`, `.txt`, and provider-recognized single-file JSON
-  transcripts for Gemini, Amp, DeepSeek TUI, QwenPaw, Hermes, Positron, and VS
-  Code Copilot. Cortex JSON is scanned only when its `.history.jsonl` companion
-  is missing. Metadata JSON, database-backed, compressed, missing, unreadable,
-  and alternate transcript sources remain eligible for reparse.
+  reads plain transcripts and JSON files a provider parses as a whole session;
+  other sources remain eligible for reparse.
 - Declare only versions from 131. Released binaries treated earlier versions as
   full rebuilds, and their retry rows cannot be told apart from complete rows.
   `TestValidateDataVersionScopes` enforces these limits.

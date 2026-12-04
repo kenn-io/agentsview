@@ -141,7 +141,7 @@ func parseDeepSeekTUISession(
 	return sess, messages, nil
 }
 
-func isDeepSeekTUISessionFile(name string) bool {
+func IsDeepSeekTUISessionFile(name string) bool {
 	if name == "latest.json" || name == "offline_queue.json" {
 		return false
 	}

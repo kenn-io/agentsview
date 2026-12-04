@@ -27,6 +27,14 @@ func TestTranscriptContains(t *testing.T) {
 	geminiDir := filepath.Join(root, "tmp", "project", "chats")
 	require.NoError(t, os.MkdirAll(geminiDir, 0o700))
 	geminiTranscript := filepath.Join(geminiDir, "session-2026-06-19T12-00-gemini.json")
+	cursorTranscript := filepath.Join(root, "project", "agent-transcripts", "session.txt")
+	poolsideTranscript := filepath.Join(root, "trajectories", "trajectory-standalone_1.ndjson")
+	nulPrefixTranscript := filepath.Join(root, "project", "agent-transcripts", "nul-prefix.txt")
+	require.NoError(t, os.MkdirAll(filepath.Dir(cursorTranscript), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Dir(poolsideTranscript), 0o700))
+	require.NoError(t, os.WriteFile(cursorTranscript, []byte("plain transcript marker"), 0o600))
+	require.NoError(t, os.WriteFile(poolsideTranscript, []byte("plain transcript marker"), 0o600))
+	require.NoError(t, os.WriteFile(nulPrefixTranscript, []byte("marker without the remaining bytes"), 0o600))
 	jsonFiles := []struct {
 		agent parser.AgentType
 		path  string
@@ -69,7 +77,10 @@ func TestTranscriptContains(t *testing.T) {
 	}{
 		{parser.AgentCodex, path, "it's here", true},
 		{parser.AgentCodex, path, "absent", false},
-		{parser.AgentGemini, filepath.Join(root, "missing.json"), "absent", true},
+		{parser.AgentCodex, filepath.Join(root, "missing.jsonl"), "absent", true},
+		{parser.AgentCursor, cursorTranscript, "marker", true},
+		{parser.AgentPoolside, poolsideTranscript, "marker", true},
+		{parser.AgentCursor, nulPrefixTranscript, "marker\x00tail", false},
 		{parser.AgentCodex, directory, "absent", true},
 		{parser.AgentGemini, metadata, "absent", true},
 		{parser.AgentCodex, metadata, "absent", true},
@@ -81,7 +92,7 @@ func TestTranscriptContains(t *testing.T) {
 		{parser.AgentKiroIDE, kiroChat, "absent", false},
 		{parser.AgentKiroIDE, kiroMetadata, "absent", true},
 		{parser.AgentCodex, kiroChat, "absent", true},
-		{parser.AgentCodex, path + ".zst", "absent", true},
+		{parser.AgentCodexCloud, filepath.Join(root, "account", "thread-a.jsonl.zstd"), "absent", true},
 		{parser.AgentCursor, filepath.Join(root, "state.vscdb#session"), "absent", true},
 	} {
 		t.Run(string(tc.agent)+"/"+filepath.Base(tc.path)+"/"+tc.text, func(t *testing.T) {
@@ -115,12 +126,12 @@ func TestTranscriptScopeAcrossProviderWideUpgrade(t *testing.T) {
 	ctx := t.Context()
 	d := testDB(t)
 	root := t.TempDir()
-	for _, tc := range []struct{ id, agent, content string }{
-		{"cursor-unmatched", "cursor", "ordinary"},
-		{"poolside-matched", "poolside", "marker"},
-		{"poolside-unmatched", "poolside", "ordinary"},
+	for _, tc := range []struct{ id, agent, ext, content string }{
+		{"cursor-unmatched", "cursor", ".txt", "ordinary"},
+		{"poolside-matched", "poolside", ".ndjson", "marker"},
+		{"poolside-unmatched", "poolside", ".ndjson", "ordinary"},
 	} {
-		path := filepath.Join(root, tc.id+".txt")
+		path := filepath.Join(root, tc.id+tc.ext)
 		require.NoError(t, os.WriteFile(path, []byte(tc.content), 0o600))
 		insertSession(t, d, tc.id, "example", func(s *Session) { s.Agent = tc.agent; s.FilePath = &path })
 		require.NoError(t, d.SetSessionDataVersion(ctx, tc.id, 130))

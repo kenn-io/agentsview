@@ -113,24 +113,13 @@ func transcriptContains(text string) string {
 
 // transcriptMayContain returns false only after reading a plain file to EOF.
 func transcriptMayContain(agent, path, text string) bool {
-	return transcriptMayContainOpen(parser.AgentType(agent), path, text,
-		func(path string) (io.ReadCloser, error) { return os.Open(path) })
-}
-
-func transcriptMayContainOpen(
-	agent parser.AgentType,
-	path, text string,
-	open func(string) (io.ReadCloser, error),
-) bool {
-	ext := filepath.Ext(path)
-	if !plainTranscriptPath(agent, path, ext) {
+	if !plainTranscriptPath(parser.AgentType(agent), path, filepath.Ext(path)) {
 		return true
 	}
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
 		return true
 	}
-	f, err := open(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return true
 	}
@@ -173,8 +162,7 @@ func plainTranscriptPath(agent parser.AgentType, path, ext string) bool {
 		case parser.AgentAmp:
 			return parser.IsAmpThreadFileName(base)
 		case parser.AgentDeepSeekTUI:
-			return base != "latest.json" && base != "offline_queue.json" &&
-				parser.IsValidSessionID(strings.TrimSuffix(base, ".json"))
+			return parser.IsDeepSeekTUISessionFile(base)
 		case parser.AgentQwenPaw:
 			return parser.IsQwenPawTranscriptPath(path)
 		case parser.AgentKiroIDE:
