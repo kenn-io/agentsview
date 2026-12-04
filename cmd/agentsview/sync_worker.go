@@ -306,7 +306,7 @@ func runSyncWorkerStartup(
 		stats := engine.SyncAll(ctx, onProgress)
 		result = workerResultFromStats(ctx, stats)
 	}
-	if (mode == "startup" || request.Startup) && result.Deferred > 0 && result.Failed == 0 && result.DiscoveryComplete && ctx.Err() == nil {
+	if mode == "startup" && result.Deferred > 0 && result.Failed == 0 && result.DiscoveryComplete && ctx.Err() == nil {
 		result.Status = "ok"
 		result.Error = ""
 	}

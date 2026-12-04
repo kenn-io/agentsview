@@ -384,9 +384,6 @@ func (e *Engine) resyncBuildLocked(
 		stats.Synced += first.Synced
 		stats.Tombstoned += first.Tombstoned
 		stats.LinksUpdated += first.LinksUpdated
-		stats.TotalSessions += len(first.vanishedSources)
-		stats.Skipped += len(first.vanishedSources)
-		stats.vanishedSources = append(stats.vanishedSources, first.vanishedSources...)
 		stats.parserExcludedIDs = append(stats.parserExcludedIDs, first.parserExcludedIDs...)
 		for _, member := range first.sourceMissingArchiveMembers {
 			restored, err := newDB.GetSessionFull(ctx, member.sessionID)

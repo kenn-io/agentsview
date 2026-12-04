@@ -2848,7 +2848,7 @@ func resyncSwapAbortReason(
 	// still be accounted for, and the only failures allowed are the preserved
 	// fallbacks, whose saved rows the orphan copy restores.
 	deferredOnly := stats.Synced == 0 && stats.Failed == stats.preservedRetryFailures &&
-		stats.filesOK > 0 && stats.filesDiscovered == stats.filesOK+len(stats.vanishedSources) &&
+		stats.filesOK > 0 && stats.filesDiscovered == stats.filesOK &&
 		stats.deferredPreservedFiles > 0 &&
 		stats.deferredPreservedFiles+stats.cwdFilteredFiles+stats.parserExcludedFiles+stats.sessionPushReservedFiles == stats.filesOK
 	// A known ownership reservation writes no source rows. The archived push
@@ -2873,8 +2873,6 @@ func resyncSwapAbortReason(
 		stats.Failed == 0 &&
 		stats.cwdFilteredSessions > 0 &&
 		stats.filesOK == stats.cwdFilteredFiles+stats.parserExcludedFiles
-	vanishedOnly := stats.Failed == 0 && stats.Deferred == 0 && stats.providerFailures == 0 &&
-		len(stats.vanishedSources) > 0 && stats.TotalSessions == len(stats.vanishedSources)
 	switch {
 	case stats.Aborted:
 		if stats.abortCause != "" {
@@ -2892,8 +2890,7 @@ func resyncSwapAbortReason(
 		!deferredOnly &&
 		!excludedOnly &&
 		!cwdFilteredOnly &&
-		!pushReservedOnly &&
-		!vanishedOnly:
+		!pushReservedOnly:
 		reason := fmt.Sprintf(
 			"the rebuild found %s but saved none (%d could not be read, %d wait for a retry)",
 			countNoun(stats.TotalSessions, "session", "sessions"), stats.Failed, stats.Deferred,
