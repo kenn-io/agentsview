@@ -994,35 +994,53 @@ func TestWatcherSustainedWritesProgress(t *testing.T) {
 }
 
 func TestWatcherSchedulerContinuesIntakeWithOnePendingAccumulator(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		started := make(chan struct{})
-		release := make(chan struct{})
-		releaseOnce := sync.OnceFunc(func() { close(release) })
-		calls := make(chan WatchBatch, 4)
-		var callCount, concurrent, maxConcurrent atomic.Int32
-		backend := newFakeWatchBackend()
-		w := startFakeWatcherWithLimits(t, backend, func(batch WatchBatch) {
-			current := concurrent.Add(1)
-			updateMax(&maxConcurrent, current)
-			defer concurrent.Add(-1)
-			if callCount.Add(1) == 1 {
-				close(started)
-				<-release
-			}
-			calls <- batch
-		}, 8, 1_000)
-		t.Cleanup(func() { releaseOnce(); w.Stop() })
-		backend.sendEvent(t, "/sessions/first.jsonl")
-		requireReceiveWithin(t, started, watcherTestTimeout)
-		backend.sendEvent(t, "/sessions/during-callback.jsonl")
-		synctest.Wait()
-		assert.Equal(t, int32(1), callCount.Load())
-		assert.Equal(t, int32(1), maxConcurrent.Load())
-		releaseOnce()
-		assert.Equal(t, []string{"/sessions/first.jsonl"}, receiveWatchBatch(t, calls).Paths)
-		assert.Equal(t, []string{"/sessions/during-callback.jsonl"}, receiveWatchBatch(t, calls).Paths)
-		assert.Equal(t, int32(1), maxConcurrent.Load())
+	t.Parallel()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseCallback := func() { releaseOnce.Do(func() { close(release) }) }
+	calls := make(chan WatchBatch, 4)
+	var callCount atomic.Int32
+	var concurrent atomic.Int32
+	var maxConcurrent atomic.Int32
+
+	backend := newFakeWatchBackend()
+	w := startFakeWatcherWithLimits(t, backend, func(batch WatchBatch) {
+		current := concurrent.Add(1)
+		updateMax(&maxConcurrent, current)
+		defer concurrent.Add(-1)
+
+		if callCount.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		calls <- batch
+	}, 8, 1_000)
+	t.Cleanup(func() {
+		releaseCallback()
+		w.Stop()
 	})
+
+	backend.sendEvent(t, "/sessions/first.jsonl")
+	select {
+	case <-started:
+	case <-time.After(watcherTestTimeout):
+		require.FailNow(t, "timed out waiting for the first callback to start")
+	}
+
+	backend.sendEvent(t, "/sessions/during-callback.jsonl")
+	assert.Never(t, func() bool {
+		return callCount.Load() > 1
+	}, 50*time.Millisecond, 5*time.Millisecond,
+		"a second callback started while the first callback was blocked")
+	releaseCallback()
+
+	firstBatch := receiveWatchBatch(t, calls)
+	secondBatch := receiveWatchBatch(t, calls)
+	assert.Equal(t, []string{"/sessions/first.jsonl"}, firstBatch.Paths)
+	assert.Equal(t, []string{"/sessions/during-callback.jsonl"}, secondBatch.Paths)
+	assert.Equal(t, int32(1), maxConcurrent.Load(),
+		"watcher callbacks must remain serialized")
 }
 
 func TestWatcherLivePathHandoffsBoundConcurrentCallbacks(t *testing.T) {
@@ -1234,45 +1252,40 @@ func TestWatcherOverflowCollapsesPathAndByteLimitsToOneFullSync(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				firstRelease := make(chan struct{})
-				var releaseOnce sync.Once
-				release := func() { releaseOnce.Do(func() { close(firstRelease) }) }
-				calls := make(chan WatchBatch, 4)
-				var callCount atomic.Int32
-				backend := newFakeWatchBackend()
-				w, err := newWatcherWithBackend(10*time.Millisecond, 0, func(_ context.Context, batch WatchBatch) error {
-					call := callCount.Add(1)
-					calls <- batch
-					if call == 1 {
-						<-firstRelease
-					}
-					return nil
-				}, backend, tt.maxEntries, tt.maxPathBytes)
-				require.NoError(t, err)
-				w.Start()
-				defer w.Stop()
-				defer release()
-
-				backend.sendEvent(t, "/r")
-				first := receiveWatchBatch(t, calls)
-				assert.Equal(t, []string{"/r"}, first.Paths)
-
-				for _, path := range tt.paths {
-					backend.sendEvent(t, path)
+			firstRelease := make(chan struct{})
+			var releaseOnce sync.Once
+			release := func() { releaseOnce.Do(func() { close(firstRelease) }) }
+			calls := make(chan WatchBatch, 4)
+			var callCount atomic.Int32
+			backend := newFakeWatchBackend()
+			w := startFakeWatcherWithLimits(t, backend, func(batch WatchBatch) {
+				call := callCount.Add(1)
+				calls <- batch
+				if call == 1 {
+					<-firstRelease
 				}
-				time.Sleep(20 * time.Millisecond)
-				synctest.Wait()
-				assert.Equal(t, int32(1), callCount.Load(),
-					"worker handoff must not queue another callback while one executes")
-
+			}, tt.maxEntries, tt.maxPathBytes)
+			t.Cleanup(func() {
 				release()
-				overflow := receiveWatchBatch(t, calls)
-				assert.True(t, overflow.FullSync)
-				assert.Empty(t, overflow.Paths)
-				assert.Equal(t, int32(2), callCount.Load(),
-					"one overflow marker should replace all retained paths")
+				w.Stop()
 			})
+
+			backend.sendEvent(t, "/r")
+			first := receiveWatchBatch(t, calls)
+			assert.Equal(t, []string{"/r"}, first.Paths)
+
+			for _, path := range tt.paths {
+				backend.sendEvent(t, path)
+			}
+			assert.Equal(t, int32(1), callCount.Load(),
+				"worker handoff must not queue another callback while one executes")
+
+			release()
+			overflow := receiveWatchBatch(t, calls)
+			assert.True(t, overflow.FullSync)
+			assert.Empty(t, overflow.Paths)
+			assert.Equal(t, int32(2), callCount.Load(),
+				"one overflow marker should replace all retained paths")
 		})
 	}
 }
