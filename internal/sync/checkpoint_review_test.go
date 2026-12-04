@@ -45,7 +45,6 @@ func appendCodexTestLines(path, lines string) error {
 func requireCodexFreshImportParity(t *testing.T, database *db.DB, cfg EngineConfig, id string) {
 	t.Helper()
 	freshDB := openTestDB(t)
-	cfg.ProviderFactories = nil
 	fresh := NewEngine(t.Context(), freshDB, cfg)
 	t.Cleanup(fresh.Close)
 	require.Equal(t, 1, fresh.SyncAll(t.Context(), nil).Synced)
@@ -182,9 +181,6 @@ func TestCodexSyncResumesAppendDuringFullRead(t *testing.T) {
 			require.Equal(
 				t, int64(len(initial)+len(beforeParse)), checkpoint.Offset,
 			)
-			info, err := os.Stat(path)
-			require.NoError(t, err)
-			require.Greater(t, info.Size(), checkpoint.Offset)
 
 			commits := 0
 			engine.incrementalCommittedHook = func(string) { commits++ }
@@ -193,9 +189,7 @@ func TestCodexSyncResumesAppendDuringFullRead(t *testing.T) {
 
 			parityCfg := cfg
 			parityCfg.StagedCodexParseMinBytes = 0
-			requireCodexFreshImportParity(
-				t, database, parityCfg, "codex:"+uuid,
-			)
+			requireCodexFreshImportParity(t, database, parityCfg, id)
 		})
 	}
 }

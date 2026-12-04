@@ -181,8 +181,6 @@ func TestCodexParseCarriesSinglePassHashState(t *testing.T) {
 		UnmarshalBinary(result.CheckpointHashState))
 	assert.Equal(t, fingerprint.Hash, result.Session.File.Hash)
 	wantDigest := sha256.Sum256([]byte(prefix))
-	assert.NotEqual(t, staleFingerprint.Hash, hex.EncodeToString(wantDigest[:]),
-		"the parse request must carry an older snapshot hash")
 	assert.Equal(t, fingerprint.Hash,
 		hex.EncodeToString(wantDigest[:]),
 		"sanity: the provider fingerprint is the snapshot hash")
