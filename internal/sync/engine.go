@@ -4905,7 +4905,17 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			ctx, page, providers, force,
 		)
 		if err != nil {
-			retErr = e.recordRehydrationFailure(ctx, page, err, &stats)
+			if missing, ok := errors.AsType[*os.PathError](err); ok && missing.Op == "rehydrate" && ctx.Value(startupReconciliationKey{}) == true {
+				for _, candidate := range page {
+					if candidate.Path == missing.Path {
+						stats.vanishedSources = append(stats.vanishedSources, db.SessionSourcePath{Agent: string(candidate.Provider), FilePath: candidate.Path})
+					}
+				}
+				break
+			}
+			stats.Aborted = ctx.Err() != nil
+			stats.providerFailures++
+			retErr = err
 			break
 		}
 		runtimeMetrics.rehydrated(len(files))
@@ -6032,34 +6042,6 @@ func (e *Engine) markVanishedSourcesMissing(ctx context.Context, paths []db.Sess
 	return errors.Join(err, e.revokeRejectedReconciliationBaselines(ctx, nil, rejected))
 }
 
-func (e *Engine) recordRehydrationFailure(ctx context.Context, page []reconciliationCandidate, err error, stats *SyncStats) error {
-	missing, ok := errors.AsType[*os.PathError](err)
-	if ctx.Value(startupReconciliationKey{}) == true && ok && missing.Op == "rehydrate" {
-		for _, candidate := range page {
-			if candidate.Path == missing.Path {
-				stats.vanishedSources = append(stats.vanishedSources, db.SessionSourcePath{Agent: string(candidate.Provider), FilePath: candidate.Path})
-			}
-		}
-		return nil
-	}
-	stats.Aborted = ctx.Err() != nil
-	stats.providerFailures++
-	return err
-}
-
-func (e *Engine) matchingReconciliationSource(candidate reconciliationCandidate, sources []parser.SourceRef) (*parser.SourceRef, error) {
-	for i := range sources {
-		if reconciliationSourceIdentity(candidate.Provider, sources[i]) == candidate.Identity &&
-			sameReconciliationSourcePath(providerDiscoveredPath(sources[i]), candidate.Path) {
-			return &sources[i], nil
-		}
-	}
-	if e.sourcePathMissing(parser.DiscoveredFile{Path: candidate.Path}) {
-		return nil, &os.PathError{Op: "rehydrate", Path: candidate.Path, Err: os.ErrNotExist}
-	}
-	return nil, fmt.Errorf("rehydrate %s source %s: canonical source not found", candidate.Provider, candidate.Path)
-}
-
 func (e *Engine) rehydrateReconciliationPage(
 	ctx context.Context, page []reconciliationCandidate,
 	providers map[parser.AgentType]parser.Provider,
@@ -6121,9 +6103,19 @@ func (e *Engine) rehydrateReconciliationPage(
 		if err != nil {
 			return nil, fmt.Errorf("rehydrate %s source %s: %w", candidate.Provider, candidate.Path, err)
 		}
-		matched, err := e.matchingReconciliationSource(candidate, sources)
-		if err != nil {
-			return nil, err
+		var matched *parser.SourceRef
+		for i := range sources {
+			if reconciliationSourceIdentity(candidate.Provider, sources[i]) == candidate.Identity &&
+				sameReconciliationSourcePath(providerDiscoveredPath(sources[i]), candidate.Path) {
+				matched = &sources[i]
+				break
+			}
+		}
+		if matched == nil {
+			if e.sourcePathMissing(parser.DiscoveredFile{Path: candidate.Path}) {
+				return nil, &os.PathError{Op: "rehydrate", Path: candidate.Path, Err: os.ErrNotExist}
+			}
+			return nil, fmt.Errorf("rehydrate %s source %s: canonical source not found", candidate.Provider, candidate.Path)
 		}
 		source := *matched
 		_ = e.applyReconciliationSourceStateIfValid(ctx,
@@ -6488,10 +6480,6 @@ func mergeReconciliationSyncStats(dst *SyncStats, src SyncStats) {
 	dst.LinksUpdated += src.LinksUpdated
 	dst.Aborted = dst.Aborted || src.Aborted
 	dst.mergeCauses(src)
-	mergeDeferredStats(dst, src)
-}
-
-func mergeDeferredStats(dst *SyncStats, src SyncStats) {
 	mergeDeferredPathCounts(dst, src)
 	if !dst.deferredRetryOverflow {
 		deferred := dst.Deferred
