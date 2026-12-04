@@ -103,8 +103,8 @@ var dataVersionScopes = map[int][]parser.AgentType{
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
 // matching a SQL condition. A regression test must prove that sessions outside
-// the condition cannot change. For transcriptContains, the text must appear
-// byte-for-byte in each affected session's own file.
+// the condition cannot change. transcriptContains only narrows supported
+// single-file sources; sources with other parser inputs stay eligible to reparse.
 var dataVersionSessionScopes = map[int]string{}
 
 func transcriptContains(text string) string {
@@ -113,7 +113,8 @@ func transcriptContains(text string) string {
 
 // transcriptMayContain returns false only after reading a plain file to EOF.
 func transcriptMayContain(agent, path, text string) bool {
-	if !plainTranscriptPath(parser.AgentType(agent), path, filepath.Ext(path)) {
+	agentType := parser.AgentType(agent)
+	if !plainTranscriptPath(agentType, path, filepath.Ext(path)) {
 		return true
 	}
 	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
@@ -125,7 +126,13 @@ func transcriptMayContain(agent, path, text string) bool {
 	}
 	defer f.Close()
 	needle := []byte(text)
-	buf := make([]byte, 32*1024+len(needle))
+	maxNeedleLen := len(needle)
+	if agentType == parser.AgentCodex {
+		for _, parentMarker := range codexParentMarkers {
+			maxNeedleLen = max(maxNeedleLen, len(parentMarker))
+		}
+	}
+	buf := make([]byte, 32*1024+maxNeedleLen)
 	kept := 0
 	for {
 		n, err := f.Read(buf[kept:])
@@ -133,10 +140,13 @@ func transcriptMayContain(agent, path, text string) bool {
 		if bytes.Contains(data, needle) {
 			return true
 		}
+		if agentType == parser.AgentCodex && codexTranscriptMayDependOnParent(data) {
+			return true
+		}
 		if err != nil {
 			return err != io.EOF
 		}
-		kept = min(len(data), max(0, len(needle)-1))
+		kept = min(len(data), max(0, maxNeedleLen-1))
 		copy(buf, data[len(data)-kept:])
 	}
 }
@@ -144,12 +154,28 @@ func transcriptMayContain(agent, path, text string) bool {
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
 var dataVersionUsageOnlyScopes = map[int]bool{codexUsageClassificationDataVersion: true}
 
+var codexParentMarkers = [][]byte{
+	[]byte(`"forked_from_id"`),
+	[]byte(`"parent_thread_id"`),
+}
+
+func codexTranscriptMayDependOnParent(data []byte) bool {
+	for _, marker := range codexParentMarkers {
+		if bytes.Contains(data, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 func plainTranscriptPath(agent parser.AgentType, path, ext string) bool {
 	switch ext {
-	case ".jsonl", ".txt", ".ndjson":
-		return true
-	case ".chat":
-		return agent == parser.AgentKiroIDE && parser.IsKiroIDESessionTranscriptPath(path)
+	case ".jsonl":
+		return agent == parser.AgentCodex
+	case ".txt":
+		return agent == parser.AgentCursor
+	case ".ndjson":
+		return agent == parser.AgentPoolside
 	case ".json":
 		base := filepath.Base(path)
 		switch agent {
@@ -165,8 +191,6 @@ func plainTranscriptPath(agent parser.AgentType, path, ext string) bool {
 			return parser.IsDeepSeekTUISessionFile(base)
 		case parser.AgentQwenPaw:
 			return parser.IsQwenPawTranscriptPath(path)
-		case parser.AgentKiroIDE:
-			return parser.IsKiroIDESessionTranscriptPath(path)
 		case parser.AgentHermes:
 			if !strings.HasPrefix(base, "session_") {
 				return false

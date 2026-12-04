@@ -87,11 +87,10 @@ Declare it in `dataVersionScopes` in `internal/db/data_version_scope.go`:
 - To reparse only some sessions, add a SQL condition over stored rows to
   `dataVersionSessionScopes`. Add a regression test proving sessions outside
   the condition cannot change.
-- Use `transcriptContains(text)` when every affected session's own transcript
-  contains the text byte-for-byte. Prove this for sessions whose output depends
-  on another file, such as a Codex fork with changes in its parent. The scan
-  reads plain transcripts and JSON files a provider parses as a whole session;
-  other sources remain eligible for reparse.
+- Use `transcriptContains(text)` only when the condition covers every input the
+  parser reads. It scans standalone Codex JSONL, Cursor text, Poolside NDJSON,
+  and path-checked whole-session JSON. Codex forks and providers with sidecars,
+  compressed files, or database sources remain eligible for reparse.
 - Declare only versions from 131. Released binaries treated earlier versions as
   full rebuilds, and their retry rows cannot be told apart from complete rows.
   `TestValidateDataVersionScopes` enforces these limits.

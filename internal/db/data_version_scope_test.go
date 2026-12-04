@@ -30,11 +30,20 @@ func TestTranscriptContains(t *testing.T) {
 	cursorTranscript := filepath.Join(root, "project", "agent-transcripts", "session.txt")
 	poolsideTranscript := filepath.Join(root, "trajectories", "trajectory-standalone_1.ndjson")
 	nulPrefixTranscript := filepath.Join(root, "project", "agent-transcripts", "nul-prefix.txt")
+	copilotDir := filepath.Join(root, "copilot", "session")
+	copilotEvents := filepath.Join(copilotDir, "events.jsonl")
+	codexParent := filepath.Join(root, "rollout-2026-09-01T10-00-00-parent.jsonl")
+	codexFork := filepath.Join(root, "rollout-2026-09-01T10-00-00-child.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(cursorTranscript), 0o700))
 	require.NoError(t, os.MkdirAll(filepath.Dir(poolsideTranscript), 0o700))
+	require.NoError(t, os.MkdirAll(copilotDir, 0o700))
 	require.NoError(t, os.WriteFile(cursorTranscript, []byte("plain transcript marker"), 0o600))
 	require.NoError(t, os.WriteFile(poolsideTranscript, []byte("plain transcript marker"), 0o600))
 	require.NoError(t, os.WriteFile(nulPrefixTranscript, []byte("marker without the remaining bytes"), 0o600))
+	require.NoError(t, os.WriteFile(copilotEvents, []byte("ordinary transcript"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(copilotDir, "workspace.yaml"), []byte("name: sidecar-only-marker\n"), 0o600))
+	require.NoError(t, os.WriteFile(codexParent, []byte("marker appears only in the parent transcript"), 0o600))
+	require.NoError(t, os.WriteFile(codexFork, []byte("{\"type\":\"session_meta\",\"payload\":{\"id\":\"child\",\"forked_from_id\":\"parent\"}}\n"), 0o600))
 	jsonFiles := []struct {
 		agent parser.AgentType
 		path  string
@@ -77,7 +86,9 @@ func TestTranscriptContains(t *testing.T) {
 	}{
 		{parser.AgentCodex, path, "it's here", true},
 		{parser.AgentCodex, path, "absent", false},
+		{parser.AgentCodex, codexFork, "marker", true},
 		{parser.AgentCodex, filepath.Join(root, "missing.jsonl"), "absent", true},
+		{parser.AgentVSCodeCopilot, copilotEvents, "sidecar-only-marker", true},
 		{parser.AgentCursor, cursorTranscript, "marker", true},
 		{parser.AgentPoolside, poolsideTranscript, "marker", true},
 		{parser.AgentCursor, nulPrefixTranscript, "marker\x00tail", false},
@@ -89,7 +100,7 @@ func TestTranscriptContains(t *testing.T) {
 		{parser.AgentHermes, hermesWithAlternative, "absent", true},
 		{parser.AgentVSCodeCopilot, withAlternative, "absent", true},
 		{parser.AgentCortex, cortexWithAlternative, "absent", true},
-		{parser.AgentKiroIDE, kiroChat, "absent", false},
+		{parser.AgentKiroIDE, kiroChat, "absent", true},
 		{parser.AgentKiroIDE, kiroMetadata, "absent", true},
 		{parser.AgentCodex, kiroChat, "absent", true},
 		{parser.AgentCodexCloud, filepath.Join(root, "account", "thread-a.jsonl.zstd"), "absent", true},
@@ -107,7 +118,7 @@ func TestTranscriptContains(t *testing.T) {
 			for _, check := range []struct {
 				text string
 				want bool
-			}{{"absent", false}, {"ordinary", true}} {
+			}{{"absent", tc.agent == parser.AgentKiroIDE}, {"ordinary", true}} {
 				var got bool
 				query := "SELECT " + transcriptContains(check.text) + " FROM (SELECT ? AS agent, ? AS file_path)"
 				require.NoError(t, d.Reader().QueryRow(t.Context(), query, string(tc.agent), tc.path).Scan(&got))
