@@ -970,7 +970,7 @@ func TestResyncVanishedSourceWithUnreadableSource(t *testing.T) {
 			stats := engine.ResyncAll(t.Context(), nil)
 			assert.Equal(t, !cleanupFails, stats.ArchiveRebuilt, "%+v", stats)
 			assert.Equal(t, cleanupFails, stats.Aborted, "%+v", stats)
-			assert.Greater(t, stats.Failed, 0)
+			assert.Positive(t, stats.Failed)
 			for _, id := range []string{"readable-a", "readable-b", "unreadable", "vanished"} {
 				session, err := database.GetSessionFull(t.Context(), id)
 				require.NoError(t, err)
