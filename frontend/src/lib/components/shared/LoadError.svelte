@@ -27,8 +27,12 @@
      replaces content that never loaded, and sits above content kept from
      an earlier load when a refresh fails. -->
 <div class="load-error {className}" {@attach errorTelemetry(telemetry, message)}>
-  <Notice tone="error" toneLabel={label} children={detail || onRetry ? body : undefined} />
+  <Notice tone="error" toneLabel={label} icon={dot} children={detail || onRetry ? body : undefined} />
 </div>
+
+<!-- The error dot, centered on the heading's first line. Notice colors
+     its icon slot with the tone's accent. -->
+{#snippet dot()}<span class="load-error__dot"></span>{/snippet}
 
 <!-- Retry sits under the detail as a kit-ui Button, so it reads as a control
      rather than as text at the card's far edge. -->
@@ -47,6 +51,15 @@
      class (a flex or grid gap, say) overrides it. */
   :global(:where(.load-error:not(:last-child))) {
     margin-bottom: var(--space-5);
+  }
+
+  .load-error__dot {
+    width: 8px;
+    height: 8px;
+    margin-top: calc((var(--font-size-xs) * 1.4 - 8px) / 2);
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 16%, transparent);
   }
 
   .load-error__detail {
