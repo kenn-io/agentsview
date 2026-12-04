@@ -28,6 +28,9 @@ The latest release is
 
 **New features**
 
+- Push one archived session to another authenticated AgentsView instance with
+  `agentsview push`. Enable `accept_session_push` on the receiving instance.
+  See [Push one archived session](/docs/remote-access/#push-one-archived-session).
 - CodeBuddy CLI and CodeBuddy IDE 5.x conversations now sync alongside 4.x
   history under the existing `codebuddy` agent, including nested subagents,
   persisted tool outputs, token usage, and optional `codebuddy.db` titles and

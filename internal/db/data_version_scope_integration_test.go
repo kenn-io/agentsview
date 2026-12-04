@@ -438,12 +438,18 @@ func TestClaudeRecordedForkUpgradeLinksParentInPlace(t *testing.T) {
 }
 
 func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
+	// Start at the newest version whose upgrade still reparses a provider;
+	// later versions may only guard the archive format.
+	unpromoted := db.CurrentDataVersion() - 1
+	for unpromoted > 1 && len(db.ScopedDataVersionProviders(unpromoted, db.CurrentDataVersion())) == 0 {
+		unpromoted--
+	}
 	for _, tc := range []struct {
 		name            string
 		version, marker int
 	}{
 		{"full rebuild with marker", 133, 133},
-		{"unpromoted", db.CurrentDataVersion() - 2, 0},
+		{"unpromoted", unpromoted, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			database := dbtest.OpenTestDB(t)
