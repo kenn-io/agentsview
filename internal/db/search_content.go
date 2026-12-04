@@ -506,7 +506,9 @@ func substringUnion(
 	var branches []string
 	var args []any
 
-	// Keep page-row bodies whole for Go-side secret redaction; image text stays for per-call ordering.
+	// Non-image branches emit empty snippets. substringBatchRows fetches full
+	// bodies for page rows so Go redaction sees whole secrets. Image text stays
+	// for per-call ordering.
 
 	sysPred := "1=1"
 	if f.ExcludeSystem {
@@ -643,8 +645,10 @@ func (db *DB) scanContentMatches(
 	return db.contentMatchPage(ctx, out, limit, cursor)
 }
 
-// scanContentRows reads the columns scanContentMatches describes. Columns
-// after them scan into extra, which holds the last row's values.
+// scanContentRows reads the standard match columns, including the body and
+// term hits supplied by the query. A count-only sentinel may have an empty
+// body. Columns after the standard ones scan into extra, which holds the last
+// row's values.
 func scanContentRows(
 	ctx context.Context, reader messageRowsQuerier, query string, args []any,
 	makeSnippet func(body, termHits string) string, extra ...any,
