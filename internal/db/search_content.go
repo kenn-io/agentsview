@@ -629,8 +629,9 @@ func substringUnion(
 
 // scanContentMatches runs query and assembles a ContentSearchPage, treating
 // the (Limit+1)-th row as the cursor sentinel. Its FTS caller supplies the
-// full message body so makeSnippet can redact whole secrets before windowing.
-// A text column passes FTS per-term hits to makeSnippet. The last column is
+// full message body directly so makeSnippet can redact whole secrets before
+// windowing. Substring search fetches full bodies for page rows in
+// substringBatchRows. A text column passes FTS per-term hits to makeSnippet. The last column is
 // the matched word count. After truncation, deriveLexicalUnits assigns unit
 // ranges and lineage to the page in O(page).
 func (db *DB) scanContentMatches(
