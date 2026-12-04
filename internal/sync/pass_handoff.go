@@ -126,6 +126,13 @@ func (e *Engine) handoffTouchedSource(ctx context.Context, agent parser.AgentTyp
 	return touched
 }
 
+func (e *Engine) handoffSourceContext(ctx context.Context, file parser.DiscoveredFile) context.Context {
+	if e.handoffTouchedSource(ctx, file.Agent, file.Path) {
+		return parser.WithoutReconciliationCache(ctx)
+	}
+	return ctx
+}
+
 // handoffSharedSource limits withheld membership proof to a shared source.
 func (e *Engine) handoffSharedSource(ctx context.Context, source reconciliationSourceScope) bool {
 	physical := e.handoffPhysicalSource(source.Provider, source.Path)

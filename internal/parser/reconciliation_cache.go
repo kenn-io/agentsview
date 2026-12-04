@@ -31,6 +31,11 @@ func WithReconciliationCache(
 	return context.WithValue(ctx, reconciliationCacheContextKey{}, cache), index.close, nil
 }
 
+// WithoutReconciliationCache reads a source again after another sync changes it.
+func WithoutReconciliationCache(ctx context.Context) context.Context {
+	return context.WithValue(ctx, reconciliationCacheContextKey{}, (*reconciliationCache)(nil))
+}
+
 func reconciliationCachePut(ctx context.Context, key, value string) error {
 	cache, _ := ctx.Value(reconciliationCacheContextKey{}).(*reconciliationCache)
 	if cache == nil {
