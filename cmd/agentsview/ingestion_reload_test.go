@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -43,6 +44,53 @@ func writeReloadGeminiSession(t *testing.T, root, id string) {
 
 func reloadGeminiSessionPath(root, id string) string {
 	return filepath.Join(root, "tmp", "project", "chats", "session-"+id+".json")
+}
+
+func TestStartupGapRetryHoldsUsageBackfill(t *testing.T) {
+	root := t.TempDir()
+	database := dbtest.OpenTestDB(t)
+	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}}
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: cfg.AgentDirs, Machine: "test-machine"})
+	t.Cleanup(engine.Close)
+	ingestion := newDaemonIngestionDeferred(t.Context(), cfg, engine, database, nil, nil)
+	t.Cleanup(ingestion.Stop)
+	held, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+	ingestion.watchRetryHeld = func() { close(held); <-release }
+	initialRelease := database.HoldUsageCacheBackfill()
+	defer initialRelease()
+	var queued agentsync.WatchBatch
+	completeWorkerStartupReconciliation(t.Context(), []string{root}, agentsync.SyncStats{}, func(bool) {},
+		func(context.Context, []string, bool) error { return errors.New("injected gap failure") },
+		func(batch agentsync.WatchBatch) { queued = batch },
+		func(agentsync.SyncStats, error) { initialRelease() }, true)
+	done := make(chan error, 1)
+	go func() { done <- ingestion.syncWatchBatch(t.Context(), queued) }()
+	select {
+	case <-held:
+	case err := <-done:
+		t.Fatalf("startup gap retry finished without holding the cache: %v", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("startup gap retry did not start")
+	}
+	started := make(chan struct{}, 1)
+	database.SetUsageCacheBackfillStarted(func() { started <- struct{}{} })
+	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
+	select {
+	case <-started:
+		assert.Fail(t, "usage cache backfill started during startup gap retry")
+	default:
+	}
+	unblock()
+	<-done
+	select {
+	case <-started:
+	case <-time.After(30 * time.Second):
+		t.Fatal("usage cache backfill did not start after startup gap retry")
+	}
+	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 }
 
 func TestDeferredUpgradeRetryHoldsUsageBackfill(t *testing.T) {

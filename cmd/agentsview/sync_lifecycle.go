@@ -30,7 +30,7 @@ func completeWorkerStartupReconciliation(
 	retainLinks func(bool),
 	reconcile func(context.Context, []string, bool) error,
 	queueRetry func(syncpkg.WatchBatch),
-	record func(syncpkg.SyncStats, error),
+	record func(syncpkg.SyncStats, error), upgrade bool,
 ) {
 	started := time.Now()
 	log.Printf("startup gap reconciliation started: roots=%d", len(roots))
@@ -46,7 +46,7 @@ func completeWorkerStartupReconciliation(
 	if gapErr != nil && ctx.Err() == nil {
 		// Hand the failed gap reconciliation to the watcher's retry queue before
 		// dispatch opens, as the original inline startup path did.
-		queueRetry(gapReconciliationRetryBatch(gapErr))
+		queueRetry(markUpgradeRetry(gapReconciliationRetryBatch(gapErr), upgrade))
 		if deferred, ok := gapErr.(interface{ ReconciliationRetryDeferOnly() bool }); ok && deferred.ReconciliationRetryDeferOnly() {
 			gapErr = nil
 		}
@@ -65,4 +65,9 @@ func completeWorkerStartupReconciliation(
 		"startup gap reconciliation finished: roots=%d duration=%s outcome=%s",
 		len(roots), time.Since(started).Round(time.Millisecond), outcome,
 	)
+}
+
+func markUpgradeRetry(batch syncpkg.WatchBatch, upgrade bool) syncpkg.WatchBatch {
+	batch.UpgradeRetry = upgrade
+	return batch
 }

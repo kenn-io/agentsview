@@ -109,7 +109,7 @@ func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 					return tc.err
 				},
 				func(syncpkg.WatchBatch) { queued = true },
-				func(_ syncpkg.SyncStats, errorValue error) { recordedErr = errorValue },
+				func(_ syncpkg.SyncStats, errorValue error) { recordedErr = errorValue }, false,
 			)
 
 			output := logs.String()
@@ -513,7 +513,7 @@ func TestStartupWorkerLostResultRetriesParentLinks(t *testing.T) {
 	require.Nil(t, child.ParentSessionID)
 	completeWorkerStartupReconciliation(t.Context(), reconcileRootPaths(cfg), statsFromWorkerResult(carried),
 		engine.RetainSubagentLinkRetry, engine.ReconcileWatchRoots, func(syncpkg.WatchBatch) { assert.Fail(t, "unchanged gap should succeed") },
-		engine.RecordStartupReconciled)
+		engine.RecordStartupReconciled, false)
 	child, err = database.GetSession(t.Context(), "startup-child")
 	require.NoError(t, err)
 	require.NotNil(t, child)

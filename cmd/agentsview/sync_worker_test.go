@@ -637,7 +637,7 @@ func TestStartupWorkerQueuesMissingParentAfterRestart(t *testing.T) {
 	t.Cleanup(engine.Close)
 	completeWorkerStartupReconciliation(t.Context(), reconcileRootPaths(cfg), statsFromWorkerResult(result),
 		engine.RetainSubagentLinkRetry, engine.ReconcileWatchRoots,
-		func(batch sync.WatchBatch) { retries = append(retries, batch) }, engine.RecordStartupReconciled)
+		func(batch sync.WatchBatch) { retries = append(retries, batch) }, engine.RecordStartupReconciled, false)
 	assert.True(t, engine.StartupReconciled())
 	require.NotEmpty(t, retries)
 	assert.Contains(t, retries[0].Paths, childPath)

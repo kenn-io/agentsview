@@ -480,7 +480,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 					engine.RetainSubagentLinkRetry,
 					engine.ReconcileWatchRoots,
 					ingestion.QueueWatchRetry,
-					engine.RecordStartupReconciled,
+					engine.RecordStartupReconciled, scopedStartupPending,
 				)
 			}
 		}
@@ -1025,16 +1025,6 @@ type usageCacheBackfiller interface {
 	WaitUsageCacheBackfill(context.Context) error
 	SetUsageCacheBackfillStarted(func())
 	SetUsageCacheNotificationWork(func() (func(), bool))
-}
-
-func startDaemonUsageCacheBackfill(
-	ctx context.Context, backfiller usageCacheBackfiller,
-	idleTracker *server.IdleTracker,
-) {
-	configureDaemonUsageCacheBackfill(ctx, backfiller, idleTracker, nil)
-	if err := backfiller.StartUsageCacheBackfill(ctx); err != nil && ctx.Err() == nil {
-		log.Printf("usage cache backfill: %v", err)
-	}
 }
 
 func configureDaemonUsageCacheBackfill(ctx context.Context, backfiller usageCacheBackfiller, idleTracker *server.IdleTracker, started func()) {

@@ -89,7 +89,7 @@ func assertRestartUsageMatchesStandalone(t *testing.T, cfg config.Config, usageU
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 	twin := dbtest.OpenTestDBAt(t, twinPath)
-	startDaemonUsageCacheBackfill(t.Context(), twin, nil)
+	require.NoError(t, twin.StartUsageCacheBackfill(t.Context()))
 	require.NoError(t, twin.WaitUsageCacheBackfill(t.Context()))
 	expected, err := twin.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-01-02", To: "2026-01-02", Timezone: "UTC"})
 	require.NoError(t, err)

@@ -173,7 +173,8 @@ func TestServeStartsUsageCacheBackfill(t *testing.T) {
 		waited: make(chan struct{}),
 	}
 	idle := server.NewIdleTracker(time.Minute, func() {})
-	startDaemonUsageCacheBackfill(t.Context(), recorder, idle)
+	configureDaemonUsageCacheBackfill(t.Context(), recorder, idle, nil)
+	require.NoError(t, recorder.StartUsageCacheBackfill(t.Context()))
 	select {
 	case <-recorder.started:
 	case <-time.After(time.Second):
@@ -194,7 +195,8 @@ func TestServeStartsUsageCacheBackfillWithoutIdleTracker(t *testing.T) {
 		started: make(chan struct{}), release: make(chan struct{}),
 		waited: make(chan struct{}),
 	}
-	startDaemonUsageCacheBackfill(t.Context(), recorder, nil)
+	configureDaemonUsageCacheBackfill(t.Context(), recorder, nil, nil)
+	require.NoError(t, recorder.StartUsageCacheBackfill(t.Context()))
 	select {
 	case <-recorder.started:
 	case <-time.After(time.Second):
@@ -226,7 +228,8 @@ func TestUsageNotificationHoldsIdleWorkAfterSync(t *testing.T) {
 	finishSync, ok := tracker.BeginWork()
 	require.True(t, ok)
 	defer finishSync()
-	startDaemonUsageCacheBackfill(t.Context(), database, tracker)
+	configureDaemonUsageCacheBackfill(t.Context(), database, tracker, nil)
+	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 	_, err := database.GetDailyUsage(t.Context(), db.UsageFilter{Timezone: "UTC"})
 	require.NoError(t, err)

@@ -222,7 +222,7 @@ func runWorkerSyncPassExclusive(
 				onLine(line)
 			}
 		}
-		result, workerErr := workerWritePassLocked(
+		result, workerErr := workerUpgradeSyncPassLocked(
 			ctx, recoveryCtx, cfg, engine, database, lock, "sync", relayLine,
 		)
 		if workerNeverRan(workerErr) {
@@ -238,6 +238,18 @@ func runWorkerSyncPassExclusive(
 		engine.FinishStartupReconciled(stats)
 	}
 	return stats, ran, err
+}
+
+func workerUpgradeSyncPassLocked(ctx, recoveryCtx context.Context, cfg config.Config, engine *sync.Engine, database *db.DB, lock *writeOwnerLock, mode string, onLine func(workerLine)) (workerResult, error) {
+	pending, err := database.ScopedUpgradePending(ctx)
+	if err != nil {
+		return workerResult{}, fmt.Errorf("%w: %w", errWorkerHandoff, err)
+	}
+	if pending {
+		release := database.HoldUsageCacheBackfill()
+		defer release()
+	}
+	return workerWritePassLocked(ctx, recoveryCtx, cfg, engine, database, lock, mode, onLine)
 }
 
 // workerWritePassLocked is the writer-handoff body: it closes the writer

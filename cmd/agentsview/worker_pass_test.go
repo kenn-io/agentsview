@@ -393,6 +393,59 @@ func TestRunWorkerSyncPassRecordsSyncBookkeeping(t *testing.T) {
 	}
 }
 
+func TestForegroundScopedUpgradeRetryHoldsUsageBackfill(t *testing.T) {
+	cfg := testConfigWithClaudeFixture(t)
+	database, lock := openTestWriteDB(t, cfg)
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+		return err
+	}))
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
+	t.Cleanup(engine.Close)
+	started, release := make(chan struct{}), make(chan struct{})
+	restore := stubLaunchSyncWorker(t, func(ctx context.Context, _ config.Config, _ syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return workerResult{}, ctx.Err()
+		}
+		return workerResult{}, errors.New("injected retry failure")
+	})
+	t.Cleanup(restore)
+	backfill := make(chan struct{}, 1)
+	database.SetUsageCacheBackfillStarted(func() {
+		select {
+		case backfill <- struct{}{}:
+		default:
+		}
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := runForegroundWorkerSyncPass(t.Context(), t.Context(), cfg, engine, database, lock, nil)
+		done <- err
+	}()
+	<-started
+	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
+	startedEarly := false
+	select {
+	case <-backfill:
+		startedEarly = true
+		assert.Fail(t, "usage cache backfill started during the scoped upgrade retry")
+	default:
+	}
+	close(release)
+	require.Error(t, <-done)
+	if !startedEarly {
+		select {
+		case <-backfill:
+		case <-time.After(30 * time.Second):
+			t.Fatal("usage cache backfill did not start after the retry")
+		}
+	}
+	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
+}
+
 func TestRunForegroundWorkerSyncPassRejectsBusyEngineBeforeWorkerLaunch(
 	t *testing.T,
 ) {
