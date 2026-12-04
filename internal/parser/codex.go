@@ -622,7 +622,6 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		}
 		b.committedUsageTarget = nil
 		b.committedReasoningTarget = nil
-		b.committedUsageExact = false
 		b.committedUsageBlockedByUser = true
 	}
 
@@ -660,7 +659,6 @@ func (b *codexSessionBuilder) handleAgentMessage(
 	}
 	b.committedUsageTarget = nil
 	b.committedReasoningTarget = nil
-	b.committedUsageExact = false
 	b.committedUsageBlockedByUser = true
 	b.sink.AppendMessage(ParsedMessage{
 		CodexOrigin:   CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
