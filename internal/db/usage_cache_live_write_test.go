@@ -396,15 +396,6 @@ func TestUsageCoverageSkipsStalePricingSessionDiscovery(t *testing.T) {
 	require.NoError(t, conn.Close())
 	database.advanceUsageCoverage(t.Context(), cache)
 	assert.Zero(t, sessionReads.Load(), "stale pricing should defer session discovery to the backfill")
-	conn, err = database.getReader().Conn(t.Context())
-	require.NoError(t, err)
-	require.NoError(t, conn.Raw(func(raw any) error {
-		raw.(interface {
-			RegisterAuthorizer(func(int, string, string, string) int)
-		}).RegisterAuthorizer(nil)
-		return nil
-	}))
-	require.NoError(t, conn.Close())
 	finishActive()
 	var starts atomic.Int32
 	database.SetUsageCacheBackfillStarted(func() { starts.Add(1) })

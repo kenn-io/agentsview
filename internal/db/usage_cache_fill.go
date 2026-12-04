@@ -182,9 +182,6 @@ func (c *usageFillCoordinator) Ensure(
 			return nil, ctx.Err()
 		case <-call.done:
 			if call.err != nil {
-				for _, pending := range waiting {
-					waitUsageCoverageWork(ctx, pending.done)
-				}
 				return nil, call.err
 			}
 			results[id] = call.result
@@ -1507,7 +1504,6 @@ func (c *usageFillCoordinator) ensureCursor(ctx context.Context, target int64) e
 		c.mu.Unlock()
 		select {
 		case <-ctx.Done():
-			waitUsageCoverageWork(ctx, call.done)
 			return ctx.Err()
 		case <-call.done:
 			if call.err != nil {

@@ -183,10 +183,7 @@ func (db *DB) prepareJournaledUsageWindowWithPricing(ctx context.Context, filter
 		}
 		return nil
 	}
-	if pricing != "" && zone.revision.Valid && zone.pricing != pricing {
-		return usagePreparedWindow{claimZone: &zone, claimDatabaseID: databaseID}, false, db.startUsageCacheBackfill(context.Background(), false)
-	}
-	if !zone.revision.Valid || zone.foreignPricing {
+	if !zone.revision.Valid || zone.foreignPricing || (pricing != "" && zone.pricing != pricing) {
 		return usagePreparedWindow{claimZone: &zone, claimDatabaseID: databaseID}, false, fallback()
 	}
 	if summarizer, ok := db.usageSource.(UsageChangeSummarizer); ok && usageWorkDeferred(ctx) {
