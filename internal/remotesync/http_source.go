@@ -272,6 +272,62 @@ func (s HTTPSource) Targets(
 	return targets, nil
 }
 
+// OriginMetadata implements OriginMetadataSource over HTTP.
+func (s HTTPSource) OriginMetadata(
+	ctx context.Context, request OriginMetadataRequest,
+) (OriginMetadataResponse, error) {
+	body := apiclient.RemotesyncOriginMetadataRequest{}
+	if id := strings.TrimSpace(request.DatabaseID); id != "" {
+		body.DatabaseID = &id
+	}
+	if request.AfterRevision > 0 {
+		rev := request.AfterRevision
+		body.AfterRevision = &rev
+	}
+	resp, err := apiclient.RawRequest(s.URL, s.client(), func(api *apiclient.Client) error {
+		_, err := api.PostAPIV1RemoteSyncOriginMetadataWithResponse(
+			ctx, &apiclient.PostAPIV1RemoteSyncOriginMetadataRequestOptions{Body: &body},
+		)
+		return err
+	}, s.transferHeaders)
+	if err != nil {
+		return OriginMetadataResponse{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound ||
+		resp.StatusCode == http.StatusMethodNotAllowed ||
+		resp.StatusCode == http.StatusNotImplemented {
+		return OriginMetadataResponse{}, nil
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return OriginMetadataResponse{}, httpStatusError(resp)
+	}
+	if err := ValidateProtocolHeader(resp.Header); err != nil {
+		return OriginMetadataResponse{}, err
+	}
+	bodyReader := &httpBodyReader{r: resp.Body}
+	reader := io.Reader(bodyReader)
+	if resp.Header.Get("Content-Encoding") == "gzip" {
+		gz, err := gzip.NewReader(bodyReader)
+		if err != nil {
+			if bodyReader.err != nil {
+				err = bodyReader.err
+			}
+			return OriginMetadataResponse{}, fmt.Errorf("decode origin metadata gzip: %w", err)
+		}
+		defer gz.Close()
+		reader = gz
+	}
+	var metadata OriginMetadataResponse
+	if err := json.UnmarshalRead(reader, &metadata); err != nil {
+		if bodyReader.err != nil {
+			err = bodyReader.err
+		}
+		return OriginMetadataResponse{}, fmt.Errorf("decode remote origin metadata: %w", err)
+	}
+	return metadata, nil
+}
+
 func (s HTTPSource) transferHeaders(_ context.Context, req *http.Request) error {
 	if s.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+s.Token)

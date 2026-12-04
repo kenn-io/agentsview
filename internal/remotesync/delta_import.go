@@ -127,6 +127,7 @@ func (im Importer) PreparePending(
 	}
 	config.ArchiveContent = im.DB.ArchiveContent()
 	config.CompleteSourceMirror = im.completeSourceMirror
+	config.OriginMetadata = im.OriginMetadata
 
 	physicalPaths := make([]string, 0, len(request.Journal.Entries))
 	for _, entry := range request.Journal.Entries {

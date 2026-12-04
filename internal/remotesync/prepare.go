@@ -3,6 +3,8 @@ package remotesync
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -459,16 +461,20 @@ type PreparedRemote struct {
 	commitReady               bool
 	committed                 bool
 	recordRebuildOutcome      func(error)
+	originMetadata            *OriginMetadataResponse
+	originMetadataCursor      db.RemoteOriginMetadataCursor
+	originTargetDirs          string
 }
 
 type preparedMirrorImport struct {
-	journalPath string
-	journal     MirrorChangeJournal
-	mergeStats  JournalMergeStats
-	fullReason  FullImportReason
-	outcome     JournalOutcome
-	reported    bool
-	pending     *PreparedDeltaImport
+	journalPath               string
+	journal                   MirrorChangeJournal
+	mergeStats                JournalMergeStats
+	fullReason                FullImportReason
+	outcome                   JournalOutcome
+	reported                  bool
+	deferredFileScopedRefresh bool
+	pending                   *PreparedDeltaImport
 }
 
 // Prepare resolves the remote targets and prepares either the persistent
@@ -523,8 +529,8 @@ func (hs RemoteSync) prepare(
 			}
 		}
 	}()
-
 	if hs.DataDir == "" {
+		prepared.fetchOriginMetadata(ctx)
 		prepared.root, err = hs.downloadAndExtract(ctx, targets)
 		if err != nil {
 			return nil, err
@@ -547,6 +553,11 @@ func (hs RemoteSync) prepare(
 	if err != nil {
 		return nil, err
 	}
+	// Fetch origin metadata under the mirror lock and before reading the
+	// manifest so concurrent syncs serialize cursor reads and every snapshot at
+	// or before this revision corresponds to transcripts already on the
+	// remote's disk when the transfer starts.
+	prepared.fetchOriginMetadata(ctx)
 	dirScoped, fileScoped := targets.SplitFileScoped()
 	hs.reportProgressDetail("Fetching and comparing session manifest from " + hs.Host)
 	// The mirror is compared while the manifest streams in. The diff only
@@ -613,7 +624,17 @@ func (p *PreparedRemote) ImportActive(ctx context.Context) (SyncStats, error) {
 	}
 	if p.mirrorImport == nil {
 		if p.legacy {
-			return p.sync.importRoot(ctx, p.targets, p.root)
+			stats, err := p.sync.importRoot(ctx, p.targets, p.root, p.originMetadataProvider())
+			if err != nil {
+				return stats, err
+			}
+			if applyErr := p.applyOriginMetadata(ctx, p.sync.DB, stats.ProcessingComplete()); applyErr != nil {
+				log.Printf("remote sync (%s): apply origin metadata: %v", p.sync.Host, applyErr)
+			}
+			return stats, nil
+		}
+		if applyErr := p.applyOriginMetadata(ctx, p.sync.DB, true); applyErr != nil {
+			log.Printf("remote sync (%s): apply origin metadata: %v", p.sync.Host, applyErr)
 		}
 		return SyncStats{}, nil
 	}
@@ -628,6 +649,9 @@ func (p *PreparedRemote) ImportActive(ctx context.Context) (SyncStats, error) {
 		p.mirrorImport.outcome = stats.JournalOutcome
 		p.reportDeltaImport(stats)
 		return stats, ctxErr
+	}
+	if applyErr := p.applyOriginMetadata(ctx, p.sync.DB, !p.mirrorImport.deferredFileScopedRefresh); applyErr != nil {
+		log.Printf("remote sync (%s): apply origin metadata: %v", p.sync.Host, applyErr)
 	}
 	retireStart := time.Now()
 	if err := p.persistAntigravityTitleStates(); err != nil {
@@ -694,6 +718,7 @@ func (p *PreparedRemote) RebuildContributor(
 	}
 	config.ArchiveContent = p.sync.DB.ArchiveContent()
 	config.CompleteSourceMirror = true
+	config.OriginMetadata = p.originMetadataProvider()
 	persistSkipCache := func(engine *syncpkg.Engine, database *db.DB) error {
 		var err error
 		if p.mirrorImport != nil {
@@ -726,6 +751,13 @@ func (p *PreparedRemote) RebuildContributor(
 	) error {
 		if err := persistSkipCache(engine, database); err != nil {
 			return err
+		}
+		// A rebuild never records origin identities as received. Copying
+		// historical metadata runs after this and can restore an older
+		// unresolved snapshot over an identity applied here, so the next
+		// sync asks for every identity again and applies it in place.
+		if err := p.applyOriginMetadata(ctx, database, false); err != nil {
+			log.Printf("remote sync (%s): apply origin metadata during rebuild: %v", p.sync.Host, err)
 		}
 		if p.mirrorImport == nil {
 			return nil
@@ -1289,9 +1321,12 @@ func (hs RemoteSync) prepareMirror(
 	}
 	pending, err := (Importer{
 		Host: hs.Host, Full: hs.Full, DB: hs.DB,
-		completeSourceMirror:    true,
-		BlockedResultCategories: hs.BlockedResultCategories,
-		Progress:                hs.Progress, Targets: prepared.targets, Root: mirrorRoot,
+		completeSourceMirror:      true,
+		BlockedResultCategories:   hs.BlockedResultCategories,
+		Progress:                  hs.Progress,
+		Targets:                   prepared.targets,
+		Root:                      mirrorRoot,
+		OriginMetadata:            prepared.originMetadataProvider(),
 		replaceRemoteSkippedFiles: prepared.replaceRemoteSkippedFiles,
 		applyRemoteSkippedChanges: prepared.applyRemoteSkippedChanges,
 	}).PreparePending(ctx, DeltaImportRequest{
@@ -1325,8 +1360,95 @@ func (hs RemoteSync) prepareMirror(
 	return &preparedMirrorImport{
 		journalPath: journalPath, journal: pending.DisarmedJournal,
 		mergeStats: mergeStats, fullReason: fullReason,
-		outcome: JournalAbortedBeforeProcessing, pending: pending,
+		outcome:                   JournalAbortedBeforeProcessing,
+		deferredFileScopedRefresh: deferFileScopedRefresh,
+		pending:                   pending,
 	}, nil
+}
+
+func (p *PreparedRemote) fetchOriginMetadata(ctx context.Context) {
+	if !p.targets.OriginMetadataSupported || p.sync.DB == nil {
+		return
+	}
+	source, ok := p.sync.Source.(OriginMetadataSource)
+	if !ok {
+		return
+	}
+	cursor, err := p.sync.DB.LoadRemoteOriginMetadataCursor(ctx, p.sync.Host)
+	if err != nil {
+		log.Printf("remote sync (%s): read origin metadata cursor: %v", p.sync.Host, err)
+		return
+	}
+	p.originMetadataCursor = cursor
+	p.originTargetDirs = originTargetDirsKey(p.targets)
+	req := OriginMetadataRequest{
+		DatabaseID:    cursor.DatabaseID,
+		AfterRevision: cursor.Revision,
+	}
+	// A directory the remote starts serving can hold sessions its archive
+	// indexed long ago. Their identities are older than the cursor, so ask
+	// for every identity again whenever the served directories change.
+	if p.sync.Full || cursor.TargetDirs != p.originTargetDirs {
+		req = OriginMetadataRequest{}
+	}
+	started := time.Now()
+	resp, err := source.OriginMetadata(ctx, req)
+	logRemotePhase(p.sync.Host, "origin-metadata", started)
+	if err != nil {
+		log.Printf("remote sync (%s): fetch origin metadata: %v", p.sync.Host, err)
+		return
+	}
+	if !resp.Available {
+		return
+	}
+	p.originMetadata = &resp
+}
+
+func (p *PreparedRemote) originMetadataProvider() syncpkg.OriginMetadataProvider {
+	if p == nil || p.originMetadata == nil || !p.originMetadata.Available {
+		return nil
+	}
+	return newOriginMetadataLookup(p.originMetadata.Sessions)
+}
+
+func (p *PreparedRemote) applyOriginMetadata(
+	ctx context.Context,
+	database *db.DB,
+	advanceCursor bool,
+) error {
+	if p == nil || p.originMetadata == nil || !p.originMetadata.Available || database == nil {
+		return nil
+	}
+	resp := *p.originMetadata
+	cursorUnchanged := resp.DatabaseID != "" &&
+		resp.DatabaseID == p.originMetadataCursor.DatabaseID &&
+		resp.Revision == p.originMetadataCursor.Revision &&
+		p.originTargetDirs == p.originMetadataCursor.TargetDirs
+	if database == p.sync.DB && len(resp.Sessions) == 0 && (cursorUnchanged || !advanceCursor) {
+		return nil
+	}
+	_, err := database.ApplyRemoteOriginMetadata(ctx, p.sync.Host, db.RemoteOriginMetadataSnapshot{
+		Available:  resp.Available,
+		DatabaseID: resp.DatabaseID,
+		Revision:   resp.Revision,
+		Full:       resp.Full,
+		Sessions:   resp.Sessions,
+		TargetDirs: p.originTargetDirs,
+	}, advanceCursor)
+	return err
+}
+
+// originTargetDirsKey identifies the set of directories a remote serves.
+func originTargetDirsKey(targets TargetSet) string {
+	var dirs []string
+	for agent, agentDirs := range targets.Dirs {
+		for _, dir := range agentDirs {
+			dirs = append(dirs, string(agent)+"\x00"+dir)
+		}
+	}
+	slices.Sort(dirs)
+	sum := sha256.Sum256([]byte(strings.Join(slices.Compact(dirs), "\x01")))
+	return hex.EncodeToString(sum[:8])
 }
 
 type antigravityTitleVerification struct {

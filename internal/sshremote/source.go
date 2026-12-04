@@ -207,6 +207,17 @@ func (s *Source) Archive(
 	return &remotesync.ArchiveStream{Body: stream, Encoding: remotesync.ArchiveEncodingZstd}, nil
 }
 
+// OriginMetadata implements remotesync.OriginMetadataSource.
+func (s *Source) OriginMetadata(
+	ctx context.Context, request remotesync.OriginMetadataRequest,
+) (remotesync.OriginMetadataResponse, error) {
+	var resp remotesync.OriginMetadataResponse
+	err := s.call(ctx, OpOriginMetadata, serveRequest{OriginMetadata: &request}, func(r io.Reader) error {
+		return json.UnmarshalRead(r, &resp)
+	})
+	return resp, err
+}
+
 // startArchive starts the archive and waits for its first byte. A remote
 // whose binary vanished exits before writing anything, so its failure shows
 // here, where Archive can still provision again, instead of mid-transfer.
