@@ -18,24 +18,24 @@ const conversationUsageRevisionKey = "conversation_usage_revision"
 // message row's own usage: its tokens, how they are priced, and the identity
 // fields that deduplicate them.
 func conversationUsageKeyExpr(alias string) string {
-	return strings.Join(conversationUsageKeyFields(alias), "||char(31)||")
-}
-
-func conversationUsageKeyFields(alias string) []string {
-	return []string{
+	fields := []string{
 		alias + ".token_usage", alias + ".model", alias + ".provider_id",
 		"COALESCE(" + alias + ".timestamp,'')", alias + ".claude_message_id",
 		alias + ".claude_request_id", alias + ".source_uuid",
 	}
+	for i, field := range fields {
+		fields[i] = "replace(replace(" + field + ",char(30),char(30)||char(30)),char(31),char(30)||char(31))"
+	}
+	return strings.Join(fields, "||char(31)||")
 }
 
 // A live projection row inserted after the usage_key migration takes either its
-// message's fingerprint (always containing six char(31) separators) or the empty
-// sentinel ” when its message row does not exist yet, so first-time
+// message's fingerprint or the empty sentinel ” when its message row does not
+// exist yet, so first-time
 // initialization of a new row never publishes a usage revision. Pre-upgrade rows
 // waiting on deferred usage_key backfill remain usage_key IS NULL regardless of
-// subsequent revision bumps (such as trash restore) and publish a usage revision
-// when updated before maintenance completes.
+// subsequent revision bumps (such as trash restore). An update publishes a
+// revision only when its usage fields change.
 const conversationUsageMarkSQL = `
  INSERT INTO archive_metadata(key,value) SELECT 'conversation_usage_revision','1'
   WHERE EXISTS(SELECT 1 FROM conversation_messages WHERE session_id={{session}} AND ordinal={{ordinal}} AND removed=0
@@ -81,8 +81,8 @@ func conversationUsageSchemaSQL() string {
 	trigger("conversation_usage_message_insert", "INSERT", "messages", "", fill(conversationUsageMarkSQL, "NEW", "ordinal"))
 	trigger("conversation_usage_message_update",
 		"UPDATE OF token_usage,model,provider_id,timestamp,claude_message_id,claude_request_id,source_uuid", "messages",
-		"("+strings.Join(conversationUsageKeyFields("OLD"), ",")+") IS NOT ("+strings.Join(conversationUsageKeyFields("NEW"), ",")+")",
-		fill(strings.ReplaceAll(conversationUsageMarkSQL, "usage_key IS NOT ({{key}})", "1"), "NEW", "ordinal"))
+		conversationUsageKeyExpr("OLD")+" IS NOT "+conversationUsageKeyExpr("NEW"),
+		fill(conversationUsageMarkSQL, "NEW", "ordinal"))
 	trigger("conversation_usage_event_insert", "INSERT", "usage_events", "NEW.message_ordinal IS NOT NULL",
 		fill(conversationUsageEventMarkSQL, "NEW", "message_ordinal"))
 	trigger("conversation_usage_event_delete", "DELETE", "usage_events", "OLD.message_ordinal IS NOT NULL",
@@ -119,8 +119,7 @@ const conversationUsageKeyBackfillPendingKey = "conversation_usage_key_backfill_
 func fillPendingConversationUsageKeysTx(tx transactionQueries, sessionID string) error {
 	key := conversationUsageKeyExpr("m")
 	_, err := tx.Exec(`UPDATE conversation_messages SET usage_key=(SELECT `+key+`
-	 FROM messages m WHERE m.session_id=conversation_messages.session_id AND m.ordinal=conversation_messages.ordinal
-	 AND length(`+key+`) - length(replace(`+key+`, char(31), '')) = 6)
+	 FROM messages m WHERE m.session_id=conversation_messages.session_id AND m.ordinal=conversation_messages.ordinal)
 	 WHERE session_id=? AND removed=0 AND usage_key IS NULL
 	 AND EXISTS(SELECT 1 FROM archive_metadata WHERE key=?)`, sessionID, conversationUsageKeyBackfillPendingKey)
 	return err
