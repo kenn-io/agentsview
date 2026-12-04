@@ -528,9 +528,9 @@ func (db *DB) readChangeStreamSessionsTx(
 	for start := 0; start < len(ids); start += maxSQLVars {
 		chunk := ids[start:min(start+maxSQLVars, len(ids))]
 		// Trashed sessions keep their record, so they keep their origin too.
-		err := readChangeStreamSessionMachinesTx(ctx, tx, chunk, func(id, machine, _ string, _ bool) {
-			if origin := machines.origin(machine, heads.archiveID); origin != "" {
-				sessions[index[id]].MachineID = &origin
+		err := readChangeStreamSessionMachinesTx(ctx, tx, chunk, func(session changeStreamSessionOrigin) {
+			if origin := machines.origin(session.machine, heads.archiveID); origin != "" {
+				sessions[index[session.id]].MachineID = &origin
 			}
 		})
 		if err != nil {
@@ -692,10 +692,15 @@ func (db *DB) computeChangeStreamUsageTx(
 	return nil
 }
 
-// readChangeStreamSessionMachinesTx reads the stored machine key of each
-// session in ids that the archive still holds, trashed or not.
+type changeStreamSessionOrigin struct {
+	id, machine, agent string
+	live               bool
+}
+
+// readChangeStreamSessionMachinesTx reads origin details for each session in
+// ids that the archive still holds, trashed or not.
 func readChangeStreamSessionMachinesTx(
-	ctx context.Context, tx *sql.Tx, ids []string, fn func(id, machine, agent string, live bool),
+	ctx context.Context, tx *sql.Tx, ids []string, fn func(changeStreamSessionOrigin),
 ) error {
 	rows, err := tx.QueryContext(ctx, `SELECT id,machine,agent,deleted_at IS NULL FROM sessions WHERE id IN (`+placeholderList(len(ids))+`)`,
 		stringArgs(ids)...)
@@ -704,12 +709,11 @@ func readChangeStreamSessionMachinesTx(
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, machine, agent string
-		var live bool
-		if err := rows.Scan(&id, &machine, &agent, &live); err != nil {
+		var session changeStreamSessionOrigin
+		if err := rows.Scan(&session.id, &session.machine, &session.agent, &session.live); err != nil {
 			return err
 		}
-		fn(id, machine, agent, live)
+		fn(session)
 	}
 	return errors.Join(rows.Err(), rows.Close())
 }

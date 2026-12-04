@@ -359,9 +359,9 @@ func conversationLocalities(ctx context.Context, tx *sql.Tx, identities machineI
 	}
 	for start := 0; start < len(ids); start += maxSQLVars {
 		chunk := ids[start:min(start+maxSQLVars, len(ids))]
-		if err := readChangeStreamSessionMachinesTx(ctx, tx, chunk, func(id, machine, agent string, live bool) {
-			if live {
-				values[id] = identities.locality(agent, machine, archiveID, reportingMachine)
+		if err := readChangeStreamSessionMachinesTx(ctx, tx, chunk, func(session changeStreamSessionOrigin) {
+			if session.live {
+				values[session.id] = identities.locality(session.agent, session.machine, archiveID, reportingMachine)
 			}
 		}); err != nil {
 			return nil, err
