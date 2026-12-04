@@ -540,7 +540,7 @@ func (d *daemonIngestion) catchUp(ctx context.Context, fullPassRan, retryNow boo
 	case owed && !d.engine.StartupReconciled():
 		// The startup pass has not run, so no watcher batch may be delivered
 		// yet. This reader is the first to need the archive: run that pass.
-		if stats := syncAllReleasingStartupMaintenance(ctx, d.engine, nil); !stats.ProcessingComplete() {
+		if stats := syncAllReleasingStartupMaintenance(agentsync.WithStartupReconciliation(ctx), d.engine, nil); !stats.ProcessingComplete() {
 			log.Printf("idle catch-up incomplete: %d failed, aborted=%v", stats.Failed, stats.Aborted)
 		}
 	}
