@@ -370,7 +370,7 @@ func TestAntigravityCLIProviderUsesLastConversationsWorkspace(t *testing.T) {
 	assert.NotEqual(t, before.Hash, after.Hash)
 }
 
-func TestAntigravityCLIProviderMarksRemoteCwd(t *testing.T) {
+func TestAntigravityCLIProviderPreservesRemoteCwd(t *testing.T) {
 	tests := map[string]func(string) ProviderConfig{
 		"path rewriter": func(root string) ProviderConfig {
 			return ProviderConfig{
@@ -403,9 +403,13 @@ func TestAntigravityCLIProviderMarksRemoteCwd(t *testing.T) {
 			})
 			require.NoError(t, err)
 			require.True(t, ok)
-			assert.Equal(t, SourceCwdRemote, source.CwdResolution.State)
-			assert.Empty(t, source.CwdResolution.Path)
+			assert.Equal(t, SourceCwdResolution{State: SourceCwdResolved, Path: "/tmp/db-proj"}, source.CwdResolution)
 			assert.Equal(t, "/tmp/db-proj", source.ProjectHint)
+
+			outcome, err := provider.Parse(t.Context(), ParseRequest{Source: source})
+			require.NoError(t, err)
+			require.Len(t, outcome.Results, 1)
+			assert.Equal(t, "/tmp/db-proj", outcome.Results[0].Result.Session.Cwd)
 		})
 	}
 }

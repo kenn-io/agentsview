@@ -750,9 +750,13 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // unchanged.)
 // (204: restore Codex usage-only row classifications.)
 // (205: protect escaped conversation usage keys from older writers.)
+// (206: retain recorded workspace cwd for remote and foreign-machine
+// Antigravity and Antigravity CLI sources while keeping local filesystem
+// project discovery disabled for remote roots. Re-parse Antigravity sources
+// in place; source and session identities are unchanged.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 205
+	dataVersion                         = 206
 )
 
 const archiveOnlyVersionBase = 1 << 20
