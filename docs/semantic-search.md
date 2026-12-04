@@ -89,7 +89,7 @@ max_retries = 3                   # attempts on 408/5xx/network errors; other 4x
 # ollama_cpu_fallback = true      # Ollama only: retry invalid Metal vectors once on CPU
 
 [vector.embed]
-run_after_sync = true             # daemon starts embedding within ~30s of the first sync (default true)
+run_after_sync = true             # daemon starts a build within ~30s of the first sync on AC (default true)
 recall = false                    # default; set true to permit automatic Recall embedding
 backstop_interval = "24h"         # periodic full reconciliation scan; negative disables (default "24h")
 ```
