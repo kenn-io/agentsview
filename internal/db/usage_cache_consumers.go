@@ -67,6 +67,19 @@ func usageWorkDeferred(ctx context.Context) bool {
 	return deferred
 }
 
+type usageBackfillWorkKey struct{}
+
+// withUsageBackfillWork marks work owned by the background backfill pass, so
+// a pause can join the detached rollups it started.
+func withUsageBackfillWork(ctx context.Context) context.Context {
+	return context.WithValue(ctx, usageBackfillWorkKey{}, true)
+}
+
+func usageBackfillWork(ctx context.Context) bool {
+	owned, _ := ctx.Value(usageBackfillWorkKey{}).(bool)
+	return owned
+}
+
 type usagePreparedWindow struct {
 	claimDatabaseID string
 	claimZone       *usageZoneCoverage

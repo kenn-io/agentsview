@@ -65,7 +65,7 @@ func (db *DB) startUsageCacheBackfill(ctx context.Context, rerunIfActive bool) e
 			return nil
 		}
 	}
-	workerCtx, cancel := context.WithCancel(ctx)
+	workerCtx, cancel := context.WithCancel(withUsageBackfillWork(ctx))
 	done := make(chan struct{})
 	db.usageBackfillCancel = cancel
 	db.usageBackfillDone = done

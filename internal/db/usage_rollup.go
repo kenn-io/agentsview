@@ -359,7 +359,14 @@ func (c *usageRollupCoordinator) ensureWindow(
 	case <-ctx.Done():
 		c.mu.Lock()
 		call.waiters--
+		orphaned := call.waiters == 0
 		c.mu.Unlock()
+		// Foreground work stays shared for its other callers. A backfill
+		// pass owns its call, which stops without them, so the pass joins it
+		// before reporting that it finished.
+		if orphaned && usageBackfillWork(ctx) {
+			<-call.done
+		}
 		return nil, usageRollupMetrics{}, ctx.Err()
 	case <-call.done:
 		return call.installs, call.metrics, call.err
