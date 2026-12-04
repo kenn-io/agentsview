@@ -125,6 +125,34 @@ version in `tools/go.mod`. That config must match the kit golangci plugin in
 `go -C tools get -tool go.kenn.io/kit/cmd/kennlint@<version>` and
 `go -C tools mod tidy`. Renovate skips `tools/go.mod` for this reason.
 
+## NilAway
+
+`make nilaway` runs [NilAway](https://github.com/uber-go/nilaway), which finds
+code paths that can dereference nil. It runs as a golangci-lint module plugin
+built into `./custom-gcl`, the same binary that carries the kit analyzers.
+
+- `.custom-gcl.yml` pins the NilAway and kit plugin versions.
+  `make nilaway-golangci-build` rebuilds `./custom-gcl` when that file is
+  newer than the binary.
+- The kit plugin also requires a NilAway version, and Go builds the newer of the
+  two. Check the version in use with
+  `go version -m custom-gcl | grep nilaway`.
+- `.golangci.nilaway.yml` enables only NilAway, skips test files, and limits
+  reports to packages under `go.kenn.io/agentsview`.
+- The target is one `./custom-gcl run --config .golangci.nilaway.yml ./...` over
+  the whole module.
+
+golangci-lint stores each package's NilAway facts and results in
+`GOLANGCI_LINT_CACHE`. The Makefile sets it to `.golangci-cache` in the
+checkout, so sibling worktrees do not share stale results. With a warm cache, a
+run reanalyzes only the packages that changed and the packages that import them.
+
+The Linux `lint` CI job sets `GOLANGCI_LINT_CACHE` to the same `.golangci-cache`
+directory in its job environment and passes it to `go-cache-restore` as
+`extra-path`. Pushes to `main` save it with the Go caches and pull requests
+restore it. If the job and the cache action name different directories, every
+run starts cold.
+
 ## Frontend
 
 - The embedded Svelte frontend requires Node.js and the frontend toolchain. Read

@@ -71,6 +71,8 @@ jobs:
   lint:
     env:
       DOWNLOAD_RETRY: kit-retry 3 5
+      # The Makefile's default, named here so the cache restore and save use it.
+      GOLANGCI_LINT_CACHE: ${{ github.workspace }}/.golangci-cache
     needs: changes
     if: &go-lane ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) }}
     runs-on: ubuntu-latest
@@ -98,7 +100,7 @@ jobs:
         with:
           group: lint-${{ matrix.linter }}
           owner: "true"
-          extra-path: ~/.cache/golangci-lint
+          extra-path: ${{ env.GOLANGCI_LINT_CACHE }}
 
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.62.0
 
