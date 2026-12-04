@@ -916,6 +916,56 @@ func (p vanishedSourceProvider) Parse(ctx context.Context, req parser.ParseReque
 	return p.claudeSyncProvider.Parse(ctx, req)
 }
 
+type failingSourceFactory struct {
+	parser.ProviderFactory
+	path string
+}
+
+func (f failingSourceFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
+	return failingSourceProvider{claudeSyncProvider: f.ProviderFactory.NewProvider(cfg).(claudeSyncProvider), path: f.path}
+}
+
+type failingSourceProvider struct {
+	claudeSyncProvider
+	path string
+}
+
+func (p failingSourceProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
+	if req.Source.DisplayPath == p.path {
+		return parser.ParseOutcome{}, os.ErrPermission
+	}
+	return p.claudeSyncProvider.Parse(ctx, req)
+}
+
+func TestResyncVanishedSourceWithUnreadableSource(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	vanished := writeClaudeProjectSession(t, root, "project", "vanished")
+	unreadable := writeClaudeProjectSession(t, root, "project", "unreadable")
+	writeClaudeProjectSession(t, root, "project", "readable-a")
+	writeClaudeProjectSession(t, root, "project", "readable-b")
+	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	require.True(t, ok)
+	database := openTestDB(t)
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
+	initial := NewEngine(t.Context(), database, cfg)
+	initialStats := initial.SyncAll(t.Context(), nil)
+	require.True(t, initialStats.ProcessingComplete())
+	initial.Close()
+	cfg.ProviderFactories[0] = failingSourceFactory{vanishedSourceFactory{factory, t, vanished, "fingerprint"}, unreadable}
+	engine := NewEngine(t.Context(), database, cfg)
+	t.Cleanup(engine.Close)
+	stats := engine.ResyncAll(t.Context(), nil)
+	assert.True(t, stats.ArchiveRebuilt, "%+v", stats)
+	assert.False(t, stats.Aborted, "%+v", stats)
+	assert.Greater(t, stats.Failed, 0)
+	for _, id := range []string{"readable-a", "readable-b", "unreadable", "vanished"} {
+		session, err := database.GetSessionFull(t.Context(), id)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+	}
+}
+
 func TestReconcileVanishedSource(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
