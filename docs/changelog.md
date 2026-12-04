@@ -9,6 +9,14 @@ The latest release is
 
 ## Unreleased
 
+**New features**
+
+- Conversation exports can say which machine each session started on and give
+  each session's display name, so a copy can keep only this machine's sessions
+  and show readable titles. Pass `--machines` and `--display-names` to
+  `agentsview export conversations changes` or `session`. See
+  [Conversation Export](/docs/conversation-export/).
+
 **Bug fixes**
 
 - Launcher links that cannot be written wait up to seven days for a running
