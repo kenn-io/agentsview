@@ -653,7 +653,6 @@ func TestDeferredConversationUsageKeyBackfillPublishesUpdates(t *testing.T) {
 		}
 		assert.True(t, found, "changed usage must reach the stream")
 	})
-
 }
 
 func TestDeferredConversationUsageKeyRestoreThenTokenUpdatePublishesRevision(t *testing.T) {
@@ -969,5 +968,4 @@ func TestDeferredConversationUsageKeyRewrites(t *testing.T) {
 			})
 		}
 	})
-
 }

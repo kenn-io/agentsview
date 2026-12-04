@@ -70,7 +70,7 @@ func TestImageTextCompatibilityVersion(t *testing.T) {
 }
 
 func TestUsageKeyCompatibilityVersion(t *testing.T) {
-	const legacyVersion = 203
+	const legacyVersion = 204
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "usage key compatibility")
 	insertSession(t, d, "complete", "project")
