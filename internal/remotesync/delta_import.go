@@ -78,7 +78,7 @@ type PreparedDeltaImport struct {
 	save                func(*db.DB, *syncpkg.Engine, remotePathMap) error
 	apply               func(context.Context, string, []string, map[string]int64) error
 
-	antigravityTitleStates map[string]parser.SQLiteContainerState
+	antigravityTitleStates map[string]parser.AntigravityTitleState
 }
 
 func (im Importer) PreparePending(

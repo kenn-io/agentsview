@@ -2205,6 +2205,9 @@ func (e *Engine) classifyProviderChangedPathWithSummaryFailures(
 			}
 			continue
 		}
+		if isAntigravityTitleOnlyAnnotationEventPath(agentType, roots, path) {
+			continue
+		}
 		// Capture the shared container's state before any watermark-only
 		// listing below: the provider-side freshness merge may trust the
 		// caller's stored authority only while the container provably has
