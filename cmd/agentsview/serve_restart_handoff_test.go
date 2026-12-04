@@ -429,6 +429,34 @@ func TestServeRestartRefusesBusyExplicitPortOnNewHost(t *testing.T) {
 	assert.Equal(t, port, replacement.Port)
 }
 
+func TestForegroundServeTakesOverZeroIdleTimeoutDaemon(t *testing.T) {
+	_, dataDir := isolateServeTestHome(t)
+	cfg, err := config.Load(nil)
+	require.NoError(t, err)
+	require.NoError(t, cfg.SaveSettings(map[string]any{"daemon_idle_timeout": "0s"}))
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
+		defer cancel()
+		_, err := stopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir})
+		assert.NoError(t, err)
+	})
+	output, err := exec.CommandContext(t.Context(), os.Args[0], "session", "list", "--json").CombinedOutput()
+	require.NoError(t, err, "%s", output)
+	old := waitForRestartRuntime(t, dataDir)
+	require.False(t, old.Persistent)
+	require.NotNil(t, old.IdleTimeout)
+	require.Zero(t, *old.IdleTimeout)
+	waitForBackgroundLaunchLock(t, dataDir)
+	process, _ := startRestartFixture(t, dataDir, "foreground")
+	var current *DaemonRuntime
+	require.Eventually(t, func() bool {
+		current = FindDaemonRuntime(t.Context(), dataDir)
+		return current != nil && current.Record.PID == process.Pid
+	}, 30*time.Second, 100*time.Millisecond)
+	assert.False(t, daemon.RuntimeProcessAlive(old.Record))
+	assert.NotEmpty(t, restartTestInstance(t, fmt.Sprintf("http://127.0.0.1:%d", current.Port), ""))
+}
+
 func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
 	_, dataDir := isolateServeTestHome(t)
 	cfg, err := config.Load(nil)
