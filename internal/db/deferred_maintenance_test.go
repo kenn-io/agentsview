@@ -32,6 +32,7 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 		conversationVisibleBackfillPendingKey,
 		conversationUsageKeyBackfillPendingKey,
 		"missing cursor index",
+		"missing cursor cache index",
 	} {
 		t.Run(signal, func(t *testing.T) {
 			ctx := t.Context()
@@ -42,6 +43,9 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 			switch signal {
 			case conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey:
 				_, err = d.getWriter().ExecContext(ctx, `INSERT INTO archive_metadata(key, value) VALUES (?, '1')`, signal)
+				require.NoError(t, err)
+			case "missing cursor cache index":
+				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_cursor_usage_events_cache_source`)
 				require.NoError(t, err)
 			case "missing cursor index":
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_cursor_usage_events_account_time`)

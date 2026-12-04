@@ -1768,20 +1768,26 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 	for _, tc := range []struct {
 		name, team, member12, member34 string
 		priorOwner                     bool
+		priorConversations             bool
 		want                           map[string]string
 	}{
 		{name: "distinct owners", team: `"a","b","c"`, member12: `"a"`, member34: `"b"`, want: map[string]string{"a": "12", "b": "34", "c": ""}},
 		{name: "ambiguous member and exact member", team: `"a","b"`, member12: `""`, member34: `"b"`, priorOwner: true, want: map[string]string{"a": "", "b": "34"}},
+		{name: "stored conversations and unnamed team event", team: `""`, member12: `"b"`, priorConversations: true, want: map[string]string{"a": "99", "b": "12"}},
 		{name: "team missing ID", team: `""`, member12: `"a"`, want: map[string]string{"": "12"}},
 		{name: "mixed team IDs with exact owner", team: `"","a"`, member12: `""`, member34: `"a"`, want: map[string]string{"a": "34"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := cursorUsageTestDataDir(t)
 			database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-			if tc.priorOwner {
+			if tc.priorOwner || tc.priorConversations {
 				event := db.CursorUsageEvent{OccurredAt: "2026-07-28T10:03:00Z", Model: "a", ConversationID: "a", OutputTokens: 10}
 				require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{event}))
 				require.NoError(t, database.RecordCursorAccountPoll(t.Context(), map[string][]string{"99": {db.CursorUsageEventDedupKey(event) + ":a"}}, time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), nil))
+			}
+			if tc.priorConversations {
+				other := db.CursorUsageEvent{OccurredAt: "2026-07-28T10:03:00Z", Model: "a", ConversationID: "b", OutputTokens: 10}
+				require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{other}))
 			}
 			require.NoError(t, database.Close())
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

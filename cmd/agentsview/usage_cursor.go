@@ -164,6 +164,21 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 	}
 	var attributionErr error
 	if email == "" && userID == "" {
+		for key, conversations := range fetched {
+			if !conversations[""] {
+				continue
+			}
+			stored, err := database.CursorUsageConversations(ctx, key)
+			if err != nil {
+				return err
+			}
+			if len(conversations) == 1 {
+				delete(conversations, "")
+			}
+			for _, conversation := range stored {
+				conversations[conversation] = true
+			}
+		}
 		if database.NeedsResync() {
 			fmt.Fprintf(os.Stdout, "Imported %d events; skipped account reporting until the archive rebuild finishes. Rerun this sync then.\n", len(rows))
 			return nil

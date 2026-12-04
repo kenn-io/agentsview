@@ -98,6 +98,24 @@ func (db *DB) ensureCursorUsageEventsSchemaLocked(ctx context.Context, w *writer
 	return nil
 }
 
+// CursorUsageConversations returns the stored conversations for a fingerprint.
+func (db *DB) CursorUsageConversations(ctx context.Context, key string) ([]string, error) {
+	rows, err := db.getReader().Query(ctx, `SELECT conversation_id FROM cursor_usage_events WHERE dedup_key = ? OR (dedup_key >= ? AND dedup_key < ?)`, key, key+":", key+";")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var conversations []string
+	for rows.Next() {
+		var conversation string
+		if err := rows.Scan(&conversation); err != nil {
+			return nil, err
+		}
+		conversations = append(conversations, conversation)
+	}
+	return conversations, rows.Err()
+}
+
 type CursorAccountHour struct {
 	UserID string
 	Start  time.Time
