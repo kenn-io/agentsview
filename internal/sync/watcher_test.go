@@ -40,9 +40,10 @@ func TestUpgradeRetryMarkerSurvivesOverflow(t *testing.T) {
 		})
 	}
 	t.Run("rename expansion", func(t *testing.T) {
-		pending := newPendingWatchBatch(1, 1000)
+		pending := newPendingWatchBatch(3, 1000)
 		pending.AddBackendEvent(backendEvent{Path: "/sessions/a", Root: "/sessions", Op: backendOpRename})
 		retainWatchRetry(pending, WatchBatch{UpgradeRetry: true})
+		require.False(t, pending.fullSync)
 		batch, ok := pending.TakeWithRootAgents(func(string) []string { return []string{"claude", "codex"} })
 		require.True(t, ok)
 		assert.True(t, batch.FullSync)
@@ -62,12 +63,16 @@ func TestWatcherRetainsUpgradeRetryAfterFailure(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := make(chan WatchBatch, 2)
+			release := make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
 			var attempts atomic.Int32
 			w, err := newWatcherWithBackend(0, 10*time.Millisecond, func(_ context.Context, batch WatchBatch) error {
 				calls <- batch
 				if attempts.Add(1) == 1 {
 					return tc.err
 				}
+				<-release
 				return nil
 			}, newFakeWatchBackend(), 8, 1000)
 			require.NoError(t, err)
@@ -75,9 +80,13 @@ func TestWatcherRetainsUpgradeRetryAfterFailure(t *testing.T) {
 			t.Cleanup(w.Stop)
 			tc.batch.UpgradeRetry = true
 			w.QueueRetryBatch(tc.batch)
+			assert.True(t, w.HasUpgradeRetry())
 			w.OpenDispatch()
 			assert.True(t, receiveWatchBatch(t, calls).UpgradeRetry)
 			assert.True(t, receiveWatchBatch(t, calls).UpgradeRetry)
+			assert.True(t, w.HasUpgradeRetry())
+			unblock()
+			require.Eventually(t, func() bool { return !w.HasUpgradeRetry() }, watcherTestTimeout, time.Millisecond)
 		})
 	}
 }

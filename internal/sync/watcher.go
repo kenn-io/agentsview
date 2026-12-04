@@ -533,10 +533,11 @@ type watchEventSink struct {
 	pending *pendingWatchBatch
 	// retry holds failed work apart from pending so fresh events neither wait
 	// for nor reset the failed work's backoff.
-	retry     *pendingWatchBatch
-	handoff   atomic.Pointer[pendingWatchBatch]
-	overflows boundedCounter
-	wake      chan struct{}
+	retry        *pendingWatchBatch
+	upgradeRetry bool
+	handoff      atomic.Pointer[pendingWatchBatch]
+	overflows    boundedCounter
+	wake         chan struct{}
 }
 
 type boundedCounter struct {
@@ -683,16 +684,31 @@ func (s *watchEventSink) RetainRetry(retry WatchBatch) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.absorbHandoff()
+	s.upgradeRetry = s.upgradeRetry || retry.UpgradeRetry
 	retainWatchRetry(s.retry, retry)
 }
 
 func (s *watchEventSink) RetainRetryImmediate(retry WatchBatch) {
 	s.mu.Lock()
 	s.absorbHandoff()
+	s.upgradeRetry = s.upgradeRetry || retry.UpgradeRetry
 	retainWatchRetry(s.pending, retry)
 	s.pending.immediate = true
 	s.mu.Unlock()
 	s.signal()
+}
+
+// HasUpgradeRetry includes queued and currently dispatched upgrade retries.
+func (w *Watcher) HasUpgradeRetry() bool {
+	w.eventSink.mu.Lock()
+	defer w.eventSink.mu.Unlock()
+	return w.eventSink.upgradeRetry
+}
+
+func (s *watchEventSink) finishUpgradeRetry() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.upgradeRetry = s.pending.upgradeRetry || s.retry.upgradeRetry
 }
 
 func (s *watchEventSink) MarkImmediate() {
@@ -1608,6 +1624,9 @@ func (w *Watcher) loop() {
 				}
 			} else {
 				lastDispatch = result.startedAt
+				if result.batch.UpgradeRetry {
+					w.eventSink.finishUpgradeRetry()
+				}
 				// A fresh batch succeeding says nothing about the retry still waiting.
 				if dispatchedRetry || w.eventSink.RetryEmpty() {
 					consecutiveFailures = 0

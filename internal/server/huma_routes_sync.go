@@ -514,6 +514,11 @@ func (s *Server) runSyncWithResyncFallback(
 		}
 		return stats, requireProcessingComplete(stats)
 	}
+	release, err := s.holdUsageBackfillForUpgrade(ctx)
+	if err != nil {
+		return syncpkg.SyncStats{}, err
+	}
+	defer release()
 	stats, err := engine.SyncThenRun(
 		ctx, false, progress, func(bool) error { return nil },
 	)
@@ -579,6 +584,11 @@ func (s *Server) runResyncWithFallback(
 		}
 		return stats, nil
 	}
+	release, err := s.holdUsageBackfillForUpgrade(ctx)
+	if err != nil {
+		return syncpkg.SyncStats{}, err
+	}
+	defer release()
 	stats, err := engine.SyncThenRun(
 		ctx, true, progress, func(bool) error { return nil },
 	)
@@ -586,6 +596,21 @@ func (s *Server) runResyncWithFallback(
 		return stats, err
 	}
 	return s.finishLocalSync(ctx, engine, stats, progress, false)
+}
+
+func (s *Server) holdUsageBackfillForUpgrade(ctx context.Context) (func(), error) {
+	local, ok := s.db.(*db.DB)
+	if !ok {
+		return func() {}, nil
+	}
+	pending, err := local.ScopedUpgradePending(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if pending || local.NeedsResync() {
+		return local.HoldUsageCacheBackfill(), nil
+	}
+	return func() {}, nil
 }
 
 // Manual sync creates attachment state lazily in --no-sync mode. Startup-only

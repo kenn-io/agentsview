@@ -2736,11 +2736,12 @@ func formatByteProgress(p sync.Progress) string {
 // could not start leaves every control a no-op and reports all roots as
 // unwatched.
 type fileWatcher struct {
-	stop          func()
-	openDispatch  func()
-	pauseDispatch func()
-	queueRetry    func(sync.WatchBatch)
-	flushPending  func(context.Context) error
+	stop            func()
+	openDispatch    func()
+	pauseDispatch   func()
+	queueRetry      func(sync.WatchBatch)
+	hasUpgradeRetry func() bool
+	flushPending    func(context.Context) error
 	// flushRetry also syncs work that waits for its retry.
 	flushRetry    func(context.Context) error
 	unwatchedDirs []string
@@ -2780,10 +2781,11 @@ func startFileWatcher(
 		)
 		return fileWatcher{
 			stop: func() {}, openDispatch: func() {}, pauseDispatch: func() {},
-			queueRetry:    func(sync.WatchBatch) {},
-			flushPending:  func(context.Context) error { return nil },
-			flushRetry:    func(context.Context) error { return nil },
-			unwatchedDirs: []string{"all"},
+			queueRetry:      func(sync.WatchBatch) {},
+			hasUpgradeRetry: func() bool { return false },
+			flushPending:    func(context.Context) error { return nil },
+			flushRetry:      func(context.Context) error { return nil },
+			unwatchedDirs:   []string{"all"},
 		}
 	}
 
@@ -2859,13 +2861,14 @@ func startFileWatcher(
 		flushRetry = flushPending
 	}
 	return fileWatcher{
-		stop:          watcher.Stop,
-		openDispatch:  watcher.OpenDispatch,
-		pauseDispatch: watcher.PauseDispatch,
-		queueRetry:    watcher.QueueRetryBatch,
-		flushPending:  flushPending,
-		flushRetry:    flushRetry,
-		unwatchedDirs: unwatchedDirs,
+		stop:            watcher.Stop,
+		openDispatch:    watcher.OpenDispatch,
+		pauseDispatch:   watcher.PauseDispatch,
+		queueRetry:      watcher.QueueRetryBatch,
+		hasUpgradeRetry: watcher.HasUpgradeRetry,
+		flushPending:    flushPending,
+		flushRetry:      flushRetry,
+		unwatchedDirs:   unwatchedDirs,
 	}
 }
 

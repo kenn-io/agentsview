@@ -1966,6 +1966,55 @@ func TestHumaTriggerSyncRetryDecision(t *testing.T) {
 	}
 }
 
+func TestOnDemandUpgradeSyncHoldsUsageBackfill(t *testing.T) {
+	for _, resync := range []bool{false, true} {
+		t.Run(strconv.FormatBool(resync), func(t *testing.T) {
+			database := dbtest.OpenTestDB(t)
+			require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+				return err
+			}))
+			engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{})
+			t.Cleanup(engine.Close)
+			srv := &Server{db: database}
+			started := make(chan struct{}, 1)
+			database.SetUsageCacheBackfillStarted(func() { started <- struct{}{} })
+			entered, release := make(chan struct{}), make(chan struct{})
+			done := make(chan error, 1)
+			go func() {
+				var once stdlibsync.Once
+				progress := func(syncpkg.Progress) { once.Do(func() { close(entered); <-release }) }
+				var err error
+				if resync {
+					_, err = srv.runResyncWithFallback(t.Context(), engine, progress)
+				} else {
+					_, err = srv.runSyncWithResyncFallback(t.Context(), engine, progress)
+				}
+				done <- err
+			}()
+			select {
+			case <-entered:
+			case <-time.After(30 * time.Second):
+				t.Fatal("sync did not start")
+			}
+			require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
+			select {
+			case <-started:
+				t.Error("backfill started during upgrade")
+			default:
+			}
+			close(release)
+			require.NoError(t, <-done)
+			select {
+			case <-started:
+			case <-time.After(30 * time.Second):
+				t.Fatal("backfill did not resume")
+			}
+			require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
+		})
+	}
+}
+
 // Serial: waits only one second for real startup maintenance.
 func TestForegroundSyncReleasesDeferredStartupMaintenance(t *testing.T) {
 	tests := []struct {

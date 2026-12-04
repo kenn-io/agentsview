@@ -101,13 +101,14 @@ type daemonIngestion struct {
 // ingestionWatchers is one generation of change detection for a fixed
 // provider set.
 type ingestionWatchers struct {
-	stopWatcher   func()
-	openDispatch  func()
-	pauseDispatch func()
-	queueRetry    func(agentsync.WatchBatch)
-	flushPending  func(context.Context) error
-	flushRetry    func(context.Context) error
-	poller        *sharedUnwatchedPollCoordinator
+	stopWatcher     func()
+	openDispatch    func()
+	pauseDispatch   func()
+	queueRetry      func(agentsync.WatchBatch)
+	hasUpgradeRetry func() bool
+	flushPending    func(context.Context) error
+	flushRetry      func(context.Context) error
+	poller          *sharedUnwatchedPollCoordinator
 }
 
 func (w *ingestionWatchers) stop() {
@@ -253,8 +254,8 @@ func (d *daemonIngestion) QueueWatchRetry(batch agentsync.WatchBatch) {
 		d.mu.Unlock()
 		return
 	}
-	d.mu.Unlock()
 	watchers.queueRetry(batch)
+	d.mu.Unlock()
 }
 
 // FlushPending acknowledges fresh work from the current watcher generation.
@@ -706,13 +707,14 @@ func (d *daemonIngestion) applySaved() {
 		// open watcher syncs them first. Otherwise the replacement owes a
 		// full pass when dispatch opens.
 		flushOld = d.dispatchOpen && !d.paused
+		upgradeRetry := old != nil && old.hasUpgradeRetry != nil && old.hasUpgradeRetry()
 		if len(addedSourceRoots(prev, next)) > 0 {
 			// Full batches probe available roots at dispatch, including missing
 			// provider subtrees and overlapping configured directories.
 			watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
 		}
-		if !flushOld {
-			watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
+		if !flushOld || upgradeRetry {
+			watchers.queueRetry(agentsync.WatchBatch{FullSync: true, UpgradeRetry: upgradeRetry})
 		}
 		d.installWatchersLocked(watchers, oldLive != nil)
 		watchers = nil
@@ -726,7 +728,8 @@ func (d *daemonIngestion) applySaved() {
 	if old != nil {
 		if flushOld {
 			if err := old.flushRetry(ctx); err != nil && d.ctx.Err() == nil {
-				d.QueueWatchRetry(agentsync.WatchBatch{FullSync: true})
+				upgradeRetry := old.hasUpgradeRetry != nil && old.hasUpgradeRetry()
+				d.QueueWatchRetry(agentsync.WatchBatch{FullSync: true, UpgradeRetry: upgradeRetry})
 				log.Printf("syncing changes held before provider settings changed: %v", err)
 			}
 		}
@@ -805,13 +808,14 @@ func (d *daemonIngestion) startWatchers(cfg config.Config) *ingestionWatchers {
 		},
 	)
 	return &ingestionWatchers{
-		stopWatcher:   watcher.stop,
-		openDispatch:  watcher.openDispatch,
-		pauseDispatch: watcher.pauseDispatch,
-		queueRetry:    watcher.queueRetry,
-		flushPending:  watcher.flushPending,
-		flushRetry:    watcher.flushRetry,
-		poller:        poller,
+		stopWatcher:     watcher.stop,
+		openDispatch:    watcher.openDispatch,
+		pauseDispatch:   watcher.pauseDispatch,
+		queueRetry:      watcher.queueRetry,
+		hasUpgradeRetry: watcher.hasUpgradeRetry,
+		flushPending:    watcher.flushPending,
+		flushRetry:      watcher.flushRetry,
+		poller:          poller,
 	}
 }
 

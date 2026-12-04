@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -814,6 +816,32 @@ func TestIntervalReload(t *testing.T) {
 		releaseOnce()
 		f.ingestion.applying.Wait()
 	})
+}
+
+func TestReloadRetainsUpgradeRetry(t *testing.T) {
+	for _, suspended := range []bool{false, true} {
+		t.Run(strconv.FormatBool(suspended), func(t *testing.T) {
+			f := newIngestionLifecycleFixture(t)
+			release := make(chan struct{})
+			t.Cleanup(func() { close(release) })
+			f.ingestion.watchRetryHeld = func() { <-release }
+			if suspended {
+				pauseAfterStartup(t, f.ingestion)
+			} else {
+				f.ingestion.OpenWatcherDispatch()
+				f.ingestion.watchers.pauseDispatch()
+				f.ingestion.watchers.flushRetry = func(context.Context) error { return errors.New("retry failed") }
+			}
+			f.ingestion.QueueWatchRetry(agentsync.WatchBatch{Paths: []string{filepath.Join(f.root, "retry")}, UpgradeRetry: true})
+			next := f.ingestion.Config()
+			next.SyncInterval++
+			f.ingestion.load = func() (config.Config, error) { return next, nil }
+			_, err := f.ingestion.ReloadProviders(t.Context())
+			require.NoError(t, err)
+			f.ingestion.applying.Wait()
+			require.True(t, f.ingestion.watchers.hasUpgradeRetry())
+		})
+	}
 }
 
 func TestReloadDrainsRemovedRoot(t *testing.T) {
