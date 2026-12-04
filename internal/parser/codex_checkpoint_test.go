@@ -163,8 +163,11 @@ func TestCodexParseCarriesSinglePassHashState(t *testing.T) {
 
 	fingerprint, err := provider.Fingerprint(t.Context(), source)
 	require.NoError(t, err)
+	staleFingerprint := fingerprint
+	staleHash := sha256.Sum256([]byte("earlier transcript snapshot"))
+	staleFingerprint.Hash = hex.EncodeToString(staleHash[:])
 	outcome, err := provider.Parse(t.Context(), ParseRequest{
-		Source: source, Fingerprint: fingerprint,
+		Source: source, Fingerprint: staleFingerprint,
 	})
 	require.NoError(t, err)
 	require.Len(t, outcome.Results, 1)
@@ -178,6 +181,8 @@ func TestCodexParseCarriesSinglePassHashState(t *testing.T) {
 		UnmarshalBinary(result.CheckpointHashState))
 	assert.Equal(t, fingerprint.Hash, result.Session.File.Hash)
 	wantDigest := sha256.Sum256([]byte(prefix))
+	assert.NotEqual(t, staleFingerprint.Hash, hex.EncodeToString(wantDigest[:]),
+		"the parse request must carry an older snapshot hash")
 	assert.Equal(t, fingerprint.Hash,
 		hex.EncodeToString(wantDigest[:]),
 		"sanity: the provider fingerprint is the snapshot hash")
