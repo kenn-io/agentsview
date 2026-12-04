@@ -1876,47 +1876,31 @@ func (provider *manyStreamingProvider) Fingerprint(
 func TestStartupVanishedSourceRetryCompletion(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name         string
-		secondVanish bool
+		name                        string
+		discoveryFailure, transient bool
 	}{
-		{name: "deferral retained"},
-		{name: "second vanish", secondVanish: true},
+		{name: "second vanish"},
+		{name: "persistent discovery failure", discoveryFailure: true},
+		{name: "transient discovery failure", discoveryFailure: true, transient: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			_, root, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
-			provider.faults = map[string]*streamingFault{sources[7].Key: {action: "vanish"}}
-			if tc.secondVanish {
-				provider.faults[sources[9].Key] = &streamingFault{pass: 2, action: "vanish"}
+			if tc.discoveryFailure {
+				testStartupVanishedSourceRetriesAfterDiscoveryFailure(t, tc.transient)
+				return
 			}
+			t.Parallel()
+			_, root, sources, _, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+			provider.faults = map[string]*streamingFault{sources[7].Key: {action: "vanish"}, sources[9].Key: {pass: 2, action: "vanish"}}
 			err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false)
 			require.True(t, provider.faults[sources[7].Key].fired.Load())
-			switch {
-			case tc.secondVanish:
-				require.Error(t, err)
-				assert.False(t, engine.LastReconciliationResult().Complete)
-				_, scoped := errors.AsType[interface {
-					error
-					ReconciliationRetryPaths() []string
-				}](err)
-				assert.False(t, scoped)
-			default:
-				var retry interface{ ReconciliationRetryPaths() []string }
-				require.ErrorAs(t, err, &retry)
-				assert.Equal(t, []string{deferredPath}, retry.ReconciliationRetryPaths())
-				var incomplete *incompleteReconciliationError
-				require.ErrorAs(t, err, &incomplete)
-				assert.Zero(t, incomplete.failures)
-			}
-		})
-	}
-}
-
-func TestStartupVanishedSourceRetriesAfterDiscoveryFailure(t *testing.T) {
-	t.Parallel()
-	for _, transient := range []bool{false, true} {
-		t.Run(fmt.Sprintf("transient=%t", transient), func(t *testing.T) {
-			testStartupVanishedSourceRetriesAfterDiscoveryFailure(t, transient)
+			require.True(t, provider.faults[sources[9].Key].fired.Load())
+			require.Error(t, err)
+			assert.False(t, engine.LastReconciliationResult().Complete)
+			_, scoped := errors.AsType[interface {
+				error
+				ReconciliationRetryPaths() []string
+			}](err)
+			assert.False(t, scoped)
 		})
 	}
 }
@@ -12755,7 +12739,12 @@ func TestStartupFallbackRecovery(t *testing.T) {
 			t.Parallel()
 			database, root, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
 			outcome := provider.parseOutcomes[deferredPath]
-			outcome.Results[0].DataVersion = parser.DataVersionCurrent
+			var retry WatchBatch
+			if fault == "none" {
+				engine.onRebuildDeferred = func(batch WatchBatch) { retry = batch }
+			} else {
+				outcome.Results[0].DataVersion = parser.DataVersionCurrent
+			}
 			provider.parseOutcomes[deferredPath] = outcome
 			if fault == "missing source mark" {
 				engine.SyncAll(t.Context(), nil)
@@ -12782,11 +12771,14 @@ func TestStartupFallbackRecovery(t *testing.T) {
 			}
 			stats, ran, err := engine.RunStartupSyncFallback(t.Context(), nil)
 			require.True(t, ran)
-			for _, injected := range provider.faults {
-				assert.True(t, injected.fired.Load())
+			if fault != "retry source" {
+				for _, injected := range provider.faults {
+					assert.True(t, injected.fired.Load())
+				}
 			}
 			if fault == "none" {
 				require.NoError(t, err)
+				assert.Contains(t, retry.Paths, deferredPath)
 				assert.True(t, engine.StartupReconciled())
 			} else {
 				assert.False(t, engine.StartupReconciled(), "stats=%+v err=%v", stats, err)

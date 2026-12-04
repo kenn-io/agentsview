@@ -541,7 +541,7 @@ func TestStatsFromWorkerResultMapsDiscoveryOntoAborted(t *testing.T) {
 	assert.False(t, incomplete.AuthoritativeDiscoveryComplete())
 }
 
-func TestSyncWorkerChildArgsForwardsServeConfigFlags(t *testing.T) {
+func TestSyncWorkerChildArgsForwardsStartupAndServeConfigFlags(t *testing.T) {
 	parent := []string{
 		"serve", "--host", "0.0.0.0", "--port", "9999",
 		"--background", "--pprof",

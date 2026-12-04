@@ -529,7 +529,7 @@ func TestRunForegroundWorkerSyncPassPublishesAndClearsWorkerProgress(
 		"completed worker pass must clear daemon-visible progress")
 }
 
-func TestRunWorkerResyncBuildHonorsRequiredOnly(t *testing.T) {
+func TestRunWorkerResyncBuildHonorsRequiredOnlyOutsideStartup(t *testing.T) {
 	for _, tc := range []struct {
 		name                string
 		stale, full, launch bool
