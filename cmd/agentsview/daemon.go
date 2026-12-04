@@ -924,6 +924,13 @@ func daemonStatusRecords(
 			}
 			continue
 		}
+		stale, err := reclaimStaleOwnerLockedRecord(store, rec, true)
+		if err != nil {
+			return nil, err
+		}
+		if stale {
+			continue
+		}
 		alive = append(alive, rec)
 	}
 	return alive, nil
