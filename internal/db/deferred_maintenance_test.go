@@ -248,6 +248,36 @@ func TestInterruptedDeferredMaintenanceRetries(t *testing.T) {
 	require.NoError(t, daemon.Close())
 }
 
+func TestStaleDeferredPassKeepsEagerCompletionMarker(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key = ?`, deferredMaintenanceStatsKey)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+
+	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	require.True(t, daemon.DeferredMaintenancePending())
+	eager, err := Open(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, eager.Close())
+	_, err = daemon.getWriter().ExecContext(ctx, `CREATE TRIGGER reject_maintenance_marker BEFORE INSERT ON stats
+		WHEN NEW.key = 'deferred_maintenance_v1' BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
+	require.NoError(t, err)
+	require.ErrorContains(t, daemon.RunDeferredMaintenance(ctx), "interrupted")
+	_, err = daemon.getWriter().ExecContext(ctx, `DROP TRIGGER reject_maintenance_marker`)
+	require.NoError(t, err)
+	require.NoError(t, daemon.Close())
+
+	daemon, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	assert.False(t, daemon.DeferredMaintenancePending())
+	require.NoError(t, daemon.Close())
+}
+
 func TestInterruptedDeferredMaintenanceAfterAuditRetries(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")

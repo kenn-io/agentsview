@@ -248,14 +248,6 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	if !db.deferredMaintenancePending.Load() {
 		return nil
 	}
-	// Clear the marker before any work so an interrupted pass is retried.
-	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
-		_, err := w.Exec(ctx, `DELETE FROM stats WHERE key = ?`, deferredMaintenanceStatsKey)
-		return err
-	}); err != nil {
-		return err
-	}
-
 	// 1. Drop legacy Claude snapshot index and build missing secondary indexes
 	// one index per writer hold so no single step monopolizes the writer.
 	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
