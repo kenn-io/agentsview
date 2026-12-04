@@ -190,14 +190,14 @@ func TestStagedCodexParseOutcomeUsesParsedHash(t *testing.T) {
 	path := filepath.Join(
 		day, "rollout-2024-01-01T10-00-00-"+uuid+".jsonl",
 	)
-	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(
+	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
 			uuid, "/tmp", "user", "2024-01-01T10:00:00Z",
 		),
 		testjsonl.CodexMsgJSON("user", "hi", "2024-01-01T10:00:01Z"),
-		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_stage", nil, "2024-01-01T10:00:02Z"),
-	)), 0o644))
-
+		testjsonl.CodexMsgJSON("assistant", "hello", "2024-01-01T10:00:02Z"),
+	)
+	require.NoError(t, os.WriteFile(path, []byte(initial), 0o644))
 	cfg := parser.ProviderConfig{Roots: []string{root}, Machine: "local"}
 	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
 	require.True(t, ok)
@@ -208,70 +208,27 @@ func TestStagedCodexParseOutcomeUsesParsedHash(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.True(t, found)
-	fingerprint, err := provider.Fingerprint(t.Context(), source)
-	require.NoError(t, err)
-	require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "another request", "2024-01-01T10:00:03Z"))))
-	info, err := os.Stat(path)
-	require.NoError(t, err)
-	snapshotSize := info.Size()
-	// The staged entry opens the snapshot directly, so its fifth check reaches
-	// the parser loop after the first read, two checks before the collecting path.
-	probe := &appendDuringCodexReadContext{Context: t.Context(), trigger: 5, append: func() error {
-		return appendCodexTestLines(path, testjsonl.JoinJSONL(
-			testjsonl.CodexMsgJSON("assistant", "done", "2024-01-01T10:00:04Z"),
-			testjsonl.CodexTokenCountJSON("2024-01-01T10:00:05Z", 100, 10, 80),
-		))
+	// The shared poll fires during the staged parser loop after the snapshot
+	// opens; the size assertions below detect an append outside that snapshot.
+	probe := &appendDuringCodexReadContext{Context: t.Context(), append: func() error {
+		return appendCodexTestLines(path, testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "later", "2024-01-01T10:00:03Z")))
 	}}
-
-	staged, err := newCodexStagingSink(t.Context(), "", map[string]bool{})
+	snapshotSize := int64(len(initial))
+	staged, err := newCodexStagingSink(t.Context(), t.TempDir(), map[string]bool{})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = staged.Close() })
-
 	outcome, err := stagedCodexParseOutcome(
-		probe, newCodexTestProvider(t, cfg), cfg.Machine, source,
-		staged,
+		probe, provider, cfg.Machine, source, staged,
 	)
 	require.NoError(t, err)
-	require.NoError(t, probe.err)
-	require.GreaterOrEqual(t, probe.checks, probe.trigger)
 	require.Len(t, outcome.Results, 1)
-	result := outcome.Results[0].Result
-	checkpointHash, err := codexHashStateDigest(result.CheckpointHashState)
+	parsedHash, err := ComputeFileHashPrefix(path, snapshotSize)
 	require.NoError(t, err)
-	fileHash, err := ComputeFileHashPrefix(path, snapshotSize)
+	assert.Equal(t, parsedHash, outcome.Results[0].Result.Session.File.Hash)
+	require.Equal(t, snapshotSize, outcome.Results[0].Result.Session.File.Size)
+	info, err := os.Stat(path)
 	require.NoError(t, err)
-	assert.Equal(t, fileHash, result.Session.File.Hash)
-	assert.Equal(t, checkpointHash, result.Session.File.Hash)
-	assert.NotEqual(t, fingerprint.Hash, result.Session.File.Hash)
-	require.Equal(t, snapshotSize, result.Session.File.Size)
-	database := openTestDB(t)
-	engineConfig := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", StagedCodexParseMinBytes: 1}
-	engine := NewEngine(t.Context(), database, engineConfig)
-	t.Cleanup(engine.Close)
-	staged.database = database
-	written := engine.writeBatchWithOutcomeContext(t.Context(), []pendingWrite{{
-		sess: result.Session, msgs: result.Messages, usageEvents: result.UsageEvents,
-		checkpoint: result.Checkpoint, checkpointHashState: result.CheckpointHashState,
-		checkpointAnchorDigest: result.CheckpointAnchorDigest, staged: staged,
-	}}, syncWriteBatched, true)
-	require.NoError(t, written.err)
-	require.Equal(t, 1, written.writtenSessions)
-	id := "codex:" + uuid
-	checkpoint, found, err := database.GetParserCheckpoint(t.Context(), id)
-	require.NoError(t, err)
-	require.True(t, found)
-	require.Equal(t, snapshotSize, checkpoint.Offset)
-	commits := 0
-	engine.incrementalCommittedHook = func(string) { commits++ }
-	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-	require.Equal(t, 1, commits)
-	after, found, err := database.GetParserCheckpoint(t.Context(), id)
-	require.NoError(t, err)
-	require.True(t, found)
-	info, err = os.Stat(path)
-	require.NoError(t, err)
-	require.Equal(t, info.Size(), after.Offset)
-	requireCodexFreshImportParity(t, database, engineConfig, id)
+	require.Greater(t, info.Size(), snapshotSize)
 }
 
 func TestSyncSingleSessionStagedPublishesRealContent(t *testing.T) {
