@@ -21,24 +21,14 @@ import (
 const (
 	// FreebuffDesktopDBName is the per-project SQLite store written by Freebuff Desktop.
 	FreebuffDesktopDBName = "desktop-v2.db"
-	// FreebuffDesktopProjectFileName is the optional sibling sidecar holding projectPath.
-	FreebuffDesktopProjectFileName = "project.json"
 	// FreebuffDesktopSourceVersion records the store format generation on parsed sessions.
 	FreebuffDesktopSourceVersion = "freebuff-desktop-v2"
 
-	freebuffDesktopDefaultTitle        = "New thread"
-	freebuffDesktopNameMaxRunes        = 80
-	freebuffDesktopSecondsEpochCeiling = 10_000_000_000
+	freebuffDesktopDefaultTitle = "New thread"
+	freebuffDesktopNameMaxRunes = 80
 )
 
-var (
-	freebuffDesktopDigestModelRE = regexp.MustCompile(`^m-[0-9a-f]{10}$`)
-	errFreebuffDesktopSchema     = errors.New("freebuff desktop store missing threads or messages table")
-)
-
-type freebuffDesktopQuerier interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}
+var freebuffDesktopDigestModelRE = regexp.MustCompile(`^m-[0-9a-f]{10}$`)
 
 func openFreebuffDesktopDB(ctx context.Context, dbPath string, stableSnapshot bool) (*sql.DB, error) {
 	db, err := openSQLiteReadOnly(dbPath, sqliteReadOptions{
@@ -55,9 +45,12 @@ func openFreebuffDesktopDB(ctx context.Context, dbPath string, stableSnapshot bo
 	return db, nil
 }
 
-func freebuffDesktopHasTables(ctx context.Context, q freebuffDesktopQuerier) (bool, error) {
+// freebuffDesktopHasTables reports whether the app has created its schema.
+// The app creates desktop-v2.db before it runs its CREATE TABLE statements,
+// so discovery can open a store that has no tables yet.
+func freebuffDesktopHasTables(ctx context.Context, db *sql.DB) (bool, error) {
 	var count int
-	err := q.QueryRowContext(ctx, `
+	err := db.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM sqlite_master
 		 WHERE type = 'table' AND name IN ('threads', 'messages')
 	`).Scan(&count)
@@ -67,60 +60,50 @@ func freebuffDesktopHasTables(ctx context.Context, q freebuffDesktopQuerier) (bo
 	return count == 2, nil
 }
 
-type freebuffDesktopProjectFile struct {
-	ProjectPath string `json:"projectPath"`
-}
-
-func readFreebuffDesktopProjectFile(dbPath string) freebuffDesktopProjectFile {
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(dbPath), FreebuffDesktopProjectFileName))
-	if err != nil {
-		return freebuffDesktopProjectFile{}
-	}
-	var file freebuffDesktopProjectFile
-	if json.Unmarshal(data, &file) != nil {
-		return freebuffDesktopProjectFile{}
-	}
-	return file
-}
-
+// freebuffDesktopThreadRow holds the threads columns the parser reads. The
+// app declares id, project_id, project_path, title, status, created_at, and
+// updated_at NOT NULL, and rewrites every thread's project_path to the
+// project root each time it opens the store. Thread IDs are UUIDs from
+// crypto.randomUUID(), unique across every project store.
 type freebuffDesktopThreadRow struct {
-	id                 string
-	projectID          string
-	title              string
-	status             string
-	model              string
-	branch             string
-	harnessState       string
-	lastTurnFinishedAt int64
-	lastTurnOutcome    string
-	createdAt          int64
-	updatedAt          int64
+	id              string
+	projectID       string
+	projectPath     string
+	title           string
+	status          string
+	model           string
+	branch          string
+	harnessState    string
+	lastTurnOutcome string
+	createdAt       int64
+	updatedAt       int64
 }
 
 const freebuffDesktopThreadSelect = `
 	SELECT t.id,
-	       COALESCE(t.project_id, ''),
-	       COALESCE(t.title, ''),
-	       COALESCE(t.status, ''),
+	       t.project_id,
+	       t.project_path,
+	       t.title,
+	       t.status,
 	       COALESCE(t.model, ''),
 	       COALESCE(t.branch, ''),
 	       COALESCE(t.harness_state, ''),
-	       COALESCE(t.last_turn_finished_at, 0),
 	       COALESCE(t.last_turn_outcome, ''),
-	       COALESCE(t.created_at, 0),
-	       COALESCE(t.updated_at, 0)
+	       t.created_at,
+	       t.updated_at
 	  FROM threads t`
 
 func scanFreebuffDesktopThread(row interface{ Scan(...any) error }) (freebuffDesktopThreadRow, error) {
 	var t freebuffDesktopThreadRow
 	err := row.Scan(
-		&t.id, &t.projectID, &t.title, &t.status, &t.model, &t.branch,
-		&t.harnessState, &t.lastTurnFinishedAt, &t.lastTurnOutcome,
-		&t.createdAt, &t.updatedAt,
+		&t.id, &t.projectID, &t.projectPath, &t.title, &t.status, &t.model,
+		&t.branch, &t.harnessState, &t.lastTurnOutcome, &t.createdAt, &t.updatedAt,
 	)
 	return t, err
 }
 
+// freebuffDesktopMessageRow holds one messages row. Every column is NOT NULL,
+// and ts is epoch milliseconds from Date.now().
 type freebuffDesktopMessageRow struct {
 	seq             int64
 	role            string
@@ -131,23 +114,18 @@ type freebuffDesktopMessageRow struct {
 }
 
 const freebuffDesktopMessageSelect = `
-	SELECT m.seq,
-	       COALESCE(m.role, ''),
-	       COALESCE(m.parts_json, '[]'),
-	       COALESCE(m.attachments_json, '[]'),
-	       COALESCE(m.metrics_json, '{}'),
-	       COALESCE(m.ts, 0)
+	SELECT m.seq, m.role, m.parts_json, m.attachments_json, m.metrics_json, m.ts
 	  FROM messages m`
 
 type freebuffDesktopPart struct {
-	Kind     string                            `json:"kind"`
-	ID       string                            `json:"id"`
-	Text     string                            `json:"text"`
-	Notice   string                            `json:"notice"`
-	ToolName string                            `json:"toolName"`
-	Input    jsontext.Value                    `json:"input"`
-	Files    jsontext.Value                    `json:"files"`
-	Receipt  *freebuffDesktopCompactionReceipt `json:"receipt"`
+	Kind     string                           `json:"kind"`
+	ID       string                           `json:"id"`
+	Text     string                           `json:"text"`
+	Notice   string                           `json:"notice"`
+	ToolName string                           `json:"toolName"`
+	Input    jsontext.Value                   `json:"input"`
+	Files    jsontext.Value                   `json:"files"`
+	Receipt  freebuffDesktopCompactionReceipt `json:"receipt"`
 }
 
 type freebuffDesktopCompactionReceipt struct {
@@ -212,14 +190,6 @@ func parseFreebuffDesktopSession(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	ok, err := freebuffDesktopHasTables(ctx, tx)
-	if err != nil {
-		return nil, nil, err
-	}
-	if !ok {
-		return nil, nil, fmt.Errorf("%s: %w", dbPath, errFreebuffDesktopSchema)
-	}
-
 	thread, err := scanFreebuffDesktopThread(tx.QueryRowContext(
 		ctx, freebuffDesktopThreadSelect+" WHERE t.id = ?", threadID,
 	))
@@ -230,7 +200,6 @@ func parseFreebuffDesktopSession(
 		return nil, nil, fmt.Errorf("reading freebuff desktop thread %s: %w", threadID, err)
 	}
 
-	projectPath := freebuffDesktopProjectPath(ctx, tx, dbPath, thread.projectID)
 	messages, lastMsgTS, err := readFreebuffDesktopMessages(ctx, tx, threadID)
 	if err != nil {
 		return nil, nil, err
@@ -255,18 +224,18 @@ func parseFreebuffDesktopSession(
 	}
 
 	firstMessage, userMessages := freebuffDesktopCounts(messages)
-	startedAt := freebuffDesktopTimestamp(thread.createdAt)
+	startedAt := time.UnixMilli(thread.createdAt).UTC()
 	// End at the newest message rather than thread-row stamps, which the app
-	// rewrites on store open/migration without a new turn.
-	endedAt := freebuffDesktopTimestamp(lastMsgTS)
-	if endedAt.IsZero() {
-		endedAt = startedAt
+	// rewrites on store open/migration without a new turn. A thread with no
+	// messages yet ends where it started.
+	endedAt := startedAt
+	if len(messages) > 0 {
+		endedAt = time.UnixMilli(lastMsgTS).UTC()
 	}
-	if startedAt.IsZero() {
-		startedAt = endedAt
-	}
+	projectPath := thread.projectPath
 
 	session := ParsedSession{
+		// The thread ID is a UUID, so it needs no store qualifier.
 		ID:                string(AgentFreebuffDesktop) + ":" + thread.id,
 		Project:           freebuffDesktopProjectHint(ctx, projectPath, thread.branch, dbPath),
 		Machine:           machine,
@@ -329,29 +298,9 @@ func readFreebuffDesktopMessages(
 	return messages, lastTS, rows.Close()
 }
 
-func freebuffDesktopProjectPath(
-	ctx context.Context, q freebuffDesktopQuerier, dbPath, projectID string,
-) string {
-	if file := readFreebuffDesktopProjectFile(dbPath); file.ProjectPath != "" {
-		return file.ProjectPath
-	}
-	if projectID == "" {
-		return ""
-	}
-	var rootPath string
-	if err := q.QueryRowContext(
-		ctx, "SELECT root_path FROM projects WHERE id = ?", projectID,
-	).Scan(&rootPath); err != nil {
-		return ""
-	}
-	return rootPath
-}
-
 func freebuffDesktopProjectHint(ctx context.Context, projectPath, branch, dbPath string) string {
-	if projectPath != "" {
-		if project := ExtractProjectFromCwdWithBranchContext(ctx, projectPath, branch); project != "" {
-			return project
-		}
+	if project := ExtractProjectFromCwdWithBranchContext(ctx, projectPath, branch); project != "" {
+		return project
 	}
 	return filepath.Base(filepath.Dir(dbPath))
 }
@@ -446,10 +395,10 @@ func freebuffDesktopModel(threadModel string, harness *freebuffDesktopHarnessSta
 func buildFreebuffDesktopMessage(row freebuffDesktopMessageRow, ordinal int) ParsedMessage {
 	msg := ParsedMessage{
 		Ordinal:    ordinal,
-		Timestamp:  freebuffDesktopTimestamp(row.ts),
+		Timestamp:  time.UnixMilli(row.ts).UTC(),
 		SourceUUID: strconv.FormatInt(row.seq, 10),
 	}
-	switch strings.ToLower(strings.TrimSpace(row.role)) {
+	switch row.role {
 	case "user":
 		msg.Role = RoleUser
 	case "assistant":
@@ -461,27 +410,18 @@ func buildFreebuffDesktopMessage(row freebuffDesktopMessageRow, ordinal int) Par
 
 	var text, thinking strings.Builder
 	var parts []freebuffDesktopPart
-	if strings.TrimSpace(row.partsJSON) != "" {
-		_ = json.Unmarshal([]byte(row.partsJSON), &parts)
-	}
-	toolCalls := 0
+	_ = json.Unmarshal([]byte(row.partsJSON), &parts)
 	for _, part := range parts {
 		switch part.Kind {
 		case "tool":
-			if part.ToolName == "" {
-				continue
-			}
-			toolUseID := part.ID
-			if toolUseID == "" {
-				toolUseID = "part-" + strconv.FormatInt(row.seq, 10) + "-" + strconv.Itoa(toolCalls)
-			}
+			// The app always sets id (the model's toolCallId, or a generated
+			// one) and toolName on tool parts.
 			msg.ToolCalls = append(msg.ToolCalls, ParsedToolCall{
-				ToolUseID: toolUseID,
+				ToolUseID: part.ID,
 				ToolName:  part.ToolName,
 				Category:  NormalizeToolCategory(part.ToolName),
 				InputJSON: freebuffDesktopRawJSON(part.Input),
 			})
-			toolCalls++
 			msg.HasToolUse = true
 		case "text":
 			freebuffDesktopAppendBlock(&text, part.Text)
@@ -498,8 +438,7 @@ func buildFreebuffDesktopMessage(row freebuffDesktopMessageRow, ordinal int) Par
 		case "notice":
 			msg.Role = RoleSystem
 			msg.IsSystem = true
-			notice := firstNonEmptyJSONLString(strings.TrimSpace(part.Notice), "notice")
-			freebuffDesktopAppendBlock(&text, "[Freebuff notice: "+notice+"] "+strings.TrimSpace(part.Text))
+			freebuffDesktopAppendBlock(&text, "[Freebuff notice: "+part.Notice+"] "+strings.TrimSpace(part.Text))
 		case "ad":
 			// Sponsored placement is omitted.
 		}
@@ -520,9 +459,6 @@ func buildFreebuffDesktopMessage(row freebuffDesktopMessageRow, ordinal int) Par
 
 func applyFreebuffDesktopUsage(msg *ParsedMessage, metricsJSON string) {
 	msg.tokenPresenceKnown = true
-	if strings.TrimSpace(metricsJSON) == "" {
-		return
-	}
 	var metrics freebuffDesktopMetrics
 	if json.Unmarshal([]byte(metricsJSON), &metrics) != nil || metrics.Usage == nil {
 		return
@@ -533,11 +469,11 @@ func applyFreebuffDesktopUsage(msg *ParsedMessage, metricsJSON string) {
 
 	// inputTokens is inclusive of cachedInputTokens; split out the uncached remainder
 	// so billable input + cache read recompose the prompt without double-counting.
-	cached := int(max(metrics.Usage.CachedInputTokens, 0))
-	input := int(max(metrics.Usage.InputTokens-int64(cached), 0))
-	cacheCreate := int(max(metrics.Usage.CacheCreationInputTokens, 0))
-	output := int(max(metrics.Usage.OutputTokens, 0))
-	reasoning := int(max(metrics.Usage.ReasoningOutputTokens, 0))
+	cached := int(metrics.Usage.CachedInputTokens)
+	input := int(metrics.Usage.InputTokens) - cached
+	cacheCreate := int(metrics.Usage.CacheCreationInputTokens)
+	output := int(metrics.Usage.OutputTokens)
+	reasoning := int(metrics.Usage.ReasoningOutputTokens)
 
 	msg.ContextTokens = input + cached + cacheCreate
 	msg.HasContextTokens = true
@@ -562,8 +498,9 @@ func applyFreebuffDesktopUsage(msg *ParsedMessage, metricsJSON string) {
 }
 
 func parseFreebuffDesktopCost(raw jsontext.Value) (money.Money, bool) {
+	// The app writes costUsd as a non-negative number or null.
 	text := strings.TrimSpace(string(raw))
-	if text == "" || text == "null" || strings.HasPrefix(text, "-") {
+	if text == "" || text == "null" {
 		return money.Money{}, false
 	}
 	microdollars, err := money.ParseScaledDecimal(text, 6)
@@ -621,55 +558,41 @@ func freebuffDesktopChangeSummary(files jsontext.Value) string {
 	return "Changed files:\n" + strings.Join(names, "\n")
 }
 
-func freebuffDesktopCompactionSummary(r *freebuffDesktopCompactionReceipt) string {
-	if r == nil {
-		return "Context compacted."
-	}
+// freebuffDesktopCompactionSummary describes a compaction part. The app
+// writes a receipt with a trigger on every compaction part.
+func freebuffDesktopCompactionSummary(r freebuffDesktopCompactionReceipt) string {
 	return fmt.Sprintf(
 		"Context compacted (trigger %s, threshold %d tokens, %d tokens before, %d after, %d ms).",
-		firstNonEmptyJSONLString(r.Trigger, "manual"),
-		r.ThresholdTokens, r.PreTokens, r.PostTokens, r.DurationMS,
+		r.Trigger, r.ThresholdTokens, r.PreTokens, r.PostTokens, r.DurationMS,
 	)
 }
 
+// freebuffDesktopAttachmentLines renders attachment markers. The app writes
+// kind image, directory, or file, with name set to the path's base name.
 func freebuffDesktopAttachmentLines(attachmentsJSON string) []string {
-	raw := strings.TrimSpace(attachmentsJSON)
-	if raw == "" || raw == "[]" || raw == "null" {
-		return nil
-	}
 	var attachments []freebuffDesktopAttachment
-	if json.Unmarshal([]byte(raw), &attachments) != nil {
+	if json.Unmarshal([]byte(attachmentsJSON), &attachments) != nil {
 		return nil
 	}
 	lines := make([]string, 0, len(attachments))
 	for _, a := range attachments {
-		name := strings.TrimSpace(a.Name)
-		switch strings.ToLower(strings.TrimSpace(a.Kind)) {
+		switch a.Kind {
 		case "image":
-			if name == "" {
-				lines = append(lines, "[Image attached]")
-			} else {
-				lines = append(lines, "[Image: "+name+"]")
-			}
-		case "text", "textattachment":
-			lines = append(lines, "[Text attachment]")
+			lines = append(lines, "[Image: "+a.Name+"]")
+		case "directory":
+			lines = append(lines, "[Directory: "+a.Name+"]")
 		default:
-			if name == "" {
-				lines = append(lines, "[File attached]")
-			} else {
-				lines = append(lines, "[File: "+name+"]")
-			}
+			lines = append(lines, "[File: "+a.Name+"]")
 		}
 	}
 	return lines
 }
 
 func freebuffDesktopSessionName(title, firstMessage, projectPath string) string {
-	title = strings.TrimSpace(title)
-	if title == "" || title == freebuffDesktopDefaultTitle {
+	if title == freebuffDesktopDefaultTitle {
 		title = firstMessage
 	}
-	if title == "" && projectPath != "" {
+	if title == "" {
 		title = filepath.Base(projectPath)
 	}
 	return stringutil.TruncateRunes(
@@ -706,19 +629,6 @@ func freebuffDesktopCounts(messages []ParsedMessage) (string, int) {
 	return first, count
 }
 
-func freebuffDesktopTimestamp(value int64) time.Time {
-	if value <= 0 {
-		return time.Time{}
-	}
-	if value >= freebuffDesktopSecondsEpochCeiling {
-		return time.UnixMilli(value).UTC()
-	}
-	return time.Unix(value, 0).UTC()
-}
-
-func freebuffDesktopMtimeNS(value int64) int64 {
-	if value <= 0 {
-		return 0
-	}
-	return freebuffDesktopTimestamp(value).UnixNano()
+func freebuffDesktopMtimeNS(ms int64) int64 {
+	return ms * int64(time.Millisecond)
 }
