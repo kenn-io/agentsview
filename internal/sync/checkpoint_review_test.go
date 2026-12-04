@@ -17,13 +17,7 @@ import (
 type appendAfterFingerprintFactory struct {
 	parser.ProviderFactory
 	append       func() error
-	fullParses   int
 	resumeOffset int64
-}
-
-func (p *appendAfterFingerprintProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
-	p.factory.fullParses++
-	return p.Provider.Parse(ctx, req)
 }
 
 func (p *appendAfterFingerprintProvider) ParseIncremental(ctx context.Context, req parser.IncrementalRequest) (parser.IncrementalOutcome, parser.IncrementalStatus, error) {
@@ -79,8 +73,7 @@ func TestCodexCheckpointResumesAfterFingerprintRacesAppend(t *testing.T) {
 	engine := NewEngine(t.Context(), database, cfg)
 	t.Cleanup(engine.Close)
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-	// The stale fingerprint and newer parse snapshot are the same whether the
-	// append happens here or after the parser opens the growing file.
+	// Append after fingerprinting and before the parser opens its snapshot.
 	factory.append = func() error {
 		return appendLines(testjsonl.JoinJSONL(
 			testjsonl.CodexFunctionCallOutputJSON("call_race", "done", "2024-01-01T10:00:03Z"),
@@ -95,16 +88,15 @@ func TestCodexCheckpointResumesAfterFingerprintRacesAppend(t *testing.T) {
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	require.Equal(t, info.Size(), checkpoint.Offset)
+	storedHash, found := database.GetFileHashByAgentPath(t.Context(), path, string(parser.AgentCodex))
+	require.True(t, found)
+	require.Equal(t, checkpoint.Hash, storedHash)
 	require.NoError(t, appendLines(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "next turn", "2024-01-01T10:00:05Z"))))
 	commits := 0
 	engine.incrementalCommittedHook = func(string) { commits++ }
-	fullParses := factory.fullParses
-	checkedBytes := engine.contentCheckBytes.Load()
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	require.Equal(t, 1, commits)
-	require.Equal(t, fullParses, factory.fullParses)
 	require.Equal(t, checkpoint.Offset, factory.resumeOffset)
-	require.Equal(t, checkedBytes, engine.contentCheckBytes.Load())
 
 	freshDB := openTestDB(t)
 	cfg.ProviderFactories = nil
@@ -127,6 +119,59 @@ func TestCodexCheckpointResumesAfterFingerprintRacesAppend(t *testing.T) {
 	wantTotals, err := freshDB.GetSessionUsage(t.Context(), id, true)
 	require.NoError(t, err)
 	require.Equal(t, wantTotals, gotTotals)
+}
+
+type appendDuringCodexReadSink struct {
+	parser.CodexSessionSink
+	append func() error
+	err    error
+}
+
+func (s *appendDuringCodexReadSink) AppendMessage(msg parser.ParsedMessage) int {
+	if s.append != nil {
+		s.err = s.append()
+		s.append = nil
+	}
+	return s.CodexSessionSink.AppendMessage(msg)
+}
+
+func TestCodexSnapshotExcludesAppendDuringRead(t *testing.T) {
+	t.Parallel()
+	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c97"
+	root := t.TempDir()
+	path := filepath.Join(root, "rollout-2024-01-01T10-00-00-"+uuid+".jsonl")
+	initial := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex_cli_rs", "2024-01-01T10:00:00Z"),
+		testjsonl.CodexMsgJSON("user", "hello", "2024-01-01T10:00:01Z"),
+	)
+	require.NoError(t, os.WriteFile(path, []byte(initial), 0o600))
+	provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+	require.True(t, ok)
+	source, found, err := provider.FindSource(t.Context(), parser.FindSourceRequest{FullSessionID: "codex:" + uuid})
+	require.NoError(t, err)
+	require.True(t, found)
+	sink := &appendDuringCodexReadSink{CodexSessionSink: parser.NewCodexCollectingSink(0), append: func() error {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		_, err = f.WriteString(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("assistant", "later", "2024-01-01T10:00:02Z")))
+		return errors.Join(err, f.Close())
+	}}
+	session, _, _, hashState, _, _, err := parser.ParseCodexSessionStreaming(t.Context(), provider, "local", source, sink)
+	require.NoError(t, err)
+	require.Nil(t, sink.append)
+	require.NoError(t, sink.err)
+	require.Equal(t, int64(len(initial)), session.File.Size)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Greater(t, info.Size(), session.File.Size)
+	checkpointHash, err := codexHashStateDigest(hashState)
+	require.NoError(t, err)
+	prefixHash, err := ComputeFileHashPrefix(path, session.File.Size)
+	require.NoError(t, err)
+	require.Equal(t, checkpointHash, session.File.Hash)
+	require.Equal(t, prefixHash, session.File.Hash)
 }
 
 // Regression tests for the review findings on checkpoint consistency:

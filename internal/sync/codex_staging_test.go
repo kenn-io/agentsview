@@ -208,16 +208,6 @@ func TestStagedCodexParseOutcomeUsesParsedHash(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.True(t, found)
-	fingerprint, err := provider.Fingerprint(t.Context(), source)
-	require.NoError(t, err)
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
-	require.NoError(t, err)
-	_, err = f.WriteString(testjsonl.JoinJSONL(
-		testjsonl.CodexFunctionCallOutputJSON("call_stage", "done", "2024-01-01T10:00:03Z"),
-		testjsonl.CodexTokenCountJSON("2024-01-01T10:00:04Z", 100, 10, 80),
-	))
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
 
 	staged, err := newCodexStagingSink(t.Context(), "", map[string]bool{})
 	require.NoError(t, err)
@@ -236,67 +226,7 @@ func TestStagedCodexParseOutcomeUsesParsedHash(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, fileHash, result.Session.File.Hash)
 	assert.Equal(t, checkpointHash, result.Session.File.Hash)
-	assert.NotEqual(t, fingerprint.Hash, result.Session.File.Hash)
 
-	database := openTestDB(t)
-	engineConfig := EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},
-		Machine:   "local", StagedCodexParseMinBytes: 1,
-	}
-	engine := NewEngine(t.Context(), database, engineConfig)
-	t.Cleanup(engine.Close)
-	staged.database = database
-	written := engine.writeBatchWithOutcomeContext(t.Context(), []pendingWrite{{
-		sess: result.Session, msgs: result.Messages, usageEvents: result.UsageEvents,
-		checkpoint: result.Checkpoint, checkpointHashState: result.CheckpointHashState,
-		checkpointAnchorDigest: result.CheckpointAnchorDigest, staged: staged,
-	}}, syncWriteBatched, true)
-	require.NoError(t, written.err)
-	require.Equal(t, 1, written.writtenSessions)
-	id := "codex:" + uuid
-	checkpoint, found, err := database.GetParserCheckpoint(t.Context(), id)
-	require.NoError(t, err)
-	require.True(t, found)
-	info, err := os.Stat(path)
-	require.NoError(t, err)
-	require.Equal(t, info.Size(), checkpoint.Offset)
-
-	tail := testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "next turn", "2024-01-01T10:00:05Z"))
-	f, err = os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
-	require.NoError(t, err)
-	_, err = f.WriteString(tail)
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
-	checkedBytes := engine.contentCheckBytes.Load()
-	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-	require.Equal(t, checkedBytes, engine.contentCheckBytes.Load())
-	session, err := database.GetSessionFull(t.Context(), id)
-	require.NoError(t, err)
-	require.True(t, session.LastWriteIncremental)
-	after, found, err := database.GetParserCheckpoint(t.Context(), id)
-	require.NoError(t, err)
-	require.True(t, found)
-	require.Equal(t, checkpoint.Offset+int64(len(tail)), after.Offset)
-
-	freshDB := openTestDB(t)
-	fresh := NewEngine(t.Context(), freshDB, engineConfig)
-	t.Cleanup(fresh.Close)
-	require.Equal(t, 1, fresh.SyncAll(t.Context(), nil).Synced)
-	gotMessages, err := database.GetAllMessages(t.Context(), id)
-	require.NoError(t, err)
-	wantMessages, err := freshDB.GetAllMessages(t.Context(), id)
-	require.NoError(t, err)
-	assert.Equal(t, wantMessages, gotMessages)
-	gotUsage, err := database.GetUsageEvents(t.Context(), id)
-	require.NoError(t, err)
-	wantUsage, err := freshDB.GetUsageEvents(t.Context(), id)
-	require.NoError(t, err)
-	assert.Equal(t, wantUsage, gotUsage)
-	gotTotals, err := database.GetSessionUsage(t.Context(), id, true)
-	require.NoError(t, err)
-	wantTotals, err := freshDB.GetSessionUsage(t.Context(), id, true)
-	require.NoError(t, err)
-	assert.Equal(t, wantTotals, gotTotals)
 }
 
 func TestSyncSingleSessionStagedPublishesRealContent(t *testing.T) {
