@@ -17,10 +17,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedmodel"
 	kitvec "go.kenn.io/kit/vector"
@@ -603,20 +605,59 @@ func newVectorEncoder(
 	if err != nil {
 		return vectorEncoder{}, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
 	}
-	enc, err := vector.NewEncoder(vector.EncoderConfig{
-		Model:               c.EmbedModel(),
-		Roles:               c.EmbedRoles(),
-		Deployment:          server.EmbedDeployment(),
-		Transport:           transport,
-		APIKey:              apiKey,
-		OllamaMetalRecovery: server.OllamaCPUFallback,
-		MaxRetries:          server.MaxRetries,
-		RetryRateLimits:     retryRateLimits,
-	}, role)
+	encoderFor := func(model embedconfig.Model) (kitvec.EncodeFunc, error) {
+		enc, err := vector.NewEncoder(vector.EncoderConfig{
+			Model:               model,
+			Roles:               c.EmbedRoles(),
+			Deployment:          server.EmbedDeployment(),
+			Transport:           transport,
+			APIKey:              apiKey,
+			OllamaMetalRecovery: server.OllamaCPUFallback,
+			MaxRetries:          server.MaxRetries,
+			RetryRateLimits:     retryRateLimits,
+		}, role)
+		if err != nil {
+			return nil, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
+		}
+		return enc, nil
+	}
+	enc, err := encoderFor(c.EmbedModel())
 	if err != nil {
-		return vectorEncoder{}, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
+		return vectorEncoder{}, err
+	}
+	if c.DimensionsOptional && c.RequestDimensions {
+		model := c.EmbedModel()
+		model.RequestDimensions = false
+		native, err := encoderFor(model)
+		if err != nil {
+			return vectorEncoder{}, err
+		}
+		enc = optionalDimensionsEncoder(enc, native)
 	}
 	return vectorEncoder{Encode: enc, Endpoint: func(context.Context) (string, error) { return server.EmbedDeployment().Canonical() }}, nil
+}
+
+// optionalDimensionsEncoder sends the dimensions field until the endpoint
+// rejects a request with it and accepts the same request without it, then
+// leaves it off. Vectors still have to match the recorded dimensions.
+func optionalDimensionsEncoder(requested, native kitvec.EncodeFunc) kitvec.EncodeFunc {
+	var withoutField atomic.Bool
+	return func(ctx context.Context, texts []string) ([][]float32, error) {
+		if withoutField.Load() {
+			return native(ctx, texts)
+		}
+		vectors, err := requested(ctx, texts)
+		apiErr, ok := errors.AsType[*embedclient.APIError](err)
+		if !ok || (apiErr.StatusCode != http.StatusBadRequest && apiErr.StatusCode != http.StatusUnprocessableEntity) {
+			return vectors, err
+		}
+		vectors, nativeErr := native(ctx, texts)
+		if nativeErr != nil {
+			return nil, err
+		}
+		withoutField.Store(true)
+		return vectors, nil
+	}
 }
 
 // newVectorQueryEncoder builds the default or named server encoder used only

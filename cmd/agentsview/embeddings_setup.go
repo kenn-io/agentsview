@@ -65,13 +65,14 @@ func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database 
 	if !cfg.Vector.Enabled && cfg.DeploymentEmbeddings == nil && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
 		// An unreadable server record may name a server meant to replace the
 		// built-in one, so it stops the built-in choice too.
-		// A provider set in AgentsView wins, so the record can't stop it.
+		// Only where settings would follow a shared choice can the record
+		// stop Turn on; a provider or opt-out set in AgentsView wins.
 		named, listed, err := embedlocal.ServerFor(sharedServerApp)
 		if err != nil {
 			log.Printf("search by meaning: read shared server: %v", err)
-			if own, ownErr := cfg.HasOwnEmbeddingsProvider(); ownErr != nil {
-				log.Printf("search by meaning: read settings: %v", ownErr)
-			} else if !own {
+			if _, eligible, setupErr := cfg.SharedVectorSetup(nil); setupErr != nil {
+				log.Printf("search by meaning: shared setup: %v", setupErr)
+			} else if eligible {
 				shared.unreadable = err
 			}
 		} else if listed {
@@ -395,17 +396,18 @@ func (v *liveVectorServing) SetupStatus(ctx context.Context) (server.EmbeddingsS
 			return status, setupRequestError(err)
 		}
 	}
-	_, deployment, _ := cfg.Vector.Embeddings.Server("")
 	status, err := embeddingsSetupStatus(ctx, status, cfg)
 	if status.Action == "" {
 		status.Error = ""
 	}
 	if shared.server != "" {
 		status.Provider, status.Server = "configured", shared.server
-	} else if shared.unreadable != nil && deployment.Endpoint == "" && status.Action == "turn-on" {
-		// Turning on here would replace the server the record may name.
+	} else if shared.unreadable != nil && !status.Enabled {
+		// Turning on here would replace the server the record may name, and
+		// this cause matters more than a failed look at local files.
 		status.Action = ""
 		status.Error = errUnreadableSharedServer
+		err = nil
 	}
 	return status, err
 }

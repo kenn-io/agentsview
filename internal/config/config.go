@@ -224,6 +224,9 @@ type VectorEmbeddingsConfig struct {
 	// length. Part of the generation fingerprint: enabling it re-embeds the
 	// archive on the next build.
 	RequestDimensions bool `toml:"request_dimensions" json:"request_dimensions,omitempty"`
+	// DimensionsOptional, set only for a shared server, lets requests drop
+	// the dimensions field when the endpoint rejects it. Never saved.
+	DimensionsOptional bool `toml:"-" json:"-"`
 	// MaxInputChars caps the rune length of each chunk sent for
 	// embedding. Default 8192.
 	MaxInputChars int `toml:"max_input_chars" json:"max_input_chars"`
@@ -4651,29 +4654,6 @@ func (c *Config) VectorExplicitlyDisabled() (bool, error) {
 	return ok && !enabled, nil
 }
 
-// HasOwnEmbeddingsProvider reports a model or server set in AgentsView's own settings.
-func (c *Config) HasOwnEmbeddingsProvider() (bool, error) {
-	existing, err := c.readConfigMap()
-	if err != nil {
-		return false, err
-	}
-	return c.ownEmbeddingsProvider(existing), nil
-}
-
-func (c *Config) ownEmbeddingsProvider(existing map[string]any) bool {
-	if c.Vector.Embeddings.Servers != nil || c.Vector.Embeddings.DefaultServer != "" || (c.Vector.Embeddings.Model != "" && c.Vector.Embeddings.Model != defaultNomicModel) {
-		return true
-	}
-	section, _ := existing["vector"].(map[string]any)
-	embeddings, _ := section["embeddings"].(map[string]any)
-	if model, _ := embeddings["model"].(string); model != "" && model != defaultNomicModel {
-		return true
-	}
-	_, servers := embeddings["servers"]
-	_, defaultServer := embeddings["default_server"]
-	return servers || defaultServer
-}
-
 // SharedVectorSetup returns an in-memory setup when the current settings
 // permit it: the named server when one is given, else the built-in server.
 func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, error) {
@@ -4684,11 +4664,21 @@ func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, erro
 		if err != nil {
 			return err
 		}
-		if c.ownEmbeddingsProvider(existing) {
+		if c.Vector.Embeddings.Servers != nil || c.Vector.Embeddings.DefaultServer != "" || (c.Vector.Embeddings.Model != "" && c.Vector.Embeddings.Model != defaultNomicModel) {
 			return nil
 		}
 		section, _ := existing["vector"].(map[string]any)
 		if enabled, ok := section["enabled"].(bool); ok && !enabled {
+			return nil
+		}
+		embeddings, _ := section["embeddings"].(map[string]any)
+		if model, _ := embeddings["model"].(string); model != "" && model != defaultNomicModel {
+			return nil
+		}
+		if _, ok := embeddings["servers"]; ok {
+			return nil
+		}
+		if _, ok := embeddings["default_server"]; ok {
 			return nil
 		}
 		pg, err := c.ResolvePGTargets()
@@ -4714,8 +4704,10 @@ func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, erro
 			if err != nil {
 				return err
 			}
-			// The recorded dimensions may be below the model's default.
+			// The recorded dimensions may be below the model's default, and a
+			// model that can't reduce them may reject the request field.
 			candidate.Vector.Embeddings.RequestDimensions = true
+			candidate.Vector.Embeddings.DimensionsOptional = true
 			candidate.Vector.DBPath = c.Vector.DBPath
 			eligible = true
 			return nil

@@ -413,6 +413,13 @@ func TestUnreadableSharedServerStopsBuiltInChoice(t *testing.T) {
 	assert.Empty(t, status.Action, "settings must not offer the built-in server over an unreadable record")
 	assert.Equal(t, errUnreadableSharedServer, status.Error)
 	assert.ErrorIs(t, owner.Setup(0), vector.ErrInvalidBuildRequest)
+	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) {
+		return embedlocal.Status{}, errors.New("read model files: permission denied")
+	}
+	status, err = owner.SetupStatus(t.Context())
+	require.NoError(t, err, "the record's cause wins over a failed look at local files")
+	assert.Empty(t, status.Action)
+	assert.Equal(t, errUnreadableSharedServer, status.Error)
 }
 
 func TestSharedServerStatusNamesOllamaPort(t *testing.T) {
@@ -484,28 +491,77 @@ func TestSharedServerRetriesAfterIndexOpenFailure(t *testing.T) {
 	assert.Equal(t, "session-one", result.Matches[0].SessionID)
 }
 
-func TestUnreadableSharedServerKeepsOwnProvider(t *testing.T) {
+func TestUnreadableSharedServerKeepsOwnSettings(t *testing.T) {
+	for name, raw := range map[string]string{
+		"local provider": "[vector]\nenabled = false\n[vector.embeddings]\nmodel = 'nomic-embed-text:v1.5'\ndimension = 768\n[vector.embeddings.servers.local]\nlocal = true\n",
+		"opt-out":        "[vector]\nenabled = false\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			setTestHome(t, t.TempDir())
+			dir := testDataDir(t)
+			writeTestConfig(t, dir, raw)
+			shared, err := embedlocal.DefaultDir()
+			require.NoError(t, err)
+			require.NoError(t, os.MkdirAll(shared, 0o700))
+			record := `{"url":"http://127.0.0.1:1","model":"m","dimensions":4,"apps":["agentsview"],"newer":true}`
+			require.NoError(t, os.WriteFile(filepath.Join(shared, "search-by-meaning-server.json"), []byte(record), 0o600))
+			cfg, err := config.LoadReadOnly()
+			require.NoError(t, err)
+			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+			old := inspectLocalEmbeddings
+			t.Cleanup(func() { inspectLocalEmbeddings = old })
+			inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
+			owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, owner.Close()) }()
+			status, err := owner.SetupStatus(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, "turn-on", status.Action, "settings in AgentsView keep their Turn on")
+			assert.Empty(t, status.Error)
+		})
+	}
+}
+
+func TestSharedServerDropsRejectedDimensionsField(t *testing.T) {
 	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
-	writeTestConfig(t, dir, "[vector]\nenabled = false\n[vector.embeddings]\nmodel = 'nomic-embed-text:v1.5'\ndimension = 768\n[vector.embeddings.servers.local]\nlocal = true\n")
-	shared, err := embedlocal.DefaultDir()
-	require.NoError(t, err)
-	require.NoError(t, os.MkdirAll(shared, 0o700))
-	raw := `{"url":"http://127.0.0.1:1","model":"m","dimensions":4,"apps":["agentsview"],"newer":true}`
-	require.NoError(t, os.WriteFile(filepath.Join(shared, "search-by-meaning-server.json"), []byte(raw), 0o600))
+	testDataDir(t)
+	var withField, withoutField atomic.Int64
+	// A server whose model can't reduce its width rejects the field.
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Dimensions int      `json:"dimensions"`
+			Input      []string `json:"input"`
+		}
+		if !assert.NoError(t, json.UnmarshalRead(r.Body, &request)) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if request.Dimensions != 0 {
+			withField.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"this model does not support matryoshka representation","type":"BadRequestError"}}`))
+			return
+		}
+		withoutField.Add(1)
+		writeEmbeddingsResponse(t, w, len(request.Input), 4)
+	}))
+	defer stub.Close()
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	old := inspectLocalEmbeddings
-	t.Cleanup(func() { inspectLocalEmbeddings = old })
-	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
-	owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
+	candidate, eligible, err := cfg.SharedVectorSetup(&embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}})
 	require.NoError(t, err)
-	defer func() { require.NoError(t, owner.Close()) }()
-	status, err := owner.SetupStatus(t.Context())
+	require.True(t, eligible)
+	encoder, err := newVectorQueryEncoder(candidate.Vector.Embeddings, "")
 	require.NoError(t, err)
-	assert.Equal(t, "turn-on", status.Action, "a provider set in AgentsView keeps its Turn on")
-	assert.Empty(t, status.Error)
+	for range 2 {
+		vectors, err := encoder.Encode(t.Context(), []string{"alpha"})
+		require.NoError(t, err)
+		require.Len(t, vectors, 1)
+		assert.Len(t, vectors[0], 4)
+	}
+	assert.EqualValues(t, 1, withField.Load(), "the field is dropped after the first rejection")
+	assert.EqualValues(t, 2, withoutField.Load())
 }
 
 func TestSharedServerSurvivesWriteLockRetry(t *testing.T) {
