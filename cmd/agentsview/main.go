@@ -300,7 +300,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		}
 	}
 	workerAfterListen := !startupRebuild && !skipInitialSync && !cfg.NoSync && !archiveOnly
-	var releaseUsageBackfill func()
+	releaseUsageBackfill := func() {}
 	if scopedStartupPending {
 		releaseUsageBackfill = database.HoldUsageCacheBackfill()
 		defer releaseUsageBackfill()
@@ -828,18 +828,6 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if completeWorkerStartup == nil {
 		close(workerStartupDone)
 	}
-	if releaseUsageBackfill != nil {
-		usageReleaseDone := make(chan struct{})
-		go func() {
-			defer close(usageReleaseDone)
-			select {
-			case <-workerStartupDone:
-			case <-ctx.Done():
-			}
-			releaseUsageBackfill()
-		}()
-		defer func() { requestRestart(nil); <-usageReleaseDone }()
-	}
 	repairDone := make(chan struct{})
 	go func() {
 		defer close(repairDone)
@@ -939,6 +927,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if completeWorkerStartup != nil {
 		go func() {
 			defer close(workerStartupDone)
+			defer releaseUsageBackfill()
 			completeWorkerStartup()
 		}()
 		defer func() { requestRestart(nil); <-workerStartupDone }()
