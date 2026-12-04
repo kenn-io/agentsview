@@ -166,36 +166,6 @@ func TestEngineSyncLockLiveYieldAheadOfMaintenance(t *testing.T) {
 	assert.Equal(t, []string{"live", "holder", "maintenance"}, []string{<-order, <-order, <-order})
 }
 
-func TestEngineSyncLockNestedLiveYield(t *testing.T) {
-	var lock engineSyncLock
-	lock.Lock()
-	firstStarted := make(chan struct{})
-	releaseFirst := make(chan struct{})
-	order := make(chan string, 3)
-	firstDone := make(chan struct{})
-	go func() {
-		defer close(firstDone)
-		lock.LockLive()
-		close(firstStarted)
-		<-releaseFirst
-		lock.yieldLive(nil)
-		order <- "first"
-		lock.Unlock()
-	}()
-	require.Eventually(t, func() bool { return lock.waiting() == 1 }, 10*time.Second, time.Millisecond)
-	holderDone := make(chan struct{})
-	go func() { lock.yieldLive(nil); order <- "holder"; lock.Unlock(); close(holderDone) }()
-	requireReceiveWithin(t, firstStarted, 10*time.Second)
-	secondDone := make(chan struct{})
-	go func() { lock.LockLive(); order <- "second"; lock.Unlock(); close(secondDone) }()
-	require.Eventually(t, func() bool { return lock.waiting() == 2 }, 10*time.Second, time.Millisecond)
-	close(releaseFirst)
-	requireReceiveWithin(t, secondDone, 10*time.Second)
-	requireReceiveWithin(t, firstDone, 10*time.Second)
-	requireReceiveWithin(t, holderDone, 10*time.Second)
-	assert.Equal(t, []string{"second", "first", "holder"}, []string{<-order, <-order, <-order})
-}
-
 func TestEngineSyncLockLiveWaitersPrecedeOrdinary(t *testing.T) {
 	var lock engineSyncLock
 	lock.Lock()

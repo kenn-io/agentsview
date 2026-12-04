@@ -59,51 +59,6 @@ func writeClaudePollSession(t *testing.T, path string, prompts ...string) {
 	require.NoError(t, os.WriteFile(path, []byte(builder.String()), 0o644))
 }
 
-type pollPriorityFactory struct {
-	parser.ProviderFactory
-	started         chan string
-	pollPath        string
-	pollClassifying chan struct{}
-	releasePoll     <-chan struct{}
-}
-
-func (f pollPriorityFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return pollPriorityProvider{
-		Provider:        f.ProviderFactory.NewProvider(cfg),
-		started:         f.started,
-		pollPath:        f.pollPath,
-		pollClassifying: f.pollClassifying,
-		releasePoll:     f.releasePoll,
-	}
-}
-
-type pollPriorityProvider struct {
-	parser.Provider
-	started         chan string
-	pollPath        string
-	pollClassifying chan struct{}
-	releasePoll     <-chan struct{}
-}
-
-func (p pollPriorityProvider) DiscoverEach(ctx context.Context, visit func(parser.SourceRef) error) error {
-	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, visit)
-}
-
-func (p pollPriorityProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
-	p.started <- filepath.Base(req.Source.DisplayPath)
-	return p.Provider.Parse(ctx, req)
-}
-
-func (p pollPriorityProvider) SourcesForChangedPath(
-	ctx context.Context, req parser.ChangedPathRequest,
-) ([]parser.SourceRef, error) {
-	if p.pollClassifying != nil && filepath.Clean(req.Path) == p.pollPath {
-		p.pollClassifying <- struct{}{}
-		<-p.releasePoll
-	}
-	return p.Provider.SourcesForChangedPath(ctx, req)
-}
-
 func requirePollChangeTimes(t *testing.T) {
 	t.Helper()
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
@@ -315,12 +270,14 @@ func TestPolledPathsWaitBehindPageRefresh(t *testing.T) {
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
 		Machine:   "local",
 		ProviderFactories: []parser.ProviderFactory{
-			pollPriorityFactory{
-				ProviderFactory: factory,
-				started:         started,
-				pollPath:        pollPath,
-				pollClassifying: pollClassifying,
-				releasePoll:     releasePoll,
+			hookedProviderFactory{ProviderFactory: factory,
+				parse: func(_ context.Context, req parser.ParseRequest) { started <- filepath.Base(req.Source.DisplayPath) },
+				classify: func(_ context.Context, req parser.ChangedPathRequest) {
+					if filepath.Clean(req.Path) == pollPath {
+						pollClassifying <- struct{}{}
+						<-releasePoll
+					}
+				},
 			},
 		},
 	})
