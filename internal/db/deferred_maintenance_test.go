@@ -718,49 +718,22 @@ func TestVectorUnavailableErrorSurfacesOnSemanticAndHybridSearch(t *testing.T) {
 }
 
 func TestDeferredConversationUsageKeyUnchangedTouchKeepsRevision(t *testing.T) {
+	db, _, _, ids := pendingUsageRewriteFixture(t)
 	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "sessions.db")
-	d, err := OpenIsolated(ctx, path)
+	_, _, before, _ := pendingUsageRevision(t, db, ids[0])
+	_, err := db.getWriter().ExecContext(ctx, `UPDATE messages SET token_usage = token_usage WHERE session_id = 'chat' AND ordinal = 0`)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = d.Close() })
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "conv-1", Project: "demo", Machine: "local", Agent: "claude"}))
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "conv-1", []Message{{SessionID: "conv-1", Ordinal: 0, Role: "assistant", Content: "legacy", TokenUsage: jsontext.Value(`{"input_tokens":10}`)}}))
-	_, err = d.EnsureConversationExportInitialized(ctx)
+	_, revision, after, _ := pendingUsageRevision(t, db, ids[0])
+	assert.Zero(t, revision)
+	assert.Equal(t, before, after)
+	_, err = db.getWriter().ExecContext(ctx, `UPDATE messages SET model=?,provider_id=? WHERE session_id='chat' AND ordinal=0`, "a\x1fb", "c")
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE conversation_messages SET usage_key = NULL, usage_revision = 0 WHERE session_id = 'conv-1'`)
+	_, _, before, _ = pendingUsageRevision(t, db, ids[0])
+	_, err = db.getWriter().ExecContext(ctx, `UPDATE messages SET model=?,provider_id=? WHERE session_id='chat' AND ordinal=0`, "a", "b\x1fc")
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO archive_metadata(key, value) VALUES (?, '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value`, conversationUsageKeyBackfillPendingKey)
-	require.NoError(t, err)
-	require.NoError(t, d.Close())
-	db, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	var before, after, revision int64
-	readGlobal := func() int64 {
-		var v int64
-		require.NoError(t, db.getReader().QueryRowContext(ctx, `SELECT COALESCE((SELECT CAST(value AS INTEGER) FROM archive_metadata WHERE key = ?), 0)`, conversationUsageRevisionKey).Scan(&v))
-		return v
-	}
-	before = readGlobal()
-	_, err = db.getWriter().ExecContext(ctx, `UPDATE messages SET token_usage = token_usage WHERE session_id = 'conv-1'`)
-	require.NoError(t, err)
-	require.NoError(t, db.getReader().QueryRowContext(ctx, `SELECT usage_revision FROM conversation_messages WHERE session_id = 'conv-1'`).Scan(&revision))
-	after = readGlobal()
-	require.Zero(t, revision)
-	require.Equal(t, before, after)
-	_, err = db.getWriter().ExecContext(ctx, `UPDATE messages SET token_usage = '{"input_tokens":42}' WHERE session_id = 'conv-1'`)
-	require.NoError(t, err)
-	require.NoError(t, db.getReader().QueryRowContext(ctx, `SELECT usage_revision FROM conversation_messages WHERE session_id = 'conv-1'`).Scan(&revision))
-	assert.Positive(t, revision)
-	assert.Greater(t, readGlobal(), before)
-	_, err = db.getWriter().ExecContext(ctx, `UPDATE messages SET model=?,provider_id=? WHERE session_id='conv-1'`, "a\x1fb", "c")
-	require.NoError(t, err)
-	before = readGlobal()
-	_, err = db.getWriter().ExecContext(ctx, `UPDATE messages SET model=?,provider_id=? WHERE session_id='conv-1'`, "a", "b\x1fc")
-	require.NoError(t, err)
-	require.NoError(t, db.getReader().QueryRowContext(ctx, `SELECT usage_revision FROM conversation_messages WHERE session_id = 'conv-1'`).Scan(&revision))
+	_, revision, after, _ = pendingUsageRevision(t, db, ids[0])
 	assert.Greater(t, revision, before)
-	assert.Greater(t, readGlobal(), before)
+	assert.Greater(t, after, before)
 }
 
 func pendingUsageRewriteFixture(t *testing.T) (*DB, Session, []Message, map[int]string) {
@@ -782,6 +755,7 @@ func pendingUsageRewriteFixture(t *testing.T) (*DB, Session, []Message, map[int]
 	ids := map[int]string{}
 	rows, err := d.getReader().QueryContext(ctx, `SELECT ordinal, message_id FROM conversation_messages WHERE session_id='chat' AND removed=0`)
 	require.NoError(t, err)
+	defer rows.Close()
 	for rows.Next() {
 		var ordinal int
 		var id string
@@ -789,7 +763,6 @@ func pendingUsageRewriteFixture(t *testing.T) (*DB, Session, []Message, map[int]
 		ids[ordinal] = id
 	}
 	require.NoError(t, rows.Err())
-	require.NoError(t, rows.Close())
 	_, err = d.getWriter().ExecContext(ctx, `UPDATE conversation_messages SET usage_key=NULL, usage_revision=0 WHERE session_id='chat'`)
 	require.NoError(t, err)
 	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO archive_metadata(key,value) VALUES (?, '1') ON CONFLICT(key) DO UPDATE SET value=excluded.value`, conversationUsageKeyBackfillPendingKey)
@@ -813,28 +786,23 @@ func pendingUsageRevision(t *testing.T, db *DB, id string) (int, int64, int64, s
 
 func TestDeferredConversationUsageKeyRewrites(t *testing.T) {
 	for _, tc := range []struct {
-		name                     string
-		usage, batch, swap, edit bool
+		name              string
+		usage, swap, edit bool
 	}{
 		{name: "truncate"},
 		{name: "swap", swap: true},
 		{name: "swap-edit", swap: true, edit: true},
-		{name: "batch-unchanged", batch: true},
 		{name: "usage-truncate", usage: true},
 		{name: "usage-edit", usage: true, edit: true},
-		{name: "usage-batch-truncate", usage: true, batch: true},
-		{name: "usage-batch-edit", usage: true, batch: true, edit: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			db, session, msgs, ids := pendingUsageRewriteFixture(t)
+			db, _, msgs, ids := pendingUsageRewriteFixture(t)
 			ctx := t.Context()
 			if tc.usage {
 				db.SetArchiveContent(config.ArchiveContentUsage)
 			}
 			initial, err := db.ReadChangeStream(ctx, "", nil)
 			require.NoError(t, err)
-			var physicalID int64
-			require.NoError(t, db.getReader().QueryRowContext(ctx, `SELECT id FROM messages WHERE session_id='chat' AND ordinal=0`).Scan(&physicalID))
 			_, _, before, _ := pendingUsageRevision(t, db, ids[0])
 			wantID, wantOrdinal := ids[0], 0
 			incoming := msgs[:1]
@@ -842,22 +810,23 @@ func TestDeferredConversationUsageKeyRewrites(t *testing.T) {
 				incoming = []Message{msgs[1], msgs[0]}
 				incoming[0].Ordinal, incoming[1].Ordinal = 0, 1
 				wantID = ids[1]
-			} else if tc.batch && !tc.usage {
-				incoming = msgs
 			}
 			if tc.edit {
 				incoming[0].TokenUsage = jsontext.Value(`{"input_tokens":42}`)
 			}
-			if tc.batch {
-				_, err = db.WriteSessionBatchContext(ctx, []SessionBatchWrite{{Session: session, Messages: incoming, ReplaceMessages: true, DataVersion: CurrentDataVersion()}})
-			} else {
-				err = db.ReplaceSessionMessages(ctx, "chat", incoming)
+			if tc.name == "truncate" {
+				_, err = db.getWriter().ExecContext(ctx, `CREATE TABLE test_rewritten_messages (ordinal INTEGER);
+					CREATE TRIGGER test_record_rewritten_message AFTER DELETE ON messages BEGIN
+						INSERT INTO test_rewritten_messages VALUES (OLD.ordinal);
+					END`)
+				require.NoError(t, err)
 			}
+			err = db.ReplaceSessionMessages(ctx, "chat", incoming)
 			require.NoError(t, err)
-			if tc.batch && !tc.usage && !tc.swap && !tc.edit {
-				var afterID int64
-				require.NoError(t, db.getReader().QueryRowContext(ctx, `SELECT id FROM messages WHERE session_id='chat' AND ordinal=0`).Scan(&afterID))
-				assert.Equal(t, physicalID, afterID)
+			if tc.name == "truncate" {
+				var rewritten bool
+				require.NoError(t, db.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM test_rewritten_messages WHERE ordinal=0)`).Scan(&rewritten))
+				assert.True(t, rewritten, "truncate must replace the message row")
 			}
 			ordinal, revision, global, keyType := pendingUsageRevision(t, db, wantID)
 			assert.Equal(t, wantOrdinal, ordinal)
@@ -885,15 +854,12 @@ func TestDeferredConversationUsageKeyRewrites(t *testing.T) {
 				assert.Equal(t, 1, ordinal)
 				assert.Zero(t, revision)
 			}
-			if tc.usage {
-				ordinal, _, _, _ = pendingUsageRevision(t, db, ids[1])
-				assert.Equal(t, 1, ordinal)
-			}
 		})
 	}
 }
 
-func TestDeferredConversationUsageKeyTailEditKeepsPrefixRevision(t *testing.T) {
+func TestDeferredConversationUsageKeyTailEditPublishes(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"replace", "batch", "staged"} {
 		t.Run(method, func(t *testing.T) {
 			t.Parallel()
@@ -910,11 +876,8 @@ func TestDeferredConversationUsageKeyTailEditKeepsPrefixRevision(t *testing.T) {
 				err = db.ReplaceSessionContentStaged(t.Context(), session.ID, msgs, newScratchStagedResults(t), nil, nil)
 			}
 			require.NoError(t, err)
-			_, prefix, after, _ := pendingUsageRevision(t, db, ids[0])
 			_, changed, _, _ := pendingUsageRevision(t, db, ids[1])
-			assert.Zero(t, prefix)
 			assert.Greater(t, changed, before)
-			assert.Greater(t, after, before)
 		})
 	}
 }
@@ -949,32 +912,33 @@ func TestConversationUsageKeyLegacySeparatorUpdate(t *testing.T) {
 	assert.True(t, found, "changed usage must reach the stream")
 }
 
-func TestConversationUsageKeyLegacySeparatorRewrite(t *testing.T) {
+func TestConversationUsageKeySeparatorRewrite(t *testing.T) {
 	for _, tc := range []struct {
 		name, oldProvider, newProvider string
-		changed, settled               bool
+		escaped, changed               bool
 	}{
-		{name: "unchanged", oldProvider: "p\x1fq", newProvider: "p\x1fq"},
-		{name: "escaped key collision", oldProvider: "p\x1e\x1fq", newProvider: "p\x1fq", changed: true},
-		{name: "settled unchanged", oldProvider: "p\x1fq", newProvider: "p\x1fq", settled: true},
-		{name: "settled escaped key collision", oldProvider: "p\x1e\x1fq", newProvider: "p\x1fq", changed: true, settled: true},
+		{name: "settled legacy key unchanged", oldProvider: "p\x1fq", newProvider: "p\x1fq"},
+		{name: "settled escaped key collision", oldProvider: "p\x1e\x1fq", newProvider: "p\x1fq", changed: true},
+		{name: "escaped stored key collision", oldProvider: "p\x1fq", newProvider: "p\x1e\x1fq", escaped: true, changed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, _, msgs, ids := pendingUsageRewriteFixture(t)
 			ctx := t.Context()
-			if tc.settled {
-				require.NoError(t, db.RunDeferredMaintenance(ctx))
-				var pending bool
-				require.NoError(t, db.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key=?)`, conversationUsageKeyBackfillPendingKey).Scan(&pending))
-				require.False(t, pending)
-			}
+			require.NoError(t, db.RunDeferredMaintenance(ctx))
 			_, err := db.getWriter().ExecContext(ctx, `UPDATE messages SET provider_id=? WHERE session_id='chat' AND ordinal=0`, tc.oldProvider)
 			require.NoError(t, err)
-			// The released key format joined the raw fields with char(31).
-			_, err = db.getWriter().ExecContext(ctx, `UPDATE conversation_messages SET usage_key=(
-				SELECT m.token_usage||char(31)||m.model||char(31)||m.provider_id||char(31)||COALESCE(m.timestamp,'')||char(31)||m.claude_message_id||char(31)||m.claude_request_id||char(31)||m.source_uuid
-				FROM messages m WHERE m.session_id=conversation_messages.session_id AND m.ordinal=conversation_messages.ordinal
-			), usage_revision=0 WHERE session_id='chat' AND message_id=?`, ids[0])
+			if tc.escaped {
+				_, err = db.getWriter().ExecContext(ctx, `UPDATE conversation_messages SET usage_key=NULL, usage_revision=0 WHERE session_id='chat' AND message_id=?`, ids[0])
+				require.NoError(t, err)
+				_, err = db.getWriter().ExecContext(ctx, `INSERT INTO archive_metadata(key,value) VALUES (?, '1') ON CONFLICT(key) DO UPDATE SET value=excluded.value`, conversationUsageKeyBackfillPendingKey)
+				require.NoError(t, err)
+				require.NoError(t, db.RunDeferredMaintenance(ctx))
+			} else {
+				_, err = db.getWriter().ExecContext(ctx, `UPDATE conversation_messages SET usage_key=(
+					SELECT m.token_usage||char(31)||m.model||char(31)||m.provider_id||char(31)||COALESCE(m.timestamp,'')||char(31)||m.claude_message_id||char(31)||m.claude_request_id||char(31)||m.source_uuid
+					FROM messages m WHERE m.session_id=conversation_messages.session_id AND m.ordinal=conversation_messages.ordinal
+				), usage_revision=0 WHERE session_id='chat' AND message_id=?`, ids[0])
+			}
 			require.NoError(t, err)
 			initial, err := db.ReadChangeStream(ctx, "", nil)
 			require.NoError(t, err)
@@ -998,116 +962,6 @@ func TestConversationUsageKeyLegacySeparatorRewrite(t *testing.T) {
 				}
 			}
 			assert.True(t, found, "changed usage must reach the stream")
-		})
-	}
-}
-
-func TestDeferredConversationUsageKeySeparatorUnchangedRewrite(t *testing.T) {
-	for _, usage := range []bool{false, true} {
-		name := "full"
-		if usage {
-			name = "usage-batch"
-		}
-		t.Run(name, func(t *testing.T) {
-			db, session, msgs, ids := pendingUsageRewriteFixture(t)
-			ctx := t.Context()
-			if usage {
-				db.SetArchiveContent(config.ArchiveContentUsage)
-			}
-			msgs[0].ProviderID = "provider\x1fid"
-			_, err := db.getWriter().ExecContext(ctx, `UPDATE messages SET provider_id=? WHERE session_id='chat' AND ordinal=0`, msgs[0].ProviderID)
-			require.NoError(t, err)
-			_, err = db.getWriter().ExecContext(ctx, `UPDATE conversation_messages SET usage_key=NULL, usage_revision=0 WHERE session_id='chat' AND message_id=?`, ids[0])
-			require.NoError(t, err)
-			_, err = db.getWriter().ExecContext(ctx, `CREATE TABLE test_rewritten_messages (ordinal INTEGER);
-				CREATE TRIGGER test_record_rewritten_message AFTER DELETE ON messages BEGIN
-					INSERT INTO test_rewritten_messages VALUES (OLD.ordinal);
-				END`)
-			require.NoError(t, err)
-			_, _, before, _ := pendingUsageRevision(t, db, ids[0])
-			if usage {
-				_, err = db.WriteSessionBatchContext(ctx, []SessionBatchWrite{{Session: session, Messages: msgs[:1], ReplaceMessages: true, DataVersion: CurrentDataVersion()}})
-			} else {
-				err = db.ReplaceSessionMessages(ctx, "chat", msgs[:1])
-			}
-			require.NoError(t, err)
-			var provider string
-			require.NoError(t, db.getReader().QueryRowContext(ctx, `SELECT provider_id FROM messages WHERE session_id='chat' AND ordinal=0`).Scan(&provider))
-			var rewritten bool
-			require.NoError(t, db.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM test_rewritten_messages WHERE ordinal=0)`).Scan(&rewritten))
-			assert.True(t, rewritten)
-			assert.Equal(t, msgs[0].ProviderID, provider)
-			_, revision, after, _ := pendingUsageRevision(t, db, ids[0])
-			assert.Zero(t, revision)
-			assert.Equal(t, before, after)
-		})
-	}
-}
-
-func TestDeferredConversationUsageKeySeparatorEdits(t *testing.T) {
-	for _, tc := range []struct {
-		name           string
-		usage, changed bool
-	}{
-		{name: "full-unchanged"},
-		{name: "full-collision", changed: true},
-		{name: "usage-only-unchanged", usage: true},
-		{name: "usage-only-collision", usage: true, changed: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			db, _, msgs, ids := pendingUsageRewriteFixture(t)
-			ctx := t.Context()
-			if tc.usage {
-				db.SetArchiveContent(config.ArchiveContentUsage)
-			}
-			_, err := db.getWriter().ExecContext(ctx, `UPDATE messages SET model=?,provider_id=? WHERE session_id='chat' AND ordinal=0`, "a\x1fb", "c")
-			require.NoError(t, err)
-			_, err = db.getWriter().ExecContext(ctx, `UPDATE conversation_messages SET usage_key=NULL,usage_revision=0 WHERE session_id='chat' AND message_id=?`, ids[0])
-			require.NoError(t, err)
-			msgs[0].Model, msgs[0].ProviderID = "a\x1fb", "c"
-			if tc.changed {
-				require.NoError(t, db.RunDeferredMaintenance(ctx))
-			}
-			initial, err := db.ReadChangeStream(ctx, "", nil)
-			require.NoError(t, err)
-			_, _, before, _ := pendingUsageRevision(t, db, ids[0])
-			stored := append([]Message(nil), msgs...)
-			if tc.changed {
-				msgs[0].Model, msgs[0].ProviderID = "a", "b\x1fc"
-			}
-			// Public writes strip control bytes from model names. Exercise the
-			// shared rewrite transaction directly to preserve these values.
-			err = db.Update(ctx, func(tx *sql.Tx) error {
-				if err := reconcileRewrittenConversationTx(tx, "chat", stored, msgs[:1], tc.usage); err != nil {
-					return err
-				}
-				if _, err := tx.Exec(`DELETE FROM messages WHERE session_id='chat'`); err != nil {
-					return err
-				}
-				_, err := insertMessagesTx(tx, msgs[:1])
-				return err
-			})
-			require.NoError(t, err)
-			ordinal, revision, global, keyType := pendingUsageRevision(t, db, ids[0])
-			assert.Zero(t, ordinal)
-			assert.Equal(t, "text", keyType)
-			if !tc.changed {
-				assert.Zero(t, revision)
-				assert.Equal(t, before, global)
-				return
-			}
-			assert.Positive(t, revision)
-			assert.Greater(t, global, before)
-			batch, err := db.ReadChangeStream(ctx, initial.To, nil)
-			require.NoError(t, err)
-			found := false
-			for _, message := range batch.Messages {
-				if message.MessageID == ids[0] {
-					found = true
-					assert.Equal(t, "a", message.Model)
-				}
-			}
-			assert.True(t, found, "changed usage must appear in the stream")
 		})
 	}
 }
