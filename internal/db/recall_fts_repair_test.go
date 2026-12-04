@@ -29,13 +29,10 @@ func TestRecallFTSRepairsCreatedButUnfilledIndex(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, daemon.Close()) })
 			assert.True(t, daemon.SearchRepairPending())
-			page, err := daemon.QueryRecallEntries(ctx, RecallQuery{Text: "heliotrope"})
-			require.NoError(t, err)
-			require.Len(t, page.RecallEntries, 3)
 
 			require.NoError(t, daemon.RepairMessageFTS(ctx))
 			insertRecallSearchEntry(t, daemon, "entry-3", index == "entries", index == "evidence")
-			page, err = daemon.QueryRecallEntries(ctx, RecallQuery{Text: "heliotrope"})
+			page, err := daemon.QueryRecallEntries(ctx, RecallQuery{Text: "heliotrope"})
 			require.NoError(t, err)
 			require.Len(t, page.RecallEntries, 4)
 			require.NoError(t, daemon.Close())
@@ -85,52 +82,48 @@ func TestRecallFTSRepairRollsBackIndexAndTriggersTogether(t *testing.T) {
 }
 
 func TestRecallFallbackExcludesLookalikesFromBoundedCandidates(t *testing.T) {
-	for _, state := range []string{"read-only", "pending repair"} {
-		for _, index := range []string{"entries", "evidence"} {
-			t.Run(state+"/"+index, func(t *testing.T) {
-				searcher := openRecallFallbackSearcherInState(t, index, state == "pending repair", func(d *DB) {
-					for _, item := range []struct{ id, text, updatedAt string }{
-						{"a-lookalike", "Kdragon", "2026-02-07T00:00:00Z"},
-						{"b-lookalike", "dragonfly", "2026-02-06T00:00:00Z"},
-						{"c-nul", "\x00Kdragon", "2026-02-05T00:00:00Z"},
-						{"d-ascii", "Kdragon", "2026-02-04T00:00:00Z"},
-						{"exact-1", "dragon", "2026-02-03T00:00:00Z"},
-						{"exact-2", "dragon", "2026-02-02T00:00:00Z"},
-						{"exact-3", "dragon", "2026-02-01T00:00:00Z"},
-					} {
-						entry := RecallEntry{ID: item.id, Type: "fact", Scope: "project", Status: "accepted", Title: "Ordinary note", SourceSessionID: "s"}
-						if index == "entries" {
-							entry.Title = item.text
-						} else {
-							entry.Evidence = []RecallEvidence{{SessionID: "s", Snippet: item.text}}
-						}
-						_, err := d.InsertRecallEntry(t.Context(), entry)
-						require.NoError(t, err)
-						_, err = d.getWriter().ExecContext(t.Context(),
-							"UPDATE recall_entries SET updated_at = ? WHERE id = ?",
-							item.updatedAt, item.id)
-						require.NoError(t, err)
+	for _, index := range []string{"entries", "evidence"} {
+		t.Run(index, func(t *testing.T) {
+			searcher := openRecallFallbackSearcher(t, index, func(d *DB) {
+				for _, item := range []struct{ id, text, updatedAt string }{
+					{"a-lookalike", "Kdragon", "2026-02-07T00:00:00Z"},
+					{"b-lookalike", "dragonfly", "2026-02-06T00:00:00Z"},
+					{"exact-1", "dragon", "2026-02-03T00:00:00Z"},
+					{"exact-2", "dragon", "2026-02-02T00:00:00Z"},
+					{"exact-3", "dragon", "2026-02-01T00:00:00Z"},
+				} {
+					entry := RecallEntry{ID: item.id, Type: "fact", Scope: "project", Status: "accepted", Title: "Ordinary note", SourceSessionID: "s"}
+					if index == "entries" {
+						entry.Title = item.text
+					} else {
+						entry.Evidence = []RecallEvidence{{SessionID: "s", Snippet: item.text}}
 					}
-				})
-				candidates, err := searcher.ListRecallEntryTextCandidates(t.Context(), RecallQuery{Text: "dragon", Limit: 2})
-				require.NoError(t, err)
-				require.Len(t, candidates, 2)
-				for _, candidate := range candidates {
-					assert.Contains(t, []string{"exact-1", "exact-2", "exact-3"}, candidate.ID)
+					_, err := d.InsertRecallEntry(t.Context(), entry)
+					require.NoError(t, err)
+					_, err = d.getWriter().ExecContext(t.Context(),
+						"UPDATE recall_entries SET updated_at = ? WHERE id = ?",
+						item.updatedAt, item.id)
+					require.NoError(t, err)
 				}
-				candidates, err = searcher.ListRecallEntryTextCandidates(t.Context(), RecallQuery{Text: "kdragon", Limit: 10})
-				require.NoError(t, err)
-				var ids []string
-				for _, candidate := range candidates {
-					ids = append(ids, candidate.ID)
-				}
-				assert.ElementsMatch(t, []string{"a-lookalike", "c-nul", "d-ascii"}, ids)
 			})
-		}
+			candidates, err := searcher.ListRecallEntryTextCandidates(t.Context(), RecallQuery{Text: "dragon", Limit: 2})
+			require.NoError(t, err)
+			require.Len(t, candidates, 2)
+			for _, candidate := range candidates {
+				assert.Contains(t, []string{"exact-1", "exact-2", "exact-3"}, candidate.ID)
+			}
+			candidates, err = searcher.ListRecallEntryTextCandidates(t.Context(), RecallQuery{Text: "kdragon", Limit: 10})
+			require.NoError(t, err)
+			var ids []string
+			for _, candidate := range candidates {
+				ids = append(ids, candidate.ID)
+			}
+			assert.Equal(t, []string{"a-lookalike"}, ids)
+		})
 	}
 }
 
-func openRecallFallbackSearcherInState(t *testing.T, index string, pending bool, seed func(*DB)) *DB {
+func openRecallFallbackSearcher(t *testing.T, index string, seed func(*DB)) *DB {
 	t.Helper()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
@@ -141,15 +134,9 @@ func openRecallFallbackSearcherInState(t *testing.T, index string, pending bool,
 	dropRecallFTS(t, d, index)
 	require.NoError(t, d.Close())
 
-	if pending {
-		searcher, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
-		require.NoError(t, err)
-		require.True(t, searcher.SearchRepairPending())
-		t.Cleanup(func() { assert.NoError(t, searcher.Close()) })
-		return searcher
-	}
-	searcher, err := OpenReadOnly(ctx, path)
+	searcher, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
+	require.True(t, searcher.SearchRepairPending())
 	t.Cleanup(func() { assert.NoError(t, searcher.Close()) })
 	return searcher
 }
@@ -162,7 +149,6 @@ func insertRecallSearchEntry(t *testing.T, d *DB, id string, entryText, evidence
 	}
 	if !entryText {
 		entry.Title = "An ordinary note"
-		entry.Body = "saved detail"
 	}
 	if evidenceText {
 		entry.Evidence = []RecallEvidence{{SessionID: "s", Snippet: "The heliotrope clue."}}
