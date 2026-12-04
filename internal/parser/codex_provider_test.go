@@ -2541,11 +2541,7 @@ func TestCodexRecordedLabelReadErrorRetries(t *testing.T) {
 
 func TestCodexProviderIncrementalStoredUsageTargets(t *testing.T) {
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229f9"
-	prefix := testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", tsEarly),
-		testjsonl.CodexMsgJSON("user", "question", tsEarlyS1),
-		testjsonl.CodexMsgJSON("assistant", "answer", tsEarlyS5),
-	)
+	reasoningRow := `{"timestamp":"2024-01-01T10:01:00Z","type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"thinking"}]}}`
 	count := testjsonl.CodexTokenCountJSON(tsLateS5, 100_000, 250, 64_000)
 	count2 := testjsonl.CodexTokenCountJSON(tsLateS5, 110_000, 300, 64_000)
 	pending, reasoning := 1, 2
@@ -2565,7 +2561,20 @@ func TestCodexProviderIncrementalStoredUsageTargets(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			path := writeCodexProviderSessionContent(t, root, uuid, prefix)
+			rows := []string{
+				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", tsEarly),
+				testjsonl.CodexMsgJSON("user", "question", tsEarlyS1),
+			}
+			startOrdinal := 1
+			if tc.pending != nil {
+				rows = append(rows, testjsonl.CodexMsgJSON("assistant", "answer", tsEarlyS5))
+				startOrdinal++
+			}
+			if tc.reasoning != nil {
+				rows = append(rows, reasoningRow)
+				startOrdinal++
+			}
+			path := writeCodexProviderSessionContent(t, root, uuid, testjsonl.JoinJSONL(rows...))
 			provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			source := requireCodexProviderSource(t, provider, uuid)
@@ -2576,7 +2585,7 @@ func TestCodexProviderIncrementalStoredUsageTargets(t *testing.T) {
 			require.NoError(t, err)
 			outcome, status, err := provider.ParseIncremental(t.Context(), IncrementalRequest{
 				Source: source, Fingerprint: fingerprint, SessionID: "codex:" + uuid,
-				Offset: before.Size, StartOrdinal: 3, StoredPendingUsageOrdinal: tc.pending,
+				Offset: before.Size, StartOrdinal: startOrdinal, StoredPendingUsageOrdinal: tc.pending,
 				StoredNewestReasoningUsageOrdinal: tc.reasoning, StoredUsageTargetsExact: tc.exact,
 			})
 			require.NoError(t, err)

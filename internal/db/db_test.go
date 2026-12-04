@@ -10172,23 +10172,25 @@ func TestGetSessionForIncrementalUsageTargets(t *testing.T) {
 		role     string
 		thinking bool
 		usage    string
+		subtype  string
 	}
 	for _, tc := range []struct {
 		name               string
 		rows               []usageRow
 		pending, reasoning *int
 	}{
-		{"reasoning after reply", []usageRow{{"user", false, ""}, {"assistant", false, ""}, {"assistant", true, ""}}, new(1), new(2)},
-		{"reply after reasoning", []usageRow{{"user", false, ""}, {"assistant", true, ""}, {"assistant", false, ""}}, new(2), nil},
-		{"newest has usage", []usageRow{{"user", false, ""}, {"assistant", false, ""}, {"assistant", true, "{}"}}, new(1), nil},
-		{"user boundary", []usageRow{{"assistant", false, ""}, {"user", false, ""}}, nil, nil},
+		{"reasoning after reply", []usageRow{{"user", false, "", ""}, {"assistant", false, "", ""}, {"assistant", true, "", ""}}, new(1), new(2)},
+		{"reply after reasoning", []usageRow{{"user", false, "", ""}, {"assistant", true, "", ""}, {"assistant", false, "", ""}}, new(2), nil},
+		{"newest has usage", []usageRow{{"user", false, "", ""}, {"assistant", false, "", ""}, {"assistant", true, "{}", ""}}, new(1), nil},
+		{"orphan tool result", []usageRow{{"user", false, "", ""}, {"assistant", false, "", ""}, {"user", false, "", "tool_result"}}, new(1), nil},
+		{"user boundary", []usageRow{{"assistant", false, "", ""}, {"user", false, "", ""}}, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)
 			path := "/tmp/usage-target.jsonl"
 			require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "target", Agent: "codex", FilePath: &path}))
 			for i, row := range tc.rows {
-				_, err := d.getWriter().Exec(t.Context(), `INSERT INTO messages (session_id, ordinal, role, content, content_length, has_thinking, token_usage) VALUES (?, ?, ?, '', 0, ?, ?)`, "target", i, row.role, row.thinking, row.usage)
+				_, err := d.getWriter().Exec(t.Context(), `INSERT INTO messages (session_id, ordinal, role, content, content_length, has_thinking, token_usage, source_subtype) VALUES (?, ?, ?, '', 0, ?, ?, ?)`, "target", i, row.role, row.thinking, row.usage, row.subtype)
 				require.NoError(t, err)
 			}
 			info, ok := d.GetSessionForIncremental(t.Context(), path, "codex")
