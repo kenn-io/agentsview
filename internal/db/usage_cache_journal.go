@@ -25,16 +25,12 @@ func usageZoneTrusted(zone usageZoneCoverage, snapshot *usageQuerySnapshot) bool
 		zone.revision.Int64 <= snapshot.ChangeRevision && zone.pricing == snapshot.PricingIdentity
 }
 
-func readUsageZoneCoverage(ctx context.Context, q sessionExportQuerier, key string) (usageZoneCoverage, error) {
+func readUsageZoneClaim(ctx context.Context, q sessionExportQuerier, key string) (usageZoneCoverage, error) {
 	var zone usageZoneCoverage
 	err := q.QueryRowContext(ctx, `
-		SELECT id, change_revision, change_install_revision, change_pricing,
-			EXISTS(SELECT 1 FROM usage_rollup_installs
-				WHERE timezone_id = z.id
-				AND install_revision >= z.change_install_revision
-				AND source_pricing <> z.change_pricing)
-		FROM usage_rollup_timezones z WHERE timezone_key = ?`, key,
-	).Scan(&zone.id, &zone.revision, &zone.installRevision, &zone.pricing, &zone.foreignPricing)
+		SELECT id, change_revision, change_install_revision, change_pricing
+		FROM usage_rollup_timezones WHERE timezone_key = ?`, key,
+	).Scan(&zone.id, &zone.revision, &zone.installRevision, &zone.pricing)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return zone, err
 	}
@@ -43,6 +39,22 @@ func readUsageZoneCoverage(ctx context.Context, q sessionExportQuerier, key stri
 		usageCacheMetadataNextRollupRevision).Scan(&zone.installSeq)
 	if err == nil {
 		err = q.QueryRowContext(ctx, `SELECT CAST((SELECT value FROM usage_cache_metadata WHERE key = ?) AS INTEGER), CAST((SELECT value FROM usage_cache_metadata WHERE key = ?) AS INTEGER)`, usageCacheMetadataResetEpoch, usageCacheMetadataSourceMutation).Scan(&zone.resetEpoch, &zone.mutationRevision)
+	}
+	return zone, err
+}
+
+func usageZoneForeignPricing(ctx context.Context, q sessionExportQuerier, zone usageZoneCoverage) (bool, error) {
+	var foreign bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM usage_rollup_installs
+		WHERE timezone_id = ? AND install_revision >= ? AND source_pricing <> ?)`,
+		zone.id, zone.installRevision, zone.pricing).Scan(&foreign)
+	return foreign, err
+}
+
+func readUsageZoneCoverage(ctx context.Context, q sessionExportQuerier, key string) (usageZoneCoverage, error) {
+	zone, err := readUsageZoneClaim(ctx, q, key)
+	if err == nil && zone.revision.Valid {
+		zone.foreignPricing, err = usageZoneForeignPricing(ctx, q, zone)
 	}
 	return zone, err
 }
@@ -157,12 +169,8 @@ func (db *DB) prepareJournaledUsageWindow(ctx context.Context, filter UsageFilte
 	}
 	defer release()
 	identity := usageTimezoneIdentityFor(filter.Location(), nil)
-	limit := -1
 	partial := filter.Partial && (kind == usageQueryKindDayTotals || kind == usageQueryKindToken) && db.usageSource == nil
-	if partial {
-		limit = 1
-	}
-	zone, lost, window, err := cache.captureUsageZoneWindow(ctx, identity, filter, kind, limit)
+	zone, lost, window, err := cache.captureUsageZoneWindow(ctx, identity, filter, kind, partial)
 	if err != nil {
 		return usagePreparedWindow{}, false, err
 	}
@@ -217,10 +225,13 @@ func (db *DB) prepareJournaledUsageWindow(ctx context.Context, filter UsageFilte
 			return usagePreparedWindow{snapshot: snapshot, journaled: true, kind: kind, installSeq: zone.installSeq}, true, nil
 		}
 	}
-	if partial && len(lost) > 0 {
-		zone, lost, window, err = cache.captureUsageZoneWindow(ctx, identity, filter, kind, -1)
+	if partial {
+		zone, lost, window, err = cache.captureUsageZoneWindow(ctx, identity, filter, kind, false)
 		if err != nil {
 			return usagePreparedWindow{}, false, err
+		}
+		if !zone.revision.Valid || zone.foreignPricing {
+			return usagePreparedWindow{claimZone: &zone, claimDatabaseID: databaseID}, false, fallback()
 		}
 	}
 	if summarizer, ok := db.usageSource.(UsageChangeSummarizer); ok && usageWorkDeferred(ctx) {
@@ -269,7 +280,7 @@ func (db *DB) prepareJournaledUsageWindow(ctx context.Context, filter UsageFilte
 	return usagePreparedWindow{snapshot: snapshot, installs: installs, timings: timings, journaled: true, kind: kind, installSeq: zone.installSeq}, true, nil
 }
 
-func (cache *usageCache) captureUsageZoneWindow(ctx context.Context, identity usageTimezoneIdentity, filter UsageFilter, kind usageQueryKind, limit int) (usageZoneCoverage, []string, []string, error) {
+func (cache *usageCache) captureUsageZoneWindow(ctx context.Context, identity usageTimezoneIdentity, filter UsageFilter, kind usageQueryKind, partial bool) (usageZoneCoverage, []string, []string, error) {
 	// Window discovery and missing-install discovery share the same cache view.
 	var zone usageZoneCoverage
 	tx, err := cache.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -277,7 +288,13 @@ func (cache *usageCache) captureUsageZoneWindow(ctx context.Context, identity us
 		return zone, nil, nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	zone, err = readUsageZoneCoverage(ctx, tx, identity.Key)
+	limit := -1
+	if partial {
+		limit = 1
+		zone, err = readUsageZoneClaim(ctx, tx, identity.Key)
+	} else {
+		zone, err = readUsageZoneCoverage(ctx, tx, identity.Key)
+	}
 	if err != nil {
 		return zone, nil, nil, err
 	}
@@ -436,7 +453,8 @@ func usageRollupWindowSessions(ctx context.Context, q sessionExportQuerier, time
 
 func verifyPreparedUsageRollup(ctx context.Context, conn *sql.Conn, key string, prepared usagePreparedWindow) (int64, error) {
 	if prepared.snapshot.catchingUp {
-		zone, err := readUsageZoneCoverage(ctx, conn, key)
+		// Provisional totals can mix pricing catalogs; exact reads verify them.
+		zone, err := readUsageZoneClaim(ctx, conn, key)
 		if err != nil {
 			return 0, err
 		}

@@ -335,7 +335,7 @@ func TestUsageDayTotalsPartialLostInstall(t *testing.T) {
 	_, err := cache.db.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE session_id IN ('session', 'second', 'third')`)
 	require.NoError(t, err)
 	identity := usageTimezoneIdentityFor(filter.Location(), nil)
-	_, lost, _, err := cache.captureUsageZoneWindow(t.Context(), identity, filter, usageQueryKindDayTotals, 1)
+	_, lost, _, err := cache.captureUsageZoneWindow(t.Context(), identity, filter, usageQueryKindDayTotals, true)
 	require.NoError(t, err)
 	require.Len(t, lost, 1)
 	partial, err := database.GetDailyUsage(t.Context(), filter)
