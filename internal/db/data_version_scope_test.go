@@ -18,9 +18,12 @@ import (
 func TestTranscriptContains(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "transcript.jsonl")
-	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("a", 32767)+"it's here"), 0600))
-	directory := filepath.Join(root, "directory.json")
+	const needle = "it's here"
+	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("a", 32*1024+len(needle)-1)+needle+strings.Repeat("b", 65536)), 0600))
+	directory := filepath.Join(root, "directory.jsonl")
 	require.NoError(t, os.Mkdir(directory, 0700))
+	metadata := filepath.Join(root, "metadata.json")
+	require.NoError(t, os.WriteFile(metadata, []byte(`{"title":"session"}`), 0600))
 	d := testDB(t)
 	for _, tc := range []struct {
 		path, text string
@@ -30,6 +33,7 @@ func TestTranscriptContains(t *testing.T) {
 		{path, "absent", false},
 		{filepath.Join(root, "missing.json"), "absent", true},
 		{directory, "absent", true},
+		{metadata, "absent", true},
 		{path + ".zst", "absent", true},
 		{filepath.Join(root, "state.vscdb#session"), "absent", true},
 	} {
@@ -43,6 +47,33 @@ func TestTranscriptContains(t *testing.T) {
 	var got bool
 	require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT "+strings.ReplaceAll(transcriptContains("absent"), "file_path", "NULL")).Scan(&got))
 	assert.True(t, got)
+}
+
+func TestTranscriptScopeAcrossProviderWideUpgrade(t *testing.T) {
+	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{131: {parser.AgentCursor, parser.AgentPoolside}, 132: {parser.AgentCursor}}))
+	t.Cleanup(InstallDataVersionSessionScopesForTest(map[int]string{131: transcriptContains("marker")}))
+	ctx := t.Context()
+	d := testDB(t)
+	root := t.TempDir()
+	for _, tc := range []struct{ id, agent, content string }{
+		{"cursor-unmatched", "cursor", "ordinary"},
+		{"poolside-matched", "poolside", "marker"},
+		{"poolside-unmatched", "poolside", "ordinary"},
+	} {
+		path := filepath.Join(root, tc.id+".txt")
+		require.NoError(t, os.WriteFile(path, []byte(tc.content), 0600))
+		insertSession(t, d, tc.id, "example", func(s *Session) { s.Agent = tc.agent; s.FilePath = &path })
+		require.NoError(t, d.SetSessionDataVersion(ctx, tc.id, 130))
+	}
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if err := writeUserVersion(ctx, tx, 130); err != nil {
+			return err
+		}
+		return advanceDataVersion(ctx, tx, 132)
+	}))
+	assert.Equal(t, 130, d.GetSessionDataVersion(ctx, "cursor-unmatched"))
+	assert.Equal(t, 130, d.GetSessionDataVersion(ctx, "poolside-matched"))
+	assert.Equal(t, 132, d.GetSessionDataVersion(ctx, "poolside-unmatched"))
 }
 
 func TestScopedDataVersionProviders(t *testing.T) {

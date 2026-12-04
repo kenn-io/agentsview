@@ -113,7 +113,7 @@ func transcriptContains(text string) string {
 // transcriptMayContain returns false only after reading a plain file to EOF.
 func transcriptMayContain(path, text string) bool {
 	ext := filepath.Ext(path)
-	if ext != ".jsonl" && ext != ".json" {
+	if ext != ".jsonl" && ext != ".txt" && ext != ".ndjson" {
 		return true
 	}
 	info, err := os.Stat(path)
