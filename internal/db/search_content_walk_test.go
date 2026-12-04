@@ -156,4 +156,35 @@ func TestSearchContentSubstringPageParity(t *testing.T) {
 	assert.Contains(t, page.Matches[0].Snippet, "large needle")
 	assert.NotContains(t, page.Matches[0].Snippet, "SECRETKEYMATERIAL")
 	assert.Zero(t, page.NextCursor)
+
+	var matches []ContentMatch
+	for cursor := 0; ; {
+		page, err := d.SearchContent(ctx, ContentSearchFilter{Pattern: "needle", Sources: []string{"tool_result"}, Limit: 2, Cursor: cursor, IncludeOneShot: true, IncludeAutomated: true})
+		require.NoError(t, err)
+		matches = append(matches, page.Matches...)
+		if page.NextCursor == 0 {
+			break
+		}
+		require.Equal(t, cursor+2, page.NextCursor)
+		cursor = page.NextCursor
+	}
+	require.Len(t, matches, 5)
+	for i, want := range []struct {
+		ordinal       int
+		tool, snippet string
+	}{
+		{3, "Output", "needle output"},
+		{4, "", "needle event"},
+		{5, "Images", "needle apple"},
+		{5, "Images", "needle zebra"},
+		{6, "Large", "large needle"},
+	} {
+		assert.Equal(t, "session", matches[i].SessionID)
+		assert.Equal(t, "tool_result", matches[i].Location)
+		assert.Equal(t, want.ordinal, matches[i].Ordinal)
+		assert.Equal(t, want.tool, matches[i].ToolName)
+		assert.Contains(t, matches[i].Snippet, want.snippet)
+		assert.NotContains(t, matches[i].Snippet, "SECRETKEYMATERIAL")
+	}
+	assert.Contains(t, matches[4].Snippet, "[redacted private key block]")
 }
