@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -347,6 +348,35 @@ func TestUsageCacheBackfillHold(t *testing.T) {
 }
 
 func TestUsageCacheBackfillHoldStopsActivePass(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		done, unblock := make(chan struct{}), make(chan struct{})
+		database := &DB{usageBackfillCancel: cancel, usageBackfillDone: done, usageBackfillClosed: true}
+		go func() {
+			<-ctx.Done()
+			<-unblock
+			close(done)
+		}()
+		held := make(chan func(), 1)
+		go func() { held <- database.HoldUsageCacheBackfill() }()
+		synctest.Wait()
+		assert.ErrorIs(t, ctx.Err(), context.Canceled)
+		select {
+		case release := <-held:
+			release()
+			assert.Fail(t, "hold returned before the active pass stopped")
+		default:
+		}
+		close(unblock)
+		synctest.Wait()
+		select {
+		case release := <-held:
+			release()
+		default:
+			assert.Fail(t, "hold did not return after the active pass stopped")
+		}
+	})
+
 	database := testDB(t)
 	insertSession(t, database, "active", "project")
 	snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
@@ -375,12 +405,6 @@ func TestUsageCacheBackfillHoldStopsActivePass(t *testing.T) {
 	case <-canceled:
 	case <-time.After(30 * time.Second):
 		require.FailNow(t, "hold did not cancel the active pass")
-	}
-	select {
-	case release := <-held:
-		release()
-		require.FailNow(t, "hold returned before the active pass stopped")
-	case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: blocked extraction must keep the hold waiting
 	}
 	unblockPass()
 	var release func()
