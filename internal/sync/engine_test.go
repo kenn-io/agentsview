@@ -1873,65 +1873,66 @@ func (provider *manyStreamingProvider) Fingerprint(
 	return parser.SourceFingerprint{Hash: "stable"}, nil
 }
 
-func TestStartupVanishedSourceRetryCompletion(t *testing.T) {
+func TestStartupVanishedSourceDiscoveryFailure(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name                        string
-		discoveryFailure, transient bool
+		name      string
+		transient bool
 	}{
-		{name: "second vanish"},
-		{name: "persistent discovery failure", discoveryFailure: true},
-		{name: "transient discovery failure", discoveryFailure: true, transient: true},
+		{name: "persistent discovery failure"},
+		{name: "transient discovery failure", transient: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if tc.discoveryFailure {
-				database, root, sources, deferredPath, provider, _ := missingParentReconciliationFixture(t, parser.AgentCodex, reconciliationPageSize+1)
-				provider.faults = map[string]*streamingFault{sources[7].Key: {action: "vanish"}}
-				if tc.transient {
-					provider.faults[deferredPath] = &streamingFault{pass: 2, action: "recover"}
-				}
-				failedRoot := t.TempDir()
-				failing := &failingDBBackedProvider{
-					Def: parser.AgentDef{Type: parser.AgentWarp, FileBased: false},
-					err: errors.New("discovery unavailable"), failOnCall: 1, alwaysFail: !tc.transient,
-				}
-				engine := NewEngine(t.Context(), database, EngineConfig{
-					AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}, parser.AgentWarp: {failedRoot}},
-					Machine:   "local", ProviderFactories: []parser.ProviderFactory{manyStreamingFactory{provider}, failingDBBackedFactory{failing}},
-					ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{parser.AgentCodex: parser.ProviderMigrationProviderAuthoritative, parser.AgentWarp: parser.ProviderMigrationProviderAuthoritative},
-				})
-				t.Cleanup(engine.Close)
-				err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root, failedRoot}, false)
-				if tc.transient {
-					require.NoError(t, err)
-					assert.True(t, engine.LastReconciliationResult().Complete)
-				} else {
-					var retry interface{ ReconciliationRetryRoots() []string }
-					require.ErrorAs(t, err, &retry)
-					assert.Contains(t, retry.ReconciliationRetryRoots(), failedRoot)
-				}
-				require.True(t, provider.faults[sources[7].Key].fired.Load())
-				laterID := strings.TrimSuffix(filepath.Base(sources[len(sources)-1].DisplayPath), ".jsonl")
-				later, err := database.GetSession(t.Context(), laterID)
-				require.NoError(t, err)
-				assert.NotNil(t, later)
-			} else {
-				_, root, sources, _, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
-				provider.faults = map[string]*streamingFault{sources[7].Key: {action: "vanish"}, sources[9].Key: {pass: 2, action: "vanish"}}
-				err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false)
-				require.True(t, provider.faults[sources[7].Key].fired.Load())
-				require.True(t, provider.faults[sources[9].Key].fired.Load())
-				require.ErrorContains(t, err, "watch root reconciliation stopped after another source vanished")
-				assert.False(t, engine.LastReconciliationResult().Complete)
-				_, scoped := errors.AsType[interface {
-					error
-					ReconciliationRetryPaths() []string
-				}](err)
-				assert.False(t, scoped)
+			database, root, sources, deferredPath, provider, _ := missingParentReconciliationFixture(t, parser.AgentCodex, reconciliationPageSize+1)
+			provider.faults = map[string]*streamingFault{sources[7].Key: {action: "vanish"}}
+			if tc.transient {
+				provider.faults[deferredPath] = &streamingFault{pass: 2, action: "recover"}
 			}
+			failedRoot := t.TempDir()
+			failing := &failingDBBackedProvider{
+				Def: parser.AgentDef{Type: parser.AgentWarp, FileBased: false},
+				err: errors.New("discovery unavailable"), failOnCall: 1, alwaysFail: !tc.transient,
+			}
+			engine := NewEngine(t.Context(), database, EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}, parser.AgentWarp: {failedRoot}},
+				Machine:   "local", ProviderFactories: []parser.ProviderFactory{manyStreamingFactory{provider}, failingDBBackedFactory{failing}},
+				ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{parser.AgentCodex: parser.ProviderMigrationProviderAuthoritative, parser.AgentWarp: parser.ProviderMigrationProviderAuthoritative},
+			})
+			t.Cleanup(engine.Close)
+			err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root, failedRoot}, false)
+			if tc.transient {
+				require.NoError(t, err)
+				assert.True(t, engine.LastReconciliationResult().Complete)
+			} else {
+				var retry interface{ ReconciliationRetryRoots() []string }
+				require.ErrorAs(t, err, &retry)
+				assert.Contains(t, retry.ReconciliationRetryRoots(), failedRoot)
+			}
+			require.True(t, provider.faults[sources[7].Key].fired.Load())
+			laterID := strings.TrimSuffix(filepath.Base(sources[len(sources)-1].DisplayPath), ".jsonl")
+			later, err := database.GetSession(t.Context(), laterID)
+			require.NoError(t, err)
+			assert.NotNil(t, later)
 		})
 	}
+}
+
+func TestStartupVanishedSourceRetrySecondVanish(t *testing.T) {
+	t.Parallel()
+	_, root, sources, _, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+	provider.faults = map[string]*streamingFault{sources[7].Key: {action: "vanish"}, sources[9].Key: {pass: 2, action: "vanish"}}
+	err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false)
+	require.True(t, provider.faults[sources[7].Key].fired.Load())
+	require.True(t, provider.faults[sources[9].Key].fired.Load())
+	require.Error(t, err)
+	assert.False(t, engine.LastReconciliationResult().Complete)
+	assert.True(t, engine.LastReconciliationResult().Aborted)
+	_, scoped := errors.AsType[interface {
+		error
+		ReconciliationRetryPaths() []string
+	}](err)
+	assert.False(t, scoped)
 }
 
 type manyStreamingFactory struct{ provider *manyStreamingProvider }

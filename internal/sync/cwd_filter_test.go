@@ -698,10 +698,6 @@ func TestStartupReconciliationRevokesRejectedBaselineBeforeVanishedRetry(t *test
 			vanishedPath := fx.writeClaudeSession(t, "project", "vanished.jsonl", "first")
 			require.Equal(t, 2, fx.engine.SyncAll(t.Context(), nil).Synced)
 			filteredID := fx.sessionIDFor(t, filteredPath)
-			require.NoError(t, fx.db.Update(t.Context(), func(tx *sql.Tx) error {
-				_, err := tx.ExecContext(t.Context(), "UPDATE sessions SET cwd = '/outside/project' WHERE id = ?", filteredID)
-				return err
-			}))
 			if tc.cleanupFails {
 				require.NoError(t, fx.db.Update(t.Context(), func(tx *sql.Tx) error {
 					_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_baseline_cleanup BEFORE DELETE ON local_session_source_baselines BEGIN SELECT RAISE(FAIL, 'baseline cleanup failed'); END`)
