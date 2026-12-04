@@ -1626,18 +1626,7 @@ func buildRecallEntryWhere(q RecallQuery, includeText bool) (string, []any) {
 }
 
 func buildRecallEntryTextWhere(terms []string) (string, []any) {
-	preds := make([]string, 0, len(terms))
-	var args []any
-	for _, term := range terms {
-		like := "%" + escapeLike(term) + "%"
-		preds = append(preds, `(
-			title LIKE ? ESCAPE '\'
-			OR body LIKE ? ESCAPE '\'
-			OR trigger LIKE ? ESCAPE '\'
-		)`)
-		args = append(args, like, like, like)
-	}
-	return strings.Join(preds, " OR "), args
+	return buildRecallTextWhere(terms, "coalesce(title, '') || ' ' || coalesce(body, '') || ' ' || coalesce(trigger, '')")
 }
 
 func buildRecallMetadataWhere(terms []string) (string, []any) {
@@ -1672,12 +1661,15 @@ func mergeRecallEntryCandidateSets(sets ...[]RecallEntry) []RecallEntry {
 }
 
 func buildRecallEvidenceTextWhere(terms []string) (string, []any) {
+	return buildRecallTextWhere(terms, "recall_evidence.snippet")
+}
+
+func buildRecallTextWhere(terms []string, text string) (string, []any) {
 	preds := make([]string, 0, len(terms))
 	var args []any
 	for _, term := range terms {
-		like := "%" + escapeLike(term) + "%"
-		preds = append(preds, "recall_evidence.snippet LIKE ? ESCAPE '\\'")
-		args = append(args, like)
+		preds = append(preds, "agentsview_recall_has_token("+text+", ?)")
+		args = append(args, term)
 	}
 	return strings.Join(preds, " OR "), args
 }
@@ -1686,9 +1678,8 @@ func buildRecallEvidenceMatchScoreExpr(terms []string) (string, []any) {
 	parts := make([]string, 0, len(terms))
 	var args []any
 	for _, term := range terms {
-		like := "%" + escapeLike(term) + "%"
-		parts = append(parts, "MAX(CASE WHEN recall_evidence.snippet LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END)")
-		args = append(args, like)
+		parts = append(parts, "MAX(agentsview_recall_has_token(recall_evidence.snippet, ?))")
+		args = append(args, term)
 	}
 	return strings.Join(parts, " + "), args
 }
