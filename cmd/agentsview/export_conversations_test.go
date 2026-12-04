@@ -42,15 +42,16 @@ func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
 			assert.Equal(t, "alpha-new", document.Sessions[0].ID)
 			assert.Equal(t, "alpha-old", document.Sessions[1].ID)
 			if name == "incomplete initialization" {
-				// A cold archive only lacks its projection; the message
-				// command cannot build it, and says which command can.
+				// The message command prepares a cold archive before looking up the message.
 				stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "message", "alpha-new", "message-a", "--revision", "1", "--database-id", "export-sessions-test-db")
-				require.ErrorIs(t, err, db.ErrConversationInitializationRequired)
-				assert.Contains(t, err.Error(), "export conversations changes --text-mode visible")
+				require.ErrorIs(t, err, sql.ErrNoRows)
 				assert.Empty(t, stdout)
-				after, err := os.ReadFile(path)
+				raw, err := sql.Open("sqlite3", path)
 				require.NoError(t, err)
-				assert.Equal(t, before, after, "read-only export must not run archive migrations")
+				var initialized string
+				require.NoError(t, raw.QueryRowContext(t.Context(), `SELECT value FROM archive_metadata WHERE key = 'conversation_export_initialized'`).Scan(&initialized))
+				assert.Equal(t, "1", initialized)
+				require.NoError(t, raw.Close())
 				return
 			}
 			for _, args := range [][]string{
@@ -110,6 +111,18 @@ func TestConversationExportOpenSchemaUpgradeAdvice(t *testing.T) {
 func TestConversationUpgradeHintPreservesOtherErrors(t *testing.T) {
 	cause := errors.New("conversation read failed")
 	assert.Same(t, cause, conversationUpgradeHint(newRootCommand(), cause))
+}
+
+func TestConversationInitializationAdviceMatchesTextMode(t *testing.T) {
+	for _, mode := range []string{"stored", "visible"} {
+		t.Run(mode, func(t *testing.T) {
+			command := newConversationMessageCommand()
+			require.NoError(t, command.Flags().Set("text-mode", mode))
+			err := writeConversationExportError(command, db.ErrConversationInitializationRequired)
+			require.ErrorIs(t, err, db.ErrConversationInitializationRequired)
+			assert.Contains(t, err.Error(), "changes --text-mode "+mode)
+		})
+	}
 }
 
 func TestExportConversationsFirstExportBuildsProjection(t *testing.T) {

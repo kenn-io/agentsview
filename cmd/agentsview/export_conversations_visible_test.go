@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
@@ -13,6 +14,30 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 )
+
+func TestExportConversationMessageInitializesPendingVisibleBackfill(t *testing.T) {
+	path := filepath.Join(testDataDir(t), "sessions.db")
+	database := dbtest.OpenTestDBAt(t, path)
+	insertExportSessionsTestSession(t, database, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "sample-agent"})
+	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "assistant", SourceUUID: "reply", Content: "Saved reply", DialogueText: new("Saved reply")}}))
+	page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{TextMode: "visible"})
+	require.NoError(t, err)
+	require.Len(t, page.Changes, 1)
+	require.NoError(t, database.Close())
+	raw, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = raw.ExecContext(t.Context(), `INSERT INTO archive_metadata(key, value) VALUES ('conversation_visible_backfill_pending', '1')`)
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+
+	change := page.Changes[0]
+	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "message", "chat", change.MessageID, "--database-id", page.DatabaseID, "--revision", change.Revision, "--text-mode", "visible")
+	require.NoError(t, err)
+	var body db.ConversationMessage
+	require.NoError(t, json.Unmarshal([]byte(stdout), &body))
+	require.NotNil(t, body.Text)
+	assert.Equal(t, "Saved reply", *body.Text)
+}
 
 func TestExportConversationsVisibleDialogue(t *testing.T) {
 	database := dbtest.OpenTestDBAt(t, filepath.Join(testDataDir(t), "sessions.db"))
