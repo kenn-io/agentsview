@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"runtime"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -309,11 +310,26 @@ func TestUsageCoverageTickNeedsDaemonAndStops(t *testing.T) {
 	seedLiveWriteSession(t, database, "session", "project", "2026-08-10T09:00:00Z", 0, 10)
 	filter := UsageFilter{Timezone: "UTC"}
 	cache := warmJournaledUsage(t, database, filter)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+	var held atomic.Bool
+	database.SetUsageCacheNotificationWork(func() (func(), bool) {
+		if !held.Swap(true) {
+			close(entered)
+			<-release
+		}
+		return func() {}, true
+	})
+	waitUsageNotification(t, entered)
 	database.usageBackfillMu.Lock()
 	database.usageBackfillEnabled = false
 	database.usageBackfillMu.Unlock()
 	completed := make(chan struct{}, 16)
 	cache.fill.observer.afterCoverage = func() { completed <- struct{}{} }
+	unblock()
+	waitUsageNotification(t, completed)
 	identity := usageTimezoneIdentityFor(filter.Location(), nil)
 	before, err := readUsageZoneCoverage(t.Context(), cache.db, identity.Key)
 	require.NoError(t, err)
