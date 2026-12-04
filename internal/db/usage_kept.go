@@ -59,6 +59,9 @@ func (db *DB) keptDailyUsage(ctx context.Context, filter UsageFilter) (DailyUsag
 	// memo into a flight, or bypass flights for progress streams.
 	rows, ok := db.usageKept.Get(slot, version)
 	if !ok {
+		if filter.Partial {
+			return db.getDailyUsageUncached(ctx, filter)
+		}
 		full := filter
 		full.SkipSessionCounts = false
 		full.PairwiseSides = filter.PairwiseSides || filter.Breakdowns

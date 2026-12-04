@@ -844,6 +844,7 @@
   "usage_token_type_output": "Output",
   "usage_selected_tokens": "Selected Tokens",
   "usage_top_sessions_by_selected_tokens": "Top Sessions by {tokenTypes}",
+  "usage_catching_up": "Catching up on recent sessions",
   "usage_refresh": "Refresh usage data",
   "usage_summary_total_cost": "Total Cost",
   "usage_summary_total_tokens": "Total Tokens",

@@ -847,6 +847,7 @@
   "usage_token_type_output": "Salida",
   "usage_selected_tokens": "Tokens seleccionados",
   "usage_top_sessions_by_selected_tokens": "Sesiones principales por {tokenTypes}",
+  "usage_catching_up": "Actualizando sesiones recientes",
   "usage_refresh": "Actualizar los datos de uso",
   "usage_summary_total_cost": "Costo total",
   "usage_summary_total_tokens": "Total de tokens",

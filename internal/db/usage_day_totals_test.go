@@ -3,6 +3,7 @@
 package db
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -281,4 +282,128 @@ func usageDayTotalsFilterCases() []struct {
 		{"all history", func(f *UsageFilter) { f.From = ""; f.To = "" }},
 		{"active since", func(f *UsageFilter) { f.ActiveSince = "2026-08-06T00:00:00Z" }},
 	}
+}
+
+func TestUsageDayTotalsPartialCatchesUp(t *testing.T) {
+	database := testDB(t)
+	seedJournaledUsage(t, database, "session")
+	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Breakdowns: true}
+	warmJournaledUsage(t, database, filter)
+	filter.Partial = true
+	warm, err := database.GetDailyUsage(t.Context(), filter)
+	require.NoError(t, err)
+	assert.False(t, warm.CatchingUp)
+	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Ordinal: 0, Role: "assistant", Model: "journal-model", Timestamp: "2026-08-10T23:30:00Z", TokenUsage: []byte(`{"input_tokens":900}`)}}))
+	partial, err := database.GetDailyUsage(t.Context(), filter)
+	require.NoError(t, err)
+	assert.True(t, partial.CatchingUp)
+	assert.Equal(t, warm.Totals, partial.Totals)
+	filter.Partial = false
+	exact, err := database.GetDailyUsage(t.Context(), filter)
+	require.NoError(t, err)
+	assert.False(t, exact.CatchingUp)
+	assert.Equal(t, 900, exact.Totals.InputTokens)
+	filter.Partial = true
+	current, err := database.GetDailyUsage(t.Context(), filter)
+	require.NoError(t, err)
+	assert.False(t, current.CatchingUp)
+	assert.Equal(t, exact.Totals, current.Totals)
+}
+
+func TestUsageDayTotalsPartialCursorGap(t *testing.T) {
+	database := testDB(t)
+	seedJournaledUsage(t, database, "session")
+	filter := UsageFilter{From: "2026-08-03", To: "2026-08-10", Timezone: "UTC", Partial: true}
+	warmJournaledUsage(t, database, filter)
+	require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{{OccurredAt: "2026-08-04T09:00:00Z", Model: "journal-model", InputTokens: 11, Charged: money.MustParseDollars("0.10"), DedupKey: "interactive"}}))
+	partial, err := database.GetDailyUsage(t.Context(), filter)
+	require.NoError(t, err)
+	assert.True(t, partial.CatchingUp)
+	filter.Partial = false
+	exact, err := database.GetDailyUsage(t.Context(), filter)
+	require.NoError(t, err)
+	assert.Equal(t, partial.Totals.InputTokens+11, exact.Totals.InputTokens)
+}
+
+func TestUsageDayTotalsPartialLostInstall(t *testing.T) {
+	database := testDB(t)
+	seedJournaledUsage(t, database, "session")
+	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Partial: true}
+	cache := warmJournaledUsage(t, database, filter)
+	_, err := cache.db.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE session_id = 'session'`)
+	require.NoError(t, err)
+	partial, err := database.GetDailyUsage(t.Context(), filter)
+	require.NoError(t, err)
+	assert.True(t, partial.CatchingUp)
+	assert.Zero(t, partial.Totals.InputTokens)
+	filter.Partial = false
+	exact, err := database.GetDailyUsage(t.Context(), filter)
+	require.NoError(t, err)
+	assert.Equal(t, 100, exact.Totals.InputTokens)
+}
+
+func TestUsageDayTotalsPartialFallsBack(t *testing.T) {
+	for _, name := range []string{"uncovered timezone", "changed pricing"} {
+		t.Run(name, func(t *testing.T) {
+			database := testDB(t)
+			seedJournaledUsage(t, database, "session")
+			filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Partial: true}
+			warmJournaledUsage(t, database, filter)
+			require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Ordinal: 0, Role: "assistant", Model: "journal-model", Timestamp: "2026-08-10T23:30:00Z", TokenUsage: []byte(`{"input_tokens":900}`)}}))
+			if name == "uncovered timezone" {
+				filter.Timezone = "America/New_York"
+			} else {
+				require.NoError(t, database.UpsertModelPricing([]ModelPricing{{ModelPattern: "journal-model", InputPerMTok: money.Money{Microdollars: 2_000_000}}}))
+			}
+			result, err := database.GetDailyUsage(t.Context(), filter)
+			require.NoError(t, err)
+			assert.False(t, result.CatchingUp)
+			assert.Equal(t, 900, result.Totals.InputTokens)
+		})
+	}
+}
+
+func TestUsageDayTotalsPartialFilters(t *testing.T) {
+	database := testDB(t)
+	seedJournaledUsage(t, database, "session")
+	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Project: "project", Model: "journal-model", Breakdowns: true, Partial: true}
+	warmJournaledUsage(t, database, filter)
+	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Ordinal: 0, Role: "assistant", Model: "journal-model", Timestamp: "2026-08-10T23:30:00Z", TokenUsage: []byte(`{"input_tokens":900}`)}}))
+	result, err := database.GetDailyUsage(t.Context(), filter)
+	require.NoError(t, err)
+	assert.True(t, result.CatchingUp)
+	assert.Equal(t, 100, result.Totals.InputTokens)
+	filter.Model = "other-model"
+	result, err = database.GetDailyUsage(t.Context(), filter)
+	require.NoError(t, err)
+	assert.True(t, result.CatchingUp)
+	assert.Zero(t, result.Totals.InputTokens)
+}
+
+func TestUsageDayTotalsPartialConcurrentInstall(t *testing.T) {
+	database := testDB(t)
+	seedJournaledUsage(t, database, "session")
+	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Partial: true}
+	warmJournaledUsage(t, database, filter)
+	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Ordinal: 0, Role: "assistant", Model: "journal-model", Timestamp: "2026-08-10T23:30:00Z", TokenUsage: []byte(`{"input_tokens":900}`)}}))
+	preparations := 0
+	database.usageCache.usageWindowObserver.beforePrepare = func(context.Context) { preparations++ }
+	installed := false
+	filter.Progress = func(phase string) {
+		if phase != "Reading cached daily totals" || installed {
+			return
+		}
+		installed = true
+		exactFilter := filter
+		exactFilter.Partial, exactFilter.Progress = false, nil
+		exact, err := database.GetDailyUsage(t.Context(), exactFilter)
+		require.NoError(t, err)
+		assert.Equal(t, 900, exact.Totals.InputTokens)
+	}
+	partial, err := database.GetDailyUsage(t.Context(), filter)
+	require.NoError(t, err)
+	assert.True(t, installed)
+	assert.True(t, partial.CatchingUp)
+	assert.Equal(t, 900, partial.Totals.InputTokens)
+	assert.Equal(t, 2, preparations)
 }

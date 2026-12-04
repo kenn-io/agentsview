@@ -221,6 +221,9 @@ the **Usage** button in the header or directly at `/usage`. It gives you a
 focused view of cost and token totals driven by the same data the CLI commands
 read.
 
+When recent sessions are still being processed, the page can show saved totals
+with a catching-up status. The totals update when processing finishes.
+
 ![Token usage dashboard](/docs/assets/generated/screenshots/usage-page.png)
 
 The page is organized into four panels: summary cards, a cost trend over time,

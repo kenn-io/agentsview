@@ -68,6 +68,7 @@ func usageWorkDeferred(ctx context.Context) bool {
 }
 
 type usagePreparedWindow struct {
+	partial         bool
 	claimDatabaseID string
 	claimZone       *usageZoneCoverage
 	snapshot        usageQuerySnapshot
@@ -117,7 +118,7 @@ func (memo *usageWindowMemo) drop(key string) {
 
 func usageWindowKey(filter UsageFilter, kind usageQueryKind, cursor bool) string {
 	where, args := filter.appendUsageSessionFilterClauses("1=1", nil)
-	return fmt.Sprintf("%d|%q|%q|%q|%t|%q|%#v", kind, filter.From, filter.To, filter.Timezone, cursor, where, args)
+	return fmt.Sprintf("%d|%q|%q|%q|%t|%t|%q|%#v", kind, filter.From, filter.To, filter.Timezone, cursor, filter.Partial, where, args)
 }
 
 func (db *DB) sharedUsageWindow(ctx context.Context, key string, filter UsageFilter, kind usageQueryKind, cursor bool) (usagePreparedWindow, error) {

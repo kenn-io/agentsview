@@ -25642,6 +25642,9 @@ type GetAPIV1UsageSummaryQuery struct {
 
 	// SessionCounts Include distinct session counts
 	SessionCounts *bool `json:"session_counts,omitempty"`
+
+	// Partial Allow installed totals while usage catches up
+	Partial *bool `json:"partial,omitempty"`
 }
 
 func (g GetAPIV1UsageSummaryQuery) Validate() error {
@@ -33075,6 +33078,7 @@ type UpdateSessionLabelsInputBody struct {
 type UsageSummaryResponse struct {
 	AgentTotals            []AgentTotal                     `json:"agentTotals" validate:"required"`
 	CacheStats             CacheStats                       `json:"cacheStats"`
+	CatchingUp             *bool                            `json:"catchingUp,omitempty"`
 	Comparison             *Comparison                      `json:"comparison,omitempty"`
 	Daily                  []DBDailyUsageEntry              `json:"daily" validate:"required"`
 	From                   string                           `json:"from" validate:"required"`

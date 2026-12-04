@@ -816,6 +816,7 @@
   "usage_token_type_output": "输出",
   "usage_selected_tokens": "已选 Token",
   "usage_top_sessions_by_selected_tokens": "按{tokenTypes}排名的会话",
+  "usage_catching_up": "正在更新最近的会话",
   "usage_refresh": "刷新用量数据",
   "usage_summary_total_cost": "总成本",
   "usage_summary_total_tokens": "总 Token",

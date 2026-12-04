@@ -212,7 +212,7 @@
     modelPickerItems(knownModels, usage.excludedModels, usage.modelAliases),
   );
   const unsupportedUsageMessage = $derived.by(() => {
-    const kind = usage.isTimeRangeSummaryProvisional
+    const kind = usage.isTimeRangeSummaryProvisional || usage.catchingUp || usage.summary?.catchingUp
       ? undefined
       : usage.summary?.unsupportedUsage?.kind;
     if (kind === "copilot-no-token-data") {
@@ -588,6 +588,8 @@
         queryDurationMs={usage.lastQueryDurationMs}
         querySteps={usage.lastQuerySteps}
         liveQuery={usage.liveQuery}
+        status={usage.catchingUp ? m.usage_catching_up() : undefined}
+        statusWidthSamples={[m.usage_catching_up()]}
         busy={usage.isQuerying}
         onRefresh={(reason) => reason === "manual" ? refreshUsage() : usage.markNewData()}
         label={m.usage_refresh()}

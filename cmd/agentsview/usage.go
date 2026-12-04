@@ -696,7 +696,14 @@ func fetchHTTPDailyUsage(
 		}
 		resp, payload, stream = response.HTTPResponse, response.Body, response.Stream200
 	} else {
-		bufferedQuery := apiclient.GetAPIV1UsageSummaryQuery(q)
+		bufferedQuery := apiclient.GetAPIV1UsageSummaryQuery{
+			NoDefaultRange: q.NoDefaultRange, Breakdowns: q.Breakdowns, SessionCounts: q.SessionCounts,
+			IncludeOneShot: q.IncludeOneShot, IncludeAutomated: q.IncludeAutomated,
+			Timezone: q.Timezone, Agent: q.Agent, Project: q.Project, Machine: q.Machine,
+			ExcludeProject: q.ExcludeProject, ExcludeAgent: q.ExcludeAgent, ExcludeModel: q.ExcludeModel,
+			Model: q.Model, Termination: q.Termination, From: q.From, To: q.To,
+			ActiveSince: q.ActiveSince, MinUserMessages: q.MinUserMessages,
+		}
 		response, requestErr := api.GetAPIV1UsageSummaryWithResponse(ctx, &apiclient.GetAPIV1UsageSummaryRequestOptions{Query: &bufferedQuery})
 		if response == nil {
 			return dailyUsageReport{}, requestErr

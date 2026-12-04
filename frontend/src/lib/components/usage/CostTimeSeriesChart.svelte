@@ -716,7 +716,7 @@
 
   {#if seriesData.points.length === 0}
     <!-- Without a current summary, the summary error or refresh status says why. -->
-    {#if usage.timeSeriesSummary !== null && !usage.errors.summary}
+    {#if usage.timeSeriesSummary !== null && !usage.errors.summary && !usage.catchingUp && !usage.timeSeriesSummary.catchingUp}
       <div class="empty">{m.shared_no_data_for_period()}</div>
     {/if}
   {:else}

@@ -122,6 +122,7 @@ class UsageStore {
   // A full-window refresh is in flight, so a brush must refetch the window instead of slicing old data.
   private fullWindowPending = false;
   isTimeRangeSummaryProvisional = $state(false);
+  catchingUp = $state(false);
   pairwiseComparison = $state<ServiceUsagePairwiseComparisonResponse | null>(null);
   pairwiseSelection = $state<UsagePairwiseSelection>(emptyPairwiseSelection());
   private zoomed = $state(false);
@@ -190,6 +191,7 @@ class UsageStore {
   private fetchAllVersion = 0;
   private currentPairwisePromise: Promise<FetchResult> = Promise.resolve("ok");
   private pairwiseScope = "";
+  private summaryScope = "";
   private pairwiseNeedsValidation = false;
   private abortControllers: Partial<Record<UsagePanel, AbortController>> = {};
 
@@ -885,10 +887,11 @@ class UsageStore {
     const recoverProjectScope = options.recoverProjectScope ?? true;
     const attributionParams = this.attributionParams();
     const v = ++this.versions.summary;
+    this.catchingUp = false;
     this.abortPanel("comparison");
     const signal = this.nextAbortSignal("summary");
-    const getSummary = (params: UsageParams) =>
-      UsageService.getApiV1UsageSummary({ ...params, group_models: true }, { signal });
+    const getSummary = (params: UsageParams, partial = false) =>
+      UsageService.getApiV1UsageSummary({ ...params, group_models: true, partial }, { signal });
     // Only show the skeleton when we don't already have data to
     // display. Refetches triggered by live events or filter changes
     // replace data in place instead of flashing to loading state.
@@ -921,18 +924,34 @@ class UsageStore {
       let contextData: UsageSummaryResponse | null = null;
       let attributionData: UsageSummaryResponse | null = null;
       let referenceData: UsageSummaryResponse | null = null;
-      if (!contextParams && !attributionParams) {
-        data = await getSummary(params);
-      } else {
-        [data, contextData, attributionData, referenceData] = await Promise.all([
-          getSummary(params),
-          contextParams ? getSummary(contextParams) : null,
-          attributionParams ? getSummary(attributionParams) : null,
-          referenceParams ? getSummary(referenceParams) : null,
-        ]);
+      const getBatch = (partial: boolean) => Promise.all([
+        getSummary(params, partial),
+        contextParams ? getSummary(contextParams, partial) : null,
+        attributionParams ? getSummary(attributionParams, partial) : null,
+        referenceParams ? getSummary(referenceParams, partial) : null,
+      ]);
+      [data, contextData, attributionData, referenceData] = await getBatch(true);
+      if ([data, contextData, attributionData, referenceData].some((result) => result?.catchingUp)) {
+        if (this.versions.summary !== v) return null;
+        this.catchingUp = true;
+        const scope = refreshScopeKey(params);
+        const comparison = scope === this.summaryScope ? this.summary?.comparison : undefined;
+        this.summary = comparison ? { ...data, comparison } : data;
+        this.summaryScope = scope;
+        this.attributionSummary = attributionData;
+        if (!attributionParams) this.referenceSummary = null;
+        else if (referenceData || !this.selectedTimeRange)
+          this.referenceSummary = referenceData ?? attributionData;
+        if (contextData !== null) this.timeSeriesContextSummary = contextData;
+        else if (this.selectedTimeRange === null) this.timeSeriesContextSummary = null;
+        this.loading.summary = false;
+        this.errors.summary = null;
+        [data, contextData, attributionData, referenceData] = await getBatch(false);
       }
       if (this.versions.summary === v) {
+        this.catchingUp = false;
         this.summary = data;
+        this.summaryScope = refreshScopeKey(params);
         if (contextData !== null || this.selectedTimeRange === null) this.fullWindowPending = false;
         this.attributionSummary = attributionData;
         if (!attributionParams) this.referenceSummary = null;
@@ -987,6 +1006,7 @@ class UsageStore {
       return null;
     } catch (e) {
       if (isAbortError(e)) {
+        if (this.versions.summary === v) this.catchingUp = false;
         status = "aborted";
         return null;
       }
@@ -1020,6 +1040,7 @@ class UsageStore {
         return loaded === null ? null : { ...loaded, projectScopeRecovered: true };
       }
       if (this.versions.summary === v) {
+        this.catchingUp = false;
         // Rejected machine filters invalidate every cached scope.
         if (e instanceof ApiError && e.code === "invalid_machine_filter") {
           this.summary = null;
@@ -1344,6 +1365,7 @@ class UsageStore {
 
   cancelInFlightReads(): void {
     this.fetchAllVersion++;
+    this.catchingUp = false;
     this.liveQuery.end();
     this.versions.summary++;
     this.versions.pairwise++;

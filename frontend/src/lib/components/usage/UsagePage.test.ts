@@ -134,6 +134,7 @@ afterEach(() => {
   usage.referenceSummary = null;
   usage.lastUpdatedAt = null;
   usage.hasNewData = false;
+  usage.catchingUp = false;
   usage.topSessions = null;
   usage.errors.summary = null;
   usage.errors.topSessions = null;
@@ -162,6 +163,17 @@ afterEach(() => {
 });
 
 describe("UsagePage refresh behavior", () => {
+  it("labels provisional totals and holds empty conclusions", async () => {
+    vi.spyOn(usage, "fetchAll").mockResolvedValue();
+    usage.summary = usageSummaryWithUnsupported("copilot-no-token-data");
+    usage.catchingUp = true;
+    component = mount(UsagePage, { target: document.body });
+    await flushEffects();
+    expect(document.body.textContent).toContain("Catching up on recent sessions");
+    expect(document.body.textContent).not.toContain("No data for this period");
+    expect(document.body.textContent).not.toContain("No token data");
+  });
+
   it.each(["sessions", "sync"] as const)("refreshes filter choices on %s events", async (scope) => {
     const refresh = vi.spyOn(sessions, "refreshFilterOptions").mockResolvedValue();
     const stats = vi.spyOn(sync, "loadStats").mockResolvedValue();

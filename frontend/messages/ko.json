@@ -816,6 +816,7 @@
   "usage_token_type_output": "출력",
   "usage_selected_tokens": "선택한 토큰",
   "usage_top_sessions_by_selected_tokens": "{tokenTypes} 기준 상위 세션",
+  "usage_catching_up": "최근 세션 업데이트 중",
   "usage_refresh": "사용량 데이터 새로고침",
   "usage_summary_total_cost": "총 비용",
   "usage_summary_total_tokens": "총 토큰",

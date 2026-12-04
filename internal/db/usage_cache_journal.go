@@ -182,6 +182,31 @@ func (db *DB) prepareJournaledUsageWindow(ctx context.Context, filter UsageFilte
 	if !zone.revision.Valid || zone.foreignPricing {
 		return usagePreparedWindow{claimZone: &zone, claimDatabaseID: databaseID}, false, fallback()
 	}
+	if filter.Partial && kind == usageQueryKindDayTotals && db.usageSource == nil {
+		installedCursor, err := readInstalledUsageCursor(ctx, cache.db, zone.id)
+		if err != nil {
+			return usagePreparedWindow{}, false, err
+		}
+		snapshot, err := db.captureUsageSnapshot(ctx, filter, func(ctx context.Context, tx *sql.Tx, snapshot *usageQuerySnapshot) error {
+			snapshot.Intervals = usageQueryIntervals(filter)
+			if cursor {
+				return loadUsageCursorHighWater(ctx, tx, snapshot)
+			}
+			return nil
+		})
+		if err != nil {
+			return usagePreparedWindow{}, false, err
+		}
+		if snapshot.DatabaseID != databaseID {
+			return usagePreparedWindow{}, false, errUsageCacheSourceChanged
+		}
+		if usageZoneTrusted(zone, &snapshot) && (snapshot.ChangeRevision > zone.revision.Int64 || len(lost) > 0 || snapshot.CursorHighWater > installedCursor) {
+			snapshot.resetEpoch = zone.resetEpoch
+			snapshot.CursorHighWater = installedCursor
+			snapshot.catchingUp = true
+			return usagePreparedWindow{snapshot: snapshot, journaled: true, partial: true, kind: kind, installSeq: zone.installSeq}, true, nil
+		}
+	}
 	if summarizer, ok := db.usageSource.(UsageChangeSummarizer); ok && usageWorkDeferred(ctx) {
 		// Check the batch size before capturing its source metadata. The
 		// capture separately checks the pricing and account revisions.
@@ -394,6 +419,16 @@ func usageRollupWindowSessions(ctx context.Context, q sessionExportQuerier, time
 }
 
 func verifyPreparedUsageRollup(ctx context.Context, conn *sql.Conn, key string, prepared usagePreparedWindow) (int64, error) {
+	if prepared.partial {
+		zone, err := readUsageZoneCoverage(ctx, conn, key)
+		if err != nil {
+			return 0, err
+		}
+		if !usageZoneTrusted(zone, &prepared.snapshot) {
+			return 0, errUsageCacheSourceChanged
+		}
+		return zone.id, nil
+	}
 	if prepared.snapshot.exactAccountRevision && prepared.snapshot.CursorHighWater > 0 {
 		if err := verifyUsageAccountRevision(ctx, conn, prepared.snapshot.CursorHighWater); err != nil {
 			return 0, err
@@ -403,6 +438,12 @@ func verifyPreparedUsageRollup(ctx context.Context, conn *sql.Conn, key string, 
 		return verifyJournaledUsageRollup(ctx, conn, prepared, key)
 	}
 	return verifyUsageRollupQuery(ctx, conn, key, prepared.snapshot, prepared.installs)
+}
+
+func readInstalledUsageCursor(ctx context.Context, q sessionExportQuerier, timezoneID int64) (int64, error) {
+	var revision int64
+	err := q.QueryRowContext(ctx, `SELECT COALESCE((SELECT fact_install_revision FROM usage_rollup_installs WHERE timezone_id = ? AND session_id = ?), 0)`, timezoneID, usageRollupCursorSessionID).Scan(&revision)
+	return revision, err
 }
 
 func verifyJournaledUsageRollup(ctx context.Context, conn *sql.Conn, prepared usagePreparedWindow, key string) (int64, error) {
