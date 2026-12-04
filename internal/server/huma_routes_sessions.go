@@ -351,22 +351,18 @@ func (s *Server) humaResolveSessionIDs(
 	ctx context.Context,
 	in *resolveSessionIDsInput,
 ) (*jsonOutput[resolveSessionIDsResponse], error) {
-	if in.LegacyOrder {
-		id, err := s.resolveLegacySessionID(ctx, in.Partial)
-		if err != nil {
-			return nil, serverError(err)
-		}
-		ids := []string{}
-		if id != "" {
-			ids = append(ids, id)
-		}
-		return &jsonOutput[resolveSessionIDsResponse]{Body: resolveSessionIDsResponse{IDs: ids, LegacyOrder: true}}, nil
-	}
 	var ids []string
 	var err error
-	if in.RawSuffix {
+	switch {
+	case in.LegacyOrder:
+		var id string
+		id, err = service.ResolveLegacySessionID(ctx, s.db, s.sessions, in.Partial)
+		if id != "" {
+			ids = []string{id}
+		}
+	case in.RawSuffix:
 		ids, err = s.sessions.FindSessionIDsByRawSuffix(ctx, in.Partial, in.Limit)
-	} else {
+	default:
 		ids, err = s.sessions.FindSessionIDsByPartial(ctx, in.Partial, in.Limit)
 	}
 	if err != nil {
@@ -379,12 +375,8 @@ func (s *Server) humaResolveSessionIDs(
 		return nil, serverError(err)
 	}
 	return &jsonOutput[resolveSessionIDsResponse]{
-		Body: resolveSessionIDsResponse{IDs: ids, RawSuffix: in.RawSuffix},
+		Body: resolveSessionIDsResponse{IDs: ids, RawSuffix: in.RawSuffix, LegacyOrder: in.LegacyOrder},
 	}, nil
-}
-
-func (s *Server) resolveLegacySessionID(ctx context.Context, raw string) (string, error) {
-	return service.ResolveLegacySessionID(ctx, s.db, s.sessions, raw)
 }
 
 func (s *Server) humaGetSession(

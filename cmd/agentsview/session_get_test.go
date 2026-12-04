@@ -92,7 +92,9 @@ func (s *stubGetService) FindSessionIDsByPartial(
 	return s.partialIDs, nil
 }
 
-func (s *stubGetService) FindSessionIDsByRawSuffix(context.Context, string, int) ([]string, error) {
+func (s *stubGetService) FindSessionIDsByRawSuffix(
+	context.Context, string, int,
+) ([]string, error) {
 	panic("FindSessionIDsByRawSuffix not expected")
 }
 

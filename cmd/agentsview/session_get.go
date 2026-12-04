@@ -127,11 +127,7 @@ func resolveServiceSessionID(
 	if isCanonicalServiceSessionID(id) {
 		return "", fmt.Errorf("%w: %s", errSessionNotFound, id)
 	}
-	for _, def := range parser.Registry {
-		if def.IDPrefix == "" {
-			continue
-		}
-		candidate := def.IDPrefix + id
+	for _, candidate := range parser.SessionIDCandidates(id)[1:] {
 		detail, err := svc.Get(ctx, candidate)
 		if err != nil {
 			return "", err

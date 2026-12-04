@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
@@ -96,9 +97,10 @@ type httpBackend struct {
 	recallQueries     bool
 	docbankEnabled    bool
 	// apiVersion is the probed server API version, or 0 when unknown.
-	apiVersion int
-	friction   bool
-	token      string
+	apiVersion              int
+	legacyLookupUnsupported atomic.Bool
+	friction                bool
+	token                   string
 }
 
 const recallNonRecordingAPIVersion = 4
@@ -313,6 +315,9 @@ func (b *httpBackend) FindSessionIDsByRawSuffix(
 
 // ResolveLegacySessionID selects the same ID as ordered exact Get calls.
 func (b *httpBackend) ResolveLegacySessionID(ctx context.Context, raw string) (string, error) {
+	if b.legacyLookupUnsupported.Load() {
+		return "", service.ErrRawLookupUnsupported
+	}
 	q := &apiclient.GetAPIV1SessionIdsResolveQuery{Partial: raw, LegacyOrder: new(true)}
 	api, err := b.apiClient(b.client)
 	if err != nil {
@@ -324,11 +329,13 @@ func (b *httpBackend) ResolveLegacySessionID(ctx context.Context, raw string) (s
 	}
 	if err := serviceResponseError(response.HTTPResponse, response.Body, err); err != nil {
 		if errors.Is(err, errHTTPNotFound) {
+			b.legacyLookupUnsupported.Store(true)
 			return "", service.ErrRawLookupUnsupported
 		}
 		return "", err
 	}
 	if response.JSON200.LegacyOrder == nil || !*response.JSON200.LegacyOrder {
+		b.legacyLookupUnsupported.Store(true)
 		return "", service.ErrRawLookupUnsupported
 	}
 	if len(response.JSON200.Ids) == 0 {

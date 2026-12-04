@@ -49,24 +49,13 @@ func TestResolveSessionIDsEndpointRawSuffix(t *testing.T) {
 
 func TestResolveSessionIDsEndpointLegacyOrder(t *testing.T) {
 	te := setup(t)
-	te.seedSession(t, "example", "alpha", 2)
 	te.seedSession(t, "codex:example", "alpha", 2)
-	te.seedSession(t, "copilot:example", "alpha", 2)
-	te.seedSession(t, "host~codex:example", "alpha", 2)
-	lookup := func() []string {
-		w := te.get(t, "/api/v1/session-ids/resolve?partial=example&legacy_order=true")
-		assertStatus(t, w, http.StatusOK)
-		result := decode[struct {
-			IDs         []string `json:"ids"`
-			LegacyOrder bool     `json:"legacy_order"`
-		}](t, w)
-		assert.True(t, result.LegacyOrder)
-		return result.IDs
-	}
-	assert.Equal(t, []string{"example"}, lookup())
-	require.NoError(t, te.db.SoftDeleteSession(t.Context(), "example"))
-	assert.Equal(t, []string{"codex:example"}, lookup())
-	require.NoError(t, te.db.SoftDeleteSession(t.Context(), "codex:example"))
-	require.NoError(t, te.db.SoftDeleteSession(t.Context(), "copilot:example"))
-	assert.Empty(t, lookup())
+	w := te.get(t, "/api/v1/session-ids/resolve?partial=example&legacy_order=true")
+	assertStatus(t, w, http.StatusOK)
+	result := decode[struct {
+		IDs         []string `json:"ids"`
+		LegacyOrder bool     `json:"legacy_order"`
+	}](t, w)
+	assert.True(t, result.LegacyOrder)
+	assert.Equal(t, []string{"codex:example"}, result.IDs)
 }

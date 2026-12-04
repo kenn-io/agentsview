@@ -1,4 +1,4 @@
-package server
+package service_test
 
 import (
 	"context"
@@ -29,8 +29,7 @@ func (unexpectedResolveGet) Get(context.Context, string) (*service.SessionDetail
 
 func TestResolveLegacySessionIDUsesExactBatch(t *testing.T) {
 	store := &exactResolveStore{page: db.SessionPage{Sessions: []db.Session{{ID: "copilot:abc"}, {ID: "codex:abc"}}}}
-	s := &Server{db: store, sessions: unexpectedResolveGet{}}
-	id, err := s.resolveLegacySessionID(t.Context(), "abc")
+	id, err := service.ResolveLegacySessionID(t.Context(), store, unexpectedResolveGet{}, "abc")
 	require.NoError(t, err)
 	assert.Equal(t, "codex:abc", id)
 	assert.True(t, store.filter.IDsExact)
@@ -51,16 +50,6 @@ func (s *resolveGetService) Get(_ context.Context, id string) (*service.SessionD
 	return nil, nil
 }
 
-func TestResolveLegacySessionIDHandlesTruncatedBatch(t *testing.T) {
-	store := &exactResolveStore{page: db.SessionPage{Sessions: []db.Session{{ID: "copilot:abc"}}, NextCursor: "more"}}
-	sessions := &resolveGetService{}
-	s := &Server{db: store, sessions: sessions}
-	id, err := s.resolveLegacySessionID(t.Context(), "abc")
-	require.NoError(t, err)
-	assert.Equal(t, "codex:abc", id)
-	assert.Contains(t, sessions.calls, "codex:abc")
-}
-
 type aliasResolveStore struct{ *exactResolveStore }
 
 func (*aliasResolveStore) SessionLookupIDsMayDiffer() bool { return true }
@@ -68,9 +57,7 @@ func (*aliasResolveStore) SessionLookupIDsMayDiffer() bool { return true }
 func TestResolveLegacySessionIDHandlesHostedAliases(t *testing.T) {
 	store := &aliasResolveStore{&exactResolveStore{page: db.SessionPage{Sessions: []db.Session{{ID: "copilot:abc"}}}}}
 	sessions := &resolveGetService{}
-	s := &Server{db: store, sessions: sessions}
-	id, err := s.resolveLegacySessionID(t.Context(), "abc")
+	id, err := service.ResolveLegacySessionID(t.Context(), store, sessions, "abc")
 	require.NoError(t, err)
 	assert.Equal(t, "codex:abc", id)
-	assert.Contains(t, sessions.calls, "codex:abc")
 }

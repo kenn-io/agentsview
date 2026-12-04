@@ -217,10 +217,6 @@ func (b *directBackend) FindSessionIDsByPartial(
 	return b.db.FindSessionIDsByPartial(ctx, partial, limit)
 }
 
-func (b *directBackend) ResolveLegacySessionID(ctx context.Context, raw string) (string, error) {
-	return ResolveLegacySessionID(ctx, b.db, b, raw)
-}
-
 func (b *directBackend) FindSessionIDsByRawSuffix(
 	ctx context.Context, raw string, limit int,
 ) ([]string, error) {

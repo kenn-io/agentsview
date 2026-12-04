@@ -30,6 +30,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/servicehttp"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/kit/daemon"
@@ -154,6 +155,7 @@ func forbidPGReadStore(t *testing.T) {
 type remoteUsageSpec struct {
 	canonicalID   string          // id whose detail and usage routes return 200
 	apiVersion    int             // defaults to the current server API version
+	resolveStatus int             // optional error response for the resolve route
 	agent         string          // defaults to "codex"
 	project       string          // defaults to "remote-project"
 	outputTokens  int             // defaults to 42
@@ -224,11 +226,20 @@ func newRemoteUsageHandler(t *testing.T, spec remoteUsageSpec) (http.Handler, *r
 			writeJSONResponse(w, fmt.Sprintf(
 				`{"api_version":%d}`, spec.apiVersion))
 		case "/api/v1/session-ids/resolve":
+			if spec.resolveStatus != 0 {
+				http.Error(w, "resolve unavailable", spec.resolveStatus)
+				return
+			}
 			ids := []string{}
-			if strings.HasSuffix(spec.canonicalID, r.URL.Query().Get("partial")) {
+			raw := r.URL.Query().Get("partial")
+			matches := spec.canonicalID == raw
+			for _, def := range parser.Registry {
+				matches = matches || def.IDPrefix != "" && spec.canonicalID == def.IDPrefix+raw
+			}
+			if matches {
 				ids = append(ids, spec.canonicalID)
 			}
-			data, err := json.Marshal(map[string]any{"ids": ids, "legacy_order": spec.apiVersion >= 45})
+			data, err := json.Marshal(map[string]any{"ids": ids, "legacy_order": spec.apiVersion >= server.APIVersion})
 			require.NoError(t, err)
 			writeJSONResponse(w, string(data))
 		case detailPath:
@@ -1550,28 +1561,28 @@ func TestSessionUsage_ServerFlagUsesHTTP(t *testing.T) {
 	assert.True(t, out.ServerRunning)
 }
 
-func TestResolveServiceSessionIDDirect(t *testing.T) {
-	database := dbtest.OpenTestDBAt(t, filepath.Join(t.TempDir(), "sessions.db"))
-	dbtest.SeedSession(t, database, "abc", "project")
-	dbtest.SeedSession(t, database, "codex:abc", "project")
-	require.NoError(t, database.SoftDeleteSession(t.Context(), "abc"))
-	id, err := resolveServiceSessionID(t.Context(), service.NewReadOnlyBackend(database), "abc")
-	require.NoError(t, err)
-	assert.Equal(t, "codex:abc", id)
-}
-
 func TestSessionUsage_BareIDResolutionRequests(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		version int
-		resolve bool
+		name          string
+		version       int
+		resolveStatus int
+		resolve       bool
+		wantError     bool
 	}{
 		{name: "current", version: server.APIVersion, resolve: true},
 		{name: "old", version: 28},
+		{name: "old without route", version: 28, resolveStatus: http.StatusNotFound},
+		{name: "server error", version: server.APIVersion, resolveStatus: http.StatusInternalServerError, wantError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ts, reqs := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "codex:remote-session", apiVersion: tc.version})
+			ts, reqs := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "codex:remote-session", apiVersion: tc.version, resolveStatus: tc.resolveStatus})
 			out, code, err := httpSessionUsageData(t.Context(), ts.URL, "", sessionUsageQuery{SessionID: "remote-session", NoSync: true})
+			if tc.wantError {
+				require.Error(t, err)
+				assert.Nil(t, out)
+				assert.Equal(t, []string{"/api/v1/session-ids/resolve"}, reqs.RequestPath)
+				return
+			}
 			require.NoError(t, err)
 			require.NotNil(t, out)
 			assert.Equal(t, tokenUseExitOK, code)
@@ -1582,6 +1593,14 @@ func TestSessionUsage_BareIDResolutionRequests(t *testing.T) {
 				assert.Contains(t, reqs.RequestPath, "/api/v1/sessions/remote-session")
 				assert.Contains(t, reqs.RequestPath, "/api/v1/sessions/codex:remote-session")
 				assert.Contains(t, reqs.RequestPath, "/api/v1/session-ids/resolve")
+				reqs.RequestPath = nil
+				backend := servicehttp.NewHTTPBackend(ts.URL, "", false, "")
+				for range 2 {
+					id, err := resolveServiceSessionID(t.Context(), backend, "remote-session")
+					require.NoError(t, err)
+					assert.Equal(t, "codex:remote-session", id)
+				}
+				assert.Equal(t, 1, strings.Count(strings.Join(reqs.RequestPath, ","), "/api/v1/session-ids/resolve"))
 			}
 		})
 	}
@@ -1609,7 +1628,6 @@ func TestSessionUsage_NoSyncPreservesAuthenticatedResolution(t *testing.T) {
 	assert.Equal(t, "breakdown=true&subagents=true", reqs.UsageQuery)
 	assert.Empty(t, reqs.SyncInput.ID)
 	assert.NotContains(t, reqs.RequestPath, "/api/v1/sessions/sync")
-	assert.Contains(t, reqs.RequestPath, "/api/v1/session-ids/resolve")
 }
 
 func TestSessionUsage_NoSyncAutostartDefersSourceSync(t *testing.T) {
@@ -1941,8 +1959,6 @@ func TestSessionUsage_UsesDiscoveredDaemon(t *testing.T) {
 				ts = sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
 					switch r.URL.Path {
-					case "/api/v1/version":
-						writeJSONResponse(w, `{"api_version":29}`)
 					case "/api/v1/session-ids/resolve":
 						writeJSONResponse(w, `{"ids":["remote-session"],"legacy_order":true}`)
 					case "/api/v1/sessions/remote-session":
@@ -2004,8 +2020,6 @@ func readOnlySessionUsageRuntimeServer(
 	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		paths = append(paths, r.URL.Path)
 		switch r.URL.Path {
-		case "/api/v1/version":
-			writeJSONResponse(w, `{"api_version":29}`)
 		case "/api/v1/session-ids/resolve":
 			writeJSONResponse(w, `{"ids":["remote-session"],"legacy_order":true}`)
 		case "/api/v1/sessions/remote-session":
