@@ -1856,7 +1856,7 @@ func (e *Engine) applyChangedPathSyncLocked(
 		Detail:        "Syncing changed session paths",
 		SessionsTotal: len(prepared.files),
 	})
-	processingCtx := withHandoffPass(context.WithValue(ctx, deferGlobalLinkContextKey{}, true))
+	processingCtx := context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
 	processingCtx = e.withPassGate(processingCtx, syncWriteDefault)
 	results := e.startWorkers(processingCtx, prepared.files)
 	affectedSessionIDs := make(changedSessionLinks)
@@ -4731,7 +4731,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		return SyncStats{Aborted: true}, metrics, 0, eligibility, nil, err
 	}
 	ctx = e.parsePolicyContext(ctx)
-	ctx = context.WithValue(ctx, handoffPassKey{}, &handoffPassState{})
+	ctx = withHandoffPass(ctx)
 	ctx = context.WithValue(ctx, discoveryHandoffKey{}, !force && !e.forceParse && !e.forceFullParse)
 	if force {
 		preparation, _ := ctx.Value(recoveryCachePreparationKey{}).(*recoveryCachePreparation)
@@ -6604,7 +6604,7 @@ func (e *Engine) syncAllLocked(
 		}
 	}()
 	ctx = e.parsePolicyContext(ctx)
-	ctx = context.WithValue(ctx, handoffPassKey{}, &handoffPassState{})
+	ctx = withHandoffPass(ctx)
 	ctx = context.WithValue(ctx, discoveryHandoffKey{}, writeMode == syncWriteDefault && !e.forceParse && !e.forceFullParse && !forceDiscoveredFiles && firstImportFromContext(ctx) == nil)
 	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)

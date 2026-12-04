@@ -1,12 +1,9 @@
 package sync
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -223,134 +220,4 @@ func TestAiderReconciliationHandoffKeepsLiveMessages(t *testing.T) {
 	require.Len(t, messages, 6)
 	assert.Equal(t, "new prompt", messages[4].Content)
 	assert.Equal(t, "new answer", messages[5].Content)
-}
-
-func TestAiderHandoffDuringChangedPaths(t *testing.T) {
-	t.Run("paths", aiderHandoffDuringChangedPaths)
-	t.Run("plan", aiderHandoffDuringChangedPathPlan)
-}
-
-func aiderHandoffDuringChangedPaths(t *testing.T) {
-	root, claudeRoot := t.TempDir(), t.TempDir()
-	path := filepath.Join(root, parser.AiderHistoryFileName())
-	initial := "# aider chat started at 2026-06-09 14:01:00\n#### prompt\nanswer\n"
-	require.NoError(t, os.WriteFile(path, []byte(initial), 0o644))
-	id, ok := parser.AiderRawIDAt(path, 0)
-	require.True(t, ok)
-	started, release := make(chan struct{}, 2), make(chan struct{})
-	unblock := sync.OnceFunc(func() { close(release) })
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-	require.True(t, ok)
-	aiderFactory, ok := parser.ProviderFactoryByType(parser.AgentAider)
-	require.True(t, ok)
-	parked := hookedProviderFactory{ProviderFactory: factory, parse: func(ctx context.Context, req parser.ParseRequest) {
-		started <- struct{}{}
-		select {
-		case <-release:
-		case <-ctx.Done():
-		}
-	}}
-	database := dbtest.OpenTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {root}, parser.AgentClaude: {claudeRoot}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{parked, aiderFactory}})
-	engine.workerCountOverride = 2
-	t.Cleanup(engine.Close)
-	t.Cleanup(unblock)
-	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-	writeGroupedClaudeFixture(t, claudeRoot, "waiting")
-	writeGroupedClaudeFixture(t, claudeRoot, "waiting-two")
-	claudePath := filepath.Join(claudeRoot, "project", "waiting.jsonl")
-	claudePathTwo := filepath.Join(claudeRoot, "project", "waiting-two.jsonl")
-	paths := []string{claudePath, claudePathTwo, path}
-	done := make(chan error, 1)
-	go func() { done <- engine.SyncPathsContext(t.Context(), paths) }()
-	requireReceiveWithin(t, started, 10*time.Second)
-	requireReceiveWithin(t, started, 10*time.Second)
-	require.NoError(t, os.WriteFile(path, []byte(initial+"#### appended\nnew answer\n"), 0o644))
-	live := make(chan error, 1)
-	go func() { live <- engine.SyncSingleSessionContext(t.Context(), "aider:"+id) }()
-	require.Eventually(t, func() bool { return engine.syncMu.liveWaiting() }, 10*time.Second, time.Millisecond)
-	unblock()
-	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
-	var retry *incompleteReconciliationError
-	require.ErrorAs(t, requireReceiveWithin(t, done, 10*time.Second), &retry)
-	assert.Equal(t, []string{path}, retry.ReconciliationRetryPaths())
-}
-
-type aiderHandoffFactory struct{ hookedProviderFactory }
-
-func (f aiderHandoffFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return aiderHandoffProvider{hookedProvider{Provider: f.ProviderFactory.NewProvider(cfg), hookedProviderFactory: f.hookedProviderFactory}}
-}
-
-type aiderHandoffProvider struct{ hookedProvider }
-
-func (p aiderHandoffProvider) StoredSourceHintScopes(req parser.ChangedPathRequest) []parser.StoredSourceHintScope {
-	return p.Provider.(parser.StoredSourceHintScopeProvider).StoredSourceHintScopes(req)
-}
-
-func aiderHandoffDuringChangedPathPlan(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, parser.AiderHistoryFileName())
-	first := "# aider chat started at 2026-06-09 14:01:00\n#### first\nanswer\n"
-	second := "# aider chat started at 2026-06-09 15:01:00\n#### second\nanswer\n"
-	third := "# aider chat started at 2026-06-09 16:01:00\n#### third\nanswer\n"
-	require.NoError(t, os.WriteFile(path, []byte(first+second+third), 0o644))
-	id, ok := parser.AiderRawIDAt(path, 2)
-	require.True(t, ok)
-	factory, ok := parser.ProviderFactoryByType(parser.AgentAider)
-	require.True(t, ok)
-	started, release := make(chan struct{}, 2), make(chan struct{})
-	unblock := sync.OnceFunc(func() { close(release) })
-	var armed atomic.Bool
-	var calls atomic.Int32
-	parked := aiderHandoffFactory{hookedProviderFactory{ProviderFactory: factory, parse: func(ctx context.Context, req parser.ParseRequest) {
-		if armed.Load() && calls.Add(1) <= 2 {
-			started <- struct{}{}
-			select {
-			case <-release:
-			case <-ctx.Done():
-			}
-		}
-	}}}
-	database := dbtest.OpenTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{parked}})
-	engine.workerCountOverride = 2
-	t.Cleanup(engine.Close)
-	t.Cleanup(unblock)
-	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
-	provider := factory.NewProvider(parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
-	var files []parser.DiscoveredFile
-	for i := range 3 {
-		virtual := parser.AiderVirtualPath(path, i)
-		sources, err := provider.SourcesForChangedPath(t.Context(), parser.ChangedPathRequest{Path: virtual, EventKind: "write"})
-		require.NoError(t, err)
-		require.Len(t, sources, 1)
-		files = append(files, parser.DiscoveredFile{Agent: parser.AgentAider, Path: virtual, ProviderSource: &sources[0], ProviderProcess: true, ForceFullParse: true})
-	}
-	armed.Store(true)
-	type outcome struct {
-		result ChangedPathSyncResult
-		err    error
-	}
-	done := make(chan outcome, 1)
-	go func() {
-		result, err := engine.SyncChangedPathPlanWithOptionsContext(t.Context(), ChangedPathPlan{Files: files}, ChangedPathSyncOptions{}, nil)
-		done <- outcome{result, err}
-	}()
-	requireReceiveWithin(t, started, 10*time.Second)
-	requireReceiveWithin(t, started, 10*time.Second)
-	require.NoError(t, os.WriteFile(path, []byte(first+second+third+"#### appended\nnew answer\n"), 0o644))
-	live := make(chan error, 1)
-	go func() { live <- engine.SyncSingleSessionContext(t.Context(), "aider:"+id) }()
-	require.Eventually(t, func() bool { return engine.syncMu.liveWaiting() }, 10*time.Second, time.Millisecond)
-	unblock()
-	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
-	result := requireReceiveWithin(t, done, 10*time.Second)
-	require.Error(t, result.err)
-	assert.Equal(t, 1, result.result.Stats.Deferred)
-	assert.Equal(t, []string{path}, result.result.Stats.deferredRetryPaths)
-	messages, err := database.GetAllMessages(t.Context(), "aider:"+id)
-	require.NoError(t, err)
-	require.Len(t, messages, 4)
-	assert.Equal(t, "appended", messages[2].Content)
 }
