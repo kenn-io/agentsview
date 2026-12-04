@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 
@@ -352,9 +351,6 @@ func (b *httpBackend) ResolveLegacySessionID(ctx context.Context, raw string) (s
 	}
 	if len(response.JSON200.Ids) == 0 {
 		return "", nil
-	}
-	if !slices.Contains(ids, response.JSON200.Ids[0]) {
-		return "", errors.New("server returned an unexpected session ID")
 	}
 	return response.JSON200.Ids[0], nil
 }

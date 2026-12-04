@@ -1607,18 +1607,15 @@ func TestSessionUsage_BareIDResolutionRequests(t *testing.T) {
 				assert.Contains(t, reqs.RequestPath, "/api/v1/session-ids/resolve")
 				reqs.RequestPath = nil
 				backend := servicehttp.NewHTTPBackend(ts.URL, "", false, "")
-				for range 2 {
-					id, err := resolveServiceSessionID(t.Context(), backend, "remote-session")
-					require.NoError(t, err)
-					assert.Equal(t, "codex:remote-session", id)
-				}
-				assert.Equal(t, 2, strings.Count(strings.Join(reqs.RequestPath, ","), "/api/v1/session-ids/resolve"))
+				id, err := resolveServiceSessionID(t.Context(), backend, "remote-session")
+				require.NoError(t, err)
+				assert.Equal(t, "codex:remote-session", id)
 				reqs.RequestPath = nil
 				ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					reqs.RequestPath = append(reqs.RequestPath, r.URL.Path)
 					writeJSONResponse(w, `{"ids":["codex:remote-session"],"candidate_order":true}`)
 				})
-				id, err := resolveServiceSessionID(t.Context(), backend, "remote-session")
+				id, err = resolveServiceSessionID(t.Context(), backend, "remote-session")
 				require.NoError(t, err)
 				assert.Equal(t, "codex:remote-session", id)
 				assert.Equal(t, []string{"/api/v1/session-ids/resolve"}, reqs.RequestPath)

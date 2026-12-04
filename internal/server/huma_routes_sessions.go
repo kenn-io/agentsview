@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 
@@ -359,9 +358,6 @@ func (s *Server) humaResolveSessionIDs(
 	case in.Candidates != "":
 		var candidates []string
 		if json.Unmarshal([]byte(in.Candidates), &candidates) != nil || len(candidates) == 0 || len(candidates) > db.MaxSessionLimit {
-			return nil, apiError(http.StatusBadRequest, "candidates must be a non-empty JSON array of session IDs")
-		}
-		if slices.Contains(candidates, "") {
 			return nil, apiError(http.StatusBadRequest, "candidates must be a non-empty JSON array of session IDs")
 		}
 		var id string
