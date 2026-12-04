@@ -19,33 +19,84 @@ func TestTranscriptContains(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "transcript.jsonl")
 	const needle = "it's here"
-	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("a", 32*1024+len(needle)-1)+needle+strings.Repeat("b", 65536)), 0600))
+	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("a", 32*1024+len(needle)-1)+needle+strings.Repeat("b", 65536)), 0o600))
 	directory := filepath.Join(root, "directory.jsonl")
-	require.NoError(t, os.Mkdir(directory, 0700))
+	require.NoError(t, os.Mkdir(directory, 0o700))
 	metadata := filepath.Join(root, "metadata.json")
-	require.NoError(t, os.WriteFile(metadata, []byte(`{"title":"session"}`), 0600))
+	require.NoError(t, os.WriteFile(metadata, []byte(`{"title":"session"}`), 0o600))
+	geminiDir := filepath.Join(root, "tmp", "project", "chats")
+	require.NoError(t, os.MkdirAll(geminiDir, 0o700))
+	geminiTranscript := filepath.Join(geminiDir, "session-2026-06-19T12-00-gemini.json")
+	jsonFiles := []struct {
+		agent parser.AgentType
+		path  string
+	}{
+		{parser.AgentGemini, geminiTranscript},
+		{parser.AgentAmp, filepath.Join(root, "T-thread.json")},
+		{parser.AgentDeepSeekTUI, filepath.Join(root, "session_123.json")},
+		{parser.AgentQwenPaw, filepath.Join(root, "workspace", "sessions", "session.json")},
+		{parser.AgentQwenPaw, filepath.Join(root, "workspace", "sessions", "subdir", "another.json")},
+		{parser.AgentHermes, filepath.Join(root, "session_20260403_153620_5a3e2ff1.json")},
+		{parser.AgentPositron, filepath.Join(root, "workspaceStorage", "project", "chatSessions", "12345678-1234-1234-1234-123456789abc.json")},
+		{parser.AgentVSCodeCopilot, filepath.Join(root, "workspaceStorage", "project", "chatSessions", "12345678-1234-1234-1234-123456789def.json")},
+		{parser.AgentCortex, filepath.Join(root, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.json")},
+	}
+	for _, tc := range jsonFiles {
+		require.NoError(t, os.MkdirAll(filepath.Dir(tc.path), 0o700))
+		require.NoError(t, os.WriteFile(tc.path, []byte(`{"message":"ordinary"}`), 0o600))
+	}
+	withAlternative := filepath.Join(root, "workspaceStorage", "project", "chatSessions", "12345678-1234-1234-1234-123456789fed.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(withAlternative), 0o700))
+	require.NoError(t, os.WriteFile(withAlternative, []byte(`{"message":"ordinary"}`), 0o600))
+	require.NoError(t, os.WriteFile(strings.TrimSuffix(withAlternative, ".json")+".jsonl", []byte("{}\n"), 0o600))
+	cortexWithAlternative := filepath.Join(root, "ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee.json")
+	require.NoError(t, os.WriteFile(cortexWithAlternative, []byte(`{"message":"ordinary"}`), 0o600))
+	require.NoError(t, os.WriteFile(strings.TrimSuffix(cortexWithAlternative, ".json")+".history.jsonl", []byte("{}\n"), 0o600))
+	hermesWithAlternative := filepath.Join(root, "session_20260403_153620_5a3e2ff2.json")
+	require.NoError(t, os.WriteFile(hermesWithAlternative, []byte(`{"message":"ordinary"}`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "20260403_153620_5a3e2ff2.jsonl"), []byte("{}\n"), 0o600))
 	d := testDB(t)
 	for _, tc := range []struct {
+		agent      parser.AgentType
 		path, text string
 		want       bool
 	}{
-		{path, "it's here", true},
-		{path, "absent", false},
-		{filepath.Join(root, "missing.json"), "absent", true},
-		{directory, "absent", true},
-		{metadata, "absent", true},
-		{path + ".zst", "absent", true},
-		{filepath.Join(root, "state.vscdb#session"), "absent", true},
+		{parser.AgentCodex, path, "it's here", true},
+		{parser.AgentCodex, path, "absent", false},
+		{parser.AgentGemini, filepath.Join(root, "missing.json"), "absent", true},
+		{parser.AgentCodex, directory, "absent", true},
+		{parser.AgentGemini, metadata, "absent", true},
+		{parser.AgentCodex, metadata, "absent", true},
+		{parser.AgentGemini, filepath.Join(geminiDir, "projects.json"), "absent", true},
+		{parser.AgentDeepSeekTUI, filepath.Join(root, "latest.json"), "absent", true},
+		{parser.AgentHermes, hermesWithAlternative, "absent", true},
+		{parser.AgentVSCodeCopilot, withAlternative, "absent", true},
+		{parser.AgentCortex, cortexWithAlternative, "absent", true},
+		{parser.AgentCodex, path + ".zst", "absent", true},
+		{parser.AgentCursor, filepath.Join(root, "state.vscdb#session"), "absent", true},
 	} {
-		t.Run(tc.path+tc.text, func(t *testing.T) {
+		t.Run(string(tc.agent)+"/"+filepath.Base(tc.path)+"/"+tc.text, func(t *testing.T) {
 			var got bool
-			query := "SELECT " + strings.ReplaceAll(transcriptContains(tc.text), "file_path", "?")
-			require.NoError(t, d.Reader().QueryRow(t.Context(), query, tc.path).Scan(&got))
+			query := "SELECT " + transcriptContains(tc.text) + " FROM (SELECT ? AS agent, ? AS file_path)"
+			require.NoError(t, d.Reader().QueryRow(t.Context(), query, string(tc.agent), tc.path).Scan(&got))
 			assert.Equal(t, tc.want, got)
 		})
 	}
+	for _, tc := range jsonFiles {
+		t.Run(string(tc.agent)+"/"+filepath.Base(tc.path), func(t *testing.T) {
+			for _, check := range []struct {
+				text string
+				want bool
+			}{{"absent", false}, {"ordinary", true}} {
+				var got bool
+				query := "SELECT " + transcriptContains(check.text) + " FROM (SELECT ? AS agent, ? AS file_path)"
+				require.NoError(t, d.Reader().QueryRow(t.Context(), query, string(tc.agent), tc.path).Scan(&got))
+				assert.Equal(t, check.want, got)
+			}
+		})
+	}
 	var got bool
-	require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT "+strings.ReplaceAll(transcriptContains("absent"), "file_path", "NULL")).Scan(&got))
+	require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT "+transcriptContains("absent")+" FROM (SELECT 'codex' AS agent, NULL AS file_path)").Scan(&got))
 	assert.True(t, got)
 }
 
@@ -61,7 +112,7 @@ func TestTranscriptScopeAcrossProviderWideUpgrade(t *testing.T) {
 		{"poolside-unmatched", "poolside", "ordinary"},
 	} {
 		path := filepath.Join(root, tc.id+".txt")
-		require.NoError(t, os.WriteFile(path, []byte(tc.content), 0600))
+		require.NoError(t, os.WriteFile(path, []byte(tc.content), 0o600))
 		insertSession(t, d, tc.id, "example", func(s *Session) { s.Agent = tc.agent; s.FilePath = &path })
 		require.NoError(t, d.SetSessionDataVersion(ctx, tc.id, 130))
 	}

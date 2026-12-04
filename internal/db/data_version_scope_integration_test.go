@@ -3000,6 +3000,7 @@ func TestTranscriptScopedUpgradePlainFormats(t *testing.T) {
 		{"cursor", parser.AgentCursor, "marker"},
 		{"poolside", parser.AgentPoolside, "marker"},
 		{"cursor-nul", parser.AgentCursor, "marker\x00tail"},
+		{"gemini-json", parser.AgentGemini, "marker"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -3017,11 +3018,20 @@ func TestTranscriptScopedUpgradePlainFormats(t *testing.T) {
 					message = "marker without the remaining bytes"
 				}
 				var path, body string
-				if agent == parser.AgentCursor {
+				switch agent {
+				case parser.AgentCursor:
 					id := fmt.Sprintf("%08d-1111-4111-8111-111111111111", i+1)
 					path = filepath.Join(root, "project", "agent-transcripts", id+".txt")
 					body = "user:\n" + message + "\nassistant:\nreply\n"
-				} else {
+				case parser.AgentGemini:
+					id := fmt.Sprintf("gemini-session-%d", i+1)
+					createdAt := fmt.Sprintf("2026-07-08T07:20:%02dZ", 51+i)
+					path = filepath.Join(root, "tmp", "project", "chats", fmt.Sprintf("session-2026-07-08T07-20-%s.json", id))
+					body = testjsonl.GeminiSessionJSON(id, "project", createdAt, createdAt, []map[string]any{
+						testjsonl.GeminiUserMsg("user-1", createdAt, message),
+						testjsonl.GeminiAssistantMsg("assistant-1", createdAt, "reply", nil),
+					})
+				default:
 					path = filepath.Join(root, "trajectories", fmt.Sprintf("trajectory-standalone_%d.ndjson", i))
 					body = fmt.Sprintf("{\"id\":\"event-1\",\"timestamp\":\"2026-07-08T07:20:51Z\",\"type\":\"session.input\",\"session_input\":{\"prompt\":%q,\"mode\":\"build\"}}\n", message)
 				}

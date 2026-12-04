@@ -108,17 +108,22 @@ var dataVersionScopes = map[int][]parser.AgentType{
 var dataVersionSessionScopes = map[int]string{}
 
 func transcriptContains(text string) string {
-	return "agentsview_transcript_may_contain(COALESCE(file_path, ''), CAST(x'" + hex.EncodeToString([]byte(text)) + "' AS TEXT))"
+	return "agentsview_transcript_may_contain(COALESCE(agent, ''), COALESCE(file_path, ''), CAST(x'" + hex.EncodeToString([]byte(text)) + "' AS TEXT))"
 }
 
 // transcriptMayContain returns false only after reading a plain file to EOF.
-func transcriptMayContain(path, text string) bool {
-	return transcriptMayContainOpen(path, text, func(path string) (io.ReadCloser, error) { return os.Open(path) })
+func transcriptMayContain(agent, path, text string) bool {
+	return transcriptMayContainOpen(parser.AgentType(agent), path, text,
+		func(path string) (io.ReadCloser, error) { return os.Open(path) })
 }
 
-func transcriptMayContainOpen(path, text string, open func(string) (io.ReadCloser, error)) bool {
+func transcriptMayContainOpen(
+	agent parser.AgentType,
+	path, text string,
+	open func(string) (io.ReadCloser, error),
+) bool {
 	ext := filepath.Ext(path)
-	if ext != ".jsonl" && ext != ".txt" && ext != ".ndjson" {
+	if !plainTranscriptPath(agent, path, ext) {
 		return true
 	}
 	info, err := os.Stat(path)
@@ -149,6 +154,65 @@ func transcriptMayContainOpen(path, text string, open func(string) (io.ReadClose
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
 var dataVersionUsageOnlyScopes = map[int]bool{codexUsageClassificationDataVersion: true}
+
+func plainTranscriptPath(agent parser.AgentType, path, ext string) bool {
+	switch ext {
+	case ".jsonl", ".txt", ".ndjson":
+		return true
+	case ".json":
+		base := filepath.Base(path)
+		switch agent {
+		case parser.AgentGemini:
+			chatsDir := filepath.Dir(path)
+			projectDir := filepath.Dir(chatsDir)
+			return filepath.Base(chatsDir) == "chats" &&
+				filepath.Base(filepath.Dir(projectDir)) == "tmp" &&
+				strings.HasPrefix(base, "session-")
+		case parser.AgentAmp:
+			return parser.IsAmpThreadFileName(base)
+		case parser.AgentDeepSeekTUI:
+			return base != "latest.json" && base != "offline_queue.json" &&
+				parser.IsValidSessionID(strings.TrimSuffix(base, ".json"))
+		case parser.AgentQwenPaw:
+			return qwenPawTranscriptPath(path)
+		case parser.AgentHermes:
+			if !strings.HasPrefix(base, "session_") {
+				return false
+			}
+			id := strings.TrimPrefix(strings.TrimSuffix(base, ".json"), "session_")
+			return missingAlternativeTranscript(filepath.Join(filepath.Dir(path), id+".jsonl"))
+		case parser.AgentPositron, parser.AgentVSCodeCopilot:
+			return parser.IsValidSessionID(strings.TrimSuffix(base, ".json")) &&
+				missingAlternativeTranscript(strings.TrimSuffix(path, ".json")+".jsonl")
+		case parser.AgentCortex:
+			return parser.IsCortexSessionFile(base) &&
+				missingAlternativeTranscript(strings.TrimSuffix(path, ".json")+".history.jsonl")
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+func qwenPawTranscriptPath(path string) bool {
+	base, ok := strings.CutSuffix(filepath.Base(path), ".json")
+	if !ok || !parser.IsValidQwenPawIDPart(base) {
+		return false
+	}
+	sessionsDir := filepath.Dir(path)
+	if filepath.Base(sessionsDir) == "sessions" {
+		return parser.IsValidQwenPawIDPart(filepath.Base(filepath.Dir(sessionsDir)))
+	}
+	sessions := filepath.Dir(sessionsDir)
+	return filepath.Base(sessions) == "sessions" &&
+		parser.IsValidQwenPawIDPart(filepath.Base(filepath.Dir(sessions))) &&
+		parser.IsValidQwenPawIDPart(filepath.Base(sessionsDir))
+}
+
+func missingAlternativeTranscript(path string) bool {
+	_, err := os.Stat(path)
+	return os.IsNotExist(err)
+}
 
 // firstScopedDataVersion is the oldest version that may be declared. Released
 // binaries treated every earlier version as a full rebuild, and their retry

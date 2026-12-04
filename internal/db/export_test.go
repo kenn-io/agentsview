@@ -27,8 +27,8 @@ func InstallTranscriptReadHookForTest(path string, afterRead func()) func() {
 		if err := previous(conn); err != nil {
 			return err
 		}
-		return conn.RegisterFunc("agentsview_transcript_may_contain", func(source, text string) bool {
-			return transcriptMayContainOpen(source, text, func(name string) (io.ReadCloser, error) {
+		return conn.RegisterFunc("agentsview_transcript_may_contain", func(agent, source, text string) bool {
+			return transcriptMayContainOpen(parser.AgentType(agent), source, text, func(name string) (io.ReadCloser, error) {
 				f, err := os.Open(name)
 				if err != nil || name != path {
 					return f, err
