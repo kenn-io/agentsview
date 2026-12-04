@@ -372,7 +372,7 @@ func (e *Engine) resyncBuildLocked(
 	stats = e.syncAllLocked(
 		ctx, reportResyncProgress, time.Time{}, nil, syncWriteBulk, true, false,
 	)
-	if len(stats.vanishedSources) > 0 && stats.Failed == 0 && stats.providerFailures == 0 && !stats.Aborted {
+	if len(stats.vanishedSources) > 0 && !stats.Aborted {
 		// Rediscover once so a surviving duplicate can be imported into the replacement.
 		first := stats
 		stats = e.syncAllLocked(ctx, reportResyncProgress, time.Time{}, nil, syncWriteBulk, true, false)
