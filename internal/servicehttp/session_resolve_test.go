@@ -2,8 +2,10 @@ package servicehttp
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/requestsign"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -31,7 +35,14 @@ func TestResolveLegacySessionIDFallsBackForLongSignedID(t *testing.T) {
 	backend := NewHTTPBackend(server.URL, "test", false, "").(*httpBackend)
 	backend.client = server.Client()
 	require.True(t, backend.signed)
-	_, err := backend.ResolveLegacySessionID(t.Context(), strings.Repeat("a", 240))
+	raw := strings.Repeat("a", 130)
+	candidates, err := json.Marshal(parser.SessionIDCandidates(raw))
+	require.NoError(t, err)
+	query := url.Values{"partial": {raw}, "candidates": {string(candidates)}}
+	uri := "/api/v1/session-ids/resolve?" + query.Encode()
+	require.Greater(t, len(uri), requestsign.MaxHeaderBytes/2)
+	require.Less(t, len(uri), requestsign.MaxHeaderBytes)
+	_, err = backend.ResolveLegacySessionID(t.Context(), raw)
 	require.ErrorIs(t, err, service.ErrRawLookupUnsupported)
 	assert.Zero(t, requests.Load())
 }
