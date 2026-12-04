@@ -137,7 +137,7 @@ func (p *antigravityProvider) Parse(
 		// A remote workspace names a folder on another machine, so its
 		// project comes from the path text alone, as for the CLI provider.
 		projectCtx := ctx
-		if req.Source.CwdResolution.State == SourceCwdRemote || p.Config.PathRewriter != nil {
+		if p.sources.isRemoteRoot(src.Root) || req.Source.CwdResolution.State == SourceCwdRemote || p.Config.PathRewriter != nil {
 			projectCtx = WithoutFilesystemProjectDiscovery(projectCtx)
 		}
 		if normalized := ExtractProjectFromCwdWithBranchContext(projectCtx, project, ""); normalized != "" {
@@ -549,18 +549,18 @@ func (s antigravitySourceSet) resolveSource(
 	return antigravitySource{Root: root, Path: path, ID: id}, true
 }
 
+func (s antigravitySourceSet) isRemoteRoot(root string) bool {
+	return s.remote || antigravityRemoteRoot(s.remoteRoots, root)
+}
+
 // newSourceRef builds the source for one conversation. Its working directory
-// comes from the workspace the summary store records. A remote root keeps
-// that workspace only as a project hint, because it names a folder on
-// another machine.
+// comes from the workspace the summary store records. Remote roots keep that
+// recorded working directory while Parse skips local filesystem project
+// discovery for them.
 func (s antigravitySourceSet) newSourceRef(ctx context.Context, src antigravitySource) SourceRef {
 	summaries := loadAntigravitySummaries(ctx, src.Root)
 	resolution := summaries.cwdResolution(src.ID)
 	project := resolution.Path
-	if s.remote || antigravityRemoteRoot(s.remoteRoots, src.Root) {
-		project = summaries.byID[src.ID].workspace
-		resolution = SourceCwdResolution{State: SourceCwdRemote}
-	}
 	return SourceRef{
 		Provider:       AgentAntigravity,
 		Key:            src.Path,
