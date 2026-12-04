@@ -381,7 +381,7 @@ func (db *DB) GetConversationMessage(ctx context.Context, opts ConversationMessa
 	if err := requireConversationTextSchema(ctx, tx, mode); err != nil {
 		return result, err
 	}
-	if mode == "visible" {
+	if mode == "visible" && db.readOnly {
 		pending, err := conversationVisiblePending(ctx, tx)
 		if err != nil {
 			return result, err

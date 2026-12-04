@@ -516,10 +516,23 @@ func TestChangeStreamDrainsPendingVisibleProjection(t *testing.T) {
 	seedChangeStreamSession(t, te, "pending")
 	_, err := te.db.EnsureConversationExportInitialized(ctx)
 	require.NoError(t, err)
-	require.NoError(t, te.db.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO archive_metadata(key, value) VALUES ('conversation_visible_backfill_pending', '1')`)
-		return err
-	}))
+	path := te.db.Path()
+	require.NoError(t, te.db.Close())
+	raw, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = raw.ExecContext(ctx, `DROP TRIGGER conversation_visible_revise;
+ALTER TABLE conversation_messages DROP COLUMN visible_digest;
+ALTER TABLE conversation_messages DROP COLUMN visible_text_bytes;
+ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+	te.db, err = db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, te.db.Close()) })
+	require.True(t, te.db.DeferredMaintenancePending())
+	cfg := config.Config{Host: "127.0.0.1", DataDir: te.dataDir}
+	te.srv = server.New(cfg, te.db, nil, server.WithBroadcaster(te.broadcaster))
+	te.handler = wrapTestHandler(cfg, te.srv.Handler())
 	stream := openChangeStream(t, te, "")
 	stream.ready(t)
 	stream.changes(t, 1)
@@ -528,6 +541,28 @@ func TestChangeStreamDrainsPendingVisibleProjection(t *testing.T) {
 		return tx.QueryRowContext(ctx, `SELECT count(*) FROM archive_metadata WHERE key = 'conversation_visible_backfill_pending'`).Scan(&pending)
 	}))
 	assert.Zero(t, pending)
+}
+
+func TestChangeStreamDoesNotWaitForWriterWhenInitialized(t *testing.T) {
+	te := setupChangeStream(t)
+	locked := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- te.db.Update(t.Context(), func(tx *sql.Tx) error {
+			close(locked)
+			<-release
+			return nil
+		})
+	}()
+	<-locked
+	defer func() {
+		close(release)
+		assert.NoError(t, <-done)
+	}()
+	stream := openChangeStream(t, te, "")
+	stream.ready(t)
+	assert.NotEmpty(t, stream.changes(t, 1)[0].Messages)
 }
 
 func TestChangeStreamPagesLargeReplays(t *testing.T) {
