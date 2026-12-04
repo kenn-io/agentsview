@@ -4518,8 +4518,11 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 	if len(stats.vanishedSources) > 0 && stats.Failed == 0 && !stats.Aborted && (err == nil || incomplete) {
 		// The fresh pass replaces pending work, while earlier writes still count.
 		stats.Deferred = 0
+		accumulated := new(SyncStats)
+		*accumulated = stats
 		retry, retryMetrics, retryTombstoned, retryEligibility, retryWakePaths, retryErr := e.reconcileWatchRootsStreamedLocked(ctx, plans, fullCoverage, force, onProgress)
-		mergeReconciliationSyncStats(&stats, retry)
+		mergeReconciliationSyncStats(accumulated, retry)
+		stats = *accumulated
 		stats.providerFailures = retry.providerFailures
 		tombstoned += retryTombstoned
 		metrics, eligibility, wakePaths, err = retryMetrics, retryEligibility, append(wakePaths, retryWakePaths...), retryErr
@@ -5966,15 +5969,13 @@ func (e *Engine) markVanishedSourcesMissing(ctx context.Context, paths []db.Sess
 
 func (e *Engine) recordRehydrationFailure(ctx context.Context, page []reconciliationCandidate, err error, stats *SyncStats) error {
 	missing, ok := errors.AsType[*os.PathError](err)
-	if ctx.Value(startupReconciliationKey{}) == true && ok && missing.Op == "rehydrate" && e.sourcePathMissing(parser.DiscoveredFile{Path: missing.Path}) {
+	if ctx.Value(startupReconciliationKey{}) == true && ok && missing.Op == "rehydrate" {
 		for _, candidate := range page {
 			if candidate.Path == missing.Path {
 				stats.vanishedSources = append(stats.vanishedSources, db.SessionSourcePath{Agent: string(candidate.Provider), FilePath: candidate.Path})
 			}
 		}
-		if len(stats.vanishedSources) > 0 {
-			return nil
-		}
+		return nil
 	}
 	stats.Aborted = ctx.Err() != nil
 	stats.providerFailures++
