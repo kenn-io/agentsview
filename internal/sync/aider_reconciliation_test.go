@@ -195,7 +195,7 @@ func TestAiderReconciliationHandoffKeepsLiveMessages(t *testing.T) {
 	ctx, closeCache, err := parser.WithReconciliationCache(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, closeCache()) })
-	ctx = context.WithValue(ctx, handoffPassKey{}, &handoffPassState{})
+	ctx = withHandoffPass(ctx)
 	factory, ok := parser.ProviderFactoryByType(parser.AgentAider)
 	require.True(t, ok)
 	provider := factory.NewProvider(parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
