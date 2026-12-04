@@ -68,6 +68,12 @@ export class MessagesStore {
     model: "",
     reasoningEffort: "",
   });
+  // The grouped counterpart of _stableMainModelInfo. Grouping changes which
+  // model wins, so it cannot be derived from the raw winner alone.
+  private _stableDisplayMainModelInfo: ModelEffort = $state({
+    model: "",
+    reasoningEffort: "",
+  });
   mainModelInfo: ModelEffort = $derived(
     this.loading ? this._stableMainModelInfo : computeMainModelInfo(this.messages),
   );
@@ -79,10 +85,7 @@ export class MessagesStore {
    */
   displayMainModelInfo: ModelEffort = $derived(
     this.loading
-      ? {
-          model: modelAliases.name(this._stableMainModelInfo.model),
-          reasoningEffort: this._stableMainModelInfo.reasoningEffort,
-        }
+      ? this._stableDisplayMainModelInfo
       : computeMainModelInfo(this.messages, modelAliases.map),
   );
   displayMainModel: string = $derived(this.displayMainModelInfo.model);
@@ -306,6 +309,7 @@ export class MessagesStore {
     this.cancelledSessionId = null;
     this.loading = false;
     this._stableMainModelInfo = { model: "", reasoningEffort: "" };
+    this._stableDisplayMainModelInfo = { model: "", reasoningEffort: "" };
     this.messageCount = 0;
     this.activeSessionToken = null;
     this.activeSessionUnreadOrdinal = null;
@@ -1016,6 +1020,7 @@ export class MessagesStore {
 
   private updateStableMainModelInfo() {
     this._stableMainModelInfo = computeMainModelInfo(this.messages);
+    this._stableDisplayMainModelInfo = computeMainModelInfo(this.messages, modelAliases.map);
   }
 }
 

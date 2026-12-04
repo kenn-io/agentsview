@@ -1,3 +1,5 @@
+import { groupModelName } from "../utils/model.js";
+
 /**
  * The [model_aliases] map the server sends with a session's usage. The session
  * page groups the model names it shows through it, the way Usage and Activity
@@ -13,7 +15,7 @@ class ModelAliasesStore {
 
   /** Returns the model's group, or the name itself when it has none. */
   name(model: string): string {
-    return this.map[model] ?? model;
+    return groupModelName(this.map, model);
   }
 }
 

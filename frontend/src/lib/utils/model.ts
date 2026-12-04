@@ -1,6 +1,15 @@
 import type { DbMessage as Message } from "../api/generated/index.js";
 
 /**
+ * Returns the model's group in aliases, or the name itself when it has none.
+ * Only own keys count, so a reported name such as "constructor" never
+ * resolves to an inherited object property.
+ */
+export function groupModelName(aliases: Record<string, string>, model: string): string {
+  return Object.hasOwn(aliases, model) ? (aliases[model] ?? model) : model;
+}
+
+/**
  * Compute the most frequently used model across assistant messages.
  * Returns empty string if no model data is present.
  * Tie-break: alphabetically first model wins.
@@ -14,7 +23,7 @@ export function computeMainModel(
   const counts = new Map<string, number>();
   for (const m of messages) {
     if (m.role === "assistant" && m.model && m.model !== "<synthetic>") {
-      const model = aliases[m.model] ?? m.model;
+      const model = groupModelName(aliases, m.model);
       counts.set(model, (counts.get(model) ?? 0) + 1);
     }
   }
@@ -48,7 +57,7 @@ export function computeMainModelInfo(
     if (
       message.role === "assistant" &&
       message.model &&
-      (aliases[message.model] ?? message.model) === model
+      groupModelName(aliases, message.model) === model
     ) {
       const effort = message.reasoning_effort ?? "";
       counts.set(effort, (counts.get(effort) ?? 0) + 1);

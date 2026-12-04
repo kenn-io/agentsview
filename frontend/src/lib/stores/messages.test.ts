@@ -728,6 +728,51 @@ describe("MessagesStore", () => {
     }
   });
 
+  it("keeps the grouped main model while a reload is in flight", async () => {
+    modelAliases.set({ "m-00000000a1": "vendor/group", "m-00000000a2": "vendor/group" });
+    try {
+      // Two keys with two messages each form a group of four, which beats
+      // the three messages of "solo". The raw winner alone is "solo".
+      const models = [
+        "m-00000000a1",
+        "m-00000000a1",
+        "m-00000000a2",
+        "m-00000000a2",
+        "solo",
+        "solo",
+        "solo",
+      ];
+      const msgs = models.map((model, i) => ({
+        ...makeMessage(i),
+        role: "assistant",
+        model,
+        reasoning_effort: model === "solo" ? "low" : "high",
+      }));
+      await setupSession("s1", msgs.length, msgs);
+      expect(messages.mainModel).toBe("solo");
+      expect(messages.displayMainModelInfo).toEqual({
+        model: "vendor/group",
+        reasoningEffort: "high",
+      });
+
+      vi.mocked(api.getSession).mockResolvedValueOnce(makeSession("s1", 2));
+      const { promise: hang, resolve: resolveHang } = createDeferred<MessagesResponse>();
+      vi.mocked(api.getMessages).mockReturnValueOnce(hang);
+      const p = messages.reload();
+      await vi.waitFor(() => expect(messages.loading).toBe(true));
+
+      expect(messages.displayMainModelInfo).toEqual({
+        model: "vendor/group",
+        reasoningEffort: "high",
+      });
+
+      resolveHang(makeMessagesResponse(msgs.slice(0, 2)));
+      await p;
+    } finally {
+      modelAliases.set(undefined);
+    }
+  });
+
   it("gates resume models through an in-flight, failed, and recovered reload", async () => {
     const modelMessage = {
       ...makeMessage(1),
