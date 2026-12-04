@@ -4929,7 +4929,8 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 				baselineTracker.listRejected(),
 				baselineTracker.listRejectedExactOwnerships(),
 			)
-			stats.Aborted = true
+			// Source failures remain counted; only an interrupted page or failed cleanup aborts the pass.
+			stats.Aborted = stats.Aborted || cleanupErr != nil
 			retErr = errors.Join(
 				fmt.Errorf(
 					"watch root reconciliation failed processing page: %d failures",
@@ -6958,9 +6959,6 @@ func (e *Engine) syncAllLocked(
 		}
 		reconciled[source.Agent] = true
 		recovered, _, _, err := e.reconcileScopedWatchRootsLocked(ctx, parser.AgentType(source.Agent), e.ReconciliationRootsForAgent(source.Agent), false, false, nil)
-		if recovered.Failed > 0 {
-			recovered.Aborted = false
-		}
 		mergeReconciliationSyncStats(&stats, recovered)
 		stats.providerFailures += recovered.providerFailures
 		if incomplete, ok := errors.AsType[*incompleteReconciliationError](err); err != nil && recovered.Failed == 0 && (!ok || err != error(incomplete) || !incomplete.deferOnly) { //nolint:errorlint // Only a direct deferred error is retryable here.
