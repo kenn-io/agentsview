@@ -362,14 +362,14 @@ func TestUsageCacheBackfillHoldForUpgrade(t *testing.T) {
 			if tc.pending || tc.stale {
 				select {
 				case <-started:
-					t.Fatal("backfill started during upgrade hold")
+					require.FailNow(t, "backfill started during upgrade hold")
 				default:
 				}
 			} else {
 				select {
 				case <-started:
 				case <-time.After(30 * time.Second):
-					t.Fatal("backfill did not start on the current archive")
+					require.FailNow(t, "backfill did not start on the current archive")
 				}
 			}
 			release()
@@ -377,7 +377,7 @@ func TestUsageCacheBackfillHoldForUpgrade(t *testing.T) {
 				select {
 				case <-started:
 				case <-time.After(30 * time.Second):
-					t.Fatal("backfill did not start")
+					require.FailNow(t, "backfill did not start")
 				}
 			}
 			require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
