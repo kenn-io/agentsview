@@ -3909,11 +3909,6 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		if err := ensureUsageIndexesLocked(ctx, w); err != nil {
 			return err
 		}
-		needed, err := db.deferredMaintenanceNeededLocked(ctx, w)
-		if err != nil {
-			return err
-		}
-		db.deferredMaintenancePending.Store(needed)
 	} else {
 		if err := db.createPartialIndexesLocked(ctx, w); err != nil {
 			return err
@@ -4130,6 +4125,11 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		return err
 	}
 	if deferWork {
+		needed, err := db.deferredMaintenanceNeededLocked(ctx, w)
+		if err != nil {
+			return err
+		}
+		db.deferredMaintenancePending.Store(needed)
 		return nil
 	}
 	if err := requeueInvalidArtifactPublicationsLocked(ctx, w); err != nil {
@@ -5152,8 +5152,8 @@ func loadAutomatedSignalRefreshesTx(
 
 func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHandle) (bool, error) {
 	var needed bool
-	if err := w.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1)`,
-		deferredMaintenanceStatsKey).Scan(&needed); err != nil {
+	if err := w.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1) OR EXISTS (SELECT 1 FROM stats WHERE key = ?) OR EXISTS (SELECT 1 FROM archive_metadata WHERE key IN (?, ?)) OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_account_time')`,
+		deferredMaintenanceStatsKey, dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {
 		return false, fmt.Errorf("probing deferred maintenance: %w", err)
 	}
 	return needed, nil

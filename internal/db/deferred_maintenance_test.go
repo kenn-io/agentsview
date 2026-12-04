@@ -32,6 +32,105 @@ func TestWarmDaemonOpenSkipsSettledMaintenance(t *testing.T) {
 	}
 }
 
+func TestDeferredMaintenanceMigrationQueueWithSettledMarker(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+	dialogue := "saved text"
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "a", []Message{{SessionID: "a", Ordinal: 0, Role: "user", Content: dialogue, DialogueText: &dialogue}}))
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE messages SET dialogue_text = content, dialogue_is_content = 0;
+		DROP TRIGGER IF EXISTS messages_au;
+		DROP TRIGGER IF EXISTS messages_ad;
+		DROP TRIGGER IF EXISTS messages_ai;
+		ALTER TABLE messages DROP COLUMN dialogue_is_content`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+
+	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	var cursor bool
+	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM stats WHERE key = ?)`, dialogueDedupeCursorKey).Scan(&cursor))
+	require.True(t, cursor)
+	assert.True(t, daemon.DeferredMaintenancePending())
+	require.NoError(t, daemon.RunDeferredMaintenance(ctx))
+	var deduped bool
+	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT dialogue_text IS NULL AND dialogue_is_content = 1 FROM messages WHERE session_id = 'a'`).Scan(&deduped))
+	assert.True(t, deduped)
+	require.NoError(t, daemon.Close())
+}
+
+func TestDeferredMaintenancePendingBackfillsWithSettledMarker(t *testing.T) {
+	for _, key := range []string{conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey} {
+		t.Run(key, func(t *testing.T) {
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			d, err := Open(ctx, path)
+			require.NoError(t, err)
+			require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+			_, err = d.getWriter().ExecContext(ctx, `INSERT INTO archive_metadata(key, value) VALUES (?, '1')`, key)
+			require.NoError(t, err)
+			require.NoError(t, d.Close())
+			daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+			require.NoError(t, err)
+			assert.True(t, daemon.DeferredMaintenancePending())
+			require.NoError(t, daemon.RunDeferredMaintenance(ctx))
+			var pending bool
+			require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key = ?)`, key).Scan(&pending))
+			assert.False(t, pending)
+			require.NoError(t, daemon.Close())
+		})
+	}
+}
+
+func TestDeferredMaintenanceMissingCursorIndexWithSettledMarker(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+	_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_cursor_usage_events_account_time`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	assert.True(t, daemon.DeferredMaintenancePending())
+	require.NoError(t, daemon.RunDeferredMaintenance(ctx))
+	var exists bool
+	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_account_time')`).Scan(&exists))
+	assert.True(t, exists)
+	require.NoError(t, daemon.Close())
+}
+
+func TestDeferredUsageCounterMigrationWithSettledMarker(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+	msg := asstMsg("a", 0, "reply")
+	msg.TokenUsage = jsontext.Value(`{"output_tokens":12,"server_tool_use":{"web_search_requests":2}}`)
+	require.NoError(t, d.InsertMessages(ctx, []Message{msg}))
+	_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_messages_usage_session_covering;
+		ALTER TABLE messages DROP COLUMN usage_output_tokens;
+		ALTER TABLE messages DROP COLUMN usage_web_search_requests`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	assert.False(t, daemon.DeferredMaintenancePending())
+	pending, err := usageCounterFillPending(daemon.getReader().QueryRowContext(ctx, usageCounterFillPendingSQL))
+	require.NoError(t, err)
+	require.True(t, pending)
+	require.NoError(t, daemon.RepairMessageFTS(ctx))
+	pending, err = usageCounterFillPending(daemon.getReader().QueryRowContext(ctx, usageCounterFillPendingSQL))
+	require.NoError(t, err)
+	assert.False(t, pending)
+	assert.Equal(t, []storedUsageCounters{{12, 2}}, readStoredUsageCounters(t, daemon, "a"))
+	require.NoError(t, daemon.Close())
+}
+
 func TestDaemonOpenRunsMaintenanceOnceAfterUpgrade(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
