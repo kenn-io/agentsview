@@ -531,6 +531,7 @@ func TestUnreadableSharedServerKeepsOwnSettings(t *testing.T) {
 func TestSharedServerChoosesDimensionsFieldOnce(t *testing.T) {
 	type stubState struct {
 		rejectField atomic.Bool
+		dropPlain   atomic.Bool
 		size        atomic.Int64
 		withField   atomic.Int64
 	}
@@ -555,6 +556,13 @@ func TestSharedServerChoosesDimensionsFieldOnce(t *testing.T) {
 					_, _ = w.Write([]byte(`{"error":{"message":"this model does not support matryoshka representation","type":"BadRequestError"}}`))
 					return
 				}
+			}
+			if state.dropPlain.Load() {
+				conn, _, err := http.NewResponseController(w).Hijack()
+				if assert.NoError(t, err) {
+					_ = conn.Close()
+				}
+				return
 			}
 			writeEmbeddingsResponse(t, w, len(request.Input), int(state.size.Load()))
 		}))
@@ -605,13 +613,19 @@ func TestSharedServerChoosesDimensionsFieldOnce(t *testing.T) {
 		assert.Error(t, documentErr, "a generation must not switch requests partway")
 	})
 
-	t.Run("recorded size the model can't produce", func(t *testing.T) {
+	// Only a plain request that works turns the field off.
+	t.Run("plain request loses its connection", func(t *testing.T) {
+		state := &stubState{}
+		state.rejectField.Store(true)
+		state.dropPlain.Store(true)
+		state.size.Store(4)
+		assert.True(t, resolve(t, 4, state).RequestDimensions)
+	})
+	t.Run("plain request returns the wrong size", func(t *testing.T) {
 		state := &stubState{}
 		state.rejectField.Store(true)
 		state.size.Store(4)
-		embeddings := resolve(t, 2, state)
-		queryErr, _ := encode(t, embeddings)
-		require.ErrorContains(t, queryErr, "has 4 dimensions, expected 2")
+		assert.True(t, resolve(t, 2, state).RequestDimensions)
 	})
 }
 
