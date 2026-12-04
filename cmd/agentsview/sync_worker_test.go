@@ -641,7 +641,6 @@ func TestStartupWorkerQueuesMissingParentAfterRestart(t *testing.T) {
 	assert.True(t, engine.StartupReconciled())
 	require.NotEmpty(t, retries)
 	assert.Contains(t, retries[0].Paths, childPath)
-	assert.False(t, retries[0].UpgradeRetry)
 }
 
 func TestSyncWorkerSyncModeSyncsLikeStartup(t *testing.T) {

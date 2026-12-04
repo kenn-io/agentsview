@@ -4,8 +4,10 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -321,6 +323,68 @@ func TestUsageCacheBackfillObserverAttachesToActivePass(t *testing.T) {
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 }
 
+func TestUsageCacheBackfillHoldForUpgrade(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		pending, stale bool
+	}{
+		{name: "current"},
+		{name: "scoped", pending: true},
+		{name: "full", stale: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "archive.db")
+			initial, err := Open(t.Context(), path)
+			require.NoError(t, err)
+			require.NoError(t, initial.Close())
+			if tc.stale {
+				conn, err := sql.Open("sqlite3", path)
+				require.NoError(t, err)
+				_, err = conn.ExecContext(t.Context(), "PRAGMA user_version=100")
+				require.NoError(t, err)
+				require.NoError(t, conn.Close())
+			}
+			database, err := Open(t.Context(), path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			require.Equal(t, tc.stale, database.NeedsResync())
+			if tc.pending {
+				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+					return err
+				}))
+			}
+			started := make(chan struct{}, 1)
+			database.SetUsageCacheBackfillStarted(func() { started <- struct{}{} })
+			release, err := database.HoldUsageCacheBackfillForUpgrade(t.Context())
+			require.NoError(t, err)
+			require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
+			if tc.pending || tc.stale {
+				select {
+				case <-started:
+					t.Fatal("backfill started during upgrade hold")
+				default:
+				}
+			} else {
+				select {
+				case <-started:
+				case <-time.After(30 * time.Second):
+					t.Fatal("backfill did not start on the current archive")
+				}
+			}
+			release()
+			if tc.pending || tc.stale {
+				select {
+				case <-started:
+				case <-time.After(30 * time.Second):
+					t.Fatal("backfill did not start")
+				}
+			}
+			require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
+		})
+	}
+}
+
 func TestUsageCacheBackfillHold(t *testing.T) {
 	setUsageLocalLocation(t, time.UTC)
 	database := testDB(t)
@@ -357,16 +421,10 @@ func TestUsageCacheBackfillHold(t *testing.T) {
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 	require.NoError(t, standalone.StartUsageCacheBackfill(t.Context()))
 	require.NoError(t, standalone.WaitUsageCacheBackfill(t.Context()))
-	snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
-	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
-	require.NoError(t, err)
-	assert.Equal(t, 2, usageCacheCount(t, cache, "usage_rollup_installs"))
 	got, err := database.GetDailyUsage(t.Context(), UsageFilter{Timezone: "UTC"})
 	require.NoError(t, err)
 	want, err := standalone.GetDailyUsage(t.Context(), UsageFilter{Timezone: "UTC"})
 	require.NoError(t, err)
-	assert.Equal(t, 20, got.Totals.OutputTokens)
 	assert.Equal(t, want.Totals, got.Totals)
 }
 

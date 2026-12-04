@@ -830,9 +830,15 @@ func TestReloadRetainsUpgradeRetry(t *testing.T) {
 			} else {
 				f.ingestion.OpenWatcherDispatch()
 				f.ingestion.watchers.pauseDispatch()
-				f.ingestion.watchers.flushRetry = func(context.Context) error { return errors.New("retry failed") }
+				old := f.ingestion.watchers
+				old.flushRetry = func(context.Context) error {
+					old.queueRetry(agentsync.WatchBatch{Paths: []string{filepath.Join(f.root, "retry")}, UpgradeRetry: true})
+					return errors.New("retry failed")
+				}
 			}
-			f.ingestion.QueueWatchRetry(agentsync.WatchBatch{Paths: []string{filepath.Join(f.root, "retry")}, UpgradeRetry: true})
+			if suspended {
+				f.ingestion.QueueWatchRetry(agentsync.WatchBatch{Paths: []string{filepath.Join(f.root, "retry")}, UpgradeRetry: true})
+			}
 			next := f.ingestion.Config()
 			next.SyncInterval++
 			f.ingestion.load = func() (config.Config, error) { return next, nil }
