@@ -267,6 +267,54 @@ func TestRemoteLinkPagesRetainsFailedRepairs(t *testing.T) {
 	require.Equal(t, "a-parent", *child.ParentSessionID)
 }
 
+func TestRemoteLinkPagesCancellationQueuesRemaining(t *testing.T) {
+	for _, beforeFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("before_first_%t", beforeFirst), func(t *testing.T) {
+			database := openTestDB(t)
+			ctx := t.Context()
+			for _, id := range []string{"a-unrelated", "y-child", "z-parent"} {
+				require.NoError(t, database.UpsertSession(ctx, db.Session{ID: id, Agent: "claude", Project: "project", Machine: "remote"}))
+			}
+			require.NoError(t, database.InsertMessages(ctx, []db.Message{{
+				SessionID: "z-parent", Ordinal: 0, Role: "assistant", Content: "spawn", HasToolUse: true,
+				ToolCalls: []db.ToolCall{{ToolName: "Agent", Category: "Task", SubagentSessionID: "y-child"}},
+			}}))
+			engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+			t.Cleanup(engine.Close)
+			pass, cancel := context.WithCancel(ctx)
+			defer cancel()
+			pages := 0
+			turnCtx := WithWriteTurn(pass, func(ctx context.Context) (func(), error) {
+				release, err := engine.HoldExclusiveCtx(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return func() {
+					release()
+					pages++
+					if !beforeFirst && pages == 1 {
+						cancel()
+					}
+				}, nil
+			})
+			if beforeFirst {
+				cancel()
+			}
+			stats := SyncStats{Aborted: beforeFirst}
+			_ = (changedSessionLinks{"a-unrelated": {}, "y-child": {}, "z-parent": {}}).linkRemotePages(turnCtx, engine, &stats, 1)
+			child, err := database.GetSession(ctx, "y-child")
+			require.NoError(t, err)
+			require.Nil(t, child.ParentSessionID)
+			_, err = database.RepairQueuedSubagentParentsContext(ctx, nil)
+			require.NoError(t, err)
+			child, err = database.GetSession(ctx, "y-child")
+			require.NoError(t, err)
+			require.NotNil(t, child.ParentSessionID)
+			require.Equal(t, "z-parent", *child.ParentSessionID)
+		})
+	}
+}
+
 func TestRemoteQueuedRepairsYieldAndRetry(t *testing.T) {
 	for _, failSecond := range []bool{false, true} {
 		t.Run(fmt.Sprintf("fail_second_%t", failSecond), func(t *testing.T) {

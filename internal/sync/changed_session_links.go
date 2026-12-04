@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 )
 
 // changedSessionLinks collects only sessions reached by a changed-path batch.
@@ -92,19 +93,32 @@ func (ids changedSessionLinks) linkRemote(ctx context.Context, e *Engine, stats 
 }
 
 func (ids changedSessionLinks) linkRemotePages(ctx context.Context, e *Engine, stats *SyncStats, pageSize int) error {
-	if stats.Aborted {
-		return nil
-	}
 	sessionIDs := make([]string, 0, len(ids))
 	for id := range ids {
 		sessionIDs = append(sessionIDs, id)
 	}
 	slices.Sort(sessionIDs)
+	queueRemaining := func(ids []string) error {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		release, err := HoldWriteTurn(cleanupCtx)
+		if err != nil {
+			return err
+		}
+		defer release()
+		return e.db.QueueSubagentParentRepairs(cleanupCtx, ids)
+	}
+	if stats.Aborted {
+		return queueRemaining(sessionIDs)
+	}
 	var result error
 	for start := 0; start < len(sessionIDs); start += pageSize {
 		release, err := HoldWriteTurn(ctx)
 		if err != nil {
 			stats.Aborted = true
+			if ctx.Err() != nil {
+				return errors.Join(result, err, queueRemaining(sessionIDs[start:]))
+			}
 			return errors.Join(result, err)
 		}
 		page := make(changedSessionLinks)
@@ -114,6 +128,10 @@ func (ids changedSessionLinks) linkRemotePages(ctx context.Context, e *Engine, s
 		err = page.link(ctx, e, stats)
 		release()
 		result = errors.Join(result, err)
+		if ctx.Err() != nil {
+			stats.Aborted = true
+			return errors.Join(result, ctx.Err(), queueRemaining(sessionIDs[start:]))
+		}
 	}
 	return result
 }
