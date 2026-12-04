@@ -118,7 +118,8 @@ GRANT INSERT ON hosted_sessions.raw_device_tokens,
   hosted_sessions.raw_manifest_entries, hosted_sessions.raw_manifest_objects,
   hosted_sessions.messages, hosted_sessions.tool_calls,
   hosted_sessions.tool_result_events, hosted_sessions.usage_events,
-  hosted_sessions.session_plan_usage, hosted_sessions.secret_findings,
+  hosted_sessions.session_plan_usage, hosted_sessions.session_usage_totals,
+  hosted_sessions.secret_findings,
   hosted_sessions.excluded_sessions,
   hosted_sessions.raw_projection_generations,
   hosted_sessions.raw_source_contributions,
@@ -138,13 +139,15 @@ GRANT INSERT ON hosted_sessions.raw_manifests TO hosted_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON hosted_sessions.raw_message_dialogue
   TO hosted_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON hosted_sessions.model_pricing,
-  hosted_sessions.model_pricing_bands, hosted_sessions.genai_pricing TO hosted_runtime;
+  hosted_sessions.model_pricing_bands, hosted_sessions.genai_pricing,
+  hosted_sessions.pricing_meta TO hosted_runtime;
 GRANT SELECT, INSERT, UPDATE ON hosted_sessions.sync_metadata TO hosted_runtime;
 
 GRANT INSERT, UPDATE, DELETE ON hosted_sessions.raw_upload_sessions,
   hosted_sessions.sessions, hosted_sessions.session_sources,
   hosted_sessions.pinned_messages, hosted_sessions.raw_curation,
   hosted_sessions.raw_pins TO hosted_runtime;
+GRANT INSERT, UPDATE ON hosted_sessions.excluded_sessions TO hosted_runtime;
 GRANT INSERT, DELETE ON hosted_sessions.starred_sessions,
   hosted_sessions.raw_session_links TO hosted_runtime;
 GRANT INSERT, DELETE ON hosted_sessions.friction_findings TO hosted_runtime;
@@ -163,6 +166,16 @@ owner, along with the `raw_message_dialogue` and `UPDATE (dialogue_text)` grants
 above. The SELECT grant includes the new `raw_rollout_scopes` table.
 `ON ALL TABLES` grants cover only tables that existed when they ran. The runtime
 fails startup until provisioning and these grants are complete.
+
+Reapply the runtime writes that are added by hosted provisioning as well:
+
+```sql
+GRANT SELECT, INSERT ON hosted_sessions.session_usage_totals TO hosted_runtime;
+GRANT INSERT, UPDATE ON hosted_sessions.excluded_sessions TO hosted_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON hosted_sessions.model_pricing,
+  hosted_sessions.model_pricing_bands, hosted_sessions.genai_pricing,
+  hosted_sessions.pricing_meta TO hosted_runtime;
+```
 
 The hosted schema reserves `raw_rollout_scopes` for owner-managed cutover policy.
 Runtime roles need `SELECT` and must have no table or column write grants on it.

@@ -44,7 +44,8 @@ func newPGRawRolloutCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), "DEVICE\tPROVIDER\tSTATE\tSERVED\tSHADOW\tSUPERSEDED\tPARITY")
+			fmt.Fprintln(cmd.OutOrStdout(), "NOTE: shadow policy is recorded only; public reads still include shadow sessions.")
+			fmt.Fprintln(cmd.OutOrStdout(), "DEVICE\tPROVIDER\tSTATE\tRECORDED_SERVED\tRECORDED_SHADOW\tSUPERSEDED\tPARITY")
 			for _, scope := range scopes {
 				parity := string(scope.Parity)
 				if parity == "" {

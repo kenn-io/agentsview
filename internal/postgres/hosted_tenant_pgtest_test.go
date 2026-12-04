@@ -49,6 +49,11 @@ func newHostedFixture(t *testing.T, tenant string, beforeAdoption ...func(*sql.D
 	admin, err := Open(t.Context(), pgURL, schema, false)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, admin.Close()) })
+	// Seed legacy rows through the owner connection before hosted adoption
+	// installs row-level security and runtime restrictions.
+	for _, hook := range beforeAdoption {
+		hook(admin)
+	}
 	if len(beforeAdoption) > 0 || !fresh {
 		require.NoError(t, EnsureHostedTenant(t.Context(), admin, schema, tenant))
 	}
@@ -72,9 +77,6 @@ func newHostedFixture(t *testing.T, tenant string, beforeAdoption ...func(*sql.D
 	runtime, err := OpenHosted(t.Context(), dsn, schema, tenant, false)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, runtime.Close()) })
-	for _, hook := range beforeAdoption {
-		hook(runtime)
-	}
 	return hostedFixture{admin, runtime, schema, role, tenant, dsn}
 }
 
