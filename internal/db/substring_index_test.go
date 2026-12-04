@@ -666,10 +666,15 @@ func TestRequiredLiterals(t *testing.T) {
 	assert.Equal(t, []RegexText{{Text: "foo"}}, regexBodyLiterals(re, requiredLiterals(re.String())))
 }
 
+// An uncapped regex prefilter adds an SQL condition per required literal, so
+// a pattern with more literals than SQLite's expression depth limit fails
+// with "Expression tree is too large". The reader's depth limit is lowered
+// from the default 1000 so a 200-literal pattern crosses it.
 func TestRegexSearchCapsSQLLiterals(t *testing.T) {
 	d := testDB(t)
+	forceReaderLimit(t, d, sqlite3.SQLITE_LIMIT_EXPR_DEPTH, 100)
 	var pattern, body strings.Builder
-	for i := range 1100 {
+	for i := range 200 {
 		word := fmt.Sprintf("word%04d ", i)
 		pattern.WriteString(`\b` + word)
 		body.WriteString(word)
@@ -1078,7 +1083,7 @@ func TestToolSubstringSelectivity(t *testing.T) {
 		seedSearchSession(t, d, "remote", "remote", [][2]string{{"assistant", "running"}})
 		countMessagesForSubstringIndex(t, d, "local")
 		countMessagesForSubstringIndex(t, d, "remote")
-		_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1025)
+		_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100)
 	 INSERT INTO tool_calls(message_id, session_id, tool_name, category, input_json, result_content)
 	 SELECT m.id, m.session_id, 'Read', 'Read', 'scopeword', 'scopeword' FROM messages m, n WHERE m.session_id='remote'`)
 		require.NoError(t, err)
@@ -1296,7 +1301,7 @@ func TestRegexRequiredText(t *testing.T) {
 		})
 	}
 	var pattern strings.Builder
-	for i := range 1100 {
+	for i := range 20 {
 		fmt.Fprintf(&pattern, `\bword%04d `, i)
 	}
 	re := regexp.MustCompile(pattern.String())

@@ -487,16 +487,27 @@ func TestEnsureTransportStalledDaemonRespectsCallerDeadline(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "")
 	cfg := config.Config{DataDir: dir}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	// The stall also ends with the test, so a failed hang guard does not
+	// leave server.Close waiting on the hour-long ping.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-t.Context().Done():
+		}
+	}))
 	t.Cleanup(server.Close)
 	host, port := splitTestServerURL(t, server.URL)
 	writeDaemonRuntimeForTest(t, dir, host, port, version, false)
+	// Pings and startup waits last an hour, so the call returns within the
+	// hang guard only if it stops at the caller's deadline.
+	lengthenRuntimeProbeForTest(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond) //nolint:kennlint // deadlinetest: a stalled daemon must obey the caller's deadline.
 	defer cancel()
-	started := time.Now()
-	_, err := ensureTransportContext(ctx, &cfg, transportIntentRead, time.Second)
+	var err error
+	requireReturns(t, "transport detection", func() {
+		_, err = ensureTransportContext(ctx, &cfg, transportIntentRead, time.Hour)
+	})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Less(t, time.Since(started), 500*time.Millisecond)
 }
 
 func TestEnsureTransport_ReadIntentUnreachableDaemonRefusesDirectRead(t *testing.T) {

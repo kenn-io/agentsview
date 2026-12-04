@@ -161,12 +161,13 @@ const serveMemoryLimitBytes = 4 << 30
 // the operator already set one via GOMEMLIMIT. Only the serve daemon
 // is capped: one-shot CLI commands exit immediately, and the resync
 // worker child returns all memory to the OS when it exits, so a cap
-// would only slow its full-archive rebuild down.
-func applyServeMemoryLimit() {
+// would only slow its full-archive rebuild down. The serve daemon passes
+// debug.SetMemoryLimit as setLimit.
+func applyServeMemoryLimit(setLimit func(int64) int64) {
 	if os.Getenv("GOMEMLIMIT") != "" {
 		return
 	}
-	debug.SetMemoryLimit(serveMemoryLimitBytes)
+	setLimit(serveMemoryLimitBytes)
 }
 
 func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restartPort int) error {
@@ -184,7 +185,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		cfg.NoSync = true
 	}
 	start := time.Now()
-	applyServeMemoryLimit()
+	applyServeMemoryLimit(debug.SetMemoryLimit)
 
 	if err := validateServeConfig(cfg); err != nil {
 		fatal("invalid serve config: %v", err)

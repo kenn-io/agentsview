@@ -18,9 +18,13 @@ import (
 
 const (
 	mirrorJournalVersion      = 1
-	mirrorJournalMaxEntries   = 8192
 	mirrorJournalMaxPathBytes = 2 << 20
 )
+
+// mirrorJournalMaxEntries caps the paths a journal keeps one by one; a
+// larger change becomes a full import. A variable so tests can cross the cap
+// with a few files.
+var mirrorJournalMaxEntries = 8192
 
 func (reason FullImportReason) Valid() bool {
 	switch reason {

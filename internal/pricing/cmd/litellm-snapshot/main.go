@@ -13,7 +13,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"regexp"
@@ -25,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/pricing/catalog"
 	"go.kenn.io/kit/atomicfile"
+	"go.kenn.io/kit/consolewindow"
 )
 
 var defaultOutputPath = filepath.FromSlash(
@@ -336,7 +336,7 @@ func restoreSnapshotFileFromGit(ctx context.Context, tmp, ref, snapshotPath, bra
 		return fmt.Errorf("creating temp snapshot: %w", err)
 	}
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "git", "show", ref+":"+snapshotPath)
+	cmd := consolewindow.CommandContext(ctx, "git", "show", ref+":"+snapshotPath)
 	cmd.Stdout = file
 	cmd.Stderr = &stderr
 	runErr := cmd.Run()
@@ -418,7 +418,7 @@ func ensureGitCommit(ctx context.Context, ref, branch string) error {
 }
 
 func fetchGitRef(ctx context.Context, refspec string) error {
-	cmd := exec.CommandContext(ctx, "git", "fetch", "--depth=1", "origin", refspec)
+	cmd := consolewindow.CommandContext(ctx, "git", "fetch", "--depth=1", "origin", refspec)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf(
@@ -432,7 +432,7 @@ func fetchGitRef(ctx context.Context, refspec string) error {
 }
 
 func gitCommand(ctx context.Context, args ...string) error {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := consolewindow.CommandContext(ctx, "git", args...)
 	return cmd.Run()
 }
 

@@ -99,21 +99,24 @@ type nativeItem struct {
 type nativeEventQueue struct {
 	mu       sync.Mutex
 	items    []nativeItem
+	limit    int
 	overflow bool
 	retry    bool
 	closed   bool
 	signal   chan struct{}
 }
 
-func newNativeEventQueue() *nativeEventQueue {
-	return &nativeEventQueue{signal: make(chan struct{}, 1)}
+// newNativeEventQueue returns a queue holding at most limit events; production
+// passes nativeEventQueueLimit.
+func newNativeEventQueue(limit int) *nativeEventQueue {
+	return &nativeEventQueue{limit: limit, signal: make(chan struct{}, 1)}
 }
 
 func (q *nativeEventQueue) push(item nativeItem) {
 	q.mu.Lock()
 	if item.retry {
 		q.retry = true
-	} else if len(q.items) >= nativeEventQueueLimit {
+	} else if len(q.items) >= q.limit {
 		q.items = nil
 		q.overflow = true
 	} else {
@@ -208,7 +211,7 @@ func newFSNotifyBackend(excludes []string) (*fsnotifyBackend, error) {
 		errorInput:      watcher.Errors,
 		watchOps:        bufferedFSNotifyWatchOps{Watcher: watcher},
 		walkDir:         filepath.WalkDir,
-		queue:           newNativeEventQueue(),
+		queue:           newNativeEventQueue(nativeEventQueueLimit),
 		events:          make(chan backendEvent),
 		errors:          make(chan error, 1),
 		excludes:        normalizeExcludePatterns(excludes),

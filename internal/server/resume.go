@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/shellquote"
+	"go.kenn.io/kit/consolewindow"
 )
 
 // resumeRequest is the JSON body for POST /api/v1/sessions/{id}/resume.
@@ -788,7 +789,7 @@ func launchResumeInOpener(ctx context.Context,
 	// Linux: launch via CLI binary with per-terminal arg patterns.
 	// Wrap the resume command so the shell stays open after it exits.
 	args := buildTerminalArgs(o.ID, cmd+"; exec bash")
-	proc := exec.CommandContext(ctx, o.Bin, args...)
+	proc := consolewindow.CommandContext(ctx, o.Bin, args...)
 	if cwd != "" {
 		proc.Dir = cwd
 	}
@@ -833,7 +834,7 @@ func launchResumeDarwin(ctx context.Context,
 				end tell
 			end tell`, safe,
 		)
-		return exec.CommandContext(ctx, "osascript", "-e", script)
+		return consolewindow.CommandContext(ctx, "osascript", "-e", script)
 	case "terminal":
 		script := fmt.Sprintf(
 			`tell application "Terminal"
@@ -841,7 +842,7 @@ func launchResumeDarwin(ctx context.Context,
 				do script "%s"
 			end tell`, safe,
 		)
-		return exec.CommandContext(ctx, "osascript", "-e", script)
+		return consolewindow.CommandContext(ctx, "osascript", "-e", script)
 	case "ghostty":
 		var args []string
 		if cwd != "" {
@@ -886,5 +887,5 @@ func launchClaudeDesktop(ctx context.Context, sessionID string, cwd string) *exe
 	if cwd != "" {
 		u += "&cwd=" + url.QueryEscape(cwd)
 	}
-	return exec.CommandContext(ctx, "open", u)
+	return consolewindow.CommandContext(ctx, "open", u)
 }

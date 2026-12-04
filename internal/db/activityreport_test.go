@@ -1762,6 +1762,14 @@ func TestGetActivityReport_AutomationFilterAndSessionSplit(t *testing.T) {
 // binds too many variables fails exactly as it would on those builds.
 func forceReaderVarLimit(t *testing.T, d *DB, limit int) {
 	t.Helper()
+	forceReaderLimit(t, d, sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, limit)
+}
+
+// forceReaderLimit pins the reader pool to a single connection and lowers one
+// of its sqlite3_limit categories, so every read through d.getReader() runs
+// under that limit.
+func forceReaderLimit(t *testing.T, d *DB, category, limit int) {
+	t.Helper()
 	reader := d.rawReader()
 	reader.SetMaxOpenConns(1)
 	reader.SetMaxIdleConns(1)
@@ -1773,7 +1781,7 @@ func forceReaderVarLimit(t *testing.T, d *DB, limit int) {
 		if !ok {
 			return fmt.Errorf("reader conn is %T, want SetLimit capability", dc)
 		}
-		sc.SetLimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, limit)
+		sc.SetLimit(category, limit)
 		return nil
 	}))
 }

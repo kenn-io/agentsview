@@ -535,9 +535,11 @@ func TestDecodeImportCheckpointRejectsInvalidCurrentJSON(t *testing.T) {
 func TestDecodeImportCheckpointBoundsTopLevelFieldState(t *testing.T) {
 	t.Parallel()
 
+	// Retained state is observable through fields, so a handful of unknown
+	// fields before the future version proves none are kept.
 	var body strings.Builder
 	body.WriteByte('{')
-	for i := range 10_000 {
+	for i := range 20 {
 		if i > 0 {
 			body.WriteByte(',')
 		}

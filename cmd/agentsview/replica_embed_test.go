@@ -289,9 +289,16 @@ func TestReplicaWatchEmbedRetriesAfterWriteLockClears(t *testing.T) {
 	embedder, err := newReplicaEmbedder(cfg, &embedPushReplica{}, embedTarget(), archive)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, embedder.Close()) })
-	start := time.Now()
-	require.ErrorIs(t, embedder.startScheduler(t.Context()), errEmbedWriteLockHeld)
-	assert.Less(t, time.Since(start), vectorsWriteLockRetryTimeout,
+	// With an hour-long lock retry, only a start that skips the retry
+	// returns within the hang guard.
+	oldRetryTimeout := vectorsWriteLockRetryTimeout
+	vectorsWriteLockRetryTimeout = time.Hour
+	t.Cleanup(func() { vectorsWriteLockRetryTimeout = oldRetryTimeout })
+	var startErr error
+	requireReturns(t, "a start against a held lock", func() {
+		startErr = embedder.startScheduler(t.Context())
+	})
+	require.ErrorIs(t, startErr, errEmbedWriteLockHeld,
 		"a held lock fails the start without waiting out the lock retry")
 	require.NoError(t, held.Close())
 	require.NoError(t, embedder.startScheduler(t.Context()))
@@ -558,7 +565,6 @@ func TestReplicaWatchEmbedPushesSessionsWhileBuildWaits(t *testing.T) {
 	defer cancel()
 	var push func(context.Context, pushReason, *syncpkg.WatchBatch) error
 	var engine *syncpkg.Engine
-	var shutdownStart time.Time
 	var afterStartup func()
 	backend := &localArchiveWriteBackend{
 		appCfg: cfg, database: archive,
@@ -585,6 +591,9 @@ func TestReplicaWatchEmbedPushesSessionsWhileBuildWaits(t *testing.T) {
 				// Watcher dispatch opens before the startup push, so the
 				// scenario starts when that push returns.
 				afterStartup = func() {
+					// Shutdown ends the scenario even when an assertion below
+					// fails, so the test goroutine never waits on a dead watch.
+					defer cancel()
 					select {
 					case <-started:
 					case <-time.After(10 * time.Second):
@@ -607,17 +616,35 @@ func TestReplicaWatchEmbedPushesSessionsWhileBuildWaits(t *testing.T) {
 					require.NoError(t, push(ctx, reasonInterval, nil))
 					assert.Empty(t, embedder.serving.Scheduler.dirty, "interval pushes must leave the build debounce alone")
 					assert.Equal(t, []string{"connect", "push", "push", "push"}, replica.events)
-					shutdownStart = time.Now()
-					cancel()
 				}
 				return func() {}, func() {}, nil
 			},
 		},
 	}
 	captureStdout(t, func() {
-		require.NoError(t, backend.ReplicaPushWatch(ctx, replica, embedTarget(), ReplicaPushConfig{Embed: true}, nil, nil, time.Hour, time.Hour))
+		pushDone := make(chan error, 1)
+		go func() {
+			pushDone <- backend.ReplicaPushWatch(ctx, replica, embedTarget(), ReplicaPushConfig{Embed: true}, nil, nil, time.Hour, time.Hour)
+		}()
+		var pushErr error
+		select {
+		case pushErr = <-pushDone:
+			// Both cases can be ready at once; only a return before shutdown
+			// is a failure.
+			require.Error(t, ctx.Err(), "push watch returned before shutdown")
+		case <-ctx.Done():
+			// The build waits out an hour-long Retry-After unless shutdown
+			// cancels it, so the watch returns within the guard only then.
+			select {
+			case pushErr = <-pushDone:
+			case <-time.After(30 * time.Second): // hang guard; the event is the watch returning
+				require.FailNow(t, "shutdown did not cancel the rate-limited build")
+			}
+		case <-time.After(2 * time.Minute): // hang guard; the event is the startup scenario finishing
+			require.FailNow(t, "startup scenario never finished")
+		}
+		require.NoError(t, pushErr)
 	})
-	assert.Less(t, time.Since(shutdownStart), time.Second, "shutdown cancels the rate-limited build")
 }
 
 func TestReplicaPushEmbedUsesLocalWriterWithoutDaemon(t *testing.T) {

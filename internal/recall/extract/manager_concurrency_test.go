@@ -230,12 +230,14 @@ func TestManagerParallelAbortCancelsInFlightSessions(t *testing.T) {
 	d := newTestArchive(t)
 	ctx := t.Context()
 	slowArrived := make(chan struct{})
-	var once sync.Once
+	slowCanceled := make(chan struct{})
+	var once, canceledOnce sync.Once
 	server, _ := newTrackingServer(t, func(r *http.Request, text string) (int, string) {
 		if strings.Contains(text, "ask sess-a") {
 			once.Do(func() { close(slowArrived) })
 			select {
 			case <-r.Context().Done():
+				canceledOnce.Do(func() { close(slowCanceled) })
 			case <-time.After(concurrencyWait):
 			}
 			return http.StatusOK, completionBody(t, entriesJSON(t, "x"))
@@ -255,13 +257,17 @@ func TestManagerParallelAbortCancelsInFlightSessions(t *testing.T) {
 		c.Concurrency = 2
 	})
 
-	started := time.Now()
 	_, err := m.RunPass(ctx, PassOptions{})
 	require.Error(t, err)
 	require.NotErrorIs(t, err, context.Canceled,
 		"the pass must report the endpoint rejection, not its own cancellation: %v", err)
-	assert.Less(t, time.Since(started), concurrencyWait,
-		"the in-flight sibling must be cancelled, not awaited")
+	// Awaiting the sibling would let its request run out concurrencyWait
+	// instead of seeing its context end.
+	select {
+	case <-slowCanceled:
+	case <-time.After(concurrencyWait):
+		require.FailNow(t, "the in-flight sibling must be cancelled, not awaited")
+	}
 
 	for _, id := range []string{"sess-a", "sess-b"} {
 		progress, found, err := d.ExtractProgress(ctx, id, m.Fingerprint())

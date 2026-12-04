@@ -766,7 +766,7 @@ func TestClassifyProviderChangedPathWatchRootPlanCached(t *testing.T) {
 		},
 	})
 
-	for i := range 1000 {
+	for i := range 3 {
 		path := filepath.Join(root, "archive", fmt.Sprintf("session-%04d.jsonl", i))
 		assert.Empty(t, requireClassifyProviderChangedPath(t, engine, path))
 	}

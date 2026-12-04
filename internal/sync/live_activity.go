@@ -112,6 +112,12 @@ type LiveActivityPoller struct {
 	retries map[string]*liveActivityRetryEntry
 	logged  map[string]time.Time
 
+	// maxEntries bounds hot plus retry entries and maxHintIDs bounds hint
+	// records decoded per poll. Fields so tests can cross them with a few
+	// records.
+	maxEntries int
+	maxHintIDs int
+
 	nextHintSource int
 	cursorSequence uint64
 }
@@ -139,6 +145,9 @@ func NewLiveActivityPoller(
 		hot:       make(map[string]*liveActivityHotEntry),
 		retries:   make(map[string]*liveActivityRetryEntry),
 		logged:    make(map[string]time.Time),
+
+		maxEntries: liveActivityMaxEntries,
+		maxHintIDs: activityHintMaxIDsPerPoll,
 	}
 }
 
@@ -285,7 +294,7 @@ func (p *LiveActivityPoller) PollOnce(
 	pollErrors := make([]error, 0)
 	hinted := make(map[string]liveActivityRetryEntry)
 	bytesRemaining := activityHintMaxReadBytes
-	recordsRemaining := activityHintMaxIDsPerPoll
+	recordsRemaining := p.maxHintIDs
 	type pollSource struct {
 		targetIndex int
 		target      LiveActivityTarget
@@ -358,7 +367,7 @@ func (p *LiveActivityPoller) PollOnce(
 				result.RecordsDecoded, len(result.Hints))
 		}
 		if byteBudget < activityHintMaxReadBytes && result.ByteOverflow ||
-			recordBudget < activityHintMaxIDsPerPoll &&
+			recordBudget < p.maxHintIDs &&
 				result.RecordOverflow {
 			*cursor = cursorBefore
 			p.markCursorUsed(cursor)
@@ -759,7 +768,7 @@ func (p *LiveActivityPoller) expireHot(now time.Time) {
 
 func (p *LiveActivityPoller) enforceBounds() int {
 	pathBytes := p.hotPathBytes()
-	if len(p.hot)+len(p.retries) <= liveActivityMaxEntries &&
+	if len(p.hot)+len(p.retries) <= p.maxEntries &&
 		pathBytes <= liveActivityMaxPathBytes {
 		return 0
 	}
@@ -797,7 +806,7 @@ func (p *LiveActivityPoller) enforceBounds() int {
 
 	evicted := 0
 	for _, oldest := range candidates {
-		if len(p.hot)+len(p.retries) <= liveActivityMaxEntries &&
+		if len(p.hot)+len(p.retries) <= p.maxEntries &&
 			pathBytes <= liveActivityMaxPathBytes {
 			break
 		}
