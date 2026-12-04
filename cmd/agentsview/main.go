@@ -824,6 +824,10 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		go idleTracker.Run(ctx)
 	}
 	startDaemonUsageCacheBackfill(ctx, database, idleTracker, opts.usageBackfillStarted)
+	workerStartupDone := make(chan struct{})
+	if completeWorkerStartup == nil {
+		close(workerStartupDone)
+	}
 	if releaseUsageBackfill != nil {
 		usageReleaseDone := make(chan struct{})
 		go func() {
@@ -832,13 +836,13 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			case <-engine.StartupAttemptDone():
 			case <-ctx.Done():
 			}
+			select {
+			case <-workerStartupDone:
+			case <-ctx.Done():
+			}
 			releaseUsageBackfill()
 		}()
 		defer func() { requestRestart(nil); <-usageReleaseDone }()
-	}
-	workerStartupDone := make(chan struct{})
-	if completeWorkerStartup == nil {
-		close(workerStartupDone)
 	}
 	repairDone := make(chan struct{})
 	go func() {
