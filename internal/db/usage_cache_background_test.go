@@ -319,6 +319,75 @@ func TestUsageCacheBackfillObserverAttachesToActivePass(t *testing.T) {
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 }
 
+func TestUsageCacheBackfillHold(t *testing.T) {
+	database := testDB(t)
+	started := make(chan struct{}, 2)
+	database.SetUsageCacheBackfillStarted(func() { started <- struct{}{} })
+	releaseFirst := database.HoldUsageCacheBackfill()
+	releaseSecond := database.HoldUsageCacheBackfill()
+	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
+	select {
+	case <-started:
+		t.Fatal("backfill started while held")
+	default:
+	}
+	releaseFirst()
+	select {
+	case <-started:
+		t.Fatal("backfill started while a second hold remained")
+	default:
+	}
+	releaseSecond()
+	select {
+	case <-started:
+	case <-time.After(30 * time.Second):
+		t.Fatal("backfill did not resume after release")
+	}
+	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
+}
+
+func TestUsageCacheBackfillHoldStopsActivePass(t *testing.T) {
+	database := testDB(t)
+	insertSession(t, database, "active", "project")
+	snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
+	require.NoError(t, err)
+	cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
+	require.NoError(t, err)
+	started, unblock := make(chan struct{}), make(chan struct{})
+	var unblockOnce sync.Once
+	unblockPass := func() { unblockOnce.Do(func() { close(unblock) }) }
+	t.Cleanup(unblockPass)
+	var once sync.Once
+	cache.fill.observer.beforeExtract = func([]usageSourceVersion) {
+		once.Do(func() { close(started); <-unblock })
+	}
+	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
+	<-started
+	held := make(chan func(), 1)
+	go func() { held <- database.HoldUsageCacheBackfill() }()
+	require.Eventually(t, func() bool {
+		database.usageBackfillMu.Lock()
+		defer database.usageBackfillMu.Unlock()
+		return database.usageBackfillHolds > 0
+	}, 30*time.Second, 100*time.Millisecond)
+	unblockPass()
+	var release func()
+	select {
+	case release = <-held:
+	case <-time.After(30 * time.Second):
+		t.Fatal("hold did not join the active pass")
+	}
+	resumed := make(chan struct{}, 1)
+	database.SetUsageCacheBackfillStarted(func() { resumed <- struct{}{} })
+	release()
+	select {
+	case <-resumed:
+	case <-time.After(30 * time.Second):
+		t.Fatal("interrupted pass did not resume")
+	}
+	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
+}
+
 func TestUsageCacheBackfillSweepsHardDeletionTombstones(t *testing.T) {
 	database := testDB(t)
 	insertSession(t, database, "deleted", "project", func(session *Session) {

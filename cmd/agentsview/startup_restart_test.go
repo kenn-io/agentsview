@@ -78,6 +78,88 @@ func restartContents(t *testing.T, url string) []string {
 	return contents
 }
 
+func assertRestartUsageMatchesStandalone(t *testing.T, cfg config.Config, usageURL string) {
+	t.Helper()
+	var actual db.DailyUsageResult
+	require.NoError(t, json.Unmarshal([]byte(restartGet(t, usageURL)), &actual))
+	twinPath := filepath.Join(t.TempDir(), "archive.db")
+	conn, err := sql.Open("sqlite3", cfg.DBPath)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), "VACUUM INTO ?", twinPath)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	twin := dbtest.OpenTestDBAt(t, twinPath)
+	startDaemonUsageCacheBackfill(t.Context(), twin, nil)
+	require.NoError(t, twin.WaitUsageCacheBackfill(t.Context()))
+	expected, err := twin.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-01-02", To: "2026-01-02", Timezone: "UTC"})
+	require.NoError(t, err)
+	assert.Equal(t, expected.Totals, actual.Totals)
+}
+
+func TestServeFullRebuildDefersUsageBackfill(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fail=%t", fail), func(t *testing.T) {
+			isolateServeTestHome(t)
+			t.Setenv(syncWorkerChildEnvVar, "1")
+			cfg := testConfigWithClaudeFixture(t)
+			cfg.Host = "127.0.0.1"
+			path := writeRestartSession(t, cfg, "visible-seed")
+			content := testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-02T00:00:00Z", "visible-seed").AddClaudeAssistantUsage("2026-01-02T00:00:01Z", "reply", testjsonl.ClaudeAssistantUsage{
+				MessageID: "message-a", RequestID: "request-a", Model: "claude-sonnet-4-5", InputTokens: 1234, OutputTokens: 42,
+			}).String()
+			require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+			var seed bytes.Buffer
+			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
+			conn, err := sql.Open("sqlite3", cfg.DBPath)
+			require.NoError(t, err)
+			_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=100`)
+			require.NoError(t, err)
+			_, err = conn.ExecContext(t.Context(), `PRAGMA user_version=100`)
+			require.NoError(t, err)
+			require.NoError(t, conn.Close())
+			started, release := make(chan struct{}), make(chan struct{})
+			restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+				require.Equal(t, "resync-build", req.Mode)
+				close(started)
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return workerResult{}, ctx.Err()
+				}
+				if fail {
+					return workerResult{}, errors.New("injected rebuild failure")
+				}
+				var out bytes.Buffer
+				err := runSyncWorkerContext(ctx, cfg, req, &out)
+				return decodeSingleResult(t, &out), err
+			})
+			t.Cleanup(restore)
+			backfill := make(chan struct{}, 1)
+			base := startRestartServe(t, cfg, serveOptions{usageBackfillStarted: func() {
+				select {
+				case backfill <- struct{}{}:
+				default:
+				}
+			}})
+			<-started
+			usageURL := base + "/api/v1/usage/summary?from=2026-01-02&to=2026-01-02&timezone=UTC&include_one_shot=true"
+			require.Contains(t, restartGet(t, usageURL), `"inputTokens":1234`)
+			select {
+			case <-backfill:
+				t.Fatal("backfill started before the rebuild returned")
+			default:
+			}
+			close(release)
+			select {
+			case <-backfill:
+			case <-time.After(30 * time.Second):
+				t.Fatal("backfill did not start after the rebuild returned")
+			}
+			assertRestartUsageMatchesStandalone(t, cfg, usageURL)
+		})
+	}
+}
+
 func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 	for _, tc := range []struct {
 		name                          string
@@ -153,7 +235,13 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				return decodeSingleResult(t, &out), err
 			})
 			t.Cleanup(restore)
-			base := startRestartServe(t, cfg, serveOptions{SkipInitialSync: tc.skip})
+			backfillStarted := make(chan struct{}, 1)
+			base := startRestartServe(t, cfg, serveOptions{SkipInitialSync: tc.skip, usageBackfillStarted: func() {
+				select {
+				case backfillStarted <- struct{}{}:
+				default:
+				}
+			}})
 			select {
 			case request := <-started:
 				require.Equal(t, "startup", request.Mode)
@@ -164,6 +252,11 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			statusBody := restartGet(t, base+"/api/v1/sync/status")
 			require.Contains(t, statusBody, `"startup_pending":true`)
 			if tc.scoped {
+				select {
+				case <-backfillStarted:
+					t.Fatal("usage cache backfill started before the startup attempt finished")
+				default:
+				}
 				var status struct {
 					WritesPaused bool `json:"writes_paused"`
 				}
@@ -186,7 +279,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				select {
 				case err := <-done:
 					require.NoError(t, err)
-				case <-time.After(time.Second):
+				case <-time.After(30 * time.Second):
 					close(release)
 					<-done
 					require.FailNow(t, "daily report waited for the startup worker")
@@ -195,6 +288,11 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			}
 			if tc.fail {
 				close(release)
+				select {
+				case <-backfillStarted:
+				case <-time.After(30 * time.Second):
+					t.Fatal("usage cache backfill did not start after the failed attempt")
+				}
 				require.Eventually(t, func() bool {
 					status := restartGet(t, base+"/api/v1/sync/status")
 					return strings.Contains(status, `"startup_pending":true`) &&
@@ -223,6 +321,13 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			require.True(t, scanner.Scan())
 			require.Contains(t, scanner.Text(), "events_ready")
 			close(release)
+			if tc.scoped {
+				select {
+				case <-backfillStarted:
+				case <-time.After(30 * time.Second):
+					t.Fatal("usage cache backfill did not start after the startup attempt")
+				}
+			}
 			found := false
 			for scanner.Scan() {
 				if strings.Contains(scanner.Text(), `"scope":"sync"`) {

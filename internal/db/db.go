@@ -1026,6 +1026,9 @@ type DB struct {
 	usageBackfillErr     error
 	usageBackfillStarted func()
 	usageBackfillRerun   bool // queues one more pass after the active one
+	usageBackfillHolds   int
+	usageBackfillClosed  bool
+	usageBackfillResume  bool
 	// usageBackfillEnabled records that this process explicitly started
 	// background backfill (the daemon lifecycle). Reopen restarts a pass
 	// only then, so CLI resyncs never trigger an unrequested archive scan.
@@ -6107,6 +6110,9 @@ func (db *DB) Close() error {
 // It still closes every pool before returning a deadline error so no new work
 // can start after cancellation.
 func (db *DB) CloseContext(ctx context.Context) error {
+	db.usageBackfillMu.Lock()
+	db.usageBackfillClosed = true
+	db.usageBackfillMu.Unlock()
 	_, callerBounded := ctx.Deadline()
 	if !callerBounded {
 		var cancel context.CancelFunc

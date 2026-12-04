@@ -146,7 +146,8 @@ type serveOptions struct {
 	RestartArgs     []string
 	// ReloadConfig rebuilds the configuration with the same layers and flags
 	// as startup so saved provider settings apply without a restart.
-	ReloadConfig func() (config.Config, error)
+	ReloadConfig         func() (config.Config, error)
+	usageBackfillStarted func()
 }
 
 // serveMemoryLimitBytes is the default Go soft memory limit for the
@@ -287,16 +288,23 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if startupRebuild {
 		skipInitialSync = false
 	}
-	if !startupRebuild && !cfg.NoSync && !archiveOnly && skipInitialSync {
-		pending, pendingErr := database.ScopedUpgradePending(ctx)
+	scopedStartupPending := false
+	if !startupRebuild && !cfg.NoSync && !archiveOnly {
+		var pendingErr error
+		scopedStartupPending, pendingErr = database.ScopedUpgradePending(ctx)
 		if pendingErr != nil {
 			fatal("checking scoped upgrade before startup: %v", pendingErr)
 		}
-		if pending {
+		if scopedStartupPending {
 			skipInitialSync = false
 		}
 	}
 	workerAfterListen := !startupRebuild && !skipInitialSync && !cfg.NoSync && !archiveOnly
+	var releaseUsageBackfill func()
+	if startupRebuild || scopedStartupPending {
+		releaseUsageBackfill = database.HoldUsageCacheBackfill()
+		defer releaseUsageBackfill()
+	}
 
 	if notice := noSyncRebuildNotice(cfg.NoSync, archiveOnly, database.NeedsResync()); notice != "" {
 		fmt.Println(notice)
@@ -393,7 +401,10 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			OnStartupReconciled: func(stats sync.SyncStats, err error) {
 				onStartupReconciled(stats, err)
 			},
-			OnRebuildDeferred: func(batch sync.WatchBatch) { queueRebuildRetry(batch) },
+			OnRebuildDeferred: func(batch sync.WatchBatch) {
+				batch.UpgradeRetry = startupRebuild || scopedStartupPending
+				queueRebuildRetry(batch)
+			},
 		})
 		defer engine.Close()
 		if frictionReviews != nil {
@@ -771,6 +782,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if ctx.Err() != nil {
 		return nil
 	}
+	configureDaemonUsageCacheBackfill(ctx, database, idleTracker, opts.usageBackfillStarted)
 	startupProgress.SetPhase("starting HTTP server")
 	rt, err := startServerWithOptionalCaddy(ctx, cfg, srv, rtOpts)
 	if err != nil {
@@ -812,7 +824,6 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if idleTracker != nil {
 		go idleTracker.Run(ctx)
 	}
-	startDaemonUsageCacheBackfill(ctx, database, idleTracker)
 	workerStartupDone := make(chan struct{})
 	if completeWorkerStartup == nil {
 		close(workerStartupDone)
@@ -849,6 +860,17 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	defer func() { requestRestart(nil); <-maintenanceDone }()
 	prLinksDone := startDeferredArchiveTaskAfter(ctx, workerStartupDone, idleTracker, "pull request link backfill", database.BackfillPRLinks)
 	defer func() { requestRestart(nil); <-prLinksDone }()
+	var usageReady <-chan struct{}
+	if startupRebuild || scopedStartupPending {
+		usageReady = engine.StartupAttemptDone()
+	}
+	usageBackfillDone := startDeferredArchiveTaskAfter(ctx, usageReady, idleTracker, "usage cache backfill", func(ctx context.Context) error {
+		if releaseUsageBackfill != nil {
+			releaseUsageBackfill()
+		}
+		return database.StartUsageCacheBackfill(ctx)
+	})
+	defer func() { requestRestart(nil); <-usageBackfillDone }()
 	if imageTextManager == nil {
 		imageTextClearDone := make(chan struct{})
 		go func() {
@@ -1009,8 +1031,18 @@ func startDaemonUsageCacheBackfill(
 	ctx context.Context, backfiller usageCacheBackfiller,
 	idleTracker *server.IdleTracker,
 ) {
+	configureDaemonUsageCacheBackfill(ctx, backfiller, idleTracker, nil)
+	if err := backfiller.StartUsageCacheBackfill(ctx); err != nil && ctx.Err() == nil {
+		log.Printf("usage cache backfill: %v", err)
+	}
+}
+
+func configureDaemonUsageCacheBackfill(ctx context.Context, backfiller usageCacheBackfiller, idleTracker *server.IdleTracker, started func()) {
 	backfiller.SetUsageCacheNotificationWork(idleTracker.BeginWork)
 	backfiller.SetUsageCacheBackfillStarted(func() {
+		if started != nil {
+			started()
+		}
 		done, ok := idleTracker.BeginWork()
 		if !ok {
 			return
@@ -1018,14 +1050,11 @@ func startDaemonUsageCacheBackfill(
 		go func() {
 			defer done()
 			if err := backfiller.WaitUsageCacheBackfill(ctx); err != nil &&
-				ctx.Err() == nil {
+				ctx.Err() == nil && !errors.Is(err, context.Canceled) {
 				log.Printf("usage cache backfill: %v", err)
 			}
 		}()
 	})
-	if err := backfiller.StartUsageCacheBackfill(ctx); err != nil && ctx.Err() == nil {
-		log.Printf("usage cache backfill: %v", err)
-	}
 }
 
 func isFirstImport(ctx context.Context, cfg config.Config) (bool, error) {
@@ -1580,6 +1609,8 @@ func runWorkerResyncBuild(
 		if !full && !database.NeedsResync() {
 			return nil
 		}
+		releaseUsageBackfill := database.HoldUsageCacheBackfill()
+		defer releaseUsageBackfill()
 		engine.UpdateProgress(sync.Progress{
 			Phase:  sync.PhasePreparingResync,
 			Resync: true,

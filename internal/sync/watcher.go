@@ -69,6 +69,7 @@ type WatchBatch struct {
 	ReconcileRoots  []string      `json:"reconcile_roots,omitempty"`
 	FullSync        bool          `json:"full_sync,omitzero"`
 	LostEvents      bool          `json:"lost_events,omitzero"`
+	UpgradeRetry    bool          `json:"-"`
 	lifecycleTokens []backendLifecycleToken
 	// Cache invalidation can be reused only by the same engine; transport drops this proof.
 	preparedRecovery *Engine
@@ -150,6 +151,7 @@ type pendingWatchBatch struct {
 	maxPathBytes     int
 	fullSync         bool
 	lostEvents       bool
+	upgradeRetry     bool
 	preparedRecovery *Engine
 	immediate        bool // Keep control urgency with the batch it belongs to.
 	onOverflow       func(WatchBatchPromotionReason)
@@ -333,6 +335,7 @@ func (p *pendingWatchBatch) merge(other *pendingWatchBatch) {
 		}
 	}()
 	p.immediate = p.immediate || other.immediate
+	p.upgradeRetry = p.upgradeRetry || other.upgradeRetry
 	if other.fullSync {
 		p.makeFullSync(other.lostEvents)
 	}
@@ -431,6 +434,8 @@ func (p *pendingWatchBatch) TakeWithRootAgents(
 		return WatchBatch{}, false
 	}
 	p.immediate = false
+	upgradeRetry := p.upgradeRetry
+	p.upgradeRetry = false
 	if p.fullSync {
 		p.preparedRecovery = nil
 		p.fullSync = false
@@ -438,7 +443,7 @@ func (p *pendingWatchBatch) TakeWithRootAgents(
 		p.lostEvents = false
 		tokens := p.takeLifecycleTokens()
 		return WatchBatch{
-			FullSync: true, LostEvents: lostEvents, lifecycleTokens: tokens,
+			FullSync: true, LostEvents: lostEvents, UpgradeRetry: upgradeRetry, lifecycleTokens: tokens,
 		}, true
 	}
 	for rename := range p.backendRenames {
@@ -462,7 +467,7 @@ func (p *pendingWatchBatch) TakeWithRootAgents(
 				p.lostEvents = false
 				tokens := p.takeLifecycleTokens()
 				return WatchBatch{
-					FullSync: true, LostEvents: lostEvents, lifecycleTokens: tokens,
+					FullSync: true, LostEvents: lostEvents, UpgradeRetry: upgradeRetry, lifecycleTokens: tokens,
 				}, true
 			}
 		}
@@ -507,7 +512,7 @@ func (p *pendingWatchBatch) TakeWithRootAgents(
 	p.preparedRecovery = nil
 	return WatchBatch{
 		Paths: paths, Renames: renames, ReconcileRoots: roots,
-		LostEvents: lostEvents, lifecycleTokens: tokens, preparedRecovery: prepared,
+		LostEvents: lostEvents, UpgradeRetry: upgradeRetry, lifecycleTokens: tokens, preparedRecovery: prepared,
 	}, true
 }
 
@@ -1533,6 +1538,7 @@ func (w *Watcher) loop() {
 				}
 				retryRetained := false
 				if retry, ok := callbackRetryBatch(result.err); ok {
+					retry.UpgradeRetry = result.batch.UpgradeRetry
 					if !deferOnly {
 						retry.lifecycleTokens = append(
 							[]backendLifecycleToken(nil), result.batch.lifecycleTokens...,
@@ -1549,6 +1555,7 @@ func (w *Watcher) loop() {
 					case result.batch.FullSync:
 						w.eventSink.RetainRetry(WatchBatch{
 							FullSync:        true,
+							UpgradeRetry:    result.batch.UpgradeRetry,
 							LostEvents:      result.batch.LostEvents,
 							lifecycleTokens: lifecycleTokens,
 						})
@@ -1558,6 +1565,7 @@ func (w *Watcher) loop() {
 						// rename must conservatively retain full reconciliation.
 						w.eventSink.RetainRetry(WatchBatch{
 							FullSync:        true,
+							UpgradeRetry:    result.batch.UpgradeRetry,
 							LostEvents:      result.batch.LostEvents,
 							lifecycleTokens: lifecycleTokens,
 						})
@@ -1565,6 +1573,7 @@ func (w *Watcher) loop() {
 					case len(result.batch.ReconcileRoots) > 0:
 						w.eventSink.RetainRetry(WatchBatch{
 							ReconcileRoots:  result.batch.ReconcileRoots,
+							UpgradeRetry:    result.batch.UpgradeRetry,
 							LostEvents:      result.batch.LostEvents,
 							lifecycleTokens: lifecycleTokens,
 						})
@@ -1698,6 +1707,7 @@ func callbackRetryBatch(err error) (WatchBatch, bool) {
 }
 
 func retainWatchRetry(pending *pendingWatchBatch, retry WatchBatch) {
+	pending.upgradeRetry = pending.upgradeRetry || retry.UpgradeRetry
 	prepared := retry.preparedRecovery
 	if !pending.Empty() && pending.preparedRecovery != prepared {
 		prepared = nil

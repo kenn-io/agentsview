@@ -20,6 +20,16 @@ import (
 	"go.kenn.io/kit/stacktest"
 )
 
+func TestUpgradeRetryMarkerSurvivesOverflow(t *testing.T) {
+	pending := newPendingWatchBatch(1, 1000)
+	retainWatchRetry(pending, WatchBatch{Paths: []string{"first"}, UpgradeRetry: true})
+	pending.Add("second")
+	batch, ok := pending.Take()
+	require.True(t, ok)
+	assert.True(t, batch.FullSync)
+	assert.True(t, batch.UpgradeRetry)
+}
+
 const watcherTestTimeout = 5 * time.Second
 
 func requireReceiveWithin[T any](t *testing.T, ch <-chan T, timeout time.Duration) T {

@@ -45,6 +45,70 @@ func reloadGeminiSessionPath(root, id string) string {
 	return filepath.Join(root, "tmp", "project", "chats", "session-"+id+".json")
 }
 
+func TestDeferredUpgradeRetryHoldsUsageBackfill(t *testing.T) {
+	for _, overflow := range []bool{false, true} {
+		t.Run(map[bool]string{false: "source", true: "overflow"}[overflow], func(t *testing.T) {
+			root := t.TempDir()
+			const child = "019f41aa-2222-4222-8222-222222222222"
+			const parent = "3f7746a2-1111-4111-8111-111111111111"
+			const ts = "2026-07-08T10:00:00Z"
+			path := filepath.Join(root, "rollout-2026-07-08T11-00-00-"+child+".jsonl")
+			content := testjsonl.JoinJSONL(
+				testjsonl.CodexForkedSessionMetaJSON(child, parent, "/work/project", "user", ts),
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", ts),
+				testjsonl.CodexMsgJSON("assistant", "child answer", ts),
+			)
+			require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+			database := dbtest.OpenTestDB(t)
+			cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, SyncInterval: time.Millisecond}
+			var ingestion *daemonIngestion
+			engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{
+				AgentDirs: cfg.AgentDirs, Machine: "test-machine", DisableFilesystemProjectDiscovery: true,
+				OnRebuildDeferred: func(batch agentsync.WatchBatch) {
+					if overflow {
+						batch = agentsync.WatchBatch{FullSync: true}
+					}
+					batch.UpgradeRetry = true
+					ingestion.QueueWatchRetry(batch)
+				},
+			})
+			t.Cleanup(engine.Close)
+			ingestion = newDaemonIngestionDeferred(t.Context(), cfg, engine, database, nil, nil)
+			held, release := make(chan struct{}), make(chan struct{})
+			var releaseOnce sync.Once
+			unblock := func() { releaseOnce.Do(func() { close(release) }) }
+			defer unblock()
+			var heldOnce sync.Once
+			ingestion.watchRetryHeld = func() { heldOnce.Do(func() { close(held); <-release }) }
+			ingestion.StartWatchers()
+			t.Cleanup(ingestion.Stop)
+			stats := engine.SyncAll(t.Context(), nil)
+			require.Equal(t, 1, stats.Deferred)
+			ingestion.OpenWatcherDispatch()
+			select {
+			case <-held:
+			case <-time.After(30 * time.Second):
+				t.Fatal("deferred retry did not start")
+			}
+			started := make(chan struct{}, 1)
+			database.SetUsageCacheBackfillStarted(func() { started <- struct{}{} })
+			require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
+			select {
+			case <-started:
+				t.Fatal("backfill started during the deferred retry")
+			default:
+			}
+			unblock()
+			select {
+			case <-started:
+			case <-time.After(30 * time.Second):
+				t.Fatal("backfill did not start after the deferred retry")
+			}
+			require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
+		})
+	}
+}
+
 // pauseAfterStartup puts ingestion in the state of an idle daemon: startup
 // opened watcher dispatch, then client inactivity paused collection.
 func pauseAfterStartup(t *testing.T, ingestion *daemonIngestion) {

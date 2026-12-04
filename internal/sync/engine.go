@@ -3877,6 +3877,11 @@ func (e *Engine) StartupReconciled() bool {
 	}
 }
 
+// StartupAttemptDone closes when the first startup reconciliation attempt finishes.
+func (e *Engine) StartupAttemptDone() <-chan struct{} {
+	return e.startupAttemptReady
+}
+
 // AuthoritativeDiscoveryComplete reports whether a full discovery pass
 // completed without cancellation, safety abort, or provider listing failure.
 // Individual parser warnings do not make discovery incomplete.

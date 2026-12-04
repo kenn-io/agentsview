@@ -93,6 +93,7 @@ type daemonIngestion struct {
 	// startWatchersFn overrides startWatchers in tests to synchronize watcher
 	// installation with concurrent startup or foreground syncs.
 	startWatchersFn    func(config.Config) *ingestionWatchers
+	watchRetryHeld     func()
 	catchupOnOpen      bool
 	skipStartupCatchup bool
 }
@@ -822,6 +823,13 @@ func (d *daemonIngestion) syncWatchBatch(
 		return context.Canceled
 	}
 	defer done()
+	if batch.UpgradeRetry {
+		release := d.database.HoldUsageCacheBackfill()
+		defer release()
+		if d.watchRetryHeld != nil {
+			d.watchRetryHeld()
+		}
+	}
 	// The serve ctx reaches watcher-driven syncs so SIGTERM can interrupt
 	// database reconciliation before Stop waits for it.
 	return syncWatchBatch(d.ctx, d.engine, batch, func() watchRecoveryScope {

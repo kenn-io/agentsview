@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"sync"
 	"time"
 
 	"go.kenn.io/agentsview/internal/export"
@@ -42,7 +43,16 @@ func (db *DB) startUsageCacheBackfill(ctx context.Context, rerunIfActive bool) e
 		ctx = context.Background()
 	}
 	db.usageBackfillMu.Lock()
+	if db.usageBackfillClosed {
+		db.usageBackfillMu.Unlock()
+		return errors.New("usage cache background backfill on closed archive")
+	}
 	db.usageBackfillEnabled = true
+	if db.usageBackfillHolds > 0 {
+		db.usageBackfillResume = true
+		db.usageBackfillMu.Unlock()
+		return nil
+	}
 	if db.usageBackfillDone != nil {
 		select {
 		case <-db.usageBackfillDone:
@@ -83,6 +93,40 @@ func (db *DB) startUsageCacheBackfill(ctx context.Context, rerunIfActive bool) e
 		started()
 	}
 	return nil
+}
+
+// HoldUsageCacheBackfill stops the background pass until the returned function runs.
+func (db *DB) HoldUsageCacheBackfill() func() {
+	db.usageBackfillMu.Lock()
+	db.usageBackfillHolds++
+	cancel, done := db.usageBackfillCancel, db.usageBackfillDone
+	if done != nil {
+		select {
+		case <-done:
+		default:
+			db.usageBackfillResume = true
+			cancel()
+		}
+	}
+	db.usageBackfillMu.Unlock()
+	if done != nil {
+		<-done
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			db.usageBackfillMu.Lock()
+			db.usageBackfillHolds--
+			restart := db.usageBackfillHolds == 0 && db.usageBackfillResume && !db.usageBackfillClosed
+			if db.usageBackfillHolds == 0 {
+				db.usageBackfillResume = false
+			}
+			db.usageBackfillMu.Unlock()
+			if restart {
+				_ = db.StartUsageCacheBackfill(context.Background())
+			}
+		})
+	}
 }
 
 // SetUsageCacheBackfillStarted records a callback for daemon lifecycle

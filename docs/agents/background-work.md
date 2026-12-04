@@ -91,7 +91,9 @@ Codex data-loss bug or a merge blocker.
   Retirement cancels their coordinator context and waits for those leases
   before closing SQLite handles.
 - A writable daemon starts a newest-usage-first coverage pass after HTTP
-  readiness. A usage read also starts a pass when its timezone has no trusted
+  readiness. During an upgrade, the pass pauses for each re-read attempt and
+  resumes when the attempt ends, whatever its outcome.
+  A usage read also starts a pass when its timezone has no trusted
   claim or its catalog digest differs, unless a pass is already active. Each
   pass installs at most 256 sessions per cache transaction and yields between
   batches. The pass fills normalized facts and daily rollups for the
