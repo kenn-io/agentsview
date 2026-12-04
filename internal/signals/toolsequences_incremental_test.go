@@ -26,8 +26,8 @@ func TestToolSequenceContinuationBoundedReplay(t *testing.T) {
 	// window. Doubling the history may widen encoded ordinals, but state that
 	// kept even one byte per call would grow by more than the history length.
 	const history = 4 * TrailingFactCount
-	assert.InDelta(t, len(seedBlob(grepCalls(history))), len(seedBlob(grepCalls(2*history))), history-1)
 	calls := grepCalls(history)
+	assert.InDelta(t, len(seedBlob(calls)), len(seedBlob(grepCalls(2*history))), history-1)
 	state := SeedIncrementalState(calls, nil, "", "", nil, nil, 0, 0, 0)
 	require.Len(t, state.Trailing, TrailingFactCount)
 	require.NotNil(t, state.SequencePrefix.Active)
