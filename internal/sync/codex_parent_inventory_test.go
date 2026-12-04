@@ -239,7 +239,12 @@ func TestCodexInventoryCleanupAfterCanceledRemoteWrite(t *testing.T) {
 			t.Cleanup(engine.Close)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			ctx = WithWriteTurn(ctx, func(context.Context) (func(), error) { return func() {}, nil })
+			ctx = WithWriteTurn(ctx, func(ctx context.Context) (func(), error) {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				return func() {}, nil
+			})
 			engine.writeBatchOverride = func(batch []pendingWrite, mode syncWriteMode, force bool) (int, int, int, int) {
 				result := engine.writeBatchWithOutcomeContext(context.WithoutCancel(ctx), batch, mode, force)
 				cancel()
