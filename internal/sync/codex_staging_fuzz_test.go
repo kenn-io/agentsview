@@ -300,7 +300,7 @@ func TestCodexStagedScratchFailureIsSticky(t *testing.T) {
 
 	// The outcome wrapper must surface the sticky error so the engine
 	// treats the parse as failed and keeps prior archive content.
-	_, err = stagedCodexParseOutcome(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, parser.SourceFingerprint{}, staged)
+	_, err = stagedCodexParseOutcome(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, staged)
 	require.Error(t, err)
 	require.ErrorContains(t, err, "codex staging")
 }

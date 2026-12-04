@@ -112,9 +112,7 @@ func TestSourceFreshnessSnapshotPassParity(t *testing.T) {
 				row.DeletedAt = nil
 				messages, err := fx.db.GetAllMessages(t.Context(), "warm")
 				require.NoError(t, err)
-				for i := range messages {
-					messages[i].ID = 0
-				}
+				clearGeneratedMessageIDs(messages)
 				if !enabled {
 					want = row
 					wantMessages = messages

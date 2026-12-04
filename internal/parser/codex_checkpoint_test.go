@@ -163,8 +163,11 @@ func TestCodexParseCarriesSinglePassHashState(t *testing.T) {
 
 	fingerprint, err := provider.Fingerprint(t.Context(), source)
 	require.NoError(t, err)
+	staleFingerprint := fingerprint
+	staleHash := sha256.Sum256([]byte("earlier transcript snapshot"))
+	staleFingerprint.Hash = hex.EncodeToString(staleHash[:])
 	outcome, err := provider.Parse(t.Context(), ParseRequest{
-		Source: source, Fingerprint: fingerprint,
+		Source: source, Fingerprint: staleFingerprint,
 	})
 	require.NoError(t, err)
 	require.Len(t, outcome.Results, 1)
