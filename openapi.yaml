@@ -9356,6 +9356,8 @@ components:
           type: integer
         provider:
           type: string
+        server:
+          type: string
         total_bytes:
           format: int64
           type: integer

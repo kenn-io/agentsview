@@ -361,8 +361,35 @@ func TestSharedServerStartsIndexing(t *testing.T) {
 			saved, err := config.LoadReadOnly()
 			require.NoError(t, err)
 			assert.False(t, saved.Vector.Enabled)
+			ln, port := listenLoopback(t)
+			cfg.Host, cfg.Port = "127.0.0.1", port
+			ts := startTestServer(t, ln, server.New(cfg, database, nil, owner.ServerOptions()...).Handler())
+			var result vector.BuildStatus
+			require.NoError(t, json.Unmarshal(embeddingRequest(t, ts.Client(), ts.URL, "GET", "/api/v1/embeddings/status", "application/json", strings.NewReader(""), 200), &result))
+			require.NotNil(t, result.Setup)
+			assert.Equal(t, strings.TrimPrefix(stub.URL, "http://"), result.Setup.Server)
 		})
 	}
+}
+
+func TestUnreadableSharedServerStopsBuiltInChoice(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	dir := testDataDir(t)
+	require.NoError(t, embedlocal.RecordChoice())
+	shared, err := embedlocal.DefaultDir()
+	require.NoError(t, err)
+	// A newer writer's field may narrow who can use the server.
+	raw := `{"url":"http://127.0.0.1:4600","model":"m","dimensions":4,"apps":["agentsview"],"newer":true}`
+	require.NoError(t, os.WriteFile(filepath.Join(shared, "search-by-meaning-server.json"), []byte(raw), 0o600))
+	cfg, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	old := inspectLocalEmbeddings
+	t.Cleanup(func() { inspectLocalEmbeddings = old })
+	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
+	resolved, automatic := resolveSharedVectorConfig(t.Context(), cfg, database)
+	assert.False(t, automatic)
+	assert.False(t, resolved.Vector.Enabled)
 }
 
 func TestSharedChoiceExpandsIndexPath(t *testing.T) {
@@ -816,6 +843,7 @@ func TestEmbeddingsSetupStatusIdentifiesProviders(t *testing.T) {
 			} else {
 				if provider == "configured" {
 					assert.Equal(t, "configured", status.Provider)
+					assert.Equal(t, "127.0.0.1:30000", status.Server)
 				} else {
 					assert.Equal(t, "ollama", status.Provider)
 				}

@@ -3253,6 +3253,7 @@
   "meaning_name": "意味で検索",
   "meaning_off": "オフ",
   "meaning_on": "オン",
+  "meaning_on_server": "オン · {server}",
   "meaning_uses_ollama": "有効にすると Ollama を使用します",
   "meaning_ollama": "オン · Ollama",
   "meaning_turning_on": "有効化中",

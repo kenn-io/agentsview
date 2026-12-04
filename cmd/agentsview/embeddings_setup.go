@@ -53,11 +53,12 @@ type liveVectorServing struct {
 func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database *db.DB) (config.Config, bool) {
 	automatic := false
 	if !cfg.Vector.Enabled && cfg.DeploymentEmbeddings == nil && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
+		// An unreadable server record may name a server meant to replace the
+		// built-in one, so it stops the built-in choice too.
 		named, listed, err := embedlocal.ServerFor(sharedServerApp)
 		if err != nil {
 			log.Printf("search by meaning: read shared server: %v", err)
-		}
-		if listed {
+		} else if listed {
 			cfg, automatic = sharedVectorSetup(cfg, &named)
 		} else if chosen, err := embedlocal.ChoiceRecorded(); err != nil {
 			log.Printf("search by meaning: read shared choice: %v", err)
@@ -392,8 +393,11 @@ func embeddingsSetupStatus(ctx context.Context, status server.EmbeddingsSetupSta
 	status.Provider = "built-in"
 	if deployment.Endpoint != "" {
 		status.Provider = "configured"
-		if u, err := url.Parse(deployment.Endpoint); (err == nil && u.Port() == "11434") || deployment.OllamaCPUFallback {
+		u, err := url.Parse(deployment.Endpoint)
+		if (err == nil && u.Port() == "11434") || deployment.OllamaCPUFallback {
 			status.Provider = "ollama"
+		} else if err == nil {
+			status.Server = u.Host
 		}
 		return status, nil
 	}
