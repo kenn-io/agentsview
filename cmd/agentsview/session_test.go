@@ -235,14 +235,18 @@ func newRemoteUsageHandler(t *testing.T, spec remoteUsageSpec) (http.Handler, *r
 			ids := []string{}
 			raw := r.URL.Query().Get("partial")
 			if spec.apiVersion >= server.APIVersion {
-				require.NoError(t, json.Unmarshal([]byte(r.URL.Query().Get("candidates")), &reqs.CandidateIDs))
+				if !assert.NoError(t, json.Unmarshal([]byte(r.URL.Query().Get("candidates")), &reqs.CandidateIDs)) {
+					return
+				}
 			}
 			matches := spec.canonicalID == raw || spec.canonicalID == "codex:"+raw || spec.canonicalID == "kimi:"+raw
 			if matches {
 				ids = append(ids, spec.canonicalID)
 			}
 			data, err := json.Marshal(map[string]any{"ids": ids, "candidate_order": spec.apiVersion >= server.APIVersion})
-			require.NoError(t, err)
+			if !assert.NoError(t, err) {
+				return
+			}
 			writeJSONResponse(w, string(data))
 		case detailPath:
 			writeJSONResponse(w, detailJSON)

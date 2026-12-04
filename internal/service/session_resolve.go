@@ -15,8 +15,8 @@ func ResolveLegacySessionID(ctx context.Context, store db.Store, sessions Sessio
 	// ordered Get calls decide those cases as the per-prefix lookup did.
 	page, err := store.ListSessions(ctx, db.SessionFilter{IDs: ids, IDsExact: true, Limit: db.MaxSessionLimit})
 	if err != nil {
-		var identity *db.SessionIdentityError
-		if !errors.As(err, &identity) || identity.State != "ambiguous" {
+		identity, ok := errors.AsType[*db.SessionIdentityError](err)
+		if !ok || identity.State != "ambiguous" {
 			return "", err
 		}
 	} else if aliases, ok := store.(interface{ SessionLookupIDsMayDiffer() bool }); len(page.Sessions) == 0 || !ok || !aliases.SessionLookupIDsMayDiffer() {

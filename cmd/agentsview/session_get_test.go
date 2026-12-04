@@ -124,7 +124,11 @@ func TestResolveServiceSessionID(t *testing.T) {
 			svc := &stubLegacyResolver{stubGetService: &stubGetService{}, id: tc.id, err: tc.err}
 			got, err := resolveServiceSessionID(t.Context(), svc, "abc")
 			assert.Equal(t, tc.id, got)
-			assert.ErrorIs(t, err, tc.wantErr)
+			if tc.wantErr == nil {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, tc.wantErr)
+			}
 			assert.Equal(t, 1, svc.calls)
 			assert.Empty(t, svc.getCalls)
 		})

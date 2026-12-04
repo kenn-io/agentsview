@@ -320,6 +320,18 @@ func (b *httpBackend) ResolveLegacySessionID(ctx context.Context, raw string) (s
 	if err != nil {
 		return "", err
 	}
+	if b.signed {
+		resolverURL, err := url.Parse(b.baseURL + "/api/v1/session-ids/resolve")
+		if err == nil {
+			query := resolverURL.Query()
+			query.Set("partial", raw)
+			query.Set("candidates", string(candidates))
+			resolverURL.RawQuery = query.Encode()
+			if len(resolverURL.RequestURI()) > requestsign.MaxHeaderBytes {
+				return "", service.ErrRawLookupUnsupported
+			}
+		}
+	}
 	q := &apiclient.GetAPIV1SessionIdsResolveQuery{Partial: raw, Candidates: new(string(candidates))}
 	api, err := b.apiClient(b.client)
 	if err != nil {
