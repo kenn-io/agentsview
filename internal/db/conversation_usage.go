@@ -131,11 +131,11 @@ var conversationUsageSchema = conversationUsageSchemaSQL()
 
 const conversationUsageKeyBackfillPendingKey = "conversation_usage_key_backfill_pending"
 
-func fillPendingConversationUsageKeysTx(tx transactionQueries, sessionID string) error {
+func fillPendingConversationUsageKeysTx(tx transactionQueries, sessionID string, fromOrdinal int) error {
 	row := ` FROM messages m WHERE m.session_id=conversation_messages.session_id AND m.ordinal=conversation_messages.ordinal)`
 	_, err := tx.Exec(`UPDATE conversation_messages SET usage_key=(SELECT `+conversationUsageKeyExpr("m")+row+`
-	 WHERE session_id=? AND removed=0 AND ((usage_key IS NULL AND EXISTS(SELECT 1 FROM archive_metadata WHERE key=?))
-	 OR (usage_key=(SELECT `+conversationUsageLegacyKeyExpr("m")+row+` AND usage_key IS NOT (SELECT `+conversationUsageKeyExpr("m")+row+`))`, sessionID, conversationUsageKeyBackfillPendingKey)
+	 WHERE session_id=? AND ordinal>=? AND removed=0 AND ((usage_key IS NULL AND EXISTS(SELECT 1 FROM archive_metadata WHERE key=?))
+	 OR (usage_key=(SELECT `+conversationUsageLegacyKeyExpr("m")+row+` AND usage_key IS NOT (SELECT `+conversationUsageKeyExpr("m")+row+`))`, sessionID, fromOrdinal, conversationUsageKeyBackfillPendingKey)
 	return err
 }
 

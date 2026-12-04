@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -8,6 +9,63 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestConversationUsageKeysPrepareOnlyReplacedRange(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		name := "pending backfill"
+		if legacy {
+			name = "legacy key"
+		}
+		t.Run(name, func(t *testing.T) {
+			d := testDB(t)
+			_, err := d.EnsureConversationExportInitialized(t.Context())
+			require.NoError(t, err)
+			require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+			msgs := []Message{
+				{SessionID: "chat", Ordinal: 0, Role: "assistant", Content: "first", SourceUUID: "first", Model: "model\x1fvariant"},
+				{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "second", SourceUUID: "second", Model: "model\x1fvariant"},
+			}
+			require.NoError(t, d.InsertMessages(t.Context(), msgs))
+			if legacy {
+				_, err = d.getWriter().Exec(t.Context(), `UPDATE conversation_messages SET usage_key=(SELECT `+conversationUsageLegacyKeyExpr("m")+` FROM messages m WHERE m.session_id=conversation_messages.session_id AND m.ordinal=conversation_messages.ordinal) WHERE session_id='chat'`)
+			} else {
+				_, err = d.getWriter().Exec(t.Context(), `UPDATE conversation_messages SET usage_key=NULL WHERE session_id='chat'`)
+				require.NoError(t, err)
+				_, err = d.getWriter().Exec(t.Context(), `INSERT INTO archive_metadata(key,value) VALUES (?, '1')`, conversationUsageKeyBackfillPendingKey)
+			}
+			require.NoError(t, err)
+			key := func(ordinal int) sql.NullString {
+				var value sql.NullString
+				require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT usage_key FROM conversation_messages WHERE session_id='chat' AND ordinal=? AND removed=0`, ordinal).Scan(&value))
+				return value
+			}
+			first, second := key(0), key(1)
+			_, err = d.WriteSessionIncremental(t.Context(), "chat", []Message{{SessionID: "chat", Ordinal: 2, Role: "user", Content: "third", SourceUUID: "third"}}, IncrementalSessionUpdate{MsgCount: 3, NextOrdinal: 3})
+			require.NoError(t, err)
+			assert.Equal(t, first, key(0))
+			assert.Equal(t, second, key(1))
+			head, err := d.ReadChangeStreamHead(t.Context())
+			require.NoError(t, err)
+			msgs[1].TokenUsage = []byte(`{"input_tokens":20,"output_tokens":5}`)
+			_, err = d.WriteSessionIncremental(t.Context(), "chat", msgs[1:], IncrementalSessionUpdate{ReplaceFromOrdinal: new(1), MsgCount: 2, NextOrdinal: 2})
+			require.NoError(t, err)
+			assert.Equal(t, first, key(0))
+			assert.NotEqual(t, second, key(1))
+			batch, err := d.ReadChangeStream(t.Context(), head.Head, nil)
+			require.NoError(t, err)
+			require.Len(t, batch.Messages, 2)
+			found := false
+			for _, message := range batch.Messages {
+				if message.Role == "assistant" {
+					found = true
+					require.NotNil(t, message.Usage)
+					assert.Equal(t, 20, message.Usage.InputTokens)
+				}
+			}
+			assert.True(t, found, "updated usage is published")
+		})
+	}
+}
 
 // An archive written before message usage revisions existed records each
 // message's usage fingerprint when it opens, so its first later usage change
