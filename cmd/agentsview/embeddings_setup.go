@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"net/url"
 	"os"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/power"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/vector"
+	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedlocal"
 )
 
@@ -81,6 +83,7 @@ func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database 
 				// ServerFor has already validated the URL.
 				u, _ := url.Parse(named.URL)
 				shared.server = u.Host
+				cfg.Vector.Embeddings.RequestDimensions = sharedDimensionsField(ctx, cfg.Vector.Embeddings)
 			}
 		} else if chosen, err := embedlocal.ChoiceRecorded(); err != nil {
 			log.Printf("search by meaning: read shared choice: %v", err)
@@ -94,6 +97,31 @@ func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database 
 		}
 	}
 	return cfg, shared
+}
+
+// sharedDimensionsField reports whether requests to a shared server carry the
+// dimensions field. It asks once at startup, and the answer joins the
+// generation's identity, so every build and search of a generation use the
+// same requests. A server that rejects the field but answers the same request
+// without it goes without it; its answer's size is then checked as usual.
+func sharedDimensionsField(ctx context.Context, c config.VectorEmbeddingsConfig) bool {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	probe := func(c config.VectorEmbeddingsConfig) error {
+		encoder, err := newVectorQueryEncoder(c, "")
+		if err != nil {
+			return err
+		}
+		_, err = encoder.Encode(ctx, []string{"search by meaning"})
+		return err
+	}
+	apiErr, ok := errors.AsType[*embedclient.APIError](probe(c))
+	if !ok || (apiErr.StatusCode != http.StatusBadRequest && apiErr.StatusCode != http.StatusUnprocessableEntity) {
+		return true
+	}
+	c.RequestDimensions = false
+	_, rejected := errors.AsType[*embedclient.APIError](probe(c))
+	return rejected
 }
 
 func sharedVectorSetup(cfg config.Config, named *embedlocal.Server) (config.Config, bool) {

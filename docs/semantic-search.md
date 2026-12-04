@@ -49,7 +49,9 @@ same rules apply: on its next launch AgentsView embeds through that server in
 place of the built-in one, without editing `config.toml`, and rebuilds once for
 the new model. **Settings → Embeddings** shows the server's host and port, such
 as **On · 127.0.0.1:4600**. AgentsView asks the server for the recorded
-dimensions, and stops asking if the server rejects that request field. A shared
+dimensions. If the server rejects that request field when AgentsView starts,
+AgentsView leaves it off until the next start, which rebuilds the index if the
+answer changed. A shared
 server that leaves AgentsView off its list changes nothing. If AgentsView can't
 read the saved server, search by meaning stays off and settings explains why
 instead of offering the built-in server, unless your own settings already

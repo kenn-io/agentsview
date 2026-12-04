@@ -224,9 +224,6 @@ type VectorEmbeddingsConfig struct {
 	// length. Part of the generation fingerprint: enabling it re-embeds the
 	// archive on the next build.
 	RequestDimensions bool `toml:"request_dimensions" json:"request_dimensions,omitempty"`
-	// DimensionsOptional, set only for a shared server, lets requests drop
-	// the dimensions field when the endpoint rejects it. Never saved.
-	DimensionsOptional bool `toml:"-" json:"-"`
 	// MaxInputChars caps the rune length of each chunk sent for
 	// embedding. Default 8192.
 	MaxInputChars int `toml:"max_input_chars" json:"max_input_chars"`
@@ -4704,10 +4701,8 @@ func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, erro
 			if err != nil {
 				return err
 			}
-			// The recorded dimensions may be below the model's default, and a
-			// model that can't reduce them may reject the request field.
+			// The recorded dimensions may be below the model's default.
 			candidate.Vector.Embeddings.RequestDimensions = true
-			candidate.Vector.Embeddings.DimensionsOptional = true
 			candidate.Vector.DBPath = c.Vector.DBPath
 			eligible = true
 			return nil

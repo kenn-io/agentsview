@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -363,14 +364,19 @@ func TestSharedServerStartsIndexing(t *testing.T) {
 			case <-time.After(45 * time.Second):
 				require.FailNow(t, "shared server did not start indexing")
 			}
-			owner.serving.manager.Wait()
-			generations, err := owner.serving.manager.Generations(t.Context())
-			require.NoError(t, err)
+			// The first request may be the startup check, so wait for the build.
+			want := map[string]string{"fake-model": "retired", "shared-model": "active"}
 			states := map[string]string{}
-			for _, generation := range generations {
-				states[generation.Model] = generation.State
-			}
-			assert.Equal(t, map[string]string{"fake-model": "retired", "shared-model": "active"}, states)
+			require.Eventually(t, func() bool {
+				owner.serving.manager.Wait()
+				generations, err := owner.serving.manager.Generations(t.Context())
+				require.NoError(t, err)
+				clear(states)
+				for _, generation := range generations {
+					states[generation.Model] = generation.State
+				}
+				return maps.Equal(want, states)
+			}, 45*time.Second, 50*time.Millisecond, "states: %v", states)
 			saved, err := config.LoadReadOnly()
 			require.NoError(t, err)
 			assert.False(t, saved.Vector.Enabled)
@@ -522,55 +528,91 @@ func TestUnreadableSharedServerKeepsOwnSettings(t *testing.T) {
 	}
 }
 
-func TestSharedServerDropsRejectedDimensionsField(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	testDataDir(t)
-	var withField, withoutField atomic.Int64
-	// A server whose model can't reduce its width rejects the field.
-	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var request struct {
-			Dimensions int      `json:"dimensions"`
-			Input      []string `json:"input"`
-		}
-		if !assert.NoError(t, json.UnmarshalRead(r.Body, &request)) {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		if request.Dimensions != 0 {
-			withField.Add(1)
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(`{"error":{"message":"this model does not support matryoshka representation","type":"BadRequestError"}}`))
-			return
-		}
-		withoutField.Add(1)
-		writeEmbeddingsResponse(t, w, len(request.Input), 4)
-	}))
-	defer stub.Close()
-	cfg, err := config.LoadReadOnly()
-	require.NoError(t, err)
-	candidate, eligible, err := cfg.SharedVectorSetup(&embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}})
-	require.NoError(t, err)
-	require.True(t, eligible)
-	encoder, err := newVectorQueryEncoder(candidate.Vector.Embeddings, "")
-	require.NoError(t, err)
-	for range 2 {
-		vectors, err := encoder.Encode(t.Context(), []string{"alpha"})
-		require.NoError(t, err)
-		require.Len(t, vectors, 1)
-		assert.Len(t, vectors[0], 4)
+func TestSharedServerChoosesDimensionsFieldOnce(t *testing.T) {
+	type stubState struct {
+		rejectField atomic.Bool
+		size        atomic.Int64
+		withField   atomic.Int64
 	}
-	assert.EqualValues(t, 1, withField.Load(), "the field is dropped after the first rejection")
-	assert.EqualValues(t, 2, withoutField.Load())
+	resolve := func(t *testing.T, recorded int, state *stubState) config.VectorEmbeddingsConfig {
+		t.Helper()
+		setTestHome(t, t.TempDir())
+		dir := testDataDir(t)
+		stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var request struct {
+				Dimensions int      `json:"dimensions"`
+				Input      []string `json:"input"`
+			}
+			if !assert.NoError(t, json.UnmarshalRead(r.Body, &request)) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if request.Dimensions != 0 {
+				state.withField.Add(1)
+				if state.rejectField.Load() {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"error":{"message":"this model does not support matryoshka representation","type":"BadRequestError"}}`))
+					return
+				}
+			}
+			writeEmbeddingsResponse(t, w, len(request.Input), int(state.size.Load()))
+		}))
+		t.Cleanup(stub.Close)
+		require.NoError(t, embedlocal.RecordServer(embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: recorded, Apps: []string{sharedServerApp}}))
+		cfg, err := config.LoadReadOnly()
+		require.NoError(t, err)
+		database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+		resolved, shared := resolveSharedVectorConfig(t.Context(), cfg, database)
+		require.True(t, shared.automatic)
+		return resolved.Vector.Embeddings
+	}
+	encode := func(t *testing.T, c config.VectorEmbeddingsConfig) (error, error) {
+		t.Helper()
+		query, err := newVectorQueryEncoder(c, "")
+		require.NoError(t, err)
+		document, err := newVectorDocumentEncoder(c, "")
+		require.NoError(t, err)
+		_, queryErr := query.Encode(t.Context(), []string{"alpha"})
+		_, documentErr := document(t.Context(), []string{"beta"})
+		return queryErr, documentErr
+	}
 
-	// A recorded size the model can't produce reports the mismatch.
-	candidate, eligible, err = cfg.SharedVectorSetup(&embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: 2, Apps: []string{sharedServerApp}})
-	require.NoError(t, err)
-	require.True(t, eligible)
-	encoder, err = newVectorQueryEncoder(candidate.Vector.Embeddings, "")
-	require.NoError(t, err)
-	_, err = encoder.Encode(t.Context(), []string{"alpha"})
-	require.ErrorContains(t, err, "has 4 dimensions, expected 2")
+	t.Run("server rejects the field", func(t *testing.T) {
+		state := &stubState{}
+		state.rejectField.Store(true)
+		state.size.Store(4)
+		embeddings := resolve(t, 4, state)
+		assert.False(t, embeddings.RequestDimensions)
+		probes := state.withField.Load()
+		queryErr, documentErr := encode(t, embeddings)
+		require.NoError(t, queryErr)
+		require.NoError(t, documentErr)
+		assert.Equal(t, probes, state.withField.Load(), "builds and searches leave the field off")
+	})
+
+	t.Run("server starts rejecting the field later", func(t *testing.T) {
+		state := &stubState{}
+		state.size.Store(4)
+		embeddings := resolve(t, 4, state)
+		require.True(t, embeddings.RequestDimensions)
+		queryErr, documentErr := encode(t, embeddings)
+		require.NoError(t, queryErr)
+		require.NoError(t, documentErr)
+		state.rejectField.Store(true)
+		queryErr, documentErr = encode(t, embeddings)
+		assert.Error(t, queryErr, "a generation must not switch requests partway")
+		assert.Error(t, documentErr, "a generation must not switch requests partway")
+	})
+
+	t.Run("recorded size the model can't produce", func(t *testing.T) {
+		state := &stubState{}
+		state.rejectField.Store(true)
+		state.size.Store(4)
+		embeddings := resolve(t, 2, state)
+		queryErr, _ := encode(t, embeddings)
+		require.ErrorContains(t, queryErr, "has 4 dimensions, expected 2")
+	})
 }
 
 func TestSharedServerSurvivesWriteLockRetry(t *testing.T) {
