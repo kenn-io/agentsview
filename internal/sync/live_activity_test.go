@@ -205,8 +205,11 @@ func TestLiveActivityBoundsRetriesAndExpiration(t *testing.T) {
 	t.Parallel()
 	now := time.Unix(1_800_000_000, 0).UTC()
 	history := filepath.Join(t.TempDir(), "history.jsonl")
+	// One poll decodes more hints than the state may hold, so the state
+	// bound evicts some of the retries.
+	const maxEntries, maxHintIDs = 4, 8
 	var records strings.Builder
-	for i := range liveActivityMaxEntries + 1 {
+	for i := range maxHintIDs + 1 {
 		records.WriteString(hintRecord(fmt.Sprintf("id-%05d", i), now))
 	}
 	require.NoError(t, os.WriteFile(history, []byte(records.String()), 0o644))
@@ -222,16 +225,20 @@ func TestLiveActivityBoundsRetriesAndExpiration(t *testing.T) {
 	}, func(context.Context, []string) error {
 		return nil
 	}, nil)
+	poller.maxEntries = maxEntries
+	poller.maxHintIDs = maxHintIDs
 
 	stats, err := poller.PollOnce(t.Context(), now)
 	require.NoError(t, err)
-	assert.LessOrEqual(t, len(poller.hot)+len(poller.retries), liveActivityMaxEntries)
-	assert.Equal(t, liveActivityMaxEntries, lookups)
-	assert.Equal(t, liveActivityMaxEntries, stats.SessionLookups)
+	assert.Len(t, poller.retries, maxEntries)
+	assert.Empty(t, poller.hot)
+	assert.Equal(t, maxHintIDs, lookups)
+	assert.Equal(t, maxHintIDs, stats.SessionLookups)
 
 	_, err = poller.PollOnce(t.Context(), now.Add(liveActivityRetryTTL-time.Second))
 	require.NoError(t, err)
-	assert.Greater(t, lookups, liveActivityMaxEntries)
+	assert.Equal(t, maxHintIDs+maxEntries, lookups,
+		"the second poll retries only the retained entries")
 	beforeExpiry := lookups
 	_, err = poller.PollOnce(t.Context(), now.Add(liveActivityRetryTTL+time.Second))
 	require.NoError(t, err)
@@ -246,9 +253,10 @@ func TestLiveActivityHintBudgetIsGlobalAcrossSources(t *testing.T) {
 	dir := t.TempDir()
 	first := filepath.Join(dir, "first.jsonl")
 	second := filepath.Join(dir, "second.jsonl")
+	const maxHintIDs = 4
 	var firstRecords strings.Builder
 	var secondRecords strings.Builder
-	for i := range activityHintMaxIDsPerPoll - 1 {
+	for i := range maxHintIDs - 1 {
 		firstRecords.WriteString(hintRecord(fmt.Sprintf("first-%05d", i), now))
 	}
 	secondRecords.WriteString(hintRecord("second-00000", now))
@@ -271,12 +279,13 @@ func TestLiveActivityHintBudgetIsGlobalAcrossSources(t *testing.T) {
 	}, func(context.Context, []string) error {
 		return nil
 	}, nil)
+	poller.maxHintIDs = maxHintIDs
 
 	firstStats, err := poller.PollOnce(t.Context(), now)
 	require.NoError(t, err)
-	assert.Equal(t, activityHintMaxIDsPerPoll, decoder.decoded)
-	assert.Len(t, lookupIDs, activityHintMaxIDsPerPoll-1)
-	assert.Equal(t, activityHintMaxIDsPerPoll-1, firstStats.SessionLookups)
+	assert.Equal(t, maxHintIDs, decoder.decoded)
+	assert.Len(t, lookupIDs, maxHintIDs-1)
+	assert.Equal(t, maxHintIDs-1, firstStats.SessionLookups)
 	assert.NotContains(t, lookupIDs, "codex:second-00000")
 	assert.NotContains(t, lookupIDs, "codex:second-00001")
 	secondCursor := poller.cursors[liveActivityCursorKey{path: second}]

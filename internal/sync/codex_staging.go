@@ -86,6 +86,9 @@ type codexStagingSink struct {
 	stageErr        error
 	validationStats db.ValidationStats
 	forkSummaries   map[string]bool
+	// afterStageEvent is a test seam called after each result event row is
+	// stored; nil in production.
+	afterStageEvent func()
 }
 
 // fail records the sticky staging failure. Later events and the publish
@@ -590,6 +593,9 @@ func (s *codexStagingSink) AppendToolResultEvent(ctx context.Context,
 	); err != nil {
 		s.fail(err)
 		return
+	}
+	if s.afterStageEvent != nil {
+		s.afterStageEvent()
 	}
 
 	// Definite findings from the stored (blanked) content — the same

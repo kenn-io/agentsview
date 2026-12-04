@@ -306,19 +306,34 @@ func TestDarwinWatcherFilteredNativeDeliveryPreservesShallowTimer(t *testing.T) 
 
 func TestDarwinWatcherFileLifecycleAndNativeLatency(t *testing.T) {
 	root := t.TempDir()
-	watcher, batches := newDarwinTestWatcher(t, root, nil, darwinFSEventsLatency)
+	backend, err := newDarwinWatchBackend(nil, darwinFSEventsLatency)
+	require.NoError(t, err)
+	batches := make(chan WatchBatch, 32)
+	// The Go batch delay outlasts waitForDarwinBatch, so a native delivery
+	// that waited for it would never arrive in time.
+	watcher, err := newWatcherWithBackend(
+		time.Minute,
+		20*time.Millisecond,
+		func(_ context.Context, batch WatchBatch) error {
+			batches <- batch
+			return nil
+		},
+		backend,
+		defaultWatchBatchMaxEntries,
+		defaultWatchBatchMaxPathBytes,
+	)
+	require.NoError(t, err)
+	t.Cleanup(watcher.Stop)
+	result := watcher.WatchRecursiveBudgeted(root, 1)
+	require.NoError(t, result.Err)
+	require.Equal(t, 1, result.Watched)
 	watcher.Start()
 
 	path := filepath.Join(root, "session.jsonl")
-	createdAt := time.Now()
 	require.NoError(t, os.WriteFile(path, []byte("created"), 0o600))
 	created := waitForDarwinBatch(t, batches, func(batch WatchBatch) bool {
 		return slices.Contains(batch.Paths, path)
 	})
-	deliveryElapsed := time.Since(createdAt)
-	t.Logf("500ms FSEvents create delivery elapsed: %s", deliveryElapsed.Round(time.Millisecond))
-	assert.Less(t, deliveryElapsed, 900*time.Millisecond,
-		"native latency must not be followed by the configured 500ms Go batch delay")
 	assert.False(t, created.FullSync)
 
 	require.NoError(t, os.WriteFile(path, []byte("modified"), 0o600))

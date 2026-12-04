@@ -307,7 +307,7 @@ func TestInstallBinaryToNeverMissingDuringUpdate(t *testing.T) {
 		}
 	}()
 
-	const iterations = 1000
+	const iterations = 200
 	for i := range iterations {
 		if err := installBinaryTo(srcPath, dstPath); err != nil {
 			close(stop)

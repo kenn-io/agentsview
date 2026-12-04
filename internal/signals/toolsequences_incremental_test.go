@@ -8,8 +8,11 @@ import (
 )
 
 func TestToolSequenceContinuationBoundedReplay(t *testing.T) {
-	calls := make([]ToolCallRow, 0, 2000)
-	for i := range 2000 {
+	// Four trailing windows of history: the sequence start leaves the window,
+	// and state that kept every call would pass the size bound below.
+	const history = 4 * TrailingFactCount
+	calls := make([]ToolCallRow, 0, history)
+	for i := range history {
 		calls = append(calls, ToolCallRow{MessageOrdinal: i, ToolName: "Grep", Category: "Grep", InputJSON: `{"pattern":"alpha"}`, ResultContent: "No matches found"})
 	}
 	state := SeedIncrementalState(calls, nil, "", "", nil, nil, 0, 0, 0)
@@ -48,7 +51,7 @@ func TestToolSequenceContinuationBoundedReplay(t *testing.T) {
 	}
 	fold(nil, nil, true)
 	fold(nil, nil, false)
-	fold([]ToolCallRow{{MessageOrdinal: 2000, ToolName: "Read", Category: "Read", ResultContent: "content"}, {MessageOrdinal: 2000, CallIndex: 1, ToolName: "Grep", Category: "Grep", ResultContent: "No matches found"}}, nil, false)
+	fold([]ToolCallRow{{MessageOrdinal: history, ToolName: "Read", Category: "Read", ResultContent: "content"}, {MessageOrdinal: history, CallIndex: 1, ToolName: "Grep", Category: "Grep", ResultContent: "No matches found"}}, nil, false)
 	// Replacing the recovery joins a sequence whose start has already left the window.
 	changed := calls[len(calls)-2]
 	changed.ResultContent = "No matches found"
@@ -56,7 +59,7 @@ func TestToolSequenceContinuationBoundedReplay(t *testing.T) {
 	fact := factsFor([]ToolCallRow{changed})[0]
 	fold(nil, map[CallPos]ToolFact{fact.CallPos: fact}, true)
 	// A new recovery separates the crossing sequence from the next same-message start.
-	fold([]ToolCallRow{{MessageOrdinal: 2001, ToolName: "Read", ResultContent: "content"}, {MessageOrdinal: 2001, CallIndex: 1, ToolName: "Grep", ResultContent: "No matches found"}}, nil, false)
+	fold([]ToolCallRow{{MessageOrdinal: history + 1, ToolName: "Read", ResultContent: "content"}, {MessageOrdinal: history + 1, CallIndex: 1, ToolName: "Grep", ResultContent: "No matches found"}}, nil, false)
 	changed = calls[len(calls)-1]
 	changed.ContentOutcome = ToolOutcomeContent
 	fact = factsFor([]ToolCallRow{changed})[0]

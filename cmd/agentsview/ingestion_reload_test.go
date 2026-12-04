@@ -226,10 +226,20 @@ func TestDaemonIngestionSharedCatchupPreservesLifecycle(t *testing.T) {
 	headers, _ := searchIngestionArchive(t, ts.URL, "overnight")
 	assert.Equal(t, "true", headers.Get(apiclient.ArchiveStaleHeader))
 	require.True(t, f.ingestion.Active(), "watching resumes before catch-up finishes")
-	start := time.Now()
-	headers, _ = searchIngestionArchive(t, ts.URL, "overnight")
-	assert.Equal(t, "true", headers.Get(apiclient.ArchiveStaleHeader))
-	assert.Less(t, time.Since(start), ingestionWaitBudget, "later readers reuse the expired budget instead of starting another wait")
+	// A later reader that started its own wait would now wait an hour; one
+	// that reuses the expired shared deadline returns at once.
+	f.ingestion.mu.Lock()
+	f.ingestion.catchupBudget = time.Hour
+	f.ingestion.mu.Unlock()
+	client, err := apiclient.NewHTTPClient(ts.URL, "", http.DefaultClient)
+	require.NoError(t, err)
+	var later *apiclient.GetAPIV1SearchResp
+	requireReturns(t, "a later reader during the blocked catch-up", func() {
+		later, err = client.GetAPIV1SearchWithResponse(t.Context(), &apiclient.GetAPIV1SearchRequestOptions{Query: &apiclient.GetAPIV1SearchQuery{Q: "overnight"}})
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, later.StatusCode, string(later.Body))
+	assert.Equal(t, "true", later.HTTPResponse.Header.Get(apiclient.ArchiveStaleHeader))
 	waitForSuspension(true)
 	assert.True(t, f.ingestion.Active(), "an idle deadline during catch-up keeps collection alive")
 	assert.True(t, f.ingestion.Pending(), "the blocked catch-up still owes an archive refresh")

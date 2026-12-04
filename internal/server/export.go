@@ -10,13 +10,13 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"regexp"
 	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/kit/consolewindow"
 )
 
 // gistResponse represents the relevant fields from GitHub's
@@ -30,7 +30,7 @@ type gistResponse struct {
 }
 
 var ghAuthTokenOutput = func(ctx context.Context) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "gh", "auth", "token")
+	cmd := consolewindow.CommandContext(ctx, "gh", "auth", "token")
 	cmd.Stderr = io.Discard
 	return cmd.Output()
 }

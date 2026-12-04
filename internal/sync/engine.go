@@ -504,6 +504,9 @@ type Engine struct {
 	// changedPathListedHook is a test seam called after a changed-path
 	// listing and before its re-list check; nil in production.
 	changedPathListedHook func(path string)
+	// codexStagedEventHook is a test seam called after a staged Codex parse
+	// stores a result event row; nil in production.
+	codexStagedEventHook func()
 	// antigravitySummaryDigests is a test seam for simulating transient
 	// conversation_summaries.db read failures; nil uses parser.AntigravitySummaryDigests.
 	antigravitySummaryDigests func(context.Context, string) (map[string]string, error)

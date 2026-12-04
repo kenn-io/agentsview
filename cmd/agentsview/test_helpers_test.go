@@ -8,9 +8,29 @@ import (
 	"os"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
+
+// requireReturns runs fn and fails the test if it has not returned within a
+// hang guard. Callers configure the waits inside fn to last an hour, so fn
+// returns within the guard only when the event under test, such as context
+// cancellation, ends it. fn runs on another goroutine and must not call
+// require.
+func requireReturns(t *testing.T, what string, fn func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fn()
+	}()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second): // hang guard; the event is fn returning
+		require.FailNow(t, what+" did not return")
+	}
+}
 
 // defaultArchiveQueryPolicy builds an archiveQueryPolicy seeded with the
 // defaults shared by the usage tests: skip the read-only daemon and refresh

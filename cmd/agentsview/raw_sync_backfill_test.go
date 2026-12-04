@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/base64"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -331,7 +333,7 @@ func TestRawSyncBackfillCommandRegistersPublicContract(t *testing.T) {
 	assert.NotContains(t, help, "--credential")
 }
 
-func TestRawSyncBackfillCommandReturnsIncompleteWithoutWaitingOffline(t *testing.T) {
+func TestRawSyncBackfillReturnsIncompleteWithoutWaitingOffline(t *testing.T) {
 	dataDir := t.TempDir()
 	root := filepath.Join(t.TempDir(), "claude")
 	rawtest.Claude(t, root)
@@ -340,31 +342,37 @@ func TestRawSyncBackfillCommandReturnsIncompleteWithoutWaitingOffline(t *testing
 		[]byte(fmt.Sprintf("[agents.claude]\ndirs = [%q]\n", root)), 0o600,
 	))
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-	t.Setenv("AGENTSVIEW_RAW_SYNC_URL", "http://127.0.0.1:1")
-	t.Setenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID", "device-a")
-	t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "credential-value")
-	args := []string{
-		"source", "raw", "backfill", "--run-id", "offline-a", "--provider", "claude",
-		"--batch-size", "1", "--json", "--allow-insecure-http",
-	}
+	cfg, err := normalizeRawSyncBackfillConfig(rawSyncBackfillConfig{
+		Server: "http://127.0.0.1:1", DeviceID: "device-a", AllowInsecureHTTP: true,
+		RunID: "offline-a", Providers: []string{"claude"}, BatchSize: 1, Format: "json",
+	}, "credential-value")
+	require.NoError(t, err)
 
-	started := time.Now()
-	output, err := executeCommand(newRootCommand(), args...)
-	require.Error(t, err)
-	assert.True(t, isSilentExitError(err))
-	assert.Less(t, time.Since(started), 15*time.Second,
-		"a finite invocation must not wait for the one-minute upload retry")
-	assert.JSONEq(t, `{"run_id":"offline-a","discovery":"open","captured":1,"acknowledged":0,"pending":1,"watermark":0,"failures":{"upload":1},"complete":false}`, output)
-	assert.NotContains(t, output, root)
-	assert.NotContains(t, err.Error(), root)
-	assert.NotContains(t, err.Error(), "credential-value")
+	// The bubble's clock advances only while every goroutine waits on a
+	// timer, so the elapsed time below counts retry waits and none of the
+	// real work. The command's signal wiring cannot run in a bubble, so this
+	// calls the backfill it wraps.
+	synctest.Test(t, func(t *testing.T) {
+		var output bytes.Buffer
+		started := time.Now()
+		err := runRawSyncBackfill(t.Context(), &output, cfg, "credential-value")
+		require.Error(t, err)
+		assert.True(t, isSilentExitError(err))
+		assert.Less(t, time.Since(started), 15*time.Second,
+			"a finite invocation must not wait for the one-minute upload retry")
+		assert.JSONEq(t, `{"run_id":"offline-a","discovery":"open","captured":1,"acknowledged":0,"pending":1,"watermark":0,"failures":{"upload":1},"complete":false}`, output.String())
+		assert.NotContains(t, output.String(), root)
+		assert.NotContains(t, err.Error(), root)
+		assert.NotContains(t, err.Error(), "credential-value")
 
-	started = time.Now()
-	output, err = executeCommand(newRootCommand(), args...)
-	require.Error(t, err)
-	assert.Less(t, time.Since(started), 15*time.Second,
-		"deferred work must return without waiting for its retry deadline")
-	assert.JSONEq(t, `{"run_id":"offline-a","discovery":"open","captured":1,"acknowledged":0,"pending":1,"watermark":0,"failures":{"deferred":1},"complete":false}`, output)
+		output.Reset()
+		started = time.Now()
+		err = runRawSyncBackfill(t.Context(), &output, cfg, "credential-value")
+		require.Error(t, err)
+		assert.Less(t, time.Since(started), 15*time.Second,
+			"deferred work must return without waiting for its retry deadline")
+		assert.JSONEq(t, `{"run_id":"offline-a","discovery":"open","captured":1,"acknowledged":0,"pending":1,"watermark":0,"failures":{"deferred":1},"complete":false}`, output.String())
+	})
 }
 
 func TestRawSyncBackfillCommandReportsSpoolCapacity(t *testing.T) {

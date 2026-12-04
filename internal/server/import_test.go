@@ -44,6 +44,19 @@ func readImportEvents(t *testing.T, body io.Reader, handle func(string, string))
 	require.True(t, terminal, "import stream must finish with done or error")
 }
 
+// pipeResponseRecorder streams the response body through a pipe so a test
+// can read server-sent events while the handler is still running.
+type pipeResponseRecorder struct {
+	*httptest.ResponseRecorder
+	body *io.PipeWriter
+}
+
+func (r *pipeResponseRecorder) Write(p []byte) (int, error) {
+	return r.body.Write(p)
+}
+
+func (r *pipeResponseRecorder) Flush() {}
+
 func claudeAIRelayBody(t *testing.T, status int, body, retryAfter string) io.Reader {
 	t.Helper()
 	payload := map[string]any{"status": status, "body": body, "retry_after": retryAfter}
@@ -57,44 +70,52 @@ func claudeAIRelayBody(t *testing.T, status int, body, retryAfter string) io.Rea
 
 func TestClaudeAISyncRelay(t *testing.T) {
 	t.Run("Retry-After in JSON", func(t *testing.T) {
-		srv := testServer(t, 5*time.Second)
-		httpServer := httptest.NewServer(srv.mux)
-		defer httpServer.Close()
-		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, httpServer.URL+"/api/v1/import/claude-ai/sync", nil)
-		require.NoError(t, err)
-		response, err := http.DefaultClient.Do(request)
-		require.NoError(t, err)
-		defer response.Body.Close()
-		calls := 0
-		started := time.Now()
-		readImportEvents(t, response.Body, func(event, data string) {
-			if event == "error" {
-				require.FailNow(t, data)
-			}
-			if event != "fetch" {
-				return
-			}
-			var fetch struct {
-				ID   string `json:"id"`
-				Path string `json:"path"`
-			}
-			require.NoError(t, json.Unmarshal([]byte(data), &fetch))
-			require.Equal(t, "/api/organizations", fetch.Path)
-			calls++
-			status, body := 429, ""
-			if calls == 2 {
-				status, body = 200, "[]"
-			}
-			answer, err := http.NewRequestWithContext(t.Context(), http.MethodPost, httpServer.URL+"/api/v1/import/claude-ai/sync/results/"+fetch.ID, claudeAIRelayBody(t, status, body, "2"))
-			require.NoError(t, err)
-			answer.Header.Set("Content-Type", "application/json")
-			result, err := http.DefaultClient.Do(answer)
-			require.NoError(t, err)
-			require.Equal(t, http.StatusNoContent, result.StatusCode)
-			require.NoError(t, result.Body.Close())
+		synctest.Test(t, func(t *testing.T) {
+			srv := testServer(t, 5*time.Second)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/import/claude-ai/sync", nil)
+			events, stream := io.Pipe()
+			response := &pipeResponseRecorder{ResponseRecorder: httptest.NewRecorder(), body: stream}
+			served := make(chan error, 1)
+			go func() {
+				srv.mux.ServeHTTP(response, request)
+				served <- stream.Close()
+			}()
+			calls := 0
+			var retriedAfter time.Duration
+			var rateLimitedAt time.Time
+			readImportEvents(t, events, func(event, data string) {
+				if event == "error" {
+					require.FailNow(t, data)
+				}
+				if event != "fetch" {
+					return
+				}
+				var fetch struct {
+					ID   string `json:"id"`
+					Path string `json:"path"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(data), &fetch))
+				require.Equal(t, "/api/organizations", fetch.Path)
+				calls++
+				status, body := 429, ""
+				if calls == 2 {
+					status, body = 200, "[]"
+					retriedAfter = time.Since(rateLimitedAt)
+				} else {
+					rateLimitedAt = time.Now()
+				}
+				answer := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/import/claude-ai/sync/results/"+fetch.ID, claudeAIRelayBody(t, status, body, "2"))
+				answer.Header.Set("Content-Type", "application/json")
+				result := httptest.NewRecorder()
+				srv.mux.ServeHTTP(result, answer)
+				require.Equal(t, http.StatusNoContent, result.Code)
+			})
+			require.NoError(t, <-served)
+			assert.Equal(t, 2, calls)
+			// The relayed retry_after of two seconds replaces the
+			// one-second first backoff.
+			assert.Equal(t, 2*time.Second, retriedAfter)
 		})
-		assert.Equal(t, 2, calls)
-		assert.GreaterOrEqual(t, time.Since(started), 2*time.Second)
 	})
 	t.Run("unknown result", func(t *testing.T) {
 		srv := testServer(t, 5*time.Second)

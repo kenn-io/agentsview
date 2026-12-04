@@ -3164,6 +3164,9 @@ func TestHTTPSyncDisarmedFullReplayKeepsALargeFileScopedSnapshot(t *testing.T) {
 	require.NoError(t, database.ReplaceRemoteSkippedFiles(t.Context(), hs.Host, skipped))
 	// The manifest never lists file-scoped exports, so each of these looks
 	// deleted. There are more than the journal holds as entries.
+	previousMaxEntries := mirrorJournalMaxEntries
+	mirrorJournalMaxEntries = 4
+	t.Cleanup(func() { mirrorJournalMaxEntries = previousMaxEntries })
 	mirroredStateDB, err := safeRemappedRemotePath(mirrorRoot, stateDB)
 	require.NoError(t, err)
 	exports := filepath.Join(filepath.Dir(mirroredStateDB), "exports")

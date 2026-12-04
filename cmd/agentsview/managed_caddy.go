@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/kit/consolewindow"
 )
 
 const managedCaddyStartGrace = 300 * time.Millisecond
@@ -309,7 +310,7 @@ func startManagedCaddy(
 		return nil, fmt.Errorf("writing managed caddy config: %w", err)
 	}
 
-	validateCmd := exec.CommandContext(
+	validateCmd := consolewindow.CommandContext(
 		parent,
 		cfg.Proxy.Bin,
 		"validate",
@@ -331,7 +332,7 @@ func startManagedCaddy(
 	// its lifetime, so the serve runtime stops it in order with the HTTP
 	// server shutdown and also releases the process guard.
 	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
-	cmd := exec.CommandContext(
+	cmd := consolewindow.CommandContext(
 		ctx,
 		cfg.Proxy.Bin,
 		"run",

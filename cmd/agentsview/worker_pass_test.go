@@ -1443,6 +1443,7 @@ func TestWorkerSyncRelaysSessionRefreshBeforeCompletion(t *testing.T) {
 }
 
 func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
+	t.Cleanup(db.SetToolSubstringBatchRowsForTest(4))
 	ctx := t.Context()
 	cfg := testConfigWithClaudeFixture(t)
 	seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
@@ -1457,10 +1458,10 @@ func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		// Seed 1025 padding rows (+1 existing = 1026) to exceed db's 1024-row
-		// toolSubstringBatchRows batch size so RepairMessageFTS commits a batch
-		// and pauses before finishing.
-		_, err = tx.ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1025)
+		// Seed 4 padding rows (+1 existing = 5) to exceed the 4-row batch
+		// set below so RepairMessageFTS commits a batch and pauses before
+		// finishing.
+		_, err = tx.ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<4)
 			INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json)
 			SELECT m.id,m.session_id,'Read','Read','pad' FROM messages m,n WHERE m.session_id='saved'`)
 		return err

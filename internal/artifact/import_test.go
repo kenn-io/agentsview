@@ -1200,7 +1200,12 @@ func TestStoreImportCoordinatorCrashWindowsConverge(t *testing.T) {
 func TestStoreImportCoordinatorBoundsUnchangedCheckpointWork(t *testing.T) {
 	t.Parallel()
 
-	const unchangedSessions = 10_000
+	// The drain limit is lowered so 101 checkpoint sessions span 13 drains
+	// (12 full pages of 8, then 5) without seeding a production-sized map.
+	const (
+		drainLimit        = 8
+		unchangedSessions = 100
+	)
 	base := newTestArtifactStore(t)
 	m := importTestManifest("changed")
 	changedHash := createImportTestClosure(t, base, &m, []db.Message{{
@@ -1218,7 +1223,7 @@ func TestStoreImportCoordinatorBoundsUnchangedCheckpointWork(t *testing.T) {
 		}
 		defer func() { _ = stmt.Close() }()
 		for i := range unchangedSessions {
-			gid := fmt.Sprintf("%s~unchanged-%05d", contractOrigin, i)
+			gid := fmt.Sprintf("%s~unchanged-%03d", contractOrigin, i)
 			hash := fmt.Sprintf("%064x", i+1)
 			sessionMap[gid] = hash
 			if _, err := stmt.ExecContext(
@@ -1237,6 +1242,7 @@ func TestStoreImportCoordinatorBoundsUnchangedCheckpointWork(t *testing.T) {
 	coordinator := NewStoreImportCoordinator(
 		destination, store, importLocalOrigin,
 	)
+	coordinator.drainLimit = drainLimit
 	var pendingLimits, pendingCounts, provenancePages, stagePages []int
 	coordinator.hooks = &importCoordinatorHooks{
 		observePending: func(limit, count int) {
@@ -1264,19 +1270,19 @@ func TestStoreImportCoordinatorBoundsUnchangedCheckpointWork(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, totalSessions)
-	require.Len(t, pendingLimits, 79)
+	require.Len(t, pendingLimits, 13)
 	for _, limit := range pendingLimits {
-		assert.Equal(t, artifactImportDrainLimit, limit)
+		assert.Equal(t, drainLimit, limit)
 	}
-	require.Len(t, pendingCounts, 79)
+	require.Len(t, pendingCounts, 13)
 	for _, count := range pendingCounts {
 		assert.Equal(t, 1, count)
 	}
 	for _, size := range append(stagePages, provenancePages...) {
-		assert.LessOrEqual(t, size, artifactImportDrainLimit)
+		assert.LessOrEqual(t, size, drainLimit)
 	}
-	require.Len(t, stagePages, 79)
-	assert.Equal(t, 17, stagePages[len(stagePages)-1])
+	require.Len(t, stagePages, 13)
+	assert.Equal(t, 5, stagePages[len(stagePages)-1])
 	assert.Equal(t, []int{1}, provenancePages)
 	assert.Equal(t, 1, store.opens[KindCheckpoints])
 	assert.Equal(t, 1, store.opens[KindManifests])

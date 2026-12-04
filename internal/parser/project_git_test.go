@@ -430,18 +430,37 @@ func countSiblingProbes(t *testing.T, dir string) *atomic.Int64 {
 }
 
 // A deleted cwd under a directory far larger than any worktree container,
-// such as a busy temp directory, must not vet and stat every entry.
+// such as a busy temp directory, must not vet and stat every entry. The cap
+// is lowered so a few entries cross it; a container exactly at the cap is
+// still scanned.
 func TestExtractProjectFromCwd_DeletedPathUnderCrowdedDirectory(t *testing.T) {
-	container := newWorktreeContainer(t)
-	for i := range maxSiblingScanEntries {
-		mustMkdirAll(t, filepath.Join(container, fmt.Sprintf("scratch-%04d", i)))
-	}
-	probes := countSiblingProbes(t, container)
+	orig := maxSiblingScanEntries
+	t.Cleanup(func() { maxSiblingScanEntries = orig })
+	maxSiblingScanEntries = 8
 
-	deleted := filepath.Join(container, "tauri-packaging")
-	assert.Equal(t, "tauri_packaging", ExtractProjectFromCwd(deleted),
-		"a crowded directory is not a worktree container")
-	assert.Zero(t, probes.Load())
+	for _, tc := range []struct {
+		name     string
+		scratch  int
+		want     string
+		scanned  bool
+		describe string
+	}{
+		{"at cap", 7, "my_project", true, "a container at the cap is scanned"},
+		{"over cap", 8, "tauri_packaging", false, "a crowded directory is not a worktree container"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The container already holds one linked worktree.
+			container := newWorktreeContainer(t)
+			for i := range tc.scratch {
+				mustMkdirAll(t, filepath.Join(container, fmt.Sprintf("scratch-%04d", i)))
+			}
+			probes := countSiblingProbes(t, container)
+
+			deleted := filepath.Join(container, "tauri-packaging")
+			assert.Equal(t, tc.want, ExtractProjectFromCwd(deleted), tc.describe)
+			assert.Equal(t, tc.scanned, probes.Load() > 0, tc.describe)
+		})
+	}
 }
 
 func TestExtractProjectFromCwd_DeletedNestedWorktreeNoCommondir(

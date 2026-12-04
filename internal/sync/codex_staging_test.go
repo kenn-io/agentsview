@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1201,7 +1200,7 @@ func TestCodexStagedParseCancellation(t *testing.T) {
 	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122d03"
 	fixture := testjsonl.NewSessionBuilder().AddCodexMeta("2026-07-10T07:00:00Z", uuid, "/workspace/project-a", "codex_cli_rs").AddCodexMessage("2026-07-10T07:00:01Z", "user", "run the command")
-	for i := range 3000 {
+	for i := range 3 {
 		id := fmt.Sprintf("call_%d", i)
 		fixture.AddRaw(testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", id, nil, "2026-07-10T07:00:02Z"))
 		fixture.AddRaw(testjsonl.CodexFunctionCallOutputJSON(id, "command finished", "2026-07-10T07:00:03Z"))
@@ -1221,39 +1220,17 @@ func TestCodexStagedParseCancellation(t *testing.T) {
 	t.Cleanup(engine.Close)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	observed := make(chan bool, 1)
-	go func() {
-		ticker := time.NewTicker(time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				observed <- false
-				return
-			case <-ticker.C:
-				entries, _ := os.ReadDir(stage)
-				for _, entry := range entries {
-					scratch, err := sql.Open("sqlite3", "file:"+filepath.Join(stage, entry.Name())+"?mode=ro")
-					if err != nil {
-						continue
-					}
-					var count int
-					err = scratch.QueryRowContext(ctx, "SELECT COUNT(*) FROM stage_events").Scan(&count)
-					_ = scratch.Close()
-					if err == nil && count > 0 {
-						cancel()
-						observed <- true
-						return
-					}
-				}
-			}
+	storedEvents := 0
+	engine.codexStagedEventHook = func() {
+		storedEvents++
+		if storedEvents == 1 {
+			cancel()
 		}
-	}()
+	}
 	result := engine.processFile(ctx, parser.DiscoveredFile{Agent: parser.AgentCodex, Path: paths[0], SourceSize: info.Size()})
 	defer result.releaseStaged()
 	defer result.retentionLease.Release()
-	cancel()
-	require.True(t, <-observed, "cancel after the parser stores its first result event")
+	require.Equal(t, 1, storedEvents, "cancel after the parser stores its first result event")
 	require.ErrorIs(t, result.err, context.Canceled)
 	entries, err := os.ReadDir(stage)
 	require.NoError(t, err)
