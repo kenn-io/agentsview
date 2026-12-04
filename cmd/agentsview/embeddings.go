@@ -653,7 +653,13 @@ func optionalDimensionsEncoder(requested, native kitvec.EncodeFunc) kitvec.Encod
 		}
 		vectors, nativeErr := native(ctx, texts)
 		if nativeErr != nil {
-			return nil, err
+			// A server that also rejects the plain request keeps the first
+			// error; one that answers it, say with 768 values where 512 were
+			// recorded, reports that so the shared setting can be corrected.
+			if _, rejected := errors.AsType[*embedclient.APIError](nativeErr); rejected {
+				return nil, err
+			}
+			return nil, nativeErr
 		}
 		withoutField.Store(true)
 		return vectors, nil

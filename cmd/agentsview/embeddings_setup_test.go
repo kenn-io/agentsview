@@ -562,6 +562,15 @@ func TestSharedServerDropsRejectedDimensionsField(t *testing.T) {
 	}
 	assert.EqualValues(t, 1, withField.Load(), "the field is dropped after the first rejection")
 	assert.EqualValues(t, 2, withoutField.Load())
+
+	// A recorded size the model can't produce reports the mismatch.
+	candidate, eligible, err = cfg.SharedVectorSetup(&embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: 2, Apps: []string{sharedServerApp}})
+	require.NoError(t, err)
+	require.True(t, eligible)
+	encoder, err = newVectorQueryEncoder(candidate.Vector.Embeddings, "")
+	require.NoError(t, err)
+	_, err = encoder.Encode(t.Context(), []string{"alpha"})
+	require.ErrorContains(t, err, "has 4 dimensions, expected 2")
 }
 
 func TestSharedServerSurvivesWriteLockRetry(t *testing.T) {
