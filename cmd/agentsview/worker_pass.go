@@ -280,7 +280,7 @@ func workerWritePassLocked(
 		)
 	}
 
-	request := syncWorkerRequest{Mode: mode, LinksPending: engine.PendingSubagentLinksExclusive()}
+	request := syncWorkerRequest{Mode: mode, Startup: mode == "sync" && !engine.StartupReconciled(), LinksPending: engine.PendingSubagentLinksExclusive()}
 	result, workerErr := launchSyncWorker(ctx, cfg, request, func(line workerLine) {
 		if line.SessionsChanged {
 			engine.NotifySessionsChanged()

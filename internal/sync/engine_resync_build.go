@@ -376,6 +376,14 @@ func (e *Engine) resyncBuildLocked(
 		// Rediscover once so a surviving duplicate can be imported into the replacement.
 		first := stats
 		stats = e.syncAllLocked(ctx, reportResyncProgress, time.Time{}, nil, syncWriteBulk, true, false)
+		if len(stats.vanishedSources) > 0 {
+			stats.providerFailures++
+		}
+		for source := range first.rebuildFilesOK {
+			if _, ok := stats.rebuildFilesOK[source]; !ok {
+				stats.filesOK++
+			}
+		}
 		stats.Synced += first.Synced
 		stats.Tombstoned += first.Tombstoned
 		stats.LinksUpdated += first.LinksUpdated
