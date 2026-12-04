@@ -3001,18 +3001,25 @@ func TestTranscriptScopedUpgradePlainFormats(t *testing.T) {
 		{"poolside", parser.AgentPoolside, "marker"},
 		{"cursor-nul", parser.AgentCursor, "marker\x00tail"},
 		{"gemini-json", parser.AgentGemini, "marker"},
+		{"kiro-ide", parser.AgentKiroIDE, "marker"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			agent := tc.agent
+			sessionCount := 3
+			expectedSynced := 1
+			if agent == parser.AgentKiroIDE {
+				sessionCount = 4
+				expectedSynced = 2
+			}
 			version := db.CurrentDataVersion()
 			restore := db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {agent}, version: {}})
 			t.Cleanup(restore)
 			root := t.TempDir()
 			var paths []string
-			for i := range 3 {
+			for i := range sessionCount {
 				message := "ordinary message"
-				if i == 0 {
+				if i == 0 || (agent == parser.AgentKiroIDE && i == 1) {
 					message = tc.marker + " message"
 				} else if tc.name == "cursor-nul" && i == 1 {
 					message = "marker without the remaining bytes"
@@ -3031,6 +3038,17 @@ func TestTranscriptScopedUpgradePlainFormats(t *testing.T) {
 						testjsonl.GeminiUserMsg("user-1", createdAt, message),
 						testjsonl.GeminiAssistantMsg("assistant-1", createdAt, "reply", nil),
 					})
+				case parser.AgentKiroIDE:
+					if i%2 == 0 {
+						workspace := fmt.Sprintf("%032x", i+1)
+						file := fmt.Sprintf("%032x", i+101)
+						path = filepath.Join(root, workspace, file+".chat")
+						body = fmt.Sprintf(`{"executionId":"exec-%d","actionId":"act-%d","chat":[{"role":"human","content":%q},{"role":"bot","content":"reply"}]}`, i, i, message)
+					} else {
+						sessionID := fmt.Sprintf("00000000-0000-4000-8000-%012x", i+1)
+						path = filepath.Join(root, "workspace-sessions", "encoded-workspace", sessionID+".json")
+						body = fmt.Sprintf(`{"sessionId":%q,"workspaceDirectory":"/project","history":[{"message":{"role":"user","content":%q,"id":"user-1"}},{"message":{"role":"assistant","content":"reply","id":"assistant-1"}}]}`, sessionID, message)
+					}
 				default:
 					path = filepath.Join(root, "trajectories", fmt.Sprintf("trajectory-standalone_%d.ndjson", i))
 					body = fmt.Sprintf("{\"id\":\"event-1\",\"timestamp\":\"2026-07-08T07:20:51Z\",\"type\":\"session.input\",\"session_input\":{\"prompt\":%q,\"mode\":\"build\"}}\n", message)
@@ -3041,7 +3059,7 @@ func TestTranscriptScopedUpgradePlainFormats(t *testing.T) {
 			database := dbtest.OpenTestDB(t)
 			cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{agent: {root}}, DisableFilesystemProjectDiscovery: true}
 			engine := sync.NewEngine(ctx, database, cfg)
-			require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
+			require.Equal(t, sessionCount, engine.SyncAll(ctx, nil).Synced)
 			engine.Close()
 			var ids []string
 			for _, path := range paths {
@@ -3068,11 +3086,11 @@ func TestTranscriptScopedUpgradePlainFormats(t *testing.T) {
 			stats := engine.SyncAll(ctx, nil)
 			engine.Close()
 			require.Zero(t, stats.Failed)
-			assert.Equal(t, 1, stats.Synced)
-			assert.Equal(t, 2, stats.Skipped)
+			assert.Equal(t, expectedSynced, stats.Synced)
+			assert.Equal(t, sessionCount-expectedSynced, stats.Skipped)
 			fresh := dbtest.OpenTestDB(t)
 			freshEngine := sync.NewEngine(ctx, fresh, cfg)
-			require.Equal(t, 3, freshEngine.SyncAll(ctx, nil).Synced)
+			require.Equal(t, sessionCount, freshEngine.SyncAll(ctx, nil).Synced)
 			freshEngine.Close()
 			for _, id := range ids {
 				assertParsedSessionEqual(t, database, fresh, id)

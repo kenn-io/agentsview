@@ -37,6 +37,7 @@ func TestTranscriptContains(t *testing.T) {
 		{parser.AgentQwenPaw, filepath.Join(root, "workspace", "sessions", "session.json")},
 		{parser.AgentQwenPaw, filepath.Join(root, "workspace", "sessions", "subdir", "another.json")},
 		{parser.AgentHermes, filepath.Join(root, "session_20260403_153620_5a3e2ff1.json")},
+		{parser.AgentKiroIDE, filepath.Join(root, "workspace-sessions", "encoded-workspace", "12345678-1234-1234-1234-123456789abc.json")},
 		{parser.AgentPositron, filepath.Join(root, "workspaceStorage", "project", "chatSessions", "12345678-1234-1234-1234-123456789abc.json")},
 		{parser.AgentVSCodeCopilot, filepath.Join(root, "workspaceStorage", "project", "chatSessions", "12345678-1234-1234-1234-123456789def.json")},
 		{parser.AgentCortex, filepath.Join(root, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.json")},
@@ -45,6 +46,11 @@ func TestTranscriptContains(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(tc.path), 0o700))
 		require.NoError(t, os.WriteFile(tc.path, []byte(`{"message":"ordinary"}`), 0o600))
 	}
+	kiroChat := filepath.Join(root, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.chat")
+	kiroMetadata := filepath.Join(root, "workspace-sessions", "encoded-workspace", "sessions.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(kiroChat), 0o700))
+	require.NoError(t, os.WriteFile(kiroChat, []byte("ordinary transcript"), 0o600))
+	require.NoError(t, os.WriteFile(kiroMetadata, []byte("[]"), 0o600))
 	withAlternative := filepath.Join(root, "workspaceStorage", "project", "chatSessions", "12345678-1234-1234-1234-123456789fed.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(withAlternative), 0o700))
 	require.NoError(t, os.WriteFile(withAlternative, []byte(`{"message":"ordinary"}`), 0o600))
@@ -72,6 +78,9 @@ func TestTranscriptContains(t *testing.T) {
 		{parser.AgentHermes, hermesWithAlternative, "absent", true},
 		{parser.AgentVSCodeCopilot, withAlternative, "absent", true},
 		{parser.AgentCortex, cortexWithAlternative, "absent", true},
+		{parser.AgentKiroIDE, kiroChat, "absent", false},
+		{parser.AgentKiroIDE, kiroMetadata, "absent", true},
+		{parser.AgentCodex, kiroChat, "absent", true},
 		{parser.AgentCodex, path + ".zst", "absent", true},
 		{parser.AgentCursor, filepath.Join(root, "state.vscdb#session"), "absent", true},
 	} {

@@ -159,6 +159,8 @@ func plainTranscriptPath(agent parser.AgentType, path, ext string) bool {
 	switch ext {
 	case ".jsonl", ".txt", ".ndjson":
 		return true
+	case ".chat":
+		return agent == parser.AgentKiroIDE && parser.IsKiroIDESessionTranscriptPath(path)
 	case ".json":
 		base := filepath.Base(path)
 		switch agent {
@@ -174,7 +176,9 @@ func plainTranscriptPath(agent parser.AgentType, path, ext string) bool {
 			return base != "latest.json" && base != "offline_queue.json" &&
 				parser.IsValidSessionID(strings.TrimSuffix(base, ".json"))
 		case parser.AgentQwenPaw:
-			return qwenPawTranscriptPath(path)
+			return parser.IsQwenPawTranscriptPath(path)
+		case parser.AgentKiroIDE:
+			return parser.IsKiroIDESessionTranscriptPath(path)
 		case parser.AgentHermes:
 			if !strings.HasPrefix(base, "session_") {
 				return false
@@ -192,21 +196,6 @@ func plainTranscriptPath(agent parser.AgentType, path, ext string) bool {
 		}
 	}
 	return false
-}
-
-func qwenPawTranscriptPath(path string) bool {
-	base, ok := strings.CutSuffix(filepath.Base(path), ".json")
-	if !ok || !parser.IsValidQwenPawIDPart(base) {
-		return false
-	}
-	sessionsDir := filepath.Dir(path)
-	if filepath.Base(sessionsDir) == "sessions" {
-		return parser.IsValidQwenPawIDPart(filepath.Base(filepath.Dir(sessionsDir)))
-	}
-	sessions := filepath.Dir(sessionsDir)
-	return filepath.Base(sessions) == "sessions" &&
-		parser.IsValidQwenPawIDPart(filepath.Base(filepath.Dir(sessions))) &&
-		parser.IsValidQwenPawIDPart(filepath.Base(sessionsDir))
 }
 
 func missingAlternativeTranscript(path string) bool {
