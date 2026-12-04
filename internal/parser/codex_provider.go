@@ -871,7 +871,7 @@ func (p *codexProvider) ParseIncremental(
 
 	targets := codexStoredUsageTargets{
 		pending:   req.StoredPendingUsageOrdinal,
-		reasoning: req.StoredNewestReasoningUsageOrdinal,
+		reasoning: req.StoredReasoningOrdinal,
 		exact:     req.StoredUsageTargetsExact,
 	}
 	var result codexIncrementalParseResult

@@ -2586,7 +2586,7 @@ func TestCodexProviderIncrementalStoredUsageTargets(t *testing.T) {
 			outcome, status, err := provider.ParseIncremental(t.Context(), IncrementalRequest{
 				Source: source, Fingerprint: fingerprint, SessionID: "codex:" + uuid,
 				Offset: before.Size, StartOrdinal: startOrdinal, StoredPendingUsageOrdinal: tc.pending,
-				StoredNewestReasoningUsageOrdinal: tc.reasoning, StoredUsageTargetsExact: tc.exact,
+				StoredReasoningOrdinal: tc.reasoning, StoredUsageTargetsExact: tc.exact,
 			})
 			require.NoError(t, err)
 			require.Equal(t, tc.status, status)

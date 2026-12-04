@@ -1167,8 +1167,8 @@ type IncrementalRequest struct {
 	// in the current turn. Codex uses it to attach a late token count; reasoning
 	// is eligible only while newest, as in CodexCollectingSink.
 	StoredPendingUsageOrdinal *int
-	// StoredNewestReasoningUsageOrdinal identifies the newest usage-less reasoning row.
-	StoredNewestReasoningUsageOrdinal *int
+	// StoredReasoningOrdinal is the newest assistant when it is usage-less reasoning.
+	StoredReasoningOrdinal *int
 	// StoredUsageTargetsExact permits a usage-only row when neither stored target exists.
 	StoredUsageTargetsExact bool
 }
