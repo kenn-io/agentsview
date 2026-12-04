@@ -506,7 +506,7 @@ func substringUnion(
 	var branches []string
 	var args []any
 
-	// Read bodies after choosing the page; image text stays for ordering within a call.
+	// Read selected full bodies for Go-side snippet redaction; image text stays for per-call ordering.
 
 	sysPred := "1=1"
 	if f.ExcludeSystem {
