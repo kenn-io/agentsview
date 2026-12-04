@@ -1113,15 +1113,16 @@ func TestStartupRebuildRetry(t *testing.T) {
 			if scenario == "changed healthy source" {
 				assert.Equal(t, 2, stats.Synced, "the changed source is parsed in both passes")
 			}
-			if scenario == "successes across passes" {
+			switch scenario {
+			case "successes across passes":
 				assert.False(t, stats.Aborted, "%+v", stats)
 				assert.Equal(t, 3, stats.Failed)
 				assert.True(t, stats.ArchiveRebuilt)
-			} else if scenario == "recovered failure" {
+			case "recovered failure":
 				assert.False(t, stats.Aborted, "%+v", stats)
 				assert.Equal(t, 1, stats.Failed)
 				assert.True(t, stats.ArchiveRebuilt)
-			} else {
+			default:
 				assert.True(t, stats.Aborted, "%+v", stats)
 				assert.Equal(t, 2, stats.Failed)
 				assert.False(t, stats.ArchiveRebuilt)
