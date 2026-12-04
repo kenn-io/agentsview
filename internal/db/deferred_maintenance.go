@@ -178,11 +178,11 @@ var widenedArchiveIndexSpecs = []struct {
 }
 
 func hasArchiveRowsLocked(ctx context.Context, w *writerHandle) (bool, error) {
-	hasSessions, err := tableHasRowsLocked(ctx, w, "sessions")
+	hasSessions, err := tableHasRowsLocked(ctx, w.QueryRow, "sessions")
 	if err != nil || hasSessions {
 		return hasSessions, err
 	}
-	return tableHasRowsLocked(ctx, w, "messages")
+	return tableHasRowsLocked(ctx, w.QueryRow, "messages")
 }
 
 // DeferredMaintenancePending reports whether background archive maintenance
@@ -472,8 +472,10 @@ func ensureRecallFTSSpecTx(
 		}
 	}
 	if !hadFTS && deferRepair {
-		var populated bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM \""+spec.table+"\")").Scan(&populated); err != nil {
+		populated, err := tableHasRowsLocked(ctx, func(ctx context.Context, query string, args ...any) rowScanner {
+			return tx.QueryRowContext(ctx, query, args...)
+		}, spec.table)
+		if err != nil {
 			return false, fmt.Errorf("checking %s rows: %w", spec.table, err)
 		}
 		if populated {

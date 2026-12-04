@@ -77,7 +77,7 @@ func addDialogueIsContent(ctx context.Context, w *writerHandle, progress OpenPro
 		}
 		return nil
 	}
-	populated, err := tableHasRowsLocked(ctx, w, "messages")
+	populated, err := tableHasRowsLocked(ctx, w.QueryRow, "messages")
 	if err != nil {
 		return fmt.Errorf("checking messages for dialogue storage migration: %w", err)
 	}
