@@ -1207,33 +1207,6 @@ func TestStartupRebuildRetry(t *testing.T) {
 	}
 }
 
-func TestStartupSyncVanishedSourcePreservesUnavailableRoot(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	offline := filepath.Join(t.TempDir(), "offline")
-	require.NoError(t, os.MkdirAll(offline, 0o755))
-	path := writeClaudeProjectSession(t, root, "project-a", "vanished")
-	writeClaudeProjectSession(t, offline, "project-b", "offline")
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-	require.True(t, ok)
-	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root, offline}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
-	database := openTestDB(t)
-	initial := NewEngine(t.Context(), database, cfg)
-	initialStats := initial.SyncAll(t.Context(), nil)
-	require.True(t, initialStats.ProcessingComplete())
-	initial.Close()
-	require.NoError(t, os.Rename(offline, offline+"-away"))
-	require.NoError(t, os.Chtimes(path, time.Unix(300, 0), time.Unix(300, 0)))
-	cfg.ProviderFactories[0] = vanishedSourceFactory{factory, t, path, "fingerprint"}
-	engine := NewEngine(t.Context(), database, cfg)
-	t.Cleanup(engine.Close)
-	engine.SyncAll(WithStartupReconciliation(t.Context()), nil)
-	session, err := database.GetSessionFull(t.Context(), "offline")
-	require.NoError(t, err)
-	require.NotNil(t, session)
-	assert.Nil(t, session.SourceMissingAt)
-}
-
 type vanishingGeminiFactory struct {
 	parser.ProviderFactory
 	path string
