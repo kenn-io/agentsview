@@ -639,9 +639,10 @@ daemon_idle_timeout = "0s"
 ```
 
 A foreground `agentsview serve` takes over a same-version automatic or
-`serve --background` daemon even with a zero timeout. A daemon started with
-`agentsview daemon start` stays running when a same-version foreground server
-starts. Other versions follow the [replacement rules](/docs/commands/#background-mode).
+`serve --background` daemon even with a zero timeout. If a same-version daemon
+started with `agentsview daemon start` is running, foreground `serve` reports
+its URL and exits with an error. Other versions follow the
+[replacement rules](/docs/commands/#background-mode).
 
 Supervised daemons running under systemd, launchd, Docker, or a foreground shell
 do not create the detached-daemon idle tracker, so they do not idle-exit
