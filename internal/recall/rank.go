@@ -1205,3 +1205,9 @@ func tokenize(s string) map[string]struct{} {
 	}
 	return tokens
 }
+
+// HasToken reports whether text contains term as a complete ranker token.
+func HasToken(text, term string) bool {
+	_, ok := tokenize(text)[strings.ToLower(term)]
+	return ok
+}

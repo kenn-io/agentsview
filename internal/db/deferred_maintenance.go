@@ -424,6 +424,21 @@ func ensureRecallFTSLocked(ctx context.Context, w *writerHandle, deferRepair boo
 			return false, fmt.Errorf("checking %s fts table: %w", spec.label, err)
 		}
 		hadFTS := ftsCount > 0
+		if hadFTS {
+			var complete bool
+			if err := w.QueryRowContext(ctx, fmt.Sprintf(
+				"SELECT (SELECT count(*) FROM %s_docsize) = (SELECT count(*) FROM %s)",
+				spec.ftsTable, spec.table,
+			)).Scan(&complete); err != nil {
+				return false, fmt.Errorf("checking %s FTS coverage: %w", spec.label, err)
+			}
+			if !complete {
+				if _, err := w.ExecContext(ctx, "DROP TABLE "+spec.ftsTable); err != nil {
+					return false, fmt.Errorf("dropping incomplete %s FTS table: %w", spec.label, err)
+				}
+				hadFTS = false
+			}
+		}
 		if !hadFTS && deferRepair {
 			populated, err := tableHasRowsLocked(ctx, w, spec.table)
 			if err != nil {

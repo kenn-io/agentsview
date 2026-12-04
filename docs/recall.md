@@ -224,11 +224,12 @@ Recall requires SQLite FTS5, which all standard builds include. Opening a
 writable archive upgrades the previous review-state schema when present and
 converts any old FTS4 Recall search indexes to FTS5 in the same transaction;
 index conversion also runs when the review-state schema is already current.
-Existing entries and evidence stay intact, and existing FTS5 indexes do not
-need rebuilding. The migration blocks startup until it finishes and never runs
-again on later opens. Read-only archives keep their existing indexes and fall
-back to a slower text lookup when legacy indexes cannot run ranked entry
-search.
+The conversion blocks startup and runs once. Existing entries and evidence stay
+intact, and FTS5 indexes that cover their saved rows do not need rebuilding. A
+writable open checks that coverage and queues a rebuild when an index is
+incomplete; Recall uses a slower text lookup until repair finishes. Read-only
+archives keep their existing indexes and use the text lookup when an index table
+is missing.
 
 ## Vector and hybrid retrieval
 

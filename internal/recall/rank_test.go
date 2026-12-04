@@ -11,6 +11,25 @@ import (
 	"go.kenn.io/agentsview/internal/recall"
 )
 
+func TestHasTokenUsesRankerTokenBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		text string
+		term string
+		want bool
+	}{
+		{name: "case-insensitive", text: "DRAGON", term: "dragon", want: true},
+		{name: "lookalike suffix", text: "dragonfly", term: "dragon"},
+		{name: "ascii prefix", text: "Kdragon", term: "dragon"},
+		{name: "unicode lowercase prefix", text: "Kdragon", term: "dragon"},
+		{name: "underscore is token text", text: "dragon_fly", term: "dragon"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, recall.HasToken(tc.text, tc.term))
+		})
+	}
+}
+
 func TestRankFiltersByProjectAndScoresKeywordOverlap(t *testing.T) {
 	confidence := 0.9
 	entries := []recall.Entry{
