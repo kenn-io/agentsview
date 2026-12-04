@@ -103,6 +103,7 @@ func codexFunctionOnStack(functionSuffix string) bool {
 }
 
 func TestCodexSyncResumesAppendDuringFullRead(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		staged bool
