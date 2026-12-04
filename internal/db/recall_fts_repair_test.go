@@ -49,7 +49,7 @@ func TestRecallFTSRepairsCreatedButUnfilledIndex(t *testing.T) {
 	}
 }
 
-func TestRecallFallbackPrefiltersTokenCallbacks(t *testing.T) {
+func TestRecallFallbackMatchesRankerTokens(t *testing.T) {
 	ctx := t.Context()
 	d := testDB(t)
 	conn, err := d.getReader().Conn(ctx)
@@ -75,7 +75,7 @@ func TestRecallFallbackPrefiltersTokenCallbacks(t *testing.T) {
 	var matches int
 	require.NoError(t, conn.QueryRowContext(ctx, query, args...).Scan(&matches))
 	assert.Equal(t, 3, matches)
-	assert.Equal(t, 3, calls)
+	assert.Equal(t, 4, calls, "each text row uses the ranker's exact-token check")
 }
 
 func TestRecallFTSRepairRollsBackIndexAndTriggersTogether(t *testing.T) {
@@ -106,15 +106,15 @@ func TestRecallFTSRepairRollsBackIndexAndTriggersTogether(t *testing.T) {
 	assert.False(t, trigger)
 }
 
-func TestRecallFallbackRanksExactWordsBeforeLookalikes(t *testing.T) {
-	for _, query := range []string{"dragon", "dragon kdragon"} {
+func TestRecallFallbackExcludesLookalikesFromBoundedCandidates(t *testing.T) {
+	for _, state := range []string{"read-only", "pending repair"} {
 		for _, index := range []string{"entries", "evidence"} {
-			t.Run(query+"/"+index, func(t *testing.T) {
+			t.Run(state+"/"+index, func(t *testing.T) {
 				ctx := t.Context()
-				searcher := openRecallFallbackSearcher(t, index, func(d *DB) {
-					seedRecallCrowdingEntries(t, d, index, query != "dragon")
+				searcher := openRecallFallbackSearcherInState(t, index, state == "pending repair", func(d *DB) {
+					seedRecallCrowdingEntries(t, d, index)
 				})
-				q := NormalizeRecallQuery(RecallQuery{Text: query, Limit: MaxRecallEntryLimit})
+				q := NormalizeRecallQuery(RecallQuery{Text: "dragon", Limit: MaxRecallEntryLimit})
 				terms := recallQueryTerms(q.Text)
 				var candidates []RecallEntry
 				var err error
@@ -124,15 +124,38 @@ func TestRecallFallbackRanksExactWordsBeforeLookalikes(t *testing.T) {
 					candidates, err = searcher.listRecallEvidenceLikeCandidates(ctx, q, terms)
 				}
 				require.NoError(t, err)
-				require.NotEmpty(t, candidates)
 				require.LessOrEqual(t, len(candidates), RecallLimit(q.Limit))
+				require.Len(t, candidates, 1)
 				assert.Equal(t, "exact", candidates[0].ID)
 			})
 		}
 	}
 }
 
-func openRecallFallbackSearcher(t *testing.T, index string, seed func(*DB)) *DB {
+func TestRecallFallbackMatchesUnicodeRankerTokens(t *testing.T) {
+	for _, state := range []string{"read-only", "pending repair"} {
+		for _, index := range []string{"entries", "evidence"} {
+			t.Run(state+"/"+index, func(t *testing.T) {
+				searcher := openRecallFallbackSearcherInState(t, index, state == "pending repair", func(d *DB) {
+					entry := RecallEntry{ID: "unicode", Type: "fact", Scope: "project", Status: "accepted", Title: "Ordinary note", SourceSessionID: "s"}
+					if index == "entries" {
+						entry.Title = "Kdragon"
+					} else {
+						entry.Evidence = []RecallEvidence{{SessionID: "s", Snippet: "Kdragon"}}
+					}
+					_, err := d.InsertRecallEntry(t.Context(), entry)
+					require.NoError(t, err)
+				})
+				page, err := searcher.QueryRecallEntries(t.Context(), RecallQuery{Text: "kdragon"})
+				require.NoError(t, err)
+				require.Len(t, page.RecallEntries, 1)
+				assert.Equal(t, "unicode", page.RecallEntries[0].ID)
+			})
+		}
+	}
+}
+
+func openRecallFallbackSearcherInState(t *testing.T, index string, pending bool, seed func(*DB)) *DB {
 	t.Helper()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
@@ -143,6 +166,13 @@ func openRecallFallbackSearcher(t *testing.T, index string, seed func(*DB)) *DB 
 	dropRecallFTS(t, d, index)
 	require.NoError(t, d.Close())
 
+	if pending {
+		searcher, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+		require.NoError(t, err)
+		require.True(t, searcher.SearchRepairPending())
+		t.Cleanup(func() { assert.NoError(t, searcher.Close()) })
+		return searcher
+	}
 	searcher, err := OpenReadOnly(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, searcher.Close()) })
@@ -166,7 +196,7 @@ func insertRecallSearchEntry(t *testing.T, d *DB, id string, entryText, evidence
 	require.NoError(t, err)
 }
 
-func seedRecallCrowdingEntries(t *testing.T, d *DB, index string, multiTerm bool) {
+func seedRecallCrowdingEntries(t *testing.T, d *DB, index string) {
 	t.Helper()
 	ctx := t.Context()
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
@@ -187,9 +217,6 @@ func seedRecallCrowdingEntries(t *testing.T, d *DB, index string, multiTerm bool
 		}
 		for i := range 501 {
 			text := "dragonfly lookalike"
-			if multiTerm {
-				text = "kdragon"
-			}
 			id := fmt.Sprintf("decoy-%03d", i)
 			if index == "entries" {
 				if _, err := entry.ExecContext(ctx, id, text); err != nil {
@@ -205,9 +232,6 @@ func seedRecallCrowdingEntries(t *testing.T, d *DB, index string, multiTerm bool
 			}
 		}
 		exact := "dragon"
-		if multiTerm {
-			exact = "dragon kdragon"
-		}
 		if index == "entries" {
 			_, err = entry.ExecContext(ctx, "exact", exact)
 			return err
