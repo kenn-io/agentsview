@@ -638,9 +638,10 @@ machines that need to stay available for HTTP remote sync:
 daemon_idle_timeout = "0s"
 ```
 
-A foreground `agentsview serve` takes over an automatic or `serve --background`
-daemon even with a zero timeout. Use `agentsview daemon start` for a daemon that
-stays running when a foreground server starts.
+A foreground `agentsview serve` takes over a same-version automatic or
+`serve --background` daemon even with a zero timeout. A daemon started with
+`agentsview daemon start` stays running when a same-version foreground server
+starts. Other versions follow the [replacement rules](/docs/commands/#background-mode).
 
 Supervised daemons running under systemd, launchd, Docker, or a foreground shell
 do not create the detached-daemon idle tracker, so they do not idle-exit
