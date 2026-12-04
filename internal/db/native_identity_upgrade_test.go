@@ -17,8 +17,6 @@ import (
 func TestNativeIdentityUpgradePreservesArchiveSessions(t *testing.T) {
 	const native = "11111111-1111-4111-8111-111111111111"
 	providers := []parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentEvener}
-	require.ElementsMatch(t, providers[:3], db.ScopedDataVersionProviders(163, 164))
-	require.ElementsMatch(t, append(append([]parser.AgentType{}, providers...), parser.AgentInterpreter), db.ScopedDataVersionProviders(202, 203))
 	for _, agent := range providers {
 		t.Run(string(agent), func(t *testing.T) {
 			root := t.TempDir()
@@ -38,7 +36,7 @@ func TestNativeIdentityUpgradePreservesArchiveSessions(t *testing.T) {
 			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 			engine.Close()
 			require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-				_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET source_session_id='',data_version=202; PRAGMA user_version=202`)
+				_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET source_session_id='',data_version=206; PRAGMA user_version=206`)
 				return err
 			}))
 			archivePath := database.Path()

@@ -766,9 +766,6 @@ const tokenCoverageRepairStatsKey = "token_coverage_repair_v1"
 
 const toolCallFieldBackfillStatsKey = "tool_call_field_backfill_v1"
 
-// Bump this key when new work is added to deferred archive maintenance.
-const deferredMaintenanceStatsKey = "deferred_maintenance_v1"
-
 const (
 	walJournalSizeLimitBytes = 256 * 1024 * 1024
 	walCheckpointThreshold   = 512 * 1024 * 1024
@@ -1894,6 +1891,7 @@ func open(
 		if options.deferRepositoryProjectRepair {
 			if options.deferMaintenance {
 				d.deferredRepositoryProjects.Store(true)
+				d.deferredMaintenancePending.Store(true)
 			}
 		} else if err := d.migrateRepositoryProjects(ctx, progress); err != nil {
 			return closeOnError(fmt.Errorf("repairing repository project names: %w", err))
@@ -3921,6 +3919,7 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		if err := ensureUsageIndexesLocked(ctx, w); err != nil {
 			return err
 		}
+		db.deferredMaintenancePending.Store(true)
 	} else {
 		if err := db.createPartialIndexesLocked(ctx, w); err != nil {
 			return err
@@ -3963,7 +3962,7 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := scopeLegacyDevinSourceUUIDsLocked(ctx, w); err != nil {
 		return err
 	}
-	if err := ensureConversationSchemaOptionsLocked(ctx, w, deferWork, db.usageOnlyStorage()); err != nil {
+	if err := ensureConversationSchemaOptionsLocked(ctx, w, deferWork); err != nil {
 		return err
 	}
 
@@ -4137,11 +4136,6 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		return err
 	}
 	if deferWork {
-		needed, err := db.deferredMaintenanceNeededLocked(ctx, w)
-		if err != nil {
-			return err
-		}
-		db.deferredMaintenancePending.Store(needed)
 		return nil
 	}
 	if err := requeueInvalidArtifactPublicationsLocked(ctx, w); err != nil {
@@ -4152,15 +4146,16 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err != nil {
 		return err
 	}
-	if runRepair {
-		if err := db.backfillTokenCoverageFlagsLocked(ctx, w); err != nil {
-			return err
-		}
-		if err := db.markTokenCoverageRepairDoneLocked(ctx, w); err != nil {
-			return err
-		}
+	if !runRepair {
+		return nil
 	}
-	return db.markDeferredMaintenanceDoneLocked(ctx, w)
+	if err := db.backfillTokenCoverageFlagsLocked(ctx, w); err != nil {
+		return err
+	}
+	if err := db.markTokenCoverageRepairDoneLocked(ctx, w); err != nil {
+		return err
+	}
+	return nil
 }
 
 const modelPricingBandsSchemaSQL = `
