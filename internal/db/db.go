@@ -748,7 +748,8 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // dialogue without leaking thinking, tool renderings, or system rows.
 // Re-parse Antigravity sources in place; source and session identities are
 // unchanged.)
-const dataVersion = 203
+// (204: protect escaped conversation usage keys from older writers.)
+const dataVersion = 204
 
 const archiveOnlyVersionBase = 1 << 20
 
