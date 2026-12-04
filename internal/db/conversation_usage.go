@@ -18,15 +18,25 @@ const conversationUsageRevisionKey = "conversation_usage_revision"
 // message row's own usage: its tokens, how they are priced, and the identity
 // fields that deduplicate them.
 func conversationUsageKeyExpr(alias string) string {
-	fields := []string{
-		alias + ".token_usage", alias + ".model", alias + ".provider_id",
-		"COALESCE(" + alias + ".timestamp,'')", alias + ".claude_message_id",
-		alias + ".claude_request_id", alias + ".source_uuid",
-	}
+	fields := conversationUsageKeyFields(alias)
 	for i, field := range fields {
 		fields[i] = "replace(replace(" + field + ",char(30),char(30)||char(30)),char(31),char(30)||char(31))"
 	}
 	return strings.Join(fields, "||char(31)||")
+}
+
+func conversationUsageKeyFields(alias string) []string {
+	return []string{
+		alias + ".token_usage", alias + ".model", alias + ".provider_id",
+		"COALESCE(" + alias + ".timestamp,'')", alias + ".claude_message_id",
+		alias + ".claude_request_id", alias + ".source_uuid",
+	}
+}
+
+// Releases before the separator escape stored the raw fields joined by
+// char(31). A pending-backfill archive may still hold those keys.
+func conversationUsageLegacyKeyExpr(alias string) string {
+	return strings.Join(conversationUsageKeyFields(alias), "||char(31)||")
 }
 
 // A live projection row inserted after the usage_key migration takes either its
@@ -117,10 +127,9 @@ var conversationUsageSchema = conversationUsageSchemaSQL()
 const conversationUsageKeyBackfillPendingKey = "conversation_usage_key_backfill_pending"
 
 func fillPendingConversationUsageKeysTx(tx transactionQueries, sessionID string) error {
-	key := conversationUsageKeyExpr("m")
-	_, err := tx.Exec(`UPDATE conversation_messages SET usage_key=(SELECT `+key+`
-	 FROM messages m WHERE m.session_id=conversation_messages.session_id AND m.ordinal=conversation_messages.ordinal)
-	 WHERE session_id=? AND removed=0 AND usage_key IS NULL
+	row := ` FROM messages m WHERE m.session_id=conversation_messages.session_id AND m.ordinal=conversation_messages.ordinal)`
+	_, err := tx.Exec(`UPDATE conversation_messages SET usage_key=(SELECT `+conversationUsageKeyExpr("m")+row+`
+	 WHERE session_id=? AND removed=0 AND (usage_key IS NULL OR usage_key=(SELECT `+conversationUsageLegacyKeyExpr("m")+row+`)
 	 AND EXISTS(SELECT 1 FROM archive_metadata WHERE key=?)`, sessionID, conversationUsageKeyBackfillPendingKey)
 	return err
 }
