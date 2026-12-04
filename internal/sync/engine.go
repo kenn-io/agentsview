@@ -4326,6 +4326,7 @@ func (e *Engine) ReconcileWatchRoots(
 }
 
 type startupReconciliationKey struct{}
+
 type recoveryAttemptKey struct{}
 
 // WithStartupReconciliation marks sync work performed during daemon startup.
