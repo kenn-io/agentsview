@@ -8916,14 +8916,9 @@ func (e *Engine) collectAndBatchWithOptions(
 			r.releaseAll()
 			continue
 		}
-		if turn != nil {
-			// Retain repair intent before incremental writes or exclusions.
-			ids := append([]string{}, resultIDs...)
-			ids = append(ids, excluded...)
-			if r.incremental != nil {
-				ids = append(ids, r.incremental.sessionID)
-			}
-			if err := e.db.QueueSubagentParentRepairs(completionCtx, ids); err != nil {
+		if turn != nil && r.incremental != nil {
+			// Full replacements queue their IDs at flush; incremental writes run now.
+			if err := e.db.QueueSubagentParentRepairs(completionCtx, []string{r.incremental.sessionID}); err != nil {
 				log.Printf("queue remote parent repairs: %v", err)
 				stats.RecordFailed()
 				stats.Aborted = true
