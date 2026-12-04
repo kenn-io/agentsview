@@ -9388,7 +9388,16 @@ flush:
 			e.reportSubagentRepairProgress(onProgress, done, total)
 		}
 	}
-	repaired, err := e.db.RepairQueuedSubagentParentsContext(postWriteCtx, repairProgress)
+	var repaired int
+	var err error
+	if turn != nil {
+		repaired, err = e.db.RepairQueuedSubagentParentsBatched(postWriteCtx, repairProgress, func() error {
+			turn.drop()
+			return turn.hold(postWriteCtx)
+		})
+	} else {
+		repaired, err = e.db.RepairQueuedSubagentParentsContext(postWriteCtx, repairProgress)
+	}
 	if err != nil {
 		log.Printf("repair queued subagent parents: %v", err)
 		stats.RecordFailed()

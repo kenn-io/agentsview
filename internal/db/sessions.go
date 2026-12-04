@@ -2594,6 +2594,19 @@ func (db *DB) RepairQueuedSubagentParents() error {
 func (db *DB) RepairQueuedSubagentParentsContext(
 	ctx context.Context, onProgress func(done, total int),
 ) (int, error) {
+	return db.repairQueuedSubagentParents(ctx, onProgress, nil)
+}
+
+// RepairQueuedSubagentParentsBatched commits each page before yielding the archive turn.
+func (db *DB) RepairQueuedSubagentParentsBatched(
+	ctx context.Context, onProgress func(done, total int), yield func() error,
+) (int, error) {
+	return db.repairQueuedSubagentParents(ctx, onProgress, yield)
+}
+
+func (db *DB) repairQueuedSubagentParents(
+	ctx context.Context, onProgress func(done, total int), yield func() error,
+) (int, error) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 
@@ -2614,7 +2627,11 @@ func (db *DB) RepairQueuedSubagentParentsContext(
 	if err != nil {
 		return 0, fmt.Errorf("beginning queued subagent parent repair: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer func() {
+		if tx != nil {
+			_ = tx.Rollback()
+		}
+	}()
 	if err := migrateLegacySubagentParentRepairQueueTx(ctx, tx); err != nil {
 		return 0, err
 	}
@@ -2722,6 +2739,28 @@ func (db *DB) RepairQueuedSubagentParentsContext(
 		done += len(chunk)
 		if onProgress != nil {
 			onProgress(done, total)
+		}
+		if yield != nil {
+			var more bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subagent_parent_repair_queue)
+				OR EXISTS(SELECT 1 FROM subagent_parent_cleanup_queue)`).Scan(&more); err != nil {
+				return updated, fmt.Errorf("checking remaining subagent parent repairs: %w", err)
+			}
+			if more {
+				if err := tx.Commit(); err != nil {
+					return updated, fmt.Errorf("committing queued subagent parent repair: %w", err)
+				}
+				db.mu.Unlock()
+				err := yield()
+				db.mu.Lock()
+				if err != nil {
+					return updated, err
+				}
+				tx, err = db.getWriter().BeginTx(ctx, nil)
+				if err != nil {
+					return updated, fmt.Errorf("beginning queued subagent parent repair: %w", err)
+				}
+			}
 		}
 	}
 	launched, err := applySessionExternalParents(ctx, tx)

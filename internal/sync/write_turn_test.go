@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -239,4 +240,87 @@ func TestRemoteLinkPagesCancellationRetainsRetry(t *testing.T) {
 	require.True(t, stats.Aborted)
 	require.True(t, engine.PendingSubagentLinks())
 	require.Equal(t, 2, pages, "cleanup reacquires the turn after cancellation")
+}
+
+func TestRemoteQueuedRepairsYieldAndRetry(t *testing.T) {
+	for _, failSecond := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fail_second_%t", failSecond), func(t *testing.T) {
+			ctx := t.Context()
+			database := openTestDB(t)
+			owner := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+			remote := NewEngine(ctx, database, EngineConfig{Machine: "remote", Ephemeral: true})
+			t.Cleanup(owner.Close)
+			t.Cleanup(remote.Close)
+			require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "parent", Agent: "claude", Project: "project", Machine: "local"}))
+			var ids []string
+			var calls []db.ToolCall
+			for i := range 251 {
+				id := fmt.Sprintf("child-%03d", i)
+				ids = append(ids, id)
+				calls = append(calls, db.ToolCall{ToolName: "Agent", Category: "Task", SubagentSessionID: id})
+				require.NoError(t, database.UpsertSession(ctx, db.Session{ID: id, Agent: "claude", Project: "project", Machine: "local"}))
+			}
+			require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "parent", Ordinal: 0, Role: "assistant", Content: "spawn", HasToolUse: true, ToolCalls: calls}}))
+			require.NoError(t, database.QueueSubagentParentRepairs(ctx, ids))
+			var repairing bool
+			var attempts int
+			localDone := make(chan error, 1)
+			turnCtx := WithWriteTurn(ctx, func(ctx context.Context) (func(), error) {
+				if repairing {
+					attempts++
+					if failSecond && attempts == 1 {
+						return nil, errors.New("maintenance interrupted repair")
+					}
+				}
+				return owner.HoldExclusiveCtx(ctx)
+			})
+			turnCtx = context.WithValue(turnCtx, deferGlobalLinkContextKey{}, true)
+			stats := remote.collectAndBatch(turnCtx, nil, 0, 0, func(p Progress) {
+				if p.Detail == finalizingParentRepairDetail {
+					repairing = true
+				}
+				if p.Detail == finalizingParentRepairDetail && p.SessionsDone == 250 {
+					go func() {
+						localDone <- owner.RunExclusive(func() error {
+							_, err := database.InsertInsight(ctx, db.Insight{Type: "daily_activity", DateFrom: "2025-01-15", DateTo: "2025-01-15", Agent: "claude", Content: "summary"})
+							return err
+						})
+					}()
+					guard := time.NewTimer(10 * time.Second)
+					defer guard.Stop()
+					for owner.syncMu.waiting() == 0 {
+						select {
+						case <-guard.C:
+							require.FailNow(t, "local write did not queue during repair")
+						default:
+							runtime.Gosched()
+						}
+					}
+				}
+			}, syncWriteBulk)
+			select {
+			case err := <-localDone:
+				require.NoError(t, err)
+			case <-time.After(10 * time.Second):
+				require.FailNow(t, "local write did not run between repair pages")
+			}
+			var pending int
+			require.NoError(t, database.Reader().QueryRow(ctx, "SELECT count(*) FROM subagent_parent_repair_queue").Scan(&pending))
+			if failSecond {
+				require.NotZero(t, stats.Failed)
+				require.Equal(t, 1, pending)
+				_, err := database.RepairQueuedSubagentParentsContext(ctx, nil)
+				require.NoError(t, err)
+			} else {
+				require.Zero(t, stats.Failed)
+				require.Zero(t, pending)
+			}
+			for _, id := range []string{ids[0], ids[250]} {
+				child, err := database.GetSession(ctx, id)
+				require.NoError(t, err)
+				require.NotNil(t, child.ParentSessionID)
+				require.Equal(t, "parent", *child.ParentSessionID)
+			}
+		})
+	}
 }

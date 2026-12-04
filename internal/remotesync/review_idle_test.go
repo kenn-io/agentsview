@@ -2,6 +2,7 @@ package remotesync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"testing/synctest"
@@ -79,52 +80,93 @@ func TestRemoteImportUsesWriteTurns(t *testing.T) {
 }
 
 func TestRemoteOutcomeWaitsForMaintenance(t *testing.T) {
-	remote := newMirrorTestRemote(t)
-	database, host := newMirrorSync(t, remote, t.TempDir())
-	waiting := make(chan context.Context, 1)
-	release := make(chan struct{})
-	expired, cancel := context.WithDeadline(t.Context(), time.Unix(0, 0))
-	defer cancel()
-	require.ErrorIs(t, expired.Err(), context.DeadlineExceeded)
-	ctx := syncpkg.WithWriteTurn(expired, func(ctx context.Context) (func(), error) {
-		waiting <- ctx
-		<-release
-		return func() {}, nil
-	})
-	done := make(chan struct{})
-	go func() { host.recordOutcome(ctx, nil); close(done) }()
-	var lockCtx context.Context
-	select {
-	case lockCtx = <-waiting:
-	case <-time.After(10 * time.Second):
-		close(release)
-		require.FailNow(t, "remote outcome did not wait for maintenance")
+	for _, tc := range []struct {
+		name    string
+		prior   string
+		outcome error
+		want    string
+	}{
+		{name: "failure", outcome: errors.New("remote unavailable"), want: "remote sync failed"},
+		{name: "recovery", prior: "previous failure"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			remote := newMirrorTestRemote(t)
+			database, host := newMirrorSync(t, remote, t.TempDir())
+			require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), host.Host, time.Now(), tc.prior))
+			waiting := make(chan context.Context, 1)
+			release := make(chan struct{})
+			ctx := syncpkg.WithWriteTurn(t.Context(), func(ctx context.Context) (func(), error) {
+				waiting <- ctx
+				<-release
+				return func() {}, nil
+			})
+			done := make(chan struct{})
+			go func() { host.recordOutcome(ctx, tc.outcome); close(done) }()
+			var lockCtx context.Context
+			select {
+			case lockCtx = <-waiting:
+			case <-time.After(10 * time.Second):
+				close(release)
+				require.FailNow(t, "remote outcome did not wait for maintenance")
+			}
+			_, hasDeadline := lockCtx.Deadline()
+			close(release)
+			require.False(t, hasDeadline)
+			require.NoError(t, lockCtx.Err())
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				require.FailNow(t, "remote outcome did not finish after maintenance")
+			}
+			statuses, err := database.RemoteSyncStatuses(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, tc.want, statuses[host.Host].LastError)
+		})
 	}
-	_, hasDeadline := lockCtx.Deadline()
-	close(release)
-	require.True(t, hasDeadline)
-	require.NoError(t, lockCtx.Err())
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		require.FailNow(t, "remote outcome did not finish after maintenance")
-	}
-	statuses, err := database.RemoteSyncStatuses(t.Context())
-	require.NoError(t, err)
-	require.NotEmpty(t, statuses[host.Host].LastSync)
 }
 
-func TestRemoteOutcomeLockTimeoutKeepsPriorStatus(t *testing.T) {
+func TestRemoteOutcomeWaitsForExpiredDeadline(t *testing.T) {
+	remote := newMirrorTestRemote(t)
+	database, host := newMirrorSync(t, remote, t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		expired, cancel := context.WithDeadline(t.Context(), time.Now())
+		defer cancel()
+		ctx := syncpkg.WithWriteTurn(expired, func(ctx context.Context) (func(), error) {
+			_, hasDeadline := ctx.Deadline()
+			require.False(t, hasDeadline)
+			time.Sleep(6 * time.Second)
+			require.NoError(t, ctx.Err())
+			return func() {}, nil
+		})
+		host.recordOutcome(ctx, errors.New("remote unavailable"))
+	})
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "remote sync failed", statuses[host.Host].LastError)
+}
+
+func TestRemoteOutcomeShutdownLockTimeoutKeepsPriorStatus(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	database, host := newMirrorSync(t, remote, t.TempDir())
 	prior := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), host.Host, prior, ""))
 	synctest.Test(t, func(t *testing.T) {
-		ctx := syncpkg.WithWriteTurn(t.Context(), func(ctx context.Context) (func(), error) {
+		pass, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		attempts := 0
+		ctx := syncpkg.WithWriteTurn(pass, func(ctx context.Context) (func(), error) {
+			attempts++
+			if attempts == 1 {
+				cancel()
+			} else {
+				_, hasDeadline := ctx.Deadline()
+				require.True(t, hasDeadline)
+			}
 			<-ctx.Done()
 			return nil, ctx.Err()
 		})
-		host.recordOutcome(ctx, nil)
+		host.recordOutcome(ctx, errors.New("remote unavailable"))
+		require.Equal(t, 2, attempts)
 	})
 	statuses, err := database.RemoteSyncStatuses(t.Context())
 	require.NoError(t, err)
