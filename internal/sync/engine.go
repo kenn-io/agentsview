@@ -5971,10 +5971,13 @@ func (e *Engine) markVanishedSourcesMissing(ctx context.Context, paths []db.Sess
 			members = append(members, found...)
 		}
 	}
-	marked, deferred, err := e.reconcileSourceMissingMembers(ctx, members, nil, nil)
+	var rejected []db.SessionSourceOwnership
+	marked, deferred, err := e.reconcileSourceMissingMembers(ctx, members, nil, func(ownership db.SessionSourceOwnership) {
+		rejected = append(rejected, ownership)
+	})
 	stats.Tombstoned += marked
 	stats.sourceMissingArchiveMembers = append(stats.sourceMissingArchiveMembers, deferred...)
-	return err
+	return errors.Join(err, e.revokeRejectedReconciliationBaselines(ctx, nil, rejected))
 }
 
 func (e *Engine) recordRehydrationFailure(ctx context.Context, page []reconciliationCandidate, err error, stats *SyncStats) error {
@@ -6889,19 +6892,33 @@ func (e *Engine) syncAllLocked(
 			group.after = snapshot
 		}
 	}
-	if err := e.markVanishedSourcesMissing(ctx, stats.vanishedSources, &stats); err != nil {
+	missingErr := e.markVanishedSourcesMissing(ctx, stats.vanishedSources, &stats)
+	if missingErr != nil {
 		stats.providerFailures++
 	}
 	reconciled := make(map[string]bool)
 	for _, source := range stats.vanishedSources {
-		if e.archiveStore != nil {
+		if e.archiveStore != nil || missingErr != nil {
 			break
 		}
 		if reconciled[source.Agent] {
 			continue
 		}
 		reconciled[source.Agent] = true
-		recovered, _, _, err := e.reconcileScopedWatchRootsLocked(ctx, parser.AgentType(source.Agent), e.ReconciliationRootsForAgent(source.Agent), false, false, nil)
+		var roots, unavailable []string
+		for _, root := range e.ReconciliationRootsForAgent(source.Agent) {
+			if _, err := os.Stat(root); err == nil {
+				roots = append(roots, root)
+			} else {
+				unavailable = append(unavailable, root)
+			}
+		}
+		roots = slices.DeleteFunc(roots, func(root string) bool {
+			return slices.ContainsFunc(unavailable, func(missing string) bool {
+				return samePathOrDescendant(root, missing) || samePathOrDescendant(missing, root)
+			})
+		})
+		recovered, _, _, err := e.reconcileScopedWatchRootsLocked(ctx, parser.AgentType(source.Agent), roots, false, false, nil)
 		mergeReconciliationSyncStats(&stats, recovered)
 		stats.providerFailures += recovered.providerFailures
 		if incomplete, ok := err.(*incompleteReconciliationError); err != nil && recovered.Failed == 0 && (!ok || !incomplete.deferOnly) { //nolint:errorlint // Only a direct deferred error is retryable here.

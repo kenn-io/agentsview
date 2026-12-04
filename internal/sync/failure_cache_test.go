@@ -1158,3 +1158,79 @@ func TestStartupRebuildRetry(t *testing.T) {
 		})
 	}
 }
+
+func TestStartupSyncVanishedSourcePreservesUnavailableRoot(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	offline := filepath.Join(t.TempDir(), "offline")
+	require.NoError(t, os.MkdirAll(offline, 0o755))
+	path := writeClaudeProjectSession(t, root, "project-a", "vanished")
+	writeClaudeProjectSession(t, offline, "project-b", "offline")
+	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	require.True(t, ok)
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root, offline}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
+	database := openTestDB(t)
+	initial := NewEngine(t.Context(), database, cfg)
+	initialStats := initial.SyncAll(t.Context(), nil)
+	require.True(t, initialStats.ProcessingComplete())
+	initial.Close()
+	require.NoError(t, os.Rename(offline, offline+"-away"))
+	require.NoError(t, os.Chtimes(path, time.Unix(300, 0), time.Unix(300, 0)))
+	cfg.ProviderFactories[0] = vanishedSourceFactory{factory, t, path, "fingerprint"}
+	engine := NewEngine(t.Context(), database, cfg)
+	t.Cleanup(engine.Close)
+	engine.SyncAll(WithStartupReconciliation(t.Context()), nil)
+	session, err := database.GetSessionFull(t.Context(), "offline")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Nil(t, session.SourceMissingAt)
+}
+
+func TestStartupSyncVanishedFilteredSource(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                   string
+		filtered, cleanupFails bool
+	}{
+		{name: "accepted"}, {name: "filtered", filtered: true}, {name: "cleanup failure", filtered: true, cleanupFails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			path := writeClaudeProjectSession(t, root, "project-a", "vanished")
+			factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+			require.True(t, ok)
+			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
+			database := openTestDB(t)
+			initial := NewEngine(t.Context(), database, cfg)
+			initialStats := initial.SyncAll(t.Context(), nil)
+			require.True(t, initialStats.ProcessingComplete())
+			initial.Close()
+			if tc.filtered {
+				cfg.IncludeCwdPrefixes = []string{"/allowed"}
+			}
+			if tc.cleanupFails {
+				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_baseline_cleanup BEFORE DELETE ON local_session_source_baselines BEGIN SELECT RAISE(FAIL, 'baseline cleanup failed'); END`)
+					return err
+				}))
+			}
+			require.NoError(t, os.Chtimes(path, time.Unix(300, 0), time.Unix(300, 0)))
+			cfg.ProviderFactories[0] = vanishedSourceFactory{factory, t, path, "fingerprint"}
+			engine := NewEngine(t.Context(), database, cfg)
+			t.Cleanup(engine.Close)
+			stats := engine.SyncAll(WithStartupReconciliation(t.Context()), nil)
+			if tc.cleanupFails {
+				assert.False(t, stats.ProcessingComplete())
+			}
+			session, err := database.GetSessionFull(t.Context(), "vanished")
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			if tc.filtered {
+				assert.Nil(t, session.SourceMissingAt)
+			} else {
+				assert.NotNil(t, session.SourceMissingAt)
+			}
+		})
+	}
+}
