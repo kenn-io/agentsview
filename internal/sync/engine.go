@@ -14530,20 +14530,19 @@ func (e *Engine) processAndWriteSessionFile(
 		log.Printf("sync: session needs retry: %s", cause)
 	}
 	for i, pr := range res.results {
-		resultID := applyIDPrefixToID(e.idPrefix, pr.Session.ID)
 		sessionNeedsRetry := res.providerWideFailureCount > 0 ||
 			res.needsRetryForSession(pr.Session.ID)
 		// Match the batch path: these fallback parses cannot replace saved
 		// history until the higher-fidelity source is available.
 		if (file.Agent == parser.AgentAntigravityCLI || (isCodexFormatAgent(file.Agent) && pr.Session.CodexFork == nil)) && res.needsRetryForSession(pr.Session.ID) {
-			stored, readErr := savedHistory(ctx, e.db, resultID)
+			stored, readErr := savedHistory(ctx, e.db, resultIDs[i])
 			if readErr != nil {
-				return false, sessionsChanged, fmt.Errorf("read deferred session %s: %w", resultID, readErr)
+				return false, sessionsChanged, fmt.Errorf("read deferred session %s: %w", resultIDs[i], readErr)
 			}
 			if stored != nil {
 				if stored.DataVersion >= db.CurrentDataVersion() {
-					if err := e.db.SetSessionDataVersion(ctx, resultID, max(db.CurrentDataVersion()-1, 0)); err != nil {
-						return false, sessionsChanged, fmt.Errorf("mark deferred session %s for retry: %w", resultID, err)
+					if err := e.db.SetSessionDataVersion(ctx, resultIDs[i], max(db.CurrentDataVersion()-1, 0)); err != nil {
+						return false, sessionsChanged, fmt.Errorf("mark deferred session %s for retry: %w", resultIDs[i], err)
 					}
 				}
 				preserved = true
@@ -14572,7 +14571,7 @@ func (e *Engine) processAndWriteSessionFile(
 		// session itself first so a failure after that upsert still re-resolves
 		// its incoming spawn edges in the deferred repair pass.
 		if err := e.db.QueueSubagentParentRepairs(ctx,
-			[]string{resultID},
+			[]string{resultIDs[i]},
 		); err != nil {
 			markSourceIncomplete()
 			return false, sessionsChanged, fmt.Errorf(
@@ -14581,15 +14580,15 @@ func (e *Engine) processAndWriteSessionFile(
 		}
 		repairQueued = true
 		writeErr := e.writeSessionFullWithResolver(ctx, write, e.loadWorktreeProjectResolverContext(ctx))
-		memberPolicySkipped := sourceCompletionSkipped[resultID]
+		memberPolicySkipped := sourceCompletionSkipped[resultIDs[i]]
 		// Full-write stages commit independently. Message content (and a new
 		// spawn edge) can persist even when a later usage, data-version, or
 		// sibling write fails, so discover and queue children after every
 		// attempt rather than waiting for the entire result set to finish.
-		queueErr := queueWrittenChildren([]string{resultID})
+		queueErr := queueWrittenChildren([]string{resultIDs[i]})
 		if writeErr == nil {
 			resolved++
-			writtenIDs = append(writtenIDs, resultID)
+			writtenIDs = append(writtenIDs, resultIDs[i])
 		} else if isIntentionalSessionSkip(writeErr) || memberPolicySkipped {
 			resolved++
 		}

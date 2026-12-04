@@ -36,9 +36,10 @@ type RecursiveWatchResult struct {
 }
 
 const (
-	// A callback can hold one batch while the event loop accumulates the next.
-	// Bounding each batch keeps watcher backpressure below two bounded path
-	// sets instead of allowing a slow sync to retain an unbounded event storm.
+	// Callbacks hold at most 1+maxLivePathHandoffs batches while the event loop
+	// accumulates the next. Bounding each batch keeps watcher backpressure to
+	// that many bounded path sets plus the pending one, instead of allowing a
+	// slow sync to retain an unbounded event storm.
 	defaultWatchBatchMaxEntries   = 8192
 	defaultWatchBatchMaxPathBytes = 2 << 20
 )
@@ -782,7 +783,7 @@ func (s *watchEventSink) PathsOnlyPending() bool {
 	return len(s.pending.independentPaths()) > 0
 }
 
-func (s *watchEventSink) TakePathsOnly(_ func(string) []string) (WatchBatch, bool) {
+func (s *watchEventSink) TakePathsOnly() (WatchBatch, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.absorbHandoff()
@@ -1432,7 +1433,10 @@ func (w *Watcher) loop() {
 		lastDispatch = startedAt
 		worker.Go(func() {
 			if batch.FullSync {
-				log.Printf("watcher: authoritative full sync requested (pending overflows=%d)", w.eventSink.overflows.Load())
+				log.Printf(
+					"watcher: authoritative full sync requested (pending overflows=%d)",
+					w.eventSink.overflows.Load(),
+				)
 			} else {
 				log.Printf("watcher: %d file(s) changed, triggering sync", len(batch.Paths))
 			}
@@ -1551,7 +1555,7 @@ func (w *Watcher) loop() {
 				firstLivePendingAt = time.Time{}
 				return true
 			}
-			batch, ok := w.eventSink.TakePathsOnly(w.agentsForRoot)
+			batch, ok := w.eventSink.TakePathsOnly()
 			if !ok {
 				firstLivePendingAt = time.Time{}
 				schedule()
