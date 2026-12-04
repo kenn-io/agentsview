@@ -1049,7 +1049,7 @@ func TestVanishedCompanionStillFails(t *testing.T) {
 	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{factory, t, path, "companion"}}}
 	engine := NewEngine(t.Context(), openTestDB(t), cfg)
 	t.Cleanup(engine.Close)
-	stats := engine.SyncAll(t.Context(), nil)
+	stats := engine.SyncAll(WithStartupReconciliation(t.Context()), nil)
 	assert.Equal(t, 1, stats.Failed)
 	assert.Zero(t, stats.Skipped)
 	assert.False(t, stats.ProcessingComplete())
