@@ -2962,7 +2962,7 @@ func TestTranscriptScopedUpgrade(t *testing.T) {
 }
 
 func TestIndependentTranscriptScopedUpgrade(t *testing.T) {
-	for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentClaude} {
+	for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentClaude, parser.AgentGemini} {
 		t.Run(string(agent), func(t *testing.T) {
 			ctx := t.Context()
 			version := db.CurrentDataVersion()
@@ -2971,17 +2971,23 @@ func TestIndependentTranscriptScopedUpgrade(t *testing.T) {
 			root := t.TempDir()
 			for i := range 3 {
 				id := fmt.Sprintf("%08d-1111-4111-8111-111111111111", i+1)
-				message := "ordinary message"
+				message := "ordinary\nmessage"
 				if i == 0 {
 					message = "scope-marker"
 				}
 				var body string
 				if agent == parser.AgentPi {
 					body = fmt.Sprintf("{\"type\":\"session\",\"version\":3,\"id\":%q,\"timestamp\":\"2026-10-09T10:00:00Z\",\"cwd\":\"/work/project\"}\n{\"type\":\"message\",\"id\":\"m1\",\"timestamp\":\"2026-10-09T10:00:01Z\",\"message\":{\"role\":\"user\",\"content\":%q}}\n", id, message)
+				} else if agent == parser.AgentGemini {
+					body = fmt.Sprintf("{\"sessionId\":%q,\"startTime\":\"2026-10-08T12:00:00Z\"}\n{\"id\":\"u1\",\"timestamp\":\"2026-10-08T12:00:01Z\",\"type\":\"user\",\"content\":[{\"text\":%q}]}\n", id, message)
 				} else {
 					body = testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2026-10-08T12:00:00Z", message, id).String()
 				}
-				dbtest.WriteTestFile(t, filepath.Join(root, "project", id+".jsonl"), []byte(body))
+				path := filepath.Join(root, "project", id+".jsonl")
+				if agent == parser.AgentGemini {
+					path = filepath.Join(root, "tmp", "project", "chats", "session-2026-10-08T12-00-"+id+".jsonl")
+				}
+				dbtest.WriteTestFile(t, path, []byte(body))
 			}
 			database := dbtest.OpenTestDB(t)
 			cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{agent: {root}}, DisableFilesystemProjectDiscovery: true}

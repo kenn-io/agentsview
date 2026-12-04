@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -49,6 +50,8 @@ func TestTranscriptContains(t *testing.T) {
 	require.NoError(t, os.WriteFile(claudeFork, []byte(`{"sessionKind":"bg"}`), 0o600))
 	claudeOutput := filepath.Join(root, "claude-output.jsonl")
 	require.NoError(t, os.WriteFile(claudeOutput, []byte(`{"persistedOutputPath":"/tool-results/output"}`), 0o600))
+	escaped := filepath.Join(root, "escaped.jsonl")
+	require.NoError(t, os.WriteFile(escaped, []byte(`{"parent\u0053ession":"parent"}`), 0o600))
 	d := testDB(t)
 	for _, tc := range []struct {
 		name       string
@@ -64,6 +67,7 @@ func TestTranscriptContains(t *testing.T) {
 		{"cursor supplementary store", parser.AgentCursor, cursor, "store-only-marker", true},
 		{"pi subagent", parser.AgentPi, piChild, "absent", true},
 		{"pi parent", parser.AgentPi, piFork, "absent", true},
+		{"escaped pi parent", parser.AgentPi, escaped, "absent", true},
 		{"claude subagent", parser.AgentClaude, claudeChild, "absent", true},
 		{"claude fork", parser.AgentClaude, claudeFork, "absent", true},
 		{"claude output", parser.AgentClaude, claudeOutput, "absent", true},
@@ -82,13 +86,13 @@ func TestTranscriptContains(t *testing.T) {
 		ext   string
 	}{
 		{parser.AgentCodex, ".jsonl"}, {parser.AgentPi, ".jsonl"}, {parser.AgentClaude, ".jsonl"},
-		{parser.AgentPoolside, ".ndjson"}, {parser.AgentGemini, ".json"}, {parser.AgentAmp, ".json"},
+		{parser.AgentPoolside, ".ndjson"}, {parser.AgentGemini, ".json"}, {parser.AgentGemini, ".jsonl"}, {parser.AgentAmp, ".json"},
 		{parser.AgentDeepSeekTUI, ".json"}, {parser.AgentQwenPaw, ".json"},
 	} {
 		agent, ext := tc.agent, tc.ext
-		t.Run(string(agent), func(t *testing.T) {
+		t.Run(string(agent)+ext, func(t *testing.T) {
 			file := filepath.Join(root, string(agent)+ext)
-			require.NoError(t, os.WriteFile(file, []byte("ordinary marker"), 0o600))
+			require.NoError(t, os.WriteFile(file, []byte(`{"message":"ordinary\nmarker"}`), 0o600))
 			for _, check := range []struct {
 				text string
 				want bool
@@ -103,6 +107,50 @@ func TestTranscriptContains(t *testing.T) {
 	var got bool
 	require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT "+transcriptContains("absent")+" FROM (SELECT 'codex' AS agent, NULL AS file_path)").Scan(&got))
 	assert.True(t, got)
+}
+
+type transcriptChangingReader struct {
+	io.Reader
+	change func()
+}
+
+func (r *transcriptChangingReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if r.change != nil {
+		r.change()
+		r.change = nil
+	}
+	return n, err
+}
+
+func TestTranscriptScanConcurrentChange(t *testing.T) {
+	for _, operation := range []string{"append", "overwrite", "replace"} {
+		t.Run(operation, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "session.jsonl")
+			original := []byte(strings.Repeat("a", 65536))
+			require.NoError(t, os.WriteFile(path, original, 0o600))
+			file, err := os.Open(path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, file.Close()) })
+			reader := &transcriptChangingReader{Reader: file, change: func() {
+				switch operation {
+				case "append":
+					writer, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+					require.NoError(t, err)
+					_, err = writer.WriteString("more")
+					require.NoError(t, err)
+					require.NoError(t, writer.Close())
+				case "overwrite":
+					require.NoError(t, os.WriteFile(path, []byte("changed"), 0o600))
+				case "replace":
+					other := path + ".new"
+					require.NoError(t, os.WriteFile(other, original, 0o600))
+					require.NoError(t, os.Rename(other, path))
+				}
+			}}
+			assert.True(t, scanTranscript(file, reader, parser.AgentCodex, path, "missing"))
+		})
+	}
 }
 
 func TestScopedDataVersionProviders(t *testing.T) {

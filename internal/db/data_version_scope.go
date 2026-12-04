@@ -114,7 +114,7 @@ func transcriptContains(text string) string {
 // transcriptMayContain returns false only after reading a plain file to EOF.
 func transcriptMayContain(agent, path, text string) bool {
 	agentType := parser.AgentType(agent)
-	if ext, ok := plainTranscripts[agentType]; !ok || filepath.Ext(path) != ext {
+	if exts, ok := plainTranscripts[agentType]; !ok || !slices.Contains(exts, filepath.Ext(path)) {
 		return true
 	}
 	// Pi subagent runs and Claude subagents may draw from other transcripts.
@@ -130,6 +130,14 @@ func transcriptMayContain(agent, path, text string) bool {
 		return true
 	}
 	defer f.Close()
+	return scanTranscript(f, f, agentType, path, text)
+}
+
+func scanTranscript(f *os.File, reader io.Reader, agentType parser.AgentType, path, text string) bool {
+	before, err := f.Stat()
+	if err != nil || !before.Mode().IsRegular() {
+		return true
+	}
 	needle := []byte(text)
 	maxNeedleLen := len(needle)
 	for _, marker := range transcriptDependencyMarkers[agentType] {
@@ -138,13 +146,13 @@ func transcriptMayContain(agent, path, text string) bool {
 	buf := make([]byte, 32*1024+maxNeedleLen)
 	kept := 0
 	for {
-		n, err := f.Read(buf[kept:])
+		n, err := reader.Read(buf[kept:])
 		data := buf[:kept+n]
 		if bytes.Contains(data, needle) {
 			return true
 		}
 		// Escaped JSON keys or values can hide a dependency marker.
-		if (agentType == parser.AgentPi || agentType == parser.AgentClaude) && bytes.ContainsRune(data, '\\') {
+		if (agentType == parser.AgentPi || agentType == parser.AgentClaude) && bytes.Contains(data, []byte(`\u`)) {
 			return true
 		}
 		for _, marker := range transcriptDependencyMarkers[agentType] {
@@ -153,7 +161,14 @@ func transcriptMayContain(agent, path, text string) bool {
 			}
 		}
 		if err != nil {
-			return err != io.EOF
+			if err != io.EOF {
+				return true
+			}
+			after, statErr := f.Stat()
+			current, pathErr := os.Stat(path)
+			return statErr != nil || pathErr != nil || !os.SameFile(before, current) ||
+				before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) ||
+				before.Size() != current.Size() || !before.ModTime().Equal(current.ModTime())
 		}
 		kept = min(len(data), max(0, maxNeedleLen-1))
 		copy(buf, data[len(data)-kept:])
@@ -169,15 +184,15 @@ var transcriptDependencyMarkers = map[parser.AgentType][][]byte{
 	parser.AgentClaude: {[]byte(`"sessionKind"`), []byte(`"derived-from"`), []byte(`persisted-output`), []byte(`persistedOutputPath`)},
 }
 
-var plainTranscripts = map[parser.AgentType]string{
-	parser.AgentCodex:       ".jsonl",
-	parser.AgentPi:          ".jsonl",
-	parser.AgentClaude:      ".jsonl",
-	parser.AgentPoolside:    ".ndjson",
-	parser.AgentGemini:      ".json",
-	parser.AgentAmp:         ".json",
-	parser.AgentDeepSeekTUI: ".json",
-	parser.AgentQwenPaw:     ".json",
+var plainTranscripts = map[parser.AgentType][]string{
+	parser.AgentCodex:       {".jsonl"},
+	parser.AgentPi:          {".jsonl"},
+	parser.AgentClaude:      {".jsonl"},
+	parser.AgentPoolside:    {".ndjson"},
+	parser.AgentGemini:      {".json", ".jsonl"},
+	parser.AgentAmp:         {".json"},
+	parser.AgentDeepSeekTUI: {".json"},
+	parser.AgentQwenPaw:     {".json"},
 }
 
 // firstScopedDataVersion is the oldest version that may be declared. Released
