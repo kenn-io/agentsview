@@ -164,19 +164,18 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 	}
 	var attributionErr error
 	if email == "" && userID == "" {
+		storedCounts := make(map[string]int, len(fetched))
 		for key, conversations := range fetched {
-			if !conversations[""] {
-				continue
-			}
 			stored, err := database.CursorUsageConversations(ctx, key)
 			if err != nil {
 				return err
 			}
-			if len(conversations) == 1 {
+			storedCounts[key] = len(stored)
+			if conversations[""] && len(conversations) == 1 {
 				delete(conversations, "")
-			}
-			for _, conversation := range stored {
-				conversations[conversation] = true
+				if len(stored) == 1 {
+					conversations[stored[0]] = true
+				}
 			}
 		}
 		if database.NeedsResync() {
@@ -269,6 +268,9 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 							continue
 						}
 						key := db.CursorUsageEventDedupKey(row)
+						if row.ConversationID == "" && len(fetched[key]) == 1 && storedCounts[key] > 1 {
+							continue
+						}
 						for conversation := range fetched[key] {
 							// Insertion claims the unnamed row for a named conversation.
 							if conversation == "" && len(fetched[key]) > 1 {
