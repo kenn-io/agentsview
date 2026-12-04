@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -124,12 +125,12 @@ type appendAtCodexCallContext struct {
 	context.Context
 	append         func() error
 	functionSuffix string
-	fired          bool
+	fired          atomic.Bool
 }
 
 func (c *appendAtCodexCallContext) Err() error {
-	if !c.fired && codexFunctionOnStack(c.functionSuffix) {
-		c.fired = true
+	if !c.fired.Load() && codexFunctionOnStack(c.functionSuffix) &&
+		c.fired.CompareAndSwap(false, true) {
 		if err := c.append(); err != nil {
 			return err
 		}

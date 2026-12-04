@@ -213,7 +213,7 @@ func TestStagedCodexSyncResumesAppendAfterFingerprint(t *testing.T) {
 		append: func() error { return appendCodexTestLines(path, beforeParse) },
 	}
 	require.Equal(t, 1, engine.SyncAllForceParse(probe, nil).Synced)
-	require.True(t, probe.fired, "append after fingerprint and before snapshot open")
+	require.True(t, probe.fired.Load(), "append after fingerprint and before snapshot open")
 	snapshotSize := int64(len(initial) + len(beforeParse))
 	checkpoint, found, err := database.GetParserCheckpoint(
 		t.Context(), "codex:"+uuid,
