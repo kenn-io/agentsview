@@ -379,7 +379,8 @@ func (e *Engine) resyncBuildLocked(
 		if len(stats.vanishedSources) > 0 {
 			stats.abort("source vanished during rebuild retry")
 		}
-		stats.filesOK += first.filesOK - first.cwdFilteredFiles - first.parserExcludedFiles - len(first.deferredPreservedIDs)
+		stats.filesOK += first.filesOK - first.cwdFilteredFiles - len(first.deferredPreservedIDs)
+		stats.parserExcludedFiles += first.parserExcludedFiles
 		stats.Synced += first.Synced
 		stats.Tombstoned += first.Tombstoned
 		stats.LinksUpdated += first.LinksUpdated
