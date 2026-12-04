@@ -919,6 +919,48 @@ func TestDeferredConversationUsageKeyTailEditKeepsPrefixRevision(t *testing.T) {
 	}
 }
 
+func TestDeferredConversationUsageKeySeparatorUnchangedRewrite(t *testing.T) {
+	for _, usage := range []bool{false, true} {
+		name := "full"
+		if usage {
+			name = "usage-batch"
+		}
+		t.Run(name, func(t *testing.T) {
+			db, session, msgs, ids := pendingUsageRewriteFixture(t)
+			ctx := t.Context()
+			if usage {
+				db.SetArchiveContent(config.ArchiveContentUsage)
+			}
+			msgs[0].ProviderID = "provider\x1fid"
+			_, err := db.getWriter().ExecContext(ctx, `UPDATE messages SET provider_id=? WHERE session_id='chat' AND ordinal=0`, msgs[0].ProviderID)
+			require.NoError(t, err)
+			_, err = db.getWriter().ExecContext(ctx, `UPDATE conversation_messages SET usage_key=NULL, usage_revision=0 WHERE session_id='chat' AND message_id=?`, ids[0])
+			require.NoError(t, err)
+			_, err = db.getWriter().ExecContext(ctx, `CREATE TABLE test_rewritten_messages (ordinal INTEGER);
+				CREATE TRIGGER test_record_rewritten_message AFTER DELETE ON messages BEGIN
+					INSERT INTO test_rewritten_messages VALUES (OLD.ordinal);
+				END`)
+			require.NoError(t, err)
+			_, _, before, _ := pendingUsageRevision(t, db, ids[0])
+			if usage {
+				_, err = db.WriteSessionBatchContext(ctx, []SessionBatchWrite{{Session: session, Messages: msgs[:1], ReplaceMessages: true, DataVersion: CurrentDataVersion()}})
+			} else {
+				err = db.ReplaceSessionMessages(ctx, "chat", msgs[:1])
+			}
+			require.NoError(t, err)
+			var provider string
+			require.NoError(t, db.getReader().QueryRowContext(ctx, `SELECT provider_id FROM messages WHERE session_id='chat' AND ordinal=0`).Scan(&provider))
+			var rewritten bool
+			require.NoError(t, db.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM test_rewritten_messages WHERE ordinal=0)`).Scan(&rewritten))
+			assert.True(t, rewritten)
+			assert.Equal(t, msgs[0].ProviderID, provider)
+			_, revision, after, _ := pendingUsageRevision(t, db, ids[0])
+			assert.Zero(t, revision)
+			assert.Equal(t, before, after)
+		})
+	}
+}
+
 func TestDeferredConversationUsageKeySeparatorEdits(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
@@ -950,8 +992,8 @@ func TestDeferredConversationUsageKeySeparatorEdits(t *testing.T) {
 			if tc.changed {
 				msgs[0].Model, msgs[0].ProviderID = "a", "b\x1fc"
 			}
-			// The public write methods strip control bytes. Exercise the shared
-			// rewrite transaction directly to preserve these legacy values.
+			// Public writes strip control bytes from model names. Exercise the
+			// shared rewrite transaction directly to preserve these values.
 			err = db.Update(ctx, func(tx *sql.Tx) error {
 				if err := reconcileRewrittenConversationTx(tx, "chat", stored, msgs[:1], tc.usage); err != nil {
 					return err
