@@ -930,6 +930,7 @@ func TestReconcileVanishedSource(t *testing.T) {
 		{name: "startup rebuild/sole", entry: "rebuild"},
 		{name: "startup rebuild/only", entry: "rebuild", only: true},
 		{name: "startup rebuild/duplicate", entry: "rebuild", duplicate: true},
+		{name: "manual rebuild/sole", entry: "manual rebuild"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -983,6 +984,9 @@ func TestReconcileVanishedSource(t *testing.T) {
 				require.False(t, stats.Aborted, "%+v", stats)
 				require.Zero(t, stats.Failed, "%+v", stats)
 				require.True(t, stats.ProcessingCompleteOrRetrying())
+			case "manual rebuild":
+				stats := engine.ResyncAll(t.Context(), nil)
+				assert.Positive(t, stats.Failed, "%+v", stats)
 			default:
 				ctx := t.Context()
 				if tc.entry == "startup sync" {
@@ -1002,7 +1006,7 @@ func TestReconcileVanishedSource(t *testing.T) {
 				session, err := database.GetSessionFull(t.Context(), id)
 				require.NoError(t, err)
 				require.NotNil(t, session)
-				if tc.entry == "watch" || tc.entry == "sync" {
+				if tc.entry == "watch" || tc.entry == "sync" || tc.entry == "manual rebuild" {
 					assert.Nil(t, session.SourceMissingAt)
 				} else if tc.duplicate {
 					assert.Nil(t, session.SourceMissingAt)
