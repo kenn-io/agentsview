@@ -129,41 +129,35 @@ func TestEngineSyncLockOverlappingYieldsAllResume(t *testing.T) {
 	lock.Unlock()
 }
 
-func TestEngineSyncLockLiveYieldKeepsMaintenanceOut(t *testing.T) {
-	var lock engineSyncLock
-	lock.Lock()
-	done := make(chan struct{})
-	ran := false
-	go func() {
-		defer close(done)
-		lock.Lock()
-		ran = true
-		lock.Unlock()
-	}()
-	require.Eventually(t, func() bool { return lock.waiting() == 1 }, 10*time.Second, time.Millisecond)
-	assert.False(t, lock.yieldLive(nil))
-	lock.Unlock()
-	requireReceiveWithin(t, done, 10*time.Second)
-	assert.True(t, ran)
-}
-
 func TestEngineSyncLockLiveYieldAheadOfMaintenance(t *testing.T) {
-	var lock engineSyncLock
-	lock.Lock()
-	arrivals := lock.liveArrivals()
-	order := make(chan string, 3)
-	done := make(chan struct{}, 2)
-	go func() { lock.LockLive(); order <- "live"; lock.Unlock(); done <- struct{}{} }()
-	require.Eventually(t, func() bool { return lock.waiting() == 1 }, 10*time.Second, time.Millisecond)
-	requireReceiveWithin(t, arrivals, 10*time.Second)
-	go func() { lock.Lock(); order <- "maintenance"; lock.Unlock(); done <- struct{}{} }()
-	require.Eventually(t, func() bool { return lock.waiting() == 2 }, 10*time.Second, time.Millisecond)
-	require.True(t, lock.yieldLive(nil))
-	order <- "holder"
-	lock.Unlock()
-	requireReceiveWithin(t, done, 10*time.Second)
-	requireReceiveWithin(t, done, 10*time.Second)
-	assert.Equal(t, []string{"live", "holder", "maintenance"}, []string{<-order, <-order, <-order})
+	t.Run("ordinary-first", func(t *testing.T) {
+		var lock engineSyncLock
+		lock.Lock()
+		done := make(chan struct{})
+		go func() { lock.Lock(); lock.Unlock(); close(done) }()
+		require.Eventually(t, func() bool { return lock.waiting() == 1 }, 10*time.Second, time.Millisecond)
+		assert.False(t, lock.yieldLive(nil))
+		lock.Unlock()
+		requireReceiveWithin(t, done, 10*time.Second)
+	})
+	t.Run("live-first", func(t *testing.T) {
+		var lock engineSyncLock
+		lock.Lock()
+		arrivals := lock.liveArrivals()
+		order := make(chan string, 3)
+		done := make(chan struct{}, 2)
+		go func() { lock.LockLive(); order <- "live"; lock.Unlock(); done <- struct{}{} }()
+		require.Eventually(t, func() bool { return lock.waiting() == 1 }, 10*time.Second, time.Millisecond)
+		requireReceiveWithin(t, arrivals, 10*time.Second)
+		go func() { lock.Lock(); order <- "maintenance"; lock.Unlock(); done <- struct{}{} }()
+		require.Eventually(t, func() bool { return lock.waiting() == 2 }, 10*time.Second, time.Millisecond)
+		require.True(t, lock.yieldLive(nil))
+		order <- "holder"
+		lock.Unlock()
+		requireReceiveWithin(t, done, 10*time.Second)
+		requireReceiveWithin(t, done, 10*time.Second)
+		assert.Equal(t, []string{"live", "holder", "maintenance"}, []string{<-order, <-order, <-order})
+	})
 }
 
 func TestEngineSyncLockLiveWaitersPrecedeOrdinary(t *testing.T) {

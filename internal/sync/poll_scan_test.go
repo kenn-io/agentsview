@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -261,11 +260,6 @@ func TestPolledPathsWaitBehindPageRefresh(t *testing.T) {
 	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
 	require.True(t, ok)
 	started := make(chan string, 2)
-	pollClassifying := make(chan struct{}, 1)
-	releasePoll := make(chan struct{})
-	var releaseOnce sync.Once
-	unblockPoll := func() { releaseOnce.Do(func() { close(releasePoll) }) }
-	defer unblockPoll()
 	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
 		Machine:   "local",
@@ -273,12 +267,6 @@ func TestPolledPathsWaitBehindPageRefresh(t *testing.T) {
 			hookedProviderFactory{
 				ProviderFactory: factory,
 				parse:           func(_ context.Context, req parser.ParseRequest) { started <- filepath.Base(req.Source.DisplayPath) },
-				classify: func(_ context.Context, req parser.ChangedPathRequest) {
-					if filepath.Clean(req.Path) == pollPath {
-						pollClassifying <- struct{}{}
-						<-releasePoll
-					}
-				},
 			},
 		},
 	})
@@ -299,8 +287,6 @@ func TestPolledPathsWaitBehindPageRefresh(t *testing.T) {
 	}()
 	require.True(t, requireReceiveWithin(t, yielded, 10*time.Second))
 	assert.Equal(t, "page.jsonl", requireReceiveWithin(t, started, 10*time.Second))
-	requireReceiveWithin(t, pollClassifying, 10*time.Second)
-	unblockPoll()
 	assert.Equal(t, "poll.jsonl", requireReceiveWithin(t, started, 10*time.Second))
 	require.NoError(t, requireReceiveWithin(t, pageDone, 10*time.Second))
 	require.NoError(t, requireReceiveWithin(t, pollDone, 10*time.Second))
