@@ -133,11 +133,13 @@ func TestEngineSyncLockLiveYieldAheadOfMaintenance(t *testing.T) {
 	t.Run("ordinary-first", func(t *testing.T) {
 		var lock engineSyncLock
 		lock.Lock()
+		entered := make(chan struct{})
 		done := make(chan struct{})
-		go func() { lock.Lock(); lock.Unlock(); close(done) }()
+		go func() { lock.Lock(); close(entered); lock.Unlock(); close(done) }()
 		require.Eventually(t, func() bool { return lock.waiting() == 1 }, 10*time.Second, time.Millisecond)
 		assert.False(t, lock.yieldLive(nil))
 		lock.Unlock()
+		requireReceiveWithin(t, entered, 10*time.Second)
 		requireReceiveWithin(t, done, 10*time.Second)
 	})
 	t.Run("live-first", func(t *testing.T) {
