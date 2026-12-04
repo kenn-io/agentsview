@@ -301,7 +301,7 @@ cannot be watched follows the same rule: its usual pace while someone is
 watching, and the background interval otherwise. Because a read does not poll
 roots that cannot be watched, their sessions can lag by up to one background
 interval. To sync at `sync_interval` all the time, set
-`background_sync_interval` to `"0s"` in Settings > Sync.
+`background_sync_interval` to `"0s"` in **Settings > Sync**.
 
 `sync_idle_after` defaults to `"10m"`. After that much time without a client
 request or an open event stream, local `serve` pauses local sync. It keeps
@@ -330,7 +330,7 @@ syncing while idle, set `sync_idle_after` to `"0"` and restart the server.
 | `resolve_push_links` | Look up GitHub pull requests for pushed branches in full-content archives (default `false`); sends repository and branch names to GitHub using GitHub CLI 2.48 or later. See [pull request links](/docs/session-api/#pull-request-links). |
 | `github_token`                      | Optional saved GitHub token for Gist publishing                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `result_content_blocked_categories` | Tool categories whose result content is not stored (default: `["Read", "Glob"]`). Changes apply to new ingestion and full rebuilds; see [storage maintenance](/docs/data/#storage-maintenance) for existing source-backed sessions.                                                                                                                                                                                                                                              |
-| `tool_result_images`                | Retain supported inline tool-result image blocks with `"keep"` (default), or store readable `agentsview_image` placeholders with `"drop"`, or move supported images to the local asset store with `"offload"`. The setting affects future ingestion and full resyncs; use `db migrate --images` to move existing images or `db strip --images` to remove them from stored results; also configurable under **Settings > Tool-result images**, and changes require a daemon restart. |
+| `tool_result_images`                | Retain supported inline tool-result image blocks with `"keep"` (default), or store readable `agentsview_image` placeholders with `"drop"`, or move supported images to the local asset store with `"offload"`. The setting affects future ingestion and full resyncs; move existing images, remove them, or compact the archive in **Settings > Tool-result images** (or use `db migrate --images`, `db strip --images`, and `db compact`). Policy changes require a daemon restart. |
 | `archive_content`                   | How much of each session the archive stores: `"full"` (default), `"transcripts"`, or `"usage"`; changes require a daemon restart — see [Archive content](#archive-content)                                                                                                                                                                                                                                                                                                       |
 | `host`                              | Interface the server binds to (default `127.0.0.1`); non-loopback values require `require_auth = true`                                                                                                                                                                                                                                                                                                                                                                           |
 | `require_auth`                      | Require bearer-token authentication for API access                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -680,7 +680,7 @@ Amp support is deprecated because current Amp releases may keep full threads
 server-side and leave only local stubs, though historical local Amp thread JSON
 files can still be parsed.
 
-Settings > Agent Directories edits each agent's primary scan folders. Alternate homes and `session_sources` remain separate. Settings applies folder changes after the current sync finishes; edits to `config.toml` take effect on restart.
+**Settings > Session providers** edits each agent's primary scan folders. Alternate homes and `session_sources` remain separate. Settings applies folder changes after the current sync finishes; edits to `config.toml` take effect on restart.
 
 You can override an agent's default directories with its matching environment
 variable or `agents.<id>.dirs` in `config.toml`; environment variables take

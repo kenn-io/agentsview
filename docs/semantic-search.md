@@ -23,10 +23,10 @@ concurrency, and the search path, see
 ## Enabling `[vector]`
 
 Semantic search is off by default. To turn it on in the UI, open **Settings →
-Embeddings** and select **Turn on**, or select it from the search palette.
-AgentsView asks for the required download through that button, shows download
-and indexing progress, and starts semantic search without a restart. Full-text
-search stays available while indexing runs.
+Search by meaning** and select **Turn on**, or select it from the search
+palette. AgentsView asks for the required download through that button, shows
+download and indexing progress, and starts semantic search without a restart.
+Full-text search stays available while indexing runs.
 
 To set it up from the CLI, run `agentsview index embeddings build` while a
 writable daemon is running. AgentsView uses a running Ollama server with Nomic
@@ -121,8 +121,7 @@ build triggers another build as soon as the current one finishes. Recall vector
 and hybrid queries fail closed as unavailable once the served Recall corpus is
 more than `recall_max_revision_lag` revisions newer than the last completed
 build, while lexical queries stay available as an automatic or manual refresh
-catches up. See
-[Recall](/docs/recall/#vector-and-hybrid-retrieval).
+catches up. See [Recall](/docs/recall/#vector-and-hybrid-retrieval).
 
 ### Named embeddings servers
 
@@ -1098,9 +1097,9 @@ the ends of `ordinal_range` to read the whole stretch.
 
 ## Browser setup
 
-On a local SQLite daemon, selecting **Turn on** in **Settings → Embeddings** or
-the search palette enables semantic search, installs missing shared server
-files, and starts indexing. Replica servers have no local setup control.
+On a local SQLite daemon, selecting **Turn on** in **Settings → Search by
+meaning** or the search palette enables semantic search, installs missing shared
+server files, and starts indexing. Replica servers have no local setup control.
 
 `GET /api/v1/embeddings/status` includes `setup` when browser setup is
 available. `POST /api/v1/embeddings/setup` accepts `approved_bytes`, the
