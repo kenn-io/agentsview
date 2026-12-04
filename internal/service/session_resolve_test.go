@@ -29,12 +29,12 @@ func (unexpectedResolveGet) Get(context.Context, string) (*service.SessionDetail
 
 func TestResolveLegacySessionIDUsesExactBatch(t *testing.T) {
 	store := &exactResolveStore{page: db.SessionPage{Sessions: []db.Session{{ID: "copilot:abc"}, {ID: "codex:abc"}}}}
-	id, err := service.ResolveLegacySessionID(t.Context(), store, unexpectedResolveGet{}, []string{"abc", "codex:abc", "copilot:abc"})
+	candidates := []string{"abc", "codex:abc", "copilot:abc"}
+	id, err := service.ResolveLegacySessionID(t.Context(), store, unexpectedResolveGet{}, candidates)
 	require.NoError(t, err)
 	assert.Equal(t, "codex:abc", id)
 	assert.True(t, store.filter.IDsExact)
-	assert.Contains(t, store.filter.IDs, "abc")
-	assert.Contains(t, store.filter.IDs, "codex:abc")
+	assert.Equal(t, candidates, store.filter.IDs)
 }
 
 type resolveGetService struct {
