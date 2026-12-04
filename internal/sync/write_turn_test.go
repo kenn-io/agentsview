@@ -38,6 +38,38 @@ func TestWriteTurnBoundsDetachedCleanupAfterCancellation(t *testing.T) {
 	})
 }
 
+func TestWriteTurnCanceledAcquisitionAllowsCleanup(t *testing.T) {
+	for _, cancelBefore := range []bool{true, false} {
+		t.Run(fmt.Sprintf("cancel_before_%t", cancelBefore), func(t *testing.T) {
+			pass, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			started := make(chan struct{})
+			attempts := 0
+			ctx := WithWriteTurn(pass, func(ctx context.Context) (func(), error) {
+				attempts++
+				if attempts == 1 {
+					close(started)
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+				return func() {}, nil
+			})
+			if cancelBefore {
+				cancel()
+			}
+			done := make(chan error, 1)
+			go func() { done <- writeTurnFrom(ctx).hold(ctx) }()
+			<-started
+			cancel()
+			require.ErrorIs(t, <-done, context.Canceled)
+			release, err := HoldWriteTurn(context.WithoutCancel(ctx))
+			require.NoError(t, err)
+			release()
+			require.Equal(t, 2, attempts)
+		})
+	}
+}
+
 func TestWriteTurnHoldDrop(t *testing.T) {
 	acquired, released := 0, 0
 	ctx := WithWriteTurn(t.Context(), func(context.Context) (func(), error) {

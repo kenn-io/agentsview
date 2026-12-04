@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -45,7 +46,7 @@ func (t *writeTurn) hold(ctx context.Context) error {
 	cancel()
 	if err == nil {
 		t.release = release
-	} else {
+	} else if ctx.Err() == nil || !errors.Is(err, ctx.Err()) {
 		t.err = err
 	}
 	return err

@@ -167,7 +167,7 @@ func TestRemoteOutcomeShutdownLockTimeoutKeepsPriorStatus(t *testing.T) {
 			return nil, ctx.Err()
 		})
 		host.recordOutcome(ctx, errors.New("remote unavailable"))
-		require.Equal(t, 1, attempts)
+		require.Equal(t, 2, attempts)
 	})
 	statuses, err := database.RemoteSyncStatuses(t.Context())
 	require.NoError(t, err)
