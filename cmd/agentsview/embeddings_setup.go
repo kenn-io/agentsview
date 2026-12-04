@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -112,7 +111,7 @@ func sharedDimensionsField(ctx context.Context, c config.VectorEmbeddingsConfig)
 	}
 	c.RequestDimensions = false
 	err := probe(c)
-	return err != nil && !strings.Contains(err.Error(), "dimensions, expected")
+	return err != nil && !errors.Is(err, embedclient.ErrInvalidVector)
 }
 
 func sharedVectorSetup(cfg config.Config, named *embedlocal.Server) (config.Config, bool) {

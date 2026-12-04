@@ -517,8 +517,8 @@ func TestSharedServerChoosesDimensionsFieldOnce(t *testing.T) {
 		require.NoError(t, documentErr)
 		state.rejectField.Store(true)
 		queryErr, documentErr = encode(t, embeddings)
-		assert.Error(t, queryErr, "a generation must not switch requests partway")
-		assert.Error(t, documentErr, "a generation must not switch requests partway")
+		require.Error(t, queryErr, "a generation must not switch requests partway")
+		require.Error(t, documentErr, "a generation must not switch requests partway")
 	})
 
 	// Only a plain request that works turns the field off.
@@ -554,6 +554,7 @@ func TestSharedServerSurvivesFailedStart(t *testing.T) {
 		{
 			name: "write lock held",
 			start: func(t *testing.T, dir string, cfg config.Config, database *db.DB) (*liveVectorServing, func()) {
+				t.Helper()
 				held, err := tryAcquireNamedLock(dir, vectorsWriteLockFile)
 				require.NoError(t, err)
 				owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
@@ -562,6 +563,7 @@ func TestSharedServerSurvivesFailedStart(t *testing.T) {
 				return owner, func() { require.NoError(t, held.Close()) }
 			},
 			check: func(t *testing.T, status server.EmbeddingsSetupStatus) {
+				t.Helper()
 				assert.Equal(t, "configured", status.Provider)
 				assert.Equal(t, "turn-on", status.Action)
 			},
@@ -569,6 +571,7 @@ func TestSharedServerSurvivesFailedStart(t *testing.T) {
 		{
 			name: "index can't open",
 			start: func(t *testing.T, dir string, cfg config.Config, database *db.DB) (*liveVectorServing, func()) {
+				t.Helper()
 				// A directory where the index file belongs makes opening it fail.
 				blocker := filepath.Join(dir, "vectors.db")
 				require.NoError(t, os.MkdirAll(filepath.Join(blocker, "x"), 0o700))
@@ -579,6 +582,7 @@ func TestSharedServerSurvivesFailedStart(t *testing.T) {
 				return owner, func() { require.NoError(t, os.RemoveAll(blocker)) }
 			},
 			check: func(t *testing.T, status server.EmbeddingsSetupStatus) {
+				t.Helper()
 				assert.NotEmpty(t, status.Error)
 			},
 		},
