@@ -57,10 +57,11 @@ func TestDeferredUpgradeRetryHoldsUsageBackfill(t *testing.T) {
 	defer unblock()
 	var heldOnce sync.Once
 	ingestion.watchRetryHeld = func() { heldOnce.Do(func() { close(held); <-release }) }
-	ingestion.StartWatchers()
-	t.Cleanup(ingestion.Stop)
-	ingestion.QueueWatchRetry(agentsync.WatchBatch{Paths: []string{filepath.Join(t.TempDir(), "session.jsonl")}, UpgradeRetry: true})
-	ingestion.OpenWatcherDispatch()
+	done := make(chan error, 1)
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	go func() {
+		done <- ingestion.syncWatchBatch(t.Context(), agentsync.WatchBatch{Paths: []string{path}, UpgradeRetry: true})
+	}()
 	select {
 	case <-held:
 	case <-time.After(30 * time.Second):
@@ -75,6 +76,7 @@ func TestDeferredUpgradeRetryHoldsUsageBackfill(t *testing.T) {
 	default:
 	}
 	unblock()
+	require.NoError(t, <-done)
 	select {
 	case <-started:
 	case <-time.After(30 * time.Second):

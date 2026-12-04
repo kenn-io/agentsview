@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,13 +24,62 @@ import (
 const watcherTestTimeout = 5 * time.Second
 
 func TestUpgradeRetryMarkerSurvivesOverflow(t *testing.T) {
-	pending := newPendingWatchBatch(1, 1000)
-	retainWatchRetry(pending, WatchBatch{Paths: []string{"first"}, UpgradeRetry: true})
-	pending.Add("second")
-	batch, ok := pending.Take()
-	require.True(t, ok)
-	assert.True(t, batch.FullSync)
-	assert.True(t, batch.UpgradeRetry)
+	for _, overflow := range []bool{false, true} {
+		t.Run(strconv.FormatBool(overflow), func(t *testing.T) {
+			pending := newPendingWatchBatch(1, 1000)
+			retry := newPendingWatchBatch(1, 1000)
+			retainWatchRetry(retry, WatchBatch{Paths: []string{"first"}, UpgradeRetry: true})
+			pending.merge(retry)
+			if overflow {
+				pending.Add("second")
+			}
+			batch, ok := pending.Take()
+			require.True(t, ok)
+			assert.Equal(t, overflow, batch.FullSync)
+			assert.True(t, batch.UpgradeRetry)
+		})
+	}
+	t.Run("rename expansion", func(t *testing.T) {
+		pending := newPendingWatchBatch(1, 1000)
+		pending.AddBackendEvent(backendEvent{Path: "/sessions/a", Root: "/sessions", Op: backendOpRename})
+		retainWatchRetry(pending, WatchBatch{UpgradeRetry: true})
+		batch, ok := pending.TakeWithRootAgents(func(string) []string { return []string{"claude", "codex"} })
+		require.True(t, ok)
+		assert.True(t, batch.FullSync)
+		assert.True(t, batch.UpgradeRetry)
+	})
+}
+
+func TestWatcherRetainsUpgradeRetryAfterFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		batch WatchBatch
+		err   error
+	}{
+		{name: "callback retry", batch: WatchBatch{Paths: []string{"/sessions/a"}}, err: retryScopedWatchError{retry: WatchBatch{Paths: []string{"/sessions/a"}}}},
+		{name: "full sync", batch: WatchBatch{FullSync: true}, err: errors.New("failed")},
+		{name: "roots", batch: WatchBatch{ReconcileRoots: []string{"/sessions"}}, err: errors.New("failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := make(chan WatchBatch, 2)
+			var attempts atomic.Int32
+			w, err := newWatcherWithBackend(0, 10*time.Millisecond, func(_ context.Context, batch WatchBatch) error {
+				calls <- batch
+				if attempts.Add(1) == 1 {
+					return tc.err
+				}
+				return nil
+			}, newFakeWatchBackend(), 8, 1000)
+			require.NoError(t, err)
+			w.StartCollecting()
+			t.Cleanup(w.Stop)
+			tc.batch.UpgradeRetry = true
+			w.QueueRetryBatch(tc.batch)
+			w.OpenDispatch()
+			assert.True(t, receiveWatchBatch(t, calls).UpgradeRetry)
+			assert.True(t, receiveWatchBatch(t, calls).UpgradeRetry)
+		})
+	}
 }
 
 func requireReceiveWithin[T any](t *testing.T, ch <-chan T, timeout time.Duration) T {
@@ -2106,7 +2156,7 @@ func TestWatcherPreservesLostEventsWhenAmbiguousRenameRetryPromotesToFullSync(t 
 		w.Start()
 		t.Cleanup(w.Stop)
 
-		backend.sendBackendEvent(t, backendEvent{Op: backendOpFullSync})
+		w.QueueRetryBatch(WatchBatch{FullSync: true, LostEvents: true, UpgradeRetry: true})
 		first := receiveWatchBatch(t, calls)
 		backend.sendBackendEvent(t, backendEvent{
 			Path: "/sessions/renamed", Root: "/sessions",
@@ -2118,12 +2168,13 @@ func TestWatcherPreservesLostEventsWhenAmbiguousRenameRetryPromotesToFullSync(t 
 		second := receiveWatchBatch(t, calls)
 		third := receiveWatchBatch(t, calls)
 
-		assert.Equal(t, WatchBatch{FullSync: true, LostEvents: true}, first)
+		assert.Equal(t, WatchBatch{FullSync: true, LostEvents: true, UpgradeRetry: true}, first)
 		require.Len(t, second.Renames, 1)
 		assert.Equal(t, ItemIsUnknown, second.Renames[0].ItemType)
 		assert.Equal(t, []string{"/sessions"}, second.ReconcileRoots)
 		assert.True(t, second.LostEvents)
-		assert.Equal(t, WatchBatch{FullSync: true, LostEvents: true}, third)
+		assert.True(t, second.UpgradeRetry)
+		assert.Equal(t, WatchBatch{FullSync: true, LostEvents: true, UpgradeRetry: true}, third)
 	})
 }
 

@@ -88,6 +88,7 @@ func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 		upgrade     bool
 	}{
 		{name: "no roots", wantOutcome: "completed"},
+		{name: "failed without upgrade", roots: []string{"/sessions"}, err: errors.New("reconciliation failed"), wantOutcome: "failed", wantQueued: true},
 		{
 			name:        "failed reconciliation",
 			roots:       []string{"/sessions"},
@@ -123,9 +124,7 @@ func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 			assert.Contains(t, output, "outcome="+tc.wantOutcome)
 			assert.Equal(t, len(tc.roots) > 0, reconcileCalls > 0)
 			assert.Equal(t, tc.wantQueued, queued)
-			if tc.upgrade {
-				assert.True(t, queuedBatch.UpgradeRetry)
-			}
+			assert.Equal(t, tc.upgrade, queuedBatch.UpgradeRetry)
 			assert.Equal(t, tc.err, recordedErr)
 		})
 	}
