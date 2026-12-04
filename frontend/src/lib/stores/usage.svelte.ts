@@ -918,6 +918,9 @@ class UsageStore {
       : 0;
     let status: Extract<PerfEntryStatus, "ok" | "error" | "aborted"> = "ok";
     const params = options.params ?? this.baseParams();
+    if (this.summary?.catchingUp && this.summaryScope !== refreshScopeKey(params)) {
+      this.summary = { ...this.summary, catchingUp: false };
+    }
     try {
       const contextParams = options.contextParams;
       let data: UsageSummaryResponse;

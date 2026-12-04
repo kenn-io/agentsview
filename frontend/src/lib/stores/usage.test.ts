@@ -3200,6 +3200,21 @@ describe("catching up", () => {
     expect(usage.errors.summary).toBe("could not refresh");
   });
 
+  it("does not keep a prior scope's provisional totals after another scope fails", async () => {
+    installStorage();
+    vi.clearAllMocks();
+    usageServiceMocks.getApiV1UsageSummary.mockReset()
+      .mockResolvedValueOnce({ ...usageSummary(1), catchingUp: true })
+      .mockRejectedValueOnce(new Error("could not refresh"))
+      .mockRejectedValueOnce(new Error("could not load filters"));
+    const { usage } = await loadStore();
+    await usage.fetchSummary({ loadComparison: false });
+    expect(usage.summary?.catchingUp).toBe(true);
+    await usage.fetchSummary({ loadComparison: false, params: { agent: "codex" } });
+    expect(usage.summary?.catchingUp).toBe(false);
+    expect(usage.errors.summary).toBe("could not load filters");
+  });
+
   it("ignores an exact reply after a newer request", async () => {
     installStorage();
     vi.clearAllMocks();
