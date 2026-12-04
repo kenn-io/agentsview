@@ -254,6 +254,8 @@ func (d *daemonIngestion) QueueWatchRetry(batch agentsync.WatchBatch) {
 		d.mu.Unlock()
 		return
 	}
+	// Lock d.mu before the watcher's event sink so applySaved sees this retry
+	// before it replaces the watcher and transfers its upgrade marker.
 	watchers.queueRetry(batch)
 	d.mu.Unlock()
 }
