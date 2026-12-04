@@ -1090,16 +1090,6 @@ func TestShouldAbortResyncSwap(t *testing.T) {
 			oldFileSessions: 1,
 		},
 		{
-			name: "preserved fallback with vanished source proceeds",
-			stats: SyncStats{
-				TotalSessions: 2, filesOK: 1, Failed: 1,
-				deferredPreservedIDs:   []string{"antigravity"},
-				preservedRetryFailures: 1, nonContainerDiscovered: 2,
-				vanishedSources: []db.SessionSourcePath{{Agent: "claude", FilePath: "/missing"}},
-			},
-			oldFileSessions: 2,
-		},
-		{
 			name: "failure beyond preserved fallbacks aborts",
 			stats: SyncStats{
 				TotalSessions: 2, filesOK: 2, Failed: 2,

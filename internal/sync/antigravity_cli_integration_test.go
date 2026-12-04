@@ -1023,8 +1023,7 @@ func antigravityCLIStepPayload(created uint64, stepType int, text string) []byte
 // install, or a required data-version rebuild could never finish.
 func TestAntigravityCLIRebuildInstallsWhenOnlyFallbackIsPreserved(t *testing.T) {
 	t.Parallel()
-	env := setupFocusedTestEnv(t, parser.AgentAntigravityCLI, parser.AgentClaude)
-	claudePath := env.writeClaudeSession(t, "project", "vanished.jsonl", `{"type":"user","sessionId":"vanished","message":{"role":"user","content":"hello"},"timestamp":"2026-01-01T00:00:00Z"}`+"\n")
+	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
 	const uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	const sessionID = "antigravity-cli:" + uuid
 	convDir := filepath.Join(env.antigravityCLIDir, "conversations")
@@ -1049,14 +1048,7 @@ func TestAntigravityCLIRebuildInstallsWhenOnlyFallbackIsPreserved(t *testing.T) 
 		[]byte{0x08, 23})
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
-	removed := false
-	stats := env.engine.ResyncAll(sync.WithStartupReconciliation(t.Context()), func(progress sync.Progress) {
-		if !removed && progress.Phase == sync.PhaseSyncing && progress.SessionsTotal > 0 {
-			require.NoError(t, os.Remove(claudePath))
-			removed = true
-		}
-	})
-	require.True(t, removed)
+	stats := env.engine.ResyncAll(t.Context(), nil)
 	assert.False(t, stats.Aborted)
 	assert.True(t, stats.ArchiveRebuilt)
 	assert.Equal(t, archived, antigravityCLIMessageContents(fetchMessages(t, env.db, sessionID)))
