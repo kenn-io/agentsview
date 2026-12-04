@@ -98,6 +98,7 @@ func TestSettledDaemonRequeuesInvalidArtifactPublications(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	d, err := Open(ctx, path)
 	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
 	require.NoError(t, d.SetSyncState(ctx, "artifact_origin_id", "origin-a"))
 	_, err = d.getWriter().ExecContext(ctx, `
 		INSERT INTO artifact_publications VALUES
@@ -111,6 +112,11 @@ func TestSettledDaemonRequeuesInvalidArtifactPublications(t *testing.T) {
 
 	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
+	var generation int
+	var pending bool
+	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT generation, pending FROM artifact_export_queue WHERE session_id = 'invalid~id'`).Scan(&generation, &pending))
+	assert.Equal(t, 4, generation)
+	assert.False(t, pending)
 	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
 	for _, tc := range []struct {
 		id         string
@@ -128,7 +134,6 @@ func TestSettledDaemonRequeuesInvalidArtifactPublications(t *testing.T) {
 		assert.Equal(t, tc.pending, pending, tc.id)
 	}
 	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
-	var generation int
 	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT generation FROM artifact_export_queue WHERE session_id = 'invalid~id'`).Scan(&generation))
 	assert.Equal(t, 5, generation)
 	require.NoError(t, daemon.Close())
