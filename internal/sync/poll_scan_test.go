@@ -270,8 +270,9 @@ func TestPolledPathsWaitBehindPageRefresh(t *testing.T) {
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
 		Machine:   "local",
 		ProviderFactories: []parser.ProviderFactory{
-			hookedProviderFactory{ProviderFactory: factory,
-				parse: func(_ context.Context, req parser.ParseRequest) { started <- filepath.Base(req.Source.DisplayPath) },
+			hookedProviderFactory{
+				ProviderFactory: factory,
+				parse:           func(_ context.Context, req parser.ParseRequest) { started <- filepath.Base(req.Source.DisplayPath) },
 				classify: func(_ context.Context, req parser.ChangedPathRequest) {
 					if filepath.Clean(req.Path) == pollPath {
 						pollClassifying <- struct{}{}

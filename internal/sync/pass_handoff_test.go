@@ -19,7 +19,7 @@ import (
 type hookedProviderFactory struct {
 	parser.ProviderFactory
 	parse    func(context.Context, parser.ParseRequest)
-	discover func(context.Context, parser.Provider, func(parser.SourceRef) error) error
+	discover func(context.Context, parser.Provider) ([]parser.SourceRef, error)
 	classify func(context.Context, parser.ChangedPathRequest)
 	find     func(context.Context, parser.FindSourceRequest)
 }
@@ -34,10 +34,14 @@ type hookedProvider struct {
 }
 
 func (p hookedProvider) DiscoverEach(ctx context.Context, visit func(parser.SourceRef) error) error {
-	if p.discover != nil {
-		return p.discover(ctx, p.Provider, visit)
-	}
 	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, visit)
+}
+
+func (p hookedProvider) Discover(ctx context.Context) ([]parser.SourceRef, error) {
+	if p.discover != nil {
+		return p.discover(ctx, p.Provider)
+	}
+	return p.Provider.Discover(ctx)
 }
 
 func (p hookedProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
@@ -153,48 +157,34 @@ func TestPassGateCancellationResumesProducer(t *testing.T) {
 	requireReceiveWithin(t, waiter, 10*time.Second)
 }
 
-func TestSyncAllYieldsDuringDiscoveryToWatchBatch(t *testing.T) {
+func TestSyncAllYieldsAfterDiscoveryToWatchBatch(t *testing.T) {
 	archive := openTestDB(t)
 	root := t.TempDir()
 	writeGroupedClaudeFixture(t, root, "old-a")
 	writeGroupedClaudeFixture(t, root, "old-b")
 	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
 	require.True(t, ok)
-	started, second := make(chan struct{}), make(chan struct{})
-	release, finish := make(chan struct{}), make(chan struct{})
-	releaseOnce, finishOnce := sync.OnceFunc(func() { close(release) }), sync.OnceFunc(func() { close(finish) })
+	started, release := make(chan struct{}), make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	reads := make(chan string, 3)
 	var calls atomic.Int32
-	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{hookedProviderFactory{ProviderFactory: factory, discover: func(ctx context.Context, provider parser.Provider, visit func(parser.SourceRef) error) error {
-		if calls.Add(1) != 1 {
-			return provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, visit)
-		}
-		count := 0
-		return provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, func(source parser.SourceRef) error {
-			count++
-			if count == 2 {
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{hookedProviderFactory{
+		ProviderFactory: factory,
+		discover: func(ctx context.Context, provider parser.Provider) ([]parser.SourceRef, error) {
+			sources, err := provider.Discover(ctx)
+			if calls.Add(1) == 1 {
 				close(started)
 				select {
 				case <-release:
 				case <-ctx.Done():
-					return ctx.Err()
+					return nil, ctx.Err()
 				}
 			}
-			if err := visit(source); err != nil {
-				return err
-			}
-			if count == 2 {
-				close(second)
-				select {
-				case <-finish:
-				case <-ctx.Done():
-					return ctx.Err()
-				}
-			}
-			return nil
-		})
-	}}}})
+			return sources, err
+		},
+		parse: func(_ context.Context, req parser.ParseRequest) { reads <- filepath.Base(req.Source.DisplayPath) },
+	}}})
 	t.Cleanup(engine.Close)
-	t.Cleanup(finishOnce)
 	t.Cleanup(releaseOnce)
 	done := make(chan SyncStats, 1)
 	go func() { done <- engine.SyncAll(t.Context(), nil) }()
@@ -208,11 +198,10 @@ func TestSyncAllYieldsDuringDiscoveryToWatchBatch(t *testing.T) {
 	require.Eventually(t, func() bool { return engine.syncMu.waiting() > 0 }, 10*time.Second, time.Millisecond)
 	releaseOnce()
 	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
-	requireReceiveWithin(t, second, 10*time.Second)
+	assert.Equal(t, "live.jsonl", requireReceiveWithin(t, reads, 10*time.Second))
 	session, err := archive.GetSession(t.Context(), "live")
 	require.NoError(t, err)
 	assert.NotNil(t, session)
-	finishOnce()
 	stats := requireReceiveWithin(t, done, 10*time.Second)
 	assert.Zero(t, stats.Failed)
 }

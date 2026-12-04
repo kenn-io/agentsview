@@ -3085,13 +3085,15 @@ func TestReconcileWatchRootsPartialSecondPageArchiveWriteFailure(t *testing.T) {
 		},
 	})
 	t.Cleanup(engine.Close)
-	writeCalls := 0
+	failedSecondPage := false
 	engine.writeBatchOverride = func(
 		batch []pendingWrite, mode syncWriteMode, force bool,
 	) (int, int, int, int) {
-		writeCalls++
-		if writeCalls == 4 {
-			return 0, 0, len(batch), 0
+		for _, write := range batch {
+			if write.sess.ID == "session-256" {
+				failedSecondPage = true
+				return 0, 0, len(batch), 0
+			}
 		}
 		return engine.writeBatch(batch, mode, force)
 	}
@@ -3099,7 +3101,7 @@ func TestReconcileWatchRootsPartialSecondPageArchiveWriteFailure(t *testing.T) {
 	err := engine.ReconcileWatchRoots(t.Context(), []string{root}, false)
 
 	require.Error(t, err)
-	assert.Equal(t, 4, writeCalls, "failure must occur in the second spool page")
+	assert.True(t, failedSecondPage, "failure must occur in the second spool page")
 	result := engine.LastReconciliationResult()
 	assert.True(t, result.Aborted)
 	assert.False(t, result.Complete)
