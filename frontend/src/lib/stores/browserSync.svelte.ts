@@ -1,6 +1,6 @@
 import type { ImporterImportStats as ImportStats } from "../api/generated/index.js";
 import type { BrowserHost } from "../api/browserHost.js";
-import { syncBrowser, type BrowserSyncPlatform } from "../api/client.js";
+import { syncBrowser, type BrowserSyncPlatform, type ChatGPTSyncSelection } from "../api/client.js";
 import { ApiError } from "../api/runtime.js";
 import { m } from "../i18n/index.js";
 import { reportSyncFailed } from "../utils/telemetry.js";
@@ -38,6 +38,7 @@ class BrowserSyncStore {
     platform: BrowserSyncPlatform,
     host: BrowserHost | undefined,
     onimported: () => void,
+    selection?: ChatGPTSyncSelection,
   ) {
     if (this.running) return;
     this.dismiss();
@@ -52,7 +53,7 @@ class BrowserSyncStore {
     };
     let refreshAfterSync = true;
     try {
-      const stats = await syncBrowser(platform, host, callbacks, controller.signal);
+      const stats = await syncBrowser(platform, host, callbacks, controller.signal, selection);
       if (!controller.signal.aborted) this.result = stats;
     } catch (e) {
       if (controller.signal.aborted) return;

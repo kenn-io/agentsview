@@ -8,4 +8,12 @@ export type PostApiV1ImportByPlatformSyncParams = {
    * Fetch through the Chrome extension. Required except for claude-ai, which a client can relay
    */
   browser?: PostApiV1ImportByPlatformSyncBrowser;
+  /**
+   * Comma-separated ChatGPT Project IDs to sync.
+   */
+  project_ids?: string;
+  /**
+   * Also sync the ordinary ChatGPT chat lists alongside the selected Projects.
+   */
+  include_regular?: boolean;
 };

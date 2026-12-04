@@ -247,6 +247,13 @@ in a new tab, and keeps Sync running if you close the dialog. The desktop app
 also syncs ChatGPT through Chrome; its own sign-in window serves Claude.ai
 only.
 
+To include chats from a ChatGPT Project, paste its project page link into the
+ChatGPT card and choose **Save Project**. Select one or more saved projects
+under **Sync scope**. Leave **Regular conversations** selected to include both
+the active and archived chat lists in the same run. The dialog remembers these
+choices locally. The Chrome profile must be signed in to an account that can
+open each selected project.
+
 Sync reuses an open ChatGPT tab. If none is open, it opens one in the
 background and leaves it open.
 
@@ -258,8 +265,11 @@ extension.
 
 What Sync fetches:
 
-- Both active and archived chat lists. Coverage of Project chats and Business
-  workspaces is unverified.
+- The selected ChatGPT Project lists and, when selected, the regular active and
+  archived lists. A chat listed in more than one place is processed once using
+  its latest list timestamp. The command line syncs the regular lists.
+- Project Sync reads conversations. Project files and instructions stay in
+  ChatGPT. Coverage for Business workspaces is unverified.
 - Only chats whose list `update_time` differs from the last Sync, or whose
   stored copy changed since then. A chat whose list and conversation timestamps
   differ by more than 5 seconds is fetched again on the next Sync. The first

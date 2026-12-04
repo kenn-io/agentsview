@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ImportService, type ChromeStatusOutputBody, type ImporterImportStats as ImportStats } from "../../api/generated/index.js";
-  import { Button, Card, Chip, CodeBlock, Modal, Notice, Spinner } from "@kenn-io/kit-ui";
+  import { Button, Card, Chip, CodeBlock, Modal, Notice, Spinner, TextInput, Typeahead } from "@kenn-io/kit-ui";
   import { LatestRead } from "../../utils/latest-read.js";
   import { m } from "../../i18n/index.js";
   import { untrack } from "svelte";
@@ -33,6 +33,8 @@
     initialProvider?: BrowserSyncPlatform | null;
   }
 
+  type SavedProject = Awaited<ReturnType<typeof ImportService.getApiV1ImportChatgptProjects>>["projects"][number];
+
   let {
     open = $bindable(),
     onclose,
@@ -62,6 +64,22 @@
   let chromeStatus = $state<ChromeStatusOutputBody | null>(null);
   let signInError = $state<string | null>(null);
   const chromeRead = new LatestRead();
+  const projectsRead = new LatestRead();
+  const regularScope = "regular";
+  let savedProjects = $state<SavedProject[]>([]);
+  let selectedScopes = $state<string[]>([regularScope]);
+  let savedSelection: string[] = [regularScope];
+  let queuedSelection: string[] | undefined;
+  let projectURL = $state("");
+  let projectName = $state("");
+  let loadingProjects = $state(false);
+  let savingProject = $state(false);
+  let savingSelection = $state(false);
+  let projectError = $state<string | null>(null);
+  const scopeOptions = $derived([
+    { name: regularScope, label: m.import_chatgpt_sync_regular() },
+    ...savedProjects.map(({ id, name }) => ({ name: id, label: name })),
+  ]);
   // A file import blocks the dialog; a running Sync does not.
   const busy = $derived(importing || browserSync.running);
   const shownResult = $derived(result ?? browserSync.result);
@@ -73,7 +91,111 @@
     !activeHost && !chromeStatus?.connected ? "disconnected" :
     browserSync.flag === "browser_sync_auth_required" ? "signed-out" : "connected",
   );
-  const syncDisabled = $derived(busy || ["checking", "disconnected"].includes(chromeState));
+  const syncDisabled = $derived(
+    busy ||
+      (provider === "chatgpt" && (loadingProjects || savingProject || savingSelection || selectedScopes.length === 0)) ||
+      ["checking", "disconnected"].includes(chromeState),
+  );
+
+  async function loadProjects() {
+    const signal = projectsRead.begin();
+    loadingProjects = true;
+    try {
+      const { projects, selected_project_ids, include_regular } = await ImportService.getApiV1ImportChatgptProjects({ signal });
+      if (projectsRead.isCurrent(signal)) {
+        savedProjects = projects;
+        const ids = (selected_project_ids ?? []).filter((id) => projects.some((project) => project.id === id));
+        savedSelection = include_regular ? [regularScope, ...ids] : ids;
+        selectedScopes = savedSelection;
+      }
+    } catch (e) {
+      if (projectsRead.isCurrent(signal)) {
+        projectError = e instanceof Error ? e.message : m.import_chatgpt_projects_error();
+      }
+    } finally {
+      if (projectsRead.finish(signal)) loadingProjects = false;
+    }
+  }
+
+  $effect(() => {
+    if (!canSync || provider !== "chatgpt") return;
+    untrack(() => {
+      projectError = null;
+      if (!savingProject && !savingSelection) void loadProjects();
+    });
+    return () => {
+      projectsRead.cancel();
+      loadingProjects = false;
+    };
+  });
+
+  function selectScope(id: string) {
+    if (busy || loadingProjects || savingProject) return;
+    const next = selectedScopes.includes(id)
+      ? selectedScopes.filter((selected) => selected !== id)
+      : [...selectedScopes, id];
+    if (browserSync.error) browserSync.dismiss();
+    void saveSelection(next);
+  }
+
+  function chatGPTSelection(scopes: readonly string[]) {
+    return {
+      projectIDs: scopes.filter((id) => id !== regularScope),
+      includeRegular: scopes.includes(regularScope),
+    };
+  }
+
+  async function saveSelection(scopes: string[]) {
+    selectedScopes = scopes;
+    queuedSelection = scopes;
+    if (savingSelection) return;
+    savingSelection = true;
+    projectError = null;
+    try {
+      // Keep only the latest pending set while one write is in flight.
+      while (queuedSelection) {
+        const next = queuedSelection;
+        queuedSelection = undefined;
+        const { projectIDs, includeRegular } = chatGPTSelection(next);
+        await ImportService.putApiV1ImportChatgptProjectsSelection(
+          { project_ids: projectIDs, include_regular: includeRegular },
+          { keepalive: true },
+        );
+        savedSelection = next;
+      }
+    } catch (e) {
+      queuedSelection = undefined;
+      selectedScopes = savedSelection;
+      projectError = e instanceof Error ? e.message : m.import_chatgpt_projects_error();
+    } finally {
+      savingSelection = false;
+    }
+  }
+
+  async function saveProject(e: SubmitEvent) {
+    e.preventDefault();
+    const url = projectURL.trim();
+    const name = projectName.trim();
+    if (!url || !canSync || busy || loadingProjects || savingProject || savingSelection) return;
+    savingProject = true;
+    projectError = null;
+    try {
+      const project = await ImportService.postApiV1ImportChatgptProjects({ url, name: name || undefined });
+      savedProjects = savedProjects.some(({ id }) => id === project.id)
+        ? savedProjects.map((saved) => saved.id === project.id ? project : saved)
+        : [...savedProjects, project];
+      if (browserSync.error) browserSync.dismiss();
+      projectURL = "";
+      projectName = "";
+      if (!selectedScopes.includes(project.id)) {
+        await saveSelection([...selectedScopes, project.id]);
+      }
+    } catch (e) {
+      projectError = e instanceof Error ? e.message : m.import_chatgpt_projects_error();
+    } finally {
+      savingProject = false;
+    }
+  }
 
   $effect(() => {
     if (!open || !initialProvider) return;
@@ -139,12 +261,13 @@
     } catch (e) { signInError = e instanceof Error ? e.message : String(e); }
   }
 
-  function sync(syncProvider: BrowserSyncPlatform = provider) {
-    if (!canSync || busy) return;
+  function sync(targetProvider: BrowserSyncPlatform = provider) {
+    if (!canSync || syncDisabled) return;
     error = null;
     signInError = null;
     result = null;
-    void browserSync.start(syncProvider, relayHost(syncProvider, host), onimported);
+    const selection = targetProvider === "chatgpt" ? chatGPTSelection(selectedScopes) : undefined;
+    void browserSync.start(targetProvider, relayHost(targetProvider, host), onimported, selection);
   }
 
   const fileSize = $derived(
@@ -454,6 +577,51 @@
                 {chromeState === "extension-update" ? m.import_sync_reload_extension({ url: "chrome://extensions" }) : m.import_sync_setup_load({ url: "chrome://extensions" })}
               </p>
             {/if}
+            {#if provider === "chatgpt"}
+              <Typeahead
+                options={scopeOptions}
+                multiple
+                values={selectedScopes}
+                multipleLabel={m.sidebar_selected_count({ countLabel: "{count}" })}
+                fallbackLabel={m.shared_none()}
+                placeholder={m.shared_project_filter_placeholder()}
+                title={m.import_chatgpt_sync_scope()}
+                emptyLabel={m.shared_no_matching_projects()}
+                triggerPrefix={m.import_chatgpt_sync_scope()}
+                disabled={busy || loadingProjects || savingProject}
+                onselect={selectScope}
+              />
+              <form class="chatgpt-project-form" onsubmit={saveProject}>
+                <TextInput
+                  type="url"
+                  block
+                  bind:value={projectURL}
+                  placeholder={m.import_chatgpt_project_url()}
+                  ariaLabel={m.import_chatgpt_project_url()}
+                  disabled={busy || loadingProjects || savingProject || savingSelection}
+                />
+                <div class="chatgpt-project-name">
+                  <TextInput
+                    block
+                    bind:value={projectName}
+                    placeholder={m.import_chatgpt_project_name()}
+                    ariaLabel={m.import_chatgpt_project_name()}
+                    disabled={busy || loadingProjects || savingProject || savingSelection}
+                  />
+                  <Button
+                    type="submit"
+                    size="sm"
+                    label={m.import_chatgpt_save_project()}
+                    tone="neutral"
+                    surface="outline"
+                    disabled={busy || loadingProjects || savingProject || savingSelection || !projectURL.trim()}
+                  />
+                </div>
+              </form>
+              {#if projectError}
+                <Notice tone="error" toneLabel={m.import_chatgpt_projects_error()} message={projectError} />
+              {/if}
+            {/if}
             {#if browserSync.error}
               <Notice tone="error" toneLabel={m.import_sync_failed()} message={browserSync.error} actionLabel={m.shared_retry()} onaction={() => sync(browserSync.provider)} />
             {/if}
@@ -591,6 +759,18 @@
 
   .chrome-body .hint {
     margin-bottom: 0;
+  }
+
+  .chatgpt-project-form {
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  .chatgpt-project-name {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-2);
   }
 
   /* ── Provider strip ── */

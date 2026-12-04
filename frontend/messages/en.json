@@ -3355,5 +3355,11 @@
   "session_toc_search": "Search prompts",
   "session_toc_no_match": "No prompts match",
   "shortcuts_toggle_session_toc": "Jump to a prompt",
-  "session_diagnostics_hide": "Hide diagnostics"
+  "session_diagnostics_hide": "Hide diagnostics",
+  "import_chatgpt_sync_scope": "Sync scope",
+  "import_chatgpt_sync_regular": "Regular conversations",
+  "import_chatgpt_project_url": "ChatGPT Project link",
+  "import_chatgpt_project_name": "Project name (optional)",
+  "import_chatgpt_save_project": "Save Project",
+  "import_chatgpt_projects_error": "ChatGPT Projects error"
 }

@@ -3344,5 +3344,11 @@
   "session_toc_search": "Sorğularda axtar",
   "session_toc_no_match": "Uyğun sorğu yoxdur",
   "shortcuts_toggle_session_toc": "Sorğuya keç",
-  "session_diagnostics_hide": "Diaqnostikanı gizlət"
+  "session_diagnostics_hide": "Diaqnostikanı gizlət",
+  "import_chatgpt_sync_scope": "Sinxronizasiya əhatəsi",
+  "import_chatgpt_sync_regular": "Adi söhbətlər",
+  "import_chatgpt_project_url": "ChatGPT Project linki",
+  "import_chatgpt_project_name": "Layihə adı (istəyə görə)",
+  "import_chatgpt_save_project": "Layihəni saxla",
+  "import_chatgpt_projects_error": "ChatGPT layihələri ilə bağlı xəta"
 }

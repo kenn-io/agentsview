@@ -699,6 +699,63 @@ components:
         timezone:
           type: string
       type: object
+    ChatGPTProjectConfig:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        url:
+          type: string
+      required:
+        - id
+        - url
+        - name
+      type: object
+    ChatGPTProjectSaveInputBody:
+      additionalProperties: false
+      properties:
+        name:
+          maxLength: 80
+          type: string
+        url:
+          maxLength: 2048
+          type: string
+      required:
+        - url
+      type: object
+    ChatGPTProjectSelectionInputBody:
+      additionalProperties: false
+      properties:
+        include_regular:
+          type: boolean
+        project_ids:
+          items:
+            type: string
+          type: array
+      required:
+        - project_ids
+        - include_regular
+      type: object
+    ChatGPTProjectState:
+      additionalProperties: false
+      properties:
+        include_regular:
+          type: boolean
+        projects:
+          items:
+            $ref: "#/components/schemas/ChatGPTProjectConfig"
+          type: array
+        selected_project_ids:
+          items:
+            type: string
+          type: array
+      required:
+        - projects
+        - selected_project_ids
+        - include_regular
+      type: object
     ChromeStatusOutputBody:
       additionalProperties: false
       properties:
@@ -16385,6 +16442,244 @@ paths:
       summary: Import ChatGPT archive
       tags:
         - Import
+  /api/v1/import/chatgpt/projects:
+    get:
+      operationId: get-api-v1-import-chatgpt-projects
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatGPTProjectState"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: List saved ChatGPT Projects
+      tags:
+        - Import
+    post:
+      operationId: post-api-v1-import-chatgpt-projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatGPTProjectSaveInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatGPTProjectConfig"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Save a ChatGPT Project
+      tags:
+        - Import
+  /api/v1/import/chatgpt/projects/selection:
+    put:
+      operationId: put-api-v1-import-chatgpt-projects-selection
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatGPTProjectSelectionInputBody"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Save the selected ChatGPT Projects
+      tags:
+        - Import
   /api/v1/import/claude-ai:
     post:
       operationId: post-api-v1-import-claude-ai
@@ -16679,6 +16974,20 @@ paths:
             enum:
               - chrome
             type: string
+        - description: Comma-separated ChatGPT Project IDs to sync.
+          explode: false
+          in: query
+          name: project_ids
+          schema:
+            description: Comma-separated ChatGPT Project IDs to sync.
+            type: string
+        - description: Also sync the ordinary ChatGPT chat lists alongside the selected Projects.
+          explode: false
+          in: query
+          name: include_regular
+          schema:
+            description: Also sync the ordinary ChatGPT chat lists alongside the selected Projects.
+            type: boolean
       responses:
         "200":
           content:
