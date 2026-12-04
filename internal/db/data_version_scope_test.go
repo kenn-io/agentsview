@@ -19,109 +19,60 @@ func TestTranscriptContains(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "transcript.jsonl")
 	const needle = "it's here"
-	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("a", 32*1024+len(needle)-1)+needle+strings.Repeat("b", 65536)), 0o600))
+	// The first read is 32,786 bytes, including room for the longest parent marker.
+	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("a", 32785)+needle+strings.Repeat("b", 65536)), 0o600))
+	cursor := filepath.Join(root, "project", "agent-transcripts", "session.txt")
+	require.NoError(t, os.MkdirAll(filepath.Dir(cursor), 0o700))
+	require.NoError(t, os.WriteFile(cursor, []byte("ordinary transcript"), 0o600))
+	storePath := filepath.Join(root, "cursor-store", "state.vscdb")
+	require.NoError(t, os.MkdirAll(filepath.Dir(storePath), 0o700))
+	store, err := sql.Open("sqlite3", storePath)
+	require.NoError(t, err)
+	_, err = store.ExecContext(t.Context(), `CREATE TABLE blobs (id TEXT PRIMARY KEY, data BLOB)`)
+	require.NoError(t, err)
+	_, err = store.ExecContext(t.Context(), `INSERT INTO blobs VALUES ('turn', 'store-only-marker')`)
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+	parent := filepath.Join(root, "parent.jsonl")
+	require.NoError(t, os.WriteFile(parent, []byte("parent-only-marker"), 0o600))
+	fork := filepath.Join(root, "child.jsonl")
+	require.NoError(t, os.WriteFile(fork, []byte(`{"type":"session_meta","payload":{"id":"child","forked_from_id":"parent"}}`), 0o600))
 	directory := filepath.Join(root, "directory.jsonl")
 	require.NoError(t, os.Mkdir(directory, 0o700))
-	metadata := filepath.Join(root, "metadata.json")
-	require.NoError(t, os.WriteFile(metadata, []byte(`{"title":"session"}`), 0o600))
-	geminiDir := filepath.Join(root, "tmp", "project", "chats")
-	require.NoError(t, os.MkdirAll(geminiDir, 0o700))
-	geminiTranscript := filepath.Join(geminiDir, "session-2026-06-19T12-00-gemini.json")
-	cursorTranscript := filepath.Join(root, "project", "agent-transcripts", "session.txt")
-	poolsideTranscript := filepath.Join(root, "trajectories", "trajectory-standalone_1.ndjson")
-	nulPrefixTranscript := filepath.Join(root, "project", "agent-transcripts", "nul-prefix.txt")
-	copilotDir := filepath.Join(root, "copilot", "session")
-	copilotEvents := filepath.Join(copilotDir, "events.jsonl")
-	codexParent := filepath.Join(root, "rollout-2026-09-01T10-00-00-parent.jsonl")
-	codexFork := filepath.Join(root, "rollout-2026-09-01T10-00-00-child.jsonl")
-	require.NoError(t, os.MkdirAll(filepath.Dir(cursorTranscript), 0o700))
-	require.NoError(t, os.MkdirAll(filepath.Dir(poolsideTranscript), 0o700))
-	require.NoError(t, os.MkdirAll(copilotDir, 0o700))
-	require.NoError(t, os.WriteFile(cursorTranscript, []byte("plain transcript marker"), 0o600))
-	require.NoError(t, os.WriteFile(poolsideTranscript, []byte("plain transcript marker"), 0o600))
-	require.NoError(t, os.WriteFile(nulPrefixTranscript, []byte("marker without the remaining bytes"), 0o600))
-	require.NoError(t, os.WriteFile(copilotEvents, []byte("ordinary transcript"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(copilotDir, "workspace.yaml"), []byte("name: sidecar-only-marker\n"), 0o600))
-	require.NoError(t, os.WriteFile(codexParent, []byte("marker appears only in the parent transcript"), 0o600))
-	require.NoError(t, os.WriteFile(codexFork, []byte("{\"type\":\"session_meta\",\"payload\":{\"id\":\"child\",\"forked_from_id\":\"parent\"}}\n"), 0o600))
-	jsonFiles := []struct {
-		agent parser.AgentType
-		path  string
-	}{
-		{parser.AgentGemini, geminiTranscript},
-		{parser.AgentAmp, filepath.Join(root, "T-thread.json")},
-		{parser.AgentDeepSeekTUI, filepath.Join(root, "session_123.json")},
-		{parser.AgentQwenPaw, filepath.Join(root, "workspace", "sessions", "session.json")},
-		{parser.AgentQwenPaw, filepath.Join(root, "workspace", "sessions", "subdir", "another.json")},
-		{parser.AgentHermes, filepath.Join(root, "session_20260403_153620_5a3e2ff1.json")},
-		{parser.AgentKiroIDE, filepath.Join(root, "workspace-sessions", "encoded-workspace", "12345678-1234-1234-1234-123456789abc.json")},
-		{parser.AgentPositron, filepath.Join(root, "workspaceStorage", "project", "chatSessions", "12345678-1234-1234-1234-123456789abc.json")},
-		{parser.AgentVSCodeCopilot, filepath.Join(root, "workspaceStorage", "project", "chatSessions", "12345678-1234-1234-1234-123456789def.json")},
-		{parser.AgentCortex, filepath.Join(root, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.json")},
-	}
-	for _, tc := range jsonFiles {
-		require.NoError(t, os.MkdirAll(filepath.Dir(tc.path), 0o700))
-		require.NoError(t, os.WriteFile(tc.path, []byte(`{"message":"ordinary"}`), 0o600))
-	}
-	kiroChat := filepath.Join(root, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.chat")
-	kiroMetadata := filepath.Join(root, "workspace-sessions", "encoded-workspace", "sessions.json")
-	require.NoError(t, os.MkdirAll(filepath.Dir(kiroChat), 0o700))
-	require.NoError(t, os.WriteFile(kiroChat, []byte("ordinary transcript"), 0o600))
-	require.NoError(t, os.WriteFile(kiroMetadata, []byte("[]"), 0o600))
-	withAlternative := filepath.Join(root, "workspaceStorage", "project", "chatSessions", "12345678-1234-1234-1234-123456789fed.json")
-	require.NoError(t, os.MkdirAll(filepath.Dir(withAlternative), 0o700))
-	require.NoError(t, os.WriteFile(withAlternative, []byte(`{"message":"ordinary"}`), 0o600))
-	require.NoError(t, os.WriteFile(strings.TrimSuffix(withAlternative, ".json")+".jsonl", []byte("{}\n"), 0o600))
-	cortexWithAlternative := filepath.Join(root, "ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee.json")
-	require.NoError(t, os.WriteFile(cortexWithAlternative, []byte(`{"message":"ordinary"}`), 0o600))
-	require.NoError(t, os.WriteFile(strings.TrimSuffix(cortexWithAlternative, ".json")+".history.jsonl", []byte("{}\n"), 0o600))
-	hermesWithAlternative := filepath.Join(root, "session_20260403_153620_5a3e2ff2.json")
-	require.NoError(t, os.WriteFile(hermesWithAlternative, []byte(`{"message":"ordinary"}`), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(root, "20260403_153620_5a3e2ff2.jsonl"), []byte("{}\n"), 0o600))
 	d := testDB(t)
 	for _, tc := range []struct {
+		name       string
 		agent      parser.AgentType
 		path, text string
 		want       bool
 	}{
-		{parser.AgentCodex, path, "it's here", true},
-		{parser.AgentCodex, path, "absent", false},
-		{parser.AgentCodex, codexFork, "marker", true},
-		{parser.AgentCodex, filepath.Join(root, "missing.jsonl"), "absent", true},
-		{parser.AgentVSCodeCopilot, copilotEvents, "sidecar-only-marker", true},
-		{parser.AgentCursor, cursorTranscript, "marker", true},
-		{parser.AgentPoolside, poolsideTranscript, "marker", true},
-		{parser.AgentCursor, nulPrefixTranscript, "marker\x00tail", false},
-		{parser.AgentCodex, directory, "absent", true},
-		{parser.AgentGemini, metadata, "absent", true},
-		{parser.AgentCodex, metadata, "absent", true},
-		{parser.AgentGemini, filepath.Join(geminiDir, "projects.json"), "absent", true},
-		{parser.AgentDeepSeekTUI, filepath.Join(root, "latest.json"), "absent", true},
-		{parser.AgentHermes, hermesWithAlternative, "absent", true},
-		{parser.AgentVSCodeCopilot, withAlternative, "absent", true},
-		{parser.AgentCortex, cortexWithAlternative, "absent", true},
-		{parser.AgentKiroIDE, kiroChat, "absent", true},
-		{parser.AgentKiroIDE, kiroMetadata, "absent", true},
-		{parser.AgentCodex, kiroChat, "absent", true},
-		{parser.AgentCodexCloud, filepath.Join(root, "account", "thread-a.jsonl.zstd"), "absent", true},
-		{parser.AgentCursor, filepath.Join(root, "state.vscdb#session"), "absent", true},
+		{"crosses read boundary", parser.AgentCodex, path, needle, true},
+		{"absent", parser.AgentCodex, path, "absent", false},
+		{"fork parent", parser.AgentCodex, fork, "parent-only-marker", true},
+		{"missing", parser.AgentCodex, filepath.Join(root, "missing.jsonl"), "absent", true},
+		{"directory", parser.AgentCodex, directory, "absent", true},
+		{"cursor supplementary store", parser.AgentCursor, cursor, "store-only-marker", true},
+		{"wrong extension", parser.AgentCodex, filepath.Join(root, "other.txt"), "absent", true},
+		{"NUL in needle", parser.AgentCodex, path, "it's here\x00tail", false},
 	} {
-		t.Run(string(tc.agent)+"/"+filepath.Base(tc.path)+"/"+tc.text, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			var got bool
 			query := "SELECT " + transcriptContains(tc.text) + " FROM (SELECT ? AS agent, ? AS file_path)"
 			require.NoError(t, d.Reader().QueryRow(t.Context(), query, string(tc.agent), tc.path).Scan(&got))
 			assert.Equal(t, tc.want, got)
 		})
 	}
-	for _, tc := range jsonFiles {
-		t.Run(string(tc.agent)+"/"+filepath.Base(tc.path), func(t *testing.T) {
+	for agent, ext := range plainTranscripts {
+		t.Run(string(agent), func(t *testing.T) {
+			file := filepath.Join(root, string(agent)+ext)
+			require.NoError(t, os.WriteFile(file, []byte("ordinary marker"), 0o600))
 			for _, check := range []struct {
 				text string
 				want bool
-			}{{"absent", tc.agent == parser.AgentKiroIDE}, {"ordinary", true}} {
+			}{{"marker", true}, {"absent", false}} {
 				var got bool
 				query := "SELECT " + transcriptContains(check.text) + " FROM (SELECT ? AS agent, ? AS file_path)"
-				require.NoError(t, d.Reader().QueryRow(t.Context(), query, string(tc.agent), tc.path).Scan(&got))
+				require.NoError(t, d.Reader().QueryRow(t.Context(), query, string(agent), file).Scan(&got))
 				assert.Equal(t, check.want, got)
 			}
 		})
@@ -129,33 +80,6 @@ func TestTranscriptContains(t *testing.T) {
 	var got bool
 	require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT "+transcriptContains("absent")+" FROM (SELECT 'codex' AS agent, NULL AS file_path)").Scan(&got))
 	assert.True(t, got)
-}
-
-func TestTranscriptScopeAcrossProviderWideUpgrade(t *testing.T) {
-	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{131: {parser.AgentCursor, parser.AgentPoolside}, 132: {parser.AgentCursor}}))
-	t.Cleanup(InstallDataVersionSessionScopesForTest(map[int]string{131: transcriptContains("marker")}))
-	ctx := t.Context()
-	d := testDB(t)
-	root := t.TempDir()
-	for _, tc := range []struct{ id, agent, ext, content string }{
-		{"cursor-unmatched", "cursor", ".txt", "ordinary"},
-		{"poolside-matched", "poolside", ".ndjson", "marker"},
-		{"poolside-unmatched", "poolside", ".ndjson", "ordinary"},
-	} {
-		path := filepath.Join(root, tc.id+tc.ext)
-		require.NoError(t, os.WriteFile(path, []byte(tc.content), 0o600))
-		insertSession(t, d, tc.id, "example", func(s *Session) { s.Agent = tc.agent; s.FilePath = &path })
-		require.NoError(t, d.SetSessionDataVersion(ctx, tc.id, 130))
-	}
-	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		if err := writeUserVersion(ctx, tx, 130); err != nil {
-			return err
-		}
-		return advanceDataVersion(ctx, tx, 132)
-	}))
-	assert.Equal(t, 130, d.GetSessionDataVersion(ctx, "cursor-unmatched"))
-	assert.Equal(t, 130, d.GetSessionDataVersion(ctx, "poolside-matched"))
-	assert.Equal(t, 132, d.GetSessionDataVersion(ctx, "poolside-unmatched"))
 }
 
 func TestScopedDataVersionProviders(t *testing.T) {

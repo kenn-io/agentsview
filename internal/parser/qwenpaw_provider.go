@@ -190,19 +190,6 @@ func isQwenPawSourcePath(root, path string) bool {
 	return ok && qwenPawSourcePathPartsValid(parts)
 }
 
-// IsQwenPawTranscriptPath reports whether path ends in a supported QwenPaw
-// session layout. The provider validates the same path components relative to
-// its configured root before it discovers a source.
-func IsQwenPawTranscriptPath(path string) bool {
-	parts := strings.Split(filepath.Clean(path), string(filepath.Separator))
-	for _, length := range []int{3, 4} {
-		if len(parts) >= length && qwenPawSourcePathPartsValid(parts[len(parts)-length:]) {
-			return true
-		}
-	}
-	return false
-}
-
 func qwenPawSourcePathPartsValid(parts []string) bool {
 	if len(parts) < 3 || parts[1] != "sessions" {
 		return false

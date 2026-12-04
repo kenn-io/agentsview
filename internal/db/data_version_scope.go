@@ -114,7 +114,7 @@ func transcriptContains(text string) string {
 // transcriptMayContain returns false only after reading a plain file to EOF.
 func transcriptMayContain(agent, path, text string) bool {
 	agentType := parser.AgentType(agent)
-	if !plainTranscriptPath(agentType, path, filepath.Ext(path)) {
+	if ext, ok := plainTranscripts[agentType]; !ok || filepath.Ext(path) != ext {
 		return true
 	}
 	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
@@ -168,51 +168,13 @@ func codexTranscriptMayDependOnParent(data []byte) bool {
 	return false
 }
 
-func plainTranscriptPath(agent parser.AgentType, path, ext string) bool {
-	switch ext {
-	case ".jsonl":
-		return agent == parser.AgentCodex
-	case ".txt":
-		return agent == parser.AgentCursor
-	case ".ndjson":
-		return agent == parser.AgentPoolside
-	case ".json":
-		base := filepath.Base(path)
-		switch agent {
-		case parser.AgentGemini:
-			chatsDir := filepath.Dir(path)
-			projectDir := filepath.Dir(chatsDir)
-			return filepath.Base(chatsDir) == "chats" &&
-				filepath.Base(filepath.Dir(projectDir)) == "tmp" &&
-				strings.HasPrefix(base, "session-")
-		case parser.AgentAmp:
-			return parser.IsAmpThreadFileName(base)
-		case parser.AgentDeepSeekTUI:
-			return parser.IsDeepSeekTUISessionFile(base)
-		case parser.AgentQwenPaw:
-			return parser.IsQwenPawTranscriptPath(path)
-		case parser.AgentHermes:
-			if !strings.HasPrefix(base, "session_") {
-				return false
-			}
-			id := strings.TrimPrefix(strings.TrimSuffix(base, ".json"), "session_")
-			return missingAlternativeTranscript(filepath.Join(filepath.Dir(path), id+".jsonl"))
-		case parser.AgentPositron, parser.AgentVSCodeCopilot:
-			return parser.IsValidSessionID(strings.TrimSuffix(base, ".json")) &&
-				missingAlternativeTranscript(strings.TrimSuffix(path, ".json")+".jsonl")
-		case parser.AgentCortex:
-			return parser.IsCortexSessionFile(base) &&
-				missingAlternativeTranscript(strings.TrimSuffix(path, ".json")+".history.jsonl")
-		default:
-			return false
-		}
-	}
-	return false
-}
-
-func missingAlternativeTranscript(path string) bool {
-	_, err := os.Stat(path)
-	return os.IsNotExist(err)
+var plainTranscripts = map[parser.AgentType]string{
+	parser.AgentCodex:       ".jsonl",
+	parser.AgentPoolside:    ".ndjson",
+	parser.AgentGemini:      ".json",
+	parser.AgentAmp:         ".json",
+	parser.AgentDeepSeekTUI: ".json",
+	parser.AgentQwenPaw:     ".json",
 }
 
 // firstScopedDataVersion is the oldest version that may be declared. Released

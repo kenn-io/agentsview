@@ -47,7 +47,7 @@ func deepSeekTUIParseFile(
 }
 
 func isDeepSeekTUISourcePath(root, path string) bool {
-	return IsDeepSeekTUISessionFile(filepath.Base(path))
+	return isDeepSeekTUISessionFile(filepath.Base(path))
 }
 
 func deepSeekTUIProviderCapabilities() Capabilities {

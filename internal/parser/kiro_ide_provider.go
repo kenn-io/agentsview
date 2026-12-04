@@ -100,24 +100,6 @@ func isKiroIDESourcePath(root, path string) bool {
 		return false
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
-	return kiroIDEPathPartsAreTranscript(parts)
-}
-
-// IsKiroIDESessionTranscriptPath reports whether path has one of the two
-// layouts that Kiro IDE parses as a complete transcript.
-func IsKiroIDESessionTranscriptPath(path string) bool {
-	parts := strings.Split(filepath.Clean(path), string(filepath.Separator))
-	switch filepath.Ext(path) {
-	case ".chat":
-		return len(parts) >= 2 && kiroIDEPathPartsAreTranscript(parts[len(parts)-2:])
-	case ".json":
-		return len(parts) >= 3 && kiroIDEPathPartsAreTranscript(parts[len(parts)-3:])
-	default:
-		return false
-	}
-}
-
-func kiroIDEPathPartsAreTranscript(parts []string) bool {
 	for _, part := range parts {
 		if part == "" || part == "." || part == ".." {
 			return false
