@@ -876,7 +876,9 @@ func TestDeferredConversationUsageKeyTailEditPublishes(t *testing.T) {
 				err = db.ReplaceSessionContentStaged(t.Context(), session.ID, msgs, newScratchStagedResults(t), nil, nil)
 			}
 			require.NoError(t, err)
+			_, prefix, _, _ := pendingUsageRevision(t, db, ids[0])
 			_, changed, _, _ := pendingUsageRevision(t, db, ids[1])
+			assert.Zero(t, prefix)
 			assert.Greater(t, changed, before)
 		})
 	}

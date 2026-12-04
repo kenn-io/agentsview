@@ -14,9 +14,6 @@ import (
 // change stream can resume between any two of them.
 const conversationUsageRevisionKey = "conversation_usage_revision"
 
-// usageKeyEscapeDataVersion prevents older writers from misreading escaped keys.
-const usageKeyEscapeDataVersion = 204
-
 // conversationUsageKeyExpr fingerprints the stored columns that decide one
 // message row's own usage: its tokens, how they are priced, and the identity
 // fields that deduplicate them.
