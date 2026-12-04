@@ -139,7 +139,7 @@ type BuildRequest struct {
 type SetupStatus struct {
 	Enabled  bool   `json:"enabled"`
 	Provider string `json:"provider"`
-	// Server is the host of the configured embedding server, if any.
+	// Server is the host and port of the shared embedding server in use, if any.
 	Server          string `json:"server,omitempty"`
 	Action          string `json:"action"`
 	MissingBytes    int64  `json:"missing_bytes"`

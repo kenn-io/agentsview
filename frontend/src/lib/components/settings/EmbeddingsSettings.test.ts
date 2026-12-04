@@ -165,26 +165,61 @@ describe("EmbeddingsSettings", () => {
     }
   });
 
-  it("names the configured server in the on row", async () => {
+  it.each(["embed.example.test:4600", "127.0.0.1:11434"])(
+    "names the shared server %s in the on row",
+    async (server) => {
+      embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue({
+        running: false,
+        setup: {
+          enabled: true,
+          action: "",
+          provider: "configured",
+          server,
+          missing_bytes: 0,
+          busy: false,
+          installing: false,
+          downloaded_bytes: 0,
+          total_bytes: 0,
+        },
+      });
+      const component = mount(EmbeddingsSettings, { target: document.body });
+      try {
+        await settle();
+        const row = document.body.querySelector(".kit-search-by-meaning")!;
+        expect(row.textContent).toContain(`On · ${server}`);
+        expect(row.textContent).not.toContain("Ollama");
+      } finally {
+        unmount(component);
+      }
+    },
+  );
+
+  it("explains an unreadable shared server instead of offering the built-in one", async () => {
+    const error =
+      "Search by meaning is off because the shared embedding server setting can't be read.";
     embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue({
       running: false,
       setup: {
-        enabled: true,
+        enabled: false,
         action: "",
-        provider: "configured",
-        server: "embed.example.test:4600",
-        missing_bytes: 0,
+        provider: "built-in",
+        missing_bytes: 294570424,
         busy: false,
         installing: false,
         downloaded_bytes: 0,
         total_bytes: 0,
+        error,
       },
     });
     const component = mount(EmbeddingsSettings, { target: document.body });
     try {
       await settle();
       const row = document.body.querySelector(".kit-search-by-meaning")!;
-      expect(row.textContent).toContain("On · embed.example.test:4600");
+      expect(row.textContent).toContain("Off");
+      expect(row.textContent).not.toContain("Downloads");
+      expect(row.querySelector("button")).toBeNull();
+      expect(document.body.querySelector('[role="alert"]')?.textContent).toBe(error);
+      expect(document.body.textContent).not.toContain("Retry");
     } finally {
       unmount(component);
     }

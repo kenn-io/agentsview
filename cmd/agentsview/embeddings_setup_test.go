@@ -386,10 +386,83 @@ func TestUnreadableSharedServerStopsBuiltInChoice(t *testing.T) {
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 	old := inspectLocalEmbeddings
 	t.Cleanup(func() { inspectLocalEmbeddings = old })
-	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
-	resolved, automatic := resolveSharedVectorConfig(t.Context(), cfg, database)
-	assert.False(t, automatic)
+	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) {
+		return embedlocal.Status{OllamaAvailable: true}, nil
+	}
+	resolved, choice := resolveSharedVectorConfig(t.Context(), cfg, database)
+	assert.False(t, choice.automatic)
 	assert.False(t, resolved.Vector.Enabled)
+	owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, owner.Close()) }()
+	status, err := owner.SetupStatus(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, status.Action, "settings must not offer the built-in server over an unreadable record")
+	assert.Equal(t, errUnreadableSharedServer, status.Error)
+	assert.ErrorIs(t, owner.Setup(0), vector.ErrInvalidBuildRequest)
+}
+
+func TestSharedServerStatusNamesOllamaPort(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	testDataDir(t)
+	cfg, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	candidate, eligible, err := cfg.SharedVectorSetup(&embedlocal.Server{URL: "http://127.0.0.1:11434/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}})
+	require.NoError(t, err)
+	require.True(t, eligible)
+	owner := &liveVectorServing{cfg: candidate, shared: sharedChoice{automatic: true, server: "127.0.0.1:11434"}}
+	status, err := owner.SetupStatus(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "configured", status.Provider)
+	assert.Equal(t, "127.0.0.1:11434", status.Server)
+}
+
+func TestSharedServerSurvivesWriteLockRetry(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	dir := testDataDir(t)
+	cfg, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Input []string `json:"input"`
+		}
+		if !assert.NoError(t, json.UnmarshalRead(r.Body, &request)) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		writeEmbeddingsResponse(t, w, len(request.Input), 4)
+	}))
+	defer stub.Close()
+	require.NoError(t, embedlocal.RecordServer(embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}}))
+	host := strings.TrimPrefix(stub.URL, "http://")
+	oldInspect, oldBattery := inspectLocalEmbeddings, onBattery
+	t.Cleanup(func() { inspectLocalEmbeddings, onBattery = oldInspect, oldBattery })
+	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
+	onBattery = func() bool { return false }
+	held, err := tryAcquireNamedLock(dir, vectorsWriteLockFile)
+	require.NoError(t, err)
+	owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, owner.Close()) }()
+	require.Nil(t, owner.Manager(""))
+	status, err := owner.SetupStatus(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "configured", status.Provider)
+	assert.Equal(t, host, status.Server)
+	assert.Equal(t, "turn-on", status.Action)
+	require.NoError(t, held.Close())
+	require.NoError(t, owner.Setup(0))
+	<-owner.done
+	status, err = owner.SetupStatus(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, status.Error)
+	assert.Empty(t, status.Action)
+	assert.Equal(t, host, status.Server)
+	assert.Equal(t, "shared-model", owner.cfg.Vector.Embeddings.Model)
+	saved, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	assert.False(t, saved.Vector.Enabled, "the shared server must stay out of the saved config")
 }
 
 func TestSharedChoiceExpandsIndexPath(t *testing.T) {
@@ -843,7 +916,7 @@ func TestEmbeddingsSetupStatusIdentifiesProviders(t *testing.T) {
 			} else {
 				if provider == "configured" {
 					assert.Equal(t, "configured", status.Provider)
-					assert.Equal(t, "127.0.0.1:30000", status.Server)
+					assert.Empty(t, status.Server, "only a shared server is named")
 				} else {
 					assert.Equal(t, "ollama", status.Provider)
 				}

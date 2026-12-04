@@ -48,18 +48,32 @@ type liveVectorServing struct {
 	switchLockRelease   func()
 	reload              func() (config.Config, error)
 	push                *vectorPushSource
+	shared              sharedChoice
 }
 
-func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database *db.DB) (config.Config, bool) {
-	automatic := false
+// sharedChoice records what the shared embeddings choice decided at startup.
+type sharedChoice struct {
+	automatic bool
+	// server is the host and port of the named server in use, if any.
+	server string
+	// unreadable is why a server record could not be read, if it could not.
+	unreadable error
+}
+
+func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database *db.DB) (config.Config, sharedChoice) {
+	var shared sharedChoice
 	if !cfg.Vector.Enabled && cfg.DeploymentEmbeddings == nil && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
 		// An unreadable server record may name a server meant to replace the
 		// built-in one, so it stops the built-in choice too.
 		named, listed, err := embedlocal.ServerFor(sharedServerApp)
 		if err != nil {
 			log.Printf("search by meaning: read shared server: %v", err)
+			shared.unreadable = err
 		} else if listed {
-			cfg, automatic = sharedVectorSetup(cfg, &named)
+			cfg, shared.automatic = sharedVectorSetup(cfg, &named)
+			if u, err := url.Parse(named.URL); err == nil && shared.automatic {
+				shared.server = u.Host
+			}
 		} else if chosen, err := embedlocal.ChoiceRecorded(); err != nil {
 			log.Printf("search by meaning: read shared choice: %v", err)
 		} else if chosen {
@@ -67,11 +81,11 @@ func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database 
 			if err != nil {
 				log.Printf("search by meaning: inspect shared files: %v", err)
 			} else if status.DownloadBytes == 0 {
-				cfg, automatic = sharedVectorSetup(cfg, nil)
+				cfg, shared.automatic = sharedVectorSetup(cfg, nil)
 			}
 		}
 	}
-	return cfg, automatic
+	return cfg, shared
 }
 
 func sharedVectorSetup(cfg config.Config, named *embedlocal.Server) (config.Config, bool) {
@@ -88,7 +102,7 @@ func sharedVectorSetup(cfg config.Config, named *embedlocal.Server) (config.Conf
 
 func newLiveVectorServing(ctx context.Context, cfg config.Config, database *db.DB, idle *server.IdleTracker, reload func() (config.Config, error)) (*liveVectorServing, error) {
 	ctx, cancel := context.WithCancel(ctx)
-	cfg, automatic := resolveSharedVectorConfig(ctx, cfg, database)
+	cfg, shared := resolveSharedVectorConfig(ctx, cfg, database)
 	serving, err := setupVectorServing(ctx, cfg, database, idle)
 	if err != nil {
 		cancel()
@@ -97,10 +111,10 @@ func newLiveVectorServing(ctx context.Context, cfg config.Config, database *db.D
 	v := &liveVectorServing{
 		serving: serving, cfg: cfg, database: database,
 		ctx: ctx, cancel: cancel, idle: idle, reload: reload,
-		push: &vectorPushSource{cfg: cfg},
+		push: &vectorPushSource{cfg: cfg}, shared: shared,
 	}
 	v.startSchedulers()
-	if automatic && serving.Scheduler != nil {
+	if shared.automatic && serving.Scheduler != nil {
 		serving.Scheduler.Notify()
 	}
 	return v, nil
@@ -170,11 +184,12 @@ func (v *liveVectorServing) Start() {
 			v.mu.Unlock()
 			return
 		}
-		resolvedCfg, automatic := resolveSharedVectorConfig(v.ctx, cfg, v.database)
+		resolvedCfg, shared := resolveSharedVectorConfig(v.ctx, cfg, v.database)
 		serving, err := setupVectorServing(v.ctx, resolvedCfg, v.database, v.idle)
 		v.mu.Lock()
 		defer v.mu.Unlock()
 		v.startupPending = false
+		v.shared = shared
 		if err != nil {
 			if v.ctx.Err() == nil {
 				reason := fmt.Sprintf("search by meaning could not start: %v. Fix the cause, then restart agentsview", err)
@@ -210,7 +225,7 @@ func (v *liveVectorServing) Start() {
 		pendingRecall := v.pendingRecallNotify
 		v.pendingSyncNotify = false
 		v.pendingRecallNotify = false
-		if serving.Scheduler != nil && (automatic || (pendingSync && resolvedCfg.Vector.Embed.RunAfterSyncEnabled())) {
+		if serving.Scheduler != nil && (shared.automatic || (pendingSync && resolvedCfg.Vector.Embed.RunAfterSyncEnabled())) {
 			serving.Scheduler.Notify()
 		}
 		if pendingRecall && serving.RecallMutationNotify != nil {
@@ -348,7 +363,7 @@ func (v *liveVectorServing) IncludeAutomated() bool {
 
 func (v *liveVectorServing) SetupStatus(ctx context.Context) (server.EmbeddingsSetupStatus, error) {
 	v.mu.Lock()
-	status, cfg, missingManager, startupPending := v.setup, v.cfg, v.serving.manager == nil, v.startupPending
+	status, cfg, missingManager, startupPending, shared := v.setup, v.cfg, v.serving.manager == nil, v.startupPending, v.shared
 	v.mu.Unlock()
 	if status.Busy || startupPending {
 		status.Enabled = cfg.Vector.Enabled
@@ -364,16 +379,35 @@ func (v *liveVectorServing) SetupStatus(ctx context.Context) (server.EmbeddingsS
 	if missingManager && cfg.DeploymentEmbeddings == nil {
 		status.Action = "turn-on"
 		var err error
-		cfg.Vector.Embeddings, err = cfg.VectorSetupEmbeddings()
+		cfg.Vector.Embeddings, err = v.setupEmbeddings(cfg, shared)
 		if err != nil {
 			return status, setupRequestError(err)
 		}
 	}
+	_, deployment, _ := cfg.Vector.Embeddings.Server("")
 	status, err := embeddingsSetupStatus(ctx, status, cfg)
 	if status.Action == "" {
 		status.Error = ""
 	}
+	if shared.server != "" {
+		status.Provider, status.Server = "configured", shared.server
+	} else if shared.unreadable != nil && deployment.Endpoint == "" && status.Action == "turn-on" {
+		// Turning on here would replace the server the record may name.
+		status.Action = ""
+		status.Error = errUnreadableSharedServer
+	}
 	return status, err
+}
+
+const errUnreadableSharedServer = "Search by meaning is off because the shared embedding server setting can't be read. Save that setting again, then restart agentsview."
+
+// setupEmbeddings returns the embeddings a turn-on would use: the shared
+// server in use, else the saved setup.
+func (v *liveVectorServing) setupEmbeddings(cfg config.Config, shared sharedChoice) (config.VectorEmbeddingsConfig, error) {
+	if shared.server != "" {
+		return cfg.Vector.Embeddings, nil
+	}
+	return cfg.VectorSetupEmbeddings()
 }
 
 func embeddingsSetupStatus(ctx context.Context, status server.EmbeddingsSetupStatus, cfg config.Config) (server.EmbeddingsSetupStatus, error) {
@@ -393,11 +427,8 @@ func embeddingsSetupStatus(ctx context.Context, status server.EmbeddingsSetupSta
 	status.Provider = "built-in"
 	if deployment.Endpoint != "" {
 		status.Provider = "configured"
-		u, err := url.Parse(deployment.Endpoint)
-		if (err == nil && u.Port() == "11434") || deployment.OllamaCPUFallback {
+		if u, err := url.Parse(deployment.Endpoint); (err == nil && u.Port() == "11434") || deployment.OllamaCPUFallback {
 			status.Provider = "ollama"
-		} else if err == nil {
-			status.Server = u.Host
 		}
 		return status, nil
 	}
@@ -468,7 +499,7 @@ func (v *liveVectorServing) setupWithWait(approvedBytes int64, onWait func()) er
 	}
 	embeddings := v.cfg.Vector.Embeddings
 	if v.serving.manager == nil {
-		embeddings, err = v.cfg.VectorSetupEmbeddings()
+		embeddings, err = v.setupEmbeddings(v.cfg, v.shared)
 		if err != nil {
 			return setupRequestError(err)
 		}
@@ -605,12 +636,18 @@ func (v *liveVectorServing) activate(deployment config.VectorEmbeddingsServerCon
 		return err
 	}
 	if v.serving.manager == nil {
-		if err := cfg.SaveVectorSetup(); err != nil {
-			return err
-		}
-		cfg, err = v.reload()
-		if err != nil {
-			return err
+		v.mu.Lock()
+		shared := v.shared.server != ""
+		v.mu.Unlock()
+		// A shared server stays in memory; saving would replace it.
+		if !shared {
+			if err := cfg.SaveVectorSetup(); err != nil {
+				return err
+			}
+			cfg, err = v.reload()
+			if err != nil {
+				return err
+			}
 		}
 		status, err := embeddingsSetupStatus(v.ctx, server.EmbeddingsSetupStatus{}, cfg)
 		builtin = builtin && err == nil && status.Provider == "built-in"
