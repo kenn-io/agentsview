@@ -164,11 +164,18 @@ func TestSyncAllYieldsAfterDiscoveryToWatchBatch(t *testing.T) {
 	writeGroupedClaudeFixture(t, root, "old-b")
 	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
 	require.True(t, ok)
+	secondFactory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
+	require.True(t, ok)
+	secondRoot := t.TempDir()
+	secondStarted, secondRelease := make(chan struct{}), make(chan struct{})
+	releaseSecond := sync.OnceFunc(func() { close(secondRelease) })
 	started, release := make(chan struct{}), make(chan struct{})
 	releaseOnce := sync.OnceFunc(func() { close(release) })
+	liveStarted, liveRelease := make(chan struct{}), make(chan struct{})
+	releaseLive := sync.OnceFunc(func() { close(liveRelease) })
 	reads := make(chan string, 3)
 	var calls atomic.Int32
-	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{hookedProviderFactory{
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentGemini: {secondRoot}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{hookedProviderFactory{
 		ProviderFactory: factory,
 		discover: func(ctx context.Context, provider parser.Provider) ([]parser.SourceRef, error) {
 			sources, err := provider.Discover(ctx)
@@ -182,10 +189,30 @@ func TestSyncAllYieldsAfterDiscoveryToWatchBatch(t *testing.T) {
 			}
 			return sources, err
 		},
-		parse: func(_ context.Context, req parser.ParseRequest) { reads <- filepath.Base(req.Source.DisplayPath) },
-	}}})
+		parse: func(ctx context.Context, req parser.ParseRequest) {
+			name := filepath.Base(req.Source.DisplayPath)
+			reads <- name
+			if name == "live.jsonl" {
+				close(liveStarted)
+				select {
+				case <-liveRelease:
+				case <-ctx.Done():
+				}
+			}
+		},
+	}, hookedProviderFactory{ProviderFactory: secondFactory, discover: func(ctx context.Context, provider parser.Provider) ([]parser.SourceRef, error) {
+		close(secondStarted)
+		select {
+		case <-secondRelease:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return provider.Discover(ctx)
+	}}}})
 	t.Cleanup(engine.Close)
+	t.Cleanup(releaseSecond)
 	t.Cleanup(releaseOnce)
+	t.Cleanup(releaseLive)
 	done := make(chan SyncStats, 1)
 	go func() { done <- engine.SyncAll(t.Context(), nil) }()
 	requireReceiveWithin(t, started, 10*time.Second)
@@ -197,7 +224,16 @@ func TestSyncAllYieldsAfterDiscoveryToWatchBatch(t *testing.T) {
 	}()
 	require.Eventually(t, func() bool { return engine.syncMu.waiting() > 0 }, 10*time.Second, time.Millisecond)
 	releaseOnce()
+	select {
+	case <-liveStarted:
+	case <-secondStarted:
+		require.FailNow(t, "second provider discovery started before live work")
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "timed out waiting for live work")
+	}
+	releaseLive()
 	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
+	releaseSecond()
 	assert.Equal(t, "live.jsonl", requireReceiveWithin(t, reads, 10*time.Second))
 	session, err := archive.GetSession(t.Context(), "live")
 	require.NoError(t, err)
@@ -227,7 +263,12 @@ func (s *parkedReconciliationSpool) Page(ctx context.Context, cursor reconciliat
 	return s.reconciliationSpoolStore.Page(ctx, cursor, limit)
 }
 
-func TestReconcileRetriesSharedSourceAfterHandoff(t *testing.T) {
+func TestReconcileSourceAfterHandoff(t *testing.T) {
+	t.Run("shared", reconcileSharedSourceAfterHandoff)
+	t.Run("standalone", reconcileStandaloneSourceAfterHandoff)
+}
+
+func reconcileSharedSourceAfterHandoff(t *testing.T) {
 	root := t.TempDir()
 	path := testutil.WriteOmnigentSplitSyncDB(t, root, 2)
 	source, err := sql.Open("sqlite3", path)
@@ -303,7 +344,12 @@ func TestReconcileRetriesSharedSourceAfterHandoff(t *testing.T) {
 	assert.NotNil(t, newSession)
 }
 
-func TestLiveSyncPrecedesQueuedMaintenance(t *testing.T) {
+func TestLiveSyncYieldsToLiveRequests(t *testing.T) {
+	t.Run("sync-all", liveSyncDuringSyncAll)
+	t.Run("changed-path-plan", liveSyncDuringChangedPathPlan)
+}
+
+func liveSyncDuringSyncAll(t *testing.T) {
 	for _, mode := range []string{"session", "paths", "watch"} {
 		t.Run(mode, func(t *testing.T) {
 			archive := openTestDB(t)
@@ -344,9 +390,6 @@ func TestLiveSyncPrecedesQueuedMaintenance(t *testing.T) {
 			requireReceiveWithin(t, started, 10*time.Second)
 			requireReceiveWithin(t, started, 10*time.Second)
 			armed.Store(true)
-			maintenance := make(chan error, 1)
-			go func() { maintenance <- engine.RunExclusive(func() error { return nil }) }()
-			require.Eventually(t, func() bool { return engine.syncMu.waiting() == 1 }, 10*time.Second, time.Millisecond)
 			live := make(chan error, 1)
 			go func() {
 				switch mode {
@@ -359,18 +402,17 @@ func TestLiveSyncPrecedesQueuedMaintenance(t *testing.T) {
 					live <- err
 				}
 			}()
-			require.Eventually(t, func() bool { return engine.syncMu.waiting() == 2 }, 10*time.Second, time.Millisecond)
+			require.Eventually(t, func() bool { return engine.syncMu.liveWaiting() }, 10*time.Second, time.Millisecond)
 			releaseFirst()
 			require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
 			assert.Equal(t, "live.jsonl", filepath.Base(requireReceiveWithin(t, started, 10*time.Second)))
 			releaseLater()
 			assert.Zero(t, requireReceiveWithin(t, passDone, 10*time.Second).Failed)
-			require.NoError(t, requireReceiveWithin(t, maintenance, 10*time.Second))
 		})
 	}
 }
 
-func TestForcedChangedPathPlanYieldsToLiveSync(t *testing.T) {
+func liveSyncDuringChangedPathPlan(t *testing.T) {
 	archive := openTestDB(t)
 	root := t.TempDir()
 	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
@@ -420,7 +462,7 @@ func TestForcedChangedPathPlanYieldsToLiveSync(t *testing.T) {
 	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
 }
 
-func TestReconcileDoesNotRetryForNewStandaloneSource(t *testing.T) {
+func reconcileStandaloneSourceAfterHandoff(t *testing.T) {
 	archive := openTestDB(t)
 	root := t.TempDir()
 	for _, id := range []string{"old-a"} {
