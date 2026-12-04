@@ -940,4 +940,3 @@ func writeExportSessionsCursorReset(
 		sessionExportCursorResetExitCode,
 	)
 }
-
