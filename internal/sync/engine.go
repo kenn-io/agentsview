@@ -6898,7 +6898,7 @@ func (e *Engine) syncAllLocked(
 		recovered, _, _, err := e.reconcileScopedWatchRootsLocked(ctx, parser.AgentType(source.Agent), e.ReconciliationRootsForAgent(source.Agent), false, false, nil)
 		mergeReconciliationSyncStats(&stats, recovered)
 		stats.providerFailures += recovered.providerFailures
-		if incomplete, ok := errors.AsType[*incompleteReconciliationError](err); err != nil && recovered.Failed == 0 && (!ok || err != error(incomplete) || !incomplete.deferOnly) { //nolint:errorlint // Only a direct deferred error is retryable here.
+		if incomplete, ok := err.(*incompleteReconciliationError); err != nil && recovered.Failed == 0 && (!ok || !incomplete.deferOnly) { //nolint:errorlint // Only a direct deferred error is retryable here.
 			stats.RecordFailed()
 		}
 	}
@@ -7961,8 +7961,9 @@ func (e *Engine) syncProviderDBBacked(
 			var found bool
 			piebaldFailure, found = e.preparePiebaldFailure(ctx, source, e.forceParseBypassesCache(parser.DiscoveredFile{}))
 			if found {
+				//nolint:nilerr // Skip the unchanged failure without promoting its source baseline.
 				if piebaldFailure.err != nil {
-					return nil //nolint:nilerr // Skip the unchanged failure without promoting its source baseline.
+					return nil
 				}
 				piebaldRetry = piebaldFailure.retry
 			}
