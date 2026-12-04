@@ -21,6 +21,7 @@ func TestVisualStudioCopilotHandoffAcrossTraceFiles(t *testing.T) {
 }
 
 func visualStudioCopilotHandoffAcrossTraceFiles(t *testing.T, mode string) {
+	t.Helper()
 	root := t.TempDir()
 	first := filepath.Join(root, "20260611T145205_aaaa1111_VSGitHubCopilot_traces.jsonl")
 	second := filepath.Join(root, "20260612T145205_bbbb2222_VSGitHubCopilot_traces.jsonl")
