@@ -105,7 +105,6 @@ func TestIncrementalSync_CodexLateUsageParity(t *testing.T) {
 				assert.Equal(t, wantMessages[i].ProviderID, gotMessages[i].ProviderID)
 				assert.Equal(t, wantMessages[i].IsSystem, gotMessages[i].IsSystem)
 			}
-
 		})
 	}
 }
