@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -107,7 +108,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 var dataVersionSessionScopes = map[int]string{}
 
 func transcriptContains(text string) string {
-	return "agentsview_transcript_may_contain(COALESCE(file_path, ''), '" + strings.ReplaceAll(text, "'", "''") + "')"
+	return "agentsview_transcript_may_contain(COALESCE(file_path, ''), CAST(x'" + hex.EncodeToString([]byte(text)) + "' AS TEXT))"
 }
 
 // transcriptMayContain returns false only after reading a plain file to EOF.

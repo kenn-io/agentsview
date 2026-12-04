@@ -2992,9 +2992,18 @@ func TestTranscriptScopedUpgrade(t *testing.T) {
 }
 
 func TestTranscriptScopedUpgradePlainFormats(t *testing.T) {
-	for _, agent := range []parser.AgentType{parser.AgentCursor, parser.AgentPoolside} {
-		t.Run(string(agent), func(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		agent  parser.AgentType
+		marker string
+	}{
+		{"cursor", parser.AgentCursor, "marker"},
+		{"poolside", parser.AgentPoolside, "marker"},
+		{"cursor-nul", parser.AgentCursor, "marker\x00tail"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
+			agent := tc.agent
 			version := db.CurrentDataVersion()
 			restore := db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {agent}, version: {}})
 			t.Cleanup(restore)
@@ -3003,7 +3012,9 @@ func TestTranscriptScopedUpgradePlainFormats(t *testing.T) {
 			for i := range 3 {
 				message := "ordinary message"
 				if i == 0 {
-					message = "marker message"
+					message = tc.marker + " message"
+				} else if tc.name == "cursor-nul" && i == 1 {
+					message = "marker without the remaining bytes"
 				}
 				var path, body string
 				if agent == parser.AgentCursor {
@@ -3030,7 +3041,7 @@ func TestTranscriptScopedUpgradePlainFormats(t *testing.T) {
 			}
 			restore()
 			t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {agent}, version: {agent}}))
-			t.Cleanup(db.InstallDataVersionSessionScopesForTest(map[int]string{version: db.TranscriptContainsForTest("marker")}))
+			t.Cleanup(db.InstallDataVersionSessionScopesForTest(map[int]string{version: db.TranscriptContainsForTest(tc.marker)}))
 			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 				if _, err := tx.ExecContext(ctx, "UPDATE messages SET content = 'obsolete' WHERE session_id = ?", ids[0]); err != nil {
 					return err
