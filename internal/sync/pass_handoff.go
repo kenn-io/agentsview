@@ -60,6 +60,7 @@ func (e *Engine) handoffLive(ctx context.Context) bool {
 	if !yielded {
 		return false
 	}
+	parser.ResetClaudeSubagentIndex(ctx)
 	e.containerMu.Lock()
 	e.containerPass = pass
 	e.containerMu.Unlock()
