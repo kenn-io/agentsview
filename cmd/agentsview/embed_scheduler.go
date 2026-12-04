@@ -250,9 +250,6 @@ func (s *embedScheduler) run(
 		case <-s.stop:
 			return
 		case release := <-s.dirty:
-			// A new mutation is a new work item, even if an earlier attempt is
-			// still waiting to retry.
-			buildErrorRetries = 0
 			if pendingRelease == nil {
 				pendingRelease = release
 			} else {

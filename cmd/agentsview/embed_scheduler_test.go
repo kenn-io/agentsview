@@ -541,6 +541,32 @@ func TestEmbedSchedulerRepeatedBackstopFailuresReleaseIdleLease(
 	})
 }
 
+func TestEmbedSchedulerNotificationsDoNotRenewPendingRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := &fakeEmbedManager{results: []fakeTryBuildResult{{started: true, err: errors.New("embedding request rejected")}}}
+		s := newEmbedScheduler(fake, 30*time.Second, 0, false, nil)
+		go s.Run(t.Context())
+		defer s.Stop()
+
+		s.Notify()
+		synctest.Sleep(30 * time.Second)
+		require.Equal(t, 1, fake.callCount())
+		for range 5 {
+			s.Notify()
+			synctest.Sleep(5 * time.Second)
+		}
+		synctest.Sleep(5 * time.Second)
+		synctest.Sleep(30 * time.Second)
+		synctest.Wait()
+		assert.Equal(t, 2, fake.callCount())
+
+		// A later notification starts a new work item after exhaustion.
+		s.Notify()
+		synctest.Sleep(30 * time.Second)
+		assert.Equal(t, 3, fake.callCount())
+	})
+}
+
 func TestEmbedSchedulerLaterBackstopStartsFreshLifecycle(t *testing.T) {
 	buildErr := errors.New("embedding request rejected")
 	fake := &fakeEmbedManager{results: []fakeTryBuildResult{
