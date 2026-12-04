@@ -58,6 +58,13 @@ The latest release is
 
 **Bug fixes**
 
+- An archive restored on another computer with `reporting_machine_id` set now
+  stores that computer's new sessions under its own machine for every agent,
+  including folders AgentsView finds by default. Before, only folders listed in
+  `[[session_sources]]` with a `machine` were credited to the new computer, so
+  per-machine reports counted other agents' work as the original computer's.
+  Sessions stored before the upgrade keep their recorded machine.
+
 - Foreground `serve` replaces a same-version temporary background daemon, so a
   service can start after a command launched that daemon.
 

@@ -961,3 +961,25 @@ func TestWorkerOpenDefersIncompleteToolIndex(t *testing.T) {
 	}))
 	assert.NotEqual(t, "1:ready", state)
 }
+
+// A restored archive keeps the installation ID of the computer it came from.
+// Sessions this host syncs from a root with no configured machine must be
+// stored under reporting_machine_id, or per-machine reports credit this host's
+// work to the computer the archive came from.
+func TestLocalSyncStoresSessionsUnderReportingMachine(t *testing.T) {
+	const host = "00112233445566778899aabbccddeeff"
+	cfg := testConfigWithClaudeFixture(t)
+	cfg.ReportingMachineID = host
+	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	engine := sync.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	t.Cleanup(engine.Close)
+
+	engine.SyncAll(t.Context(), nil)
+
+	for i := range 3 {
+		session, err := database.GetSession(t.Context(), fmt.Sprintf("session%d", i))
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Equal(t, host, session.Machine)
+	}
+}

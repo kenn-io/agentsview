@@ -364,6 +364,13 @@ func (m *Manager) Status() BuildStatus {
 	return status
 }
 
+// BuildState returns the current build's completion channel and pause state.
+func (m *Manager) BuildState() (done <-chan struct{}, paused bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.buildDone, m.paused
+}
+
 // Wait blocks until no embedding build is running. It covers both asynchronous
 // StartBuild calls and synchronous TryBuild calls, allowing owners to keep
 // indexes open through detached API work during shutdown.
