@@ -393,7 +393,7 @@ func TestRunWorkerSyncPassRecordsSyncBookkeeping(t *testing.T) {
 	}
 }
 
-func TestWorkerSyncRecoversVanishedStartupSource(t *testing.T) {
+func TestWorkerSyncPassMarksStartupRequest(t *testing.T) {
 	cfg := testConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
