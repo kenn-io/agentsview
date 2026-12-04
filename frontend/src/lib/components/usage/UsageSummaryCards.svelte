@@ -314,6 +314,7 @@
 {#if usage.errors.summary}
   <LoadError
     message={usage.errors.summary}
+    label={hideValues ? undefined : m.usage_summary_refresh_failed()}
     onRetry={() => void usage.fetchAll({ preserveTimeRange: true })}
     telemetry="analytics"
   />

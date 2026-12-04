@@ -862,6 +862,7 @@
   "usage_summary_vs_prior": "Əvvəlki dövrlə müqayisədə {value}",
   "usage_summary_cached_tokens": "{value} keşdə saxlanılmış",
   "usage_summary_avg_day": "Orta/gün",
+  "usage_summary_refresh_failed": "Cəmləri yeniləmək alınmadı",
   "usage_filter_all": "{label}: hamısı",
   "usage_filter_selected": "{label}: {countLabel} seçilmiş",
   "usage_filter_none": "{label}: yoxdur",

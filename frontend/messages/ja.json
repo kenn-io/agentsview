@@ -856,6 +856,7 @@
   "usage_summary_vs_prior": "{value} と以前の比較",
   "usage_summary_cached_tokens": "{value} がキャッシュされました",
   "usage_summary_avg_day": "平均/日",
+  "usage_summary_refresh_failed": "合計を更新できませんでした",
   "usage_filter_all": "{label}: すべて",
   "usage_filter_selected": "{label}: {countLabel} が選択されました",
   "usage_filter_none": "{label}: なし",

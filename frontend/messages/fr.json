@@ -861,6 +861,7 @@
   "usage_summary_vs_prior": "{value} vs précédent",
   "usage_summary_cached_tokens": "{value} en cache",
   "usage_summary_avg_day": "moy./jour",
+  "usage_summary_refresh_failed": "Impossible d'actualiser les totaux",
   "usage_filter_all": "{label}\u202f: tout",
   "usage_filter_selected": "{label}\u202f: {countLabel} sélectionné(s)",
   "usage_filter_none": "{label}\u202f: aucun",

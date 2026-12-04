@@ -863,6 +863,7 @@
   "usage_summary_vs_prior": "{value} vs. anterior",
   "usage_summary_cached_tokens": "{value} en caché",
   "usage_summary_avg_day": "prom./día",
+  "usage_summary_refresh_failed": "No se pudieron actualizar los totales",
   "usage_filter_all": "{label}: Todos",
   "usage_filter_selected": "{label}: {countLabel} seleccionados",
   "usage_filter_none": "{label}: Ninguno",

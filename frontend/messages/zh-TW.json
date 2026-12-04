@@ -830,6 +830,7 @@
   "usage_summary_vs_prior": "較上一週期 {value}",
   "usage_summary_cached_tokens": "{value} 已快取",
   "usage_summary_avg_day": "平均/天",
+  "usage_summary_refresh_failed": "無法重新整理總計",
   "usage_filter_all": "{label}：全部",
   "usage_filter_selected": "{label}：已選 {countLabel} 個",
   "usage_filter_none": "{label}：無",

@@ -860,6 +860,7 @@
   "usage_summary_vs_prior": "{value} vs prior",
   "usage_summary_cached_tokens": "{value} cached",
   "usage_summary_avg_day": "avg/day",
+  "usage_summary_refresh_failed": "Couldn't refresh totals",
   "usage_filter_all": "{label}: All",
   "usage_filter_selected": "{label}: {countLabel} selected",
   "usage_filter_none": "{label}: None",

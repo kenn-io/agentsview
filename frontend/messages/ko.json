@@ -832,6 +832,7 @@
   "usage_summary_vs_prior": "이전 대비 {value}",
   "usage_summary_cached_tokens": "{value} 캐시됨",
   "usage_summary_avg_day": "일 평균",
+  "usage_summary_refresh_failed": "합계를 새로 고치지 못했습니다",
   "usage_filter_all": "{label}: 전체",
   "usage_filter_selected": "{label}: {countLabel}개 선택됨",
   "usage_filter_none": "{label}: 없음",
