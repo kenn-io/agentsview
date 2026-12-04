@@ -350,6 +350,25 @@ func (p *claudeProvider) ParseUploadedTranscript(
 	return results, nil
 }
 
+func claudeIncrementalScanFor(req IncrementalRequest) claudeIncrementalScan {
+	return claudeIncrementalScan{
+		limit:         req.Fingerprint.Size,
+		startOrdinal:  req.StartOrdinal,
+		lastEntryUUID: req.LastEntryUUID,
+		stored: claudeStoredIdentity{
+			agentLabel:  req.StoredAgentLabel,
+			entrypoint:  req.StoredEntrypoint,
+			sessionKind: req.StoredSessionKind,
+		},
+		storedLinearParse:         req.StoredClaudeLinearParse,
+		storedTailClaudeMessageID: req.StoredLastClaudeMessageID,
+		storedTailTimestamp:       req.StoredTailTimestamp,
+		storedSessionName:         req.StoredSessionName,
+		storedPRLinks:             req.StoredPRLinks,
+		persistedSizes:            req.PersistedToolResultSizes,
+	}
+}
+
 func (p *claudeProvider) ParseIncremental(
 	ctx context.Context,
 	req IncrementalRequest,
@@ -387,21 +406,7 @@ func (p *claudeProvider) ParseIncremental(
 		ctx,
 		path,
 		req.Offset,
-		claudeIncrementalScan{
-			limit:         req.Fingerprint.Size,
-			startOrdinal:  req.StartOrdinal,
-			lastEntryUUID: req.LastEntryUUID,
-			stored: claudeStoredIdentity{
-				agentLabel:  req.StoredAgentLabel,
-				entrypoint:  req.StoredEntrypoint,
-				sessionKind: req.StoredSessionKind,
-			},
-			storedLinearParse:         req.StoredClaudeLinearParse,
-			storedTailClaudeMessageID: req.StoredLastClaudeMessageID,
-			storedTailTimestamp:       req.StoredTailTimestamp,
-			storedSessionName:         req.StoredSessionName,
-			storedPRLinks:             req.StoredPRLinks,
-		},
+		claudeIncrementalScanFor(req),
 	)
 	if err != nil {
 		if IsIncrementalFullParseFallback(err) || errorsIsClaudeDAG(err) {

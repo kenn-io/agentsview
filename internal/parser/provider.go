@@ -1168,6 +1168,10 @@ type IncrementalRequest struct {
 	StoredSessionName *string
 	// StoredPRLinks lets repeated PR URLs stay incremental; nil reparses any appended valid pr-link.
 	StoredPRLinks map[string]struct{}
+	// PersistedToolResultSizes bounds each saved tool output a Claude parse
+	// resolves to the size the engine reserved memory for. A larger output is
+	// left unresolved; nil leaves reads at the 16 MiB cap.
+	PersistedToolResultSizes map[string]int64
 	// StoredPendingUsageOrdinal is the newest usage-less non-reasoning assistant
 	// in the current turn. Codex uses it to attach a late token count; reasoning
 	// is eligible only while newest, as in CodexCollectingSink.

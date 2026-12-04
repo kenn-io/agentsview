@@ -995,6 +995,9 @@ type claudeIncrementalScan struct {
 	storedSessionName *string
 	// storedPRLinks contains the normalized pull request URLs already persisted.
 	storedPRLinks map[string]struct{}
+	// persistedSizes bounds each saved tool output to the size captured for
+	// it before the parse; nil leaves reads at the 16 MiB cap.
+	persistedSizes map[string]int64
 }
 
 func claudeParseSessionFrom(
@@ -1007,7 +1010,7 @@ func claudeParseSessionFrom(
 	stored := scan.stored
 	var (
 		entries      []dagEntry
-		savedOutputs = newClaudeSavedOutputs()
+		savedOutputs = newBoundedClaudeSavedOutputs(scan.persistedSizes)
 		attachments  []claudeAttachment
 		subagentMap  = make(map[string]string)
 		lineIndex    = startOrdinal
@@ -2630,7 +2633,7 @@ func resolveClaudePersistedToolResultsContext(
 	ctx context.Context, sessionPath, line string,
 	pathResolver func(string) (string, bool), outputs *claudeSavedOutputs,
 ) (string, error) {
-	return resolveClaudePersistedToolResultsWithReader(ctx, sessionPath, line, pathResolver, outputs, readClaudePersistedToolResultContext)
+	return resolveClaudePersistedToolResultsWithReader(ctx, sessionPath, line, pathResolver, outputs, outputs.reader())
 }
 
 func resolveClaudePersistedToolResultsWithReader(
@@ -2757,10 +2760,31 @@ type claudeSavedOutputs struct {
 	// index finds an output's place in texts without comparing it with every
 	// earlier output.
 	index map[string]int
+	// sizes holds the size captured for each side file before the parse.
+	sizes map[string]int64
 }
 
 func newClaudeSavedOutputs() *claudeSavedOutputs {
 	return &claudeSavedOutputs{key: persistedOutputIndexKeyPrefix + rand.Text()}
+}
+
+// newBoundedClaudeSavedOutputs returns outputs that read each side file no
+// further than the size captured for it before the parse. A nil sizes leaves
+// reads at the 16 MiB cap.
+func newBoundedClaudeSavedOutputs(sizes map[string]int64) *claudeSavedOutputs {
+	outputs := newClaudeSavedOutputs()
+	outputs.sizes = sizes
+	return outputs
+}
+
+// reader returns the function that reads a side file for this parse.
+func (o *claudeSavedOutputs) reader() func(context.Context, string, string) (string, bool, error) {
+	if o == nil || o.sizes == nil {
+		return readClaudePersistedToolResultContext
+	}
+	return func(ctx context.Context, sessionPath, path string) (string, bool, error) {
+		return readClaudePersistedToolResultLimit(ctx, sessionPath, path, o.sizes[path])
+	}
 }
 
 // add returns the index of text. Equal outputs share one index, so two blocks
@@ -2832,9 +2856,12 @@ func persistedOutputPathFromContent(content string) string {
 	return strings.TrimSpace(match[1])
 }
 
-// ClaudePersistedToolResultBytes estimates sidecar bytes referenced by a captured transcript range.
-func ClaudePersistedToolResultBytes(ctx context.Context, sessionPath string, start, end int64) (int64, error) {
+// ClaudePersistedToolResultSizes estimates sidecar bytes referenced by a
+// captured transcript range and returns the size captured for each sidecar
+// path, which a later parse of the range must not read past.
+func ClaudePersistedToolResultSizes(ctx context.Context, sessionPath string, start, end int64) (int64, map[string]int64, error) {
 	var total int64
+	sizes := make(map[string]int64)
 	outputs := newClaudeSavedOutputs()
 	_, _, err := readJSONLFromCounting(ctx, sessionPath, start, end, func(line string) {
 		_, _ = resolveClaudePersistedToolResultsWithReader(ctx, sessionPath, line, nil, outputs,
@@ -2842,14 +2869,25 @@ func ClaudePersistedToolResultBytes(ctx context.Context, sessionPath string, sta
 				if !claudeToolResultAllowed(sessionPath, path) {
 					return "", false, nil
 				}
-				info, err := os.Stat(path)
-				if err == nil {
-					total += min(max(info.Size(), 0), maxPersistedToolResultSize)
-				}
+				total += captureClaudeSidecarSize(sizes, path)
 				return "", false, ctx.Err()
 			})
 	})
-	return total, err
+	return total, sizes, err
+}
+
+// captureClaudeSidecarSize records the capped size of the sidecar at path the
+// first time it is seen and returns it, or 0 when it cannot be stat'd.
+func captureClaudeSidecarSize(sizes map[string]int64, path string) int64 {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	size := min(max(info.Size(), 0), maxPersistedToolResultSize)
+	if _, seen := sizes[path]; !seen {
+		sizes[path] = size
+	}
+	return size
 }
 
 func claudeToolResultAllowed(sessionPath, resultPath string) bool {
@@ -2867,6 +2905,15 @@ func claudeToolResultAllowed(sessionPath, resultPath string) bool {
 func readClaudePersistedToolResultContext(
 	ctx context.Context, sessionPath, resultPath string,
 ) (string, bool, error) {
+	return readClaudePersistedToolResultLimit(ctx, sessionPath, resultPath, maxPersistedToolResultSize)
+}
+
+// readClaudePersistedToolResultLimit reads a saved tool output without going
+// past limit bytes. An output that outgrew a limit below the 16 MiB cap stays
+// unresolved rather than reaching storage truncated.
+func readClaudePersistedToolResultLimit(
+	ctx context.Context, sessionPath, resultPath string, limit int64,
+) (string, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return "", false, err
 	}
@@ -2877,7 +2924,7 @@ func readClaudePersistedToolResultContext(
 	if err != nil {
 		return "", false, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
 	}
-	text, readErr := readPersistedToolResultText(ctx, f)
+	text, fits, readErr := readPersistedToolResultText(ctx, f, limit)
 	closeErr := f.Close()
 	if errors.Is(readErr, context.Canceled) || errors.Is(readErr, context.DeadlineExceeded) {
 		return "", false, readErr
@@ -2885,7 +2932,7 @@ func readClaudePersistedToolResultContext(
 	if readErr != nil || closeErr != nil {
 		return "", false, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
 	}
-	return text, true, nil
+	return text, fits, nil
 }
 
 func claudeToolResultDirs(sessionPath string) []string {
