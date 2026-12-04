@@ -8970,6 +8970,7 @@ func (e *Engine) collectAndBatchWithOptions(
 		}
 		e.noteHandoffSource(r.agent, r.path)
 		if e.handoffTouchedSource(ctx, r.agent, r.path) {
+			stats.recordDeferred(e.handoffPhysicalSource(r.agent, r.path))
 			if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
 				tracker.addNonAuthoritativeScope(r.agent, r.path)
 			}
@@ -9035,7 +9036,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			stats.Warnings = append(stats.Warnings, codexForkUnresolvedWarning)
 		}
 		for range r.deferredCount {
-			stats.recordDeferred(e.handoffRetryPath(ctx, r))
+			stats.recordDeferred(r.path)
 		}
 		for _, cause := range r.retryCauses {
 			cause.sessionID = applyIDPrefixToID(e.idPrefix, cause.sessionID)

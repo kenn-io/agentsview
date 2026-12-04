@@ -132,16 +132,9 @@ func withHandoffPass(ctx context.Context) context.Context {
 
 func (e *Engine) processHandoffSource(ctx context.Context, file parser.DiscoveredFile) processResult {
 	if e.handoffTouchedSource(ctx, file.Agent, file.Path) {
-		return processResult{skip: true, needsRetry: true, noCacheSkip: true, deferredCount: 1}
+		return processResult{skip: true}
 	}
 	return e.processFile(ctx, file)
-}
-
-func (e *Engine) handoffRetryPath(ctx context.Context, job syncJob) string {
-	if e.handoffTouchedSource(ctx, job.agent, job.path) {
-		return e.handoffPhysicalSource(job.agent, job.path)
-	}
-	return job.path
 }
 
 // handoffSharedSource limits withheld membership proof to a shared source.
