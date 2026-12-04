@@ -382,7 +382,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			DisabledAgents:          cfg.DisabledAgents,
 			IncludeCwdPrefixes:      cfg.SyncIncludeCwdPrefixes,
 			ScanProtectedPaths:      cfg.ScanProtectedPaths,
-			Machine:                 cfg.InstallationID,
+			Machine:                 cfg.LocalSessionMachine(),
 			BlockedResultCategories: cfg.ResultContentBlockedCategories,
 			ArchiveContent:          cfg.ArchiveContent,
 			FrictionEnabled:         cfg.Friction.Enabled,
@@ -537,7 +537,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		identityBackfillEngine := engine
 		if identityBackfillEngine == nil {
 			identityBackfillEngine = sync.NewEngine(ctx, database, sync.EngineConfig{
-				Machine:            cfg.InstallationID,
+				Machine:            cfg.LocalSessionMachine(),
 				ScanProtectedPaths: cfg.ScanProtectedPaths,
 				ArchiveContent:     cfg.ArchiveContent,
 			})

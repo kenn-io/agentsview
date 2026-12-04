@@ -1291,6 +1291,47 @@ func TestLoadFileSessionSourceDefaultsMachineToInstallationID(t *testing.T) {
 	assert.Equal(t, cfg.InstallationID, cfg.SessionSources[0].Machine)
 }
 
+// An archive restored from another computer keeps that computer's
+// installation ID. With reporting_machine_id set, this host's unlabeled roots,
+// whether discovered or listed, store their sessions under that machine instead.
+func TestLocalRootsUseReportingMachineID(t *testing.T) {
+	const host = "00112233445566778899aabbccddeeff"
+	const peer = "ffeeddccbbaa99887766554433221100"
+	tests := []struct {
+		name      string
+		reporting string
+		want      func(cfg Config) string
+	}{
+		{name: "reporting machine set", reporting: host, want: func(Config) string { return host }},
+		{name: "reporting machine unset", want: func(cfg Config) string { return cfg.InstallationID }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			discovered := absoluteTestPath(t, "/env/claude")
+			t.Setenv("CLAUDE_PROJECTS_DIR", discovered)
+			data := map[string]any{
+				"session_sources": []map[string]any{
+					{"agent": "copilot", "dir": "/sessions/local"},
+					{"agent": "copilot", "dir": "/sessions/peer", "machine": peer},
+				},
+			}
+			if tt.reporting != "" {
+				data["reporting_machine_id"] = tt.reporting
+			}
+			cfg := loadMinimalWithConfig(t, data)
+
+			want := tt.want(cfg)
+			require.NotEmpty(t, want)
+			assert.Equal(t, want, cfg.LocalSessionMachine())
+			assert.Equal(t, want, cfg.SourceMachines[parser.AgentClaude][discovered])
+			assert.Equal(t, want,
+				cfg.SourceMachines[parser.AgentCopilot][absoluteTestPath(t, "/sessions/local")])
+			assert.Equal(t, peer,
+				cfg.SourceMachines[parser.AgentCopilot][absoluteTestPath(t, "/sessions/peer")])
+		})
+	}
+}
+
 func TestLoadFileSessionSourceValidation(t *testing.T) {
 	tests := []struct {
 		name    string
