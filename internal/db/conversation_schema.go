@@ -163,28 +163,23 @@ func (db *DB) SetConversationBuildStartedForTest(started func()) {
 // stored archive the first time an export needs it, and reports whether this
 // call did so. Later writes maintain the projection in their own transactions.
 func (db *DB) EnsureConversationExportInitialized(ctx context.Context) (bool, error) {
-	active, err := db.ConversationExportActive(ctx)
-	if err != nil {
-		return false, err
-	}
-	if active {
-		pending, err := conversationVisiblePending(ctx, db.getReader())
-		if err != nil || !pending {
+	// ready reports a built index with no visible backfill pending.
+	ready := func() (bool, error) {
+		active, err := db.ConversationExportActive(ctx)
+		if err != nil || !active {
 			return false, err
 		}
+		pending, err := conversationVisiblePending(ctx, db.getReader())
+		return !pending, err
+	}
+	if ok, err := ready(); err != nil || ok {
+		return false, err
 	}
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	if db.writerClosed.Load() {
-		active, err := db.ConversationExportActive(ctx)
-		if err != nil {
+		if ok, err := ready(); err != nil || ok {
 			return false, err
-		}
-		if active {
-			pending, err := conversationVisiblePending(ctx, db.getReader())
-			if err != nil || !pending {
-				return false, err
-			}
 		}
 		return false, ErrWriterClosed
 	}

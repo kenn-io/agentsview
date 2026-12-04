@@ -543,28 +543,6 @@ ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
 	assert.Zero(t, pending)
 }
 
-func TestChangeStreamDoesNotWaitForWriterWhenInitialized(t *testing.T) {
-	te := setupChangeStream(t)
-	locked := make(chan struct{})
-	release := make(chan struct{})
-	done := make(chan error, 1)
-	go func() {
-		done <- te.db.Update(t.Context(), func(tx *sql.Tx) error {
-			close(locked)
-			<-release
-			return nil
-		})
-	}()
-	<-locked
-	defer func() {
-		close(release)
-		assert.NoError(t, <-done)
-	}()
-	stream := openChangeStream(t, te, "")
-	stream.ready(t)
-	assert.NotEmpty(t, stream.changes(t, 1)[0].Messages)
-}
-
 func TestChangeStreamPagesLargeReplays(t *testing.T) {
 	te := setup(t)
 	ctx := t.Context()

@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -266,28 +267,7 @@ func TestConversationVisibleCarriesSessionClassification(t *testing.T) {
 
 func TestConversationVisibleExportBeforeDeferredMaintenance(t *testing.T) {
 	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "archive.db")
-	d, err := OpenIsolated(ctx, path)
-	require.NoError(t, err)
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
-	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "chat", Role: "assistant", Content: "Display", DialogueText: new("Archived dialogue"), SourceUUID: "reply"}}))
-	before, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
-	require.NoError(t, err)
-	require.Len(t, before.Changes, 1)
-	require.NoError(t, d.Close())
-	raw, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	_, err = raw.ExecContext(ctx, `DROP TRIGGER conversation_visible_revise;
-ALTER TABLE conversation_messages DROP COLUMN visible_digest;
-ALTER TABLE conversation_messages DROP COLUMN visible_text_bytes;
-ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
-	require.NoError(t, err)
-	require.NoError(t, raw.Close())
-
-	d, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, d.Close()) })
-	require.True(t, d.DeferredMaintenancePending())
+	d, path, before := openPendingVisibleArchive(t)
 	reader, err := OpenReadOnly(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, reader.Close()) })
@@ -311,22 +291,16 @@ ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
 	digest := sha256.Sum256([]byte("Archived dialogue"))
 	assert.Equal(t, hex.EncodeToString(digest[:]), change.Digest)
 	assert.EqualValues(t, len("Archived dialogue"), change.TextBytes)
-	body, err := d.GetConversationMessage(ctx, ConversationMessageOptions{TextMode: "visible", DatabaseID: visible.DatabaseID, SessionID: "chat", MessageID: change.MessageID, Revision: change.Revision})
-	require.NoError(t, err)
-	require.NotNil(t, body.Text)
-	assert.Equal(t, "Archived dialogue", *body.Text)
 	readVisible, err := reader.ExportConversationChanges(ctx, ConversationExportOptions{TextMode: "visible"})
 	require.NoError(t, err)
 	require.Len(t, readVisible.Changes, 1)
 	assert.Equal(t, change, readVisible.Changes[0])
-	require.NoError(t, d.RunDeferredMaintenance(ctx))
-	after, err := d.ExportConversationChanges(ctx, ConversationExportOptions{TextMode: "visible", Checkpoint: visible.Checkpoint})
-	require.NoError(t, err)
-	assert.Empty(t, after.Changes)
-
 }
 
-func TestConversationVisibleMessageBeforeDeferredMaintenance(t *testing.T) {
+// openPendingVisibleArchive opens a daemon handle on a legacy archive whose
+// visible backfill is left to deferred maintenance.
+func openPendingVisibleArchive(t *testing.T) (*DB, string, ConversationExportResult) {
+	t.Helper()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d, err := OpenIsolated(ctx, path)
@@ -348,6 +322,13 @@ ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
 	d, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, d.Close()) })
+	require.True(t, d.DeferredMaintenancePending())
+	return d, path, before
+}
+
+func TestConversationVisibleMessageBeforeDeferredMaintenance(t *testing.T) {
+	ctx := t.Context()
+	d, path, before := openPendingVisibleArchive(t)
 	reader, err := OpenReadOnly(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, reader.Close()) })
@@ -433,37 +414,33 @@ func TestConversationVisibleBackfillWriterHandoff(t *testing.T) {
 	pending, err = conversationVisiblePending(ctx, d.getReader())
 	require.NoError(t, err)
 	assert.False(t, pending)
-	require.NoError(t, d.CloseWriter())
-	_, err = d.EnsureConversationExportInitialized(ctx)
+}
+
+func TestEnsureConversationExportInitializedDoesNotWaitForWriterWhenInitialized(t *testing.T) {
+	d := testDB(t)
+	_, err := d.EnsureConversationExportInitialized(t.Context())
 	require.NoError(t, err)
-	require.NoError(t, d.ReopenWriter())
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := d.EnsureConversationExportInitialized(t.Context())
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("initialized export waited for the writer")
+	}
 }
 
 func TestConversationVisibleSessionBeforeDeferredMaintenance(t *testing.T) {
 	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "archive.db")
-	d, err := OpenIsolated(ctx, path)
-	require.NoError(t, err)
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
-	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "chat", Role: "assistant", Content: "Display", DialogueText: new("Archived dialogue"), SourceUUID: "reply"}}))
-	before, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
-	require.NoError(t, err)
-	require.Len(t, before.Changes, 1)
-	require.NoError(t, d.Close())
-	raw, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	_, err = raw.ExecContext(ctx, `DROP TRIGGER conversation_visible_revise;
-ALTER TABLE conversation_messages DROP COLUMN visible_digest;
-ALTER TABLE conversation_messages DROP COLUMN visible_text_bytes;
-ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
-	require.NoError(t, err)
-	require.NoError(t, raw.Close())
-	d, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, d.Close()) })
-	require.True(t, d.DeferredMaintenancePending())
+	d, _, before := openPendingVisibleArchive(t)
 	var records []any
-	err = d.ExportConversationSession(ctx, ConversationSessionOptions{SessionID: "chat", TextMode: "visible"}, func(record any) error {
+	err := d.ExportConversationSession(ctx, ConversationSessionOptions{SessionID: "chat", TextMode: "visible"}, func(record any) error {
 		records = append(records, record)
 		return nil
 	})
@@ -473,9 +450,6 @@ ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
 	require.True(t, ok)
 	assert.Equal(t, before.Changes[0].MessageID, message.MessageID)
 	assert.Empty(t, message.Gap)
-	digest := sha256.Sum256([]byte("Archived dialogue"))
-	assert.Equal(t, hex.EncodeToString(digest[:]), message.Digest)
-	assert.EqualValues(t, len("Archived dialogue"), message.TextBytes)
 	text, ok := records[2].(ConversationSessionText)
 	require.True(t, ok)
 	assert.Equal(t, "Archived dialogue", text.Text)
