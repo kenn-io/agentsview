@@ -1485,9 +1485,9 @@ preparation is exempt from the server's normal write timeout. Press `Ctrl+C` to
 stop waiting; shared cache work can continue in the daemon.
 
 After upgrading, restart older daemons so they expose the usage progress
-endpoint. `usage statusline` still waits for initial sync, including when it
-reuses a daemon started by daily usage, and caps the combined wait and report
-request at 30 seconds.
+endpoint. `usage statusline` reads saved archive totals without waiting for
+startup ingestion, so sessions imported later can appear on a later refresh. It
+caps the report request at 30 seconds.
 
 Offline reports can read saved rows during a scoped parser upgrade and warn
 when those rows may be stale. If the archive needs a full rebuild or schema

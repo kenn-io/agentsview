@@ -346,6 +346,7 @@ func runUsageStatuslineResult(ctx context.Context, cfg UsageStatuslineConfig) er
 		Offline:              cfg.Offline,
 		NoSync:               cfg.NoSync,
 		AutoStart:            true,
+		SkipInitialSync:      true,
 		ReadOnlyDaemon:       archiveQuerySkipReadOnlyDaemon,
 		DirectReadOnlyAction: "refresh usage directly",
 	})
