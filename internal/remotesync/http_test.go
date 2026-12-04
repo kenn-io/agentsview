@@ -2475,6 +2475,7 @@ func TestHTTPDeltaProgressSeparatesTransferPendingAndImportScope(t *testing.T) {
 	assert.Contains(t, joined, "Synced 1 sessions from devbox")
 	assert.NotContains(t, joined, changed)
 	assert.NotContains(t, logs.String(), changed)
+	assert.Contains(t, logs.String(), "full parse claude remote source: source refresh")
 	for _, field := range []string{
 		"phase=targets", "phase=manifest",
 		"download_duration=", "extract_duration=", "wire_bytes=",

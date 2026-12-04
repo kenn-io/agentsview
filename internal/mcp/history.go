@@ -152,19 +152,19 @@ func (t *toolset) toolCalls(
 	if end < len(matching) {
 		out.NextCursor = &end
 	}
-	if !fitsResponse(out) {
+	if !fitsResponse(ctx, out) {
 		items := out.ToolCalls
 		n := fitPrefix(len(items), func(k int) bool {
 			out.ToolCalls = items[:k]
 			out.Omitted = len(items) - k
 			next := start + max(k, 1)
 			out.NextCursor = &next
-			return fitsResponse(out)
+			return fitsResponse(ctx, out)
 		})
 		if n == 0 {
 			out.Omitted = len(items) - 1
 			first := matching[start]
-			if !fitToolCall(&out, first.ToolCall, first.position, results[first.Ordinal], in, maxChars) {
+			if !fitToolCall(ctx, &out, first.ToolCall, first.position, results[first.Ordinal], in, maxChars) {
 				return nil, toolCallsOut{}, errors.New("tool call metadata exceeds response budget")
 			}
 		}
@@ -194,7 +194,7 @@ func resultBoundaries(m db.Message, position int, in toolCallsIn) []int {
 }
 
 // fitToolCall searches between result lengths where continuation fields change.
-func fitToolCall(out *toolCallsOut, tc service.ToolCall, position int, m db.Message, in toolCallsIn, maxInput int) bool {
+func fitToolCall(ctx context.Context, out *toolCallsOut, tc service.ToolCall, position int, m db.Message, in toolCallsIn, maxInput int) bool {
 	boundaries := resultBoundaries(m, position, in)
 	best := 0
 	build := func(resultChars, inputChars int) bool {
@@ -202,7 +202,7 @@ func fitToolCall(out *toolCallsOut, tc service.ToolCall, position int, m db.Mess
 		narrow.MaxResultChars = resultChars
 		call, _ := toolCallPage(tc, position, m, narrow, inputChars)
 		out.ToolCalls = []toolCallOut{call}
-		return fitsResponse(out)
+		return fitsResponse(ctx, out)
 	}
 	for i := 0; i+1 < len(boundaries); i++ {
 		lo, hi := boundaries[i], boundaries[i+1]-1
@@ -239,7 +239,7 @@ func (t *toolset) toolResultContinuation(ctx context.Context, in toolCallsIn) (*
 	if len(page.Messages) != 1 || page.Messages[0].Ordinal != cursor.Ordinal || cursor.Position >= len(page.Messages[0].ToolCalls) {
 		return nil, toolCallsOut{}, fmt.Errorf("%w: cited tool call no longer exists", service.ErrSourceChanged)
 	}
-	call, err := continueToolResult(cursor, page.Messages[0].ToolCalls[cursor.Position], clampLimit(in.MaxResultChars, 1000, 10000))
+	call, err := continueToolResult(ctx, cursor, page.Messages[0].ToolCalls[cursor.Position], clampLimit(in.MaxResultChars, 1000, 10000))
 	if err != nil {
 		return nil, toolCallsOut{}, err
 	}
@@ -319,7 +319,7 @@ func resultEventPage(base toolResultCursor, ev db.ToolResultEvent, maxChars int)
 
 // continueToolResult returns the next chunk of the one summary or event the
 // cursor names, once its masked text still matches the cursor's digest.
-func continueToolResult(cursor toolResultCursor, tc db.ToolCall, maxChars int) (toolCallOut, error) {
+func continueToolResult(ctx context.Context, cursor toolResultCursor, tc db.ToolCall, maxChars int) (toolCallOut, error) {
 	call := toolCallOut{Ordinal: cursor.Ordinal, ToolName: tc.ToolName, ResultLength: tc.ResultContentLength}
 	text, event := secrets.RedactJSON(tc.ResultContent), toolResultEventOut{}
 	if cursor.Event != nil {
@@ -356,7 +356,7 @@ func continueToolResult(cursor toolResultCursor, tc db.ToolCall, maxChars int) (
 		return out
 	}
 	window := string(runes[cursor.Offset:min(cursor.Offset+maxChars, len(runes))])
-	chunk := fitText(window, responseBudgetBytes, func(s string) any { return toolCallsOut{ToolCalls: []toolCallOut{page(s)}} })
+	chunk := fitText(window, responseBudget(ctx), func(s string) any { return toolCallsOut{ToolCalls: []toolCallOut{page(s)}} })
 	return page(chunk), nil
 }
 

@@ -62,6 +62,7 @@ func (tr offlineRemoteTransport) RoundTrip(
 
 type syncRouteFixtureConfig struct {
 	stale          bool
+	noSync         bool
 	archiveContent config.ArchiveContent
 	remoteHosts    []config.RemoteHost
 	disabledAgents []parser.AgentType
@@ -161,6 +162,7 @@ func newSyncRouteFixture(
 		DBPath:         dbPath,
 		WriteTimeout:   30 * time.Second,
 		ArchiveContent: cfg.archiveContent,
+		NoSync:         cfg.noSync,
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentClaude: {claudeDir},
 		},
@@ -3033,4 +3035,79 @@ func TestSyncStatusRemoteHosts(t *testing.T) {
 			require.Equal(t, tc.want, response.Code, response.Body.String())
 		})
 	}
+}
+
+func TestCollectionOffStatusAndHeaders(t *testing.T) {
+	for _, off := range []bool{false, true} {
+		t.Run(strconv.FormatBool(off), func(t *testing.T) {
+			f := newSyncRouteFixture(t, func(c *syncRouteFixtureConfig) { c.noSync = off })
+			requests := []struct {
+				method, path string
+				body         any
+			}{{http.MethodGet, "/api/v1/sessions", nil}}
+			if off {
+				requests = append(requests,
+					struct {
+						method, path string
+						body         any
+					}{http.MethodGet, "/api/v1/sessions/missing", nil},
+					struct {
+						method, path string
+						body         any
+					}{http.MethodGet, "/api/v1/session-stats", nil},
+					struct {
+						method, path string
+						body         any
+					}{http.MethodGet, "/api/v1/search/content?q=example", nil},
+					struct {
+						method, path string
+						body         any
+					}{http.MethodGet, "/api/v1/recent-edits", nil},
+					struct {
+						method, path string
+						body         any
+					}{http.MethodGet, "/api/v1/session-ids/resolve?partial=example", nil},
+					struct {
+						method, path string
+						body         any
+					}{http.MethodPost, "/api/v1/commits/sessions", map[string]any{"shas": []string{"abc1234"}}})
+			}
+			for _, req := range requests {
+				w := serveJSON(t, f.handler, req.method, req.path, req.body)
+				if off {
+					assert.Equal(t, "true", w.Header().Get(apiclient.NotCollectingHeader))
+				} else {
+					assert.Empty(t, w.Header().Get(apiclient.NotCollectingHeader))
+				}
+			}
+			checkStatus := func() {
+				w := serveJSON(t, f.handler, http.MethodGet, "/api/v1/sync/status", nil)
+				require.Equal(t, http.StatusOK, w.Code)
+				assert.Empty(t, w.Header().Get(apiclient.NotCollectingHeader))
+				var status map[string]any
+				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &status))
+				assert.Equal(t, off, status["collection_off"])
+			}
+			checkStatus()
+			if off {
+				for _, req := range []struct{ method, path string }{{http.MethodPost, "/api/v1/sync"}, {http.MethodGet, "/api/v1/settings"}, {http.MethodGet, "/api/v1/codex-cloud/status"}, {http.MethodPost, "/api/v1/sessions/sync"}} {
+					w := serveJSON(t, f.handler, req.method, req.path, nil)
+					assert.Empty(t, w.Header().Get(apiclient.NotCollectingHeader))
+				}
+				_, err := f.srv.syncEngineForRequest(t.Context())
+				require.NoError(t, err)
+				checkStatus()
+			}
+		})
+	}
+	t.Run("read only", func(t *testing.T) {
+		database := dbtest.OpenTestDB(t)
+		reader, err := db.OpenReadOnly(t.Context(), database.Path())
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = reader.Close() })
+		srv := New(config.Config{Host: "127.0.0.1", NoSync: true}, reader, nil)
+		w := serveJSON(t, srv.Handler(), http.MethodGet, "/api/v1/session-ids/resolve?partial=example", nil)
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Empty(t, w.Header().Get(apiclient.NotCollectingHeader))
+	})
 }

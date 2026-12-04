@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path"
 	"path/filepath"
@@ -202,12 +203,15 @@ func (e *Engine) processS3Session(
 	idPrefix := s3SessionIDPrefix(file.Machine)
 	sourceFingerprint := s3SourceFingerprint(file)
 	storedID, lookupErr := e.s3StoredSessionID(ctx, file, p)
-	sourceChanged := lookupErr != nil || storedID == "" || e.s3SourceMetadataChangedFromInfo(ctx,
-		file, storedID,
-		sourceInfo.Size(),
-		sourceInfo.ModTime().UnixNano(),
-		sourceFingerprint,
-	)
+	sourceChanged := true
+	var stored bool
+	var metadataReason string
+	if lookupErr == nil && storedID != "" {
+		sourceChanged, stored = e.s3SourceMetadataChangedFromInfo(ctx,
+			file, storedID, sourceInfo.Size(), sourceInfo.ModTime().UnixNano(), sourceFingerprint,
+		)
+	}
+
 	switch file.Agent {
 	case parser.AgentClaude:
 		sessionID := strings.TrimSuffix(sourceInfo.Name(), ".jsonl")
@@ -275,6 +279,9 @@ func (e *Engine) processS3Session(
 						}
 					}
 				}
+				if indexNameChanged {
+					metadataReason = "session index title changed"
+				}
 				if sess != nil &&
 					sess.Project != "" &&
 					!parser.NeedsProjectReparse(sess.Project) &&
@@ -312,6 +319,24 @@ func (e *Engine) processS3Session(
 	lease, err := e.retentionBudget().acquire(ctx, sourceBytes)
 	if err != nil {
 		return processResult{err: err}
+	}
+	if file.Agent == parser.AgentClaude || file.Agent == parser.AgentCodex {
+		restored := lookupErr == nil && storedID != "" && !stored && e.db.GetSessionFilePath(ctx, storedID) == file.Path
+		if restored {
+			log.Printf("full parse %s %s: source restored", file.Agent, file.Path)
+		} else if sourceChanged && stored {
+			log.Printf("full parse %s %s: source changed", file.Agent, file.Path)
+		} else if stored {
+			if metadataReason == "" {
+				sess, _ := e.db.GetSession(ctx, storedID)
+				if sess != nil && (sess.Project == "" || parser.NeedsProjectReparse(sess.Project)) {
+					metadataReason = "project needs reparse"
+				} else {
+					metadataReason = "session metadata changed"
+				}
+			}
+			log.Printf("full parse %s %s: %s", file.Agent, file.Path, metadataReason)
+		}
 	}
 	rc, err := fetchS3Object(file.Path)
 	if err != nil {

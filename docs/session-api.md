@@ -1424,7 +1424,13 @@ of another archive read starts no catch-up; the watcher keeps syncing at
 of changes. If an earlier read's catch-up is still running, the read shares
 its remaining wait and is marked stale if that wait runs out. Otherwise, it
 answers at once and is not marked stale. A required parser rebuild sets the
-stale header independently.
+stale header independently. API 44 adds `collection_off` to sync status and
+`X-Agentsview-Not-Collecting: true` when local session collection is off. The
+header marks GET requests to `/sessions`, `/sessions/*`, `/session-stats`,
+`/session-ids/resolve`, `/recent-edits`, `/search`, and `/search/*`, and POST
+requests to `/commits/sessions` (all under `/api/v1`). Newer sessions may be
+missing from those results. An older explicit `--server` target may omit the
+header even when collection is off.
 
 With HTTP `--own-only`, the CLI reads usage from the archive and, if you pass
 `--wait`, can start deferred ingestion. HTTP `--no-sync` reads the archive
