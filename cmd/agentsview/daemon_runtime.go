@@ -95,8 +95,13 @@ type DaemonRuntime struct {
 	RuntimeError     string
 }
 
+// temporary reports whether the daemon exits when idle.
 func (rt *DaemonRuntime) temporary() bool {
 	return !rt.Persistent && rt.IdleTimeout != nil && *rt.IdleTimeout > 0
+}
+
+func (rt *DaemonRuntime) replaceableByForeground() bool {
+	return !rt.Persistent && rt.IdleTimeout != nil
 }
 
 func (rt *DaemonRuntime) collectionOff() bool {

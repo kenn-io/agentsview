@@ -662,7 +662,7 @@ in the foreground. Unless you pass `--background`, the server stays attached to
 your terminal until you press `Ctrl+C`. This is the same writable server that
 `agentsview daemon` manages; the web UI and sync share one lifecycle.
 
-Foreground `serve` first replaces a same-version temporary background daemon.
+Foreground `serve` first replaces a same-version nonpersistent background daemon.
 `serve` reuses or replaces an existing local writable daemon according to the
 [replacement rules below](#background-mode), and leaves read-only replica
 servers alone. When `serve` reuses a running server, it prints the URL and

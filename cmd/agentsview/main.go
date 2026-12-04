@@ -208,8 +208,8 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	cont, releaseForegroundServeLaunch, err := prepareForegroundServeDaemon(ctx,
 		&cfg,
 		serveReplacementOptions{
-			Replace:           opts.ReplaceDaemon,
-			TakeOverTemporary: !runningAsBackgroundChild(),
+			Replace:            opts.ReplaceDaemon,
+			TakeOverBackground: !runningAsBackgroundChild(),
 		},
 	)
 	if err != nil {

@@ -77,7 +77,7 @@ machine, syncs them into a local SQLite database, and serves a web UI at
 
 The daemon is the server: the web UI, API, session sync, and file watchers share
 one process. Choose `serve` for a foreground process or `daemon start` for a
-background process. Foreground `serve` replaces a same-version temporary
+background process. Foreground `serve` replaces a same-version nonpersistent
 background daemon. If a persistent compatible daemon is running, `serve` reports
 its URL and exits with an error (status 1). `daemon stop` and `serve stop` both
 stop that writable server, including sync; `serve stop` also stops read-only
