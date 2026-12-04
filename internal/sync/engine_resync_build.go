@@ -369,6 +369,7 @@ func (e *Engine) resyncBuildLocked(
 		"Discovering sessions",
 		"",
 	)
+	ctx = context.WithValue(ctx, startupReconciliationKey{}, false)
 	stats = e.syncAllLocked(
 		ctx, reportResyncProgress, time.Time{}, nil, syncWriteBulk, true, false,
 	)

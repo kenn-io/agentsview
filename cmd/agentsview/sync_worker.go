@@ -254,7 +254,7 @@ func runSyncWorkerStartup(
 			// syncThenRunLocked): a safety-aborted resync still catches up
 			// incrementally against the existing archive instead of leaving
 			// safely applicable updates unsynchronized.
-			stats = engine.SyncAll(ctx, onProgress)
+			stats = engine.SyncAll(sync.WithStartupReconciliation(ctx), onProgress)
 		}
 		result = workerResultFromStats(ctx, stats)
 	case mode == "audit":
@@ -289,6 +289,9 @@ func runSyncWorkerStartup(
 			result.Error = auditErr.Error()
 		}
 	default:
+		if mode == "startup" {
+			ctx = sync.WithStartupReconciliation(ctx)
+		}
 		stats := engine.SyncAll(ctx, onProgress)
 		result = workerResultFromStats(ctx, stats)
 	}

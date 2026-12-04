@@ -2818,7 +2818,7 @@ func resyncSwapAbortReason(
 	// still be accounted for, and the only failures allowed are the preserved
 	// fallbacks, whose saved rows the orphan copy restores.
 	deferredOnly := stats.Synced == 0 && stats.Failed == stats.preservedRetryFailures &&
-		stats.filesOK > 0 && stats.TotalSessions == stats.filesOK+len(stats.vanishedSources) &&
+		stats.filesOK > 0 && stats.TotalSessions == stats.filesOK &&
 		len(stats.deferredPreservedIDs) > 0 &&
 		len(stats.deferredPreservedIDs)+stats.cwdFilteredFiles+stats.parserExcludedFiles == stats.filesOK
 	excludedOnly := stats.Synced == 0 &&
@@ -2838,9 +2838,6 @@ func resyncSwapAbortReason(
 		stats.Failed == 0 &&
 		stats.cwdFilteredSessions > 0 &&
 		stats.filesOK == stats.cwdFilteredFiles+stats.parserExcludedFiles
-	// Each discovered session vanished and was reconciled against the archive.
-	vanishedOnly := stats.Failed == 0 && stats.Deferred == 0 && stats.providerFailures == 0 &&
-		len(stats.vanishedSources) > 0 && stats.TotalSessions == len(stats.vanishedSources)
 	switch {
 	case stats.Aborted:
 		if stats.abortCause != "" {
@@ -2857,8 +2854,7 @@ func resyncSwapAbortReason(
 		!preservedOnly &&
 		!deferredOnly &&
 		!excludedOnly &&
-		!cwdFilteredOnly &&
-		!vanishedOnly:
+		!cwdFilteredOnly:
 		reason := fmt.Sprintf(
 			"the rebuild found %s but saved none (%d could not be read, %d wait for a retry)",
 			countNoun(stats.TotalSessions, "session", "sessions"), stats.Failed, stats.Deferred,
@@ -3949,7 +3945,7 @@ func (e *Engine) RunStartupSyncFallback(
 		}
 	}
 	stats, err = e.syncThenRunLocked(
-		ctx, false, onProgress, func(bool) error { return nil },
+		WithStartupReconciliation(ctx), false, onProgress, func(bool) error { return nil },
 	)
 	// Once the fallback has attempted the skipped startup sync, maintenance
 	// must be allowed to proceed even if that attempt was interrupted.
@@ -4286,9 +4282,14 @@ func (e *Engine) ReconcileWatchRoots(
 
 type startupReconciliationKey struct{}
 
+// WithStartupReconciliation marks sync work performed during daemon startup.
+func WithStartupReconciliation(ctx context.Context) context.Context {
+	return context.WithValue(ctx, startupReconciliationKey{}, true)
+}
+
 // ReconcileStartupWatchRoots closes the startup worker's event gap.
 func (e *Engine) ReconcileStartupWatchRoots(ctx context.Context, roots []string, full bool) error {
-	return e.reconcileWatchRoots(context.WithValue(ctx, startupReconciliationKey{}, true), roots, full, false)
+	return e.reconcileWatchRoots(WithStartupReconciliation(ctx), roots, full, false)
 }
 
 // ReconcileWatchRootsWithStats is ReconcileWatchRoots plus the pass outcome and
@@ -6814,7 +6815,7 @@ func (e *Engine) syncAllLocked(
 		(pendingUpgrade || (since.IsZero() && scope == nil && e.soleArchiveWriter.Load())) {
 		writeMode = syncWriteBatched
 	}
-	options := collectAndBatchOptions{skipVanishedSources: true}
+	options := collectAndBatchOptions{skipVanishedSources: ctx.Value(startupReconciliationKey{}) == true}
 	if wave != nil || pendingUpgrade {
 		sortDiscoveredFilesByMtime(ctx, all)
 	}
