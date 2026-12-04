@@ -437,9 +437,10 @@ func s3SourceRefFromDiscoveredFile(root string, file DiscoveredFile) SourceRef {
 // DiscoveredFile for each object Keep accepts. Keep and Project receive both the
 // raw relative path and its pre-split segments so a provider expresses its
 // selection and project rules without re-splitting. Sidecars, when set, builds
-// a matcher for the companion objects whose size/mtime/fingerprint fold into the session's
-// freshness identity; providers without sidecars leave it nil, and providers
-// that derive the project from session content leave Project nil.
+// a matcher for companion objects whose size, mtime, and fingerprint fold into
+// the session's freshness identity. Match order is unspecified; the fold is
+// order-insensitive. Providers without sidecars leave it nil; providers that
+// derive the project from session content leave Project nil.
 type S3SessionScanner struct {
 	Agent    AgentType
 	Keep     func(rel string, segs []string) bool
