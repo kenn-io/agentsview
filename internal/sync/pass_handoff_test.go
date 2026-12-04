@@ -138,6 +138,7 @@ func handoffSyncPaths(t *testing.T, engine *Engine, ctx context.Context, path st
 }
 
 func handoffRefreshesClaudeSubagentContinuations(t *testing.T) {
+	t.Helper()
 	root := t.TempDir()
 	write := func(parent, stamp, message string) string {
 		path := filepath.Join(root, "project", parent, "subagents", "agent-worker.jsonl")
@@ -172,6 +173,7 @@ func handoffRefreshesClaudeSubagentContinuations(t *testing.T) {
 }
 
 func handoffRefreshesSourceFreshness(t *testing.T) {
+	t.Helper()
 	fx := newEngineFixture(t)
 	t.Cleanup(fx.engine.Close)
 	first := fx.writeClaudeSession(t, "proj", "first.jsonl", "first")
