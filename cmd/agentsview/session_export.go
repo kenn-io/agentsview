@@ -23,11 +23,15 @@ import (
 )
 
 func exportCollectionWarning(ctx context.Context, cfg config.Config) string {
-	records, _ := runtimeStore(cfg.DataDir).List()
+	store := runtimeStore(cfg.DataDir)
+	records, _ := store.List()
 	writable := false
 	var warning string
 	for _, record := range records {
 		if (record.Service != "" && record.Service != daemonService) || !daemon.RuntimeProcessAlive(record) || runtimeRecordIdentityState(record) == processCreateTimeMismatch {
+			continue
+		}
+		if stale, _ := reclaimStaleOwnerLockedRecord(store, record, false); stale {
 			continue
 		}
 		rt := daemonRuntimeFromRecord(record)

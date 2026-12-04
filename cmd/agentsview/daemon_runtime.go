@@ -10,11 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,8 +50,10 @@ const (
 	runtimeAPIVersion      = "api_version"
 	runtimeDataVersion     = "data_version"
 	runtimeCreateTime      = "create_time"
+	runtimeOwnerLock       = "owner_lock"
 	runtimeCaddyPID        = "caddy_pid"
 	runtimeCaddyCreateTime = "caddy_create_time"
+	daemonOwnerLockFile    = "daemon.lock.owner"
 	defaultStartProbeTick  = 250 * time.Millisecond
 	defaultRuntimeProbe    = 500 * time.Millisecond
 )
@@ -213,6 +217,9 @@ func WriteDaemonRuntimeWithAuthAndNoSync(
 		rec.Metadata[runtimePersistent] = strconv.FormatBool(lifetime.Persistent)
 		rec.Metadata[runtimeIdleTimeout] = lifetime.IdleTimeout.String()
 	}
+	if !readOnly && ownsDaemonOwnerLock(dataDir) {
+		rec.Metadata[runtimeOwnerLock] = "true"
+	}
 	if explicitPort != nil {
 		rec.Metadata[runtimeExplicitPort] = strconv.Itoa(*explicitPort)
 	}
@@ -342,7 +349,7 @@ func FindDaemonRuntime(ctx context.Context, dataDir string, authToken ...string)
 		if !daemon.RuntimeProcessAlive(rec) {
 			continue
 		}
-		if runtimeRecordHasMismatchedIdentity(store, rec) {
+		if runtimeRecordIsStale(store, rec) {
 			continue
 		}
 		if !daemonRuntimeFromRecord(rec).ReadOnly {
@@ -544,7 +551,7 @@ func findIncompatibleDaemonRuntime(
 		if !daemon.RuntimeProcessAlive(rec) {
 			continue
 		}
-		if runtimeRecordHasMismatchedIdentity(store, rec) {
+		if runtimeRecordIsStale(store, rec) {
 			continue
 		}
 		if !daemonRuntimeFromRecord(rec).ReadOnly {
@@ -750,6 +757,9 @@ func liveDaemonRecords(ctx context.Context, dataDir string) []daemon.RuntimeReco
 		if !daemon.RuntimeProcessAlive(rec) {
 			continue
 		}
+		if stale, _ := reclaimStaleOwnerLockedRecord(store, rec, true); stale {
+			continue
+		}
 		alive = append(alive, rec)
 	}
 	return alive
@@ -804,6 +814,15 @@ func writableDaemonRecordsFromStore(
 		if daemonRuntimeFromRecord(rec).ReadOnly {
 			continue
 		}
+		if realStore, ok := store.(daemonRuntimeStore); ok {
+			stale, err := reclaimStaleOwnerLockedRecord(realStore, rec, true)
+			if err != nil {
+				return nil, err
+			}
+			if stale {
+				continue
+			}
+		}
 		writable = append(writable, rec)
 	}
 	return writable, nil
@@ -825,7 +844,7 @@ func hasLiveDaemonRuntime(ctx context.Context, dataDir string, authToken ...stri
 		if !daemon.RuntimeProcessAlive(rec) {
 			continue
 		}
-		if runtimeRecordHasMismatchedIdentity(store, rec) {
+		if runtimeRecordIsStale(store, rec) {
 			continue
 		}
 		return true
@@ -941,7 +960,7 @@ func hasLiveWritableDaemonRuntime(ctx context.Context, dataDir string, authToken
 		if !daemon.RuntimeProcessAlive(rec) {
 			continue
 		}
-		if runtimeRecordHasMismatchedIdentity(store, rec) {
+		if runtimeRecordIsStale(store, rec) {
 			continue
 		}
 		if !daemonRuntimeFromRecord(rec).ReadOnly {
@@ -966,6 +985,262 @@ func runtimeRecordHasMismatchedIdentity(
 		_ = os.Remove(path)
 	}
 	return true
+}
+
+func runtimeRecordIsStale(
+	store daemonRuntimeStore,
+	rec daemon.RuntimeRecord,
+) bool {
+	if runtimeRecordHasMismatchedIdentity(store, rec) {
+		return true
+	}
+	stale, _ := reclaimStaleOwnerLockedRecord(store, rec, true)
+	return stale
+}
+
+func runtimeRecordHasOwnerLock(rec daemon.RuntimeRecord) bool {
+	if rec.Metadata == nil {
+		return false
+	}
+	held, err := strconv.ParseBool(rec.Metadata[runtimeOwnerLock])
+	return err == nil && held
+}
+
+func sameStaleOwnerLockedRecord(a, b daemon.RuntimeRecord) bool {
+	return a.PID == b.PID &&
+		a.Service == b.Service &&
+		a.Address == b.Address &&
+		a.StartedAt.Equal(b.StartedAt) &&
+		a.ProcessIdentityV2 == b.ProcessIdentityV2 &&
+		a.ProcessIdentity == b.ProcessIdentity &&
+		a.Metadata[runtimeCreateTime] == b.Metadata[runtimeCreateTime] &&
+		!daemonRuntimeFromRecord(b).ReadOnly &&
+		runtimeRecordHasOwnerLock(b)
+}
+
+func daemonOwnerLockPath(dataDir string) string {
+	return filepath.Join(config.RuntimeDir(dataDir), daemonOwnerLockFile)
+}
+
+func (s daemonRuntimeStore) ownerLockPath() string {
+	return filepath.Join(s.Dir, daemonOwnerLockFile)
+}
+
+// ownerLockOpenFlag opens an existing daemon.lock.owner without creating it.
+// Exclusive flock requires O_RDWR on AIX, Solaris, and illumos; on Linux,
+// macOS, BSD, and Windows, gofrs/flock locks an O_RDONLY handle.
+func ownerLockOpenFlag() int {
+	switch runtime.GOOS {
+	case "aix", "solaris", "illumos":
+		return os.O_RDWR
+	default:
+		return os.O_RDONLY
+	}
+}
+
+type heldDaemonOwnerLock struct {
+	lock    *flock.Flock
+	existed bool
+}
+
+var (
+	// daemonOwnerLockMu serializes same-process acquisition, release, and
+	// staleness checks so observers never see a gap between holding the flock
+	// and updating daemonOwnerLocks.
+	daemonOwnerLockMu sync.Mutex
+	daemonOwnerLocks  = map[string]heldDaemonOwnerLock{}
+)
+
+// hasUnresolvedOwnerLockedWritableRecord reports whether store contains a
+// writable owner_lock record whose process identity cannot be judged locally.
+// Creating a fresh daemon.lock.owner while such a record exists would give a
+// new inode that does not contend with a live daemon still holding a deleted
+// lock file.
+func hasUnresolvedOwnerLockedWritableRecord(store daemonRuntimeStore) bool {
+	records, err := store.List()
+	if err != nil {
+		return true
+	}
+	for _, rec := range records {
+		if rec.Service != "" && rec.Service != daemonService {
+			continue
+		}
+		if !daemon.RuntimeProcessAlive(rec) {
+			continue
+		}
+		if daemonRuntimeFromRecord(rec).ReadOnly || !runtimeRecordHasOwnerLock(rec) {
+			continue
+		}
+		if runtimeRecordIdentityState(rec) == processCreateTimeUnknown {
+			return true
+		}
+	}
+	return false
+}
+
+// tryAcquireDaemonOwnerLock acquires an exclusive flock on daemon.lock.owner
+// for the full lifetime of a writable daemon. Unlike db.write.lock, this lock
+// is never yielded during sync-worker passes and stays held until after
+// RemoveDaemonRuntime finishes on shutdown, so another process in any PID
+// namespace that can acquire it knows the prior owner-locked daemon is gone.
+// When daemon.lock.owner is missing while an unjudged owner_lock writable
+// record exists, it refuses to create a replacement lock inode.
+func tryAcquireDaemonOwnerLock(ctx context.Context, dataDir string) (release func(), acquired bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	store := runtimeStore(dataDir)
+	if safefileio.ValidatePrivateDir(store.Dir) != nil {
+		if err := safefileio.EnsurePrivateDir(store.Dir); err != nil {
+			return nil, false, fmt.Errorf("prepare runtime dir for daemon owner lock: %w", err)
+		}
+	}
+	path := filepath.Clean(store.ownerLockPath())
+
+	daemonOwnerLockMu.Lock()
+	defer daemonOwnerLockMu.Unlock()
+	if _, ok := daemonOwnerLocks[path]; ok {
+		return nil, false, nil
+	}
+
+	// Prefer locking an existing daemon.lock.owner inode without O_CREATE so
+	// we can distinguish acquiring the prior owner's lock from creating a fresh
+	// file after the original lock file was deleted out from under a live daemon.
+	existed := true
+	lock := flock.New(path, flock.SetFlag(ownerLockOpenFlag()))
+	locked, err := lock.TryLock()
+	if err != nil {
+		_ = lock.Close()
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, false, fmt.Errorf("acquiring daemon owner lock %s: %w", path, err)
+		}
+		if hasUnresolvedOwnerLockedWritableRecord(store) {
+			return nil, false, nil
+		}
+		existed = false
+		lock = flock.New(path)
+		locked, err = lock.TryLock()
+		if err != nil {
+			_ = lock.Close()
+			return nil, false, fmt.Errorf("acquiring daemon owner lock %s: %w", path, err)
+		}
+	}
+	if !locked {
+		_ = lock.Close()
+		return nil, false, nil
+	}
+	daemonOwnerLocks[path] = heldDaemonOwnerLock{lock: lock, existed: existed}
+	var releaseOnce sync.Once
+	release = func() {
+		releaseOnce.Do(func() {
+			daemonOwnerLockMu.Lock()
+			defer daemonOwnerLockMu.Unlock()
+			delete(daemonOwnerLocks, path)
+			if unlockErr := lock.Close(); unlockErr != nil {
+				log.Printf("release daemon owner lock %s: %v", path, unlockErr)
+			}
+		})
+	}
+	return release, true, nil
+}
+
+func ownsDaemonOwnerLock(dataDir string) bool {
+	path := filepath.Clean(daemonOwnerLockPath(dataDir))
+	daemonOwnerLockMu.Lock()
+	defer daemonOwnerLockMu.Unlock()
+	_, ok := daemonOwnerLocks[path]
+	return ok
+}
+
+func daemonOwnerLockHeld(dataDir string, externalOnly bool) bool {
+	path := filepath.Clean(daemonOwnerLockPath(dataDir))
+	daemonOwnerLockMu.Lock()
+	defer daemonOwnerLockMu.Unlock()
+	if _, ownedHere := daemonOwnerLocks[path]; ownedHere {
+		return !externalOnly
+	}
+	lock := flock.New(path, flock.SetFlag(ownerLockOpenFlag()))
+	defer func() { _ = lock.Close() }()
+	locked, err := lock.TryLock()
+	if err != nil {
+		return false
+	}
+	if locked {
+		_ = lock.Unlock()
+		return false
+	}
+	return true
+}
+
+func isDaemonOwnerLockHeld(dataDir string) bool {
+	return daemonOwnerLockHeld(dataDir, false)
+}
+
+func isExternalDaemonOwnerLockHeld(dataDir string) bool {
+	return daemonOwnerLockHeld(dataDir, true)
+}
+
+// reclaimStaleOwnerLockedRecord proves a writable runtime record with an
+// unjudged process identity (such as a record from another Linux PID namespace
+// after a hard-killed container) is dead by acquiring daemon.lock.owner
+// exclusively without creating it, re-verifying the record file under that
+// lock, and optionally unlinking it. Missing, contended, or unreadable lock
+// files fail closed so a live cross-namespace daemon is never disturbed.
+func reclaimStaleOwnerLockedRecord(
+	store daemonRuntimeStore,
+	rec daemon.RuntimeRecord,
+	remove bool,
+) (bool, error) {
+	if daemonRuntimeFromRecord(rec).ReadOnly || !runtimeRecordHasOwnerLock(rec) {
+		return false, nil
+	}
+	if runtimeRecordIdentityState(rec) != processCreateTimeUnknown {
+		return false, nil
+	}
+	lockPath := filepath.Clean(store.ownerLockPath())
+
+	daemonOwnerLockMu.Lock()
+	defer daemonOwnerLockMu.Unlock()
+	if held, ownedHere := daemonOwnerLocks[lockPath]; ownedHere {
+		if !held.existed {
+			return false, nil
+		}
+	} else {
+		lock := flock.New(lockPath, flock.SetFlag(ownerLockOpenFlag()))
+		locked, err := lock.TryLock()
+		if err != nil || !locked {
+			_ = lock.Close()
+			return false, nil
+		}
+		defer func() { _ = lock.Close() }()
+	}
+
+	path := rec.SourcePath
+	if path == "" {
+		var err error
+		path, err = store.Path(rec.PID)
+		if err != nil {
+			return false, nil
+		}
+	}
+	current, err := store.Read(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return true, nil
+		}
+		return false, nil
+	}
+	if !sameStaleOwnerLockedRecord(rec, current) ||
+		runtimeRecordIdentityState(current) != processCreateTimeUnknown {
+		return false, nil
+	}
+	if !remove {
+		return true, nil
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, fmt.Errorf("remove stale daemon runtime record %s: %w", path, err)
+	}
+	return true, nil
 }
 
 type heldStartLock struct {
@@ -1195,14 +1470,16 @@ func IsDaemonStarting(ctx context.Context, dataDir string) bool {
 // IsDaemonActive reports whether a server process is managing dataDir.
 func IsDaemonActive(ctx context.Context, dataDir string, authToken ...string) bool {
 	return hasLiveDaemonRuntime(ctx, dataDir, authToken...) ||
-		IsDaemonStarting(ctx, dataDir)
+		IsDaemonStarting(ctx, dataDir) ||
+		isDaemonOwnerLockHeld(dataDir)
 }
 
 // IsLocalDaemonActive reports whether a writable local daemon is managing the
 // SQLite archive in dataDir.
 func IsLocalDaemonActive(ctx context.Context, dataDir string, authToken ...string) bool {
 	return hasLiveWritableDaemonRuntime(ctx, dataDir, authToken...) ||
-		IsDaemonStarting(ctx, dataDir)
+		IsDaemonStarting(ctx, dataDir) ||
+		isDaemonOwnerLockHeld(dataDir)
 }
 
 // WaitForDaemonStartupContext polls until the daemon start lock clears or a
