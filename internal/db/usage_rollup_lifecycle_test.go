@@ -13,8 +13,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/dlclark/regexp2/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -418,6 +420,49 @@ func TestUsageRollupBuildsBatchesInParallel(t *testing.T) {
 	require.NoError(t, err, "the second batch must build while the first one builds")
 	assert.Len(t, installs, usageFillInstallBatchSize+1)
 	assert.Equal(t, []int{usageFillInstallBatchSize, 1}, sizes, "batches install in order")
+}
+
+func TestUsageBackfillHoldJoinsRollup(t *testing.T) {
+	database := testDB(t)
+	seedUsageSnapshotSession(t, database, "session", "project-a", "2026-08-10T09:00:00Z", 0, 10, "model-a")
+	snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
+	require.NoError(t, err)
+	cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
+	require.NoError(t, err)
+	// Start regexp2's process-wide timeout clock outside the synctest bubble.
+	pattern := regexp2.MustCompile("model")
+	pattern.MatchTimeout = time.Minute
+	_, err = pattern.MatchString("model")
+	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		started, unblock := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		cache.rollup.observer.beforeAttempt = func(map[string]usageFillResult) {
+			once.Do(func() { close(started); <-unblock })
+		}
+		require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
+		<-started
+		held := make(chan func(), 1)
+		go func() { held <- database.HoldUsageCacheBackfill() }()
+		synctest.Wait()
+		var release func()
+		select {
+		case release = <-held:
+			assert.Fail(t, "hold returned while its rollup was still building")
+		default:
+		}
+		close(unblock)
+		if release == nil {
+			release = <-held
+		}
+		release()
+		require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
+		database.StopUsageCacheBackfill()
+		database.usageBackfillMu.Lock()
+		database.usageBackfillDone = nil
+		database.usageBackfillCancel = nil
+		database.usageBackfillMu.Unlock()
+	})
 }
 
 func TestUsageRollupInstallsInBoundedBatches(t *testing.T) {
