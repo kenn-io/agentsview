@@ -538,11 +538,11 @@ func TestRunWorkerResyncBuildHonorsRequiredOnly(t *testing.T) {
 }
 
 func TestSyncAttemptsHoldUsageBackfill(t *testing.T) {
-	for _, mode := range []string{"rebuild", "foreground worker", "foreground in-process"} {
+	for _, mode := range []string{"rebuild", "foreground worker", "foreground in-process", "foreground resync"} {
 		t.Run(mode, func(t *testing.T) {
 			cfg := testConfigWithClaudeFixture(t)
 			database, lock := openTestWriteDB(t, cfg)
-			if mode != "rebuild" {
+			if mode == "foreground worker" || mode == "foreground in-process" {
 				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 					_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
 					return err
@@ -554,7 +554,7 @@ func TestSyncAttemptsHoldUsageBackfill(t *testing.T) {
 			t.Cleanup(engine.Close)
 			started, release := make(chan struct{}), make(chan struct{}, 1)
 			defer close(release)
-			if mode != "foreground in-process" {
+			if mode == "rebuild" || mode == "foreground worker" {
 				restore := stubLaunchSyncWorker(t, func(ctx context.Context, _ config.Config, _ syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
 					close(started)
 					select {
@@ -577,17 +577,22 @@ func TestSyncAttemptsHoldUsageBackfill(t *testing.T) {
 				case "foreground worker":
 					_, _, err := runForegroundWorkerSyncPass(t.Context(), t.Context(), cfg, engine, database, lock, nil)
 					done <- err
-				case "foreground in-process":
-					runner := newForegroundSyncRunner(t.Context(), cfg, engine, database, nil)
+				case "foreground in-process", "foreground resync":
 					entered := false
-					_, err := runner(t.Context(), func(sync.Progress) {
+					progress := func(sync.Progress) {
 						if !entered {
 							entered = true
 							close(started)
 							<-release
 						}
-					})
-					done <- err
+					}
+					if mode == "foreground resync" {
+						_, err := newForegroundResyncRunner(t.Context(), cfg, engine, database)(t.Context(), progress)
+						done <- err
+					} else {
+						_, err := newForegroundSyncRunner(t.Context(), cfg, engine, database, nil)(t.Context(), progress)
+						done <- err
+					}
 				}
 			}()
 			select {
@@ -602,17 +607,15 @@ func TestSyncAttemptsHoldUsageBackfill(t *testing.T) {
 			default:
 			}
 			release <- struct{}{}
-			if mode == "foreground in-process" {
+			if mode == "foreground in-process" || mode == "foreground resync" {
 				require.NoError(t, <-done)
 			} else {
 				require.Error(t, <-done)
 			}
-			if mode == "rebuild" {
-				select {
-				case <-backfill:
-				case <-time.After(30 * time.Second):
-					require.FailNow(t, "backfill did not resume after failed retry")
-				}
+			select {
+			case <-backfill:
+			case <-time.After(30 * time.Second):
+				require.FailNow(t, "backfill did not resume after sync")
 			}
 			require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 		})
