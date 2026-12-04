@@ -491,6 +491,7 @@ func (db *DB) substringSearchPage(
 }
 
 // substringOrder sorts substring matches by session recency, then position.
+// Snippet breaks ties only for image text; other rows are unique by src and row_id.
 const substringOrder = "julianday(sort_ts) DESC, session_id ASC, ordinal ASC, src ASC, row_id ASC, snippet ASC"
 
 // substringUnion selects matches from every chosen source in the sessions
@@ -506,11 +507,9 @@ func substringUnion(
 	var branches []string
 	var args []any
 
-	// The snippet column carries the full source field; the snippet is built in
-	// Go (substringSnippet) so secret redaction sees whole secrets, not a window
-	// pre-truncated in SQL that could split a secret and leak a fragment. Only
-	// the Limit+1 returned rows ship a full body.
-	snippetExpr := func(col string) string { return col }
+	// Non-image branches emit empty snippets. substringBatchRows fetches full
+	// bodies for page rows so Go redaction sees whole secrets. Image text stays
+	// for per-call ordering.
 
 	sysPred := "1=1"
 	if f.ExcludeSystem {
@@ -523,13 +522,13 @@ func substringUnion(
 				s.transcript_revision AS transcript_revision,
 				'message' AS location,
 				m.role AS role, '' AS tool_name, m.ordinal,
-				COALESCE(m.timestamp,'') AS ts, %s AS snippet,
+				COALESCE(m.timestamp,'') AS ts, '' AS snippet,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				0 AS src, m.id AS row_id
 			FROM messages m
 			JOIN sessions s ON s.id = m.session_id
 			WHERE m.%s AND %s LIKE ? ESCAPE '\'%s AND %s`,
-			snippetExpr("COALESCE(m.dialogue_text, m.content)"), scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()),
+			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()),
 			"COALESCE(m.dialogue_text, m.content)", candidates.message.sql, sysPred))
 		args = append(args, scopeArgs...)
 		args = append(args, like)
@@ -541,12 +540,12 @@ func substringUnion(
 				s.transcript_revision AS transcript_revision,
 				'thinking' AS location,
 				m.role AS role, '' AS tool_name, m.ordinal,
-				COALESCE(m.timestamp,'') AS ts, %s AS snippet,
+				COALESCE(m.timestamp,'') AS ts, '' AS snippet,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				4 AS src, m.id AS row_id
 			FROM messages m JOIN sessions s ON s.id = m.session_id
 			WHERE m.%s AND (%t OR m.dialogue_text IS NOT NULL OR m.content NOT LIKE ? ESCAPE '\') AND m.thinking_text LIKE ? ESCAPE '\'%s AND %s`,
-			snippetExpr("m.thinking_text"), scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()),
+			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()),
 			!hasSource(f, "messages"), candidates.thinking.sql, sysPred))
 		args = append(args, scopeArgs...)
 		args = append(args, like, like)
@@ -558,14 +557,14 @@ func substringUnion(
 				s.transcript_revision AS transcript_revision,
 				'tool_input' AS location,
 				'assistant' AS role, tc.tool_name, mm.ordinal,
-				COALESCE(mm.timestamp,'') AS ts, %s AS snippet,
+				COALESCE(mm.timestamp,'') AS ts, '' AS snippet,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				1 AS src, tc.id AS row_id
 			FROM tool_calls tc
 			JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
 			WHERE tc.%s%s AND tc.input_json LIKE ? ESCAPE '\'`,
-			snippetExpr("tc.input_json"), scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolInput.sql))
+			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolInput.sql))
 		args = append(args, scopeArgs...)
 		args = append(args, candidates.toolInput.args...)
 		args = append(args, like)
@@ -585,7 +584,7 @@ func substringUnion(
 				s.transcript_revision AS transcript_revision,
 				'tool_result' AS location,
 				'assistant' AS role, tc.tool_name, mm.ordinal,
-				COALESCE(mm.timestamp,'') AS ts, %s AS snippet,
+				COALESCE(mm.timestamp,'') AS ts, '' AS snippet,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				2 AS src, tc.id AS row_id
 			FROM tool_calls tc
@@ -596,7 +595,7 @@ func substringUnion(
 			    WHERE tre.session_id = tc.session_id
 			      AND tre.tool_use_id = tc.tool_use_id
 			      AND tc.tool_use_id <> '')`,
-			snippetExpr("tc.result_content"), scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolResult.sql))
+			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolResult.sql))
 		args = append(args, scopeArgs...)
 		args = append(args, candidates.toolResult.args...)
 		args = append(args, like)
@@ -606,14 +605,14 @@ func substringUnion(
 				'tool_result' AS location,
 				'assistant' AS role, '' AS tool_name,
 				tre.tool_call_message_ordinal AS ordinal,
-				COALESCE(tre.timestamp,'') AS ts, %s AS snippet,
+				COALESCE(tre.timestamp,'') AS ts, '' AS snippet,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				3 AS src, tre.id AS row_id
 			FROM tool_result_events tre
 			JOIN sessions s ON s.id = tre.session_id
 			`+eventAnchorJoin+`
 			WHERE tre.%s%s AND tre.content LIKE ? ESCAPE '\'`,
-			snippetExpr("tre.content"), scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), candidates.toolEvent.sql))
+			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), candidates.toolEvent.sql))
 		args = append(args, scopeArgs...)
 		args = append(args, candidates.toolEvent.args...)
 		args = append(args, like)
@@ -629,13 +628,12 @@ func substringUnion(
 }
 
 // scanContentMatches runs query and assembles a ContentSearchPage, treating
-// the (Limit+1)-th row as the cursor sentinel. The body column is the full
-// source field; makeSnippet derives the (windowed, redacted) snippet from it
-// so redaction sees whole secrets rather than a pre-truncated window. A final
-// text column passes FTS per-term hits to makeSnippet; other queries select an
-// empty string for it. The last column is the matched word count. The
-// returned page then gets its derived unit ranges and lineage assigned by the
-// shared deriveLexicalUnits pass (post-truncation, O(page)).
+// the (Limit+1)-th row as the cursor sentinel. Its FTS caller supplies the
+// full message body directly so makeSnippet can redact whole secrets before
+// windowing. Substring search fetches full bodies for page rows in
+// substringBatchRows. A text column passes FTS per-term hits to makeSnippet. The last column is
+// the matched word count. After truncation, deriveLexicalUnits assigns unit
+// ranges and lineage to the page in O(page).
 func (db *DB) scanContentMatches(
 	ctx context.Context, query string, args []any, limit, cursor int,
 	makeSnippet func(body, termHits string) string,
@@ -647,8 +645,10 @@ func (db *DB) scanContentMatches(
 	return db.contentMatchPage(ctx, out, limit, cursor)
 }
 
-// scanContentRows reads the columns scanContentMatches describes. Columns
-// after them scan into extra, which holds the last row's values.
+// scanContentRows reads the standard match columns, including the body and
+// term hits supplied by the query. A count-only sentinel may have an empty
+// body. Columns after the standard ones scan into extra, which holds the last
+// row's values.
 func scanContentRows(
 	ctx context.Context, reader messageRowsQuerier, query string, args []any,
 	makeSnippet func(body, termHits string) string, extra ...any,

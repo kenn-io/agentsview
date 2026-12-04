@@ -170,3 +170,16 @@ func BenchmarkSearchContentToolRareText(b *testing.B) {
 		require.Len(b, page.Matches, 1)
 	}
 }
+
+func BenchmarkSearchContentSubstringLargeToolOutputs(b *testing.B) {
+	d := seedToolOutputSearchBenchmark(b)
+	_, err := d.getWriter().ExecContext(b.Context(), `UPDATE tool_calls SET result_content = 'needle ' || hex(zeroblob(65536)) WHERE id IN (SELECT id FROM tool_calls ORDER BY id DESC LIMIT 500)`)
+	require.NoError(b, err)
+	f := ContentSearchFilter{Pattern: "needle", Sources: []string{"tool_result"}, Limit: 20}
+	b.ReportAllocs()
+	for b.Loop() {
+		page, err := d.SearchContent(b.Context(), f)
+		require.NoError(b, err)
+		require.Len(b, page.Matches, 20)
+	}
+}
