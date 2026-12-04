@@ -305,7 +305,8 @@ func (e *Engine) claudeStoredIncrementalState(
 		 (SELECT timestamp FROM messages WHERE session_id = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT 1), '')`,
 		inc.ID, e.db.ArchiveContent().UsageOnly(), inc.ID, inc.NextOrdinal).Scan(&tailTimestamp)
 	if terr != nil && !errors.Is(terr, sql.ErrNoRows) {
-		return nil, time.Time{}, nil, nil, parser.ErrIncrementalNeedsFullParse
+		return nil, time.Time{}, nil, nil,
+			parser.IncrementalFullParse("cannot read stored tail timestamp")
 	}
 	tail, _ := db.ParseStoredTimestamp(tailTimestamp)
 	links, lerr := e.db.GetSessionPRLinkURLs(ctx, inc.ID)
