@@ -337,7 +337,7 @@ func (s *Server) syncEngineForLocal(ctx context.Context, local *db.DB) *syncpkg.
 		DisabledAgents:          cfg.DisabledAgents,
 		IncludeCwdPrefixes:      cfg.SyncIncludeCwdPrefixes,
 		ScanProtectedPaths:      cfg.ScanProtectedPaths,
-		Machine:                 cfg.InstallationID,
+		Machine:                 cfg.LocalSessionMachine(),
 		BlockedResultCategories: cfg.ResultContentBlockedCategories,
 		ArchiveContent:          cfg.ArchiveContent,
 		FrictionEnabled:         cfg.Friction.Enabled,

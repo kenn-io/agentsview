@@ -352,7 +352,7 @@ func (b localArchiveQueryBackend) SessionUsage(
 			DisabledAgents:          b.cfg.DisabledAgents,
 			IncludeCwdPrefixes:      b.cfg.SyncIncludeCwdPrefixes,
 			ScanProtectedPaths:      b.cfg.ScanProtectedPaths,
-			Machine:                 b.cfg.InstallationID,
+			Machine:                 b.cfg.LocalSessionMachine(),
 			BlockedResultCategories: b.cfg.ResultContentBlockedCategories,
 			ArchiveContent:          b.cfg.ArchiveContent,
 		})

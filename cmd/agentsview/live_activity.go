@@ -29,7 +29,7 @@ func collectLiveActivityTargets(
 		}
 		provider := factory.NewProvider(parser.ProviderConfig{
 			Roots:   roots,
-			Machine: cfg.InstallationID,
+			Machine: cfg.LocalSessionMachine(),
 		})
 		hints, supported, err := parser.ResolveActivityHintProvider(provider)
 		if err != nil {
@@ -123,7 +123,7 @@ func startLiveActivityPoller(
 		)
 		poller.SetRecentLookup(
 			agentsync.DBRecentSessionLookup(
-				database, cfg.InstallationID, cfg.SourceMachines,
+				database, cfg.LocalSessionMachine(), cfg.SourceMachines,
 			),
 		)
 		poller.SetGap(gap)
