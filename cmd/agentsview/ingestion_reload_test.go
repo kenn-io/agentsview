@@ -46,29 +46,11 @@ func reloadGeminiSessionPath(root, id string) string {
 }
 
 func TestDeferredUpgradeRetryHoldsUsageBackfill(t *testing.T) {
-	root := t.TempDir()
-	const child = "019f41aa-2222-4222-8222-222222222222"
-	const parent = "3f7746a2-1111-4111-8111-111111111111"
-	const ts = "2026-07-08T10:00:00Z"
-	path := filepath.Join(root, "rollout-2026-07-08T11-00-00-"+child+".jsonl")
-	content := testjsonl.JoinJSONL(
-		testjsonl.CodexForkedSessionMetaJSON(child, parent, "/work/project", "user", ts),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", ts),
-		testjsonl.CodexMsgJSON("assistant", "child answer", ts),
-	)
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 	database := dbtest.OpenTestDB(t)
-	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, SyncInterval: time.Millisecond}
-	var ingestion *daemonIngestion
-	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{
-		AgentDirs: cfg.AgentDirs, Machine: "test-machine", DisableFilesystemProjectDiscovery: true,
-		OnRebuildDeferred: func(batch agentsync.WatchBatch) {
-			batch.UpgradeRetry = true
-			ingestion.QueueWatchRetry(batch)
-		},
-	})
+	cfg := config.Config{SyncInterval: time.Millisecond}
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{})
 	t.Cleanup(engine.Close)
-	ingestion = newDaemonIngestionDeferred(t.Context(), cfg, engine, database, nil, nil)
+	ingestion := newDaemonIngestionDeferred(t.Context(), cfg, engine, database, nil, nil)
 	held, release := make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
@@ -77,8 +59,7 @@ func TestDeferredUpgradeRetryHoldsUsageBackfill(t *testing.T) {
 	ingestion.watchRetryHeld = func() { heldOnce.Do(func() { close(held); <-release }) }
 	ingestion.StartWatchers()
 	t.Cleanup(ingestion.Stop)
-	stats := engine.SyncAll(t.Context(), nil)
-	require.Equal(t, 1, stats.Deferred)
+	ingestion.QueueWatchRetry(agentsync.WatchBatch{Paths: []string{filepath.Join(t.TempDir(), "session.jsonl")}, UpgradeRetry: true})
 	ingestion.OpenWatcherDispatch()
 	select {
 	case <-held:

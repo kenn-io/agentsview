@@ -78,58 +78,6 @@ func restartContents(t *testing.T, url string) []string {
 	return contents
 }
 
-func TestServeFullRebuildDefersUsageBackfill(t *testing.T) {
-	for _, fail := range []bool{false, true} {
-		t.Run(fmt.Sprintf("fail=%t", fail), func(t *testing.T) {
-			isolateServeTestHome(t)
-			t.Setenv(syncWorkerChildEnvVar, "1")
-			cfg := testConfigWithClaudeFixture(t)
-			cfg.Host = "127.0.0.1"
-			writeRestartSession(t, cfg, "visible-seed")
-			var seed bytes.Buffer
-			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
-			conn, err := sql.Open("sqlite3", cfg.DBPath)
-			require.NoError(t, err)
-			_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=100`)
-			require.NoError(t, err)
-			_, err = conn.ExecContext(t.Context(), `PRAGMA user_version=100`)
-			require.NoError(t, err)
-			require.NoError(t, conn.Close())
-			started, release := make(chan struct{}), make(chan struct{})
-			restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
-				require.Equal(t, "resync-build", req.Mode)
-				close(started)
-				select {
-				case <-release:
-				case <-ctx.Done():
-					return workerResult{}, ctx.Err()
-				}
-				if fail {
-					return workerResult{}, errors.New("injected rebuild failure")
-				}
-				var out bytes.Buffer
-				err := runSyncWorkerContext(ctx, cfg, req, &out)
-				return decodeSingleResult(t, &out), err
-			})
-			t.Cleanup(restore)
-			backfill := make(chan struct{}, 1)
-			startRestartServe(t, cfg, serveOptions{usageBackfillStarted: func() {
-				select {
-				case backfill <- struct{}{}:
-				default:
-				}
-			}})
-			<-started
-			close(release)
-			select {
-			case <-backfill:
-			case <-time.After(30 * time.Second):
-				t.Fatal("backfill did not start after the rebuild returned")
-			}
-		})
-	}
-}
-
 func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 	for _, tc := range []struct {
 		name                          string

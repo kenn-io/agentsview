@@ -425,7 +425,11 @@ func TestForegroundScopedUpgradeRetryHoldsUsageBackfill(t *testing.T) {
 		_, _, err := runForegroundWorkerSyncPass(t.Context(), t.Context(), cfg, engine, database, lock, nil)
 		done <- err
 	}()
-	<-started
+	select {
+	case <-started:
+	case <-time.After(30 * time.Second):
+		t.Fatal("worker did not start")
+	}
 	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
 	startedEarly := false
 	select {
@@ -613,7 +617,11 @@ func TestRebuildRetryHoldsUsageBackfill(t *testing.T) {
 		_, err, _ := runWorkerResyncBuild(t.Context(), t.Context(), cfg, engine, database, nil, true, nil)
 		done <- err
 	}()
-	<-workerStarted
+	select {
+	case <-workerStarted:
+	case <-time.After(30 * time.Second):
+		t.Fatal("worker did not start")
+	}
 	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
 	select {
 	case <-backfill:
