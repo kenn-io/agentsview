@@ -1929,7 +1929,7 @@ type UsageTotals struct {
 
 // DailyUsageResult wraps the daily entries and totals.
 type DailyUsageResult struct {
-	CatchingUp    bool                              `json:"catchingUp,omitempty"`
+	CatchingUp    bool                              `json:"catchingUp,omitempty,omitzero"`
 	Pairwise      *UsagePairwiseSides               `json:"-"`
 	SchemaVersion int                               `json:"schema_version,omitempty"`
 	Pricing       *export.PricingBlock              `json:"pricing,omitempty"`

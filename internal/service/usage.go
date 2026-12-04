@@ -329,7 +329,7 @@ type UnsupportedUsage struct {
 // JSON shape served by GET /api/v1/usage/summary. The prior-period
 // comparison is a separate endpoint, so it is intentionally absent here.
 type UsageSummaryResult struct {
-	CatchingUp       bool                              `json:"catchingUp,omitempty"`
+	CatchingUp       bool                              `json:"catchingUp,omitempty,omitzero"`
 	SchemaVersion    int                               `json:"schema_version,omitempty"`
 	Pricing          *export.PricingBlock              `json:"pricing,omitempty"`
 	Projects         map[string]export.ProjectMapEntry `json:"projects"`
