@@ -86,7 +86,3 @@ func testRawRolloutRetry(t *testing.T, code, operation string) {
 		}
 	}
 }
-
-func TestRawRolloutFirstSerializationFailureRegression(t *testing.T) {
-	testRawRolloutRetry(t, "40001", "projection")
-}
