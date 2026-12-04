@@ -133,6 +133,13 @@ func (e *Engine) handoffSourceContext(ctx context.Context, file parser.Discovere
 	return ctx
 }
 
+func (e *Engine) processHandoffSource(ctx context.Context, file parser.DiscoveredFile) processResult {
+	if reconciliationBaselineTrackerFor(ctx) != nil && e.handoffTouchedSource(ctx, file.Agent, file.Path) {
+		return processResult{skip: true, needsRetry: true, noCacheSkip: true}
+	}
+	return e.processFile(e.handoffSourceContext(ctx, file), file)
+}
+
 // handoffSharedSource limits withheld membership proof to a shared source.
 func (e *Engine) handoffSharedSource(ctx context.Context, source reconciliationSourceScope) bool {
 	physical := e.handoffPhysicalSource(source.Provider, source.Path)

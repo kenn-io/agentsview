@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -219,4 +220,62 @@ func TestAiderReconciliationHandoffKeepsLiveMessages(t *testing.T) {
 	require.Len(t, messages, 6)
 	assert.Equal(t, "new prompt", messages[4].Content)
 	assert.Equal(t, "new answer", messages[5].Content)
+}
+
+func TestAiderReconciliationRetriesTouchedContainer(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, parser.AiderHistoryFileName())
+	first := "# aider chat started at 2026-06-09 14:01:00\n#### first\nanswer\n"
+	second := "# aider chat started at 2026-06-09 15:01:00\n#### second\nanswer\n"
+	require.NoError(t, os.WriteFile(path, []byte(first), 0o644))
+	database := dbtest.OpenTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	require.NoError(t, os.WriteFile(path, []byte(first+second), 0o644))
+	firstID, ok := parser.AiderRawIDAt(path, 0)
+	require.True(t, ok)
+	secondID, ok := parser.AiderRawIDAt(path, 1)
+	require.True(t, ok)
+	started, release := make(chan struct{}), make(chan struct{})
+	secondPage, finish := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(unblock)
+	close(finish)
+	defaultFactory := engine.reconciliationSpoolFactory
+	engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
+		spool, err := defaultFactory(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		return &parkedReconciliationSpool{reconciliationSpoolStore: spool, started: started, release: release, second: secondPage, finish: finish}, nil
+	}
+	done := make(chan error, 1)
+	go func() { done <- engine.ReconcileProviderRoots(t.Context(), parser.AgentAider, []string{root}) }()
+	requireReceiveWithin(t, started, 10*time.Second)
+	require.NoError(t, os.WriteFile(path, []byte(first+"#### appended\nnew answer\n"+second), 0o644))
+	live := make(chan error, 1)
+	go func() { live <- engine.SyncSingleSessionContext(t.Context(), "aider:"+firstID) }()
+	require.Eventually(t, func() bool { return engine.syncMu.liveWaiting() }, 10*time.Second, time.Millisecond)
+	unblock()
+	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
+	var retry *incompleteReconciliationError
+	require.ErrorAs(t, requireReceiveWithin(t, done, 10*time.Second), &retry)
+	assert.Contains(t, retry.ReconciliationRetryRoots(), root)
+	messages, err := database.GetAllMessages(t.Context(), "aider:"+firstID)
+	require.NoError(t, err)
+	require.Len(t, messages, 4)
+	assert.Equal(t, "appended", messages[2].Content)
+	deferred, err := database.GetSession(t.Context(), "aider:"+secondID)
+	require.NoError(t, err)
+	assert.Nil(t, deferred, "the stale pass must defer untouched members to the retry")
+	engine.reconciliationSpoolFactory = defaultFactory
+	require.NoError(t, engine.ReconcileProviderRoots(t.Context(), parser.AgentAider, []string{root}))
+	deferred, err = database.GetSession(t.Context(), "aider:"+secondID)
+	require.NoError(t, err)
+	assert.NotNil(t, deferred)
+	messages, err = database.GetAllMessages(t.Context(), "aider:"+firstID)
+	require.NoError(t, err)
+	require.Len(t, messages, 4)
+	assert.Equal(t, "appended", messages[2].Content)
 }

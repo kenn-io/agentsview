@@ -8298,7 +8298,7 @@ func (e *Engine) startWorkers(
 					})
 					continue
 				}
-				result := e.processFile(e.handoffSourceContext(ctx, file), file)
+				result := e.processHandoffSource(ctx, file)
 				emitResult(syncJob{
 					processResult:  result,
 					agent:          file.Agent,
