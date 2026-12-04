@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"path/filepath"
 
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -88,12 +89,13 @@ func (e *Engine) handoffLive(ctx context.Context) bool {
 			if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
 				tracker.addNonAuthoritativeScope(source.Provider, source.Path)
 			}
+			if shared {
+				state.touched[reconciliationSourceScope{Provider: source.Provider, Path: e.handoffTouchIdentity(source.Provider, source.Path)}] = struct{}{}
+			}
 			source.Path = e.handoffPhysicalSource(source.Provider, source.Path)
 			state.sources[source] = struct{}{}
 			if shared {
 				state.shared[source] = struct{}{}
-				source.Path = canonicalReconciliationSourceIdentity(source.Path)
-				state.touched[source] = struct{}{}
 			}
 		}
 	}
@@ -122,8 +124,29 @@ func (e *Engine) handoffTouchedSource(ctx context.Context, agent parser.AgentTyp
 	if state == nil || len(state.touched) == 0 {
 		return false
 	}
-	_, touched := state.touched[reconciliationSourceScope{Provider: agent, Path: canonicalReconciliationSourceIdentity(e.handoffPhysicalSource(agent, path))}]
+	_, touched := state.touched[reconciliationSourceScope{Provider: agent, Path: e.handoffTouchIdentity(agent, path)}]
+	if touched {
+		return true
+	}
+	if agent == parser.AgentVSCopilot {
+		if trace, _, ok := parser.SplitVisualStudioCopilotVirtualPath(path); ok && parser.IsVisualStudioCopilotTraceFile(trace) {
+			_, touched = state.touched[reconciliationSourceScope{Provider: agent, Path: canonicalReconciliationSourceIdentity(filepath.Dir(trace))}]
+		}
+	}
 	return touched
+}
+
+// Legacy Visual Studio traces share a conversation cache across sibling files.
+func (e *Engine) handoffTouchIdentity(agent parser.AgentType, path string) string {
+	if agent == parser.AgentVSCopilot {
+		if trace, id, ok := parser.SplitVisualStudioCopilotVirtualPath(path); ok && parser.IsVisualStudioCopilotTraceFile(trace) {
+			return canonicalReconciliationSourceIdentity(parser.VirtualSourcePath(filepath.Dir(trace), id))
+		}
+		if parser.IsVisualStudioCopilotTraceFile(path) {
+			return canonicalReconciliationSourceIdentity(filepath.Dir(path))
+		}
+	}
+	return canonicalReconciliationSourceIdentity(e.handoffPhysicalSource(agent, path))
 }
 
 func withHandoffPass(ctx context.Context) context.Context {
