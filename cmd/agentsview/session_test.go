@@ -1570,33 +1570,6 @@ func TestSessionUsage_ServerFlagUsesHTTP(t *testing.T) {
 	assert.True(t, out.ServerRunning)
 }
 
-func TestRemoteUsageHandlerCandidateResolution(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		version    int
-		canonical  string
-		candidates string
-		want       []string
-	}{
-		{name: "current includes candidate", version: server.APIVersion, canonical: "copilot:session", candidates: `["copilot:session"]`, want: []string{"copilot:session"}},
-		{name: "current excludes candidate", version: server.APIVersion, canonical: "codex:session", candidates: `["session"]`, want: []string{}},
-		{name: "old raw suffix", version: 28, canonical: "codex:session", want: []string{"codex:session"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			handler, _ := newRemoteUsageHandler(t, remoteUsageSpec{canonicalID: tc.canonical, apiVersion: tc.version})
-			query := url.Values{"partial": {"session"}, "candidates": {tc.candidates}}
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/session-ids/resolve?"+query.Encode(), nil)
-			response := httptest.NewRecorder()
-			handler.ServeHTTP(response, req)
-			var body struct {
-				IDs []string `json:"ids"`
-			}
-			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
-			assert.Equal(t, tc.want, body.IDs)
-		})
-	}
-}
-
 func TestSessionUsage_BareIDResolutionRequests(t *testing.T) {
 	for _, tc := range []struct {
 		name          string

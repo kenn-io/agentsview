@@ -326,7 +326,7 @@ func (b *httpBackend) ResolveLegacySessionID(ctx context.Context, raw string) (s
 			query.Set("partial", raw)
 			query.Set("candidates", string(candidates))
 			resolverURL.RawQuery = query.Encode()
-			// Signing also includes the target URI in the request headers.
+			// Reserve space for the request headers alongside the URI.
 			if len(resolverURL.RequestURI()) > requestsign.MaxHeaderBytes/2 {
 				return "", service.ErrRawLookupUnsupported
 			}
