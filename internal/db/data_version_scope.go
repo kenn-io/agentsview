@@ -108,6 +108,9 @@ var dataVersionScopes = map[int][]parser.AgentType{
 // single-file sources; sources with other parser inputs stay eligible to reparse.
 var dataVersionSessionScopes = map[int]string{}
 
+// dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
+var dataVersionUsageOnlyScopes = map[int]bool{codexUsageClassificationDataVersion: true}
+
 // transcriptContains matches raw transcript bytes. Use plain ASCII without JSON
 // escape characters, and test any encoded forms a provider may write.
 func transcriptContains(text string) string {
@@ -166,9 +169,6 @@ func transcriptMayContain(agent, path, text string) bool {
 		copy(buf, data[len(data)-kept:])
 	}
 }
-
-// dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
-var dataVersionUsageOnlyScopes = map[int]bool{codexUsageClassificationDataVersion: true}
 
 func codexSupplementaryInputsAbsent(path string) bool {
 	for _, inputPath := range parser.CodexSupplementaryInputPaths(path) {
