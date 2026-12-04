@@ -205,6 +205,40 @@ func (db *DB) runDeferredWriterStep(ctx context.Context, fn func(w *writerHandle
 	return err
 }
 
+// RunDeferredStartupRepairs runs repairs needed independently of the full pass.
+func (db *DB) RunDeferredStartupRepairs(ctx context.Context) error {
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+		return db.backfillIsAutomatedLocked(ctx, w)
+	}); err != nil {
+		return err
+	}
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+		return requeueInvalidArtifactPublicationsLocked(ctx, w)
+	}); err != nil {
+		return err
+	}
+	if err := db.runDeferredRepositoryProjectRepair(ctx); err != nil {
+		return err
+	}
+	return db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+		return ensureAnalyticsIndexLocked(ctx, w)
+	})
+}
+
+func (db *DB) runDeferredRepositoryProjectRepair(ctx context.Context) error {
+	if !db.deferredRepositoryProjects.Load() {
+		return nil
+	}
+	_, err := RetryAcrossHandoff(ctx, db, func() (struct{}, error) {
+		return struct{}{}, db.migrateRepositoryProjects(ctx, nil)
+	})
+	if err != nil {
+		return err
+	}
+	db.deferredRepositoryProjects.Store(false)
+	return nil
+}
+
 // RunDeferredMaintenance drains secondary index builds, index widenings,
 // statistics optimization, and O(N) backfills that OpenDaemonWithProgress
 // deferred so daemon HTTP startup never blocks on archive-scale work.
@@ -320,20 +354,19 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	}
 
 	// 5. Deferred repository project repair (when worktree rules are bound).
-	if db.deferredRepositoryProjects.Load() {
-		_, err := RetryAcrossHandoff(ctx, db, func() (struct{}, error) {
-			return struct{}{}, db.migrateRepositoryProjects(ctx, nil)
-		})
-		if err != nil {
-			return err
-		}
-		db.deferredRepositoryProjects.Store(false)
+	if err := db.runDeferredRepositoryProjectRepair(ctx); err != nil {
+		return err
 	}
 
 	// 6. Analytics metadata index and query planner statistics after all
 	// deferred indexes exist so competing indexes are analyzed together.
 	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		return ensureAnalyticsIndexLocked(ctx, w)
+	}); err != nil {
+		return err
+	}
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+		return db.markDeferredMaintenanceDoneLocked(ctx, w)
 	}); err != nil {
 		return err
 	}

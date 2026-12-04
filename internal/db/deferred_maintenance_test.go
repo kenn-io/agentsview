@@ -11,7 +11,207 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/export"
 )
+
+func TestWarmDaemonOpenSkipsSettledMaintenance(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+	require.NoError(t, d.Close())
+	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	assert.False(t, daemon.DeferredMaintenancePending())
+	require.NoError(t, daemon.Close())
+}
+
+func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
+	for _, signal := range []string{
+		conversationVisibleBackfillPendingKey,
+		conversationUsageKeyBackfillPendingKey,
+		"missing cursor index",
+	} {
+		t.Run(signal, func(t *testing.T) {
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			d, err := Open(ctx, path)
+			require.NoError(t, err)
+			require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+			switch signal {
+			case conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey:
+				_, err = d.getWriter().ExecContext(ctx, `INSERT INTO archive_metadata(key, value) VALUES (?, '1')`, signal)
+				require.NoError(t, err)
+			case "missing cursor index":
+				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_cursor_usage_events_account_time`)
+				require.NoError(t, err)
+			}
+			require.NoError(t, d.Close())
+			daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+			require.NoError(t, err)
+			assert.True(t, daemon.DeferredMaintenancePending())
+			require.NoError(t, daemon.Close())
+		})
+	}
+}
+
+func TestSettledDaemonRequeuesInvalidArtifactPublications(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+	require.NoError(t, d.SetSyncState(ctx, "artifact_origin_id", "origin-a"))
+	_, err = d.getWriter().ExecContext(ctx, `
+		INSERT INTO artifact_publications VALUES
+			('origin-a', 'invalid~id', 'hash', 'fingerprint'),
+			('origin-a', 'valid-id', 'hash', 'fingerprint'),
+			('origin-b', 'remote~id', 'hash', 'fingerprint');
+		INSERT INTO artifact_export_queue(session_id, generation, pending, rejected_generation, last_error)
+		VALUES ('invalid~id', 4, 0, 4, 'rejected'), ('valid-id', 4, 0, NULL, ''), ('remote~id', 4, 0, NULL, '')`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+
+	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	var generation int
+	var pending bool
+	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT generation, pending FROM artifact_export_queue WHERE session_id = 'invalid~id'`).Scan(&generation, &pending))
+	assert.Equal(t, 4, generation)
+	assert.False(t, pending)
+	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
+	for _, tc := range []struct {
+		id         string
+		generation int
+		pending    bool
+	}{
+		{"invalid~id", 5, true},
+		{"valid-id", 4, false},
+		{"remote~id", 4, false},
+	} {
+		var generation int
+		var pending bool
+		require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT generation, pending FROM artifact_export_queue WHERE session_id = ?`, tc.id).Scan(&generation, &pending))
+		assert.Equal(t, tc.generation, generation, tc.id)
+		assert.Equal(t, tc.pending, pending, tc.id)
+	}
+	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
+	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT generation FROM artifact_export_queue WHERE session_id = 'invalid~id'`).Scan(&generation))
+	assert.Equal(t, 5, generation)
+	require.NoError(t, daemon.Close())
+}
+
+func TestRepositoryProjectRepairDoesNotQueueFullMaintenance(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	main, mainObs := repositorySession("main", "sample", "https://example.com/team/sample.git")
+	mainObs.RepositoryPath = main.Cwd
+	mainObs.WorktreeRelationship = export.WorktreeMain
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, main, mainObs, main.Project))
+	old, oldObs := repositorySession("old", "pr123", "https://example.com/team/sample.git")
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, old, oldObs, old.Project))
+	require.NoError(t, d.UpsertSession(ctx, old))
+	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key = 'repository_projects_repaired'`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+
+	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	assert.False(t, daemon.DeferredMaintenancePending())
+	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
+	got, err := daemon.GetSessionFull(ctx, "old")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, "sample", got.Project)
+	var done bool
+	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM stats WHERE key = 'repository_projects_repaired' AND value = 1)`).Scan(&done))
+	assert.True(t, done)
+	require.NoError(t, daemon.Close())
+}
+
+func TestSettledDaemonOptimizesAfterArchiveGrows(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+	require.NoError(t, d.Close())
+
+	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
+	var stats int
+	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT count(*) FROM sqlite_stat1 WHERE tbl = 'sessions'`).Scan(&stats))
+	assert.Positive(t, stats)
+	require.NoError(t, daemon.Close())
+}
+
+func TestInterruptedDeferredMaintenanceRetry(t *testing.T) {
+	for _, scenario := range []string{"marker failure", "eager marker", "tool backfill failure"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			d, err := Open(ctx, path)
+			require.NoError(t, err)
+			require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+			if scenario == "tool backfill failure" {
+				_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key IN ('deferred_maintenance_v1', 'tool_call_field_backfill_v1');
+					CREATE TRIGGER reject_tool_backfill BEFORE INSERT ON stats
+					WHEN NEW.key = 'tool_call_field_backfill_v1' BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
+			} else {
+				_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key = 'deferred_maintenance_v1'`)
+			}
+			require.NoError(t, err)
+			if scenario == "marker failure" {
+				_, err = d.getWriter().ExecContext(ctx, `CREATE TRIGGER reject_maintenance_marker BEFORE INSERT ON stats
+					WHEN NEW.key = 'deferred_maintenance_v1' BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
+				require.NoError(t, err)
+			}
+			require.NoError(t, d.Close())
+
+			daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+			require.NoError(t, err)
+			require.True(t, daemon.DeferredMaintenancePending())
+			if scenario == "eager marker" {
+				eager, err := Open(ctx, path)
+				require.NoError(t, err)
+				require.NoError(t, eager.Close())
+				_, err = daemon.getWriter().ExecContext(ctx, `CREATE TRIGGER reject_maintenance_marker BEFORE INSERT ON stats
+					WHEN NEW.key = 'deferred_maintenance_v1' BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
+				require.NoError(t, err)
+			}
+			require.ErrorContains(t, daemon.RunDeferredMaintenance(ctx), "interrupted")
+			if scenario == "tool backfill failure" {
+				var audit, marker int
+				require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT automation_audit FROM sessions WHERE id = 'a'`).Scan(&audit))
+				require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT count(*) FROM stats WHERE key = ?`, deferredMaintenanceStatsKey).Scan(&marker))
+				assert.Zero(t, audit)
+				assert.Zero(t, marker)
+			}
+			_, err = daemon.getWriter().ExecContext(ctx, `DROP TRIGGER IF EXISTS reject_maintenance_marker;
+				DROP TRIGGER IF EXISTS reject_tool_backfill`)
+			require.NoError(t, err)
+			require.NoError(t, daemon.Close())
+
+			daemon, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+			require.NoError(t, err)
+			if scenario == "eager marker" {
+				assert.False(t, daemon.DeferredMaintenancePending())
+			} else {
+				require.True(t, daemon.DeferredMaintenancePending())
+				require.NoError(t, daemon.RunDeferredMaintenance(ctx))
+				require.NoError(t, daemon.Close())
+				daemon, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+				require.NoError(t, err)
+				assert.False(t, daemon.DeferredMaintenancePending())
+			}
+			require.NoError(t, daemon.Close())
+		})
+	}
+}
 
 func TestDaemonOpenDefersPushLinksScan(t *testing.T) {
 	ctx := t.Context()

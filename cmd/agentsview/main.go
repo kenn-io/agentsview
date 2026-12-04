@@ -840,6 +840,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	go func() {
 		defer close(maintenanceDone)
 		if !database.DeferredMaintenancePending() {
+			runDeferredArchiveTask(ctx, idleTracker, "archive maintenance", database.RunDeferredStartupRepairs)
 			return
 		}
 		fmt.Println("Finishing background archive maintenance...")
