@@ -619,6 +619,17 @@ func fallbackPricingRates(
 	return rates
 }
 
+func bufferedUsageSummaryQuery(q apiclient.GetAPIV1UsageSummaryStreamQuery) apiclient.GetAPIV1UsageSummaryQuery {
+	return apiclient.GetAPIV1UsageSummaryQuery{
+		NoDefaultRange: q.NoDefaultRange, Breakdowns: q.Breakdowns, SessionCounts: q.SessionCounts, GroupModels: q.GroupModels,
+		IncludeOneShot: q.IncludeOneShot, IncludeAutomated: q.IncludeAutomated,
+		Timezone: q.Timezone, Agent: q.Agent, Project: q.Project, ProjectKey: q.ProjectKey, Machine: q.Machine, GitBranch: q.GitBranch,
+		ExcludeProject: q.ExcludeProject, ExcludeProjectKey: q.ExcludeProjectKey, ExcludeAgent: q.ExcludeAgent, ExcludeModel: q.ExcludeModel,
+		Model: q.Model, Termination: q.Termination, From: q.From, To: q.To,
+		ActiveSince: q.ActiveSince, MinUserMessages: q.MinUserMessages,
+	}
+}
+
 func fetchHTTPDailyUsage(
 	ctx context.Context,
 	tr transport,
@@ -696,14 +707,7 @@ func fetchHTTPDailyUsage(
 		}
 		resp, payload, stream = response.HTTPResponse, response.Body, response.Stream200
 	} else {
-		bufferedQuery := apiclient.GetAPIV1UsageSummaryQuery{
-			NoDefaultRange: q.NoDefaultRange, Breakdowns: q.Breakdowns, SessionCounts: q.SessionCounts,
-			IncludeOneShot: q.IncludeOneShot, IncludeAutomated: q.IncludeAutomated,
-			Timezone: q.Timezone, Agent: q.Agent, Project: q.Project, Machine: q.Machine,
-			ExcludeProject: q.ExcludeProject, ExcludeAgent: q.ExcludeAgent, ExcludeModel: q.ExcludeModel,
-			Model: q.Model, Termination: q.Termination, From: q.From, To: q.To,
-			ActiveSince: q.ActiveSince, MinUserMessages: q.MinUserMessages,
-		}
+		bufferedQuery := bufferedUsageSummaryQuery(q)
 		response, requestErr := api.GetAPIV1UsageSummaryWithResponse(ctx, &apiclient.GetAPIV1UsageSummaryRequestOptions{Query: &bufferedQuery})
 		if response == nil {
 			return dailyUsageReport{}, requestErr

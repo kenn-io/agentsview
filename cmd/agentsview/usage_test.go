@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thlib/go-timezone-local/tzlocal"
+	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/cursorusage"
 	"go.kenn.io/agentsview/internal/db"
@@ -549,6 +551,25 @@ func TestDefaultUsageDateRange(t *testing.T) {
 			gotF, gotT := defaultUsageDateRange(tc.from, tc.to, now)
 			assert.Equal(t, tc.wantF, gotF)
 			assert.Equal(t, tc.wantT, gotT)
+		})
+	}
+}
+
+func TestBufferedUsageSummaryQueryPreservesStreamFields(t *testing.T) {
+	var stream apiclient.GetAPIV1UsageSummaryStreamQuery
+	fields := reflect.ValueOf(&stream).Elem()
+	for i := 0; i < fields.NumField(); i++ {
+		field := fields.Field(i)
+		require.Equal(t, reflect.Pointer, field.Kind())
+		field.Set(reflect.New(field.Type().Elem()))
+	}
+	buffered := reflect.ValueOf(bufferedUsageSummaryQuery(stream))
+	for i := 0; i < fields.NumField(); i++ {
+		name := fields.Type().Field(i).Name
+		t.Run(name, func(t *testing.T) {
+			got := buffered.FieldByName(name)
+			require.True(t, got.IsValid(), "buffered query must support this stream field")
+			assert.Equal(t, fields.Field(i).Interface(), got.Interface())
 		})
 	}
 }
