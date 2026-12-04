@@ -3259,7 +3259,7 @@ func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
 			} else {
 				raw, err := sql.Open("sqlite3", path)
 				require.NoError(t, err)
-				_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", db.CurrentDataVersion()-1))
+				_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", db.CurrentDataVersion()-2))
 				require.NoError(t, err)
 				require.NoError(t, raw.Close())
 			}
