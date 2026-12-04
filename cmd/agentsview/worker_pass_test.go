@@ -343,11 +343,11 @@ func TestRunWorkerWritePassRetriesReacquireUntilLockFree(t *testing.T) {
 	assert.NoError(t, writeOneSession(t.Context(), database), "writer reopened after recovery")
 }
 
-// TestRunWorkerSyncPassRecordsSyncBookkeeping pins SyncThenRun parity for the
+// TestRunWorkerSyncPassRecordsBookkeepingAndStartup pins SyncThenRun parity for the
 // worker-backed foreground sync: the full SyncStats payload reaches the
 // caller, last-sync state feeds /sync/status, startup is reconciled, and the
 // "sync" event is emitted for subscribers.
-func TestRunWorkerSyncPassRecordsSyncBookkeeping(t *testing.T) {
+func TestRunWorkerSyncPassRecordsBookkeepingAndStartup(t *testing.T) {
 	cfg := testConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	em := &scopedEmitter{scopes: make(chan string, 4)}
@@ -360,11 +360,11 @@ func TestRunWorkerSyncPassRecordsSyncBookkeeping(t *testing.T) {
 		OrphanedCopied: 2,
 		Warnings:       []string{"one warning"},
 	}
+	var requestReceived syncWorkerRequest
 	restore := stubLaunchSyncWorker(t, func(
 		_ context.Context, _ config.Config, request syncWorkerRequest, _ func(workerLine),
 	) (workerResult, error) {
-		mode := request.Mode
-		assert.Equal(t, "sync", mode)
+		requestReceived = request
 		return workerResult{
 			Status: "ok", Synced: 3, DiscoveryComplete: true,
 			Stats: &workerStats,
@@ -377,6 +377,8 @@ func TestRunWorkerSyncPassRecordsSyncBookkeeping(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.True(t, ran)
+	assert.Equal(t, "sync", requestReceived.Mode)
+	assert.True(t, requestReceived.Startup)
 	assert.Equal(t, 5, stats.TotalSessions,
 		"the full SyncStats payload must survive the worker protocol")
 	assert.Equal(t, 2, stats.OrphanedCopied)
@@ -498,7 +500,7 @@ func TestRunForegroundWorkerSyncPassPublishesAndClearsWorkerProgress(
 		"completed worker pass must clear daemon-visible progress")
 }
 
-func TestRunWorkerResyncBuildHonorsRequiredOnly(t *testing.T) {
+func TestRunWorkerResyncBuildHonorsRequiredOnlyOutsideStartup(t *testing.T) {
 	for _, tc := range []struct {
 		name                string
 		stale, full, launch bool
@@ -519,8 +521,9 @@ func TestRunWorkerResyncBuildHonorsRequiredOnly(t *testing.T) {
 			t.Cleanup(engine.Close)
 			launched := false
 			sentinel := errors.New("build stopped")
-			restore := stubLaunchSyncWorker(t, func(context.Context, config.Config, syncWorkerRequest, func(workerLine)) (workerResult, error) {
+			restore := stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
 				launched = true
+				assert.False(t, request.Startup)
 				return workerResult{}, sentinel
 			})
 			defer restore()
@@ -557,6 +560,7 @@ func TestStartupRebuildFailureReleasesWriter(t *testing.T) {
 			}
 			defer stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
 				assert.Equal(t, "resync-build", request.Mode)
+				assert.True(t, request.Startup)
 				<-release
 				return workerResult{Status: outcome}, sentinel
 			})()

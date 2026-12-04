@@ -468,7 +468,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 					reconcileRootPaths(ingestion.Config()),
 					statsFromWorkerResult(workerStartupResult),
 					engine.RetainSubagentLinkRetry,
-					engine.ReconcileWatchRoots,
+					engine,
 					ingestion.QueueWatchRetry,
 					engine.RecordStartupReconciled,
 				)
@@ -1602,7 +1602,7 @@ func runWorkerResyncBuild(
 			return cerr
 		}
 		notifyReady()
-		result, launchErr = launchSyncWorker(ctx, cfg, syncWorkerRequest{Mode: "resync-build"}, relay)
+		result, launchErr = launchSyncWorker(ctx, cfg, syncWorkerRequest{Mode: "resync-build", Startup: startup}, relay)
 		if launchErr != nil {
 			if result.Stats != nil {
 				result.Stats.LinksUpdated = 0
