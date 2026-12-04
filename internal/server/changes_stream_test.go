@@ -510,6 +510,26 @@ func TestChangeStreamIgnoresRewritesThatKeepUsage(t *testing.T) {
 	assert.Equal(t, "user", update.Messages[0].Role)
 }
 
+func TestChangeStreamDrainsPendingVisibleProjection(t *testing.T) {
+	te := setup(t)
+	ctx := t.Context()
+	seedChangeStreamSession(t, te, "pending")
+	_, err := te.db.EnsureConversationExportInitialized(ctx)
+	require.NoError(t, err)
+	require.NoError(t, te.db.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO archive_metadata(key, value) VALUES ('conversation_visible_backfill_pending', '1')`)
+		return err
+	}))
+	stream := openChangeStream(t, te, "")
+	stream.ready(t)
+	stream.changes(t, 1)
+	var pending int
+	require.NoError(t, te.db.Update(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `SELECT count(*) FROM archive_metadata WHERE key = 'conversation_visible_backfill_pending'`).Scan(&pending)
+	}))
+	assert.Zero(t, pending)
+}
+
 func TestChangeStreamPagesLargeReplays(t *testing.T) {
 	te := setup(t)
 	ctx := t.Context()

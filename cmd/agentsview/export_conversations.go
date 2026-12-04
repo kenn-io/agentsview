@@ -275,7 +275,7 @@ func writeConversationExportError(command *cobra.Command, cause error) error {
 	}{}
 	switch {
 	case errors.Is(cause, db.ErrConversationInitializationRequired):
-		return fmt.Errorf("%w; run `agentsview export conversations changes` first to build the conversation index", cause)
+		return fmt.Errorf("%w; run `agentsview export conversations changes --text-mode visible` first to prepare conversation text", cause)
 	case errors.Is(cause, db.ErrConversationReconciliationRequired):
 		code, result.Error = sessionExportCursorResetExitCode, "reconciliation_required"
 		result.Message = "conversation checkpoint belongs to another archive generation or predates pruned deletions; reconcile from a new changes walk"

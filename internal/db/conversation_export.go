@@ -368,6 +368,11 @@ func (db *DB) GetConversationMessage(ctx context.Context, opts ConversationMessa
 	if opts.Offset < 0 || opts.MaxBytes < utf8.UTFMax {
 		return result, errors.New("offset must be nonnegative and max bytes must be at least 4")
 	}
+	if mode == "visible" && !db.readOnly {
+		if err := db.prepareConversationExport(ctx, mode); err != nil {
+			return result, err
+		}
+	}
 	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return result, err
@@ -375,6 +380,15 @@ func (db *DB) GetConversationMessage(ctx context.Context, opts ConversationMessa
 	defer func() { _ = tx.Rollback() }()
 	if err := requireConversationTextSchema(ctx, tx, mode); err != nil {
 		return result, err
+	}
+	if mode == "visible" {
+		pending, err := conversationVisiblePending(ctx, tx)
+		if err != nil {
+			return result, err
+		}
+		if pending {
+			return result, ErrConversationInitializationRequired
+		}
 	}
 	result.ArchiveID, result.DatabaseID, err = conversationArchiveIdentity(ctx, tx)
 	if err != nil {

@@ -46,7 +46,7 @@ func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
 				// command cannot build it, and says which command can.
 				stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "message", "alpha-new", "message-a", "--revision", "1", "--database-id", "export-sessions-test-db")
 				require.ErrorIs(t, err, db.ErrConversationInitializationRequired)
-				assert.Contains(t, err.Error(), "export conversations changes")
+				assert.Contains(t, err.Error(), "export conversations changes --text-mode visible")
 				assert.Empty(t, stdout)
 				after, err := os.ReadFile(path)
 				require.NoError(t, err)

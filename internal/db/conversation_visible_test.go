@@ -326,6 +326,46 @@ ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
 
 }
 
+func TestConversationVisibleMessageBeforeDeferredMaintenance(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d, err := OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "chat", Role: "assistant", Content: "Display", DialogueText: new("Archived dialogue"), SourceUUID: "reply"}}))
+	before, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
+	require.NoError(t, err)
+	require.Len(t, before.Changes, 1)
+	require.NoError(t, d.Close())
+	raw, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = raw.ExecContext(ctx, `DROP TRIGGER conversation_visible_revise;
+ALTER TABLE conversation_messages DROP COLUMN visible_digest;
+ALTER TABLE conversation_messages DROP COLUMN visible_text_bytes;
+ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+	d, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, d.Close()) })
+	reader, err := OpenReadOnly(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, reader.Close()) })
+	opts := ConversationMessageOptions{TextMode: "visible", DatabaseID: before.DatabaseID, SessionID: "chat", MessageID: before.Changes[0].MessageID, Revision: before.Changes[0].Revision}
+	_, err = reader.GetConversationMessage(ctx, opts)
+	require.ErrorIs(t, err, ErrConversationInitializationRequired)
+	_, err = d.GetConversationMessage(ctx, opts)
+	require.ErrorIs(t, err, ErrConversationRevisionChanged)
+	visible, err := reader.ExportConversationChanges(ctx, ConversationExportOptions{TextMode: "visible"})
+	require.NoError(t, err)
+	require.Len(t, visible.Changes, 1)
+	opts.Revision = visible.Changes[0].Revision
+	body, err := reader.GetConversationMessage(ctx, opts)
+	require.NoError(t, err)
+	require.NotNil(t, body.Text)
+	assert.Equal(t, "Archived dialogue", *body.Text)
+}
+
 func TestConversationVisibleBackfillUsageOnlySkipsPlaceholder(t *testing.T) {
 	for _, mode := range []string{"startup", "export", "maintenance"} {
 		t.Run(mode, func(t *testing.T) {
