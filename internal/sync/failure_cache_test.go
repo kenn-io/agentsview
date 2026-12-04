@@ -1141,7 +1141,35 @@ func TestStartupRebuildRetryKeepsSuccessfulFileCount(t *testing.T) {
 	assert.Equal(t, 1, stats.Failed)
 }
 
-func TestStartupRebuildSkipsSecondVanishedSource(t *testing.T) {
+func TestStartupRebuildRetryWithOnlyFilteredSources(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	vanished := writeClaudeProjectSession(t, root, "project-a", "vanished")
+	writeClaudeProjectSession(t, root, "project-b", "filtered")
+	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	require.True(t, ok)
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
+	database := openTestDB(t)
+	initial := NewEngine(t.Context(), database, cfg)
+	initialStats := initial.SyncAll(t.Context(), nil)
+	require.True(t, initialStats.ProcessingComplete())
+	initial.Close()
+	vanishing := &rebuildVanishingFactory{ProviderFactory: factory, first: vanished}
+	cfg.ProviderFactories = []parser.ProviderFactory{vanishing}
+	cfg.IncludeCwdPrefixes = []string{"/allowed"}
+	engine := NewEngine(t.Context(), database, cfg)
+	t.Cleanup(engine.Close)
+	stats := engine.ResyncAll(WithStartupReconciliation(t.Context()), nil)
+	require.Equal(t, int32(2), vanishing.passes.Load())
+	require.False(t, stats.Aborted, "%+v", stats)
+	for _, id := range []string{"vanished", "filtered"} {
+		session, err := database.GetSessionFull(t.Context(), id)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+	}
+}
+
+func TestStartupRebuildAbortsOnSecondVanishedSource(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	first := writeClaudeProjectSession(t, root, "project-a", "duplicate")
@@ -1170,16 +1198,16 @@ func TestStartupRebuildSkipsSecondVanishedSource(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 	_, err = os.Stat(second)
 	require.ErrorIs(t, err, os.ErrNotExist)
-	require.False(t, stats.Aborted, "%+v", stats)
+	require.True(t, stats.Aborted, "%+v", stats)
 	require.Zero(t, stats.Failed, "%+v", stats)
 	messages, err := database.GetAllMessages(t.Context(), "duplicate")
 	require.NoError(t, err)
 	require.NotEmpty(t, messages)
-	assert.Equal(t, "yo duplicate", messages[0].Content)
+	assert.Equal(t, "hi duplicate", messages[0].Content)
 	archived, err := database.GetSessionFull(t.Context(), "second")
 	require.NoError(t, err)
 	require.NotNil(t, archived)
-	assertSourceMissingState(t, archived)
+	assert.Nil(t, archived.SourceMissingAt)
 }
 
 func TestStartupRebuildRetryKeepsVibePromotion(t *testing.T) {
