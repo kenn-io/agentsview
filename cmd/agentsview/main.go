@@ -833,10 +833,6 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		go func() {
 			defer close(usageReleaseDone)
 			select {
-			case <-engine.StartupAttemptDone():
-			case <-ctx.Done():
-			}
-			select {
 			case <-workerStartupDone:
 			case <-ctx.Done():
 			}
