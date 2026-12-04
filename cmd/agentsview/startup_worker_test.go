@@ -80,32 +80,16 @@ func TestStartupWorkerPathOpensWatcherDispatch(t *testing.T) {
 
 func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 	tests := []struct {
-		name                 string
-		roots                []string
-		err                  error
-		wantOutcome          string
-		wantQueued           bool
-		startupRebuild       bool
-		scopedUpgradePending bool
+		name        string
+		roots       []string
+		err         error
+		wantOutcome string
+		wantQueued  bool
+		upgrade     bool
 	}{
 		{name: "no roots", wantOutcome: "completed"},
 		{name: "failed without upgrade", roots: []string{"/sessions"}, err: errors.New("reconciliation failed"), wantOutcome: "failed", wantQueued: true},
-		{
-			name:           "failed full rebuild",
-			roots:          []string{"/sessions"},
-			err:            errors.New("reconciliation failed"),
-			wantOutcome:    "failed",
-			wantQueued:     true,
-			startupRebuild: true,
-		},
-		{
-			name:                 "failed scoped upgrade",
-			roots:                []string{"/sessions"},
-			err:                  errors.New("reconciliation failed"),
-			wantOutcome:          "failed",
-			wantQueued:           true,
-			scopedUpgradePending: true,
-		},
+		{name: "failed upgrade", roots: []string{"/sessions"}, err: errors.New("reconciliation failed"), wantOutcome: "failed", wantQueued: true, upgrade: true},
 	}
 
 	for _, tc := range tests {
@@ -115,9 +99,6 @@ func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 			queued := false
 			var queuedBatch syncpkg.WatchBatch
 			var recordedErr error
-			upgrade := markStartupUpgradeRetry(
-				syncpkg.WatchBatch{}, tc.startupRebuild, tc.scopedUpgradePending,
-			)
 			completeWorkerStartupReconciliation(
 				t.Context(), tc.roots, syncpkg.SyncStats{}, func(bool) {},
 				func(context.Context, []string, bool) error {
@@ -125,7 +106,7 @@ func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 					return tc.err
 				},
 				func(batch syncpkg.WatchBatch) { queued = true; queuedBatch = batch },
-				func(_ syncpkg.SyncStats, errorValue error) { recordedErr = errorValue }, upgrade.UpgradeRetry,
+				func(_ syncpkg.SyncStats, errorValue error) { recordedErr = errorValue }, tc.upgrade,
 			)
 
 			output := logs.String()
@@ -136,7 +117,7 @@ func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 			assert.Contains(t, output, "outcome="+tc.wantOutcome)
 			assert.Equal(t, len(tc.roots) > 0, reconcileCalls > 0)
 			assert.Equal(t, tc.wantQueued, queued)
-			assert.Equal(t, tc.startupRebuild || tc.scopedUpgradePending, queuedBatch.UpgradeRetry)
+			assert.Equal(t, tc.upgrade, queuedBatch.UpgradeRetry)
 			assert.Equal(t, tc.err, recordedErr)
 		})
 	}

@@ -402,9 +402,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 				onStartupReconciled(stats, err)
 			},
 			OnRebuildDeferred: func(batch sync.WatchBatch) {
-				queueRebuildRetry(markStartupUpgradeRetry(
-					batch, startupRebuild, scopedStartupPending,
-				))
+				queueRebuildRetry(markUpgradeRetry(batch, startupRebuild || scopedStartupPending))
 			},
 		})
 		defer engine.Close()

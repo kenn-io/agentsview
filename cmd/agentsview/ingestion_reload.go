@@ -709,7 +709,7 @@ func (d *daemonIngestion) applySaved() {
 		// open watcher syncs them first. Otherwise the replacement owes a
 		// full pass when dispatch opens.
 		flushOld = d.dispatchOpen && !d.paused
-		upgradeRetry := old != nil && old.hasUpgradeRetry != nil && old.hasUpgradeRetry()
+		upgradeRetry := old != nil && old.hasUpgradeRetry()
 		if len(addedSourceRoots(prev, next)) > 0 {
 			// Full batches probe available roots at dispatch, including missing
 			// provider subtrees and overlapping configured directories.
@@ -730,7 +730,7 @@ func (d *daemonIngestion) applySaved() {
 	if old != nil {
 		if flushOld {
 			if err := old.flushRetry(ctx); err != nil && d.ctx.Err() == nil {
-				upgradeRetry := old.hasUpgradeRetry != nil && old.hasUpgradeRetry()
+				upgradeRetry := old.hasUpgradeRetry()
 				d.QueueWatchRetry(agentsync.WatchBatch{FullSync: true, UpgradeRetry: upgradeRetry})
 				log.Printf("syncing changes held before provider settings changed: %v", err)
 			}

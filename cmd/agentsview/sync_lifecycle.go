@@ -71,9 +71,3 @@ func markUpgradeRetry(batch syncpkg.WatchBatch, upgrade bool) syncpkg.WatchBatch
 	batch.UpgradeRetry = upgrade
 	return batch
 }
-
-func markStartupUpgradeRetry(
-	batch syncpkg.WatchBatch, startupRebuild, scopedUpgradePending bool,
-) syncpkg.WatchBatch {
-	return markUpgradeRetry(batch, startupRebuild || scopedUpgradePending)
-}
