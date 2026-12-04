@@ -98,9 +98,12 @@ func (db *DB) ensureCursorUsageEventsSchemaLocked(ctx context.Context, w *writer
 	return nil
 }
 
+const cursorUsageConversationsQuery = `SELECT conversation_id FROM cursor_usage_events WHERE dedup_key != '' AND dedup_key = ?
+UNION ALL SELECT conversation_id FROM cursor_usage_events WHERE dedup_key != '' AND dedup_key >= ? AND dedup_key < ?`
+
 // CursorUsageConversations returns the stored conversations for a fingerprint.
 func (db *DB) CursorUsageConversations(ctx context.Context, key string) ([]string, error) {
-	rows, err := db.getReader().Query(ctx, `SELECT conversation_id FROM cursor_usage_events WHERE dedup_key = ? OR (dedup_key >= ? AND dedup_key < ?)`, key, key+":", key+";")
+	rows, err := db.getReader().Query(ctx, cursorUsageConversationsQuery, key, key+":", key+";")
 	if err != nil {
 		return nil, err
 	}

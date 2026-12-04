@@ -164,20 +164,6 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 	}
 	var attributionErr error
 	if email == "" && userID == "" {
-		storedCounts := make(map[string]int, len(fetched))
-		for key, conversations := range fetched {
-			stored, err := database.CursorUsageConversations(ctx, key)
-			if err != nil {
-				return err
-			}
-			storedCounts[key] = len(stored)
-			if conversations[""] && len(conversations) == 1 {
-				delete(conversations, "")
-				if len(stored) == 1 {
-					conversations[stored[0]] = true
-				}
-			}
-		}
 		if database.NeedsResync() {
 			fmt.Fprintf(os.Stdout, "Imported %d events; skipped account reporting until the archive rebuild finishes. Rerun this sync then.\n", len(rows))
 			return nil
@@ -191,6 +177,20 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 			windowEnd = closedThrough
 		}
 		if start.Before(windowEnd) {
+			storedCounts := make(map[string]int, len(fetched))
+			for key, conversations := range fetched {
+				stored, err := database.CursorUsageConversations(ctx, key)
+				if err != nil {
+					return err
+				}
+				storedCounts[key] = len(stored)
+				if conversations[""] && len(conversations) == 1 {
+					delete(conversations, "")
+					if len(stored) == 1 {
+						conversations[stored[0]] = true
+					}
+				}
+			}
 			if windowEnd.After(pendingCutoff) {
 				pendingCutoff = windowEnd
 			}
