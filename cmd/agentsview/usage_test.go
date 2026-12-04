@@ -1772,10 +1772,12 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 		want                           map[string]string
 	}{
 		{name: "distinct owners", team: `"a","b","c"`, member12: `"a"`, member34: `"b"`, want: map[string]string{"a": "12", "b": "34", "c": ""}},
-		{name: "ambiguous member and exact member", team: `"a","b"`, member12: `""`, member34: `"b"`, priorOwner: true, want: map[string]string{"a": "", "b": "34"}},
+		{name: "ambiguous member and exact member", team: `"a","b"`, member12: `""`, member34: `"b"`, priorOwner: true, want: map[string]string{"a": "99", "b": "34"}},
 		{name: "stored conversations and unnamed team event", team: `""`, member12: `"b"`, priorConversations: true, want: map[string]string{"a": "99", "b": ""}},
 		{name: "only one stored conversation fetched", team: `"a"`, member12: `""`, member34: `"a"`, priorConversations: true, want: map[string]string{"a": "34", "b": ""}},
 		{name: "unfetched conversation member", team: `"a"`, member12: `"b"`, priorConversations: true, want: map[string]string{"a": "99", "b": ""}},
+		{name: "mixed fetched IDs and ambiguous member preserves owner", team: `"","a"`, member12: `""`, priorConversations: true, want: map[string]string{"a": "99", "b": ""}},
+		{name: "mixed fetched IDs with exact member", team: `"","a"`, member12: `""`, member34: `"a"`, priorConversations: true, want: map[string]string{"a": "34", "b": ""}},
 		{name: "team missing ID", team: `""`, member12: `"a"`, want: map[string]string{"": "12"}},
 		{name: "mixed team IDs with exact owner", team: `"","a"`, member12: `""`, member34: `"a"`, want: map[string]string{"a": "34"}},
 	} {
