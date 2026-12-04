@@ -250,7 +250,7 @@ func TestPollProviderRootsGroupedSyncsChangesAcrossPages(t *testing.T) {
 	}
 }
 
-func TestPolledPathsWaitBehindPageRefresh(t *testing.T) {
+func TestPolledPathsUseOrdinaryQueue(t *testing.T) {
 	root := t.TempDir()
 	pollPath := filepath.Join(root, "project", "poll.jsonl")
 	writeClaudePollSession(t, pollPath, "poll")
