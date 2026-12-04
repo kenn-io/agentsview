@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
@@ -107,6 +108,8 @@ var dataVersionScopes = map[int][]parser.AgentType{
 // single-file sources; sources with other parser inputs stay eligible to reparse.
 var dataVersionSessionScopes = map[int]string{}
 
+// transcriptContains matches raw transcript bytes. Use plain ASCII without JSON
+// escape characters, and test any encoded forms a provider may write.
 func transcriptContains(text string) string {
 	return "agentsview_transcript_may_contain(COALESCE(agent, ''), COALESCE(file_path, ''), CAST(x'" + hex.EncodeToString([]byte(text)) + "' AS TEXT))"
 }
@@ -115,6 +118,11 @@ func transcriptContains(text string) string {
 func transcriptMayContain(agent, path, text string) bool {
 	agentType := parser.AgentType(agent)
 	if exts, ok := plainTranscripts[agentType]; !ok || !slices.Contains(exts, filepath.Ext(path)) {
+		return true
+	}
+	// Codex titles and run labels can come from sidecars outside the transcript.
+	// Keep the session eligible whenever those path-derived inputs are present.
+	if agentType == parser.AgentCodex && !codexSupplementaryInputsAbsent(path) {
 		return true
 	}
 	// Pi subagent runs and Claude subagents may draw from other transcripts.
@@ -130,53 +138,67 @@ func transcriptMayContain(agent, path, text string) bool {
 		return true
 	}
 	defer f.Close()
-	return scanTranscript(f, f, agentType, path, text)
-}
-
-func scanTranscript(f *os.File, reader io.Reader, agentType parser.AgentType, path, text string) bool {
-	before, err := f.Stat()
-	if err != nil || !before.Mode().IsRegular() {
-		return true
-	}
 	needle := []byte(text)
 	maxNeedleLen := len(needle)
 	for _, marker := range transcriptDependencyMarkers[agentType] {
 		maxNeedleLen = max(maxNeedleLen, len(marker))
 	}
-	buf := make([]byte, 32*1024+maxNeedleLen)
+	readSize := 32*1024 + maxNeedleLen
+	overlap := max(0, 6*maxNeedleLen-1)
+	buf := make([]byte, readSize+overlap)
 	kept := 0
 	for {
-		n, err := reader.Read(buf[kept:])
+		n, err := f.Read(buf[kept : kept+readSize])
 		data := buf[:kept+n]
 		if bytes.Contains(data, needle) {
 			return true
 		}
-		// Escaped JSON keys or values can hide a dependency marker.
-		if (agentType == parser.AgentPi || agentType == parser.AgentClaude) && bytes.Contains(data, []byte(`\u`)) {
-			return true
-		}
+		decoded := decodeASCIIUnicodeEscapes(data)
 		for _, marker := range transcriptDependencyMarkers[agentType] {
-			if bytes.Contains(data, marker) {
+			if bytes.Contains(decoded, marker) {
 				return true
 			}
 		}
 		if err != nil {
-			if err != io.EOF {
-				return true
-			}
-			after, statErr := f.Stat()
-			current, pathErr := os.Stat(path)
-			return statErr != nil || pathErr != nil || !os.SameFile(before, current) ||
-				before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) ||
-				before.Size() != current.Size() || !before.ModTime().Equal(current.ModTime())
+			return err != io.EOF
 		}
-		kept = min(len(data), max(0, maxNeedleLen-1))
+		kept = min(len(data), overlap)
 		copy(buf, data[len(data)-kept:])
 	}
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
 var dataVersionUsageOnlyScopes = map[int]bool{codexUsageClassificationDataVersion: true}
+
+func codexSupplementaryInputsAbsent(path string) bool {
+	for _, inputPath := range parser.CodexSupplementaryInputPaths(path) {
+		if _, err := os.Stat(inputPath); err == nil || !os.IsNotExist(err) {
+			return false
+		}
+	}
+	return true
+}
+
+// decodeASCIIUnicodeEscapes exposes dependency keys hidden by JSON's ASCII
+// Unicode escapes. Other bytes remain unchanged for the marker search.
+func decodeASCIIUnicodeEscapes(data []byte) []byte {
+	if !bytes.Contains(data, []byte(`\u`)) {
+		return data
+	}
+	decoded := make([]byte, 0, len(data))
+	for i := 0; i < len(data); i++ {
+		if i+6 <= len(data) && data[i] == '\\' && data[i+1] == 'u' {
+			value, err := strconv.ParseUint(string(data[i+2:i+6]), 16, 8)
+			if err == nil && value < 128 {
+				decoded = append(decoded, byte(value))
+				i += 5
+				continue
+			}
+		}
+		decoded = append(decoded, data[i])
+	}
+	return decoded
+}
 
 var transcriptDependencyMarkers = map[parser.AgentType][][]byte{
 	parser.AgentCodex:  {[]byte(`"forked_from_id"`), []byte(`"parent_thread_id"`)},

@@ -90,7 +90,11 @@ Declare it in `dataVersionScopes` in `internal/db/data_version_scope.go`:
 - Use `transcriptContains(text)` only when the text must appear in the
   session's own transcript file. Sources the scanner cannot cover remain
   eligible for reparse. Codex transcripts naming a parent remain eligible
-  because their output can depend on the parent file.
+  because their output can depend on the parent file. Codex sessions also stay
+  eligible when title or run-label sidecars exist. Use a provider-wide scope
+  when a bump changes titles or labels, including labels derived from source
+  paths. The text matches raw bytes: use plain ASCII without JSON escape
+  characters, and test encoded forms the provider may write.
 - Declare only versions from 131. Released binaries treated earlier versions as
   full rebuilds, and their retry rows cannot be told apart from complete rows.
   `TestValidateDataVersionScopes` enforces these limits.
