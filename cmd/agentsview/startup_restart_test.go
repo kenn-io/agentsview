@@ -172,7 +172,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			if tc.scoped {
 				select {
 				case <-backfillStarted:
-					t.Fatal("usage cache backfill started before the startup attempt finished")
+					require.FailNow(t, "usage cache backfill started before the startup attempt finished")
 				default:
 				}
 				var status struct {
@@ -209,7 +209,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				select {
 				case <-backfillStarted:
 				case <-time.After(30 * time.Second):
-					t.Fatal("usage cache backfill did not start after the failed attempt")
+					require.FailNow(t, "usage cache backfill did not start after the failed attempt")
 				}
 				require.Eventually(t, func() bool {
 					status := restartGet(t, base+"/api/v1/sync/status")
@@ -243,7 +243,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				select {
 				case <-backfillStarted:
 				case <-time.After(30 * time.Second):
-					t.Fatal("usage cache backfill did not start after the startup attempt")
+					require.FailNow(t, "usage cache backfill did not start after the startup attempt")
 				}
 			}
 			found := false

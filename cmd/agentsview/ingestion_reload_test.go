@@ -64,21 +64,21 @@ func TestDeferredUpgradeRetryHoldsUsageBackfill(t *testing.T) {
 	select {
 	case <-held:
 	case <-time.After(30 * time.Second):
-		t.Fatal("deferred retry did not start")
+		require.FailNow(t, "deferred retry did not start")
 	}
 	started := make(chan struct{}, 1)
 	database.SetUsageCacheBackfillStarted(func() { started <- struct{}{} })
 	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
 	select {
 	case <-started:
-		t.Fatal("backfill started during the deferred retry")
+		require.FailNow(t, "backfill started during the deferred retry")
 	default:
 	}
 	unblock()
 	select {
 	case <-started:
 	case <-time.After(30 * time.Second):
-		t.Fatal("backfill did not start after the deferred retry")
+		require.FailNow(t, "backfill did not start after the deferred retry")
 	}
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 }

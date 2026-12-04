@@ -328,20 +328,20 @@ func TestUsageCacheBackfillHold(t *testing.T) {
 	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
 	select {
 	case <-started:
-		t.Fatal("backfill started while held")
+		assert.Fail(t, "backfill started while held")
 	default:
 	}
 	releaseFirst()
 	select {
 	case <-started:
-		t.Fatal("backfill started while a second hold remained")
+		assert.Fail(t, "backfill started while a second hold remained")
 	default:
 	}
 	releaseSecond()
 	select {
 	case <-started:
 	case <-time.After(30 * time.Second):
-		t.Fatal("backfill did not resume after release")
+		require.FailNow(t, "backfill did not resume after release")
 	}
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 }
@@ -374,14 +374,14 @@ func TestUsageCacheBackfillHoldStopsActivePass(t *testing.T) {
 	select {
 	case <-canceled:
 	case <-time.After(30 * time.Second):
-		t.Fatal("hold did not cancel the active pass")
+		require.FailNow(t, "hold did not cancel the active pass")
 	}
 	unblockPass()
 	var release func()
 	select {
 	case release = <-held:
 	case <-time.After(30 * time.Second):
-		t.Fatal("hold did not join the active pass")
+		require.FailNow(t, "hold did not join the active pass")
 	}
 	require.ErrorIs(t, database.WaitUsageCacheBackfill(t.Context()), context.Canceled)
 	resumed := make(chan struct{}, 1)
@@ -390,7 +390,7 @@ func TestUsageCacheBackfillHoldStopsActivePass(t *testing.T) {
 	select {
 	case <-resumed:
 	case <-time.After(30 * time.Second):
-		t.Fatal("interrupted pass did not resume")
+		require.FailNow(t, "interrupted pass did not resume")
 	}
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 }

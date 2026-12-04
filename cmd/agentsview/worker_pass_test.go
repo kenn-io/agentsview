@@ -428,7 +428,7 @@ func TestForegroundScopedUpgradeRetryHoldsUsageBackfill(t *testing.T) {
 	select {
 	case <-started:
 	case <-time.After(30 * time.Second):
-		t.Fatal("worker did not start")
+		require.FailNow(t, "worker did not start")
 	}
 	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
 	startedEarly := false
@@ -444,7 +444,7 @@ func TestForegroundScopedUpgradeRetryHoldsUsageBackfill(t *testing.T) {
 		select {
 		case <-backfill:
 		case <-time.After(30 * time.Second):
-			t.Fatal("usage cache backfill did not start after the retry")
+			require.FailNow(t, "usage cache backfill did not start after the retry")
 		}
 	}
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
@@ -620,12 +620,12 @@ func TestRebuildRetryHoldsUsageBackfill(t *testing.T) {
 	select {
 	case <-workerStarted:
 	case <-time.After(30 * time.Second):
-		t.Fatal("worker did not start")
+		require.FailNow(t, "worker did not start")
 	}
 	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
 	select {
 	case <-backfill:
-		t.Fatal("backfill started during rebuild retry")
+		require.FailNow(t, "backfill started during rebuild retry")
 	default:
 	}
 	close(release)
@@ -633,7 +633,7 @@ func TestRebuildRetryHoldsUsageBackfill(t *testing.T) {
 	select {
 	case <-backfill:
 	case <-time.After(30 * time.Second):
-		t.Fatal("backfill did not resume after failed retry")
+		require.FailNow(t, "backfill did not resume after failed retry")
 	}
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 }
