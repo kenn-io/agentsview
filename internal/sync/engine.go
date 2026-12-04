@@ -7170,6 +7170,7 @@ func (e *Engine) syncAllLocked(
 	// the accumulator, so folding a separate copy here does not
 	// double-count.
 	persisted := stats
+	persisted.rebuildSuccessfulSources = nil
 	e.anomalies.applyTo(&persisted)
 	e.mu.Lock()
 	e.lastSync = time.Now()
@@ -9036,6 +9037,15 @@ func (e *Engine) collectAndBatchWithOptions(
 		resumeGate()
 		pauseAt = -1
 	}
+	recordFileOK := func(r syncJob) {
+		stats.filesOK++
+		if e.archiveStore != nil {
+			if stats.rebuildSuccessfulSources == nil {
+				stats.rebuildSuccessfulSources = make(map[machineSessionSource]struct{})
+			}
+			stats.rebuildSuccessfulSources[machineSessionSource{Machine: r.machine, Source: db.SessionSourcePath{Agent: string(r.agent), FilePath: r.path}}] = struct{}{}
+		}
+	}
 	for i := range total {
 		turn.drop()
 		if ctx.Err() != nil {
@@ -9391,7 +9401,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			}
 			if len(r.excludedSessionIDs) > 0 ||
 				len(r.sourceMissingMembers) > 0 {
-				stats.filesOK++
+				recordFileOK(r)
 				stats.parserExcludedFiles++
 			}
 			if !e.cacheClaudeRowlessFreshness(ctx, r) &&
@@ -9431,7 +9441,7 @@ func (e *Engine) collectAndBatchWithOptions(
 		if r.cacheSkip {
 			e.clearSkip(ctx, r.skipCacheKey())
 		}
-		stats.filesOK++
+		recordFileOK(r)
 
 		// Drop sessions outside the cwd allow-list before batching so
 		// the sync stats can tell an intentionally filtered file apart
