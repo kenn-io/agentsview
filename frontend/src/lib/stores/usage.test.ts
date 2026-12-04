@@ -3215,6 +3215,50 @@ describe("catching up", () => {
     expect(usage.errors.summary).toBe("could not load filters");
   });
 
+  it("refreshes a provisional context when the primary summary is exact", async () => {
+    installStorage();
+    vi.clearAllMocks();
+    const { usage } = await loadStore();
+    usage.applyDateRange("2026-06-04", "2026-06-18");
+    usage.selectedTimeRange = { from: "2026-06-07", to: "2026-06-10" };
+    const primary = usageSummary(3);
+    const context = { ...usageSummary(12), catchingUp: true };
+    const exactPrimary = Promise.withResolvers<UsageSummaryResponse>();
+    const exactContext = Promise.withResolvers<UsageSummaryResponse>();
+    usageServiceMocks.getApiV1UsageSummary.mockReset()
+      .mockResolvedValueOnce(primary)
+      .mockResolvedValueOnce(context)
+      .mockReturnValueOnce(exactPrimary.promise)
+      .mockReturnValueOnce(exactContext.promise);
+    const pending = usage.fetchSummary({ loadComparison: false, params: usage.selectedTimeRange, contextParams: { from: usage.from, to: usage.to } });
+    await vi.waitFor(() => expect(usage.catchingUp).toBe(true));
+    expect(usage.summary).toEqual(primary);
+    expect(usage.timeSeriesSummary?.catchingUp).not.toBe(true);
+    exactPrimary.resolve(usageSummary(4));
+    exactContext.resolve(usageSummary(15));
+    await pending;
+    expect(usage.timeSeriesSummary).toEqual(usageSummary(15));
+    expect(usage.catchingUp).toBe(false);
+  });
+
+  it("ignores a provisional companion after cancellation", async () => {
+    installStorage();
+    vi.clearAllMocks();
+    const { usage } = await loadStore();
+    const primary = Promise.withResolvers<UsageSummaryResponse>();
+    const context = Promise.withResolvers<UsageSummaryResponse>();
+    usageServiceMocks.getApiV1UsageSummary.mockReset()
+      .mockReturnValueOnce(primary.promise).mockReturnValueOnce(context.promise);
+    const pending = usage.fetchSummary({ loadComparison: false, contextParams: { from: "2026-06-04", to: "2026-06-18" } });
+    usage.cancelInFlightReads();
+    primary.resolve(usageSummary(3));
+    await pending;
+    context.resolve({ ...usageSummary(12), catchingUp: true });
+    expect(usage.summary).toBeNull();
+    expect(usage.catchingUp).toBe(false);
+    expect(usageServiceMocks.getApiV1UsageSummary).toHaveBeenCalledTimes(2);
+  });
+
   it("clears the catch-up marker when a machine filter is rejected", async () => {
     installStorage();
     vi.clearAllMocks();

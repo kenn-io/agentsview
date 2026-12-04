@@ -938,8 +938,9 @@ class UsageStore {
       ]);
       void rest.catch(() => {});
       data = await firstPromise;
+      if (!data.catchingUp && this.versions.summary === v) [contextData, attributionData, referenceData] = await rest;
       if (this.versions.summary !== v) return null;
-      if (data.catchingUp) {
+      if (data.catchingUp || [contextData, attributionData, referenceData].some((result) => result?.catchingUp)) {
         if (this.heldScope !== heldScope) {
           this.attributionSummary = null;
           this.referenceSummary = null;
@@ -958,8 +959,6 @@ class UsageStore {
           attributionParams ? getSummary(attributionParams) : null,
           referenceParams ? getSummary(referenceParams) : null,
         ]);
-      } else {
-        [contextData, attributionData, referenceData] = await rest;
       }
       if (this.versions.summary === v) {
         this.summary = data;
