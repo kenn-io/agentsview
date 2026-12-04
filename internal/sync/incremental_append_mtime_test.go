@@ -269,29 +269,53 @@ func TestIncrementalAppendReservationUsesCapturedSize(t *testing.T) {
 	assert.Equal(t, "next", got.value.incremental.msgs[0].Content)
 }
 
+type pausedIncrementalFactory struct {
+	inner         parser.ProviderFactory
+	selected      string
+	started       chan<- error
+	release       <-chan struct{}
+	selectedReady <-chan struct{}
+}
+
+func (f pausedIncrementalFactory) Definition() parser.AgentDef       { return f.inner.Definition() }
+func (f pausedIncrementalFactory) Capabilities() parser.Capabilities { return f.inner.Capabilities() }
+func (f pausedIncrementalFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
+	return pausedIncrementalReader{Provider: f.inner.NewProvider(cfg), selected: f.selected, started: f.started, release: f.release, selectedReady: f.selectedReady}
+}
+
 type pausedIncrementalReader struct {
 	parser.Provider
-	started chan<- error
-	release <-chan struct{}
+	selected      string
+	started       chan<- error
+	release       <-chan struct{}
+	selectedReady <-chan struct{}
 }
 
 func (p pausedIncrementalReader) ParseIncremental(ctx context.Context, req parser.IncrementalRequest) (parser.IncrementalOutcome, parser.IncrementalStatus, error) {
+	if req.Source.DisplayPath == p.selected {
+		select {
+		case <-p.selectedReady:
+		case <-ctx.Done():
+			return parser.IncrementalOutcome{}, parser.IncrementalUnsupported, ctx.Err()
+		}
+		return p.Provider.ParseIncremental(ctx, req)
+	}
 	f, err := os.Open(req.Source.DisplayPath)
 	if err != nil {
 		p.started <- err
-		return parser.IncrementalOutcome{}, 0, err
+		return parser.IncrementalOutcome{}, parser.IncrementalUnsupported, err
 	}
 	defer f.Close()
 	var b [1]byte
 	_, err = f.Read(b[:])
 	p.started <- err
 	if err != nil {
-		return parser.IncrementalOutcome{}, 0, err
+		return parser.IncrementalOutcome{}, parser.IncrementalUnsupported, err
 	}
 	select {
 	case <-p.release:
 	case <-ctx.Done():
-		return parser.IncrementalOutcome{}, 0, ctx.Err()
+		return parser.IncrementalOutcome{}, parser.IncrementalUnsupported, ctx.Err()
 	}
 	return p.Provider.ParseIncremental(ctx, req)
 }
@@ -311,59 +335,43 @@ func TestIncrementalAppendSavesWhileOtherSourcesAreReading(t *testing.T) {
 		}
 		require.NoError(t, os.WriteFile(path, []byte(testjsonl.ClaudeUserJSON(content, "2024-01-01T10:00:00Z")+"\n"), 0o644))
 	}
-	engine := NewEngine(ctx, database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	require.True(t, ok)
+	started := make(chan error, 2)
+	release := make(chan struct{})
+	selectedReady := make(chan struct{})
+	engine := NewEngine(ctx, database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{pausedIncrementalFactory{inner: factory, selected: paths[0], started: started, release: release, selectedReady: selectedReady}}})
 	t.Cleanup(engine.Close)
+	engine.workerCountOverride = 3
 	engine.parseRetentionBudget = newParseRetentionBudget(2 << 20)
 	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
-	require.True(t, ok)
 	for _, path := range paths {
 		appendFile(t, path, testjsonl.ClaudeUserJSON("next", "2024-01-01T10:00:01Z")+"\n")
 	}
-	started := make(chan error, 2)
-	release := make(chan struct{})
-	done := make(chan processResult, 2)
-	count := 0
+	done := make(chan error, 1)
+	go func() { done <- engine.SyncPathsContext(ctx, paths) }()
+	released, finished := false, false
 	t.Cleanup(func() {
-		cancel()
-		close(release)
-		for range count {
-			result := <-done
-			result.retentionLease.Release()
+		if !released {
+			close(release)
 		}
+		if !finished {
+			cancel()
+			<-done
+		}
+		cancel()
 	})
-	for _, path := range paths[1:] {
-		info, err := os.Stat(path)
-		require.NoError(t, err)
-		count++
-		go func() {
-			result, _ := engine.tryProviderIncrementalAppend(ctx, pausedIncrementalReader{Provider: provider, started: started, release: release}, parser.SourceRef{Provider: parser.AgentClaude, Key: path, DisplayPath: path, FingerprintKey: path}, parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path}, parser.SourceFingerprint{Key: path, Size: info.Size(), MTimeNS: info.ModTime().UnixNano()}, nil, "", nil, nil)
-			done <- result
-		}()
-	}
 	for range 2 {
 		require.NoError(t, <-started)
 	}
-	info, err := os.Stat(paths[0])
+	close(selectedReady)
+	require.Eventually(t, func() bool {
+		messages, err := database.GetMessages(ctx, "selected", 0, 10, true)
+		return err == nil && len(messages) == 2 && messages[1].Content == "next"
+	}, 10*time.Second, 10*time.Millisecond, "selected message must be saved while other reads remain open")
+	close(release)
+	released = true
+	err := <-done
+	finished = true
 	require.NoError(t, err)
-	selected := make(chan processResult, 1)
-	go func() {
-		result, _ := engine.tryProviderIncrementalAppend(ctx, provider, parser.SourceRef{Provider: parser.AgentClaude, Key: paths[0], DisplayPath: paths[0], FingerprintKey: paths[0]}, parser.DiscoveredFile{Agent: parser.AgentClaude, Path: paths[0]}, parser.SourceFingerprint{Key: paths[0], Size: info.Size(), MTimeNS: info.ModTime().UnixNano()}, nil, "", nil, nil)
-		selected <- result
-	}()
-	var result processResult
-	select {
-	case <-engine.retentionBudget().pressureSignal():
-		cancel()
-		result = <-selected
-		t.Fatal("selected append waited for the other reads")
-	case result = <-selected:
-	}
-	require.NotNil(t, result.incremental)
-	defer result.retentionLease.Release()
-	require.NoError(t, engine.writeIncremental(ctx, result.incremental))
-	messages, err := database.GetMessages(ctx, result.incremental.sessionID, 0, 10, true)
-	require.NoError(t, err)
-	require.Len(t, messages, 2)
-	assert.Equal(t, "next", messages[1].Content)
 }
