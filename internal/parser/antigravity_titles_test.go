@@ -193,10 +193,11 @@ func TestPreservesStoredSessionNameAntigravityCLI(t *testing.T) {
 
 func TestParseAntigravityAnnotationTitle(t *testing.T) {
 	tests := []struct {
-		name   string
-		input  string
-		want   string
-		wantOK bool
+		name    string
+		input   string
+		want    string
+		wantOK  bool
+		wantErr bool
 	}{
 		{
 			name:   "simple title",
@@ -244,14 +245,26 @@ func TestParseAntigravityAnnotationTitle(t *testing.T) {
 			wantOK: false,
 		},
 		{
-			name:   "unterminated string rejected",
-			input:  `title:"unterminated`,
-			wantOK: false,
+			name:   "raw invalid byte stripped",
+			input:  "title:\"a\xffb\"",
+			want:   "ab",
+			wantOK: true,
+		},
+		{
+			name:    "unterminated string is an error",
+			input:   `title:"unterminated`,
+			wantErr: true,
+		},
+		{
+			name:    "truncated after title is an error",
+			input:   "title:\"Kept\"\nlast_user_view_time:{seconds:1",
+			wantErr: true,
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := parseAntigravityAnnotationTitle(tc.input)
+			got, ok, err := parseAntigravityAnnotationTitle(tc.input)
+			assert.Equal(t, tc.wantErr, err != nil)
 			assert.Equal(t, tc.wantOK, ok)
 			assert.Equal(t, tc.want, got)
 		})
@@ -338,20 +351,9 @@ func TestAntigravityResolvedTitlesPrecedence(t *testing.T) {
 		idBlank   = "44444444-4444-4444-4444-444444444444"
 	)
 
-	storePath := filepath.Join(root, AntigravitySummariesDBName)
-	conn, err := sql.Open("sqlite3", storePath)
-	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), testjsonl.AntigravityTitleSchema)
-	require.NoError(t, err)
-	for _, pair := range [][2]string{
-		{idSummary, "Summary Title"},
-		{idAnn, ""},
-		{idBlank, ""},
-	} {
-		_, err = conn.ExecContext(t.Context(), `INSERT INTO conversation_summaries VALUES (?, ?)`, pair[0], pair[1])
-		require.NoError(t, err)
-	}
-	require.NoError(t, conn.Close())
+	storePath := testjsonl.WriteAntigravitySummaries(t, root, map[string]testjsonl.AntigravitySummary{
+		idSummary: {Title: "Summary Title"}, idAnn: {}, idBlank: {},
+	})
 
 	require.NoError(t, os.WriteFile(filepath.Join(annDir, idSummary+".pbtxt"), []byte(`title:"Annotation Summary"`), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(annDir, idAnn+".pbtxt"), []byte(`title:"Annotation Title"`), 0o600))
@@ -443,6 +445,19 @@ func TestAntigravityResolvedTitlesFor(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, fallbackErr)
 		assert.Equal(t, map[string]string{idSummary: "Summary Title", idAnn: "", idBlank: ""}, titles)
+	})
+
+	t.Run("malformed annotation keeps the stored name", func(t *testing.T) {
+		root := newRoot(t)
+		annDir := filepath.Join(root, "annotations")
+		require.NoError(t, os.Mkdir(annDir, 0o755))
+		// Read mid-rewrite: the title line is whole, the rest is cut off.
+		require.NoError(t, os.WriteFile(filepath.Join(annDir, idAnn+".pbtxt"), []byte("title:\"Half\"\nlast_user_view_time:{seconds:1"), 0o600))
+		titles, fallbackErr, err := AntigravityResolvedTitlesFor(t.Context(), filepath.Join(root, AntigravitySummariesDBName), ids)
+		require.NoError(t, err)
+		require.Error(t, fallbackErr)
+		assert.Equal(t, map[string]string{idSummary: "Summary Title", idBlank: ""}, titles,
+			"a malformed annotation must not clear its session's name")
 	})
 
 	t.Run("annotations is not a directory", func(t *testing.T) {

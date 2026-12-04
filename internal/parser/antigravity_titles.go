@@ -395,14 +395,19 @@ func readAntigravityAnnotationTitle(path string) (string, bool, error) {
 	if len(data) > maxAntigravityAnnotationBytes {
 		return "", false, nil
 	}
-	title, ok := parseAntigravityAnnotationTitle(string(data))
+	title, ok, err := parseAntigravityAnnotationTitle(string(data))
+	if err != nil {
+		// A malformed file, such as one read mid-rewrite, says nothing about
+		// the title, so it must not clear a stored name.
+		return "", false, fmt.Errorf("parse %s: %w", path, err)
+	}
 	return title, ok, nil
 }
 
 // antigravityAnnotationDescriptor describes the one annotation field AgentsView
 // reads. Unmarshaling discards every other field, including nested messages
-// that have their own title field. proto2 syntax skips UTF-8 validation, so
-// invalid bytes reach SanitizeUTF8 instead of failing the parse.
+// that have their own title field. proto2 syntax lets escaped invalid bytes such
+// as \377 through to SanitizeUTF8; raw invalid bytes are cleaned before parsing.
 var antigravityAnnotationDescriptor = func() protoreflect.MessageDescriptor {
 	file, err := protodesc.NewFile(&descriptorpb.FileDescriptorProto{
 		Name:    new("agentsview/antigravity_annotation.proto"),
@@ -425,13 +430,15 @@ var antigravityAnnotationDescriptor = func() protoreflect.MessageDescriptor {
 }()
 
 // parseAntigravityAnnotationTitle extracts the top-level title field from a
-// protobuf text format annotation file. A malformed file has no title.
-func parseAntigravityAnnotationTitle(text string) (string, bool) {
+// protobuf text format annotation file. It strips raw invalid UTF-8 first,
+// which the text parser rejects, and returns an error for a malformed file.
+func parseAntigravityAnnotationTitle(text string) (string, bool, error) {
 	msg := dynamicpb.NewMessage(antigravityAnnotationDescriptor)
-	if err := (prototext.UnmarshalOptions{DiscardUnknown: true}).Unmarshal([]byte(text), msg); err != nil {
-		return "", false
+	clean := stringutil.SanitizeUTF8(text)
+	if err := (prototext.UnmarshalOptions{DiscardUnknown: true}).Unmarshal([]byte(clean), msg); err != nil {
+		return "", false, err
 	}
 	title := antigravityAnnotationDescriptor.Fields().ByName("title")
 	cleaned := strings.TrimSpace(stringutil.SanitizeUTF8(msg.Get(title).String()))
-	return cleaned, cleaned != ""
+	return cleaned, cleaned != "", nil
 }
