@@ -45,13 +45,16 @@ import (
 // literal; callers must not invent matches for ambiguous or source-local IDs.
 // A session's own ID is ignored: matching the two sessions is the caller's job.
 type Snapshot struct {
-	Session   db.Session
-	Messages  []db.Message
-	Usage     []db.UsageEvent
-	PlanUsage *db.SessionPlanUsage
-	Secrets   []db.SecretFinding
-	Friction  []db.FrictionFinding
-	MatchIDs  map[string]string
+	Session db.Session
+	// SessionUsageTotal is the agent-owned accounting snapshot, when present.
+	// It is compared separately from usage events because it is not additive.
+	SessionUsageTotal *db.SessionUsageTotal
+	Messages          []db.Message
+	Usage             []db.UsageEvent
+	PlanUsage         *db.SessionPlanUsage
+	Secrets           []db.SecretFinding
+	Friction          []db.FrictionFinding
+	MatchIDs          map[string]string
 }
 
 // Comparison exposes only digests and part names, never transcript content.
@@ -141,6 +144,7 @@ func digests(s Snapshot) (map[string]string, error) {
 		}
 	}
 	rows["usage"] = []any{[]any{"session", session.TotalOutputTokens, session.PeakContextTokens, session.HasTotalOutputTokens, session.HasPeakContextTokens}}
+	rows["usage"] = append(rows["usage"], []any{"session_total", s.SessionUsageTotal})
 	for _, e := range s.Usage {
 		e.ID = 0
 		e.SessionID = ""

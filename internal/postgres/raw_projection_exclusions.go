@@ -12,6 +12,9 @@ import (
 func (s *RawProjectionStore) ExcludeTrashedSession(ctx context.Context, alias string) (bool, error) {
 	for {
 		removed, retry, err := s.excludeTrashedSessionOnce(ctx, alias)
+		if err != nil && isTransactionConflict(err) {
+			continue
+		}
 		if err != nil || !retry {
 			return removed, err
 		}
@@ -24,6 +27,12 @@ func (s *RawProjectionStore) excludeTrashedSessionOnce(ctx context.Context, alia
 		return false, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Match projection and rollout writers before taking alias or group locks.
+	// This ordering prevents a queued exclusive rollout change from deadlocking
+	// behind an exclusion transaction that already owns source-local locks.
+	if err := lockRawRolloutShared(ctx, tx); err != nil {
+		return false, false, err
+	}
 	// Lock outgoing spawn target aliases across every active branch in the
 	// alias's group before group locks so permanent deletion serializes with a
 	// concurrent first import of a spawned worker using Project's lock order.

@@ -22,7 +22,7 @@ func ensureSchemaPG(ctx context.Context, pg storeExecutor, schema string) (bool,
 	if !ok {
 		return false, db.ErrReadOnly
 	}
-	return true, EnsureSchema(ctx, pool, schema)
+	return ensureSchemaPGFull(ctx, pool, schema)
 }
 
 // createMissingPreparationIndexesPG serializes publishers upgrading the same
