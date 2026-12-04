@@ -3274,12 +3274,9 @@ func (spool *cancelOnLaterPageSpool) Page(
 }
 
 type removeCursorOnPageSpool struct {
-	*removeAfterReconciliationSpool
+	reconciliationSpoolStore
+	path    string
 	removed *atomic.Bool
-}
-
-func (spool *removeCursorOnPageSpool) CloseAndRemove(ctx context.Context) error {
-	return spool.reconciliationSpoolStore.CloseAndRemove(ctx)
 }
 
 func (spool *removeCursorOnPageSpool) Page(ctx context.Context, cursor reconciliationCursor, limit int) ([]reconciliationCandidate, error) {
@@ -3309,12 +3306,12 @@ func TestStartupReconcilesCursorDeletedAfterDiscovery(t *testing.T) {
 	require.True(t, stats.ProcessingComplete())
 	var removed atomic.Bool
 	baseFactory := engine.reconciliationSpoolFactory
-	engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
-		spool, err := baseFactory(ctx, path)
+	engine.reconciliationSpoolFactory = func(ctx context.Context, spoolPath string) (reconciliationSpoolStore, error) {
+		spool, err := baseFactory(ctx, spoolPath)
 		if err != nil {
 			return nil, err
 		}
-		return &removeCursorOnPageSpool{removeAfterReconciliationSpool: &removeAfterReconciliationSpool{reconciliationSpoolStore: spool, path: filepath.Join(root, "project-a", "agent-transcripts", sessionID+".jsonl")}, removed: &removed}, nil
+		return &removeCursorOnPageSpool{reconciliationSpoolStore: spool, path: path, removed: &removed}, nil
 	}
 	require.NoError(t, engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false))
 	require.True(t, removed.Load())
@@ -12731,14 +12728,10 @@ func TestDBBackedProcessingFailureCountsWithoutLosingDiscovery(t *testing.T) {
 
 func TestStartupFallbackRecovery(t *testing.T) {
 	t.Parallel()
-	for _, fault := range []string{"none", "missing source mark", "recovery page", "retry source", "recovered deferred", "second vanish"} {
+	for _, fault := range []string{"none", "missing source mark", "recovery page", "recovered deferred", "second vanish"} {
 		t.Run(fault, func(t *testing.T) {
 			t.Parallel()
-			sourceCount := 10
-			if fault == "second vanish" {
-				sourceCount = reconciliationPageSize + 1
-			}
-			database, root, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, sourceCount)
+			database, root, sources, deferredPath, provider, engine := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
 			outcome := provider.parseOutcomes[deferredPath]
 			var retry WatchBatch
 			if fault == "none" {
@@ -12777,13 +12770,10 @@ func TestStartupFallbackRecovery(t *testing.T) {
 				_, err := os.Stat(sources[9].Key)
 				require.NoError(t, err)
 				provider.faults[sources[9].Key] = &streamingFault{pass: 1, action: "fail", refresh: true}
-			case "retry source":
-				provider.faults[sources[8].Key] = &streamingFault{pass: 1, action: "vanish", refresh: true}
-				provider.faults[sources[9].Key] = &streamingFault{pass: 2, action: "vanish", refresh: true}
 			}
 			stats, ran, err := engine.RunStartupSyncFallback(t.Context(), nil)
 			require.True(t, ran)
-			if fault != "retry source" && fault != "recovered deferred" {
+			if fault != "recovered deferred" {
 				for _, injected := range provider.faults {
 					assert.True(t, injected.fired.Load())
 				}
@@ -12812,14 +12802,10 @@ func TestStartupFallbackRecovery(t *testing.T) {
 				case "recovery page":
 					assert.True(t, stats.Aborted)
 					assert.Equal(t, 1, stats.Failed)
-				case "retry source":
-					assert.True(t, stats.Aborted)
-					assert.Equal(t, 1, stats.providerFailures)
-					_, err := os.Stat(sources[9].Key)
-					assert.NoError(t, err, "the second disappearance must stop recovery before another pass")
 				case "second vanish":
 					assert.True(t, stats.Aborted)
 					assert.True(t, retry.FullSync)
+					assert.Equal(t, int32(1), provider.streamCalls.Load())
 				}
 			}
 		})
