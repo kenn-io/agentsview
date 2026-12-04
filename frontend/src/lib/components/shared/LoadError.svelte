@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Notice } from "@kenn-io/kit-ui";
+  import { Button, Notice } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { errorTelemetry } from "../../utils/error-telemetry.js";
   import type { ErrorKind } from "../../utils/telemetry.js";
@@ -18,6 +18,8 @@
 
   let { message, label = m.shared_failed_to_load(), onRetry = undefined, telemetry = undefined, class: className = "" }: Props =
     $props();
+
+  const detail = $derived(message && message !== label ? message : undefined);
 </script>
 
 <!-- The failed-load card for every page and panel: a kit-ui error Notice,
@@ -25,14 +27,19 @@
      replaces content that never loaded, and sits above content kept from
      an earlier load when a refresh fails. -->
 <div class="load-error {className}" {@attach errorTelemetry(telemetry, message)}>
-  <Notice
-    tone="error"
-    toneLabel={label}
-    message={message && message !== label ? message : undefined}
-    actionLabel={onRetry ? m.shared_retry() : undefined}
-    onaction={onRetry}
-  />
+  <Notice tone="error" toneLabel={label} children={detail || onRetry ? body : undefined} />
 </div>
+
+<!-- Retry sits under the detail as a kit-ui Button, so it reads as a control
+     rather than as text at the card's far edge. -->
+{#snippet body()}
+  {#if detail}<p class="load-error__detail">{detail}</p>{/if}
+  {#if onRetry}
+    <div class="load-error__actions">
+      <Button surface="soft" size="sm" onclick={onRetry}>{m.shared_retry()}</Button>
+    </div>
+  {/if}
+{/snippet}
 
 <style>
   /* Above content kept from an earlier load, the card keeps one step of
@@ -40,5 +47,13 @@
      class (a flex or grid gap, say) overrides it. */
   :global(:where(.load-error:not(:last-child))) {
     margin-bottom: var(--space-5);
+  }
+
+  .load-error__detail {
+    margin: 0;
+  }
+
+  .load-error__detail + .load-error__actions {
+    margin-top: var(--space-3);
   }
 </style>

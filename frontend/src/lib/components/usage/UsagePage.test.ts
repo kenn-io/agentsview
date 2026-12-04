@@ -162,6 +162,11 @@ afterEach(() => {
   localStorage.clear();
 });
 
+// The toolbar status, without the hidden width samples that list every label.
+function refreshStatusText(): string {
+  return document.querySelector(".kit-refresh-control__text")?.textContent ?? "";
+}
+
 describe("UsagePage refresh behavior", () => {
   it("labels the existing summary while an exact refresh runs", async () => {
     vi.spyOn(usage, "fetchAll").mockResolvedValue();
@@ -176,11 +181,9 @@ describe("UsagePage refresh behavior", () => {
     vi.spyOn(usage, "fetchAll").mockResolvedValue();
     vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
     usage.summary = { ...usageSummaryWithUnsupported("copilot-no-token-data"), catchingUp: true };
-    usage.errors.summary = "Refresh failed";
     component = mount(UsagePage, { target: document.body });
     await flushEffects();
-    expect(document.body.textContent).toContain("Catching up on recent sessions");
-    expect(document.body.textContent).toContain("Refresh failed");
+    expect(refreshStatusText()).toContain("Catching up on recent sessions");
     expect(document.body.textContent).not.toContain("No data for this period");
     expect(document.body.textContent).not.toContain("No token data");
   });
@@ -197,12 +200,15 @@ describe("UsagePage refresh behavior", () => {
     usage.errors.summary = "Refresh failed";
     component = mount(UsagePage, { target: document.body });
     await flushEffects();
-    const values = [...document.querySelectorAll(".summary-cards .card-value")]
-      .map((el) => el.textContent?.trim());
+    const values = [...document.querySelectorAll(".summary-cards .card-value")].map((el) =>
+      el.textContent?.trim(),
+    );
     expect(values).toContain("150");
     expect(values).not.toContain("--");
     expect(document.body.textContent).toContain("Refresh failed");
     expect(document.body.textContent).toContain("Retry");
+    // Nothing is loading any more, so the toolbar names the saved totals instead of claiming progress.
+    expect(refreshStatusText()).toContain("Showing saved totals");
   });
 
   it.each(["sessions", "sync"] as const)("refreshes filter choices on %s events", async (scope) => {

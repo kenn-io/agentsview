@@ -211,6 +211,12 @@
   const modelItems = $derived(
     modelPickerItems(knownModels, usage.excludedModels, usage.modelAliases),
   );
+  // A failed exact refresh leaves the saved totals on screen, so the toolbar names them rather than claiming progress.
+  const refreshStatus = $derived(
+    usage.catchingUp
+      ? usage.errors.summary ? m.usage_showing_saved_totals() : m.usage_catching_up()
+      : usage.querying.summary && usage.summary !== null ? m.shared_refresh_in_progress() : undefined,
+  );
   const unsupportedUsageMessage = $derived.by(() => {
     const kind = usage.isTimeRangeSummaryProvisional || usage.catchingUp
       ? undefined
@@ -588,8 +594,8 @@
         queryDurationMs={usage.lastQueryDurationMs}
         querySteps={usage.lastQuerySteps}
         liveQuery={usage.liveQuery}
-        status={usage.catchingUp ? m.usage_catching_up() : usage.querying.summary && usage.summary !== null ? m.shared_refresh_in_progress() : undefined}
-        statusWidthSamples={[m.usage_catching_up(), m.shared_refresh_in_progress()]}
+        status={refreshStatus}
+        statusWidthSamples={[m.usage_catching_up(), m.usage_showing_saved_totals(), m.shared_refresh_in_progress()]}
         busy={usage.isQuerying}
         onRefresh={(reason) => reason === "manual" ? refreshUsage() : usage.markNewData()}
         label={m.usage_refresh()}

@@ -841,6 +841,7 @@
   "usage_selected_tokens": "選択されたトークン",
   "usage_top_sessions_by_selected_tokens": "{tokenTypes} 別の上位セッション",
   "usage_catching_up": "最近のセッションを更新中",
+  "usage_showing_saved_totals": "保存済みの合計を表示中",
   "usage_refresh": "使用状況データを更新する",
   "usage_summary_total_cost": "総コスト",
   "usage_summary_total_tokens": "総トークン数",

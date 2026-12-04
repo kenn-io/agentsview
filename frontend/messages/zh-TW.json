@@ -817,6 +817,7 @@
   "usage_selected_tokens": "已選 Token",
   "usage_top_sessions_by_selected_tokens": "依{tokenTypes}排名的工作階段",
   "usage_catching_up": "正在更新最近的工作階段",
+  "usage_showing_saved_totals": "正在顯示已儲存的總計",
   "usage_refresh": "重整使用量",
   "usage_summary_total_cost": "總成本",
   "usage_summary_total_tokens": "總 Token",
