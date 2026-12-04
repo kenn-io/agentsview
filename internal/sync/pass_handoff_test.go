@@ -263,10 +263,6 @@ func (s *parkedReconciliationSpool) Add(ctx context.Context, candidate reconcili
 }
 
 func TestReconcileSourceAfterHandoff(t *testing.T) {
-	t.Run("shared", reconcileSharedSourceAfterHandoff)
-}
-
-func reconcileSharedSourceAfterHandoff(t *testing.T) {
 	root := t.TempDir()
 	path := testutil.WriteOmnigentSplitSyncDB(t, root, 2)
 	source, err := sql.Open("sqlite3", path)
@@ -320,17 +316,19 @@ func reconcileSharedSourceAfterHandoff(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, missing)
 	assert.Nil(t, missing.SourceMissingAt)
-	newSession, err := archive.GetSession(t.Context(), "omnigent:0:new")
+	newSession, err := archive.GetSessionFull(t.Context(), "omnigent:0:new")
 	require.NoError(t, err)
 	require.NotNil(t, newSession)
+	assert.Nil(t, newSession.SourceMissingAt)
 	engine.reconciliationSpoolFactory = defaultFactory
 	require.NoError(t, engine.ReconcileProviderRoots(t.Context(), parser.AgentOmnigent, []string{root}))
 	missing, err = archive.GetSessionFull(t.Context(), "omnigent:0:conv_0001")
 	require.NoError(t, err)
 	assertSourceMissingState(t, missing)
-	newSession, err = archive.GetSession(t.Context(), "omnigent:0:new")
+	newSession, err = archive.GetSessionFull(t.Context(), "omnigent:0:new")
 	require.NoError(t, err)
-	assert.NotNil(t, newSession)
+	require.NotNil(t, newSession)
+	assert.Nil(t, newSession.SourceMissingAt)
 }
 
 func TestLiveSyncYieldsToLiveRequests(t *testing.T) {

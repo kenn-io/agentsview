@@ -2844,7 +2844,8 @@ func TestWatcherLiveRetryWaitsBehindPrimary(t *testing.T) {
 		require.Eventually(t, func() bool { return !w.eventSink.RetryEmpty() }, watcherTestTimeout, time.Millisecond)
 		backend.sendEvent(t, "/new")
 		assert.Equal(t, []string{"/new"}, receiveWatchBatch(t, calls).Paths)
-		time.Sleep(time.Millisecond)
+		time.Sleep(watcherRetryDelay(0, 1))
+		backend.sendEvent(t, "/coalesced")
 		synctest.Wait()
 		select {
 		case retry := <-calls:
@@ -2854,6 +2855,7 @@ func TestWatcherLiveRetryWaitsBehindPrimary(t *testing.T) {
 		releaseOnce()
 		retry := receiveWatchBatch(t, calls)
 		assert.Equal(t, []string{"/failed-root"}, retry.ReconcileRoots)
+		assert.Equal(t, []string{"/coalesced"}, retry.Paths)
 	})
 }
 
