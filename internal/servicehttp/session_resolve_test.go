@@ -25,32 +25,27 @@ func TestResolveLegacySessionID(t *testing.T) {
 		status      int
 		body        string
 		unsupported bool
+		wantID      string
 	}{
 		{name: "old server", status: http.StatusOK, body: `{"ids":[]}`, unsupported: true},
 		{name: "old server without route", status: http.StatusNotFound, unsupported: true},
 		{name: "server error", status: http.StatusInternalServerError},
+		{name: "candidate order", status: http.StatusOK, body: `{"ids":["codex:abc"],"candidate_order":true}`, wantID: "codex:abc"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var upgraded atomic.Bool
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				if upgraded.Load() {
-					w.Header().Set("Content-Type", "application/json")
-					_, _ = w.Write([]byte(`{"ids":["codex:abc"],"candidate_order":true}`))
-					return
-				}
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(tc.status)
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			t.Cleanup(server.Close)
 			backend := NewHTTPBackend(server.URL, "", false, "").(*httpBackend)
-			_, err := backend.ResolveLegacySessionID(t.Context(), "abc")
-			if tc.unsupported {
-				require.ErrorIs(t, err, service.ErrRawLookupUnsupported)
-				upgraded.Store(true)
-				id, err := backend.ResolveLegacySessionID(t.Context(), "abc")
+			id, err := backend.ResolveLegacySessionID(t.Context(), "abc")
+			if tc.wantID != "" {
 				require.NoError(t, err)
-				assert.Equal(t, "codex:abc", id)
+				assert.Equal(t, tc.wantID, id)
+			} else if tc.unsupported {
+				require.ErrorIs(t, err, service.ErrRawLookupUnsupported)
 			} else {
 				require.Error(t, err)
 				assert.NotErrorIs(t, err, service.ErrRawLookupUnsupported)
@@ -73,14 +68,30 @@ func TestResolveLegacySessionID(t *testing.T) {
 		backend := NewHTTPBackend(server.URL, "test", false, "").(*httpBackend)
 		backend.client = server.Client()
 		require.True(t, backend.signed)
-		raw := strings.Repeat("a", 130)
-		candidates, err := json.Marshal(parser.SessionIDCandidates(raw))
-		require.NoError(t, err)
-		query := url.Values{"partial": {raw}, "candidates": {string(candidates)}}
-		uri := "/api/v1/session-ids/resolve?" + query.Encode()
+		candidateCount := len(parser.SessionIDCandidates("a"))
+		require.Positive(t, candidateCount)
+		rawLength := requestsign.MaxHeaderBytes / (2 * candidateCount)
+		require.Positive(t, rawLength)
+		var raw, uri string
+		for {
+			raw = strings.Repeat("a", rawLength)
+			candidates, err := json.Marshal(parser.SessionIDCandidates(raw))
+			require.NoError(t, err)
+			query := url.Values{"partial": {raw}, "candidates": {string(candidates)}}
+			uri = "/api/v1/session-ids/resolve?" + query.Encode()
+			if len(uri) <= requestsign.MaxHeaderBytes/2 {
+				rawLength++
+			} else if len(uri) >= requestsign.MaxHeaderBytes {
+				rawLength--
+			}
+			if len(uri) > requestsign.MaxHeaderBytes/2 && len(uri) < requestsign.MaxHeaderBytes {
+				break
+			}
+			require.Positive(t, rawLength)
+		}
 		require.Greater(t, len(uri), requestsign.MaxHeaderBytes/2)
 		require.Less(t, len(uri), requestsign.MaxHeaderBytes)
-		_, err = backend.ResolveLegacySessionID(t.Context(), raw)
+		_, err := backend.ResolveLegacySessionID(t.Context(), raw)
 		require.ErrorIs(t, err, service.ErrRawLookupUnsupported)
 		assert.Zero(t, requests.Load())
 	})

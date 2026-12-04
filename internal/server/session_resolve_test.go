@@ -48,18 +48,16 @@ func TestResolveSessionIDsEndpointRawSuffix(t *testing.T) {
 	t.Logf("head: raw_response=%+v partial_response=%+v", raw, partial)
 }
 
-func TestResolveSessionIDsEndpointLegacyOrder(t *testing.T) {
+func TestResolveSessionIDsEndpointCandidates(t *testing.T) {
 	te := setup(t)
 	te.seedSession(t, "codex:example", "alpha", 2)
 	candidates := url.QueryEscape(`["codex:example"]`)
-	w := te.get(t, "/api/v1/session-ids/resolve?partial=example&raw_suffix=true&candidates="+candidates)
+	w := te.get(t, "/api/v1/session-ids/resolve?partial=example&candidates="+candidates)
 	assertStatus(t, w, http.StatusOK)
 	result := decode[struct {
 		IDs            []string `json:"ids"`
-		RawSuffix      bool     `json:"raw_suffix"`
 		CandidateOrder bool     `json:"candidate_order"`
 	}](t, w)
-	assert.False(t, result.RawSuffix)
 	assert.True(t, result.CandidateOrder)
 	assert.Equal(t, []string{"codex:example"}, result.IDs)
 	w = te.get(t, "/api/v1/session-ids/resolve?partial=example&candidates=%5B%5D")

@@ -21,20 +21,16 @@ func (s *exactResolveStore) ListSessions(_ context.Context, filter db.SessionFil
 	return s.page, nil
 }
 
-type unexpectedResolveGet struct{ service.SessionService }
-
-func (unexpectedResolveGet) Get(context.Context, string) (*service.SessionDetail, error) {
-	panic("unexpected per-session lookup")
-}
-
 func TestResolveLegacySessionIDUsesExactBatch(t *testing.T) {
 	store := &exactResolveStore{page: db.SessionPage{Sessions: []db.Session{{ID: "copilot:abc"}, {ID: "codex:abc"}}}}
 	candidates := []string{"abc", "codex:abc", "copilot:abc"}
-	id, err := service.ResolveLegacySessionID(t.Context(), store, unexpectedResolveGet{}, candidates)
+	sessions := &resolveGetService{}
+	id, err := service.ResolveLegacySessionID(t.Context(), store, sessions, candidates)
 	require.NoError(t, err)
 	assert.Equal(t, "codex:abc", id)
 	assert.True(t, store.filter.IDsExact)
 	assert.Equal(t, candidates, store.filter.IDs)
+	assert.Empty(t, sessions.calls)
 }
 
 type resolveGetService struct {

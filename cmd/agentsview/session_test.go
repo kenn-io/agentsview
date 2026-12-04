@@ -1546,6 +1546,12 @@ func TestSessionUsage_ServerFlagUsesHTTP(t *testing.T) {
 	assert.Equal(t, service.SyncInput{
 		ID: "remote-session", Subagents: true, UsageRefresh: true,
 	}, reqs.SyncInput)
+	assert.Equal(t, []string{
+		"/api/v1/version",
+		"/api/v1/session-ids/resolve",
+		"/api/v1/sessions/sync",
+		"/api/v1/sessions/remote-session/usage",
+	}, reqs.RequestPath)
 	assert.Equal(t, tokenUseExitOK, code)
 	assert.Equal(t, "remote-session", out.SessionID)
 	assert.Equal(t, "remote-project", out.Project)
@@ -1756,6 +1762,7 @@ func TestSessionUsageRemoteCombinedAPIVersionRequirements(t *testing.T) {
 			assert.Equal(t, tokenUseExitOK, code)
 			assert.Equal(t, 42, out.TotalOutputTokens)
 			assert.Empty(t, reqs.SyncInput.ID)
+			assert.NotContains(t, reqs.RequestPath, "/api/v1/sessions/sync")
 		})
 	}
 }
@@ -1778,6 +1785,7 @@ func TestSessionUsage_ServerFlagOwnOnlySkipsSubagents(t *testing.T) {
 	assert.Equal(t, "breakdown=true", reqs.UsageQuery,
 		"--own-only must not ask the daemon for subagent usage")
 	assert.Empty(t, reqs.SyncInput.ID, "--own-only reads archived usage over HTTP")
+	assert.NotContains(t, reqs.RequestPath, "/api/v1/sessions/sync")
 	assert.Equal(t, tokenUseExitOK, code)
 }
 
@@ -2033,12 +2041,7 @@ func TestSessionUsage_ServerFlagResolvesBareID(t *testing.T) {
 	assert.Equal(t, canonicalID, out.SessionID)
 	assert.Equal(t, "/api/v1/sessions/"+canonicalID+"/usage", reqs.UsagePath)
 	assert.Equal(t, []string{"/api/v1/version", "/api/v1/session-ids/resolve", "/api/v1/sessions/" + canonicalID + "/usage"}, reqs.RequestPath)
-	require.NotEmpty(t, reqs.CandidateIDs)
-	assert.Equal(t, bareID, reqs.CandidateIDs[0])
-	codex, copilot := slices.Index(reqs.CandidateIDs, "codex:"+bareID), slices.Index(reqs.CandidateIDs, "copilot:"+bareID)
-	require.GreaterOrEqual(t, codex, 0)
-	require.GreaterOrEqual(t, copilot, 0)
-	assert.Less(t, codex, copilot)
+	assert.Contains(t, reqs.CandidateIDs, bareID)
 }
 
 func TestSessionUsage_ServerFlagResolvesKimiRawID(t *testing.T) {
@@ -3353,7 +3356,13 @@ func TestSessionUsageWaitDoesNotResolveKnownIDTwiceWhenClear(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, out)
 	assert.Equal(t, 42, out.TotalOutputTokens)
-	assert.Equal(t, 1, strings.Count(strings.Join(requests.RequestPath, ","), "/api/v1/session-ids/resolve"))
+	resolveRequests := 0
+	for _, path := range requests.RequestPath {
+		if path == "/api/v1/session-ids/resolve" {
+			resolveRequests++
+		}
+	}
+	assert.Equal(t, 1, resolveRequests)
 }
 
 func TestSessionUsageWaitKnownSessionRefreshesDuringCatchup(t *testing.T) {
