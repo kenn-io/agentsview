@@ -253,13 +253,13 @@ func runSyncWorkerStartup(
 	var result workerResult
 	switch {
 	case database.NeedsResync():
-		stats := engine.ResyncAll(sync.WithStartupReconciliation(ctx), onProgress)
+		stats := engine.ResyncAll(ctx, onProgress)
 		if stats.Aborted && ctx.Err() == nil {
 			// Mirror the in-process startup path (runInitialResync,
 			// syncThenRunLocked): a safety-aborted resync still catches up
 			// incrementally against the existing archive instead of leaving
 			// safely applicable updates unsynchronized.
-			stats = engine.SyncAll(sync.WithStartupReconciliation(ctx), onProgress)
+			stats = engine.SyncAll(ctx, onProgress)
 		}
 		result = workerResultFromStats(ctx, stats)
 	case mode == "audit":

@@ -2324,7 +2324,7 @@ func runInitialResync(
 	fmt.Println("Data version changed, running full resync...")
 	t := time.Now()
 	progress := newResyncProgressPrinter(os.Stdout, time.Now)
-	stats := engine.ResyncAll(sync.WithStartupReconciliation(ctx), func(p sync.Progress) {
+	stats := engine.ResyncAll(ctx, func(p sync.Progress) {
 		progress.Print(p)
 		startupProgress.SetSyncProgress(p)
 	})
