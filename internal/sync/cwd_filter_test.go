@@ -676,6 +676,85 @@ func TestReconcileWatchRootsRevokesRejectedBaselineOnPageFailure(
 		"a source removed before retry must not tombstone its filtered session")
 }
 
+type removeAfterReconciliationSpool struct {
+	reconciliationSpoolStore
+	path string
+}
+
+func (spool *removeAfterReconciliationSpool) CloseAndRemove(ctx context.Context) error {
+	return errors.Join(spool.reconciliationSpoolStore.CloseAndRemove(ctx), os.Remove(spool.path))
+}
+
+func TestStartupReconciliationRevokesRejectedBaselineBeforeVanishedRetry(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		cleanupFails bool
+	}{{name: "revokes baseline"}, {name: "cleanup failure", cleanupFails: true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fx := newEngineFixture(t)
+			filteredPath := fx.writeClaudeSession(t, "project", "filtered.jsonl", "first")
+			vanishedPath := fx.writeClaudeSession(t, "project", "vanished.jsonl", "first")
+			require.Equal(t, 2, fx.engine.SyncAll(t.Context(), nil).Synced)
+			filteredID := fx.sessionIDFor(t, filteredPath)
+			var initialBaseline int
+			require.NoError(t, fx.db.Reader().QueryRow(t.Context(), "SELECT count(*) FROM local_session_source_baselines WHERE session_id = ?", filteredID).Scan(&initialBaseline))
+			require.Equal(t, 1, initialBaseline)
+			require.NoError(t, fx.db.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), "UPDATE sessions SET cwd = '/outside/project' WHERE id = ?", filteredID)
+				return err
+			}))
+			if tc.cleanupFails {
+				require.NoError(t, fx.db.Update(t.Context(), func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_baseline_cleanup BEFORE DELETE ON local_session_source_baselines BEGIN SELECT RAISE(FAIL, 'baseline cleanup failed'); END`)
+					return err
+				}))
+			}
+			fx.appendClaudeMessage(t, filteredPath, "changed")
+			fx.appendClaudeMessage(t, vanishedPath, "changed")
+			fx.engine.Close()
+			factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+			require.True(t, ok)
+			fx.engine = NewEngine(t.Context(), fx.db, EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {fx.claudeDir}},
+				Machine:   "local", IncludeCwdPrefixes: []string{"/workspace/allowed"},
+				ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{factory, t, vanishedPath, "fingerprint"}},
+			})
+			t.Cleanup(fx.engine.Close)
+			defaultFactory := fx.engine.reconciliationSpoolFactory
+			fx.engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
+				spool, err := defaultFactory(ctx, path)
+				if err != nil {
+					return nil, err
+				}
+				fx.engine.reconciliationSpoolFactory = defaultFactory
+				return &removeAfterReconciliationSpool{reconciliationSpoolStore: spool, path: filteredPath}, nil
+			}
+
+			err := fx.engine.ReconcileStartupWatchRoots(t.Context(), []string{fx.claudeDir}, false)
+			if tc.cleanupFails {
+				require.ErrorContains(t, err, "baseline cleanup failed")
+			} else {
+				require.NoError(t, err)
+			}
+			_, err = os.Stat(vanishedPath)
+			require.ErrorIs(t, err, os.ErrNotExist)
+			var baselineCount int
+			require.NoError(t, fx.db.Reader().QueryRow(t.Context(), "SELECT count(*) FROM local_session_source_baselines WHERE session_id = ?", filteredID).Scan(&baselineCount))
+			if tc.cleanupFails {
+				assert.Equal(t, 1, baselineCount)
+			} else {
+				assert.Zero(t, baselineCount)
+			}
+			preserved, err := fx.db.GetSessionFull(t.Context(), filteredID)
+			require.NoError(t, err)
+			require.NotNil(t, preserved)
+			assert.Nil(t, preserved.SourceMissingAt)
+		})
+	}
+}
+
 func TestReconcileWatchRootsRevokesSourceWideRejectedBaselineOnFinalizationFailure(
 	t *testing.T,
 ) {

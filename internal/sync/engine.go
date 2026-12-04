@@ -4892,6 +4892,11 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			break
 		}
 		if len(stats.vanishedSources) > 0 {
+			if err := e.revokeRejectedReconciliationBaselines(ctx, baselineTracker.listRejected(), baselineTracker.listRejectedExactOwnerships()); err != nil {
+				stats.RecordFailed()
+				stats.Aborted = true
+				retErr = err
+			}
 			break
 		}
 		authority := newReconciliationAuthority(authoritativeProviders, providers, completedScopes, spool)
