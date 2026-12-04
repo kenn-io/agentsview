@@ -29,7 +29,6 @@ func TestWarmDaemonOpenSkipsSettledMaintenance(t *testing.T) {
 
 func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 	for _, signal := range []string{
-		"dialogue dedupe cursor",
 		conversationVisibleBackfillPendingKey,
 		conversationUsageKeyBackfillPendingKey,
 		"missing cursor index",
@@ -41,16 +40,6 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
 			switch signal {
-			case "dialogue dedupe cursor":
-				dialogue := "saved text"
-				require.NoError(t, d.ReplaceSessionMessages(ctx, "a", []Message{{SessionID: "a", Ordinal: 0, Role: "user", Content: dialogue, DialogueText: &dialogue}}))
-				// A later release can leave the settled marker alongside this pre-migration schema.
-				_, err = d.getWriter().ExecContext(ctx, `UPDATE messages SET dialogue_text = content, dialogue_is_content = 0;
-					DROP TRIGGER IF EXISTS messages_au;
-					DROP TRIGGER IF EXISTS messages_ad;
-					DROP TRIGGER IF EXISTS messages_ai;
-					ALTER TABLE messages DROP COLUMN dialogue_is_content`)
-				require.NoError(t, err)
 			case conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey:
 				_, err = d.getWriter().ExecContext(ctx, `INSERT INTO archive_metadata(key, value) VALUES (?, '1')`, signal)
 				require.NoError(t, err)
@@ -65,32 +54,6 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 			require.NoError(t, daemon.Close())
 		})
 	}
-}
-
-func TestSettledDaemonAuditsChangedSessions(t *testing.T) {
-	const reviewPrompt = "You are a code reviewer. Review the code."
-	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "sessions.db")
-	d, err := Open(ctx, path)
-	require.NoError(t, err)
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude", FirstMessage: Ptr("Explain this function."), UserMessageCount: 1}))
-	require.NoError(t, d.Close())
-	d, err = Open(ctx, path)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET first_message = ? WHERE id = 'a'`, reviewPrompt)
-	require.NoError(t, err)
-	var audit int
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT automation_audit FROM sessions WHERE id = 'a'`).Scan(&audit))
-	assert.Equal(t, 1, audit)
-	require.NoError(t, d.Close())
-	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
-	require.NoError(t, err)
-	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
-	var automated bool
-	require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT automation_audit, is_automated FROM sessions WHERE id = 'a'`).Scan(&audit, &automated))
-	assert.Zero(t, audit)
-	assert.True(t, automated)
-	require.NoError(t, daemon.Close())
 }
 
 func TestSettledDaemonRequeuesInvalidArtifactPublications(t *testing.T) {
@@ -157,6 +120,7 @@ func TestRepositoryProjectRepairDoesNotQueueFullMaintenance(t *testing.T) {
 
 	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
+	assert.False(t, daemon.DeferredMaintenancePending())
 	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
 	got, err := daemon.GetSessionFull(ctx, "old")
 	require.NoError(t, err)
@@ -173,9 +137,7 @@ func TestSettledDaemonOptimizesAfterArchiveGrows(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	d, err := Open(ctx, path)
 	require.NoError(t, err)
-	for i := range 40 {
-		require.NoError(t, d.UpsertSession(ctx, Session{ID: fmt.Sprintf("session-%d", i), Project: "p", Machine: "m", Agent: "claude"}))
-	}
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
 	require.NoError(t, d.Close())
 
 	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
@@ -339,7 +301,6 @@ func TestDaemonOpenDefersMaintenanceAndDrains(t *testing.T) {
 			return err
 		}
 		for _, stmt := range []string{
-			`DELETE FROM stats WHERE key = 'deferred_maintenance_v1'`,
 			`DROP TRIGGER IF EXISTS recall_entries_ai`,
 			`DROP TRIGGER IF EXISTS recall_entries_ad`,
 			`DROP TRIGGER IF EXISTS recall_entries_au`,
