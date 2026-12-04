@@ -171,14 +171,6 @@ func (c *originMetadataCache) merge(resp OriginMetadataResponse) (delta db.Remot
 			}
 			c.Paths[key] = item
 			delta.PathIdentities[key] = item
-			if rootKey := normalizeCachePathKey(item.RootPath); rootKey != "" && rootKey != key {
-				if _, exists := c.Paths[rootKey]; !exists || item.IsGitRepo {
-					rootCopy := item
-					rootCopy.Path = item.RootPath
-					c.Paths[rootKey] = rootCopy
-					delta.PathIdentities[rootKey] = rootCopy
-				}
-			}
 		}
 	}
 	c.attachAuthoritativeCoverage(&delta)

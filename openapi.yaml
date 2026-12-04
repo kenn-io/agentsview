@@ -2670,6 +2670,8 @@ components:
           type: string
         observed_at:
           type: string
+        origin_identity:
+          $ref: "#/components/schemas/ExportProjectIdentity"
         project:
           type: string
         remote_candidate_count:

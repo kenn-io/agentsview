@@ -1901,6 +1901,10 @@ func (d *DB) CopySessionMetadataFrom(
 		if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", "recorded_git_remote") {
 			recordedRemote = "recorded_git_remote"
 		}
+		originIdentityCol := "''"
+		if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", "origin_identity_json") {
+			originIdentityCol = "origin_identity_json"
+		}
 		// An old thread row may contain a page's parser-source evidence.
 		// Move that evidence with the page instead of replacing the head's.
 		// Retain recovered source evidence when the old identity was unusable.
@@ -1910,14 +1914,14 @@ func (d *DB) CopySessionMetadataFrom(
 				git_remote_name, recorded_git_remote, repository_path, worktree_name,
 				worktree_root_path, worktree_relationship, checkout_state,
 				git_branch, remote_resolution, remote_candidate_count,
-				observed_at, normalized_remote, key_source, key
+				observed_at, normalized_remote, key_source, key, origin_identity_json
 			)
 			SELECT COALESCE(mapped.target_id, snapshot.session_id),
 				project, machine, root_path, git_remote,
 				git_remote_name, `+recordedRemote+`, repository_path, worktree_name,
 				worktree_root_path, worktree_relationship, checkout_state,
 				git_branch, remote_resolution, remote_candidate_count,
-				observed_at, normalized_remote, key_source, key
+				observed_at, normalized_remote, key_source, key, `+originIdentityCol+`
 			FROM old_db.session_project_identity_snapshots snapshot
 			LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = snapshot.session_id
 			WHERE COALESCE(mapped.target_id, snapshot.session_id) IN (SELECT id FROM main.sessions)
@@ -1940,7 +1944,9 @@ func (d *DB) CopySessionMetadataFrom(
 					observed_at = excluded.observed_at,
 					normalized_remote = excluded.normalized_remote,
 					key_source = excluded.key_source,
-					key = excluded.key
+					key = excluded.key,
+					origin_identity_json = COALESCE(NULLIF(excluded.origin_identity_json, ''),
+						session_project_identity_snapshots.origin_identity_json)
 			WHERE NOT (
 				session_project_identity_snapshots.recorded_git_remote != ''
 				AND (excluded.remote_resolution = 'ambiguous' OR trim(excluded.git_remote) = '')

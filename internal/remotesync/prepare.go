@@ -1504,6 +1504,10 @@ func (hs RemoteSync) prepareOriginMetadata(
 			return ctx.Err()
 		}
 		log.Printf("remote sync origin metadata (%s): %v", hs.Host, err)
+		if hadPending {
+			full := cache.fullApply()
+			prepared.originMetadataDelta = &full
+		}
 		return nil
 	}
 	delta, changed := cache.merge(resp)
@@ -1562,11 +1566,9 @@ func (hs RemoteSync) prepareOriginMetadata(
 			addProbePath(p, false)
 		}
 		callLocations = hintCalls
-		if needFullScan {
-			prepared.pendingMirrorScanned = true
-		}
 	}
 
+	pathLookupFailed := false
 	for len(missing) > 0 {
 		chunkLen := min(len(missing), maxOriginMetadataPaths)
 		chunk := missing[:chunkLen]
@@ -1585,6 +1587,7 @@ func (hs RemoteSync) prepareOriginMetadata(
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			pathLookupFailed = true
 			log.Printf("remote sync origin path resolution (%s): %v", hs.Host, pathErr)
 			break
 		}
@@ -1594,6 +1597,9 @@ func (hs RemoteSync) prepareOriginMetadata(
 			changed = true
 			mergeOriginApply(&delta, pathDelta)
 		}
+	}
+	if mirrorRoot != "" && needFullScan && !pathLookupFailed {
+		prepared.pendingMirrorScanned = true
 	}
 
 	if changed && persistRoot != "" {

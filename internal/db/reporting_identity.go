@@ -32,7 +32,16 @@ func (db *DB) reportingSessionReferences(ctx context.Context, tx *sql.Tx, sessio
 			return err
 		}
 		for id, observation := range snapshots {
-			references[id] = export.ResolveProjectReferenceFromObservation(observation, scope)
+			ref := export.ResolveProjectReferenceFromObservation(observation, scope)
+			if observation.OriginIdentity != nil &&
+				ref.Identity != nil &&
+				ref.Identity.Kind == export.ProjectKindMachineRoot &&
+				observation.OriginIdentity.Kind == export.ProjectKindMachineRoot &&
+				observation.OriginIdentity.Key != "" {
+				idCopy := *observation.OriginIdentity
+				ref.Identity = &idCopy
+			}
+			references[id] = ref
 		}
 		return nil
 	})

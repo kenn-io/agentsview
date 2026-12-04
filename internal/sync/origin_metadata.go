@@ -26,9 +26,6 @@ type OriginMetadataProvider interface {
 }
 
 func normalizeOriginPath(raw string) string {
-	if normalized, ok, err := export.NormalizeRootPath(raw); err == nil && ok {
-		return normalized
-	}
 	return filepath.Clean(raw)
 }
 
@@ -129,7 +126,9 @@ func ResolveLocalPathIdentity(
 	}
 
 	if len(worktreeMappings) > 0 {
-		if mapped, ok := db.ResolveWorktreeProjectFromSortedMappings(worktreeMappings, result.RootPath, project); ok {
+		if mapped, ok := db.ResolveWorktreeProjectFromSortedMappings(worktreeMappings, filepath.Clean(probe), project); ok {
+			project = mapped
+		} else if mapped, ok := db.ResolveWorktreeProjectFromSortedMappings(worktreeMappings, result.RootPath, project); ok {
 			project = mapped
 		}
 	}
@@ -177,32 +176,25 @@ func (e *Engine) originProjectAndCwd(
 	rawSessionID string,
 	filePath *string,
 	cwd string,
-) (project string, originCwd string) {
+) (project string, originCwd string, authoritative bool) {
 	if e.originMetadata == nil {
-		return "", ""
+		return "", "", false
 	}
 	if orig, ok := e.lookupOriginSession(rawSessionID, filePath); ok {
-		project = strings.TrimSpace(orig.Project)
-		originCwd = strings.TrimSpace(orig.Cwd)
-		if project != "" || originCwd != "" {
-			return project, originCwd
-		}
+		return strings.TrimSpace(orig.Project), strings.TrimSpace(orig.Cwd), true
 	}
 	lookupCwd := strings.TrimSpace(cwd)
-	if lookupCwd == "" {
-		lookupCwd = originCwd
-	}
 	if lookupCwd != "" {
 		if pathID, ok := e.originMetadata.PathIdentity(lookupCwd); ok {
-			return strings.TrimSpace(pathID.Project), originCwd
+			return strings.TrimSpace(pathID.Project), "", false
 		}
 	}
-	return "", originCwd
+	return "", "", false
 }
 
 func (e *Engine) snapshotProjectForWrite(pw pendingWrite, s db.Session) string {
 	if e.originMetadata != nil && !pw.sourceIdentityUnverified {
-		if proj, _ := e.originProjectAndCwd(pw.sess.ID, s.FilePath, s.Cwd); proj != "" {
+		if proj, _, _ := e.originProjectAndCwd(pw.sess.ID, s.FilePath, s.Cwd); proj != "" {
 			return proj
 		}
 	}
@@ -266,6 +258,7 @@ func observationFromOriginSession(
 		RemoteResolution:     orig.RemoteResolution,
 		RemoteCandidateCount: orig.RemoteCandidateCount,
 		ObservedAt:           observedAt,
+		OriginIdentity:       orig.OriginIdentity,
 	}
 	if branch := strings.TrimSpace(s.GitBranch); branch != "" && obs.GitBranch == "" {
 		obs.GitBranch = branch

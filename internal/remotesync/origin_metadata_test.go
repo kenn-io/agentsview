@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/worktree"
 )
 
 type remoteOriginFixture struct {
@@ -215,11 +216,7 @@ func assertCollectorSessionOriginPreserved(t *testing.T, collectorDB *db.DB, hos
 		WHERE session_id = ?`, storedID).Scan(&snapProject, &snapRemote, &snapRepoPath, &snapWorktreeRel))
 	assert.Equal(t, "demo_app", snapProject)
 	assert.Equal(t, "https://github.com/example/demo-app.git", snapRemote)
-	wantNormRepo := wantMainRepo
-	if norm, ok, normErr := export.NormalizeRootPath(wantMainRepo); normErr == nil && ok {
-		wantNormRepo = norm
-	}
-	assert.Equal(t, wantNormRepo, snapRepoPath)
+	assert.Equal(t, wantMainRepo, snapRepoPath)
 	assert.Equal(t, string(export.WorktreeLinked), snapWorktreeRel)
 
 	rows, err := collectorDB.Reader().QueryContext(t.Context(), `
@@ -1373,4 +1370,323 @@ func TestRemoteSyncOriginMetadataIncrementalTouchAndProjectReassignment(t *testi
 	require.NoError(t, err)
 	require.NotNil(t, sessB)
 	assert.Equal(t, "reassigned_rootless", sessB.Project)
+}
+
+func TestRemoteSyncOriginMetadataFailedRetryFetchStillAppliesPendingCache(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	repoA := filepath.Join(root, "code", "repo-a")
+	repoB := filepath.Join(root, "code", "repo-b")
+	writeTestGitRepo(t, repoA, "https://github.com/example/repo-a.git", "main")
+	writeTestGitRepo(t, repoB, "https://github.com/example/repo-b.git", "main")
+
+	claudeDir := filepath.Join(root, "claude-projects")
+	sess1ID := "019eb791-cf7d-75c1-8439-9ed74c123061"
+	sess2ID := "019eb791-cf7d-75c1-8439-9ed74c123062"
+	sess2Path := filepath.Join(claudeDir, "p", sess2ID+".jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Join(claudeDir, "p"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(claudeDir, "p", sess1ID+".jsonl"), []byte(testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("s1", "2026-07-28T10:00:00Z", repoA),
+		testjsonl.ClaudeAssistantJSON([]map[string]any{{"type": "text", "text": "ok"}}, "2026-07-28T10:01:00Z"),
+	)), 0o644))
+	require.NoError(t, os.WriteFile(sess2Path, []byte(testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("s2", "2026-07-28T10:02:00Z", repoB),
+		testjsonl.ClaudeAssistantJSON([]map[string]any{{"type": "text", "text": "ok"}}, "2026-07-28T10:03:00Z"),
+	)), 0o644))
+
+	remoteDBPath := filepath.Join(root, "remote.db")
+	remoteDB := dbtest.OpenTestDBAt(t, remoteDBPath)
+	eng := syncpkg.NewEngine(t.Context(), remoteDB, syncpkg.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {claudeDir}},
+		Machine:   "local",
+	})
+	stats := eng.SyncAll(t.Context(), nil)
+	eng.Close()
+	require.Equal(t, 2, stats.Synced)
+
+	remoteCfg := config.Config{
+		DataDir:   root,
+		DBPath:    remoteDBPath,
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {claudeDir}},
+	}
+	srv := startRemoteOriginServer(t, remoteCfg, remoteDB, true, nil)
+
+	collectorDir := t.TempDir()
+	collectorDB := dbtest.OpenTestDBAt(t, filepath.Join(collectorDir, "collector.db"))
+
+	// Sync 1: baseline succeeds.
+	prep1, err := RemoteSync{Host: "workbox", Source: HTTPSource{URL: srv.URL}, DataDir: collectorDir, DB: collectorDB}.Prepare(t.Context())
+	require.NoError(t, err)
+	_, err = prep1.ImportActive(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, prep1.Close())
+
+	// Sync 2: source reassigns sess1; Prepare caches it, then aborts before ImportActive.
+	_, err = remoteDB.AssignSessionProject(t.Context(), sess1ID, "cached_pending_project")
+	require.NoError(t, err)
+	prep2, err := RemoteSync{Host: "workbox", Source: HTTPSource{URL: srv.URL}, DataDir: collectorDir, DB: collectorDB}.Prepare(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, prep2.Close())
+
+	// Sync 3: sess2 transcript changes while the origin-metadata fetch fails.
+	// Pending cached updates for sess1 must still be applied (not acknowledged unapplied).
+	origS2, err := os.ReadFile(sess2Path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(sess2Path, []byte(string(origS2)+testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("more work", "2026-07-28T10:04:00Z", repoB),
+		testjsonl.ClaudeAssistantJSON([]map[string]any{{"type": "text", "text": "done"}}, "2026-07-28T10:05:00Z"),
+	)), 0o644))
+
+	httpSrc := HTTPSource{URL: srv.URL}
+	failingSrc := stubOriginMetaSource{
+		Source: httpSrc,
+		onOrigin: func(ctx context.Context, req OriginMetadataRequest) (OriginMetadataResponse, error) {
+			return OriginMetadataResponse{}, &StatusError{Code: http.StatusInternalServerError, Status: "500 Internal Server Error"}
+		},
+	}
+	prep3, err := RemoteSync{Host: "workbox", Source: failingSrc, DataDir: collectorDir, DB: collectorDB}.Prepare(t.Context())
+	require.NoError(t, err)
+	_, err = prep3.ImportActive(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, prep3.Close())
+
+	s1, err := collectorDB.GetSessionFull(t.Context(), "workbox~"+sess1ID)
+	require.NoError(t, err)
+	assert.Equal(t, "cached_pending_project", s1.Project)
+}
+
+func TestRemoteSyncOriginMetadataPathLookupFailureRetriesOnNextIdleSync(t *testing.T) {
+	fx := createRemoteOriginFixture(t)
+	remoteCfg := config.Config{
+		DataDir:   fx.root,
+		DBPath:    filepath.Join(fx.root, "missing.db"),
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {fx.claudeDir}},
+	}
+	srv := startRemoteOriginServer(t, remoteCfg, nil, true, nil)
+	httpSrc := HTTPSource{URL: srv.URL}
+
+	collectorDir := t.TempDir()
+	collectorDB := dbtest.OpenTestDBAt(t, filepath.Join(collectorDir, "collector.db"))
+
+	// Sync 1: fail follow-up path resolution. Discovery must stay incomplete
+	// (MirrorScanned == false) so the next idle sync retries and repairs attribution.
+	failPaths := true
+	wrapped := stubOriginMetaSource{
+		Source: httpSrc,
+		onOrigin: func(ctx context.Context, req OriginMetadataRequest) (OriginMetadataResponse, error) {
+			if failPaths && len(req.Paths) > 0 {
+				return OriginMetadataResponse{}, &StatusError{Code: http.StatusServiceUnavailable, Status: "503 Service Unavailable"}
+			}
+			return httpSrc.OriginMetadata(ctx, req)
+		},
+	}
+
+	prep1, err := RemoteSync{Host: "workbox", Source: wrapped, DataDir: collectorDir, DB: collectorDB}.Prepare(t.Context())
+	require.NoError(t, err)
+	_, err = prep1.ImportActive(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, prep1.Close())
+
+	cacheAfter1 := loadOriginMetadataCache(MirrorDir(collectorDir, "workbox"))
+	assert.False(t, cacheAfter1.MirrorScanned)
+	assert.Empty(t, queryToolCallTouches(t, collectorDB, "workbox~"+fx.rawSessionID))
+
+	// Sync 2 on idle mirror after transient failure clears: repairs session + calls
+	// and marks MirrorScanned == true.
+	failPaths = false
+	prep2, err := RemoteSync{Host: "workbox", Source: wrapped, DataDir: collectorDir, DB: collectorDB}.Prepare(t.Context())
+	require.NoError(t, err)
+	_, err = prep2.ImportActive(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, prep2.Close())
+
+	cacheAfter2 := loadOriginMetadataCache(MirrorDir(collectorDir, "workbox"))
+	assert.True(t, cacheAfter2.MirrorScanned)
+	assertCollectorSessionOriginPreserved(t, collectorDB, "workbox", fx.rawSessionID, fx.mainRepo)
+}
+
+func TestRemoteSyncOriginMetadataAuthoritativeCwdClearAndSyncMarker(t *testing.T) {
+	collectorDB := dbtest.OpenTestDBAt(t, filepath.Join(t.TempDir(), "collector.db"))
+	const rawID = "cursor-sess-1"
+	const storedID = "workbox~" + rawID
+
+	_, err := collectorDB.CreateWorktreeProjectMapping(t.Context(), db.WorktreeProjectMapping{
+		Machine:    "workbox",
+		PathPrefix: "/old/workspace",
+		Layout:     "explicit",
+		Project:    "stale_rule_project",
+		Enabled:    true,
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, collectorDB.UpsertSession(t.Context(), db.Session{
+		ID:      storedID,
+		Project: "stale_rule_project",
+		Machine: "workbox",
+		Agent:   "cursor",
+		Cwd:     "/old/workspace/sub",
+	}))
+	const oldMarker = "2026-01-01T00:00:00.000Z"
+	require.NoError(t, collectorDB.Update(t.Context(), func(tx *sql.Tx) error {
+		_, execErr := tx.ExecContext(t.Context(), `
+			UPDATE sessions
+			SET created_at = ?, started_at = ?, ended_at = ?,
+			    local_modified_at = ?, file_mtime = NULL
+			WHERE id = ?`, oldMarker, oldMarker, oldMarker, oldMarker, storedID)
+		return execErr
+	}))
+
+	var markerBefore string
+	require.NoError(t, collectorDB.Reader().QueryRowContext(t.Context(),
+		`SELECT COALESCE(sync_marker, '') FROM sessions WHERE id = ?`, storedID,
+	).Scan(&markerBefore))
+	assert.Equal(t, oldMarker, markerBefore)
+
+	// Authoritative update clears cwd and sets project without transcript changes.
+	n, err := collectorDB.ApplyRemoteOriginMetadata(t.Context(), "workbox", db.RemoteOriginMetadataApply{
+		AuthoritativeSessionIDs: map[string]struct{}{rawID: {}},
+		Sessions: []db.RemoteOriginSessionIdentity{{
+			SessionID: rawID,
+			Project:   "cleared_cursor_project",
+			Cwd:       "",
+		}},
+	})
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, n, 1)
+
+	sess, err := collectorDB.GetSessionFull(t.Context(), storedID)
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Empty(t, sess.Cwd)
+	assert.Equal(t, "cleared_cursor_project", sess.Project)
+
+	var markerAfter, localModAfter string
+	require.NoError(t, collectorDB.Reader().QueryRowContext(t.Context(),
+		`SELECT COALESCE(sync_marker, ''), COALESCE(local_modified_at, '') FROM sessions WHERE id = ?`, storedID,
+	).Scan(&markerAfter, &localModAfter))
+	assert.Greater(t, localModAfter, oldMarker)
+	assert.Greater(t, markerAfter, oldMarker)
+}
+
+func TestRemoteSyncOriginMetadataSubfolderMappingDoesNotOverwriteRootAlias(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	monoRepo := filepath.Join(root, "code", "monorepo")
+	billingDir := filepath.Join(monoRepo, "services", "billing")
+	require.NoError(t, os.MkdirAll(billingDir, 0o755))
+	writeTestGitRepo(t, monoRepo, "https://github.com/example/monorepo.git", "main")
+
+	claudeDir := filepath.Join(root, "claude-projects")
+	require.NoError(t, os.MkdirAll(filepath.Join(claudeDir, "p"), 0o755))
+	sBilling := "019eb791-cf7d-75c1-8439-9ed74c123071"
+	sRoot := "019eb791-cf7d-75c1-8439-9ed74c123072"
+	require.NoError(t, os.WriteFile(filepath.Join(claudeDir, "p", sBilling+".jsonl"), []byte(testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("billing", "2026-07-28T10:00:00Z", billingDir),
+		testjsonl.ClaudeAssistantJSON([]map[string]any{{"type": "text", "text": "ok"}}, "2026-07-28T10:01:00Z"),
+	)), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(claudeDir, "p", sRoot+".jsonl"), []byte(testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("root", "2026-07-28T11:00:00Z", monoRepo),
+		testjsonl.ClaudeAssistantJSON([]map[string]any{{"type": "text", "text": "ok"}}, "2026-07-28T11:01:00Z"),
+	)), 0o644))
+
+	remoteCfg := config.Config{
+		DataDir: root,
+		DBPath:  filepath.Join(root, "missing.db"),
+		WorktreeMappings: []worktree.Rule{{
+			PathPrefix: billingDir,
+			Layout:     "explicit",
+			Project:    "billing_svc",
+		}},
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {claudeDir}},
+	}
+	srv := startRemoteOriginServer(t, remoteCfg, nil, true, nil)
+
+	collectorDir := t.TempDir()
+	collectorDB := dbtest.OpenTestDBAt(t, filepath.Join(collectorDir, "collector.db"))
+	prep, err := RemoteSync{Host: "workbox", Source: HTTPSource{URL: srv.URL}, DataDir: collectorDir, DB: collectorDB}.Prepare(t.Context())
+	require.NoError(t, err)
+	_, err = prep.ImportActive(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, prep.Close())
+
+	gotBilling, err := collectorDB.GetSessionFull(t.Context(), "workbox~"+sBilling)
+	require.NoError(t, err)
+	gotRoot, err := collectorDB.GetSessionFull(t.Context(), "workbox~"+sRoot)
+	require.NoError(t, err)
+	assert.Equal(t, "billing_svc", gotBilling.Project)
+	assert.Equal(t, "monorepo", gotRoot.Project)
+}
+
+func TestRemoteSyncOriginMetadataLocalRepoMatchesSessionAndToolCallsInV8Export(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	localRepo := filepath.Join(root, "code", "local-only")
+	writeTestGitRepo(t, localRepo, "", "main") // no Git remote
+	localFile := filepath.Join(localRepo, "main.go")
+	require.NoError(t, os.WriteFile(localFile, []byte("package main\n"), 0o644))
+
+	claudeDir := filepath.Join(root, "claude-projects")
+	sessID := "019eb791-cf7d-75c1-8439-9ed74c123081"
+	sessPath := filepath.Join(claudeDir, "p", sessID+".jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(sessPath), 0o755))
+	require.NoError(t, os.WriteFile(sessPath, []byte(testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("reply one without tools", "2026-07-28T12:00:00Z", localRepo),
+		testjsonl.ClaudeAssistantJSON([]map[string]any{{"type": "text", "text": "answering directly"}}, "2026-07-28T12:01:00Z"),
+		testjsonl.ClaudeUserJSON("reply two reads same local repo", "2026-07-28T12:02:00Z", localRepo),
+		testjsonl.ClaudeAssistantJSON([]map[string]any{
+			{"type": "tool_use", "id": "call-local-same", "name": "Read", "input": map[string]any{"file_path": localFile}},
+		}, "2026-07-28T12:03:00Z"),
+	)), 0o644))
+
+	const remoteInstall = "223344556677889900aabbccddeeff11"
+	remoteDBPath := filepath.Join(root, "remote.db")
+	remoteDB := dbtest.OpenTestDBAt(t, remoteDBPath)
+	require.NoError(t, remoteDB.ConfigureArtifactLocalMachine(t.Context(), remoteInstall))
+	eng := syncpkg.NewEngine(t.Context(), remoteDB, syncpkg.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {claudeDir}},
+		Machine:   "local",
+	})
+	stats := eng.SyncAll(t.Context(), nil)
+	eng.Close()
+	require.Equal(t, 1, stats.Synced)
+
+	remoteCfg := config.Config{
+		DataDir:        root,
+		DBPath:         remoteDBPath,
+		InstallationID: remoteInstall,
+		AgentDirs:      map[parser.AgentType][]string{parser.AgentClaude: {claudeDir}},
+	}
+	srv := startRemoteOriginServer(t, remoteCfg, remoteDB, true, nil)
+
+	collectorDir := t.TempDir()
+	collectorDB := dbtest.OpenTestDBAt(t, filepath.Join(collectorDir, "collector.db"))
+	require.NoError(t, collectorDB.ConfigureArtifactLocalMachine(t.Context(), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"))
+	prep, err := RemoteSync{Host: "workbox", Source: HTTPSource{URL: srv.URL}, DataDir: collectorDir, DB: collectorDB}.Prepare(t.Context())
+	require.NoError(t, err)
+	_, err = prep.ImportActive(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, prep.Close())
+
+	day, err := collectorDB.ExportReportingDay(t.Context(), db.ReportingExportOptions{
+		ByMachine:     true,
+		Date:          time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC),
+		Now:           time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC),
+		SchemaVersion: 8,
+	})
+	require.NoError(t, err)
+	require.True(t, day.HasData)
+	remotePart, ok := day.Hours[12].Machines[remoteInstall]
+	require.True(t, ok)
+	require.NotNil(t, remotePart.Joint)
+
+	machineRootKeys := map[string]struct{}{}
+	for _, entry := range remotePart.Joint.Projects {
+		if entry.Identity != nil && entry.Identity.Kind == export.ProjectKindMachineRoot {
+			machineRootKeys[entry.Identity.Key] = struct{}{}
+		}
+	}
+	assert.Len(t, machineRootKeys, 1, "expected session fallback and tool-call touches to share one machine_root identity, got %v", machineRootKeys)
 }

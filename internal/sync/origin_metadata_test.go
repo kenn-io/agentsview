@@ -130,6 +130,25 @@ func TestResolveLocalPathIdentity(t *testing.T) {
 		assert.Equal(t, "custom_app", got.Project)
 	})
 
+	t.Run("subfolder rule matches requested cwd while retaining repo root", func(t *testing.T) {
+		pkgDir := filepath.Join(mainRepo, "pkg")
+		mappings := []db.WorktreeProjectMapping{{
+			Machine:    "local",
+			PathPrefix: pkgDir,
+			Layout:     "explicit",
+			Project:    "pkg_service",
+			Enabled:    true,
+		}}
+		gotPkg, ok := ResolveLocalPathIdentity(pkgDir, true, mappings)
+		require.True(t, ok)
+		assert.Equal(t, "pkg_service", gotPkg.Project)
+		assert.Equal(t, normalizeOriginPath(mainRepo), gotPkg.RootPath)
+
+		gotRoot, ok := ResolveLocalPathIdentity(mainRepo, true, mappings)
+		require.True(t, ok)
+		assert.Equal(t, "demo_app", gotRoot.Project)
+	})
+
 	t.Run("plain directory returns non-git identity", func(t *testing.T) {
 		got, ok := ResolveLocalPathIdentity(plainDir, true, nil)
 		require.True(t, ok)
@@ -521,4 +540,45 @@ func TestEngineAiderOriginMetadataCorrelatesByFilePath(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, gotSess)
 	assert.Equal(t, "source_run_zero_v2", gotSess.Project)
+}
+
+func TestRepositoryTouchLocationsCrossPlatform(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		cwd  string
+		call db.ToolCall
+		want []string
+	}{
+		{
+			name: "windows cwd with relative posix sibling path",
+			cwd:  `C:\dev\app`,
+			call: db.ToolCall{FilePath: `../lib/file.go`},
+			want: []string{`C:\dev\lib\file.go`},
+		},
+		{
+			name: "windows cwd with relative backslash sibling path",
+			cwd:  `C:\dev\app`,
+			call: db.ToolCall{FilePath: `..\lib\file.go`},
+			want: []string{`C:\dev\lib\file.go`},
+		},
+		{
+			name: "windows cwd with workdir and relative file",
+			cwd:  `D:\work\main`,
+			call: db.ToolCall{InputJSON: `{"workdir":"..\\shared","file_path":"pkg/util.go"}`},
+			want: []string{`D:\work\shared`, `D:\work\shared\pkg\util.go`},
+		},
+		{
+			name: "posix cwd with relative sibling path",
+			cwd:  `/home/dev/app`,
+			call: db.ToolCall{FilePath: `../lib/file.go`},
+			want: []string{`/home/dev/lib/file.go`},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, RepositoryTouchLocations(tc.cwd, tc.call))
+		})
+	}
 }

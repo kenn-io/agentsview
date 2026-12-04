@@ -215,6 +215,10 @@ type ProjectIdentityObservation struct {
 	// SourceRecorded marks a repository URL the session source recorded,
 	// which may repair a stored snapshot that lacks one. It is not stored.
 	SourceRecorded bool `json:"-"`
+	// OriginIdentity preserves an originating archive's machine_root
+	// repository identity across remote sync so session and tool-call
+	// reporting references agree on the same checkout.
+	OriginIdentity *ProjectIdentity `json:"-"`
 }
 
 type SessionExportCursor struct {

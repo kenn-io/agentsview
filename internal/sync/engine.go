@@ -11989,8 +11989,10 @@ func (e *Engine) prepareSessionNormalizedContext(
 		&s, pw.sourceCwdResolution, pw.sourceCwdStored, pw.sourceCwdStoredOK,
 	)
 	if !pw.sourceIdentityUnverified && e.originMetadata != nil {
-		origProject, origCwd := e.originProjectAndCwd(pw.sess.ID, s.FilePath, s.Cwd)
-		if s.Cwd == "" && origCwd != "" {
+		origProject, origCwd, authoritative := e.originProjectAndCwd(pw.sess.ID, s.FilePath, s.Cwd)
+		if authoritative {
+			s.Cwd = origCwd
+		} else if s.Cwd == "" && origCwd != "" {
 			s.Cwd = origCwd
 		}
 		if origProject != "" {

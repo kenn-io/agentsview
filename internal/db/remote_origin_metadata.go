@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -33,6 +34,7 @@ type RemoteOriginSessionIdentity struct {
 	RemoteResolution     export.ProjectResolution    `json:"remote_resolution,omitempty"`
 	RemoteCandidateCount int                         `json:"remote_candidate_count,omitempty"`
 	ObservedAt           string                      `json:"observed_at,omitempty"`
+	OriginIdentity       *export.ProjectIdentity     `json:"origin_identity,omitempty"`
 }
 
 // RemoteOriginPathIdentity carries originating-machine repository and worktree
@@ -178,8 +180,14 @@ func (db *DB) LoadLocalOriginMetadata(
 		cursor.AfterObservationRevision < 0 ||
 		cursor.AfterTouchID < 0 || cursor.AfterTouchChangeRevision < 0
 
+	archiveID, archiveSalt, _ := reportingArchiveScope(ctx, reader)
+	sourceScope := export.IdentityScope{
+		ArchiveID:   archiveID,
+		ArchiveSalt: archiveSalt,
+	}
+
 	if snap.Full {
-		sessions, err := loadAllLocalOriginSessions(ctx, reader, localMachines)
+		sessions, err := loadAllLocalOriginSessions(ctx, reader, localMachines, sourceScope)
 		if err != nil {
 			return snap, err
 		}
@@ -201,7 +209,7 @@ func (db *DB) LoadLocalOriginMetadata(
 	if snap.SnapshotRevision > cursor.AfterSnapshotRevision ||
 		(hasSessionChanges && snap.SessionChangeRevision > cursor.AfterSessionChangeRevision) {
 		sessions, deletes, err := loadDeltaLocalOriginSessions(
-			ctx, reader, localMachines,
+			ctx, reader, localMachines, sourceScope,
 			cursor.AfterSnapshotRevision, snap.SnapshotRevision,
 			hasSessionChanges, cursor.AfterSessionChangeRevision, snap.SessionChangeRevision,
 		)
@@ -309,6 +317,7 @@ func localMachineArgs(machines []string) []any {
 const originSessionSelectCols = `
 	s.id,
 	CASE WHEN s.agent = 'aider' THEN COALESCE(s.file_path, '') ELSE '' END,
+	COALESCE(NULLIF(snap.machine, ''), COALESCE(NULLIF(s.machine, ''), 'local')),
 	COALESCE(NULLIF(s.project, ''), COALESCE(snap.project, '')),
 	COALESCE(s.cwd, ''),
 	COALESCE(snap.root_path, ''),
@@ -328,6 +337,7 @@ func loadAllLocalOriginSessions(
 	ctx context.Context,
 	reader *readerHandle,
 	localMachines []string,
+	sourceScope export.IdentityScope,
 ) ([]RemoteOriginSessionIdentity, error) {
 	inClause := sqlInPlaceholders(len(localMachines))
 	query := `
@@ -344,13 +354,14 @@ func loadAllLocalOriginSessions(
 		return nil, fmt.Errorf("listing local origin session identities: %w", err)
 	}
 	defer rows.Close()
-	return scanOriginSessionIdentities(rows)
+	return scanOriginSessionIdentities(rows, sourceScope)
 }
 
 func loadDeltaLocalOriginSessions(
 	ctx context.Context,
 	reader *readerHandle,
 	localMachines []string,
+	sourceScope export.IdentityScope,
 	afterSnapRev, throughSnapRev int64,
 	hasSessionChanges bool,
 	afterSessionRev, throughSessionRev int64,
@@ -441,7 +452,7 @@ func loadDeltaLocalOriginSessions(
 				return fmt.Errorf("loading changed local origin session identities: %w", err)
 			}
 			defer rows.Close()
-			part, err := scanOriginSessionIdentities(rows)
+			part, err := scanOriginSessionIdentities(rows, sourceScope)
 			if err != nil {
 				return err
 			}
@@ -487,14 +498,18 @@ func loadDeltaLocalOriginSessions(
 	return sessions, deletes, nil
 }
 
-func scanOriginSessionIdentities(rows *sql.Rows) ([]RemoteOriginSessionIdentity, error) {
+func scanOriginSessionIdentities(
+	rows *sql.Rows,
+	sourceScope export.IdentityScope,
+) ([]RemoteOriginSessionIdentity, error) {
 	var out []RemoteOriginSessionIdentity
 	for rows.Next() {
 		var item RemoteOriginSessionIdentity
-		var worktreeRel, checkoutState, remoteRes string
+		var sourceMachine, worktreeRel, checkoutState, remoteRes string
 		if err := rows.Scan(
 			&item.SessionID,
 			&item.FilePath,
+			&sourceMachine,
 			&item.Project,
 			&item.Cwd,
 			&item.RootPath,
@@ -516,12 +531,64 @@ func scanOriginSessionIdentities(rows *sql.Rows) ([]RemoteOriginSessionIdentity,
 		item.WorktreeRelationship = export.WorktreeRelationship(worktreeRel)
 		item.CheckoutState = export.CheckoutState(checkoutState)
 		item.RemoteResolution = export.ProjectResolution(remoteRes)
+		// Preserve the source archive's opaque machine_root identity for
+		// repositories without Git remotes so collector reporting exports
+		// produce the same key for session fallback and tool-call touches.
+		if item.GitRemote == "" &&
+			(strings.TrimSpace(item.RootPath) != "" || strings.TrimSpace(item.RepositoryPath) != "") &&
+			sourceScope.ArchiveID != "" && sourceScope.ArchiveSalt != "" {
+			obs := export.ProjectIdentityObservation{
+				SessionID:            item.SessionID,
+				Project:              item.Project,
+				Machine:              sourceMachine,
+				RootPath:             item.RootPath,
+				RepositoryPath:       item.RepositoryPath,
+				WorktreeName:         item.WorktreeName,
+				WorktreeRootPath:     item.WorktreeRootPath,
+				WorktreeRelationship: item.WorktreeRelationship,
+				CheckoutState:        item.CheckoutState,
+				GitBranch:            item.GitBranch,
+				RemoteResolution:     item.RemoteResolution,
+				RemoteCandidateCount: item.RemoteCandidateCount,
+			}
+			ref := export.ResolveProjectReferenceFromObservation(obs, sourceScope)
+			if ref.Identity != nil && ref.Identity.Kind == export.ProjectKindMachineRoot && ref.Identity.Key != "" {
+				idCopy := *ref.Identity
+				item.OriginIdentity = &idCopy
+			}
+		}
 		out = append(out, item)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterating local origin session identities: %w", err)
 	}
 	return out, nil
+}
+
+func encodeOriginProjectIdentity(id *export.ProjectIdentity) string {
+	if id == nil || id.Kind != export.ProjectKindMachineRoot || id.Key == "" {
+		return ""
+	}
+	b, err := json.Marshal(id)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func decodeOriginProjectIdentity(raw string) *export.ProjectIdentity {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	var id export.ProjectIdentity
+	if err := json.Unmarshal([]byte(trimmed), &id); err != nil {
+		return nil
+	}
+	if id.Kind != export.ProjectKindMachineRoot || id.Key == "" {
+		return nil
+	}
+	return &id
 }
 
 func loadAllLocalOriginPaths(
@@ -1011,7 +1078,7 @@ func (db *DB) ApplyRemoteOriginMetadata(
 				continue
 			}
 			handled[storedID] = struct{}{}
-			changed, err := applyOriginSessionTx(ctx, tx, host, storedID, item, assigned, collectorMappings)
+			changed, err := applyOriginSessionTx(ctx, tx, host, storedID, item, true, assigned, collectorMappings)
 			if err != nil {
 				return err
 			}
@@ -1091,7 +1158,7 @@ func (db *DB) ApplyRemoteOriginMetadata(
 					RemoteResolution:     pathID.RemoteResolution,
 					RemoteCandidateCount: pathID.RemoteCandidateCount,
 				}
-				changed, err := applyOriginSessionTx(ctx, tx, host, c.id, synth, assigned, collectorMappings)
+				changed, err := applyOriginSessionTx(ctx, tx, host, c.id, synth, false, assigned, collectorMappings)
 				if err != nil {
 					return err
 				}
@@ -1290,6 +1357,7 @@ func applyOriginSessionTx(
 	host string,
 	storedID string,
 	item RemoteOriginSessionIdentity,
+	authoritative bool,
 	assigned map[string]string,
 	collectorMappings []WorktreeProjectMapping,
 ) (bool, error) {
@@ -1308,7 +1376,9 @@ func applyOriginSessionTx(
 	}
 
 	nextCwd := curCwd
-	if nextCwd == "" && strings.TrimSpace(item.Cwd) != "" {
+	if authoritative {
+		nextCwd = strings.TrimSpace(item.Cwd)
+	} else if nextCwd == "" && strings.TrimSpace(item.Cwd) != "" {
 		nextCwd = strings.TrimSpace(item.Cwd)
 	}
 	// Preserve the unmapped source project for session_project_identity_snapshots
@@ -1335,8 +1405,12 @@ func applyOriginSessionTx(
 
 	changed := false
 	if nextProject != curProject || nextCwd != curCwd {
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE sessions SET project = ?, cwd = ? WHERE id = ?`,
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE sessions
+			SET project = ?,
+				cwd = ?,
+				local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+			WHERE id = ?`,
 			nextProject, nextCwd, storedID,
 		); err != nil {
 			return false, fmt.Errorf("updating remote session %s metadata: %w", storedID, err)
@@ -1345,6 +1419,11 @@ func applyOriginSessionTx(
 	}
 
 	if nextProject == "" {
+		if changed {
+			if err := enqueueArtifactExportTx(contextTransaction{ctx: ctx, tx: tx}, storedID); err != nil {
+				return changed, err
+			}
+		}
 		return changed, nil
 	}
 
@@ -1374,19 +1453,21 @@ func applyOriginSessionTx(
 		RemoteResolution:     item.RemoteResolution,
 		RemoteCandidateCount: item.RemoteCandidateCount,
 		ObservedAt:           observedAt,
+		OriginIdentity:       item.OriginIdentity,
 	}
 
 	// Preserve parser-recorded git remote if the collector already captured one
 	// (for example Codex git.repository_url) and the origin snapshot lacks one.
 	var existingRecordedRemote, existingProject, existingRoot, existingRemote string
-	var existingRepoPath, existingWorktreeRel, existingResolution string
+	var existingRepoPath, existingWorktreeRel, existingResolution, existingOriginIdentity string
 	snapErr := tx.QueryRowContext(ctx, `
 		SELECT project, root_path, git_remote, COALESCE(recorded_git_remote, ''),
-		       repository_path, worktree_relationship, remote_resolution
+		       repository_path, worktree_relationship, remote_resolution,
+		       COALESCE(origin_identity_json, '')
 		FROM session_project_identity_snapshots
 		WHERE session_id = ?`, storedID,
 	).Scan(&existingProject, &existingRoot, &existingRemote, &existingRecordedRemote,
-		&existingRepoPath, &existingWorktreeRel, &existingResolution)
+		&existingRepoPath, &existingWorktreeRel, &existingResolution, &existingOriginIdentity)
 	hasExisting := snapErr == nil
 	if snapErr != nil && !errors.Is(snapErr, sql.ErrNoRows) {
 		return changed, fmt.Errorf("reading existing snapshot for %s: %w", storedID, snapErr)
@@ -1415,6 +1496,11 @@ func applyOriginSessionTx(
 		return changed, err
 	}
 
+	originIdentityJSON := ""
+	if normalizedSnap.GitRemote == "" {
+		originIdentityJSON = encodeOriginProjectIdentity(item.OriginIdentity)
+	}
+
 	// Skip no-op snapshot rewrites when every meaningful field already matches.
 	if hasExisting &&
 		existingProject == normalizedSnap.Project &&
@@ -1422,7 +1508,8 @@ func applyOriginSessionTx(
 		existingRemote == normalizedSnap.GitRemote &&
 		existingRepoPath == normalizedSnap.RepositoryPath &&
 		existingWorktreeRel == string(normalizedSnap.WorktreeRelationship) &&
-		existingResolution == string(normalizedSnap.RemoteResolution) {
+		existingResolution == string(normalizedSnap.RemoteResolution) &&
+		existingOriginIdentity == originIdentityJSON {
 		if changed {
 			if err := upsertProjectIdentityObservationExec(
 				ctx, tx, func(ctx context.Context, query string, args ...any) rowScanner {
@@ -1439,6 +1526,9 @@ func applyOriginSessionTx(
 					return changed, fmt.Errorf("reconciling previous origin identity aggregate for %s: %w", storedID, err)
 				}
 			}
+			if err := enqueueArtifactExportTx(contextTransaction{ctx: ctx, tx: tx}, storedID); err != nil {
+				return changed, err
+			}
 		}
 		return changed, nil
 	}
@@ -1453,8 +1543,8 @@ func applyOriginSessionTx(
 			git_remote_name, recorded_git_remote, repository_path, worktree_name,
 			worktree_root_path, worktree_relationship, checkout_state,
 			git_branch, remote_resolution, remote_candidate_count,
-			observed_at, normalized_remote, key_source, key
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			observed_at, normalized_remote, key_source, key, origin_identity_json
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(session_id) DO UPDATE SET
 			project = excluded.project,
 			machine = excluded.machine,
@@ -1474,13 +1564,14 @@ func applyOriginSessionTx(
 			observed_at = excluded.observed_at,
 			normalized_remote = excluded.normalized_remote,
 			key_source = excluded.key_source,
-			key = excluded.key`,
+			key = excluded.key,
+			origin_identity_json = excluded.origin_identity_json`,
 		normalizedSnap.SessionID, normalizedSnap.Project, normalizedSnap.Machine, normalizedSnap.RootPath,
 		normalizedSnap.GitRemote, normalizedSnap.GitRemoteName, recordedRemote, normalizedSnap.RepositoryPath,
 		normalizedSnap.WorktreeName, normalizedSnap.WorktreeRootPath, normalizedSnap.WorktreeRelationship,
 		normalizedSnap.CheckoutState, normalizedSnap.GitBranch, normalizedSnap.RemoteResolution,
 		normalizedSnap.RemoteCandidateCount, normalizedSnap.ObservedAt.UTC().Format(time.RFC3339Nano),
-		normalizedSnap.NormalizedRemote, normalizedSnap.KeySource, normalizedSnap.Key,
+		normalizedSnap.NormalizedRemote, normalizedSnap.KeySource, normalizedSnap.Key, originIdentityJSON,
 	); err != nil {
 		return changed, fmt.Errorf("upserting origin identity snapshot for %s: %w", storedID, err)
 	}
@@ -1503,6 +1594,9 @@ func applyOriginSessionTx(
 		); err != nil {
 			return changed, fmt.Errorf("reconciling previous origin identity aggregate for %s: %w", storedID, err)
 		}
+	}
+	if err := enqueueArtifactExportTx(contextTransaction{ctx: ctx, tx: tx}, storedID); err != nil {
+		return true, err
 	}
 	return true, nil
 }

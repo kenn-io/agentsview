@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -163,15 +164,91 @@ func repositoryTouchLocations(sessionCwd string, call db.ToolCall) []string {
 	return locations
 }
 
-func joinTouchPath(base, path string) string {
-	if !filepath.IsAbs(path) && (runtime.GOOS == "windows" || !isWindowsTouchPath(path)) {
-		path = filepath.Join(base, path)
+func joinTouchPath(base, target string) string {
+	base = strings.TrimSpace(base)
+	target = strings.TrimSpace(target)
+	if isWindowsTouchPath(target) {
+		return cleanWindowsTouchPath(target)
 	}
-	return filepath.Clean(path)
+	if isWindowsTouchPath(base) {
+		return joinWindowsTouchPath(base, target)
+	}
+	if strings.HasPrefix(target, "/") {
+		return path.Clean(target)
+	}
+	if strings.HasPrefix(base, "/") {
+		if target == "" {
+			return path.Clean(base)
+		}
+		return path.Clean(base + "/" + strings.ReplaceAll(target, `\`, "/"))
+	}
+	if !filepath.IsAbs(target) && base != "" {
+		target = filepath.Join(base, target)
+	}
+	return filepath.Clean(target)
 }
 
-func isWindowsTouchPath(path string) bool {
-	return len(path) >= 3 && path[1] == ':' && (path[2] == '\\' || path[2] == '/')
+func isWindowsTouchPath(p string) bool {
+	if len(p) >= 3 && isASCIIAlpha(p[0]) && p[1] == ':' && (p[2] == '\\' || p[2] == '/') {
+		return true
+	}
+	return strings.HasPrefix(p, `\\`)
+}
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func splitWindowsTouchPrefix(p string) (prefix, rest string) {
+	if len(p) >= 3 && isASCIIAlpha(p[0]) && p[1] == ':' && (p[2] == '\\' || p[2] == '/') {
+		return p[:2], strings.ReplaceAll(p[2:], `\`, "/")
+	}
+	if strings.HasPrefix(p, `\\`) {
+		slashed := strings.ReplaceAll(p[2:], `\`, "/")
+		parts := strings.SplitN(slashed, "/", 3)
+		if len(parts) >= 2 && parts[0] != "" && parts[1] != "" {
+			prefix = `\\` + parts[0] + `\` + parts[1]
+			if len(parts) == 3 {
+				return prefix, "/" + parts[2]
+			}
+			return prefix, "/"
+		}
+	}
+	return "", strings.ReplaceAll(p, `\`, "/")
+}
+
+func cleanWindowsTouchPath(p string) string {
+	prefix, rest := splitWindowsTouchPrefix(p)
+	if prefix == "" {
+		return filepath.Clean(p)
+	}
+	cleaned := path.Clean(rest)
+	if !strings.HasPrefix(cleaned, "/") {
+		cleaned = "/" + cleaned
+	}
+	return prefix + strings.ReplaceAll(cleaned, "/", `\`)
+}
+
+func joinWindowsTouchPath(base, target string) string {
+	prefix, baseRest := splitWindowsTouchPrefix(base)
+	if prefix == "" {
+		return filepath.Clean(filepath.Join(base, target))
+	}
+	targetSlash := strings.ReplaceAll(target, `\`, "/")
+	var combined string
+	switch {
+	case targetSlash == "":
+		combined = baseRest
+	case strings.HasPrefix(targetSlash, "/"):
+		combined = targetSlash
+	default:
+		combined = baseRest + "/" + targetSlash
+	}
+	cleaned := path.Clean(combined)
+	if !strings.HasPrefix(cleaned, "/") {
+		cleaned = "/" + cleaned
+	}
+	return prefix + strings.ReplaceAll(cleaned, "/", `\`)
 }
 
 func (o repositoryTouchObserver) reference(session db.Session, path string) (export.ProjectReference, bool) {

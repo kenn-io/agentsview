@@ -30186,26 +30186,44 @@ func (d DBRemoteOriginRepositoryTouch) Validate() error {
 }
 
 type DBRemoteOriginSessionIdentity struct {
-	CheckoutState        *string `json:"checkout_state,omitempty"`
-	Cwd                  *string `json:"cwd,omitempty"`
-	FilePath             *string `json:"file_path,omitempty"`
-	GitBranch            *string `json:"git_branch,omitempty"`
-	GitRemote            *string `json:"git_remote,omitempty"`
-	GitRemoteName        *string `json:"git_remote_name,omitempty"`
-	ObservedAt           *string `json:"observed_at,omitempty"`
-	Project              string  `json:"project" validate:"required"`
-	RemoteCandidateCount *int64  `json:"remote_candidate_count,omitempty"`
-	RemoteResolution     *string `json:"remote_resolution,omitempty"`
-	RepositoryPath       *string `json:"repository_path,omitempty"`
-	RootPath             *string `json:"root_path,omitempty"`
-	SessionID            string  `json:"session_id" validate:"required"`
-	WorktreeName         *string `json:"worktree_name,omitempty"`
-	WorktreeRelationship *string `json:"worktree_relationship,omitempty"`
-	WorktreeRootPath     *string `json:"worktree_root_path,omitempty"`
+	CheckoutState        *string                `json:"checkout_state,omitempty"`
+	Cwd                  *string                `json:"cwd,omitempty"`
+	FilePath             *string                `json:"file_path,omitempty"`
+	GitBranch            *string                `json:"git_branch,omitempty"`
+	GitRemote            *string                `json:"git_remote,omitempty"`
+	GitRemoteName        *string                `json:"git_remote_name,omitempty"`
+	ObservedAt           *string                `json:"observed_at,omitempty"`
+	OriginIdentity       *ExportProjectIdentity `json:"origin_identity,omitempty"`
+	Project              string                 `json:"project" validate:"required"`
+	RemoteCandidateCount *int64                 `json:"remote_candidate_count,omitempty"`
+	RemoteResolution     *string                `json:"remote_resolution,omitempty"`
+	RepositoryPath       *string                `json:"repository_path,omitempty"`
+	RootPath             *string                `json:"root_path,omitempty"`
+	SessionID            string                 `json:"session_id" validate:"required"`
+	WorktreeName         *string                `json:"worktree_name,omitempty"`
+	WorktreeRelationship *string                `json:"worktree_relationship,omitempty"`
+	WorktreeRootPath     *string                `json:"worktree_root_path,omitempty"`
 }
 
 func (d DBRemoteOriginSessionIdentity) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+	var errors runtime.ValidationErrors
+	if d.OriginIdentity != nil {
+		if v, ok := any(d.OriginIdentity).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("OriginIdentity", err)
+			}
+		}
+	}
+	if err := typesValidator.Var(d.Project, "required"); err != nil {
+		errors = errors.Append("Project", err)
+	}
+	if err := typesValidator.Var(d.SessionID, "required"); err != nil {
+		errors = errors.Append("SessionID", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type DBScopedDistribution struct {
