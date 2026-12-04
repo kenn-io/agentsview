@@ -315,6 +315,64 @@ func TestRemoteLinkPagesCancellationQueuesRemaining(t *testing.T) {
 	}
 }
 
+func TestRemoteWriteQueuesRepairBeforeOwnerBlocksCleanup(t *testing.T) {
+	ctx := t.Context()
+	database := openTestDB(t)
+	owner := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+	remote := NewEngine(ctx, database, EngineConfig{Machine: "remote", Ephemeral: true})
+	t.Cleanup(owner.Close)
+	t.Cleanup(remote.Close)
+	require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "parent", Agent: "zencoder", Project: "project", Machine: "remote"}))
+	require.NoError(t, database.InsertMessages(ctx, []db.Message{{
+		SessionID: "parent", Ordinal: 0, Role: "assistant", Content: "spawn", HasToolUse: true,
+		ToolCalls: []db.ToolCall{{ToolName: "Agent", Category: "Task", SubagentSessionID: "child"}},
+	}}))
+	path := filepath.Join(t.TempDir(), "child.jsonl")
+	results := make(chan syncJob, 1)
+	results <- syncJob{agent: parser.AgentZencoder, path: path, machine: "remote", processResult: processResult{results: []parser.ParseResult{{
+		Session: parser.ParsedSession{ID: "child", Project: "project", Machine: "remote", Agent: parser.AgentZencoder, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}},
+	}}}}
+	close(results)
+	pass, cancel := context.WithCancel(ctx)
+	defer cancel()
+	written := false
+	var releaseOwner func()
+	t.Cleanup(func() {
+		if releaseOwner != nil {
+			releaseOwner()
+		}
+	})
+	turnCtx := WithWriteTurn(pass, func(ctx context.Context) (func(), error) {
+		release, err := owner.HoldExclusiveCtx(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return func() {
+			release()
+			if written && releaseOwner == nil {
+				releaseOwner, err = owner.HoldExclusiveCtx(t.Context())
+				cancel()
+			}
+		}, nil
+	})
+	stats := remote.collectAndBatchWithOptions(turnCtx, results, 1, 1, nil, syncWriteDefault, collectAndBatchOptions{afterWrite: func() { written = true }})
+	require.True(t, written)
+	require.True(t, stats.Aborted)
+	require.NotNil(t, releaseOwner)
+	releaseOwner()
+	releaseOwner = nil
+	child, err := database.GetSession(ctx, "child")
+	require.NoError(t, err)
+	require.NotNil(t, child)
+	require.Nil(t, child.ParentSessionID)
+	_, err = database.RepairQueuedSubagentParentsContext(ctx, nil)
+	require.NoError(t, err)
+	child, err = database.GetSession(ctx, "child")
+	require.NoError(t, err)
+	require.NotNil(t, child.ParentSessionID)
+	require.Equal(t, "parent", *child.ParentSessionID)
+}
+
 func TestRemoteQueuedRepairsYieldAndRetry(t *testing.T) {
 	for _, failSecond := range []bool{false, true} {
 		t.Run(fmt.Sprintf("fail_second_%t", failSecond), func(t *testing.T) {

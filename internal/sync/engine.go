@@ -8550,6 +8550,20 @@ func (e *Engine) collectAndBatchWithOptions(
 			if !e.discardWritesOnCancel {
 				completionCtx = context.WithoutCancel(ctx)
 			}
+			if writeTurnFrom(ctx) != nil {
+				// Another pass may have drained the queue while these writes
+				// waited in memory, so seed it again under this write turn.
+				ids := make([]string, 0, len(pending))
+				for _, pw := range pending {
+					ids = append(ids, applyIDPrefixToID(e.idPrefix, pw.sess.ID))
+				}
+				if err := e.db.QueueSubagentParentRepairs(completionCtx, ids); err != nil {
+					log.Printf("queue remote parent repairs: %v", err)
+					stats.RecordFailed()
+					stats.Aborted = true
+					return
+				}
+			}
 			var outcome writeBatchOutcome
 			if e.writeBatchOverride != nil {
 				writtenSessions, writtenMessages, failedSessions, cwdFiltered := e.writeBatchOverride(pending, writeMode, false)
@@ -8905,6 +8919,22 @@ func (e *Engine) collectAndBatchWithOptions(
 			e.noteSQLiteContainerResult(r.containerResultPath(), false)
 			r.releaseAll()
 			continue
+		}
+		if turn != nil {
+			// Retain repair intent before incremental writes or exclusions.
+			ids := append(resultIDs, excluded...)
+			if r.incremental != nil {
+				ids = append(ids, r.incremental.sessionID)
+			}
+			if err := e.db.QueueSubagentParentRepairs(completionCtx, ids); err != nil {
+				log.Printf("queue remote parent repairs: %v", err)
+				stats.RecordFailed()
+				stats.Aborted = true
+				r.releaseAll()
+				drainResults(results, total-i-1)
+				turnFailed = true
+				goto flush
+			}
 		}
 		atomicDAG := sourceRequiresAtomicDAGCompletion(
 			r.agent, len(r.results),
