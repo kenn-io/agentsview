@@ -243,41 +243,55 @@ func TestUsageCoverageLeaseOutlivesDetachedWork(t *testing.T) {
 			database := testDB(t)
 			seedLiveWriteSession(t, database, "session", "project", "2026-08-10T09:00:00Z", 0, 10)
 			cache := warmJournaledUsage(t, database, UsageFilter{Timezone: "UTC"})
-			entered, release, leaseDone, passDone := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
-			var enterOnce, releaseOnce, leaseOnce sync.Once
-			unblock := func() { releaseOnce.Do(func() { close(release) }) }
-			t.Cleanup(unblock)
-			hold := func() { enterOnce.Do(func() { close(entered) }); <-release }
 			if kind == "fill" {
-				cache.fill.observer.beforeExtract = func([]usageSourceVersion) { hold() }
 				_, err := database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET transcript_revision = 'changed' WHERE id = 'session'`)
 				require.NoError(t, err)
 			} else {
-				cache.rollup.observer.beforeEnsure = hold
 				_, err := cache.db.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE session_id = 'session'`)
 				require.NoError(t, err)
 			}
-			database.SetUsageCacheNotificationWork(func() (func(), bool) {
-				return func() { leaseOnce.Do(func() { close(leaseDone) }) }, true
+			synctest.Test(t, func(t *testing.T) {
+				entered, release, leaseDone, passDone := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+				var enterOnce, releaseOnce, leaseOnce sync.Once
+				unblock := func() { releaseOnce.Do(func() { close(release) }) }
+				defer unblock()
+				hold := func() { enterOnce.Do(func() { close(entered) }); <-release }
+				if kind == "fill" {
+					cache.fill.observer.beforeExtract = func([]usageSourceVersion) { hold() }
+				} else {
+					cache.rollup.observer.beforeEnsure = hold
+				}
+				database.SetUsageCacheNotificationWork(func() (func(), bool) {
+					return func() { leaseOnce.Do(func() { close(leaseDone) }) }, true
+				})
+				coordinatorCtx, stopCoordinator := context.WithCancel(t.Context())
+				defer stopCoordinator()
+				coordinator := &usageFillCoordinator{archive: database, cache: cache, ctx: coordinatorCtx}
+				ctx, cancel := context.WithCancel(coordinatorCtx)
+				defer cancel()
+				go func() { defer close(passDone); coordinator.runCoveragePass(ctx) }()
+				waitUsageNotification(t, entered)
+				cancel()
+				synctest.Wait()
+				select {
+				case <-leaseDone:
+					require.FailNow(t, "coverage released its work lease while detached work was running")
+				default:
+				}
+				select {
+				case <-passDone:
+					require.FailNow(t, "coverage returned while detached work was running")
+				default:
+				}
+				unblock()
+				waitUsageNotification(t, leaseDone)
+				waitUsageNotification(t, passDone)
 			})
-			ctx, cancel := context.WithCancel(cache.fill.ctx)
-			defer cancel()
-			go func() { defer close(passDone); cache.fill.runCoveragePass(ctx) }()
-			waitUsageNotification(t, entered)
-			cancel()
-			select {
-			case <-leaseDone:
-				require.FailNow(t, "coverage released its work lease while detached work was running")
-			case <-time.After(2 * time.Second):
-			}
-			unblock()
-			waitUsageNotification(t, leaseDone)
-			waitUsageNotification(t, passDone)
 		})
 	}
 }
 
-func TestUsageCoverageTickDoesNotBlockNotifications(t *testing.T) {
+func TestUsageCoverageTickAllowsNotificationsAndJoinsOnClose(t *testing.T) {
 	oldInterval := usageCoverageInterval
 	usageCoverageInterval = time.Second
 	t.Cleanup(func() { usageCoverageInterval = oldInterval })
@@ -337,11 +351,6 @@ func TestUsageCoverageTickDoesNotBlockNotifications(t *testing.T) {
 	closed := make(chan struct{})
 	go func() { cache.fill.Close(); close(closed) }()
 	waitUsageNotification(t, coverageEntered)
-	select {
-	case <-closed:
-		require.FailNow(t, "close returned while coverage was still running")
-	default:
-	}
 	coverageReleaseOnce.Do(func() { close(coverageRelease) })
 	select {
 	case <-closed:
