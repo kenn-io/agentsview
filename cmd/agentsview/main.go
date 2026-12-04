@@ -1600,7 +1600,7 @@ func runWorkerResyncBuild(
 			return cerr
 		}
 		notifyReady()
-		result, launchErr = launchSyncWorker(ctx, cfg, syncWorkerRequest{Mode: "resync-build"}, relay)
+		result, launchErr = launchSyncWorker(ctx, cfg, syncWorkerRequest{Mode: "resync-build", Startup: startup}, relay)
 		if launchErr != nil {
 			if result.Stats != nil {
 				result.Stats.LinksUpdated = 0
@@ -2324,7 +2324,7 @@ func runInitialResync(
 	fmt.Println("Data version changed, running full resync...")
 	t := time.Now()
 	progress := newResyncProgressPrinter(os.Stdout, time.Now)
-	stats := engine.ResyncAll(ctx, func(p sync.Progress) {
+	stats := engine.ResyncAll(sync.WithStartupReconciliation(ctx), func(p sync.Progress) {
 		progress.Print(p)
 		startupProgress.SetSyncProgress(p)
 	})

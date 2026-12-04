@@ -533,6 +533,9 @@ func readWorkerResult(
 // normalizes every value to an unambiguous --name=value form.
 func syncWorkerChildArgs(parentArgs []string, request syncWorkerRequest) []string {
 	args := []string{"sync-worker", "--mode", request.Mode}
+	if request.Startup {
+		args = append(args, "--startup")
+	}
 	if request.LinksPending {
 		args = append(args, "--links-pending")
 	}

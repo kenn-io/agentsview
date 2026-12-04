@@ -2838,6 +2838,8 @@ func resyncSwapAbortReason(
 		stats.Failed == 0 &&
 		stats.cwdFilteredSessions > 0 &&
 		stats.filesOK == stats.cwdFilteredFiles+stats.parserExcludedFiles
+	vanishedOnly := stats.Failed == 0 && stats.Deferred == 0 && stats.providerFailures == 0 &&
+		len(stats.vanishedSources) > 0 && stats.TotalSessions == len(stats.vanishedSources)
 	switch {
 	case stats.Aborted:
 		if stats.abortCause != "" {
@@ -2854,7 +2856,8 @@ func resyncSwapAbortReason(
 		!preservedOnly &&
 		!deferredOnly &&
 		!excludedOnly &&
-		!cwdFilteredOnly:
+		!cwdFilteredOnly &&
+		!vanishedOnly:
 		reason := fmt.Sprintf(
 			"the rebuild found %s but saved none (%d could not be read, %d wait for a retry)",
 			countNoun(stats.TotalSessions, "session", "sessions"), stats.Failed, stats.Deferred,
@@ -6891,6 +6894,9 @@ func (e *Engine) syncAllLocked(
 	}
 	reconciled := make(map[string]bool)
 	for _, source := range stats.vanishedSources {
+		if e.archiveStore != nil {
+			break
+		}
 		if reconciled[source.Agent] {
 			continue
 		}

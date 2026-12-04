@@ -69,6 +69,7 @@ type workerResult struct {
 type syncWorkerRequest struct {
 	Mode         string
 	LinksPending bool
+	Startup      bool
 }
 
 // newSyncWorkerCommand registers the hidden self-exec'd worker. The daemon runs
@@ -104,6 +105,7 @@ func newSyncWorkerCommand() *cobra.Command {
 	)
 	cmd.Flags().BoolVar(&request.LinksPending, "links-pending", false,
 		"finish parent linking retained by the daemon")
+	cmd.Flags().BoolVar(&request.Startup, "startup", false, "run the rebuild as startup work")
 	if err := cmd.MarkFlagRequired("mode"); err != nil {
 		panic(err)
 	}
@@ -157,6 +159,9 @@ func runSyncWorkerContext(
 			// which swaps and resets caches daemon-side.
 			err = runSyncWorkerStartup(ctx, cfg, request, emit, onProgress)
 		case "resync-build":
+			if request.Startup {
+				ctx = sync.WithStartupReconciliation(ctx)
+			}
 			err = runSyncWorkerResyncBuild(ctx, cfg, mode, emit, onProgress)
 		default:
 			return fmt.Errorf("unknown sync-worker mode %q", mode)
@@ -248,7 +253,7 @@ func runSyncWorkerStartup(
 	var result workerResult
 	switch {
 	case database.NeedsResync():
-		stats := engine.ResyncAll(ctx, onProgress)
+		stats := engine.ResyncAll(sync.WithStartupReconciliation(ctx), onProgress)
 		if stats.Aborted && ctx.Err() == nil {
 			// Mirror the in-process startup path (runInitialResync,
 			// syncThenRunLocked): a safety-aborted resync still catches up
