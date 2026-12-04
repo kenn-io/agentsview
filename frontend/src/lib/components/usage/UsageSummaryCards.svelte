@@ -154,7 +154,7 @@
   });
 
   // Saved totals stay readable beside the error when the exact refresh fails.
-  const hideValues = $derived(!!usage.errors.summary && !usage.summary?.catchingUp);
+  const hideValues = $derived(!!usage.errors.summary && !usage.catchingUp);
 
   function fmtCredits(v: number): string {
     return String(v.toFixed(0));

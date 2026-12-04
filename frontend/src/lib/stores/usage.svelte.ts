@@ -121,11 +121,11 @@ class UsageStore {
   private timeSeriesContextSummary = $state<UsageSummaryResponse | null>(null);
   // A full-window refresh is in flight, so a brush must refetch the window instead of slicing old data.
   private fullWindowPending = false;
-  private summaryScope = "";
+  private heldScope = "";
+  private catchingUpScope = $state<string | null>(null);
   isTimeRangeSummaryProvisional = $state(false);
   get catchingUp(): boolean {
-    return [this.summary, this.attributionSummary, this.referenceSummary, this.timeSeriesContextSummary]
-      .some((summary) => summary?.catchingUp);
+    return this.catchingUpScope !== null;
   }
   pairwiseComparison = $state<ServiceUsagePairwiseComparisonResponse | null>(null);
   pairwiseSelection = $state<UsagePairwiseSelection>(emptyPairwiseSelection());
@@ -920,42 +920,56 @@ class UsageStore {
       : 0;
     let status: Extract<PerfEntryStatus, "ok" | "error" | "aborted"> = "ok";
     const params = options.params ?? this.baseParams();
-    if (this.summary?.catchingUp && this.summaryScope !== refreshScopeKey(params)) {
-      this.summary = { ...this.summary, catchingUp: false };
-    }
+    const scope = refreshScopeKey(params);
+    const heldParams: UsageParams = { ...params, from: this.from, to: this.to };
+    const heldScope = refreshScopeKey(heldParams);
+    if (this.catchingUpScope !== scope) this.catchingUpScope = null;
     try {
       const contextParams = options.contextParams;
       let data: UsageSummaryResponse;
       let contextData: UsageSummaryResponse | null = null;
       let attributionData: UsageSummaryResponse | null = null;
       let referenceData: UsageSummaryResponse | null = null;
-      const getBatch = (partial: boolean) => Promise.all([
-        getSummary(params, partial),
-        contextParams ? getSummary(contextParams, partial) : null,
-        attributionParams ? getSummary(attributionParams, partial) : null,
-        referenceParams ? getSummary(referenceParams, partial) : null,
+      const firstPromise = getSummary(params, true);
+      const rest = Promise.all([
+        contextParams ? getSummary(contextParams, true) : null,
+        attributionParams ? getSummary(attributionParams, true) : null,
+        referenceParams ? getSummary(referenceParams, true) : null,
       ]);
-      const applyBatch = () => {
+      void rest.catch(() => {});
+      data = await firstPromise;
+      if (this.versions.summary !== v) return null;
+      if (data.catchingUp) {
+        if (this.heldScope !== heldScope) {
+          this.attributionSummary = null;
+          this.referenceSummary = null;
+          this.timeSeriesContextSummary = null;
+          this.fullWindowPending = true;
+        }
+        this.heldScope = heldScope;
         this.summary = data;
-        this.summaryScope = refreshScopeKey(params);
+        this.catchingUpScope = scope;
+        this.isTimeRangeSummaryProvisional = false;
+        this.loading.summary = false;
+        this.errors.summary = null;
+        [data, contextData, attributionData, referenceData] = await Promise.all([
+          getSummary(params),
+          contextParams ? getSummary(contextParams) : null,
+          attributionParams ? getSummary(attributionParams) : null,
+          referenceParams ? getSummary(referenceParams) : null,
+        ]);
+      } else {
+        [contextData, attributionData, referenceData] = await rest;
+      }
+      if (this.versions.summary === v) {
+        this.summary = data;
+        this.heldScope = heldScope;
+        this.catchingUpScope = null;
         if (contextData !== null || this.selectedTimeRange === null) this.fullWindowPending = false;
         this.attributionSummary = attributionData;
         if (!attributionParams) this.referenceSummary = null;
         else if (referenceData || !this.selectedTimeRange)
           this.referenceSummary = referenceData ?? attributionData;
-        if (contextData !== null) this.timeSeriesContextSummary = contextData;
-        else if (this.selectedTimeRange === null) this.timeSeriesContextSummary = null;
-        this.loading.summary = false;
-        this.errors.summary = null;
-      };
-      [data, contextData, attributionData, referenceData] = await getBatch(true);
-      if (this.versions.summary !== v) return null;
-      if ([data, contextData, attributionData, referenceData].some((result) => result?.catchingUp)) {
-        applyBatch();
-        [data, contextData, attributionData, referenceData] = await getBatch(false);
-      }
-      if (this.versions.summary === v) {
-        applyBatch();
         // Both responses are applied together, so each request's apply
         // phase starts once the later body has arrived; the earlier one
         // shows a gap while it waited for its sibling.
@@ -984,6 +998,11 @@ class UsageStore {
             applyStartedAt,
           );
         this.isTimeRangeSummaryProvisional = false;
+        if (contextData !== null) {
+          this.timeSeriesContextSummary = contextData;
+        } else if (this.selectedTimeRange === null) {
+          this.timeSeriesContextSummary = null;
+        }
         this.errors.summary = null;
         const loaded = {
           version: v,
@@ -1035,6 +1054,7 @@ class UsageStore {
       if (this.versions.summary === v) {
         // Rejected machine filters invalidate every cached scope.
         if (e instanceof ApiError && e.code === "invalid_machine_filter") {
+          this.catchingUpScope = null;
           this.summary = null;
           this.attributionSummary = null;
           this.referenceSummary = null;

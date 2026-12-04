@@ -3211,9 +3211,75 @@ describe("catching up", () => {
     await usage.fetchSummary({ loadComparison: false });
     expect(usage.summary?.catchingUp).toBe(true);
     await usage.fetchSummary({ loadComparison: false, params: { agent: "codex" } });
-    expect(usage.summary?.catchingUp).toBe(false);
     expect(usage.catchingUp).toBe(false);
     expect(usage.errors.summary).toBe("could not load filters");
+  });
+
+  it("clears the catch-up marker when a machine filter is rejected", async () => {
+    installStorage();
+    vi.clearAllMocks();
+    const { usage } = await loadStore();
+    usageServiceMocks.getApiV1UsageSummary.mockReset()
+      .mockResolvedValueOnce({ ...usageSummary(1), catchingUp: true })
+      .mockRejectedValueOnce(new apiRuntimeMocks.ApiError(400, "unknown machine", "invalid_machine_filter"));
+    await usage.fetchSummary({ loadComparison: false });
+    expect(usage.summary).toBeNull();
+    expect(usage.catchingUp).toBe(false);
+    expect(usage.errors.summary).toBe("unknown machine");
+  });
+
+  it("shows selected-range totals before the parent arrives and keeps them on exact failure", async () => {
+    installStorage();
+    vi.clearAllMocks();
+    const { usage } = await loadStore();
+    usage.applyDateRange("2026-06-04", "2026-06-18");
+    usage.selectedTimeRange = { from: "2026-06-07", to: "2026-06-10" };
+    const params = { from: "2026-06-07", to: "2026-06-10" };
+    const contextParams = { from: usage.from, to: usage.to };
+    const parent = usageSummary(15);
+    usageServiceMocks.getApiV1UsageSummary.mockReset()
+      .mockResolvedValueOnce(usageSummary(3)).mockResolvedValueOnce(parent);
+    await usage.fetchSummary({ loadComparison: false, params, contextParams });
+    usage.isTimeRangeSummaryProvisional = true;
+    const slowParent = Promise.withResolvers<UsageSummaryResponse>();
+    const provisional = { ...usageSummary(4), catchingUp: true };
+    usageServiceMocks.getApiV1UsageSummary.mockReset()
+      .mockResolvedValueOnce(provisional).mockReturnValueOnce(slowParent.promise)
+      .mockRejectedValueOnce(new Error("refresh failed")).mockResolvedValueOnce(parent);
+    await usage.fetchSummary({ loadComparison: false, params, contextParams });
+    expect(usage.summary).toEqual(provisional);
+    expect(usage.selectedTimeRange).toEqual(params);
+    expect(usage.timeSeriesSummary).toEqual(parent);
+    expect(usage.catchingUp).toBe(true);
+    expect(usage.errors.summary).toBe("refresh failed");
+    slowParent.reject(new Error("discarded parent"));
+  });
+
+  it("replaces prior-scope panels when provisional totals arrive", async () => {
+    installStorage();
+    vi.clearAllMocks();
+    const { usage } = await loadStore();
+    usage.applyDateRange("2026-06-04", "2026-06-18");
+    const parent = usageSummary(15);
+    const contextParams = { from: usage.from, to: usage.to };
+    usageServiceMocks.getApiV1UsageSummary.mockReset()
+      .mockResolvedValueOnce(usageSummary(3)).mockResolvedValueOnce(parent);
+    await usage.fetchSummary({ loadComparison: false, contextParams });
+    usage.attributionSummary = parent;
+    usage.referenceSummary = parent;
+    const exact = Promise.withResolvers<UsageSummaryResponse>();
+    const provisional = { ...usageSummary(5), catchingUp: true };
+    usageServiceMocks.getApiV1UsageSummary.mockReset()
+      .mockResolvedValueOnce(provisional).mockResolvedValueOnce(parent)
+      .mockReturnValueOnce(exact.promise).mockResolvedValueOnce(parent);
+    const pending = usage.fetchSummary({ loadComparison: false, params: { agent: "codex" }, contextParams });
+    await vi.waitFor(() => expect(usage.summary).toEqual(provisional));
+    expect(usage.attributionSummary).toBeNull();
+    expect(usage.referenceSummary).toBeNull();
+    expect(usage.timeSeriesSummary).toEqual(provisional);
+    expect(usage.colorSummary).toEqual(provisional);
+    exact.resolve(usageSummary(6));
+    await pending;
   });
 
   it("ignores an exact reply after a newer request", async () => {

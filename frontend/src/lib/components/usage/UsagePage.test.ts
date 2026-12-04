@@ -174,6 +174,7 @@ describe("UsagePage refresh behavior", () => {
 
   it("labels provisional totals and holds empty conclusions", async () => {
     vi.spyOn(usage, "fetchAll").mockResolvedValue();
+    vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
     usage.summary = { ...usageSummaryWithUnsupported("copilot-no-token-data"), catchingUp: true };
     usage.errors.summary = "Refresh failed";
     component = mount(UsagePage, { target: document.body });
@@ -186,6 +187,7 @@ describe("UsagePage refresh behavior", () => {
 
   it("keeps saved totals visible beside an exact-refresh error", async () => {
     vi.spyOn(usage, "fetchAll").mockResolvedValue();
+    vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
     const saved = usageSummaryWithUnsupported();
     usage.summary = {
       ...saved,
