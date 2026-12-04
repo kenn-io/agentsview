@@ -205,8 +205,7 @@ func (e *Engine) tryProviderIncrementalAppend(
 		var storedPRLinks map[string]struct{}
 		if provider.Definition().Type == parser.AgentClaude {
 			var serr error
-			storedLastClaudeMessageID, storedTailTimestamp, storedSessionName, storedPRLinks, serr =
-				e.claudeStoredIncrementalState(ctx, inc)
+			storedLastClaudeMessageID, storedTailTimestamp, storedSessionName, storedPRLinks, serr = e.claudeStoredIncrementalState(ctx, inc)
 			if serr != nil {
 				return nil, nil, nil, nil, time.Time{}, 0, nil, nil, serr
 			}
