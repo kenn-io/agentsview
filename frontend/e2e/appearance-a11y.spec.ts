@@ -811,12 +811,18 @@ test.describe("Named kit-ui themes", () => {
   test("the host can select the quiet dark theme", async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem("theme", "dark");
+      localStorage.setItem("agentsview-session-vitals", "true");
       (globalThis as typeof globalThis & { __KIT_UI_HOST_THEME__: string }).__KIT_UI_HOST_THEME__ =
         "quiet";
     });
-    const sp = new SessionsPage(page);
-    await sp.goto();
+    await page.goto("/sessions/test-session-duration-showcase", { waitUntil: "domcontentloaded" });
 
     expect(await kitTheme(page)).toBe("quiet");
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(12, 13, 16)");
+    await expect(page.locator(".sidebar")).toHaveCSS("background-color", "rgb(12, 13, 16)");
+    const vitals = page.locator("aside.vitals");
+    await expect(vitals).toBeVisible();
+    await expect(vitals).toHaveCSS("background-color", "rgb(20, 21, 26)");
   });
 });
