@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -144,73 +146,65 @@ func (p registrationGapProvider) Parse(ctx context.Context, req parser.ParseRequ
 }
 
 func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
-	dir := t.TempDir()
-	root := filepath.Join(dir, "gemini")
+	isolateServeTestHome(t)
+	cfg := testConfigWithClaudeFixture(t)
+	root := filepath.Join(t.TempDir(), "gemini")
+	cfg.AgentDirs = map[parser.AgentType][]string{parser.AgentGemini: {root}}
+	cfg.Host = "127.0.0.1"
+	cfg.BackgroundSyncInterval = time.Second
 	writeReloadGeminiSession(t, root, "live")
+	var seed bytes.Buffer
+	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
 	for i := range 12 {
 		writeReloadGeminiSession(t, root, fmt.Sprintf("old-%02d", i))
 	}
 	now := time.Now()
 	require.NoError(t, os.Chtimes(reloadGeminiSessionPath(root, "live"), now, now.Add(time.Minute)))
-	cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), SyncInterval: time.Second,
-		BackgroundSyncInterval: time.Second, AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
-	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
 	blocked, liveRead := make(chan struct{}, 1), make(chan struct{}, 1)
-	readsRelease := make(chan struct{})
-	laterRelease := make(chan struct{})
+	readsRelease, laterRelease := make(chan struct{}), make(chan struct{})
 	releaseReads := sync.OnceFunc(func() { close(readsRelease) })
 	releaseLater := sync.OnceFunc(func() { close(laterRelease) })
+	t.Cleanup(releaseReads)
+	t.Cleanup(releaseLater)
 	var readCount atomic.Int32
 	factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
 	require.True(t, ok)
-	var ingestion *daemonIngestion
-	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{
-		AgentDirs: cfg.AgentDirs, ProviderFactories: []parser.ProviderFactory{registrationGapFactory{factory, blocked, readsRelease, laterRelease, liveRead, &readCount, int32(min(max(runtime.NumCPU(), 2), 8))}},
-		OnStartupReconciled: func(agentsync.SyncStats, error) { ingestion.OpenWatcherDispatch() },
-	})
-	t.Cleanup(engine.Close)
-	ingestion = newDaemonIngestionDeferred(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
-	t.Cleanup(ingestion.Stop)
-	t.Cleanup(releaseReads)
-	t.Cleanup(releaseLater)
+	watchChange := make(chan struct{}, 1)
 	watchEntered, watchRelease := make(chan struct{}), make(chan struct{})
 	releaseWatch := sync.OnceFunc(func() { close(watchRelease) })
-	watchChange := make(chan struct{}, 1)
 	t.Cleanup(releaseWatch)
-	ingestion.startWatchersFn = func(c config.Config) *ingestionWatchers {
-		close(watchEntered)
-		<-watchRelease
-		poller := newUnwatchedPollCoordinator(t.Context(), engine, ingestion.idleTracker, ingestion.collectionGap)
-		watcher := startFileWatcher(c, c.BackgroundSyncFloor(), engine, func(ctx context.Context, batch agentsync.WatchBatch) error {
-			select {
-			case watchChange <- struct{}{}:
-			default:
+	base := startRestartServe(t, cfg, serveOptions{
+		providerFactories: []parser.ProviderFactory{registrationGapFactory{factory, blocked, readsRelease, laterRelease, liveRead, &readCount, int32(min(max(runtime.NumCPU(), 2), 8))}},
+		configureIngestion: func(ingestion *daemonIngestion) {
+			ingestion.startWatchersFn = func(c config.Config) *ingestionWatchers {
+				close(watchEntered)
+				select {
+				case <-watchRelease:
+				case <-t.Context().Done():
+				}
+				poller := newUnwatchedPollCoordinator(t.Context(), ingestion.engine, ingestion.idleTracker, ingestion.collectionGap)
+				watcher := startFileWatcher(c, c.BackgroundSyncFloor(), ingestion.engine, func(ctx context.Context, batch agentsync.WatchBatch) error {
+					select {
+					case watchChange <- struct{}{}:
+					default:
+					}
+					return ingestion.syncWatchBatch(ctx, batch)
+				}, agentsync.WatcherOptions{MinIntervalOverride: &ingestion.syncInterval, LiveInterval: time.Second})
+				return &ingestionWatchers{stopWatcher: watcher.stop, openDispatch: watcher.openDispatch, pauseDispatch: watcher.pauseDispatch, queueRetry: watcher.queueRetry, flushPending: watcher.flushPending, flushRetry: watcher.flushRetry, poller: poller}
 			}
-			return ingestion.syncWatchBatch(ctx, batch)
-		}, agentsync.WatcherOptions{MinIntervalOverride: &ingestion.syncInterval, LiveInterval: time.Second})
-		return &ingestionWatchers{stopWatcher: watcher.stop, openDispatch: watcher.openDispatch, openLivePaths: watcher.openLivePaths,
-			pauseDispatch: watcher.pauseDispatch, queueRetry: watcher.queueRetry, flushPending: watcher.flushPending, flushRetry: watcher.flushRetry, poller: poller}
+		},
+	})
+	select {
+	case <-watchEntered:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "watcher registration did not start")
 	}
-	ready := ingestion.StartWatchers()
-	<-watchEntered
-	startupDone := make(chan bool, 1)
-	go func() {
-		startupDone <- runStartupInDaemon(t.Context(), database.ScopedUpgradePending, ready, ingestion.OpenLivePathDispatch, func(ctx context.Context) error {
-			_, _, err := engine.RunStartupSyncFallback(ctx, nil)
-			return err
-		})
-	}()
+	writeReloadGeminiSession(t, root, "registration-gap")
 	releaseWatch()
-	<-ready
 	select {
 	case <-blocked:
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "startup did not start reading other sessions")
-	}
-	select {
-	case <-liveRead:
-	case <-time.After(10 * time.Second):
-		require.FailNow(t, "startup did not read the live session")
 	}
 	require.Eventually(t, func() bool { return readCount.Load() >= int32(min(max(runtime.NumCPU(), 2), 8)) }, 10*time.Second, 50*time.Millisecond)
 	path := reloadGeminiSessionPath(root, "live")
@@ -225,16 +219,13 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 	}
 	releaseReads()
 	require.Eventually(t, func() bool {
-		messages, err := database.GetAllMessages(t.Context(), "gemini:live")
-		return err == nil && len(messages) == 2 && messages[1].Content == "new live message"
+		return strings.Contains(restartGet(t, base+"/api/v1/sessions/gemini:live/messages"), "new live message")
 	}, 10*time.Second, 50*time.Millisecond)
-	select {
-	case <-startupDone:
-		require.FailNow(t, "startup finished before the message was readable")
-	default:
-	}
+	require.Contains(t, restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":true`)
 	releaseLater()
-	assert.True(t, <-startupDone)
+	require.Eventually(t, func() bool {
+		return strings.Contains(restartGet(t, base+"/api/v1/sessions/gemini:registration-gap/messages"), "hello from registration-gap")
+	}, 10*time.Second, 50*time.Millisecond)
 }
 
 func TestDeferredLiveVectorServingSerializesPauseAndSetupWithStartup(t *testing.T) {

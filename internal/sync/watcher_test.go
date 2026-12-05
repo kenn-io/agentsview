@@ -17,8 +17,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/kit/stacktest"
 )
 
@@ -2936,13 +2934,9 @@ func TestWatchEventSinkSplitPreservesOrderedWork(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			sink := newWatchEventSink(3, 4096)
 			tt.setup(sink)
-			live, ok := sink.TakePathsOnly(false)
-			if tt.lifecycleOnly {
-				assert.False(t, ok)
-			} else {
-				require.True(t, ok)
-				assert.Equal(t, []string{"/other"}, live.Paths)
-			}
+			live, ok := sink.TakePathsOnly()
+			require.True(t, ok)
+			assert.Equal(t, []string{"/other"}, live.Paths)
 			ordered, ok := sink.TakePending(nil)
 			require.True(t, ok)
 			assert.Equal(t, tt.wantFull, ordered.FullSync)
@@ -3009,187 +3003,4 @@ func TestWatcherLiveHandoffsStopAfterPrimary(t *testing.T) {
 		assert.Equal(t, []string{"/fresh"}, batch.Paths)
 		assert.Equal(t, []WatchRename{{Path: "/ordered"}}, batch.Renames)
 	})
-}
-
-func TestWatcherLivePathDispatchDuringCollection(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		backend := newFakeWatchBackend()
-		calls := make(chan WatchBatch, 4)
-		w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error { calls <- batch; return nil }, backend, 32, 4096)
-		require.NoError(t, err)
-		require.NoError(t, w.StartCollecting())
-		defer w.Stop()
-		w.QueueRetryBatch(WatchBatch{ReconcileRoots: []string{"/retry"}})
-		w.OpenLivePathDispatch()
-		backend.sendEvent(t, "/sessions/one.jsonl")
-		synctest.Wait()
-		require.Equal(t, []string{"/sessions/one.jsonl"}, (<-calls).Paths)
-		w.PauseDispatch()
-		backend.sendEvent(t, "/sessions/two.jsonl")
-		synctest.Wait()
-		assert.Empty(t, calls)
-		w.OpenDispatch()
-		synctest.Wait()
-		batch := <-calls
-		assert.Equal(t, []string{"/sessions/two.jsonl"}, batch.Paths)
-		assert.Equal(t, []string{"/retry"}, batch.ReconcileRoots)
-	})
-}
-
-func TestWatcherLivePathWaitsForPathRetry(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		backend := newFakeWatchBackend()
-		calls := make(chan WatchBatch, 3)
-		release := make(chan struct{})
-		unblock := sync.OnceFunc(func() { close(release) })
-		var count atomic.Int32
-		watcher, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
-			calls <- batch
-			switch count.Add(1) {
-			case 1:
-				return retryScopedWatchError{retry: WatchBatch{Paths: batch.Paths}}
-			case 2:
-				<-release
-			}
-			return nil
-		}, backend, 32, 4096)
-		require.NoError(t, err)
-		watcher.Start()
-		t.Cleanup(watcher.Stop)
-		t.Cleanup(unblock)
-		path := "/sessions/live.jsonl"
-		backend.sendEvent(t, path)
-		assert.Equal(t, []string{path}, receiveWatchBatch(t, calls).Paths)
-		synctest.Wait()
-		time.Sleep(watcherRetryDelay(0, 1))
-		assert.Equal(t, []string{path}, receiveWatchBatch(t, calls).Paths)
-		backend.sendEvent(t, path)
-		synctest.Wait()
-		assert.Empty(t, calls)
-		unblock()
-		assert.Equal(t, []string{path}, receiveWatchBatch(t, calls).Paths)
-	})
-}
-
-type parkedGapSpool struct {
-	reconciliationSpoolStore
-	started  chan int
-	releases [2]<-chan struct{}
-	count    int
-}
-
-func (s *parkedGapSpool) Add(ctx context.Context, candidate reconciliationCandidate) error {
-	err := s.reconciliationSpoolStore.Add(ctx, candidate)
-	if s.count < len(s.releases) {
-		n := s.count
-		s.count++
-		s.started <- n
-		<-s.releases[n]
-	}
-	return err
-}
-
-func TestWatcherLivePathDispatchDuringGapReconciliation(t *testing.T) {
-	root := t.TempDir()
-	for _, id := range []string{"live", "old-a", "old-b"} {
-		writeGroupedClaudeFixture(t, root, id)
-	}
-	archive := openTestDB(t)
-	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
-	t.Cleanup(engine.Close)
-	path := filepath.Join(root, "project", "live.jsonl")
-	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{path}))
-	first, later := make(chan struct{}), make(chan struct{})
-	releaseFirst, releaseLater := sync.OnceFunc(func() { close(first) }), sync.OnceFunc(func() { close(later) })
-	started := make(chan int, 2)
-	baseFactory := engine.reconciliationSpoolFactory
-	engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
-		spool, err := baseFactory(ctx, path)
-		if err != nil {
-			return nil, err
-		}
-		return &parkedGapSpool{reconciliationSpoolStore: spool, started: started, releases: [2]<-chan struct{}{first, later}}, nil
-	}
-	backend := newFakeWatchBackend()
-	watchDone := make(chan error, 2)
-	watcher, err := newLiveWatcherWithBackend(0, 0, func(ctx context.Context, batch WatchBatch) error {
-		err := ApplyWatchBatch(ctx, engine, batch, &WatchRecoveryScope{AvailableRoots: []string{root}})
-		select {
-		case watchDone <- err:
-		case <-ctx.Done():
-		}
-		return err
-	}, backend, 32, 4096)
-	require.NoError(t, err)
-	require.NoError(t, watcher.StartCollecting())
-	t.Cleanup(watcher.Stop)
-	t.Cleanup(releaseLater)
-	t.Cleanup(releaseFirst)
-	watcher.QueueRetryBatch(WatchBatch{FullSync: true})
-	watcher.OpenDispatch()
-	require.Equal(t, 0, requireReceiveWithin(t, started, 10*time.Second))
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-	require.NoError(t, err)
-	_, err = file.WriteString(testjsonl.ClaudeUserJSON("gap live message", "2024-01-02T00:00:00Z") + "\n")
-	require.NoError(t, err)
-	require.NoError(t, file.Close())
-	backend.sendEvent(t, path)
-	require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
-	releaseFirst()
-	require.NoError(t, requireReceiveWithin(t, watchDone, 10*time.Second))
-	require.Equal(t, 1, requireReceiveWithin(t, started, 10*time.Second))
-	messages, err := archive.GetAllMessages(t.Context(), "live")
-	require.NoError(t, err)
-	require.Len(t, messages, 2)
-	assert.Equal(t, "gap live message", messages[1].Content)
-	select {
-	case <-watchDone:
-		require.FailNow(t, "gap reconciliation finished before the live message was saved")
-	default:
-	}
-	releaseLater()
-	require.NoError(t, requireReceiveWithin(t, watchDone, 10*time.Second))
-}
-
-func TestWatcherRetriesLivePathDuringStartupCollection(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		roots []string
-	}{
-		{name: "paths"},
-		{name: "paths and ordered root", roots: []string{"/ordered"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				backend := newFakeWatchBackend()
-				calls := make(chan WatchBatch, 3)
-				var attempts atomic.Int32
-				watcher, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
-					calls <- batch
-					if attempts.Add(1) == 1 {
-						return retryScopedWatchError{retry: WatchBatch{Paths: batch.Paths, ReconcileRoots: tc.roots}}
-					}
-					return nil
-				}, backend, 32, 4096)
-				require.NoError(t, err)
-				require.NoError(t, watcher.StartCollecting())
-				defer watcher.Stop()
-				watcher.OpenLivePathDispatch()
-				backend.sendEvent(t, "/sessions/live.jsonl")
-				assert.Equal(t, []string{"/sessions/live.jsonl"}, receiveWatchBatch(t, calls).Paths)
-				synctest.Wait()
-				time.Sleep(watcherRetryDelay(0, 1))
-				synctest.Wait()
-				batch := receiveWatchBatch(t, calls)
-				assert.Equal(t, []string{"/sessions/live.jsonl"}, batch.Paths)
-				assert.Empty(t, batch.ReconcileRoots)
-				if len(tc.roots) > 0 {
-					watcher.OpenDispatch()
-					synctest.Wait()
-					batch = receiveWatchBatch(t, calls)
-					assert.Equal(t, tc.roots, batch.ReconcileRoots)
-				}
-			})
-		})
-	}
 }

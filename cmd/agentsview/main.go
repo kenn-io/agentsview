@@ -139,11 +139,13 @@ func warnMissingDirs(dirs []string, label string) {
 }
 
 type serveOptions struct {
-	ReplaceDaemon   bool
-	SkipInitialSync bool
-	BasePath        string
-	Pprof           bool
-	RestartArgs     []string
+	ReplaceDaemon      bool
+	SkipInitialSync    bool
+	BasePath           string
+	Pprof              bool
+	RestartArgs        []string
+	providerFactories  []parser.ProviderFactory
+	configureIngestion func(*daemonIngestion)
 	// ReloadConfig rebuilds the configuration with the same layers and flags
 	// as startup so saved provider settings apply without a restart.
 	ReloadConfig func() (config.Config, error)
@@ -384,7 +386,8 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		var onStartupReconciled func(sync.SyncStats, error)
 		var queueRebuildRetry func(sync.WatchBatch)
 		engine = sync.NewEngine(ctx, database, sync.EngineConfig{
-			AgentDirs: cfg.AgentDirs,
+			AgentDirs:         cfg.AgentDirs,
+			ProviderFactories: opts.providerFactories,
 			RebuildSources: func(ctx context.Context) (sync.RebuildOptions, error) {
 				return archivesource.RebuildContributors(ctx, cfg)
 			},
@@ -417,6 +420,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		ingestion = newDaemonIngestionDeferred(
 			ctx, cfg, engine, database, idleTracker, opts.ReloadConfig,
 		)
+		if opts.configureIngestion != nil {
+			opts.configureIngestion(ingestion)
+		}
 		queueRebuildRetry = ingestion.QueueWatchRetry
 		defer ingestion.Stop()
 		if opts.ReloadConfig != nil {
@@ -447,7 +453,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 
 		if workerAfterListen {
 			// After the HTTP server is ready, run an incremental startup pass in
-			// process with live-path watcher delivery open. A pending scoped
+			// process with watcher dispatch open. A pending scoped
 			// upgrade runs out of process instead, then closes the
 			// worker-to-watcher event gap with a bounded streaming
 			// reconciliation and opens watcher dispatch. If the worker cannot
@@ -458,10 +464,20 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 					return
 				}
 				defer done()
-				if runStartupInDaemon(ctx, database.ScopedUpgradePending, watchersReady, ingestion.OpenLivePathDispatch, func(ctx context.Context) error {
-					_, _, err := engine.RunStartupSyncFallback(ctx, nil)
-					return err
-				}) {
+				pending, err := database.ScopedUpgradePending(ctx)
+				if err != nil {
+					log.Printf("checking scoped upgrade before startup sync: %v", err)
+				} else if !pending {
+					select {
+					case <-ctx.Done():
+						return
+					case <-watchersReady:
+					}
+					ingestion.SkipDeferredWatcherCatchup()
+					ingestion.OpenWatcherDispatch()
+					if _, _, err := engine.RunStartupSyncFallback(ctx, nil); err != nil && ctx.Err() == nil {
+						log.Printf("startup sync: %v", err)
+					}
 					return
 				}
 				result, err := runWorkerWritePass(ctx, ctx, cfg, engine, database, writeLock, "startup", nil)
@@ -1210,36 +1226,6 @@ func formatStartupWorkerIncompleteMessage(syncErr error, fullRebuild bool) strin
 			"changed sources are processed then)",
 		syncErr,
 	)
-}
-
-// runStartupInDaemon runs an incremental startup pass in the daemon, so live
-// saves reach it at the pass's handoffs, and reports whether it ran. A pending
-// scoped upgrade leaves the pass to the worker.
-func runStartupInDaemon(
-	ctx context.Context,
-	upgradePending func(context.Context) (bool, error),
-	watchersReady <-chan struct{},
-	openLivePaths func(),
-	runPass func(context.Context) error,
-) bool {
-	pending, err := upgradePending(ctx)
-	if err != nil {
-		log.Printf("checking scoped upgrade before startup sync: %v", err)
-		return false
-	}
-	if pending {
-		return false
-	}
-	select {
-	case <-ctx.Done():
-		return true
-	case <-watchersReady:
-	}
-	openLivePaths()
-	if err := runPass(ctx); err != nil && ctx.Err() == nil {
-		log.Printf("startup sync: %v", err)
-	}
-	return true
 }
 
 // startupWorkerOutcome decides how runServe proceeds after the startup worker.
@@ -2832,7 +2818,6 @@ func formatByteProgress(p sync.Progress) string {
 type fileWatcher struct {
 	stop          func()
 	openDispatch  func()
-	openLivePaths func()
 	pauseDispatch func()
 	queueRetry    func(sync.WatchBatch)
 	flushPending  func(context.Context) error
@@ -2877,7 +2862,7 @@ func startFileWatcher(
 			err, unwatchedPollInterval,
 		)
 		return fileWatcher{
-			stop: func() {}, openDispatch: func() {}, openLivePaths: func() {}, pauseDispatch: func() {},
+			stop: func() {}, openDispatch: func() {}, pauseDispatch: func() {},
 			queueRetry:    func(sync.WatchBatch) {},
 			flushPending:  func(context.Context) error { return nil },
 			flushRetry:    func(context.Context) error { return nil },
@@ -2959,7 +2944,6 @@ func startFileWatcher(
 	return fileWatcher{
 		stop:          watcher.Stop,
 		openDispatch:  watcher.OpenDispatch,
-		openLivePaths: watcher.OpenLivePathDispatch,
 		pauseDispatch: watcher.PauseDispatch,
 		queueRetry:    watcher.QueueRetryBatch,
 		flushPending:  flushPending,

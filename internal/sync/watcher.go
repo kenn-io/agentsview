@@ -80,8 +80,8 @@ type WatchBatch struct {
 const maxLivePathHandoffs = 2
 
 func watchBatchAllowsLiveHandoff(batch WatchBatch) bool {
-	return (len(batch.Paths) > 0 || batch.FullSync) && len(batch.Renames) == 0 &&
-		len(batch.ReconcileRoots) == 0 && !batch.LostEvents &&
+	return len(batch.Paths) > 0 && len(batch.Renames) == 0 &&
+		len(batch.ReconcileRoots) == 0 && !batch.FullSync && !batch.LostEvents &&
 		len(batch.lifecycleTokens) == 0 && batch.preparedRecovery == nil
 }
 
@@ -663,27 +663,6 @@ func (s *watchEventSink) RetryEmpty() bool {
 	return s.retry.Empty()
 }
 
-// RetryHasPaths reports whether a retained retry can include live paths.
-func (s *watchEventSink) RetryHasPaths() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.retry.paths) > 0
-}
-
-// mergeRetry moves due retries into pending while retaining ordered work.
-func (s *watchEventSink) mergeRetry() {
-	retry := s.retry
-	s.resetRetry()
-	if retry.fullSync {
-		// A full retry must not clear fresh paths outside its recovery scope.
-		s.pending.retainFullSync()
-		retry.fullSync = false
-	}
-	s.pending.merge(retry)
-	// A scoped retry keeps lostEvents even without a full sync.
-	s.pending.lostEvents = s.pending.lostEvents || retry.lostEvents
-}
-
 // Take drains fresh work together with any retained retry.
 func (s *watchEventSink) Take(
 	agentsForRoot func(string) []string,
@@ -705,7 +684,17 @@ func (s *watchEventSink) take(
 	defer s.mu.Unlock()
 	s.absorbHandoff()
 	if includeRetry && !s.retry.Empty() {
-		s.mergeRetry()
+		retry := s.retry
+		s.resetRetry()
+		if retry.fullSync {
+			// merge would clear fresh paths that a full sync may not cover, such
+			// as files under an outer root beside an unavailable nested root.
+			s.pending.retainFullSync()
+			retry.fullSync = false
+		}
+		s.pending.merge(retry)
+		// merge carries lostEvents only with a full sync; a scoped retry keeps it too.
+		s.pending.lostEvents = s.pending.lostEvents || retry.lostEvents
 	}
 	return s.pending.TakeWithRootAgents(agentsForRoot)
 }
@@ -793,13 +782,10 @@ func (s *watchEventSink) PathsOnlyPending() bool {
 	return len(s.pending.independentPaths()) > 0
 }
 
-func (s *watchEventSink) TakePathsOnly(includeRetry bool) (WatchBatch, bool) {
+func (s *watchEventSink) TakePathsOnly() (WatchBatch, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.absorbHandoff()
-	if includeRetry && !s.retry.Empty() {
-		s.mergeRetry()
-	}
 	p := s.pending
 	paths := p.independentPaths()
 	if len(paths) == 0 {
@@ -929,7 +915,6 @@ type Watcher struct {
 	liveInterval       time.Duration
 	maxEntries         int
 	dispatchEnabled    atomic.Bool
-	livePathDispatch   atomic.Bool
 	dispatchMu         sync.Mutex
 	rootAgentsMu       sync.RWMutex
 	rootAgents         map[string][]string
@@ -1322,20 +1307,9 @@ func (w *Watcher) OpenDispatch() {
 		return
 	}
 	w.lifecycle = watcherDispatching
-	w.livePathDispatch.Store(false)
 	w.dispatchEnabled.Store(true)
 	w.eventSink.MarkImmediate()
 	w.eventSink.signal()
-}
-
-// OpenLivePathDispatch delivers fresh paths while startup collects other work.
-func (w *Watcher) OpenLivePathDispatch() {
-	w.lifecycleMu.Lock()
-	defer w.lifecycleMu.Unlock()
-	if w.lifecycle == watcherCollecting {
-		w.livePathDispatch.Store(true)
-		w.eventSink.signal()
-	}
 }
 
 // PauseDispatch returns a dispatching watcher to collecting. Changes keep
@@ -1345,7 +1319,6 @@ func (w *Watcher) OpenLivePathDispatch() {
 func (w *Watcher) PauseDispatch() {
 	w.lifecycleMu.Lock()
 	defer w.lifecycleMu.Unlock()
-	w.livePathDispatch.Store(false)
 	if w.lifecycle != watcherDispatching {
 		return
 	}
@@ -1509,14 +1482,6 @@ func (w *Watcher) loop() {
 	liveBusy := 0
 	// retryDueAt gates the sink's retained retry; fresh work keeps its own delay.
 	var retryDueAt time.Time
-	var callbackBatch WatchBatch
-	callbackRetry := false
-	liveHandoffAllowed := func() bool {
-		return w.livePathHandoffs && (callbackBusy || liveBusy > 0 || w.livePathDispatch.Load()) &&
-			liveBusy < maxLivePathHandoffs &&
-			(!callbackBusy || watchBatchAllowsLiveHandoff(callbackBatch) && (!callbackRetry || callbackBatch.FullSync)) &&
-			(w.livePathDispatch.Load() || w.eventSink.RetryEmpty() || time.Now().Before(retryDueAt))
-	}
 	immediatePending := false
 	var flush chan error
 	// flushRetry marks a flush batch that carries the retained retry.
@@ -1554,25 +1519,22 @@ func (w *Watcher) loop() {
 	}()
 
 	schedule := func() {
-		if (!w.dispatchEnabled.Load() && !w.livePathDispatch.Load()) || timerC != nil || flush != nil {
+		if !w.dispatchEnabled.Load() || timerC != nil || flush != nil {
 			return
 		}
 		var deadline time.Time
-		if callbackBusy || liveBusy > 0 || w.livePathDispatch.Load() {
-			if !liveHandoffAllowed() {
+		if callbackBusy || liveBusy > 0 {
+			if !w.liveHandoffOpen(callbackBusy) {
 				return
 			}
-			if w.eventSink.PathsOnlyPending() {
-				if firstLivePendingAt.IsZero() {
-					firstLivePendingAt = time.Now()
-				}
-				deadline = firstLivePendingAt.Add(w.batchDelay)
-			} else {
+			if !w.eventSink.PathsOnlyPending() {
 				firstLivePendingAt = time.Time{}
+				return
 			}
-			if w.livePathDispatch.Load() && w.eventSink.RetryHasPaths() && (deadline.IsZero() || retryDueAt.Before(deadline)) {
-				deadline = retryDueAt
+			if firstLivePendingAt.IsZero() {
+				firstLivePendingAt = time.Now()
 			}
+			deadline = firstLivePendingAt.Add(w.batchDelay)
 		} else {
 			firstLivePendingAt = time.Time{}
 			if !w.eventSink.PendingEmpty() {
@@ -1596,7 +1558,7 @@ func (w *Watcher) loop() {
 	}
 
 	dispatch := func() bool {
-		if (!w.dispatchEnabled.Load() && !w.livePathDispatch.Load()) || w.eventSink.Empty() || flush != nil {
+		if !w.dispatchEnabled.Load() || w.eventSink.Empty() || flush != nil {
 			return true
 		}
 		w.dispatchMu.Lock()
@@ -1604,13 +1566,12 @@ func (w *Watcher) loop() {
 		if w.stopping {
 			return false
 		}
-		if callbackBusy || liveBusy > 0 || w.livePathDispatch.Load() {
-			if !liveHandoffAllowed() || w.signalLiveFull(liveBusy) {
+		if callbackBusy || liveBusy > 0 {
+			if !w.liveHandoffOpen(callbackBusy) || w.signalLiveFull(liveBusy) {
 				firstLivePendingAt = time.Time{}
 				return true
 			}
-			retryDue := w.livePathDispatch.Load() && w.eventSink.RetryHasPaths() && !time.Now().Before(retryDueAt)
-			batch, ok := w.eventSink.TakePathsOnly(retryDue)
+			batch, ok := w.eventSink.TakePathsOnly()
 			if !ok {
 				firstLivePendingAt = time.Time{}
 				schedule()
@@ -1623,7 +1584,7 @@ func (w *Watcher) loop() {
 				immediatePending = false
 			}
 			liveBusy++
-			startCallback(batch, true, retryDue)
+			startCallback(batch, true, false)
 			return true
 		}
 		// Urgent work carries any retained retry with it, as before the split.

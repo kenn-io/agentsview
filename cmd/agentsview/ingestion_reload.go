@@ -66,7 +66,6 @@ type daemonIngestion struct {
 	watchersStarted bool
 	pendingRetries  []agentsync.WatchBatch
 	dispatchOpen    bool
-	livePathsOpen   bool
 	live            *liveActivity
 	stopped         bool
 	applying        sync.WaitGroup
@@ -106,7 +105,6 @@ type daemonIngestion struct {
 type ingestionWatchers struct {
 	stopWatcher   func()
 	openDispatch  func()
-	openLivePaths func()
 	pauseDispatch func()
 	queueRetry    func(agentsync.WatchBatch)
 	flushPending  func(context.Context) error
@@ -169,15 +167,11 @@ func (d *daemonIngestion) StartWatchers() <-chan struct{} {
 		return d.watchersReady
 	}
 	if d.stopped {
-		d.watchersStarted = true
-		close(d.watchersReady)
 		d.mu.Unlock()
 		return d.watchersReady
 	}
 	finish, ok := d.idleTracker.BeginWork()
 	if !ok {
-		d.watchersStarted = true
-		close(d.watchersReady)
 		d.mu.Unlock()
 		return d.watchersReady
 	}
@@ -256,15 +250,6 @@ func (d *daemonIngestion) OpenWatcherDispatch() {
 	}
 	if !d.paused && d.watchers != nil {
 		d.watchers.openDispatch()
-	}
-}
-
-func (d *daemonIngestion) OpenLivePathDispatch() {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.livePathsOpen = true
-	if !d.dispatchOpen && !d.paused && d.watchers != nil {
-		d.watchers.openLivePaths()
 	}
 }
 
@@ -494,8 +479,6 @@ func (d *daemonIngestion) endPauseLocked() {
 	d.paused = false
 	if d.dispatchOpen && d.watchers != nil {
 		d.watchers.openDispatch()
-	} else if d.livePathsOpen && d.watchers != nil {
-		d.watchers.openLivePaths()
 	}
 }
 
@@ -799,8 +782,6 @@ func (d *daemonIngestion) installWatchersLocked(watchers *ingestionWatchers, liv
 	}
 	if d.dispatchOpen && !d.paused {
 		watchers.openDispatch()
-	} else if d.livePathsOpen && !d.paused {
-		watchers.openLivePaths()
 	}
 	if live {
 		d.live = startLiveActivityPoller(
@@ -837,7 +818,6 @@ func (d *daemonIngestion) startWatchers(cfg config.Config) *ingestionWatchers {
 	return &ingestionWatchers{
 		stopWatcher:   watcher.stop,
 		openDispatch:  watcher.openDispatch,
-		openLivePaths: watcher.openLivePaths,
 		pauseDispatch: watcher.pauseDispatch,
 		queueRetry:    watcher.queueRetry,
 		flushPending:  watcher.flushPending,
