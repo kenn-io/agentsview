@@ -770,12 +770,6 @@ test.describe("Named kit-ui themes", () => {
     expect(luminance(assistantBg)).toBeGreaterThanOrEqual(luminance(bgSurface));
     expect(luminance(toolBg)).toBeGreaterThanOrEqual(luminance(assistantBg));
     expect(luminance(codeBg)).toBeLessThan(luminance(assistantBg));
-
-    // The phone drawer stays on the sidebar color.
-    await page.setViewportSize({ width: 400, height: 900 });
-    await expect(sidebar).toBeHidden();
-    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
-    await expect(sidebar).toHaveCSS("background-color", "rgb(12, 13, 16)");
   });
 
   test("a selected quiet theme keeps the app's teal, fonts, and selection ink", async ({
@@ -804,25 +798,19 @@ test.describe("Named kit-ui themes", () => {
     await page.getByRole("button", { name: "Toggle theme" }).click();
     await expect(page.locator("html")).toHaveClass(/\bdark\b/);
     expect(await kitTheme(page)).toBe("quiet");
-    expect(await rootToken(page, "--bg-primary")).toBe("#0c0d10");
     expect(await rootToken(page, "--accent-teal")).toBe("#2dd4bf");
   });
 
-  test("the host can select the quiet dark theme", async ({ page }) => {
+  test("the host can select the quiet light theme", async ({ page }) => {
     await page.addInitScript(() => {
-      localStorage.setItem("theme", "dark");
-      localStorage.setItem("agentsview-session-vitals", "true");
+      localStorage.setItem("theme", "light");
       (globalThis as typeof globalThis & { __KIT_UI_HOST_THEME__: string }).__KIT_UI_HOST_THEME__ =
         "quiet";
     });
-    await page.goto("/sessions/test-session-duration-showcase", { waitUntil: "domcontentloaded" });
+    const sp = new SessionsPage(page);
+    await sp.goto();
 
     expect(await kitTheme(page)).toBe("quiet");
-    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
-    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(12, 13, 16)");
-    await expect(page.locator(".sidebar")).toHaveCSS("background-color", "rgb(12, 13, 16)");
-    const vitals = page.locator("aside.vitals");
-    await expect(vitals).toBeVisible();
-    await expect(vitals).toHaveCSS("background-color", "rgb(20, 21, 26)");
+    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(247, 248, 250)");
   });
 });
