@@ -3208,6 +3208,8 @@
       "match": { "countPlural=one": "文字片段", "countPlural=other": "文字片段" }
     }
   ],
+  "import_sync_remote_unavailable": "瀏覽器同步僅在本機執行個體上可用。",
+  "import_sync_server_unavailable": "此伺服器不支援瀏覽器同步。",
   "empty_archive_title": "匯入 AI 對話",
   "empty_archive_desc": "使用 Claude Code 和 Codex 後，工作階段會自動顯示。",
   "empty_archive_import_chatgpt": "匯入 ChatGPT 匯出檔案",

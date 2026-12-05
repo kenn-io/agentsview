@@ -8,9 +8,10 @@ agent sessions. This guide walks you through each part of the interface.
 
 ## Dashboard
 
-When your archive is empty, AgentsView displays **No sessions yet** and lists
-the folders it scans for sessions. Click **Choose folders** to open **Settings >
-Session providers**, where you can configure those sources.
+When your archive is empty, use **Import ChatGPT export**, **Import Claude.ai
+export**, or **Sync from browser** to bring in conversations. Claude Code and
+Codex sessions appear automatically once you use them and their providers are
+enabled. Configure providers under **Settings > Session providers**.
 
 Once your archive has sessions and none is selected, AgentsView shows the
 analytics dashboard. It gives you an overview of your agent activity across all

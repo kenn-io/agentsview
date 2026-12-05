@@ -3356,6 +3356,8 @@
       "match": { "countPlural=one": "sección de texto", "countPlural=other": "secciones de texto" }
     }
   ],
+  "import_sync_remote_unavailable": "La sincronización del navegador está disponible en la instancia local.",
+  "import_sync_server_unavailable": "La sincronización del navegador no está disponible en este servidor.",
   "empty_archive_title": "Importa tus conversaciones de IA",
   "empty_archive_desc": "Las sesiones de Claude Code y Codex aparecen automáticamente después de usarlos.",
   "empty_archive_import_chatgpt": "Importar exportación de ChatGPT",

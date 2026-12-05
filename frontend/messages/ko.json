@@ -3211,6 +3211,8 @@
       "match": { "countPlural=one": "텍스트 구간", "countPlural=other": "텍스트 구간" }
     }
   ],
+  "import_sync_remote_unavailable": "브라우저 동기화는 로컬 인스턴스에서 사용할 수 있습니다.",
+  "import_sync_server_unavailable": "이 서버에서는 브라우저 동기화를 사용할 수 없습니다.",
   "empty_archive_title": "AI 대화 가져오기",
   "empty_archive_desc": "Claude Code와 Codex를 사용하면 세션이 자동으로 표시됩니다.",
   "empty_archive_import_chatgpt": "ChatGPT 내보내기 가져오기",

@@ -3319,6 +3319,8 @@
       "match": { "countPlural=one": "mətn hissəsi", "countPlural=other": "mətn hissəsi" }
     }
   ],
+  "import_sync_remote_unavailable": "Brauzer sinxronizasiyası yerli instansiyada mövcuddur.",
+  "import_sync_server_unavailable": "Bu serverdə brauzer sinxronizasiyası mövcud deyil.",
   "empty_archive_title": "AI söhbətlərinizi əlavə edin",
   "empty_archive_desc": "Claude Code və Codex sessiyaları istifadə edildikdən sonra avtomatik görünür.",
   "empty_archive_import_chatgpt": "ChatGPT ixracını əlavə et",

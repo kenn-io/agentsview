@@ -3330,6 +3330,8 @@
       "match": { "countPlural=one": "text section", "countPlural=other": "text sections" }
     }
   ],
+  "import_sync_remote_unavailable": "Browser sync is available on the local instance.",
+  "import_sync_server_unavailable": "Browser sync is unavailable on this server.",
   "empty_archive_title": "Bring in your AI conversations",
   "empty_archive_desc": "Claude Code and Codex sessions appear automatically once you use them.",
   "empty_archive_import_chatgpt": "Import ChatGPT export",

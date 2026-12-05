@@ -3,13 +3,11 @@
   import { m } from "../../i18n/index.js";
   import { FolderIcon } from "../../icons.js";
   import { sync } from "../../stores/sync.svelte.js";
+  import { settings } from "../../stores/settings.svelte.js";
   import { ui } from "../../stores/ui.svelte.js";
   import SidebarToggleButton from "../layout/SidebarToggleButton.svelte";
 
-  function openImport(provider: "chatgpt" | "claude-ai" | null) {
-    ui.importProvider = provider;
-    ui.importOpen = true;
-  }
+  const showAgentNote = $derived(settings.loaded && !settings.error && !settings.disabledAgents.includes("claude") && !settings.disabledAgents.includes("codex"));
 </script>
 
 <div class="empty-archive-panel" {@attach overlayScrollbars({ axis: "y" })}>
@@ -18,15 +16,15 @@
       <SidebarToggleButton placement="content" />
     </div>
   {/if}
-  <EmptyState title={m.empty_archive_title()} description={m.empty_archive_desc()}>
+  <EmptyState title={m.empty_archive_title()} description={showAgentNote ? m.empty_archive_desc() : undefined}>
     {#snippet icon()}
       <FolderIcon size="40" strokeWidth="1.6" aria-hidden="true" />
     {/snippet}
     {#if !sync.readOnly && !sync.archiveOnly}
       <div class="empty-archive-actions">
-        <Button onclick={() => openImport("chatgpt")}>{m.empty_archive_import_chatgpt()}</Button>
-        <Button onclick={() => openImport("claude-ai")}>{m.empty_archive_import_claude()}</Button>
-        <Button onclick={() => openImport(null)}>{m.empty_archive_sync_browser()}</Button>
+        <Button onclick={() => ui.openImport("chatgpt")}>{m.empty_archive_import_chatgpt()}</Button>
+        <Button onclick={() => ui.openImport("claude-ai")}>{m.empty_archive_import_claude()}</Button>
+        <Button onclick={() => ui.openImport()}>{m.empty_archive_sync_browser()}</Button>
       </div>
     {/if}
   </EmptyState>

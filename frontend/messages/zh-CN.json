@@ -3205,6 +3205,8 @@
       "match": { "countPlural=one": "文本片段", "countPlural=other": "文本片段" }
     }
   ],
+  "import_sync_remote_unavailable": "浏览器同步仅在本地实例上可用。",
+  "import_sync_server_unavailable": "此服务器不支持浏览器同步。",
   "empty_archive_title": "导入 AI 对话",
   "empty_archive_desc": "使用 Claude Code 和 Codex 后，会话会自动显示。",
   "empty_archive_import_chatgpt": "导入 ChatGPT 导出文件",

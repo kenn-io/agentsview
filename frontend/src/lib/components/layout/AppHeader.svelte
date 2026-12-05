@@ -281,7 +281,7 @@
           <MenuSeparator />
         {/if}
         <MenuItem
-          onselect={() => { ui.importProvider = null; ui.importOpen = true; }}
+          onselect={() => ui.openImport()}
           disabled={sync.readOnly || sync.archiveOnly}
         >
           {#snippet icon()}<DownloadIcon size="14" />{/snippet}
@@ -300,7 +300,7 @@
     <button
         class="import-btn"
         onclick={() => {
-          if (!sync.readOnly && !sync.archiveOnly) { ui.importProvider = null; ui.importOpen = true; }
+          if (!sync.readOnly && !sync.archiveOnly) ui.openImport();
         }}
         disabled={sync.readOnly || sync.archiveOnly}
         title={sync.archiveOnly

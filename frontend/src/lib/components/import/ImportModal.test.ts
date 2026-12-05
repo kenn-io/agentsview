@@ -489,6 +489,7 @@ it.each(["read-only", "remote"])("keeps zip import alone for %s", (mode) => {
   else isRemoteConnection.mockReturnValue(true);
   render(ImportModal, props());
   expect(screen.queryByRole("button", { name: "Sync" })).toBeNull();
+  if (mode === "remote") expect(screen.getByText(m.import_sync_remote_unavailable())).toBeTruthy();
   expect(screen.getByText(m.import_drop_here())).toBeTruthy();
   expect(chromeStatus).not.toHaveBeenCalled();
 });
@@ -504,6 +505,7 @@ it.each([403, 501])(
     await vi.advanceTimersByTimeAsync(0);
     expect(screen.queryByText("Chrome")).toBeNull();
     expect(screen.queryByRole("button", { name: "Sync" })).toBeNull();
+    expect(screen.getByText(m.import_sync_server_unavailable())).toBeTruthy();
     expect(screen.getByText(m.import_drop_here())).toBeTruthy();
     await vi.advanceTimersByTimeAsync(6000);
     await fireEvent.focus(window);
@@ -643,4 +645,30 @@ it("opens on the requested export provider", async () => {
   await fireEvent.click(screen.getByRole("button", { name: "Claude.ai" }));
   const claudeHint = m.import_hint_claude({ json: "conversations.json", zip: ".zip" });
   expect(screen.getByText(claudeHint)).toBeTruthy();
+});
+
+it("opens the requested export after a background sync finishes", async () => {
+  const pending = Promise.withResolvers<typeof stats>();
+  syncBrowser.mockReturnValueOnce(pending.promise);
+  void browserSync.start("claude-ai", undefined, vi.fn());
+  render(ImportModal, { ...props(), initialProvider: "chatgpt" });
+  expect(screen.getByText(m.import_sync_syncing())).toBeTruthy();
+  pending.resolve(stats);
+  const moreButton = () => screen.getByRole("button", { name: m.import_import_more() });
+  await waitFor(() => expect(moreButton()).toBeTruthy());
+  await fireEvent.click(screen.getByRole("button", { name: m.import_import_more() }));
+  const hint = m.import_hint_chatgpt({ zip: ".zip" });
+  await waitFor(() => expect(screen.getByText(hint)).toBeTruthy());
+});
+
+it("keeps a failed sync visible before opening the requested export", async () => {
+  const pending = Promise.withResolvers<typeof stats>();
+  syncBrowser.mockReturnValueOnce(pending.promise);
+  void browserSync.start("claude-ai", undefined, vi.fn());
+  render(ImportModal, { ...props(), initialProvider: "chatgpt" });
+  pending.reject(new Error("Connection interrupted"));
+  await waitFor(() => expect(screen.getByText("Connection interrupted")).toBeTruthy());
+  await fireEvent.click(screen.getByRole("button", { name: m.import_import_more() }));
+  const hint = m.import_hint_chatgpt({ zip: ".zip" });
+  await waitFor(() => expect(screen.getByText(hint)).toBeTruthy());
 });

@@ -82,4 +82,11 @@ describe("EmptyArchivePanel", () => {
       expect(ui.importProvider).toBe(provider);
     }
   });
+
+  it.each(["claude", "codex"])("hides the note when %s is disabled", async (agent) => {
+    settings.disabledAgents = [agent];
+    component = mount(EmptyArchivePanel, { target: document.body });
+    await tick();
+    expect(document.body.textContent).not.toContain("sessions appear automatically");
+  });
 });

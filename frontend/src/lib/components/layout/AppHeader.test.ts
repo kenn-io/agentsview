@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   copyToClipboard: vi.fn().mockResolvedValue(true),
   reportTelemetry: vi.fn(),
   syncBrowser: vi.fn(),
+  importChatGPT: vi.fn(),
 }));
 
 vi.mock("../../utils/telemetry.js", () => ({ reportTelemetry: mocks.reportTelemetry }));
@@ -16,6 +17,7 @@ vi.mock("../../api/client.js", async (original) => ({
   downloadExport: mocks.downloadExport,
   getMarkdownExportUrl: mocks.getMarkdownExportUrl,
   syncBrowser: mocks.syncBrowser,
+  importChatGPT: mocks.importChatGPT,
 }));
 
 vi.mock("../../utils/clipboard.js", () => ({
@@ -33,6 +35,7 @@ import type { Session } from "../../api/types.js";
 
 // @ts-ignore
 import AppHeader from "./AppHeader.svelte";
+import EmptyArchivePanel from "../content/EmptyArchivePanel.svelte";
 
 function testSession(overrides: Partial<Session> = {}): Session {
   return {
@@ -181,6 +184,32 @@ describe("AppHeader export actions", () => {
       expect(document.querySelector('[role="dialog"]') !== null).toBe(!importDisabled);
     },
   );
+
+  it("imports a ChatGPT export from the empty archive and refreshes sessions", async () => {
+    mocks.importChatGPT.mockResolvedValue({ imported: 1, updated: 0, skipped: 0, errors: 0 });
+    const load = vi.spyOn(sessions, "load").mockResolvedValue(undefined);
+    component = mount(AppHeader, { target: document.body });
+    const panel = mount(EmptyArchivePanel, { target: document.body });
+    try {
+      await tick();
+      const buttons = [...document.querySelectorAll("button")];
+      buttons.find((button) => button.textContent?.trim() === "Import ChatGPT export")!.click();
+      await tick();
+      const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+      expect(input.accept).toBe(".zip");
+      Object.defineProperty(input, "files", { value: [new File(["data"], "export.zip")] });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      await tick();
+      const modalButtons = [...document.querySelectorAll("button")];
+      const importButton = modalButtons.find((button) => button.textContent?.trim() === "Import")!;
+      importButton.click();
+      await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+      expect(mocks.importChatGPT).toHaveBeenCalledOnce();
+    } finally {
+      unmount(panel);
+      load.mockRestore();
+    }
+  });
 
   it.each([
     ["claude-ai", "Claude.ai"],
