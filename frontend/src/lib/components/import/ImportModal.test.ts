@@ -658,7 +658,9 @@ it.each(crossProviderSyncs)("keeps $running sync controls on reopen", async (sce
   await clickSync();
   await rerender({ ...p, open: false });
   await rerender({ ...p, initialProvider: scenario.shortcut });
-  const selected = screen.getByRole("button", { name: scenario.shortcut === "chatgpt" ? "ChatGPT" : "Claude.ai" });
+  const selected = screen.getByRole("button", {
+    name: scenario.shortcut === "chatgpt" ? "ChatGPT" : "Claude.ai",
+  });
   expect(selected.classList.contains("selected")).toBe(true);
   expect(screen.getByText(m.import_sync_tab_note({ site: scenario.site }))).toBeTruthy();
   pending.reject(new ApiError(0, "Auth required", "browser_sync_auth_required"));
