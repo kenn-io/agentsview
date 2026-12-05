@@ -471,6 +471,26 @@ func TestHostedRuntimeRefusesLegacyReaderAndPush(t *testing.T) {
 	require.ErrorContains(t, CheckHostedRuntimeWritable(t.Context(), f.runtime, f.schema, config.ArchiveContentFull), "privileges")
 }
 
+func TestHostedRuntimeDoesNotRequirePricingRefreshMutations(t *testing.T) {
+	t.Parallel()
+	f := newProjectionFixture(t)
+	for _, grant := range []struct {
+		table      string
+		privileges string
+	}{
+		{"model_pricing", "INSERT,UPDATE,DELETE"},
+		{"model_pricing_bands", "UPDATE"},
+		{"genai_pricing", "DELETE"},
+	} {
+		_, err := f.admin.ExecContext(t.Context(), `REVOKE `+grant.privileges+` ON "`+grant.table+`" FROM "`+f.role+`"`)
+		require.NoError(t, err)
+	}
+	// Hosted reads still need the saved pricing rows, but a tenant with raw
+	// derivation disabled does not run the refresh worker.
+	require.NoError(t, CheckHostedRuntimeWritable(t.Context(), f.runtime, f.schema, config.ArchiveContentFull))
+	require.ErrorContains(t, CheckHostedPricingRefreshPrivileges(t.Context(), f.runtime, f.schema), "model_pricing")
+}
+
 func TestHostedRuntimeRequiresFrictionProjectionPrivileges(t *testing.T) {
 	t.Parallel()
 	f := newProjectionFixture(t)

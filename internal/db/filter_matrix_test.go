@@ -20,6 +20,7 @@ type filterMatrixDialect struct {
 var filterMatrixDialects = []filterMatrixDialect{
 	{"sqlite", SQLiteQueryDialect(), "1", "0", "COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), s.created_at) >= ?", "m.id = tc.message_id", `tc.file_path LIKE ? ESCAPE '\'`},
 	{"postgres", PostgresQueryDialect(), "TRUE", "FALSE", "COALESCE(s.ended_at, s.started_at, s.created_at) >= ?::timestamptz", "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", `tc.file_path ILIKE ? ESCAPE E'\\'`},
+	{"duckdb", DuckDBQueryDialect(), "TRUE", "FALSE", "COALESCE(s.ended_at, s.started_at, s.created_at) >= CAST(? AS TIMESTAMP)", "m.session_id = tc.session_id AND m.id = tc.message_id", `tc.file_path ILIKE ? ESCAPE '\'`},
 	{"clickhouse", ClickHouseQueryDialect(), "true", "false", "COALESCE(s.ended_at, s.started_at, s.created_at) >= parseDateTime64BestEffort(?, 6, 'UTC')", "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", "tc.file_path ILIKE ?"},
 }
 
@@ -39,7 +40,11 @@ var matrixSQLToken = regexp.MustCompile(`'(?:[^']|'')*'|"(?:[^"]|"")*"|\bs\.[a-z
 func TestFilterMatrixAnalytics(t *testing.T) {
 	for _, d := range filterMatrixDialects {
 		t.Run(d.name, func(t *testing.T) {
-			base := "s.message_count > 0 AND s.relationship_type NOT IN ('subagent', 'fork') AND s.deleted_at IS NULL"
+			live := "s.deleted_at IS NULL"
+			if d.name == "postgres" {
+				live += " AND NOT s.rollout_hidden"
+			}
+			base := "s.message_count > 0 AND s.relationship_type NOT IN ('subagent', 'fork') AND " + live
 			clean := "s.termination_status = 'clean'"
 			model := "EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.model IN (?,?))"
 			if d.name == "clickhouse" {
@@ -66,7 +71,7 @@ func TestFilterMatrixAnalytics(t *testing.T) {
 				{"automated", AnalyticsFilter{AutomatedScope: "automated"}, base + " AND s.is_automated = " + d.trueSQL, []any{}},
 				{"human-one-shot", AnalyticsFilter{ExcludeAutomated: true, ExcludeOneShot: true}, base + " AND s.user_message_count > 1 AND s.is_automated = " + d.falseSQL, []any{}},
 				{"automated-one-shot", AnalyticsFilter{AutomatedScope: "automated", ExcludeOneShot: true}, base + " AND (s.user_message_count > 1 OR s.is_automated = " + d.trueSQL + ") AND s.is_automated = " + d.trueSQL, []any{}},
-				{"subagents-one-shot", AnalyticsFilter{IncludeSubagents: true, ExcludeOneShot: true}, "s.message_count > 0 AND s.relationship_type NOT IN ('fork') AND s.deleted_at IS NULL AND ((s.user_message_count > 1 OR s.is_automated = " + d.trueSQL + ") OR s.relationship_type = 'subagent')", []any{}},
+				{"subagents-one-shot", AnalyticsFilter{IncludeSubagents: true, ExcludeOneShot: true}, "s.message_count > 0 AND s.relationship_type NOT IN ('fork') AND " + live + " AND ((s.user_message_count > 1 OR s.is_automated = " + d.trueSQL + ") OR s.relationship_type = 'subagent')", []any{}},
 				{"interactive", AnalyticsFilter{ExcludeInteractive: true}, base + " AND s.is_automated = " + d.trueSQL, []any{}},
 			}
 			for _, c := range cases {
@@ -93,7 +98,7 @@ func TestFilterMatrixAnalytics(t *testing.T) {
 			if d.name == "clickhouse" {
 				modelSQL = "s.id IN (SELECT m.session_id FROM messages m WHERE m.model IN (?,?))"
 			}
-			want := "s.message_count > 0 AND 1=1 AND s.deleted_at IS NULL AND s.started_at >= ? AND s.started_at <= ? AND s.machine IN (?,?) AND s.project = ? AND ((s.project = ? AND s.git_branch = ?) OR (s.project = ? AND s.git_branch = ?)) AND s.agent IN (?,?) AND " + modelSQL + " AND s.user_message_count >= ? AND ((s.user_message_count > 1 OR s.is_automated = " + d.trueSQL + ") OR s.relationship_type = 'subagent') AND " + d.activity + " AND " + term
+			want := "s.message_count > 0 AND 1=1 AND " + live + " AND s.started_at >= ? AND s.started_at <= ? AND s.machine IN (?,?) AND s.project = ? AND ((s.project = ? AND s.git_branch = ?) OR (s.project = ? AND s.git_branch = ?)) AND s.agent IN (?,?) AND " + modelSQL + " AND s.user_message_count >= ? AND ((s.user_message_count > 1 OR s.is_automated = " + d.trueSQL + ") OR s.relationship_type = 'subagent') AND " + d.activity + " AND " + term
 			assert.Equal(t, matrixSQL(d, want, 2), BuildAnalyticsWhere(f, b, "s.", "", dates))
 			assert.Equal(t, []any{"from", "to", "laptop", "server", "team,tools", "team,tools", "main", "other", "topic", "codex", "claude", "model-a", "model-b", 2, f.ActiveSince}, b.Args())
 		})
@@ -147,6 +152,8 @@ func TestFilterMatrixTermination(t *testing.T) {
 			switch d.name {
 			case "sqlite":
 				activity = "CAST(strftime('%s', COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), s.created_at)) AS INTEGER)"
+			case "duckdb":
+				ph = "CAST(? AS TIMESTAMP)"
 			case "clickhouse":
 				ph = "parseDateTime64BestEffort(?, 6, 'UTC')"
 			}
@@ -172,6 +179,9 @@ func TestFilterMatrixTermination(t *testing.T) {
 							assert.Equal(t, []string{want}, BuildUsageSessionFilter(UsageFilter{Termination: c.status}, b, ""))
 						} else {
 							base := "s.message_count > 0 AND s.relationship_type NOT IN ('subagent', 'fork') AND s.deleted_at IS NULL"
+							if d.name == "postgres" {
+								base += " AND NOT s.rollout_hidden"
+							}
 							assert.Equal(t, base+" AND "+want, BuildAnalyticsWhere(AnalyticsFilter{Termination: c.status}, b, "s.", "", nil))
 						}
 						args := b.Args()
@@ -204,13 +214,52 @@ func TestFilterMatrixTermination(t *testing.T) {
 }
 
 func TestFilterMatrixRecentEdits(t *testing.T) {
-	normalize := func(sql string) string { return strings.Join(strings.Fields(sql), " ") }
+	const query = `WITH ranked AS (
+ SELECT s.project AS project, tc.file_path AS file_path,
+ tc.session_id AS session_id, tc.tool_name AS tool_name,
+ tc.category AS category, tc.tool_use_id AS tool_use_id,
+ tc.call_index AS call_index, m.ordinal AS ordinal,
+ m.timestamp AS timestamp,
+ %s AS rn,
+ %s AS edit_count
+ FROM tool_calls tc
+ JOIN messages m ON %s
+ JOIN sessions s ON s.id = tc.session_id
+ WHERE tc.category IN ('Edit','Write')
+ AND tc.file_path IS NOT NULL AND tc.file_path <> ''
+ AND %s %s
+ ), file_page AS (
+ SELECT project, file_path, edit_count,
+ timestamp AS last_edited_at, session_id AS last_session_id,
+ ordinal AS last_ordinal, call_index AS last_call_index
+ FROM ranked WHERE rn = 1
+ ORDER BY last_edited_at DESC NULLS LAST, last_session_id DESC,
+ last_ordinal DESC, last_call_index DESC, file_path DESC
+ LIMIT ? OFFSET ?
+ )
+ SELECT fp.project, fp.file_path, fp.edit_count, %s,
+ fp.last_session_id, r.session_id, r.ordinal, r.tool_use_id,
+ r.call_index, r.tool_name, r.category, %s
+ FROM file_page fp
+ JOIN ranked r ON r.project = fp.project AND r.file_path = fp.file_path
+ WHERE r.rn <= ?
+ ORDER BY fp.last_edited_at DESC NULLS LAST, fp.last_session_id DESC,
+ fp.last_ordinal DESC, fp.last_call_index DESC, fp.file_path DESC, r.rn`
 	for _, d := range filterMatrixDialects {
 		t.Run(d.name, func(t *testing.T) {
+			row := "ROW_NUMBER() OVER ( PARTITION BY s.project, tc.file_path ORDER BY m.timestamp DESC NULLS LAST, tc.session_id DESC, m.ordinal DESC, tc.call_index DESC)"
+			count := "COUNT(*) OVER (PARTITION BY s.project, tc.file_path)"
+			lastEdited, timestamp := "fp.last_edited_at", "r.timestamp"
+			if d.name == "clickhouse" {
+				row = "toInt64(row_number() OVER ( PARTITION BY s.project, tc.file_path ORDER BY m.timestamp DESC NULLS LAST, tc.session_id DESC, m.ordinal DESC, tc.call_index DESC))"
+				count = "toInt64(count() OVER (PARTITION BY s.project, tc.file_path))"
+				lastEdited = "if(fp.last_edited_at IS NULL, CAST(NULL AS Nullable(String)), concat(replaceAll(toString(fp.last_edited_at), ' ', 'T'), 'Z'))"
+				timestamp = "if(r.timestamp IS NULL, CAST(NULL AS Nullable(String)), concat(replaceAll(toString(r.timestamp), ' ', 'T'), 'Z'))"
+			}
 			for _, raw := range []RecentEditsParams{{}, {Project: "team,tools", Search: `  a%_\b  `, Limit: 5, Offset: 3, MaxEditsPerFile: 2}, {Limit: 201, Offset: -1, MaxEditsPerFile: -1}} {
 				p := NormalizeRecentEditsParams(raw)
 				b := NewQueryBuilder(d.dialect, 2)
-				got := normalize(BuildRecentEditsQuery(p, b, d.join))
+				got := BuildRecentEditsQuery(p, b, d.join)
 				filters, wantArgs := "", []any{}
 				if raw.Project != "" {
 					filters += " AND s.project = ?"
@@ -225,9 +274,12 @@ func TestFilterMatrixRecentEdits(t *testing.T) {
 				} else {
 					wantArgs = append(wantArgs, 6, 3, 2)
 				}
-				if filters != "" {
-					assert.Contains(t, got, "AND s.deleted_at IS NULL "+normalize(matrixSQL(d, filters, 2))+" ),")
+				live := "s.deleted_at IS NULL"
+				if d.name == "postgres" {
+					live += " AND NOT s.rollout_hidden"
 				}
+				want := matrixSQL(d, fmt.Sprintf(query, row, count, d.join, live, filters, lastEdited, timestamp), 2)
+				assert.Equal(t, strings.Join(strings.Fields(want), " "), strings.Join(strings.Fields(got), " "))
 				assert.Equal(t, wantArgs, b.Args())
 			}
 		})

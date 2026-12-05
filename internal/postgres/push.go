@@ -2568,7 +2568,7 @@ func deletePGExcludedSessionRows(
 		return nil
 	}
 	if _, err := pg.ExecContext(ctx,
-		`WITH deleted AS (DELETE FROM sessions WHERE id = ANY($1) RETURNING id)
+		`WITH deleted AS (DELETE FROM sessions WHERE id = ANY($1) AND NOT rollout_hidden RETURNING id)
 		DELETE FROM commit_links WHERE NOT retained AND session_id IN (SELECT id FROM deleted)`,
 		ids,
 	); err != nil {

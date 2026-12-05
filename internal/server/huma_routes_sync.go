@@ -457,6 +457,13 @@ func (s *Server) scopedUpgradePending(ctx context.Context) bool {
 	if !ok {
 		return false
 	}
+	// A canceled request cannot usefully inspect the marker. In particular,
+	// avoid starting a SQLite read after the request deadline has fired: a
+	// a concurrent WAL checkpoint can otherwise keep this freshness middleware on
+	// the database busy path even though the handler will return a timeout.
+	if err := ctx.Err(); err != nil {
+		return true
+	}
 	pending, err := local.ScopedUpgradePending(ctx)
 	if err != nil {
 		log.Printf("checking pending scoped upgrade: %v", err)

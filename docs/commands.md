@@ -662,7 +662,7 @@ in the foreground. Unless you pass `--background`, the server stays attached to
 your terminal until you press `Ctrl+C`. This is the same writable server that
 `agentsview daemon` manages; the web UI and sync share one lifecycle.
 
-Foreground `serve` first replaces a same-version nonpersistent background daemon.
+Foreground `serve` first replaces a same-version temporary background daemon.
 `serve` reuses or replaces an existing local writable daemon according to the
 [replacement rules below](#background-mode), and leaves read-only replica
 servers alone. When `serve` reuses a running server, it prints the URL and
@@ -1485,9 +1485,9 @@ preparation is exempt from the server's normal write timeout. Press `Ctrl+C` to
 stop waiting; shared cache work can continue in the daemon.
 
 After upgrading, restart older daemons so they expose the usage progress
-endpoint. `usage statusline` reads saved archive totals without waiting for
-startup ingestion, so sessions imported later can appear on a later refresh. It
-caps the report request at 30 seconds.
+endpoint. `usage statusline` still waits for initial sync, including when it
+reuses a daemon started by daily usage, and caps the combined wait and report
+request at 30 seconds.
 
 Offline reports can read saved rows during a scoped parser upgrade and warn
 when those rows may be stale. If the archive needs a full rebuild or schema
@@ -1779,6 +1779,24 @@ agentsview replica pg status [target] [flags]
 
 ______________________________________________________________________
 
+### `agentsview replica pg raw-parity` (unreleased)
+
+Compare hosted raw projections with retained pushed sessions in one read-only
+snapshot, including trashed rows. Requires the selected target's restricted
+runtime connection and `raw_tenant`; owner connections are refused.
+
+```bash
+agentsview replica pg raw-parity [target] [--device ID] [--provider P] [--format human|json]
+```
+
+Without JSON output, prints one summary line. With `--format json` or `--json`,
+stdout contains the complete report and stderr contains the summary. Exit
+status is 0 even when `pass` is false. Use `pass` in scripts. See
+[Compare before cutover](/docs/hosted-raw-sync/#compare-before-cutover-unreleased)
+for matching, classes, scope counts and the readiness gate.
+
+______________________________________________________________________
+
 <a id="agentsview-pg-serve"></a>
 
 ### `agentsview replica pg serve`
@@ -1808,6 +1826,22 @@ hybrid search run on pgvector. See
 [Semantic Search — PostgreSQL](/docs/semantic-search/#postgresql).
 
 ______________________________________________________________________
+
+### `agentsview replica pg raw-rollout`
+
+Inspect or record hosted session rollout scopes through an owner target:
+
+```bash
+agentsview replica pg raw-rollout list [target] [--device ID] [--provider P]
+agentsview replica pg raw-rollout shadow [target] [--device ID] [--provider P]
+agentsview replica pg raw-rollout clear [target] [--device ID] [--provider P]
+```
+
+The tenant scope must exist before narrower scopes and can be cleared only
+when no narrower scopes remain. List output includes physical served, shadow
+and superseded counts, plus the last stored parity report. Public-read
+filtering and activation are pending later cutover stages; see
+[rollout scopes](/docs/hosted-raw-sync/#rollout-scopes) for current limits.
 
 <a id="agentsview-pg-service"></a>
 
@@ -2156,7 +2190,6 @@ agentsview export sessions [flags]
 | `--all`               | `false` | Export every eligible page as one output stream (schema 7 only) |
 | `--wait`              | `false` | Wait for project identification                           |
 | `--start-folders`     | `false` | Include known local starting folders                      |
-| `--include-locality`  | `false` | Include each session's locality                          |
 | `--project`           |         | Filter by exact project name                              |
 | `--exclude-project`   |         | Exclude sessions from the given project                   |
 | `--machine`           |         | ID, alias, ID/alias list, or unique display name          |
@@ -2660,7 +2693,6 @@ hosted data.
 
 The refresh returns within 1.9 seconds and does not wait for archive-scale
 work. With `--hook`, recording a launcher link can take another 6 seconds.
-If a link cannot be written, AgentsView queues it for up to seven days and retries it when a writable daemon or direct archive writer starts; setting or clearing the parent cancels an older queued link.
 The hook records links only at startup, so resuming a run does not restore a
 missing link. If the Codex index or thread stays missing after a short retry,
 or its index or schema is newer than AgentsView supports, the link points to
@@ -2710,16 +2742,8 @@ ______________________________________________________________________
 
 ### `agentsview friction`
 
-Build and read the [Friction Log](/docs/quality/#friction-log). Turn it on
-first:
-
-- On a server that can build digests and restart itself, choose **Turn on** on
-  the empty **Friction Log** page. AgentsView saves the setting and restarts.
-- On an archive that can build digests but runs where AgentsView cannot restart
-  itself, set `[friction] enabled = true` in
-  [`config.toml`](/docs/configuration/#friction-log) and restart the daemon.
-- A read-only or usage-only archive cannot build digests, and changing the
-  setting does not change that.
+Build and read the [Friction Log](/docs/configuration/#friction-log). To use
+it, enable review with `[friction] enabled = true`.
 
 ```bash
 agentsview friction run [--date YYYY-MM-DD] [--rebuild] [--dry-run] [--format human|json | --json]

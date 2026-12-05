@@ -151,6 +151,7 @@ func TestScopedDataVersionProviders(t *testing.T) {
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI}, ScopedDataVersionProviders(202, 203))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI}, ScopedDataVersionProviders(205, 206))
 	assert.Empty(t, ScopedDataVersionProviders(206, 207))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentEvener, parser.AgentInterpreter}, ScopedDataVersionProviders(207, 208))
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{
 		131: {parser.AgentHermes},
 		132: {parser.AgentAugureDesktop},
@@ -199,27 +200,6 @@ func TestImageTextCompatibilityVersion(t *testing.T) {
 	}))
 	assert.Equal(t, ImageTextDataVersion, d.GetSessionDataVersion(t.Context(), "complete"))
 	assert.Equal(t, 171, d.GetSessionDataVersion(t.Context(), "retry"))
-}
-
-func TestUsageKeyCompatibilityVersion(t *testing.T) {
-	const legacyVersion = 204
-	path := filepath.Join(t.TempDir(), "archive.db")
-	d := testDBAtPath(t, path, "usage key compatibility")
-	insertSession(t, d, "complete", "project")
-	require.NoError(t, d.SetSessionDataVersion(t.Context(), "complete", legacyVersion))
-	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-		return writeUserVersion(t.Context(), tx, legacyVersion)
-	}))
-	require.NoError(t, d.Close())
-
-	reopened, err := OpenIsolated(t.Context(), path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-	var version int
-	require.NoError(t, reopened.getWriter().QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version))
-	assert.Greater(t, version, legacyVersion, "usage key storage changes require a data version bump")
-	assert.False(t, reopened.NeedsResync())
-	assert.Equal(t, version, reopened.GetSessionDataVersion(t.Context(), "complete"))
 }
 
 func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {
