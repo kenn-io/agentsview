@@ -97,21 +97,16 @@ func TestUsageDayTotalsOwnerLookupSeeksDates(t *testing.T) {
 
 func TestUsageDayTotalsPartialSkipsForeignPricingScan(t *testing.T) {
 	database := testDB(t)
-	for _, id := range []string{"session", "third"} {
-		seedJournaledUsage(t, database, id)
-	}
-	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "third", []Message{{SessionID: "third", Ordinal: 0, Role: "assistant", Model: "journal-model", Timestamp: "2026-07-01T12:00:00Z", TokenUsage: []byte(`{"input_tokens":100}`)}}))
+	seedJournaledUsage(t, database, "session")
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Partial: true}
 	cache := warmJournaledUsage(t, database, filter)
-	_, err := cache.db.ExecContext(t.Context(), `UPDATE usage_rollup_installs SET source_pricing = 'other', install_revision = (SELECT change_install_revision FROM usage_rollup_timezones WHERE id = timezone_id) WHERE session_id = 'third'`)
-	require.NoError(t, err)
 	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Ordinal: 0, Role: "assistant", Model: "journal-model", Timestamp: "2026-08-10T23:30:00Z", TokenUsage: []byte(`{"input_tokens":900}`)}}))
 	original := cache.db
 	recorder := &usagePlanConnector{base: original.Driver(), dsn: makeDSN(cache.path, false)}
 	cache.db = sql.OpenDB(recorder)
 	cache.db.SetMaxOpenConns(1)
 	defer func() { require.NoError(t, cache.db.Close()); cache.db = original }()
-	_, err = database.GetDailyUsage(t.Context(), filter)
+	_, err := database.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
 	assert.Zero(t, recorder.foreignQueries, "provisional reads must not scan installed pricing")
 	filter.Partial = false

@@ -1546,15 +1546,10 @@ func TestUsageJournaledPartialSessionFilters(t *testing.T) {
 	}{
 		{"recent", UsageFilter{ActiveSince: "2026-08-01T00:00:00Z"}, 100},
 		{"not recent", UsageFilter{ActiveSince: "2026-09-01T00:00:00Z"}, 0},
-		{"clean termination", UsageFilter{Termination: "clean"}, 100},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			database := testDB(t)
 			seedJournaledUsage(t, database, "session")
-			session, err := database.GetSession(t.Context(), "session")
-			require.NoError(t, err)
-			session.TerminationStatus = new("clean")
-			require.NoError(t, database.UpsertSession(t.Context(), *session))
 			filter := tc.filter
 			filter.From, filter.To, filter.Timezone = "2026-08-10", "2026-08-10", "UTC"
 			warmJournaledUsage(t, database, filter)

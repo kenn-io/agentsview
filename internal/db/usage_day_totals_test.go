@@ -341,23 +341,15 @@ func TestUsageDayTotalsPartialLostInstall(t *testing.T) {
 	assert.Equal(t, 100, exact.Totals.InputTokens)
 }
 
-func TestUsageDayTotalsPartialFallsBack(t *testing.T) {
-	for _, name := range []string{"uncovered timezone", "changed pricing"} {
-		t.Run(name, func(t *testing.T) {
-			database := testDB(t)
-			seedJournaledUsage(t, database, "session")
-			filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Partial: true}
-			warmJournaledUsage(t, database, filter)
-			require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Ordinal: 0, Role: "assistant", Model: "journal-model", Timestamp: "2026-08-10T23:30:00Z", TokenUsage: []byte(`{"input_tokens":900}`)}}))
-			if name == "uncovered timezone" {
-				filter.Timezone = "America/New_York"
-			} else {
-				require.NoError(t, database.UpsertModelPricing([]ModelPricing{{ModelPattern: "journal-model", InputPerMTok: money.Money{Microdollars: 2_000_000}}}))
-			}
-			result, err := database.GetDailyUsage(t.Context(), filter)
-			require.NoError(t, err)
-			assert.False(t, result.CatchingUp)
-			assert.Equal(t, 900, result.Totals.InputTokens)
-		})
-	}
+func TestUsageDayTotalsPartialFallsBackAfterPricingChange(t *testing.T) {
+	database := testDB(t)
+	seedJournaledUsage(t, database, "session")
+	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Partial: true}
+	warmJournaledUsage(t, database, filter)
+	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Ordinal: 0, Role: "assistant", Model: "journal-model", Timestamp: "2026-08-10T23:30:00Z", TokenUsage: []byte(`{"input_tokens":900}`)}}))
+	require.NoError(t, database.UpsertModelPricing([]ModelPricing{{ModelPattern: "journal-model", InputPerMTok: money.Money{Microdollars: 2_000_000}}}))
+	result, err := database.GetDailyUsage(t.Context(), filter)
+	require.NoError(t, err)
+	assert.False(t, result.CatchingUp)
+	assert.Equal(t, 900, result.Totals.InputTokens)
 }

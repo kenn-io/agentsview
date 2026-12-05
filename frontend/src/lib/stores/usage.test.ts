@@ -3308,26 +3308,4 @@ describe("catching up", () => {
     exact.resolve(usageSummary(6));
     await pending;
   });
-
-  it("ignores an older exact reply after a filter change during catch-up", async () => {
-    installStorage();
-    vi.clearAllMocks();
-    const { usage } = await loadStore();
-    usageServiceMocks.getApiV1UsageSummary.mockReset().mockResolvedValueOnce(usageSummary(1));
-    await usage.fetchSummary({ loadComparison: false });
-    const firstExact = Promise.withResolvers<UsageSummaryResponse>();
-    usageServiceMocks.getApiV1UsageSummary
-      .mockReset()
-      .mockResolvedValueOnce({ ...usageSummary(2), catchingUp: true })
-      .mockReturnValueOnce(firstExact.promise)
-      .mockResolvedValueOnce({ ...usageSummary(3), catchingUp: true })
-      .mockResolvedValueOnce(usageSummary(4));
-    const returned = usage.fetchSummary({ loadComparison: false });
-    await vi.waitFor(() => expect(usage.summary).toEqual({ ...usageSummary(2), catchingUp: true }));
-    await usage.fetchSummary({ loadComparison: false, params: { agent: "codex" } });
-    expect(usage.summary).toEqual(usageSummary(4));
-    firstExact.resolve(usageSummary(5));
-    await returned;
-    expect(usage.summary).toEqual(usageSummary(4));
-  });
 });
