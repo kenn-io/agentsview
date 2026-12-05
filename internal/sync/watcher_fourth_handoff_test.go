@@ -19,9 +19,9 @@ func TestWatcherFourthChangeCutsInAtCap(t *testing.T) {
 	archive := openTestDB(t)
 	root := t.TempDir()
 	groups := map[string][]string{
-		"p": {"p1", "p2", "p3", "p4"},
-		"s": {"s1", "s2", "s3", "s4"},
-		"l": {"l1", "l2", "l3", "l4"},
+		"p": {"p1", "p2", "p3"},
+		"s": {"s1", "s2", "s3"},
+		"l": {"l1", "l2", "l3"},
 	}
 	for _, names := range groups {
 		for _, name := range names {
@@ -38,21 +38,38 @@ func TestWatcherFourthChangeCutsInAtCap(t *testing.T) {
 		t.Cleanup(releases[name])
 	}
 	started := make(chan string, 16)
+	order := make(chan string, 2)
+	var liveGate atomic.Pointer[passGate]
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{hookedProviderFactory{ProviderFactory: factory, parse: func(ctx context.Context, req parser.ParseRequest) {
 		name := strings.TrimSuffix(filepath.Base(req.Source.DisplayPath), ".jsonl")
 		if name == "fourth" {
 			return
+		}
+		if strings.HasPrefix(name, "l") {
+			liveGate.Store(passGateFrom(ctx))
 		}
 		gate := gates["later"]
 		if name[1] == '1' || name[1] == '2' {
 			gate = gates[name[:1]]
 		}
 		started <- name
+		if name == "l3" {
+			order <- name
+		}
 		select {
 		case <-gate:
 		case <-ctx.Done():
 		}
 	}}}})
+	engine.writeBatchOverride = func(batch []pendingWrite, mode syncWriteMode, force bool) (int, int, int, int) {
+		a, b, c, d := engine.writeBatch(batch, mode, force)
+		for _, write := range batch {
+			if write.sess.ID == "fourth" {
+				order <- "fourth"
+			}
+		}
+		return a, b, c, d
+	}
 	engine.workerCountOverride = 2
 	t.Cleanup(engine.Close)
 	backend := newFakeWatchBackend()
@@ -90,12 +107,21 @@ func TestWatcherFourthChangeCutsInAtCap(t *testing.T) {
 	releases["s"]()
 	expectStarts("l")
 	backend.sendEvent(t, filepath.Join(root, "project", "fourth.jsonl"))
-	time.Sleep(200 * time.Millisecond)
-	releases["l"]()
 	require.Eventually(t, func() bool {
-		session, err := archive.GetSession(t.Context(), "fourth")
-		return err == nil && session != nil
-	}, 3*time.Second, 5*time.Millisecond, "fourth change stayed unsaved while unrelated reads started")
+		gate := liveGate.Load()
+		if gate == nil {
+			return false
+		}
+		gate.mu.Lock()
+		defer gate.mu.Unlock()
+		return gate.paused
+	}, 10*time.Second, time.Millisecond)
+	releases["l"]()
+	assertion := requireReceiveWithin(t, order, 10*time.Second)
+	require.Equal(t, "fourth", assertion, "unrelated read started before fourth was saved")
+	session, err := archive.GetSession(t.Context(), "fourth")
+	require.NoError(t, err)
+	require.NotNil(t, session)
 	releases["later"]()
 	require.Eventually(t, func() bool { return active.Load() == 0 }, 10*time.Second, time.Millisecond)
 }

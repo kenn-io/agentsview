@@ -751,9 +751,6 @@ func (index *watchPathIndex) overlaps(path string) bool {
 
 // independentPaths returns fresh paths outside pending ordered work.
 func (p *pendingWatchBatch) independentPaths() []string {
-	if !p.fullSync && len(p.lifecycle) > 0 && len(p.roots) == 0 && len(p.renames) == 0 && len(p.backendRenames) == 0 {
-		return nil
-	}
 	index := watchPathIndex{scopes: make(map[string]struct{}), ancestors: make(map[string]struct{})}
 	for path := range p.orderedPaths {
 		index.add(path)
