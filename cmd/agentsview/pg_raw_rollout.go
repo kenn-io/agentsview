@@ -13,7 +13,7 @@ func newPGRawRolloutCommand() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "raw-rollout",
 		Short: "Inspect or shadow hosted rollout scopes",
-		Long:  "Inspect or record rollout scopes. Shadow hides retained history from public reads; clearing a scope restores visibility.",
+		Long:  "Inspect or record rollout scopes. Shadow hides retained history from public reads; clearing a device or provider scope removes only that override, and broader hiding rules remain effective until the final applicable tenant rule is cleared.",
 	}
 	for _, action := range []string{"list", "shadow", "clear"} {
 		var device, provider string
@@ -48,7 +48,7 @@ func newPGRawRolloutCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), "NOTE: shadow policy hides retained history from public reads; clearing a scope restores visibility. Activation and legacy replacement remain pending.")
+			fmt.Fprintln(cmd.OutOrStdout(), "NOTE: shadow policy hides retained history from public reads; clearing a device or provider scope removes only that override. Broader hiding rules remain effective; clearing the final applicable tenant rule restores visibility. Activation and legacy replacement remain pending.")
 			fmt.Fprintln(cmd.OutOrStdout(), "DEVICE\tPROVIDER\tSTATE\tRECORDED_SERVED\tRECORDED_SHADOW\tSUPERSEDED\tPARITY")
 			for _, scope := range scopes {
 				parity := string(scope.Parity)

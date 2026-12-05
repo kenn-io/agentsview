@@ -44,12 +44,16 @@ var hostedProjectionPrivileges = []struct{ table, privileges string }{
 	{"raw_embedding_outbox", "SELECT,INSERT"},
 	{"raw_session_links", "SELECT,INSERT,DELETE"},
 	{"raw_projection_rollouts", "SELECT,INSERT,UPDATE"},
-	// Hosted reads still resolve saved prices, but refresh mutation grants are
-	// checked separately because the refresh worker is optional.
+	{"sync_metadata", "SELECT,INSERT,UPDATE"},
+}
+
+// Hosted reads resolve saved prices regardless of whether raw derivation is
+// enabled. Keep these read grants separate from projection writes so a serving
+// role without pricing refresh mutation privileges can still start.
+var hostedPricingReadPrivileges = []struct{ table, privileges string }{
 	{"model_pricing", "SELECT"},
 	{"model_pricing_bands", "SELECT"},
 	{"genai_pricing", "SELECT"},
-	{"sync_metadata", "SELECT,INSERT,UPDATE"},
 }
 
 // CheckHostedRuntimeWritable is a read-only preflight, never provisioning.
@@ -71,6 +75,11 @@ func CheckHostedRuntimeWritable(ctx context.Context, database *sql.DB, schema st
 		return errors.New("hosted runtime requires writable tenant storage")
 	}
 	for _, grant := range hostedProjectionPrivileges {
+		if err = checkHostedTablePrivileges(ctx, database, schema, grant.table, grant.privileges); err != nil {
+			return err
+		}
+	}
+	for _, grant := range hostedPricingReadPrivileges {
 		if err = checkHostedTablePrivileges(ctx, database, schema, grant.table, grant.privileges); err != nil {
 			return err
 		}

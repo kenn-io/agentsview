@@ -24,6 +24,8 @@ func TestRawRolloutCommandScopes(t *testing.T) {
 	}
 	output, err := executeCommand(newPGRawRolloutCommand(), "list", "provision", "--device", "device-'alpha")
 	require.NoError(t, err)
+	require.Contains(t, output, "clearing a device or provider scope removes only that override")
+	require.Contains(t, output, "clearing the final applicable tenant rule restores visibility")
 	require.Contains(t, output, "\"device-'alpha\"\t\"codex\"\tshadow\t0\t0\t0\tnull")
 	_, err = executeCommand(newPGRawRolloutCommand(), "clear", "provision")
 	require.ErrorContains(t, err, "clear narrower rollout scopes")

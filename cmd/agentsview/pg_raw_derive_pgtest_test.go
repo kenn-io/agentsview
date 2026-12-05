@@ -79,6 +79,23 @@ func TestHostedRuntimePreparationOffRetainsPublicReads(t *testing.T) {
 	require.ErrorContains(t, err, "raw_tenant")
 }
 
+func TestHostedRuntimeWithoutDerivationAllowsReadOnlyPricing(t *testing.T) {
+	cfg, admin := hostedRuntimeConfig(t)
+	parsed, err := url.Parse(cfg.PG.URL)
+	require.NoError(t, err)
+	role := parsed.User.Username()
+	for _, table := range []string{"model_pricing", "model_pricing_bands", "genai_pricing"} {
+		_, err = admin.ExecContext(t.Context(), `REVOKE INSERT,UPDATE,DELETE ON "`+cfg.PG.Schema+`"."`+table+`" FROM "`+role+`"`)
+		require.NoError(t, err)
+	}
+
+	// A read-only hosted runtime does not start raw derivation or the pricing
+	// refresh worker, so saved prices only need to remain readable at startup.
+	startup, err := prepareHostedPGServe(t.Context(), cfg, cfg.PG, "", false)
+	require.NoError(t, err)
+	startup.cleanup()
+}
+
 func TestHostedRuntimeHealthRequiresStatusToken(t *testing.T) {
 	cfg, admin := hostedRuntimeConfig(t)
 	authStore, err := postgres.NewTenantRawDeviceAuthStore(admin, cfg.PG.RawTenant)
