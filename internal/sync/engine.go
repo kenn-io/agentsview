@@ -6929,6 +6929,15 @@ func (e *Engine) syncAllLocked(
 			return stats
 		}
 	}
+	if scope.includesAny(e.sources().agentDirs[parser.AgentFreebuffDesktop]) {
+		if e.syncProviderDBBackedAgent(
+			ctx, parser.AgentFreebuffDesktop, "freebuff desktop",
+			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentFreebuffDesktop],
+		) {
+			stats.Aborted = true
+			return stats
+		}
+	}
 	if writeTurnFrom(ctx) == nil {
 		e.reportFinalizingProgress(onProgress, writeMode, finalizingAllLinksDetail)
 		linked, err := e.linkSubagentSessions(ctx)
@@ -8029,16 +8038,17 @@ func (e *Engine) providerDBBackedSourceFresh(ctx context.Context,
 	if !ok {
 		return false
 	}
-	if storedMtime != fingerprint.MTimeNS {
+	statsMatch := storedMtime == fingerprint.MTimeNS
+	if !statsMatch &&
+		(fingerprint.Hash == "" || !providerFingerprintHashEstablishesFreshness(agent)) {
 		return false
 	}
-	if factory, ok := e.sources().providerFactories[agent]; ok && factory != nil &&
-		!e.providerFingerprintHashMatchesDB(ctx,
-			agent,
-			lookupPath,
-			fingerprint,
-			factory.Capabilities().Sync.FingerprintHashRequiredForFreshness,
-		) {
+	required := !statsMatch
+	if factory, ok := e.sources().providerFactories[agent]; ok && factory != nil {
+		required = required || factory.Capabilities().Sync.FingerprintHashRequiredForFreshness
+	}
+	if fingerprint.Hash != "" && (!statsMatch || required) &&
+		!e.providerFingerprintHashMatchesDB(ctx, agent, lookupPath, fingerprint, required) {
 		return false
 	}
 	return e.db.GetDataVersionByAgentPath(ctx,
@@ -10195,7 +10205,9 @@ func (e *Engine) providerFingerprintHashMatchesDB(ctx context.Context,
 // members instead of the whole archive. Providers whose fingerprint stat is
 // per-source stay stat-gated: a stat mismatch there means real change.
 func providerFingerprintHashEstablishesFreshness(agent parser.AgentType) bool {
-	return agent == parser.AgentHermes || agent == parser.AgentAugureDesktop
+	return agent == parser.AgentHermes ||
+		agent == parser.AgentAugureDesktop ||
+		agent == parser.AgentFreebuffDesktop
 }
 
 // shouldSkipByPath checks file size and mtime against what is
