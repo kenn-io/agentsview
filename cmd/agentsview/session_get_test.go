@@ -49,6 +49,7 @@ type stubGetService struct {
 	getDetails map[string]*service.SessionDetail
 	listRows   []db.Session
 	listErr    error
+	listCursor string
 	listCalls  int
 	listFilter service.ListFilter
 	// getCalls records every (id) pair passed to Get.
@@ -108,6 +109,7 @@ func TestResolveServiceSessionID(t *testing.T) {
 		name       string
 		rows       []db.Session
 		listErr    error
+		listCursor string
 		getDetails map[string]*service.SessionDetail
 		getErr     error
 		want       string
@@ -115,13 +117,14 @@ func TestResolveServiceSessionID(t *testing.T) {
 		wantGets   bool
 	}{
 		{name: "registry order", rows: []db.Session{{ID: "copilot:abc"}, {ID: "codex:abc"}}, want: "codex:abc"},
+		{name: "incomplete page", rows: []db.Session{{ID: "copilot:abc"}}, listCursor: "next", getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: true},
 		{name: "missing", wantErr: errSessionNotFound},
 		{name: "old server", rows: []db.Session{{ID: "unrelated"}}, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: true},
 		{name: "host copy", rows: []db.Session{{ID: "host~codex:abc"}}, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: true},
 		{name: "list error", listErr: lookupErr, getErr: lookupErr, wantErr: lookupErr, wantGets: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			svc := &stubGetService{listRows: tc.rows, listErr: tc.listErr, getDetails: tc.getDetails, getErr: tc.getErr}
+			svc := &stubGetService{listRows: tc.rows, listErr: tc.listErr, listCursor: tc.listCursor, getDetails: tc.getDetails, getErr: tc.getErr}
 			got, err := resolveServiceSessionID(t.Context(), svc, "abc")
 			assert.Equal(t, tc.want, got)
 			if tc.wantErr != nil {
@@ -151,7 +154,7 @@ func TestResolveServiceSessionID(t *testing.T) {
 func (s *stubGetService) List(_ context.Context, filter service.ListFilter) (*service.SessionList, error) {
 	s.listCalls++
 	s.listFilter = filter
-	return &service.SessionList{Sessions: s.listRows}, s.listErr
+	return &service.SessionList{Sessions: s.listRows, NextCursor: s.listCursor}, s.listErr
 }
 
 func (s *stubGetService) Messages(context.Context, string, service.MessageFilter) (*service.MessageList, error) {

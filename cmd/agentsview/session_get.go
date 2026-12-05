@@ -99,7 +99,7 @@ func resolveServiceSessionID(
 	candidates := parser.SessionIDCandidates(id)
 	if !canonical {
 		list, err := svc.List(ctx, service.ListFilter{IDs: candidates, Limit: 500})
-		if err == nil && list != nil {
+		if err == nil && list != nil && list.NextCursor == "" {
 			valid := true
 			for _, row := range list.Sessions {
 				if !slices.ContainsFunc(candidates, func(candidate string) bool { return row.ID == candidate || strings.HasSuffix(row.ID, "~"+candidate) }) {
