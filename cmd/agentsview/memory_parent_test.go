@@ -7,6 +7,8 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"runtime"
 	"strings"
@@ -21,6 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
 const (
@@ -258,6 +261,15 @@ func stubFlakyLaunchArchive(t *testing.T, annotator service.SessionAnnotator) {
 }
 
 func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(server.Close)
+	backend := servicehttp.NewHTTPBackendForServer(server.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: service.LauncherStartAPIVersion}).(service.SessionAnnotator)
+	_, unauthorized := backend.SetSessionParent(t.Context(), "child", "parent")
+	status, _, ok := servicehttp.HTTPErrorDetails(unauthorized)
+	require.True(t, ok)
+	require.Equal(t, http.StatusUnauthorized, status)
 	for _, tc := range []struct {
 		name      string
 		err       error
@@ -267,7 +279,8 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 	}{
 		{"recovers", errors.New("database is locked"), 2, 3, false},
 		{"unavailable writer", errors.New("connection refused"), 1 << 30, 0, true},
-		{"daemon rejection", service.ErrSourceChanged, 1 << 30, 1, false},
+		{"daemon rejection", service.ErrSourceChanged, 1 << 30, 0, true},
+		{"unauthorized daemon", unauthorized, 1 << 30, 0, true},
 		{"rejected link", fmt.Errorf("%w: cycle", db.ErrSessionExternalParentInvalid), 1 << 30, 1, false},
 		{"read-only backend", db.ErrReadOnly, 1 << 30, 1, true},
 	} {

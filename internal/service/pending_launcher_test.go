@@ -19,15 +19,24 @@ import (
 func TestParentEditMarkerErrors(t *testing.T) {
 	dir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
+	emitter := &sessionEmitter{}
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{Emitter: emitter})
+	backend := service.NewDirectBackend(database, engine).(service.SessionAnnotator)
+	dbtest.SeedSession(t, database, "codex:child", "project")
+	dbtest.SeedSession(t, database, "claude:parent", "project")
 	started := time.Now()
 	_, err := backend.SetSessionParent(t.Context(), "codex:child", "codex:child")
 	require.Error(t, err)
 	assert.False(t, service.PendingLauncherEditedSince(dir, "codex:child", started))
 
 	require.NoError(t, os.WriteFile(service.PendingLauncherDir(dir), []byte("blocked"), 0o600))
-	_, err = backend.SetSessionParent(t.Context(), "codex:child", "")
-	require.ErrorContains(t, err, "record parent edit")
+	link, err := backend.SetSessionParent(t.Context(), "codex:child", "claude:parent")
+	require.NoError(t, err)
+	assert.True(t, link.Changed)
+	assert.Equal(t, []string{"sessions"}, emitter.scopes)
+	stored, err := database.GetSessionExternalParent(t.Context(), "codex:child")
+	require.NoError(t, err)
+	assert.Equal(t, "claude:parent", stored.ParentSessionID)
 }
 
 // TestNewerParentEditWins holds an older edit behind a writer handoff while a

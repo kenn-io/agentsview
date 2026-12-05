@@ -21,7 +21,6 @@ import (
 	"go.kenn.io/agentsview/internal/gittrailer"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
-	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
 const (
@@ -260,7 +259,7 @@ func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parent
 	var err error
 	for {
 		err = writeLaunchParent(ctx, cmd, childID, parentID)
-		if err == nil || errors.Is(err, db.ErrSessionExternalParentInvalid) || servicehttp.IsRequestRejected(err) {
+		if err == nil || errors.Is(err, db.ErrSessionExternalParentInvalid) {
 			return err
 		}
 		if errors.Is(err, db.ErrReadOnly) {
