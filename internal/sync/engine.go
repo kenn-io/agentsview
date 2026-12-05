@@ -8000,7 +8000,6 @@ func (e *Engine) syncProviderDBBacked(
 		}
 		return ctx.Err()
 	}
-
 	var err error
 	if cached == nil {
 		err = discoverer.DiscoverEach(ctx, visit)
@@ -10237,7 +10236,7 @@ func (e *Engine) claudeSubagentMetaTitleChanged(
 		currentDigest = parser.ClaudeSubagentMetaStatHash(ctx, path)
 	}
 	if currentDigest != 0 && lookupMetaPath != "" {
-		storedDigest, hasStored := sourceFreshnessSnapshotFor(ctx).StatHash(
+		storedDigest, hasStored := sourceFreshnessSnapshotFrom(ctx).StatHash(
 			string(parser.AgentClaude), lookupMetaPath,
 		)
 		var hashErr error
@@ -10619,7 +10618,7 @@ func (e *Engine) providerFreshDigestSourceCurrentInDB(ctx context.Context,
 	agent parser.AgentType, lookupPath string,
 ) bool {
 	rowFound := false
-	snap := sourceFreshnessSnapshotFor(ctx)
+	snap := sourceFreshnessSnapshotFrom(ctx)
 	for _, owned := range parser.ProviderStoredAgents(agent) {
 		project, dataVersion, active, ok := snap.State(string(owned), lookupPath)
 		if !ok {
@@ -10705,7 +10704,7 @@ func (e *Engine) providerSourceFreshBeforeFingerprint(
 		if preParseStatHash.digest == 0 {
 			return 0, false
 		}
-		stored, hasStored := sourceFreshnessSnapshotFor(ctx).StatHash(string(file.Agent), lookupPath)
+		stored, hasStored := sourceFreshnessSnapshotFrom(ctx).StatHash(string(file.Agent), lookupPath)
 		var hashErr error
 		if !hasStored {
 			stored, hasStored, hashErr = e.db.GetProviderStatHash(ctx, file.Agent, lookupPath)
