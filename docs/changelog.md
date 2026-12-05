@@ -11,6 +11,9 @@ The latest release is
 
 **New features**
 
+- Push one archived session to another authenticated AgentsView instance with
+  `agentsview push`. Enable `accept_session_push` on the receiving instance.
+  See [Push one archived session](/docs/remote-access/#push-one-archived-session).
 - Conversation exports can say which machine each session started on and give
   each session's display name, so a copy can keep only this machine's sessions
   and show readable titles. Pass `--machines` and `--display-names` to

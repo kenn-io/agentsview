@@ -1624,10 +1624,7 @@ func (db *DB) insertMessages(ctx context.Context,
 	if err := db.requireWritable(); err != nil {
 		return err
 	}
-	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
-	rawMessages := msgs
-	msgs = db.messagesForStorage(ctx, msgs)
-	if len(rawMessages) == 0 {
+	if len(msgs) == 0 {
 		return nil
 	}
 	t := time.Now()
@@ -1651,6 +1648,15 @@ func (db *DB) insertMessages(ctx context.Context,
 		return fmt.Errorf("beginning tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	for _, sessionID := range messageSessionIDs(msgs) {
+		if err := checkSessionPushReservationTx(ctx, tx, sessionID); err != nil {
+			return err
+		}
+	}
+	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
+	rawMessages := msgs
+	msgs = db.messagesForStorage(ctx, msgs)
 
 	msgs, err = insertProjectedMessagesTx(ctx, tx, msgs, db.usageOnlyStorage())
 	if err != nil {
@@ -2206,18 +2212,6 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 		stored := db.sessionForStorage(*sess)
 		sess = &stored
 	}
-	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
-	msgs = append([]Message(nil), msgs...)
-	if _, err := ValidateAndSanitizeContext(ctx, nil, msgs, nil); err != nil {
-		return err
-	}
-	rawMessages := msgs
-	if sess != nil && db.usageOnlyStorage() {
-		msgs = usageOnlyMessages(msgs, usageBoundaryAgent(sess.Agent), codexUsageAgent(sess.Agent))
-	} else {
-		msgs = db.messagesForStorage(ctx, msgs)
-	}
-
 	t := time.Now()
 	var lockWait time.Duration
 	defer func() {
@@ -2234,6 +2228,25 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	db.mu.Lock()
 	lockWait = time.Since(t)
 	defer db.mu.Unlock()
+	tx, err := db.getWriter().Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("beginning tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := checkSessionPushReservationTx(ctx, tx, sessionID); err != nil {
+		return err
+	}
+	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
+	msgs = append([]Message(nil), msgs...)
+	if _, err := ValidateAndSanitizeContext(ctx, nil, msgs, nil); err != nil {
+		return err
+	}
+	rawMessages := msgs
+	if sess != nil && db.usageOnlyStorage() {
+		msgs = usageOnlyMessages(msgs, usageBoundaryAgent(sess.Agent), codexUsageAgent(sess.Agent))
+	} else {
+		msgs = db.messagesForStorage(ctx, msgs)
+	}
 
 	// Prefer an in-place diff (append/merge shapes from streaming
 	// syncs) so unchanged rows keep their rowids, pins, and FTS
@@ -2245,11 +2258,6 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	transcriptChanged := !storedLoaded ||
 		!transcriptMessagesEqual(stored, msgs)
 
-	tx, err := db.getWriter().Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("beginning tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
 	if sess != nil {
 		if _, err := db.upsertSessionTx(ctx, tx, *sess, true); err != nil {
 			return err
@@ -2643,6 +2651,9 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 		return fmt.Errorf("beginning tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := checkSessionPushReservationTx(ctx, tx, sessionID); err != nil {
+		return err
+	}
 	if useDiff {
 		needsPinRemap, err := messageDiffNeedsPinRemapTx(ctx, tx, plan)
 		if err != nil {

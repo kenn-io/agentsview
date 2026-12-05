@@ -295,7 +295,7 @@ func TestArtifactImportRejectsInvalidCodexCloudAccount(t *testing.T) {
 				Segments:          []string{strings.Repeat("a", 64)},
 				CodexCloudAccount: tt.account,
 			}
-			err := validateImportedManifest(m, contractOrigin, contractOrigin+"~task", productionArtifactLimits())
+			err := validateImportedManifest(m, contractOrigin, contractOrigin+"~task", productionArtifactLimits(), false)
 			require.EqualError(t, err, "manifest Codex cloud account is invalid")
 		})
 	}
