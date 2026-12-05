@@ -1885,9 +1885,11 @@ func TestSessionExportIDOrderRejectsFutureCursorVersion(t *testing.T) {
 	payload, err := d.decodeSessionExportCursor(first.NextCursor)
 	require.NoError(t, err)
 	assert.Equal(t, export.SessionSummaryIDOrderSchemaVersion, payload.SchemaVersion)
-	payload.SchemaVersion = 9
-	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: d.encodeSessionExportCursor(payload), UseCursorFilter: true})
-	assert.ErrorIs(t, err, ErrSessionExportCursorConflict)
+	for _, future := range []int{9, 10} {
+		payload.SchemaVersion = future
+		_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: d.encodeSessionExportCursor(payload), UseCursorFilter: true})
+		assert.ErrorIs(t, err, ErrSessionExportCursorConflict, "future schema version %d", future)
+	}
 }
 
 func TestSessionExportIDOrderPreexistingLateMatcher(t *testing.T) {

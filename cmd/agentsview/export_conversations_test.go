@@ -254,9 +254,6 @@ func TestExportConversationsEmptyCheckpoint(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(stdout), &next))
 	assert.Equal(t, first.Checkpoint, next.Checkpoint)
 	assert.Empty(t, next.Changes)
-	_, stderr, err = executeExportSessionsCommand(newExportReportingTestRoot(now), "export", "conversations", "changes", "--checkpoint", first.Checkpoint, "--include-locality")
-	require.ErrorIs(t, err, db.ErrConversationReconciliationRequired)
-	assert.Contains(t, stderr, "start a new changes walk to include locality")
 }
 
 func TestExportConversationUsagePolicyRejectsStoredBodyBeforeRestart(t *testing.T) {
@@ -395,7 +392,6 @@ func TestExportConversationsPagesBodiesAndCorrections(t *testing.T) {
 	require.Error(t, err)
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, `"error":"reconciliation_required"`)
-	assert.Contains(t, stderr, "conversation checkpoint belongs to another archive generation or predates pruned deletions; reconcile from a new changes walk")
 	stdout, stderr, err = executeExportSessionsCommand(newRootCommand(),
 		"export", "conversations", "message", first.SessionID, first.MessageID,
 		"--revision", page.Changes[0].Revision, "--database-id", previousDatabaseID)

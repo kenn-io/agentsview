@@ -26,8 +26,8 @@ import (
 const (
 	sessionExportOrder                   = "last_activity_at DESC, id ASC"
 	sessionExportIDOrder                 = "id ASC"
-	sessionExportLocalityCursorVersion   = 1
-	sessionExportIDLocalityCursorVersion = 9
+	sessionExportLocalityCursorVersion   = -1
+	sessionExportIDLocalityCursorVersion = -8
 )
 
 const (

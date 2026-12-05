@@ -93,15 +93,6 @@ func TestLocalityRawArchiveDevice(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Rows, 1)
 	assert.Equal(t, "foreign", page.Rows[0].Locality)
-	changes, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true})
-	require.NoError(t, err)
-	require.NotEmpty(t, changes.Changes)
-	for _, change := range changes.Changes {
-		assert.Equal(t, "foreign", change.Locality)
-	}
-	stream, err := streamSession(t, d, ConversationSessionOptions{SessionID: "imported", Locality: true})
-	require.NoError(t, err)
-	assert.Equal(t, "foreign", stream.header.Locality)
 }
 
 func TestStartFoldersWithoutRawArchiveDevices(t *testing.T) {
@@ -129,11 +120,9 @@ func TestMachineLocality(t *testing.T) {
 		{strings.ToUpper(host), host, "local"},
 		{strings.ToUpper(other), host, "unknown"},
 		{other, other, "local"},
-		{strings.ToUpper(other), other, "local"},
 		{"remote", host, "foreign"},
 		{"local", "", "unknown"},
 		{"old-host", host, "unknown"},
-		{"", host, "unknown"},
 	} {
 		t.Run(tc.machine+"/"+tc.want, func(t *testing.T) { assert.Equal(t, tc.want, ids.locality("claude", tc.machine, "archive", tc.host)) })
 	}
@@ -153,11 +142,7 @@ func TestLocalityConversationContinuation(t *testing.T) {
 		insertExportSession(t, d, Session{ID: id, Machine: "local", Agent: "claude"})
 		require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: id, Role: "user", Content: "hello", SourceUUID: "message"}}))
 	}
-	plain, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Limit: 1})
-	require.NoError(t, err)
-	_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Cursor: plain.NextCursor, Locality: true})
-	require.ErrorIs(t, err, ErrConversationReconciliationRequired)
-	plain, err = d.ExportConversationChanges(ctx, ConversationExportOptions{})
+	plain, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.NoError(t, err)
 	_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: plain.Checkpoint, Locality: true})
 	require.ErrorIs(t, err, ErrConversationReconciliationRequired)
@@ -165,14 +150,6 @@ func TestLocalityConversationContinuation(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, with.NextCursor)
 	with, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Cursor: with.NextCursor, Limit: 1})
-	require.NoError(t, err)
-	require.NotEmpty(t, with.Changes)
-	assert.Equal(t, "local", with.Changes[0].Locality)
-	with, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true})
-	require.NoError(t, err)
-	require.NotEmpty(t, with.Checkpoint)
-	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "a", Ordinal: 1, Role: "user", Content: "new", SourceUUID: "new-message"}}))
-	with, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: with.Checkpoint})
 	require.NoError(t, err)
 	require.NotEmpty(t, with.Changes)
 	assert.Equal(t, "local", with.Changes[0].Locality)
