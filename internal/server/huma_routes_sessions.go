@@ -679,6 +679,11 @@ type sessionUsageResponse struct {
 	BreakdownCount int                             `json:"breakdown_count"`
 	SubagentCount  int                             `json:"subagent_count,omitzero"`
 	Breakdown      []sessionUsageBreakdownResponse `json:"breakdown"`
+	// ModelAliases maps a reported model to the group [model_aliases] names
+	// for it. Models and breakdown rows keep the reported names, so callers
+	// such as the CLI and MCP see what the source recorded; the web UI
+	// applies this map to the names it displays.
+	ModelAliases map[string]string `json:"model_aliases,omitempty"`
 	// RecordedCost compares cost with the cost the agent recorded; present
 	// only with breakdown=true and when a row carries a recorded cost.
 	RecordedCost *db.SessionRecordedCost `json:"recorded_cost,omitempty"`
@@ -880,6 +885,7 @@ func (s *Server) exactSessionUsage(
 		}
 		body.HasRollupCost = &rollup.HasCost
 		body.RollupSubagentCount = &rollup.SubagentCount
+		body.ModelAliases = s.modelGroups.Aliases()
 		return &jsonOutput[sessionUsageResponse]{Body: body}, nil
 	}
 	// `subagents` is additive: it changes the totals, models and breakdown
@@ -911,9 +917,9 @@ func (s *Server) exactSessionUsage(
 			},
 		}
 	}
-	return &jsonOutput[sessionUsageResponse]{
-		Body: newSessionUsageHumaResponse(usage),
-	}, nil
+	body := newSessionUsageHumaResponse(usage)
+	body.ModelAliases = s.modelGroups.Aliases()
+	return &jsonOutput[sessionUsageResponse]{Body: body}, nil
 }
 
 func (s *Server) humaSearchSession(

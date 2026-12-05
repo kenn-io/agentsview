@@ -151,7 +151,15 @@ func (s *Server) buildActivityReport(
 	onProgress activity.ProgressFunc,
 ) (activity.Report, error) {
 	if inputs == nil {
-		return s.db.GetActivityReport(ctx, selection.filter, selection.query)
+		report, err := s.db.GetActivityReport(ctx, selection.filter, selection.query)
+		if err != nil {
+			return activity.Report{}, err
+		}
+		artifacts := activity.CandidateArtifacts{Report: report, Sessions: report.BySession}
+		if err := activity.ApplyModelAliases(&artifacts, s.modelGroups.Aliases()); err != nil {
+			return activity.Report{}, err
+		}
+		return activity.ReportWithSessions(artifacts), nil
 	}
 	artifacts, err := s.buildActivityArtifacts(
 		ctx, inputs.artifactStore, selection, inputs.probe, onProgress,
@@ -216,9 +224,18 @@ func (s *Server) buildActivityArtifacts(
 	onProgress activity.ProgressFunc,
 ) (activity.CandidateArtifacts, error) {
 	build := func(buildCtx context.Context) (activity.CandidateArtifacts, error) {
-		return artifactStore.BuildActivityReportArtifacts(
+		artifacts, err := artifactStore.BuildActivityReportArtifacts(
 			buildCtx, selection.filter, selection.query, onProgress,
 		)
+		if err != nil {
+			return activity.CandidateArtifacts{}, err
+		}
+		// Group model names once the backend has aggregated, so Activity names
+		// models the way usage rows and the Model picker do.
+		if err := activity.ApplyModelAliases(&artifacts, s.modelGroups.Aliases()); err != nil {
+			return activity.CandidateArtifacts{}, err
+		}
+		return artifacts, nil
 	}
 	// Progress callbacks are bound to one HTTP response. Do not put them in a
 	// shared flight where the initiating client can disconnect while another
