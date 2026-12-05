@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -106,6 +107,7 @@ type startupBatchGate struct {
 	firstEntered chan struct{}
 	laterRelease <-chan struct{}
 	laterEntered chan struct{}
+	firstWorkers int32
 	batchReads   atomic.Int32
 }
 
@@ -144,7 +146,7 @@ func (p startupReadProvider) SourceForReconciliation(ctx context.Context, path, 
 func (p startupReadProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
 	if filepath.Base(req.Source.DisplayPath) != "session-aaa.json" {
 		if strings.HasPrefix(filepath.Base(req.Source.DisplayPath), "session-batch-") {
-			if p.batchGate.batchReads.Add(1) <= 8 {
+			if p.batchGate.batchReads.Add(1) <= p.batchGate.firstWorkers {
 				p.batchGate.firstEntered <- struct{}{}
 				select {
 				case <-p.batchGate.firstRelease:
@@ -190,7 +192,9 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 	writeReloadGeminiSession(t, root, "aaa")
 	var seed bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
-	// Eight workers fill the first wave; extra sessions keep startup busy after handoff.
+	// Match internal/sync's worker limit so this holds the full first wave on
+	// machines with fewer than eight CPUs, while extra sessions keep startup busy.
+	firstWorkers := min(max(runtime.NumCPU(), 2), 8)
 	for i := range 12 {
 		writeReloadGeminiSession(t, root, fmt.Sprintf("batch-%02d", i))
 	}
@@ -210,7 +214,7 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 	laterRelease := make(chan struct{})
 	releaseLater := sync.OnceFunc(func() { close(laterRelease) })
 	defer releaseLater()
-	gate := &startupBatchGate{firstRelease: firstRelease, firstEntered: make(chan struct{}, 8), laterRelease: laterRelease, laterEntered: make(chan struct{}, 1)}
+	gate := &startupBatchGate{firstRelease: firstRelease, firstEntered: make(chan struct{}, firstWorkers), laterRelease: laterRelease, laterEntered: make(chan struct{}, 1), firstWorkers: int32(firstWorkers)}
 	path := reloadGeminiSessionPath(root, "aaa")
 	watchersEntered, watchersRelease := make(chan struct{}), make(chan struct{})
 	releaseWatchers := sync.OnceFunc(func() { close(watchersRelease) })
@@ -243,7 +247,7 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "startup did not finish reading the live session")
 	}
-	for range 8 {
+	for range firstWorkers {
 		select {
 		case <-gate.firstEntered:
 		case <-time.After(10 * time.Second):
