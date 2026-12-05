@@ -7191,6 +7191,8 @@ components:
           type: array
         raw_suffix:
           type: boolean
+        trashed:
+          type: boolean
       required:
         - ids
       type: object

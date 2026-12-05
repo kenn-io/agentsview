@@ -13,8 +13,9 @@ import (
 )
 
 var (
-	ErrSessionNotFound      = errors.New("session not found")
-	ErrRawLookupUnsupported = errors.New("server does not acknowledge raw session ID lookup")
+	ErrSessionNotFound         = errors.New("session not found")
+	ErrRawLookupUnsupported    = errors.New("server does not acknowledge raw session ID lookup")
+	ErrRawLookupAmbiguousEmpty = errors.New("server cannot distinguish an empty raw lookup from a trashed session")
 )
 
 type FileReferenceOccurrence struct {

@@ -229,7 +229,7 @@ func (b *directBackend) FindSessionIDsByRawSuffix(
 		}
 	}
 	if session != nil && session.ID == raw && session.DeletedAt != nil {
-		return nil, nil
+		return nil, db.ErrSessionTrashed
 	}
 	return b.db.FindSessionIDsByRawSuffix(ctx, raw, limit)
 }
