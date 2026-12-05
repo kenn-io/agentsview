@@ -117,8 +117,11 @@ func CheckHostedRuntimeWritable(ctx context.Context, database *sql.DB, schema st
 func CheckHostedPricingRefreshPrivileges(ctx context.Context, database *sql.DB, schema string) error {
 	for _, grant := range []struct{ table, privileges string }{
 		{"model_pricing", "SELECT,INSERT,UPDATE,DELETE"},
-		{"model_pricing_bands", "SELECT,INSERT,UPDATE,DELETE"},
-		{"genai_pricing", "SELECT,INSERT,UPDATE,DELETE"},
+		// Refresh replaces all bands for a model, so it only inserts and
+		// deletes child rows; it never updates one in place.
+		{"model_pricing_bands", "SELECT,INSERT,DELETE"},
+		// GenAI refresh upserts the singleton document and never deletes it.
+		{"genai_pricing", "SELECT,INSERT,UPDATE"},
 	} {
 		if err := checkHostedTablePrivileges(ctx, database, schema, grant.table, grant.privileges); err != nil {
 			return fmt.Errorf("hosted pricing refresh privileges for %s are incomplete; owner provisioning required: %w", grant.table, err)
