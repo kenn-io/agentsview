@@ -19,7 +19,6 @@ func TestExportLocality(t *testing.T) {
 	ctx := t.Context()
 	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
 	require.NoError(t, d.SetSyncState(ctx, "machine_origin:remote", foreign))
-	require.NoError(t, d.SetSyncState(ctx, "machine_origin:"+reporting, reporting))
 	d.SetReportingMachine(reporting)
 	expected := map[string]string{"a": "foreign", "b": "foreign", "reporting": "local"}
 	for _, s := range []Session{
@@ -89,7 +88,8 @@ func TestMachineLocality(t *testing.T) {
 		{"adopted", host, "local"},
 		{strings.ToUpper(host), host, "local"},
 		{strings.ToUpper(other), host, "unknown"},
-		{other, other, "unknown"},
+		{other, other, "local"},
+		{strings.ToUpper(other), other, "local"},
 		{"remote", host, "foreign"},
 		{"local", "", "unknown"},
 		{"old-host", host, "unknown"},
