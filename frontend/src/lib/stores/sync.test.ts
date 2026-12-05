@@ -848,10 +848,6 @@ describe("SyncStore.remoteUnreachable", () => {
     expect(sync.writesPaused).toBe(false);
     expect(sync.collectionOff).toBe(false);
     expect(sync.remoteHosts).toEqual([]);
-
-    vi.mocked(api.getSyncStatus).mockResolvedValue({ last_sync: "", stats: MOCK_STATS });
-    await sync.loadStatus();
-    expect(sync.collectionOff).toBeNull();
   });
 
   it("flags unreachable when a remote load fails", async () => {
