@@ -76,8 +76,7 @@
 
   $effect(() => {
     if (!open || !initialProvider) return;
-    if (browserSync.running) return;
-    browserSync.dismiss();
+    if (!browserSync.running) browserSync.dismiss();
     provider = initialProvider;
     initialProvider = null;
   });

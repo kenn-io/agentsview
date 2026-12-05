@@ -654,18 +654,33 @@ it("keeps the result of a sync started after an export choice", async () => {
   expect(screen.getByRole("button", { name: m.import_import_more() })).toBeTruthy();
 });
 
-it("keeps the running sync provider when opened with another export choice", async () => {
+it("preserves a running sync result before showing the requested export", async () => {
   const pending = Promise.withResolvers<typeof stats>();
   syncBrowser.mockReturnValueOnce(pending.promise);
   void browserSync.start("claude-ai", undefined, vi.fn());
   render(ImportModal, { ...props(), initialProvider: "chatgpt" });
   expect(screen.getByText(m.import_sync_syncing())).toBeTruthy();
-  const claude = screen.getByRole("button", { name: "Claude.ai" });
-  expect(claude.classList.contains("selected")).toBe(true);
+  const chatgpt = screen.getByRole("button", { name: "ChatGPT" });
+  expect(chatgpt.classList.contains("selected")).toBe(true);
   pending.resolve(stats);
+  await waitFor(() => expect(browserSync.result).toEqual(stats));
+  await fireEvent.click(screen.getByRole("button", { name: m.import_import_more() }));
   const hint = m.import_hint_chatgpt({ zip: ".zip" });
   await waitFor(() => expect(screen.getByText(hint)).toBeTruthy());
-  expect(browserSync.result).toBeNull();
+});
+
+it("keeps the failure and partial counts when a requested export follows a running sync", async () => {
+  const pending = Promise.withResolvers<typeof stats>();
+  syncBrowser.mockImplementationOnce((_platform, _host, callbacks) => {
+    callbacks.onProgress(stats);
+    return pending.promise;
+  });
+  void browserSync.start("claude-ai", undefined, vi.fn());
+  render(ImportModal, { ...props(), initialProvider: "chatgpt" });
+  pending.reject(new Error("Connection interrupted"));
+  await waitFor(() => expect(screen.getByText("Connection interrupted")).toBeTruthy());
+  expect(screen.getByText(String(stats.imported))).toBeTruthy();
+  expect(screen.getByRole("button", { name: "ChatGPT" }).classList.contains("selected")).toBe(true);
 });
 
 async function choosesExportAfterSync(outcome: "result" | "error" | "flag") {
