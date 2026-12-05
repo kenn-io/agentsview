@@ -72,6 +72,37 @@ func TestClaudeWorkDirEncodingMatchesObservedProducerLayout(t *testing.T) {
 	}
 }
 
+func TestLocateClaudeRootUsesSavedPhysicalPathAfterSymlinkReplacement(t *testing.T) {
+	const sessionID = "11111111-1111-4111-8111-111111111111"
+	root := t.TempDir()
+	checkout := filepath.Join(t.TempDir(), "checkout")
+	other := filepath.Join(t.TempDir(), "other")
+	require.NoError(t, os.Mkdir(checkout, 0o700))
+	require.NoError(t, os.Mkdir(other, 0o700))
+
+	savedWorkDir, err := filepath.EvalSymlinks(checkout)
+	require.NoError(t, err)
+	originalFolder := ClaudeProjectDir(savedWorkDir)
+	wantPath := filepath.Join(root, originalFolder, sessionID+".jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(wantPath), 0o700))
+	require.NoError(t, os.WriteFile(wantPath, []byte("{}\n"), 0o600))
+
+	require.NoError(t, os.Remove(checkout))
+	if err := os.Symlink(other, checkout); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	require.NotEqual(t, originalFolder, ClaudeProjectDir(savedWorkDir))
+
+	got, err := locateRoot(t.Context(), manifest{
+		Provider:          string(ProviderClaude),
+		ProviderRoot:      root,
+		ProviderWorkDir:   savedWorkDir,
+		ProviderSessionID: sessionID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{wantPath}, got)
+}
+
 func TestResultMarksIncompleteTokenAndCostProvenance(t *testing.T) {
 	termination := string(parser.TerminationClean)
 	result, err := resultFromIngest(t.Context(), manifest{

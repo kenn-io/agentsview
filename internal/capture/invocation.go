@@ -465,7 +465,14 @@ func ClaudeProjectDir(dir string) string {
 	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
 		abs = resolved
 	}
-	units := utf16.Encode([]rune(abs))
+	return encodeClaudeWorkDir(abs)
+}
+
+// encodeClaudeWorkDir encodes an already-resolved working directory without
+// re-evaluating symlinks on disk.
+func encodeClaudeWorkDir(dir string) string {
+	dir = filepath.Clean(dir)
+	units := utf16.Encode([]rune(dir))
 	var b strings.Builder
 	var hash int32
 	for _, c := range units {
