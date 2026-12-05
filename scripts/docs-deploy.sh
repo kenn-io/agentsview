@@ -15,10 +15,11 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 docs_dir="$(cd "$script_dir/../docs" && pwd)"
 link="$docs_dir/.vercel/project.json"
 
-args=()
-case "${1:-}" in
-  "") ;;
-  --prod) args+=(--prod) ;;
+# Bash 3.2, the macOS default, rejects "${array[@]}" for an empty array under
+# set -u, so the deploy arguments stay in the positional parameters.
+case "$#:${1:-}" in
+  0:) ;;
+  1:--prod) ;;
   *)
     printf 'usage: %s [--prod]\n' "$(basename "$0")" >&2
     exit 2
@@ -31,7 +32,7 @@ if [[ ! -f "$link" ]]; then
   exit 1
 fi
 
-linked="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("projectName", ""))' "$link")"
+linked="$(sed -n 's/.*"projectName"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$link")"
 if [[ "$linked" != "$project" ]]; then
   printf 'ERROR: docs/ is linked to Vercel project "%s", not "%s".\n' "$linked" "$project" >&2
   printf 'Relink it with: (cd docs && vercel link --project %s)\n' "$project" >&2
@@ -39,4 +40,4 @@ if [[ "$linked" != "$project" ]]; then
 fi
 
 cd "$docs_dir"
-exec vercel deploy "${args[@]}"
+exec vercel deploy "$@"
