@@ -56,7 +56,7 @@ func (e *Engine) loadSourceFreshnessSnapshot(
 	return e.db.LoadSourceFreshnessSnapshot(ctx, agents, paths)
 }
 
-func sourceFreshnessSnapshotFor(ctx context.Context) *db.SourceFreshnessSnapshot {
-	snapshot, _ := ctx.Value(sourceFreshnessSnapshotKey{}).(*db.SourceFreshnessSnapshot)
-	return snapshot
+func sourceFreshnessSnapshotFrom(ctx context.Context) *db.SourceFreshnessSnapshot {
+	snap, _ := ctx.Value(sourceFreshnessSnapshotKey{}).(*db.SourceFreshnessSnapshot)
+	return snap
 }
