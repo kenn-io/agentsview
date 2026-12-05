@@ -273,7 +273,7 @@ func CompareRawParity(
 			if err != nil {
 				return RawParityReport{}, fmt.Errorf("loading hosted links %s: %w", m.Raw[0].ID, err)
 			}
-			diff, err = compareRawParitySnapshots(legacySnap, hostedSnap, rawToLegacy)
+			diff, err = compareRawParitySnapshots(legacySnap, hostedSnap, rawToLegacy, scopedMachineDevice)
 			if err != nil {
 				return RawParityReport{}, fmt.Errorf("comparing parity pair %s: %w", m.Legacy[0].ID, err)
 			}
@@ -774,17 +774,18 @@ func loadRawParitySnapshot(ctx context.Context, tx *sql.Tx, id string) (rawParit
 		return snap, fmt.Errorf("loading secret_findings: %w", err)
 	}
 
-	// 8. Friction findings (including rules_version).
+	// 8. Friction findings (including title, fingerprint, and rules_version).
 	if err := queryParityRows(ctx, tx,
 		`SELECT kind, detector, message_ordinal, call_index, tool_name,
-			label, text, evidence, occurred_at, seq, rules_version
+			label, text, evidence, title, fingerprint, occurred_at, seq, rules_version
 		FROM friction_findings WHERE session_id = $1 ORDER BY seq, id`,
 		id,
 		func(rows *sql.Rows) error {
 			var f db.FrictionFinding
 			if err := rows.Scan(
 				&f.Kind, &f.Detector, &f.MessageOrdinal, &f.CallIndex, &f.ToolName,
-				&f.Label, &f.Text, &f.Evidence, &f.OccurredAt, &f.Seq, &f.RulesVersion,
+				&f.Label, &f.Text, &f.Evidence, &f.Title, &f.Fingerprint,
+				&f.OccurredAt, &f.Seq, &f.RulesVersion,
 			); err != nil {
 				return err
 			}

@@ -100,7 +100,7 @@ func matchRawParityCandidates(
 	for i := range parents {
 		parents[i] = i
 	}
-	var find func(int) int = func(i int) int {
+	find := func(i int) int {
 		for parents[i] != i {
 			parents[i] = parents[parents[i]]
 			i = parents[i]
@@ -338,14 +338,12 @@ var (
 	}
 
 	rawParityMaskedFrictionFindingFields = map[string]bool{
-		"SessionID":   true,
-		"Title":       true, // embeds physical session ID
-		"Fingerprint": true, // embeds physical session ID
+		"SessionID": true,
 	}
 )
 
 func compareRawParitySnapshots(
-	legacy, hosted rawParitySnapshot, rawToLegacy map[string]string,
+	legacy, hosted rawParitySnapshot, rawToLegacy map[string]string, scopedMachineDevice bool,
 ) (rawParityDiff, error) {
 	diffSet := make(map[string]bool)
 	noteSet := make(map[string]bool)
@@ -368,6 +366,14 @@ func compareRawParitySnapshots(
 	// 1. Session metadata (full-struct reflection minus explicit masks).
 	ls := normalizeParitySession(legacy.Session)
 	hs := normalizeParitySession(hosted.Session)
+	if scopedMachineDevice {
+		// S3-imported legacy sessions apply "<host>~" to both id and source_session_id;
+		// strip only the matched host prefix from the legacy source_session_id so
+		// equivalent scoped sessions pass while genuine differences still fail.
+		if host, _ := parser.StripHostPrefix(legacy.Session.ID); host != "" {
+			ls.SourceSessionID = strings.TrimPrefix(ls.SourceSessionID, host+"~")
+		}
+	}
 	compareStructFields("sessions", ls, hs, rawParityMaskedSessionFields, addDiff)
 	// Preserve malformed pr_links values that DecodePRLinks discards for browsing.
 	if malformedPRLinks(legacy.RawPRLinks) != malformedPRLinks(hosted.RawPRLinks) {
@@ -431,7 +437,7 @@ func compareRawParitySnapshots(
 		if legacy.Session.FrictionCount != hosted.Session.FrictionCount {
 			addDiff("sessions.friction_count")
 		}
-		compareParityFriction(legacy.Friction, hosted.Friction, addDiff)
+		compareParityFriction(legacy.Session.ID, legacy.Friction, hosted.Session.ID, hosted.Friction, addDiff)
 	case lHasFric && !hHasFric:
 		addDiff("sessions.friction_rules_version")
 	case lFricVer != hFricVer:
@@ -541,13 +547,38 @@ func normalizeParitySessionTotal(t db.SessionUsageTotal) db.SessionUsageTotal {
 	return t
 }
 
-func normalizeParityFriction(f db.FrictionFinding) db.FrictionFinding {
+func frictionTitleDependsOnSessionID(kind string) bool {
+	switch friction.Kind(kind) {
+	case friction.KindError, friction.KindWorkaround:
+		return false
+	default:
+		return true
+	}
+}
+
+func normalizeParityFriction(sessionID string, f db.FrictionFinding) db.FrictionFinding {
 	f.SessionID = ""
-	f.Title = ""
-	f.Fingerprint = ""
 	if f.OccurredAt != nil {
 		t := f.OccurredAt.UTC().Truncate(time.Microsecond)
 		f.OccurredAt = &t
+	}
+	if !frictionTitleDependsOnSessionID(f.Kind) {
+		return f
+	}
+	rawTitle := f.Title
+	prefix := "[friction/" + f.Kind + "] "
+	if sessionID != "" && strings.HasPrefix(rawTitle, prefix+sessionID) {
+		rest := rawTitle[len(prefix)+len(sessionID):]
+		if rest == "" || strings.HasPrefix(rest, ": ") {
+			// NUL bytes cannot appear in PostgreSQL text columns, preventing
+			// a literal stored title from colliding with the normalized token.
+			f.Title = prefix + "\x00session\x00" + rest
+		}
+	}
+	if rawTitle != "" && f.Fingerprint == friction.FingerprintTitle(rawTitle) {
+		f.Fingerprint = friction.FingerprintTitle(f.Title)
+	} else {
+		f.Fingerprint = "invalid:\x00" + f.Fingerprint
 	}
 	return f
 }
@@ -752,18 +783,20 @@ func compareParitySecrets(
 }
 
 func compareParityFriction(
-	legacyFriction, hostedFriction []db.FrictionFinding, addDiff func(string),
+	legacySessionID string, legacyFriction []db.FrictionFinding,
+	hostedSessionID string, hostedFriction []db.FrictionFinding,
+	addDiff func(string),
 ) {
 	if len(legacyFriction) != len(hostedFriction) {
 		addDiff("friction_findings.count")
 	}
 	lNorm := make([]db.FrictionFinding, len(legacyFriction))
 	for i, f := range legacyFriction {
-		lNorm[i] = normalizeParityFriction(f)
+		lNorm[i] = normalizeParityFriction(legacySessionID, f)
 	}
 	hNorm := make([]db.FrictionFinding, len(hostedFriction))
 	for i, f := range hostedFriction {
-		hNorm[i] = normalizeParityFriction(f)
+		hNorm[i] = normalizeParityFriction(hostedSessionID, f)
 	}
 	slices.SortFunc(lNorm, compareFrictionFindingOrder)
 	slices.SortFunc(hNorm, compareFrictionFindingOrder)
@@ -1308,6 +1341,8 @@ func compareFrictionFindingOrder(a, b db.FrictionFinding) int {
 		cmp.Compare(a.Label, b.Label),
 		cmp.Compare(a.Text, b.Text),
 		cmp.Compare(a.Evidence, b.Evidence),
+		cmp.Compare(a.Title, b.Title),
+		cmp.Compare(a.Fingerprint, b.Fingerprint),
 		cmp.Compare(a.RulesVersion, b.RulesVersion),
 		timeCmp(a.OccurredAt, b.OccurredAt),
 	)

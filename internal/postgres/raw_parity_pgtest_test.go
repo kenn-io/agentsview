@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawcapture"
@@ -448,6 +449,64 @@ func TestCompareRawParityTwoSchemaEndToEnd(t *testing.T) {
 	assert.True(t, report.Pass)
 	assert.Equal(t, 1, report.Notes["quality_signal_version_skew"])
 	_, err = hosted.runtime.ExecContext(t.Context(), `UPDATE sessions SET quality_signal_version = $2 WHERE id = $1`, hostedClaudeID, origQualityVer)
+	require.NoError(t, err)
+
+	// 4e. Friction finding title and fingerprint are loaded and compared from PostgreSQL.
+	var origFrictionVer string
+	require.NoError(t, hosted.runtime.QueryRowContext(t.Context(), `SELECT friction_rules_version FROM sessions WHERE id = $1`, hostedClaudeID).Scan(&origFrictionVer))
+	legacyTitle := "[friction/correction] " + rawtest.ClaudeID + ": fix it"
+	hostedTitle := "[friction/correction] " + hostedClaudeID + ": fix it"
+	errTitle := "[friction/error] Bash: exit 1"
+	insertFindings := func(targetDB *sql.DB, sid, corrTitle string) {
+		t.Helper()
+		_, execErr := targetDB.ExecContext(t.Context(), `DELETE FROM friction_findings WHERE session_id = $1`, sid)
+		require.NoError(t, execErr)
+		for _, row := range []struct {
+			seq   int
+			kind  string
+			title string
+			fp    string
+		}{
+			{0, string(friction.KindCorrection), corrTitle, friction.FingerprintTitle(corrTitle)},
+			{1, string(friction.KindError), errTitle, friction.FingerprintTitle(errTitle)},
+		} {
+			_, execErr = targetDB.ExecContext(t.Context(),
+				`INSERT INTO friction_findings
+				(session_id, kind, detector, tool_name, label, text, evidence, title, fingerprint, seq, rules_version)
+				VALUES ($1, $2, 'test', 'Bash', '', 'fix it', '', $3, $4, $5, $6)`,
+				sid, row.kind, row.title, row.fp, row.seq, origFrictionVer,
+			)
+			require.NoError(t, execErr)
+		}
+		_, execErr = targetDB.ExecContext(t.Context(), `UPDATE sessions SET friction_count = 2 WHERE id = $1`, sid)
+		require.NoError(t, execErr)
+	}
+	insertFindings(legacyAdmin, rawtest.ClaudeID, legacyTitle)
+	insertFindings(hosted.runtime, hostedClaudeID, hostedTitle)
+
+	report, err = CompareRawParity(t.Context(), legacyRO, hostedRO, RawParityOptions{ProcessingVersion: version})
+	require.NoError(t, err)
+	assert.True(t, report.Pass)
+
+	_, err = hosted.runtime.ExecContext(t.Context(),
+		`UPDATE friction_findings SET title = '', fingerprint = '' WHERE session_id = $1 AND seq = 0`,
+		hostedClaudeID,
+	)
+	require.NoError(t, err)
+	report, err = CompareRawParity(t.Context(), legacyRO, hostedRO, RawParityOptions{ProcessingVersion: version})
+	require.NoError(t, err)
+	assert.False(t, report.Pass)
+	require.Len(t, report.Discrepancies, 1)
+	assert.Contains(t, report.Discrepancies[0].Differing, "friction_findings.title")
+	assert.Contains(t, report.Discrepancies[0].Differing, "friction_findings.fingerprint")
+
+	_, err = legacyAdmin.ExecContext(t.Context(), `DELETE FROM friction_findings WHERE session_id = $1`, rawtest.ClaudeID)
+	require.NoError(t, err)
+	_, err = hosted.runtime.ExecContext(t.Context(), `DELETE FROM friction_findings WHERE session_id = $1`, hostedClaudeID)
+	require.NoError(t, err)
+	_, err = legacyAdmin.ExecContext(t.Context(), `UPDATE sessions SET friction_count = $2 WHERE id = $1`, rawtest.ClaudeID, origFrictionCount)
+	require.NoError(t, err)
+	_, err = hosted.runtime.ExecContext(t.Context(), `UPDATE sessions SET friction_count = $2 WHERE id = $1`, hostedClaudeID, origFrictionCount)
 	require.NoError(t, err)
 
 	// 5. Mutate a hidden tool_calls column (file_path) on Codex session.

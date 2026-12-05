@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -230,16 +231,16 @@ func sampleRawParitySnapshot() rawParitySnapshot {
 		Friction: []db.FrictionFinding{
 			{
 				SessionID:      "claude:sess-1",
-				Kind:           "retry_loop",
-				Detector:       "shell",
+				Kind:           string(friction.KindCorrection),
+				Detector:       "correction.coding",
 				MessageOrdinal: new(0),
 				CallIndex:      new(0),
 				ToolName:       "Bash",
 				Label:          "repeated failure",
 				Text:           "retried twice",
 				Evidence:       "exit 1",
-				Title:          "claude:sess-1: retry",
-				Fingerprint:    "fp-legacy",
+				Title:          "[friction/correction] claude:sess-1: retried twice",
+				Fingerprint:    friction.FingerprintTitle("[friction/correction] claude:sess-1: retried twice"),
 				OccurredAt:     &occurred,
 				Seq:            1,
 				RulesVersion:   "f1",
@@ -285,10 +286,10 @@ func TestCompareRawParitySnapshotsEqualAndNormalization(t *testing.T) {
 	hosted.Messages[0].ToolCalls[0].MessageID = 999
 	hosted.Messages[0].ToolCalls[0].SessionID = "raw-row-abc"
 	hosted.Messages[0].ToolCalls[0].InputJSON = `{ "n": 1e2, "cmd": "go test" }`
-	hosted.Friction[0].Title = "raw-row-abc: retry"
-	hosted.Friction[0].Fingerprint = "fp-hosted"
+	hosted.Friction[0].Title = "[friction/correction] raw-row-abc: retried twice"
+	hosted.Friction[0].Fingerprint = friction.FingerprintTitle(hosted.Friction[0].Title)
 
-	diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap())
+	diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
 	require.NoError(t, err)
 	assert.Empty(t, diff.Differing)
 	assert.Empty(t, diff.Notes)
@@ -306,7 +307,7 @@ func TestCompareRawParityFullStructCoverage(t *testing.T) {
 			legacy := sampleRawParitySnapshot()
 			hosted := sampleRawParitySnapshot()
 			mutateExportedField(&hosted.Session, f.Name)
-			diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap())
+			diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
 			require.NoError(t, err)
 			assert.Contains(t, diff.Differing, "sessions."+parityFieldName(f.Name))
 		})
@@ -319,7 +320,7 @@ func TestCompareRawParityFullStructCoverage(t *testing.T) {
 			legacy := sampleRawParitySnapshot()
 			hosted := sampleRawParitySnapshot()
 			mutateExportedField(&hosted.Session, name)
-			diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap())
+			diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
 			require.NoError(t, err)
 			assert.Contains(t, diff.Differing, "sessions."+parityFieldName(name))
 		})
@@ -337,7 +338,7 @@ func TestCompareRawParityFullStructCoverage(t *testing.T) {
 				legacy := sampleRawParitySnapshot()
 				hosted := sampleRawParitySnapshot()
 				mutate(&hosted, f.Name)
-				diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap())
+				diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
 				require.NoError(t, err)
 				assert.Contains(t, diff.Differing, table+"."+parityFieldName(f.Name))
 			})
@@ -444,13 +445,13 @@ func TestCompareRawParityInvalidUTF8NaNAndVerbatimJSONNumbers(t *testing.T) {
 		a.Messages[0].TokenUsage = jsontext.Value("{\"x\":\"\xff\"}")
 		b.Messages[0].TokenUsage = jsontext.Value("{\"x\":\"\xff\"}")
 
-		diff, err := compareRawParitySnapshots(a, b, sampleRawToLegacyMap())
+		diff, err := compareRawParitySnapshots(a, b, sampleRawToLegacyMap(), false)
 		require.NoError(t, err)
 		assert.Empty(t, diff.Differing)
 
 		// Distinct invalid byte sequences must NOT collapse to the same replacement char.
 		b.Messages[0].TokenUsage = jsontext.Value("{\"x\":\"\xfe\"}")
-		diff, err = compareRawParitySnapshots(a, b, sampleRawToLegacyMap())
+		diff, err = compareRawParitySnapshots(a, b, sampleRawToLegacyMap(), false)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"messages.token_usage"}, diff.Differing)
 	})
@@ -463,12 +464,12 @@ func TestCompareRawParityInvalidUTF8NaNAndVerbatimJSONNumbers(t *testing.T) {
 		a.PlanUsage.WeeklyPercent = new(math.Inf(1))
 		b.PlanUsage.WeeklyPercent = new(math.Inf(1))
 
-		diff, err := compareRawParitySnapshots(a, b, sampleRawToLegacyMap())
+		diff, err := compareRawParitySnapshots(a, b, sampleRawToLegacyMap(), false)
 		require.NoError(t, err)
 		assert.Empty(t, diff.Differing)
 
 		b.PlanUsage.WeeklyPercent = new(math.Inf(-1))
-		diff, err = compareRawParitySnapshots(a, b, sampleRawToLegacyMap())
+		diff, err = compareRawParitySnapshots(a, b, sampleRawToLegacyMap(), false)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"session_plan_usage.weekly_percent"}, diff.Differing)
 	})
@@ -478,13 +479,13 @@ func TestCompareRawParityInvalidUTF8NaNAndVerbatimJSONNumbers(t *testing.T) {
 		b := sampleRawParitySnapshot()
 		a.Messages[0].TokenUsage = jsontext.Value(`{"id":9007199254740993}`)
 		b.Messages[0].TokenUsage = jsontext.Value(`{"id":9007199254740992}`)
-		diff, err := compareRawParitySnapshots(a, b, sampleRawToLegacyMap())
+		diff, err := compareRawParitySnapshots(a, b, sampleRawToLegacyMap(), false)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"messages.token_usage"}, diff.Differing)
 
 		a.Messages[0].ToolCalls[0].InputJSON = `{"n":1e2}`
 		b.Messages[0].ToolCalls[0].InputJSON = `{"n":100}`
-		diff, err = compareRawParitySnapshots(a, b, sampleRawToLegacyMap())
+		diff, err = compareRawParitySnapshots(a, b, sampleRawToLegacyMap(), false)
 		require.NoError(t, err)
 		assert.Contains(t, diff.Differing, "tool_calls.input_json")
 	})
@@ -493,7 +494,7 @@ func TestCompareRawParityInvalidUTF8NaNAndVerbatimJSONNumbers(t *testing.T) {
 		a := sampleRawParitySnapshot()
 		b := sampleRawParitySnapshot()
 		b.SessionTotal = nil
-		diff, err := compareRawParitySnapshots(a, b, sampleRawToLegacyMap())
+		diff, err := compareRawParitySnapshots(a, b, sampleRawToLegacyMap(), false)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"session_usage_totals.present"}, diff.Differing)
 	})
@@ -505,7 +506,7 @@ func TestCompareRawParityInvalidUTF8NaNAndVerbatimJSONNumbers(t *testing.T) {
 		b.Session.PRLinks = nil
 		a.RawPRLinks = ""
 		b.RawPRLinks = "broken"
-		diff, err := compareRawParitySnapshots(a, b, sampleRawToLegacyMap())
+		diff, err := compareRawParitySnapshots(a, b, sampleRawToLegacyMap(), false)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"sessions.pr_links"}, diff.Differing)
 	})
@@ -518,7 +519,7 @@ func TestCompareRawParityInvalidUTF8NaNAndVerbatimJSONNumbers(t *testing.T) {
 			UsageWebSearchRequests: new(int64(9)),
 		}
 		b.OrphanToolCalls = 1
-		diff, err := compareRawParitySnapshots(a, b, sampleRawToLegacyMap())
+		diff, err := compareRawParitySnapshots(a, b, sampleRawToLegacyMap(), false)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"messages.usage_web_search_requests", "tool_calls.orphan"}, diff.Differing)
 	})
@@ -535,7 +536,7 @@ func TestCompareRawParityVersionSkewAndRecencyGating(t *testing.T) {
 		hosted.Session.Outcome = "unknown"
 		hosted.Session.HealthScore = nil
 
-		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap())
+		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
 		require.NoError(t, err)
 		assert.Empty(t, diff.Differing)
 		assert.Contains(t, diff.Notes, "friction_rules_version_skew")
@@ -549,7 +550,7 @@ func TestCompareRawParityVersionSkewAndRecencyGating(t *testing.T) {
 		hosted.Session.FrictionRulesVersion = ""
 		hosted.Friction = nil
 
-		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap())
+		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
 		require.NoError(t, err)
 		assert.Contains(t, diff.Differing, "sessions.quality_signal_version")
 		assert.Contains(t, diff.Differing, "sessions.friction_rules_version")
@@ -563,7 +564,7 @@ func TestCompareRawParityRelationships(t *testing.T) {
 		hosted.RawLinks[0].Targets = nil
 		hosted.RawLinks[0].Missing = true
 
-		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap())
+		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"relationships.parent"}, diff.Differing)
 	})
@@ -573,7 +574,7 @@ func TestCompareRawParityRelationships(t *testing.T) {
 		hosted := sampleRawParitySnapshot()
 		hosted.Session.ParentSessionID = nil
 
-		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap())
+		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"relationships.parent"}, diff.Differing)
 	})
@@ -583,7 +584,7 @@ func TestCompareRawParityRelationships(t *testing.T) {
 		hosted := sampleRawParitySnapshot()
 		hosted.Messages[0].ToolCalls = nil
 
-		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap())
+		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
 		require.NoError(t, err)
 		assert.Contains(t, diff.Differing, "tool_calls.count")
 		assert.Contains(t, diff.Differing, "relationships.call_subagent")
@@ -594,7 +595,7 @@ func TestCompareRawParityRelationships(t *testing.T) {
 		hosted := sampleRawParitySnapshot()
 		hosted.RawLinks[1].Targets = []string{"raw-root-1", "raw-root-2"}
 
-		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap())
+		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"relationships.usage_root"}, diff.Differing)
 	})
@@ -655,6 +656,165 @@ func TestMatchRawParityCandidates(t *testing.T) {
 		"hosted_only": 1, // raw-only
 		"ambiguous":   1, // claude:ambig (still 2 raw branches)
 	}, scopedCounts)
+}
+
+func TestCompareRawParityScopedHostPrefixSourceSessionID(t *testing.T) {
+	t.Run("scoped match strips only the matched host prefix from legacy source_session_id", func(t *testing.T) {
+		legacy := sampleRawParitySnapshot()
+		hosted := sampleRawParitySnapshot()
+		legacy.Session.ID = "laptop-a~sess-1"
+		legacy.Session.SourceSessionID = "laptop-a~sess-1"
+		legacy.Friction[0].Title = "[friction/correction] laptop-a~sess-1: retried twice"
+		legacy.Friction[0].Fingerprint = friction.FingerprintTitle(legacy.Friction[0].Title)
+		hosted.Session.ID = "raw-row-abc"
+		hosted.Session.SourceSessionID = "sess-1"
+		hosted.Friction[0].Title = "[friction/correction] raw-row-abc: retried twice"
+		hosted.Friction[0].Fingerprint = friction.FingerprintTitle(hosted.Friction[0].Title)
+
+		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), true)
+		require.NoError(t, err)
+		assert.Empty(t, diff.Differing)
+	})
+
+	t.Run("scoped match preserves genuine source_session_id differences", func(t *testing.T) {
+		legacy := sampleRawParitySnapshot()
+		hosted := sampleRawParitySnapshot()
+		legacy.Session.ID = "laptop-a~sess-1"
+		legacy.Session.SourceSessionID = "laptop-a~different-id"
+		legacy.Friction[0].Title = "[friction/correction] laptop-a~sess-1: retried twice"
+		legacy.Friction[0].Fingerprint = friction.FingerprintTitle(legacy.Friction[0].Title)
+		hosted.Session.ID = "raw-row-abc"
+		hosted.Session.SourceSessionID = "sess-1"
+		hosted.Friction[0].Title = "[friction/correction] raw-row-abc: retried twice"
+		hosted.Friction[0].Fingerprint = friction.FingerprintTitle(hosted.Friction[0].Title)
+
+		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), true)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"sessions.source_session_id"}, diff.Differing)
+	})
+
+	t.Run("scoped match does not strip an unrelated host prefix", func(t *testing.T) {
+		legacy := sampleRawParitySnapshot()
+		hosted := sampleRawParitySnapshot()
+		legacy.Session.ID = "laptop-a~sess-1"
+		legacy.Session.SourceSessionID = "other-host~sess-1"
+		legacy.Friction[0].Title = "[friction/correction] laptop-a~sess-1: retried twice"
+		legacy.Friction[0].Fingerprint = friction.FingerprintTitle(legacy.Friction[0].Title)
+		hosted.Session.ID = "raw-row-abc"
+		hosted.Session.SourceSessionID = "sess-1"
+		hosted.Friction[0].Title = "[friction/correction] raw-row-abc: retried twice"
+		hosted.Friction[0].Fingerprint = friction.FingerprintTitle(hosted.Friction[0].Title)
+
+		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), true)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"sessions.source_session_id"}, diff.Differing)
+	})
+
+	t.Run("unscoped comparison keeps host prefix on source_session_id", func(t *testing.T) {
+		legacy := sampleRawParitySnapshot()
+		hosted := sampleRawParitySnapshot()
+		legacy.Session.ID = "laptop-a~sess-1"
+		legacy.Session.SourceSessionID = "laptop-a~sess-1"
+		legacy.Friction[0].Title = "[friction/correction] laptop-a~sess-1: retried twice"
+		legacy.Friction[0].Fingerprint = friction.FingerprintTitle(legacy.Friction[0].Title)
+		hosted.Session.ID = "raw-row-abc"
+		hosted.Session.SourceSessionID = "sess-1"
+		hosted.Friction[0].Title = "[friction/correction] raw-row-abc: retried twice"
+		hosted.Friction[0].Fingerprint = friction.FingerprintTitle(hosted.Friction[0].Title)
+
+		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"sessions.source_session_id"}, diff.Differing)
+	})
+}
+
+func TestCompareRawParityFrictionTitleAndFingerprint(t *testing.T) {
+	t.Run("session-dependent finding fails when title or fingerprint is missing or wrong", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			mutate func(*db.FrictionFinding)
+			want   []string
+		}{
+			{
+				name: "missing title and fingerprint",
+				mutate: func(f *db.FrictionFinding) {
+					f.Title = ""
+					f.Fingerprint = ""
+				},
+				want: []string{"friction_findings.fingerprint", "friction_findings.title"},
+			},
+			{
+				name: "wrong embedded session ID",
+				mutate: func(f *db.FrictionFinding) {
+					f.Title = "[friction/correction] wrong-session: retried twice"
+					f.Fingerprint = friction.FingerprintTitle(f.Title)
+				},
+				want: []string{"friction_findings.fingerprint", "friction_findings.title"},
+			},
+			{
+				name: "wrong title suffix with matching hash",
+				mutate: func(f *db.FrictionFinding) {
+					f.Title = "[friction/correction] raw-row-abc: different text"
+					f.Fingerprint = friction.FingerprintTitle(f.Title)
+				},
+				want: []string{"friction_findings.fingerprint", "friction_findings.title"},
+			},
+			{
+				name: "corrupted fingerprint",
+				mutate: func(f *db.FrictionFinding) {
+					f.Fingerprint = "fl1:0000"
+				},
+				want: []string{"friction_findings.fingerprint"},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				legacy := sampleRawParitySnapshot()
+				hosted := sampleRawParitySnapshot()
+				hosted.Session.ID = "raw-row-abc"
+				hosted.Friction[0].Title = "[friction/correction] raw-row-abc: retried twice"
+				hosted.Friction[0].Fingerprint = friction.FingerprintTitle(hosted.Friction[0].Title)
+				tc.mutate(&hosted.Friction[0])
+
+				diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, diff.Differing)
+			})
+		}
+	})
+
+	t.Run("error and workaround titles and fingerprints compare directly", func(t *testing.T) {
+		for _, kind := range []friction.Kind{friction.KindError, friction.KindWorkaround} {
+			t.Run(string(kind), func(t *testing.T) {
+				title := "[friction/" + string(kind) + "] Bash: exit 1"
+				fp := friction.FingerprintTitle(title)
+
+				legacy := sampleRawParitySnapshot()
+				hosted := sampleRawParitySnapshot()
+				hosted.Session.ID = "raw-row-abc"
+				legacy.Friction[0].Kind = string(kind)
+				legacy.Friction[0].Title = title
+				legacy.Friction[0].Fingerprint = fp
+				hosted.Friction[0].Kind = string(kind)
+				hosted.Friction[0].Title = title
+				hosted.Friction[0].Fingerprint = fp
+
+				diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+				require.NoError(t, err)
+				assert.Empty(t, diff.Differing)
+
+				hosted.Friction[0].Title = "[friction/" + string(kind) + "] Bash: other"
+				diff, err = compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+				require.NoError(t, err)
+				assert.Equal(t, []string{"friction_findings.title"}, diff.Differing)
+
+				hosted.Friction[0].Title = title
+				hosted.Friction[0].Fingerprint = "fl1:wrong"
+				diff, err = compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+				require.NoError(t, err)
+				assert.Equal(t, []string{"friction_findings.fingerprint"}, diff.Differing)
+			})
+		}
+	})
 }
 
 func TestRawParityReportPassesRejectsVacuousAndOneSided(t *testing.T) {

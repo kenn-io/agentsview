@@ -35,6 +35,7 @@ func newPGRawParityCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			applyClassifierConfig(cfg)
 			hostedTarget := ""
 			if len(args) > 0 {
 				hostedTarget = args[0]
