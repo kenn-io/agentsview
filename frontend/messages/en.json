@@ -3304,6 +3304,7 @@
   "meaning_name": "Search by meaning",
   "meaning_off": "Off",
   "meaning_on": "On",
+  "meaning_on_server": "On · {server}",
   "meaning_uses_ollama": "Uses Ollama when turned on",
   "meaning_ollama": "On · Ollama",
   "meaning_turning_on": "Turning on",

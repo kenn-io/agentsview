@@ -3330,6 +3330,7 @@
   "meaning_name": "Buscar por significado",
   "meaning_off": "Desactivado",
   "meaning_on": "Activado",
+  "meaning_on_server": "Activado · {server}",
   "meaning_uses_ollama": "Usa Ollama al activar",
   "meaning_ollama": "Activado · Ollama",
   "meaning_turning_on": "Activando",

@@ -33252,6 +33252,7 @@ type VectorSetupStatus struct {
 	Installing      bool    `json:"installing"`
 	MissingBytes    int64   `json:"missing_bytes"`
 	Provider        string  `json:"provider" validate:"required"`
+	Server          *string `json:"server,omitempty"`
 	TotalBytes      int64   `json:"total_bytes"`
 }
 

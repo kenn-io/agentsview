@@ -3185,6 +3185,7 @@
   "meaning_name": "의미로 검색",
   "meaning_off": "꺼짐",
   "meaning_on": "켜짐",
+  "meaning_on_server": "켜짐 · {server}",
   "meaning_uses_ollama": "켜면 Ollama를 사용합니다",
   "meaning_ollama": "켜짐 · Ollama",
   "meaning_turning_on": "켜는 중",

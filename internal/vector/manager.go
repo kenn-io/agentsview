@@ -137,8 +137,10 @@ type BuildRequest struct {
 
 // SetupStatus describes the daemon's optional browser setup capability.
 type SetupStatus struct {
-	Enabled         bool   `json:"enabled"`
-	Provider        string `json:"provider"`
+	Enabled  bool   `json:"enabled"`
+	Provider string `json:"provider"`
+	// Server is the host and port of the shared embedding server in use, if any.
+	Server          string `json:"server,omitempty"`
 	Action          string `json:"action"`
 	MissingBytes    int64  `json:"missing_bytes"`
 	Installing      bool   `json:"installing"`
