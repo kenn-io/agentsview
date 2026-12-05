@@ -95,10 +95,11 @@ type startupReadFactory struct {
 	liveParsed  chan struct{}
 	onLive      func()
 	batchGate   *startupBatchGate
+	liveDelay   time.Duration
 }
 
 func (f startupReadFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return startupReadProvider{Provider: f.ProviderFactory.NewProvider(cfg), liveEntered: f.liveEntered, liveRelease: f.liveRelease, liveParsed: f.liveParsed, onLive: f.onLive, batchGate: f.batchGate}
+	return startupReadProvider{Provider: f.ProviderFactory.NewProvider(cfg), liveEntered: f.liveEntered, liveRelease: f.liveRelease, liveParsed: f.liveParsed, onLive: f.onLive, batchGate: f.batchGate, liveDelay: f.liveDelay}
 }
 
 // startupBatchGate leaves later reads pending after the live handoff.
@@ -117,6 +118,7 @@ type startupReadProvider struct {
 	liveParsed  chan struct{}
 	onLive      func()
 	batchGate   *startupBatchGate
+	liveDelay   time.Duration
 }
 
 func (p startupReadProvider) DiscoverEach(ctx context.Context, visit func(parser.SourceRef) error) error {
@@ -182,9 +184,13 @@ func (p startupReadProvider) Parse(ctx context.Context, req parser.ParseRequest)
 	case entered <- struct{}{}:
 	default:
 	}
-	select {
-	case <-release:
-	case <-ctx.Done():
+	if p.liveDelay > 0 {
+		time.Sleep(p.liveDelay)
+	} else {
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
 	}
 	outcome, err := p.Provider.Parse(ctx, req)
 	if entered == p.liveEntered {
@@ -296,15 +302,23 @@ func TestSessionReadDuringWatcherSetup(t *testing.T) {
 	writeReloadGeminiSession(t, root, "live")
 	var seed bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
+	factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
+	require.True(t, ok)
+	liveEntered := make(chan struct{}, 1)
 	entered, release := make(chan struct{}), make(chan struct{})
 	releaseWatchers := sync.OnceFunc(func() { close(release) })
-	base := startRestartServe(t, cfg, serveOptions{configureIngestion: func(d *daemonIngestion) {
-		d.startWatchersFn = func(c config.Config) *ingestionWatchers {
-			close(entered)
-			<-release
-			return d.startWatchers(c)
-		}
-	}})
+	base := startRestartServe(t, cfg, serveOptions{
+		providerFactories: []parser.ProviderFactory{startupReadFactory{
+			ProviderFactory: factory, liveEntered: liveEntered, liveDelay: ingestionWaitBudget + 250*time.Millisecond,
+		}},
+		configureIngestion: func(d *daemonIngestion) {
+			d.startWatchersFn = func(c config.Config) *ingestionWatchers {
+				close(entered)
+				<-release
+				return d.startWatchers(c)
+			}
+		},
+	})
 	t.Cleanup(releaseWatchers)
 	select {
 	case <-entered:
@@ -316,6 +330,13 @@ func TestSessionReadDuringWatcherSetup(t *testing.T) {
 		testjsonl.GeminiUserMsg("user", "2026-08-09T10:00:00Z", "hello from live"),
 		testjsonl.GeminiUserMsg("user", "2026-08-09T10:02:00Z", "new live message"),
 	})), 0o644))
+	firstRead := restartGet(t, base+"/api/v1/sessions/gemini:live/messages")
+	require.NotContains(t, firstRead, "new live message")
+	select {
+	case <-liveEntered:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "page read did not start the session refresh")
+	}
 	require.Contains(t, restartGet(t, base+"/api/v1/sessions/gemini:live/messages"), "new live message")
 }
 

@@ -70,6 +70,9 @@ type daemonIngestion struct {
 	live            *liveActivity
 	stopped         bool
 	applying        sync.WaitGroup
+	// refreshing maps a session to the end of its running selected-session
+	// refresh, which readers during watcher setup share.
+	refreshing map[string]chan struct{}
 	// paused holds watcher dispatch and polling after client inactivity. The
 	// watcher stays attached and keeps collecting changed paths.
 	paused bool
@@ -420,6 +423,8 @@ func (d *daemonIngestion) EnsureFresh(ctx context.Context) bool {
 }
 
 // RefreshSessionDuringWatcherSetup covers writes made before a watch attaches.
+// The refresh belongs to the daemon, so a request that gives up after its
+// budget leaves it running for the next read.
 func (d *daemonIngestion) RefreshSessionDuringWatcherSetup(ctx context.Context, sessionID string) {
 	d.mu.Lock()
 	pending := d.watchersStarted && d.watchers == nil && !d.stopped
@@ -431,19 +436,61 @@ func (d *daemonIngestion) RefreshSessionDuringWatcherSetup(ctx context.Context, 
 	if err != nil || upgrade {
 		return
 	}
+	done := d.sessionRefresh(sessionID)
+	if done == nil {
+		return
+	}
 	ctx, cancel := context.WithTimeout(ctx, ingestionWaitBudget)
 	defer cancel()
+	select {
+	case <-ctx.Done():
+	case <-done:
+	}
+}
+
+// sessionRefresh returns the channel closed when the session's refresh ends,
+// starting one on the daemon context unless one is already running.
+func (d *daemonIngestion) sessionRefresh(sessionID string) <-chan struct{} {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if done, ok := d.refreshing[sessionID]; ok {
+		return done
+	}
+	finish, ok := d.idleTracker.BeginWork()
+	if !ok || d.stopped {
+		if ok {
+			finish()
+		}
+		return nil
+	}
+	done := make(chan struct{})
+	if d.refreshing == nil {
+		d.refreshing = map[string]chan struct{}{}
+	}
+	d.refreshing[sessionID] = done
+	d.applying.Go(func() {
+		defer finish()
+		d.syncSessionRetrying(sessionID)
+		d.mu.Lock()
+		delete(d.refreshing, sessionID)
+		d.mu.Unlock()
+		close(done)
+	})
+	return done
+}
+
+// syncSessionRetrying waits out a running sync until it can sync the session
+// or the daemon stops.
+func (d *daemonIngestion) syncSessionRetrying(sessionID string) {
 	for {
-		err := d.engine.TrySyncSessionWithSubagentsContext(ctx, sessionID)
+		err := d.engine.TrySyncSessionWithSubagentsContext(d.ctx, sessionID)
 		if !errors.Is(err, agentsync.ErrSyncInProgress) {
 			return
 		}
-		timer := time.NewTimer(20 * time.Millisecond)
 		select {
-		case <-ctx.Done():
-			timer.Stop()
+		case <-d.ctx.Done():
 			return
-		case <-timer.C:
+		case <-time.After(20 * time.Millisecond):
 		}
 	}
 }
