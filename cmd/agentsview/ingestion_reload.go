@@ -419,6 +419,35 @@ func (d *daemonIngestion) EnsureFresh(ctx context.Context) bool {
 	}
 }
 
+// RefreshSessionDuringWatcherSetup covers writes made before a watch attaches.
+func (d *daemonIngestion) RefreshSessionDuringWatcherSetup(ctx context.Context, sessionID string) {
+	d.mu.Lock()
+	pending := d.watchersStarted && d.watchers == nil && !d.stopped
+	d.mu.Unlock()
+	if !pending || d.database.NeedsResync() {
+		return
+	}
+	upgrade, err := d.database.ScopedUpgradePending(ctx)
+	if err != nil || upgrade {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, ingestionWaitBudget)
+	defer cancel()
+	for {
+		err := d.engine.TrySyncSessionWithSubagentsContext(ctx, sessionID)
+		if !errors.Is(err, agentsync.ErrSyncInProgress) {
+			return
+		}
+		timer := time.NewTimer(20 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
 // readFlushDueLocked reports whether a read should sync the changes the
 // watcher holds. That applies once startup has opened dispatch and only while
 // the background interval is what holds them: a live interval already syncs

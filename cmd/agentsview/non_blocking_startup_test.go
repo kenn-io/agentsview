@@ -294,6 +294,42 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 	releaseLater()
 }
 
+func TestSessionReadDuringWatcherSetup(t *testing.T) {
+	isolateServeTestHome(t)
+	cfg := testConfigWithClaudeFixture(t)
+	root := filepath.Join(t.TempDir(), "gemini")
+	cfg.AgentDirs = map[parser.AgentType][]string{parser.AgentGemini: {root}}
+	cfg.Host = "127.0.0.1"
+	writeReloadGeminiSession(t, root, "live")
+	var seed bytes.Buffer
+	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
+	for i := range 12 {
+		writeReloadGeminiSession(t, root, fmt.Sprintf("other-%02d", i))
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	releaseWatchers := sync.OnceFunc(func() { close(release) })
+	base := startRestartServe(t, cfg, serveOptions{configureIngestion: func(d *daemonIngestion) {
+		d.startWatchersFn = func(c config.Config) *ingestionWatchers {
+			close(entered)
+			<-release
+			return d.startWatchers(c)
+		}
+	}})
+	t.Cleanup(releaseWatchers)
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "watcher setup did not start")
+	}
+	path := reloadGeminiSessionPath(root, "live")
+	require.NoError(t, os.WriteFile(path, []byte(testjsonl.GeminiSessionJSON("live", "project", "2026-08-09T10:00:00Z", "2026-08-09T10:02:00Z", []map[string]any{
+		testjsonl.GeminiUserMsg("user", "2026-08-09T10:00:00Z", "hello from live"),
+		testjsonl.GeminiUserMsg("user", "2026-08-09T10:02:00Z", "new live message"),
+	})), 0o644))
+	require.Contains(t, restartGet(t, base+"/api/v1/sessions/gemini:live/messages"), "new live message")
+	require.Contains(t, restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":true`)
+}
+
 func TestIncrementalStartupWaitsForWatcherSetup(t *testing.T) {
 	isolateServeTestHome(t)
 	cfg := testConfigWithClaudeFixture(t)

@@ -1611,6 +1611,8 @@ func (i *pendingRouteIngestion) EnsureFresh(ctx context.Context) bool {
 	return i.engine.SyncPathsContext(ctx, []string{i.path}) == nil
 }
 
+func (i *pendingRouteIngestion) RefreshSessionDuringWatcherSetup(context.Context, string) {}
+
 func (i *pendingRouteIngestion) Pending() bool { return true }
 
 func (i *pendingRouteIngestion) FlushChanges(context.Context) (bool, error) {
