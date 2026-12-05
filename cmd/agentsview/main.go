@@ -394,6 +394,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	var attachedSources *archivesource.Manager
 	var reloadIngestion server.IngestionReloader
 	var completeWorkerStartup func()
+	var watchersReady <-chan struct{}
 	var memoryRefresh *memoryRefreshQueue
 	if !hosted && !cfg.NoSync {
 		var onStartupReconciled func(sync.SyncStats, error)
@@ -462,17 +463,24 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		}
 
 		if workerAfterListen {
-			// Run the full startup pass out of process after the HTTP server
-			// is listening and ready, then close the worker-to-watcher event
-			// gap with a bounded streaming reconciliation and open watcher
-			// dispatch. If the worker cannot be spawned, fall back in process
-			// after HTTP readiness rather than blocking startup.
+			// After the HTTP server is ready, run an incremental startup pass in
+			// process with live-path watcher delivery open. A pending scoped
+			// upgrade runs out of process instead, then closes the
+			// worker-to-watcher event gap with a bounded streaming
+			// reconciliation and opens watcher dispatch. If the worker cannot
+			// be spawned, fall back in process rather than blocking startup.
 			completeWorkerStartup = func() {
 				done, ok := idleTracker.BeginWork()
 				if !ok {
 					return
 				}
 				defer done()
+				if runStartupInDaemon(ctx, database.ScopedUpgradePending, watchersReady, ingestion.OpenLivePathDispatch, func(ctx context.Context) error {
+					_, _, err := engine.RunStartupSyncFallback(ctx, nil)
+					return err
+				}) {
+					return
+				}
 				result, err := runWorkerWritePass(ctx, ctx, cfg, engine, database, writeLock, "startup", nil)
 				if workerNeverRan(err) {
 					_, _, err = engine.RunStartupSyncFallback(ctx, nil)
@@ -845,7 +853,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	}
 	vectorServe.Start()
 	if ingestion != nil {
-		ingestion.StartWatchers()
+		watchersReady = ingestion.StartWatchers()
 	}
 	if idleTracker != nil {
 		go idleTracker.Run(ctx)
@@ -1240,6 +1248,36 @@ func formatStartupWorkerIncompleteMessage(syncErr error, fullRebuild bool) strin
 			"changed sources are processed then)",
 		syncErr,
 	)
+}
+
+// runStartupInDaemon runs an incremental startup pass in the daemon, so live
+// saves reach it at the pass's handoffs, and reports whether it ran. A pending
+// scoped upgrade leaves the pass to the worker.
+func runStartupInDaemon(
+	ctx context.Context,
+	upgradePending func(context.Context) (bool, error),
+	watchersReady <-chan struct{},
+	openLivePaths func(),
+	runPass func(context.Context) error,
+) bool {
+	pending, err := upgradePending(ctx)
+	if err != nil {
+		log.Printf("checking scoped upgrade before startup sync: %v", err)
+		return false
+	}
+	if pending {
+		return false
+	}
+	select {
+	case <-ctx.Done():
+		return true
+	case <-watchersReady:
+	}
+	openLivePaths()
+	if err := runPass(ctx); err != nil && ctx.Err() == nil {
+		log.Printf("startup sync: %v", err)
+	}
+	return true
 }
 
 // startupWorkerOutcome decides how runServe proceeds after the startup worker.
@@ -2856,6 +2894,7 @@ func formatByteProgress(p sync.Progress) string {
 type fileWatcher struct {
 	stop          func()
 	openDispatch  func()
+	openLivePaths func()
 	pauseDispatch func()
 	queueRetry    func(sync.WatchBatch)
 	flushPending  func(context.Context) error
@@ -2900,7 +2939,7 @@ func startFileWatcher(
 			err, unwatchedPollInterval,
 		)
 		return fileWatcher{
-			stop: func() {}, openDispatch: func() {}, pauseDispatch: func() {},
+			stop: func() {}, openDispatch: func() {}, openLivePaths: func() {}, pauseDispatch: func() {},
 			queueRetry:    func(sync.WatchBatch) {},
 			flushPending:  func(context.Context) error { return nil },
 			flushRetry:    func(context.Context) error { return nil },
@@ -2982,6 +3021,7 @@ func startFileWatcher(
 	return fileWatcher{
 		stop:          watcher.Stop,
 		openDispatch:  watcher.OpenDispatch,
+		openLivePaths: watcher.OpenLivePathDispatch,
 		pauseDispatch: watcher.PauseDispatch,
 		queueRetry:    watcher.QueueRetryBatch,
 		flushPending:  flushPending,
