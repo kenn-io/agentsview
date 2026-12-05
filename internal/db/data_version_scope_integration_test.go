@@ -442,13 +442,18 @@ func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
 		name            string
 		version, marker int
 		wantResync      bool
+		emptyScope      bool
 	}{
-		{"full rebuild with marker", 133, 133, true},
-		{"unpromoted version 188", 188, 0, true}, // Version 189 reparses Claude sessions.
-		{"unpromoted version 204", db.CurrentDataVersion() - 4, 0, true},
-		{"unpromoted version 206", db.CurrentDataVersion() - 2, 0, false}, // Versions 207 and 208 have empty scopes.
+		{"full rebuild with marker", 133, 133, true, false},
+		{"unpromoted version 188", 188, 0, true, false}, // Version 189 reparses Claude sessions.
+		{"unpromoted version 204", 204, 0, true, false},
+		{"unpromoted version 207", 207, 0, true, false}, // Version 208 reparses Codex-format sessions.
+		{"unpromoted before an empty scope", db.CurrentDataVersion() - 1, 0, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.emptyScope {
+				t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{db.CurrentDataVersion(): {}}))
+			}
 			database := dbtest.OpenTestDB(t)
 			path := database.Path()
 			require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
