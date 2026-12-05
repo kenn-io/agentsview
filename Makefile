@@ -712,7 +712,7 @@ docs-generated-assets-branch:
 # The agentsview.io project's root is docs/, so deploy from there. Without the
 # link, the Vercel CLI offers to create a new project instead.
 docs-vercel-link:
-	@grep -q '"projectName":"agentsview.io"' docs/.vercel/project.json 2>/dev/null || \
+	@grep -Eq '"projectName"[[:space:]]*:[[:space:]]*"agentsview\.io"' docs/.vercel/project.json 2>/dev/null || \
 		{ echo 'Link docs/ first: (cd docs && vercel link --project agentsview.io)' >&2; exit 1; }
 
 docs-deploy-staging: docs-vercel-link
