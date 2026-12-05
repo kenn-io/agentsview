@@ -550,6 +550,9 @@ func resolveStoreSessionID(
 	matches, err := store.FindSessionIDsByRawSuffix(
 		ctx, sessionID, tokenUseResolveMatchLimit,
 	)
+	if errors.Is(err, db.ErrSessionTrashed) {
+		return resolveServiceSessionID(ctx, service.NewReadOnlyBackend(store), sessionID)
+	}
 	if err != nil {
 		return "", err
 	}

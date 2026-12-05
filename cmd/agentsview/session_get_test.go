@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
@@ -182,6 +183,56 @@ func TestResolveServiceSessionIDWithoutVersionRoute(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "codex:abc", id)
 	assert.Equal(t, []string{"/api/v1/version", "/api/v1/sessions/abc", "/api/v1/sessions/openclaude:abc", "/api/v1/sessions/cowork:abc", "/api/v1/sessions/codex:abc"}, paths)
+}
+
+func TestResolveServiceSessionIDTrashedExact(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "abc", "project")
+	dbtest.SeedSession(t, d, "codex:abc", "project")
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "abc"))
+	id, err := resolveServiceSessionID(t.Context(), service.NewReadOnlyBackend(d), "abc")
+	require.NoError(t, err)
+	assert.Equal(t, "codex:abc", id)
+}
+
+func TestResolveServiceSessionIDTrashedExactHTTP(t *testing.T) {
+	var paths []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/version":
+			_, _ = w.Write([]byte(`{"api_version":45}`))
+		case "/api/v1/session-ids/resolve":
+			_, _ = w.Write([]byte(`{"ids":[],"raw_suffix":false}`))
+		case "/api/v1/sessions/codex:abc":
+			_, _ = w.Write([]byte(`{"id":"codex:abc"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(ts.Close)
+	id, err := resolveServiceSessionID(t.Context(), servicehttp.NewHTTPBackend(ts.URL, "", false, ""), "abc")
+	require.NoError(t, err)
+	assert.Equal(t, "codex:abc", id)
+	assert.Contains(t, paths, "/api/v1/session-ids/resolve")
+	assert.Contains(t, paths, "/api/v1/sessions/codex:abc")
+}
+
+type trashedSuffixStore struct{ db.Store }
+
+func (trashedSuffixStore) FindSessionIDsByRawSuffix(context.Context, string, int) ([]string, error) {
+	return nil, db.ErrSessionTrashed
+}
+
+func TestResolveStoreSessionIDTrashedExact(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "abc", "project")
+	dbtest.SeedSession(t, d, "codex:abc", "project")
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "abc"))
+	id, err := resolveStoreSessionID(t.Context(), trashedSuffixStore{d}, "abc")
+	require.NoError(t, err)
+	assert.Equal(t, "codex:abc", id)
 }
 
 func (s *stubGetService) List(context.Context, service.ListFilter) (*service.SessionList, error) {

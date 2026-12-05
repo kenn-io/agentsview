@@ -186,8 +186,9 @@ type resolveSessionIDsInput struct {
 }
 
 type resolveSessionIDsResponse struct {
-	IDs       []string `json:"ids"`
-	RawSuffix bool     `json:"raw_suffix,omitempty"`
+	IDs []string `json:"ids"`
+	// RawSuffix is absent for partial lookup, false for an exact trashed ID, and true for a completed suffix lookup.
+	RawSuffix *bool `json:"raw_suffix,omitempty"`
 }
 
 func (in *sessionFilterInput) listFilter() (service.ListFilter, error) {
@@ -356,7 +357,8 @@ func (s *Server) humaResolveSessionIDs(
 	} else {
 		ids, err = s.sessions.FindSessionIDsByPartial(ctx, in.Partial, in.Limit)
 	}
-	if err != nil {
+	trashed := in.RawSuffix && errors.Is(err, db.ErrSessionTrashed)
+	if err != nil && !trashed {
 		if handled := handleHumaContextError(err); handled != nil {
 			return nil, handled
 		}
@@ -365,9 +367,11 @@ func (s *Server) humaResolveSessionIDs(
 		}
 		return nil, serverError(err)
 	}
-	return &jsonOutput[resolveSessionIDsResponse]{
-		Body: resolveSessionIDsResponse{IDs: ids, RawSuffix: in.RawSuffix},
-	}, nil
+	response := resolveSessionIDsResponse{IDs: ids}
+	if in.RawSuffix {
+		response.RawSuffix = new(!trashed)
+	}
+	return &jsonOutput[resolveSessionIDsResponse]{Body: response}, nil
 }
 
 func (s *Server) humaGetSession(
@@ -805,7 +809,7 @@ func (s *Server) humaSessionUsage(
 		return nil, err
 	}
 	candidates, resolveErr := s.sessions.FindSessionIDsByRawSuffix(ctx, in.ID, 5)
-	if resolveErr != nil {
+	if resolveErr != nil && !errors.Is(resolveErr, db.ErrSessionTrashed) {
 		return nil, sessionUsageQueryError(resolveErr)
 	}
 	switch len(candidates) {

@@ -46,3 +46,20 @@ func TestResolveSessionIDsEndpointRawSuffix(t *testing.T) {
 	assert.False(t, partial.RawSuffix)
 	t.Logf("head: raw_response=%+v partial_response=%+v", raw, partial)
 }
+
+func TestResolveSessionIDsEndpointTrashedExact(t *testing.T) {
+	te := setup(t)
+	te.seedSession(t, "abc", "project", 1)
+	te.seedSession(t, "codex:abc", "project", 1)
+	require.NoError(t, te.db.SoftDeleteSession(t.Context(), "abc"))
+	w := te.get(t, "/api/v1/session-ids/resolve?partial=abc&raw_suffix=true")
+	assertStatus(t, w, http.StatusOK)
+	assert.JSONEq(t, `{"ids":[],"raw_suffix":false}`, w.Body.String())
+	resp := decode[struct {
+		IDs       []string `json:"ids"`
+		RawSuffix *bool    `json:"raw_suffix"`
+	}](t, w)
+	assert.Empty(t, resp.IDs)
+	require.NotNil(t, resp.RawSuffix)
+	assert.False(t, *resp.RawSuffix)
+}

@@ -303,6 +303,30 @@ func TestFindSessionIDsByRawSuffixProbeFailure(t *testing.T) {
 	assert.NotErrorIs(t, err, service.ErrRawLookupUnsupported)
 }
 
+func TestFindSessionIDsByRawSuffixAcknowledgment(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		wantErr    error
+		wantIDs    []string
+	}{
+		{name: "absent", body: `{"ids":[]}`, wantErr: service.ErrRawLookupUnsupported},
+		{name: "false", body: `{"ids":[],"raw_suffix":false}`, wantErr: db.ErrSessionTrashed},
+		{name: "true", body: `{"ids":["codex:abc"],"raw_suffix":true}`, wantIDs: []string{"codex:abc"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := fixedServer(t, http.StatusOK, tc.body)
+			svc := NewHTTPBackendForServer(srv.URL, "", HTTPServerCapabilities{APIVersion: 29})
+			ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), "abc", 5)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.wantIDs, ids)
+		})
+	}
+}
+
 func TestFindSessionIDsByRawSuffixMissingRoutes(t *testing.T) {
 	for _, missing := range []string{"/api/v1/version", "/api/v1/session-ids/resolve"} {
 		t.Run(missing, func(t *testing.T) {
@@ -322,12 +346,6 @@ func TestFindSessionIDsByRawSuffixMissingRoutes(t *testing.T) {
 }
 
 func TestFindSessionIDsByRawSuffixVersionGate(t *testing.T) {
-	t.Run("unacknowledged response", func(t *testing.T) {
-		srv, _ := fixedServer(t, http.StatusOK, `{"ids":["claude:xabc"]}`)
-		ids, err := NewHTTPBackendForServer(srv.URL, "", HTTPServerCapabilities{APIVersion: 29}).FindSessionIDsByRawSuffix(t.Context(), "abc", 5)
-		require.ErrorIs(t, err, service.ErrRawLookupUnsupported)
-		assert.Nil(t, ids)
-	})
 	for _, tt := range []struct {
 		name      string
 		version   int

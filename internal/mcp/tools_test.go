@@ -2755,6 +2755,24 @@ func TestSessionResolutionTrashedExactID(t *testing.T) {
 	}
 }
 
+func TestSessionResolutionTrashedExactIDOverHTTP(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/session-ids/resolve" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ids":[],"raw_suffix":false}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	ts := &toolset{svc: servicehttp.NewHTTPBackendForServer(srv.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: 29})}
+	_, err := ts.resolveSession(t.Context(), "abc")
+	require.ErrorIs(t, err, service.ErrSessionNotFound)
+	optional, err := ts.resolveOptionalSessionID(t.Context(), "abc")
+	require.NoError(t, err)
+	assert.Equal(t, "abc", optional)
+}
+
 type deadlineContentService struct {
 	service.SessionService
 	deadlines []time.Time

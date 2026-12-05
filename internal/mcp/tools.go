@@ -97,6 +97,9 @@ func (t *toolset) resolveSession(
 		return detail, err
 	}
 	ids, err := t.svc.FindSessionIDsByRawSuffix(ctx, id, 5)
+	if errors.Is(err, db.ErrSessionTrashed) {
+		return nil, fmt.Errorf("%w: %s", service.ErrSessionNotFound, id)
+	}
 	if err != nil {
 		return nil, err
 	}

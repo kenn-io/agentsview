@@ -30,9 +30,8 @@ var ErrInvalidCursor = errors.New("invalid cursor")
 // skip any follow-up writes (messages, tool_calls) for this session.
 var ErrSessionExcluded = errors.New("session excluded")
 
-// ErrSessionTrashed is returned by UpsertSession when the
-// session currently exists in the trash. Upload/import callers
-// should surface a conflict instead of silently overwriting it.
+// ErrSessionTrashed reports an exact session ID currently in the trash.
+// Upload/import callers should surface a conflict instead of overwriting it.
 var ErrSessionTrashed = errors.New("session trashed")
 
 // legacyDeletionCauseSourceMissing identifies rows written before source
