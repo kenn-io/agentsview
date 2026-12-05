@@ -4542,12 +4542,25 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 	var err error
 	// A handoff invalidates deletion proof. Retry once, preserving changes and
 	// epilogue work from both passes; a later reconcile can settle deletions.
-	for range 2 {
+	for attempt := range 2 {
 		passCtx := withHandoffPass(ctx)
 		passStats, passMetrics, passTombstoned, passEligibility, passWakePaths, passErr := e.reconcileWatchRootsStreamedLocked(
 			passCtx, plans, fullCoverage, force, onProgress,
 		)
-		mergeReconciliationSyncStats(&stats, passStats)
+		if attempt == 0 {
+			stats = passStats
+		} else {
+			var merged SyncStats
+			mergeReconciliationSyncStats(&merged, stats)
+			mergeReconciliationSyncStats(&merged, passStats)
+			merged.providerFailures = stats.providerFailures + passStats.providerFailures
+			merged.providerProcessingFailures = stats.providerProcessingFailures + passStats.providerProcessingFailures
+			merged.Warnings = append(merged.Warnings, stats.Warnings...)
+			merged.Warnings = append(merged.Warnings, passStats.Warnings...)
+			merged.Anomalies.merge(stats.Anomalies)
+			merged.Anomalies.merge(passStats.Anomalies)
+			stats = merged
+		}
 		metrics = passMetrics
 		tombstoned += passTombstoned
 		eligibility.repair = eligibility.repair || passEligibility.repair
