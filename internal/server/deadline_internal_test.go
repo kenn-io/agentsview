@@ -1,6 +1,7 @@
 package server
 
 import (
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -23,6 +24,15 @@ func TestHandlers_Internal_DeadlineExceeded(t *testing.T) {
 		StartedAt: &started,
 	}
 	require.NoError(t, s.db.UpsertSession(t.Context(), sess))
+	// Keep the scoped-upgrade marker set while requests arrive with an expired
+	// context. Freshness checks must preserve the timeout response without
+	// entering the SQLite read path.
+	require.NoError(t, s.db.(*db.DB).Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(),
+			"INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 207)",
+		)
+		return err
+	}))
 
 	tests := []struct {
 		name        string
