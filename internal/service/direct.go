@@ -1081,7 +1081,8 @@ func (b *directBackend) UsageSummary(
 	if req.GroupModels {
 		summary.ModelAliases = b.modelGroups.Aliases()
 	}
-	if parser.AgentFilterLacksPerMessageTokenData(f.Agent) &&
+	if !result.CatchingUp &&
+		parser.AgentFilterLacksPerMessageTokenData(f.Agent) &&
 		db.NoTokenData(result.Totals) {
 		matchingSessions, err := b.db.GetUsageMatchingSessionCount(ctx, f)
 		if err != nil {

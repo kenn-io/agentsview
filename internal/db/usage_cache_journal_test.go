@@ -751,7 +751,7 @@ func TestUsageJournaledForeignInstall(t *testing.T) {
 			} else {
 				_, err = database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET project='moved' WHERE id='session'`)
 				require.NoError(t, err)
-				require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Ordinal: 0, Role: "assistant", Model: "journal-model", Timestamp: "2026-08-10T23:30:00Z", TokenUsage: []byte(`{"input_tokens":900}`)}}))
+				require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", replacementUsageMessages900Tokens()))
 				snapshot, err := database.captureUsageQuery(t.Context(), filter, usageQueryKindToken)
 				require.NoError(t, err)
 				fills, err := cache.fill.Ensure(t.Context(), snapshot.Versions, 0)

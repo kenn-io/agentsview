@@ -406,6 +406,54 @@ func (s *pairwiseCountingStore) GetDailyUsage(ctx context.Context, f db.UsageFil
 	return s.Store.GetDailyUsage(ctx, f)
 }
 
+type unsupportedUsageCountStore struct {
+	db.Store
+	matchingSessionCounts atomic.Int32
+}
+
+func (s *unsupportedUsageCountStore) GetDailyUsage(
+	ctx context.Context, f db.UsageFilter,
+) (db.DailyUsageResult, error) {
+	result, err := s.Store.GetDailyUsage(ctx, f)
+	if err == nil {
+		result.CatchingUp = f.Partial
+	}
+	return result, err
+}
+
+func (s *unsupportedUsageCountStore) GetUsageMatchingSessionCount(
+	ctx context.Context, f db.UsageFilter,
+) (int, error) {
+	s.matchingSessionCounts.Add(1)
+	return 1, nil
+}
+
+func TestDirectBackend_UsageSummaryDefersUnsupportedCountUntilExact(t *testing.T) {
+	t.Parallel()
+
+	d := dbtest.OpenTestDB(t)
+	store := &unsupportedUsageCountStore{Store: d}
+	backend := service.NewReadOnlyBackend(store)
+	req := service.UsageRequest{
+		Partial: true, From: "2024-06-01", To: "2024-06-01", Timezone: "UTC",
+		Agent: "copilot,vscode-copilot", IncludeOneShot: true,
+	}
+
+	partial, err := backend.UsageSummary(t.Context(), req)
+	require.NoError(t, err)
+	require.True(t, partial.CatchingUp)
+	assert.Nil(t, partial.UnsupportedUsage)
+	assert.Zero(t, store.matchingSessionCounts.Load())
+
+	req.Partial = false
+	exact, err := backend.UsageSummary(t.Context(), req)
+	require.NoError(t, err)
+	assert.False(t, exact.CatchingUp)
+	assert.EqualValues(t, 1, store.matchingSessionCounts.Load())
+	require.NotNil(t, exact.UnsupportedUsage)
+	assert.Equal(t, service.UnsupportedUsageKindCopilotNoTokenData, exact.UnsupportedUsage.Kind)
+}
+
 func TestDirectBackend_UsagePairwiseComparison_UsesRankingSides(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
 	seedPairwiseUsageFixture(t, d)
