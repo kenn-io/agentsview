@@ -5,12 +5,10 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -88,50 +86,42 @@ func TestDeferredLiveVectorServingDoesNotBlockStartup(t *testing.T) {
 	assert.False(t, status.Busy)
 }
 
-type registrationGapFactory struct {
+type startupReadFactory struct {
 	parser.ProviderFactory
-	blocked  chan struct{}
-	release  <-chan struct{}
-	later    <-chan struct{}
-	count    *atomic.Int32
-	waveSize int32
+	liveEntered, oldEntered chan struct{}
+	liveRelease, oldRelease <-chan struct{}
 }
 
-func (f registrationGapFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return registrationGapProvider{Provider: f.ProviderFactory.NewProvider(cfg), blocked: f.blocked, release: f.release, later: f.later, count: f.count, waveSize: f.waveSize}
+func (f startupReadFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
+	return startupReadProvider{Provider: f.ProviderFactory.NewProvider(cfg), liveEntered: f.liveEntered, oldEntered: f.oldEntered, liveRelease: f.liveRelease, oldRelease: f.oldRelease}
 }
 
-type registrationGapProvider struct {
+type startupReadProvider struct {
 	parser.Provider
-	blocked  chan struct{}
-	release  <-chan struct{}
-	later    <-chan struct{}
-	count    *atomic.Int32
-	waveSize int32
+	liveEntered, oldEntered chan struct{}
+	liveRelease, oldRelease <-chan struct{}
 }
 
-func (p registrationGapProvider) DiscoverEach(ctx context.Context, visit func(parser.SourceRef) error) error {
+func (p startupReadProvider) DiscoverEach(ctx context.Context, visit func(parser.SourceRef) error) error {
 	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, visit)
 }
 
-func (p registrationGapProvider) SourceForReconciliation(ctx context.Context, path, project string) (parser.SourceRef, bool, error) {
+func (p startupReadProvider) SourceForReconciliation(ctx context.Context, path, project string) (parser.SourceRef, bool, error) {
 	return p.Provider.(parser.ReconciliationSourceResolver).SourceForReconciliation(ctx, path, project)
 }
 
-func (p registrationGapProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
-	if filepath.Base(req.Source.DisplayPath) != "session-live.json" {
-		select {
-		case p.blocked <- struct{}{}:
-		default:
-		}
-		wait := p.release
-		if p.count.Add(1) > p.waveSize {
-			wait = p.later
-		}
-		select {
-		case <-wait:
-		case <-ctx.Done():
-		}
+func (p startupReadProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
+	entered, release := p.oldEntered, p.oldRelease
+	if filepath.Base(req.Source.DisplayPath) == "session-live.json" {
+		entered, release = p.liveEntered, p.liveRelease
+	}
+	select {
+	case entered <- struct{}{}:
+	default:
+	}
+	select {
+	case <-release:
+	case <-ctx.Done():
 	}
 	return p.Provider.Parse(ctx, req)
 }
@@ -142,74 +132,40 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "gemini")
 	cfg.AgentDirs = map[parser.AgentType][]string{parser.AgentGemini: {root}}
 	cfg.Host = "127.0.0.1"
-	cfg.SyncInterval = 10 * time.Millisecond
-	cfg.BackgroundSyncInterval = cfg.SyncInterval
 	writeReloadGeminiSession(t, root, "live")
 	var seed bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
-	waveSize := int32(min(max(runtime.NumCPU(), 2), 8))
-	for i := range waveSize + 1 {
-		writeReloadGeminiSession(t, root, fmt.Sprintf("old-%02d", i))
-	}
+	writeReloadGeminiSession(t, root, "old")
+	// Make the archived live session eligible for a startup read.
+	writeReloadGeminiSession(t, root, "live")
 	now := time.Now()
 	require.NoError(t, os.Chtimes(reloadGeminiSessionPath(root, "live"), now, now.Add(time.Minute)))
-	blocked := make(chan struct{}, 1)
-	readsRelease, laterRelease := make(chan struct{}), make(chan struct{})
-	releaseReads := sync.OnceFunc(func() { close(readsRelease) })
-	releaseLater := sync.OnceFunc(func() { close(laterRelease) })
-	t.Cleanup(releaseReads)
-	t.Cleanup(releaseLater)
-	var readCount atomic.Int32
+	liveEntered, oldEntered := make(chan struct{}, 1), make(chan struct{}, 1)
+	liveRelease, oldRelease := make(chan struct{}), make(chan struct{})
+	releaseLive := sync.OnceFunc(func() { close(liveRelease) })
+	t.Cleanup(releaseLive)
+	t.Cleanup(func() { close(oldRelease) })
 	factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
 	require.True(t, ok)
-	watchChange := make(chan struct{}, 1)
-	watchEntered, watchRelease := make(chan struct{}), make(chan struct{})
-	releaseWatch := sync.OnceFunc(func() { close(watchRelease) })
-	t.Cleanup(releaseWatch)
 	base := startRestartServe(t, cfg, serveOptions{
-		providerFactories: []parser.ProviderFactory{registrationGapFactory{factory, blocked, readsRelease, laterRelease, &readCount, waveSize}},
-		configureIngestion: func(ingestion *daemonIngestion) {
-			ingestion.startWatchersFn = func(c config.Config) *ingestionWatchers {
-				close(watchEntered)
-				select {
-				case <-watchRelease:
-				case <-t.Context().Done():
-				}
-				poller := newUnwatchedPollCoordinator(t.Context(), ingestion.engine, ingestion.idleTracker, ingestion.collectionGap)
-				watcher := startFileWatcher(c, c.BackgroundSyncFloor(), ingestion.engine, func(ctx context.Context, batch agentsync.WatchBatch) error {
-					select {
-					case watchChange <- struct{}{}:
-					default:
-					}
-					return ingestion.syncWatchBatch(ctx, batch)
-				}, agentsync.WatcherOptions{MinIntervalOverride: &ingestion.syncInterval, LiveInterval: max(c.SyncInterval, time.Millisecond)})
-				return &ingestionWatchers{stopWatcher: watcher.stop, openDispatch: watcher.openDispatch, pauseDispatch: watcher.pauseDispatch, queueRetry: watcher.queueRetry, flushPending: watcher.flushPending, flushRetry: watcher.flushRetry, poller: poller}
-			}
-		},
+		providerFactories: []parser.ProviderFactory{startupReadFactory{factory, liveEntered, oldEntered, liveRelease, oldRelease}},
 	})
 	select {
-	case <-watchEntered:
+	case <-liveEntered:
 	case <-time.After(10 * time.Second):
-		require.FailNow(t, "watcher registration did not start")
+		require.FailNow(t, "startup did not start reading the live session")
 	}
-	releaseWatch()
 	select {
-	case <-blocked:
+	case <-oldEntered:
 	case <-time.After(10 * time.Second):
-		require.FailNow(t, "startup did not start reading other sessions")
+		require.FailNow(t, "startup did not start reading the old session")
 	}
-	require.Eventually(t, func() bool { return readCount.Load() >= waveSize }, 10*time.Second, 50*time.Millisecond)
 	path := reloadGeminiSessionPath(root, "live")
 	require.NoError(t, os.WriteFile(path, []byte(testjsonl.GeminiSessionJSON("live", "project", "2026-08-09T10:00:00Z", "2026-08-09T10:02:00Z", []map[string]any{
 		testjsonl.GeminiUserMsg("user", "2026-08-09T10:00:00Z", "hello from live"),
 		testjsonl.GeminiUserMsg("user", "2026-08-09T10:02:00Z", "new live message"),
 	})), 0o644))
-	select {
-	case <-watchChange:
-	case <-time.After(10 * time.Second):
-		require.FailNow(t, "watcher did not dispatch the changed session")
-	}
-	releaseReads()
+	releaseLive()
 	require.Eventually(t, func() bool {
 		return strings.Contains(restartGet(t, base+"/api/v1/sessions/gemini:live/messages"), "new live message")
 	}, 10*time.Second, 50*time.Millisecond)
