@@ -106,9 +106,6 @@ func resolveServiceSessionID(
 			return match != id && !strings.HasSuffix(match, ":"+id) && !strings.HasSuffix(match, "~"+id)
 		}) {
 			for _, candidate := range candidates {
-				if slices.Contains(ids, candidate) {
-					return candidate, nil
-				}
 				if slices.ContainsFunc(ids, func(match string) bool { return strings.HasSuffix(match, "~"+candidate) }) {
 					detail, err := svc.Get(ctx, candidate)
 					if err != nil {
@@ -117,6 +114,8 @@ func resolveServiceSessionID(
 					if detail != nil {
 						return candidate, nil
 					}
+				} else if slices.Contains(ids, candidate) {
+					return candidate, nil
 				}
 			}
 			return "", fmt.Errorf("%w: %s", errSessionNotFound, id)
