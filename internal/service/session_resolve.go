@@ -8,6 +8,9 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 )
 
+// CandidateOrderAPIVersion is the first API that resolves candidates in order.
+const CandidateOrderAPIVersion = 46
+
 // ResolveLegacySessionID selects the first existing ID from the given candidates.
 func ResolveLegacySessionID(ctx context.Context, store db.Store, sessions SessionService, ids []string) (string, error) {
 	// Exact filtering keeps host copies from crowding out candidates. Hosted

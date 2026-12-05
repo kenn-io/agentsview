@@ -3,6 +3,7 @@ package servicehttp
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -40,6 +41,7 @@ func TestResolveLegacySessionID(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			backend := NewHTTPBackend(server.URL, "", false, "").(*httpBackend)
+			backend.apiVersion = 46
 			id, err := backend.ResolveLegacySessionID(t.Context(), "abc")
 			if tc.wantID != "" {
 				require.NoError(t, err)
@@ -66,6 +68,7 @@ func TestResolveLegacySessionID(t *testing.T) {
 		t.Setenv("AGENTSVIEW_SIGNING_KEY_FILE", keyFile)
 
 		backend := NewHTTPBackend(server.URL, "test", false, "").(*httpBackend)
+		backend.apiVersion = 46
 		backend.client = server.Client()
 		require.True(t, backend.signed)
 		candidateCount := len(parser.SessionIDCandidates("a"))
@@ -95,4 +98,40 @@ func TestResolveLegacySessionID(t *testing.T) {
 		require.ErrorIs(t, err, service.ErrRawLookupUnsupported)
 		assert.Zero(t, requests.Load())
 	})
+}
+
+func TestResolveLegacySessionIDVersionGate(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		known, reported int
+		wantPaths       []string
+		unsupported     bool
+	}{
+		{name: "known old", known: 45, wantPaths: []string{}, unsupported: true},
+		{name: "unknown old", reported: 29, wantPaths: []string{"/api/v1/version"}, unsupported: true},
+		{name: "unknown current", reported: 46, wantPaths: []string{"/api/v1/version", "/api/v1/session-ids/resolve"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var paths []string
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.URL.Path)
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/api/v1/version" {
+					_, _ = fmt.Fprintf(w, `{"api_version":%d}`, tc.reported)
+					return
+				}
+				_, _ = w.Write([]byte(`{"ids":["codex:abc"],"candidate_order":true}`))
+			}))
+			t.Cleanup(ts.Close)
+			backend := NewHTTPBackendForServer(ts.URL, "", HTTPServerCapabilities{APIVersion: tc.known}).(*httpBackend)
+			id, err := backend.ResolveLegacySessionID(t.Context(), "abc")
+			if tc.unsupported {
+				require.ErrorIs(t, err, service.ErrRawLookupUnsupported)
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, "codex:abc", id)
+			}
+			assert.Equal(t, tc.wantPaths, append([]string{}, paths...))
+		})
+	}
 }

@@ -227,7 +227,7 @@ func newRemoteUsageHandler(t *testing.T, spec remoteUsageSpec) (http.Handler, *r
 				`{"api_version":%d}`, spec.apiVersion))
 		case "/api/v1/session-ids/resolve":
 			ids := []string{}
-			if spec.apiVersion >= server.APIVersion {
+			if spec.apiVersion >= service.CandidateOrderAPIVersion {
 				if !assert.NoError(t, json.Unmarshal([]byte(r.URL.Query().Get("candidates")), &reqs.CandidateIDs)) {
 					return
 				}
@@ -235,7 +235,7 @@ func newRemoteUsageHandler(t *testing.T, spec remoteUsageSpec) (http.Handler, *r
 					ids = append(ids, spec.canonicalID)
 				}
 			}
-			data, err := json.Marshal(map[string]any{"ids": ids, "candidate_order": spec.apiVersion >= server.APIVersion})
+			data, err := json.Marshal(map[string]any{"ids": ids, "candidate_order": spec.apiVersion >= service.CandidateOrderAPIVersion})
 			if !assert.NoError(t, err) {
 				return
 			}
@@ -3181,6 +3181,40 @@ func TestSessionUsageWaitRemoteCapability(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, out)
 			assert.Equal(t, 42, out.TotalOutputTokens)
+		})
+	}
+}
+
+func TestSessionUsageWaitResolverVersion(t *testing.T) {
+	for _, version := range []int{45, 46} {
+		t.Run(strconv.Itoa(version), func(t *testing.T) {
+			newAgentDataDir(t)
+			ts, requests := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "codex:abc", apiVersion: version})
+			original := ts.Config.Handler
+			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/sync/status" {
+					writeJSONResponse(w, `{}`)
+					return
+				}
+				original.ServeHTTP(w, r)
+			})
+			cmd := sessionUsageCommand(t, "session", "usage", "abc", "--server", ts.URL, "--wait", "--no-sync")
+			out, _, err := sessionUsageDataForCommand(cmd, "abc")
+			require.NoError(t, err)
+			require.NotNil(t, out)
+			assert.Equal(t, "codex:abc", out.SessionID)
+			versionRequests := 0
+			for _, path := range requests.RequestPath {
+				if path == "/api/v1/version" {
+					versionRequests++
+				}
+			}
+			assert.Equal(t, 1, versionRequests)
+			if version == 45 {
+				assert.NotContains(t, requests.RequestPath, "/api/v1/session-ids/resolve")
+			} else {
+				assert.Contains(t, requests.RequestPath, "/api/v1/session-ids/resolve")
+			}
 		})
 	}
 }
