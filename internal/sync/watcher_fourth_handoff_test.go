@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -55,7 +56,10 @@ func TestWatcherFourthChangeCutsInAtCap(t *testing.T) {
 	engine.workerCountOverride = 2
 	t.Cleanup(engine.Close)
 	backend := newFakeWatchBackend()
+	var active atomic.Int32
 	w, err := newLiveWatcherWithBackend(20*time.Millisecond, 0, func(ctx context.Context, batch WatchBatch) error {
+		active.Add(1)
+		defer active.Add(-1)
 		_, err := engine.SyncWatchBatchThenRun(ctx, batch, nil, nil)
 		return err
 	}, backend, 64, 1<<16)
@@ -93,4 +97,5 @@ func TestWatcherFourthChangeCutsInAtCap(t *testing.T) {
 		return err == nil && session != nil
 	}, 3*time.Second, 5*time.Millisecond, "fourth change stayed unsaved while unrelated reads started")
 	releases["later"]()
+	require.Eventually(t, func() bool { return active.Load() == 0 }, 10*time.Second, time.Millisecond)
 }
