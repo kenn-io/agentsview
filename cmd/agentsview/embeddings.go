@@ -1484,7 +1484,7 @@ func setupEmbeddingsBuild(ctx context.Context, out io.Writer, in *bufio.Scanner,
 
 func printSetupProvider(out io.Writer, action string, setup *vector.SetupStatus, model string) {
 	if setup.Server != "" {
-		fmt.Fprintf(out, "%s uses %s.\n", action, setup.Server)
+		fmt.Fprintf(out, "%s uses the shared server at %s.\n", action, setup.Server)
 		return
 	}
 	provider := strings.Replace(setup.Provider, "ollama", "Ollama", 1)
