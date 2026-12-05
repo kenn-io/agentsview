@@ -65,14 +65,16 @@ describe("EmptyArchivePanel", () => {
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
     expect(document.body.textContent).toContain("Bring in your AI conversations");
-    expect(document.body.textContent).toContain("Claude Code and Codex sessions appear automatically");
+    const autoSessions = "Claude Code and Codex sessions appear automatically";
+    expect(document.body.textContent).toContain(autoSessions);
     for (const [label, provider] of [
       ["Import ChatGPT export", "chatgpt"],
       ["Import Claude.ai export", "claude-ai"],
       ["Sync from browser", null],
     ] as const) {
       ui.importOpen = false;
-      const button = [...document.querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
+      const buttons = [...document.querySelectorAll("button")];
+      const button = buttons.find((item) => item.textContent?.trim() === label);
       expect(button).toBeDefined();
       button!.click();
       await tick();
