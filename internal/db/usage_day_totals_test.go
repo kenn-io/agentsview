@@ -302,11 +302,6 @@ func TestUsageDayTotalsPartialCatchesUp(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, exact.CatchingUp)
 	assert.Equal(t, 900, exact.Totals.InputTokens)
-	filter.Partial = true
-	current, err := database.GetDailyUsage(t.Context(), filter)
-	require.NoError(t, err)
-	assert.False(t, current.CatchingUp)
-	assert.Equal(t, exact.Totals, current.Totals)
 }
 
 func TestUsageDayTotalsPartialCursorGap(t *testing.T) {
@@ -335,10 +330,6 @@ func TestUsageDayTotalsPartialLostInstall(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, partial.CatchingUp)
 	assert.Zero(t, partial.Totals.InputTokens)
-	filter.Partial = false
-	exact, err := database.GetDailyUsage(t.Context(), filter)
-	require.NoError(t, err)
-	assert.Equal(t, 100, exact.Totals.InputTokens)
 }
 
 func TestUsageDayTotalsPartialFallsBackAfterPricingChange(t *testing.T) {

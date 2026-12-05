@@ -825,7 +825,6 @@ describe("AttributionPanel job groups", () => {
     } finally {
       usage.errors.zoom = null;
     }
-
   });
 
   it("defers empty conclusions while totals catch up", async () => {

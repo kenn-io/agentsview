@@ -143,8 +143,9 @@ describe("UsageSummaryCards", () => {
     const { UsageService } = await import("../../api/generated/index.js");
     vi.mocked(reportErrorShown).mockClear();
     usage.summary = null;
-    const summaryRequest = vi.spyOn(UsageService, "getApiV1UsageSummary");
-    summaryRequest.mockRejectedValueOnce(new Error("Summary failed"));
+    vi.spyOn(UsageService, "getApiV1UsageSummary").mockRejectedValueOnce(
+      new Error("Summary failed"),
+    );
     component = mount(UsageSummaryCards, { target: document.body });
     await usage.fetchSummary({ loadComparison: false });
     await tick();
@@ -167,7 +168,6 @@ describe("UsageSummaryCards", () => {
     expect(cardValue("Uncached Input")).toBe("150");
     expect(document.body.textContent).toContain("Couldn't refresh totals");
     expect(document.body.textContent).toContain("Retry");
-
   });
 
   it("uses the selected token types for aggregate token cards", async () => {

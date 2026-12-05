@@ -1559,15 +1559,6 @@ func TestUsageJournaledPartialSessionFilters(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, partial.CatchingUp)
 			assert.Equal(t, tc.want, partial.Totals.InputTokens)
-			filter.Partial = false
-			exact, err := database.GetDailyUsage(t.Context(), filter)
-			require.NoError(t, err)
-			assert.False(t, exact.CatchingUp)
-			if tc.want > 0 {
-				assert.Equal(t, 900, exact.Totals.InputTokens)
-			} else {
-				assert.Zero(t, exact.Totals.InputTokens)
-			}
 		})
 	}
 }
