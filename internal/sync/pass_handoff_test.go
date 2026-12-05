@@ -121,6 +121,35 @@ func TestHandoffRefreshesPassCaches(t *testing.T) {
 	}
 }
 
+func TestHandoffPreservesPassAnomalies(t *testing.T) {
+	var engine Engine
+	engine.syncMu.Lock()
+	engine.anomalies.recordMalformedLines("claude", "outer", 2)
+	engine.anomalies.recordUnsupportedSourceLayout("claude", "outer")
+	liveStats := make(chan SyncStats, 1)
+	go func() {
+		engine.syncMu.LockLive()
+		defer engine.syncMu.Unlock()
+		engine.anomalies.reset()
+		engine.anomalies.recordMalformedLines("codex", "inner", 3)
+		var stats SyncStats
+		engine.anomalies.applyTo(&stats)
+		liveStats <- stats
+	}()
+	require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
+	require.True(t, engine.handoffLive(t.Context()))
+	engine.syncMu.Unlock()
+	inner := requireReceiveWithin(t, liveStats, 10*time.Second)
+	assert.Equal(t, 3, inner.Anomalies.MalformedLinesTotal)
+	assert.Zero(t, inner.Anomalies.UnsupportedSourceLayoutsTotal)
+	engine.anomalies.recordMalformedLines("claude", "outer", 2)
+	engine.anomalies.recordUnsupportedSourceLayout("claude", "outer")
+	var outer SyncStats
+	engine.anomalies.applyTo(&outer)
+	assert.Equal(t, 2, outer.Anomalies.MalformedLinesTotal)
+	assert.Equal(t, 1, outer.Anomalies.UnsupportedSourceLayoutsTotal)
+}
+
 func handoffSyncPaths(t *testing.T, engine *Engine, ctx context.Context, path string) {
 	t.Helper()
 	done := make(chan error, 1)
