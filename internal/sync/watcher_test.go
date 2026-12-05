@@ -2856,18 +2856,10 @@ func TestWatcherLiveRetryWaitsBehindPrimary(t *testing.T) {
 		assert.Equal(t, []string{"/new"}, receiveWatchBatch(t, calls).Paths)
 		time.Sleep(watcherRetryDelay(0, 1))
 		backend.sendEvent(t, "/coalesced")
-		synctest.Wait()
-		time.Sleep(2 * time.Millisecond)
-		synctest.Wait()
-		select {
-		case retry := <-calls:
-			require.FailNow(t, "retry ran while the primary callback was blocked", retry)
-		default:
-		}
+		assert.Equal(t, []string{"/coalesced"}, receiveWatchBatch(t, calls).Paths)
 		releaseOnce()
 		retry := receiveWatchBatch(t, calls)
 		assert.Equal(t, []string{"/failed-root"}, retry.ReconcileRoots)
-		assert.Equal(t, []string{"/coalesced"}, retry.Paths)
 	})
 }
 
@@ -2963,4 +2955,117 @@ func TestWatchPathIndexMatchesContainment(t *testing.T) {
 			assert.Equal(t, want, index.overlaps(path), "path %q and scope %q", path, scope)
 		}
 	}
+}
+
+func TestReviewWatcherChangeDuringPass(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		backend := newFakeWatchBackend()
+		started := make(chan WatchBatch, 4)
+		release := make(chan struct{})
+		releaseOnce := sync.OnceFunc(func() { close(release) })
+		var calls atomic.Int32
+		w, err := newLiveWatcherWithBackend(500*time.Millisecond, 10*time.Minute, func(_ context.Context, batch WatchBatch) error {
+			started <- batch
+			if calls.Add(1) == 1 {
+				<-release
+			}
+			return nil
+		}, backend, 32, 4096)
+		require.NoError(t, err)
+		w.Start()
+		t.Cleanup(func() { releaseOnce(); w.Stop() })
+		backend.sendEvent(t, "/sessions/old-a.jsonl")
+		backend.sendEvent(t, "/sessions/old-b.jsonl")
+		backend.sendEvent(t, "/sessions/old-c.jsonl")
+		<-started
+		backend.sendEvent(t, "/sessions/live.jsonl")
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		select {
+		case batch := <-started:
+			require.Equal(t, []string{"/sessions/live.jsonl"}, batch.Paths)
+		default:
+			t.Error("live change did not start after 2s; 10-minute dispatch floor still holds it behind the pass")
+		}
+	})
+}
+
+func TestReviewOverdueRetryBlocksIndependentLiveChange(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		backend := newFakeWatchBackend()
+		started := make(chan WatchBatch, 4)
+		release := make(chan struct{})
+		releaseOnce := sync.OnceFunc(func() { close(release) })
+		var calls atomic.Int32
+		w, err := newLiveWatcherWithBackend(time.Second, 0, func(_ context.Context, batch WatchBatch) error {
+			started <- batch
+			switch calls.Add(1) {
+			case 1:
+				return &watchBatchApplyError{cause: errors.New("transient"), retry: WatchBatch{Paths: []string{"/retry/a"}}}
+			case 2:
+				<-release
+			}
+			return nil
+		}, backend, 32, 4096)
+		require.NoError(t, err)
+		w.liveInterval = 10 * time.Second
+		w.Start()
+		t.Cleanup(func() { releaseOnce(); w.Stop() })
+		backend.sendEvent(t, "/retry/a")
+		<-started
+		synctest.Wait()
+		backend.sendEvent(t, "/long/b")
+		<-started
+		time.Sleep(11 * time.Second)
+		backend.sendEvent(t, "/fresh/c")
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		select {
+		case batch := <-started:
+			require.Equal(t, []string{"/fresh/c"}, batch.Paths)
+		default:
+			t.Error("unrelated fresh path remains pending behind long pass when retry becomes due")
+		}
+	})
+}
+
+func TestWatcherLiveHandoffsStopAfterPrimary(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		backend := newFakeWatchBackend()
+		calls := make(chan WatchBatch, 8)
+		primary, live := make(chan struct{}), make(chan struct{})
+		releasePrimary := sync.OnceFunc(func() { close(primary) })
+		releaseLive := sync.OnceFunc(func() { close(live) })
+		w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+			calls <- batch
+			if slices.Contains(batch.Paths, "/primary") {
+				<-primary
+			}
+			if slices.Contains(batch.Paths, "/live") {
+				<-live
+			}
+			return nil
+		}, backend, 32, 4096)
+		require.NoError(t, err)
+		w.Start()
+		t.Cleanup(func() { releasePrimary(); releaseLive(); w.Stop() })
+		backend.sendEvent(t, "/primary")
+		receiveWatchBatch(t, calls)
+		backend.sendEvent(t, "/live")
+		receiveWatchBatch(t, calls)
+		releasePrimary()
+		synctest.Wait()
+		backend.sendBackendEvent(t, backendEvent{Path: "/ordered", Op: backendOpRename})
+		backend.sendEvent(t, "/fresh")
+		synctest.Wait()
+		select {
+		case batch := <-calls:
+			t.Errorf("callback started before live work drained: %+v", batch)
+		default:
+		}
+		releaseLive()
+		batch := receiveWatchBatch(t, calls)
+		assert.Equal(t, []string{"/fresh"}, batch.Paths)
+		assert.Equal(t, []WatchRename{{Path: "/ordered"}}, batch.Renames)
+	})
 }

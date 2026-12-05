@@ -585,10 +585,6 @@ type Engine struct {
 	digestVerifiedAt        map[string]time.Time
 	containerPass           *sqliteContainerPass
 
-	// handoffActive is set while a pass has yielded syncMu to live work.
-	handoffActive  bool
-	handoffSources map[reconciliationSourceScope]struct{}
-
 	// storageTrustMu guards the per-session freshness gate for
 	// OpenCode-family file-backed storage sessions (see
 	// opencode_storage_gate.go). trustedStorageSessions maps a session
@@ -8895,7 +8891,6 @@ func (e *Engine) collectAndBatchWithOptions(
 			drainResults(results, total-i-1)
 			goto flush
 		}
-		e.noteHandoffSource(r.agent, r.path)
 
 		scannedSinceFlush++
 		if options.observeResult != nil {
@@ -10242,7 +10237,7 @@ func (e *Engine) claudeSubagentMetaTitleChanged(
 		currentDigest = parser.ClaudeSubagentMetaStatHash(ctx, path)
 	}
 	if currentDigest != 0 && lookupMetaPath != "" {
-		storedDigest, hasStored := sourceFreshnessSnapshotFor(ctx, lookupMetaPath).StatHash(
+		storedDigest, hasStored := sourceFreshnessSnapshotFor(ctx).StatHash(
 			string(parser.AgentClaude), lookupMetaPath,
 		)
 		var hashErr error
@@ -10624,7 +10619,7 @@ func (e *Engine) providerFreshDigestSourceCurrentInDB(ctx context.Context,
 	agent parser.AgentType, lookupPath string,
 ) bool {
 	rowFound := false
-	snap := sourceFreshnessSnapshotFor(ctx, lookupPath)
+	snap := sourceFreshnessSnapshotFor(ctx)
 	for _, owned := range parser.ProviderStoredAgents(agent) {
 		project, dataVersion, active, ok := snap.State(string(owned), lookupPath)
 		if !ok {
@@ -10710,7 +10705,7 @@ func (e *Engine) providerSourceFreshBeforeFingerprint(
 		if preParseStatHash.digest == 0 {
 			return 0, false
 		}
-		stored, hasStored := sourceFreshnessSnapshotFor(ctx, lookupPath).StatHash(string(file.Agent), lookupPath)
+		stored, hasStored := sourceFreshnessSnapshotFor(ctx).StatHash(string(file.Agent), lookupPath)
 		var hashErr error
 		if !hasStored {
 			stored, hasStored, hashErr = e.db.GetProviderStatHash(ctx, file.Agent, lookupPath)
@@ -14047,7 +14042,6 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 	// routes to the provider facade.
 
 	agent := def.Type
-	e.noteHandoffSource(agent, path)
 
 	// Clear skip cache so explicit re-sync always processes
 	// the file, even if it was cached as non-interactive

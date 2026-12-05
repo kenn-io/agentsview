@@ -116,7 +116,6 @@ func TestHandoffRefreshesPassCaches(t *testing.T) {
 		run  func(*testing.T)
 	}{
 		{"claude continuations", handoffRefreshesClaudeSubagentContinuations},
-		{"source freshness", handoffRefreshesSourceFreshness},
 	} {
 		t.Run(tc.name, tc.run)
 	}
@@ -164,21 +163,6 @@ func handoffRefreshesClaudeSubagentContinuations(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, messages, 3)
 	assert.Equal(t, "third", messages[2].Content)
-}
-
-func handoffRefreshesSourceFreshness(t *testing.T) {
-	t.Helper()
-	fx := newEngineFixture(t)
-	t.Cleanup(fx.engine.Close)
-	first := fx.writeClaudeSession(t, "proj", "first.jsonl", "first")
-	second := fx.writeClaudeSession(t, "proj", "second.jsonl", "second")
-	ctx := fx.engine.withSourceFreshnessSnapshot(t.Context(), []parser.DiscoveredFile{{Agent: parser.AgentClaude, Path: first}, {Agent: parser.AgentClaude, Path: second}})
-	require.NotNil(t, sourceFreshnessSnapshotFor(ctx, first))
-	fx.engine.syncMu.Lock()
-	defer fx.engine.syncMu.Unlock()
-	handoffSyncPaths(t, fx.engine, ctx, first)
-	require.Nil(t, sourceFreshnessSnapshotFor(ctx, first))
-	require.NotNil(t, sourceFreshnessSnapshotFor(ctx, second))
 }
 
 func TestPassGateCancellationResumesProducer(t *testing.T) {

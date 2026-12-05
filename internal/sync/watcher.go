@@ -1459,9 +1459,7 @@ func (w *Watcher) loop() {
 	// retryDueAt gates the sink's retained retry; fresh work keeps its own delay.
 	var retryDueAt time.Time
 	liveHandoffAllowed := func() bool {
-		return w.livePathHandoffs && (callbackBusy || liveBusy > 0) &&
-			liveBusy < maxLivePathHandoffs &&
-			(w.eventSink.RetryEmpty() || time.Now().Before(retryDueAt))
+		return w.livePathHandoffs && callbackBusy && liveBusy < maxLivePathHandoffs
 	}
 	immediatePending := false
 	var flush chan error
@@ -1524,15 +1522,15 @@ func (w *Watcher) loop() {
 			if !w.eventSink.RetryEmpty() && (deadline.IsZero() || retryDueAt.Before(deadline)) {
 				deadline = retryDueAt
 			}
+			if !deadline.IsZero() && !lastDispatch.IsZero() {
+				floor := lastDispatch.Add(minInterval)
+				if floor.After(deadline) {
+					deadline = floor
+				}
+			}
 		}
 		if deadline.IsZero() {
 			return
-		}
-		if !lastDispatch.IsZero() {
-			floor := lastDispatch.Add(minInterval)
-			if floor.After(deadline) {
-				deadline = floor
-			}
 		}
 		timer = time.NewTimer(time.Until(deadline))
 		timerC = timer.C
