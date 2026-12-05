@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/storage"
 	"go.kenn.io/kit/daemon"
@@ -120,10 +122,31 @@ func TestHostedServeReadinessPreservesImageTextSkipsSharedEmbeddingServerAndGuar
 		RawSync:                config.RawSyncConfig{Hosted: true},
 	}
 
+	var deferredMu sync.Mutex
+	var deferredTasks []string
+	prevDeferredTask := runDeferredArchiveTaskFn
+	runDeferredArchiveTaskFn = func(ctx context.Context, idleTracker *server.IdleTracker, name string, task func(context.Context) error) error {
+		deferredMu.Lock()
+		deferredTasks = append(deferredTasks, name)
+		deferredMu.Unlock()
+		return prevDeferredTask(ctx, idleTracker, name, task)
+	}
+	t.Cleanup(func() { runDeferredArchiveTaskFn = prevDeferredTask })
+
+	postListenScheduled := make(chan struct{})
+	prevPostListen := onServePostListenScheduled
+	onServePostListenScheduled = func() { close(postListenScheduled) }
+	t.Cleanup(func() { onServePostListenScheduled = prevPostListen })
+
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- runServe(ctx, cfg, serveOptions{}, 0) }()
 	base := "http://127.0.0.1:" + strconv.Itoa(waitForRestartRuntime(t, dir).Port)
+	select {
+	case <-postListenScheduled:
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "hosted server did not finish post-listen setup")
+	}
 
 	// Sessions are readable from the frozen archive.
 	sessionsBody := restartGet(t, base+"/api/v1/sessions")
@@ -153,7 +176,7 @@ func TestHostedServeReadinessPreservesImageTextSkipsSharedEmbeddingServerAndGuar
 	assert.Contains(t, string(embBody), config.ErrHostedRawMode.Error())
 	assert.Zero(t, embedRequests.Load())
 
-	// Shut down cleanly and verify OCR rows survived untouched.
+	// Shut down cleanly and verify no deferred writable maintenance ran and OCR rows survived.
 	cancel()
 	select {
 	case serveErr := <-done:
@@ -161,6 +184,11 @@ func TestHostedServeReadinessPreservesImageTextSkipsSharedEmbeddingServerAndGuar
 	case <-time.After(30 * time.Second):
 		require.FailNow(t, "hosted server did not stop")
 	}
+
+	deferredMu.Lock()
+	scheduled := append([]string(nil), deferredTasks...)
+	deferredMu.Unlock()
+	assert.Empty(t, scheduled, "hosted startup must not schedule deferred archive maintenance or image-text cleanup")
 
 	verifyConn, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)

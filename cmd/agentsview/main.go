@@ -881,7 +881,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 				return
 			}
 			fmt.Println("Finishing background archive maintenance...")
-			if err := runDeferredArchiveTaskWithNotice(ctx, idleTracker, "archive maintenance", database.RunDeferredMaintenance); err == nil {
+			if err := runDeferredArchiveTaskFn(ctx, idleTracker, "archive maintenance", database.RunDeferredMaintenance); err == nil {
 				fmt.Println("Background archive maintenance complete.")
 			}
 		}()
@@ -896,6 +896,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			}()
 			defer func() { requestRestart(nil); <-imageTextClearDone }()
 		}
+	}
+	if onServePostListenScheduled != nil {
+		onServePostListenScheduled()
 	}
 	if engine != nil && !cfg.NoSync && skipInitialSync {
 		fallbackCtx, cancelFallback := context.WithCancel(ctx)
@@ -997,8 +1000,13 @@ func repairMessageFTS(ctx context.Context, idleTracker *server.IdleTracker, repa
 	runDeferredArchiveTask(ctx, idleTracker, "search index repair", repair)
 }
 
+var (
+	runDeferredArchiveTaskFn   = runDeferredArchiveTaskWithNotice
+	onServePostListenScheduled func()
+)
+
 func runDeferredArchiveTask(ctx context.Context, idleTracker *server.IdleTracker, name string, task func(context.Context) error) {
-	_ = runDeferredArchiveTaskWithNotice(ctx, idleTracker, name, task)
+	_ = runDeferredArchiveTaskFn(ctx, idleTracker, name, task)
 }
 
 func runDeferredArchiveTaskWithNotice(ctx context.Context, idleTracker *server.IdleTracker, name string, task func(context.Context) error) error {
