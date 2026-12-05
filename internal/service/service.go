@@ -77,6 +77,7 @@ type SessionService interface {
 	// FindSessionIDsByRawSuffix matches an exact stored ID or a literal
 	// colon/tilde-delimited suffix before applying limit.
 	// An exact ID that names a trashed session returns db.ErrSessionTrashed.
+	// Older remote servers can return ErrRawLookupAmbiguousEmpty for an empty result.
 	FindSessionIDsByRawSuffix(ctx context.Context, raw string, limit int) ([]string, error)
 	List(ctx context.Context, f ListFilter) (*SessionList, error)
 	Messages(ctx context.Context, id string, f MessageFilter) (*MessageList, error)

@@ -230,7 +230,7 @@ func newRemoteUsageHandler(t *testing.T, spec remoteUsageSpec) (http.Handler, *r
 			if spec.canonicalID == raw || strings.HasSuffix(spec.canonicalID, ":"+raw) || strings.HasSuffix(spec.canonicalID, "~"+raw) {
 				ids = append(ids, spec.canonicalID)
 			}
-			data, err := json.Marshal(map[string]any{"ids": ids, "raw_suffix": true})
+			data, err := json.Marshal(map[string]any{"ids": ids, "raw_suffix": true, "trashed": false})
 			if !assert.NoError(t, err) {
 				return
 			}
@@ -3208,7 +3208,7 @@ func TestSessionUsageWaitReusesVersion(t *testing.T) {
 				}
 				if r.URL.Path == "/api/v1/session-ids/resolve" && statuses < 2 {
 					requests.RequestPath = append(requests.RequestPath, r.URL.Path)
-					writeJSONResponse(w, `{"ids":[],"raw_suffix":true}`)
+					writeJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
 					return
 				}
 				original.ServeHTTP(w, r)

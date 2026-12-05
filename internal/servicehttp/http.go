@@ -308,11 +308,14 @@ func (b *httpBackend) FindSessionIDsByRawSuffix(
 		}
 		return nil, err
 	}
-	// Older servers omit the acknowledgment; false marks an exact trashed ID.
-	if response.JSON200.RawSuffix == nil {
+	if response.JSON200.RawSuffix == nil || !*response.JSON200.RawSuffix {
 		return nil, service.ErrRawLookupUnsupported
 	}
-	if !*response.JSON200.RawSuffix {
+	// Older servers omit trashed, so an empty result can hide a live prefixed ID.
+	if response.JSON200.Trashed == nil && len(response.JSON200.Ids) == 0 {
+		return nil, service.ErrRawLookupAmbiguousEmpty
+	}
+	if response.JSON200.Trashed != nil && *response.JSON200.Trashed {
 		return nil, db.ErrSessionTrashed
 	}
 	return response.JSON200.Ids, nil

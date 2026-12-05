@@ -32265,6 +32265,7 @@ type RemotesyncTargetSet struct {
 type ResolveSessionIDsResponse struct {
 	Ids       []string `json:"ids" validate:"required"`
 	RawSuffix *bool    `json:"raw_suffix,omitempty"`
+	Trashed   *bool    `json:"trashed,omitempty"`
 }
 
 func (r ResolveSessionIDsResponse) Validate() error {

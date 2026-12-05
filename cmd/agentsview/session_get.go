@@ -99,7 +99,7 @@ func resolveServiceSessionID(
 	candidates := parser.SessionIDCandidates(id)
 	if !canonical {
 		ids, err := svc.FindSessionIDsByRawSuffix(ctx, id, db.MaxSessionLimit)
-		if err != nil && !errors.Is(err, service.ErrRawLookupUnsupported) && !errors.Is(err, db.ErrSessionTrashed) {
+		if err != nil && !errors.Is(err, service.ErrRawLookupUnsupported) && !errors.Is(err, service.ErrRawLookupAmbiguousEmpty) && !errors.Is(err, db.ErrSessionTrashed) {
 			return "", err
 		}
 		if err == nil && len(ids) < db.MaxSessionLimit && !slices.ContainsFunc(ids, func(match string) bool {

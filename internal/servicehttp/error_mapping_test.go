@@ -310,7 +310,10 @@ func TestFindSessionIDsByRawSuffixAcknowledgment(t *testing.T) {
 		wantIDs    []string
 	}{
 		{name: "absent", body: `{"ids":[]}`, wantErr: service.ErrRawLookupUnsupported},
-		{name: "false", body: `{"ids":[],"raw_suffix":false}`, wantErr: db.ErrSessionTrashed},
+		{name: "false", body: `{"ids":[],"raw_suffix":false}`, wantErr: service.ErrRawLookupUnsupported},
+		{name: "trashed", body: `{"ids":[],"raw_suffix":true,"trashed":true}`, wantErr: db.ErrSessionTrashed},
+		{name: "old empty", body: `{"ids":[],"raw_suffix":true}`, wantErr: service.ErrRawLookupAmbiguousEmpty},
+		{name: "current empty", body: `{"ids":[],"raw_suffix":true,"trashed":false}`, wantIDs: []string{}},
 		{name: "true", body: `{"ids":["codex:abc"],"raw_suffix":true}`, wantIDs: []string{"codex:abc"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

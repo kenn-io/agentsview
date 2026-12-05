@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
 func TestPrintSessionDetailShowsSecretLeak(t *testing.T) {
@@ -124,6 +127,7 @@ func TestResolveServiceSessionID(t *testing.T) {
 		{name: "missing", wantErr: errSessionNotFound},
 		{name: "old server", rawErr: service.ErrRawLookupUnsupported, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: []string{"abc", "openclaude:abc", "cowork:abc", "codex:abc"}},
 		{name: "trashed exact", rawErr: db.ErrSessionTrashed, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: []string{"abc", "openclaude:abc", "cowork:abc", "codex:abc"}},
+		{name: "old server empty", rawErr: service.ErrRawLookupAmbiguousEmpty, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: []string{"abc", "openclaude:abc", "cowork:abc", "codex:abc"}},
 		{name: "probe fails", rawErr: lookupErr, wantErr: lookupErr},
 		{name: "host alias", ids: []string{"host~codex:abc"}, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: []string{"codex:abc"}},
 		{name: "host alias precedes exact", ids: []string{"codex:abc", "host~abc"}, getDetails: map[string]*service.SessionDetail{"abc": {}}, want: "abc", wantGets: []string{"abc"}},
@@ -154,6 +158,28 @@ func TestResolveServiceSessionID(t *testing.T) {
 		assert.Equal(t, "codex:abc", got)
 		assert.Zero(t, svc.rawCalls)
 	})
+}
+
+func TestResolveServiceSessionIDOldServerEmpty(t *testing.T) {
+	var paths []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/session-ids/resolve":
+			_, _ = w.Write([]byte(`{"ids":[],"raw_suffix":true}`))
+		case "/api/v1/sessions/codex:abc":
+			_, _ = w.Write([]byte(`{"id":"codex:abc"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(ts.Close)
+	svc := servicehttp.NewHTTPBackendForServer(ts.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: 46})
+	id, err := resolveServiceSessionID(t.Context(), svc, "abc")
+	require.NoError(t, err)
+	assert.Equal(t, "codex:abc", id)
+	assert.Equal(t, []string{"/api/v1/session-ids/resolve", "/api/v1/sessions/abc", "/api/v1/sessions/openclaude:abc", "/api/v1/sessions/cowork:abc", "/api/v1/sessions/codex:abc"}, paths)
 }
 
 type trashedSuffixStore struct{ db.Store }

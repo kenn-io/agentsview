@@ -54,5 +54,8 @@ func TestResolveSessionIDsEndpointTrashedExact(t *testing.T) {
 	require.NoError(t, te.db.SoftDeleteSession(t.Context(), "abc"))
 	w := te.get(t, "/api/v1/session-ids/resolve?partial=abc&raw_suffix=true")
 	assertStatus(t, w, http.StatusOK)
-	assert.JSONEq(t, `{"ids":[],"raw_suffix":false}`, w.Body.String())
+	assert.JSONEq(t, `{"ids":[],"raw_suffix":true,"trashed":true}`, w.Body.String())
+	w = te.get(t, "/api/v1/session-ids/resolve?partial=missing&raw_suffix=true")
+	assertStatus(t, w, http.StatusOK)
+	assert.JSONEq(t, `{"ids":[],"raw_suffix":true,"trashed":false}`, w.Body.String())
 }
