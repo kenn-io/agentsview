@@ -430,8 +430,60 @@ owned schema fails rather than exposing physical storage identities. This
 rollback does not convert the schema back to a `replica pg push` destination.
 
 Back up PostgreSQL metadata and the immutable raw repository together. Automated
-retention and garbage collection of accepted generations, disaster rebuilds,
-enrollment UX, and migration cutover tooling remain outside this release.
+retention and garbage collection of accepted generations, disaster rebuilds, and
+enrollment UX remain outside this release.
+
+## Verify parity before cutover
+
+Before switching readers from a legacy `replica pg push` schema to a hosted
+raw-sync schema, stop pushing to the legacy target, let `source raw backfill` or
+`source raw watch` drain, and compare both schemas with `replica pg raw-parity`:
+
+```bash
+agentsview replica pg raw-parity --legacy legacy hosted --json
+```
+
+Omit `hosted` to use `default_pg`. Both targets must already be migrated to a
+current schema, and the hosted parse worker must run the same processing version
+as the CLI binary. To compare one laptop at a time, pass
+`--machine <legacy-machine>` and `--device <hosted-device-id>` together, and
+optionally `--provider <agent>`. Unscoped runs treat Piebald sessions and
+host-prefixed legacy IDs (`host~id`) as unmatchable or legacy-only; pass
+`--machine` and `--device` together to pair them. To verify an adopted schema
+that holds both retained legacy rows and new raw projections in one schema, pass
+the same hosted target name to `--legacy` and as the hosted target.
+
+Each target runs inside a `REPEATABLE READ READ ONLY` transaction, and a
+least-privilege role with `SELECT` on the session content, exclusion, and raw
+metadata tables is enough. When comparing two separate targets, the command
+reads `raw_corpus_state` before and after the run and marks the report
+`unstable` if hosted projections changed while the check ran.
+
+The comparison matches legacy and hosted sessions by exact agent and recorded
+parser session ID, checks both materialized aliases and source-owned
+`raw_session_links` for parent, subagent, and `counted_under` relationships, and
+compares complete persisted rows across `sessions`, `messages` (including
+persisted usage counters), `tool_calls`, `tool_result_events`, `usage_events`,
+`session_plan_usage`, `session_usage_totals`, `secret_findings`, and
+`friction_findings`. Transport IDs, custody paths, clocks, curation state, and
+archive-local labels stay masked. Version-gated checks (friction, secrets, and
+quality signals) record report-level `notes` counts when rules versions differ
+or recency signals are still pending, and fail if hosted is missing versioned
+derivation that legacy already has. Local project overrides (`project_assigned`)
+are noted so operators can distinguish manual project rules from parser drift.
+
+The report emits counts, report-level `notes`, per-device/provider readiness in
+JSON, safe session references, and differing field names, capped at 100
+discrepancies with an `omitted_discrepancies` counter when more exist. It never
+prints transcript text, tool inputs, paths, or connection strings.
+
+`replica pg raw-parity` exits with status `0` only when `pass` is `true`: hosted
+state remained stable, every current source head in scope is projected at this
+binary's processing version with at least one projected head and one matched
+equal session, and zero sessions differ, remain one-sided, or stay ambiguous or
+unmatchable. When the check completes with `pass=false`, it writes the full
+report and exits with status `2`. Configuration, privilege, or database errors
+exit with status `1`.
 
 ## Backfill existing laptop sources
 
