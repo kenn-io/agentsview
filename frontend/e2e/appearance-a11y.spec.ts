@@ -756,7 +756,9 @@ test.describe("Named kit-ui themes", () => {
     await expect(page.locator("html")).toHaveClass(/\bdark\b/);
     expect(await kitTheme(page)).toBeNull();
     expect(await rootToken(page, "--bg-primary")).toBe("#0c0d10");
-    await expect(page.locator(".sidebar")).toHaveCSS("background-color", "rgb(12, 13, 16)");
+    expect(await rootToken(page, "--bg-surface")).toBe("#14151a");
+    const sidebar = page.locator(".sidebar");
+    await expect(sidebar).toHaveCSS("background-color", "rgb(12, 13, 16)");
 
     // Dark transcript cards stay lifted at or above --bg-surface, while code
     // blocks sit recessed darker than their parent assistant cards.
@@ -768,6 +770,12 @@ test.describe("Named kit-ui themes", () => {
     expect(luminance(assistantBg)).toBeGreaterThanOrEqual(luminance(bgSurface));
     expect(luminance(toolBg)).toBeGreaterThanOrEqual(luminance(assistantBg));
     expect(luminance(codeBg)).toBeLessThan(luminance(assistantBg));
+
+    // The phone drawer stays on the sidebar color.
+    await page.setViewportSize({ width: 400, height: 900 });
+    await expect(sidebar).toBeHidden();
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+    await expect(sidebar).toHaveCSS("background-color", "rgb(12, 13, 16)");
   });
 
   test("a selected quiet theme keeps the app's teal, fonts, and selection ink", async ({
@@ -803,7 +811,6 @@ test.describe("Named kit-ui themes", () => {
   test("the host can select the quiet dark theme", async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem("theme", "dark");
-      localStorage.removeItem("theme-name");
       (globalThis as typeof globalThis & { __KIT_UI_HOST_THEME__: string }).__KIT_UI_HOST_THEME__ =
         "quiet";
     });
@@ -811,14 +818,5 @@ test.describe("Named kit-ui themes", () => {
     await sp.goto();
 
     expect(await kitTheme(page)).toBe("quiet");
-    expect(await rootToken(page, "--bg-primary")).toBe("#0c0d10");
-    expect(await rootToken(page, "--bg-surface")).toBe("#14151a");
-    await expect(page.locator(".sidebar")).toHaveCSS("background-color", "rgb(12, 13, 16)");
-
-    await page.setViewportSize({ width: 400, height: 900 });
-    if (!(await page.locator(".sidebar").isVisible())) {
-      await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
-    }
-    await expect(page.locator(".sidebar")).toHaveCSS("background-color", "rgb(12, 13, 16)");
   });
 });
