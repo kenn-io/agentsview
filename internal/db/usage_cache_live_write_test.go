@@ -351,6 +351,13 @@ func TestUsageCoverageTickAllowsNotificationsAndJoinsOnClose(t *testing.T) {
 	closed := make(chan struct{})
 	go func() { cache.fill.Close(); close(closed) }()
 	waitUsageNotification(t, coverageEntered)
+	waitUsageNotification(t, cache.fill.ctx.Done())
+	waitUsageNotification(t, cache.fill.done)
+	select {
+	case <-closed:
+		require.FailNow(t, "close returned before coverage was released")
+	case <-time.After(100 * time.Millisecond):
+	}
 	coverageReleaseOnce.Do(func() { close(coverageRelease) })
 	select {
 	case <-closed:
