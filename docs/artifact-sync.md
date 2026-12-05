@@ -14,6 +14,9 @@ external drive.
     exchange raw provider files or mutable curation. Use it only for controlled
     experiments between archives whose folder storage and operators you trust.
 
+For continuous multi-machine sync, see [PostgreSQL Sync](/docs/pg-sync/) or
+[Filesystem Session Sync](/docs/filesystem-sync/).
+
 ```bash
 agentsview source sync --target /path/to/shared-folder
 ```
@@ -25,8 +28,8 @@ read an exchange folder, or change ordinary provider sync behavior.
 !!! warning
 
     The target holds normalized session messages and related metadata. It can
-    include sensitive prompts, responses, tool activity, and usage data. Use
-    only a folder whose storage and access controls you trust.
+    include sensitive prompts, responses, tool activity, and usage data. Use only a
+    folder whose storage and access controls you trust.
 
 ## First use
 
@@ -111,25 +114,25 @@ database from backup, keep only one active writer for that restored origin.
 - Objects are content-addressed and immutable. Conflicting content under an
   existing identity fails closed.
 - Journal entries are immutable and sequence numbered. AgentsView advances a
-  local cursor only after it reads, verifies, and accepts the referenced object,
-  so interruption and retry are safe.
+  local cursor only after it reads, verifies, and accepts the referenced
+  object, so interruption and retry are safe.
 - AgentsView quarantines invalid complete objects so one corrupt peer artifact
   does not permanently block unrelated origins.
 - Cooperating AgentsView processes serialize folder operations. Do not edit the
   folder contents manually while an exchange is running.
 - Keep the target outside the AgentsView data directory and every configured
   provider root. AgentsView rejects overlapping paths.
-- A Codex Cloud chat carries the account key of the login it was fetched for,
-  so the importing archive's
+- A Codex Cloud chat carries the account key of the login it was fetched for, so
+  the importing archive's
   [reporting exports](reporting-export.md#report-an-archive-that-contains-several-machines)
-  name the same account as the computer that fetched it. A chat that an older
-  version published gets the key the next time it changes, or after
+  name the same account as the computer that fetched it. A chat that an
+  older version published gets the key the next time it changes, or after
   `agentsview source sync --full --target <folder>` on the computer that
-  fetched it. Computers that run an older AgentsView version skip these
-  chats until AgentsView on those computers is upgraded.
-- Repository attribution evidence travels with tool calls as an ordered list
-  of remote identities or opaque local identities. The evidence omits local
-  root paths and names of repositories without remotes, and the receiving
-  computer never probes the origin's paths. Older installations defer sessions
-  carrying this evidence until they are upgraded. Tool inputs and file paths
-  remain part of the existing trusted-folder exchange.
+  fetched it. Computers that run an older AgentsView version skip these chats
+  until AgentsView on those computers is upgraded.
+- Repository attribution evidence travels with tool calls as an ordered list of
+  remote identities or opaque local identities. The evidence omits local root
+  paths and names of repositories without remotes, and the receiving computer
+  never probes the origin's paths. Older installations defer sessions carrying
+  this evidence until they are upgraded. Tool inputs and file paths remain
+  part of the existing trusted-folder exchange.

@@ -329,6 +329,7 @@ func TestZensicalDocsBuildExcludesScreenshotToolchain(t *testing.T) {
 		filepath.Join("docs", "zensical-docs.sh"))
 	installScript(t, repo, filepath.Join("docs", "scripts", "first_paint.py"))
 	installScript(t, repo, filepath.Join("docs", "scripts", "hold-first-paint.js"))
+	installScript(t, repo, filepath.Join("docs", "overrides", "partials", "logo.html"))
 	pythonPath := requireRunnablePython3(t)
 	require.NoError(t, os.MkdirAll(filepath.Join(docsDir, "stylesheets"), 0o755))
 	require.NoError(t, os.WriteFile(
@@ -416,6 +417,14 @@ printf '<urlset></urlset>\n' > site/docs/sitemap.xml
 		append(envWithout("PYTHON"), "PYTHON="+pythonPath), scriptPath, "build")
 	require.NoError(t, err, string(output))
 	assert.FileExists(t, filepath.Join(docsDir, "site", "docs", "index.md"))
+	faviconPath := filepath.Join(
+		docsDir, "site", "docs", "assets", "images", "favicon.svg",
+	)
+	assert.FileExists(t, faviconPath)
+	faviconBytes, err := os.ReadFile(faviconPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(faviconBytes), "<svg ")
+	assert.NotContains(t, string(faviconBytes), "aria-hidden")
 	assert.FileExists(t, filepath.Join(
 		docsDir, "site", "docs", "assets", "generated", "screenshots",
 		"dashboard.png",
