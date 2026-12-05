@@ -95,7 +95,8 @@ func resolveServiceSessionID(
 	svc service.SessionService,
 	id string,
 ) (string, error) {
-	if !isCanonicalServiceSessionID(id) {
+	canonical := isCanonicalServiceSessionID(id)
+	if !canonical {
 		if resolver, ok := svc.(interface {
 			ResolveLegacySessionID(context.Context, string) (string, error)
 		}); ok {
@@ -124,7 +125,7 @@ func resolveServiceSessionID(
 	// (Kimi/Kimi Code, OpenClaw) contain colons before the agent
 	// prefix is added, so an arbitrary colon is not enough to
 	// classify the input as canonical.
-	if isCanonicalServiceSessionID(id) {
+	if canonical {
 		return "", fmt.Errorf("%w: %s", errSessionNotFound, id)
 	}
 	for _, candidate := range parser.SessionIDCandidates(id)[1:] {
