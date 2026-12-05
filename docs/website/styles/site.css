@@ -169,21 +169,59 @@ a:hover {
 }
 
 .wordmark-glyph {
+  display: block;
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
+.nav-menu {
+  display: none;
+  position: relative;
+}
+
+.nav-menu summary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  border: 1px solid var(--rule);
-  border-radius: 6px;
-  color: var(--blue);
-  background: var(--panel);
-  font-size: 0.72rem;
-  font-weight: 700;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 4px;
+  color: var(--muted);
+  list-style: none;
+  cursor: pointer;
 }
 
-.wordmark:hover .wordmark-glyph {
-  border-color: var(--blue);
+.nav-menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.nav-menu summary:hover,
+.nav-menu[open] summary {
+  color: var(--text);
+  background: var(--panel);
+}
+
+.nav-menu-panel {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  min-width: 10rem;
+  padding: 0.4rem;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.site-header .nav-menu-panel a {
+  padding: 0.55rem 0.75rem;
+  border-radius: 4px;
+}
+
+.site-header .nav-menu-panel a:hover {
+  background: var(--panel-raised);
 }
 
 .repo {
@@ -805,7 +843,7 @@ dialog img {
   .split-layout,
   .hero-layout,
   .guide-stop {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .guide-nav {
@@ -833,16 +871,14 @@ dialog img {
   }
 
   .site-header {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 0.7rem;
-    padding: 1rem 0;
+    min-height: 3.75rem;
+    gap: 1rem;
   }
 
   .site-header nav {
-    width: 100%;
-    justify-content: space-between;
+    gap: 0.5rem 1rem;
   }
+
 
   .repo-meta {
     display: none;
@@ -860,6 +896,32 @@ dialog img {
 
   .site-footer {
     flex-direction: column;
+  }
+}
+
+@media (max-width: 360px) {
+  .site-header {
+    gap: 0.75rem;
+  }
+
+  .site-header nav {
+    gap: 0.5rem 0.6rem;
+  }
+
+  .wordmark {
+    gap: 0.4rem;
+    font-size: 0.9rem;
+  }
+}
+
+/* Below this width Guide and Docs no longer fit beside the wordmark. */
+@media (max-width: 319px) {
+  .site-header nav .nav-page {
+    display: none;
+  }
+
+  .nav-menu {
+    display: block;
   }
 }
 
