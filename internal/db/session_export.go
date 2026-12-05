@@ -449,12 +449,6 @@ func (db *DB) exportSessionSummariesTx(
 		verifiedPrefixHash = prefHash
 	}
 
-	var ids machineIdentities
-	if opts.StartFolders || opts.Locality {
-		if ids, err = loadMachineIdentities(ctx, tx); err != nil {
-			return SessionExportResult{}, err
-		}
-	}
 	if order == sessionExportIDOrder {
 		cursor.Order, cursor.Watermark = order, watermark
 	}
@@ -521,6 +515,12 @@ func (db *DB) exportSessionSummariesTx(
 			PrefixCount:      prefixCount,
 			PrefixDigest:     prefixDigest,
 		})
+	}
+	var ids machineIdentities
+	if opts.StartFolders || opts.Locality {
+		if ids, err = loadMachineIdentities(ctx, tx); err != nil {
+			return SessionExportResult{}, err
+		}
 	}
 	local := db.reportingMachine
 	for i := range resultRows {

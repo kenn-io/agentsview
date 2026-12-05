@@ -1,7 +1,6 @@
 package db
 
 import (
-	"encoding/base64"
 	"encoding/json/v2"
 	"strings"
 	"testing"
@@ -96,72 +95,6 @@ func TestMachineLocality(t *testing.T) {
 	assert.Equal(t, "unknown", (machineIdentities{}).locality("claude", "local", "archive", host))
 	for _, agent := range []string{"codex-cloud", "chatgpt", "claude-ai", "gemini-apps", "grok-web"} {
 		assert.Equal(t, "unknown", ids.locality(agent, "local", "archive", host), agent)
-	}
-}
-
-func TestLocalityConversationCursorBinding(t *testing.T) {
-	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	const other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	d := testSessionExportDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
-	d.SetReportingMachine(host)
-	for _, id := range []string{"a", "b"} {
-		insertExportSession(t, d, Session{ID: id, Machine: "local", Agent: "claude"})
-		require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: id, Role: "user", Content: "hello", SourceUUID: "message"}}))
-	}
-	plain, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Limit: 1})
-	require.NoError(t, err)
-	data, err := base64.RawURLEncoding.DecodeString(plain.NextCursor)
-	require.NoError(t, err)
-	assert.NotContains(t, string(data), "locality")
-	with, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Limit: 1})
-	require.NoError(t, err)
-	require.NotEmpty(t, with.NextCursor)
-	checkpoint, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true})
-	require.NoError(t, err)
-	require.NotEmpty(t, checkpoint.Checkpoint)
-
-	tests := []struct {
-		name       string
-		cursor     string
-		checkpoint string
-		locality   bool
-		setup      func()
-		wantErr    bool
-	}{
-		{name: "plain walk stays plain", cursor: plain.NextCursor},
-		{name: "same identities", cursor: with.NextCursor, locality: true},
-		{name: "locality enabled midway", cursor: plain.NextCursor, locality: true, wantErr: true},
-		{name: "locality disabled midway", cursor: with.NextCursor, wantErr: true},
-		{name: "reporting machine changed", cursor: with.NextCursor, locality: true, setup: func() { d.SetReportingMachine(other) }, wantErr: true},
-		{name: "checkpoint reporting machine changed", checkpoint: checkpoint.Checkpoint, locality: true, setup: func() { d.SetReportingMachine(other) }, wantErr: true},
-		{name: "checkpoint installation changed", checkpoint: checkpoint.Checkpoint, locality: true, setup: func() { require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", other)) }, wantErr: true},
-		{name: "checkpoint locality disabled", checkpoint: checkpoint.Checkpoint},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			d.SetReportingMachine(host)
-			require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
-			if tc.setup != nil {
-				tc.setup()
-			}
-			page, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: tc.locality, Limit: 1, Cursor: tc.cursor, Checkpoint: tc.checkpoint})
-			if tc.wantErr {
-				require.ErrorIs(t, err, ErrConversationReconciliationRequired)
-				return
-			}
-			require.NoError(t, err)
-			if tc.checkpoint != "" {
-				return
-			}
-			require.NotEmpty(t, page.Changes)
-			if tc.locality {
-				assert.Equal(t, "local", page.Changes[0].Locality)
-			} else {
-				assert.Empty(t, page.Changes[0].Locality)
-			}
-		})
 	}
 }
 

@@ -106,13 +106,12 @@ type ConversationMessage struct {
 }
 
 type conversationPosition struct {
-	TextMode        string `json:"text_mode,omitempty"`
-	LocalityBinding string `json:"locality_binding,omitempty"`
-	Version         int    `json:"version"`
-	Kind            string `json:"kind"`
-	DatabaseID      string `json:"database_id"`
-	After           int64  `json:"after,string"`
-	Through         int64  `json:"through,string"`
+	TextMode   string `json:"text_mode,omitempty"`
+	Version    int    `json:"version"`
+	Kind       string `json:"kind"`
+	DatabaseID string `json:"database_id"`
+	After      int64  `json:"after,string"`
+	Through    int64  `json:"through,string"`
 	// Pruned is the tombstone floor when this position was issued.
 	Pruned int64 `json:"pruned,string,omitempty"`
 	// ToolAfter and ToolThrough are this walk's place in the tool journal,
@@ -205,21 +204,6 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 		position.Pruned < pruned && position.After < pruned) {
 		return result, ErrConversationReconciliationRequired
 	}
-	// A walk keeps its locality mode and reporting identities; a checkpoint
-	// may still drop the option.
-	var identities machineIdentities
-	binding := ""
-	if opts.Locality {
-		identities, err = loadMachineIdentities(ctx, tx)
-		if err != nil {
-			return result, err
-		}
-		binding = db.reportingMachine + "|" + identities.local
-	}
-	if position.DatabaseID != "" && position.LocalityBinding != binding && (kind == "cursor" || opts.Locality) {
-		return result, ErrConversationReconciliationRequired
-	}
-	position.LocalityBinding = binding
 	if opts.Cursor == "" {
 		position.Through = current
 	}
@@ -293,6 +277,10 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 		return result, err
 	}
 	if opts.Locality {
+		identities, err := loadMachineIdentities(ctx, tx)
+		if err != nil {
+			return result, err
+		}
 		ids := make([]string, 0, len(result.Changes))
 		for _, change := range result.Changes {
 			ids = append(ids, change.SessionID)
