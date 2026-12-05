@@ -105,7 +105,6 @@ afterEach(() => {
     usage.clearTimeRange();
   }
   usage.cancelInFlightReads();
-  Reflect.set(usage, "catchingUpScope", null);
   usage.summary = null;
   usage.referenceSummary = null;
   usage.selectedProjectKey = "";
@@ -155,14 +154,12 @@ describe("UsageSummaryCards", () => {
   });
 
   it("keeps saved values after an exact-refresh error", async () => {
-    const { UsageService } = await import("../../api/generated/index.js");
     const saved = summary();
     saved.totals.inputTokens = 150;
-    vi.spyOn(UsageService, "getApiV1UsageSummary")
-      .mockResolvedValueOnce({ ...saved, catchingUp: true })
-      .mockRejectedValueOnce(new Error("could not refresh"));
+    usage.summary = saved;
+    usage.errors.summary = "could not refresh";
+    vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
     component = mount(UsageSummaryCards, { target: document.body });
-    await usage.fetchSummary({ loadComparison: false });
     await tick();
     expect(cardValue("Total Input")).toBe("990");
     expect(cardValue("Uncached Input")).toBe("150");

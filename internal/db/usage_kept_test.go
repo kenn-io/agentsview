@@ -440,7 +440,9 @@ func TestDailyUsageKeptPartialDoesNotShareExactFlight(t *testing.T) {
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Partial: true}
-	warmJournaledUsage(t, database, filter)
+	warmFilter := filter
+	warmFilter.Partial = false
+	warmJournaledUsage(t, database, warmFilter)
 	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Ordinal: 0, Role: "assistant", Model: "journal-model", Timestamp: "2026-08-10T23:30:00Z", TokenUsage: []byte(`{"input_tokens":900}`)}}))
 	deadline, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -501,4 +503,8 @@ func TestDailyUsageKeptPartialDoesNotShareExactFlight(t *testing.T) {
 	require.NoError(t, partial.err)
 	assert.True(t, partial.value.CatchingUp)
 	assert.Equal(t, 100, partial.value.Totals.InputTokens)
+	current, err := database.GetDailyUsage(t.Context(), exactFilter)
+	require.NoError(t, err)
+	assert.False(t, current.CatchingUp)
+	assert.Equal(t, 900, current.Totals.InputTokens)
 }

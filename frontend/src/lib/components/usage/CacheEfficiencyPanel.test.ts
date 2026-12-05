@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
-import { UsageService } from "../../api/generated/index.js";
 import type { UsageSummaryResponse } from "../../api/generated/index.js";
 import { testMoney } from "../../test/money.js";
 import { usage } from "../../stores/usage.svelte.js";
@@ -51,21 +50,15 @@ afterEach(() => {
 });
 
 it("defers the no-token conclusion until the exact summary arrives", async () => {
-  const exactSummary = emptyUsageSummary();
-  const exact = Promise.withResolvers<UsageSummaryResponse>();
-  vi.spyOn(UsageService, "getApiV1UsageSummary")
-    .mockResolvedValueOnce({ ...exactSummary, catchingUp: true })
-    .mockReturnValueOnce(exact.promise);
-  usage.summary = null;
-  const pending = usage.fetchSummary({ loadComparison: false });
-  await vi.waitFor(() => expect(usage.catchingUp).toBe(true));
+  const catchingUp = vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
+  usage.summary = emptyUsageSummary();
 
   component = mount(CacheEfficiencyPanel, { target: document.body });
   await tick();
   expect(document.body.textContent).not.toContain("No token data");
 
-  exact.resolve(exactSummary);
-  await pending;
+  catchingUp.mockReturnValue(false);
+  usage.summary = emptyUsageSummary();
   await tick();
   expect(document.body.textContent).toContain("No token data");
 });

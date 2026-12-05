@@ -8,7 +8,6 @@ import { sessions } from "../../stores/sessions.svelte.js";
 import { testMoney } from "../../test/money.js";
 import type { Money } from "../../money.js";
 import { settings } from "../../stores/settings.svelte.js";
-import { UsageService } from "../../api/generated/index";
 import type { DbDailyUsageEntry, UsageSummaryResponse } from "../../api/generated/index";
 import { usageChartStyleMaps } from "../../utils/usageChartStyles.js";
 import { setLocale } from "../../i18n/index.js";
@@ -342,20 +341,15 @@ describe("CostTimeSeriesChart", () => {
   it("defers the no-data state until the exact usage response arrives", async () => {
     const exactSummary = usageSummary();
     exactSummary.daily = [];
-    const exact = Promise.withResolvers<UsageSummaryResponse>();
-    vi.spyOn(UsageService, "getApiV1UsageSummary")
-      .mockResolvedValueOnce({ ...exactSummary, catchingUp: true })
-      .mockReturnValueOnce(exact.promise);
-    usage.summary = null;
-    const pending = usage.fetchSummary({ loadComparison: false });
-    await vi.waitFor(() => expect(usage.catchingUp).toBe(true));
+    const catchingUp = vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
+    usage.summary = exactSummary;
     const component = mountChart();
     await tick();
 
     expect(document.body.textContent).not.toContain("No data for this period");
     expect(document.querySelector(".chart-svg")).toBeNull();
-    exact.resolve(exactSummary);
-    await pending;
+    catchingUp.mockReturnValue(false);
+    usage.summary = { ...exactSummary };
     await tick();
     expect(document.querySelector(".empty")?.textContent).toContain("No data for this period");
 

@@ -828,19 +828,13 @@ describe("AttributionPanel job groups", () => {
   });
 
   it("defers empty conclusions while totals catch up", async () => {
-    const exact = Promise.withResolvers<UsageSummaryResponse>();
-    const saved = { ...summaryWithAgents([]), catchingUp: true };
-    usageServiceMocks.getApiV1UsageSummary
-      .mockReset()
-      .mockResolvedValueOnce(saved)
-      .mockReturnValueOnce(exact.promise);
-    const pending = usage.fetchSummary({ loadComparison: false });
-    await vi.waitFor(() => expect(usage.catchingUp).toBe(true));
+    const catchingUp = vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
+    usage.summary = summaryWithAgents([]);
     const summaryPanel = mountPanel();
     await tick();
     expect(document.body.textContent).not.toContain("No data for this period");
-    exact.resolve(summaryWithAgents([]));
-    await pending;
+    catchingUp.mockReturnValue(false);
+    usage.summary = summaryWithAgents([]);
     await tick();
     expect(document.querySelector(".empty")?.textContent).toBe("No data for this period");
     unmount(summaryPanel);
