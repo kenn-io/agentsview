@@ -58,6 +58,63 @@ func TestRawRolloutVisibilityAfterWait(t *testing.T) {
 	require.False(t, hidden, "curation recompute must see the cleared policy")
 }
 
+func TestRawRolloutOwnerValidationUsesPostLockState(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		device string
+		action string
+	}{
+		{
+			name:   "clear global after last narrower removed",
+			device: "",
+			action: "clear",
+		},
+		{
+			name:   "add narrower after tenant scope created",
+			device: "device-a",
+			action: "shadow",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newProjectionFixture(t)
+			m, _ := f.accept(t, "device-a", "capture", "")
+			require.NoError(t, f.sink.Project(t.Context(), f.lease(t, m), m, projectionOutcome("hello")))
+			if tc.action == "clear" {
+				_, err := f.admin.Exec(`INSERT INTO raw_rollout_scopes(tenant_id,state) VALUES($1,'shadow')`, f.tenant)
+				require.NoError(t, err)
+				_, err = f.admin.Exec(`INSERT INTO raw_rollout_scopes(tenant_id,device_id,state) VALUES($1,'device-a','shadow')`, f.tenant)
+				require.NoError(t, err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			gate, err := f.admin.BeginTx(ctx, nil)
+			require.NoError(t, err)
+			defer gate.Rollback()
+			_, err = gate.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "agentsview-rollout:"+f.schema)
+			require.NoError(t, err)
+			if tc.action == "clear" {
+				_, err = gate.ExecContext(ctx, `DELETE FROM raw_rollout_scopes WHERE tenant_id=$1 AND device_id='device-a'`, f.tenant)
+				require.NoError(t, err)
+			}
+			result := make(chan error, 1)
+			go func() {
+				result <- ChangeRawRollout(ctx, f.admin, f.schema, f.tenant, tc.device, "", tc.action)
+			}()
+			require.Eventually(t, func() bool {
+				var waiting int
+				err := f.admin.QueryRowContext(ctx, `SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted AND classid=((hashtextextended($1,0)>>32)&4294967295)::oid AND objid=(hashtextextended($1,0)&4294967295)::oid`, "agentsview-rollout:"+f.schema).Scan(&waiting)
+				return err == nil && waiting == 1
+			}, 5*time.Second, 10*time.Millisecond)
+			if tc.action == "shadow" {
+				_, err = gate.ExecContext(ctx, `INSERT INTO raw_rollout_scopes(tenant_id,state) VALUES($1,'shadow')`, f.tenant)
+				require.NoError(t, err)
+			}
+			require.NoError(t, gate.Commit())
+			require.NoError(t, <-result)
+		})
+	}
+}
+
 func TestRawRolloutWriterWaitsForPublication(t *testing.T) {
 	for _, action := range []string{"shadow", "clear"} {
 		t.Run(action, func(t *testing.T) {
