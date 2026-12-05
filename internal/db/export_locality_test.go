@@ -98,6 +98,41 @@ func TestMachineLocality(t *testing.T) {
 	}
 }
 
+func TestLocalityConversationContinuation(t *testing.T) {
+	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
+	d.SetReportingMachine(host)
+	for _, id := range []string{"a", "b"} {
+		insertExportSession(t, d, Session{ID: id, Machine: "local", Agent: "claude"})
+		require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: id, Role: "user", Content: "hello", SourceUUID: "message"}}))
+	}
+	plain, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Limit: 1})
+	require.NoError(t, err)
+	_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Cursor: plain.NextCursor, Locality: true})
+	require.ErrorIs(t, err, ErrConversationReconciliationRequired)
+	plain, err = d.ExportConversationChanges(ctx, ConversationExportOptions{})
+	require.NoError(t, err)
+	_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: plain.Checkpoint, Locality: true})
+	require.ErrorIs(t, err, ErrConversationReconciliationRequired)
+	with, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Limit: 1, Locality: true})
+	require.NoError(t, err)
+	require.NotEmpty(t, with.NextCursor)
+	with, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Cursor: with.NextCursor, Limit: 1})
+	require.NoError(t, err)
+	require.NotEmpty(t, with.Changes)
+	assert.Equal(t, "local", with.Changes[0].Locality)
+	with, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true})
+	require.NoError(t, err)
+	require.NotEmpty(t, with.Checkpoint)
+	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "a", Ordinal: 1, Role: "user", Content: "new", SourceUUID: "new-message"}}))
+	with, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: with.Checkpoint})
+	require.NoError(t, err)
+	require.NotEmpty(t, with.Changes)
+	assert.Equal(t, "local", with.Changes[0].Locality)
+}
+
 func TestLocalityRemoteOriginRepublished(t *testing.T) {
 	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const remote = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"

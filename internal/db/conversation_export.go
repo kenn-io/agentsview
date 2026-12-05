@@ -163,9 +163,13 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 		if err := json.Unmarshal(data, &position, json.RejectUnknownMembers(true)); err != nil {
 			return result, fmt.Errorf("%w: malformed conversation position", ErrInvalidCursor)
 		}
-		if position.TextMode != mode || position.Version != 1 || position.Kind != kind || position.DatabaseID == "" || position.After < 0 || position.Through < position.After || kind == "checkpoint" && position.After != position.Through || kind == "cursor" && position.Repositories != opts.Repositories {
+		if position.TextMode != mode || (position.Version != 1 && position.Version != 2) || position.Kind != kind || position.DatabaseID == "" || position.After < 0 || position.Through < position.After || kind == "checkpoint" && position.After != position.Through || kind == "cursor" && position.Repositories != opts.Repositories {
 			return result, fmt.Errorf("%w: invalid conversation position", ErrInvalidCursor)
 		}
+		if position.Version == 1 && opts.Locality {
+			return result, ErrConversationReconciliationRequired
+		}
+		opts.Locality = position.Version == 2
 	}
 	if err := db.prepareConversationExport(ctx, mode); err != nil {
 		return result, err
@@ -232,6 +236,9 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 		result.Changes = result.Changes[:opts.Limit]
 	}
 	position.Version, position.DatabaseID, position.TextMode, position.Pruned = 1, result.DatabaseID, mode, pruned
+	if opts.Locality {
+		position.Version = 2
+	}
 	if more {
 		position.After, err = strconv.ParseInt(result.Changes[len(result.Changes)-1].Revision, 10, 64)
 		if err != nil {

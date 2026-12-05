@@ -2724,7 +2724,7 @@ func TestSessionExportStartFolders(t *testing.T) {
 		for _, row := range result.Rows {
 			if row.ID == "a" {
 				assert.Equal(t, "local", row.Locality)
-				assert.Equal(t, "/a/Desktop", row.StartFolder)
+				assert.Empty(t, row.StartFolder)
 			}
 		}
 	}

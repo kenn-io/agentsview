@@ -36,6 +36,8 @@ longer held by the archive are `unknown`, as are account-hosted conversations,
 whose fetching machine does not establish their origin. Each page uses the
 identities recorded when it is read.
 When a remote origin is recorded, the next changes cycle republishes its sessions.
+To add locality to a saved checkpoint without it, start a new changes walk.
+Locality stays enabled when you resume a walk that included it.
 
 ## Start a copy and keep it current
 
