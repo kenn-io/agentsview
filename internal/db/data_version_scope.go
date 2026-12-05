@@ -102,6 +102,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	204: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	205: {}, // Stored usage keys need no source reparse.
 	206: {parser.AgentAntigravity, parser.AgentAntigravityCLI},
+	207: {}, // Older binaries export Cursor conversation keys whole; nothing to reparse.
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions

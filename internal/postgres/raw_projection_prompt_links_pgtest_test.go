@@ -122,7 +122,7 @@ func TestRawProjectionFencesAndBackfillsTombstonedCapture(t *testing.T) {
 		}
 		var version int
 		require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT data_version FROM sessions WHERE id=$1`, resolved.SessionID).Scan(&version))
-		assert.Equal(t, db.CurrentDataVersion(), version)
+		assert.Equal(t, db.CurrentMirrorDataVersion(), version)
 	}
 }
 

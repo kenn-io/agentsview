@@ -140,15 +140,15 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			var seed bytes.Buffer
 			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
 			if tc.scoped {
-				const oldVersion = 188
-				require.NotEmpty(t, db.ScopedDataVersionProviders(oldVersion, 189),
+				require.NotEmpty(t, db.ScopedDataVersionProviders(scopedUpgradeFixtureVersion, db.CurrentDataVersion()),
 					"fixture must exercise a scoped parser upgrade")
+				require.Equal(t, 207, db.CurrentDataVersion(), "update fixture for the latest parser upgrade")
 				conn, err := sql.Open("sqlite3", cfg.DBPath)
 				require.NoError(t, err)
 				_, err = conn.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id IN (SELECT id FROM sessions WHERE agent='claude') AND content LIKE 'visible-seed-%'`)
 				require.NoError(t, err)
 				if tc.persisted {
-					_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE agent='claude'`, oldVersion)
+					_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE agent='claude'`, scopedUpgradeFixtureVersion)
 					require.NoError(t, err)
 					_, err = conn.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
 					require.NoError(t, err)
@@ -156,9 +156,9 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 					require.NoError(t, conn.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version))
 					require.Equal(t, db.CurrentDataVersion(), version)
 				} else {
-					_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=?`, oldVersion)
+					_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=?`, scopedUpgradeFixtureVersion)
 					require.NoError(t, err)
-					_, err = conn.ExecContext(t.Context(), fmt.Sprintf(`PRAGMA user_version=%d`, oldVersion))
+					_, err = conn.ExecContext(t.Context(), fmt.Sprintf(`PRAGMA user_version=%d`, scopedUpgradeFixtureVersion))
 					require.NoError(t, err)
 				}
 				require.NoError(t, conn.Close())
