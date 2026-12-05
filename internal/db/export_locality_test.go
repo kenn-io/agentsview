@@ -2,11 +2,13 @@ package db
 
 import (
 	"encoding/json/v2"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/export"
 )
 
 func TestExportLocality(t *testing.T) {
@@ -131,6 +133,33 @@ func TestLocalityConversationContinuation(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, with.Changes)
 	assert.Equal(t, "local", with.Changes[0].Locality)
+}
+
+func TestLocalitySessionContinuation(t *testing.T) {
+	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
+	d.SetReportingMachine(host)
+	for _, id := range []string{"a", "b"} {
+		insertExportSession(t, d, Session{ID: id, Machine: "local", Agent: "claude"})
+	}
+	for _, version := range []int{0, export.SessionSummaryIDOrderSchemaVersion} {
+		t.Run(fmt.Sprint(version), func(t *testing.T) {
+			plain, err := d.ExportSessionSummaries(ctx, SessionExportOptions{SchemaVersion: version, Limit: 1})
+			require.NoError(t, err)
+			require.NotEmpty(t, plain.NextCursor)
+			_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: plain.NextCursor, Locality: true})
+			require.ErrorIs(t, err, ErrSessionExportCursorReset)
+			with, err := d.ExportSessionSummaries(ctx, SessionExportOptions{SchemaVersion: version, Limit: 1, Locality: true})
+			require.NoError(t, err)
+			require.NotEmpty(t, with.NextCursor)
+			with, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: with.NextCursor, Limit: 1})
+			require.NoError(t, err)
+			require.NotEmpty(t, with.Rows)
+			assert.Equal(t, "local", with.Rows[0].Locality)
+		})
+	}
 }
 
 func TestLocalityRemoteOriginRepublished(t *testing.T) {

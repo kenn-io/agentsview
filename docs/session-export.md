@@ -39,6 +39,8 @@ installation, `foreign` for another known installation, or `unknown` when its
 origin cannot be determined. Account-hosted conversations report `unknown`
 because the fetching machine does not establish their origin. Each page uses the
 identities recorded when it is read.
+Locality stays enabled when you resume a walk that included it. To add locality
+to a cursor without it, start a new walk.
 
 ## Output shapes
 
