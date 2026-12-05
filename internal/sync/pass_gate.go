@@ -29,7 +29,7 @@ func passGateFrom(ctx context.Context) *passGate {
 }
 
 // admit serializes starting a read with live callers entering the lock queue.
-func (g *passGate) admit(ctx context.Context, lock *engineSyncLock) bool {
+func (g *passGate) admit(ctx context.Context, lock *engineSyncLock) {
 	for {
 		lock.state.Lock()
 		live := len(lock.queue) > 0 && lock.queue[0].live
@@ -38,7 +38,7 @@ func (g *passGate) admit(ctx context.Context, lock *engineSyncLock) bool {
 			g.started++
 			g.mu.Unlock()
 			lock.state.Unlock()
-			return true
+			return
 		}
 		resume := g.resume
 		g.mu.Unlock()
@@ -46,7 +46,7 @@ func (g *passGate) admit(ctx context.Context, lock *engineSyncLock) bool {
 		select {
 		case <-resume:
 		case <-ctx.Done():
-			return false
+			return
 		}
 	}
 }

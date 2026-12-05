@@ -34,6 +34,9 @@ func changedPathWithinRoot(path, root string) bool {
 	if root == string(filepath.Separator) {
 		return strings.HasPrefix(path, root)
 	}
-	return strings.HasPrefix(path, root+string(filepath.Separator)) ||
-		strings.HasPrefix(path, root+"#")
+	return len(path) > len(root) && strings.HasPrefix(path, root) && changedPathBoundary(path[len(root)])
+}
+
+func changedPathBoundary(b byte) bool {
+	return b == byte(filepath.Separator) || b == '#'
 }

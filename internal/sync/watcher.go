@@ -711,7 +711,7 @@ func visitWatchPathPrefixes(path string, visit func(string)) {
 	}
 	visit(path)
 	for i := range len(path) {
-		if path[i] != byte(filepath.Separator) && path[i] != '#' {
+		if !changedPathBoundary(path[i]) {
 			continue
 		}
 		prefix := path[:i]
@@ -1458,12 +1458,9 @@ func (w *Watcher) loop() {
 	liveBusy := 0
 	// retryDueAt gates the sink's retained retry; fresh work keeps its own delay.
 	var retryDueAt time.Time
-	var callbackBatch WatchBatch
-	callbackRetry := false
 	liveHandoffAllowed := func() bool {
 		return w.livePathHandoffs && (callbackBusy || liveBusy > 0) &&
 			liveBusy < maxLivePathHandoffs &&
-			(!callbackBusy || watchBatchAllowsLiveHandoff(callbackBatch) && !callbackRetry) &&
 			(w.eventSink.RetryEmpty() || time.Now().Before(retryDueAt))
 	}
 	immediatePending := false
@@ -1589,8 +1586,6 @@ func (w *Watcher) loop() {
 		pendingDelay = w.batchDelay
 		immediatePending = false
 		callbackBusy = true
-		callbackBatch = batch
-		callbackRetry = dispatchedRetry
 		startCallback(batch, false, dispatchedRetry)
 		return true
 	}
@@ -1609,8 +1604,6 @@ func (w *Watcher) loop() {
 					return
 				}
 				callbackBusy, flushStarted = true, true
-				callbackBatch = flushBatch
-				callbackRetry = flushRetry
 				startCallback(flushBatch, false, flushRetry)
 				w.dispatchMu.Unlock()
 			}
@@ -1721,8 +1714,6 @@ func (w *Watcher) loop() {
 				liveBusy--
 			} else {
 				callbackBusy = false
-				callbackBatch = WatchBatch{}
-				callbackRetry = false
 			}
 			if flush != nil {
 				flushErr = errors.Join(flushErr, result.err)
