@@ -7,6 +7,8 @@ import { initI18n } from "../../i18n/index.js";
 import { router } from "../../stores/router.svelte.js";
 import { settings } from "../../stores/settings.svelte.js";
 import { ui } from "../../stores/ui.svelte.js";
+import { sync } from "../../stores/sync.svelte.js";
+import * as runtime from "../../api/runtime.js";
 
 let component: ReturnType<typeof mount>;
 
@@ -27,6 +29,8 @@ afterEach(() => {
   ui.isMobileViewport = false;
   ui.importOpen = false;
   ui.importProvider = null;
+  sync.serverVersion = null;
+  vi.restoreAllMocks();
   router.route = "sessions";
   router.params = {};
   window.history.replaceState(null, "", "/");
@@ -88,5 +92,19 @@ describe("EmptyArchivePanel", () => {
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
     expect(document.body.textContent).not.toContain("sessions in watched folders");
+  });
+
+  it.each(["read_only", "archive_only"])("hides the note in %s mode", async (mode) => {
+    sync.serverVersion = { [mode]: true } as NonNullable<typeof sync.serverVersion>;
+    component = mount(EmptyArchivePanel, { target: document.body });
+    await tick();
+    expect(document.body.textContent).not.toContain("sessions in watched folders");
+  });
+
+  it("explains browser sync on a remote connection", async () => {
+    vi.spyOn(runtime, "isRemoteConnection").mockReturnValue(true);
+    component = mount(EmptyArchivePanel, { target: document.body });
+    await tick();
+    expect(document.body.textContent).toContain("Browser sync is available on the local instance.");
   });
 });

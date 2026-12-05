@@ -4,10 +4,11 @@
   import { FolderIcon } from "../../icons.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { settings } from "../../stores/settings.svelte.js";
+  import { isRemoteConnection } from "../../api/runtime.js";
   import { ui } from "../../stores/ui.svelte.js";
   import SidebarToggleButton from "../layout/SidebarToggleButton.svelte";
 
-  const showAgentNote = $derived(settings.loaded && !settings.error && !settings.disabledAgents.includes("claude") && !settings.disabledAgents.includes("codex"));
+  const showAgentNote = $derived(!sync.readOnly && !sync.archiveOnly && settings.loaded && !settings.error && !settings.disabledAgents.includes("claude") && !settings.disabledAgents.includes("codex"));
 </script>
 
 <div class="empty-archive-panel" {@attach overlayScrollbars({ axis: "y" })}>
@@ -26,6 +27,9 @@
         <Button onclick={() => ui.openImport("claude-ai")}>{m.empty_archive_import_claude()}</Button>
         <Button onclick={() => ui.openImport()}>{m.empty_archive_sync_browser()}</Button>
       </div>
+      {#if isRemoteConnection()}
+        <p class="empty-archive-remote">{m.import_sync_remote_unavailable()}</p>
+      {/if}
     {/if}
   </EmptyState>
 </div>
@@ -51,5 +55,10 @@
     justify-content: center;
     gap: var(--space-2);
     margin-top: var(--space-3);
+  }
+
+  .empty-archive-remote {
+    color: var(--text-muted);
+    font-size: var(--font-size-sm);
   }
 </style>
