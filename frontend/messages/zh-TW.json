@@ -3210,6 +3210,8 @@
   ],
   "import_sync_remote_unavailable": "瀏覽器同步僅在本機執行個體上可用。",
   "import_sync_server_unavailable": "此伺服器不支援瀏覽器同步。",
+  "empty_archive_read_only_title": "尚無工作階段",
+  "empty_archive_single_desc": "監視資料夾中的 {agent} 工作階段在使用後自動顯示。",
   "empty_archive_title": "匯入 AI 對話",
   "empty_archive_desc": "監視資料夾中的 Claude Code 和 Codex 工作階段在使用後自動顯示。",
   "empty_archive_import_chatgpt": "匯入 ChatGPT 匯出檔案",

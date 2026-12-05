@@ -3207,6 +3207,8 @@
   ],
   "import_sync_remote_unavailable": "浏览器同步仅在本地实例上可用。",
   "import_sync_server_unavailable": "此服务器不支持浏览器同步。",
+  "empty_archive_read_only_title": "暂无会话",
+  "empty_archive_single_desc": "监视文件夹中的 {agent} 会话在使用后自动显示。",
   "empty_archive_title": "导入 AI 对话",
   "empty_archive_desc": "监视文件夹中的 Claude Code 和 Codex 会话在使用后自动显示。",
   "empty_archive_import_chatgpt": "导入 ChatGPT 导出文件",

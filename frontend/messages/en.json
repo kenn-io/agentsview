@@ -3332,6 +3332,8 @@
   ],
   "import_sync_remote_unavailable": "Browser sync is available on the local instance.",
   "import_sync_server_unavailable": "Browser sync is unavailable on this server.",
+  "empty_archive_read_only_title": "No sessions yet",
+  "empty_archive_single_desc": "{agent} sessions in watched folders appear automatically after use.",
   "empty_archive_title": "Bring in your AI conversations",
   "empty_archive_desc": "Claude Code and Codex sessions in watched folders appear automatically after use.",
   "empty_archive_import_chatgpt": "Import ChatGPT export",

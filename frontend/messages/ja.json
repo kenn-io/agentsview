@@ -3281,6 +3281,8 @@
   ],
   "import_sync_remote_unavailable": "ブラウザーの同期はローカルインスタンスで利用できます。",
   "import_sync_server_unavailable": "このサーバーではブラウザーの同期を利用できません。",
+  "empty_archive_read_only_title": "セッションはまだありません",
+  "empty_archive_single_desc": "監視対象フォルダー内の {agent} のセッションは、使用後に自動的に表示されます。",
   "empty_archive_title": "AI の会話を取り込む",
   "empty_archive_desc": "監視対象フォルダー内の Claude Code と Codex のセッションは、使用後に自動的に表示されます。",
   "empty_archive_import_chatgpt": "ChatGPT のエクスポートを取り込む",

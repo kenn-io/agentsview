@@ -3358,6 +3358,8 @@
   ],
   "import_sync_remote_unavailable": "La synchronisation du navigateur est disponible sur l’instance locale.",
   "import_sync_server_unavailable": "La synchronisation du navigateur est indisponible sur ce serveur.",
+  "empty_archive_read_only_title": "Aucune session pour le moment",
+  "empty_archive_single_desc": "Les sessions {agent} des dossiers surveillés apparaissent automatiquement après leur utilisation.",
   "empty_archive_title": "Importer vos conversations IA",
   "empty_archive_desc": "Les sessions Claude Code et Codex des dossiers surveillés apparaissent automatiquement après leur utilisation.",
   "empty_archive_import_chatgpt": "Importer une exportation ChatGPT",

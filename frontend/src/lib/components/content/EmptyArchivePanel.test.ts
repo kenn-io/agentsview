@@ -87,17 +87,30 @@ describe("EmptyArchivePanel", () => {
     }
   });
 
-  it.each(["claude", "codex"])("hides the note when %s is disabled", async (agent) => {
-    settings.disabledAgents = [agent];
+  const providers = [
+    ["claude", "Codex"],
+    ["codex", "Claude Code"],
+  ];
+  it.each(providers)("shows the provider when %s is disabled", async (disabled, enabled) => {
+    settings.disabledAgents = [disabled];
+    component = mount(EmptyArchivePanel, { target: document.body });
+    await tick();
+    expect(document.body.textContent).toContain(`${enabled} sessions in watched folders`);
+  });
+
+  it("hides the note when both providers are disabled", async () => {
+    settings.disabledAgents = ["claude", "codex"];
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
     expect(document.body.textContent).not.toContain("sessions in watched folders");
   });
 
-  it.each(["read_only", "archive_only"])("hides the note in %s mode", async (mode) => {
-    sync.serverVersion = { [mode]: true } as NonNullable<typeof sync.serverVersion>;
+  it.each(["readOnly", "archiveOnly"] as const)("hides the note in %s mode", async (mode) => {
+    vi.spyOn(sync, mode, "get").mockReturnValue(true);
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
+    expect(document.body.textContent).toContain("No sessions yet");
+    expect(document.body.textContent).not.toContain("Bring in your AI conversations");
     expect(document.body.textContent).not.toContain("sessions in watched folders");
   });
 

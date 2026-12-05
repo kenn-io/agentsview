@@ -8,7 +8,11 @@
   import { ui } from "../../stores/ui.svelte.js";
   import SidebarToggleButton from "../layout/SidebarToggleButton.svelte";
 
-  const showAgentNote = $derived(!sync.readOnly && !sync.archiveOnly && settings.loaded && !settings.error && !settings.disabledAgents.includes("claude") && !settings.disabledAgents.includes("codex"));
+  const canImport = $derived(!sync.readOnly && !sync.archiveOnly);
+  const claudeEnabled = $derived(!settings.disabledAgents.includes("claude"));
+  const codexEnabled = $derived(!settings.disabledAgents.includes("codex"));
+  const showAgentNote = $derived(canImport && settings.loaded && !settings.error && (claudeEnabled || codexEnabled));
+  const agentNote = $derived(claudeEnabled && codexEnabled ? m.empty_archive_desc() : m.empty_archive_single_desc({ agent: claudeEnabled ? "Claude Code" : "Codex" }));
 </script>
 
 <div class="empty-archive-panel" {@attach overlayScrollbars({ axis: "y" })}>
@@ -17,11 +21,11 @@
       <SidebarToggleButton placement="content" />
     </div>
   {/if}
-  <EmptyState title={m.empty_archive_title()} description={showAgentNote ? m.empty_archive_desc() : undefined}>
+  <EmptyState title={canImport ? m.empty_archive_title() : m.empty_archive_read_only_title()} description={showAgentNote ? agentNote : undefined}>
     {#snippet icon()}
       <FolderIcon size="40" strokeWidth="1.6" aria-hidden="true" />
     {/snippet}
-    {#if !sync.readOnly && !sync.archiveOnly}
+    {#if canImport}
       <div class="empty-archive-actions">
         <Button onclick={() => ui.openImport("chatgpt")}>{m.empty_archive_import_chatgpt()}</Button>
         <Button onclick={() => ui.openImport("claude-ai")}>{m.empty_archive_import_claude()}</Button>
