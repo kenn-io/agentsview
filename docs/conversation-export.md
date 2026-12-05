@@ -31,9 +31,9 @@ content. See the [changelog](/docs/changelog/#0440) for details on the parser
 fix.
 
 Pass `--include-locality` to `changes` or `session` to include each session's
-`locality`: `local`, `foreign`, or `unknown`. Sessions no longer held by the archive are `unknown`, as are account-hosted conversations,
-whose fetching machine does not establish their origin. Each page uses the
-identities recorded when it is read.
+`locality`: `local`, `foreign`, or `unknown`. Sessions absent from the archive
+and account-hosted conversations are `unknown`. Fetching machines cannot
+establish account-hosted origins. Each page uses the recorded identities.
 
 ## Start a copy and keep it current
 

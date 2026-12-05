@@ -141,11 +141,7 @@ func (db *DB) ExportConversationSession(ctx context.Context, opts ConversationSe
 	}
 	header.Revision = strconv.FormatInt(current, 10)
 	if opts.Locality {
-		identities, err := loadMachineIdentities(ctx, tx)
-		if err != nil {
-			return err
-		}
-		values, err := conversationLocalities(ctx, tx, identities, header.ArchiveID, db.reportingMachine, []string{opts.SessionID})
+		values, err := conversationLocalities(ctx, tx, db, header.ArchiveID, []string{opts.SessionID})
 		if err != nil {
 			return err
 		}

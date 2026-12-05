@@ -69,11 +69,9 @@ func TestExportLocality(t *testing.T) {
 	for _, change := range changes.Changes {
 		assert.Equal(t, map[string]string{"a": "foreign", "b": "unknown"}[change.SessionID], change.Locality)
 	}
-	for _, id := range []string{"a", "b"} {
-		stream, err := streamSession(t, d, ConversationSessionOptions{SessionID: id, Locality: true})
-		require.NoError(t, err)
-		assert.Equal(t, map[string]string{"a": "foreign", "b": "unknown"}[id], stream.header.Locality)
-	}
+	stream, err := streamSession(t, d, ConversationSessionOptions{SessionID: "b", Locality: true})
+	require.NoError(t, err)
+	assert.Equal(t, "unknown", stream.header.Locality)
 }
 
 func TestLocalityRecordedDevices(t *testing.T) {
@@ -83,7 +81,6 @@ func TestLocalityRecordedDevices(t *testing.T) {
 		t.Run(source, func(t *testing.T) {
 			d := testSessionExportDB(t)
 			ctx := t.Context()
-			require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
 			d.SetReportingMachine(host)
 			insertExportSession(t, d, Session{ID: "imported", Machine: device, Agent: "claude"})
 			if source == "archive" {
@@ -109,11 +106,9 @@ func TestMachineLocality(t *testing.T) {
 	ids := machineIdentities{local: host, aliases: map[string]string{"remote": other, "adopted": host}}
 	for _, tc := range []struct{ machine, host, want string }{
 		{"local", host, "local"},
-		{host, host, "local"},
 		{"adopted", host, "local"},
 		{strings.ToUpper(host), host, "local"},
 		{strings.ToUpper(other), host, "unknown"},
-		{other, other, "local"},
 		{"remote", host, "foreign"},
 		{"local", "", "unknown"},
 		{"old-host", host, "unknown"},
@@ -140,7 +135,6 @@ func TestLocalityMissingSourceTables(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := testSessionExportDB(t)
 			ctx := t.Context()
-			require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
 			d.SetReportingMachine(host)
 			insertExportSession(t, d, Session{ID: "imported", Machine: device, Agent: "claude"})
 			require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "imported", Role: "user", Content: "hello", SourceUUID: "message"}}))

@@ -277,15 +277,11 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 		return result, err
 	}
 	if opts.Locality {
-		identities, err := loadMachineIdentities(ctx, tx)
-		if err != nil {
-			return result, err
-		}
 		ids := make([]string, 0, len(result.Changes))
 		for _, change := range result.Changes {
 			ids = append(ids, change.SessionID)
 		}
-		values, err := conversationLocalities(ctx, tx, identities, result.ArchiveID, db.reportingMachine, ids)
+		values, err := conversationLocalities(ctx, tx, db, result.ArchiveID, ids)
 		if err != nil {
 			return result, err
 		}
@@ -336,36 +332,21 @@ func (db *DB) prepareConversationExport(ctx context.Context, mode string) error 
 	return err
 }
 
-func conversationLocalities(ctx context.Context, tx *sql.Tx, identities machineIdentities, archiveID, reportingMachine string, sessionIDs []string) (map[string]string, error) {
+func conversationLocalities(ctx context.Context, tx *sql.Tx, db *DB, archiveID string, sessionIDs []string) (map[string]string, error) {
+	identities, err := loadMachineIdentities(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 	values := make(map[string]string, len(sessionIDs))
-	ids := make([]string, 0, len(sessionIDs))
 	for _, id := range sessionIDs {
-		if _, ok := values[id]; !ok {
-			values[id] = "unknown"
-			ids = append(ids, id)
-		}
+		values[id] = "unknown"
 	}
-	for start := 0; start < len(ids); start += maxSQLVars {
-		chunk := ids[start:min(start+maxSQLVars, len(ids))]
-		if err := func() error {
-			rows, err := tx.QueryContext(ctx, `SELECT id,machine,agent FROM sessions WHERE id IN (`+placeholderList(len(chunk))+`)`, stringArgs(chunk)...)
-			if err != nil {
-				return err
-			}
-			defer rows.Close()
-			for rows.Next() {
-				var id, machine, agent string
-				if err := rows.Scan(&id, &machine, &agent); err != nil {
-					return err
-				}
-				values[id] = identities.locality(agent, machine, archiveID, reportingMachine)
-			}
-			return errors.Join(rows.Err(), rows.Close())
-		}(); err != nil {
-			return nil, err
-		}
-	}
-	return values, nil
+	err = queryChunked(sessionIDs, func(chunk []string) error {
+		return readChangeStreamSessionMachinesTx(ctx, tx, chunk, func(id, machine, agent string) {
+			values[id] = identities.locality(agent, machine, archiveID, db.reportingMachine)
+		})
+	})
+	return values, err
 }
 
 func conversationArchiveIdentity(ctx context.Context, tx *sql.Tx) (string, string, error) {

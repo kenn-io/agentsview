@@ -41,14 +41,13 @@ func loadMachineIdentities(ctx context.Context, tx *sql.Tx) (machineIdentities, 
 	}
 	// A remote host's recorded origin names its sessions; an adopted alias
 	// redirects a former name of this archive. Aliases win, ordered last.
-	query := `
+	rows, err := tx.QueryContext(ctx, `
 		SELECT substr(key, length('machine_origin:') + 1), value, 0
 		FROM pg_sync_state WHERE key LIKE 'machine\_origin:%' ESCAPE '\'
 		UNION ALL
 		SELECT substr(key, length('machine_alias:') + 1), value, 1
 		FROM pg_sync_state WHERE key LIKE 'machine\_alias:%' ESCAPE '\'
-		ORDER BY 3`
-	rows, err := tx.QueryContext(ctx, query)
+		ORDER BY 3`)
 	if err != nil {
 		return ids, err
 	}
@@ -65,18 +64,15 @@ func loadMachineIdentities(ctx context.Context, tx *sql.Tx) (machineIdentities, 
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return ids, err
 	}
-	var provenance, roots bool
-	if err := tx.QueryRowContext(ctx, `SELECT
-		EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='archive_session_provenance'),
-		EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='raw_archive_roots')`).Scan(&provenance, &roots); err != nil {
-		return ids, err
-	}
 	var sources []string
-	if provenance {
-		sources = append(sources, "SELECT device_id FROM archive_session_provenance")
-	}
-	if roots {
-		sources = append(sources, "SELECT device_id FROM raw_archive_roots")
+	for _, table := range []string{"archive_session_provenance", "raw_archive_roots"} {
+		exists, err := txHasTable(ctx, tx, table)
+		if err != nil {
+			return ids, err
+		}
+		if exists {
+			sources = append(sources, "SELECT device_id FROM "+table)
+		}
 	}
 	if len(sources) == 0 {
 		return ids, nil
@@ -92,9 +88,7 @@ func loadMachineIdentities(ctx context.Context, tx *sql.Tx) (machineIdentities, 
 		if err := rows.Scan(&device); err != nil {
 			return ids, err
 		}
-		if !strings.EqualFold(device, ids.local) {
-			ids.devices[strings.ToLower(device)] = true
-		}
+		ids.devices[strings.ToLower(device)] = true
 	}
 	return ids, errors.Join(rows.Err(), rows.Close())
 }
@@ -117,10 +111,7 @@ func (m machineIdentities) origin(machine, archiveID string) string {
 }
 
 func (m machineIdentities) locality(agent, machine, archiveID, host string) string {
-	if parser.IsAccountHostedAgent(parser.AgentType(agent)) {
-		return "unknown"
-	}
-	if host == "" {
+	if host == "" || parser.IsAccountHostedAgent(parser.AgentType(agent)) {
 		return "unknown"
 	}
 	origin := m.origin(machine, archiveID)
