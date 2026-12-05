@@ -9400,11 +9400,8 @@ func (e *Engine) collectAndBatchWithOptions(
 	}
 
 flush:
-	if gate != nil && ctx.Err() == nil {
-		handoff()
-	}
-	resumeGate()
 	if turnFailed || turn.hold(ctx) != nil {
+		resumeGate()
 		stats.Aborted = true
 		releaseParseRetentionLeases(pendingLeases)
 		closeCodexStagingSinks(pendingStaged)
@@ -9417,6 +9414,10 @@ flush:
 		)
 	}
 	flushPending()
+	if gate != nil && ctx.Err() == nil {
+		handoff()
+	}
+	resumeGate()
 	if ctx.Err() != nil && e.discardWritesOnCancel {
 		return stats
 	}

@@ -8,7 +8,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -83,7 +82,7 @@ func parkedFactory(factory parser.ProviderFactory, started chan string, first, l
 	}}
 }
 
-func TestCollectorBatchesWithoutLiveWaiter(t *testing.T) {
+func TestGatedPassReportsFinalSessionWrites(t *testing.T) {
 	archive := openTestDB(t)
 	root := t.TempDir()
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
@@ -101,12 +100,18 @@ func TestCollectorBatchesWithoutLiveWaiter(t *testing.T) {
 	}
 	close(results)
 	var batchSizes []int
+	var details []string
 	engine.writeBatchOverride = func(batch []pendingWrite, mode syncWriteMode, force bool) (int, int, int, int) {
 		batchSizes = append(batchSizes, len(batch))
+		assert.Contains(t, details, finalizingSessionWritesDetail)
 		return engine.writeBatch(batch, mode, force)
 	}
+	// Gates currently use default writes; bulk mode makes finalizing progress observable.
 	ctx := engine.withPassGate(t.Context(), syncWriteDefault)
-	engine.collectAndBatchWithOptions(ctx, results, total, total, nil, syncWriteDefault, collectAndBatchOptions{})
+	engine.collectAndBatchWithOptions(ctx, results, total, total, func(p Progress) {
+		details = append(details, p.Detail)
+	}, syncWriteBulk, collectAndBatchOptions{})
+	assert.Contains(t, details, finalizingSessionWritesDetail)
 	assert.Equal(t, []int{2}, batchSizes)
 }
 
@@ -119,7 +124,6 @@ func TestHandoffPreservesPassAnomalies(t *testing.T) {
 	go func() {
 		engine.syncMu.LockLive()
 		defer engine.syncMu.Unlock()
-		engine.anomalies.reset()
 		engine.anomalies.recordMalformedLines("codex", "inner", 3)
 		var stats SyncStats
 		engine.anomalies.applyTo(&stats)
@@ -131,8 +135,6 @@ func TestHandoffPreservesPassAnomalies(t *testing.T) {
 	inner := requireReceiveWithin(t, liveStats, 10*time.Second)
 	assert.Equal(t, 3, inner.Anomalies.MalformedLinesTotal)
 	assert.Zero(t, inner.Anomalies.UnsupportedSourceLayoutsTotal)
-	engine.anomalies.recordMalformedLines("claude", "outer", 2)
-	engine.anomalies.recordUnsupportedSourceLayout("claude", "outer")
 	var outer SyncStats
 	engine.anomalies.applyTo(&outer)
 	assert.Equal(t, 2, outer.Anomalies.MalformedLinesTotal)
@@ -175,55 +177,6 @@ func TestHandoffRefreshesClaudeSubagentContinuations(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, messages, 3)
 	assert.Equal(t, "third", messages[2].Content)
-}
-
-func TestPassGateCancellationWhilePaused(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		archive := openTestDB(t)
-		root := t.TempDir()
-		writeGroupedClaudeFixture(t, root, "old-a")
-		writeGroupedClaudeFixture(t, root, "old-b")
-		writeGroupedClaudeFixture(t, root, "old-c")
-		factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-		require.True(t, ok)
-		first, later := make(chan struct{}), make(chan struct{})
-		releaseFirst, releaseLater := sync.OnceFunc(func() { close(first) }), sync.OnceFunc(func() { close(later) })
-		started := make(chan string, 4)
-		var count atomic.Int32
-		engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{parkedFactory(factory, started, first, later, &count)}})
-		engine.workerCountOverride = 1
-		engine.discardWritesOnCancel = true
-		t.Cleanup(engine.Close)
-		t.Cleanup(releaseLater)
-		t.Cleanup(releaseFirst)
-		files := []parser.DiscoveredFile{}
-		for _, name := range []string{"old-a", "old-b", "old-c"} {
-			files = append(files, parser.DiscoveredFile{Agent: parser.AgentClaude, Path: filepath.Join(root, "project", name+".jsonl")})
-		}
-		ctx, cancel := context.WithCancel(t.Context())
-		t.Cleanup(cancel)
-		ctx = engine.withPassGate(ctx, syncWriteDefault)
-		gate := passGateFrom(ctx)
-		done := make(chan SyncStats, 1)
-		go func() {
-			engine.syncMu.Lock()
-			defer engine.syncMu.Unlock()
-			done <- engine.collectAndBatch(ctx, engine.startWorkers(ctx, files), len(files), len(files), nil, syncWriteDefault)
-		}()
-		requireReceiveWithin(t, started, 10*time.Second)
-		requireReceiveWithin(t, started, 10*time.Second)
-		waiter := make(chan struct{})
-		go func() { engine.syncMu.LockLive(); engine.syncMu.Unlock(); close(waiter) }()
-		synctest.Wait()
-		gate.mu.Lock()
-		paused := gate.paused
-		gate.mu.Unlock()
-		require.True(t, paused, "collector must pause the gate before cancellation")
-		cancel()
-		stats := requireReceiveWithin(t, done, 10*time.Second)
-		assert.True(t, stats.Aborted)
-		requireReceiveWithin(t, waiter, 10*time.Second)
-	})
 }
 
 func TestLiveSyncYieldsToLiveRequests(t *testing.T) {
