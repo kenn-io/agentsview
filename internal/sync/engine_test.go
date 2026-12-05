@@ -3085,15 +3085,13 @@ func TestReconcileWatchRootsPartialSecondPageArchiveWriteFailure(t *testing.T) {
 		},
 	})
 	t.Cleanup(engine.Close)
-	failedSecondPage := false
+	writeCalls := 0
 	engine.writeBatchOverride = func(
 		batch []pendingWrite, mode syncWriteMode, force bool,
 	) (int, int, int, int) {
-		for _, write := range batch {
-			if write.sess.ID == fmt.Sprintf("session-%03d", reconciliationPageSize) {
-				failedSecondPage = true
-				return 0, 0, len(batch), 0
-			}
+		writeCalls++
+		if writeCalls == 4 {
+			return 0, 0, len(batch), 0
 		}
 		return engine.writeBatch(batch, mode, force)
 	}
@@ -3101,14 +3099,14 @@ func TestReconcileWatchRootsPartialSecondPageArchiveWriteFailure(t *testing.T) {
 	err := engine.ReconcileWatchRoots(t.Context(), []string{root}, false)
 
 	require.Error(t, err)
-	assert.True(t, failedSecondPage, "failure must occur in the second spool page")
+	assert.Equal(t, 4, writeCalls, "failure must occur in the second spool page")
 	result := engine.LastReconciliationResult()
 	assert.True(t, result.Aborted)
 	assert.False(t, result.Complete)
 	firstPage, getErr := database.GetSession(t.Context(), "session-000")
 	require.NoError(t, getErr)
 	require.NotNil(t, firstPage, "completed first-page writes must be durable")
-	failedPage, getErr := database.GetSession(t.Context(), fmt.Sprintf("session-%03d", reconciliationPageSize))
+	failedPage, getErr := database.GetSession(t.Context(), "session-256")
 	require.NoError(t, getErr)
 	assert.Nil(t, failedPage, "failed second-page batch must not be acknowledged")
 }

@@ -110,17 +110,6 @@ func TestCollectorBatchesWithoutLiveWaiter(t *testing.T) {
 	assert.Equal(t, []int{2}, batchSizes)
 }
 
-func TestHandoffRefreshesPassCaches(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		run  func(*testing.T)
-	}{
-		{"claude continuations", handoffRefreshesClaudeSubagentContinuations},
-	} {
-		t.Run(tc.name, tc.run)
-	}
-}
-
 func TestHandoffPreservesPassAnomalies(t *testing.T) {
 	var engine Engine
 	engine.syncMu.Lock()
@@ -150,17 +139,7 @@ func TestHandoffPreservesPassAnomalies(t *testing.T) {
 	assert.Equal(t, 1, outer.Anomalies.UnsupportedSourceLayoutsTotal)
 }
 
-func handoffSyncPaths(t *testing.T, engine *Engine, ctx context.Context, path string) {
-	t.Helper()
-	done := make(chan error, 1)
-	go func() { done <- engine.SyncPathsContext(t.Context(), []string{path}) }()
-	require.Eventually(t, func() bool { return engine.syncMu.liveWaiting() }, 10*time.Second, time.Millisecond)
-	require.True(t, engine.handoffLive(ctx))
-	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
-}
-
-func handoffRefreshesClaudeSubagentContinuations(t *testing.T) {
-	t.Helper()
+func TestHandoffRefreshesClaudeSubagentContinuations(t *testing.T) {
 	root := t.TempDir()
 	write := func(parent, stamp, message string) string {
 		path := filepath.Join(root, "project", parent, "subagents", "agent-worker.jsonl")
@@ -182,7 +161,11 @@ func handoffRefreshesClaudeSubagentContinuations(t *testing.T) {
 	third := write("parent-c", "2026-08-05T03:44:00Z", "third")
 	engine.syncMu.Lock()
 	defer engine.syncMu.Unlock()
-	handoffSyncPaths(t, engine, ctx, third)
+	done := make(chan error, 1)
+	go func() { done <- engine.SyncPathsContext(t.Context(), []string{third}) }()
+	require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
+	require.True(t, engine.handoffLive(ctx))
+	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
 	messages, err := archive.GetAllMessages(t.Context(), "agent-worker")
 	require.NoError(t, err)
 	require.Len(t, messages, 3)
@@ -194,7 +177,7 @@ func handoffRefreshesClaudeSubagentContinuations(t *testing.T) {
 	assert.Equal(t, "third", messages[2].Content)
 }
 
-func TestPassGateCancellationResumesProducer(t *testing.T) {
+func TestPassGateCancellationWhilePaused(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		archive := openTestDB(t)
 		root := t.TempDir()
@@ -235,7 +218,7 @@ func TestPassGateCancellationResumesProducer(t *testing.T) {
 		gate.mu.Lock()
 		paused := gate.paused
 		gate.mu.Unlock()
-		require.True(t, paused, "collector must stop the feeder before cancellation")
+		require.True(t, paused, "collector must pause the gate before cancellation")
 		cancel()
 		stats := requireReceiveWithin(t, done, 10*time.Second)
 		assert.True(t, stats.Aborted)
