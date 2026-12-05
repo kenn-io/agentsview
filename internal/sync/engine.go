@@ -4534,9 +4534,32 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		})
 		return SyncStats{}, 0, passEpilogueEligibility{}, nil
 	}
-	stats, metrics, tombstoned, eligibility, wakePaths, err := e.reconcileWatchRootsStreamedLocked(
-		ctx, plans, fullCoverage, force, onProgress,
-	)
+	var stats SyncStats
+	var metrics ReconciliationMetrics
+	var tombstoned int
+	var eligibility passEpilogueEligibility
+	var wakePaths []string
+	var err error
+	// A handoff invalidates deletion proof. Repeat clean passes until one can
+	// establish it, while preserving changes and epilogue work from each pass.
+	for {
+		passCtx := withHandoffPass(ctx)
+		passStats, passMetrics, passTombstoned, passEligibility, passWakePaths, passErr := e.reconcileWatchRootsStreamedLocked(
+			passCtx, plans, fullCoverage, force, onProgress,
+		)
+		mergeReconciliationSyncStats(&stats, passStats)
+		metrics = passMetrics
+		tombstoned += passTombstoned
+		eligibility.repair = eligibility.repair || passEligibility.repair
+		eligibility.link = eligibility.link || passEligibility.link
+		eligibility.persist = eligibility.persist || passEligibility.persist
+		wakePaths = append(wakePaths, passWakePaths...)
+		err = passErr
+		state := passCtx.Value(handoffPassKey{}).(*handoffPassState)
+		if !state.yielded || err != nil || ctx.Err() != nil {
+			break
+		}
+	}
 	if len(wakePaths) > 0 && ctx.Err() == nil && !stats.Aborted {
 		wakeStats, wakeTombstoned, wakeErr := e.syncChangedPathsLocked(ctx, wakePaths)
 		var merged SyncStats
@@ -4727,7 +4750,6 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		return SyncStats{Aborted: true}, metrics, 0, eligibility, nil, err
 	}
 	ctx = e.parsePolicyContext(ctx)
-	ctx = withHandoffPass(ctx)
 	if force {
 		preparation, _ := ctx.Value(recoveryCachePreparationKey{}).(*recoveryCachePreparation)
 		if preparation == nil || !preparation.prepared {
@@ -5016,21 +5038,13 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		}
 	}
 	handoffState, _ := ctx.Value(handoffPassKey{}).(*handoffPassState)
-	if handoffState != nil && handoffState.yielded {
-		var retryRoots []string
-		for _, scope := range completedScopes {
-			retryRoots = append(retryRoots, scope.roots...)
-		}
-		slices.Sort(retryRoots)
-		retryRoots = slices.Compact(retryRoots)
-		retErr = errors.Join(retErr, &incompleteReconciliationError{roots: retryRoots, completed: completedScopes, cause: errors.New("reconciliation changed during handoff")})
-	}
+	yielded := handoffState != nil && handoffState.yielded
 	canTombstoneCompletedScopes :=
-		retErr == nil && (failures > 0 || stats.Deferred > 0) &&
+		!yielded && retErr == nil && (failures > 0 || stats.Deferred > 0) &&
 			stats.Failed == 0 && !stats.Aborted
 	if failures > 0 || stats.Deferred > 0 {
 		retryRoots := append([]string(nil), failedRoots...)
-		if retErr != nil || stats.deferredRetryOverflow {
+		if yielded || retErr != nil || stats.deferredRetryOverflow {
 			for _, completed := range completedScopes {
 				retryRoots = append(retryRoots, completed.roots...)
 			}
@@ -5071,7 +5085,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		e.lastSyncStats = stats
 		e.mu.Unlock()
 	}
-	if retErr == nil && ctx.Err() == nil && stats.ProcessingComplete() {
+	if !yielded && retErr == nil && ctx.Err() == nil && stats.ProcessingComplete() {
 		tombstoned, retErr = e.tombstoneMissingWatchSourceScopesLocked(
 			ctx, completedScopes, spool,
 		)

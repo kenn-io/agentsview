@@ -66,7 +66,7 @@ func (p hookedProvider) FindSource(ctx context.Context, req parser.FindSourceReq
 
 func parkedFactory(factory parser.ProviderFactory, started chan string, first, later <-chan struct{}, count *atomic.Int32) hookedProviderFactory {
 	return hookedProviderFactory{ProviderFactory: factory, parse: func(ctx context.Context, req parser.ParseRequest) {
-		if filepath.Base(req.Source.DisplayPath) == "live.jsonl" {
+		if filepath.Base(req.Source.DisplayPath) == "live.jsonl" || filepath.Base(req.Source.DisplayPath) == "missing.jsonl" {
 			return
 		}
 		n := count.Add(1)
@@ -296,6 +296,20 @@ func TestReconcileRetriesAfterLiveHandoff(t *testing.T) {
 	t.Cleanup(releaseFirst)
 	livePath := filepath.Join(root, "project", "live.jsonl")
 	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{livePath}))
+	writeGroupedClaudeFixture(t, root, "missing")
+	missingPath := filepath.Join(root, "project", "missing.jsonl")
+	require.NoError(t, engine.ReconcileProviderRoots(t.Context(), parser.AgentClaude, []string{root}))
+	require.NoError(t, os.Remove(missingPath))
+	defaultFactory := engine.reconciliationSpoolFactory
+	var passes atomic.Int32
+	var preservedBeforeRetry bool
+	engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
+		if passes.Add(1) == 2 {
+			session, err := archive.GetSessionFull(ctx, "missing")
+			preservedBeforeRetry = err == nil && session != nil && session.SourceMissingAt == nil
+		}
+		return defaultFactory(ctx, path)
+	}
 	for _, id := range []string{"old-a", "old-b", "old-c"} {
 		writeGroupedClaudeFixture(t, root, id)
 	}
@@ -308,8 +322,11 @@ func TestReconcileRetriesAfterLiveHandoff(t *testing.T) {
 	releaseFirst()
 	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
 	releaseLater()
-	var retry *incompleteReconciliationError
-	require.ErrorAs(t, requireReceiveWithin(t, done, 10*time.Second), &retry)
-	assert.Contains(t, retry.ReconciliationRetryRoots(), root)
-	require.NoError(t, engine.ReconcileProviderRoots(t.Context(), parser.AgentClaude, []string{root}))
+	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
+	assert.EqualValues(t, 2, passes.Load())
+	assert.True(t, preservedBeforeRetry, "the handed-off pass must not mark missing sources")
+	session, err := archive.GetSessionFull(t.Context(), "missing")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.NotNil(t, session.SourceMissingAt, "the retry marks missing sources")
 }
