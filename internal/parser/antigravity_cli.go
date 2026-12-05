@@ -739,11 +739,16 @@ func normalizeAntigravityCLIUserMessage(msg *ParsedMessage, history map[string]s
 	if _, authored := history[strings.TrimSpace(msg.Content)]; authored {
 		return
 	}
-	if normalizedAntigravityPrompt(msg.Content) == antigravityCLINoToolCallNudge {
-		msg.IsSystem = true
-		return
-	}
 	extracted := extractAntigravityCLIUserRequest(msg.Content)
+	if normalizedAntigravityPrompt(extracted) == antigravityCLINoToolCallNudge {
+		if _, authored := history[strings.TrimSpace(extracted)]; !authored {
+			msg.Content = extracted
+			msg.ContentLength = len(msg.Content)
+			msg.IsSystem = true
+			msg.DialogueText = nil
+			return
+		}
+	}
 	if extracted == msg.Content {
 		return
 	}

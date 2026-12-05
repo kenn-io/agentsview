@@ -552,7 +552,7 @@ func TestAntigravityCLIDBNoToolCallNudgeIsNotAUserTurn(t *testing.T) {
 	// line break that normalization must ignore.
 	const nudge = "  You did not call any tools.\nYou should continue calling tools until you've completed your task. If you have completed your task call the finish tool.\n"
 
-	writeSession := func(t *testing.T) (string, string) {
+	writeSession := func(t *testing.T, nudgeText string) (string, string) {
 		t.Helper()
 		root := t.TempDir()
 		mustMkdir(t, filepath.Join(root, "conversations"))
@@ -565,7 +565,7 @@ func TestAntigravityCLIDBNoToolCallNudgeIsNotAUserTurn(t *testing.T) {
 		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 			1, 15, agTestPlannerStep(1779000100, "review verdict", ""))
 		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
-			2, 14, agTestUserStep(1779000200, nudge))
+			2, 14, agTestUserStep(1779000200, nudgeText))
 		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 			3, 15, agTestPlannerStep(1779000300, "done", ""))
 		require.NoError(t, db.Close())
@@ -573,19 +573,34 @@ func TestAntigravityCLIDBNoToolCallNudgeIsNotAUserTurn(t *testing.T) {
 	}
 
 	t.Run("runner nudge is a system row", func(t *testing.T) {
-		_, dbPath := writeSession(t)
+		_, dbPath := writeSession(t, nudge)
 		sess, msgs, err := parseAntigravityCLITestSession(t, dbPath, "", "test-machine")
 		require.NoError(t, err)
 		require.Len(t, msgs, 4)
 		assert.Equal(t, RoleUser, msgs[2].Role)
 		assert.Contains(t, msgs[2].Content, "You did not call any tools.")
 		assert.True(t, msgs[2].IsSystem, "runner nudge is a system row")
+		assert.Nil(t, msgs[2].DialogueText, "system rows leave dialogue unset")
+		assert.Equal(t, 1, sess.UserMessageCount)
+		assert.Equal(t, prompt, sess.FirstMessage)
+	})
+
+	t.Run("wrapped runner nudge is a system row", func(t *testing.T) {
+		wrapped := "<USER_REQUEST>\n" + strings.TrimSpace(nudge) + "\n</USER_REQUEST>\n<ADDITIONAL_METADATA>ignored</ADDITIONAL_METADATA>"
+		_, dbPath := writeSession(t, wrapped)
+		sess, msgs, err := parseAntigravityCLITestSession(t, dbPath, "", "test-machine")
+		require.NoError(t, err)
+		require.Len(t, msgs, 4)
+		assert.Equal(t, RoleUser, msgs[2].Role)
+		assert.Equal(t, strings.TrimSpace(nudge), msgs[2].Content)
+		assert.True(t, msgs[2].IsSystem, "wrapped runner nudge is a system row")
+		assert.Nil(t, msgs[2].DialogueText, "system rows leave dialogue unset")
 		assert.Equal(t, 1, sess.UserMessageCount)
 		assert.Equal(t, prompt, sess.FirstMessage)
 	})
 
 	t.Run("same text in history stays a user turn", func(t *testing.T) {
-		root, dbPath := writeSession(t)
+		root, dbPath := writeSession(t, nudge)
 		promptJSON, err := json.Marshal(prompt)
 		require.NoError(t, err)
 		typedJSON, err := json.Marshal(strings.TrimSpace(nudge))
@@ -599,6 +614,7 @@ func TestAntigravityCLIDBNoToolCallNudgeIsNotAUserTurn(t *testing.T) {
 		require.Len(t, msgs, 4)
 		assert.Equal(t, RoleUser, msgs[2].Role)
 		assert.False(t, msgs[2].IsSystem, "a typed prompt keeps its user turn")
+		assert.Equal(t, new(strings.TrimSpace(nudge)), msgs[2].DialogueText)
 		assert.Equal(t, 2, sess.UserMessageCount)
 	})
 }
