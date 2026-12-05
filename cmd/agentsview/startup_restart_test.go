@@ -113,13 +113,12 @@ func TestSettledDaemonAuditsChangedSessions(t *testing.T) {
 
 func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 	for _, tc := range []struct {
-		name                          string
-		scoped, skip, fail, persisted bool
+		name                  string
+		skip, fail, persisted bool
 	}{
-		{name: "ordinary"},
-		{name: "scoped upgrade", scoped: true},
-		{name: "persisted scoped upgrade with skip initial sync", scoped: true, skip: true, persisted: true},
-		{name: "scoped upgrade with incomplete pass", scoped: true, fail: true},
+		{name: "scoped upgrade"},
+		{name: "persisted scoped upgrade with skip initial sync", skip: true, persisted: true},
+		{name: "scoped upgrade with incomplete pass", fail: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateServeTestHome(t)
@@ -139,30 +138,22 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 			var seed bytes.Buffer
 			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
-			if tc.scoped {
-				const oldVersion = 188
-				require.NotEmpty(t, db.ScopedDataVersionProviders(oldVersion, 189),
-					"fixture must exercise a scoped parser upgrade")
-				conn, err := sql.Open("sqlite3", cfg.DBPath)
+			const oldVersion = 188
+			require.NotEmpty(t, db.ScopedDataVersionProviders(oldVersion, 189),
+				"fixture must exercise a scoped parser upgrade")
+			conn, err := sql.Open("sqlite3", cfg.DBPath)
+			require.NoError(t, err)
+			_, err = conn.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id IN (SELECT id FROM sessions WHERE agent='claude') AND content LIKE 'visible-seed-%'`)
+			require.NoError(t, err)
+			if tc.persisted {
+				markScopedUpgradePending(t, conn, oldVersion)
+			} else {
+				_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=?`, oldVersion)
 				require.NoError(t, err)
-				_, err = conn.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id IN (SELECT id FROM sessions WHERE agent='claude') AND content LIKE 'visible-seed-%'`)
+				_, err = conn.ExecContext(t.Context(), fmt.Sprintf(`PRAGMA user_version=%d`, oldVersion))
 				require.NoError(t, err)
-				if tc.persisted {
-					_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE agent='claude'`, oldVersion)
-					require.NoError(t, err)
-					_, err = conn.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
-					require.NoError(t, err)
-					var version int
-					require.NoError(t, conn.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version))
-					require.Equal(t, db.CurrentDataVersion(), version)
-				} else {
-					_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=?`, oldVersion)
-					require.NoError(t, err)
-					_, err = conn.ExecContext(t.Context(), fmt.Sprintf(`PRAGMA user_version=%d`, oldVersion))
-					require.NoError(t, err)
-				}
-				require.NoError(t, conn.Close())
 			}
+			require.NoError(t, conn.Close())
 			writeRestartSession(t, cfg, "before-worker")
 
 			started, release := make(chan syncWorkerRequest, 1), make(chan struct{})
@@ -195,17 +186,15 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			require.Contains(t, restartGet(t, base+"/api/v1/sessions/sidebar-index?limit=500"), "visible-seed-0")
 			statusBody := restartGet(t, base+"/api/v1/sync/status")
 			require.Contains(t, statusBody, `"startup_pending":true`)
-			if tc.scoped {
-				var status struct {
-					WritesPaused bool `json:"writes_paused"`
-				}
-				require.NoError(t, json.Unmarshal([]byte(statusBody), &status))
-				assert.True(t, status.WritesPaused)
-				contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
-				require.Contains(t, contents, "old transcript")
-				assert.NotContains(t, contents, sessionID)
+			var status struct {
+				WritesPaused bool `json:"writes_paused"`
 			}
-			if tc.scoped && !tc.persisted && !tc.fail {
+			require.NoError(t, json.Unmarshal([]byte(statusBody), &status))
+			assert.True(t, status.WritesPaused)
+			contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
+			require.Contains(t, contents, "old transcript")
+			assert.NotContains(t, contents, sessionID)
+			if !tc.persisted && !tc.fail {
 				require.Eventually(t, func() bool {
 					status := restartGet(t, base+"/api/v1/sync/status")
 					return strings.Contains(status, `"upgrade_pending":true`)
@@ -269,23 +258,34 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				return err == nil && !stale && strings.Contains(status, `"startup_pending":false`) &&
 					strings.Contains(status, `"writes_paused":false`)
 			}, 30*time.Second, 100*time.Millisecond)
-			if tc.scoped {
-				require.Eventually(t, func() bool {
-					conn, err := sql.Open("sqlite3", cfg.DBPath)
-					if err != nil {
-						return false
-					}
-					defer conn.Close()
-					var state string
-					return conn.QueryRowContext(t.Context(), "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state) == nil && state == "1:ready"
-				}, 30*time.Second, 100*time.Millisecond)
-			}
+			require.Eventually(t, func() bool {
+				conn, err := sql.Open("sqlite3", cfg.DBPath)
+				if err != nil {
+					return false
+				}
+				defer conn.Close()
+				var state string
+				return conn.QueryRowContext(t.Context(), "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state) == nil && state == "1:ready"
+			}, 30*time.Second, 100*time.Millisecond)
 			require.Contains(t, restartGet(t, base+"/api/v1/sessions/sidebar-index?limit=500"), "before-worker")
-			contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
+			contents = restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
 			require.Contains(t, contents, sessionID)
 			require.NotContains(t, contents, "old transcript")
 		})
 	}
+}
+
+// markScopedUpgradePending records a parser upgrade that a restart must
+// apply in the startup worker.
+func markScopedUpgradePending(t *testing.T, conn *sql.DB, oldVersion int) {
+	t.Helper()
+	_, err := conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE agent='claude'`, oldVersion)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
+	require.NoError(t, err)
+	var version int
+	require.NoError(t, conn.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version))
+	require.Equal(t, db.CurrentDataVersion(), version)
 }
 
 func TestServeStartupWorkerFailure(t *testing.T) {
@@ -297,6 +297,10 @@ func TestServeStartupWorkerFailure(t *testing.T) {
 	path := writeRestartSession(t, cfg, "visible-seed")
 	var seed bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
+	conn, err := sql.Open("sqlite3", cfg.DBPath)
+	require.NoError(t, err)
+	markScopedUpgradePending(t, conn, 188)
+	require.NoError(t, conn.Close())
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	require.NoError(t, err)
 	_, err = f.WriteString(testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-02T00:00:03Z", "partial-commit").String())
@@ -353,8 +357,14 @@ func TestServeStartupWorkerWithoutChangesDoesNotEmitSessions(t *testing.T) {
 	writeRestartSession(t, cfg, "visible-seed")
 	var seed bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
+	conn, err := sql.Open("sqlite3", cfg.DBPath)
+	require.NoError(t, err)
+	markScopedUpgradePending(t, conn, db.CurrentDataVersion())
+	require.NoError(t, conn.Close())
 	release := make(chan struct{})
+	started := make(chan struct{})
 	restore := stubLaunchSyncWorker(t, func(ctx context.Context, _ config.Config, _ syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+		close(started)
 		select {
 		case <-release:
 		case <-ctx.Done():
@@ -364,6 +374,11 @@ func TestServeStartupWorkerWithoutChangesDoesNotEmitSessions(t *testing.T) {
 	})
 	t.Cleanup(restore)
 	base := startRestartServe(t, cfg, serveOptions{})
+	select {
+	case <-started:
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "worker did not start")
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/events", nil)

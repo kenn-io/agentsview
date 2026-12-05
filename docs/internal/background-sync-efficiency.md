@@ -19,6 +19,11 @@ lives primarily in `internal/sync/watcher.go`,
   paths wait in the pending set. The running pass hands the lock over once the
   files it is already reading finish. Renames, roots, lifecycle work, retries,
   and full syncs stay serial.
+- An incremental restart runs its startup pass in the daemon with watcher
+  dispatch open, so live changes save at the same handoffs. Restarts with a
+  pending scoped upgrade or a full rebuild keep the worker and hold live
+  changes until it finishes. Incremental parsing uses the daemon's memory under
+  its 4 GiB soft limit rather than releasing memory with a child process.
 - The daemon's floor is the background interval, ten minutes by default (see
   [`background_sync_interval`](../configuration.md#config-file)). A holder of
   `IntervalOverride` shortens it for as long as someone is watching the

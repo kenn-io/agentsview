@@ -159,7 +159,7 @@ func newDaemonIngestionDeferred(
 // background so recursive directory walks never delay HTTP readiness.
 func (d *daemonIngestion) StartWatchers() {
 	d.mu.Lock()
-	if d.stopped || d.watchersStarted {
+	if d.watchersStarted || d.stopped {
 		d.mu.Unlock()
 		return
 	}

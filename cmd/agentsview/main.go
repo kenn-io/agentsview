@@ -139,11 +139,13 @@ func warnMissingDirs(dirs []string, label string) {
 }
 
 type serveOptions struct {
-	ReplaceDaemon   bool
-	SkipInitialSync bool
-	BasePath        string
-	Pprof           bool
-	RestartArgs     []string
+	ReplaceDaemon      bool
+	SkipInitialSync    bool
+	BasePath           string
+	Pprof              bool
+	RestartArgs        []string
+	providerFactories  []parser.ProviderFactory
+	configureIngestion func(*daemonIngestion)
 	// ReloadConfig rebuilds the configuration with the same layers and flags
 	// as startup so saved provider settings apply without a restart.
 	ReloadConfig func() (config.Config, error)
@@ -297,11 +299,14 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if startupRebuild {
 		skipInitialSync = false
 	}
+	var scopedUpgradePending bool
+	scopedUpgradeChecked := false
 	if !startupRebuild && !cfg.NoSync && !archiveOnly && skipInitialSync {
 		pending, pendingErr := database.ScopedUpgradePending(ctx)
 		if pendingErr != nil {
 			fatal("checking scoped upgrade before startup: %v", pendingErr)
 		}
+		scopedUpgradePending, scopedUpgradeChecked = pending, true
 		if pending {
 			skipInitialSync = false
 		}
@@ -383,7 +388,8 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		var onStartupReconciled func(sync.SyncStats, error)
 		var queueRebuildRetry func(sync.WatchBatch)
 		engine = sync.NewEngine(ctx, database, sync.EngineConfig{
-			AgentDirs: cfg.AgentDirs,
+			AgentDirs:         cfg.AgentDirs,
+			ProviderFactories: opts.providerFactories,
 			RebuildSources: func(ctx context.Context) (sync.RebuildOptions, error) {
 				return archivesource.RebuildContributors(ctx, cfg)
 			},
@@ -416,6 +422,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		ingestion = newDaemonIngestionDeferred(
 			ctx, cfg, engine, database, idleTracker, opts.ReloadConfig,
 		)
+		if opts.configureIngestion != nil {
+			opts.configureIngestion(ingestion)
+		}
 		queueRebuildRetry = ingestion.QueueWatchRetry
 		defer ingestion.Stop()
 		if opts.ReloadConfig != nil {
@@ -445,17 +454,33 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		}
 
 		if workerAfterListen {
-			// Run the full startup pass out of process after the HTTP server
-			// is listening and ready, then close the worker-to-watcher event
-			// gap with a bounded streaming reconciliation and open watcher
-			// dispatch. If the worker cannot be spawned, fall back in process
-			// after HTTP readiness rather than blocking startup.
+			// After the HTTP server is ready, run an incremental startup pass in
+			// process with watcher dispatch open. A pending scoped
+			// upgrade runs out of process instead, then closes the
+			// worker-to-watcher event gap with a bounded streaming
+			// reconciliation and opens watcher dispatch. If the worker cannot
+			// be spawned, fall back in process rather than blocking startup.
 			completeWorkerStartup = func() {
 				done, ok := idleTracker.BeginWork()
 				if !ok {
 					return
 				}
 				defer done()
+				if !scopedUpgradeChecked {
+					pending, err := database.ScopedUpgradePending(ctx)
+					if err != nil {
+						log.Printf("checking scoped upgrade before startup sync: %v", err)
+					} else {
+						scopedUpgradePending, scopedUpgradeChecked = pending, true
+					}
+				}
+				if scopedUpgradeChecked && !scopedUpgradePending {
+					ingestion.OpenWatcherDispatch()
+					if _, _, err := engine.RunStartupSyncFallback(ctx, nil); err != nil && ctx.Err() == nil {
+						log.Printf("startup sync: %v", err)
+					}
+					return
+				}
 				result, err := runWorkerWritePass(ctx, ctx, cfg, engine, database, writeLock, "startup", nil)
 				if workerNeverRan(err) {
 					_, _, err = engine.RunStartupSyncFallback(ctx, nil)
