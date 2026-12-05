@@ -332,12 +332,6 @@ func (b *httpBackend) ResolveLegacySessionID(ctx context.Context, raw string) (s
 			}
 		}
 	}
-	if err := b.requireAPIVersion(ctx, service.CandidateOrderAPIVersion, "ordered session ID lookup"); err != nil {
-		if _, ok := errors.AsType[*apiVersionError](err); ok {
-			return "", fmt.Errorf("%w: %w", service.ErrRawLookupUnsupported, err)
-		}
-		return "", err
-	}
 	q := &apiclient.GetAPIV1SessionIdsResolveQuery{Partial: raw, Candidates: new(string(candidates))}
 	api, err := b.apiClient(b.client)
 	if err != nil {

@@ -48,11 +48,10 @@ type archiveQueryBackend interface {
 // just the named transcript's own rows. NoSync skips source refreshes while
 // preserving the selected attribution scope.
 type sessionUsageQuery struct {
-	SessionID  string
-	OwnOnly    bool
-	NoSync     bool
-	Wait       bool
-	APIVersion int
+	SessionID string
+	OwnOnly   bool
+	NoSync    bool
+	Wait      bool
 }
 
 // dailyUsageReport is a daily usage result plus the sessions its token and
