@@ -1151,10 +1151,9 @@ func TestWatcherLivePathHandoffsBoundConcurrentCallbacks(t *testing.T) {
 			case batch := <-started:
 				require.Equal(t, []string{"/sessions/live.jsonl"}, batch.Paths)
 			default:
-				t.Error("live change did not start after 2s; 10-minute dispatch floor still holds it behind the pass")
+				assert.Fail(t, "live change did not start after 2s; 10-minute dispatch floor still holds it behind the pass")
 			}
 		})
-
 	})
 }
 
@@ -2843,7 +2842,6 @@ func TestWatcherRetryAndLiveHandoff(t *testing.T) {
 			retry := receiveWatchBatch(t, calls)
 			assert.Equal(t, []string{"/failed-root"}, retry.ReconcileRoots)
 		})
-
 	})
 	t.Run("overdue retry", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
@@ -2880,10 +2878,9 @@ func TestWatcherRetryAndLiveHandoff(t *testing.T) {
 			case batch := <-started:
 				require.Equal(t, []string{"/fresh/c"}, batch.Paths)
 			default:
-				t.Error("unrelated fresh path remains pending behind long pass when retry becomes due")
+				assert.Fail(t, "unrelated fresh path remains pending behind long pass when retry becomes due")
 			}
 		})
-
 	})
 }
 
@@ -2998,7 +2995,7 @@ func TestWatcherLiveHandoffsStopAfterPrimary(t *testing.T) {
 		synctest.Wait()
 		select {
 		case batch := <-calls:
-			t.Errorf("callback started before live work drained: %+v", batch)
+			assert.Fail(t, "callback started before live work drained", "%+v", batch)
 		default:
 		}
 		releaseLive()
