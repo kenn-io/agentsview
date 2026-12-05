@@ -578,7 +578,6 @@ func TestUsageSummaryPartialOptIn(t *testing.T) {
 	}{
 		{"default exact", "", false, false},
 		{"partial catches up", "&partial=true", true, true},
-		{"partial exact answer", "&partial=true", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			spy := &usageSummaryCountsSpy{

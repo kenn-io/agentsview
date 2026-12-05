@@ -5,6 +5,7 @@ package db
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"fmt"
 	"log"
 	"slices"
@@ -1552,28 +1553,30 @@ func replacementUsageMessages900Tokens() []Message {
 func TestUsageJournaledPartialReads(t *testing.T) {
 	changedMessages := replacementUsageMessages900Tokens()
 	for _, tc := range []struct {
-		name         string
-		from         string
-		activeSince  string
-		want         int
-		catchingUp   bool
-		warm         bool
-		messages     []Message
-		cursorEvents []CursorUsageEvent
-		lostInstall  bool
-		pricing      []ModelPricing
-		checkExact   bool
-		exactTokens  int
+		name             string
+		from             string
+		activeSince      string
+		want             int
+		catchingUp       bool
+		warm             bool
+		messages         []Message
+		cursorEvents     []CursorUsageEvent
+		lostInstall      bool
+		pricing          []ModelPricing
+		checkExact       bool
+		checkPricingScan bool
+		exactTokens      int
 	}{
 		{
-			name:        "changed session",
-			from:        "2026-08-10",
-			want:        100,
-			catchingUp:  true,
-			warm:        true,
-			messages:    changedMessages,
-			checkExact:  true,
-			exactTokens: 900,
+			name:             "changed session",
+			from:             "2026-08-10",
+			want:             100,
+			catchingUp:       true,
+			warm:             true,
+			messages:         changedMessages,
+			checkExact:       true,
+			checkPricingScan: true,
+			exactTokens:      900,
 		},
 		{
 			name:        "recent sessions",
@@ -1640,17 +1643,34 @@ func TestUsageJournaledPartialReads(t *testing.T) {
 			if tc.pricing != nil {
 				require.NoError(t, database.UpsertModelPricing(tc.pricing))
 			}
+			var pricingRecorder *usagePlanConnector
+			if tc.checkPricingScan {
+				original := cache.db
+				pricingRecorder = &usagePlanConnector{base: original.Driver(), dsn: makeDSN(cache.path, false)}
+				cache.db = sql.OpenDB(pricingRecorder)
+				cache.db.SetMaxOpenConns(1)
+				defer func() {
+					require.NoError(t, cache.db.Close())
+					cache.db = original
+				}()
+			}
 			filter.Partial = true
 			partial, err := database.GetDailyUsage(t.Context(), filter)
 			require.NoError(t, err)
 			assert.Equal(t, tc.catchingUp, partial.CatchingUp)
 			assert.Equal(t, tc.want, partial.Totals.InputTokens)
+			if pricingRecorder != nil {
+				assert.Zero(t, pricingRecorder.foreignQueries, "provisional reads must not scan installed pricing")
+			}
 			if tc.checkExact {
 				filter.Partial = false
 				exact, err := database.GetDailyUsage(t.Context(), filter)
 				require.NoError(t, err)
 				assert.False(t, exact.CatchingUp)
 				assert.Equal(t, tc.exactTokens, exact.Totals.InputTokens)
+				if pricingRecorder != nil {
+					assert.Positive(t, pricingRecorder.foreignQueries, "exact reads must check installed pricing")
+				}
 			}
 		})
 	}

@@ -94,23 +94,3 @@ func TestUsageDayTotalsOwnerLookupSeeksDates(t *testing.T) {
 		})
 	}
 }
-
-func TestUsageDayTotalsPartialSkipsForeignPricingScan(t *testing.T) {
-	database := testDB(t)
-	seedJournaledUsage(t, database, "session")
-	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Partial: true}
-	cache := warmJournaledUsage(t, database, filter)
-	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", replacementUsageMessages900Tokens()))
-	original := cache.db
-	recorder := &usagePlanConnector{base: original.Driver(), dsn: makeDSN(cache.path, false)}
-	cache.db = sql.OpenDB(recorder)
-	cache.db.SetMaxOpenConns(1)
-	defer func() { require.NoError(t, cache.db.Close()); cache.db = original }()
-	_, err := database.GetDailyUsage(t.Context(), filter)
-	require.NoError(t, err)
-	assert.Zero(t, recorder.foreignQueries, "provisional reads must not scan installed pricing")
-	filter.Partial = false
-	_, err = database.GetDailyUsage(t.Context(), filter)
-	require.NoError(t, err)
-	assert.Positive(t, recorder.foreignQueries, "exact reads must check installed pricing")
-}
