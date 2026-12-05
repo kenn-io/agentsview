@@ -30,12 +30,14 @@
     open: boolean;
     onclose: () => void;
     onimported: () => void;
+    initialProvider?: BrowserSyncPlatform | null;
   }
 
   let {
     open = $bindable(),
     onclose,
     onimported,
+    initialProvider = $bindable(null),
   }: Props = $props();
 
   let fileInput: HTMLInputElement | undefined = $state();
@@ -52,8 +54,9 @@
   let progressStats = $state<ImportStats | null>(null);
   const host = getBrowserHost();
   // The desktop app relays Claude.ai only; other platforms use Chrome there too.
-  const activeHost = $derived(relayHost(provider, host));
-  const platform = $derived(browserSyncPlatforms[provider]);
+  const syncProvider = $derived(browserSync.running || browserSync.error || browserSync.flag ? browserSync.provider : provider);
+  const activeHost = $derived(relayHost(syncProvider, host));
+  const platform = $derived(browserSyncPlatforms[syncProvider]);
   let chromeRefused = $state(false);
   const canSync = $derived(open && !isRemoteConnection() && !syncState.readOnly && !chromeRefused);
   let chromeStatus = $state<ChromeStatusOutputBody | null>(null);
@@ -71,6 +74,13 @@
     browserSync.flag === "browser_sync_auth_required" ? "signed-out" : "connected",
   );
   const syncDisabled = $derived(busy || ["checking", "disconnected"].includes(chromeState));
+
+  $effect(() => {
+    if (!open || !initialProvider) return;
+    if (!browserSync.running) browserSync.dismiss();
+    provider = initialProvider;
+    initialProvider = null;
+  });
 
   async function refreshChrome() {
     if (!canSync || activeHost || browserSync.running || document.hidden) return;
@@ -129,12 +139,12 @@
     } catch (e) { signInError = e instanceof Error ? e.message : String(e); }
   }
 
-  function sync() {
+  function sync(syncProvider: BrowserSyncPlatform = provider) {
     if (!canSync || busy) return;
     error = null;
     signInError = null;
     result = null;
-    void browserSync.start(provider, activeHost, onimported);
+    void browserSync.start(syncProvider, relayHost(syncProvider, host), onimported);
   }
 
   const fileSize = $derived(
@@ -423,7 +433,7 @@
               {#if activeHost || chromeState === "signed-out"}
                 <Button size="sm" label={m.import_sync_connect()} ariaLabel={activeHost ? undefined : m.import_sync_signed_out({ site: platform.site })} tone={chromeState === "signed-out" ? "info" : "neutral"} surface={chromeState === "signed-out" ? "soft" : "outline"} disabled={busy} onclick={connect} />
               {/if}
-              <Button size="sm" label={m.import_sync()} tone={chromeState === "signed-out" ? "neutral" : "info"} surface={chromeState === "signed-out" ? "outline" : "soft"} disabled={syncDisabled} onclick={sync} />
+              <Button size="sm" label={m.import_sync()} tone={chromeState === "signed-out" ? "neutral" : "info"} surface={chromeState === "signed-out" ? "outline" : "soft"} disabled={syncDisabled} onclick={() => sync(syncProvider)} />
             {/if}
           {/snippet}
           <div class="chrome-body">
@@ -445,7 +455,7 @@
               </p>
             {/if}
             {#if browserSync.error}
-              <Notice tone="error" toneLabel={m.import_sync_failed()} message={browserSync.error} actionLabel={m.shared_retry()} onaction={sync} />
+              <Notice tone="error" toneLabel={m.import_sync_failed()} message={browserSync.error} actionLabel={m.shared_retry()} onaction={() => sync(browserSync.provider)} />
             {/if}
             {#if signInError}
               <Notice tone="error" toneLabel={m.import_sync_sign_in_failed()} message={signInError} />
@@ -457,6 +467,8 @@
             {/if}
           </div>
         </Card>
+      {:else if isRemoteConnection() || chromeRefused}
+        <Notice tone="info" message={isRemoteConnection() ? m.import_sync_remote_unavailable() : m.import_sync_server_unavailable()} />
       {/if}
 
       {#if !browserSync.running}

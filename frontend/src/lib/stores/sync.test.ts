@@ -825,12 +825,14 @@ describe("SyncStore.remoteUnreachable", () => {
       stats: MOCK_STATS,
       upgrade_pending: true,
       writes_paused: true,
+      collection_off: true,
       remote_hosts: [host],
     });
 
     await sync.loadStatus();
     expect(sync.upgradePending).toBe(true);
     expect(sync.writesPaused).toBe(true);
+    expect(sync.collectionOff).toBe(true);
     expect(sync.remoteHosts).toEqual([host]);
 
     vi.mocked(api.getSyncStatus).mockResolvedValue({
@@ -838,12 +840,18 @@ describe("SyncStore.remoteUnreachable", () => {
       stats: MOCK_STATS,
       upgrade_pending: true,
       writes_paused: false,
+      collection_off: false,
       remote_hosts: [],
     });
     await sync.loadStatus();
     expect(sync.upgradePending).toBe(true);
     expect(sync.writesPaused).toBe(false);
+    expect(sync.collectionOff).toBe(false);
     expect(sync.remoteHosts).toEqual([]);
+
+    vi.mocked(api.getSyncStatus).mockResolvedValue({ last_sync: "", stats: MOCK_STATS });
+    await sync.loadStatus();
+    expect(sync.collectionOff).toBeNull();
   });
 
   it("flags unreachable when a remote load fails", async () => {
