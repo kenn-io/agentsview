@@ -56,8 +56,7 @@ type liveVectorServing struct {
 // sharedChoice records what the shared embeddings choice decided at startup.
 type sharedChoice struct {
 	automatic bool
-	// server is the host and port of the named server in use, if any.
-	server string
+	server    bool
 }
 
 func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database *db.DB) (config.Config, sharedChoice) {
@@ -71,9 +70,7 @@ func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database 
 		if listed {
 			cfg, shared.automatic = sharedVectorSetup(cfg, &named)
 			if shared.automatic {
-				if u, err := url.Parse(named.URL); err == nil {
-					shared.server = u.Host
-				}
+				shared.server = true
 				cfg.Vector.Embeddings.RequestDimensions = sharedDimensionsField(ctx, cfg.Vector.Embeddings)
 			}
 		} else if chosen, err := embedlocal.ChoiceRecorded(); err != nil {
@@ -216,7 +213,7 @@ func (v *liveVectorServing) Start() {
 		defer v.mu.Unlock()
 		v.startupPending = false
 		v.shared = shared
-		if shared.server != "" {
+		if shared.server {
 			// A retry needs the config the shared server chose.
 			v.cfg = resolvedCfg
 		}
@@ -418,16 +415,28 @@ func (v *liveVectorServing) SetupStatus(ctx context.Context) (server.EmbeddingsS
 	if status.Action == "" {
 		status.Error = ""
 	}
-	if shared.server != "" {
-		status.Provider, status.Server = "configured", shared.server
+	if shared.server {
+		status.Provider, status.Server = "configured", sharedServerHost(cfg.Vector.Embeddings)
 	}
 	return status, err
+}
+
+func sharedServerHost(embeddings config.VectorEmbeddingsConfig) string {
+	_, server, err := embeddings.Server("")
+	if err != nil {
+		return ""
+	}
+	u, err := url.Parse(server.Endpoint)
+	if err != nil {
+		return ""
+	}
+	return u.Host
 }
 
 // setupEmbeddings returns the embeddings a turn-on would use: the shared
 // server in use, else the saved setup.
 func (v *liveVectorServing) setupEmbeddings(cfg config.Config, shared sharedChoice) (config.VectorEmbeddingsConfig, error) {
-	if shared.server != "" {
+	if shared.server {
 		return cfg.Vector.Embeddings, nil
 	}
 	return cfg.VectorSetupEmbeddings()
@@ -660,7 +669,7 @@ func (v *liveVectorServing) activate(deployment config.VectorEmbeddingsServerCon
 	}
 	if v.serving.manager == nil {
 		v.mu.Lock()
-		shared := v.shared.server != ""
+		shared := v.shared.server
 		v.mu.Unlock()
 		// A shared server stays in memory; saving would replace it.
 		if !shared {

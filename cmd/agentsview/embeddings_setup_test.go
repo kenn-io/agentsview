@@ -415,7 +415,7 @@ func TestUnreadableSharedServerFallsBackToBuiltInChoice(t *testing.T) {
 	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
 	resolved, choice := resolveSharedVectorConfig(t.Context(), cfg, database)
 	assert.True(t, choice.automatic, "the built-in choice still applies")
-	assert.Empty(t, choice.server)
+	assert.False(t, choice.server)
 	_, server, err := resolved.Vector.Embeddings.Server("")
 	require.NoError(t, err)
 	assert.Empty(t, server.Endpoint, "the unreadable server stays off")
@@ -429,11 +429,18 @@ func TestSharedServerStatusNamesOllamaPort(t *testing.T) {
 	candidate, eligible, err := cfg.SharedVectorSetup(&embedlocal.Server{URL: "http://127.0.0.1:11434/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}})
 	require.NoError(t, err)
 	require.True(t, eligible)
-	owner := &liveVectorServing{cfg: candidate, shared: sharedChoice{automatic: true, server: "127.0.0.1:11434"}}
+	owner := &liveVectorServing{cfg: candidate, shared: sharedChoice{automatic: true, server: true}}
 	status, err := owner.SetupStatus(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "configured", status.Provider)
 	assert.Equal(t, "127.0.0.1:11434", status.Server)
+	name, endpoint, err := owner.cfg.Vector.Embeddings.Server("")
+	require.NoError(t, err)
+	endpoint.Endpoint = "http://127.0.0.1:12345/v1"
+	owner.cfg.Vector.Embeddings.Servers[name] = endpoint
+	status, err = owner.SetupStatus(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "127.0.0.1:12345", status.Server)
 }
 
 func TestSharedServerChoosesDimensionsFieldOnce(t *testing.T) {
