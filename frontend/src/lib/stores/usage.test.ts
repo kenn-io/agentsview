@@ -3269,16 +3269,16 @@ describe("catching up", () => {
     const params = usage.selectedTimeRange;
     const parent = usageSummary(15);
     const contextParams = { from: usage.from, to: usage.to };
-    usageServiceMocks.getApiV1UsageSummary
-      .mockReset()
-      .mockResolvedValue(parent);
+    usageServiceMocks.getApiV1UsageSummary.mockReset().mockResolvedValue(parent);
     await usage.fetchSummary({ loadComparison: false, params, contextParams });
     const sameScopeExact = Promise.withResolvers<UsageSummaryResponse>();
     usageServiceMocks.getApiV1UsageSummary
       .mockReset()
-      .mockImplementation((p) => p.partial
-        ? Promise.resolve({ ...usageSummary(4), catchingUp: true })
-        : sameScopeExact.promise);
+      .mockImplementation((p) =>
+        p.partial
+          ? Promise.resolve({ ...usageSummary(4), catchingUp: true })
+          : sameScopeExact.promise,
+      );
     const sameScopePending = usage.fetchSummary({ loadComparison: false, params, contextParams });
     await vi.waitFor(() => expect(usage.catchingUp).toBe(true));
     expect(usage.timeSeriesSummary).toEqual(parent);
@@ -3290,7 +3290,7 @@ describe("catching up", () => {
     const provisional = { ...usageSummary(5), catchingUp: true };
     usageServiceMocks.getApiV1UsageSummary
       .mockReset()
-      .mockImplementation((p) => p.partial ? Promise.resolve(provisional) : exact.promise);
+      .mockImplementation((p) => (p.partial ? Promise.resolve(provisional) : exact.promise));
     const pending = usage.fetchSummary({
       loadComparison: false,
       params: { agent: "codex" },

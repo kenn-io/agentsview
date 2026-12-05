@@ -940,7 +940,10 @@ class UsageStore {
       data = await firstPromise;
       if (!data.catchingUp) [contextData, attributionData, referenceData] = await rest;
       if (this.versions.summary !== v) return null;
-      if (data.catchingUp || [contextData, attributionData, referenceData].some((result) => result?.catchingUp)) {
+      if (
+        data.catchingUp ||
+        [contextData, attributionData, referenceData].some((result) => result?.catchingUp)
+      ) {
         if (this.heldScope !== heldScope) {
           this.attributionSummary = null;
           this.referenceSummary = null;
