@@ -443,7 +443,7 @@ func TestDailyUsageKeptPartialDoesNotShareExactFlight(t *testing.T) {
 	warmFilter := filter
 	warmFilter.Partial = false
 	warmJournaledUsage(t, database, warmFilter)
-	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Ordinal: 0, Role: "assistant", Model: "journal-model", Timestamp: "2026-08-10T23:30:00Z", TokenUsage: []byte(`{"input_tokens":900}`)}}))
+	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", replacementUsageMessages900Tokens()))
 	deadline, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	started, resume := make(chan struct{}), make(chan struct{})

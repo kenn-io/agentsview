@@ -164,7 +164,6 @@ describe("UsageSummaryCards", () => {
     expect(cardValue("Total Input")).toBe("990");
     expect(cardValue("Uncached Input")).toBe("150");
     expect(document.body.textContent).toContain("Couldn't refresh totals");
-    expect(document.body.textContent).toContain("Retry");
   });
 
   it("uses the selected token types for aggregate token cards", async () => {

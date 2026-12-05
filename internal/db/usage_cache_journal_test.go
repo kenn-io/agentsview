@@ -1538,8 +1538,8 @@ func TestUsageJournaledRepricesSavedZeroCostGemini4AfterUpgrade(t *testing.T) {
 	}
 }
 
-func TestUsageJournaledPartialReads(t *testing.T) {
-	changedMessages := []Message{{
+func replacementUsageMessages900Tokens() []Message {
+	return []Message{{
 		SessionID:  "session",
 		Ordinal:    0,
 		Role:       "assistant",
@@ -1547,6 +1547,10 @@ func TestUsageJournaledPartialReads(t *testing.T) {
 		Timestamp:  "2026-08-10T23:30:00Z",
 		TokenUsage: []byte(`{"input_tokens":900}`),
 	}}
+}
+
+func TestUsageJournaledPartialReads(t *testing.T) {
+	changedMessages := replacementUsageMessages900Tokens()
 	for _, tc := range []struct {
 		name         string
 		from         string

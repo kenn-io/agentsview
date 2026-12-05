@@ -100,7 +100,7 @@ func TestUsageDayTotalsPartialSkipsForeignPricingScan(t *testing.T) {
 	seedJournaledUsage(t, database, "session")
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Partial: true}
 	cache := warmJournaledUsage(t, database, filter)
-	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Ordinal: 0, Role: "assistant", Model: "journal-model", Timestamp: "2026-08-10T23:30:00Z", TokenUsage: []byte(`{"input_tokens":900}`)}}))
+	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", replacementUsageMessages900Tokens()))
 	original := cache.db
 	recorder := &usagePlanConnector{base: original.Driver(), dsn: makeDSN(cache.path, false)}
 	cache.db = sql.OpenDB(recorder)
