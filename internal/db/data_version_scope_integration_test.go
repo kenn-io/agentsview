@@ -114,6 +114,7 @@ func TestLegacyUpgradePreservesIncompleteRetry(t *testing.T) {
 func TestSimulatedScopedUpgradeReparsesUnchangedFreebuffSource(t *testing.T) {
 	version := db.CurrentDataVersion()
 	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: {parser.AgentCodebuff}}))
+	t.Cleanup(db.InstallDataVersionSessionScopesForTest(nil))
 	database := dbtest.OpenTestDB(t)
 	root, unaffected := t.TempDir(), t.TempDir()
 	source := filepath.Join(root, "project", "chats", "2026-09-15T10-00-00.000Z", "chat-messages.json")
@@ -171,6 +172,7 @@ func TestClaudeFormatPRLinkUpgradePreservesSessionIdentity(t *testing.T) {
 	assert.ElementsMatch(t, append(providers, parser.AgentGrok), scope)
 	version := db.CurrentDataVersion()
 	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(db.InstallDataVersionSessionScopesForTest(nil))
 	for _, provider := range providers {
 		t.Run(string(provider), func(t *testing.T) {
 			database := dbtest.OpenTestDB(t)
@@ -223,6 +225,7 @@ func TestClaudeFormatCommandArgsUpgradeReparsesInPlace(t *testing.T) {
 	assert.ElementsMatch(t, append(providers, parser.AgentGrok, parser.AgentIflow), scope)
 	version := db.CurrentDataVersion()
 	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(db.InstallDataVersionSessionScopesForTest(nil))
 	const envelope = "<command-message>explain</command-message>\n<command-name>/explain</command-name>\n<command-args>how app.<zone> gets its cert</command-args>"
 	for _, provider := range providers {
 		t.Run(string(provider), func(t *testing.T) {
