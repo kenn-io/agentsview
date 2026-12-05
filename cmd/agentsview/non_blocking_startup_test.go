@@ -340,7 +340,7 @@ func TestSessionReadDuringWatcherSetup(t *testing.T) {
 	require.Contains(t, restartGet(t, base+"/api/v1/sessions/gemini:live/messages"), "new live message")
 }
 
-func TestIncrementalStartupWaitsForWatcherSetup(t *testing.T) {
+func TestIncrementalStartupRunsDuringWatcherSetup(t *testing.T) {
 	isolateServeTestHome(t)
 	cfg := testConfigWithClaudeFixture(t)
 	root := filepath.Join(t.TempDir(), "gemini")
@@ -361,23 +361,17 @@ func TestIncrementalStartupWaitsForWatcherSetup(t *testing.T) {
 	releaseWatchers := sync.OnceFunc(func() { close(watchersRelease) })
 	factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
 	require.True(t, ok)
-	var installed, readBeforeInstall atomic.Bool
-	startRestartServe(t, cfg, serveOptions{
+	var ingestion *daemonIngestion
+	base := startRestartServe(t, cfg, serveOptions{
 		providerFactories: []parser.ProviderFactory{startupReadFactory{
 			ProviderFactory: factory, liveEntered: liveEntered, liveRelease: liveRelease,
-			onLive: func() {
-				if !installed.Load() {
-					readBeforeInstall.Store(true)
-				}
-			},
 		}},
-		configureIngestion: func(ingestion *daemonIngestion) {
-			ingestion.startWatchersFn = func(c config.Config) *ingestionWatchers {
+		configureIngestion: func(d *daemonIngestion) {
+			ingestion = d
+			d.startWatchersFn = func(c config.Config) *ingestionWatchers {
 				close(watchersEntered)
 				<-watchersRelease
-				watchers := ingestion.startWatchers(c)
-				installed.Store(true)
-				return watchers
+				return d.startWatchers(c)
 			}
 		},
 	})
@@ -387,18 +381,23 @@ func TestIncrementalStartupWaitsForWatcherSetup(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "watcher setup did not start")
 	}
+	select {
+	case <-liveEntered:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "startup waited for watcher setup")
+	}
+	require.Eventually(t, func() bool {
+		return strings.Contains(restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":false`)
+	}, 30*time.Second, 100*time.Millisecond)
 	require.NoError(t, os.WriteFile(path, []byte(testjsonl.GeminiSessionJSON("live", "project", "2026-08-09T10:00:00Z", "2026-08-09T10:02:00Z", []map[string]any{
 		testjsonl.GeminiUserMsg("user", "2026-08-09T10:00:00Z", "hello from live"),
 		testjsonl.GeminiUserMsg("user", "2026-08-09T10:02:00Z", "new live message"),
 	})), 0o644))
 	releaseWatchers()
-	select {
-	case <-liveEntered:
-		require.True(t, installed.Load())
-		require.False(t, readBeforeInstall.Load(), "startup read before watcher installation finished")
-	case <-time.After(10 * time.Second):
-		require.FailNow(t, "startup did not read the session after watcher setup")
-	}
+	require.Eventually(t, func() bool {
+		messages, err := ingestion.database.GetAllMessages(t.Context(), "gemini:live")
+		return err == nil && len(messages) == 2 && messages[1].Content == "new live message"
+	}, 30*time.Second, 100*time.Millisecond)
 }
 
 func TestIncrementalStartupCompletesOrdinaryRestart(t *testing.T) {

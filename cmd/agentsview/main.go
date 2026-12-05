@@ -399,7 +399,6 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	var attachedSources *archivesource.Manager
 	var reloadIngestion server.IngestionReloader
 	var completeWorkerStartup func()
-	var watchersReady <-chan struct{}
 	var memoryRefresh *memoryRefreshQueue
 	if !hosted && !cfg.NoSync {
 		var onStartupReconciled func(sync.SyncStats, error)
@@ -493,12 +492,6 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 					}
 				}
 				if scopedUpgradeChecked && !scopedUpgradePending {
-					select {
-					case <-watchersReady:
-					case <-ctx.Done():
-						return
-					}
-					ingestion.SkipDeferredWatcherCatchup()
 					ingestion.OpenWatcherDispatch()
 					if _, _, err := engine.RunStartupSyncFallback(ctx, nil); err != nil && ctx.Err() == nil {
 						log.Printf("startup sync: %v", err)
@@ -877,7 +870,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	}
 	vectorServe.Start()
 	if ingestion != nil {
-		watchersReady = ingestion.StartWatchers()
+		ingestion.StartWatchers()
 	}
 	if idleTracker != nil {
 		go idleTracker.Run(ctx)
