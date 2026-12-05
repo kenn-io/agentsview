@@ -169,6 +169,7 @@ evidence; they do not establish whether a tool helped the task.
   checked-in `claude/valid_session.jsonl` fixture exercises the transcript's
   `tool_use.input.file_path` shape; reporting sync retains this structured
   path for repository attribution.
+
 - **Launched runs (checked 2026-11-27):** The
   [CLI reference](https://code.claude.com/docs/en/cli-reference) documents
   `-p`, `--session-id`, and `--output-format json`, whose result carries
@@ -876,22 +877,21 @@ fixtures retain this field; missing identities remain source-local.
   `TestCodexFidelityAppendMatchesFullParse`, and
   `TestCodexTranscriptFidelityUpgradeReparsesInPlace`.
 
-- **Unmirrored usage records:** The parser counts `token_usage_record` and
-  skips the next `token_count` in the same turn when its per-response
-  counters match and its cumulative total equals the record's
+- **Unmirrored usage records:** The parser counts `token_usage_record` and skips
+  the next `token_count` in the same turn when its per-response counters match
+  and its cumulative total equals the record's
   `thread_token_usage.total_tokens`. A larger total means a separate response,
   so both count. A record without a thread total falls back to the previous
   `token_count`: the cumulative total may grow by no more than the records
   counted since then. With neither total, matching counters are a mirror. The
-  parser skips an unchanged `token_count` repeat and leaves a pending record in
-  place.
-  Repeated records use the counters and `response_id` when present, so
-  distinct responses with equal counters can still count. The parser stores
-  `reasoning_output_tokens` separately. `output_tokens` already includes
-  those tokens, so billing counts them once. Checkpoint version 9 retains this
-  state across appends. Data version 201 reparses Codex,
-  TraeX, Augure Code, and Open Interpreter. `TestCodexTokenUsageRecordAndMirror`
-  covers mirrored, unmirrored, and repeated usage records.
+  parser skips an unchanged `token_count` repeat and leaves a pending record
+  in place. Repeated records use the counters and `response_id` when present,
+  so distinct responses with equal counters can still count. The parser stores
+  `reasoning_output_tokens` separately. `output_tokens` already includes those
+  tokens, so billing counts them once. Checkpoint version 9 retains this state
+  across appends. Data version 201 reparses Codex, TraeX, Augure Code, and
+  Open Interpreter. `TestCodexTokenUsageRecordAndMirror` covers mirrored,
+  unmirrored, and repeated usage records.
   `TestCodexRecordMirrorUsesRecordThreadTotal` covers a first record and a
   thread total that includes history the file does not contain.
 
@@ -1370,8 +1370,7 @@ fixtures retain this field; missing identities remain source-local.
   `TestCodexForkInventoryFindsNewAndMovedPages`,
   `TestCodexForkInventoryParsesAndValidatesBatch`,
   `BenchmarkCodexForkParentInventory`,
-  `TestCodexForkParentTurnsCombinesPages`,
-  `BenchmarkCodexForkParentTurns`,
+  `TestCodexForkParentTurnsCombinesPages`, `BenchmarkCodexForkParentTurns`,
   `TestCodexRevertPageRebuildPreservesDeletionState`,
   `TestProviderParserHostedParseMatchesLocalCodexForkLineage`.
 
@@ -1919,9 +1918,9 @@ fixtures retain this field; missing identities remain source-local.
   `originator: "codex-tui"` and the Codex record shapes.
 - **Usage and cost:** Each model response persists both a `token_count` event
   and a `token_usage_record` with the same per-response usage. The shared
-  Codex parser counts the record and skips its matching `token_count`.
-  Open Interpreter targets open models through third-party providers. The
-  sample used `glm-5.2`. Slugs absent from the pricing catalog stay unpriced.
+  Codex parser counts the record and skips its matching `token_count`. Open
+  Interpreter targets open models through third-party providers. The sample
+  used `glm-5.2`. Slugs absent from the pricing catalog stay unpriced.
 - **Agentsview:** `internal/parser/openinterpreter.go` relabels the shared Codex
   parser (`internal/parser/codex.go`, `internal/parser/codex_provider.go`)
   onto the `open-interpreter:` ID namespace, and `parser.IsCodexFormatAgent`
@@ -3276,10 +3275,10 @@ schemas keep their existing ordering behavior.
   columns. Events absent from that unfiltered fetch wait for a later sync. A
   later empty poll replaces an earlier covered account-hour with zero usage.
   Archives with account stamps require data version 185 or newer. The event's
-  original `user_id` and `user_email` remain unchanged. Colliding conversations
-  receive distinct stored dedup keys. Reporting
-  schema 7 exports event identities and account poll times for cross-archive
-  reconciliation and includes the conversation ID when available.
+  original `user_id` and `user_email` remain unchanged. Colliding
+  conversations receive distinct stored dedup keys. Reporting schema 7 exports
+  event identities and account poll times for cross-archive reconciliation and
+  includes the conversation ID when available.
 
 - **Dialogue projection:** Reverified 2026-10-17 against the JSONL parser and
   shared block fixtures. Assistant text and thinking blocks remain separate.
@@ -5554,15 +5553,15 @@ schemas keep their existing ordering behavior.
   and
   [parser](https://github.com/getagentseal/codeburn/blob/3472885629c41725b40c19c0780ecce148b067bf/src/providers/antigravity.ts).
 
-- **Usage and cost:** Decoded generation metadata or sidecars provide
-  uncached input, output (including thinking), cache-read, and model
-  data. There is no separate reliable reasoning counter or reported USD cost;
-  Agentsview catalog-prices tokens. Decode failures are surfaced explicitly.
+- **Usage and cost:** Decoded generation metadata or sidecars provide uncached
+  input, output (including thinking), cache-read, and model data. There is no
+  separate reliable reasoning counter or reported USD cost; Agentsview
+  catalog-prices tokens. Decode failures are surfaced explicitly.
 
 - **Step schema (checked 2026-12-01):** `steps.step_payload` is a
-  `gemini_coder.Step` (`third_party/gemini_coder/proto/trajectory.proto`).
-  Its serialized descriptors, with those of the 40 files it imports, are
-  embedded in the Antigravity CLI 1.5.15 Linux amd64 binary (SHA-256
+  `gemini_coder.Step` (`third_party/gemini_coder/proto/trajectory.proto`). Its
+  serialized descriptors, with those of the 40 files it imports, are embedded
+  in the Antigravity CLI 1.5.15 Linux amd64 binary (SHA-256
   `7b004d26c3fdea25a7c9d456de4bfaccef4be1e4cc7fd6db628859c5c941fa2d`).
   Protobuf-go keeps each file's raw descriptor as a byte slice whose length
   sits beside its address in the initializer, so each file can be extracted
@@ -5575,50 +5574,50 @@ schemas keep their existing ordering behavior.
   `tool_calls` 7 as `ChatToolCall` with `id` 1, `name` 2, `arguments_json` 3),
   `error_message` 24 (`error` 3 → `user_error_message` 1), `checkpoint` 30
   (`captured_user_requests` 30 → `text` 1, `session_summary` 5, a compaction
-  summary), `system_message` 114 (`message` 1), and `generic` 140 (`result` 2 →
-  `result` 1, the tool's output). A slash command in a prompt is an `items`
+  summary), `system_message` 114 (`message` 1), and `generic` 140 (`result` 2
+  → `result` 1, the tool's output). A slash command in a prompt is an `items`
   entry of its own (`item` 2 → `slash_command` 27 → `info` 1 → `name` 1) and
   is written as `/name`. A step that ran a call repeats that call in
   `metadata.tool_call`. None of the 35 error-message steps in these
   conversations carries a tool call. Agentsview reads the fields by number.
+
 - **Cleared steps (rechecked 2026-12-02):** Antigravity clears old steps'
   content from the database (status `CLEARED`) while the brain transcript
-  keeps it. In one local conversation it cleared the output of 531 tool
-  steps, the thinking of 122 planner steps, the planners' `tool_calls`, and
-  the body of 38 system messages. Prompts and planner replies stayed. Each
-  lost call returns to the latest planner in its turn from the tool step's
+  keeps it. In one local conversation it cleared the output of 531 tool steps,
+  the thinking of 122 planner steps, the planners' `tool_calls`, and the body
+  of 38 system messages. Prompts and planner replies stayed. Each lost call
+  returns to the latest planner in its turn from the tool step's
   `metadata.tool_call`. The brain transcript line with the same `step_index`
   supplies missing output, thinking, or system text. Across 185 local
-  conversations this restores 532 calls and fills 561 tool outputs, leaving
-  35 cancelled commands with no output anywhere. Older builds' typed tool
-  steps also take missing output from the brain transcript when the database
+  conversations this restores 532 calls and fills 561 tool outputs, leaving 35
+  cancelled commands with no output anywhere. Older builds' typed tool steps
+  also take missing output from the brain transcript when the database
   identifies the call. Data version 199 reparses `antigravity` and
   `antigravity-cli` sources in place.
 
 - **Agentsview:** `internal/parser/antigravity.go`,
   `internal/parser/antigravity_proto.go`,
   `internal/parser/antigravity_brain_transcript.go`, and
-  `internal/parser/antigravity_provider.go`. The database decode, with
-  brain transcript fills, is the transcript whenever the database decodes
-  on its own. When the database yields nothing, the IDE uses a trajectory
-  sidecar that covers every database step, or falls back to the brain
-  transcript. If a brain transcript cannot be read, the parse fails only
-  when it needs that fallback.
-  [agentsview#3135](https://github.com/kenn-io/agentsview/issues/3135) reports
-  `USER_INPUT` field 19 → 3 → 1 as typed text and 19 → 3 → 2 → 27 → 1 → 2 as
-  the skill expansion; the schema names these `items[].text` and a scope
-  item, and the parser takes the first text item with any slash commands
+  `internal/parser/antigravity_provider.go`. The database decode, with brain
+  transcript fills, is the transcript whenever the database decodes on its
+  own. When the database yields nothing, the IDE uses a trajectory sidecar
+  that covers every database step, or falls back to the brain transcript. If a
+  brain transcript cannot be read, the parse fails only when it needs that
+  fallback. [agentsview#3135](https://github.com/kenn-io/agentsview/issues/3135)
+  reports `USER_INPUT` field 19 → 3 → 1 as typed text and 19 → 3 → 2 → 27 →
+  1 → 2 as the skill expansion; the schema names these `items[].text` and a
+  scope item, and the parser takes the first text item with any slash commands
   before it. In the 133 local prompts with two text items, the second was
-  always T3 Code's `<runtime_info>` wrapper. The brain transcript needs
-  no protobuf decoding: it is
-  line-delimited JSON with named fields, verified 2026-09-26 against
-  transcripts two Antigravity builds wrote, and it is read as untrusted
-  structured input. Rechecked 2026-09-29 with synthetic transcripts through
-  the parser and SQLite sync: read failures preserve archived messages, and
-  database creation/removal keeps one conversation ID and selects the
-  surviving source. Copies with the same conversation UUID across configured
-  roots share that ID. An unreadable database still reports an error instead
-  of replacing archived content with a potentially incomplete transcript.
+  always T3 Code's `<runtime_info>` wrapper. The brain transcript needs no
+  protobuf decoding: it is line-delimited JSON with named fields, verified
+  2026-09-26 against transcripts two Antigravity builds wrote, and it is read
+  as untrusted structured input. Rechecked 2026-09-29 with synthetic
+  transcripts through the parser and SQLite sync: read failures preserve
+  archived messages, and database creation/removal keeps one conversation ID
+  and selects the surviving source. Copies with the same conversation UUID
+  across configured roots share that ID. An unreadable database still reports
+  an error instead of replacing archived content with a potentially incomplete
+  transcript.
 
 - **Title evidence:**
   [antigravity-cli#1042](https://github.com/google-antigravity/antigravity-cli/issues/1042)
@@ -5635,29 +5634,28 @@ schemas keep their existing ordering behavior.
   standalone `~/.gemini/antigravity-cli/conversation_summaries.db`, where
   `title` was empty `""`). When `conversation_summaries.title` is NULL, empty
   `""`, or has no row, AgentsView falls back to
-  `<root>/annotations/<uuid>.pbtxt` (`title:"..."`; reverified 2026-12-04:
-  all 1,333 local `antigravity-cli` and `antigravity-acp` annotation files
-  have a `title:"..."` line). IDE annotation titles are read the same way but
-  remain unconfirmed. Parsing copies the resolved title, and each sync pass
-  copies changed titles onto stored sessions, including those whose transcript
-  is gone. CLI titles stay out of the transcript fingerprint. For IDE sessions
+  `<root>/annotations/<uuid>.pbtxt` (`title:"..."`; reverified 2026-12-04: all
+  1,333 local `antigravity-cli` and `antigravity-acp` annotation files have a
+  `title:"..."` line). IDE annotation titles are read the same way but remain
+  unconfirmed. Parsing copies the resolved title, and each sync pass copies
+  changed titles onto stored sessions, including those whose transcript is
+  gone. CLI titles stay out of the transcript fingerprint. For IDE sessions
   backed by `conversations/<uuid>.db`, the annotation file is a fingerprint
   companion (it also carries `last_user_view_time`), so an annotation change
   reparses the session; for brain-only IDE sessions it updates only the title.
   An unreadable store keeps the stored title. A blank summary title clears it
   only when the annotations directory can be listed and holds no title for the
   conversation; an unreadable annotation file or directory keeps the stored
-  title of each affected conversation.
-  Rechecked 2026-10-13 with synthetic stores: missing tables or columns
-  preserve archived titles; 17 roots retain applied title states; checkpointed
-  renames with matching markers refresh on main-file or framed-WAL events,
-  full sync, or after five minutes. Reader-created frameless WAL events cause
-  no reread; watcher failures retry only the affected title stores. HTTP
-  snapshots ignore frameless WAL timestamps; unrelated-provider deltas reuse
-  applied mirror title states without reading stores or querying their archived
-  sessions. Title renames respect the archived session's working-directory
-  filter during sync and rebuilds, rechecked with synthetic stores on
-  2026-10-13.
+  title of each affected conversation. Rechecked 2026-10-13 with synthetic
+  stores: missing tables or columns preserve archived titles; 17 roots retain
+  applied title states; checkpointed renames with matching markers refresh on
+  main-file or framed-WAL events, full sync, or after five minutes.
+  Reader-created frameless WAL events cause no reread; watcher failures retry
+  only the affected title stores. HTTP snapshots ignore frameless WAL
+  timestamps; unrelated-provider deltas reuse applied mirror title states
+  without reading stores or querying their archived sessions. Title renames
+  respect the archived session's working-directory filter during sync and
+  rebuilds, rechecked with synthetic stores on 2026-10-13.
 
 - **Workspace and parent evidence (checked 2026-10-26):** The summary store also
   records each conversation's `workspace_uris`, a JSON array of folder URIs,
@@ -5762,36 +5760,45 @@ schemas keep their existing ordering behavior.
   rows, literal tags, incomplete envelopes, and empty requests retain their
   text. Evidence remains `no-public-source`. Ordinary sync repairs existing
   CLI messages and titles in place, even when source files are unchanged.
+- **Headless no-tool-call nudge (checked 2026-12-05):** Antigravity CLI 1.5.22
+  reported in
+  [agentsview#3625](https://github.com/kenn-io/agentsview/issues/3625) injects
+  a fixed `step_type` 14 user step (`You did not call any tools. ...`) when a
+  headless model turn answers without calling a tool. Agentsview marks a
+  normalized match not present in `history.jsonl` as a system row with no
+  visible dialogue so it does not raise `user_message_count` or bypass
+  automated-session classification. Evidence remains `no-public-source`. Data
+  version 208 reparses existing `antigravity-cli` sources in place.
 - **Agentsview:** `internal/parser/antigravity_cli.go`,
   `internal/parser/antigravity_crypto.go`,
   `internal/parser/antigravity_brain_transcript.go`, and
   `internal/parser/antigravity_cli_provider.go`. Plaintext brain transcripts
-  at `brain/<uuid>/.system_generated/logs/transcript.jsonl` stand in for
-  the SQLite decode only when that decode yields no transcript, as described
-  under the `antigravity` step schema. The brain transcript is then used
-  only when every SQLite step has a transcript line at the same
-  `step_index`, and every decoded, user, or planner step's line has content;
-  otherwise it is a partial fallback, and `history.jsonl` prompts it lacks
-  are added back. Generation metadata moves only onto the model's own
-  transcript entries. Checkpointed WAL databases on read-only mounts without
-  `.db-shm` or framed `-wal` sidecars fall back to `immutable=1`. An
-  unreadable database fails the parse and keeps the archived session unless a
-  trajectory sidecar supplies the transcript. The CLI `history.jsonl`
-  `workspace` value and the current CLI's `cache/last_conversations.json`
-  workspace-to-conversation mapping are authoritative session CWD sources when
-  the workspace is an absolute path. Agentsview prefers the first valid
-  current-cache folder for an exact conversation ID. The cache keeps only each
-  folder's latest conversation, and CLI 1.4.7 `history.jsonl` rows carry no
-  `conversationId` (checked 2026-10-26), so conversations neither maps take
-  their folder from the root's `conversation_summaries.db`, as described in
-  the `antigravity` entry. Its `parent_conversation_id` links a sub-agent
-  conversation when the reader sidecar names no `parentCascadeId`. Agentsview
-  retains the strict prompt/time fallback for older untagged history rows, and
-  leaves CWD empty when the value is missing or relative. The exact absolute
-  workspace remains the CWD. The project label is derived from the path text
-  without probing the recorded folder when filesystem discovery is disabled.
-- **Brain transcript tool outputs (checked 2026-12-01):** Antigravity CLI
-  1.5.15 brain transcripts written under T3 Code ACP profiles and
+  at `brain/<uuid>/.system_generated/logs/transcript.jsonl` stand in for the
+  SQLite decode only when that decode yields no transcript, as described under
+  the `antigravity` step schema. The brain transcript is then used only when
+  every SQLite step has a transcript line at the same `step_index`, and every
+  decoded, user, or planner step's line has content; otherwise it is a partial
+  fallback, and `history.jsonl` prompts it lacks are added back. Generation
+  metadata moves only onto the model's own transcript entries. Checkpointed
+  WAL databases on read-only mounts without `.db-shm` or framed `-wal`
+  sidecars fall back to `immutable=1`. An unreadable database fails the parse
+  and keeps the archived session unless a trajectory sidecar supplies the
+  transcript. The CLI `history.jsonl` `workspace` value and the current CLI's
+  `cache/last_conversations.json` workspace-to-conversation mapping are
+  authoritative session CWD sources when the workspace is an absolute path.
+  Agentsview prefers the first valid current-cache folder for an exact
+  conversation ID. The cache keeps only each folder's latest conversation, and
+  CLI 1.4.7 `history.jsonl` rows carry no `conversationId` (checked
+  2026-10-26), so conversations neither maps take their folder from the root's
+  `conversation_summaries.db`, as described in the `antigravity` entry. Its
+  `parent_conversation_id` links a sub-agent conversation when the reader
+  sidecar names no `parentCascadeId`. Agentsview retains the strict
+  prompt/time fallback for older untagged history rows, and leaves CWD empty
+  when the value is missing or relative. The exact absolute workspace remains
+  the CWD. The project label is derived from the path text without probing the
+  recorded folder when filesystem discovery is disabled.
+- **Brain transcript tool outputs (checked 2026-12-01):** Antigravity CLI 1.5.15
+  brain transcripts written under T3 Code ACP profiles and
   `~/.gemini/antigravity-cli/` log each tool call's output as its own
   `source: "MODEL"` step with type `GENERIC` and no `tool_calls`. The content
   starts with `Created At:` and `Completed At:` lines. A planner step that
@@ -5800,16 +5807,16 @@ schemas keep their existing ordering behavior.
   no call IDs, but the conversation database does.
   `CortexStepPlannerResponse.tool_calls` (planner payload field 20, field 7)
   carries each `ChatToolCall.id`, and the `CORTEX_STEP_TYPE_GENERIC` (132)
-  step that ran the call repeats it in `CortexStepMetadata.tool_call`
-  (payload field 5, field 4). The nested names come from the descriptors
-  embedded in the 1.5.15 binary. The top-level field numbers 5 and 20 match
-  T3 Code's Antigravity reader. Agentsview stores each output as the result
-  of the call the database names, falls back to call order when no database
-  is readable, and strips leading `Created At:`/`Completed At:` lines whose
-  value is a timestamp. The transcript leaves out
-  `CORTEX_STEP_TYPE_ERROR_MESSAGE` (17) steps, such as quota errors, and
-  names no call IDs, so with a database it supplies only the content of
-  cleared steps, as described under the `antigravity` entry.
+  step that ran the call repeats it in `CortexStepMetadata.tool_call` (payload
+  field 5, field 4). The nested names come from the descriptors embedded in
+  the 1.5.15 binary. The top-level field numbers 5 and 20 match T3 Code's
+  Antigravity reader. Agentsview stores each output as the result of the call
+  the database names, falls back to call order when no database is readable,
+  and strips leading `Created At:`/`Completed At:` lines whose value is a
+  timestamp. The transcript leaves out `CORTEX_STEP_TYPE_ERROR_MESSAGE` (17)
+  steps, such as quota errors, and names no call IDs, so with a database it
+  supplies only the content of cleared steps, as described under the
+  `antigravity` entry.
 - **Change detection (checked 2026-10-20):** SQLite's
   [WAL-index format](https://sqlite.org/walformat.html#the_wal_index_or_shm_file)
   describes `-shm` as a transient index rather than database content.
@@ -5834,8 +5841,8 @@ schemas keep their existing ordering behavior.
   `antigravity-cli`, expands per-instance roots dynamically across both T3
   Code and user-configured meta-harness containers
   (`internal/config/meta_harnesses.go`, `internal/parser/instance_container.go`,
-  and `internal/parser/antigravity_cli_provider.go`), and imports titles into
-  `session_name` on parse and native-title reconciliation (excluding
+  and `internal/parser/antigravity_cli_provider.go`), and imports titles
+  into `session_name` on parse and native-title reconciliation (excluding
   `implicit/` sessions) with precedence `conversation_summaries.title`, then
   `annotations/<uuid>.pbtxt`. Evidence remains `no-public-source`.
 

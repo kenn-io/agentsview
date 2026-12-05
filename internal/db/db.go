@@ -755,9 +755,12 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // project discovery disabled for remote roots. Re-parse Antigravity sources
 // in place; source and session identities are unchanged.)
 // (207: preserve Cursor conversation keys when exporting usage.)
+// (208: mark the Antigravity CLI no-tool-call runner nudge as a system row so
+// it no longer counts as a user turn. Re-parse Antigravity CLI sources in
+// place; source and session identities are unchanged.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 207
+	dataVersion                         = 208
 )
 
 const archiveOnlyVersionBase = 1 << 20
