@@ -1,9 +1,5 @@
 import { expect, test, type Route } from "@playwright/test";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import * as fs from "node:fs";
-import * as net from "node:net";
-import * as os from "node:os";
-import * as path from "node:path";
+import { withIsolatedDaemon } from "./helpers/isolated-daemon";
 
 // Other E2E workers share a server, so restart a separate isolated instance.
 test("retries a lost restart request against the real daemon", async ({
@@ -12,67 +8,7 @@ test("retries a lost restart request against the real daemon", async ({
 }, testInfo) => {
   test.skip(browserName !== "chromium");
   test.setTimeout(180_000);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agentsview-restart-e2e-"));
-  let server: ChildProcess | undefined;
-  try {
-    let binary = process.env.E2E_PREBUILT_SERVER;
-    if (!binary) {
-      binary = path.join(dir, "agentsview");
-      const build = spawnSync("go", ["build", "-tags", "fts5", "-o", binary, "./cmd/agentsview"], {
-        cwd: path.resolve(".."),
-        encoding: "utf8",
-        timeout: 120_000,
-      });
-      expect(build.status, build.stderr).toBe(0);
-    }
-    const port = await new Promise<number>((resolve, reject) => {
-      const listener = net.createServer();
-      listener.on("error", reject);
-      listener.listen(0, "127.0.0.1", () => {
-        const address = listener.address();
-        if (!address || typeof address === "string") return reject(new Error("no port"));
-        listener.close(() => resolve(address.port));
-      });
-    });
-    const base = `http://127.0.0.1:${port}`;
-    server = spawn(
-      binary,
-      [
-        "serve",
-        "--host=127.0.0.1",
-        `--port=${port}`,
-        "--no-sync",
-        "--no-browser",
-        "--no-update-check",
-        "--require-auth=false",
-      ],
-      {
-        env: {
-          PATH: process.env.PATH,
-          HOME: dir,
-          XDG_CONFIG_HOME: path.join(dir, "config"),
-          XDG_CACHE_HOME: path.join(dir, "cache"),
-          XDG_STATE_HOME: path.join(dir, "state"),
-          AGENTSVIEW_DATA_DIR: path.join(dir, "data"),
-          AGENTSVIEW_TELEMETRY_ENABLED: "0",
-          AGENTSVIEW_MODE: "serve",
-          AGENTSVIEW_REQUIRE_AUTH: "false",
-        },
-        stdio: "ignore",
-      },
-    );
-    await expect
-      .poll(
-        async () => {
-          try {
-            return (await page.request.get(`${base}/api/ping`)).ok();
-          } catch {
-            return false;
-          }
-        },
-        { timeout: 30_000 },
-      )
-      .toBe(true);
+  await withIsolatedDaemon(page, async (base) => {
     const before = await (await page.request.get(`${base}/api/ping`)).json();
     const { auth_token: token } = await (await page.request.get(`${base}/api/v1/settings`)).json();
     expect(token).toBeTruthy();
@@ -120,18 +56,5 @@ test("retries a lost restart request against the real daemon", async ({
       await page.request.get(`${base}/api/ping`, { headers: { Authorization: `Bearer ${token}` } })
     ).json();
     expect(after.instance_id).not.toBe(before.instance_id);
-  } finally {
-    if (server && server.exitCode === null && server.signalCode === null) {
-      const exited = new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error("server did not stop")), 10_000);
-        server!.once("exit", () => {
-          clearTimeout(timer);
-          resolve();
-        });
-      });
-      server.kill("SIGTERM");
-      await exited;
-    }
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  });
 });

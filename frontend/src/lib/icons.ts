@@ -1,5 +1,6 @@
 export { default as ActivityIcon } from "@lucide/svelte/icons/activity";
 export { default as AlignJustifyIcon } from "@lucide/svelte/icons/align-justify";
+export { default as ArchiveIcon } from "@lucide/svelte/icons/archive";
 export { default as ArrowDownIcon } from "@lucide/svelte/icons/arrow-down";
 export { default as ArrowDownToLineIcon } from "@lucide/svelte/icons/arrow-down-to-line";
 export { default as ArrowDownWideNarrowIcon } from "@lucide/svelte/icons/arrow-down-wide-narrow";
@@ -70,6 +71,7 @@ export { default as SquareTerminalIcon } from "@lucide/svelte/icons/square-termi
 export { default as StarIcon } from "@lucide/svelte/icons/star";
 export { default as SunIcon } from "@lucide/svelte/icons/sun";
 export { default as TableOfContentsIcon } from "@lucide/svelte/icons/table-of-contents";
+export { default as TerminalIcon } from "@lucide/svelte/icons/terminal";
 export { default as TrashIcon } from "@lucide/svelte/icons/trash-2";
 export { default as TriangleAlertIcon } from "@lucide/svelte/icons/triangle-alert";
 export { default as UploadIcon } from "@lucide/svelte/icons/upload";
