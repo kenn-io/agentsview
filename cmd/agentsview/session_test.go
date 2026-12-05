@@ -2617,7 +2617,7 @@ func TestSessionUsageResolvesMissingIDsBySyncStatus(t *testing.T) {
 					if tc.imported && statusChecks > 0 {
 						original.ServeHTTP(w, r)
 					} else {
-						writeJSONResponse(w, `{"ids":[],"raw_suffix":true}`)
+						writeJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
 					}
 					return
 				}
@@ -2918,7 +2918,7 @@ func TestSessionUsageWaitPendingFallback(t *testing.T) {
 					return
 				}
 				if tc.missing && r.URL.Path == "/api/v1/session-ids/resolve" {
-					writeJSONResponse(w, `{"ids":[],"raw_suffix":true}`)
+					writeJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
 					return
 				}
 				original.ServeHTTP(w, r)
@@ -3099,8 +3099,8 @@ func TestSessionUsageWaitArchiveOnly(t *testing.T) {
 					}
 					return
 				case "/api/v1/session-ids/resolve":
-					if statuses < 3 {
-						writeJSONResponse(w, `{"ids":[],"raw_suffix":true}`)
+					if statuses < 2 {
+						writeJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
 						return
 					}
 				case "/api/v1/sessions/sync", "/api/v1/sync":
@@ -3113,6 +3113,7 @@ func TestSessionUsageWaitArchiveOnly(t *testing.T) {
 			require.NotNil(t, out)
 			assert.Equal(t, tokenUseExitOK, code)
 			assert.Equal(t, 42, out.TotalOutputTokens)
+			assert.GreaterOrEqual(t, statuses, 2)
 			if tc.ownOnly || tc.noSync {
 				assert.Zero(t, syncs)
 			} else {
@@ -3321,7 +3322,7 @@ func TestSessionUsageWaitCancellation(t *testing.T) {
 			var statusOnce sync.Once
 			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if missing && r.URL.Path == "/api/v1/session-ids/resolve" {
-					writeJSONResponse(w, `{"ids":[],"raw_suffix":true}`)
+					writeJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
 					return
 				}
 				if r.URL.Path == "/api/v1/sync/status" {
@@ -3473,7 +3474,7 @@ func TestSessionUsageWaitContinuesAfterStartupFailure(t *testing.T) {
 						select {
 						case <-startupFailed:
 						default:
-							writeJSONResponse(w, `{"ids":[],"raw_suffix":true}`)
+							writeJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
 							return
 						}
 					}
@@ -3512,7 +3513,7 @@ func TestSessionUsageWaitStartupFailureAtDeadline(t *testing.T) {
 					return
 				case "/api/v1/session-ids/resolve":
 					if missing {
-						writeJSONResponse(w, `{"ids":[],"raw_suffix":true}`)
+						writeJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
 						return
 					}
 				}
