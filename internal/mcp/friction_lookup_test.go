@@ -73,7 +73,7 @@ func TestLookupFrictionErrorTool(t *testing.T) {
 }
 
 func TestRemoteFrictionLookupCatalog(t *testing.T) {
-	for _, version := range []int{45, 46} {
+	for _, version := range []int{49, 50} {
 		t.Run(strconv.Itoa(version), func(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, "/api/v1/friction/lookup", r.URL.Path)
@@ -92,8 +92,8 @@ func TestRemoteFrictionLookupCatalog(t *testing.T) {
 			}
 			assert.True(t, names[ToolGetFrictionDigest])
 			assert.True(t, names[ToolListFrictionPatterns])
-			assert.Equal(t, version >= 46, names[ToolLookupFrictionError])
-			if version >= 46 {
+			assert.Equal(t, version >= 50, names[ToolLookupFrictionError])
+			if version >= 50 {
 				result, err := ct.CallTool(t.Context(), callParams(ToolLookupFrictionError, map[string]any{"text": "TS2322"}))
 				require.NoError(t, err)
 				assert.False(t, result.IsError)
