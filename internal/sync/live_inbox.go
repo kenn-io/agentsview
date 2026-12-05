@@ -52,6 +52,7 @@ func (e *Engine) drainLivePaths(ctx context.Context, suspend func()) bool {
 	}
 	suspend()
 	parser.ResetClaudeSubagentIndex(ctx)
+	parser.ResetReconciliationCache(ctx)
 	ctx = context.WithValue(context.WithValue(ctx, noHandoffKey{}, true), passGateKey{}, (*passGate)(nil))
 	ctx = context.WithValue(ctx, reconciliationBaselineContextKey{}, (*reconciliationBaselineTracker)(nil))
 	ctx = context.WithValue(ctx, reconciliationMetricsContextKey{}, (*reconciliationRuntimeMetrics)(nil))
