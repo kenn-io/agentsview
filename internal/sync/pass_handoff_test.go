@@ -179,6 +179,46 @@ func TestHandoffRefreshesClaudeSubagentContinuations(t *testing.T) {
 	assert.Equal(t, "third", messages[2].Content)
 }
 
+func TestHandoffRefreshesUnparsedWindsurfMember(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "Windsurf", "User")
+	dbPath := filepath.Join(root, "workspaceStorage", "workspace", "state.vscdb")
+	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
+	writeSyncWindsurfStateDB(t, dbPath, windsurfSyncPayload("handoff", "old reply"))
+	archive := openTestDB(t)
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentWindsurf: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	ctx, cleanup, err := parser.WithReconciliationCache(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, cleanup()) })
+	provider, ok := parser.NewProvider(parser.AgentWindsurf, parser.ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	var sources []parser.SourceRef
+	err = provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, func(source parser.SourceRef) error {
+		sources = append(sources, source)
+		return nil
+	})
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	updateSyncWindsurfStateDB(t, dbPath, windsurfSyncPayload("handoff", "live reply"))
+	engine.syncMu.Lock()
+	defer engine.syncMu.Unlock()
+	done := make(chan error, 1)
+	go func() { done <- engine.SyncPathsContext(t.Context(), []string{dbPath}) }()
+	require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
+	require.True(t, engine.handoffLive(ctx))
+	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
+	messages, err := archive.GetAllMessages(t.Context(), "windsurf:handoff")
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "live reply", messages[1].Content)
+	files := []parser.DiscoveredFile{{Agent: parser.AgentWindsurf, Path: sources[0].DisplayPath, ProviderSource: &sources[0], ProviderProcess: true, ForceFullParse: true}}
+	engine.collectAndBatchWithOptions(ctx, engine.startWorkers(ctx, files), 1, 1, nil, syncWriteDefault, collectAndBatchOptions{})
+	messages, err = archive.GetAllMessages(t.Context(), "windsurf:handoff")
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "live reply", messages[1].Content)
+}
+
 func TestLiveSyncYieldsToLiveRequests(t *testing.T) {
 	t.Run("sync-all", liveSyncDuringSyncAll)
 	t.Run("changed-path-plan", liveSyncDuringChangedPathPlan)

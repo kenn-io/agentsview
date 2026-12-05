@@ -59,6 +59,7 @@ func (e *Engine) handoffLive(ctx context.Context) bool {
 		return false
 	}
 	parser.ResetClaudeSubagentIndex(ctx)
+	parser.ResetReconciliationCache(ctx)
 	e.resumePass(s)
 	if state, _ := ctx.Value(handoffPassKey{}).(*handoffPassState); state != nil {
 		state.yielded = true
