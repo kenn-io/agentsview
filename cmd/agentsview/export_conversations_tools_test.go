@@ -73,3 +73,43 @@ func TestExportConversationRepositoriesRequireSummaries(t *testing.T) {
 		require.ErrorContains(t, err, "--repositories requires --tool-summaries")
 	}
 }
+
+func TestExportConversationsMachinesAndDisplayNames(t *testing.T) {
+	database := dbtest.OpenTestDBAt(t, filepath.Join(testDataDir(t), "sessions.db"))
+	insertExportSessionsTestSession(t, database, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "sample-agent"})
+	require.NoError(t, database.RenameSession(t.Context(), "chat", new("Plan the release")))
+	insertExportSessionsTestSession(t, database, db.Session{ID: "host-b~chat", Project: "sample", Machine: "host-b", Agent: "sample-agent"})
+	for _, id := range []string{"chat", "host-b~chat"} {
+		require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: id, Role: "user", SourceUUID: "prompt", Content: "hello", DialogueText: new("hello")}}))
+	}
+	require.NoError(t, database.Close())
+
+	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes",
+		"--text-mode", "visible", "--machines", "--display-names")
+	require.NoError(t, err)
+	var page struct {
+		LocalMachineID string `json:"local_machine_id"`
+		Changes        []struct {
+			SessionID string `json:"session_id"`
+			Session   struct {
+				MachineID   string `json:"machine_id"`
+				DisplayName string `json:"display_name"`
+			} `json:"session"`
+		} `json:"changes"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &page))
+	// The command records this installation's identity; the local session
+	// carries it, and the copy from another machine keeps that machine's.
+	require.NotEmpty(t, page.LocalMachineID)
+	got := map[string][2]string{}
+	for _, change := range page.Changes {
+		got[change.SessionID] = [2]string{change.Session.MachineID, change.Session.DisplayName}
+	}
+	assert.Equal(t, map[string][2]string{
+		"chat":        {page.LocalMachineID, "Plan the release"},
+		"host-b~chat": {"host-b", ""},
+	}, got)
+
+	_, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--machines")
+	require.ErrorContains(t, err, "visible text mode")
+}

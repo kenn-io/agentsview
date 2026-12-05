@@ -21,14 +21,13 @@ through the daemon and finishes even if the command is interrupted; the next
 `changes` call reads the index or waits for it. If the daemon stops during the
 build, the next call starts it again. Without a daemon, the build runs directly.
 If you try to read a message before that first `changes` call, the command fails
-without returning a checkpoint. Existing session and reporting exports keep their
-current formats.
+without returning a checkpoint. Existing session and reporting exports keep
+their current formats.
 
-Version 0.44.0 also fixes how Codex prompts are stored. Before you run
-read-only exports on an existing archive, let the normal startup resync refresh
-those records. Sessions whose source files are missing keep their stored
-content. See the [changelog](/docs/changelog/#0440) for details on the parser
-fix.
+Version 0.44.0 also fixes how Codex prompts are stored. Before you run read-only
+exports on an existing archive, let the normal startup resync refresh those
+records. Sessions whose source files are missing keep their stored content. See
+the [changelog](/docs/changelog/#0440) for details on the parser fix.
 
 Pass `--include-locality` to `changes` or `session` to include each session's
 `locality`: `local`, `foreign`, or `unknown`. Trashed and deleted sessions,
@@ -88,8 +87,8 @@ including the `?token=` fallback for native browser `EventSource` clients
 described in [SSE Endpoints](/docs/remote-access/#sse-endpoints). A server
 without a local SQLite archive returns HTTP 501.
 
-The stream reads the archive and never writes your sessions or messages.
-If the archive has never had a conversation export, the daemon first builds the
+The stream reads the archive and never writes your sessions or messages. If the
+archive has never had a conversation export, the daemon first builds the
 conversation change index, the same one-time step that
 `export conversations changes` runs. The stream sends `ready` first, sends
 heartbeats while the index builds, and then starts the replay. That build runs
@@ -98,9 +97,9 @@ the subscriber disconnects. A read-only daemon cannot build the index and
 streams session records only.
 
 Each sync pass that writes archive data produces a `changes` event right away,
-without the `events_coalesce_interval` delay that `/api/v1/events` applies.
-When nobody is watching the archive, watcher-triggered syncs start at most once
-per `background_sync_interval`, which defaults to `"10m"`. When at least one
+without the `events_coalesce_interval` delay that `/api/v1/events` applies. When
+nobody is watching the archive, watcher-triggered syncs start at most once per
+`background_sync_interval`, which defaults to `"10m"`. When at least one
 subscriber is connected, the daemon shortens that interval to one second, or
 keeps a shorter configured `sync_interval`, so a session file change usually
 reaches the stream within about a second. Once the last subscriber disconnects,
@@ -136,15 +135,15 @@ How `changes` events fit together:
   record changes twice before you read it, you receive it once in its newest
   state.
 
-Every event includes the current state of each session touched by a change.
-When a message changes, the event also includes its session, so session totals
-stay current. A session object contains:
+Every event includes the current state of each session touched by a change. When
+a message changes, the event also includes its session, so session totals stay
+current. A session object contains:
 
 - `session_id` and `deleted`. A trashed or deleted session has `deleted: true`,
   a `null` project, `null` usage, and empty fields other than `machine_id`.
 - `machine_id`, identifying the machine where the session originated.
-- `agent` and `automation`, where `automation` is `interactive`, `automated`,
-  or `subagent`.
+- `agent` and `automation`, where `automation` is `interactive`, `automated`, or
+  `subagent`.
 - `project`, using the same project reference as the changes listing.
 - `models`, `started_at`, `last_activity_at`, and `message_count`.
 - `usage`, holding the session's token and cost totals.
@@ -157,11 +156,11 @@ A message object omits message text and text digests. It contains:
 - `model` and `project`.
 - `usage`, or `null` when the message recorded none.
 
-An archive can hold copies of sessions synced from other machines. To find
-which sessions started on this machine, compare each record's `machine_id` with
-the `local_machine_id` from `ready`. Matching strings belong to this machine's
-sessions. Both fields use the originating machine identities described in
-schema 5
+An archive can hold copies of sessions synced from other machines. To find which
+sessions started on this machine, compare each record's `machine_id` with the
+`local_machine_id` from `ready`. Matching strings belong to this machine's
+sessions. Both fields use the originating machine identities described in schema
+5
 [per-machine reporting exports](reporting-export.md#report-an-archive-that-contains-several-machines):
 
 - `local_machine_id` is this installation's identity, recorded when the daemon
@@ -178,12 +177,12 @@ schema 5
   new value; treat the session's value as current.
 
 A usage object contains `input_tokens`, `output_tokens`,
-`cache_creation_tokens`, `cache_read_tokens`, `cost_microdollars`, and
-`priced`. Cost is an exact integer number of microdollars calculated from
-AgentsView's model pricing using the same rules as session summaries. `priced`
-is `true` only when every counted usage has a price. Otherwise
-`cost_microdollars` covers only the priced portion, and a session with no usage
-reports zeros with `priced: false`.
+`cache_creation_tokens`, `cache_read_tokens`, `cost_microdollars`, and `priced`.
+Cost is an exact integer number of microdollars calculated from AgentsView's
+model pricing using the same rules as session summaries. `priced` is `true` only
+when every counted usage has a price. Otherwise `cost_microdollars` covers only
+the priced portion, and a session with no usage reports zeros with
+`priced: false`.
 
 If a message's usage changes while its text stays the same, the stream sends
 that message again with the same `revision` and its updated `usage`. This
@@ -198,11 +197,12 @@ send nothing:
 - Model pricing updates change computed costs without sending any message or
   session. To recompute every value, reconnect without a cursor.
 - When two sessions store the same Claude response, such as a resumed or forked
-  transcript, writing to one can move that usage between them. The daemon sends
-  the written session, while the other session's message and totals keep their
-  earlier usage until it changes again.
+  transcript, writing to one can move that usage between them. The daemon
+  sends the written session, while the other session's message and totals keep
+  their earlier usage until it changes again.
 - When a session-level reported cost is spread across messages, changing any of
-  its usage changes their shares, and only the changed messages are sent again.
+  its usage changes their shares, and only the changed messages are sent
+  again.
 
 ## Read only the text you need
 
@@ -214,9 +214,9 @@ agentsview export conversations message SESSION_ID MESSAGE_ID \
   --database-id DATABASE_ID --revision REVISION --offset NEXT_OFFSET
 ```
 
-Use the identifiers and revision from the changes listing. The response
-includes the current project reference from the same read snapshot as the text.
-Check it again before you disclose the body to another system.
+Use the identifiers and revision from the changes listing. The response includes
+the current project reference from the same read snapshot as the text. Check it
+again before you disclose the body to another system.
 
 The `text` field holds a UTF-8-safe chunk, while `offset` and `next_offset` are
 byte offsets. In the body response, `text_bytes` gives the size of the complete
@@ -232,10 +232,10 @@ body for that revision and finish the changes walk; the next checkpoint cycle
 supplies the updated version. Other read failures do not authorize advancing
 durable progress.
 
-A digest identifies content equality rather than chronology or message
-identity. Two identical utterances remain distinct messages. A pricing update
-does not invalidate unchanged visible text. When reconciling a rebuilt archive,
-you can use retained digests to avoid fetching bodies you already hold.
+A digest identifies content equality rather than chronology or message identity.
+Two identical utterances remain distinct messages. A pricing update does not
+invalidate unchanged visible text. When reconciling a rebuilt archive, you can
+use retained digests to avoid fetching bodies you already hold.
 
 ### Secrets are masked by default
 
@@ -251,14 +251,14 @@ that spans a chunk boundary is still caught. When a body contains a masked
 secret:
 
 - The response sets `redacted: true`.
-- `text_bytes`, `offset`, and `next_offset` count bytes of the masked text.
-  They can differ from the `text_bytes` in the changes listing, which counts
-  the stored message.
-- `digest` still identifies the stored message, so the masked text does not
-  hash to it. Keep using `digest` to check whether a message changed.
+- `text_bytes`, `offset`, and `next_offset` count bytes of the masked text. They
+  can differ from the `text_bytes` in the changes listing, which counts the
+  stored message.
+- `digest` still identifies the stored message, so the masked text does not hash
+  to it. Keep using `digest` to check whether a message changed.
 
-To export the stored text unchanged, pass `--reveal` on every body read for
-that message:
+To export the stored text unchanged, pass `--reveal` on every body read for that
+message:
 
 ```bash
 agentsview export conversations message SESSION_ID MESSAGE_ID \
@@ -283,11 +283,11 @@ The command writes one JSON record per line in this order:
 
 1. A `header` record with `schema_version`, `text_mode`, `archive_id`,
    `database_id`, `session_id`, `revision`, `session`, and `project`.
-2. The `session` change, when present, and all `message` changes together in
+1. The `session` change, when present, and all `message` changes together in
    revision order, with each readable message's `text` records directly after
    that message.
-3. The session's `tool_summary` change, when you pass `--tool-summaries`.
-4. A `trailer` record with `messages`, the total count of message records
+1. The session's `tool_summary` change, when you pass `--tool-summaries`.
+1. A `trailer` record with `messages`, the total count of message records
    written, including tombstones.
 
 Record details:
@@ -302,8 +302,8 @@ Record details:
   most `--max-bytes` bytes. The default limit is 65,536 bytes.
 - A deleted message appears as a tombstone record with no text.
 
-The stream contains the same session and message changes for this session that
-a full `changes` walk would list at the header's `revision`. Every session and
+The stream contains the same session and message changes for this session that a
+full `changes` walk would list at the header's `revision`. Every session and
 message change in the stream is at or below that revision. After you store the
 stream, skip later session and message changes to this session at or below that
 revision.
@@ -328,8 +328,8 @@ writes `session_not_found` JSON to stderr, and exits with code 6.
 
 By default, `--text-mode stored` exports the `content` archived on user and
 assistant records. Separate thinking and tool fields are omitted, while inline
-renderings already present in that content stay intact. System messages and
-tool result messages are omitted in both modes.
+renderings already present in that content stay intact. System messages and tool
+result messages are omitted in both modes.
 
 ### Export classified dialogue
 
@@ -351,35 +351,36 @@ This mode requires stored classification. Unlike message search, it does not
 fall back to rendered `content` when `dialogue_text` is missing. Those records
 return `gap: "visible_text_unavailable"`, which includes older records and
 formats that do not yet populate dialogue. An explicitly empty dialogue
-projection returns `gap: "no_visible_text"`. Both return `text: null`, zero
-text bytes, and no digest, and neither means a message was deleted. Your
-consumer decides how a new gap affects a body it already retained.
+projection returns `gap: "no_visible_text"`. Both return `text: null`, zero text
+bytes, and no digest, and neither means a message was deleted. Your consumer
+decides how a new gap affects a body it already retained.
 
 Responses stay on schema 1 and include `text_mode: "visible"` when you select
 visible mode. Digests, byte lengths, and UTF-8 chunks describe the selected
-text. Both modes share message identities, and changes to either text
-projection advance the message revision. Cursors and checkpoints are
-mode-specific, so keep separate progress and body caches for stored and visible
-modes. Passing a stored-mode checkpoint to visible mode, or the reverse, fails.
+text. Both modes share message identities, and changes to either text projection
+advance the message revision. Cursors and checkpoints are mode-specific, so keep
+separate progress and body caches for stored and visible modes. Passing a
+stored-mode checkpoint to visible mode, or the reverse, fails.
 
 On the next writable archive open, AgentsView upgrades derived export metadata
 from already stored dialogue. This preserves message identities and needs no
 source files or parser resync. Export cannot reconstruct classification that is
-missing from the archive. Normal parser upgrades can supply it when the
-original sources are still available, while source-less archives keep their
-stored content and report visible-mode gaps.
+missing from the archive. Normal parser upgrades can supply it when the original
+sources are still available, while source-less archives keep their stored
+content and report visible-mode gaps.
 
 This release's scoped parser upgrade also preserves dialogue classification for
-plain-text messages and adds it to the shared Codex parser. Normal sync
-reparses affected sources in place. Older versions discarded dialogue when it
-equalled displayed content, so those records cannot be classified retroactively
-without their sources. Keeping the classification also means storing the
-dialogue field even when its text equals displayed content.
+plain-text messages and adds it to the shared Codex parser. Normal sync reparses
+affected sources in place. Older versions discarded dialogue when it equalled
+displayed content, so those records cannot be classified retroactively without
+their sources. Keeping the classification also means storing the dialogue field
+even when its text equals displayed content.
 
 When `archive_content=usage` is set, fetching message text fails with an error
 and leaves stdout empty, even before the daemon restarts. Text-free change
 listings stay available. To apply the storage policy to existing archive
-content, follow the [archive content instructions](/docs/configuration/#archive-content).
+content, follow the
+[archive content instructions](/docs/configuration/#archive-content).
 
 Existing session summaries stay content-free. Their usage and cost are session
 facts, not measured per-message costs or human working time. Join records by
@@ -389,10 +390,10 @@ messages.
 ### Session context in visible exports
 
 In visible mode, every live change and text chunk includes a `session` object
-with `agent` and `automation`. `automation` uses the same disjoint categories
-as Activity: `interactive`, `automated`, or `subagent`. Delegation takes
-precedence over automation, including for a worker without a known parent. You
-do not need a separate session-summary export to interpret a prompt's context.
+with `agent` and `automation`. `automation` uses the same disjoint categories as
+Activity: `interactive`, `automated`, or `subagent`. Delegation takes precedence
+over automation, including for a worker without a known parent. You do not need
+a separate session-summary export to interpret a prompt's context.
 
 When these session fields change, AgentsView publishes a session change even if
 message text is unchanged. Session context is read in the same SQLite snapshot
@@ -400,6 +401,24 @@ as project evidence and text, and consumers should compare it across chunked
 reads the same way they compare project evidence. Deletions omit session
 context; its absence does not mean a retained message came from an interactive
 session.
+
+Two flags add more to the session object. Both work on `changes` and `session`
+in visible mode, and leave the output unchanged when you omit them:
+
+- `--machines` adds `machine_id`, the machine the session started on, and adds
+  `local_machine_id` to the changes page or the session header. These are the
+  same identities the [live stream](#follow-changes-live) uses. To keep a copy
+  of only the sessions that started on this machine, select sessions whose
+  `machine_id` matches `local_machine_id`. The flag fails when the archive has
+  no recorded installation identity; run `agentsview source sync` first.
+- `--display-names` adds `display_name`, the session name the session list
+  shows: your rename, or else the title the agent recorded. Detected secrets
+  in it are masked. It is absent when the session has no name.
+
+Renaming a session, or a change to the machine a session is stored under,
+publishes a session change. A checkpoint saved before you started passing these
+flags does not resend unchanged sessions, so start a new walk without a
+checkpoint to read the values for every session.
 
 ## Session tool summaries
 
@@ -427,8 +446,8 @@ object with the session's complete current totals:
 }
 ```
 
-- `categories` holds one entry per tool category, sorted by name. `calls`
-  counts every call in that category, including any still running.
+- `categories` holds one entry per tool category, sorted by name. `calls` counts
+  every call in that category, including any still running.
 - `observed` counts the calls whose result AgentsView classified, and `errored`
   counts the ones classified as an error. Measure error rates against
   `observed`, not `calls`. Because classification reads result text, `errored`
@@ -437,26 +456,26 @@ object with the session's complete current totals:
   covers only those calls. An untimed call has an unknown duration, not a zero
   duration.
 - The top-level `duration_ms` merges overlapping calls. Because category
-  durations can overlap each other, they do not add up to that total. Durations
-  follow the session's timing view and are clipped to the session's recorded
-  start and end. When a session has no recorded start, the timing view clips to
-  the first prompt while the summary does not.
+  durations can overlap each other, they do not add up to that total.
+  Durations follow the session's timing view and are clipped to the session's
+  recorded start and end. When a session has no recorded start, the timing
+  view clips to the first prompt while the summary does not.
 - `skills` lists the names of the skills the session invoked, sorted by name.
 - Each subagent session has its own summary. Its parent's delegation call
   already spans it, so do not add a parent's totals to its subagents'.
 
 Add `--repositories` with `--tool-summaries` to include a `repositories` array
 on each live summary, in first-touch order. The `session` command accepts the
-same flags. A subagent's work appears on its own summary, not its parent's.
-For example, a session that works in `app`, then `lib`, then `app` again lists
-`app` and `lib` once each. A session with no recorded touches lists `[]`. Claude
-Code and Codex record tool working directories and explicit file paths as
-evidence. References omit local paths and remote root keys. Match
-repositories by `identity.key`, which matches `project.identity.key` for the
-same repository. Locally recorded repository references have empty
-`project_key`, `worktree.relationship`, and `checkout.state` fields. A
-checkpoint made without `--repositories` restarts the tool journal whenever the
-flag is enabled again. Keep `--repositories` unchanged when continuing a cursor.
+same flags. A subagent's work appears on its own summary, not its parent's. For
+example, a session that works in `app`, then `lib`, then `app` again lists `app`
+and `lib` once each. A session with no recorded touches lists `[]`. Claude Code
+and Codex record tool working directories and explicit file paths as evidence.
+References omit local paths and remote root keys. Match repositories by
+`identity.key`, which matches `project.identity.key` for the same repository.
+Locally recorded repository references have empty `project_key`,
+`worktree.relationship`, and `checkout.state` fields. A checkpoint made without
+`--repositories` restarts the tool journal whenever the flag is enabled again.
+Keep `--repositories` unchanged when continuing a cursor.
 
 The replay can carry the same summary revision a consumer already saved,
 including one read with the `session` command. When revisions match, apply the
@@ -466,13 +485,13 @@ newer, keep it and read the session with both flags to get its repositories.
 AgentsView sends a summary again when the session's transcript, start, end, or
 repository evidence changes, when a call's result is classified, when a
 delegated subagent session arrives, is deleted, or changes its start or end,
-when its storage policy gap changes, or when the session is trashed or
-restored. Replace the summary you hold; consecutive summaries can be
-identical. Additional rules:
+when its storage policy gap changes, or when the session is trashed or restored.
+Replace the summary you hold; consecutive summaries can be identical. Additional
+rules:
 
 - A trashed session's summary has `deleted: true` and no `tool_summary`. A
-  permanently deleted session has no summary change; its session change reports
-  the deletion.
+  permanently deleted session has no summary change; its session change
+  reports the deletion.
 - A session stored under `archive_content=usage` has
   `gap: "archive_content_excluded"` and no `tool_summary`. Its calls are not
   stored, so this means unknown rather than zero.
@@ -487,8 +506,8 @@ identical. Additional rules:
 
 A cursor or checkpoint tracks how far it has delivered summaries. If you add
 `--tool-summaries` to a walk whose saved checkpoint did not include them, the
-walk returns every session's current summary without listing its messages
-again. Running a walk without the flag gives up that position, so passing
+walk returns every session's current summary without listing its messages again.
+Running a walk without the flag gives up that position, so passing
 `--tool-summaries` again later returns every summary again. Responses remain on
 schema 1. An archive last written by an older version needs one writable open,
 such as a daemon restart, before summaries can be listed.
@@ -499,25 +518,25 @@ Within one source writer's lineage, the logical key is
 `(archive_id, session_id, message_id)`. The physical `database_id` changes on a
 full resync, and a changed generation invalidates any saved checkpoint. When
 that happens, the command leaves stdout empty, writes a
-`reconciliation_required` JSON error to stderr, and exits with code 4.
-Reconcile the new generation instead of treating it as an empty update. The
-daemon removes deleted-message records after one to two weeks, and
+`reconciliation_required` JSON error to stderr, and exits with code 4. Reconcile
+the new generation instead of treating it as an empty update. The daemon removes
+deleted-message records after one to two weeks, and
 [`db compact`](/docs/commands/#agentsview-db-compact) removes them right away,
 so a checkpoint saved before the newest removed record fails the same way.
 Records of messages with a native source ID are never removed, so a returning
 message keeps its `message_id`.
 
 Native identities stored in `source_uuid` handle edits, insertions, and
-deletions without turning every change into a new utterance. Some source
-formats lack native message IDs. A message without a native ID keeps its ID
-while its position, role, timestamp, and text are unchanged, including after an
-earlier edit or an append. Identical messages at the same position are treated
-as the same message. Changed or moved messages report `identity_ambiguous`.
-A message gaining a unique native ID keeps its ID if no stored row or tombstone
-already holds that source ID; it loses its `identity_unavailable` gap.
+deletions without turning every change into a new utterance. Some source formats
+lack native message IDs. A message without a native ID keeps its ID while its
+position, role, timestamp, and text are unchanged, including after an earlier
+edit or an append. Identical messages at the same position are treated as the
+same message. Changed or moved messages report `identity_ambiguous`. A message
+gaining a unique native ID keeps its ID if no stored row or tombstone already
+holds that source ID; it loses its `identity_unavailable` gap.
 
-A full resync counts as a replacement too. Every exported message corresponds
-to a normalized database message record.
+A full resync counts as a replacement too. Every exported message corresponds to
+a normalized database message record.
 
 Messages without stored content and content excluded by archive policy are
 explicit gaps, not empty successful conversations. The `gap` values distinguish
@@ -528,11 +547,10 @@ because their source files are unavailable. A deletion record and unavailable
 source content mean different things, and each consumer decides its own
 retention and erasure policy.
 
-Usage-only replacements and rebuilds keep existing message IDs, clear their
-text and digests, and mark them `archive_content_excluded`. The session gap
-covers activity without retained message records. Only a complete content
-replacement can establish that a message was removed; a usage-only projection
-cannot.
+Usage-only replacements and rebuilds keep existing message IDs, clear their text
+and digests, and mark them `archive_content_excluded`. The session gap covers
+activity without retained message records. Only a complete content replacement
+can establish that a message was removed; a usage-only projection cannot.
 
 Consumers must implement idempotent writes and handle revisions. The CLI does
 not track acknowledgments for a destination or promise exactly-once network
@@ -544,13 +562,12 @@ material.
 The local archive stores a digest of each current message in its export index
 along with compact change and deletion metadata. The text itself stays in the
 archived message and is read back by position. The archive does not keep every
-intermediate body as an event log or track individual consumers. Changes
-queries seek by publication revision; unchanged polling does not walk
-transcript bodies. A text fetch returns at most the requested bytes, but it
-reads and hashes the whole message to verify it against the pinned revision.
-Archives written by this version store no text in the export index, so an older
-exporter cannot serve their bodies. If your consumer needs past revisions,
-retain them yourself.
+intermediate body as an event log or track individual consumers. Changes queries
+seek by publication revision; unchanged polling does not walk transcript bodies.
+A text fetch returns at most the requested bytes, but it reads and hashes the
+whole message to verify it against the pinned revision. Archives written by this
+version store no text in the export index, so an older exporter cannot serve
+their bodies. If your consumer needs past revisions, retain them yourself.
 
 Activity history uses `agentsview export range` to find a starting date,
 followed by the existing hour, day, and digest exports. This does not make
