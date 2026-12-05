@@ -39,7 +39,7 @@ func readUsageDayTotalsPage(ctx context.Context, s *Server, from string) ([3][]b
 	var errs [3]error
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		out, err := s.humaUsageSummary(ctx, &usagePartialSummaryInput{UsageSummaryInput: UsageSummaryInput{UsageFilterInput: input}})
+		out, err := s.humaUsageSummary(ctx, &usagePartialSummaryInput{UsageFilterInput: input})
 		if err != nil {
 			errs[0] = err
 			return
