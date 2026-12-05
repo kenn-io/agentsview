@@ -115,27 +115,27 @@ func (s *RawProjectionStore) emptyTrashOnce(ctx context.Context) (int, bool, err
 	if err = lockRawRolloutShared(ctx, tx); err != nil {
 		return 0, false, err
 	}
-	trashedGroups, err := queryStrings(ctx, tx, `SELECT DISTINCT raw_group_id FROM sessions WHERE raw_group_id<>'' AND deleted_at IS NOT NULL ORDER BY raw_group_id`)
+	trashedGroups, err := queryStrings(ctx, tx, `SELECT DISTINCT raw_group_id FROM sessions WHERE raw_group_id<>'' AND deleted_at IS NOT NULL AND NOT rollout_hidden ORDER BY raw_group_id`)
 	if err != nil {
 		return 0, false, err
 	}
 	if len(trashedGroups) == 0 {
 		return 0, false, tx.Commit()
 	}
-	lockedTargets, err := queryStrings(ctx, tx, rawGroupSpawnTargetsSQL, trashedGroups)
+	lockedTargets, err := queryStrings(ctx, tx, rawVisibleGroupSpawnTargetsSQL, trashedGroups)
 	if err != nil {
 		return 0, false, err
 	}
 	if err := lockRawSpawnTargets(ctx, tx, lockedTargets); err != nil {
 		return 0, false, err
 	}
-	groups, err := queryStrings(ctx, tx, `SELECT g.group_id FROM raw_session_groups g WHERE g.group_id=ANY($1) AND EXISTS(SELECT 1 FROM sessions s WHERE s.raw_group_id=g.group_id AND s.deleted_at IS NOT NULL) ORDER BY g.group_id FOR UPDATE OF g`, trashedGroups)
+	groups, err := queryStrings(ctx, tx, `SELECT g.group_id FROM raw_session_groups g WHERE g.group_id=ANY($1) AND EXISTS(SELECT 1 FROM sessions s WHERE s.raw_group_id=g.group_id AND s.deleted_at IS NOT NULL AND NOT s.rollout_hidden) ORDER BY g.group_id FOR UPDATE OF g`, trashedGroups)
 	if err != nil {
 		return 0, false, err
 	}
 	var currentTargets []string
 	if len(groups) > 0 {
-		currentTargets, err = queryStrings(ctx, tx, rawGroupSpawnTargetsSQL, groups)
+		currentTargets, err = queryStrings(ctx, tx, rawVisibleGroupSpawnTargetsSQL, groups)
 		if err != nil {
 			return 0, false, err
 		}
@@ -146,7 +146,7 @@ func (s *RawProjectionStore) emptyTrashOnce(ctx context.Context) (int, bool, err
 	count := 0
 	var excluded [][]rawEmbeddingChange
 	for _, group := range groups {
-		ids, err := queryStrings(ctx, tx, `SELECT id FROM sessions WHERE raw_group_id=$1 AND raw_group_id<>'' AND deleted_at IS NOT NULL ORDER BY id`, group)
+		ids, err := queryStrings(ctx, tx, `SELECT id FROM sessions WHERE raw_group_id=$1 AND raw_group_id<>'' AND deleted_at IS NOT NULL AND NOT rollout_hidden ORDER BY id`, group)
 		if err != nil {
 			return 0, false, err
 		}

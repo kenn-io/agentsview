@@ -1838,9 +1838,10 @@ agentsview replica pg raw-rollout clear [target] [--device ID] [--provider P]
 ```
 
 The tenant scope must exist before narrower scopes and can be cleared only
-when no narrower scopes remain. List output includes physical served, shadow
-and superseded counts, plus the last stored parity report. Public-read
-filtering and activation are pending later cutover stages; see
+when no narrower scopes remain. Shadow policy hides retained history from
+public reads; clearing a scope restores that visibility. List output includes
+physical served, shadow and superseded counts, plus the last stored parity
+report. Activation and legacy replacement remain pending; see
 [rollout scopes](/docs/hosted-raw-sync/#rollout-scopes) for current limits.
 
 <a id="agentsview-pg-service"></a>

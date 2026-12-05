@@ -408,15 +408,16 @@ agentsview pg raw-rollout clear provision
 ```
 
 Create the tenant scope (no selectors) before narrower scopes. Clear narrower
-scopes before clearing the tenant scope. With no scopes, all raw groups retain
-the previous visibility policy. Precedence is device plus provider, device,
+scopes before clearing the tenant scope. With no scopes, all raw groups are
+visible. Shadow hides retained history from public reads, and clearing the
+scope restores that visibility. Precedence is device plus provider, device,
 provider, then tenant. A group shared by several sources is eligible when any
 source is active, even if another device is in shadow.
 
 This stage records `sessions.rollout_hidden` independently of user trash and
-keeps projection and curation consistent with scope changes. Public-read
-filtering, activation with a parity gate, and legacy supersession arrive in
-later cutover stages; **shadow is not yet a public-read isolation boundary**.
+keeps projection and curation consistent with scope changes. Shadow policy
+hides retained history from public reads; clearing a scope restores visibility.
+Activation with a parity gate and legacy supersession remain pending.
 `list` counts physical raw rows as served or shadow according to that column,
 including user trash, and prints the scope's stored parity report. Superseded
 counts remain zero until legacy supersession is implemented.
