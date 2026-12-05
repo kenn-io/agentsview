@@ -53,8 +53,6 @@ The latest release is
 - Turn on the **Friction Log** directly from its empty state with **Turn on**,
   which saves `[friction] enabled = true`, restarts AgentsView, and returns to
   the page. See [Friction Log](/docs/quality/#friction-log).
-- Session and conversation exports can report whether each session is local,
-  foreign, or unknown with `--include-locality`.
 - One worktree mapping rule can now group every worktree on a machine under its
   repository. A `pattern` rule such as `{repo}.*` or `{repo}/*` takes the
   project name from the folder names below the rule's prefix. Rules can also
