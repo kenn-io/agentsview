@@ -15,6 +15,7 @@ type handoffPassState struct{ yielded bool }
 func (e *Engine) handoffLive(ctx context.Context) bool {
 	var pass *sqliteContainerPass
 	var claims map[string]string
+	var anomalies anomalySnapshot
 	yielded := e.syncMu.yieldLive(func() {
 		e.containerMu.Lock()
 		pass = e.containerPass
@@ -23,10 +24,8 @@ func (e *Engine) handoffLive(ctx context.Context) bool {
 		}
 		e.containerPass = nil
 		e.containerMu.Unlock()
-		e.sourceClaimsMu.Lock()
-		claims = e.sourceClaims
-		e.sourceClaims = nil
-		e.sourceClaimsMu.Unlock()
+		claims = e.swapSourceClaims(nil)
+		anomalies = e.anomalies.swap(anomalySnapshot{})
 		e.clearCurrentProgress()
 	})
 	if !yielded {
@@ -36,13 +35,20 @@ func (e *Engine) handoffLive(ctx context.Context) bool {
 	e.containerMu.Lock()
 	e.containerPass = pass
 	e.containerMu.Unlock()
-	e.sourceClaimsMu.Lock()
-	e.sourceClaims = claims
-	e.sourceClaimsMu.Unlock()
+	e.swapSourceClaims(claims)
+	e.anomalies.swap(anomalies)
 	if state, _ := ctx.Value(handoffPassKey{}).(*handoffPassState); state != nil {
 		state.yielded = true
 	}
 	return true
+}
+
+func (e *Engine) swapSourceClaims(next map[string]string) map[string]string {
+	e.sourceClaimsMu.Lock()
+	defer e.sourceClaimsMu.Unlock()
+	prev := e.sourceClaims
+	e.sourceClaims = next
+	return prev
 }
 
 func withHandoffPass(ctx context.Context) context.Context {
