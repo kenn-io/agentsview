@@ -626,8 +626,11 @@ func substringIndexQuery(literals ...string) (string, bool) {
 
 // substringFilter is an optional SQL condition and its arguments.
 type substringFilter struct {
-	sql  string
-	args []any
+	sql   string
+	args  []any
+	table string
+	alias string
+	empty bool
 }
 
 // substringCandidateFilters limit content search branches to indexed candidates.
@@ -683,8 +686,10 @@ func (db *DB) substringCandidates(
 			continue
 		}
 		*branch.filter = substringFilter{
-			sql:  " AND m.id IN (SELECT rowid FROM " + branch.table + " WHERE " + branch.table + " MATCH ?)",
-			args: []any{query},
+			sql:   " AND m.id IN (SELECT rowid FROM " + branch.table + " WHERE " + branch.table + " MATCH ?)",
+			args:  []any{query},
+			table: branch.table,
+			alias: "m",
 		}
 	}
 	if f.Mode != "regex" && hasToolSubstringIndex(ctx, db.getReader()) {
@@ -707,16 +712,24 @@ func (db *DB) substringCandidates(
 			if !selective {
 				continue
 			}
-			*branch.filter = substringFilter{sql: " AND " + branch.alias + ".id IN (SELECT rowid FROM " + branch.field.index + " WHERE " + branch.field.index + " MATCH ?)", args: []any{query}}
+			*branch.filter = substringFilter{
+				sql:   " AND " + branch.alias + ".id IN (SELECT rowid FROM " + branch.field.index + " WHERE " + branch.field.index + " MATCH ?)",
+				args:  []any{query},
+				table: branch.field.index,
+				alias: branch.alias,
+			}
 		}
 	}
 	return out, nil
 }
 
 // Grow both counts together so neither traverses a large archive when the
-// other count already decides whether the index is selective.
+// other count already decides whether the index is selective. Starting at
+// wordRareProbeLimit avoids repeating ~10 doubling FTS5 trigram intersections
+// for multi-word queries that return a few hundred trigram candidates, while
+// still bounding the scope-table count to listed*substringIndexMaxShare.
 func (db *DB) toolSubstringIndexSelective(ctx context.Context, field toolSubstringField, query, scope string, scopeArgs []any) (bool, error) {
-	for limit := int64(2); ; limit *= 2 {
+	for limit := int64(wordRareProbeLimit); ; limit *= 2 {
 		var listed int64
 		if err := db.getReader().QueryRow(ctx, `SELECT count(*) FROM (SELECT 1 FROM `+field.index+` WHERE `+field.index+` MATCH ? LIMIT ?)`, query, limit).Scan(&listed); err != nil {
 			return false, fmt.Errorf("counting substring candidates: %w", err)
