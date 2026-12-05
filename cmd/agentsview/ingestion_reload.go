@@ -422,7 +422,7 @@ func (d *daemonIngestion) EnsureFresh(ctx context.Context) bool {
 // budget leaves it running for the next read.
 func (d *daemonIngestion) RefreshSessionDuringWatcherSetup(ctx context.Context, sessionID string) {
 	d.mu.Lock()
-	pending := d.watchersStarted && d.watchers == nil && !d.stopped
+	pending := d.watchers == nil && !d.stopped
 	d.mu.Unlock()
 	if !pending || d.database.NeedsResync() {
 		return

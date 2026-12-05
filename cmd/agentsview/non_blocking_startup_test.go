@@ -293,6 +293,30 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 	releaseLater()
 }
 
+func TestSessionReadBeforeWatcherSetupStarts(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "gemini")
+	cfg := config.Config{
+		DataDir:   t.TempDir(),
+		Host:      "127.0.0.1",
+		AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}},
+	}
+	cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
+	writeReloadGeminiSession(t, root, "live")
+	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: cfg.AgentDirs})
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+	path := reloadGeminiSessionPath(root, "live")
+	require.NoError(t, os.WriteFile(path, []byte(testjsonl.GeminiSessionJSON("live", "project", "2026-08-09T10:00:00Z", "2026-08-09T10:02:00Z", []map[string]any{
+		testjsonl.GeminiUserMsg("user", "2026-08-09T10:00:00Z", "hello from live"),
+		testjsonl.GeminiUserMsg("user", "2026-08-09T10:02:00Z", "new live message"),
+	})), 0o644))
+	ingestion := newDaemonIngestionDeferred(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
+	t.Cleanup(ingestion.Stop)
+	ts := serveIngestionArchive(t, cfg, database, engine, ingestion)
+	require.Contains(t, restartGet(t, ts.URL+"/api/v1/sessions/gemini:live/messages"), "new live message")
+}
+
 func TestSessionReadDuringWatcherSetup(t *testing.T) {
 	isolateServeTestHome(t)
 	cfg := testConfigWithClaudeFixture(t)
