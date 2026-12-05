@@ -114,6 +114,7 @@ func TestLegacyUpgradePreservesIncompleteRetry(t *testing.T) {
 func TestSimulatedScopedUpgradeReparsesUnchangedFreebuffSource(t *testing.T) {
 	version := db.CurrentDataVersion()
 	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: {parser.AgentCodebuff}}))
+	t.Cleanup(db.InstallDataVersionSessionScopesForTest(nil))
 	database := dbtest.OpenTestDB(t)
 	root, unaffected := t.TempDir(), t.TempDir()
 	source := filepath.Join(root, "project", "chats", "2026-09-15T10-00-00.000Z", "chat-messages.json")
@@ -171,6 +172,7 @@ func TestClaudeFormatPRLinkUpgradePreservesSessionIdentity(t *testing.T) {
 	assert.ElementsMatch(t, append(providers, parser.AgentGrok), scope)
 	version := db.CurrentDataVersion()
 	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(db.InstallDataVersionSessionScopesForTest(nil))
 	for _, provider := range providers {
 		t.Run(string(provider), func(t *testing.T) {
 			database := dbtest.OpenTestDB(t)
@@ -223,6 +225,7 @@ func TestClaudeFormatCommandArgsUpgradeReparsesInPlace(t *testing.T) {
 	assert.ElementsMatch(t, append(providers, parser.AgentGrok, parser.AgentIflow), scope)
 	version := db.CurrentDataVersion()
 	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(db.InstallDataVersionSessionScopesForTest(nil))
 	const envelope = "<command-message>explain</command-message>\n<command-name>/explain</command-name>\n<command-args>how app.<zone> gets its cert</command-args>"
 	for _, provider := range providers {
 		t.Run(string(provider), func(t *testing.T) {
@@ -281,6 +284,7 @@ func TestClaudePeerMessageUpgradeReparsesInPlace(t *testing.T) {
 	assert.ElementsMatch(t, providers, scope)
 	version := db.CurrentDataVersion()
 	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(db.InstallDataVersionSessionScopesForTest(nil))
 	const peerText = "Another Claude session sent a message: PING"
 	for _, provider := range providers {
 		t.Run(string(provider), func(t *testing.T) {
@@ -446,7 +450,7 @@ func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
 		{"full rebuild with marker", 133, 133, true},
 		{"unpromoted version 188", 188, 0, true}, // Version 189 reparses Claude sessions.
 		{"unpromoted version 204", db.CurrentDataVersion() - 3, 0, true},
-		{"unpromoted version 206", db.CurrentDataVersion() - 1, 0, false}, // Version 207 has an empty scope.
+		{"unpromoted version 207", db.CurrentDataVersion() - 1, 0, true}, // Version 208 reparses native identities.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			database := dbtest.OpenTestDB(t)

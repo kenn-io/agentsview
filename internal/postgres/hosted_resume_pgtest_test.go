@@ -49,7 +49,7 @@ func TestHostedResumeUsesCapturedProviderIdentity(t *testing.T) {
 			outcome, err := provider.Parse(ctx, parser.ParseRequest{Source: sources[0], Machine: "capture-device"})
 			require.NoError(t, err)
 			require.Len(t, outcome.Results, 1)
-			require.Empty(t, outcome.Results[0].Result.Session.SourceSessionID)
+			assert.Equal(t, native, outcome.Results[0].Result.Session.SourceSessionID)
 			f := newProjectionFixture(t)
 			m, _ := f.accept(t, "device-a", "capture-a", "", tc.agent)
 			require.NoError(t, f.sink.Project(ctx, f.lease(t, m), m, rawderive.ParsedManifest{Outcome: outcome}))

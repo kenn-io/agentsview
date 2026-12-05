@@ -40,6 +40,11 @@ func loadRawBranches(ctx context.Context, q hostedQuerier, where string, arg str
 }
 
 func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLease, m rawsync.CanonicalManifest, parsed rawderive.ParsedManifest) error {
+	_, err := retryPGCuration(ctx, func() (struct{}, error) { return struct{}{}, s.projectOnce(ctx, lease, m, parsed) })
+	return err
+}
+
+func (s *RawProjectionStore) projectOnce(ctx context.Context, lease rawderive.JobLease, m rawsync.CanonicalManifest, parsed rawderive.ParsedManifest) error {
 	if err := s.validateManifest(m); err != nil {
 		return err
 	}
@@ -54,6 +59,9 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err = lockRawRolloutShared(ctx, tx); err != nil {
+		return err
+	}
 	if err = s.lockHead(ctx, tx, m); err != nil {
 		return err
 	}
@@ -68,6 +76,7 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 	groups := map[string]string{}
 	keys := map[string]string{}
 	priorByGroup := map[string]rawBranch{}
+	promotions := map[string]rawBranch{}
 	for _, b := range prior {
 		groups[b.Group] = ""
 		priorByGroup[b.Group] = b
@@ -87,6 +96,22 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 		group, key := rawGroupID(m, c.Session)
 		if _, duplicate := candidates[group]; duplicate {
 			return errors.New("duplicate raw projection member")
+		}
+		// Native evidence can arrive on a later parse of the same source/member.
+		if _, nativeExists := priorByGroup[group]; c.Session.SourceSessionID != "" && !nativeExists {
+			local := c.Session
+			local.SourceSessionID = ""
+			localGroup, _ := rawGroupID(m, local)
+			if previous, ok := priorByGroup[localGroup]; ok && localGroup != group && previous.Member == c.Session.ID {
+				metadata, err := decodeRawPayload(previous.Payload)
+				if err != nil {
+					return err
+				}
+				if metadata.Session.SourceSessionID == "" && metadata.Session.Agent == c.Session.Agent {
+					promotions[group] = previous
+					priorByGroup[group] = previous
+				}
+			}
 		}
 		groups[group] = rawBaseAlias(m, c.Session)
 		keys[group] = key
@@ -177,6 +202,9 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 			return nil
 		}
 		if exists {
+			if _, promoting := promotions[group]; promoting {
+				old.Session.SourceSessionID = c.Session.SourceSessionID
+			}
 			history = &ingest.PriorSession{
 				Session: old.Session,
 				LoadMessages: func(ctx context.Context) ([]db.Message, error) {
@@ -308,6 +336,11 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
  captured_session_id=EXCLUDED.captured_session_id,manifest_id=EXCLUDED.manifest_id,processing_version=EXCLUDED.processing_version,projection_generation=EXCLUDED.projection_generation,active=true,prior_payload=EXCLUDED.prior_payload`, branchID, source, group, c.Session.ID, sessionID, revision, m.ManifestID, lease.ProcessingVersion, lease.ProjectionGeneration, metadata)
 		if err != nil {
 			return err
+		}
+		if previous, promoting := promotions[group]; promoting {
+			if err = promoteRawMemberState(ctx, tx, previous, group, branchID); err != nil {
+				return err
+			}
 		}
 		if err = writeRawLinks(ctx, tx, branchID, prepared); err != nil {
 			return err
