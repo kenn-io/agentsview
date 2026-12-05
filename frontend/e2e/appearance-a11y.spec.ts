@@ -819,6 +819,6 @@ test.describe("Named kit-ui themes", () => {
     if (!(await page.locator(".sidebar").isVisible())) {
       await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
     }
-    await expect(page.locator(".sidebar")).toHaveCSS("background-color", "rgb(20, 21, 26)");
+    await expect(page.locator(".sidebar")).toHaveCSS("background-color", "rgb(12, 13, 16)");
   });
 });
