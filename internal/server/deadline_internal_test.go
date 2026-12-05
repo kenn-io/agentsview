@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
-	"sync"
 	"testing"
 	"time"
 
@@ -101,7 +100,24 @@ func TestHandler_Internal_DeadlineExceededSkipsBlockedPendingRead(t *testing.T) 
 	}()
 	<-readsPaused
 
-	ctx := newExpiredNoCancelContext(t.Context())
+	// Check the freshness guard directly with a context whose Done channel is
+	// nil. If it starts the marker read before checking Err, the paused reader
+	// keeps this call blocked until the archive swap is released.
+	pendingDone := make(chan bool, 1)
+	go func() {
+		pendingDone <- s.scopedUpgradePending(newExpiredNoCancelContext(t.Context()))
+	}()
+	select {
+	case pending := <-pendingDone:
+		require.True(t, pending)
+	case <-time.After(5 * time.Second):
+		require.Fail(t, "expired freshness check remained blocked on the pending-marker read")
+	}
+
+	// Exercise the complete request, including host validation and timeout
+	// handling, while the archive reader remains paused.
+	ctx, cancel := expiredCtx(t)
+	defer cancel()
 	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/sessions", nil)
 	// Exercise the complete request handler, including host validation.
 	req.Host = "127.0.0.1:0"
@@ -116,7 +132,7 @@ func TestHandler_Internal_DeadlineExceededSkipsBlockedPendingRead(t *testing.T) 
 		assertRecorderStatus(t, w, http.StatusGatewayTimeout)
 		assertContentType(t, w, "application/json")
 	case <-time.After(5 * time.Second):
-		require.Fail(t, "expired request remained blocked on the pending-marker read")
+		require.Fail(t, "expired request remained blocked on the archive read")
 	}
 
 	close(releaseReads)
@@ -133,12 +149,10 @@ func TestHandler_Internal_DeadlineExceededSkipsBlockedPendingRead(t *testing.T) 
 // read before checking Err.
 type expiredNoCancelContext struct {
 	context.Context
-	done chan struct{}
-	once sync.Once
 }
 
 func newExpiredNoCancelContext(parent context.Context) *expiredNoCancelContext {
-	return &expiredNoCancelContext{Context: parent, done: make(chan struct{})}
+	return &expiredNoCancelContext{Context: parent}
 }
 
 func (c *expiredNoCancelContext) Deadline() (time.Time, bool) {
@@ -146,15 +160,9 @@ func (c *expiredNoCancelContext) Deadline() (time.Time, bool) {
 }
 
 func (c *expiredNoCancelContext) Done() <-chan struct{} {
-	select {
-	case <-c.done:
-		return c.done
-	default:
-		return nil
-	}
+	return nil
 }
 
 func (c *expiredNoCancelContext) Err() error {
-	c.once.Do(func() { close(c.done) })
 	return context.DeadlineExceeded
 }
