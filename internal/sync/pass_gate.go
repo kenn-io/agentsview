@@ -8,8 +8,6 @@ import (
 type passGateKey struct{}
 
 type passGate struct {
-	pause   chan chan struct{}
-	done    chan struct{}
 	mu      sync.Mutex
 	paused  bool
 	started int
@@ -20,7 +18,7 @@ func (e *Engine) withPassGate(ctx context.Context, mode syncWriteMode) context.C
 	if e.forceParse || e.forceFullParse || mode != syncWriteDefault || firstImportFromContext(ctx) != nil || ctx.Value(noHandoffKey{}) != nil {
 		return ctx
 	}
-	return context.WithValue(ctx, passGateKey{}, &passGate{pause: make(chan chan struct{}), resume: make(chan struct{}), done: make(chan struct{})})
+	return context.WithValue(ctx, passGateKey{}, &passGate{resume: make(chan struct{})})
 }
 
 func passGateFrom(ctx context.Context) *passGate {
@@ -60,5 +58,3 @@ func (g *passGate) resumeAll() {
 	close(g.resume)
 	g.resume = make(chan struct{})
 }
-
-func (g *passGate) resumeSignal() <-chan struct{} { g.mu.Lock(); defer g.mu.Unlock(); return g.resume }

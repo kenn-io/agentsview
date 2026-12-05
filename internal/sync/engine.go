@@ -8241,11 +8241,7 @@ func (e *Engine) startWorkers(
 	buffer := min(max(workers*2, 1), max(len(files), 1))
 
 	gate := passGateFrom(ctx)
-	jobBuffer := buffer
-	if gate != nil {
-		jobBuffer = 0
-	}
-	jobs := make(chan parser.DiscoveredFile, jobBuffer)
+	jobs := make(chan parser.DiscoveredFile, buffer)
 	results := make(chan syncJob, buffer)
 	runtimeMetrics := reconciliationRuntimeMetricsFor(ctx)
 	// Children of one S3 Codex parent reuse its download while the pool
@@ -8289,24 +8285,7 @@ func (e *Engine) startWorkers(
 
 	go func() {
 		for _, f := range files {
-			if gate == nil {
-				jobs <- f
-				continue
-			}
-			for {
-				select {
-				case jobs <- f:
-				case reply := <-gate.pause:
-					resume := gate.resumeSignal()
-					close(reply)
-					<-resume
-					continue
-				}
-				break
-			}
-		}
-		if gate != nil {
-			close(gate.done)
+			jobs <- f
 		}
 		close(jobs)
 		wg.Wait()
@@ -8868,15 +8847,6 @@ func (e *Engine) collectAndBatchWithOptions(
 				}
 				pauseAt = gate.stop()
 				paused = true
-				reply := make(chan struct{})
-				select {
-				case gate.pause <- reply:
-					<-reply
-				case <-gate.done:
-				case <-ctx.Done():
-					resumeGate()
-					continue
-				}
 				if i >= pauseAt {
 					if err := turn.hold(ctx); err != nil {
 						turnFailed = true
