@@ -14,6 +14,13 @@ The latest release is
 - Launcher links that cannot be written wait up to seven days for a running
   writable daemon; setting or clearing the parent cancels the waiting link.
 
+- Codex sessions that Codex imported from Claude Code now show their first real
+  prompt as the title. Before, a session that opened with a slash command such
+  as `/model` showed raw `<command-name>` text in the session lists and in Top
+  Sessions. Leading markup is also removed when the prompt follows it in the
+  same message. The transcript is unchanged. The next sync reparses Codex, TraeX,
+  Augure Code, and Open Interpreter sessions in place.
+
 ## 0.50.0
 
 <small>2026-12-05</small>

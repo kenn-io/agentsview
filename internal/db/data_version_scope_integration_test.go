@@ -442,13 +442,18 @@ func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
 		name            string
 		version, marker int
 		wantResync      bool
+		emptyScope      bool
 	}{
-		{"full rebuild with marker", 133, 133, true},
-		{"unpromoted version 188", 188, 0, true}, // Version 189 reparses Claude sessions.
-		{"unpromoted version 204", db.CurrentDataVersion() - 3, 0, true},
-		{"unpromoted version 206", db.CurrentDataVersion() - 1, 0, false}, // Version 207 has an empty scope.
+		{"full rebuild with marker", 133, 133, true, false},
+		{"unpromoted version 188", 188, 0, true, false}, // Version 189 reparses Claude sessions.
+		{"unpromoted version 204", 204, 0, true, false},
+		{"unpromoted version 207", 207, 0, true, false}, // Version 208 reparses Codex-format sessions.
+		{"unpromoted before an empty scope", db.CurrentDataVersion() - 1, 0, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.emptyScope {
+				t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{db.CurrentDataVersion(): {}}))
+			}
 			database := dbtest.OpenTestDB(t)
 			path := database.Path()
 			require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
@@ -2995,4 +3000,60 @@ func assertParsedSessionEqual(t *testing.T, actual, fresh *db.DB, id string) {
 	freshUsage, err := fresh.GetUsageEvents(ctx, id)
 	require.NoError(t, err)
 	assert.Equal(t, freshUsage, usage)
+}
+
+func TestCodexSlashCommandUpgradeRetitlesInPlace(t *testing.T) {
+	scope := db.ScopedDataVersionProviders(207, 208)
+	assert.ElementsMatch(t,
+		[]parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
+		scope)
+	version := db.CurrentDataVersion()
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	const id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	const envelope = "<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args></command-args>"
+	const output = "<local-command-stdout>Set model to gpt-5.5</local-command-stdout>"
+	sessionID := "codex:" + id
+	source := filepath.Join(root, "rollout-"+id+".jsonl")
+	body := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", "2026-11-16T09:00:00Z"),
+		`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`,
+		testjsonl.CodexMsgJSON("user", envelope, "2026-11-16T09:00:01Z"),
+		testjsonl.CodexMsgJSON("user", output, "2026-11-16T09:00:01Z"),
+		testjsonl.CodexMsgJSON("user", "fix the failing build", "2026-11-16T09:00:02Z"),
+		testjsonl.CodexMsgJSON("assistant", "The build passes now.", "2026-11-16T09:00:03Z"),
+	)
+	dbtest.WriteTestFile(t, source, []byte(body))
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+
+	// Model the archive the previous parser wrote: the same rows, with the
+	// envelope as the session title.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET first_message = ? WHERE id = ?", envelope, sessionID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	assert.False(t, database.NeedsResync(), "Codex upgrade must reparse in place")
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+
+	assert.Equal(t, source, database.GetSessionFilePath(ctx, sessionID))
+	var firstMessage string
+	require.NoError(t, database.Reader().QueryRow(ctx, "SELECT first_message FROM sessions WHERE id = ?", sessionID).Scan(&firstMessage))
+	assert.Equal(t, "fix the failing build", firstMessage)
+	var count int
+	require.NoError(t, database.Reader().QueryRow(ctx, "SELECT count(*) FROM sessions").Scan(&count))
+	assert.Equal(t, 1, count)
 }

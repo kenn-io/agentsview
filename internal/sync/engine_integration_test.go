@@ -15353,6 +15353,37 @@ func TestIncrementalSync_CodexAppend(t *testing.T) {
 	assert.Equal(t, 1, sess.UserMessageCount)
 }
 
+func TestIncrementalSync_CodexPreviewAfterWrappers(t *testing.T) {
+	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+	initial := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON("preview", "/tmp/proj", "codex_cli_rs", tsEarly),
+		`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`,
+		testjsonl.CodexMsgJSON("user", "<command-name>/model</command-name>", tsEarlyS1),
+	)
+	path := env.writeCodexSession(t, filepath.Join("2024", "01", "01"), "rollout-20240101-preview.jsonl", initial)
+	env.engine.SyncAll(t.Context(), nil)
+	appendAndSync := func(content string) {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+		require.NoError(t, err)
+		_, err = f.WriteString(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", content, tsEarlyS5)))
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+		env.engine.SyncPaths([]string{path})
+	}
+	appendAndSync("<system-reminder>context</system-reminder>")
+	sess, err := env.db.GetSessionFull(t.Context(), "codex:preview")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Nil(t, sess.FirstMessage)
+	assert.True(t, sess.LastWriteIncremental)
+	appendAndSync("<system-reminder>context</system-reminder> repair the build")
+	sess, err = env.db.GetSessionFull(t.Context(), "codex:preview")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, new("repair the build"), sess.FirstMessage)
+	assert.False(t, sess.LastWriteIncremental)
+}
+
 func TestSyncPathsCodexSameStatInPlaceRewriteRejectedByCheckpoint(t *testing.T) {
 	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
@@ -19005,5 +19036,49 @@ func syncAppendWhileRetentionIsHeld(
 		releaseAll, err := sync.HoldParseRetention(cancelled, engine, -1)
 		require.NoError(t, err, "the append lease must be released after sync")
 		releaseAll()
+	}
+}
+
+func TestIncrementalSync_CodexImportedTurnSurvivesRestart(t *testing.T) {
+	for _, tc := range []struct{ name, prompt string }{
+		{"imported continuation", "This session is being continued from a previous conversation"},
+		{"imported wrapper", "<system-reminder>context</system-reminder>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+			initial := testjsonl.JoinJSONL(
+				testjsonl.CodexSessionMetaJSON("preview-restart", "/tmp/proj", "codex_cli_rs", tsEarly),
+				`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`,
+				testjsonl.CodexMsgJSON("user", "<command-name>/model</command-name>", tsEarlyS1),
+				`{"type":"event_msg","payload":{"type":"task_complete","turn_id":"external-import-turn-1"}}`,
+			)
+			path := env.writeCodexSession(t, filepath.Join("2024", "01", "01"), "rollout-20240101-preview-restart.jsonl", initial)
+			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+			appendText := func(value string) {
+				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+				require.NoError(t, err)
+				_, err = f.WriteString(value)
+				require.NoError(t, err)
+				require.NoError(t, f.Close())
+			}
+			appendText(testjsonl.JoinJSONL(`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-2"}}`))
+			env.engine.SyncPaths([]string{path})
+			before, err := env.db.GetSessionFull(t.Context(), "codex:preview-restart")
+			require.NoError(t, err)
+			require.NotNil(t, before)
+			assert.True(t, before.LastWriteIncremental)
+			assert.Nil(t, before.FirstMessage)
+			env.engine.Close()
+			restarted := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {env.codexDir}}, Machine: "local"})
+			t.Cleanup(restarted.Close)
+			appendText(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", tc.prompt, tsEarlyS5)))
+			restarted.SyncPaths([]string{path})
+			after, err := env.db.GetSessionFull(t.Context(), "codex:preview-restart")
+			require.NoError(t, err)
+			require.NotNil(t, after)
+			assert.Nil(t, after.FirstMessage)
+			assert.True(t, after.LastWriteIncremental)
+			assert.Equal(t, 2, after.UserMessageCount)
+		})
 	}
 }
