@@ -645,6 +645,28 @@ it("keeps the result of a sync started after an export choice", async () => {
   expect(screen.getByRole("button", { name: m.import_import_more() })).toBeTruthy();
 });
 
+const crossProviderSyncs = [
+  { running: "Claude.ai", shortcut: "chatgpt", site: "claude.ai", platform: "claude-ai" },
+  { running: "ChatGPT", shortcut: "claude-ai", site: "chatgpt.com", platform: "chatgpt" },
+] as const;
+it.each(crossProviderSyncs)("keeps $running sync controls on reopen", async (scenario) => {
+  const pending = Promise.withResolvers<typeof stats>();
+  syncBrowser.mockReturnValueOnce(pending.promise);
+  const p = props();
+  const { rerender } = render(ImportModal, p);
+  await fireEvent.click(screen.getByRole("button", { name: scenario.running }));
+  await clickSync();
+  await rerender({ ...p, open: false });
+  await rerender({ ...p, initialProvider: scenario.shortcut });
+  pending.reject(new ApiError(0, "Auth required", "browser_sync_auth_required"));
+  await waitFor(() => expect(screen.getByText("Signed out")).toBeTruthy());
+  const signedOut = m.import_sync_signed_out({ site: scenario.site });
+  expect(screen.getByText(signedOut)).toBeTruthy();
+  await clickSync();
+  const platforms = syncBrowser.mock.calls.map((call) => call[0]);
+  expect(platforms).toEqual([scenario.platform, scenario.platform]);
+});
+
 it("keeps the failure and partial counts when a requested export follows a running sync", async () => {
   const pending = Promise.withResolvers<typeof stats>();
   syncBrowser.mockImplementationOnce((_platform, _host, callbacks) => {
@@ -656,7 +678,8 @@ it("keeps the failure and partial counts when a requested export follows a runni
   pending.reject(new Error("Connection interrupted"));
   await waitFor(() => expect(screen.getByText("Connection interrupted")).toBeTruthy());
   expect(screen.getByText(String(stats.imported))).toBeTruthy();
-  expect(screen.getByRole("button", { name: "ChatGPT" }).classList.contains("selected")).toBe(true);
+  const claude = screen.getByRole("button", { name: "Claude.ai" });
+  expect(claude.classList.contains("selected")).toBe(true);
 });
 
 async function choosesExportAfterSync(outcome: "result" | "error" | "flag" | "none") {
