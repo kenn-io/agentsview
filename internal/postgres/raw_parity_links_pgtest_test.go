@@ -202,21 +202,24 @@ func TestRawParityLinksRequireSnapshot(t *testing.T) {
 
 func TestRawParityAnchoredRelationships(t *testing.T) {
 	f := newProjectionFixture(t)
-	own, accepted := f.acceptScoped(t, "device-a", "own", "", parser.AgentCodex, "root-a", "own.jsonl")
-	combined := linkChildOutcome()
-	combined.Outcome.Results = append(combined.Outcome.Results, projectionOutcome("parent").Outcome.Results...)
-	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, own), own, combined))
+	// Keep the child in its own source so the parent copies are only related by
+	// their shared logical identity. Both parent captures use the same device,
+	// provider, and configured root, but have divergent content and branches.
+	own, accepted := f.acceptScoped(t, "device-a", "child", "", parser.AgentCodex, "root-a", "child.jsonl")
+	child := linkChildOutcome()
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, own), own, child))
+	parent, _ := f.acceptScoped(t, "device-a", "parent", "", parser.AgentCodex, "root-a", "parent.jsonl")
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, parent), parent, projectionOutcome("parent")))
 	var alias, target string
-	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT a.alias_id,b.session_id FROM raw_session_public_aliases a JOIN raw_session_branches b ON a.anchor_branch=b.branch_id WHERE b.source_id=$1 AND b.member_id='codex:portable'`, rawSourceID(own)).Scan(&alias, &target))
-	child := &combined.Outcome.Results[0].Result
-	child.Session.ParentSessionID = alias
-	child.Messages[1].ToolCalls[0].SubagentSessionID = alias
-	child.Messages[1].ToolCalls[0].ResultEvents = []parser.ParsedToolResultEvent{{SubagentSessionID: alias, Source: "tool_result", Status: "completed", Content: "done"}}
-	next, _ := f.acceptScoped(t, "device-a", "anchored", accepted.Receipt, parser.AgentCodex, "root-a", "own.jsonl")
-	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, next), next, combined))
-	other, _ := f.acceptScoped(t, "device-b", "variant", "", parser.AgentCodex, "root-a", "other.jsonl")
+	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT a.alias_id,b.session_id FROM raw_session_public_aliases a JOIN raw_session_branches b ON a.anchor_branch=b.branch_id WHERE b.source_id=$1 AND b.member_id='codex:portable'`, rawSourceID(parent)).Scan(&alias, &target))
+	child = linkChildOutcome()
+	child.Outcome.Results[0].Result.Session.ParentSessionID = alias
+	child.Outcome.Results[0].Result.Messages[1].ToolCalls[0].SubagentSessionID = alias
+	child.Outcome.Results[0].Result.Messages[1].ToolCalls[0].ResultEvents = []parser.ParsedToolResultEvent{{SubagentSessionID: alias, Source: "tool_result", Status: "completed", Content: "done"}}
+	next, _ := f.acceptScoped(t, "device-a", "anchored", accepted.Receipt, parser.AgentCodex, "root-a", "child.jsonl")
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, next), next, child))
+	other, _ := f.acceptScoped(t, "device-a", "variant", "", parser.AgentCodex, "root-a", "parent-copy.jsonl")
 	parentCopy := projectionOutcome("different parent")
-	parentCopy.Outcome.Results[0].Result.Session.SourceSessionID = "parent-copy"
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, other), other, parentCopy))
 	require.NoError(t, CheckHostedTenant(t.Context(), f.runtime, f.schema, f.tenant))
 	tx := parityTx(t, f.runtime)
@@ -232,4 +235,11 @@ func TestRawParityAnchoredRelationships(t *testing.T) {
 	var sourceSessionID string
 	require.NoError(t, tx.QueryRowContext(t.Context(), `SELECT source_session_id FROM sessions WHERE id=$1`, target).Scan(&sourceSessionID))
 	assert.Equal(t, "portable", sourceSessionID, "the anchored parent link must retain the designated parent copy")
+	var copyTarget string
+	require.NoError(t, tx.QueryRowContext(t.Context(), `SELECT session_id FROM raw_session_branches WHERE source_id=$1 AND member_id='codex:portable' AND active`, rawSourceID(other)).Scan(&copyTarget))
+	assert.NotEqual(t, target, copyTarget, "divergent parent captures must materialize separate physical sessions")
+	for _, link := range links {
+		assert.Equal(t, []string{target}, link.Targets, "anchored links must select the designated parent branch")
+		assert.NotContains(t, link.Targets, copyTarget, "anchored links must not select the divergent parent copy")
+	}
 }
