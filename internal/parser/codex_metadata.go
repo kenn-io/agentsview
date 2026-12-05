@@ -72,6 +72,20 @@ func codexRunMetadataPath(path string) string {
 	return ""
 }
 
+// CodexSupplementaryInputPaths returns the path-derived sidecars that can
+// affect a transcript's parsed session. It omits paths that cannot be inferred
+// from the transcript path.
+func CodexSupplementaryInputPaths(sessionPath string) []string {
+	var paths []string
+	if indexPath := codexSessionIndexPath(sessionPath); indexPath != "" {
+		paths = append(paths, indexPath)
+	}
+	if metadataPath := codexRunMetadataPath(sessionPath); metadataPath != "" {
+		paths = append(paths, metadataPath)
+	}
+	return paths
+}
+
 // CodexRunMetadataFilename is the file roborev writes in each retained run
 // home to record the label its caller gave the run.
 const CodexRunMetadataFilename = "roborev.json"

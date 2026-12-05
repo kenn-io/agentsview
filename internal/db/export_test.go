@@ -2,6 +2,8 @@ package db
 
 import "go.kenn.io/agentsview/internal/parser"
 
+var TranscriptContainsForTest = transcriptContains
+
 func InstallDataVersionScopesForTest(scopes map[int][]parser.AgentType) func() {
 	previous, previousUsageOnly := dataVersionScopes, dataVersionUsageOnlyScopes
 	dataVersionScopes = scopes

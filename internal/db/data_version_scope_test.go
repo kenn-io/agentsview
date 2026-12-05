@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -13,6 +14,135 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 )
+
+func TestTranscriptContains(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "transcript.jsonl")
+	const needle = "it's here"
+	// The first read is 32,786 bytes, including room for the longest parent marker.
+	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("a", 32785)+needle+strings.Repeat("b", 65536)), 0o600))
+	cursor := filepath.Join(root, "project", "agent-transcripts", "session.txt")
+	require.NoError(t, os.MkdirAll(filepath.Dir(cursor), 0o700))
+	require.NoError(t, os.WriteFile(cursor, []byte("ordinary transcript"), 0o600))
+	parent := filepath.Join(root, "parent.jsonl")
+	require.NoError(t, os.WriteFile(parent, []byte("parent-only-marker"), 0o600))
+	wrongExtension := filepath.Join(root, "other.txt")
+	require.NoError(t, os.WriteFile(wrongExtension, []byte("ordinary transcript"), 0o600))
+	fork := filepath.Join(root, "child.jsonl")
+	require.NoError(t, os.WriteFile(fork, []byte(`{"type":"session_meta","payload":{"id":"child","forked_from_id":"parent"}}`), 0o600))
+	directory := filepath.Join(root, "directory.jsonl")
+	require.NoError(t, os.Mkdir(directory, 0o700))
+	piChild := filepath.Join(root, "session.jsonl")
+	require.NoError(t, os.WriteFile(piChild, []byte(`{"type":"session"}`), 0o600))
+	piFork := filepath.Join(root, "pi-fork.jsonl")
+	require.NoError(t, os.WriteFile(piFork, []byte(`{"parentSession":"parent.jsonl"}`), 0o600))
+	claudeChild := filepath.Join(root, "agent-child.jsonl")
+	require.NoError(t, os.WriteFile(claudeChild, []byte(`{"type":"user"}`), 0o600))
+	claudeFork := filepath.Join(root, "claude-fork.jsonl")
+	require.NoError(t, os.WriteFile(claudeFork, []byte(`{"sessionKind":"bg"}`), 0o600))
+	claudeOutput := filepath.Join(root, "claude-output.jsonl")
+	require.NoError(t, os.WriteFile(claudeOutput, []byte(`{"persistedOutputPath":"/tool-results/output"}`), 0o600))
+	escaped := filepath.Join(root, "escaped.jsonl")
+	require.NoError(t, os.WriteFile(escaped, []byte(`{"parent\u0053ession":"parent"}`), 0o600))
+	codexTranscript := filepath.Join(root, ".codex", "sessions", "2026", "01", "rollout.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(codexTranscript), 0o700))
+	require.NoError(t, os.WriteFile(codexTranscript, []byte(`{"message":"ordinary"}`), 0o600))
+	codexIndex := parser.CodexSessionIndexPath(codexTranscript)
+	require.NoError(t, os.WriteFile(codexIndex, []byte(`{"id":"session","title":"sidecar-only-marker"}`), 0o600))
+	codexRunTranscript := filepath.Join(root, ".codex-run-v1-test", "sessions", "2026", "01", "02", "rollout-2026-01-02T03-04-05-019eb791-cf7d-75c1-8439-9ed74c1229e1.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(codexRunTranscript), 0o700))
+	require.NoError(t, os.WriteFile(codexRunTranscript, []byte(`{"message":"ordinary"}`), 0o600))
+	codexRunMetadata := filepath.Join(root, ".codex-run-v1-test", parser.CodexRunMetadataFilename)
+	require.NoError(t, os.WriteFile(codexRunMetadata, []byte(`{"label":"run-label-only-marker"}`), 0o600))
+	d := testDB(t)
+	for _, tc := range []struct {
+		name       string
+		agent      parser.AgentType
+		path, text string
+		want       bool
+	}{
+		{"crosses read boundary", parser.AgentCodex, path, needle, true},
+		{"absent", parser.AgentCodex, path, "absent", false},
+		{"fork parent", parser.AgentCodex, fork, "parent-only-marker", true},
+		{"missing", parser.AgentCodex, filepath.Join(root, "missing.jsonl"), "absent", true},
+		{"directory", parser.AgentCodex, directory, "absent", true},
+		{"cursor supplementary store", parser.AgentCursor, cursor, "store-only-marker", true},
+		{"codex session index only", parser.AgentCodex, codexTranscript, "sidecar-only-marker", true},
+		{"codex run metadata only", parser.AgentCodex, codexRunTranscript, "run-label-only-marker", true},
+		{"pi subagent", parser.AgentPi, piChild, "absent", true},
+		{"pi parent", parser.AgentPi, piFork, "absent", true},
+		{"escaped pi parent", parser.AgentPi, escaped, "absent", true},
+		{"claude subagent", parser.AgentClaude, claudeChild, "absent", true},
+		{"claude fork", parser.AgentClaude, claudeFork, "absent", true},
+		{"claude output", parser.AgentClaude, claudeOutput, "absent", true},
+		{"wrong extension", parser.AgentCodex, wrongExtension, "absent", true},
+		{"NUL in needle", parser.AgentCodex, path, "it's here\x00tail", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got bool
+			query := "SELECT " + transcriptContains(tc.text) + " FROM (SELECT ? AS agent, ? AS file_path)"
+			require.NoError(t, d.Reader().QueryRow(t.Context(), query, string(tc.agent), tc.path).Scan(&got))
+			assert.Equal(t, tc.want, got)
+		})
+	}
+	for _, tc := range []struct {
+		agent parser.AgentType
+		ext   string
+	}{
+		{parser.AgentCodex, ".jsonl"},
+		{parser.AgentPi, ".jsonl"},
+		{parser.AgentClaude, ".jsonl"},
+		{parser.AgentPoolside, ".ndjson"},
+		{parser.AgentGemini, ".json"},
+		{parser.AgentGemini, ".jsonl"},
+		{parser.AgentAmp, ".json"},
+		{parser.AgentDeepSeekTUI, ".json"},
+		{parser.AgentQwenPaw, ".json"},
+	} {
+		agent, ext := tc.agent, tc.ext
+		t.Run(string(agent)+ext, func(t *testing.T) {
+			file := filepath.Join(root, string(agent)+ext)
+			require.NoError(t, os.WriteFile(file, []byte(`{"message":"ordinary\nmarker"}`), 0o600))
+			for _, check := range []struct {
+				text string
+				want bool
+			}{{"marker", true}, {"absent", false}} {
+				var got bool
+				query := "SELECT " + transcriptContains(check.text) + " FROM (SELECT ? AS agent, ? AS file_path)"
+				require.NoError(t, d.Reader().QueryRow(t.Context(), query, string(agent), file).Scan(&got))
+				assert.Equal(t, check.want, got)
+			}
+		})
+	}
+	var got bool
+	require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT "+transcriptContains("absent")+" FROM (SELECT 'codex' AS agent, NULL AS file_path)").Scan(&got))
+	assert.True(t, got)
+}
+
+func TestTranscriptContainsEscapedDependencies(t *testing.T) {
+	root := t.TempDir()
+	d := testDB(t)
+	for _, tc := range []struct {
+		name    string
+		agent   parser.AgentType
+		content string
+		want    bool
+	}{
+		{"codex escaped fork key", parser.AgentCodex, `{"forked_from_\u0069d":"parent"}`, true},
+		{"codex literal escaped text", parser.AgentCodex, `{"message":"\\u0022forked_from_id\\u0022"}`, false},
+		{"pi unicode message", parser.AgentPi, `{"message":"caf\u00e9"}`, false},
+		{"claude unicode message", parser.AgentClaude, `{"message":"caf\u00e9"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(root, tc.name+".jsonl")
+			require.NoError(t, os.WriteFile(path, []byte(tc.content), 0o600))
+			var got bool
+			query := "SELECT " + transcriptContains("missing-marker") + " FROM (SELECT ? AS agent, ? AS file_path)"
+			require.NoError(t, d.Reader().QueryRow(t.Context(), query, string(tc.agent), path).Scan(&got))
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
 
 func TestScopedDataVersionProviders(t *testing.T) {
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(196, 197))
