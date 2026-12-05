@@ -211,15 +211,23 @@ func TestHostedServeMissingArchiveArchiveOnlyNeedsResyncAndPendingCompaction(t *
 
 		dbPath := filepath.Join(dir, "sessions.db")
 		seedHostedArchive(t, dbPath)
+		conn, err := sql.Open("sqlite3", dbPath)
+		require.NoError(t, err)
+		_, err = conn.ExecContext(t.Context(), `PRAGMA user_version = 1`)
+		require.NoError(t, err)
+		require.NoError(t, conn.Close())
 		w, err := db.Open(t.Context(), dbPath)
 		require.NoError(t, err)
 		require.NoError(t, w.EnableArchiveOnly(t.Context()))
 		require.NoError(t, w.Close())
-		conn, err := sql.Open("sqlite3", dbPath)
+
+		ro, err := db.OpenReadOnly(t.Context(), dbPath)
 		require.NoError(t, err)
-		_, err = conn.ExecContext(t.Context(), `UPDATE stats SET value='1' WHERE key='data_version'`)
+		require.True(t, ro.NeedsResync(), "fixture must require reprocessing")
+		archiveOnly, err := ro.IsArchiveOnly(t.Context())
 		require.NoError(t, err)
-		require.NoError(t, conn.Close())
+		require.True(t, archiveOnly, "fixture must remain archive-only")
+		require.NoError(t, ro.Close())
 
 		cfg := config.Config{
 			DataDir:                dir,
