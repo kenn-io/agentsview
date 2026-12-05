@@ -18,7 +18,6 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
-	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/requestsign"
 	"go.kenn.io/agentsview/internal/service"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -310,50 +309,6 @@ func (b *httpBackend) FindSessionIDsByRawSuffix(
 		return nil, service.ErrRawLookupUnsupported
 	}
 	return response.JSON200.Ids, nil
-}
-
-// ResolveLegacySessionID selects the same ID as ordered exact Get calls.
-func (b *httpBackend) ResolveLegacySessionID(ctx context.Context, raw string) (string, error) {
-	ids := parser.SessionIDCandidates(raw)
-	candidates, err := json.Marshal(ids)
-	if err != nil {
-		return "", err
-	}
-	if b.signed {
-		resolverURL, err := url.Parse(b.baseURL + "/api/v1/session-ids/resolve")
-		if err == nil {
-			query := resolverURL.Query()
-			query.Set("partial", raw)
-			query.Set("candidates", string(candidates))
-			resolverURL.RawQuery = query.Encode()
-			// Reserve space for the request headers alongside the URI.
-			if len(resolverURL.RequestURI()) > requestsign.MaxHeaderBytes/2 {
-				return "", service.ErrRawLookupUnsupported
-			}
-		}
-	}
-	q := &apiclient.GetAPIV1SessionIdsResolveQuery{Partial: raw, Candidates: new(string(candidates))}
-	api, err := b.apiClient(b.client)
-	if err != nil {
-		return "", err
-	}
-	response, err := api.GetAPIV1SessionIdsResolveWithResponse(ctx, &apiclient.GetAPIV1SessionIdsResolveRequestOptions{Query: q})
-	if response == nil {
-		return "", err
-	}
-	if err := serviceResponseError(response.HTTPResponse, response.Body, err); err != nil {
-		if errors.Is(err, errHTTPNotFound) {
-			return "", service.ErrRawLookupUnsupported
-		}
-		return "", err
-	}
-	if response.JSON200.CandidateOrder == nil || !*response.JSON200.CandidateOrder {
-		return "", service.ErrRawLookupUnsupported
-	}
-	if len(response.JSON200.Ids) == 0 {
-		return "", nil
-	}
-	return response.JSON200.Ids[0], nil
 }
 
 // CheckCompactionSummaries probes once per request because the daemon can change.

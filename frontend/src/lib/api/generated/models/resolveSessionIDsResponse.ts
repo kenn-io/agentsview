@@ -3,7 +3,6 @@
  */
 
 export interface ResolveSessionIDsResponse {
-  candidate_order?: boolean;
   ids: string[];
   raw_suffix?: boolean;
 }

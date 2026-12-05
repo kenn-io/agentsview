@@ -96,19 +96,26 @@ func resolveServiceSessionID(
 	id string,
 ) (string, error) {
 	canonical := isCanonicalServiceSessionID(id)
+	candidates := parser.SessionIDCandidates(id)
 	if !canonical {
-		if resolver, ok := svc.(interface {
-			ResolveLegacySessionID(context.Context, string) (string, error)
-		}); ok {
-			resolved, err := resolver.ResolveLegacySessionID(ctx, id)
-			if err == nil {
-				if resolved != "" {
-					return resolved, nil
+		list, err := svc.List(ctx, service.ListFilter{IDs: candidates, Limit: 500})
+		if err == nil && list != nil {
+			valid := true
+			for _, row := range list.Sessions {
+				if !slices.ContainsFunc(candidates, func(candidate string) bool { return row.ID == candidate || strings.HasSuffix(row.ID, "~"+candidate) }) {
+					valid = false
+					break
 				}
-				return "", fmt.Errorf("%w: %s", errSessionNotFound, id)
 			}
-			if !errors.Is(err, service.ErrRawLookupUnsupported) {
-				return "", err
+			if valid {
+				for _, candidate := range candidates {
+					if slices.ContainsFunc(list.Sessions, func(row db.Session) bool { return row.ID == candidate }) {
+						return candidate, nil
+					}
+				}
+				if len(list.Sessions) == 0 {
+					return "", fmt.Errorf("%w: %s", errSessionNotFound, id)
+				}
 			}
 		}
 	}
@@ -128,7 +135,7 @@ func resolveServiceSessionID(
 	if canonical {
 		return "", fmt.Errorf("%w: %s", errSessionNotFound, id)
 	}
-	for _, candidate := range parser.SessionIDCandidates(id)[1:] {
+	for _, candidate := range candidates[1:] {
 		detail, err := svc.Get(ctx, candidate)
 		if err != nil {
 			return "", err

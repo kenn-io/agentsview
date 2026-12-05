@@ -47,6 +47,10 @@ type stubGetService struct {
 	// getDetails is keyed by ID; Get returns the pointer when present
 	// and nil + nil when absent.
 	getDetails map[string]*service.SessionDetail
+	listRows   []db.Session
+	listErr    error
+	listCalls  int
+	listFilter service.ListFilter
 	// getCalls records every (id) pair passed to Get.
 	getCalls []string
 	// getErr, when non-nil, is returned by Get in place of the lookup.
@@ -98,62 +102,56 @@ func (s *stubGetService) FindSessionIDsByRawSuffix(
 	panic("FindSessionIDsByRawSuffix not expected")
 }
 
-type stubLegacyResolver struct {
-	*stubGetService
-	id    string
-	err   error
-	calls int
-}
-
-func (s *stubLegacyResolver) ResolveLegacySessionID(context.Context, string) (string, error) {
-	s.calls++
-	return s.id, s.err
-}
-
 func TestResolveServiceSessionID(t *testing.T) {
 	lookupErr := errors.New("lookup failed")
 	for _, tc := range []struct {
-		name, id     string
-		err, wantErr error
+		name       string
+		rows       []db.Session
+		listErr    error
+		getDetails map[string]*service.SessionDetail
+		getErr     error
+		want       string
+		wantErr    error
+		wantGets   bool
 	}{
-		{name: "found", id: "codex:abc"},
+		{name: "registry order", rows: []db.Session{{ID: "copilot:abc"}, {ID: "codex:abc"}}, want: "codex:abc"},
 		{name: "missing", wantErr: errSessionNotFound},
-		{name: "error", err: lookupErr, wantErr: lookupErr},
+		{name: "old server", rows: []db.Session{{ID: "unrelated"}}, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: true},
+		{name: "host copy", rows: []db.Session{{ID: "host~codex:abc"}}, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: true},
+		{name: "list error", listErr: lookupErr, getErr: lookupErr, wantErr: lookupErr, wantGets: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			svc := &stubLegacyResolver{stubGetService: &stubGetService{}, id: tc.id, err: tc.err}
+			svc := &stubGetService{listRows: tc.rows, listErr: tc.listErr, getDetails: tc.getDetails, getErr: tc.getErr}
 			got, err := resolveServiceSessionID(t.Context(), svc, "abc")
-			assert.Equal(t, tc.id, got)
-			if tc.wantErr == nil {
-				require.NoError(t, err)
-			} else {
+			assert.Equal(t, tc.want, got)
+			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
 			}
-			assert.Equal(t, 1, svc.calls)
-			assert.Empty(t, svc.getCalls)
+			assert.Equal(t, 1, svc.listCalls)
+			assert.Equal(t, parser.SessionIDCandidates("abc"), svc.listFilter.IDs)
+			assert.Equal(t, 500, svc.listFilter.Limit)
+			if tc.wantGets {
+				assert.NotEmpty(t, svc.getCalls)
+			} else {
+				assert.Empty(t, svc.getCalls)
+			}
 		})
 	}
-	t.Run("old server", func(t *testing.T) {
-		svc := &stubLegacyResolver{stubGetService: &stubGetService{getDetails: map[string]*service.SessionDetail{"codex:abc": {}}}, err: service.ErrRawLookupUnsupported}
-		got, err := resolveServiceSessionID(t.Context(), svc, "abc")
-		require.NoError(t, err)
-		assert.Equal(t, "codex:abc", got)
-		assert.Contains(t, svc.getCalls, "abc")
-		assert.Contains(t, svc.getCalls, "codex:abc")
-	})
 	t.Run("canonical", func(t *testing.T) {
-		svc := &stubLegacyResolver{stubGetService: &stubGetService{getDetails: map[string]*service.SessionDetail{"codex:abc": {}}}}
+		svc := &stubGetService{getDetails: map[string]*service.SessionDetail{"codex:abc": {}}}
 		got, err := resolveServiceSessionID(t.Context(), svc, "codex:abc")
 		require.NoError(t, err)
 		assert.Equal(t, "codex:abc", got)
-		assert.Zero(t, svc.calls)
+		assert.Zero(t, svc.listCalls)
 	})
 }
 
-// Stubs for the remaining SessionService methods — resolveBareCodebuffID
-// and resolveCodebuffBareID do not exercise them, so they panic.
-func (s *stubGetService) List(context.Context, service.ListFilter) (*service.SessionList, error) {
-	panic("List not expected")
+func (s *stubGetService) List(_ context.Context, filter service.ListFilter) (*service.SessionList, error) {
+	s.listCalls++
+	s.listFilter = filter
+	return &service.SessionList{Sessions: s.listRows}, s.listErr
 }
 
 func (s *stubGetService) Messages(context.Context, string, service.MessageFilter) (*service.MessageList, error) {

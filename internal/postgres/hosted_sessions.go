@@ -9,9 +9,6 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 )
 
-// SessionLookupIDsMayDiffer reports that requested aliases can map to other IDs.
-func (h *HostedStore) SessionLookupIDsMayDiffer() bool { return true }
-
 func (h *HostedStore) GetSession(ctx context.Context, id string) (*db.Session, error) {
 	return h.getSession(ctx, id, false)
 }

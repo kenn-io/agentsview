@@ -2,7 +2,6 @@ package server_test
 
 import (
 	"net/http"
-	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -46,20 +45,4 @@ func TestResolveSessionIDsEndpointRawSuffix(t *testing.T) {
 	assert.ElementsMatch(t, []string{"host~uuid", "host~uuid-fork"}, partial.IDs)
 	assert.False(t, partial.RawSuffix)
 	t.Logf("head: raw_response=%+v partial_response=%+v", raw, partial)
-}
-
-func TestResolveSessionIDsEndpointCandidates(t *testing.T) {
-	te := setup(t)
-	te.seedSession(t, "codex:example", "alpha", 2)
-	candidates := url.QueryEscape(`["codex:example"]`)
-	w := te.get(t, "/api/v1/session-ids/resolve?partial=example&candidates="+candidates)
-	assertStatus(t, w, http.StatusOK)
-	result := decode[struct {
-		IDs            []string `json:"ids"`
-		CandidateOrder bool     `json:"candidate_order"`
-	}](t, w)
-	assert.True(t, result.CandidateOrder)
-	assert.Equal(t, []string{"codex:example"}, result.IDs)
-	w = te.get(t, "/api/v1/session-ids/resolve?partial=example&candidates=%5B%5D")
-	assertStatus(t, w, http.StatusBadRequest)
 }

@@ -7185,8 +7185,6 @@ components:
     ResolveSessionIDsResponse:
       additionalProperties: false
       properties:
-        candidate_order:
-          type: boolean
         ids:
           items:
             type: string
@@ -20871,13 +20869,6 @@ paths:
           schema:
             description: Use literal exact, colon-suffix, or host-tilde-suffix matching
             type: boolean
-        - description: JSON array of candidate IDs in lookup order
-          explode: false
-          in: query
-          name: candidates
-          schema:
-            description: JSON array of candidate IDs in lookup order
-            type: string
       responses:
         "200":
           content:

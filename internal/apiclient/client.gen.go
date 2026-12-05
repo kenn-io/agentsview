@@ -25072,9 +25072,6 @@ type GetAPIV1SessionIdsResolveQuery struct {
 
 	// RawSuffix Use literal exact, colon-suffix, or host-tilde-suffix matching
 	RawSuffix *bool `json:"raw_suffix,omitempty"`
-
-	// Candidates JSON array of candidate IDs in lookup order
-	Candidates *string `json:"candidates,omitempty"`
 }
 
 func (g GetAPIV1SessionIdsResolveQuery) Validate() error {
@@ -32266,9 +32263,8 @@ type RemotesyncTargetSet struct {
 }
 
 type ResolveSessionIDsResponse struct {
-	CandidateOrder *bool    `json:"candidate_order,omitempty"`
-	Ids            []string `json:"ids" validate:"required"`
-	RawSuffix      *bool    `json:"raw_suffix,omitempty"`
+	Ids       []string `json:"ids" validate:"required"`
+	RawSuffix *bool    `json:"raw_suffix,omitempty"`
 }
 
 func (r ResolveSessionIDsResponse) Validate() error {

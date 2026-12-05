@@ -17,8 +17,4 @@ export type GetApiV1SessionIdsResolveParams = {
    * Use literal exact, colon-suffix, or host-tilde-suffix matching
    */
   raw_suffix?: boolean;
-  /**
-   * JSON array of candidate IDs in lookup order
-   */
-  candidates?: string;
 };
