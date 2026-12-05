@@ -162,11 +162,7 @@ func newDaemonIngestionDeferred(
 // background so recursive directory walks never delay HTTP readiness.
 func (d *daemonIngestion) StartWatchers() <-chan struct{} {
 	d.mu.Lock()
-	if d.watchersStarted {
-		d.mu.Unlock()
-		return d.watchersReady
-	}
-	if d.stopped {
+	if d.watchersStarted || d.stopped {
 		d.mu.Unlock()
 		return d.watchersReady
 	}
