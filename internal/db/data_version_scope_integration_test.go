@@ -284,6 +284,7 @@ func TestClaudePeerMessageUpgradeReparsesInPlace(t *testing.T) {
 	assert.ElementsMatch(t, providers, scope)
 	version := db.CurrentDataVersion()
 	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(db.InstallDataVersionSessionScopesForTest(nil))
 	const peerText = "Another Claude session sent a message: PING"
 	for _, provider := range providers {
 		t.Run(string(provider), func(t *testing.T) {
