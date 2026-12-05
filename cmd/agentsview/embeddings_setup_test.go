@@ -279,7 +279,7 @@ func TestSharedChoiceRespectsSettings(t *testing.T) {
 	type variant struct {
 		name   string
 		raw    string
-		record func() error
+		record func(context.Context) error
 	}
 	var variants []variant
 	for _, raw := range []string{
@@ -291,11 +291,11 @@ func TestSharedChoiceRespectsSettings(t *testing.T) {
 	} {
 		name := strings.Split(raw, "\n")[0] + raw
 		variants = append(variants,
-			variant{"built-in/" + name, raw, embedlocal.RecordChoice},
+			variant{"built-in/" + name, raw, func(context.Context) error { return embedlocal.RecordChoice() }},
 			variant{"named server/" + name, raw, recordAgentsViewServer})
 	}
-	variants = append(variants, variant{"server for other apps", "", func() error {
-		return embedlocal.RecordServer(embedlocal.Server{URL: "http://127.0.0.1:4600", Model: "shared-model", Dimensions: 4, Apps: []string{"other"}})
+	variants = append(variants, variant{"server for other apps", "", func(ctx context.Context) error {
+		return embedlocal.RecordServer(ctx, embedlocal.Server{URL: "http://127.0.0.1:4600", Model: "shared-model", Dimensions: 4, Apps: []string{"other"}})
 	}})
 	for _, v := range variants {
 		t.Run(v.name, func(t *testing.T) {
@@ -304,7 +304,7 @@ func TestSharedChoiceRespectsSettings(t *testing.T) {
 			if v.raw != "" {
 				writeTestConfig(t, dir, v.raw)
 			}
-			require.NoError(t, v.record())
+			require.NoError(t, v.record(t.Context()))
 			cfg, err := config.LoadReadOnly()
 			require.NoError(t, err)
 			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
@@ -319,8 +319,8 @@ func TestSharedChoiceRespectsSettings(t *testing.T) {
 	}
 }
 
-func recordAgentsViewServer() error {
-	return embedlocal.RecordServer(embedlocal.Server{URL: "http://127.0.0.1:4600", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}})
+func recordAgentsViewServer(ctx context.Context) error {
+	return embedlocal.RecordServer(ctx, embedlocal.Server{URL: "http://127.0.0.1:4600", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}})
 }
 
 func TestSharedServerStartsIndexing(t *testing.T) {
@@ -350,7 +350,7 @@ func TestSharedServerStartsIndexing(t *testing.T) {
 		}
 	}))
 	defer stub.Close()
-	require.NoError(t, embedlocal.RecordServer(embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: 4, Apps: []string{"other", sharedServerApp}}))
+	require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: 4, Apps: []string{"other", sharedServerApp}}))
 	oldInspect, oldEndpoint, oldBattery := inspectLocalEmbeddings, localEmbeddingEndpoint, onBattery
 	t.Cleanup(func() {
 		inspectLocalEmbeddings, localEmbeddingEndpoint, onBattery = oldInspect, oldEndpoint, oldBattery
@@ -475,7 +475,7 @@ func TestSharedServerChoosesDimensionsFieldOnce(t *testing.T) {
 			writeEmbeddingsResponse(t, w, len(request.Input), int(state.size.Load()))
 		}))
 		t.Cleanup(stub.Close)
-		require.NoError(t, embedlocal.RecordServer(embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: recorded, Apps: []string{sharedServerApp}}))
+		require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: recorded, Apps: []string{sharedServerApp}}))
 		cfg, err := config.LoadReadOnly()
 		require.NoError(t, err)
 		database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
@@ -605,7 +605,7 @@ func TestSharedServerSurvivesFailedStart(t *testing.T) {
 				writeEmbeddingsResponse(t, w, len(request.Input), 4)
 			}))
 			defer stub.Close()
-			require.NoError(t, embedlocal.RecordServer(embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}}))
+			require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}}))
 			host := strings.TrimPrefix(stub.URL, "http://")
 			oldInspect, oldBattery := inspectLocalEmbeddings, onBattery
 			t.Cleanup(func() { inspectLocalEmbeddings, onBattery = oldInspect, oldBattery })
