@@ -19,7 +19,7 @@ func TestScopedDataVersionProviders(t *testing.T) {
 	assert.Contains(t, ScopedDataVersionProviders(197, 198), parser.AgentInterpreter, "every provider on the Codex parser reparses launched runs")
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(201, 202))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI}, ScopedDataVersionProviders(202, 203))
-	assert.ElementsMatch(t, []parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentEvener}, ScopedDataVersionProviders(206, 207))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentEvener, parser.AgentInterpreter}, ScopedDataVersionProviders(206, 207))
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{
 		131: {parser.AgentHermes},
 		132: {parser.AgentAugureDesktop},
