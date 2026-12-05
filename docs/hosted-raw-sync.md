@@ -83,8 +83,10 @@ raw_max_attempts = 5
 `cursor_secret` is a stable base64-encoded secret that stays the same across
 restarts of this instance. Keep authentication enabled even on loopback. Supply
 TLS through your reverse proxy and configure the exact public origin as you do
-for ordinary remote access. The shared server bearer token protects viewer APIs,
-while device credentials and scoped tokens protect raw-sync routes separately.
+for ordinary [remote access](/docs/remote-access/). The shared server bearer
+token protects viewer APIs, while device credentials and scoped tokens protect
+raw-sync routes separately. For ordinary one-way pushes from local SQLite
+archives instead of hosted raw custody, see [PostgreSQL Sync](/docs/pg-sync/).
 
 Run explicit provisioning with the owner target:
 
@@ -189,10 +191,10 @@ GRANT USAGE ON SEQUENCE hosted_sessions.raw_ingest_jobs_id_seq,
 For an existing deployment, run
 `agentsview replica pg hosted-provision provision` first, then apply the
 `raw_message_dialogue`, `UPDATE (dialogue_text)`, and pricing grants above as
-the owner.
-`ON ALL TABLES` grants cover only tables that existed when they ran, and the
-runtime fails startup until provisioning and the required raw sync grants are
-complete. The pricing grants are optional; they enable automatic price refresh.
+the owner. `ON ALL TABLES` grants cover only tables that existed when they ran,
+and the runtime fails startup until provisioning and the required raw sync
+grants are complete. The pricing grants are optional; they enable automatic
+price refresh.
 
 Hosted servers refresh prices at startup and daily. The runtime role needs the
 pricing grants above to save them. Without those grants, the server logs the
@@ -709,8 +711,8 @@ returned token as `Authorization: Bearer <token>` to
 
 - `source_heads` lists each device, configured root, provider, source key,
   generation, current manifest acceptance time, and independent parse-pending,
-  parse-leased, and parse-failed flags. `last_parse_completed_at` is the latest
-  `updated_at` of a completed parse job for the current manifest across
+  parse-leased, and parse-failed flags. `last_parse_completed_at` is the
+  latest `updated_at` of a completed parse job for the current manifest across
   processing versions, or `null` for generation-zero heads or when no current
   parse job has completed.
 - `parse_jobs` counts `ready`, `leased`, `retrying`, `complete`, `failed`, and
@@ -718,8 +720,8 @@ returned token as `Authorization: Bearer <token>` to
 - `active_device_count` and `devices` report unrevoked devices. Each device's
   `last_seen_at` is its latest token issuance, or `null` when it has no token.
 - `uploads` reports the stored-open upload count, remaining bytes, and the
-  oldest open upload. `oldest_open_session` is `null` when no stored-open upload
-  exists.
+  oldest open upload. `oldest_open_session` is `null` when no stored-open
+  upload exists.
 
 Empty `source_heads` and `devices` values return `[]`. A generation-zero head
 has a `null` `last_accepted_at` and false parse flags. Status reads use one
