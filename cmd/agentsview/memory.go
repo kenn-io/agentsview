@@ -122,6 +122,7 @@ func newMemorySessionStartCommand() *cobra.Command {
 func runMemorySessionStartCommand(
 	cmd *cobra.Command, pluginRoot string, hook bool,
 ) error {
+	started := time.Now()
 	if err := applyMemorySessionEnv(cmd); err != nil {
 		return err
 	}
@@ -149,7 +150,7 @@ func runMemorySessionStartCommand(
 		defer func() {
 			captureCtx, captureCancel := context.WithTimeout(cmd.Context(), 6*time.Second)
 			defer captureCancel()
-			if err := captureLaunchParent(captureCtx, cmd); err != nil {
+			if err := captureLaunchParent(captureCtx, cmd, started); err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "agentsview memory hook: launcher link: %v\n", err)
 			}
 		}()

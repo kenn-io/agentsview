@@ -585,7 +585,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		jobs = append(jobs, imageTextJob(imageTextManager, idleTracker))
 	}
 	if !database.ReadOnly() {
-		jobs = append(jobs, conversationPruneJob(database, idleTracker))
+		jobs = append(jobs, conversationPruneJob(database, idleTracker), launchParentJob(cfg.DataDir, database, emitter, idleTracker))
 	}
 	scheduler := poller.Start(ctx, jobs...)
 	codexCloudTrigger.scheduler.Store(scheduler)
@@ -2152,6 +2152,11 @@ func openWriteDBWith(
 		database.Close()
 		_ = lock.Close()
 		return nil, nil, err
+	}
+	if !runningAsSyncWorker() {
+		if err := launchParentJob(cfg.DataDir, database, nil, nil).Run(ctx); err != nil {
+			log.Printf("replay launcher links: %v", err)
+		}
 	}
 	return database, lock, nil
 }

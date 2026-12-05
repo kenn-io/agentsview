@@ -128,6 +128,8 @@ The latest release is
   service can start after a command launched that daemon, and sessions continue
   to be collected after a `--no-sync` lookup starts or foreground `serve`
   replaces a no-sync daemon.
+- Launcher links that cannot be written wait up to seven days for a running
+  writable daemon; setting or clearing the parent cancels the waiting link.
 - Archive capture works on Windows ReFS volumes whose directory entries lack
   file identity information.
 - Claude Code and Codex can start the AgentsView MCP server when agentsview is

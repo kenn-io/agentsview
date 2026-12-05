@@ -23405,6 +23405,12 @@ paths:
           schema:
             description: Session ID
             type: string
+        - description: Start time of the launcher hook in RFC3339 format
+          in: header
+          name: X-Launcher-Started-At
+          schema:
+            description: Start time of the launcher hook in RFC3339 format
+            type: string
       requestBody:
         content:
           application/json:

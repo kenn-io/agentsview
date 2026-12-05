@@ -1,6 +1,10 @@
 package sync
 
-import "context"
+import (
+	"context"
+
+	"go.kenn.io/agentsview/internal/db"
+)
 
 // CodexExecMigrationKey exposes the pg_sync_state key used to
 // gate the one-time codex_exec skip cache migration so tests
@@ -36,3 +40,6 @@ func HoldParseRetention(ctx context.Context, e *Engine, n int64) (func(), error)
 
 // ParseRetentionPressure reports a waiting admission.
 func ParseRetentionPressure(e *Engine) <-chan struct{} { return e.retentionBudget().pressureSignal() }
+
+// SetTestActiveDatabase simulates the temporary replacement used during a rebuild.
+func SetTestActiveDatabase(e *Engine, replacement *db.DB) { e.db = replacement }
