@@ -211,14 +211,20 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON hosted_sessions.model_pricing,
 ```
 
 When embeddings are enabled for stored content, grant the runtime role access
-to the vector generation and document tables, and to the active generation's
-chunk table. Repeat the chunk-table grant after provisioning a new generation:
+to the vector generation and document tables, and to every existing registered
+generation's chunk table. Existing chunk tables need read and delete access;
+the active generation also needs insert access. Repeat the chunk-table grants
+after provisioning a new generation:
 
 ```sql
 GRANT SELECT ON hosted_sessions.vector_generations TO hosted_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON hosted_sessions.vector_documents,
   hosted_sessions.vector_push_state TO hosted_runtime;
-GRANT SELECT, INSERT, DELETE ON hosted_sessions.vector_chunks_g<ID>
+-- Repeat for every existing registered generation whose chunk table exists.
+GRANT SELECT, DELETE ON hosted_sessions.vector_chunks_g<ID>
+  TO hosted_runtime;
+-- Add INSERT on the active generation as well.
+GRANT INSERT ON hosted_sessions.vector_chunks_g<ACTIVE_ID>
   TO hosted_runtime;
 ```
 

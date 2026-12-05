@@ -488,7 +488,7 @@ func TestHostedRuntimeDoesNotRequirePricingRefreshMutations(t *testing.T) {
 	// Hosted reads still need the saved pricing rows, but a tenant with raw
 	// derivation disabled does not run the refresh worker.
 	require.NoError(t, CheckHostedRuntimeWritable(t.Context(), f.runtime, f.schema, config.ArchiveContentFull))
-	require.NoError(t, CheckHostedPricingRefreshPrivileges(t.Context(), f.runtime, f.schema))
+	require.ErrorContains(t, CheckHostedPricingRefreshPrivileges(t.Context(), f.runtime, f.schema), "model_pricing")
 }
 
 func TestHostedRuntimeRequiresFrictionProjectionPrivileges(t *testing.T) {
