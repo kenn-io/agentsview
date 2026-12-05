@@ -389,8 +389,7 @@ func newRecallExtractStatusCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			applyClassifierConfig(cfg)
-			database, err := db.OpenReadOnly(cmd.Context(), cfg.DBPath)
+			database, err := openReadOnlyDB(cmd.Context(), cfg)
 			if err != nil {
 				return err
 			}

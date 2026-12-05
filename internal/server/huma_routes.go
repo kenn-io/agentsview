@@ -559,13 +559,13 @@ func (s *Server) rejectWriterClosedWrite() error {
 // closing the writer mid-operation. Local servers without a daemon engine
 // share the on-demand sync engine's lock.
 func (s *Server) SerializeArchiveWrite(ctx context.Context, work func() error) error {
-	if s.cfg.HostedRawMode() || (s.db != nil && s.db.ReadOnly()) {
-		return db.ErrReadOnly
-	}
 	if s.engine != nil {
 		return s.engine.RunExclusive(work)
 	}
 	if local, ok := s.db.(*db.DB); ok {
+		if s.cfg.HostedRawMode() || local.ReadOnly() {
+			return db.ErrReadOnly
+		}
 		return s.syncEngineForLocal(ctx, local).RunExclusive(work)
 	}
 	return work()
@@ -577,13 +577,13 @@ func (s *Server) SerializeArchiveWrite(ctx context.Context, work func() error) e
 // SerializeArchiveWrite so scheduled obligations are not lost. Local servers
 // without a daemon engine share the on-demand sync engine's lock.
 func (s *Server) tryArchiveWrite(ctx context.Context, work func() error) error {
-	if s.cfg.HostedRawMode() || (s.db != nil && s.db.ReadOnly()) {
-		return db.ErrReadOnly
-	}
 	if s.engine != nil {
 		return s.engine.TryRunExclusive(work)
 	}
 	if local, ok := s.db.(*db.DB); ok {
+		if s.cfg.HostedRawMode() || local.ReadOnly() {
+			return db.ErrReadOnly
+		}
 		return s.syncEngineForLocal(ctx, local).TryRunExclusive(work)
 	}
 	return work()

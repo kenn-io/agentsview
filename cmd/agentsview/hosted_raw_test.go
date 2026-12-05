@@ -129,8 +129,10 @@ func TestHostedServeReadinessPreservesImageTextSkipsSharedEmbeddingServerAndGuar
 	sessionsBody := restartGet(t, base+"/api/v1/sessions")
 	assert.Contains(t, sessionsBody, "claude:hosted-seed-1")
 
-	// Version must not advertise friction_can_enable on a read-only hosted daemon.
+	// Version advertises read_only=true for the UI and must not advertise
+	// friction_can_enable on a read-only hosted daemon.
 	versionBody := restartGet(t, base+"/api/v1/version")
+	assert.Contains(t, versionBody, `"read_only":true`)
 	assert.NotContains(t, versionBody, `"friction_can_enable":true`)
 
 	// Sync is blocked with 403 and ErrHostedRawMode.
@@ -189,6 +191,16 @@ func TestHostedServeMissingArchiveArchiveOnlyNeedsResyncAndPendingCompaction(t *
 
 		_, err := os.Stat(cfg.DBPath)
 		require.ErrorIs(t, err, os.ErrNotExist)
+
+		// CLI read commands also use the empty-catalog fallback without creating sessions.db.
+		var out, stderr bytes.Buffer
+		require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"archive", "sources"}, &out, &stderr))
+		assert.Empty(t, out.String())
+		writeExtractConfig(t, dir, "http://127.0.0.1:11434/v1")
+		require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"recall", "extract", "status", "--format", "json"}, &out, &stderr))
+		assert.Contains(t, out.String(), `"eligible_backlog":0`)
+		_, err = os.Stat(cfg.DBPath)
+		require.ErrorIs(t, err, os.ErrNotExist)
 	})
 
 	t.Run("archive_only needing resync serves without launching rebuild", func(t *testing.T) {
@@ -240,6 +252,10 @@ func TestHostedServeMissingArchiveArchiveOnlyNeedsResyncAndPendingCompaction(t *
 			RawSync: config.RawSyncConfig{Hosted: true},
 		}
 		err := runServe(t.Context(), cfg, serveOptions{}, 0)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "compaction requires recovery")
+		var out, stderr bytes.Buffer
+		err = executeCLIWithLegacyFlagCompat([]string{"archive", "sources"}, &out, &stderr)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "compaction requires recovery")
 		_, statErr := os.Stat(manifestPath)

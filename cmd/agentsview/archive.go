@@ -138,8 +138,13 @@ The copy stays archive-only, with sync and publication permanently disabled, and
 			return err
 		}
 		// Source acceptance does not depend on the normalized parser version.
-		applyClassifierConfig(cfg)
-		database, err := db.OpenReadOnly(cmd.Context(), cfg.DBPath)
+		var database *db.DB
+		if cfg.HostedRawMode() {
+			database, err = openReadOnlyDB(cmd.Context(), cfg)
+		} else {
+			applyClassifierConfig(cfg)
+			database, err = db.OpenReadOnly(cmd.Context(), cfg.DBPath)
+		}
 		if err != nil {
 			return err
 		}

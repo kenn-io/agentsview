@@ -87,6 +87,7 @@ func TestHostedReadOnlyServerCapabilitiesAndGuards(t *testing.T) {
 	handler.ServeHTTP(rec, newReq(http.MethodGet, "/api/v1/version", ""))
 	require.Equal(t, http.StatusOK, rec.Code)
 	version := decode[server.VersionInfo](t, rec)
+	assert.True(t, version.ReadOnly)
 	assert.False(t, version.FrictionCanEnable)
 
 	rec = httptest.NewRecorder()

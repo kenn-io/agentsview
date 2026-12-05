@@ -641,6 +641,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			Version:   version,
 			Commit:    commit,
 			BuildDate: buildDate,
+			ReadOnly:  database.ReadOnly(),
 		}),
 		server.WithDataDir(cfg.DataDir),
 		server.WithBaseContext(ctx),

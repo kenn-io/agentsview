@@ -127,18 +127,35 @@ func TestLoadHostedRawModeIgnoresUnrelatedPricingErrors(t *testing.T) {
 	assert.True(t, hosted)
 }
 
-func TestLoadDoesNotMigrateLegacyJSONWhenHostedEnvSet(t *testing.T) {
+func TestLoadPreservesLegacyJSONSettingsAcrossReloadsWhenHostedEnvSet(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
 	jsonPath := filepath.Join(dir, "config.json")
-	require.NoError(t, os.WriteFile(jsonPath, []byte(`{"host":"127.0.0.1"}`), 0o600))
+	require.NoError(t, os.WriteFile(jsonPath, []byte(`{"host":"127.0.0.2"}`), 0o600))
 
-	cfg, err := Load(nil)
+	first, err := Load(nil)
 	require.NoError(t, err)
-	assert.True(t, cfg.HostedRawMode())
+	assert.True(t, first.HostedRawMode())
+	assert.Equal(t, "127.0.0.2", first.Host)
+
+	second, err := Load(nil)
+	require.NoError(t, err)
+	assert.True(t, second.HostedRawMode())
+	assert.Equal(t, "127.0.0.2", second.Host)
+}
+
+func TestLoadDoesNotMigrateLegacyJSONOnInvalidHostedEnv(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
+	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "not-a-bool")
+	jsonPath := filepath.Join(dir, "config.json")
+	require.NoError(t, os.WriteFile(jsonPath, []byte(`{"host":"127.0.0.2"}`), 0o600))
+
+	_, err := Load(nil)
+	require.ErrorIs(t, err, ErrRawSyncHostedEnv)
 	_, err = os.Stat(jsonPath)
 	require.NoError(t, err)
-	_, err = os.Stat(jsonPath + ".bak")
+	_, err = os.Stat(filepath.Join(dir, "config.toml"))
 	require.ErrorIs(t, err, os.ErrNotExist)
 }

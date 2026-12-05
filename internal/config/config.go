@@ -1966,7 +1966,7 @@ func (c *Config) loadFileReadOnly() error {
 
 func (c *Config) loadFileWithMigration(migrate bool) error {
 	envHosted, envSet, envErr := hostedRawEnv()
-	canMigrate := migrate && envErr == nil && !envHosted
+	canMigrate := migrate && envErr == nil
 	if canMigrate {
 		if err := c.migrateJSONToTOML(); err != nil {
 			return err

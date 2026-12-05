@@ -214,6 +214,9 @@ func (s *Server) humaGetVersion(
 	_ *emptyInput,
 ) (*jsonOutput[VersionInfo], error) {
 	version := s.version
+	if s.db != nil && s.db.ReadOnly() {
+		version.ReadOnly = true
+	}
 	version.DocbankEnabled = s.cfg.Integrations.Docbank.Enabled()
 	if database, ok := s.db.(*db.DB); ok {
 		if err := setArchiveState(ctx, database, &version); err != nil {

@@ -90,9 +90,6 @@ func LoadHostedRawMode() (bool, error) {
 		if envSet && envErr == nil && envHosted {
 			return true, nil
 		}
-		if envErr != nil {
-			return false, envErr
-		}
 		return false, fileErr
 	}
 
@@ -104,9 +101,6 @@ func LoadHostedRawMode() (bool, error) {
 		if _, err := toml.Decode(string(data), &file); err != nil {
 			if envSet && envErr == nil && envHosted {
 				return true, nil
-			}
-			if envErr != nil {
-				return false, envErr
 			}
 			return false, fmt.Errorf("parsing config: %w", err)
 		}
