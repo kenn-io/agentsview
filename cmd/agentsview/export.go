@@ -193,6 +193,7 @@ func newExportSessionsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:          "sessions",
 		Short:        "Export session summaries from the local archive",
+		Long:         "Export session summaries from the local archive. If the reporting identity changes, discard the cursor and restart from the beginning to refresh locality.",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {

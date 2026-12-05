@@ -41,6 +41,7 @@ func newConversationChangesCommand() *cobra.Command {
 		Long: "List changed messages without their text. " +
 			"Continue a partial walk with the returned cursor; after the walk finishes, retain its checkpoint for the next changes walk. " +
 			"--cursor and --checkpoint are mutually exclusive. " +
+			"If the reporting identity changes, discard the cursor or checkpoint and restart from the beginning to refresh locality. " +
 			"Keep the text mode consistent with later message retrieval, and preserve reconciliation errors when the archive generation changes.",
 		Example: "  agentsview export conversations changes --text-mode stored --limit 100\n" +
 			"  agentsview export conversations changes --text-mode stored --limit 100 --checkpoint <checkpoint>",
