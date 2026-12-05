@@ -31,12 +31,22 @@ func TestParentEditMarkerErrors(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(service.PendingLauncherDir(dir), []byte("blocked"), 0o600))
 	link, err := backend.SetSessionParent(t.Context(), "codex:child", "claude:parent")
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "record parent edit")
+	require.NotNil(t, link)
 	assert.True(t, link.Changed)
+	assert.Equal(t, "claude:parent", link.ParentSessionID)
 	assert.Equal(t, []string{"sessions"}, emitter.scopes)
 	stored, err := database.GetSessionExternalParent(t.Context(), "codex:child")
 	require.NoError(t, err)
 	assert.Equal(t, "claude:parent", stored.ParentSessionID)
+
+	direct := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
+	link, err = direct.SetSessionParent(t.Context(), "codex:child", "")
+	require.ErrorContains(t, err, "record parent edit")
+	require.NotNil(t, link)
+	assert.True(t, link.Changed)
+	_, err = database.GetSessionExternalParent(t.Context(), "codex:child")
+	assert.ErrorIs(t, err, sql.ErrNoRows)
 }
 
 // TestNewerParentEditWins holds an older edit behind a writer handoff while a

@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"log"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -94,7 +94,9 @@ func (b *directBackend) SetSessionParent(
 				if errors.Is(err, sql.ErrNoRows) {
 					current, err = db.SessionExternalParent{SessionID: id}, nil
 				}
-				link = &current
+				if err == nil {
+					link = &current
+				}
 				return err
 			}
 			var err error
@@ -104,17 +106,7 @@ func (b *directBackend) SetSessionParent(
 		return link, err
 	}
 	if b.engine != nil {
-		link, err := b.engine.WriteSessionParent(ctx, func() (db.SessionExternalParent, error) {
-			link, err := write()
-			if err != nil {
-				return db.SessionExternalParent{}, err
-			}
-			return *link, nil
-		})
-		if err != nil {
-			return nil, err
-		}
-		return &link, nil
+		return b.engine.WriteSessionParent(ctx, write)
 	}
 	return write()
 }
@@ -134,7 +126,7 @@ func (b *directBackend) setSessionParent(
 	}
 	dataDir := filepath.Dir(b.local.Path())
 	if err := recordPendingLauncherEdit(dataDir, id, started); err != nil {
-		log.Printf("record parent edit: %v", err)
+		return &link, fmt.Errorf("record parent edit: %w", err)
 	}
 	return &link, nil
 }

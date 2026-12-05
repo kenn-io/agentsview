@@ -4162,8 +4162,16 @@ func (e *Engine) UpdateSessionLabels(
 }
 
 // WriteSessionParent runs a parent edit through the archive handoff policy.
-func (e *Engine) WriteSessionParent(ctx context.Context, write func() (db.SessionExternalParent, error)) (db.SessionExternalParent, error) {
-	return runSessionAnnotationWrite(ctx, e, write, func(link db.SessionExternalParent) bool { return link.Changed })
+func (e *Engine) WriteSessionParent(ctx context.Context, write func() (*db.SessionExternalParent, error)) (*db.SessionExternalParent, error) {
+	var committedErr error
+	link, err := runSessionAnnotationWrite(ctx, e, func() (*db.SessionExternalParent, error) {
+		link, err := write()
+		if link != nil {
+			committedErr, err = err, nil
+		}
+		return link, err
+	}, func(link *db.SessionExternalParent) bool { return link != nil && link.Changed })
+	return link, errors.Join(err, committedErr)
 }
 
 // sessionLabelsChanged skips labels stored ahead of sync, which change no
