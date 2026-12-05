@@ -85,8 +85,8 @@ func TestLocalityRawArchiveDevice(t *testing.T) {
 	ctx := t.Context()
 	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
 	d.SetReportingMachine(host)
-	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO raw_archive_devices(device_id,suppressions) VALUES (?,?)`, device, []byte(`{}`))
-	require.NoError(t, err)
+	require.NoError(t, d.EnableArchiveOnly(ctx))
+	require.NoError(t, d.RegisterRawArchiveDevice(ctx, device, "remote", nil))
 	insertExportSession(t, d, Session{ID: "imported", Machine: device, Agent: "claude"})
 	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "imported", Role: "user", Content: "hello", SourceUUID: "message"}}))
 	page, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Locality: true})
@@ -102,6 +102,20 @@ func TestLocalityRawArchiveDevice(t *testing.T) {
 	stream, err := streamSession(t, d, ConversationSessionOptions{SessionID: "imported", Locality: true})
 	require.NoError(t, err)
 	assert.Equal(t, "foreign", stream.header.Locality)
+}
+
+func TestStartFoldersWithoutRawArchiveDevices(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", "this-machine"))
+	d.SetReportingMachine("this-machine")
+	insertExportSession(t, d, Session{ID: "local-session", Machine: "local", Agent: "claude", StartCwd: "/project"})
+	_, err := d.getWriter().ExecContext(ctx, `DROP TABLE raw_archive_devices`)
+	require.NoError(t, err)
+	page, err := d.ExportSessionSummaries(ctx, SessionExportOptions{StartFolders: true})
+	require.NoError(t, err)
+	require.Len(t, page.Rows, 1)
+	assert.Equal(t, "/project", page.Rows[0].StartFolder)
 }
 
 func TestMachineLocality(t *testing.T) {

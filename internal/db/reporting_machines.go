@@ -31,8 +31,10 @@ type machineIdentities struct {
 
 func loadMachineIdentities(ctx context.Context, tx *sql.Tx) (machineIdentities, error) {
 	var ids machineIdentities
+	var archiveOnly bool
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM pg_sync_state
-		WHERE key = 'artifact_local_installation_id'), '')`).Scan(&ids.local); err != nil {
+		WHERE key = 'artifact_local_installation_id'), ''), EXISTS
+		(SELECT 1 FROM archive_metadata WHERE key = 'archive_only' AND value = '1')`).Scan(&ids.local, &archiveOnly); err != nil {
 		return ids, err
 	}
 	if strings.TrimSpace(ids.local) == "" {
@@ -40,15 +42,17 @@ func loadMachineIdentities(ctx context.Context, tx *sql.Tx) (machineIdentities, 
 	}
 	// Recorded devices name themselves; remote origins and adopted aliases
 	// override them, in that order.
-	rows, err := tx.QueryContext(ctx, `
-		SELECT device_id, device_id, -1 FROM raw_archive_devices
-		UNION ALL
+	query := `
 		SELECT substr(key, length('machine_origin:') + 1), value, 0
 		FROM pg_sync_state WHERE key LIKE 'machine\_origin:%' ESCAPE '\'
 		UNION ALL
 		SELECT substr(key, length('machine_alias:') + 1), value, 1
 		FROM pg_sync_state WHERE key LIKE 'machine\_alias:%' ESCAPE '\'
-		ORDER BY 3`)
+		ORDER BY 3`
+	if archiveOnly {
+		query = `SELECT device_id, device_id, -1 FROM raw_archive_devices UNION ALL ` + query
+	}
+	rows, err := tx.QueryContext(ctx, query)
 	if err != nil {
 		return ids, err
 	}
