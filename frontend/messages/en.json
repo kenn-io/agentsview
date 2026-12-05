@@ -3333,7 +3333,7 @@
   "import_sync_server_unavailable": "Browser sync is unavailable on this server.",
   "empty_archive_read_only_title": "No sessions yet",
   "empty_archive_title": "Bring in your AI conversations",
-  "empty_archive_desc": "{agents} sessions appear here on their own once you use them.",
+  "empty_archive_desc": "Sessions from {agents} and most other agents appear here on their own once you use them.",
   "empty_archive_import_chatgpt": "Import a ChatGPT export",
   "empty_archive_import_claude": "Import a Claude.ai export",
   "empty_archive_sync_browser": "Sync ChatGPT or Claude.ai from your browser",

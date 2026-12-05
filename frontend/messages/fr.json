@@ -3359,7 +3359,7 @@
   "import_sync_server_unavailable": "La synchronisation du navigateur est indisponible sur ce serveur.",
   "empty_archive_read_only_title": "Aucune session pour le moment",
   "empty_archive_title": "Importer vos conversations IA",
-  "empty_archive_desc": "Les sessions {agents} apparaissent ici automatiquement lorsque vous les utilisez.",
+  "empty_archive_desc": "Les sessions {agents} et de la plupart des autres agents apparaissent ici automatiquement lorsque vous les utilisez.",
   "empty_archive_import_chatgpt": "Importer une exportation ChatGPT",
   "empty_archive_import_claude": "Importer une exportation Claude.ai",
   "empty_archive_sync_browser": "Synchroniser ChatGPT ou Claude.ai depuis votre navigateur",

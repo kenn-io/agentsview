@@ -3282,7 +3282,7 @@
   "import_sync_server_unavailable": "このサーバーではブラウザーの同期を利用できません。",
   "empty_archive_read_only_title": "セッションはまだありません",
   "empty_archive_title": "AI の会話を取り込む",
-  "empty_archive_desc": "{agents} のセッションは、使用すると自動的にここに表示されます。",
+  "empty_archive_desc": "{agents} やその他の多くのエージェントのセッションは、使用すると自動的にここに表示されます。",
   "empty_archive_import_chatgpt": "ChatGPT のエクスポートを取り込む",
   "empty_archive_import_claude": "Claude.ai のエクスポートを取り込む",
   "empty_archive_sync_browser": "ブラウザーから ChatGPT または Claude.ai を同期",
