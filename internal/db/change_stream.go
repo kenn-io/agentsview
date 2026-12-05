@@ -528,7 +528,7 @@ func (db *DB) readChangeStreamSessionsTx(
 	for start := 0; start < len(ids); start += maxSQLVars {
 		chunk := ids[start:min(start+maxSQLVars, len(ids))]
 		// Trashed sessions keep their record, so they keep their origin too.
-		err := readChangeStreamSessionMachinesTx(ctx, tx, chunk, func(id, machine string) {
+		err := readChangeStreamSessionMachinesTx(ctx, tx, chunk, func(id, machine, _ string, _ bool) {
 			if origin := machines.origin(machine, heads.archiveID); origin != "" {
 				sessions[index[id]].MachineID = &origin
 			}
@@ -695,20 +695,21 @@ func (db *DB) computeChangeStreamUsageTx(
 // readChangeStreamSessionMachinesTx reads the stored machine key of each
 // session in ids that the archive still holds, trashed or not.
 func readChangeStreamSessionMachinesTx(
-	ctx context.Context, tx *sql.Tx, ids []string, fn func(id, machine string),
+	ctx context.Context, tx *sql.Tx, ids []string, fn func(id, machine, agent string, live bool),
 ) error {
-	rows, err := tx.QueryContext(ctx, `SELECT id,machine FROM sessions WHERE id IN (`+placeholderList(len(ids))+`)`,
+	rows, err := tx.QueryContext(ctx, `SELECT id,machine,agent,deleted_at IS NULL FROM sessions WHERE id IN (`+placeholderList(len(ids))+`)`,
 		stringArgs(ids)...)
 	if err != nil {
 		return fmt.Errorf("reading changed session machines: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, machine string
-		if err := rows.Scan(&id, &machine); err != nil {
+		var id, machine, agent string
+		var live bool
+		if err := rows.Scan(&id, &machine, &agent, &live); err != nil {
 			return err
 		}
-		fn(id, machine)
+		fn(id, machine, agent, live)
 	}
 	return errors.Join(rows.Err(), rows.Close())
 }

@@ -61,6 +61,7 @@ type exportSessionsConfig struct {
 	JSON               bool
 	All                bool
 	StartFolders       bool
+	Locality           bool
 	Wait               bool
 	MinToolFailuresSet bool
 }
@@ -192,6 +193,7 @@ func newExportSessionsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:          "sessions",
 		Short:        "Export session summaries from the local archive",
+		Long:         "Export session summaries from the local archive. If the reporting identity changes, discard the cursor and restart from the beginning to refresh locality.",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -261,6 +263,7 @@ func newExportSessionsCommand() *cobra.Command {
 	flags.BoolVar(&cfg.Wait, "wait", false, "Wait for project identification")
 	flags.BoolVar(&cfg.StartFolders, "start-folders", false,
 		"Include local Claude Code and Codex starting folders")
+	flags.BoolVar(&cfg.Locality, "include-locality", false, "Include each session's locality")
 	flags.BoolVar(&cfg.All, "all", false,
 		"Export every page as one output stream")
 	return cmd
@@ -570,6 +573,7 @@ func collectExportSessionPages(
 		SchemaVersion:   cfg.SchemaVersion,
 		Filter:          exportSessionsFilter(cfg),
 		StartFolders:    cfg.StartFolders,
+		Locality:        cfg.Locality,
 		Cursor:          cfg.Cursor,
 		UseCursorFilter: cfg.Cursor != "",
 		Limit:           cfg.Limit,

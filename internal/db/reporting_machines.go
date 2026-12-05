@@ -9,7 +9,9 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 const (
@@ -25,6 +27,7 @@ type machineIdentities struct {
 	// none recorded.
 	local   string
 	aliases map[string]string
+	devices map[string]bool
 }
 
 func loadMachineIdentities(ctx context.Context, tx *sql.Tx) (machineIdentities, error) {
@@ -58,6 +61,35 @@ func loadMachineIdentities(ctx context.Context, tx *sql.Tx) (machineIdentities, 
 		}
 		ids.aliases[alias] = id
 	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return ids, err
+	}
+	var sources []string
+	for _, table := range []string{"archive_session_provenance", "raw_archive_roots"} {
+		exists, err := txHasTable(ctx, tx, table)
+		if err != nil {
+			return ids, err
+		}
+		if exists {
+			sources = append(sources, "SELECT device_id FROM "+table)
+		}
+	}
+	if len(sources) == 0 {
+		return ids, nil
+	}
+	rows, err = tx.QueryContext(ctx, strings.Join(sources, " UNION "))
+	if err != nil {
+		return ids, err
+	}
+	defer rows.Close()
+	ids.devices = make(map[string]bool)
+	for rows.Next() {
+		var device string
+		if err := rows.Scan(&device); err != nil {
+			return ids, err
+		}
+		ids.devices[strings.ToLower(device)] = true
+	}
 	return ids, errors.Join(rows.Err(), rows.Close())
 }
 
@@ -76,6 +108,23 @@ func (m machineIdentities) origin(machine, archiveID string) string {
 		return canonical
 	}
 	return machine
+}
+
+func (m machineIdentities) locality(agent, machine, archiveID, host string) string {
+	if host == "" || parser.IsAccountHostedAgent(parser.AgentType(agent)) {
+		return "unknown"
+	}
+	origin := m.origin(machine, archiveID)
+	if strings.EqualFold(origin, host) {
+		return "local"
+	}
+	if machine != "local" && m.aliases[machine] == "" && !m.devices[strings.ToLower(machine)] && (m.local == "" || !strings.EqualFold(machine, m.local)) {
+		return "unknown"
+	}
+	if config.ValidateInstallationID(origin) == nil {
+		return "foreign"
+	}
+	return "unknown"
 }
 
 func loadReportingMachineIdentity(ctx context.Context, tx *sql.Tx, schema int, reporting string, s *reportingExportSource) error {

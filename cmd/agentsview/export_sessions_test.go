@@ -1689,3 +1689,19 @@ func TestExportSessionsStartFoldersRestoredArchive(t *testing.T) {
 		})
 	}
 }
+
+func TestExportLocalityCLI(t *testing.T) {
+	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const remote = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	database := seedExportSessionsArchive(t)
+	ctx := t.Context()
+	require.NoError(t, database.SetSyncState(ctx, "artifact_local_installation_id", host))
+	dataDir := os.Getenv("AGENTSVIEW_DATA_DIR")
+	require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "alpha-new", Role: "user", Content: "hello", SourceUUID: "ask"}}))
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("reporting_machine_id = \""+remote+"\"\n"), 0o600))
+	for _, args := range [][]string{{"export", "sessions", "--include-locality"}, {"export", "conversations", "changes", "--include-locality"}, {"export", "conversations", "session", "alpha-new", "--include-locality"}} {
+		stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
+		require.NoError(t, err)
+		assert.Contains(t, stdout, `"locality":"foreign"`)
+	}
+}

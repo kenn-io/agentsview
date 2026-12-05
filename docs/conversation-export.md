@@ -30,6 +30,14 @@ those records. Sessions whose source files are missing keep their stored
 content. See the [changelog](/docs/changelog/#0440) for details on the parser
 fix.
 
+Pass `--include-locality` to `changes` or `session` to include each session's
+`locality`: `local`, `foreign`, or `unknown`. Trashed and deleted sessions,
+sessions no longer held by the archive, and account-hosted conversations are
+`unknown`. Fetching machines cannot establish account-hosted origins. Each page
+uses the recorded identities. If the reporting identity changes, discard the
+saved cursor or checkpoint and restart the changes walk from the beginning to
+refresh locality.
+
 ## Start a copy and keep it current
 
 ```bash
