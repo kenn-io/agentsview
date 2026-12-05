@@ -24,10 +24,8 @@ import (
 )
 
 const (
-	sessionExportOrder                   = "last_activity_at DESC, id ASC"
-	sessionExportIDOrder                 = "id ASC"
-	sessionExportLocalityCursorVersion   = -1
-	sessionExportIDLocalityCursorVersion = -8
+	sessionExportOrder   = "last_activity_at DESC, id ASC"
+	sessionExportIDOrder = "id ASC"
 )
 
 const (
@@ -336,11 +334,6 @@ func (db *DB) exportSessionSummariesTx(
 		if err != nil {
 			return SessionExportResult{}, err
 		}
-		locality := cursor.SchemaVersion == sessionExportLocalityCursorVersion || cursor.SchemaVersion == sessionExportIDLocalityCursorVersion
-		if opts.Locality && !locality {
-			return SessionExportResult{}, fmt.Errorf("%w: locality added to an existing walk", ErrSessionExportCursorReset)
-		}
-		opts.Locality = locality
 		switch cursor.Order {
 		case sessionExportOrder:
 			opts.SchemaVersion = export.SessionSummarySchemaVersion
@@ -505,12 +498,6 @@ func (db *DB) exportSessionSummariesTx(
 		cursorVersion := 0
 		if order == sessionExportIDOrder {
 			cursorVersion = opts.SchemaVersion
-		}
-		if opts.Locality {
-			cursorVersion = sessionExportLocalityCursorVersion
-			if order == sessionExportIDOrder {
-				cursorVersion = sessionExportIDLocalityCursorVersion
-			}
 		}
 		next = db.encodeSessionExportCursor(sessionExportCursorPayload{
 			SchemaVersion:    cursorVersion,
@@ -1604,7 +1591,7 @@ func (db *DB) decodeSessionExportCursor(
 		return sessionExportCursorPayload{},
 			fmt.Errorf("%w: signature mismatch", ErrInvalidCursor)
 	}
-	if (payload.Order == sessionExportOrder && payload.SchemaVersion != 0 && payload.SchemaVersion != sessionExportLocalityCursorVersion) || (payload.Order == sessionExportIDOrder && payload.SchemaVersion != export.SessionSummaryIDOrderSchemaVersion && payload.SchemaVersion != sessionExportIDLocalityCursorVersion) {
+	if (payload.Order == sessionExportOrder && payload.SchemaVersion != 0) || (payload.Order == sessionExportIDOrder && payload.SchemaVersion != export.SessionSummaryIDOrderSchemaVersion) {
 		return sessionExportCursorPayload{}, fmt.Errorf("%w: unsupported cursor version", ErrSessionExportCursorConflict)
 	}
 	return payload, nil

@@ -163,13 +163,9 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 		if err := json.Unmarshal(data, &position, json.RejectUnknownMembers(true)); err != nil {
 			return result, fmt.Errorf("%w: malformed conversation position", ErrInvalidCursor)
 		}
-		if position.TextMode != mode || (position.Version != 1 && position.Version != 2) || position.Kind != kind || position.DatabaseID == "" || position.After < 0 || position.Through < position.After || kind == "checkpoint" && position.After != position.Through || kind == "cursor" && position.Repositories != opts.Repositories {
+		if position.TextMode != mode || position.Version != 1 || position.Kind != kind || position.DatabaseID == "" || position.After < 0 || position.Through < position.After || kind == "checkpoint" && position.After != position.Through || kind == "cursor" && position.Repositories != opts.Repositories {
 			return result, fmt.Errorf("%w: invalid conversation position", ErrInvalidCursor)
 		}
-		if position.Version == 1 && opts.Locality {
-			return result, fmt.Errorf("%w: locality added to an existing walk", ErrConversationReconciliationRequired)
-		}
-		opts.Locality = position.Version == 2
 	}
 	if err := db.prepareConversationExport(ctx, mode); err != nil {
 		return result, err
@@ -236,9 +232,6 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 		result.Changes = result.Changes[:opts.Limit]
 	}
 	position.Version, position.DatabaseID, position.TextMode, position.Pruned = 1, result.DatabaseID, mode, pruned
-	if opts.Locality {
-		position.Version = 2
-	}
 	if more {
 		position.After, err = strconv.ParseInt(result.Changes[len(result.Changes)-1].Revision, 10, 64)
 		if err != nil {
@@ -354,11 +347,21 @@ func conversationLocalities(ctx context.Context, tx *sql.Tx, identities machineI
 	}
 	for start := 0; start < len(ids); start += maxSQLVars {
 		chunk := ids[start:min(start+maxSQLVars, len(ids))]
-		if err := readChangeStreamSessionMachinesTx(ctx, tx, chunk, func(session changeStreamSessionOrigin) {
-			if session.live {
-				values[session.id] = identities.locality(session.agent, session.machine, archiveID, reportingMachine)
+		if err := func() error {
+			rows, err := tx.QueryContext(ctx, `SELECT id,machine,agent FROM sessions WHERE id IN (`+placeholderList(len(chunk))+`)`, stringArgs(chunk)...)
+			if err != nil {
+				return err
 			}
-		}); err != nil {
+			defer rows.Close()
+			for rows.Next() {
+				var id, machine, agent string
+				if err := rows.Scan(&id, &machine, &agent); err != nil {
+					return err
+				}
+				values[id] = identities.locality(agent, machine, archiveID, reportingMachine)
+			}
+			return errors.Join(rows.Err(), rows.Close())
+		}(); err != nil {
 			return nil, err
 		}
 	}

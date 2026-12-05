@@ -2,13 +2,11 @@ package db
 
 import (
 	"encoding/json/v2"
-	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/export"
 )
 
 func TestExportLocality(t *testing.T) {
@@ -69,44 +67,40 @@ func TestExportLocality(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, changes.Changes)
 	for _, change := range changes.Changes {
-		assert.Equal(t, "unknown", change.Locality)
+		assert.Equal(t, map[string]string{"a": "foreign", "b": "unknown"}[change.SessionID], change.Locality)
 	}
 	for _, id := range []string{"a", "b"} {
 		stream, err := streamSession(t, d, ConversationSessionOptions{SessionID: id, Locality: true})
 		require.NoError(t, err)
-		assert.Equal(t, "unknown", stream.header.Locality)
+		assert.Equal(t, map[string]string{"a": "foreign", "b": "unknown"}[id], stream.header.Locality)
 	}
 }
 
-func TestLocalityRawArchiveDevice(t *testing.T) {
+func TestLocalityRecordedDevices(t *testing.T) {
 	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	d := testSessionExportDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
-	d.SetReportingMachine(host)
-	require.NoError(t, d.EnableArchiveOnly(ctx))
-	require.NoError(t, d.RegisterRawArchiveDevice(ctx, device, "remote", nil))
-	insertExportSession(t, d, Session{ID: "imported", Machine: device, Agent: "claude"})
-	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "imported", Role: "user", Content: "hello", SourceUUID: "message"}}))
-	page, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Locality: true})
-	require.NoError(t, err)
-	require.Len(t, page.Rows, 1)
-	assert.Equal(t, "foreign", page.Rows[0].Locality)
-}
-
-func TestStartFoldersWithoutRawArchiveDevices(t *testing.T) {
-	d := testSessionExportDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", "this-machine"))
-	d.SetReportingMachine("this-machine")
-	insertExportSession(t, d, Session{ID: "local-session", Machine: "local", Agent: "claude", StartCwd: "/project"})
-	_, err := d.getWriter().ExecContext(ctx, `DROP TABLE raw_archive_devices`)
-	require.NoError(t, err)
-	page, err := d.ExportSessionSummaries(ctx, SessionExportOptions{StartFolders: true})
-	require.NoError(t, err)
-	require.Len(t, page.Rows, 1)
-	assert.Equal(t, "/project", page.Rows[0].StartFolder)
+	for _, source := range []string{"archive", "filesystem"} {
+		t.Run(source, func(t *testing.T) {
+			d := testSessionExportDB(t)
+			ctx := t.Context()
+			require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
+			d.SetReportingMachine(host)
+			insertExportSession(t, d, Session{ID: "imported", Machine: device, Agent: "claude"})
+			if source == "archive" {
+				_, err := d.getWriter().ExecContext(ctx, `INSERT INTO archive_source_bindings VALUES('archive',?,'root','source','manifest')`, device)
+				require.NoError(t, err)
+				_, err = d.getWriter().ExecContext(ctx, `INSERT INTO archive_session_provenance VALUES('imported','archive',?,'root','source','manifest','native')`, device)
+				require.NoError(t, err)
+			} else {
+				_, err := d.getWriter().ExecContext(ctx, `INSERT INTO raw_archive_roots VALUES('root',?,?,'claude','/root','configured')`, device, device)
+				require.NoError(t, err)
+			}
+			page, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Locality: true})
+			require.NoError(t, err)
+			require.Len(t, page.Rows, 1)
+			assert.Equal(t, "foreign", page.Rows[0].Locality)
+		})
+	}
 }
 
 func TestMachineLocality(t *testing.T) {
@@ -132,74 +126,35 @@ func TestMachineLocality(t *testing.T) {
 	}
 }
 
-func TestLocalityConversationContinuation(t *testing.T) {
+func TestLocalityMissingSourceTables(t *testing.T) {
 	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	d := testSessionExportDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
-	d.SetReportingMachine(host)
-	for _, id := range []string{"a", "b"} {
-		insertExportSession(t, d, Session{ID: id, Machine: "local", Agent: "claude"})
-		require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: id, Role: "user", Content: "hello", SourceUUID: "message"}}))
-	}
-	plain, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
-	require.NoError(t, err)
-	_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: plain.Checkpoint, Locality: true})
-	require.ErrorIs(t, err, ErrConversationReconciliationRequired)
-	with, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Limit: 1, Locality: true})
-	require.NoError(t, err)
-	require.NotEmpty(t, with.NextCursor)
-	with, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Cursor: with.NextCursor, Limit: 1})
-	require.NoError(t, err)
-	require.NotEmpty(t, with.Changes)
-	assert.Equal(t, "local", with.Changes[0].Locality)
-}
-
-func TestLocalitySessionContinuation(t *testing.T) {
-	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	d := testSessionExportDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
-	d.SetReportingMachine(host)
-	for _, id := range []string{"a", "b"} {
-		insertExportSession(t, d, Session{ID: id, Machine: "local", Agent: "claude"})
-	}
-	for _, version := range []int{0, export.SessionSummaryIDOrderSchemaVersion} {
-		t.Run(fmt.Sprint(version), func(t *testing.T) {
-			plain, err := d.ExportSessionSummaries(ctx, SessionExportOptions{SchemaVersion: version, Limit: 1})
+	const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	for _, tc := range []struct {
+		name   string
+		tables []string
+	}{
+		{"provenance", []string{"archive_session_provenance"}},
+		{"roots", []string{"raw_archive_roots"}},
+		{"both", []string{"archive_session_provenance", "raw_archive_roots"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testSessionExportDB(t)
+			ctx := t.Context()
+			require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
+			d.SetReportingMachine(host)
+			insertExportSession(t, d, Session{ID: "imported", Machine: device, Agent: "claude"})
+			require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "imported", Role: "user", Content: "hello", SourceUUID: "message"}}))
+			for _, table := range tc.tables {
+				_, err := d.getWriter().ExecContext(ctx, "DROP TABLE "+table)
+				require.NoError(t, err)
+			}
+			page, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Locality: true})
 			require.NoError(t, err)
-			require.NotEmpty(t, plain.NextCursor)
-			_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: plain.NextCursor, Locality: true})
-			require.ErrorIs(t, err, ErrSessionExportCursorReset)
-			with, err := d.ExportSessionSummaries(ctx, SessionExportOptions{SchemaVersion: version, Limit: 1, Locality: true})
+			require.Len(t, page.Rows, 1)
+			assert.Equal(t, "unknown", page.Rows[0].Locality)
+			changes, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 			require.NoError(t, err)
-			require.NotEmpty(t, with.NextCursor)
-			with, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: with.NextCursor, Limit: 1})
-			require.NoError(t, err)
-			require.NotEmpty(t, with.Rows)
-			assert.Equal(t, "local", with.Rows[0].Locality)
+			require.NotEmpty(t, changes.Changes)
 		})
-	}
-}
-
-func TestLocalityRemoteOriginRepublished(t *testing.T) {
-	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	const remote = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	d := testSessionExportDB(t)
-	ctx := t.Context()
-	d.SetReportingMachine(host)
-	insertExportSession(t, d, Session{ID: "remote-session", Machine: "remote", Agent: "claude"})
-	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "remote-session", Role: "user", Content: "hello", SourceUUID: "message"}}))
-	first, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true})
-	require.NoError(t, err)
-	require.NotEmpty(t, first.Changes)
-	assert.Equal(t, "unknown", first.Changes[0].Locality)
-	require.NoError(t, d.RecordRemoteMachineOrigin(ctx, "remote", remote))
-	next, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true, Checkpoint: first.Checkpoint})
-	require.NoError(t, err)
-	require.NotEmpty(t, next.Changes)
-	for _, change := range next.Changes {
-		assert.Equal(t, "remote-session", change.SessionID)
-		assert.Equal(t, "foreign", change.Locality)
 	}
 }

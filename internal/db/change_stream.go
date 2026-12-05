@@ -528,9 +528,9 @@ func (db *DB) readChangeStreamSessionsTx(
 	for start := 0; start < len(ids); start += maxSQLVars {
 		chunk := ids[start:min(start+maxSQLVars, len(ids))]
 		// Trashed sessions keep their record, so they keep their origin too.
-		err := readChangeStreamSessionMachinesTx(ctx, tx, chunk, func(session changeStreamSessionOrigin) {
-			if origin := machines.origin(session.machine, heads.archiveID); origin != "" {
-				sessions[index[session.id]].MachineID = &origin
+		err := readChangeStreamSessionMachinesTx(ctx, tx, chunk, func(id, machine string) {
+			if origin := machines.origin(machine, heads.archiveID); origin != "" {
+				sessions[index[id]].MachineID = &origin
 			}
 		})
 		if err != nil {
@@ -692,28 +692,23 @@ func (db *DB) computeChangeStreamUsageTx(
 	return nil
 }
 
-type changeStreamSessionOrigin struct {
-	id, machine, agent string
-	live               bool
-}
-
-// readChangeStreamSessionMachinesTx reads origin details for each session in
-// ids that the archive still holds, trashed or not.
+// readChangeStreamSessionMachinesTx reads the stored machine key of each
+// session in ids that the archive still holds, trashed or not.
 func readChangeStreamSessionMachinesTx(
-	ctx context.Context, tx *sql.Tx, ids []string, fn func(changeStreamSessionOrigin),
+	ctx context.Context, tx *sql.Tx, ids []string, fn func(id, machine string),
 ) error {
-	rows, err := tx.QueryContext(ctx, `SELECT id,machine,agent,deleted_at IS NULL FROM sessions WHERE id IN (`+placeholderList(len(ids))+`)`,
+	rows, err := tx.QueryContext(ctx, `SELECT id,machine FROM sessions WHERE id IN (`+placeholderList(len(ids))+`)`,
 		stringArgs(ids)...)
 	if err != nil {
 		return fmt.Errorf("reading changed session machines: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var session changeStreamSessionOrigin
-		if err := rows.Scan(&session.id, &session.machine, &session.agent, &session.live); err != nil {
+		var id, machine string
+		if err := rows.Scan(&id, &machine); err != nil {
 			return err
 		}
-		fn(session)
+		fn(id, machine)
 	}
 	return errors.Join(rows.Err(), rows.Close())
 }

@@ -31,14 +31,9 @@ content. See the [changelog](/docs/changelog/#0440) for details on the parser
 fix.
 
 Pass `--include-locality` to `changes` or `session` to include each session's
-`locality`: `local`, `foreign`, or `unknown`. Deleted sessions and sessions no
-longer held by the archive are `unknown`, as are account-hosted conversations,
+`locality`: `local`, `foreign`, or `unknown`. Sessions no longer held by the archive are `unknown`, as are account-hosted conversations,
 whose fetching machine does not establish their origin. Each page uses the
 identities recorded when it is read.
-When a remote origin is recorded, the next changes cycle republishes its sessions.
-To add locality to a saved checkpoint without it, start a new changes walk.
-Locality stays enabled when you resume a walk that included it.
-If the reporting identity changes, start a new changes walk to refresh saved locality values.
 
 ## Start a copy and keep it current
 

@@ -2712,23 +2712,6 @@ func TestSessionExportStartFolders(t *testing.T) {
 	assert.Equal(t, "/a/Desktop", rows["a"].StartFolder)
 	assert.Equal(t, "/b/Desktop", rows["b"].StartFolder)
 	assert.Empty(t, rows["foreign"].StartFolder)
-	for _, tc := range []struct{ origin, host string }{
-		{"this-machine", "THIS-MACHINE"},
-		{"THIS-MACHINE", "this-machine"},
-	} {
-		_, err := d.getWriter().ExecContext(ctx, `UPDATE pg_sync_state SET value = ? WHERE key = 'artifact_local_installation_id'`, tc.origin)
-		require.NoError(t, err)
-		d.SetReportingMachine(tc.host)
-		result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{StartFolders: true, Locality: true})
-		require.NoError(t, err)
-		rows = make(map[string]SessionSummaryRow, len(result.Rows))
-		for _, row := range result.Rows {
-			rows[row.ID] = row
-		}
-		require.Contains(t, rows, "a")
-		assert.Equal(t, "local", rows["a"].Locality)
-		assert.Empty(t, rows["a"].StartFolder)
-	}
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "origin-a"))
 	restored, err := d.ExportSessionSummaries(ctx, SessionExportOptions{StartFolders: true})
 	require.NoError(t, err)

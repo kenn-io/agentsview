@@ -27,21 +27,20 @@ type machineIdentities struct {
 	// none recorded.
 	local   string
 	aliases map[string]string
+	devices map[string]bool
 }
 
 func loadMachineIdentities(ctx context.Context, tx *sql.Tx) (machineIdentities, error) {
 	var ids machineIdentities
-	var archiveOnly bool
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM pg_sync_state
-		WHERE key = 'artifact_local_installation_id'), ''), EXISTS
-		(SELECT 1 FROM archive_metadata WHERE key = 'archive_only' AND value = '1')`).Scan(&ids.local, &archiveOnly); err != nil {
+		WHERE key = 'artifact_local_installation_id'), '')`).Scan(&ids.local); err != nil {
 		return ids, err
 	}
 	if strings.TrimSpace(ids.local) == "" {
 		ids.local = ""
 	}
-	// Recorded devices name themselves; remote origins and adopted aliases
-	// override them, in that order.
+	// A remote host's recorded origin names its sessions; an adopted alias
+	// redirects a former name of this archive. Aliases win, ordered last.
 	query := `
 		SELECT substr(key, length('machine_origin:') + 1), value, 0
 		FROM pg_sync_state WHERE key LIKE 'machine\_origin:%' ESCAPE '\'
@@ -49,9 +48,6 @@ func loadMachineIdentities(ctx context.Context, tx *sql.Tx) (machineIdentities, 
 		SELECT substr(key, length('machine_alias:') + 1), value, 1
 		FROM pg_sync_state WHERE key LIKE 'machine\_alias:%' ESCAPE '\'
 		ORDER BY 3`
-	if archiveOnly {
-		query = `SELECT device_id, device_id, -1 FROM raw_archive_devices UNION ALL ` + query
-	}
 	rows, err := tx.QueryContext(ctx, query)
 	if err != nil {
 		return ids, err
@@ -65,6 +61,40 @@ func loadMachineIdentities(ctx context.Context, tx *sql.Tx) (machineIdentities, 
 			return ids, err
 		}
 		ids.aliases[alias] = id
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return ids, err
+	}
+	var provenance, roots bool
+	if err := tx.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='archive_session_provenance'),
+		EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='raw_archive_roots')`).Scan(&provenance, &roots); err != nil {
+		return ids, err
+	}
+	var sources []string
+	if provenance {
+		sources = append(sources, "SELECT device_id FROM archive_session_provenance")
+	}
+	if roots {
+		sources = append(sources, "SELECT device_id FROM raw_archive_roots")
+	}
+	if len(sources) == 0 {
+		return ids, nil
+	}
+	rows, err = tx.QueryContext(ctx, strings.Join(sources, " UNION "))
+	if err != nil {
+		return ids, err
+	}
+	defer rows.Close()
+	ids.devices = make(map[string]bool)
+	for rows.Next() {
+		var device string
+		if err := rows.Scan(&device); err != nil {
+			return ids, err
+		}
+		if !strings.EqualFold(device, ids.local) {
+			ids.devices[strings.ToLower(device)] = true
+		}
 	}
 	return ids, errors.Join(rows.Err(), rows.Close())
 }
@@ -97,7 +127,7 @@ func (m machineIdentities) locality(agent, machine, archiveID, host string) stri
 	if strings.EqualFold(origin, host) {
 		return "local"
 	}
-	if machine != "local" && m.aliases[machine] == "" && (m.local == "" || !strings.EqualFold(machine, m.local)) {
+	if machine != "local" && m.aliases[machine] == "" && !m.devices[strings.ToLower(machine)] && (m.local == "" || !strings.EqualFold(machine, m.local)) {
 		return "unknown"
 	}
 	if config.ValidateInstallationID(origin) == nil {
