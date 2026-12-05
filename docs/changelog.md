@@ -35,9 +35,16 @@ The latest release is
   [Keep repository identities](/docs/filesystem-sync/#keep-repository-identities).
 - Resume a Claude session in a local checkout by installing its original files
   from configured sources with `agentsview session materialize`.
+- A new installation's empty Sessions page lists the coding agents whose
+  session folders exist on this computer, or says none were found, with
+  **Choose folders** and **Sync now**. It also offers a prompt to copy into a
+  coding agent and links to setup docs. See [Usage Guide](/docs/usage/).
 
 **Bug fixes**
 
+- Claude Cowork's default folders now match the operating system, so Windows
+  no longer lists macOS and Linux folders in `agentsview source list` and
+  Settings.
 - Launcher links that cannot be written wait up to seven days for a running
   writable daemon; setting or clearing the parent cancels the waiting link.
 

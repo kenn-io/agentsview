@@ -35,6 +35,7 @@ beforeEach(() => {
       id: "claude",
       display_name: "Claude Code",
       dirs: ["/sessions/claude"],
+      found_dirs: ["/sessions/claude"],
       scan_dirs: ["/sessions/claude"],
       scan_dirs_state: "default",
       homes: [],
@@ -44,6 +45,7 @@ beforeEach(() => {
       id: "codex",
       display_name: "Codex",
       dirs: ["/sessions/codex"],
+      found_dirs: [],
       scan_dirs: ["/sessions/codex"],
       scan_dirs_state: "default",
       homes: [],
@@ -130,42 +132,69 @@ describe("EmptyArchivePanel", () => {
     }
   });
 
-  const noteCases = [
-    { name: "both enabled", expected: "Claude Code and Codex" },
-    { name: "claude disabled", disabled: ["claude"], expected: "Codex" },
-    { name: "codex disabled", disabled: ["codex"], expected: "Claude Code" },
-    { name: "both disabled", disabled: ["claude", "codex"] },
-    { name: "claude without folders", noClaudeDirs: true, expected: "Codex" },
+  const detectedText = () => document.querySelector(".empty-archive-detected")?.textContent ?? "";
+
+  it("lists enabled agents whose session folders exist", async () => {
+    component = mount(EmptyArchivePanel, { target: document.body });
+    await tick();
+    expect(detectedText()).toContain("Claude Code");
+    expect(detectedText()).toContain("/sessions/claude");
+    expect(detectedText()).not.toContain("Codex");
+    expect(document.body.textContent).not.toContain("No session folders found yet");
+  });
+
+  it("says no folders were found when no enabled agent has one", async () => {
+    settings.disabledAgents = ["claude"];
+    component = mount(EmptyArchivePanel, { target: document.body });
+    await tick();
+    expect(document.querySelector(".empty-archive-detected")).toBeNull();
+    expect(document.body.textContent).toContain("No session folders found yet");
+  });
+
+  const hiddenDetectionCases = [
     { name: "settings loading", loading: true },
     { name: "settings error", error: true },
     { name: "collection unknown", collectionOff: null },
     { name: "collection off", collectionOff: true },
+    { name: "a server that does not report found folders", olderServer: true },
   ];
-  it.each(noteCases)("shows the automatic collection note for $name", async (scenario) => {
-    settings.disabledAgents = scenario.disabled ?? [];
-    if (scenario.noClaudeDirs) settings.sessionProviders[0]!.dirs = [];
+  it.each(hiddenDetectionCases)("hides detection for $name", async (scenario) => {
     if (scenario.loading) settings.loaded = false;
     if (scenario.error) settings.error = "Unavailable";
     if ("collectionOff" in scenario) sync.collectionOff = scenario.collectionOff!;
+    if (scenario.olderServer) {
+      for (const provider of settings.sessionProviders) {
+        delete (provider as Partial<typeof provider>).found_dirs;
+      }
+    }
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
-    const note = document.body.textContent ?? "";
-    if (scenario.expected) {
-      const expected = `Sessions from ${scenario.expected} and most other agents appear here on their own once you use them.`;
-      expect(note).toContain(expected);
-    } else {
-      expect(note).not.toContain("appear here on their own");
-    }
+    expect(document.body.textContent).not.toContain("Detected on");
+    expect(document.body.textContent).not.toContain("No session folders found yet");
+    expect(document.body.textContent).toContain("Import a ChatGPT export");
   });
 
-  it.each(["readOnly", "archiveOnly"] as const)("hides the note in %s mode", async (mode) => {
+  it("opens session provider settings and starts a sync", async () => {
+    const triggerSync = vi.spyOn(sync, "triggerSync").mockImplementation(() => {});
+    const navigate = vi.spyOn(router, "navigate");
+    component = mount(EmptyArchivePanel, { target: document.body });
+    await tick();
+    const button = (label: string) =>
+      [...document.querySelectorAll("button")].find((item) => item.textContent?.trim() === label)!;
+    button("Sync now").click();
+    expect(triggerSync).toHaveBeenCalledTimes(1);
+    button("Choose folders").click();
+    expect(navigate).toHaveBeenCalledWith("settings", { panel: "agent-directories" });
+  });
+
+  it.each(["readOnly", "archiveOnly"] as const)("shows only the title in %s mode", async (mode) => {
     vi.spyOn(sync, mode, "get").mockReturnValue(true);
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
     expect(document.body.textContent).toContain("No sessions yet");
-    expect(document.body.textContent).not.toContain("Bring in your AI conversations");
-    expect(document.body.textContent).not.toContain("appear here on their own");
+    expect(document.body.textContent).not.toContain("Detected on");
     expect(document.body.textContent).not.toContain("Import a ChatGPT export");
+    expect(document.body.textContent).not.toContain("Ask your coding agent");
   });
 
   it("explains browser sync on a remote connection", async () => {

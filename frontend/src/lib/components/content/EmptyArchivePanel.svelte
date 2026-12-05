@@ -1,7 +1,19 @@
+<script lang="ts" module>
+  // Commands and URLs here must exist in the CLI and on agentsview.io.
+  export const AGENT_SETUP_PROMPT =
+    "Help me set up AgentsView on this computer. Read https://agentsview.io/llms.txt. " +
+    "Run `agentsview source list --json` to see which agents AgentsView supports and " +
+    "`agentsview doctor sync` to see which of their session folders exist here. " +
+    "If one of my agents saves sessions in a folder AgentsView does not check, help me add it. " +
+    "Then run `agentsview agent setup` so Claude Code and Codex can search my past sessions, " +
+    "and tell me what is ready.";
+</script>
+
 <script lang="ts">
-  import { Button, EmptyState, overlayScrollbars } from "@kenn-io/kit-ui";
-  import { getLocale, m } from "../../i18n/index.js";
-  import { ArchiveIcon, GlobeIcon, TerminalIcon } from "../../icons.js";
+  import { Button, CopyButton, Disclosure, EmptyState, StatusDot, overlayScrollbars } from "@kenn-io/kit-ui";
+  import { m } from "../../i18n/index.js";
+  import { ArchiveIcon, GlobeIcon } from "../../icons.js";
+  import { router } from "../../stores/router.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { settings } from "../../stores/settings.svelte.js";
   import { isRemoteConnection } from "../../api/runtime.js";
@@ -9,9 +21,15 @@
   import SidebarToggleButton from "../layout/SidebarToggleButton.svelte";
 
   const canImport = $derived(sync.serverVersion !== null && !sync.readOnly && !sync.archiveOnly);
-  const providers = $derived(settings.sessionProviders.filter((provider) => ["claude", "codex"].includes(provider.id) && !settings.disabledAgents.includes(provider.id) && provider.dirs.length > 0));
-  const showAgentNote = $derived(canImport && sync.collectionOff === false && settings.loaded && !settings.error && providers.length > 0);
-  const agentNames = $derived(new Intl.ListFormat(getLocale(), { type: "conjunction" }).format(providers.map((provider) => provider.display_name)));
+  const enabledProviders = $derived(settings.sessionProviders.filter((provider) => !settings.disabledAgents.includes(provider.id)));
+  // Servers older than API version 52 do not report found_dirs, so they
+  // cannot say whether a folder exists.
+  const showDetection = $derived(
+    canImport && sync.collectionOff === false && settings.loaded && !settings.error &&
+      enabledProviders.every((provider) => provider.found_dirs !== undefined),
+  );
+  const detected = $derived(enabledProviders.filter((provider) => provider.found_dirs.length > 0));
+  const checkedFolders = $derived(enabledProviders.filter((provider) => provider.dirs.length > 0));
 </script>
 
 <div class="empty-archive-panel" {@attach overlayScrollbars({ axis: "y" })}>
@@ -23,7 +41,56 @@
   {#if canImport}
     <section class="empty-archive-content" aria-labelledby="empty-archive-title">
       <h2 id="empty-archive-title">{m.empty_archive_title()}</h2>
-      <p class="empty-archive-subtitle">{m.empty_archive_subtitle()}</p>
+      <p class="empty-archive-lead">{m.empty_archive_lead()}</p>
+
+      {#if showDetection}
+        <section class="empty-archive-sheet" aria-labelledby="empty-archive-detected">
+          <div class="empty-archive-sheet-head">
+            <h3 id="empty-archive-detected">
+              {isRemoteConnection() ? m.empty_archive_detected_remote_title() : m.empty_archive_detected_title()}
+            </h3>
+            {#if detected.length === 0}
+              <span class="empty-archive-status"><StatusDot status="stale" label="" />{m.empty_archive_none_found()}</span>
+            {/if}
+          </div>
+          <div class="empty-archive-sheet-body">
+            {#if detected.length > 0}
+              <ul class="empty-archive-detected">
+                {#each detected as provider (provider.id)}
+                  <li>
+                    <StatusDot status="working" label="" />
+                    <span class="empty-archive-agent">{provider.display_name}</span>
+                    <code>{provider.found_dirs.join(", ")}</code>
+                  </li>
+                {/each}
+              </ul>
+            {:else}
+              <p class="empty-archive-muted">{m.empty_archive_none_found_desc()}</p>
+            {/if}
+            <div class="empty-archive-buttons">
+              <Button size="sm" surface="solid" tone="info" onclick={() => router.navigate("settings", { panel: "agent-directories" })}>
+                {m.empty_archive_choose_folders()}
+              </Button>
+              <Button size="sm" busy={sync.syncing} disabled={sync.syncing} onclick={() => sync.triggerSync()}>
+                {m.empty_archive_sync_now()}
+              </Button>
+            </div>
+            {#if checkedFolders.length > 0}
+              <Disclosure variant="plain" title={m.empty_archive_checked_folders()} class="empty-archive-checked">
+                <ul class="empty-archive-folders">
+                  {#each checkedFolders as provider (provider.id)}
+                    {#each provider.dirs as dir (dir)}
+                      <li>{provider.display_name}: <code>{dir}</code></li>
+                    {/each}
+                  {/each}
+                </ul>
+              </Disclosure>
+            {/if}
+          </div>
+        </section>
+      {/if}
+
+      <h3 class="empty-archive-section-title">{m.empty_archive_import_title()}</h3>
       <div class="empty-archive-actions">
         <div class="empty-archive-row">
           <ArchiveIcon size="16" aria-hidden="true" />
@@ -41,15 +108,33 @@
           <Button size="sm" surface="outline" ariaLabel={m.empty_archive_sync_browser()} onclick={() => ui.openImport()}>{m.empty_archive_set_up()}</Button>
         </div>
       </div>
-      {#if showAgentNote}
-        <p class="empty-archive-note"><TerminalIcon size="16" aria-hidden="true" />{m.empty_archive_desc({ agents: agentNames })}</p>
-      {/if}
       {#if isRemoteConnection() && !ui.importOpen}
-        <p class="empty-archive-remote">{m.import_sync_remote_unavailable()}</p>
+        <p class="empty-archive-muted empty-archive-remote">{m.import_sync_remote_unavailable()}</p>
       {/if}
+
+      <section class="empty-archive-sheet empty-archive-prompt" aria-labelledby="empty-archive-prompt-title">
+        <div class="empty-archive-sheet-head">
+          <h3 id="empty-archive-prompt-title">{m.empty_archive_agent_prompt_title()}</h3>
+          <CopyButton
+            text={AGENT_SETUP_PROMPT}
+            ariaLabel={m.empty_archive_copy_prompt()}
+            title={m.empty_archive_copy_prompt()}
+            copiedAriaLabel={m.common_copied()}
+            copiedTitle={m.common_copied()}
+          />
+        </div>
+        <p class="empty-archive-prompt-text">{AGENT_SETUP_PROMPT}</p>
+      </section>
+
+      <p class="empty-archive-docs">
+        <span>{m.empty_archive_docs()}</span>
+        <a href="https://agentsview.io/docs/quickstart/" target="_blank" rel="noreferrer">{m.empty_archive_docs_quickstart()}</a>
+        <a href="https://agentsview.io/docs/configuration/#session-discovery" target="_blank" rel="noreferrer">{m.empty_archive_docs_discovery()}</a>
+        <a href="https://agentsview.io/docs/mcp/#choose-an-installation-route" target="_blank" rel="noreferrer">{m.empty_archive_docs_agent_setup()}</a>
+      </p>
     </section>
   {:else}
-    <EmptyState title={m.empty_archive_read_only_title()} />
+    <EmptyState title={m.empty_archive_title()} />
   {/if}
 </div>
 
@@ -69,24 +154,117 @@
   }
 
   .empty-archive-content {
-    width: min(640px, calc(100% - 48px));
+    width: min(640px, calc(100% - 32px));
     margin: auto;
     padding: var(--space-6) 0;
     color: var(--text-primary);
   }
 
   h2 { margin: 0; font-size: var(--font-size-lg); font-weight: 600; }
-  .empty-archive-subtitle, .empty-archive-note, .empty-archive-remote {
+  h3 { margin: 0; font-size: var(--font-size-sm); font-weight: 600; }
+  .empty-archive-lead, .empty-archive-muted {
     color: var(--text-muted);
     font-size: var(--font-size-sm);
   }
-  .empty-archive-subtitle { margin: var(--space-2) 0 var(--space-4); }
-  .empty-archive-actions { border: 1px solid var(--border-muted); border-radius: 8px; overflow: hidden; background: var(--bg-surface); }
+  .empty-archive-lead { margin: var(--space-2) 0 var(--space-4); }
+  .empty-archive-muted { margin: 0; }
+  .empty-archive-remote { margin-top: var(--space-2); }
+
+  .empty-archive-sheet, .empty-archive-actions {
+    border: 1px solid var(--border-muted);
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--bg-surface);
+  }
+  .empty-archive-sheet-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border-bottom: 1px solid var(--border-muted);
+  }
+  .empty-archive-status {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--text-muted);
+    font-size: var(--font-size-sm);
+  }
+  .empty-archive-sheet-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-3);
+  }
+  .empty-archive-detected {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: var(--font-size-sm);
+  }
+  .empty-archive-detected li {
+    display: grid;
+    grid-template-columns: auto minmax(8rem, max-content) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .empty-archive-agent { font-weight: 600; }
+  .empty-archive-detected code, .empty-archive-folders code {
+    color: var(--text-muted);
+    font-size: var(--font-size-xs);
+    overflow-wrap: anywhere;
+  }
+  .empty-archive-buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .empty-archive-folders {
+    display: grid;
+    gap: var(--space-1);
+    max-height: 240px;
+    overflow-y: auto;
+    margin: var(--space-2) 0 0;
+    padding: 0;
+    list-style: none;
+    color: var(--text-muted);
+    font-size: var(--font-size-sm);
+  }
+  .empty-archive-sheet :global(.empty-archive-checked) { font-size: var(--font-size-sm); }
+
+  .empty-archive-section-title { margin: var(--space-5) 0 var(--space-2); }
   .empty-archive-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3); }
   .empty-archive-row + .empty-archive-row { border-top: 1px solid var(--border-muted); }
   .empty-archive-row > :global(svg) { flex: none; color: var(--text-muted); }
   .empty-archive-copy { flex: 1; min-width: 0; font-size: var(--font-size-sm); font-weight: 600; }
   .empty-archive-copy p { margin: var(--space-1) 0 0; color: var(--text-muted); font-weight: 400; }
-  .empty-archive-note { display: flex; align-items: flex-start; gap: var(--space-3); margin: var(--space-4) 0 0; }
-  .empty-archive-note :global(svg) { flex: none; }
+
+  .empty-archive-sheet + .empty-archive-section-title { margin-top: var(--space-5); }
+  .empty-archive-prompt { margin-top: var(--space-5); }
+  .empty-archive-prompt-text {
+    margin: 0;
+    padding: var(--space-3);
+    font-family: var(--font-mono);
+    font-size: var(--font-size-xs);
+    line-height: 1.5;
+    color: var(--code-text);
+    background: var(--code-bg);
+    overflow-wrap: anywhere;
+  }
+
+  .empty-archive-docs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+    margin: var(--space-3) 0 0;
+    color: var(--text-muted);
+    font-size: var(--font-size-sm);
+  }
+  .empty-archive-docs a { color: var(--accent-blue, var(--text-primary)); }
+
+  @media (max-width: 640px) {
+    .empty-archive-detected li { grid-template-columns: auto minmax(0, 1fr); }
+    .empty-archive-detected code { grid-column: 2; }
+    .empty-archive-row { flex-wrap: wrap; }
+  }
 </style>

@@ -120,6 +120,7 @@ func (s *Server) humaGetSettings(
 			ID:                 def.Type,
 			DisplayName:        def.DisplayName,
 			Dirs:               d,
+			FoundDirs:          existingDirs(d),
 			PostAnswerToolWork: def.PostAnswerToolWork,
 			HomesSupported:     def.HomesSupported,
 			Homes:              homes,
@@ -354,6 +355,25 @@ func checkScanFolder(ctx context.Context, root string) error {
 		return nil
 	}
 	return err
+}
+
+// existingDirs returns the local roots in dirs that exist. S3 roots and
+// roots that cannot be read are left out.
+func existingDirs(dirs []string) []string {
+	found := []string{}
+	for _, dir := range dirs {
+		if strings.HasPrefix(strings.ToLower(dir), "s3://") {
+			continue
+		}
+		path, err := pathutil.ExpandHome(dir)
+		if err != nil {
+			continue
+		}
+		if _, err := os.Stat(path); err == nil {
+			found = append(found, dir)
+		}
+	}
+	return found
 }
 
 // applyIngestionSettings loads saved settings and asks the daemon to apply
