@@ -25,6 +25,8 @@ afterEach(() => {
   settings.disabledAgents = [];
   ui.sidebarOpen = true;
   ui.isMobileViewport = false;
+  ui.importOpen = false;
+  ui.importProvider = null;
   router.route = "sessions";
   router.params = {};
   window.history.replaceState(null, "", "/");
@@ -59,40 +61,23 @@ describe("EmptyArchivePanel", () => {
     }
   });
 
-  it("shows enabled provider folders and opens Session Providers", async () => {
-    settings.sessionProviders = [
-      {
-        id: "claude",
-        display_name: "Claude Code",
-        dirs: ["/tmp/example/.claude/projects"],
-        scan_dirs: ["/tmp/example/.claude/projects"],
-        scan_dirs_state: "default",
-        homes: [],
-        homes_supported: false,
-      },
-      {
-        id: "gemini",
-        display_name: "Gemini CLI",
-        dirs: ["/tmp/example/.gemini/tmp"],
-        scan_dirs: ["/tmp/example/.gemini/tmp"],
-        scan_dirs_state: "default",
-        homes: [],
-        homes_supported: false,
-      },
-    ] as typeof settings.sessionProviders;
-    settings.disabledAgents = ["gemini"];
+  it("opens the shared import dialog for each choice", async () => {
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
-
-    const rows = [...document.querySelectorAll("li")].map((row) =>
-      row.textContent?.replace(/\s+/g, " ").trim(),
-    );
-    expect(rows).toEqual(["Claude Code: /tmp/example/.claude/projects"]);
-    const button = document.querySelector<HTMLButtonElement>(".empty-archive-choose")!;
-    expect(button.textContent?.trim()).toBe("Choose folders");
-    button.click();
-    await tick();
-    expect(router.route).toBe("settings");
-    expect(router.params.panel).toBe("agent-directories");
+    expect(document.body.textContent).toContain("Bring in your AI conversations");
+    expect(document.body.textContent).toContain("Claude Code and Codex sessions appear automatically");
+    for (const [label, provider] of [
+      ["Import ChatGPT export", "chatgpt"],
+      ["Import Claude.ai export", "claude-ai"],
+      ["Sync from browser", null],
+    ] as const) {
+      ui.importOpen = false;
+      const button = [...document.querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
+      expect(button).toBeDefined();
+      button!.click();
+      await tick();
+      expect(ui.importOpen).toBe(true);
+      expect(ui.importProvider).toBe(provider);
+    }
   });
 });

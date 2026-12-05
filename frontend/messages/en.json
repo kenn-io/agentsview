@@ -3330,9 +3330,11 @@
       "match": { "countPlural=one": "text section", "countPlural=other": "text sections" }
     }
   ],
-  "empty_archive_title": "No sessions yet",
-  "empty_archive_desc": "AgentsView reads sessions from these folders. They appear here once an agent writes to one of them.",
-  "empty_archive_choose_folders": "Choose folders",
+  "empty_archive_title": "Bring in your AI conversations",
+  "empty_archive_desc": "Claude Code and Codex sessions appear automatically once you use them.",
+  "empty_archive_import_chatgpt": "Import ChatGPT export",
+  "empty_archive_import_claude": "Import Claude.ai export",
+  "empty_archive_sync_browser": "Sync from browser",
   "usage_tooltip_no_usage": "No usage",
   "usage_tooltip_total": "Total",
   "session_toc_toggle": "Jump to prompt",

@@ -3279,9 +3279,11 @@
       "match": { "countPlural=one": "テキスト区間", "countPlural=other": "テキスト区間" }
     }
   ],
-  "empty_archive_title": "まだセッションがありません",
-  "empty_archive_desc": "AgentsView はこれらのフォルダーからセッションを読み取ります。エージェントがいずれかに書き込むと、ここに表示されます。",
-  "empty_archive_choose_folders": "フォルダーを選択",
+  "empty_archive_title": "AI の会話を取り込む",
+  "empty_archive_desc": "Claude Code と Codex のセッションは、使用後に自動的に表示されます。",
+  "empty_archive_import_chatgpt": "ChatGPT のエクスポートを取り込む",
+  "empty_archive_import_claude": "Claude.ai のエクスポートを取り込む",
+  "empty_archive_sync_browser": "ブラウザーから同期",
   "usage_tooltip_no_usage": "使用なし",
   "usage_tooltip_total": "合計",
   "session_toc_toggle": "プロンプトへ移動",

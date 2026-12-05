@@ -2,18 +2,14 @@
   import { Button, EmptyState, overlayScrollbars } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { FolderIcon } from "../../icons.js";
-  import { router } from "../../stores/router.svelte.js";
-  import { settings } from "../../stores/settings.svelte.js";
+  import { sync } from "../../stores/sync.svelte.js";
   import { ui } from "../../stores/ui.svelte.js";
   import SidebarToggleButton from "../layout/SidebarToggleButton.svelte";
 
-  const folders = $derived(
-    settings.sessionProviders
-      .filter((provider) => !settings.disabledAgents.includes(provider.id))
-      .flatMap((provider) =>
-        provider.dirs.map((dir) => ({ name: provider.display_name, dir })),
-      ),
-  );
+  function openImport(provider: "chatgpt" | "claude-ai" | null) {
+    ui.importProvider = provider;
+    ui.importOpen = true;
+  }
 </script>
 
 <div class="empty-archive-panel" {@attach overlayScrollbars({ axis: "y" })}>
@@ -26,25 +22,13 @@
     {#snippet icon()}
       <FolderIcon size="40" strokeWidth="1.6" aria-hidden="true" />
     {/snippet}
-    {#if settings.loaded && !settings.error}
-      {#if folders.length === 0}
-        <p class="empty-archive-folders empty-archive-none">
-          {m.settings_session_providers_not_configured()}
-        </p>
-      {:else}
-        <ul class="empty-archive-folders" {@attach overlayScrollbars({ axis: "y" })}>
-          {#each folders as folder}
-            <li>{folder.name}: <code>{folder.dir}</code></li>
-          {/each}
-        </ul>
-      {/if}
+    {#if !sync.readOnly && !sync.archiveOnly}
+      <div class="empty-archive-actions">
+        <Button onclick={() => openImport("chatgpt")}>{m.empty_archive_import_chatgpt()}</Button>
+        <Button onclick={() => openImport("claude-ai")}>{m.empty_archive_import_claude()}</Button>
+        <Button onclick={() => openImport(null)}>{m.empty_archive_sync_browser()}</Button>
+      </div>
     {/if}
-    <Button
-      class="empty-archive-choose"
-      onclick={() => router.navigate("settings", { panel: "agent-directories" })}
-    >
-      {m.empty_archive_choose_folders()}
-    </Button>
   </EmptyState>
 </div>
 
@@ -63,31 +47,11 @@
     flex-shrink: 0;
   }
 
-  .empty-archive-folders {
-    flex-basis: 100%;
-    margin: 0;
-    padding: 0;
-    color: var(--text-muted);
-  }
-
-  /* Content-sized column, centred, so rows share a left edge on the panel axis. */
-  ul.empty-archive-folders {
-    display: grid;
+  .empty-archive-actions {
+    display: flex;
+    flex-wrap: wrap;
     justify-content: center;
-    gap: var(--space-1);
-    max-height: 240px;
-    overflow-y: auto;
-    list-style: none;
-    text-align: left;
-  }
-
-  .empty-archive-none,
-  .empty-archive-folders code {
-    font-size: var(--font-size-sm);
-    overflow-wrap: anywhere;
-  }
-
-  .empty-archive-panel :global(.empty-archive-choose) {
+    gap: var(--space-2);
     margin-top: var(--space-3);
   }
 </style>

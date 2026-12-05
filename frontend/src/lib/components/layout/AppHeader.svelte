@@ -49,7 +49,6 @@
   const isMac = navigator.platform.toUpperCase().includes("MAC");
   const modKey = isMac ? "⌘" : "Ctrl";
 
-  let showImportModal = $state(false);
   const syncingLabel = $derived(
     m.header_actions_import_syncing({ service: browserSyncPlatforms[browserSync.provider].service }),
   );
@@ -282,7 +281,7 @@
           <MenuSeparator />
         {/if}
         <MenuItem
-          onselect={() => { showImportModal = true; }}
+          onselect={() => { ui.importProvider = null; ui.importOpen = true; }}
           disabled={sync.readOnly || sync.archiveOnly}
         >
           {#snippet icon()}<DownloadIcon size="14" />{/snippet}
@@ -301,7 +300,7 @@
     <button
         class="import-btn"
         onclick={() => {
-          if (!sync.readOnly && !sync.archiveOnly) showImportModal = true;
+          if (!sync.readOnly && !sync.archiveOnly) { ui.importProvider = null; ui.importOpen = true; }
         }}
         disabled={sync.readOnly || sync.archiveOnly}
         title={sync.archiveOnly
@@ -359,8 +358,9 @@
 </TopBar>
 
 <ImportModal
-  bind:open={showImportModal}
-  onclose={() => showImportModal = false}
+  bind:open={ui.importOpen}
+  initialProvider={ui.importProvider}
+  onclose={() => ui.importOpen = false}
   onimported={() => {
     sessions.invalidateFilterCaches();
     sessions.load();

@@ -3208,9 +3208,11 @@
       "match": { "countPlural=one": "文字片段", "countPlural=other": "文字片段" }
     }
   ],
-  "empty_archive_title": "尚無對話",
-  "empty_archive_desc": "AgentsView 會從這些資料夾讀取對話。代理寫入其中任一資料夾後，對話就會顯示在這裡。",
-  "empty_archive_choose_folders": "選擇資料夾",
+  "empty_archive_title": "匯入 AI 對話",
+  "empty_archive_desc": "使用 Claude Code 和 Codex 後，工作階段會自動顯示。",
+  "empty_archive_import_chatgpt": "匯入 ChatGPT 匯出檔案",
+  "empty_archive_import_claude": "匯入 Claude.ai 匯出檔案",
+  "empty_archive_sync_browser": "從瀏覽器同步",
   "usage_tooltip_no_usage": "無使用",
   "usage_tooltip_total": "合計",
   "session_toc_toggle": "跳至提示",

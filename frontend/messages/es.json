@@ -3356,9 +3356,11 @@
       "match": { "countPlural=one": "sección de texto", "countPlural=other": "secciones de texto" }
     }
   ],
-  "empty_archive_title": "Aún no hay sesiones",
-  "empty_archive_desc": "AgentsView lee las sesiones de estas carpetas. Aparecerán aquí cuando un agente escriba en alguna de ellas.",
-  "empty_archive_choose_folders": "Elegir carpetas",
+  "empty_archive_title": "Importa tus conversaciones de IA",
+  "empty_archive_desc": "Las sesiones de Claude Code y Codex aparecen automáticamente después de usarlos.",
+  "empty_archive_import_chatgpt": "Importar exportación de ChatGPT",
+  "empty_archive_import_claude": "Importar exportación de Claude.ai",
+  "empty_archive_sync_browser": "Sincronizar desde el navegador",
   "usage_tooltip_no_usage": "Sin uso",
   "usage_tooltip_total": "Total",
   "session_toc_toggle": "Ir a un prompt",

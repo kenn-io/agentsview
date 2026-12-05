@@ -30,12 +30,14 @@
     open: boolean;
     onclose: () => void;
     onimported: () => void;
+    initialProvider?: BrowserSyncPlatform | null;
   }
 
   let {
     open = $bindable(),
     onclose,
     onimported,
+    initialProvider = null,
   }: Props = $props();
 
   let fileInput: HTMLInputElement | undefined = $state();
@@ -71,6 +73,10 @@
     browserSync.flag === "browser_sync_auth_required" ? "signed-out" : "connected",
   );
   const syncDisabled = $derived(busy || ["checking", "disconnected"].includes(chromeState));
+
+  $effect(() => {
+    if (open && initialProvider && !untrack(() => browserSync.running)) provider = initialProvider;
+  });
 
   async function refreshChrome() {
     if (!canSync || activeHost || browserSync.running || document.hidden) return;

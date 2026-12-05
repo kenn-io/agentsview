@@ -3319,9 +3319,11 @@
       "match": { "countPlural=one": "mətn hissəsi", "countPlural=other": "mətn hissəsi" }
     }
   ],
-  "empty_archive_title": "Hələ sessiya yoxdur",
-  "empty_archive_desc": "AgentsView sessiyaları bu qovluqlardan oxuyur. Agent onlardan birinə yazan kimi sessiyalar burada görünəcək.",
-  "empty_archive_choose_folders": "Qovluqları seçin",
+  "empty_archive_title": "AI söhbətlərinizi əlavə edin",
+  "empty_archive_desc": "Claude Code və Codex sessiyaları istifadə edildikdən sonra avtomatik görünür.",
+  "empty_archive_import_chatgpt": "ChatGPT ixracını əlavə et",
+  "empty_archive_import_claude": "Claude.ai ixracını əlavə et",
+  "empty_archive_sync_browser": "Brauzerdən sinxronlaşdır",
   "usage_tooltip_no_usage": "İstifadə yoxdur",
   "usage_tooltip_total": "Cəmi",
   "session_toc_toggle": "Sorğuya keç",

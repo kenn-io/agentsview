@@ -635,3 +635,10 @@ it("cancels stale reads and clears auth on close and reopen", async () => {
   await waitFor(() => expect(screen.getByText("Connected")).toBeTruthy());
   expect(screen.queryByText("Signed out")).toBeNull();
 });
+
+it("opens on the requested export provider", async () => {
+  render(ImportModal, { ...props(), initialProvider: "chatgpt" });
+  await waitFor(() => expect(screen.getByText(m.import_hint_chatgpt({ zip: ".zip" }))).toBeTruthy());
+  await fireEvent.click(screen.getByRole("button", { name: "Claude.ai" }));
+  expect(screen.getByText(m.import_hint_claude({ json: "conversations.json", zip: ".zip" }))).toBeTruthy();
+});

@@ -3205,9 +3205,11 @@
       "match": { "countPlural=one": "文本片段", "countPlural=other": "文本片段" }
     }
   ],
-  "empty_archive_title": "暂无会话",
-  "empty_archive_desc": "AgentsView 从这些文件夹读取会话。代理写入其中任一文件夹后，会话就会显示在这里。",
-  "empty_archive_choose_folders": "选择文件夹",
+  "empty_archive_title": "导入 AI 对话",
+  "empty_archive_desc": "使用 Claude Code 和 Codex 后，会话会自动显示。",
+  "empty_archive_import_chatgpt": "导入 ChatGPT 导出文件",
+  "empty_archive_import_claude": "导入 Claude.ai 导出文件",
+  "empty_archive_sync_browser": "从浏览器同步",
   "usage_tooltip_no_usage": "无使用",
   "usage_tooltip_total": "合计",
   "session_toc_toggle": "跳转到提示",

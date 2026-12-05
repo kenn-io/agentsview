@@ -331,6 +331,8 @@ class UIStore {
   sidebarWidth: number = $state(readStoredSidebarWidth());
   vitalsWidth: number = $state(readStoredVitalsWidth());
   activeModal: ModalType = $state(null);
+  importOpen = $state(false);
+  importProvider: "chatgpt" | "claude-ai" | null = $state(null);
   /** Whether the next gist publish should be secret instead of public. */
   publishSecret: boolean = $state(false);
   publishTarget: PublishTarget = $state(null);
