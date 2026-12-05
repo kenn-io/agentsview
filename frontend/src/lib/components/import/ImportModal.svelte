@@ -43,7 +43,6 @@
   let fileInput: HTMLInputElement | undefined = $state();
   let selectedFile = $state<File | null>(null);
   let provider = $state<BrowserSyncPlatform>("claude-ai");
-  let pendingProvider = $state<BrowserSyncPlatform | null>(null);
   let importing = $state(false);
   let dragOver = $state(false);
   let dragCount = $state(0);
@@ -76,14 +75,9 @@
   const syncDisabled = $derived(busy || ["checking", "disconnected"].includes(chromeState));
 
   $effect(() => {
-    pendingProvider = open ? initialProvider : null;
-  });
-
-  $effect(() => {
-    if (!open || !pendingProvider || browserSync.running || browserSync.result || browserSync.error || browserSync.flag) return;
-    provider = pendingProvider;
-    browserSync.dismiss();
-    pendingProvider = null;
+    if (!open || !initialProvider) return;
+    const busy = untrack(() => browserSync.running || browserSync.result || browserSync.error || browserSync.flag);
+    if (!busy) provider = initialProvider;
   });
 
   async function refreshChrome() {
@@ -322,9 +316,6 @@
       onclick={handleClose}
     />
   {:else}
-    {#if pendingProvider && !browserSync.running && (browserSync.error || browserSync.flag)}
-      <Button label={m.import_import_more()} tone="neutral" surface="outline" onclick={handleReset} />
-    {/if}
     <Button
       label={browserSync.running ? m.import_close_aria() : m.import_cancel()}
       tone="neutral"

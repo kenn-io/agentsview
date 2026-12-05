@@ -647,28 +647,30 @@ it("opens on the requested export provider", async () => {
   expect(screen.getByText(claudeHint)).toBeTruthy();
 });
 
-it("opens the requested export after a background sync finishes", async () => {
+it("keeps the running sync provider when opened with another export choice", async () => {
   const pending = Promise.withResolvers<typeof stats>();
   syncBrowser.mockReturnValueOnce(pending.promise);
   void browserSync.start("claude-ai", undefined, vi.fn());
   render(ImportModal, { ...props(), initialProvider: "chatgpt" });
   expect(screen.getByText(m.import_sync_syncing())).toBeTruthy();
+  const claude = screen.getByRole("button", { name: "Claude.ai" });
+  expect(claude.classList.contains("selected")).toBe(true);
   pending.resolve(stats);
-  const moreButton = () => screen.getByRole("button", { name: m.import_import_more() });
-  await waitFor(() => expect(moreButton()).toBeTruthy());
-  await fireEvent.click(screen.getByRole("button", { name: m.import_import_more() }));
-  const hint = m.import_hint_chatgpt({ zip: ".zip" });
-  await waitFor(() => expect(screen.getByText(hint)).toBeTruthy());
+  await waitFor(() => expect(browserSync.result).toEqual(stats));
 });
 
-it("keeps a failed sync visible before opening the requested export", async () => {
-  const pending = Promise.withResolvers<typeof stats>();
-  syncBrowser.mockReturnValueOnce(pending.promise);
-  void browserSync.start("claude-ai", undefined, vi.fn());
-  render(ImportModal, { ...props(), initialProvider: "chatgpt" });
-  pending.reject(new Error("Connection interrupted"));
-  await waitFor(() => expect(screen.getByText("Connection interrupted")).toBeTruthy());
-  await fireEvent.click(screen.getByRole("button", { name: m.import_import_more() }));
-  const hint = m.import_hint_chatgpt({ zip: ".zip" });
-  await waitFor(() => expect(screen.getByText(hint)).toBeTruthy());
-});
+async function preservesSyncOutcome(outcome: "result" | "error" | "flag") {
+  const p = props();
+  const { rerender } = render(ImportModal, { ...p, open: false });
+  if (outcome === "result") browserSync.result = stats;
+  if (outcome === "error") browserSync.error = "Connection interrupted";
+  if (outcome === "flag") browserSync.flag = "browser_sync_auth_required";
+  await rerender({ ...p, open: true, initialProvider: "chatgpt" });
+  expect(browserSync[outcome]).toBeTruthy();
+  if (outcome !== "result") {
+    const claude = screen.getByRole("button", { name: "Claude.ai" });
+    expect(claude.classList.contains("selected")).toBe(true);
+  }
+}
+
+it.each(["result", "error", "flag"] as const)("preserves sync %s", preservesSyncOutcome);

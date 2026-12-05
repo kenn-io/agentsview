@@ -9,6 +9,7 @@ import { settings } from "../../stores/settings.svelte.js";
 import { ui } from "../../stores/ui.svelte.js";
 import { sync } from "../../stores/sync.svelte.js";
 import * as runtime from "../../api/runtime.js";
+import { SyncService } from "../../api/generated/index.js";
 
 let component: ReturnType<typeof mount>;
 
@@ -16,6 +17,11 @@ beforeEach(() => {
   localStorage.clear();
   initI18n();
   settings.loaded = true;
+  sync.collectionOff = false;
+  settings.sessionProviders = [
+    { id: "claude", display_name: "Claude Code", dirs: ["/sessions/claude"] },
+    { id: "codex", display_name: "Codex", dirs: ["/sessions/codex"] },
+  ] as typeof settings.sessionProviders;
 });
 
 afterEach(() => {
@@ -30,6 +36,7 @@ afterEach(() => {
   ui.importOpen = false;
   ui.importProvider = null;
   sync.serverVersion = null;
+  sync.collectionOff = null;
   vi.restoreAllMocks();
   router.route = "sessions";
   router.params = {};
@@ -105,6 +112,50 @@ describe("EmptyArchivePanel", () => {
     expect(document.body.textContent).not.toContain("sessions in watched folders");
   });
 
+  it.each(["loading", "error", "unknown"])("hides the note while %s", async (state) => {
+    if (state === "loading") settings.loaded = false;
+    if (state === "error") settings.error = "Unavailable";
+    if (state === "unknown") sync.collectionOff = null;
+    component = mount(EmptyArchivePanel, { target: document.body });
+    await tick();
+    expect(document.body.textContent).not.toContain("sessions in watched folders");
+  });
+
+  it("only promises automatic collection for providers with a watched folder", async () => {
+    settings.sessionProviders[0]!.dirs = [];
+    component = mount(EmptyArchivePanel, { target: document.body });
+    await tick();
+    expect(document.body.textContent).toContain("Codex sessions in watched folders");
+    expect(document.body.textContent).not.toContain("Claude Code and Codex sessions");
+  });
+
+  it("does not promise automatic collection when the server reports collection off", async () => {
+    const statusRead = vi.spyOn(SyncService, "getApiV1SyncStatus");
+    const stats = { synced: 0, skipped: 0, failed: 0, total_sessions: 0 };
+    const status = {
+      collection_off: true,
+      archive_stale: false,
+      last_sync: "",
+      remote_hosts: [],
+      startup_pending: false,
+      stats,
+      sync_pending: false,
+      upgrade_pending: false,
+      writes_paused: false,
+    };
+    statusRead.mockResolvedValue(status);
+    vi.spyOn(sync, "loadVersion").mockResolvedValue();
+    await sync.loadStatus();
+    component = mount(EmptyArchivePanel, { target: document.body });
+    await tick();
+    expect(document.body.textContent).not.toContain("sessions in watched folders");
+    expect(document.body.textContent).toContain("Import ChatGPT export");
+    statusRead.mockResolvedValue({ ...status, collection_off: false });
+    await sync.loadStatus();
+    await tick();
+    expect(document.body.textContent).toContain("sessions in watched folders");
+  });
+
   it.each(["readOnly", "archiveOnly"] as const)("hides the note in %s mode", async (mode) => {
     vi.spyOn(sync, mode, "get").mockReturnValue(true);
     component = mount(EmptyArchivePanel, { target: document.body });
@@ -112,6 +163,7 @@ describe("EmptyArchivePanel", () => {
     expect(document.body.textContent).toContain("No sessions yet");
     expect(document.body.textContent).not.toContain("Bring in your AI conversations");
     expect(document.body.textContent).not.toContain("sessions in watched folders");
+    expect(document.body.textContent).not.toContain("Import ChatGPT export");
   });
 
   it("explains browser sync on a remote connection", async () => {

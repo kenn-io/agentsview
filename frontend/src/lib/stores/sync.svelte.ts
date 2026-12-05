@@ -54,6 +54,7 @@ export function commitsDisagree(a: string | undefined, b: string | undefined): b
 type SyncRead = "status" | "stats" | "version";
 
 class SyncStore {
+  collectionOff: boolean | null = $state(null);
   archiveStale: boolean = $state(false);
   syncPending: boolean = $state(false);
   upgradePending: boolean = $state(false);
@@ -203,6 +204,7 @@ class SyncStore {
       this.lastSync = newLastSync;
       this.remoteHosts = status.remote_hosts ?? [];
       this.lastSyncStats = status.stats ?? null;
+      this.collectionOff = status.collection_off ?? null;
       this.archiveStale = status.archive_stale === true;
       this.syncPending = status.sync_pending === true;
       this.upgradePending = status.upgrade_pending === true;

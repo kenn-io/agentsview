@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Button, EmptyState, overlayScrollbars } from "@kenn-io/kit-ui";
-  import { m } from "../../i18n/index.js";
+  import { getLocale, m } from "../../i18n/index.js";
   import { FolderIcon } from "../../icons.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { settings } from "../../stores/settings.svelte.js";
@@ -9,10 +9,9 @@
   import SidebarToggleButton from "../layout/SidebarToggleButton.svelte";
 
   const canImport = $derived(!sync.readOnly && !sync.archiveOnly);
-  const claudeEnabled = $derived(!settings.disabledAgents.includes("claude"));
-  const codexEnabled = $derived(!settings.disabledAgents.includes("codex"));
-  const showAgentNote = $derived(canImport && settings.loaded && !settings.error && (claudeEnabled || codexEnabled));
-  const agentNote = $derived(claudeEnabled && codexEnabled ? m.empty_archive_desc() : m.empty_archive_single_desc({ agent: claudeEnabled ? "Claude Code" : "Codex" }));
+  const providers = $derived(settings.sessionProviders.filter((provider) => ["claude", "codex"].includes(provider.id) && !settings.disabledAgents.includes(provider.id) && provider.dirs.length > 0));
+  const showAgentNote = $derived(canImport && sync.collectionOff === false && settings.loaded && !settings.error && providers.length > 0);
+  const agentNames = $derived(new Intl.ListFormat(getLocale(), { type: "conjunction" }).format(providers.map((provider) => provider.display_name)));
 </script>
 
 <div class="empty-archive-panel" {@attach overlayScrollbars({ axis: "y" })}>
@@ -21,7 +20,7 @@
       <SidebarToggleButton placement="content" />
     </div>
   {/if}
-  <EmptyState title={canImport ? m.empty_archive_title() : m.empty_archive_read_only_title()} description={showAgentNote ? agentNote : undefined}>
+  <EmptyState title={canImport ? m.empty_archive_title() : m.empty_archive_read_only_title()} description={showAgentNote ? m.empty_archive_desc({ agents: agentNames }) : undefined}>
     {#snippet icon()}
       <FolderIcon size="40" strokeWidth="1.6" aria-hidden="true" />
     {/snippet}
