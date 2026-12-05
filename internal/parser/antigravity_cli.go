@@ -727,11 +727,20 @@ func normalizedAntigravityPrompt(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
+// antigravityCLINoToolCallNudge is the user step agy's headless runner injects
+// when the model answers without calling a tool. It is stored like a typed
+// prompt (step_type 14), but no person wrote it.
+const antigravityCLINoToolCallNudge = "You did not call any tools. You should continue calling tools until you've completed your task. If you have completed your task call the finish tool."
+
 func normalizeAntigravityCLIUserMessage(msg *ParsedMessage, history map[string]struct{}) {
 	if msg.Role != RoleUser || msg.IsSystem {
 		return
 	}
 	if _, authored := history[strings.TrimSpace(msg.Content)]; authored {
+		return
+	}
+	if normalizedAntigravityPrompt(msg.Content) == antigravityCLINoToolCallNudge {
+		msg.IsSystem = true
 		return
 	}
 	extracted := extractAntigravityCLIUserRequest(msg.Content)
