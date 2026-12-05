@@ -37,7 +37,7 @@
     open = $bindable(),
     onclose,
     onimported,
-    initialProvider = null,
+    initialProvider = $bindable(null),
   }: Props = $props();
 
   let fileInput: HTMLInputElement | undefined = $state();
@@ -76,8 +76,10 @@
 
   $effect(() => {
     if (!open || !initialProvider) return;
-    const busy = untrack(() => browserSync.running || browserSync.result || browserSync.error || browserSync.flag);
-    if (!busy) provider = initialProvider;
+    if (browserSync.running) return;
+    browserSync.dismiss();
+    provider = initialProvider;
+    initialProvider = null;
   });
 
   async function refreshChrome() {

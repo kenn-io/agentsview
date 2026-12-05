@@ -359,7 +359,7 @@
 
 <ImportModal
   bind:open={ui.importOpen}
-  initialProvider={ui.importProvider}
+  bind:initialProvider={ui.importProvider}
   onclose={() => ui.importOpen = false}
   onimported={() => {
     sessions.invalidateFilterCaches();

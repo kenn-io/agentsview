@@ -182,6 +182,16 @@ describe("AppHeader export actions", () => {
     },
   );
 
+  it("consumes the requested export provider after opening import", async () => {
+    component = mount(AppHeader, { target: document.body });
+    ui.openImport("chatgpt");
+    await tick();
+    expect(ui.importProvider).toBeNull();
+    const buttons = [...document.querySelectorAll("button")];
+    const chatgpt = buttons.find((button) => button.textContent?.trim() === "ChatGPT");
+    expect(chatgpt?.classList.contains("selected")).toBe(true);
+  });
+
   it.each([
     ["claude-ai", "Claude.ai"],
     ["chatgpt", "ChatGPT"],

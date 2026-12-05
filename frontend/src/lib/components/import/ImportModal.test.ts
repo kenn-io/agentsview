@@ -647,6 +647,13 @@ it("opens on the requested export provider", async () => {
   expect(screen.getByText(claudeHint)).toBeTruthy();
 });
 
+it("keeps the result of a sync started after an export choice", async () => {
+  render(ImportModal, { ...props(), initialProvider: "chatgpt" });
+  await clickSync();
+  await waitFor(() => expect(browserSync.result).toEqual(stats));
+  expect(screen.getByRole("button", { name: m.import_import_more() })).toBeTruthy();
+});
+
 it("keeps the running sync provider when opened with another export choice", async () => {
   const pending = Promise.withResolvers<typeof stats>();
   syncBrowser.mockReturnValueOnce(pending.promise);
@@ -656,21 +663,21 @@ it("keeps the running sync provider when opened with another export choice", asy
   const claude = screen.getByRole("button", { name: "Claude.ai" });
   expect(claude.classList.contains("selected")).toBe(true);
   pending.resolve(stats);
-  await waitFor(() => expect(browserSync.result).toEqual(stats));
+  const hint = m.import_hint_chatgpt({ zip: ".zip" });
+  await waitFor(() => expect(screen.getByText(hint)).toBeTruthy());
+  expect(browserSync.result).toBeNull();
 });
 
-async function preservesSyncOutcome(outcome: "result" | "error" | "flag") {
+async function choosesExportAfterSync(outcome: "result" | "error" | "flag") {
   const p = props();
   const { rerender } = render(ImportModal, { ...p, open: false });
   if (outcome === "result") browserSync.result = stats;
   if (outcome === "error") browserSync.error = "Connection interrupted";
   if (outcome === "flag") browserSync.flag = "browser_sync_auth_required";
   await rerender({ ...p, open: true, initialProvider: "chatgpt" });
-  expect(browserSync[outcome]).toBeTruthy();
-  if (outcome !== "result") {
-    const claude = screen.getByRole("button", { name: "Claude.ai" });
-    expect(claude.classList.contains("selected")).toBe(true);
-  }
+  const hint = m.import_hint_chatgpt({ zip: ".zip" });
+  await waitFor(() => expect(screen.getByText(hint)).toBeTruthy());
+  expect(browserSync[outcome]).toBeNull();
 }
 
-it.each(["result", "error", "flag"] as const)("preserves sync %s", preservesSyncOutcome);
+it.each(["result", "error", "flag"] as const)("opens export after sync %s", choosesExportAfterSync);

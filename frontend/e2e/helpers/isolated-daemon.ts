@@ -45,6 +45,7 @@ export async function withIsolatedDaemon(page: Page, run: (base: string) => Prom
         env: {
           PATH: process.env.PATH,
           HOME: dir,
+          USERPROFILE: dir,
           XDG_CONFIG_HOME: path.join(dir, "config"),
           XDG_CACHE_HOME: path.join(dir, "cache"),
           XDG_STATE_HOME: path.join(dir, "state"),
