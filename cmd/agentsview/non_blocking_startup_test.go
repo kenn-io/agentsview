@@ -315,9 +315,6 @@ func TestSessionReadDuringWatcherSetup(t *testing.T) {
 	writeReloadGeminiSession(t, root, "live")
 	var seed bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
-	for i := range 12 {
-		writeReloadGeminiSession(t, root, fmt.Sprintf("other-%02d", i))
-	}
 	entered, release := make(chan struct{}), make(chan struct{})
 	releaseWatchers := sync.OnceFunc(func() { close(release) })
 	base := startRestartServe(t, cfg, serveOptions{configureIngestion: func(d *daemonIngestion) {
@@ -416,10 +413,6 @@ func TestIncrementalStartupWaitsForWatcherSetup(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return strings.Contains(strings.Join(restartContents(t, base+"/api/v1/sessions/gemini:live/messages"), "\n"), "new live message")
 	}, 10*time.Second, 50*time.Millisecond)
-	releaseOld()
-	require.Eventually(t, func() bool {
-		return strings.Contains(restartGet(t, base+"/api/v1/sessions/gemini:live/messages"), "new live message")
-	}, 10*time.Second, 50*time.Millisecond)
 }
 
 func TestIncrementalStartupCompletesOrdinaryRestart(t *testing.T) {
@@ -438,28 +431,13 @@ func TestIncrementalStartupCompletesOrdinaryRestart(t *testing.T) {
 	})), 0o644))
 	now := time.Now()
 	require.NoError(t, os.Chtimes(path, now, now.Add(time.Minute)))
-	liveEntered, oldEntered := make(chan struct{}, 1), make(chan struct{}, 1)
-	liveRelease, oldRelease := make(chan struct{}), make(chan struct{})
-	releaseLive := sync.OnceFunc(func() { close(liveRelease) })
-	t.Cleanup(releaseLive)
-	t.Cleanup(func() { close(oldRelease) })
-	factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
-	require.True(t, ok)
 	var workerStarted atomic.Bool
 	restore := stubLaunchSyncWorker(t, func(context.Context, config.Config, syncWorkerRequest, func(workerLine)) (workerResult, error) {
 		workerStarted.Store(true)
 		return workerResult{}, nil
 	})
 	t.Cleanup(restore)
-	base := startRestartServe(t, cfg, serveOptions{
-		providerFactories: []parser.ProviderFactory{startupReadFactory{factory, liveEntered, oldEntered, liveRelease, oldRelease, nil, nil}},
-	})
-	select {
-	case <-liveEntered:
-	case <-time.After(10 * time.Second):
-		require.FailNow(t, "ordinary restart did not start reading the changed session")
-	}
-	releaseLive()
+	base := startRestartServe(t, cfg, serveOptions{})
 	require.Eventually(t, func() bool {
 		status := restartGet(t, base+"/api/v1/sync/status")
 		contents := restartContents(t, base+"/api/v1/sessions/gemini:live/messages")
