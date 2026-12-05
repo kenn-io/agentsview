@@ -28,6 +28,9 @@ The latest release is
 
 **New features**
 
+- Resume a Claude or Pi session in a local checkout by installing its original
+  files from configured sources with `agentsview session materialize`.
+
 - CodeBuddy CLI and CodeBuddy IDE 5.x conversations now sync alongside 4.x
   history under the existing `codebuddy` agent, including nested subagents,
   persisted tool outputs, token usage, and optional `codebuddy.db` titles and
