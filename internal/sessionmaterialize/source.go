@@ -158,7 +158,7 @@ func rootMachine(cfg config.Config, root string) string {
 	if machine := cfg.SourceMachines[parser.AgentClaude][root]; machine != "" {
 		return machine
 	}
-	return cfg.InstallationID
+	return cfg.LocalSessionMachine()
 }
 
 // storedSource returns the archived source path. Only an unqualified local
@@ -174,16 +174,17 @@ func storedSource(session *db.Session, host string) (string, error) {
 }
 
 func readConfiguredLocal(ctx context.Context, cfg config.Config, session *db.Session, stored, id string) ([]sourceFile, string, error) {
+	localMachine := cfg.LocalSessionMachine()
 	var roots []string
 	for _, root := range cfg.ResolveDirs(parser.AgentClaude) {
 		if strings.HasPrefix(root, "s3://") {
 			continue
 		}
-		if machine := rootMachine(cfg, root); machine == session.Machine || (session.Machine == cfg.LocalMachineName && machine == cfg.InstallationID) {
+		if machine := rootMachine(cfg, root); machine == session.Machine || (session.Machine == cfg.LocalMachineName && machine == localMachine) {
 			roots = append(roots, root)
 		}
 	}
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: roots, Machine: cfg.InstallationID, SourceMachines: cfg.SourceMachines[parser.AgentClaude]})
+	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: roots, Machine: localMachine, SourceMachines: cfg.SourceMachines[parser.AgentClaude]})
 	if !ok {
 		return nil, "", errors.New("native source provider unavailable")
 	}

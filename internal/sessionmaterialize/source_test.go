@@ -270,6 +270,187 @@ func TestS3ConfiguredSource(t *testing.T) {
 	}
 }
 
+func TestS3SourceMachineOwnership(t *testing.T) {
+	const (
+		id           = "12345678-1234-1234-1234-123456789abc"
+		contents     = "{\"type\":\"user\",\"sessionId\":\"" + id + "\",\"message\":{\"content\":\"fixture\"}}\n"
+		unscopedRoot = "s3://test/archive"
+		scopedRoot   = "s3://test/path-host/raw/claude"
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("list-type") == "2" {
+			w.Header().Set("Content-Type", "application/xml")
+			_, _ = io.WriteString(w, `<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>`)
+			return
+		}
+		switch r.URL.Path {
+		case "/test/archive/project/" + id + ".jsonl",
+			"/test/path-host/raw/claude/project/" + id + ".jsonl":
+			_, _ = io.WriteString(w, contents)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("AWS_S3_ENDPOINT", server.URL)
+	t.Setenv("AWS_REGION", "us-east-1")
+	t.Setenv("AWS_ACCESS_KEY_ID", "fixture")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "fixture")
+	t.Setenv("AWS_SESSION_TOKEN", "fixture")
+
+	tests := []struct {
+		name           string
+		root           string
+		installID      string
+		reportingID    string
+		sourceMachines map[string]string
+		sessionID      string
+		sessionMachine string
+		wantErr        string
+	}{
+		{
+			name:           "unscoped root uses reporting machine id",
+			root:           unscopedRoot,
+			installID:      "install-id",
+			reportingID:    "reporting-id",
+			sessionID:      id,
+			sessionMachine: "reporting-id",
+		},
+		{
+			name:           "unscoped root rejects installation id when reporting machine differs",
+			root:           unscopedRoot,
+			installID:      "install-id",
+			reportingID:    "reporting-id",
+			sessionID:      id,
+			sessionMachine: "install-id",
+			wantErr:        "S3 source is outside configured roots",
+		},
+		{
+			name:           "unscoped root falls back to installation id without reporting machine",
+			root:           unscopedRoot,
+			installID:      "install-id",
+			sessionID:      id,
+			sessionMachine: "install-id",
+		},
+		{
+			name:           "explicit source machine overrides reporting machine",
+			root:           unscopedRoot,
+			installID:      "install-id",
+			reportingID:    "reporting-id",
+			sourceMachines: map[string]string{unscopedRoot: "explicit-host"},
+			sessionID:      id,
+			sessionMachine: "explicit-host",
+		},
+		{
+			name:           "explicit source machine rejects reporting machine",
+			root:           unscopedRoot,
+			installID:      "install-id",
+			reportingID:    "reporting-id",
+			sourceMachines: map[string]string{unscopedRoot: "explicit-host"},
+			sessionID:      id,
+			sessionMachine: "reporting-id",
+			wantErr:        "S3 source is outside configured roots",
+		},
+		{
+			name:           "path-derived machine overrides reporting machine",
+			root:           scopedRoot,
+			installID:      "install-id",
+			reportingID:    "reporting-id",
+			sessionID:      "path-host~" + id,
+			sessionMachine: "path-host",
+		},
+		{
+			name:           "path-derived machine rejects reporting machine",
+			root:           scopedRoot,
+			installID:      "install-id",
+			reportingID:    "reporting-id",
+			sessionID:      id,
+			sessionMachine: "reporting-id",
+			wantErr:        "S3 source is outside configured roots",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", home)
+			t.Setenv("CLAUDE_CODE_PROJECT_DIR_NAME", "project")
+			cfg := config.Config{
+				InstallationID:     tc.installID,
+				ReportingMachineID: tc.reportingID,
+				AgentDirs:          map[parser.AgentType][]string{parser.AgentClaude: {tc.root}},
+			}
+			if tc.sourceMachines != nil {
+				cfg.SourceMachines = map[parser.AgentType]map[string]string{
+					parser.AgentClaude: tc.sourceMachines,
+				}
+			}
+			uri := tc.root + "/project/" + id + ".jsonl"
+			s := &db.Session{ID: tc.sessionID, Agent: "claude", Machine: tc.sessionMachine, FilePath: &uri}
+			dest := filepath.Join(home, "projects", "project", id+".jsonl")
+
+			res, err := Materialize(t.Context(), cfg, s, t.TempDir())
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				assert.NoFileExists(t, dest)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "installed", res.Status)
+			got, err := os.ReadFile(dest)
+			require.NoError(t, err)
+			assert.Equal(t, contents, string(got))
+		})
+	}
+}
+
+func TestLocalSourceReportingMachineOwnership(t *testing.T) {
+	const (
+		id       = "12345678-1234-1234-1234-123456789abc"
+		contents = "{\"type\":\"user\",\"sessionId\":\"" + id + "\",\"message\":{\"content\":\"fixture\"}}\n"
+	)
+	tests := []struct {
+		name           string
+		sessionMachine string
+		wantErr        string
+	}{
+		{name: "reporting machine matches unlabeled local root", sessionMachine: "reporting-id"},
+		{name: "local machine name matches unlabeled local root", sessionMachine: "workstation"},
+		{name: "old installation id does not match reporting machine root", sessionMachine: "install-id", wantErr: "native resume requires the original transcript"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			home := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", home)
+			t.Setenv("CLAUDE_CODE_PROJECT_DIR_NAME", "project")
+			src := filepath.Join(root, "project", id+".jsonl")
+			require.NoError(t, os.MkdirAll(filepath.Dir(src), 0o700))
+			require.NoError(t, os.WriteFile(src, []byte(contents), 0o600))
+			cfg := config.Config{
+				InstallationID:     "install-id",
+				ReportingMachineID: "reporting-id",
+				LocalMachineName:   "workstation",
+				AgentDirs:          map[parser.AgentType][]string{parser.AgentClaude: {root}},
+			}
+			s := &db.Session{ID: id, Agent: "claude", Machine: tc.sessionMachine, FilePath: &src}
+			dest := filepath.Join(home, "projects", "project", id+".jsonl")
+
+			res, err := Materialize(t.Context(), cfg, s, t.TempDir())
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				assert.NoFileExists(t, dest)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "installed", res.Status)
+			got, err := os.ReadFile(dest)
+			require.NoError(t, err)
+			assert.Equal(t, contents, string(got))
+		})
+	}
+}
+
 func TestMaterializeParentSource(t *testing.T) {
 	const selected = "12345678-1234-1234-1234-123456789abc"
 	const parent = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
