@@ -329,6 +329,7 @@
   {#if vitalsVisible}
     <SplitResizeHandle
       ariaLabel={m.session_vitals_resize()}
+      edge="end"
       ariaValueMin={VITALS_WIDTH_MIN}
       ariaValueMax={vitalsMaxWidth}
       ariaValueNow={vitalsWidth}
