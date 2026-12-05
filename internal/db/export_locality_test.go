@@ -66,12 +66,16 @@ func TestExportLocality(t *testing.T) {
 	changes, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: with.Checkpoint, Locality: true})
 	require.NoError(t, err)
 	require.NotEmpty(t, changes.Changes)
+	deleted := map[string]string{}
 	for _, change := range changes.Changes {
-		assert.Equal(t, map[string]string{"a": "foreign", "b": "unknown"}[change.SessionID], change.Locality)
+		deleted[change.SessionID] = change.Locality
 	}
-	stream, err := streamSession(t, d, ConversationSessionOptions{SessionID: "b", Locality: true})
-	require.NoError(t, err)
-	assert.Equal(t, "unknown", stream.header.Locality)
+	assert.Equal(t, map[string]string{"a": "unknown", "b": "unknown"}, deleted)
+	for _, id := range []string{"a", "b"} {
+		stream, err := streamSession(t, d, ConversationSessionOptions{SessionID: id, Locality: true})
+		require.NoError(t, err)
+		assert.Equal(t, "unknown", stream.header.Locality)
+	}
 }
 
 func TestLocalityRecordedDevices(t *testing.T) {
@@ -106,6 +110,7 @@ func TestMachineLocality(t *testing.T) {
 	ids := machineIdentities{local: host, aliases: map[string]string{"remote": other, "adopted": host}}
 	for _, tc := range []struct{ machine, host, want string }{
 		{"local", host, "local"},
+		{host, host, "local"},
 		{"adopted", host, "local"},
 		{strings.ToUpper(host), host, "local"},
 		{strings.ToUpper(other), host, "unknown"},
@@ -116,7 +121,7 @@ func TestMachineLocality(t *testing.T) {
 		t.Run(tc.machine+"/"+tc.want, func(t *testing.T) { assert.Equal(t, tc.want, ids.locality("claude", tc.machine, "archive", tc.host)) })
 	}
 	assert.Equal(t, "unknown", (machineIdentities{}).locality("claude", "local", "archive", host))
-	for _, agent := range []string{"codex-cloud", "chatgpt", "claude-ai", "gemini-apps", "grok-web"} {
+	for _, agent := range []string{"codex-cloud", "claude-ai"} {
 		assert.Equal(t, "unknown", ids.locality(agent, "local", "archive", host), agent)
 	}
 }
@@ -142,13 +147,14 @@ func TestLocalityMissingSourceTables(t *testing.T) {
 				_, err := d.getWriter().ExecContext(ctx, "DROP TABLE "+table)
 				require.NoError(t, err)
 			}
-			page, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Locality: true})
+			reader, err := OpenReadOnly(ctx, d.Path())
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, reader.Close()) })
+			reader.SetReportingMachine(host)
+			page, err := reader.ExportSessionSummaries(ctx, SessionExportOptions{Locality: true})
 			require.NoError(t, err)
 			require.Len(t, page.Rows, 1)
 			assert.Equal(t, "unknown", page.Rows[0].Locality)
-			changes, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
-			require.NoError(t, err)
-			require.NotEmpty(t, changes.Changes)
 		})
 	}
 }

@@ -38,7 +38,8 @@ Pass `--include-locality` to add `locality` to each session: `local` for this
 installation, `foreign` for another known installation, or `unknown` when its
 origin cannot be determined. Account-hosted conversations report `unknown`
 because the fetching machine does not establish their origin. Each page uses the
-identities recorded when it is read.
+identities recorded when it is read. In conversation exports, trashed and
+deleted sessions and sessions no longer held by the archive are `unknown`.
 
 ## Output shapes
 
