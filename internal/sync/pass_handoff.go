@@ -46,8 +46,16 @@ func (e *Engine) resumePass(s suspendedPass) {
 // own state.
 func (e *Engine) handoffLive(ctx context.Context) bool {
 	var s suspendedPass
-	suspend := func() { s = e.suspendPass() }
-	if !e.syncMu.yieldLive(suspend) && !e.drainLivePaths(ctx, suspend) {
+	suspended := false
+	suspend := func() {
+		if !suspended {
+			s = e.suspendPass()
+			suspended = true
+		}
+	}
+	drained := e.drainLivePaths(ctx, suspend)
+	yielded := e.syncMu.yieldLive(suspend)
+	if !drained && !yielded {
 		return false
 	}
 	parser.ResetClaudeSubagentIndex(ctx)

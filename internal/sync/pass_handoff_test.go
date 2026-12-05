@@ -372,10 +372,61 @@ func TestReconcileStopsAfterTwoLiveHandoffs(t *testing.T) {
 		resume <- struct{}{}
 		requireReceiveWithin(t, liveDone, 10*time.Second)
 	}
-	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
+	err := requireReceiveWithin(t, done, 10*time.Second)
+	var incomplete *incompleteReconciliationError
+	require.ErrorAs(t, err, &incomplete)
+	assert.Equal(t, []string{root}, incomplete.ReconciliationRetryRoots())
+	assert.False(t, engine.LastReconciliationResult().Complete)
 	assert.EqualValues(t, 2, passes.Load())
 	session, err := archive.GetSessionFull(t.Context(), "missing")
 	require.NoError(t, err)
 	require.NotNil(t, session)
 	assert.Nil(t, session.SourceMissingAt, "handed-off passes must not mark missing sources")
+}
+
+func TestHandoffDrainsPendingPathsBeforeQueuedLiveSync(t *testing.T) {
+	archive := openTestDB(t)
+	root := t.TempDir()
+	writeGroupedClaudeFixture(t, root, "pending")
+	path := filepath.Join(root, "project", "pending.jsonl")
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	sink := newWatchEventSink(64, 1<<16)
+	sink.Add(backendEvent{Path: path, Op: backendOpWrite})
+	ctx := context.WithValue(t.Context(), liveDrainKey{}, &liveDrain{sink: sink})
+	engine.syncMu.Lock()
+	done := make(chan bool, 1)
+	go func() {
+		engine.syncMu.LockLive()
+		session, err := archive.GetSession(t.Context(), "pending")
+		done <- err == nil && session != nil
+		engine.syncMu.Unlock()
+	}()
+	require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
+	require.True(t, engine.handoffLive(ctx))
+	engine.syncMu.Unlock()
+	assert.True(t, requireReceiveWithin(t, done, 10*time.Second))
+}
+
+func TestHandoffLiveImportKeepsIndependentOwnership(t *testing.T) {
+	archive := openTestDB(t)
+	root := t.TempDir()
+	writeGroupedClaudeFixture(t, root, "pending")
+	path := filepath.Join(root, "project", "pending.jsonl")
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	sink := newWatchEventSink(64, 1<<16)
+	sink.Add(backendEvent{Path: path, Op: backendOpWrite})
+	ctx := context.WithValue(t.Context(), liveDrainKey{}, &liveDrain{sink: sink})
+	ctx = context.WithValue(ctx, reconciliationBaselineContextKey{}, newReconciliationBaselineTracker())
+	ctx = context.WithValue(ctx, reconciliationMetricsContextKey{}, &reconciliationRuntimeMetrics{})
+	engine.syncMu.Lock()
+	require.True(t, engine.handoffLive(ctx))
+	engine.syncMu.Unlock()
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, engine.ReconcileProviderRoots(t.Context(), parser.AgentClaude, []string{root}))
+	session, err := archive.GetSessionFull(t.Context(), "pending")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.NotNil(t, session.SourceMissingAt)
 }
