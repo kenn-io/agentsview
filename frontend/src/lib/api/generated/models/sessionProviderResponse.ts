@@ -7,6 +7,7 @@ import type { SessionProviderResponseScanDirsState } from "./sessionProviderResp
 export interface SessionProviderResponse {
   dirs: string[];
   display_name: string;
+  found_dirs: string[];
   homes: string[];
   homes_supported: boolean;
   id: string;
