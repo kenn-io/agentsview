@@ -298,6 +298,25 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 		return strings.Contains(restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":false`)
 	}, 30*time.Second, 100*time.Millisecond)
 	require.Contains(t, restartGet(t, base+"/api/v1/sessions/gemini:aaa/messages"), "new live message")
+
+	for {
+		select {
+		case <-liveEntered:
+		default:
+			goto drainedLiveReads
+		}
+	}
+
+drainedLiveReads:
+	ingestion.mu.Lock()
+	watchers := ingestion.watchers
+	ingestion.watchers = &ingestionWatchers{}
+	ingestion.mu.Unlock()
+	ingestion.RefreshSessionDuringWatcherSetup(t.Context(), "gemini:aaa")
+	ingestion.mu.Lock()
+	ingestion.watchers = watchers
+	ingestion.mu.Unlock()
+	require.Empty(t, liveEntered, "a read after watcher attachment must not start a session refresh")
 }
 
 func TestDeferredLiveVectorServingSerializesPauseAndSetupWithStartup(t *testing.T) {

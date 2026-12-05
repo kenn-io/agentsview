@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -169,6 +170,11 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				require.NoError(t, f.Close())
 			}
 
+			watchersEntered, watchersRelease := make(chan struct{}), make(chan struct{})
+			releaseWatchers := sync.OnceFunc(func() { close(watchersRelease) })
+			defer releaseWatchers()
+			var ingestion *daemonIngestion
+
 			started, release := make(chan syncWorkerRequest, 1), make(chan struct{})
 			restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
 				started <- req
@@ -193,7 +199,25 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				return decodeSingleResult(t, &out), err
 			})
 			t.Cleanup(restore)
-			base := startRestartServe(t, cfg, serveOptions{SkipInitialSync: tc.skip})
+			serveOpts := serveOptions{SkipInitialSync: tc.skip}
+			if tc.scoped {
+				serveOpts.configureIngestion = func(d *daemonIngestion) {
+					ingestion = d
+					d.startWatchersFn = func(c config.Config) *ingestionWatchers {
+						close(watchersEntered)
+						<-watchersRelease
+						return d.startWatchers(c)
+					}
+				}
+			}
+			base := startRestartServe(t, cfg, serveOpts)
+			if tc.scoped {
+				select {
+				case <-watchersEntered:
+				case <-time.After(10 * time.Second):
+					require.FailNow(t, "watcher setup did not start")
+				}
+			}
 			if !tc.scoped {
 				select {
 				case request := <-started:
@@ -227,6 +251,12 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
 				require.Contains(t, contents, "old transcript")
 				assert.NotContains(t, contents, sessionID)
+				ingestion.mu.Lock()
+				watchersAttached, refreshCount := ingestion.watchers != nil, len(ingestion.refreshing)
+				ingestion.mu.Unlock()
+				assert.False(t, watchersAttached)
+				assert.Zero(t, refreshCount, "a scoped upgrade must not start a session refresh")
+				releaseWatchers()
 			}
 			if tc.scoped && !tc.persisted && !tc.fail {
 				require.Eventually(t, func() bool {
