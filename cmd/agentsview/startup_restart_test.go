@@ -161,6 +161,13 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				require.NoError(t, conn.Close())
 			}
 			writeRestartSession(t, cfg, "before-worker")
+			if tc.fail {
+				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+				require.NoError(t, err)
+				_, err = f.WriteString(testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-02T00:00:03Z", "partial-commit").String())
+				require.NoError(t, err)
+				require.NoError(t, f.Close())
+			}
 
 			started, release := make(chan syncWorkerRequest, 1), make(chan struct{})
 			restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
@@ -171,6 +178,10 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 					return workerResult{}, ctx.Err()
 				}
 				if tc.fail {
+					var out bytes.Buffer
+					if err := runSyncWorkerContext(ctx, cfg, req, &out); err != nil {
+						return workerResult{}, err
+					}
 					stats := syncpkg.SyncStats{Aborted: true}
 					return workerResult{
 						Status: "aborted", Error: "injected incomplete startup pass",
@@ -237,25 +248,6 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				}
 				assert.Contains(t, stdout.String(), `"inputTokens": 1234`)
 			}
-			if tc.fail {
-				close(release)
-				require.Eventually(t, func() bool {
-					status := restartGet(t, base+"/api/v1/sync/status")
-					return strings.Contains(status, `"startup_pending":true`) &&
-						strings.Contains(status, `"aborted":true`) &&
-						strings.Contains(status, `"writes_paused":false`)
-				}, 30*time.Second, 100*time.Millisecond)
-				require.NotEmpty(t, restartContents(t,
-					base+"/api/v1/sessions/"+sessionID+"/messages"),
-					"saved transcript remains readable after the incomplete pass")
-				response, err := restartTestRequest(t, http.MethodPut,
-					base+"/api/v1/sessions/missing/star", "{}", "")
-				require.NoError(t, err)
-				assert.Equal(t, http.StatusNotFound, response.StatusCode,
-					"writes should resume when the incomplete worker releases the writer")
-				require.NoError(t, response.Body.Close())
-				return
-			}
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/events", nil)
@@ -266,6 +258,32 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			scanner := bufio.NewScanner(resp.Body)
 			require.True(t, scanner.Scan())
 			require.Contains(t, scanner.Text(), "events_ready")
+			if tc.fail {
+				require.NotContains(t, restartGet(t, base+"/api/v1/sessions/"+sessionID+"/messages"), "partial-commit")
+				close(release)
+				require.Eventually(t, func() bool {
+					status := restartGet(t, base+"/api/v1/sync/status")
+					return strings.Contains(status, `"startup_pending":true`) &&
+						strings.Contains(status, `"aborted":true`) &&
+						strings.Contains(status, `"writes_paused":false`)
+				}, 30*time.Second, 100*time.Millisecond)
+				found := false
+				for scanner.Scan() {
+					if strings.Contains(scanner.Text(), `"scope":"sync"`) {
+						found = true
+						break
+					}
+				}
+				require.True(t, found, "failed worker should invalidate session details: %v", scanner.Err())
+				require.Contains(t, restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages"), "partial-commit")
+				response, err := restartTestRequest(t, http.MethodPut,
+					base+"/api/v1/sessions/missing/star", "{}", "")
+				require.NoError(t, err)
+				assert.Equal(t, http.StatusNotFound, response.StatusCode,
+					"writes should resume when the incomplete worker releases the writer")
+				require.NoError(t, response.Body.Close())
+				return
+			}
 			close(release)
 			found := false
 			for scanner.Scan() {
@@ -310,67 +328,6 @@ func markScopedUpgradePending(t *testing.T, conn *sql.DB, oldVersion int) {
 	require.NoError(t, err)
 }
 
-func TestServeStartupWorkerFailure(t *testing.T) {
-	isolateServeTestHome(t)
-	t.Setenv(syncWorkerChildEnvVar, "1")
-	cfg := testConfigWithClaudeFixture(t)
-	cfg.Host = "127.0.0.1"
-	cfg.EventsCoalesceInterval = 0
-	path := writeRestartSession(t, cfg, "visible-seed")
-	var seed bytes.Buffer
-	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
-	conn, err := sql.Open("sqlite3", cfg.DBPath)
-	require.NoError(t, err)
-	markScopedUpgradePending(t, conn, scopedUpgradeFixtureVersion)
-	require.NoError(t, conn.Close())
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-	require.NoError(t, err)
-	_, err = f.WriteString(testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-02T00:00:03Z", "partial-commit").String())
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
-	release := make(chan struct{})
-	restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
-		select {
-		case <-release:
-		case <-ctx.Done():
-			return workerResult{}, ctx.Err()
-		}
-		var out bytes.Buffer
-		if err := runSyncWorkerContext(ctx, cfg, req, &out); err != nil {
-			return workerResult{}, err
-		}
-		return workerResult{}, errors.New("injected worker failure")
-	})
-	t.Cleanup(restore)
-	base := startRestartServe(t, cfg, serveOptions{})
-	messagesURL := base + "/api/v1/sessions/visible-seed/messages"
-	require.NotContains(t, restartGet(t, messagesURL), "partial-commit")
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/events", nil)
-	require.NoError(t, err)
-	resp, err := http.DefaultClient.Do(req)
-	require.NoError(t, err)
-	defer resp.Body.Close()
-	scanner := bufio.NewScanner(resp.Body)
-	require.True(t, scanner.Scan())
-	require.Contains(t, scanner.Text(), "events_ready")
-	close(release)
-	require.Eventually(t, func() bool {
-		status := restartGet(t, base+"/api/v1/sync/status")
-		return strings.Contains(status, `"startup_pending":true`) && strings.Contains(status, `"aborted":true`)
-	}, 30*time.Second, 100*time.Millisecond)
-	found := false
-	for scanner.Scan() {
-		if strings.Contains(scanner.Text(), `"scope":"sync"`) {
-			found = true
-			break
-		}
-	}
-	require.True(t, found, "failed worker should invalidate session details: %v", scanner.Err())
-	require.Contains(t, restartGet(t, messagesURL), "partial-commit")
-}
-
 func TestServeStartupWorkerWithoutChangesDoesNotEmitSessions(t *testing.T) {
 	isolateServeTestHome(t)
 	cfg := testConfigWithClaudeFixture(t)
@@ -381,7 +338,9 @@ func TestServeStartupWorkerWithoutChangesDoesNotEmitSessions(t *testing.T) {
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
 	conn, err := sql.Open("sqlite3", cfg.DBPath)
 	require.NoError(t, err)
-	markScopedUpgradePending(t, conn, db.CurrentDataVersion())
+	// Only the pending key is needed to exercise a worker that reports no changes.
+	_, err = conn.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
+	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 	release := make(chan struct{})
 	started := make(chan struct{})
