@@ -238,6 +238,10 @@ func (s *Server) humaUpdateSettings(
 		s.settingsApplyMu.Lock()
 		defer s.settingsApplyMu.Unlock()
 		s.mu.Lock()
+		if in.Body.RequireAuth != nil && !*in.Body.RequireAuth && s.cfg.AcceptSessionPush {
+			s.mu.Unlock()
+			return nil, apiError(http.StatusBadRequest, "Disable accept_session_push in operator configuration and restart the daemon before disabling authentication.")
+		}
 		if in.Body.ScanDirs != nil || in.Body.ResetScanDirs != nil {
 			raw := make(map[string][]string)
 			if in.Body.ScanDirs != nil {

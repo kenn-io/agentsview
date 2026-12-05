@@ -420,8 +420,9 @@ func refreshSessionSignalsPG(
 // back to entrypoint/kind matching, treat any launcher link as a spawn, and
 // treat Grok rows and native agent-* IDs (including origin-prefixed imports
 // and hosted raw-projected rows via source_session_id) as explicit children,
-// as SQLite's legacy backfill does.
-const clearableHeadlessWorkerPG = `is_automated
+// as SQLite's legacy backfill does. Spawn edges follow the shared rule, so a
+// pushed transcript's references never count as launches.
+var clearableHeadlessWorkerPG = `is_automated
 		  AND COALESCE(parent_session_id, '') = ''
 		  AND NOT spawn_linked
 		  AND CASE WHEN parser_relationship_type IS NULL
@@ -431,11 +432,7 @@ const clearableHeadlessWorkerPG = `is_automated
 				AND substr(id, strpos(id, '~') + 1, 6) <> 'agent-'
 				AND substr(COALESCE(source_session_id, ''), strpos(COALESCE(source_session_id, ''), '~') + 1, 6) <> 'agent-'
 			ELSE relationship_inferred END
-		  AND NOT EXISTS (
-			SELECT 1 FROM tool_calls tc
-			WHERE tc.subagent_session_id = sessions.id
-			  AND tc.session_id IS DISTINCT FROM tc.subagent_session_id
-		  )`
+		  AND NOT ` + db.SpawnEdgeExistsDialectSQL("sessions", db.PostgresQueryDialect())
 
 var hostedRawSpawnExistsPG = `EXISTS (
 			SELECT 1` + hostedLinkFromSQL + `

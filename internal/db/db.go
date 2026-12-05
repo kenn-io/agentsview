@@ -755,9 +755,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // project discovery disabled for remote roots. Re-parse Antigravity sources
 // in place; source and session identities are unchanged.)
 // (207: preserve Cursor conversation keys when exporting usage.)
+// (208: prevent older binaries from writing archives with pushed sessions.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 207
+	dataVersion                         = SessionPushDataVersion
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -2456,6 +2457,7 @@ var readOnlyRequiredTables = []string{
 	"session_project_assignments",
 	"session_labels",
 	"session_external_parents",
+	"session_push_receipts",
 	"archive_metadata",
 	"background_migrations",
 	"project_identity_observations",

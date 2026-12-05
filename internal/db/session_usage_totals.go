@@ -118,6 +118,9 @@ func (db *DB) ReplaceSessionUsageTotal(
 		return fmt.Errorf("beginning session total tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := checkSessionPushReservationTx(ctx, tx, sessionID); err != nil {
+		return err
+	}
 	if err := replaceSessionUsageTotalTx(tx, sessionID, t, true); err != nil {
 		return err
 	}
