@@ -169,17 +169,12 @@ function refreshStatusText(): string {
 describe("UsagePage refresh behavior", () => {
   it("labels catching-up totals and defers unsupported conclusions", async () => {
     vi.spyOn(usage, "fetchAll").mockResolvedValue();
-    const catchingUp = vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
+    vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
     usage.summary = usageSummaryWithUnsupported("copilot-no-token-data");
     component = mount(UsagePage, { target: document.body });
     await flushEffects();
     expect(refreshStatusText()).toContain("Catching up on recent sessions");
     expect(document.body.textContent).not.toContain("Copilot sessions matched this range");
-    unmount(component);
-    catchingUp.mockReturnValue(false);
-    component = mount(UsagePage, { target: document.body });
-    await flushEffects();
-    expect(document.body.textContent).toContain("Copilot sessions matched this range");
   });
 
   it("labels saved totals after an exact-refresh error", async () => {

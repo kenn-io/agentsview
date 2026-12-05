@@ -12,13 +12,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	humaRuntime "github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thlib/go-timezone-local/tzlocal"
@@ -556,37 +556,55 @@ func TestDefaultUsageDateRange(t *testing.T) {
 }
 
 func TestBufferedUsageSummaryQueryPreservesStreamFields(t *testing.T) {
-	var stream apiclient.GetAPIV1UsageSummaryStreamQuery
-	fields := reflect.ValueOf(&stream).Elem()
-	for i := 0; i < fields.NumField(); i++ {
-		field := fields.Field(i)
-		require.Equal(t, reflect.Pointer, field.Kind())
-		field.Set(reflect.New(field.Type().Elem()))
-		switch value := field.Elem(); value.Kind() {
-		case reflect.String:
-			value.SetString(fields.Type().Field(i).Name)
-		case reflect.Int64:
-			value.SetInt(int64(i + 1))
-		case reflect.Bool:
-			value.SetBool(i%2 == 0)
-		case reflect.Struct:
-			date := reflect.ValueOf(time.Date(2026, 1, i+1, 0, 0, 0, 0, time.UTC))
-			if value.Type() == date.Type() {
-				value.Set(date)
-			} else {
-				value.FieldByName("Time").Set(date)
-			}
-		}
+	stream := apiclient.GetAPIV1UsageSummaryStreamQuery{
+		GroupModels:       new(true),
+		From:              &humaRuntime.Date{Time: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
+		To:                &humaRuntime.Date{Time: time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC)},
+		Timezone:          new("UTC"),
+		Agent:             new("codex"),
+		Project:           new("project-a"),
+		ProjectKey:        new("pl1:sha256:project-a"),
+		Machine:           new("machine-a"),
+		GitBranch:         new("branch-a"),
+		ExcludeProject:    new("project-b"),
+		ExcludeProjectKey: new("pl1:sha256:project-b"),
+		ExcludeAgent:      new("cursor"),
+		ExcludeModel:      new("model-a"),
+		Model:             new("model-b"),
+		MinUserMessages:   new(int64(3)),
+		ActiveSince:       new(time.Date(2026, 1, 12, 8, 30, 0, 0, time.UTC)),
+		Termination:       new("exit"),
+		IncludeOneShot:    new(true),
+		IncludeAutomated:  new(false),
+		NoDefaultRange:    new(true),
+		Breakdowns:        new(true),
+		SessionCounts:     new(false),
 	}
-	buffered := reflect.ValueOf(bufferedUsageSummaryQuery(stream))
-	for i := 0; i < fields.NumField(); i++ {
-		name := fields.Type().Field(i).Name
-		t.Run(name, func(t *testing.T) {
-			got := buffered.FieldByName(name)
-			require.True(t, got.IsValid(), "buffered query must support this stream field")
-			assert.Equal(t, fields.Field(i).Interface(), got.Interface())
-		})
+	want := apiclient.GetAPIV1UsageSummaryQuery{
+		GroupModels:       stream.GroupModels,
+		From:              stream.From,
+		To:                stream.To,
+		Timezone:          stream.Timezone,
+		Agent:             stream.Agent,
+		Project:           stream.Project,
+		ProjectKey:        stream.ProjectKey,
+		Machine:           stream.Machine,
+		GitBranch:         stream.GitBranch,
+		ExcludeProject:    stream.ExcludeProject,
+		ExcludeProjectKey: stream.ExcludeProjectKey,
+		ExcludeAgent:      stream.ExcludeAgent,
+		ExcludeModel:      stream.ExcludeModel,
+		Model:             stream.Model,
+		MinUserMessages:   stream.MinUserMessages,
+		ActiveSince:       stream.ActiveSince,
+		Termination:       stream.Termination,
+		IncludeOneShot:    stream.IncludeOneShot,
+		IncludeAutomated:  stream.IncludeAutomated,
+		NoDefaultRange:    stream.NoDefaultRange,
+		Breakdowns:        stream.Breakdowns,
+		SessionCounts:     stream.SessionCounts,
 	}
+	assert.Equal(t, want, bufferedUsageSummaryQuery(stream))
 }
 
 func TestFetchHTTPDailyUsage(t *testing.T) {

@@ -3187,40 +3187,38 @@ describe("catching up", () => {
     expect(usage.catchingUp).toBe(false);
   });
 
-  it.each([
-    {
-      name: "another scope fails",
-      refreshError: new Error("could not refresh"),
-      nextScope: { agent: "codex" },
-      nextError: new Error("could not load filters"),
-      wantError: "could not load filters",
-    },
-    {
-      name: "a machine filter is rejected",
-      refreshError: new apiRuntimeMocks.ApiError(400, "unknown machine", "invalid_machine_filter"),
-      nextScope: null,
-      nextError: null,
-      wantError: "unknown machine",
-    },
-  ])("clears the catch-up marker when $name", async (scenario) => {
+  it("keeps the catch-up marker after refresh failure until another scope fails", async () => {
     installStorage();
     vi.clearAllMocks();
-    const mock = usageServiceMocks.getApiV1UsageSummary
+    usageServiceMocks.getApiV1UsageSummary
       .mockReset()
       .mockResolvedValueOnce({ ...usageSummary(1), catchingUp: true })
-      .mockRejectedValueOnce(scenario.refreshError);
-    if (scenario.nextScope) mock.mockRejectedValueOnce(scenario.nextError!);
+      .mockRejectedValueOnce(new Error("could not refresh"))
+      .mockRejectedValueOnce(new Error("could not load filters"));
     const { usage } = await loadStore();
     await usage.fetchSummary({ loadComparison: false });
-    if (scenario.nextScope) {
-      expect(usage.summary?.catchingUp).toBe(true);
-      expect(usage.catchingUp).toBe(true);
-      expect(usage.errors.summary).toBe("could not refresh");
-      await usage.fetchSummary({ loadComparison: false, params: scenario.nextScope });
-    }
+    expect(usage.summary?.catchingUp).toBe(true);
+    expect(usage.catchingUp).toBe(true);
+    expect(usage.errors.summary).toBe("could not refresh");
+    await usage.fetchSummary({ loadComparison: false, params: { agent: "codex" } });
     expect(usage.catchingUp).toBe(false);
-    expect(usage.errors.summary).toBe(scenario.wantError);
-    if (!scenario.nextScope) expect(usage.summary).toBeNull();
+    expect(usage.errors.summary).toBe("could not load filters");
+  });
+
+  it("clears the catch-up marker when a machine filter is rejected", async () => {
+    installStorage();
+    vi.clearAllMocks();
+    usageServiceMocks.getApiV1UsageSummary
+      .mockReset()
+      .mockResolvedValueOnce({ ...usageSummary(1), catchingUp: true })
+      .mockRejectedValueOnce(
+        new apiRuntimeMocks.ApiError(400, "unknown machine", "invalid_machine_filter"),
+      );
+    const { usage } = await loadStore();
+    await usage.fetchSummary({ loadComparison: false });
+    expect(usage.catchingUp).toBe(false);
+    expect(usage.errors.summary).toBe("unknown machine");
+    expect(usage.summary).toBeNull();
   });
 
   it.each([
