@@ -710,10 +710,10 @@ docs-generated-assets-branch:
 	bash docs/screenshots/update-generated-assets-branch.sh --source "$(CAPTURE_ASSETS)"
 
 docs-deploy-staging:
-	vercel deploy docs
+	bash scripts/docs-deploy.sh
 
 docs-deploy:
-	vercel deploy docs --prod
+	bash scripts/docs-deploy.sh --prod
 
 # Build release binary for current platform (CGO required for sqlite3)
 release: pricing-snapshot frontend
