@@ -70,3 +70,59 @@ func TestHandlers_Internal_DeadlineExceeded(t *testing.T) {
 		})
 	}
 }
+
+func TestHandler_Internal_DeadlineExceededSkipsBlockedPendingRead(t *testing.T) {
+	s := testServer(t, 30*time.Second)
+	database := s.db.(*db.DB)
+	started := "2025-01-15T10:00:00Z"
+	require.NoError(t, s.db.UpsertSession(t.Context(), db.Session{
+		ID: "s1", Project: "test-proj", StartedAt: &started,
+	}))
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(),
+			"INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 207)")
+		return err
+	}))
+
+	readsPaused := make(chan struct{})
+	releaseReads := make(chan struct{})
+	swapDone := make(chan error, 1)
+	go func() {
+		swapDone <- database.WithArchiveSwap(t.Context(), func(swap *db.ArchiveSwap) error {
+			if err := swap.Close(t.Context()); err != nil {
+				return err
+			}
+			close(readsPaused)
+			<-releaseReads
+			return swap.Reopen()
+		})
+	}()
+	<-readsPaused
+
+	ctx, cancel := expiredCtx(t)
+	defer cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/sessions", nil)
+	// Exercise the complete request handler, including host validation.
+	req.Host = "127.0.0.1:0"
+	w := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		s.Handler().ServeHTTP(w, req)
+		close(done)
+	}()
+	select {
+	case <-done:
+		assertRecorderStatus(t, w, http.StatusGatewayTimeout)
+		assertContentType(t, w, "application/json")
+	case <-time.After(5 * time.Second): //nolint:kennlint // deadlinetest: blocked archive reads must not outlive the expired request
+		require.Fail(t, "expired request remained blocked on the paused archive read")
+	}
+
+	close(releaseReads)
+	select {
+	case err := <-swapDone:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second): //nolint:kennlint // deadlinetest: archive swap must join after the read gate is released
+		require.Fail(t, "archive swap did not finish after releasing reads")
+	}
+}

@@ -44,9 +44,11 @@ var hostedProjectionPrivileges = []struct{ table, privileges string }{
 	{"raw_embedding_outbox", "SELECT,INSERT"},
 	{"raw_session_links", "SELECT,INSERT,DELETE"},
 	{"raw_projection_rollouts", "SELECT,INSERT,UPDATE"},
-	{"model_pricing", "SELECT,INSERT,UPDATE,DELETE"},
-	{"model_pricing_bands", "SELECT,INSERT,UPDATE,DELETE"},
-	{"genai_pricing", "SELECT,INSERT,UPDATE,DELETE"},
+	// Hosted reads still resolve saved prices, but refresh mutation grants are
+	// checked separately because the refresh worker is optional.
+	{"model_pricing", "SELECT"},
+	{"model_pricing_bands", "SELECT"},
+	{"genai_pricing", "SELECT"},
 	{"sync_metadata", "SELECT,INSERT,UPDATE"},
 }
 
@@ -105,6 +107,22 @@ func CheckHostedRuntimeWritable(ctx context.Context, database *sql.DB, schema st
 	}
 	if archive.UsageOnly() {
 		return checkHostedUsageVectorPrivileges(ctx, database, schema, "")
+	}
+	return nil
+}
+
+// CheckHostedPricingRefreshPrivileges checks the grants used by the optional
+// hosted pricing refresh worker. A runtime that only serves saved hosted rows
+// does not need these mutation grants.
+func CheckHostedPricingRefreshPrivileges(ctx context.Context, database *sql.DB, schema string) error {
+	for _, grant := range []struct{ table, privileges string }{
+		{"model_pricing", "SELECT,INSERT,UPDATE,DELETE"},
+		{"model_pricing_bands", "SELECT,INSERT,UPDATE,DELETE"},
+		{"genai_pricing", "SELECT,INSERT,UPDATE,DELETE"},
+	} {
+		if err := checkHostedTablePrivileges(ctx, database, schema, grant.table, grant.privileges); err != nil {
+			return fmt.Errorf("hosted pricing refresh privileges for %s are incomplete; owner provisioning required: %w", grant.table, err)
+		}
 	}
 	return nil
 }
