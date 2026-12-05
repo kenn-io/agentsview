@@ -39,14 +39,15 @@ func TestOpenEmptyReadOnlyEnforcesReadOnlyAndSupportsComplexReads(t *testing.T) 
 	require.Error(t, err)
 
 	// Multi-word content search uses temporary state / FTS and must return empty.
-	searchPage, err := d.Search(ctx, SearchFilter{Query: "alpha beta", Limit: 10})
+	searchPage, err := d.SearchContent(ctx, ContentSearchFilter{Pattern: "alpha beta", Mode: "fts", Limit: 10})
 	require.NoError(t, err)
-	assert.Empty(t, searchPage.Results)
+	assert.Empty(t, searchPage.Matches)
 
-	// Complete session summary export uses temporary tables and must return empty.
-	exportPage, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})
+	// Complete session summary export uses temporary tables and must return an empty page.
+	exportPages, err := d.ExportAllSessionSummaries(ctx, SessionExportOptions{Limit: 10})
 	require.NoError(t, err)
-	assert.Empty(t, exportPage.Rows)
+	require.Len(t, exportPages, 1)
+	assert.Empty(t, exportPages[0].Rows)
 
 	// Daily usage runs through the temporary usage cache and returns empty.
 	usage, err := d.GetDailyUsage(ctx, UsageFilter{

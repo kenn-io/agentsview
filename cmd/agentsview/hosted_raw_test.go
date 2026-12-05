@@ -307,9 +307,13 @@ func TestHostedCLIGuardsAndBoundaries(t *testing.T) {
 	t.Run("export refuses older archive schema without in-place upgrade", func(t *testing.T) {
 		dir := t.TempDir()
 		dbPath := filepath.Join(dir, "sessions.db")
+		seedHostedArchive(t, dbPath)
+
+		// Drop an export-upgradeable column so openExportReadOnlyDB would
+		// upgrade the archive in place if the hosted guard were missing.
 		conn, err := sql.Open("sqlite3", dbPath)
 		require.NoError(t, err)
-		_, err = conn.ExecContext(t.Context(), `CREATE TABLE sessions (id TEXT PRIMARY KEY)`)
+		_, err = conn.ExecContext(t.Context(), `ALTER TABLE sessions DROP COLUMN start_cwd`)
 		require.NoError(t, err)
 		require.NoError(t, conn.Close())
 
@@ -322,12 +326,12 @@ func TestHostedCLIGuardsAndBoundaries(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "Disable [raw_sync] hosted")
 
-		// Verify the archive was NOT upgraded in place.
+		// Verify the upgradeable column is still absent.
 		verifyConn, err := sql.Open("sqlite3", dbPath)
 		require.NoError(t, err)
 		defer verifyConn.Close()
 		var count int
-		require.NoError(t, verifyConn.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='messages'`).Scan(&count))
+		require.NoError(t, verifyConn.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='start_cwd'`).Scan(&count))
 		assert.Zero(t, count)
 	})
 
