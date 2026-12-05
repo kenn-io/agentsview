@@ -45,7 +45,8 @@ get_session_overview, get_messages, get_compaction_summaries, get_memory_status,
 search_content, get_usage_summary, get_tool_calls, get_recent_edits,
 get_child_sessions, compare_usage, get_activity_report, get_tool_usage,
 get_quality_signals, and search_docs, plus query_recall for distilled session
-knowledge and get_friction_digest/list_friction_patterns for the Friction Log.
+knowledge and get_friction_digest, list_friction_patterns, and
+lookup_friction_error for the Friction Log.
 The agentsview_skills tool lists and reads the bundled history guide.
 Use --profile memory to advertise agentsview_skills, get_memory_status,
 search_content, get_messages, and get_compaction_summaries for focused
@@ -312,17 +313,25 @@ func (s *mcpDaemonService) SupportsRecallQueries() bool {
 // ClickHouse replica without friction tables. A writable archive daemon, or
 // the one started on demand, serves the friction reads.
 func (s *mcpDaemonService) SupportsFriction() bool {
+	return s.supportsFrictionVersion(0)
+}
+
+func (s *mcpDaemonService) SupportsFrictionLookup() bool {
+	return s.supportsFrictionVersion(service.FrictionLookupAPIVersion)
+}
+
+func (s *mcpDaemonService) supportsFrictionVersion(minVersion int) bool {
 	s.mu.Lock()
 	cfg := s.cfg
 	s.mu.Unlock()
 	runtime := FindDaemonRuntime(context.Background(), cfg.DataDir, cfg.AuthToken)
-	if runtime == nil || !runtime.ReadOnly {
+	if runtime == nil || (!runtime.ReadOnly && minVersion == 0) {
 		return true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	capabilities, err := servicehttp.ProbeHTTPServerCapabilities(ctx, urlFromDaemonRuntime(runtime), cfg.AuthToken)
-	return err == nil && capabilities.FrictionReadable
+	return err == nil && (!runtime.ReadOnly || capabilities.FrictionReadable) && capabilities.APIVersion >= minVersion
 }
 
 func (s *mcpDaemonService) FrictionDigest(
@@ -354,6 +363,12 @@ func (s *mcpDaemonService) FrictionPatterns(
 ) (*service.FrictionPatternPage, error) {
 	return mcpFrictionCall(ctx, s, func(fs service.FrictionService) (*service.FrictionPatternPage, error) {
 		return fs.FrictionPatterns(ctx, f)
+	})
+}
+
+func (s *mcpDaemonService) LookupFrictionErrors(ctx context.Context, q db.FrictionLookupQuery) (*db.FrictionLookupResult, error) {
+	return mcpFrictionCall(ctx, s, func(fs service.FrictionService) (*db.FrictionLookupResult, error) {
+		return fs.LookupFrictionErrors(ctx, q)
 	})
 }
 

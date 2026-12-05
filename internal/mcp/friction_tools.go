@@ -9,6 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -67,6 +68,25 @@ func (t *toolset) frictionDigest(
 		return nil, frictionDigestOut{}, fmt.Errorf("decoding friction summary: %w", err)
 	}
 	return nil, out, nil
+}
+
+// --- lookup_friction_error ---
+
+type frictionLookupIn struct {
+	Text  string `json:"text" jsonschema:"Case-sensitive literal substring of the stored error text."`
+	Tool  string `json:"tool,omitempty" jsonschema:"Exact tool name; omit to search across tools."`
+	Limit int    `json:"limit,omitempty" jsonschema:"Maximum matching failures (default 20, max 100)."`
+}
+
+func (t *toolset) lookupFrictionError(
+	ctx context.Context, _ *mcp.CallToolRequest, in frictionLookupIn,
+) (*mcp.CallToolResult, *db.FrictionLookupResult, error) {
+	fs, ok := t.svc.(service.FrictionService)
+	if !ok {
+		return nil, nil, errors.New("friction lookup is not available from this backend")
+	}
+	out, err := fs.LookupFrictionErrors(ctx, db.FrictionLookupQuery(in))
+	return nil, out, err
 }
 
 // --- list_friction_patterns ---

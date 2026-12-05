@@ -183,6 +183,7 @@ func outerSessionID(q func(string) string) string {
 func SQLiteQueryDialect() QueryDialect {
 	return QueryDialect{
 		name:               "sqlite",
+		position:           func(haystack, needle string) string { return "instr(" + haystack + ", " + needle + ")" },
 		placeholderStyle:   placeholderQuestion,
 		trueLiteral:        "1",
 		falseLiteral:       "0",

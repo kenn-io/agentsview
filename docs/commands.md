@@ -2726,6 +2726,7 @@ agentsview friction run [--date YYYY-MM-DD] [--rebuild] [--dry-run] [--format hu
 agentsview friction digest [--date D | --from D --to D] [--format md|json | --json]
 agentsview friction findings [--date D] [--kind K] [--session ID] [--limit N] [--cursor C] [--format table|json | --json]
 agentsview friction patterns [--kind K] [--since D] [--limit N] [--cursor C] [--format table|json | --json]
+agentsview friction lookup [error-text] [--tool TOOL] [--limit N] [--format table|json | --json]
 agentsview friction file <fingerprint> [--dry-run] [--format human|json | --json]
 agentsview friction link <fingerprint> <issue>
 agentsview friction unlink <fingerprint>
@@ -2745,6 +2746,29 @@ agentsview friction unlink <fingerprint>
 - `friction file` files a pattern to [Kata](/docs/kata/) or links the issue
   Kata already holds for it, and `friction link` and `friction unlink` set or
   remove a pattern's issue by hand. Only the AgentsView hub files.
+
+Use `friction lookup` to find previously observed tool failures. Pass a
+case-sensitive literal substring of the stored error text as an argument or on
+stdin. Whitespace, including line breaks, is matched as typed. `--tool` filters
+by the exact recorded name.
+
+```bash
+agentsview friction lookup 'status:401' --json
+printf %s 'command not found' | agentsview friction lookup --tool Bash
+agentsview session messages SESSION_ID --around FAILING_ORDINAL
+```
+
+Each match returns the stored error text (which may be an excerpt), tool name,
+session ID, failing message ordinal, and zero-based call index. Use the session
+ID and ordinal to inspect the original message. After a transcript changes,
+lookup waits for refreshed findings before returning its coordinates. `--limit`
+caps the number of matching failures returned (default 20, maximum 100). To
+search both successful and failed output, use `session search --in tool_result`.
+
+The same lookup is available via `POST /api/v1/friction/lookup` with JSON fields
+`text` (up to 65,536 bytes), `tool` (optional, up to 256 bytes), and `limit`
+(optional). SQLite archives and ordinary PostgreSQL mirrors support lookup.
+Hosted raw archives and ClickHouse mirrors do not expose this read.
 
 Read commands use the running daemon, starting one when needed, or an explicit
 `--server <url>` or `--pg` for the configured PostgreSQL hub. Supply a
