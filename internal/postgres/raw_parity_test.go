@@ -313,16 +313,64 @@ func TestCompareRawParityFullStructCoverage(t *testing.T) {
 		})
 	}
 
-	// Verify signal and recency signal fields are also actively compared when
-	// quality_signal_version matches and neither side is pending.
-	for _, name := range append(append([]string(nil), rawParitySignalFields...), rawParityRecencySignalFields...) {
-		t.Run("SessionSignal."+name, func(t *testing.T) {
+	// Verify quality signal, recency signal, and tool observation fields
+	// independently of production comparison lists so dropping any field from
+	// rawParitySignalFields/rawParityRecencySignalFields/rawParityToolObservationFields
+	// fails the test immediately.
+	requiredSessionSignals := []struct {
+		field    string
+		wantDiff string
+	}{
+		{"ToolFailureSignalCount", "sessions.tool_failure_signal_count"},
+		{"ToolRetryCount", "sessions.tool_retry_count"},
+		{"EditChurnCount", "sessions.edit_churn_count"},
+		{"ConsecutiveFailureMax", "sessions.consecutive_failure_max"},
+		{"EndedWithRole", "sessions.ended_with_role"},
+		{"FinalFailureStreak", "sessions.final_failure_streak"},
+		{"CompactionCount", "sessions.compaction_count"},
+		{"MidTaskCompactionCount", "sessions.mid_task_compaction_count"},
+		{"ContextPressureMax", "sessions.context_pressure_max"},
+		{"HasToolCalls", "sessions.has_tool_calls"},
+		{"HasContextData", "sessions.has_context_data"},
+		{"ShortPromptCount", "sessions.short_prompt_count"},
+		{"UnstructuredStart", "sessions.unstructured_start"},
+		{"MissingSuccessCriteriaCount", "sessions.missing_success_criteria_count"},
+		{"MissingVerificationCount", "sessions.missing_verification_count"},
+		{"DuplicatePromptCount", "sessions.duplicate_prompt_count"},
+		{"NoCodeContextCount", "sessions.no_code_context_count"},
+		{"RunawayToolLoopCount", "sessions.runaway_tool_loop_count"},
+		{"Outcome", "sessions.outcome"},
+		{"OutcomeConfidence", "sessions.outcome_confidence"},
+		{"HealthScore", "sessions.health_score"},
+		{"HealthGrade", "sessions.health_grade"},
+	}
+	for _, tc := range requiredSessionSignals {
+		t.Run("SessionSignal."+tc.field, func(t *testing.T) {
 			legacy := sampleRawParitySnapshot()
 			hosted := sampleRawParitySnapshot()
-			mutateExportedField(&hosted.Session, name)
+			mutateExportedField(&hosted.Session, tc.field)
 			diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
 			require.NoError(t, err)
-			assert.Contains(t, diff.Differing, "sessions."+parityFieldName(name))
+			assert.Contains(t, diff.Differing, tc.wantDiff)
+		})
+	}
+
+	requiredToolObservations := []struct {
+		field    string
+		wantDiff string
+	}{
+		{"ObservedOutcome", "tool_calls.observed_outcome"},
+		{"ObservedRepeat", "tool_calls.observed_repeat"},
+		{"SequenceEnding", "tool_calls.sequence_ending"},
+	}
+	for _, tc := range requiredToolObservations {
+		t.Run("ToolObservation."+tc.field, func(t *testing.T) {
+			legacy := sampleRawParitySnapshot()
+			hosted := sampleRawParitySnapshot()
+			mutateExportedField(&hosted.Messages[0].ToolCalls[0], tc.field)
+			diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+			require.NoError(t, err)
+			assert.Contains(t, diff.Differing, tc.wantDiff)
 		})
 	}
 

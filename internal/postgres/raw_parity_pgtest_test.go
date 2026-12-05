@@ -28,140 +28,749 @@ import (
 	"go.kenn.io/agentsview/internal/storage"
 )
 
-// TestRawParityColumnCoverage fails whenever a column is added to any of the
-// nine persisted content tables in PostgreSQL without either wiring it into
-// the parity loader/comparator or explicitly excluding it with a reason.
+// TestRawParityColumnCoverage proves two things against live PostgreSQL tables:
+//  1. Every non-excluded column across all nine persisted content tables is
+//     actually loaded and compared by CompareRawParity (mutating its value on
+//     the hosted row produces the expected discrepancy path).
+//  2. Every column present in information_schema.columns is either live-verified
+//     above or listed in deliberateExclusions, so future schema migrations
+//     cannot silently escape parity coverage.
 func TestRawParityColumnCoverage(t *testing.T) {
 	t.Parallel()
-	f := newHostedFixture(t, "tenant-parity-cols")
+	dsn := testPGURL(t)
+	const version = "parser-data-colcov-v1"
 
-	accounted := map[string]map[string]bool{
+	// 1. Provision separate legacy and hosted schemas with one synced Claude session.
+	legacySchema := newRandomParitySchema(t, "legacy_colcov")
+	legacyAdmin, err := Open(t.Context(), dsn, legacySchema, false)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
+		defer cancel()
+		_, dropErr := legacyAdmin.ExecContext(ctx, `DROP SCHEMA IF EXISTS "`+legacySchema+`" CASCADE`)
+		assert.NoError(t, dropErr)
+		assert.NoError(t, legacyAdmin.Close())
+	})
+	require.NoError(t, EnsureSchema(t.Context(), legacyAdmin, legacySchema))
+
+	hosted := newHostedFixture(t, "tenant-parity-cols")
+
+	claudeRoot := t.TempDir()
+	rawtest.Claude(t, claudeRoot)
+	claudeOracle, claudeEngine := rawtest.Oracle(t, parser.AgentClaude, claudeRoot, "", "")
+	require.Equal(t, 1, rawtest.SyncOracle(t, claudeEngine))
+
+	syncer, err := New(t.Context(), dsn, legacySchema, claudeOracle, "capture-device", false, storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, syncer.Close()) })
+	_, err = syncer.Push(t.Context(), true, nil)
+	require.NoError(t, err)
+
+	captureAndProjectToHosted(t, hosted, version, parser.AgentClaude, claudeRoot)
+
+	var hostedID string
+	require.NoError(t, hosted.runtime.QueryRowContext(t.Context(),
+		`SELECT b.session_id FROM raw_session_branches b WHERE b.member_id = $1 AND b.active`,
+		rawtest.ClaudeID,
+	).Scan(&hostedID))
+
+	// 2. Seed deterministic baseline rows across all nine tables on both sides
+	// so every non-excluded column has a real value to mutate.
+	seedSide := func(targetDB *sql.DB, sid string) {
+		t.Helper()
+		_, execErr := targetDB.ExecContext(t.Context(), `
+			UPDATE sessions SET
+				project = 'colcov-proj',
+				agent_label = 'Claude Code',
+				entrypoint = 'cli',
+				session_kind = 'interactive',
+				first_message = 'hello colcov',
+				started_at = '2026-06-01T12:00:00Z',
+				ended_at = '2026-06-01T12:05:00Z',
+				message_count = 1,
+				user_message_count = 1,
+				relationship_type = '',
+				total_output_tokens = 100,
+				peak_context_tokens = 1000,
+				has_total_output_tokens = true,
+				has_peak_context_tokens = true,
+				is_automated = false,
+				tool_failure_signal_count = 1,
+				tool_retry_count = 2,
+				edit_churn_count = 3,
+				consecutive_failure_max = 1,
+				outcome = 'completed',
+				outcome_confidence = 'high',
+				ended_with_role = 'assistant',
+				final_failure_streak = 0,
+				signals_pending_since = NULL,
+				compaction_count = 1,
+				mid_task_compaction_count = 0,
+				context_pressure_max = 0.5,
+				health_score = 90,
+				health_grade = 'A',
+				has_tool_calls = true,
+				has_context_data = true,
+				quality_signal_version = 3,
+				short_prompt_count = 1,
+				unstructured_start = false,
+				missing_success_criteria_count = 0,
+				missing_verification_count = 1,
+				duplicate_prompt_count = 0,
+				no_code_context_count = 0,
+				runaway_tool_loop_count = 0,
+				cwd = '/work/colcov',
+				git_branch = 'main',
+				source_session_id = 'colcov-src-1',
+				source_version = '2.0.0',
+				group_key = 'grp-colcov',
+				transcript_fidelity = 'full',
+				parser_malformed_lines = 0,
+				is_truncated = false,
+				secret_leak_count = 1,
+				secrets_rules_version = 'sec-v1',
+				termination_status = 'completed',
+				pr_links = '[{"url":"https://github.com/org/repo/pull/1","repo":"org/repo","number":1,"host":"github.com"}]',
+				friction_count = 1,
+				friction_rules_version = 'fric-v1'
+			WHERE id = $1`, sid)
+		require.NoError(t, execErr)
+
+		_, execErr = targetDB.ExecContext(t.Context(), `DELETE FROM messages WHERE session_id = $1`, sid)
+		require.NoError(t, execErr)
+		_, execErr = targetDB.ExecContext(t.Context(), `
+			INSERT INTO messages (
+				session_id, ordinal, role, content, thinking_text, timestamp,
+				has_thinking, has_tool_use, content_length, is_system, model,
+				reasoning_effort, token_usage, context_tokens, output_tokens,
+				usage_output_tokens, usage_web_search_requests, provider_id,
+				has_context_tokens, has_output_tokens, claude_message_id,
+				claude_request_id, source_type, source_subtype, prompt_source,
+				source_uuid, source_parent_uuid, is_sidechain, is_compact_boundary
+			) VALUES (
+				$1, 0, 'assistant', 'hello', 'think', '2026-06-01T12:00:01Z',
+				true, true, 5, false, 'claude-opus',
+				'high', '{"a":1}', 500, 100,
+				100, 1, 'anthropic',
+				true, true, 'cmsg-1',
+				'creq-1', 'assistant', 'text', 'interactive',
+				'uuid-1', 'uuid-0', false, false
+			)`, sid)
+		require.NoError(t, execErr)
+
+		_, execErr = targetDB.ExecContext(t.Context(), `DELETE FROM tool_calls WHERE session_id = $1`, sid)
+		require.NoError(t, execErr)
+		_, execErr = targetDB.ExecContext(t.Context(), `
+			INSERT INTO tool_calls (
+				session_id, message_ordinal, call_index, tool_name, category,
+				tool_use_id, input_json, skill_name, file_path,
+				result_content_length, result_content, subagent_session_id,
+				observed_outcome, observed_repeat, sequence_ending
+			) VALUES (
+				$1, 0, 0, 'Bash', 'shell',
+				'tu-1', '{"cmd":"ls"}', 'go', '/work/a.go',
+				2, 'ok', NULL,
+				'success', 'none', 'done'
+			)`, sid)
+		require.NoError(t, execErr)
+
+		_, execErr = targetDB.ExecContext(t.Context(), `DELETE FROM tool_result_events WHERE session_id = $1`, sid)
+		require.NoError(t, execErr)
+		_, execErr = targetDB.ExecContext(t.Context(), `
+			INSERT INTO tool_result_events (
+				session_id, tool_call_message_ordinal, call_index, event_index,
+				tool_use_id, agent_id, subagent_session_id, source, status,
+				content, content_length, timestamp
+			) VALUES (
+				$1, 0, 0, 0,
+				'tu-1', 'agent-1', NULL, 'tool_result', 'ok',
+				'ok', 2, '2026-06-01T12:00:02Z'
+			)`, sid)
+		require.NoError(t, execErr)
+
+		_, execErr = targetDB.ExecContext(t.Context(), `DELETE FROM usage_events WHERE session_id = $1`, sid)
+		require.NoError(t, execErr)
+		_, execErr = targetDB.ExecContext(t.Context(), `
+			INSERT INTO usage_events (
+				session_id, message_ordinal, source, model, provider_id,
+				input_tokens, output_tokens, cache_creation_input_tokens,
+				cache_read_input_tokens, reasoning_tokens, cost_microdollars,
+				cost_status, cost_source, occurred_at, dedup_key
+			) VALUES (
+				$1, 0, 'assistant', 'claude-opus', 'anthropic',
+				10, 20, 5,
+				3, 2, 1500,
+				'calculated', 'catalog', '2026-06-01T12:00:02Z', 'dk-1'
+			)`, sid)
+		require.NoError(t, execErr)
+
+		_, execErr = targetDB.ExecContext(t.Context(), `DELETE FROM session_plan_usage WHERE session_id = $1`, sid)
+		require.NoError(t, execErr)
+		_, execErr = targetDB.ExecContext(t.Context(), `
+			INSERT INTO session_plan_usage (
+				session_id, has_plan_usage, data_as_of, data_status, usage_source,
+				weekly_percent, five_hour_percent, credits, groups_json, is_final,
+				outcome_kind, outcome_at, counted_under, has_coverage,
+				last_capture_at, uncaptured_turns
+			) VALUES (
+				$1, true, '2026-06-01T12:05:00Z', 'complete', 'codex-cloud',
+				12.5, 3.25, '4.50', '[{"model":"gpt-5"}]', true,
+				'complete', '2026-06-01T12:05:00Z', '', true,
+				'2026-06-01T12:05:00Z', 0
+			)`, sid)
+		require.NoError(t, execErr)
+
+		_, execErr = targetDB.ExecContext(t.Context(), `DELETE FROM session_usage_totals WHERE session_id = $1`, sid)
+		require.NoError(t, execErr)
+		require.NoError(t, insertSessionUsageTotal(t.Context(), targetDB, sid, &db.SessionUsageTotal{
+			Source:        "claude-cost-state",
+			SubagentScope: "included",
+			Cost:          &money.Money{Microdollars: 4200},
+			Incomplete:    false,
+			Models: []db.SessionUsageTotalModel{
+				{Model: "claude-opus", InputTokens: 10, OutputTokens: 20, Cost: &money.Money{Microdollars: 4200}},
+			},
+		}))
+
+		_, execErr = targetDB.ExecContext(t.Context(), `DELETE FROM secret_findings WHERE session_id = $1`, sid)
+		require.NoError(t, execErr)
+		_, execErr = targetDB.ExecContext(t.Context(), `
+			INSERT INTO secret_findings (
+				session_id, rule_name, confidence, location_kind, message_ordinal,
+				call_index, event_index, match_start, match_end, match_index,
+				redacted_match, rules_version
+			) VALUES (
+				$1, 'generic-token', 'high', 'message', 0,
+				0, 0, 1, 5, 0,
+				'tok_***', 'sec-v1'
+			)`, sid)
+		require.NoError(t, execErr)
+
+		_, execErr = targetDB.ExecContext(t.Context(), `DELETE FROM friction_findings WHERE session_id = $1`, sid)
+		require.NoError(t, execErr)
+		errTitle := "[friction/error] Bash: exit 1"
+		_, execErr = targetDB.ExecContext(t.Context(), `
+			INSERT INTO friction_findings (
+				session_id, kind, detector, message_ordinal, call_index,
+				tool_name, label, text, evidence, title, fingerprint,
+				occurred_at, seq, rules_version
+			) VALUES (
+				$1, 'error', 'tool.error', 0, 0,
+				'Bash', 'lbl', 'exit 1', 'ev', $2, $3,
+				'2026-06-01T12:00:03Z', 1, 'fric-v1'
+			)`, sid, errTitle, friction.FingerprintTitle(errTitle))
+		require.NoError(t, execErr)
+	}
+	seedSide(legacyAdmin, rawtest.ClaudeID)
+	seedSide(hosted.runtime, hostedID)
+
+	baseline, err := CompareRawParity(t.Context(), legacyAdmin, hosted.runtime, RawParityOptions{ProcessingVersion: version})
+	require.NoError(t, err)
+	require.True(t, baseline.Pass, "seeded column-coverage baseline must pass: %+v", baseline.Discrepancies)
+
+	verifiedCols := map[string]map[string]bool{
+		"sessions":             {},
+		"messages":             {},
+		"tool_calls":           {},
+		"tool_result_events":   {},
+		"usage_events":         {},
+		"session_plan_usage":   {},
+		"session_usage_totals": {},
+		"secret_findings":      {},
+		"friction_findings":    {},
+	}
+
+	// checkMutation runs one SQL mutation on hosted, runs CompareRawParity,
+	// confirms every expected diff path appears, marks each col verified ONLY
+	// if its diff path was actually reported, and restores the hosted baseline.
+	checkMutation := func(table, updateSQL string, colToDiff map[string]string) {
+		t.Helper()
+		_, execErr := hosted.runtime.ExecContext(t.Context(), updateSQL, hostedID)
+		require.NoError(t, execErr, "mutating %s", table)
+		rep, cmpErr := CompareRawParity(t.Context(), legacyAdmin, hosted.runtime, RawParityOptions{ProcessingVersion: version})
+		require.NoError(t, cmpErr, "comparing %s", table)
+		require.False(t, rep.Pass, "mutation on %s must fail parity", table)
+		require.Len(t, rep.Discrepancies, 1, "mutation on %s expected 1 discrepancy", table)
+		diffSet := make(map[string]bool, len(rep.Discrepancies[0].Differing))
+		for _, d := range rep.Discrepancies[0].Differing {
+			diffSet[d] = true
+		}
+		for col, wantDiff := range colToDiff {
+			if assert.Truef(t, diffSet[wantDiff], "mutating %s.%s did not report %q (got %v)", table, col, wantDiff, rep.Discrepancies[0].Differing) {
+				verifiedCols[table][col] = true
+			}
+		}
+		seedSide(hosted.runtime, hostedID)
+	}
+
+	// 3. Exercise live PG loading + comparison for every non-excluded column.
+	checkMutation("sessions", `
+		UPDATE sessions SET
+			project = 'changed-proj',
+			agent_label = 'Changed',
+			entrypoint = 'ide',
+			session_kind = 'batch',
+			first_message = 'changed msg',
+			started_at = '2026-06-02T12:00:00Z',
+			ended_at = '2026-06-02T12:05:00Z',
+			message_count = 9,
+			user_message_count = 9,
+			relationship_type = 'subagent',
+			total_output_tokens = 999,
+			peak_context_tokens = 9999,
+			has_total_output_tokens = false,
+			has_peak_context_tokens = false,
+			is_automated = true,
+			tool_failure_signal_count = 9,
+			tool_retry_count = 9,
+			edit_churn_count = 9,
+			consecutive_failure_max = 9,
+			outcome = 'failed',
+			outcome_confidence = 'low',
+			ended_with_role = 'user',
+			final_failure_streak = 9,
+			compaction_count = 9,
+			mid_task_compaction_count = 9,
+			context_pressure_max = 0.9,
+			health_score = 10,
+			health_grade = 'F',
+			has_tool_calls = false,
+			has_context_data = false,
+			short_prompt_count = 9,
+			unstructured_start = true,
+			missing_success_criteria_count = 9,
+			missing_verification_count = 9,
+			duplicate_prompt_count = 9,
+			no_code_context_count = 9,
+			runaway_tool_loop_count = 9,
+			cwd = '/work/changed',
+			git_branch = 'other',
+			source_session_id = 'changed-src',
+			source_version = '9.9.9',
+			group_key = 'grp-changed',
+			transcript_fidelity = 'partial',
+			parser_malformed_lines = 4,
+			is_truncated = true,
+			secret_leak_count = 7,
+			termination_status = 'failed',
+			pr_links = '[{"url":"https://github.com/org/repo/pull/2","repo":"org/repo","number":2,"host":"github.com"}]',
+			friction_count = 7
+		WHERE id = $1`,
+		map[string]string{
+			"project":                        "sessions.project",
+			"agent_label":                    "sessions.agent_label",
+			"entrypoint":                     "sessions.entrypoint",
+			"session_kind":                   "sessions.session_kind",
+			"first_message":                  "sessions.first_message",
+			"started_at":                     "sessions.started_at",
+			"ended_at":                       "sessions.ended_at",
+			"message_count":                  "sessions.message_count",
+			"user_message_count":             "sessions.user_message_count",
+			"relationship_type":              "relationships.relationship_type",
+			"total_output_tokens":            "sessions.total_output_tokens",
+			"peak_context_tokens":            "sessions.peak_context_tokens",
+			"has_total_output_tokens":        "sessions.has_total_output_tokens",
+			"has_peak_context_tokens":        "sessions.has_peak_context_tokens",
+			"is_automated":                   "sessions.is_automated",
+			"tool_failure_signal_count":      "sessions.tool_failure_signal_count",
+			"tool_retry_count":               "sessions.tool_retry_count",
+			"edit_churn_count":               "sessions.edit_churn_count",
+			"consecutive_failure_max":        "sessions.consecutive_failure_max",
+			"outcome":                        "sessions.outcome",
+			"outcome_confidence":             "sessions.outcome_confidence",
+			"ended_with_role":                "sessions.ended_with_role",
+			"final_failure_streak":           "sessions.final_failure_streak",
+			"compaction_count":               "sessions.compaction_count",
+			"mid_task_compaction_count":      "sessions.mid_task_compaction_count",
+			"context_pressure_max":           "sessions.context_pressure_max",
+			"health_score":                   "sessions.health_score",
+			"health_grade":                   "sessions.health_grade",
+			"has_tool_calls":                 "sessions.has_tool_calls",
+			"has_context_data":               "sessions.has_context_data",
+			"short_prompt_count":             "sessions.short_prompt_count",
+			"unstructured_start":             "sessions.unstructured_start",
+			"missing_success_criteria_count": "sessions.missing_success_criteria_count",
+			"missing_verification_count":     "sessions.missing_verification_count",
+			"duplicate_prompt_count":         "sessions.duplicate_prompt_count",
+			"no_code_context_count":          "sessions.no_code_context_count",
+			"runaway_tool_loop_count":        "sessions.runaway_tool_loop_count",
+			"cwd":                            "sessions.cwd",
+			"git_branch":                     "sessions.git_branch",
+			"source_session_id":              "sessions.source_session_id",
+			"source_version":                 "sessions.source_version",
+			"group_key":                      "sessions.group_key",
+			"transcript_fidelity":            "sessions.transcript_fidelity",
+			"parser_malformed_lines":         "sessions.parser_malformed_lines",
+			"is_truncated":                   "sessions.is_truncated",
+			"secret_leak_count":              "sessions.secret_leak_count",
+			"termination_status":             "sessions.termination_status",
+			"pr_links":                       "sessions.pr_links",
+			"friction_count":                 "sessions.friction_count",
+		},
+	)
+	checkMutation("sessions",
+		`UPDATE sessions SET parent_session_id = 'ghost-parent' WHERE id = $1`,
+		map[string]string{"parent_session_id": "relationships.parent"},
+	)
+
+	checkMutation("messages", `
+		UPDATE messages SET
+			role = 'user',
+			content = 'changed',
+			thinking_text = 'changed-think',
+			timestamp = '2026-06-02T12:00:01Z',
+			has_thinking = false,
+			has_tool_use = false,
+			content_length = 99,
+			is_system = true,
+			model = 'other-model',
+			reasoning_effort = 'low',
+			token_usage = '{"a":2}',
+			context_tokens = 999,
+			output_tokens = 999,
+			usage_output_tokens = 999,
+			usage_web_search_requests = 9,
+			provider_id = 'other-provider',
+			has_context_tokens = false,
+			has_output_tokens = false,
+			claude_message_id = 'cmsg-2',
+			claude_request_id = 'creq-2',
+			source_type = 'user',
+			source_subtype = 'other',
+			prompt_source = 'batch',
+			source_uuid = 'uuid-2',
+			source_parent_uuid = 'uuid-9',
+			is_sidechain = true,
+			is_compact_boundary = true
+		WHERE session_id = $1 AND ordinal = 0`,
+		map[string]string{
+			"role":                      "messages.role",
+			"content":                   "messages.content",
+			"thinking_text":             "messages.thinking_text",
+			"timestamp":                 "messages.timestamp",
+			"has_thinking":              "messages.has_thinking",
+			"has_tool_use":              "messages.has_tool_use",
+			"content_length":            "messages.content_length",
+			"is_system":                 "messages.is_system",
+			"model":                     "messages.model",
+			"reasoning_effort":          "messages.reasoning_effort",
+			"token_usage":               "messages.token_usage",
+			"context_tokens":            "messages.context_tokens",
+			"output_tokens":             "messages.output_tokens",
+			"usage_output_tokens":       "messages.usage_output_tokens",
+			"usage_web_search_requests": "messages.usage_web_search_requests",
+			"provider_id":               "messages.provider_id",
+			"has_context_tokens":        "messages.has_context_tokens",
+			"has_output_tokens":         "messages.has_output_tokens",
+			"claude_message_id":         "messages.claude_message_id",
+			"claude_request_id":         "messages.claude_request_id",
+			"source_type":               "messages.source_type",
+			"source_subtype":            "messages.source_subtype",
+			"prompt_source":             "messages.prompt_source",
+			"source_uuid":               "messages.source_uuid",
+			"source_parent_uuid":        "messages.source_parent_uuid",
+			"is_sidechain":              "messages.is_sidechain",
+			"is_compact_boundary":       "messages.is_compact_boundary",
+		},
+	)
+	checkMutation("messages",
+		`UPDATE messages SET ordinal = 5 WHERE session_id = $1 AND ordinal = 0`,
+		map[string]string{"ordinal": "messages.ordinal"},
+	)
+
+	checkMutation("tool_calls", `
+		UPDATE tool_calls SET
+			tool_name = 'Edit',
+			category = 'file',
+			tool_use_id = 'tu-2',
+			input_json = '{"cmd":"pwd"}',
+			skill_name = 'rust',
+			file_path = '/work/b.go',
+			result_content_length = 99,
+			result_content = 'err',
+			subagent_session_id = 'ghost-sub',
+			observed_outcome = 'failure',
+			observed_repeat = 'retry',
+			sequence_ending = 'aborted'
+		WHERE session_id = $1 AND message_ordinal = 0 AND call_index = 0`,
+		map[string]string{
+			"tool_name":             "tool_calls.tool_name",
+			"category":              "tool_calls.category",
+			"tool_use_id":           "tool_calls.tool_use_id",
+			"input_json":            "tool_calls.input_json",
+			"skill_name":            "tool_calls.skill_name",
+			"file_path":             "tool_calls.file_path",
+			"result_content_length": "tool_calls.result_content_length",
+			"result_content":        "tool_calls.result_content",
+			"subagent_session_id":   "relationships.call_subagent",
+			"observed_outcome":      "tool_calls.observed_outcome",
+			"observed_repeat":       "tool_calls.observed_repeat",
+			"sequence_ending":       "tool_calls.sequence_ending",
+		},
+	)
+	checkMutation("tool_calls",
+		`UPDATE tool_calls SET message_ordinal = 9 WHERE session_id = $1`,
+		map[string]string{"message_ordinal": "tool_calls.orphan"},
+	)
+	checkMutation("tool_calls",
+		`UPDATE tool_calls SET call_index = 9 WHERE session_id = $1`,
+		map[string]string{"call_index": "tool_calls.call_index"},
+	)
+
+	checkMutation("tool_result_events", `
+		UPDATE tool_result_events SET
+			tool_use_id = 'tu-9',
+			agent_id = 'agent-9',
+			subagent_session_id = 'ghost-evt-sub',
+			source = 'other',
+			status = 'error',
+			content = 'changed-evt',
+			content_length = 99,
+			timestamp = '2026-06-02T12:00:02Z'
+		WHERE session_id = $1 AND tool_call_message_ordinal = 0 AND call_index = 0 AND event_index = 0`,
+		map[string]string{
+			"tool_use_id":         "tool_result_events.tool_use_id",
+			"agent_id":            "tool_result_events.agent_id",
+			"subagent_session_id": "relationships.event_subagent",
+			"source":              "tool_result_events.source",
+			"status":              "tool_result_events.status",
+			"content":             "tool_result_events.content",
+			"content_length":      "tool_result_events.content_length",
+			"timestamp":           "tool_result_events.timestamp",
+		},
+	)
+	checkMutation("tool_result_events",
+		`UPDATE tool_result_events SET tool_call_message_ordinal = 9 WHERE session_id = $1`,
+		map[string]string{"tool_call_message_ordinal": "tool_result_events.orphan"},
+	)
+	checkMutation("tool_result_events",
+		`UPDATE tool_result_events SET call_index = 9 WHERE session_id = $1`,
+		map[string]string{"call_index": "tool_result_events.orphan"},
+	)
+	checkMutation("tool_result_events",
+		`UPDATE tool_result_events SET event_index = 9 WHERE session_id = $1`,
+		map[string]string{"event_index": "tool_result_events.event_index"},
+	)
+
+	checkMutation("usage_events", `
+		UPDATE usage_events SET
+			message_ordinal = 9,
+			source = 'subagent',
+			model = 'other-model',
+			provider_id = 'other-provider',
+			input_tokens = 99,
+			output_tokens = 99,
+			cache_creation_input_tokens = 99,
+			cache_read_input_tokens = 99,
+			reasoning_tokens = 99,
+			cost_microdollars = 9999,
+			cost_status = 'estimated',
+			cost_source = 'fallback',
+			occurred_at = '2026-06-02T12:00:02Z',
+			dedup_key = 'dk-9'
+		WHERE session_id = $1`,
+		map[string]string{
+			"message_ordinal":             "usage_events.message_ordinal",
+			"source":                      "usage_events.source",
+			"model":                       "usage_events.model",
+			"provider_id":                 "usage_events.provider_id",
+			"input_tokens":                "usage_events.input_tokens",
+			"output_tokens":               "usage_events.output_tokens",
+			"cache_creation_input_tokens": "usage_events.cache_creation_input_tokens",
+			"cache_read_input_tokens":     "usage_events.cache_read_input_tokens",
+			"reasoning_tokens":            "usage_events.reasoning_tokens",
+			"cost_microdollars":           "usage_events.cost",
+			"cost_status":                 "usage_events.cost_status",
+			"cost_source":                 "usage_events.cost_source",
+			"occurred_at":                 "usage_events.occurred_at",
+			"dedup_key":                   "usage_events.dedup_key",
+		},
+	)
+
+	checkMutation("session_plan_usage", `
+		UPDATE session_plan_usage SET
+			has_plan_usage = false,
+			data_as_of = '2026-06-02T12:05:00Z',
+			data_status = 'partial',
+			usage_source = 'other',
+			weekly_percent = 50.0,
+			five_hour_percent = 25.0,
+			credits = '9.99',
+			groups_json = '[{"model":"gpt-6"}]',
+			is_final = false,
+			outcome_kind = 'incomplete',
+			outcome_at = '2026-06-02T12:05:00Z',
+			counted_under = 'ghost-root',
+			has_coverage = false,
+			last_capture_at = '2026-06-02T12:05:00Z',
+			uncaptured_turns = 5
+		WHERE session_id = $1`,
+		map[string]string{
+			"has_plan_usage":    "session_plan_usage.has_plan_usage",
+			"data_as_of":        "session_plan_usage.data_as_of",
+			"data_status":       "session_plan_usage.data_status",
+			"usage_source":      "session_plan_usage.usage_source",
+			"weekly_percent":    "session_plan_usage.weekly_percent",
+			"five_hour_percent": "session_plan_usage.five_hour_percent",
+			"credits":           "session_plan_usage.credits",
+			"groups_json":       "session_plan_usage.groups",
+			"is_final":          "session_plan_usage.final",
+			"outcome_kind":      "session_plan_usage.outcome_kind",
+			"outcome_at":        "session_plan_usage.outcome_at",
+			"counted_under":     "relationships.usage_root",
+			"has_coverage":      "session_plan_usage.has_coverage",
+			"last_capture_at":   "session_plan_usage.last_capture_at",
+			"uncaptured_turns":  "session_plan_usage.uncaptured_turns",
+		},
+	)
+
+	checkMutation("session_usage_totals", `
+		UPDATE session_usage_totals SET
+			source = 'other-source',
+			subagent_scope = 'excluded',
+			cost_microdollars = 9999,
+			incomplete = true,
+			models_json = '[{"model":"other","input_tokens":1}]'
+		WHERE session_id = $1`,
+		map[string]string{
+			"source":            "session_usage_totals.source",
+			"subagent_scope":    "session_usage_totals.subagent_scope",
+			"cost_microdollars": "session_usage_totals.cost",
+			"incomplete":        "session_usage_totals.incomplete",
+			"models_json":       "session_usage_totals.models",
+		},
+	)
+
+	checkMutation("secret_findings", `
+		UPDATE secret_findings SET
+			rule_name = 'other-rule',
+			confidence = 'low',
+			location_kind = 'tool_call',
+			message_ordinal = 2,
+			call_index = 2,
+			event_index = 2,
+			match_start = 10,
+			match_end = 20,
+			match_index = 2,
+			redacted_match = 'other_***',
+			rules_version = 'sec-v9'
+		WHERE session_id = $1`,
+		map[string]string{
+			"rule_name":       "secret_findings.rule_name",
+			"confidence":      "secret_findings.confidence",
+			"location_kind":   "secret_findings.location_kind",
+			"message_ordinal": "secret_findings.message_ordinal",
+			"call_index":      "secret_findings.call_index",
+			"event_index":     "secret_findings.event_index",
+			"match_start":     "secret_findings.match_start",
+			"match_end":       "secret_findings.match_end",
+			"match_index":     "secret_findings.match_index",
+			"redacted_match":  "secret_findings.redacted_match",
+			"rules_version":   "secret_findings.rules_version",
+		},
+	)
+
+	checkMutation("friction_findings", `
+		UPDATE friction_findings SET
+			kind = 'workaround',
+			detector = 'other.detector',
+			message_ordinal = 2,
+			call_index = 2,
+			tool_name = 'Edit',
+			label = 'changed-lbl',
+			text = 'changed-text',
+			evidence = 'changed-ev',
+			title = '[friction/workaround] changed-lbl: changed-text',
+			fingerprint = 'fl1:changed',
+			occurred_at = '2026-06-02T12:00:03Z',
+			seq = 9,
+			rules_version = 'fric-v9'
+		WHERE session_id = $1`,
+		map[string]string{
+			"kind":            "friction_findings.kind",
+			"detector":        "friction_findings.detector",
+			"message_ordinal": "friction_findings.message_ordinal",
+			"call_index":      "friction_findings.call_index",
+			"tool_name":       "friction_findings.tool_name",
+			"label":           "friction_findings.label",
+			"text":            "friction_findings.text",
+			"evidence":        "friction_findings.evidence",
+			"title":           "friction_findings.title",
+			"fingerprint":     "friction_findings.fingerprint",
+			"occurred_at":     "friction_findings.occurred_at",
+			"seq":             "friction_findings.seq",
+			"rules_version":   "friction_findings.rules_version",
+		},
+	)
+
+	// 4. Deliberate exclusions: columns that are transport/physical keys,
+	// custody paths, clocks, curation metadata, version-gating preconditions,
+	// or candidate match keys (agent). Every other column in PostgreSQL must
+	// have been live-verified above.
+	deliberateExclusions := map[string]map[string]bool{
 		"sessions": {
-			// Selected by scanRawParitySession (pgSessionCols + friction summary)
-			"id": true, "project": true, "project_assigned": true, "machine": true,
-			"agent": true, "agent_label": true, "entrypoint": true, "session_kind": true,
-			"first_message": true, "display_name": true, "session_name": true,
-			"created_at": true, "started_at": true, "ended_at": true,
-			"message_count": true, "user_message_count": true,
-			"parent_session_id": true, "parser_parent_session_id": true, "relationship_type": true,
-			"total_output_tokens": true, "peak_context_tokens": true,
-			"has_total_output_tokens": true, "has_peak_context_tokens": true,
-			"is_automated":              true,
-			"tool_failure_signal_count": true, "tool_retry_count": true,
-			"edit_churn_count": true, "consecutive_failure_max": true,
-			"outcome": true, "outcome_confidence": true,
-			"ended_with_role": true, "final_failure_streak": true,
-			"signals_pending_since": true,
-			"compaction_count":      true, "mid_task_compaction_count": true,
-			"context_pressure_max": true,
-			"health_score":         true, "health_grade": true,
-			"has_tool_calls": true, "has_context_data": true,
-			"quality_signal_version": true,
-			"short_prompt_count":     true, "unstructured_start": true,
-			"missing_success_criteria_count": true, "missing_verification_count": true,
-			"duplicate_prompt_count": true, "no_code_context_count": true,
-			"runaway_tool_loop_count": true,
-			"data_version":            true, "cwd": true, "git_branch": true,
-			"source_session_id": true, "source_version": true,
-			"group_key": true, "transcript_fidelity": true,
-			"parser_malformed_lines": true, "is_truncated": true,
-			"secret_leak_count": true, "secrets_rules_version": true,
-			"deleted_at": true, "deletion_cause": true,
-			"termination_status": true, "transcript_revision": true,
-			"trash_includes_codex_pages": true, "pr_links": true, "labels": true,
-			"file_path":      true,
-			"friction_count": true, "friction_rules_version": true, "friction_hash": true,
-			// Explicitly excluded PG-only transport/custody/curation/bookkeeping columns
-			"tenant_id": true, "updated_at": true, "owner_marker": true,
-			"provenance_kind": true, "raw_group_id": true, "raw_content_revision": true,
-			"source_display_name": true, "source_deleted_at": true,
-			"source_trash_includes_codex_pages": true,
-			"source_archive_id":                 true, "source_database_generation": true,
+			// Physical/match/transport/custody identity
+			"id": true, "tenant_id": true, "machine": true, "agent": true,
+			"file_path": true, "owner_marker": true, "provenance_kind": true,
+			"raw_group_id": true, "raw_content_revision": true,
+			"source_archive_id": true, "source_database_generation": true,
+			// Clocks, sync bookkeeping, and curation state
+			"created_at": true, "updated_at": true, "transcript_revision": true,
+			"display_name": true, "source_display_name": true, "session_name": true,
+			"deleted_at": true, "source_deleted_at": true, "deletion_cause": true,
+			"trash_includes_codex_pages": true, "source_trash_includes_codex_pages": true,
+			"labels": true, "project_assigned": true,
 			"prompt_evidence_discarded": true, "automation_audit_hash": true,
-			"external_parent_session_id": true, "parser_relationship_type": true,
-			"relationship_inferred": true, "spawn_linked": true,
+			// Version stamps, recency gates, and session-ID-dependent hashes
+			"data_version": true, "quality_signal_version": true,
+			"signals_pending_since": true, "secrets_rules_version": true,
+			"friction_rules_version": true, "friction_hash": true,
+			// Auxiliary relationship bookkeeping (relationships compared via parent_session_id + raw_session_links)
+			"parser_parent_session_id": true, "external_parent_session_id": true,
+			"parser_relationship_type": true, "relationship_inferred": true, "spawn_linked": true,
 		},
 		"messages": {
-			// Selected by pgMessageCols + usage counters
-			"session_id": true, "ordinal": true, "role": true, "content": true,
-			"thinking_text": true, "timestamp": true, "has_thinking": true,
-			"has_tool_use": true, "content_length": true, "is_system": true,
-			"model": true, "reasoning_effort": true, "token_usage": true,
-			"context_tokens": true, "output_tokens": true, "provider_id": true,
-			"has_context_tokens": true, "has_output_tokens": true,
-			"claude_message_id": true, "claude_request_id": true,
-			"source_type": true, "source_subtype": true, "prompt_source": true,
-			"source_uuid": true, "source_parent_uuid": true,
-			"is_sidechain": true, "is_compact_boundary": true,
-			"usage_output_tokens": true, "usage_web_search_requests": true,
-			// Explicitly excluded PG-only derived/tenant columns
-			"tenant_id": true, "dialogue_text": true,
+			"tenant_id": true, "session_id": true, "dialogue_text": true,
 		},
 		"tool_calls": {
 			"id": true, "tenant_id": true, "session_id": true,
-			"message_ordinal": true, "call_index": true, "tool_name": true,
-			"category": true, "tool_use_id": true, "input_json": true,
-			"skill_name": true, "file_path": true, "result_content_length": true,
-			"result_content": true, "subagent_session_id": true,
-			"observed_outcome": true, "observed_repeat": true, "sequence_ending": true,
 		},
 		"tool_result_events": {
 			"id": true, "tenant_id": true, "session_id": true,
-			"tool_call_message_ordinal": true, "call_index": true, "event_index": true,
-			"tool_use_id": true, "agent_id": true, "subagent_session_id": true,
-			"source": true, "status": true, "content": true, "content_length": true,
-			"timestamp": true,
 		},
 		"usage_events": {
 			"id": true, "tenant_id": true, "session_id": true,
-			"message_ordinal": true, "source": true, "model": true, "provider_id": true,
-			"input_tokens": true, "output_tokens": true,
-			"cache_creation_input_tokens": true, "cache_read_input_tokens": true,
-			"reasoning_tokens": true, "cost_microdollars": true,
-			"cost_status": true, "cost_source": true, "occurred_at": true, "dedup_key": true,
 		},
 		"session_plan_usage": {
-			"tenant_id": true, "session_id": true, "has_plan_usage": true,
-			"data_as_of": true, "data_status": true, "usage_source": true,
-			"weekly_percent": true, "five_hour_percent": true, "credits": true,
-			"groups_json": true, "is_final": true, "outcome_kind": true,
-			"outcome_at": true, "counted_under": true, "has_coverage": true,
-			"last_capture_at": true, "uncaptured_turns": true,
+			"tenant_id": true, "session_id": true,
 		},
 		"session_usage_totals": {
-			"tenant_id": true, "session_id": true, "source": true,
-			"subagent_scope": true, "cost_microdollars": true,
-			"incomplete": true, "models_json": true,
+			"tenant_id": true, "session_id": true,
 		},
 		"secret_findings": {
-			"id": true, "tenant_id": true, "session_id": true,
-			"rule_name": true, "confidence": true, "location_kind": true,
-			"message_ordinal": true, "call_index": true, "event_index": true,
-			"match_start": true, "match_end": true, "match_index": true,
-			"redacted_match": true, "rules_version": true, "created_at": true,
+			"id": true, "tenant_id": true, "session_id": true, "created_at": true,
 		},
 		"friction_findings": {
-			"id": true, "tenant_id": true, "session_id": true,
-			"kind": true, "detector": true, "message_ordinal": true,
-			"call_index": true, "tool_name": true, "label": true,
-			"text": true, "evidence": true, "title": true, "fingerprint": true,
-			"occurred_at": true, "seq": true, "rules_version": true, "created_at": true,
+			"id": true, "tenant_id": true, "session_id": true, "created_at": true,
 		},
 	}
 
-	for table, cols := range accounted {
-		rows, err := f.admin.QueryContext(
+	for table, excluded := range deliberateExclusions {
+		rows, queryErr := hosted.admin.QueryContext(
 			t.Context(),
 			`SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2`,
-			f.schema, table,
+			hosted.schema, table,
 		)
-		require.NoError(t, err)
+		require.NoError(t, queryErr)
 		var actual []string
 		for rows.Next() {
 			var col string
 			require.NoError(t, rows.Scan(&col))
 			actual = append(actual, col)
-			assert.Truef(t, cols[col], "table %s column %s is neither compared by raw parity nor explicitly excluded", table, col)
+			inVerified := verifiedCols[table][col]
+			inExcluded := excluded[col]
+			assert.Falsef(t, inVerified && inExcluded, "table %s column %s is both live-verified and listed in deliberateExclusions", table, col)
+			assert.Truef(t, inVerified || inExcluded, "table %s column %s is neither live-verified by CompareRawParity nor explicitly excluded", table, col)
 		}
 		require.NoError(t, rows.Err())
 		require.NoError(t, rows.Close())
@@ -579,6 +1188,27 @@ func TestCompareRawParityTwoSchemaEndToEnd(t *testing.T) {
 	assert.False(t, report.Pass)
 	require.Len(t, report.Discrepancies, 1)
 	assert.Contains(t, report.Discrepancies[0].Differing, "relationships.parent")
+
+	// 8b. Delete a hosted session's public-ID alias mapping -> detected under public_id.lookup.
+	var claudeGroupID string
+	require.NoError(t, hosted.runtime.QueryRowContext(t.Context(),
+		`SELECT raw_group_id FROM sessions WHERE id = $1`, hostedClaudeID,
+	).Scan(&claudeGroupID))
+	_, err = hosted.runtime.ExecContext(t.Context(),
+		`DELETE FROM raw_session_public_aliases WHERE group_id = $1`, claudeGroupID,
+	)
+	require.NoError(t, err)
+	report, err = CompareRawParity(t.Context(), legacyRO, hostedRO, RawParityOptions{ProcessingVersion: version})
+	require.NoError(t, err)
+	assert.False(t, report.Pass)
+	var sawPublicIDDiff bool
+	for _, d := range report.Discrepancies {
+		if d.Class == "differs" && len(d.Legacy) == 1 && d.Legacy[0].ID == rawtest.ClaudeID {
+			assert.Contains(t, d.Differing, "public_id.lookup")
+			sawPublicIDDiff = true
+		}
+	}
+	assert.True(t, sawPublicIDDiff, "expected public_id.lookup discrepancy for standalone Claude session with missing alias")
 
 	// 9. Readiness detects non-projected (pending / failed) heads against real tables.
 	_, err = hosted.admin.ExecContext(t.Context(),

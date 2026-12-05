@@ -277,6 +277,15 @@ func CompareRawParity(
 			if err != nil {
 				return RawParityReport{}, fmt.Errorf("comparing parity pair %s: %w", m.Legacy[0].ID, err)
 			}
+			lookupOK, err := verifyHostedPublicIDLookup(ctx, hostedTx, m.Raw[0].PublicID, m.Raw[0].ID)
+			if err != nil {
+				return RawParityReport{}, fmt.Errorf("verifying hosted public ID %s: %w", m.Raw[0].PublicID, err)
+			}
+			if !lookupOK {
+				diff.Differing = append(diff.Differing, "public_id.lookup")
+				slices.Sort(diff.Differing)
+				diff.Differing = slices.Compact(diff.Differing)
+			}
 			for _, note := range diff.Notes {
 				noteCounts[note]++
 			}
@@ -619,6 +628,43 @@ func loadHostedParityCandidates(
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// verifyHostedPublicIDLookup confirms that the public ID derived for a hosted
+// candidate resolves uniquely back to its expected physical session inside the
+// same REPEATABLE READ snapshot using HostedStore's lookup rules.
+func verifyHostedPublicIDLookup(
+	ctx context.Context, tx *sql.Tx, publicID, expectedSessionID string,
+) (bool, error) {
+	if publicID == "" {
+		return false, nil
+	}
+	resolved, err := resolveRawIdentity(ctx, tx, publicID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if resolved.State != RawIdentityUnique || resolved.SessionID != expectedSessionID {
+		return false, nil
+	}
+	// Mirror HostedStore.resolve: if a retained legacy row in the same schema
+	// also answers to this public ID (either literally or via hosted_legacy_alias),
+	// HostedStore.GetSession returns an ambiguity error.
+	var legacyCollision string
+	err = tx.QueryRowContext(
+		ctx,
+		`SELECT id FROM sessions WHERE provenance_kind = 'legacy' AND (id = $1 OR `+hostedLegacyAliasSQL+` = $1) LIMIT 1`,
+		publicID,
+	).Scan(&legacyCollision)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	if legacyCollision != "" {
+		return false, nil
+	}
+	return true, nil
 }
 
 // loadRawParitySnapshot loads every persisted content table for one physical
