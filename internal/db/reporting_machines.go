@@ -38,9 +38,11 @@ func loadMachineIdentities(ctx context.Context, tx *sql.Tx) (machineIdentities, 
 	if strings.TrimSpace(ids.local) == "" {
 		ids.local = ""
 	}
-	// A remote host's recorded origin names its sessions; an adopted alias
-	// redirects a former name of this archive. Aliases win, ordered last.
+	// Recorded devices name themselves; remote origins and adopted aliases
+	// override them, in that order.
 	rows, err := tx.QueryContext(ctx, `
+		SELECT device_id, device_id, -1 FROM raw_archive_devices
+		UNION ALL
 		SELECT substr(key, length('machine_origin:') + 1), value, 0
 		FROM pg_sync_state WHERE key LIKE 'machine\_origin:%' ESCAPE '\'
 		UNION ALL

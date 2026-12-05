@@ -78,6 +78,32 @@ func TestExportLocality(t *testing.T) {
 	}
 }
 
+func TestLocalityRawArchiveDevice(t *testing.T) {
+	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
+	d.SetReportingMachine(host)
+	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO raw_archive_devices(device_id,suppressions) VALUES (?,?)`, device, []byte(`{}`))
+	require.NoError(t, err)
+	insertExportSession(t, d, Session{ID: "imported", Machine: device, Agent: "claude"})
+	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "imported", Role: "user", Content: "hello", SourceUUID: "message"}}))
+	page, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Locality: true})
+	require.NoError(t, err)
+	require.Len(t, page.Rows, 1)
+	assert.Equal(t, "foreign", page.Rows[0].Locality)
+	changes, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Locality: true})
+	require.NoError(t, err)
+	require.NotEmpty(t, changes.Changes)
+	for _, change := range changes.Changes {
+		assert.Equal(t, "foreign", change.Locality)
+	}
+	stream, err := streamSession(t, d, ConversationSessionOptions{SessionID: "imported", Locality: true})
+	require.NoError(t, err)
+	assert.Equal(t, "foreign", stream.header.Locality)
+}
+
 func TestMachineLocality(t *testing.T) {
 	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
