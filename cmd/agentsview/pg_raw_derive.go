@@ -183,6 +183,11 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 			return fail(err)
 		}
 	}
+	if pg.RawDerivation {
+		if err = postgres.CheckHostedPricingRefreshPrivileges(ctx, database, pg.Schema); err != nil {
+			return fail(err)
+		}
+	}
 	if err = wireReplicaVectorSearch(ctx, app, pgReplica{}, store, "hosted pg serve"); err != nil {
 		return fail(err)
 	}
@@ -245,13 +250,15 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 	}
 	startup := replicaServeStartup{cfg: app, ctx: ctx, rtOpts: rtOpts, srv: server.New(app, store, nil, opts...), cleanup: cleanup}
 	startup.startWorker = func() {
-		pricingRuntime = poller.Start(ctx, poller.Job{
-			Name: pricingRefreshJobName, Interval: pricingRefreshInterval,
-			Jitter: pricingRefreshJitter, Cooldown: pricingrefresh.RefreshCooldown,
-			RunAtStart: true, Run: func(ctx context.Context) error {
-				return pricingrefresh.RefreshStore(ctx, postgres.NewPricingStore(database), pricing.FetchCatalogContext)
-			},
-		})
+		if pg.RawDerivation {
+			pricingRuntime = poller.Start(ctx, poller.Job{
+				Name: pricingRefreshJobName, Interval: pricingRefreshInterval,
+				Jitter: pricingRefreshJitter, Cooldown: pricingrefresh.RefreshCooldown,
+				RunAtStart: true, Run: func(ctx context.Context) error {
+					return pricingrefresh.RefreshStore(ctx, postgres.NewPricingStore(database), pricing.FetchCatalogContext)
+				},
+			})
+		}
 		if runtime != nil {
 			runtime.Start()
 		}

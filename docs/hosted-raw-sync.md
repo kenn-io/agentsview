@@ -18,7 +18,7 @@ flowchart LR
     Client --> Checkpoint["Local upload checkpoint"]
     Storage --> Parser["Isolated server parsing"]
     Parser --> PostgreSQL["PostgreSQL projection"]
-    PostgreSQL -. "future consumer" .-> Embeddings["Server embeddings"]
+    PostgreSQL --> Embeddings["Server embeddings"]
 ```
 
 The server can now parse accepted generations directly into PostgreSQL. Enable
@@ -26,8 +26,17 @@ The server can now parse accepted generations directly into PostgreSQL. Enable
 sessions browsable. Hosted processing uses no SQLite archive intermediary;
 SQLite databases captured from providers remain valid source artifacts. Hosted
 raw sync carries no archive labels or launcher parent links. Label filters on
-hosted sessions match nothing. Embedding work is durably queued, but its
-consumer is not implemented.
+hosted sessions match nothing. With embeddings configured, the server builds
+vectors from uploaded sessions and makes them available for meaning search.
+The embedding worker checks stored session progress and does not read the raw
+embedding outbox. Permanently rejected messages stay unindexed until the
+session revision or embedding generation changes; other messages remain
+searchable. Transient endpoint failures retry on the next worker poll.
+Rate-limited sessions do not block later sessions. For the same session ID and
+embedding generation, the server reuses vectors when document keys, content
+hashes and chunk coverage match. Ordinary raw edits create a new session ID,
+so the server embeds that session again. Cross-session vector reuse is deferred
+to kit.
 
 Device enrollment and revocation remain operator-managed. The operator supplies
 each laptop with a server URL, device ID and credential. There is no public
@@ -93,6 +102,30 @@ existing raw rows must already belong to the chosen tenant. Unknown relations,
 unmanaged vector layouts and conflicting ownership can block adoption. Plan
 imports and schema upgrades during an operator-controlled maintenance window.
 Runtime startup never migrates or provisions the hosted schema.
+
+For meaning search, install pgvector in the database and configure `[vector]`
+and `[vector.embeddings]` on the server before provisioning. Use the same
+embedding configuration when starting the server. Provision again after
+changing the model or its recipe so the owner creates the new generation's
+chunk table. Older generation tables remain for the operator to manage. For
+example, with an OpenAI-compatible embedding endpoint:
+
+```toml
+[vector]
+enabled = true
+
+[vector.embeddings]
+model = "nomic-embed-text"
+dimension = 768
+max_input_chars = 4000
+default_server = "local"
+
+[vector.embeddings.servers.local]
+endpoint = "http://127.0.0.1:11434/v1"
+```
+
+See the [vector configuration reference](semantic-search.md#enabling-vector)
+for other models and endpoints.
 
 Create a separate login role with
 `NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT`,
@@ -175,6 +208,25 @@ GRANT INSERT, UPDATE ON hosted_sessions.excluded_sessions TO hosted_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON hosted_sessions.model_pricing,
   hosted_sessions.model_pricing_bands, hosted_sessions.genai_pricing,
   hosted_sessions.pricing_meta TO hosted_runtime;
+```
+
+When embeddings are enabled for stored content, grant the runtime role access
+to the vector generation and document tables, and to the active generation's
+chunk table. Repeat the chunk-table grant after provisioning a new generation:
+
+```sql
+GRANT SELECT ON hosted_sessions.vector_generations TO hosted_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON hosted_sessions.vector_documents,
+  hosted_sessions.vector_push_state TO hosted_runtime;
+GRANT SELECT, INSERT, DELETE ON hosted_sessions.vector_chunks_g<ID>
+  TO hosted_runtime;
+```
+
+The embedding worker uses these grants to publish vectors and remove stale
+documents. Search uploaded sessions with:
+
+```bash
+agentsview session search --pg --semantic "your query"
 ```
 
 The hosted schema reserves `raw_rollout_scopes` for owner-managed cutover policy.
