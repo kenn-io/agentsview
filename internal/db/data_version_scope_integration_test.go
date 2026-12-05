@@ -450,7 +450,7 @@ func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
 		{"full rebuild with marker", 133, 133, true},
 		{"unpromoted version 188", 188, 0, true}, // Version 189 reparses Claude sessions.
 		{"unpromoted version 204", db.CurrentDataVersion() - 3, 0, true},
-		{"unpromoted version 206", db.CurrentDataVersion() - 1, 0, false}, // Version 207 has an empty scope.
+		{"unpromoted version 207", db.CurrentDataVersion() - 1, 0, true}, // Version 208 reparses native identities.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			database := dbtest.OpenTestDB(t)

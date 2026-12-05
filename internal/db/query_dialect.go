@@ -65,6 +65,9 @@ type QueryDialect struct {
 	// members of the IncludeChildren tree CTE. Empty means "UNION"; ClickHouse
 	// accepts only "UNION ALL" inside a recursive CTE.
 	recursiveUnion string
+	// recursiveChildJoin puts the tree first on SQLite so startup statistics
+	// cannot move a sessions scan outside the per-node child lookup.
+	recursiveChildJoin string
 	// starredPredicate renders the Starred filter for the given session id
 	// expression. Nil renders the correlated EXISTS the row stores use;
 	// ClickHouse needs an uncorrelated IN subquery.
@@ -122,6 +125,13 @@ func (d QueryDialect) recursiveUnionSQL() string {
 		return "UNION"
 	}
 	return d.recursiveUnion
+}
+
+func (d QueryDialect) recursiveChildJoinSQL() string {
+	if d.recursiveChildJoin == "" {
+		return "FROM sessions s JOIN tree t ON "
+	}
+	return d.recursiveChildJoin
 }
 
 // RecursiveUnionSQL returns the union operator supported by recursive CTEs.
@@ -184,10 +194,11 @@ func outerSessionID(q func(string) string) string {
 // SQLiteQueryDialect returns the SQLite SQL fragments used by the local store.
 func SQLiteQueryDialect() QueryDialect {
 	return QueryDialect{
-		name:             "sqlite",
-		placeholderStyle: placeholderQuestion,
-		trueLiteral:      "1",
-		falseLiteral:     "0",
+		name:               "sqlite",
+		placeholderStyle:   placeholderQuestion,
+		trueLiteral:        "1",
+		falseLiteral:       "0",
+		recursiveChildJoin: "FROM tree t CROSS JOIN sessions s ON ",
 		dateStartExpr: func(q func(string) string) string {
 			return "julianday(COALESCE(NULLIF(" + q("started_at") +
 				", ''), " + q("created_at") + "))"
@@ -848,7 +859,7 @@ func buildSessionFilterWithBuilder(
 	// belongs to the identity. Match those labels on each row directly so
 	// child sessions are neither excluded nor pulled in merely because their
 	// parent belongs to the requested project.
-	if f.ProjectLabels != nil {
+	if f.ProjectLabels != nil || f.IncludeChildren && f.Flat {
 		filterPreds, oneShotPred := sessionFilterPredicates(f, b, q)
 		allPreds := slices.Concat(basePreds, filterPreds)
 		if oneShotPred != "" {
@@ -895,8 +906,7 @@ func buildSessionFilterWithBuilder(
 		" AND " + b.dialect.SessionLivePredicate("root_session.") + " AND " +
 		rootMatch +
 		" " + b.dialect.recursiveUnionSQL() + " " +
-		"SELECT s.id FROM sessions s" +
-		" JOIN tree t ON " + b.dialect.ParentRelation("s", "t") +
+		"SELECT s.id " + b.dialect.recursiveChildJoinSQL() + b.dialect.ParentRelation("s", "t") +
 		" WHERE " + SessionTreeMemberPredicate(f, b.dialect, "s") +
 		") SELECT id FROM tree"
 
@@ -910,9 +920,24 @@ func buildSessionFilterWithBuilder(
 func SessionTreeMemberPredicate(
 	f SessionFilter, dialect QueryDialect, sessionAlias string,
 ) string {
-	f = f.withAnnotationSelection()
+	f = f.withSelectionDefaults(f.HasAnnotationFilter())
 	pred := sessionAlias + ".message_count > 0 AND " + dialect.SessionLivePredicate(sessionAlias+".")
 	if scope := dialect.AutomatedScopePredicate(NormalizeAutomatedScope(f.AutomatedScope, f.ExcludeAutomated), sessionAlias+".is_automated"); scope != "" {
+		if f.SidebarTree && f.ExcludeAutomated && !f.AutomatedFilterSet && f.AutomatedScope == "" && dialect.name != "clickhouse" {
+			linked := sessionAlias + ".relationship_type = 'subagent' AND "
+			if dialect.name != "sqlite" {
+				linked += "COALESCE(" + sessionAlias + ".parent_session_id, '') <> '' AND "
+			}
+			comparison := "IS NOT"
+			if dialect.name == "postgres" {
+				comparison = "IS DISTINCT FROM"
+			}
+			linked += "COALESCE(" + sessionAlias + ".parser_parent_session_id, '') = '' AND NOT " + spawnEdgeExistsDialectSQL(sessionAlias, comparison)
+			if dialect.name == "sqlite" {
+				linked += " AND EXISTS (SELECT 1 FROM session_external_parents ep WHERE ep.session_id = " + sessionAlias + ".id AND ep.parent_session_id = " + sessionAlias + ".parent_session_id)"
+			}
+			scope = "(" + scope + " OR (" + linked + "))"
+		}
 		pred += " AND " + scope
 	}
 	if f.OneShotFilterSet && f.ExcludeOneShot && f.HasAnnotationFilter() {
