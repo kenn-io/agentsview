@@ -61,14 +61,10 @@ func TestDBAdoptMachinePreservesUsageClassificationRepair(t *testing.T) {
 			require.NoError(t, err)
 			database, err = db.OpenWithArchiveContent(t.Context(), path, policy)
 			require.NoError(t, err)
-			if policy == config.ArchiveContentUsage {
-				assert.Equal(t, 203, database.GetSessionDataVersion(t.Context(), id))
-			} else {
-				// Version 208 reparses Codex-family sources to retain verified
-				// native identities, so the stale row remains queued until the
-				// explicit sync below.
-				assert.Equal(t, 203, database.GetSessionDataVersion(t.Context(), id))
-			}
+			// Version 208 reparses Codex-family sources to retain verified
+			// native identities, so the stale row remains queued until the
+			// explicit sync below for every archive policy.
+			assert.Equal(t, 203, database.GetSessionDataVersion(t.Context(), id))
 			local, err := config.LoadMinimal()
 			require.NoError(t, err)
 			cfg.Machine = local.InstallationID
