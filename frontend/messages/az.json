@@ -3322,7 +3322,7 @@
   "import_sync_server_unavailable": "Bu serverdə brauzer sinxronizasiyası mövcud deyil.",
   "empty_archive_read_only_title": "Hələ sessiya yoxdur",
   "empty_archive_title": "AI söhbətlərinizi əlavə edin",
-  "empty_archive_desc": "{agents} sessiyaları onlardan istifadə etdikdə burada avtomatik görünür.",
+  "empty_archive_desc": "{agents} və digər əksər agentlərin sessiyaları onlardan istifadə etdikdə burada avtomatik görünür.",
   "empty_archive_import_chatgpt": "ChatGPT ixracını əlavə et",
   "empty_archive_import_claude": "Claude.ai ixracını əlavə et",
   "empty_archive_sync_browser": "ChatGPT və ya Claude.ai-ni brauzerdən sinxronlaşdır",

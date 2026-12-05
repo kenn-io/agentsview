@@ -151,10 +151,10 @@ describe("EmptyArchivePanel", () => {
     await tick();
     const note = document.body.textContent ?? "";
     if (scenario.expected) {
-      const expected = `${scenario.expected} sessions appear here on their own once you use them.`;
+      const expected = `Sessions from ${scenario.expected} and most other agents appear here on their own once you use them.`;
       expect(note).toContain(expected);
     } else {
-      expect(note).not.toContain("sessions appear here on their own");
+      expect(note).not.toContain("appear here on their own");
     }
   });
 
@@ -164,7 +164,7 @@ describe("EmptyArchivePanel", () => {
     await tick();
     expect(document.body.textContent).toContain("No sessions yet");
     expect(document.body.textContent).not.toContain("Bring in your AI conversations");
-    expect(document.body.textContent).not.toContain("sessions appear here on their own");
+    expect(document.body.textContent).not.toContain("appear here on their own");
     expect(document.body.textContent).not.toContain("Import a ChatGPT export");
   });
 
