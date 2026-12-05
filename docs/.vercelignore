@@ -1,7 +1,5 @@
-# Vercel uploads docs/ as the project root and builds the site itself. Keep
-# local build output, the Python environment, and Vercel credentials out of the
-# upload. The hydrated assets/static and assets/generated folders must stay in:
-# the build has no Git checkout and uses them as uploaded.
+# Upload docs/ without local build output or Vercel credentials. assets/ stays:
+# the Vercel build has no Git checkout and uses the hydrated files.
 /.venv
 /site
 /.zensical-build.*
