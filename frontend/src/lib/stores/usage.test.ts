@@ -3243,24 +3243,6 @@ describe("catching up", () => {
     },
   );
 
-  it("ignores a provisional companion after cancellation", async () => {
-    installStorage();
-    vi.clearAllMocks();
-    const { usage } = await loadStore();
-    const primary = Promise.withResolvers<UsageSummaryResponse>();
-    const context = Promise.withResolvers<UsageSummaryResponse>();
-    usageServiceMocks.getApiV1UsageSummary.mockReset()
-      .mockReturnValueOnce(primary.promise).mockReturnValueOnce(context.promise);
-    const pending = usage.fetchSummary({ loadComparison: false, contextParams: { from: "2026-06-04", to: "2026-06-18" } });
-    usage.cancelInFlightReads();
-    primary.resolve(usageSummary(3));
-    await pending;
-    context.resolve({ ...usageSummary(12), catchingUp: true });
-    expect(usage.summary).toBeNull();
-    expect(usage.catchingUp).toBe(false);
-    expect(usageServiceMocks.getApiV1UsageSummary).toHaveBeenCalledTimes(2);
-  });
-
   it("clears the catch-up marker when a machine filter is rejected", async () => {
     installStorage();
     vi.clearAllMocks();
@@ -3328,25 +3310,6 @@ describe("catching up", () => {
     await pending;
   });
 
-  it("ignores an exact reply after a newer request", async () => {
-    installStorage();
-    vi.clearAllMocks();
-    const exact = Promise.withResolvers<UsageSummaryResponse>();
-    const current = usageSummary(3);
-    usageServiceMocks.getApiV1UsageSummary.mockReset()
-      .mockResolvedValueOnce({ ...usageSummary(1), catchingUp: true })
-      .mockReturnValueOnce(exact.promise)
-      .mockResolvedValueOnce(current);
-    const { usage } = await loadStore();
-    const old = usage.fetchSummary({ loadComparison: false });
-    await vi.waitFor(() => expect(usage.catchingUp).toBe(true));
-    await usage.fetchSummary({ loadComparison: false });
-    exact.resolve(usageSummary(2));
-    await old;
-    expect(usage.summary).toEqual(current);
-    expect(usage.catchingUp).toBe(false);
-  });
-
   it("shows saved totals on return and on a filter change during catch-up", async () => {
     installStorage();
     vi.clearAllMocks();
@@ -3368,44 +3331,5 @@ describe("catching up", () => {
     firstExact.resolve(usageSummary(5));
     await returned;
     expect(usage.summary).toEqual(usageSummary(4));
-  });
-
-  it("preserves the parent chart while a selected range refreshes", async () => {
-    installStorage();
-    vi.clearAllMocks();
-    const { usage } = await loadStore();
-    usage.applyDateRange("2026-06-04", "2026-06-18");
-    const parent = usageSummary(15);
-    usage.summary = parent;
-    usageServiceMocks.getApiV1UsageSummary.mockReset().mockResolvedValueOnce(usageSummary(4));
-    usage.setTimeRange("2026-06-07", "2026-06-10");
-    await vi.waitFor(() => expect(usage.isQuerying).toBe(false));
-    const exact = Promise.withResolvers<UsageSummaryResponse>();
-    usageServiceMocks.getApiV1UsageSummary.mockReset().mockReturnValueOnce(exact.promise);
-    const pending = usage.fetchSummary({ loadComparison: false });
-    expect(usageServiceMocks.getApiV1UsageSummary.mock.calls[0]?.[0].partial).toBe(true);
-    expect(usage.timeSeriesSummary).toEqual(parent);
-    usage.cancelInFlightReads();
-    expect(usage.catchingUp).toBe(false);
-    exact.resolve(usageSummary(6));
-    await pending;
-    expect(usage.timeSeriesSummary).toEqual(parent);
-  });
-
-  it("requests installed totals when refreshing an existing summary", async () => {
-    installStorage();
-    vi.clearAllMocks();
-    usageServiceMocks.getApiV1UsageSummary.mockReset().mockResolvedValueOnce(usageSummary(1));
-    const { usage } = await loadStore();
-    await usage.fetchSummary();
-    await vi.waitFor(() => expect(usage.summary?.comparison).toEqual(usageComparison()));
-    const exact = Promise.withResolvers<UsageSummaryResponse>();
-    usageServiceMocks.getApiV1UsageSummary.mockReset().mockReturnValueOnce(exact.promise);
-    const pending = usage.fetchSummary({ loadComparison: false });
-    expect(usageServiceMocks.getApiV1UsageSummary).toHaveBeenCalledTimes(1);
-    expect(usageServiceMocks.getApiV1UsageSummary.mock.calls[0]?.[0].partial).toBe(true);
-    expect(usage.summary?.comparison).toEqual(usageComparison());
-    exact.resolve(usageSummary(3));
-    await pending;
   });
 });

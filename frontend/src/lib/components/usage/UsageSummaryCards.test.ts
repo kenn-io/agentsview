@@ -332,20 +332,4 @@ describe("UsageSummaryCards", () => {
     expect(refresh).toHaveBeenCalledExactlyOnceWith({ preserveTimeRange: true });
     refresh.mockRestore();
   });
-
-  it("names a failed exact refresh while saved totals stay visible", async () => {
-    vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
-    usage.summary = issueSummary();
-    usage.errors.summary = "boom";
-
-    component = mount(UsageSummaryCards, { target: document.body });
-    await tick();
-
-    expect(cardValue("Total Input")).not.toBe("--");
-    const alert = document.querySelector('[role="alert"]')!;
-    expect(alert.textContent).toContain("Couldn't refresh totals");
-    expect(alert.textContent).not.toContain("Failed to load");
-    expect(alert.textContent).toContain("boom");
-    expect(alert.querySelector<HTMLButtonElement>("button")?.textContent).toBe("Retry");
-  });
 });

@@ -215,7 +215,7 @@
   const refreshStatus = $derived(
     usage.catchingUp
       ? usage.errors.summary ? m.usage_showing_saved_totals() : m.usage_catching_up()
-      : usage.querying.summary && usage.summary !== null ? m.shared_refresh_in_progress() : undefined,
+      : undefined,
   );
   const unsupportedUsageMessage = $derived.by(() => {
     const kind = usage.isTimeRangeSummaryProvisional || usage.catchingUp
@@ -595,7 +595,7 @@
         querySteps={usage.lastQuerySteps}
         liveQuery={usage.liveQuery}
         status={refreshStatus}
-        statusWidthSamples={[m.usage_catching_up(), m.usage_showing_saved_totals(), m.shared_refresh_in_progress()]}
+        statusWidthSamples={[m.usage_catching_up(), m.usage_showing_saved_totals()]}
         busy={usage.isQuerying}
         onRefresh={(reason) => reason === "manual" ? refreshUsage() : usage.markNewData()}
         label={m.usage_refresh()}

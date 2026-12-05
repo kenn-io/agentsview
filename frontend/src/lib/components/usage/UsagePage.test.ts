@@ -134,7 +134,6 @@ afterEach(() => {
   usage.referenceSummary = null;
   usage.lastUpdatedAt = null;
   usage.hasNewData = false;
-  usage.querying.summary = false;
   usage.topSessions = null;
   usage.errors.summary = null;
   usage.errors.topSessions = null;
@@ -168,15 +167,6 @@ function refreshStatusText(): string {
 }
 
 describe("UsagePage refresh behavior", () => {
-  it("labels the existing summary while an exact refresh runs", async () => {
-    vi.spyOn(usage, "fetchAll").mockResolvedValue();
-    usage.summary = usageSummaryWithUnsupported();
-    usage.querying.summary = true;
-    component = mount(UsagePage, { target: document.body });
-    await flushEffects();
-    expect(document.body.textContent).toContain("Refreshing…");
-  });
-
   it("labels provisional totals and holds empty conclusions", async () => {
     vi.spyOn(usage, "fetchAll").mockResolvedValue();
     vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
@@ -205,6 +195,7 @@ describe("UsagePage refresh behavior", () => {
     );
     expect(values).toContain("150");
     expect(values).not.toContain("--");
+    expect(document.body.textContent).toContain("Couldn't refresh totals");
     expect(document.body.textContent).toContain("Refresh failed");
     expect(document.body.textContent).toContain("Retry");
     // Nothing is loading any more, so the toolbar names the saved totals instead of claiming progress.
