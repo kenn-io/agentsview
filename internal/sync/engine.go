@@ -4540,9 +4540,9 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 	var eligibility passEpilogueEligibility
 	var wakePaths []string
 	var err error
-	// A handoff invalidates deletion proof. Repeat clean passes until one can
-	// establish it, while preserving changes and epilogue work from each pass.
-	for {
+	// A handoff invalidates deletion proof. Retry once, preserving changes and
+	// epilogue work from both passes; a later reconcile can settle deletions.
+	for range 2 {
 		passCtx := withHandoffPass(ctx)
 		passStats, passMetrics, passTombstoned, passEligibility, passWakePaths, passErr := e.reconcileWatchRootsStreamedLocked(
 			passCtx, plans, fullCoverage, force, onProgress,
