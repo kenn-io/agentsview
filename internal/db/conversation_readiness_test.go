@@ -14,6 +14,7 @@ import (
 
 type readinessConnector struct {
 	dsn   string
+	match func(string, []driver.NamedValue) bool
 	reads atomic.Int64
 }
 
@@ -33,7 +34,7 @@ type readinessConn struct {
 }
 
 func (c *readinessConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	if len(args) == 1 && args[0].Value == conversationVisibleBackfillPendingKey {
+	if c.connector.match != nil && c.connector.match(query, args) {
 		c.connector.reads.Add(1)
 	}
 	return c.SQLiteConn.QueryContext(ctx, query, args)
@@ -45,7 +46,12 @@ func TestVisibleExportChecksPendingBackfillOnce(t *testing.T) {
 	_, err := d.EnsureConversationExportInitialized(ctx)
 	require.NoError(t, err)
 
-	recorder := &readinessConnector{dsn: makeDSN(d.Path(), true)}
+	recorder := &readinessConnector{
+		dsn: makeDSN(d.Path(), true),
+		match: func(_ string, args []driver.NamedValue) bool {
+			return len(args) == 1 && args[0].Value == conversationVisibleBackfillPendingKey
+		},
+	}
 	reader := sql.OpenDB(recorder)
 	original := d.reader.Swap(reader)
 	t.Cleanup(func() {
