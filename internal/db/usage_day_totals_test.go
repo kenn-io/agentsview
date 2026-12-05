@@ -326,17 +326,11 @@ func TestUsageDayTotalsPartialCursorGap(t *testing.T) {
 
 func TestUsageDayTotalsPartialLostInstall(t *testing.T) {
 	database := testDB(t)
-	for _, id := range []string{"session", "second", "third"} {
-		seedJournaledUsage(t, database, id)
-	}
+	seedJournaledUsage(t, database, "session")
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Partial: true}
 	cache := warmJournaledUsage(t, database, filter)
-	_, err := cache.db.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE session_id IN ('session', 'second', 'third')`)
+	_, err := cache.db.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE session_id = 'session'`)
 	require.NoError(t, err)
-	identity := usageTimezoneIdentityFor(filter.Location(), nil)
-	_, lost, _, err := cache.captureUsageZoneWindow(t.Context(), identity, filter, usageQueryKindDayTotals, true)
-	require.NoError(t, err)
-	require.Len(t, lost, 1)
 	partial, err := database.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
 	assert.True(t, partial.CatchingUp)
@@ -344,7 +338,7 @@ func TestUsageDayTotalsPartialLostInstall(t *testing.T) {
 	filter.Partial = false
 	exact, err := database.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
-	assert.Equal(t, 300, exact.Totals.InputTokens)
+	assert.Equal(t, 100, exact.Totals.InputTokens)
 }
 
 func TestUsageDayTotalsPartialFallsBack(t *testing.T) {

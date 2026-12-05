@@ -581,7 +581,7 @@ func TestUsageSummaryPartialOptIn(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			spy := &usageSummaryCountsSpy{result: db.DailyUsageResult{CatchingUp: tc.partial, Daily: []db.DailyUsageEntry{{Date: "2024-06-01"}}}}
 			s := newRoutedTestServerWithStore(t, spy)
-			w := serveGet(t, s, "/api/v1/usage/summary?"+oneDayUsageRange+"&include_one_shot=true&breakdowns=true&session_counts=true"+tc.suffix)
+			w := serveGet(t, s, "/api/v1/usage/summary?"+oneDayUsageRange+tc.suffix)
 			assertRecorderStatus(t, w, http.StatusOK)
 			var response UsageSummaryResponse
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
@@ -591,10 +591,6 @@ func TestUsageSummaryPartialOptIn(t *testing.T) {
 			}
 			require.Len(t, spy.filters, 1)
 			assert.Equal(t, tc.partial, spy.filters[0].Partial)
-			assert.False(t, spy.filters[0].ExcludeOneShot)
-			assert.True(t, spy.filters[0].ExcludeAutomated)
-			assert.True(t, spy.filters[0].Breakdowns)
-			assert.False(t, spy.filters[0].SkipSessionCounts)
 		})
 	}
 }

@@ -138,19 +138,35 @@ describe("UsageSummaryCards", () => {
     },
   );
 
-  it("reports the analytics kind for a displayed summary failure", async () => {
+  it("reports summary failures and keeps saved values after an exact-refresh error", async () => {
     const { UsageService } = await import("../../api/generated/index.js");
     vi.mocked(reportErrorShown).mockClear();
     usage.summary = null;
-    vi.spyOn(UsageService, "getApiV1UsageSummary").mockRejectedValueOnce(
-      new Error("Summary failed"),
-    );
+    const summaryRequest = vi.spyOn(UsageService, "getApiV1UsageSummary");
+    summaryRequest.mockRejectedValueOnce(new Error("Summary failed"));
     component = mount(UsageSummaryCards, { target: document.body });
     await usage.fetchSummary({ loadComparison: false });
     await tick();
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("Summary failed");
     expect(cardValue("Total Input")).toBe("--");
     expect(reportErrorShown).toHaveBeenCalledExactlyOnceWith("analytics");
+
+    const saved = summary();
+    saved.totals.inputTokens = 150;
+    summaryRequest
+      .mockReset()
+      .mockResolvedValueOnce({ ...saved, catchingUp: true })
+      .mockRejectedValueOnce(new Error("could not refresh"));
+    await usage.fetchSummary({ loadComparison: false });
+    await tick();
+    expect(usage.catchingUp).toBe(true);
+    expect(cardValue("Total Input")).toBe("990");
+    expect(cardValue("Uncached Input")).toBe("150");
+    expect(document.body.textContent).toContain("Couldn't refresh totals");
+    expect(document.body.textContent).toContain("Retry");
+
+    summaryRequest.mockResolvedValueOnce(saved);
+    await usage.fetchSummary({ loadComparison: false });
   });
 
   it("uses the selected token types for aggregate token cards", async () => {

@@ -807,7 +807,7 @@ describe("AttributionPanel job groups", () => {
     },
   );
 
-  it("does not call an open project empty while its refresh is failing", async () => {
+  it("defers empty conclusions until the usage view is authoritative", async () => {
     usage.setOpenProject("pl1:sha256:first");
     await vi.waitFor(() => expect(usage.loading.zoom).toBe(false));
     await vi.waitFor(() => expect(usage.isQuerying).toBe(false));
@@ -825,6 +825,32 @@ describe("AttributionPanel job groups", () => {
     } finally {
       usage.errors.zoom = null;
     }
+
+    usage.backToProjects();
+    usage.cancelInFlightReads();
+    usage.selectedProjectKey = "";
+    usage.selectedModel = "";
+    usage.excludedProjectKeys = "";
+    usage.excludedModels = "";
+    usage.errors.summary = null;
+    usage.summary = null;
+    usage.attributionSummary = null;
+    const exact = Promise.withResolvers<UsageSummaryResponse>();
+    const saved = { ...summaryWithAgents([]), catchingUp: true };
+    usageServiceMocks.getApiV1UsageSummary
+      .mockReset()
+      .mockResolvedValueOnce(saved)
+      .mockReturnValueOnce(exact.promise);
+    const pending = usage.fetchSummary({ loadComparison: false });
+    await vi.waitFor(() => expect(usage.catchingUp).toBe(true));
+    const summaryPanel = mountPanel();
+    await tick();
+    expect(document.body.textContent).not.toContain("No data for this period");
+    exact.resolve(summaryWithAgents([]));
+    await pending;
+    await tick();
+    expect(document.querySelector(".empty")?.textContent).toBe("No data for this period");
+    unmount(summaryPanel);
   });
 
   it.each(["switching attribution dimensions", "the project leaving the refreshed summary"])(

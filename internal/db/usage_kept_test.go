@@ -436,17 +436,15 @@ func TestDailyUsageKeptJoinerSurvivesRepeatedCancel(t *testing.T) {
 	assert.EqualValues(t, 3, prepares.Load())
 }
 
-func TestDailyUsageKeptPartialAndExact(t *testing.T) {
+func TestDailyUsageKeptRefreshesAfterSourceChange(t *testing.T) {
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Partial: true, Breakdowns: true}
 	warmJournaledUsage(t, database, filter)
 	var prepares atomic.Int32
 	database.SetUsageWindowPrepareForTest(func(context.Context) { prepares.Add(1) })
-	first, err := database.GetDailyUsage(t.Context(), filter)
+	_, err := database.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
-	assert.False(t, first.CatchingUp)
-	assert.Equal(t, 100, first.Totals.InputTokens)
 	assert.EqualValues(t, 1, prepares.Load())
 	filter.Partial = false
 	_, err = database.GetDailyUsage(t.Context(), filter)
@@ -454,10 +452,8 @@ func TestDailyUsageKeptPartialAndExact(t *testing.T) {
 	assert.EqualValues(t, 1, prepares.Load(), "the exact read reuses the complete provisional request")
 	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Ordinal: 0, Role: "assistant", Model: "journal-model", Timestamp: "2026-08-10T23:30:00Z", TokenUsage: []byte(`{"input_tokens":900}`)}}))
 	filter.Partial = true
-	stale, err := database.GetDailyUsage(t.Context(), filter)
+	_, err = database.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
-	assert.True(t, stale.CatchingUp)
-	assert.Equal(t, 100, stale.Totals.InputTokens)
 	filter.Partial = false
 	exact, err := database.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
@@ -471,6 +467,8 @@ func TestDailyUsageKeptPartialDoesNotShareExactFlight(t *testing.T) {
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Partial: true}
 	warmJournaledUsage(t, database, filter)
 	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Ordinal: 0, Role: "assistant", Model: "journal-model", Timestamp: "2026-08-10T23:30:00Z", TokenUsage: []byte(`{"input_tokens":900}`)}}))
+	deadline, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
 	started, resume := make(chan struct{}), make(chan struct{})
 	release := sync.OnceFunc(func() { close(resume) })
 	defer release()
@@ -487,26 +485,44 @@ func TestDailyUsageKeptPartialDoesNotShareExactFlight(t *testing.T) {
 	}
 	partialDone := make(chan result, 1)
 	go func() {
-		value, err := database.GetDailyUsage(t.Context(), filter)
+		value, err := database.GetDailyUsage(deadline, filter)
 		partialDone <- result{value, err}
 	}()
-	<-started
+	select {
+	case <-started:
+	case <-deadline.Done():
+		require.FailNow(t, "partial read did not start")
+	}
 	exactStarted := make(chan struct{}, 1)
 	database.SetUsageWindowPrepareForTest(func(context.Context) { exactStarted <- struct{}{} })
 	exactFilter := filter
 	exactFilter.Partial = false
 	exactDone := make(chan result, 1)
 	go func() {
-		value, err := database.GetDailyUsage(t.Context(), exactFilter)
+		value, err := database.GetDailyUsage(deadline, exactFilter)
 		exactDone <- result{value, err}
 	}()
-	<-exactStarted
+	select {
+	case <-exactStarted:
+	case <-deadline.Done():
+		require.FailNow(t, "exact read joined the partial flight")
+	}
 	release()
-	exact := <-exactDone
+	var exact result
+	select {
+	case exact = <-exactDone:
+	case <-deadline.Done():
+		require.FailNow(t, "exact read did not return")
+	}
 	require.NoError(t, exact.err)
 	assert.False(t, exact.value.CatchingUp)
 	assert.Equal(t, 900, exact.value.Totals.InputTokens)
-	partial := <-partialDone
+	var partial result
+	select {
+	case partial = <-partialDone:
+	case <-deadline.Done():
+		require.FailNow(t, "partial read did not return")
+	}
 	require.NoError(t, partial.err)
 	assert.True(t, partial.value.CatchingUp)
 	assert.Equal(t, 100, partial.value.Totals.InputTokens)

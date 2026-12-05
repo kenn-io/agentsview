@@ -121,6 +121,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  usage.cancelInFlightReads();
   document.body.innerHTML = "";
   router.route = "sessions";
   router.params = {};
@@ -166,40 +167,48 @@ function refreshStatusText(): string {
   return document.querySelector(".kit-refresh-control__text")?.textContent ?? "";
 }
 
+async function beginCatchUp(summary: UsageSummaryResponse) {
+  const exact = Promise.withResolvers<UsageSummaryResponse>();
+  vi.spyOn(UsageService, "getApiV1UsageSummary")
+    .mockResolvedValueOnce({ ...summary, catchingUp: true })
+    .mockReturnValueOnce(exact.promise);
+  const pending = usage.fetchSummary({ loadComparison: false });
+  await vi.waitFor(() => expect(usage.catchingUp).toBe(true));
+  return {
+    complete: async () => {
+      exact.resolve(summary);
+      await pending;
+    },
+  };
+}
+
 describe("UsagePage refresh behavior", () => {
-  it("labels provisional totals and holds empty conclusions", async () => {
+  it("labels catching-up totals and defers unsupported conclusions", async () => {
     vi.spyOn(usage, "fetchAll").mockResolvedValue();
-    vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
-    usage.summary = { ...usageSummaryWithUnsupported("copilot-no-token-data"), catchingUp: true };
+    const catchUp = await beginCatchUp(usageSummaryWithUnsupported("copilot-no-token-data"));
     component = mount(UsagePage, { target: document.body });
     await flushEffects();
     expect(refreshStatusText()).toContain("Catching up on recent sessions");
-    expect(document.body.textContent).not.toContain("No data for this period");
-    expect(document.body.textContent).not.toContain("No token data");
+    expect(document.body.textContent).not.toContain("Copilot sessions matched this range");
+    await catchUp.complete();
+    expect(document.body.textContent).toContain("Copilot sessions matched this range");
   });
 
-  it("keeps saved totals visible beside an exact-refresh error", async () => {
+  it("labels saved totals after an exact-refresh error", async () => {
     vi.spyOn(usage, "fetchAll").mockResolvedValue();
-    vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
     const saved = usageSummaryWithUnsupported();
-    usage.summary = {
-      ...saved,
-      totals: { ...saved.totals, inputTokens: 150 },
-      catchingUp: true,
-    };
-    usage.errors.summary = "Refresh failed";
+    saved.totals.inputTokens = 150;
+    vi.spyOn(UsageService, "getApiV1UsageSummary")
+      .mockResolvedValueOnce({ ...saved, catchingUp: true })
+      .mockRejectedValueOnce(new Error("Refresh failed"));
+    await usage.fetchSummary({ loadComparison: false });
+    expect(usage.catchingUp).toBe(true);
     component = mount(UsagePage, { target: document.body });
     await flushEffects();
-    const values = [...document.querySelectorAll(".summary-cards .card-value")].map((el) =>
-      el.textContent?.trim(),
-    );
-    expect(values).toContain("150");
-    expect(values).not.toContain("--");
-    expect(document.body.textContent).toContain("Couldn't refresh totals");
-    expect(document.body.textContent).toContain("Refresh failed");
-    expect(document.body.textContent).toContain("Retry");
     // Nothing is loading any more, so the toolbar names the saved totals instead of claiming progress.
     expect(refreshStatusText()).toContain("Showing saved totals");
+    vi.mocked(UsageService.getApiV1UsageSummary).mockResolvedValueOnce(saved);
+    await usage.fetchSummary({ loadComparison: false });
   });
 
   it.each(["sessions", "sync"] as const)("refreshes filter choices on %s events", async (scope) => {
