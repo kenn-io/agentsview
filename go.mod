@@ -47,7 +47,7 @@ require (
 	github.com/yuin/goldmark/v2 v2.1.16
 	go.kenn.io/docbank v0.19.1-0.20261204044412-1b0baf995f01
 	go.kenn.io/kata v0.24.0
-	go.kenn.io/kit v0.63.1-0.20261204120028-b78c0022f2f4
+	go.kenn.io/kit v0.64.1-0.20261205061925-9dd1fde40507
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/exp v0.0.0-20261113113407-e3970619a1a4
 	golang.org/x/mod v0.43.0

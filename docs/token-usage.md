@@ -221,6 +221,9 @@ the **Usage** button in the header or directly at `/usage`. It gives you a
 focused view of cost and token totals driven by the same data the CLI commands
 read.
 
+When recent sessions are still being processed, the page can show saved totals
+with a catching-up status. The totals update when processing finishes.
+
 ![Token usage dashboard](/docs/assets/generated/screenshots/usage-page.png)
 
 The page is organized into four panels: summary cards, a cost trend over time,
@@ -244,7 +247,7 @@ The toolbar at the top of the page scopes the entire dashboard. Pick a start
 and end date with the date inputs, or narrow the view with the **Project**,
 **Agent**, and **Model** dropdowns. Usage opens to a rolling 30-day range.
 Linking its date selection to other date-aware pages is optional; to turn it
-on, go to **Settings > Date ranges > Link date ranges across pages**. The URL
+on, go to **Settings > General > Link date ranges across pages**. The URL
 preserves dates and shareable filters, while project exclusions by key and the
 opened attribution project stay on the current page because project keys belong
 to the current archive set. A **Clear filters** link appears next to the
@@ -344,8 +347,9 @@ preserve the range selected with the chart's brush.
 
 Pick **Smooth**, **Lines**, or **Bars** in the chart header, and the page
 saves that style in your browser. Days with no spend stay visible as zero, and
-you can drag across the chart to select a narrower date range. The same
-controls work in **Tokens** mode.
+you can drag across the chart to select a narrower date range. Hovering a day
+shows the day's total cost or tokens above the per-series breakdown, counting
+only the series drawn on the chart. The same controls work in **Tokens** mode.
 
 ![Cost over time chart](/docs/assets/generated/screenshots/usage-cost-trend.png)
 

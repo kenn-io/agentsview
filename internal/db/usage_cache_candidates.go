@@ -78,6 +78,7 @@ type usageQueryInterval struct {
 type usageQuerySnapshot struct {
 	resetEpoch           int64
 	exactAccountRevision bool
+	catchingUp           bool
 	deferAccountBuild    bool
 	ChangeIDs            []string
 	ChangeRevision       int64
@@ -140,7 +141,7 @@ func loadUsageCursorHighWater(ctx context.Context, tx *sql.Tx, snapshot *usageQu
 	}
 	if hasCursorTable {
 		if err := tx.QueryRowContext(ctx,
-			`SELECT COALESCE(MAX(id), 0) FROM cursor_usage_events`,
+			`SELECT COALESCE(MAX(COALESCE(cache_source_id, id)), 0) FROM cursor_usage_events`,
 		).Scan(&snapshot.CursorHighWater); err != nil {
 			return fmt.Errorf("reading Cursor usage high-water mark: %w", err)
 		}

@@ -338,15 +338,20 @@ describe("CostTimeSeriesChart", () => {
     unmount(component);
   });
 
-  it("keeps the no-data state when the usage response has no daily entries", async () => {
-    usage.summary = usageSummary();
-    usage.summary.daily = [];
-
+  it("defers the no-data state until the exact usage response arrives", async () => {
+    const exactSummary = usageSummary();
+    exactSummary.daily = [];
+    const catchingUp = vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
+    usage.summary = exactSummary;
     const component = mountChart();
     await tick();
 
-    expect(document.querySelector(".empty")?.textContent).toContain("No data for this period");
+    expect(document.body.textContent).not.toContain("No data for this period");
     expect(document.querySelector(".chart-svg")).toBeNull();
+    catchingUp.mockReturnValue(false);
+    usage.summary = { ...exactSummary };
+    await tick();
+    expect(document.querySelector(".empty")?.textContent).toContain("No data for this period");
 
     unmount(component);
   });

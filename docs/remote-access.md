@@ -168,6 +168,13 @@ set `interval` on its `[[remote_hosts]]` entry; omit `interval` or set it to
 [`agentsview source sync`](/docs/commands/#agentsview-sync) for single-host
 selection and failure behavior.
 
+When a remote host stops syncing, the web UI status bar highlights that host in
+red (and adds **Sync failed** on narrow screens). Click, tap, or press Enter on
+the status indicator to view the cause (such as a rejected token, an outdated
+remote, or an unreachable host) and when that host last synced successfully.
+`GET /api/v1/sync/status` exposes the same per-host status for scripts and
+monitoring.
+
 ## SSH remote sync
 
 SSH remote sync collects sessions from a machine you can reach with `ssh`. The

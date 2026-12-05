@@ -648,7 +648,7 @@ func parseGrokUpdateTimestampAnchors(
 		builder     grokTimestampAnchorBuilder
 		checkpoints []grokCheckpoint
 	)
-	_, skipped, err := readJSONLFromCounting(ctx, path, 0, func(line string) {
+	_, skipped, err := readJSONLFromCounting(ctx, path, 0, 0, func(line string) {
 		if !gjson.Valid(line) {
 			return
 		}

@@ -673,8 +673,9 @@ SELECT
 	'' AS project,
 	cu.agent,
 	'' AS machine
-FROM cursor_usage_events cu
-WHERE %s`
+FROM %s cu
+WHERE %s AND %s
+`
 
 func pgCursorUsageRowsSQLForBounds(
 	pb *paramBuilder, f db.UsageFilter, b pgUsageBounds,
@@ -715,7 +716,10 @@ func pgCursorUsageRowsSQLForBounds(
 	where = appendPGUsageColumnBounds(
 		where, "cu.occurred_at", b,
 	)
-	return fmt.Sprintf(pgDailyCursorUsageRowsSQLTemplate, where), true
+	legacyBounds := appendPGUsageColumnBounds("", "occurred_at", b)
+	legacy := fmt.Sprintf(pgDailyCursorUsageRowsSQLTemplate, "cursor_usage_events", where, db.CursorUsageMirrorPredicate(legacyBounds))
+	conversations := fmt.Sprintf(pgDailyCursorUsageRowsSQLTemplate, "cursor_usage_conversations", where, "1=1")
+	return legacy + " UNION ALL " + conversations, true
 }
 
 func pgDailyUsageRowQuery(pb *paramBuilder, f db.UsageFilter, hasCursorTable bool, dialect db.QueryDialect) string {

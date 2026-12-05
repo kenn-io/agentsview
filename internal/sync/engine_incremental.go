@@ -189,43 +189,23 @@ func (e *Engine) tryProviderIncrementalAppend(
 		return processResult{forceReplace: metaTitleChanged, fullParseReason: reason}, false
 	}
 
+	if isCodexFormatAgent(providerAgent) && info.Size() < fingerprint.Size {
+		// Saved progress may trail the rows already stored, so the captured
+		// range cannot be trusted as an append.
+		return processResult{forceReplace: true, fullParseReason: "source shrank after fingerprint"}, false
+	}
+	var prefixReserved, prefixNeeded bool
+	var sidecarSizes map[string]int64
 	parseFn := func(
 		_ string, inc *db.IncrementalInfo,
 	) ([]parser.ParsedMessage, []parser.ClaudeSubagentLink, []parser.ParsedToolCallUpdate, []parser.ParsedMessageTokenUsageUpdate, time.Time, int64, *string, []byte, error) {
 		// Claude needs the tail message ID for split detection. Usage archives
 		// also need the session end time, since they drop trailing hook rows.
-		var storedLastClaudeMessageID *string
-		var storedTailTimestamp time.Time
-		var storedSessionName *string
-		var storedPRLinks map[string]struct{}
+		var stored claudeAppendState
 		if provider.Definition().Type == parser.AgentClaude {
-			id := e.db.LastClaudeMessageID(ctx, inc.ID)
-			storedLastClaudeMessageID = &id
-			var tailTimestamp string
-			terr := e.db.Reader().QueryRow(ctx, `
-				SELECT COALESCE((SELECT NULLIF(ended_at, '') FROM sessions WHERE id = ? AND ?),
-				 (SELECT timestamp FROM messages WHERE session_id = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT 1), '')`,
-				inc.ID, e.db.ArchiveContent().UsageOnly(), inc.ID, inc.NextOrdinal).Scan(&tailTimestamp)
-			if terr != nil && !errors.Is(terr, sql.ErrNoRows) {
-				return nil, nil, nil, nil, time.Time{}, 0, nil, nil,
-					parser.IncrementalFullParse("cannot read stored tail timestamp")
-			}
-			storedTailTimestamp, _ = db.ParseStoredTimestamp(tailTimestamp)
-			links, lerr := e.db.GetSessionPRLinkURLs(ctx, inc.ID)
-			if lerr != nil {
-				return nil, nil, nil, nil, time.Time{}, 0, nil, nil,
-					fmt.Errorf("read stored Claude pr links: %w", lerr)
-			}
-			storedPRLinks = links
-			if !e.db.ArchiveContent().UsageOnly() {
-				name, found, nerr := e.db.GetSessionName(ctx, inc.ID)
-				if nerr != nil {
-					return nil, nil, nil, nil, time.Time{}, 0, nil, nil,
-						fmt.Errorf("read stored Claude session name: %w", nerr)
-				}
-				if found {
-					storedSessionName = &name
-				}
+			var serr error
+			if stored, serr = e.claudeStoredAppendState(ctx, inc); serr != nil {
+				return nil, nil, nil, nil, time.Time{}, 0, nil, nil, serr
 			}
 		}
 		outcome, status, perr := provider.ParseIncremental(
@@ -238,22 +218,26 @@ func (e *Engine) tryProviderIncrementalAppend(
 				StartOrdinal:              inc.NextOrdinal,
 				Machine:                   inc.Machine,
 				Seed:                      seed,
+				ForbidPrefixRescan:        !prefixReserved,
 				LastEntryUUID:             inc.LastEntryUUID,
 				StoredAgentLabel:          inc.AgentLabel,
 				StoredEntrypoint:          inc.Entrypoint,
 				StoredSessionKind:         inc.SessionKind,
 				StoredUserMessageCount:    inc.UserMsgCount,
 				StoredClaudeLinearParse:   inc.ClaudeLinearParse,
-				StoredLastClaudeMessageID: storedLastClaudeMessageID,
-				StoredTailTimestamp:       storedTailTimestamp,
-				StoredSessionName:         storedSessionName,
-				StoredPRLinks:             storedPRLinks,
+				StoredLastClaudeMessageID: stored.lastMessageID,
+				StoredTailTimestamp:       stored.tailTimestamp,
+				StoredSessionName:         stored.sessionName,
+				StoredPRLinks:             stored.prLinks,
 				StoredPendingUsageOrdinal: inc.PendingUsageOrdinal,
 				StoredReasoningOrdinal:    inc.NewestReasoningUsageOrdinal,
 				StoredUsageTargetsExact:   inc.UsageTargetsExact,
+
+				PersistedToolResultSizes: sidecarSizes,
 			},
 		)
 		if perr != nil {
+			prefixNeeded = errors.Is(perr, parser.ErrIncrementalPrefixNotReserved)
 			return nil, nil, nil, nil, time.Time{}, 0, nil, nil, perr
 		}
 		switch status {
@@ -293,10 +277,19 @@ func (e *Engine) tryProviderIncrementalAppend(
 		fingerprint.MTimeNS == info.ModTime().UnixNano() {
 		currentHash = fingerprint.Hash
 	}
-	return e.tryIncrementalJSONL(
-		ctx, file, info, file.Agent, parseFn,
-		checkpoint, fullHash, hashState, currentHash, metaTitleChanged,
-	)
+	run := func() (processResult, bool) {
+		return e.tryIncrementalJSONL(
+			ctx, file, info, fingerprint.Size, file.Agent, parseFn,
+			checkpoint, fullHash, hashState, currentHash, metaTitleChanged, prefixReserved, &sidecarSizes,
+		)
+	}
+	// A cursor-cache miss is reported before any prefix read, so the small
+	// tail lease is released and the retry reserves for the rescan.
+	if result, ok := run(); ok || !prefixNeeded {
+		return result, ok
+	}
+	prefixReserved = true
+	return run()
 }
 
 // sourceOnlyTouched reports whether a same-size source still holds the bytes
@@ -327,6 +320,97 @@ func (e *Engine) sourceOnlyTouched(
 	return true
 }
 
+// claudeAppendState is the stored Claude session state an append parse needs.
+type claudeAppendState struct {
+	lastMessageID *string
+	tailTimestamp time.Time
+	sessionName   *string
+	prLinks       map[string]struct{}
+}
+
+// claudeStoredAppendState reads the stored tail message ID for split
+// detection, plus the tail time, PR links, and session name. Usage archives
+// need the session end time, since they drop trailing hook rows.
+func (e *Engine) claudeStoredAppendState(
+	ctx context.Context, inc *db.IncrementalInfo,
+) (claudeAppendState, error) {
+	id := e.db.LastClaudeMessageID(ctx, inc.ID)
+	state := claudeAppendState{lastMessageID: &id}
+	var tailTimestamp string
+	terr := e.db.Reader().QueryRow(ctx, `
+		SELECT COALESCE((SELECT NULLIF(ended_at, '') FROM sessions WHERE id = ? AND ?),
+		 (SELECT timestamp FROM messages WHERE session_id = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT 1), '')`,
+		inc.ID, e.db.ArchiveContent().UsageOnly(), inc.ID, inc.NextOrdinal).Scan(&tailTimestamp)
+	if terr != nil && !errors.Is(terr, sql.ErrNoRows) {
+		return state, parser.IncrementalFullParse("cannot read stored tail timestamp")
+	}
+	state.tailTimestamp, _ = db.ParseStoredTimestamp(tailTimestamp)
+	links, lerr := e.db.GetSessionPRLinkURLs(ctx, inc.ID)
+	if lerr != nil {
+		return state, fmt.Errorf("read stored Claude pr links: %w", lerr)
+	}
+	state.prLinks = links
+	if !e.db.ArchiveContent().UsageOnly() {
+		name, found, nerr := e.db.GetSessionName(ctx, inc.ID)
+		if nerr != nil {
+			return state, fmt.Errorf("read stored Claude session name: %w", nerr)
+		}
+		if found {
+			state.sessionName = &name
+		}
+	}
+	return state, nil
+}
+
+// reserveClaudeSidecars replaces lease with one that also covers the saved
+// tool outputs the captured range references, and records each output's
+// captured size so the parse cannot read past what was reserved. It returns
+// the new reservation size, and releases lease on error.
+func (e *Engine) reserveClaudeSidecars(
+	ctx context.Context, lease *parseRetentionLease,
+	path string, start, end, retentionBytes int64, sizes *map[string]int64,
+) (*parseRetentionLease, int64, error) {
+	total, captured, err := parser.ClaudePersistedToolResultSizes(ctx, path, start, end)
+	if err != nil {
+		lease.Release()
+		return nil, retentionBytes, err
+	}
+	if sizes != nil {
+		*sizes = captured
+	}
+	if total == 0 {
+		return lease, retentionBytes, nil
+	}
+	lease.Release()
+	retentionBytes += total
+	lease, err = e.retentionBudget().acquire(ctx, retentionBytes)
+	return lease, retentionBytes, err
+}
+
+// errSplitScanNoCapacity reports that the retention budget could not extend a
+// lease without waiting.
+var errSplitScanNoCapacity = errors.New("no retention capacity for split scan")
+
+// reserveClaudeSplitScan extends lease to also cover the bounded backward scan
+// and suffix reparse of a split reply. It never waits while holding lease:
+// several split reads waiting on each other's leases would deadlock. When the
+// budget cannot extend now it releases lease and returns
+// errSplitScanNoCapacity, so the caller falls back to a whole-transcript
+// parse, which waits for its own reservation holding nothing.
+func (e *Engine) reserveClaudeSplitScan(
+	lease *parseRetentionLease, offset int64,
+) (*parseRetentionLease, error) {
+	extra := e.retentionBudget().tryAcquire(
+		min(parser.ClaudeSplitScanWindow, offset),
+	)
+	if extra == nil {
+		lease.Release()
+		return nil, errSplitScanNoCapacity
+	}
+	lease.absorb(extra)
+	return lease, nil
+}
+
 // incrementalParseFunc reads new JSONL lines from a file
 // starting at the given byte offset with the given starting
 // ordinal and persisted session ID. Returns parsed messages, the latest
@@ -347,6 +431,7 @@ func (e *Engine) tryIncrementalJSONL(
 	ctx context.Context,
 	file parser.DiscoveredFile,
 	info os.FileInfo,
+	readEnd int64,
 	agent parser.AgentType,
 	parseFn incrementalParseFunc,
 	checkpoint *db.ParserCheckpoint,
@@ -354,6 +439,8 @@ func (e *Engine) tryIncrementalJSONL(
 	hashState []byte,
 	currentHash string,
 	metaTitleChanged bool,
+	rebuildsPrefix bool,
+	sidecarSizes *map[string]int64,
 ) (processResult, bool) {
 	if e.forceParse || e.forceFullParse || file.ForceFullParse {
 		// Parse-diff and explicit full imports never produce append deltas.
@@ -479,16 +566,28 @@ func (e *Engine) tryIncrementalJSONL(
 	}
 
 	// Incremental parse seam: every gate above returns a lease-free decline.
-	// From here parseFn reads and parses the appended bytes, so acquire the
-	// retention lease that bounds the parsed payload. It is attached to the
+	// From here parseFn reads and parses the appended bytes, so acquire a
+	// retention lease estimated from the stat snapshot. It is attached to the
 	// incremental results below and released on every decline (fall-through to
 	// a full parse re-acquires at the provider parse seam) or skip return.
-	sourceBytes := e.parseRetentionSourceBytes(file)
+	sourceBytes := readEnd - inc.FileSize
+	retentionBytes := sourceBytes
+	if rebuildsPrefix {
+		retentionBytes = readEnd
+	}
 	lease, leaseErr := e.retentionBudget().acquire(
-		ctx, sourceBytes,
+		ctx, retentionBytes,
 	)
 	if leaseErr != nil {
 		return processResult{err: leaseErr}, true
+	}
+	if agent == parser.AgentClaude {
+		lease, _, leaseErr = e.reserveClaudeSidecars(
+			ctx, lease, file.Path, inc.FileSize, readEnd, retentionBytes, sidecarSizes,
+		)
+		if leaseErr != nil {
+			return processResult{err: leaseErr}, true
+		}
 	}
 
 	newMsgs, links, toolCallUpdates, messageUsageUpdates, endedAt, consumed, terminationStatus, cursor, err := parseFn(
@@ -505,6 +604,9 @@ func (e *Engine) tryIncrementalJSONL(
 			// rows whose ordinal ≤ maxOrd and the updates
 			// are silently dropped.
 			return processResult{forceReplace: true, fullParseReason: parser.FullParseReason(err)}, false
+		}
+		if errors.Is(err, parser.ErrIncrementalPrefixNotReserved) {
+			return processResult{}, false
 		}
 		log.Printf("incremental %s %s: %v (full parse)", agent, file.Path, err)
 		return processResult{fullParseReason: "incremental read error"}, false
@@ -738,6 +840,12 @@ func (e *Engine) tryIncrementalJSONL(
 			first.ClaudeMessageID != "" &&
 			e.db.LastClaudeMessageID(ctx, inc.ID) ==
 				first.ClaudeMessageID {
+			// Only this work scans backward and reparses the run, so a plain
+			// append never reserves the window.
+			lease, leaseErr = e.reserveClaudeSplitScan(lease, inc.FileSize)
+			if leaseErr != nil {
+				return processResult{forceReplace: true, fullParseReason: "split reply"}, false
+			}
 			runStart, verdict := parser.ClaudeSplitRunStart(
 				file.Path, inc.FileSize, first.ClaudeMessageID,
 			)
@@ -752,6 +860,7 @@ func (e *Engine) tryIncrementalJSONL(
 					lease.Release()
 					return processResult{err: err}, true
 				}
+				sourceBytes = newOffset - runStart
 			}
 			switch {
 			case update != nil:

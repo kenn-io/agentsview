@@ -614,6 +614,7 @@ func setPushSchemaProbeCurrent(state *schemaProbeState) {
 		"source_worktree_project_mappings":                true,
 		"source_worktree_project_mapping_scopes":          true,
 		"cursor_usage_events":                             true,
+		"cursor_usage_conversations":                      true,
 		"friction_findings":                               true,
 		"friction_digests":                                true,
 		"friction_digest_sessions":                        true,
@@ -623,12 +624,13 @@ func setPushSchemaProbeCurrent(state *schemaProbeState) {
 		"diagnostic_events":                               true,
 	}
 	state.existingIndexes = map[string]bool{
-		"idx_cursor_usage_events_dedup":   true,
-		"idx_tool_result_events_terminal": true,
-		"idx_sessions_id_tail":            true,
-		"idx_sessions_data_version":       true,
-		"idx_sessions_parentless_workers": true,
-		"idx_sessions_source_missing":     true,
+		"idx_cursor_usage_events_dedup":        true,
+		"idx_cursor_usage_conversations_dedup": true,
+		"idx_tool_result_events_terminal":      true,
+		"idx_sessions_id_tail":                 true,
+		"idx_sessions_data_version":            true,
+		"idx_sessions_parentless_workers":      true,
+		"idx_sessions_source_missing":          true,
 	}
 }
 
@@ -658,32 +660,7 @@ func TestSyncEnsureSchemaSkipsLegacyDDLWhenSchemaCompatible(t *testing.T) {
 
 func TestEnsureSchemaScrubsProjectIdentityGitRemoteCredentials(t *testing.T) {
 	pg, state := newSchemaProbeDB(t, nil)
-	state.existingTables = map[string]bool{
-		"retained_commit_links":                           true,
-		"commit_links":                                    true,
-		"model_pricing":                                   true,
-		"model_pricing_bands":                             true,
-		"genai_pricing":                                   true,
-		"source_archives":                                 true,
-		"source_project_identity_observations":            true,
-		"source_project_identity_observation_scopes":      true,
-		"source_session_project_identity_snapshots":       true,
-		"source_session_project_identity_snapshot_scopes": true,
-		"source_worktree_project_mappings":                true,
-		"source_worktree_project_mapping_scopes":          true,
-		"cursor_usage_events":                             true,
-		"friction_findings":                               true,
-		"friction_digests":                                true,
-		"friction_digest_sessions":                        true,
-		"friction_patterns":                               true,
-		"friction_issue_links":                            true,
-		"friction_filing_state":                           true,
-		"diagnostic_events":                               true,
-	}
-	state.existingIndexes = map[string]bool{
-		"idx_cursor_usage_events_dedup":   true,
-		"idx_tool_result_events_terminal": true,
-	}
+	setPushSchemaProbeCurrent(state)
 	state.syncMetadataKeys = map[string]bool{
 		sourceCurationBackfillMetadataKey: true,
 		tokenCoverageRepairMetadataKey:    true,
@@ -1007,7 +984,7 @@ func TestSyncEnsureSchemaRunsDDLWhenPushMetadataMissing(t *testing.T) {
 }
 
 func TestSyncEnsureSchemaRunsDDLWhenPushTableMissing(t *testing.T) {
-	for _, missing := range []string{"model_pricing", "retained_commit_links"} {
+	for _, missing := range []string{"model_pricing", "retained_commit_links", "cursor_usage_conversations"} {
 		t.Run(missing, func(t *testing.T) {
 			pg, state := newSchemaProbeDB(t, map[string][]string{
 				"sessions": {
@@ -1034,6 +1011,15 @@ func TestSyncEnsureSchemaRunsDDLWhenPushTableMissing(t *testing.T) {
 				"fallback must create missing push tables")
 		})
 	}
+}
+
+func TestCursorConversationSchemaCompatibility(t *testing.T) {
+	pg, state := newSchemaProbeDB(t, nil)
+	setPushSchemaProbeCurrent(state)
+	delete(state.existingIndexes, "idx_cursor_usage_conversations_dedup")
+	require.False(t, pushSchemaCurrent(t.Context(), pg))
+	state.queryErrors = []schemaProbeQueryError{{contains: "FROM cursor_usage_conversations", err: &pgconn.PgError{Code: "42703"}}}
+	require.ErrorContains(t, CheckSchemaCompat(t.Context(), pg), "cursor_usage_conversations table missing required columns")
 }
 
 func TestSyncEnsureSchemaRunsDDLWhenMappingTableMissing(t *testing.T) {

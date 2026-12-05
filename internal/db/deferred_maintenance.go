@@ -277,6 +277,14 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 		}
 	}
 	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+		if _, err := w.Exec(ctx, cursorCacheSourceIndexSQL); err != nil {
+			return fmt.Errorf("indexing Cursor usage cache source: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		if _, err := w.Exec(ctx, cursorAccountEventIndexSQL); err != nil {
 			return fmt.Errorf("indexing Cursor account usage: %w", err)
 		}

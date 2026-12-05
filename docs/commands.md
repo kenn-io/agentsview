@@ -662,7 +662,7 @@ in the foreground. Unless you pass `--background`, the server stays attached to
 your terminal until you press `Ctrl+C`. This is the same writable server that
 `agentsview daemon` manages; the web UI and sync share one lifecycle.
 
-Foreground `serve` first replaces a same-version temporary background daemon.
+Foreground `serve` first replaces a same-version nonpersistent background daemon.
 `serve` reuses or replaces an existing local writable daemon according to the
 [replacement rules below](#background-mode), and leaves read-only replica
 servers alone. When `serve` reuses a running server, it prints the URL and
@@ -2156,6 +2156,7 @@ agentsview export sessions [flags]
 | `--all`               | `false` | Export every eligible page as one output stream (schema 7 only) |
 | `--wait`              | `false` | Wait for project identification                           |
 | `--start-folders`     | `false` | Include known local starting folders                      |
+| `--include-locality`  | `false` | Include each session's locality                          |
 | `--project`           |         | Filter by exact project name                              |
 | `--exclude-project`   |         | Exclude sessions from the given project                   |
 | `--machine`           |         | ID, alias, ID/alias list, or unique display name          |
@@ -2659,6 +2660,7 @@ hosted data.
 
 The refresh returns within 1.9 seconds and does not wait for archive-scale
 work. With `--hook`, recording a launcher link can take another 6 seconds.
+If a link cannot be written, AgentsView queues it for up to seven days and retries it when a writable daemon or direct archive writer starts; setting or clearing the parent cancels an older queued link.
 The hook records links only at startup, so resuming a run does not restore a
 missing link. If the Codex index or thread stays missing after a short retry,
 or its index or schema is newer than AgentsView supports, the link points to

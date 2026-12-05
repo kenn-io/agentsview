@@ -23,7 +23,7 @@
   const downloadLabel = $derived(m.meaning_download({ size: formatSize(setup?.missing_bytes ?? 0, getLocale()) }));
   const labels = $derived({
     name: m.meaning_name(), off: m.meaning_off(),
-    on: m.meaning_on(),
+    on: setup?.server ? m.meaning_on_server({ server: setup.server }) : m.meaning_on(),
     ollama: m.meaning_ollama(),
     turningOn: m.meaning_turning_on(), turnOn: m.meaning_turn_on(),
     download: m.meaning_download({ size: "{size}" }), downloaded: setup?.provider === "ollama" ? m.meaning_uses_ollama() : setup?.provider === "configured" ? m.meaning_configured() : m.meaning_downloaded(),

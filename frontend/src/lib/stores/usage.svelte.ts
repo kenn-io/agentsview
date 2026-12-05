@@ -121,7 +121,12 @@ class UsageStore {
   private timeSeriesContextSummary = $state<UsageSummaryResponse | null>(null);
   // A full-window refresh is in flight, so a brush must refetch the window instead of slicing old data.
   private fullWindowPending = false;
+  private heldScope = "";
+  private catchingUpScope = $state<string | null>(null);
   isTimeRangeSummaryProvisional = $state(false);
+  get catchingUp(): boolean {
+    return this.catchingUpScope !== null;
+  }
   pairwiseComparison = $state<ServiceUsagePairwiseComparisonResponse | null>(null);
   pairwiseSelection = $state<UsagePairwiseSelection>(emptyPairwiseSelection());
   private zoomed = $state(false);
@@ -887,8 +892,8 @@ class UsageStore {
     const v = ++this.versions.summary;
     this.abortPanel("comparison");
     const signal = this.nextAbortSignal("summary");
-    const getSummary = (params: UsageParams) =>
-      UsageService.getApiV1UsageSummary({ ...params, group_models: true }, { signal });
+    const getSummary = (params: UsageParams, partial = false) =>
+      UsageService.getApiV1UsageSummary({ ...params, group_models: true, partial }, { signal });
     // Only show the skeleton when we don't already have data to
     // display. Refetches triggered by live events or filter changes
     // replace data in place instead of flashing to loading state.
@@ -915,15 +920,42 @@ class UsageStore {
       : 0;
     let status: Extract<PerfEntryStatus, "ok" | "error" | "aborted"> = "ok";
     const params = options.params ?? this.baseParams();
+    const scope = refreshScopeKey(params);
+    const heldParams: UsageParams = { ...params, from: this.from, to: this.to };
+    const heldScope = refreshScopeKey(heldParams);
+    if (this.catchingUpScope !== scope) this.catchingUpScope = null;
     try {
       const contextParams = options.contextParams;
       let data: UsageSummaryResponse;
       let contextData: UsageSummaryResponse | null = null;
       let attributionData: UsageSummaryResponse | null = null;
       let referenceData: UsageSummaryResponse | null = null;
-      if (!contextParams && !attributionParams) {
-        data = await getSummary(params);
-      } else {
+      const firstPromise = getSummary(params, true);
+      const rest = Promise.all([
+        contextParams ? getSummary(contextParams, true) : null,
+        attributionParams ? getSummary(attributionParams, true) : null,
+        referenceParams ? getSummary(referenceParams, true) : null,
+      ]);
+      void rest.catch(() => {});
+      data = await firstPromise;
+      if (!data.catchingUp) [contextData, attributionData, referenceData] = await rest;
+      if (this.versions.summary !== v) return null;
+      if (
+        data.catchingUp ||
+        [contextData, attributionData, referenceData].some((result) => result?.catchingUp)
+      ) {
+        if (this.heldScope !== heldScope) {
+          this.attributionSummary = null;
+          this.referenceSummary = null;
+          this.timeSeriesContextSummary = null;
+          this.fullWindowPending = true;
+        }
+        this.heldScope = heldScope;
+        this.summary = data;
+        this.catchingUpScope = scope;
+        this.isTimeRangeSummaryProvisional = false;
+        this.loading.summary = false;
+        this.errors.summary = null;
         [data, contextData, attributionData, referenceData] = await Promise.all([
           getSummary(params),
           contextParams ? getSummary(contextParams) : null,
@@ -933,6 +965,8 @@ class UsageStore {
       }
       if (this.versions.summary === v) {
         this.summary = data;
+        this.heldScope = heldScope;
+        this.catchingUpScope = null;
         if (contextData !== null || this.selectedTimeRange === null) this.fullWindowPending = false;
         this.attributionSummary = attributionData;
         if (!attributionParams) this.referenceSummary = null;
@@ -1022,6 +1056,7 @@ class UsageStore {
       if (this.versions.summary === v) {
         // Rejected machine filters invalidate every cached scope.
         if (e instanceof ApiError && e.code === "invalid_machine_filter") {
+          this.catchingUpScope = null;
           this.summary = null;
           this.attributionSummary = null;
           this.referenceSummary = null;

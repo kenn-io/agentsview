@@ -24,8 +24,8 @@ const (
 )
 
 type serveReplacementOptions struct {
-	Replace           bool
-	TakeOverTemporary bool
+	Replace            bool
+	TakeOverBackground bool
 }
 
 type serveReplacementDecision struct {
@@ -240,9 +240,10 @@ func decideCompatibleServeDaemonReplacement(
 		decision.Reason = serveDaemonVersionMismatchReason(rt)
 		return decision
 	}
-	if opts.TakeOverTemporary && rt.temporary() && rt.Record.Version == version {
+	// A zero timeout keeps the daemon alive, but doesn't make it persistent.
+	if opts.TakeOverBackground && rt.replaceableByForeground() && rt.Record.Version == version {
 		decision.Action = serveReplacementAuto
-		decision.Reason = "temporary background daemon; foreground server takes over"
+		decision.Reason = "background daemon; foreground server takes over"
 		return decision
 	}
 	decision.Action = serveReplacementUseExisting

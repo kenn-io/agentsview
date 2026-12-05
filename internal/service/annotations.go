@@ -2,7 +2,12 @@ package service
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -21,14 +26,25 @@ type SessionAnnotator interface {
 	SetSessionParent(ctx context.Context, id, parentID string) (*db.SessionExternalParent, error)
 }
 
+type launcherStartKey struct{}
+
+// WithLauncherStart preserves the start time of a launcher hook across writes.
+func WithLauncherStart(ctx context.Context, started time.Time) context.Context {
+	return context.WithValue(ctx, launcherStartKey{}, started)
+}
+
+// LauncherStart returns the original launcher hook start time, if present.
+func LauncherStart(ctx context.Context) (time.Time, bool) {
+	started, ok := ctx.Value(launcherStartKey{}).(time.Time)
+	return started, ok
+}
+
 var _ SessionAnnotator = (*directBackend)(nil)
 
 // annotationWriter is the write surface shared by *db.DB and *sync.Engine.
 type annotationWriter interface {
 	SetSessionLabels(ctx context.Context, id string, labels []string) (db.SessionLabels, error)
 	UpdateSessionLabels(ctx context.Context, id string, add, remove []string) (db.SessionLabels, error)
-	SetSessionExternalParent(ctx context.Context, id, parentID string) (db.SessionExternalParent, error)
-	ClearSessionExternalParent(ctx context.Context, id string) (db.SessionExternalParent, error)
 }
 
 func (b *directBackend) annotationWriter() (annotationWriter, error) {
@@ -63,18 +79,54 @@ func (b *directBackend) UpdateSessionLabels(
 func (b *directBackend) SetSessionParent(
 	ctx context.Context, id, parentID string,
 ) (*db.SessionExternalParent, error) {
-	w, err := b.annotationWriter()
-	if err != nil {
-		return nil, err
+	if b.local == nil {
+		return nil, db.ErrReadOnly
 	}
+	started, ok := LauncherStart(ctx)
+	if !ok {
+		started = time.Now()
+	}
+	write := func() (*db.SessionExternalParent, error) {
+		var link *db.SessionExternalParent
+		err := b.local.WithSessionParentWriter(ctx, func(writer *db.SessionParentWriter) error {
+			if PendingLauncherEditedSince(filepath.Dir(b.local.Path()), id, started) {
+				current, err := b.local.GetSessionExternalParent(ctx, id)
+				if errors.Is(err, sql.ErrNoRows) {
+					current, err = db.SessionExternalParent{SessionID: id}, nil
+				}
+				if err == nil {
+					link = &current
+				}
+				return err
+			}
+			var err error
+			link, err = b.setSessionParent(ctx, writer, id, parentID, started)
+			return err
+		})
+		return link, err
+	}
+	if b.engine != nil {
+		return b.engine.WriteSessionParent(ctx, write)
+	}
+	return write()
+}
+
+func (b *directBackend) setSessionParent(
+	ctx context.Context, writer *db.SessionParentWriter, id, parentID string, started time.Time,
+) (*db.SessionExternalParent, error) {
+	var err error
 	var link db.SessionExternalParent
 	if strings.TrimSpace(parentID) == "" {
-		link, err = w.ClearSessionExternalParent(ctx, id)
+		link, err = writer.Clear(ctx, id)
 	} else {
-		link, err = w.SetSessionExternalParent(ctx, id, parentID)
+		link, err = writer.Set(ctx, id, parentID)
 	}
 	if err != nil {
 		return nil, err
+	}
+	dataDir := filepath.Dir(b.local.Path())
+	if err := recordPendingLauncherEdit(dataDir, id, started); err != nil {
+		return &link, fmt.Errorf("record parent edit: %w", err)
 	}
 	return &link, nil
 }

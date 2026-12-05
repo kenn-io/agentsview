@@ -1479,3 +1479,33 @@ func TestLinkSubagentSessionsOrdersStartTimesChronologically(t *testing.T) {
 		"the chronologically earliest spawner must win; ordering the raw "+
 			"RFC3339Nano strings would pick the later copied spawner")
 }
+
+func TestBatchedQueuedRepairKeepsFinalPageUntilExternalParentsApply(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	insertSession(t, d, "parent", "project")
+	insertSession(t, d, "worker", "project")
+	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO session_external_parents(session_id, parent_session_id) VALUES ('worker', 'parent')`)
+	require.NoError(t, err)
+	ids := make([]string, 251)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("missing-%03d", i)
+	}
+	require.NoError(t, d.QueueSubagentParentRepairs(ctx, ids))
+	_, err = d.getWriter().ExecContext(ctx, `CREATE TRIGGER fail_external_parent BEFORE UPDATE OF parent_session_id ON sessions WHEN NEW.id = 'worker' BEGIN SELECT RAISE(FAIL, 'injected external-parent failure'); END`)
+	require.NoError(t, err)
+	yields := 0
+	_, err = d.RepairQueuedSubagentParentsContext(ctx, nil, func() error { yields++; return nil })
+	require.ErrorContains(t, err, "injected external-parent failure")
+	require.Equal(t, 1, yields)
+	var pending int
+	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM subagent_parent_repair_queue").Scan(&pending))
+	require.Equal(t, 1, pending)
+	_, err = d.getWriter().ExecContext(ctx, "DROP TRIGGER fail_external_parent")
+	require.NoError(t, err)
+	_, err = d.RepairQueuedSubagentParentsContext(ctx, nil, func() error { return nil })
+	require.NoError(t, err)
+	require.Equal(t, "parent", parentOfSession(t, d, "worker"))
+	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM subagent_parent_repair_queue").Scan(&pending))
+	require.Zero(t, pending)
+}

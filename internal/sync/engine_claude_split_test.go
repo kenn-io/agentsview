@@ -607,3 +607,25 @@ func TestClaudeIncrementalSplitPropagatesReParseFailure(t *testing.T) {
 	assert.Equal(t, "Hello", msgs[1].Content,
 		"a failed re-parse must not advance the stored run")
 }
+
+func TestClaudeIncrementalSplitBeyondWindowFallsBack(t *testing.T) {
+	t.Parallel()
+	counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
+	env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
+	shape := claudeSplitShapes["cumulative_text"]
+	lines := append([]string(nil), shape.lines...)
+	large := strings.Repeat("x", parser.ClaudeSplitScanWindow+1)
+	lines[2] = strings.Replace(lines[2], "Hello", large, 1)
+	lines[3] = strings.Replace(lines[3], "Hello world", large+" done", 1)
+	path := filepath.Join(dir, "proj", "split-large.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines[:shape.splitAfter], "\n")+"\n"), 0o644))
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	counter.full.Store(0)
+	appendClaudeSplitLines(t, path, lines[shape.splitAfter:]...)
+	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
+	assert.Equal(t, int64(1), counter.full.Load())
+	msgs := fetchMessages(t, env.db, "split-large")
+	require.Len(t, msgs, 2)
+	assert.Equal(t, large+" done", msgs[1].Content)
+}

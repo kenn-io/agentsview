@@ -3276,7 +3276,8 @@ schemas keep their existing ordering behavior.
   columns. Events absent from that unfiltered fetch wait for a later sync. A
   later empty poll replaces an earlier covered account-hour with zero usage.
   Archives with account stamps require data version 185 or newer. The event's
-  original `user_id`, `user_email`, and dedup key remain unchanged. Reporting
+  original `user_id` and `user_email` remain unchanged. Colliding conversations
+  receive distinct stored dedup keys. Reporting
   schema 7 exports event identities and account poll times for cross-archive
   reconciliation and includes the conversation ID when available.
 

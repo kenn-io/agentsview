@@ -211,8 +211,14 @@
   const modelItems = $derived(
     modelPickerItems(knownModels, usage.excludedModels, usage.modelAliases),
   );
+  // A failed exact refresh leaves the saved totals on screen, so the toolbar names them rather than claiming progress.
+  const refreshStatus = $derived(
+    usage.catchingUp
+      ? usage.errors.summary ? m.usage_showing_saved_totals() : m.usage_catching_up()
+      : undefined,
+  );
   const unsupportedUsageMessage = $derived.by(() => {
-    const kind = usage.isTimeRangeSummaryProvisional
+    const kind = usage.isTimeRangeSummaryProvisional || usage.catchingUp
       ? undefined
       : usage.summary?.unsupportedUsage?.kind;
     if (kind === "copilot-no-token-data") {
@@ -588,6 +594,8 @@
         queryDurationMs={usage.lastQueryDurationMs}
         querySteps={usage.lastQuerySteps}
         liveQuery={usage.liveQuery}
+        status={refreshStatus}
+        statusWidthSamples={[m.usage_catching_up(), m.usage_showing_saved_totals()]}
         busy={usage.isQuerying}
         onRefresh={(reason) => reason === "manual" ? refreshUsage() : usage.markNewData()}
         label={m.usage_refresh()}

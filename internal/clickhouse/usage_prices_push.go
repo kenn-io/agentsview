@@ -473,7 +473,7 @@ func (s *Sync) readCursorPricingParts(ctx context.Context) (cursorPricingParts, 
 		SELECT table, partition, name, hash_of_all_files, min_block_number
 		FROM system.parts
 		WHERE database = currentDatabase() AND active
-			AND table IN ('cursor_usage_events', 'usage_event_prices')
+			AND table IN ('cursor_usage_events', 'cursor_usage_conversations', 'usage_event_prices')
 		ORDER BY table, name`)
 	if err != nil {
 		return cursorPricingParts{}, fmt.Errorf("reading clickhouse cursor pricing parts: %w", err)
@@ -488,7 +488,7 @@ func (s *Sync) readCursorPricingParts(ctx context.Context) (cursorPricingParts, 
 		if err := rows.Scan(&table, &partition, &name, &files, &minBlock); err != nil {
 			return cursorPricingParts{}, fmt.Errorf("scanning clickhouse cursor pricing parts: %w", err)
 		}
-		if table == "cursor_usage_events" {
+		if table == "cursor_usage_events" || table == "cursor_usage_conversations" {
 			_, _ = fmt.Fprintf(cursor, "%d:%s%d:%s", len(name), name, len(files), files)
 			cursorParts++
 			continue

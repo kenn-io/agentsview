@@ -97,6 +97,7 @@ func (s *Sync) pushWithOptions(
 		s.archiveKey(fullPushRunKeyBase),
 		s.archiveKey(curationFingerprintKeyBase),
 		s.archiveKey(cursorUsageMaxIDKeyBase),
+		s.archiveKey(cursorConvMaxIDKeyBase),
 	)
 	if err != nil {
 		return result, err
@@ -546,12 +547,14 @@ func (s *Sync) unchangedSinceLastPush(
 		return false, nil
 	}
 	if !s.isFiltered() {
-		events, _, err := s.pendingCursorUsageEvents(ctx, meta[s.archiveKey(cursorUsageMaxIDKeyBase)], databaseID)
-		if err != nil {
-			return false, err
-		}
-		if len(events) > 0 {
-			return false, nil
+		for _, key := range []string{cursorUsageMaxIDKeyBase, cursorConvMaxIDKeyBase} {
+			events, _, err := s.pendingCursorUsageEvents(ctx, meta[s.archiveKey(key)], databaseID)
+			if err != nil {
+				return false, err
+			}
+			if len(events) > 0 {
+				return false, nil
+			}
 		}
 	}
 	snap, err := s.loadCurationSnapshot(ctx)

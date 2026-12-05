@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -117,7 +116,7 @@ func (memo *usageWindowMemo) drop(key string) {
 
 func usageWindowKey(filter UsageFilter, kind usageQueryKind, cursor bool) string {
 	where, args := filter.appendUsageSessionFilterClauses("1=1", nil)
-	return fmt.Sprintf("%d|%q|%q|%q|%t|%q|%#v", kind, filter.From, filter.To, filter.Timezone, cursor, where, args)
+	return fmt.Sprintf("%d|%q|%q|%q|%t|%t|%q|%#v", kind, filter.From, filter.To, filter.Timezone, cursor, filter.Partial, where, args)
 }
 
 func (db *DB) sharedUsageWindow(ctx context.Context, key string, filter UsageFilter, kind usageQueryKind, cursor bool) (usagePreparedWindow, error) {
@@ -300,14 +299,8 @@ func (cache *usageCache) usageRefreshReady(
 	if stored != cursorHighWater {
 		return false, nil
 	}
-	var installed int64
-	err := cache.db.QueryRowContext(ctx, `SELECT fact_install_revision
-		FROM usage_rollup_installs WHERE timezone_id = ? AND session_id = ?`,
-		zoneID, usageRollupCursorSessionID).Scan(&installed)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	return err == nil && installed >= cursorHighWater, err
+	installed, found, err := readInstalledUsageCursor(ctx, cache.db, zoneID)
+	return found && installed >= cursorHighWater, err
 }
 
 func (cache *usageCache) fillAndRollupUsageWindow(ctx context.Context, snapshot, window *usageQuerySnapshot, report func(string)) (map[string]usageRollupInstall, usageRollupRequestTimings, error) {

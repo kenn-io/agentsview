@@ -11,5 +11,6 @@ export interface VectorSetupStatus {
   installing: boolean;
   missing_bytes: number;
   provider: string;
+  server?: string;
   total_bytes: number;
 }

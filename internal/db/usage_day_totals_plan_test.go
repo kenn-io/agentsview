@@ -16,10 +16,11 @@ import (
 
 // Record the executed SQL and bindings without requiring SQLite trace support.
 type usagePlanConnector struct {
-	base  driver.Driver
-	dsn   string
-	query string
-	args  []any
+	base           driver.Driver
+	dsn            string
+	query          string
+	args           []any
+	foreignQueries int
 }
 
 func (c *usagePlanConnector) Driver() driver.Driver { return c.base }
@@ -38,6 +39,9 @@ type usagePlanConn struct {
 }
 
 func (c *usagePlanConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	if strings.Contains(query, "source_pricing <>") {
+		c.recorder.foreignQueries++
+	}
 	if strings.HasPrefix(query, "SELECT s.session_id, s.project, s.baked_agent, s.machine, s.baked_started_at") {
 		c.recorder.query = query
 		c.recorder.args = nil

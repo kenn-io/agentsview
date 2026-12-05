@@ -23,10 +23,10 @@ concurrency, and the search path, see
 ## Enabling `[vector]`
 
 Semantic search is off by default. To turn it on in the UI, open **Settings →
-Embeddings** and select **Turn on**, or select it from the search palette.
-AgentsView asks for the required download through that button, shows download
-and indexing progress, and starts semantic search without a restart. Full-text
-search stays available while indexing runs.
+Search by meaning** and select **Turn on**, or select it from the search
+palette. AgentsView asks for the required download through that button, shows
+download and indexing progress, and starts semantic search without a restart.
+Full-text search stays available while indexing runs.
 
 To set it up from the CLI, run `agentsview index embeddings build` while a
 writable daemon is running. AgentsView uses a running Ollama server with Nomic
@@ -42,6 +42,19 @@ for all of them. Once the model files are installed, AgentsView starts indexing
 on its next launch without editing `config.toml`. To keep it off, set
 `[vector] enabled = false`. Configuring a custom model or server, or a
 PostgreSQL or ClickHouse target that receives vectors, also keeps it off.
+
+The shared choice can also name an embedding server, with its model and
+dimensions, and list the apps allowed to use it. When it lists AgentsView, the
+same rules apply: on its next launch AgentsView embeds through that server in
+place of the built-in one, without editing `config.toml`, and rebuilds once for
+the new model. **Settings → Embeddings** shows the server's host and port, such
+as **On · 127.0.0.1:4600**. AgentsView asks the server for the recorded
+dimensions. If the server rejects that request field when AgentsView starts,
+AgentsView leaves it off until the next start, which rebuilds the index if the
+answer changed. If the server is unreachable during that check, AgentsView
+assumes it accepts the field until the next start. Restart AgentsView after the
+server recovers if it rejects the field. A shared server that leaves AgentsView
+off its list, or that AgentsView can't read, changes nothing.
 
 The default recipe uses `nomic-embed-text` with 768 dimensions, 4,000 input
 characters, 2,048 context tokens, `search_query: ` for queries, and
@@ -121,8 +134,7 @@ build triggers another build as soon as the current one finishes. Recall vector
 and hybrid queries fail closed as unavailable once the served Recall corpus is
 more than `recall_max_revision_lag` revisions newer than the last completed
 build, while lexical queries stay available as an automatic or manual refresh
-catches up. See
-[Recall](/docs/recall/#vector-and-hybrid-retrieval).
+catches up. See [Recall](/docs/recall/#vector-and-hybrid-retrieval).
 
 ### Named embeddings servers
 
@@ -1098,9 +1110,9 @@ the ends of `ordinal_range` to read the whole stretch.
 
 ## Browser setup
 
-On a local SQLite daemon, selecting **Turn on** in **Settings → Embeddings** or
-the search palette enables semantic search, installs missing shared server
-files, and starts indexing. Replica servers have no local setup control.
+On a local SQLite daemon, selecting **Turn on** in **Settings → Search by
+meaning** or the search palette enables semantic search, installs missing shared
+server files, and starts indexing. Replica servers have no local setup control.
 
 `GET /api/v1/embeddings/status` includes `setup` when browser setup is
 available. `POST /api/v1/embeddings/setup` accepts `approved_bytes`, the

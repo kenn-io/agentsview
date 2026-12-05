@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/agenthook"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/gittrailer"
 	"go.kenn.io/agentsview/internal/parser"
@@ -192,7 +193,7 @@ func readHookInput(ctx context.Context, r io.Reader) ([]byte, error) {
 // Codex session whose command started it. It records nothing for a session
 // with no agent launcher, and only on startup, so a resume or clear cannot
 // restore a link the user removed.
-func captureLaunchParent(ctx context.Context, cmd *cobra.Command) error {
+func captureLaunchParent(ctx context.Context, cmd *cobra.Command, started time.Time) error {
 	child, childAgent, _, launcher, err := launchAgents(ctx, int32(os.Getppid()))
 	if childAgent == "" || !oneShotRun(ctx, child, childAgent) {
 		return err
@@ -242,27 +243,38 @@ func captureLaunchParent(ctx context.Context, cmd *cobra.Command) error {
 	if launcher == "codex" {
 		parentID = "codex:" + native
 	}
-	return recordLaunchParent(ctx, cmd, childID, parentID)
+	return recordLaunchParent(ctx, cmd, childID, parentID, started)
 }
 
-// recordLaunchParent retries a busy archive or an unreachable daemon until
-// the hook's deadline.
-func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentID string) error {
+// recordLaunchParent queues a link when the archive cannot accept it, and
+// stops once a parent edit started after the hook did.
+func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentID string, started time.Time) error {
+	cfg, cfgErr := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
+	dataDir := ""
+	if cfgErr == nil {
+		dataDir = cfg.DataDir
+	}
+	ctx = service.WithLauncherStart(ctx, started)
 	delay := launchParentRetryDelay
+	var err error
 	for {
-		err := writeLaunchParent(ctx, cmd, childID, parentID)
-		if err == nil || errors.Is(err, db.ErrSessionExternalParentInvalid) || errors.Is(err, db.ErrReadOnly) {
+		err = writeLaunchParent(ctx, cmd, childID, parentID)
+		if err == nil || errors.Is(err, db.ErrSessionExternalParentInvalid) {
 			return err
+		}
+		if errors.Is(err, db.ErrReadOnly) {
+			break
 		}
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return err
+			return errIfSaveFails(dataDir, cfgErr, childID, parentID, started, err)
 		case <-timer.C:
 		}
 		delay = min(2*delay, launchParentRetryMaxDelay)
 	}
+	return errIfSaveFails(dataDir, cfgErr, childID, parentID, started, err)
 }
 
 func writeLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentID string) error {
@@ -273,6 +285,16 @@ func writeLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentI
 	defer cleanup()
 	if _, err := annotator.SetSessionParent(ctx, childID, parentID); err != nil {
 		return fmt.Errorf("recording launcher: %w", err)
+	}
+	return nil
+}
+
+func errIfSaveFails(dataDir string, cfgErr error, childID, parentID string, started time.Time, writeErr error) error {
+	if cfgErr == nil {
+		cfgErr = savePendingLaunch(dataDir, childID, parentID, started)
+	}
+	if cfgErr != nil {
+		return errors.Join(writeErr, cfgErr)
 	}
 	return nil
 }

@@ -130,7 +130,7 @@ func TestHostedTrashedExactLegacyIDDoesNotResolveLiveAlias(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"codex:portable"}, ids)
 	ids, err = h.FindSessionIDsByRawSuffix(t.Context(), "portable", 5)
-	require.NoError(t, err)
+	require.ErrorIs(t, err, db.ErrSessionTrashed)
 	assert.Empty(t, ids)
 }
 

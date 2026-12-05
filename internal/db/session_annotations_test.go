@@ -1,15 +1,36 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestSetSessionExternalParentCanceledWhileWaitingForWriter(t *testing.T) {
+	d := testDB(t)
+	d.mu.Lock()
+	t.Cleanup(d.mu.Unlock)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		_, err := d.SetSessionExternalParent(ctx, "child", "parent")
+		done <- err
+	}()
+	cancel()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "parent write did not stop after cancellation")
+	}
+}
 
 func TestSessionPRLinksRoundTripAndFilter(t *testing.T) {
 	d := testDB(t)
@@ -300,6 +321,7 @@ func TestSessionExternalParentApplication(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, link.SessionFound)
 	assert.False(t, link.Applied)
+	assert.False(t, link.Changed)
 	assert.Equal(t, ExternalRelationshipType, link.RelationshipType)
 
 	for range 2 {

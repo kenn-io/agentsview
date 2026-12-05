@@ -7255,6 +7255,8 @@ components:
           type: array
         raw_suffix:
           type: boolean
+        trashed:
+          type: boolean
       required:
         - ids
       type: object
@@ -9198,6 +9200,8 @@ components:
           type: array
         cacheStats:
           $ref: "#/components/schemas/CacheStats"
+        catchingUp:
+          type: boolean
         comparison:
           $ref: "#/components/schemas/Comparison"
         daily:
@@ -9417,6 +9421,8 @@ components:
           format: int64
           type: integer
         provider:
+          type: string
+        server:
           type: string
         total_bytes:
           format: int64
@@ -23554,6 +23560,12 @@ paths:
           schema:
             description: Session ID
             type: string
+        - description: Start time of the launcher hook in RFC3339 format
+          in: header
+          name: X-Launcher-Started-At
+          schema:
+            description: Start time of the launcher hook in RFC3339 format
+            type: string
       requestBody:
         content:
           application/json:
@@ -27561,6 +27573,13 @@ paths:
           schema:
             default: true
             description: Include distinct session counts
+            type: boolean
+        - description: Allow installed totals while usage catches up
+          explode: false
+          in: query
+          name: partial
+          schema:
+            description: Allow installed totals while usage catches up
             type: boolean
       responses:
         "200":

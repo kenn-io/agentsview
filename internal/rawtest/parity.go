@@ -53,6 +53,8 @@ func EqualStored(t *testing.T, ctx context.Context, want *db.DB, got db.Store, i
 		b, err := got.GetSessionFull(ctx, id)
 		require.NoError(t, err)
 		require.NotNil(t, b, id)
+		// Hosted rows use the mirror version, which can differ from the archive version.
+		a.DataVersion = db.MirrorDataVersion(a.DataVersion, false)
 		assert.Equal(t, normalizeSession(*a), normalizeSession(*b), "session %s", id)
 		am, err := want.GetAllMessages(ctx, id)
 		require.NoError(t, err)

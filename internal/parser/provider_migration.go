@@ -220,3 +220,8 @@ func isImportOnlyAgentType(agent AgentType) bool {
 		return false
 	}
 }
+
+// IsAccountHostedAgent reports whether an agent stores conversations in an account.
+func IsAccountHostedAgent(agent AgentType) bool {
+	return agent == AgentCodexCloud || isImportOnlyAgentType(agent)
+}

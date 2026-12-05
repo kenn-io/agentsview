@@ -33,6 +33,8 @@ func TestCursorAccountPollStatementsUseDedupIndex(t *testing.T) {
 	}{
 		{"previous poll", cursorAccountPreviousPollQuery, []any{"stamp", "12", "[]", "stamp"}},
 		{"assignment", cursorAccountAssignQuery, []any{"12", "stamp", "[]", "stamp"}},
+		{"find", cursorUsageFindQuery, []any{"fingerprint"}},
+		{"claim", cursorUsageClaimQuery, []any{"conversation", "fingerprint"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			plan := strings.Join(explainQueryPlan(t, d, tc.query, tc.args...), "\n")
@@ -316,17 +318,42 @@ func TestCursorAccountReportingSharedUsageRead(t *testing.T) {
 	assert.EqualValues(t, 10, source.cursorEvents[0].event.OutputTokens)
 }
 
-func TestCursorAccountConversationIDRefetch(t *testing.T) {
+func TestCursorAccountConversationIdentity(t *testing.T) {
+	xaiKey := "xai:" + strings.Repeat("a", 60) + ":item"
+	assert.Equal(t, xaiKey, CursorUsageFingerprint(xaiKey))
 	d := testDB(t)
-	event := CursorUsageEvent{OccurredAt: "2026-07-28T10:01:00Z", Model: "a", OutputTokens: 1}
-	require.NoError(t, d.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{event}))
-	event.ConversationID = " conversation-a "
-	require.NoError(t, d.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{event}))
-	event.ConversationID = "conversation-b"
-	require.NoError(t, d.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{event}))
-	var count int
-	var conversation string
-	require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT count(*), max(conversation_id) FROM cursor_usage_events`).Scan(&count, &conversation))
-	assert.Equal(t, 1, count)
-	assert.Equal(t, "conversation-a", conversation)
+	ctx := t.Context()
+	event := CursorUsageEvent{OccurredAt: "2026-07-28T10:01:00Z", Model: "a", OutputTokens: 10}
+	key := CursorUsageEventDedupKey(event)
+	require.NoError(t, d.InsertCursorUsageEvents(ctx, []CursorUsageEvent{event}))
+	a, b := event, event
+	a.ConversationID, b.ConversationID = " conversation-a ", "conversation-b"
+	for range 2 {
+		require.NoError(t, d.InsertCursorUsageEvents(ctx, []CursorUsageEvent{a, b, event}))
+	}
+	rows, err := d.GetCursorUsageEvents(ctx, 0)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Equal(t, "conversation-a", rows[0].ConversationID)
+	assert.Equal(t, key, rows[0].DedupKey)
+	assert.Equal(t, key+":conversation-b", rows[1].DedupKey)
+	for _, row := range rows {
+		mirrored, ok := CursorUsageMirrorRow(row, true)
+		require.True(t, ok)
+		assert.Equal(t, key+":"+row.ConversationID, mirrored.DedupKey)
+		_, ok = CursorUsageMirrorRow(row, false)
+		assert.Equal(t, row.DedupKey == key, ok)
+	}
+	_, ok := CursorUsageMirrorRow(CursorUsageEvent{DedupKey: key}, true)
+	assert.False(t, ok)
+	start := time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)
+	tx, err := d.getReader().BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	source, err := d.loadReportingExportSource(ctx, tx, start, start.Add(time.Hour), 7, nil)
+	require.NoError(t, err)
+	require.Len(t, source.cursorEvents, 2)
+	for _, row := range source.cursorEvents {
+		assert.Equal(t, key, row.event.Key)
+	}
 }

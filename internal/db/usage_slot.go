@@ -9,6 +9,7 @@ func UsageSlot(f UsageFilter, keepBreakdowns bool) string {
 		return ""
 	}
 	f.Progress = nil
+	f.Partial = false
 	f.ModelAliases = nil
 	f.TopSessionsByGroup = false
 	f.TopSessionsSort = ""
