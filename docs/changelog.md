@@ -1,13 +1,22 @@
 ---
-last_edited: 2026-12-04
+last_edited: 2026-12-05
 title: Changelog
 description: Release history for AgentsView
 ---
 
 The latest release is
-[0.49.1](https://github.com/kenn-io/agentsview/releases/tag/v0.49.1).
+[0.50.0](https://github.com/kenn-io/agentsview/releases/tag/v0.50.0).
 
 ## Unreleased
+
+**Bug fixes**
+
+- Launcher links that cannot be written wait up to seven days for a running
+  writable daemon; setting or clearing the parent cancels the waiting link.
+
+## 0.50.0
+
+<small>2026-12-05</small>
 
 **Upgrade notes**
 
@@ -97,7 +106,8 @@ The latest release is
 - Startup opens the web UI sooner by moving heavy resyncs and archive
   maintenance off the startup path, reparsing recently changed sessions first,
   restricting data-version upgrades to matching sessions, and batching in-place
-  diffs during scoped upgrades.
+  diffs during scoped upgrades. Restarts skip background maintenance that has
+  already finished.
 - Substring search is faster: PostgreSQL indexes tool inputs and results for
   substring search, and local substring search ranks matches before loading
   message bodies.
@@ -125,11 +135,12 @@ The latest release is
   per-machine reports counted other agents' work as the original computer's.
   Sessions stored before the upgrade keep their recorded machine.
 - Foreground `serve` replaces a same-version temporary background daemon, so a
-  service can start after a command launched that daemon, and sessions continue
-  to be collected after a `--no-sync` lookup starts or foreground `serve`
-  replaces a no-sync daemon.
-- Launcher links that cannot be written wait up to seven days for a running
-  writable daemon; setting or clearing the parent cancels the waiting link.
+  service can start after a command launched that daemon, including one with
+  `daemon_idle_timeout = "0s"`. Sessions continue to be collected after a
+  `--no-sync` lookup starts or foreground `serve` replaces a no-sync daemon.
+- Containerized servers recover after a hard kill, such as an OOM kill or
+  `docker kill`, when the replacement container starts in a new PID namespace.
+  `agentsview daemon stop` also clears the stale runtime record.
 - Archive capture works on Windows ReFS volumes whose directory entries lack
   file identity information.
 - Claude Code and Codex can start the AgentsView MCP server when agentsview is
@@ -176,6 +187,51 @@ The latest release is
   shell reads and Nix store paths are ignored.
 - Phone-width session headers no longer overlap metadata, and settings files and
   migrations are written atomically.
+- Chinese, Japanese, and Korean search keeps finding new messages after a
+  canceled write, without restarting the daemon.
+- A Claude Code session that stopped updating because its stored message
+  numbers drifted from the file catches up on the next sync, without a full
+  resync.
+- Cursor usage sync names the failed request and exits 1 when Cursor refuses
+  the roster or member lookup, so scheduled runs no longer report success; a
+  rerun retries only that range. After an archive rebuild, the next unfiltered
+  ClickHouse push resends Cursor and xAI usage so the mirror shows full totals.
+- The pull request link for a session appears on the next lookup pass after a
+  push, even when GitHub refuses lookups for many older branches.
+- Updated the bundled DOMPurify sanitizer to 3.5.0 for upstream security fixes.
+
+**Acknowledgements**
+
+- [@rodboev](https://github.com/rodboev) for editing scan folders and sync
+  timing in Settings, moving tool-result images and compacting the archive from
+  Settings, the reorganized **Settings > General** page, turning on the Friction
+  Log from its empty state, linking launched runs, the MCP skills tool rename,
+  export and import reliability, remote-host sync failure reporting, and many
+  sync, search, and startup fixes.
+- [@mariusvniekerk](https://github.com/mariusvniekerk) for CodeBuddy 5.x
+  support, full-SHA commit trailers with `--origin` lookups, starting the MCP
+  server from agentsview's own path, and Antigravity tool output placement.
+- [@wesm](https://github.com/wesm) for syncing remote session project identity,
+  crediting restored archives' new sessions to `reporting_machine_id`, faster
+  scoped archive upgrades, dark-mode transcript cards, and container recovery
+  after a hard kill.
+- [@cpcloud](https://github.com/cpcloud) for moving heavy resyncs off the
+  startup path and Antigravity conversation export and title fixes.
+- [@Shallow-dusty](https://github.com/Shallow-dusty) for declarative worktree
+  project mappings and atomic settings writes.
+- [@NicholasLea](https://github.com/NicholasLea) for hiding system messages from
+  MCP `search_content` by default.
+- [@m3lonxd](https://github.com/m3lonxd) for backing off failed watch pushes and
+  checking replica reachability before local sync.
+- [@smazurov](https://github.com/smazurov) for refreshing hosted PostgreSQL
+  model prices.
+- [@sjwasko](https://github.com/sjwasko) for the phone-width session header fix.
+- [@0xble](https://github.com/0xble) for counting unmirrored Codex usage
+  records.
+- [@aloneangel45](https://github.com/aloneangel45) for loading OpenCode v2
+  assistant parts.
+- [@bsbofmusic](https://github.com/bsbofmusic) for recognizing DeepSeek Harness
+  team and mode events.
 
 ## 0.49.1
 
