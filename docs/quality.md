@@ -15,7 +15,9 @@ Open **Quality** from the header or go to `/quality`.
 
 For day-by-day corrections, tool errors, workarounds, deferrals, frustration,
 and interruptions, open the [Friction Log](#friction-log) from the card after
-the recommendations in the first section of this page.
+the recommendations in the first section of this page. For per-session health
+grades, outcome classification, and observed tool sequences, see
+[Session Intelligence](/docs/session-intelligence/).
 
 ## Scope
 
