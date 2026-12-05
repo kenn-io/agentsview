@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/csv"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -226,17 +225,15 @@ func newRemoteUsageHandler(t *testing.T, spec remoteUsageSpec) (http.Handler, *r
 		case "/api/v1/version":
 			writeJSONResponse(w, fmt.Sprintf(
 				`{"api_version":%d}`, spec.apiVersion))
-		case "/api/v1/sessions":
-			ids, err := csv.NewReader(strings.NewReader(r.URL.Query().Get("ids"))).Read()
-			if !assert.NoError(t, err) {
-				return
+		case "/api/v1/session-ids/resolve":
+			raw := r.URL.Query().Get("partial")
+			assert.Equal(t, "true", r.URL.Query().Get("raw_suffix"))
+			reqs.CandidateIDs = parser.SessionIDCandidates(raw)
+			ids := []string{}
+			if slices.Contains(reqs.CandidateIDs, spec.canonicalID) {
+				ids = append(ids, spec.canonicalID)
 			}
-			reqs.CandidateIDs = ids
-			rows := []db.Session{}
-			if slices.Contains(ids, spec.canonicalID) {
-				rows = append(rows, db.Session{ID: spec.canonicalID})
-			}
-			data, err := json.Marshal(service.SessionList{Sessions: rows})
+			data, err := json.Marshal(map[string]any{"ids": ids, "raw_suffix": true})
 			if !assert.NoError(t, err) {
 				return
 			}
@@ -1549,7 +1546,8 @@ func TestSessionUsage_ServerFlagUsesHTTP(t *testing.T) {
 	}, reqs.SyncInput)
 	assert.Equal(t, []string{
 		"/api/v1/version",
-		"/api/v1/sessions",
+		"/api/v1/version",
+		"/api/v1/session-ids/resolve",
 		"/api/v1/sessions/sync",
 		"/api/v1/sessions/remote-session/usage",
 	}, reqs.RequestPath)
@@ -1904,8 +1902,10 @@ func TestSessionUsage_UsesDiscoveredDaemon(t *testing.T) {
 				ts = sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
 					switch r.URL.Path {
-					case "/api/v1/sessions":
-						writeJSONResponse(w, `{"sessions":[{"id":"remote-session"}]}`)
+					case "/api/v1/version":
+						writeJSONResponse(w, `{"api_version":45}`)
+					case "/api/v1/session-ids/resolve":
+						writeJSONResponse(w, `{"ids":["remote-session"],"raw_suffix":true}`)
 					case "/api/v1/sessions/sync":
 						_, _ = w.Write([]byte(`{"id":"remote-session"}`))
 					case "/api/v1/sessions/remote-session/usage":
@@ -1955,8 +1955,10 @@ func readOnlySessionUsageRuntimeServer(
 	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		paths = append(paths, r.URL.Path)
 		switch r.URL.Path {
-		case "/api/v1/sessions":
-			writeJSONResponse(w, `{"sessions":[{"id":"remote-session"}]}`)
+		case "/api/v1/version":
+			writeJSONResponse(w, `{"api_version":45}`)
+		case "/api/v1/session-ids/resolve":
+			writeJSONResponse(w, `{"ids":["remote-session"],"raw_suffix":true}`)
 		case "/api/v1/sessions/sync":
 			assert.Equal(t, http.MethodPost, r.Method)
 			w.WriteHeader(http.StatusNotImplemented)
@@ -2041,7 +2043,7 @@ func TestSessionUsage_ServerFlagResolvesBareID(t *testing.T) {
 	assert.Equal(t, tokenUseExitOK, code)
 	assert.Equal(t, canonicalID, out.SessionID)
 	assert.Equal(t, "/api/v1/sessions/"+canonicalID+"/usage", reqs.UsagePath)
-	assert.Equal(t, []string{"/api/v1/version", "/api/v1/sessions", "/api/v1/sessions/" + canonicalID + "/usage"}, reqs.RequestPath)
+	assert.Equal(t, []string{"/api/v1/version", "/api/v1/version", "/api/v1/session-ids/resolve", "/api/v1/sessions/" + canonicalID + "/usage"}, reqs.RequestPath)
 	assert.Contains(t, reqs.CandidateIDs, bareID)
 }
 
@@ -2615,12 +2617,12 @@ func TestSessionUsageResolvesMissingIDsBySyncStatus(t *testing.T) {
 			resolveLookups := 0
 			statusChecks := 0
 			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/api/v1/sessions" {
+				if r.URL.Path == "/api/v1/session-ids/resolve" {
 					resolveLookups++
 					if tc.imported && statusChecks > 0 {
 						original.ServeHTTP(w, r)
 					} else {
-						writeJSONResponse(w, `{"sessions":[]}`)
+						writeJSONResponse(w, `{"ids":[],"raw_suffix":true}`)
 					}
 					return
 				}
@@ -2920,8 +2922,8 @@ func TestSessionUsageWaitPendingFallback(t *testing.T) {
 					writeJSONResponse(w, tc.status)
 					return
 				}
-				if tc.missing && r.URL.Path == "/api/v1/sessions" {
-					writeJSONResponse(w, `{"sessions":[]}`)
+				if tc.missing && r.URL.Path == "/api/v1/session-ids/resolve" {
+					writeJSONResponse(w, `{"ids":[],"raw_suffix":true}`)
 					return
 				}
 				original.ServeHTTP(w, r)
@@ -3101,9 +3103,9 @@ func TestSessionUsageWaitArchiveOnly(t *testing.T) {
 						writeJSONResponse(w, `{}`)
 					}
 					return
-				case "/api/v1/sessions":
+				case "/api/v1/session-ids/resolve":
 					if statuses < 3 {
-						writeJSONResponse(w, `{"sessions":[]}`)
+						writeJSONResponse(w, `{"ids":[],"raw_suffix":true}`)
 						return
 					}
 				case "/api/v1/sessions/sync", "/api/v1/sync":
@@ -3263,8 +3265,8 @@ func TestSessionUsageWaitCancellation(t *testing.T) {
 			statusSeen := make(chan struct{})
 			var statusOnce sync.Once
 			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if missing && r.URL.Path == "/api/v1/sessions" {
-					writeJSONResponse(w, `{"sessions":[]}`)
+				if missing && r.URL.Path == "/api/v1/session-ids/resolve" {
+					writeJSONResponse(w, `{"ids":[],"raw_suffix":true}`)
 					return
 				}
 				if r.URL.Path == "/api/v1/sync/status" {
@@ -3359,7 +3361,7 @@ func TestSessionUsageWaitDoesNotResolveKnownIDTwiceWhenClear(t *testing.T) {
 	assert.Equal(t, 42, out.TotalOutputTokens)
 	resolveRequests := 0
 	for _, path := range requests.RequestPath {
-		if path == "/api/v1/sessions" {
+		if path == "/api/v1/session-ids/resolve" {
 			resolveRequests++
 		}
 	}
@@ -3411,12 +3413,12 @@ func TestSessionUsageWaitContinuesAfterStartupFailure(t *testing.T) {
 					http.Error(w, "startup failed", http.StatusServiceUnavailable)
 					close(startupFailed)
 					return
-				case "/api/v1/sessions":
+				case "/api/v1/session-ids/resolve":
 					if missing {
 						select {
 						case <-startupFailed:
 						default:
-							writeJSONResponse(w, `{"sessions":[]}`)
+							writeJSONResponse(w, `{"ids":[],"raw_suffix":true}`)
 							return
 						}
 					}
@@ -3453,9 +3455,9 @@ func TestSessionUsageWaitStartupFailureAtDeadline(t *testing.T) {
 					starts++
 					http.Error(w, "startup failed", http.StatusServiceUnavailable)
 					return
-				case "/api/v1/sessions":
+				case "/api/v1/session-ids/resolve":
 					if missing {
-						writeJSONResponse(w, `{"sessions":[]}`)
+						writeJSONResponse(w, `{"ids":[],"raw_suffix":true}`)
 						return
 					}
 				}

@@ -303,6 +303,9 @@ func (b *httpBackend) FindSessionIDsByRawSuffix(
 		return nil, err
 	}
 	if err := serviceResponseError(response.HTTPResponse, response.Body, err); err != nil {
+		if errors.Is(err, errHTTPNotFound) {
+			return nil, fmt.Errorf("%w: %w", service.ErrRawLookupUnsupported, err)
+		}
 		return nil, err
 	}
 	if response.JSON200.RawSuffix == nil || !*response.JSON200.RawSuffix {
@@ -348,10 +351,10 @@ func (e *apiVersionError) Error() string {
 	return fmt.Sprintf("server API version %d does not support %s; restart or upgrade the server", e.version, e.feature)
 }
 
-// Only a confirmed old version means raw lookup is unsupported; a failed probe stays an ordinary error.
+// An old version or missing version route means raw lookup is unsupported.
 func (b *httpBackend) requireRawLookup(ctx context.Context) error {
 	err := b.requireAPIVersion(ctx, service.RawSessionLookupAPIVersion, "raw session ID lookup")
-	if _, ok := errors.AsType[*apiVersionError](err); ok {
+	if _, ok := errors.AsType[*apiVersionError](err); ok || errors.Is(err, errHTTPNotFound) {
 		return fmt.Errorf("%w: %w", service.ErrRawLookupUnsupported, err)
 	}
 	return err

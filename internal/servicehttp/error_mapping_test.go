@@ -303,6 +303,24 @@ func TestFindSessionIDsByRawSuffixProbeFailure(t *testing.T) {
 	assert.NotErrorIs(t, err, service.ErrRawLookupUnsupported)
 }
 
+func TestFindSessionIDsByRawSuffixMissingRoutes(t *testing.T) {
+	for _, missing := range []string{"/api/v1/version", "/api/v1/session-ids/resolve"} {
+		t.Run(missing, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == missing {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"api_version":29}`))
+			}))
+			t.Cleanup(srv.Close)
+			_, err := NewHTTPBackend(srv.URL, "", false, "").FindSessionIDsByRawSuffix(t.Context(), "abc", 5)
+			require.ErrorIs(t, err, service.ErrRawLookupUnsupported)
+		})
+	}
+}
+
 func TestFindSessionIDsByRawSuffixVersionGate(t *testing.T) {
 	t.Run("unacknowledged response", func(t *testing.T) {
 		srv, _ := fixedServer(t, http.StatusOK, `{"ids":["claude:xabc"]}`)

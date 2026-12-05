@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
 func TestPrintSessionDetailShowsSecretLeak(t *testing.T) {
@@ -47,11 +51,10 @@ type stubGetService struct {
 	// getDetails is keyed by ID; Get returns the pointer when present
 	// and nil + nil when absent.
 	getDetails map[string]*service.SessionDetail
-	listRows   []db.Session
-	listErr    error
-	listCursor string
-	listCalls  int
-	listFilter service.ListFilter
+	rawIDs     []string
+	rawErr     error
+	rawCalls   int
+	rawLimit   int
 	// getCalls records every (id) pair passed to Get.
 	getCalls []string
 	// getErr, when non-nil, is returned by Get in place of the lookup.
@@ -97,34 +100,43 @@ func (s *stubGetService) FindSessionIDsByPartial(
 	return s.partialIDs, nil
 }
 
-func (s *stubGetService) FindSessionIDsByRawSuffix(
-	context.Context, string, int,
-) ([]string, error) {
-	panic("FindSessionIDsByRawSuffix not expected")
+func (s *stubGetService) FindSessionIDsByRawSuffix(_ context.Context, _ string, limit int) ([]string, error) {
+	s.rawCalls++
+	s.rawLimit = limit
+	return s.rawIDs, s.rawErr
 }
 
 func TestResolveServiceSessionID(t *testing.T) {
 	lookupErr := errors.New("lookup failed")
+	capped := make([]string, 500)
+	for i := range capped {
+		capped[i] = fmt.Sprintf("host-%d~codex:abc", i)
+	}
 	for _, tc := range []struct {
 		name       string
-		rows       []db.Session
-		listErr    error
-		listCursor string
+		ids        []string
+		rawErr     error
 		getDetails map[string]*service.SessionDetail
 		getErr     error
 		want       string
 		wantErr    error
 		wantGets   bool
 	}{
-		{name: "registry order", rows: []db.Session{{ID: "copilot:abc"}, {ID: "codex:abc"}}, want: "codex:abc"},
-		{name: "incomplete page", rows: []db.Session{{ID: "copilot:abc"}}, listCursor: "next", getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: true},
+		{name: "registry order", ids: []string{"copilot:abc", "codex:abc"}, want: "codex:abc"},
 		{name: "missing", wantErr: errSessionNotFound},
-		{name: "old server", rows: []db.Session{{ID: "unrelated"}}, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: true},
-		{name: "host copy", rows: []db.Session{{ID: "host~codex:abc"}}, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: true},
-		{name: "list error", listErr: lookupErr, getErr: lookupErr, wantErr: lookupErr, wantGets: true},
+		{name: "old server", rawErr: service.ErrRawLookupUnsupported, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: true},
+		{name: "probe fails", rawErr: lookupErr, wantErr: lookupErr},
+		{name: "host alias", ids: []string{"host~codex:abc"}, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: true},
+		{name: "host alias precedes exact", ids: []string{"codex:abc", "host~abc"}, getDetails: map[string]*service.SessionDetail{"abc": {}}, want: "abc", wantGets: true},
+		{name: "ambiguous host alias", ids: []string{"codex:abc", "host~abc"}, getErr: lookupErr, wantErr: lookupErr, wantGets: true},
+		{name: "exact before host", ids: []string{"codex:abc", "host~codex:abc"}, want: "codex:abc"},
+		{name: "host copy only", ids: []string{"host~codex:abc"}, wantErr: errSessionNotFound, wantGets: true},
+		{name: "mapped alias", ids: []string{"opaque-public-id"}, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: true},
+		{name: "capped", ids: capped, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: true},
+		{name: "lookup fails", rawErr: lookupErr, getErr: lookupErr, wantErr: lookupErr},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			svc := &stubGetService{listRows: tc.rows, listErr: tc.listErr, listCursor: tc.listCursor, getDetails: tc.getDetails, getErr: tc.getErr}
+			svc := &stubGetService{rawIDs: tc.ids, rawErr: tc.rawErr, getDetails: tc.getDetails, getErr: tc.getErr}
 			got, err := resolveServiceSessionID(t.Context(), svc, "abc")
 			assert.Equal(t, tc.want, got)
 			if tc.wantErr != nil {
@@ -132,13 +144,15 @@ func TestResolveServiceSessionID(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 			}
-			assert.Equal(t, 1, svc.listCalls)
-			assert.Equal(t, parser.SessionIDCandidates("abc"), svc.listFilter.IDs)
-			assert.Equal(t, 500, svc.listFilter.Limit)
+			assert.Equal(t, 1, svc.rawCalls)
+			assert.Equal(t, 500, svc.rawLimit)
 			if tc.wantGets {
 				assert.NotEmpty(t, svc.getCalls)
 			} else {
 				assert.Empty(t, svc.getCalls)
+			}
+			if tc.name == "host copy only" {
+				assert.Equal(t, []string{"codex:abc"}, svc.getCalls)
 			}
 		})
 	}
@@ -147,14 +161,30 @@ func TestResolveServiceSessionID(t *testing.T) {
 		got, err := resolveServiceSessionID(t.Context(), svc, "codex:abc")
 		require.NoError(t, err)
 		assert.Equal(t, "codex:abc", got)
-		assert.Zero(t, svc.listCalls)
+		assert.Zero(t, svc.rawCalls)
 	})
 }
 
-func (s *stubGetService) List(_ context.Context, filter service.ListFilter) (*service.SessionList, error) {
-	s.listCalls++
-	s.listFilter = filter
-	return &service.SessionList{Sessions: s.listRows, NextCursor: s.listCursor}, s.listErr
+func TestResolveServiceSessionIDWithoutVersionRoute(t *testing.T) {
+	var paths []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		if r.URL.Path == "/api/v1/sessions/codex:abc" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"codex:abc"}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(ts.Close)
+	id, err := resolveServiceSessionID(t.Context(), servicehttp.NewHTTPBackend(ts.URL, "", false, ""), "abc")
+	require.NoError(t, err)
+	assert.Equal(t, "codex:abc", id)
+	assert.Equal(t, []string{"/api/v1/version", "/api/v1/sessions/abc", "/api/v1/sessions/openclaude:abc", "/api/v1/sessions/cowork:abc", "/api/v1/sessions/codex:abc"}, paths)
+}
+
+func (s *stubGetService) List(context.Context, service.ListFilter) (*service.SessionList, error) {
+	return &service.SessionList{}, nil
 }
 
 func (s *stubGetService) Messages(context.Context, string, service.MessageFilter) (*service.MessageList, error) {

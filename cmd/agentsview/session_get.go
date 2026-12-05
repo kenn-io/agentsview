@@ -80,7 +80,7 @@ func newSessionGetCommand() *cobra.Command {
 var errSessionNotFound = errors.New("session not found")
 
 // resolveServiceSessionID returns the canonical session ID matching id,
-// accommodating bare UUIDs with an exact-ID batch lookup, or prefix probes
+// accommodating bare UUIDs with a raw-suffix lookup, or prefix probes
 // on older servers. Stored IDs are prefixed for non-Claude agents, so a user
 // copying a UUID from a session file name would otherwise see a
 // confusing "not found" error. Returns an error whose message
@@ -98,25 +98,28 @@ func resolveServiceSessionID(
 	canonical := isCanonicalServiceSessionID(id)
 	candidates := parser.SessionIDCandidates(id)
 	if !canonical {
-		list, err := svc.List(ctx, service.ListFilter{IDs: candidates, Limit: 500})
-		if err == nil && list != nil && list.NextCursor == "" {
-			valid := true
-			for _, row := range list.Sessions {
-				if !slices.ContainsFunc(candidates, func(candidate string) bool { return row.ID == candidate || strings.HasSuffix(row.ID, "~"+candidate) }) {
-					valid = false
-					break
+		ids, err := svc.FindSessionIDsByRawSuffix(ctx, id, db.MaxSessionLimit)
+		if err != nil && !errors.Is(err, service.ErrRawLookupUnsupported) {
+			return "", err
+		}
+		if err == nil && len(ids) < db.MaxSessionLimit && !slices.ContainsFunc(ids, func(match string) bool {
+			return match != id && !strings.HasSuffix(match, ":"+id) && !strings.HasSuffix(match, "~"+id)
+		}) {
+			for _, candidate := range candidates {
+				if slices.Contains(ids, candidate) {
+					return candidate, nil
 				}
-			}
-			if valid {
-				for _, candidate := range candidates {
-					if slices.ContainsFunc(list.Sessions, func(row db.Session) bool { return row.ID == candidate }) {
+				if slices.ContainsFunc(ids, func(match string) bool { return strings.HasSuffix(match, "~"+candidate) }) {
+					detail, err := svc.Get(ctx, candidate)
+					if err != nil {
+						return "", err
+					}
+					if detail != nil {
 						return candidate, nil
 					}
 				}
-				if len(list.Sessions) == 0 {
-					return "", fmt.Errorf("%w: %s", errSessionNotFound, id)
-				}
 			}
+			return "", fmt.Errorf("%w: %s", errSessionNotFound, id)
 		}
 	}
 	detail, err := svc.Get(ctx, id)
@@ -126,12 +129,7 @@ func resolveServiceSessionID(
 	if detail != nil {
 		return id, nil
 	}
-	// If the user already supplied a known agent-prefixed ID or
-	// a host-prefixed remote ID ("host~..."), don't second-guess
-	// them — the exact lookup is authoritative. Some raw IDs
-	// (Kimi/Kimi Code, OpenClaw) contain colons before the agent
-	// prefix is added, so an arbitrary colon is not enough to
-	// classify the input as canonical.
+	// Canonical agent and host IDs are authoritative; some raw IDs also contain colons.
 	if canonical {
 		return "", fmt.Errorf("%w: %s", errSessionNotFound, id)
 	}
