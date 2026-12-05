@@ -12,6 +12,9 @@ import (
 func (s *RawProjectionStore) ExcludeTrashedSession(ctx context.Context, alias string) (bool, error) {
 	for {
 		removed, retry, err := s.excludeTrashedSessionOnce(ctx, alias)
+		if err != nil && isTransactionConflict(err) {
+			continue
+		}
 		if err != nil || !retry {
 			return removed, err
 		}
@@ -24,6 +27,12 @@ func (s *RawProjectionStore) excludeTrashedSessionOnce(ctx context.Context, alia
 		return false, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Match projection and rollout writers before taking alias or group locks.
+	// This ordering prevents a queued exclusive rollout change from deadlocking
+	// behind an exclusion transaction that already owns source-local locks.
+	if err := lockRawRolloutShared(ctx, tx); err != nil {
+		return false, false, err
+	}
 	// Lock outgoing spawn target aliases across every active branch in the
 	// alias's group before group locks so permanent deletion serializes with a
 	// concurrent first import of a spawned worker using Project's lock order.
@@ -103,6 +112,9 @@ func (s *RawProjectionStore) emptyTrashOnce(ctx context.Context) (int, bool, err
 		return 0, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err = lockRawRolloutShared(ctx, tx); err != nil {
+		return 0, false, err
+	}
 	trashedGroups, err := queryStrings(ctx, tx, `SELECT DISTINCT raw_group_id FROM sessions WHERE raw_group_id<>'' AND deleted_at IS NOT NULL ORDER BY raw_group_id`)
 	if err != nil {
 		return 0, false, err
@@ -175,12 +187,6 @@ func excludeRawCohort(ctx context.Context, tx *sql.Tx, group, id string) error {
 	return err
 }
 
-const rawGroupSpawnTargetsSQL = `SELECT DISTINCT e.target_alias
-	FROM raw_session_branches b
-	JOIN raw_session_links e ON e.branch_id=b.branch_id
-	WHERE b.group_id=ANY($1) AND b.active AND e.kind IN ('call','event')
-	ORDER BY e.target_alias`
-
 func rawAliasSpawnTargets(ctx context.Context, tx *sql.Tx, alias string) ([]string, error) {
 	return queryStrings(ctx, tx, `SELECT DISTINCT e.target_alias
 		FROM raw_session_public_aliases a
@@ -201,21 +207,4 @@ func hasUnlockedSpawnTargets(locked, current []string) bool {
 	return slices.ContainsFunc(current, func(alias string) bool {
 		return !slices.Contains(locked, alias)
 	})
-}
-
-func queryStrings(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var v string
-		if err = rows.Scan(&v); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
 }

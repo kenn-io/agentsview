@@ -754,9 +754,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // Antigravity and Antigravity CLI sources while keeping local filesystem
 // project discovery disabled for remote roots. Re-parse Antigravity sources
 // in place; source and session identities are unchanged.)
+// (207: retain verified native session identities for Codex-family and Evener
+// captures when upgrading archives that already include version 206.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 206
+	dataVersion                         = 207
 )
 
 const archiveOnlyVersionBase = 1 << 20

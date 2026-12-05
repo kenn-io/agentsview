@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -197,8 +198,18 @@ func TestScanFolderSaveAfterReloadCancelsRequestWithoutEngine(t *testing.T) {
 	dirs := map[string][]string{"gemini": {root}}
 	response, err := s.humaUpdateSettings(ctx, &settingsInput{Body: settingsUpdateRequest{ScanDirs: &dirs}})
 	require.NoError(t, err)
-	assert.Equal(t, []string{root}, response.Body.AgentDirs["gemini"])
+	resolvePaths := func(paths []string) []string {
+		resolved := make([]string, len(paths))
+		for i, path := range paths {
+			resolvedPath, resolveErr := filepath.EvalSymlinks(path)
+			require.NoError(t, resolveErr)
+			resolved[i] = resolvedPath
+		}
+		return resolved
+	}
+	wantRoot := resolvePaths([]string{root})
+	assert.Equal(t, wantRoot, resolvePaths(response.Body.AgentDirs["gemini"]))
 	saved, err := config.LoadReadOnlyAt(dataDir)
 	require.NoError(t, err)
-	assert.Equal(t, []string{root}, saved.SavedAgentDirs(parser.AgentGemini))
+	assert.Equal(t, wantRoot, resolvePaths(saved.SavedAgentDirs(parser.AgentGemini)))
 }

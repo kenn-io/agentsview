@@ -96,12 +96,15 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	204: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	205: {}, // Stored usage keys need no source reparse.
 	206: {parser.AgentAntigravity, parser.AgentAntigravityCLI},
+	207: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentEvener, parser.AgentInterpreter},
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
 // matching a SQL condition over stored rows. A regression test must prove that
 // sessions outside the condition cannot change.
-var dataVersionSessionScopes = map[int]string{}
+var dataVersionSessionScopes = map[int]string{
+	207: "source_session_id = ''",
+}
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
 var dataVersionUsageOnlyScopes = map[int]bool{codexUsageClassificationDataVersion: true}
