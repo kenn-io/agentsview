@@ -132,6 +132,6 @@ func TestSourceFreshnessSnapshotProviderSelection(t *testing.T) {
 	fx := newEngineFixture(t)
 	t.Cleanup(fx.engine.Close)
 	ctx := t.Context()
-	require.Nil(t, sourceFreshnessSnapshotFor(fx.engine.withSourceFreshnessSnapshot(ctx, []parser.DiscoveredFile{{Agent: parser.AgentVibe}}), "/unmodified"))
-	require.NotNil(t, sourceFreshnessSnapshotFor(fx.engine.withSourceFreshnessSnapshot(ctx, []parser.DiscoveredFile{{Agent: parser.AgentClaude}}), "/unmodified"))
+	require.Nil(t, sourceFreshnessSnapshotFor(fx.engine.withSourceFreshnessSnapshot(ctx, []parser.DiscoveredFile{{Agent: parser.AgentVibe}})))
+	require.NotNil(t, sourceFreshnessSnapshotFor(fx.engine.withSourceFreshnessSnapshot(ctx, []parser.DiscoveredFile{{Agent: parser.AgentClaude}})))
 }
