@@ -228,6 +228,7 @@ func TestIncrementalStartupWaitsForWatcherSetup(t *testing.T) {
 	select {
 	case <-liveEntered:
 		require.FailNow(t, "startup read a session before watcher setup finished")
+	//nolint:kennlint // deadlinetest: assert the session is not read while watcher registration is blocked.
 	case <-time.After(200 * time.Millisecond):
 	}
 	require.NoError(t, os.WriteFile(path, []byte(testjsonl.GeminiSessionJSON("live", "project", "2026-08-09T10:00:00Z", "2026-08-09T10:02:00Z", []map[string]any{
