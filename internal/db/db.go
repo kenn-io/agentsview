@@ -1709,7 +1709,11 @@ func OpenFreshIsolatedContext(ctx context.Context, path string) (*DB, error) {
 	if !info.Mode().IsRegular() || info.Size() != 0 {
 		return nil, errors.New("fresh database file must be an empty regular file")
 	}
-	d, err := openAndInit(ctx, path, false, openOptions{}, nil)
+	return openFreshIsolated(ctx, path, "", "")
+}
+
+func openFreshIsolated(ctx context.Context, path, writerDSN, readerDSN string) (*DB, error) {
+	d, err := openAndInitDSN(ctx, path, false, openOptions{}, nil, writerDSN, readerDSN)
 	if err != nil {
 		return nil, err
 	}
@@ -1772,6 +1776,40 @@ func OpenFreshIsolatedContext(ctx context.Context, path string) (*DB, error) {
 	}
 	return d, nil
 }
+
+// OpenEmptyReadOnly creates an ephemeral, read-only empty archive in memory
+// without touching disk. Hosted mode uses it when no local sessions.db exists.
+func OpenEmptyReadOnly(ctx context.Context) (*DB, error) {
+	name := fmt.Sprintf("hosted-empty-%d", emptyArchiveSequence.Add(1))
+	writerDSN := "file:/" + name + "?vfs=memdb&_foreign_keys=on"
+	readerDSN := "file:/" + name + "?vfs=memdb&mode=ro&_foreign_keys=on&_stmt_cache_size=64"
+	d, err := openFreshIsolated(ctx, name, writerDSN, readerDSN)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.RebuildBulkImportIndexes(ctx); err != nil {
+		_ = d.Close()
+		return nil, err
+	}
+	if _, err := d.getWriter().ExecContext(ctx, "PRAGMA query_only=ON"); err != nil {
+		_ = d.Close()
+		return nil, err
+	}
+	d.readOnly = true
+	d.UseTemporaryUsageCache()
+	return d, nil
+}
+
+// UseTemporaryUsageCache directs derived usage caches into a temporary file
+// instead of creating cache databases or leases beside the archive. Call it
+// before the first usage query; generations already opened keep their storage.
+func (db *DB) UseTemporaryUsageCache() {
+	db.usageCache.mu.Lock()
+	defer db.usageCache.mu.Unlock()
+	db.usageCache.temporaryOnly = true
+}
+
+var emptyArchiveSequence atomic.Uint64
 
 // OpenOption configures writable archive initialization and startup migrations.
 type OpenOption func(*openOptions)
@@ -5581,10 +5619,26 @@ func openAndInit(
 	options openOptions,
 	progress OpenProgressFunc,
 ) (*DB, error) {
+	return openAndInitDSN(ctx, path, schemaRepairNeeded, options, progress, "", "")
+}
+
+func openAndInitDSN(
+	ctx context.Context,
+	path string,
+	schemaRepairNeeded bool,
+	options openOptions,
+	progress OpenProgressFunc,
+	writerDSN, readerDSN string,
+) (*DB, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	writer := openArchiveWriter(path)
+	var writer *sql.DB
+	if writerDSN != "" {
+		writer = openArchiveWriterDSN(writerDSN)
+	} else {
+		writer = openArchiveWriter(path)
+	}
 	if err := writer.PingContext(ctx); err != nil {
 		writer.Close()
 		return nil, fmt.Errorf("configuring wal: %w", err)
@@ -5598,7 +5652,12 @@ func openAndInit(
 		activityKept:       newActivityKeptMemo(),
 		sessionStatsFacts:  newSessionStatsFactsMemo(),
 	}
-	reader := db.openReader(path)
+	var reader *sql.DB
+	if readerDSN != "" {
+		reader = db.openReaderDSN(readerDSN)
+	} else {
+		reader = db.openReader(path)
+	}
 	db.usageCache.attachArchive(db)
 	db.writer.Store(writer)
 	db.reader.Store(reader)

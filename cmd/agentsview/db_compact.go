@@ -58,6 +58,9 @@ func newDBCompactCommand() *cobra.Command {
 			if dryRun {
 				return runDBCompactDryRun(ctx, cfg, cmd.OutOrStdout(), jsonOutput)
 			}
+			if cfg.HostedRawMode() {
+				return config.ErrHostedRawMode
+			}
 			if !yes {
 				estimate, err := estimateDBCompact(ctx, cfg)
 				if err != nil {

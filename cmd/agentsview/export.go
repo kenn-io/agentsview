@@ -168,7 +168,7 @@ func openExportReadOnlyDB(ctx context.Context, appCfg config.Config) (*db.DB, er
 	if err == nil {
 		return database, nil
 	}
-	if !db.IsSchemaUpgradeRequired(err) {
+	if appCfg.HostedRawMode() || !db.IsSchemaUpgradeRequired(err) {
 		return nil, fmt.Errorf("open local archive: %w", err)
 	}
 	if upgradeErr := db.UpgradeExportSchemaInPlace(ctx,

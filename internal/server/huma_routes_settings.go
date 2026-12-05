@@ -166,6 +166,10 @@ func (s *Server) humaGetSettings(
 	return &jsonOutput[settingsResponse]{Body: resp}, nil
 }
 
+func (s *Server) frictionCanEnable() bool {
+	return s.restartSupported() && !s.cfg.HostedRawMode() && s.db != nil && review.Supported(s.db, s.db.ReadOnly())
+}
+
 func (s *Server) humaUpdateSettings(
 	ctx context.Context,
 	in *settingsInput,
@@ -179,7 +183,7 @@ func (s *Server) humaUpdateSettings(
 			"settings cannot be modified in read-only mode")
 	}
 	if in.Body.FrictionEnabled != nil {
-		if !s.restartSupported() || !review.Supported(s.db, false) {
+		if !s.frictionCanEnable() {
 			return nil, apiError(http.StatusNotImplemented, "friction cannot be enabled on this server")
 		}
 	}

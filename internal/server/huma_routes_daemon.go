@@ -18,7 +18,7 @@ func (s *Server) registerDaemonRoutes() {
 }
 
 func (s *Server) restartSupported() bool {
-	return s.restartDaemon != nil && s.db != nil && !s.db.ReadOnly()
+	return s.restartDaemon != nil
 }
 
 // ConfigSnapshot returns the server's current settings, including saves

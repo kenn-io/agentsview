@@ -32,7 +32,11 @@ func newArchiveCommand() *cobra.Command {
 			return err
 		}
 		defer lock.Close()
-		if err := db.RecoverCompactManifest(cfg.DBPath); err != nil {
+		if cfg.HostedRawMode() {
+			if err := requireNoPendingCompaction(cfg.DBPath); err != nil {
+				return err
+			}
+		} else if err := db.RecoverCompactManifest(cfg.DBPath); err != nil {
 			return err
 		}
 		err = rawarchive.Copy(cmd.Context(), rawarchive.CopyOptions{
@@ -84,12 +88,7 @@ The copy stays archive-only, with sync and publication permanently disabled, and
 			return errors.New("--spec is required")
 		}
 		if seed {
-			cfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
-			if err != nil {
-				return err
-			}
-			report, err := rawarchive.Seed(cmd.Context(), specPath, cfg.DataDir, archiveProgress(cmd))
-			return errors.Join(err, writeArchiveJSON(cmd.OutOrStdout(), report))
+			return seedArchiveImport(cmd, specPath)
 		}
 		spec, err := rawarchive.LoadImportSpec(cmd.Context(), specPath)
 		if err != nil {
@@ -271,7 +270,27 @@ func withRawArchive(cmd *cobra.Command, run func(*rawarchive.Archive) error) (re
 	return run(archive)
 }
 
+// seedArchiveImport publishes a new archive at the configured data directory,
+// which hosted raw mode forbids, so it refuses before staging anything.
+func seedArchiveImport(cmd *cobra.Command, specPath string) error {
+	cfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
+	if err != nil {
+		return err
+	}
+	if cfg.HostedRawMode() {
+		return config.ErrHostedRawMode
+	}
+	report, err := rawarchive.Seed(cmd.Context(), specPath, cfg.DataDir, archiveProgress(cmd))
+	return errors.Join(err, writeArchiveJSON(cmd.OutOrStdout(), report))
+}
+
 func archiveModeAfterRecovery(ctx context.Context, cfg config.Config) (bool, error) {
+	if cfg.HostedRawMode() {
+		if err := requireNoPendingCompaction(cfg.DBPath); err != nil {
+			return false, err
+		}
+		return db.ArchiveOnlyAt(ctx, cfg.DBPath)
+	}
 	pending, err := db.CompactRecoveryPending(cfg.DBPath)
 	if err != nil {
 		return false, err

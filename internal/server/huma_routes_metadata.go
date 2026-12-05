@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/update"
 
@@ -224,7 +223,7 @@ func (s *Server) humaGetVersion(
 	version.InsightGenerationAvailable = supportsInsightGeneration(s.db)
 	_, version.SessionStatsAvailable = s.db.(*db.DB)
 	version.FrictionAvailable = s.frictionRunner != nil
-	version.FrictionCanEnable = !version.FrictionAvailable && s.restartSupported() && review.Supported(s.db, false)
+	version.FrictionCanEnable = !version.FrictionAvailable && s.frictionCanEnable()
 	_, version.FrictionReadable = s.db.(db.FrictionReader)
 	version.FrictionBuildAllowed = version.FrictionAvailable && s.frictionRunAllowed(ctx)
 	if restrictedIngress(ctx) {
