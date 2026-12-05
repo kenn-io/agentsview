@@ -9,6 +9,11 @@ The latest release is
 
 ## Unreleased
 
+**New features**
+
+- Resume a Claude session in a local checkout by installing its original files
+  from configured sources with `agentsview session materialize`.
+
 **Bug fixes**
 
 - Launcher links that cannot be written wait up to seven days for a running
