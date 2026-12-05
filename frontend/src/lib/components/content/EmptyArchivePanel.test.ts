@@ -76,10 +76,10 @@ describe("EmptyArchivePanel", () => {
     sync.serverVersion = null;
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
-    expect(document.body.textContent).not.toContain("Import ChatGPT export");
+    expect(document.body.textContent).not.toContain("Import a ChatGPT export");
     sync.serverVersion = writableVersion;
     await tick();
-    expect(document.body.textContent).toContain("Import ChatGPT export");
+    expect(document.body.textContent).toContain("Import a ChatGPT export");
   });
 
   it("restores the desktop sidebar and transfers focus between toggles", async () => {
@@ -115,13 +115,13 @@ describe("EmptyArchivePanel", () => {
     await tick();
     const openImport = vi.spyOn(ui, "openImport");
     for (const [label, provider] of [
-      ["Import ChatGPT export", "chatgpt"],
-      ["Import Claude.ai export", "claude-ai"],
-      ["Sync from browser", null],
+      ["Import a ChatGPT export", "chatgpt"],
+      ["Import a Claude.ai export", "claude-ai"],
+      ["Sync ChatGPT or Claude.ai from your browser", null],
     ] as const) {
       ui.importOpen = false;
       const buttons = [...document.querySelectorAll("button")];
-      const button = buttons.find((item) => item.textContent?.trim() === label);
+      const button = buttons.find((item) => item.getAttribute("aria-label") === label);
       expect(button).toBeDefined();
       button!.click();
       await tick();
@@ -151,10 +151,10 @@ describe("EmptyArchivePanel", () => {
     await tick();
     const note = document.body.textContent ?? "";
     if (scenario.expected) {
-      const expected = `${scenario.expected} sessions in watched folders appear automatically`;
+      const expected = `${scenario.expected} sessions appear here on their own once you use them.`;
       expect(note).toContain(expected);
     } else {
-      expect(note).not.toContain("sessions in watched folders");
+      expect(note).not.toContain("sessions appear here on their own");
     }
   });
 
@@ -164,8 +164,8 @@ describe("EmptyArchivePanel", () => {
     await tick();
     expect(document.body.textContent).toContain("No sessions yet");
     expect(document.body.textContent).not.toContain("Bring in your AI conversations");
-    expect(document.body.textContent).not.toContain("sessions in watched folders");
-    expect(document.body.textContent).not.toContain("Import ChatGPT export");
+    expect(document.body.textContent).not.toContain("sessions appear here on their own");
+    expect(document.body.textContent).not.toContain("Import a ChatGPT export");
   });
 
   it("explains browser sync on a remote connection", async () => {

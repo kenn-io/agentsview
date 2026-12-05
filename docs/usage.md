@@ -8,8 +8,8 @@ agent sessions. This guide walks you through each part of the interface.
 
 ## Dashboard
 
-When your archive is empty, use **Import ChatGPT export**, **Import Claude.ai
-export**, or **Sync from browser** to bring in conversations. Claude Code and
+When your archive is empty, use **Import a ChatGPT export**, **Import a Claude.ai
+export**, or **Sync ChatGPT or Claude.ai from your browser** to bring in conversations. Claude Code and
 Codex sessions in watched folders appear automatically after use when their
 providers are enabled. The page names providers with watched folders while
 collection runs. Configure folders under **Settings > Session providers**.
