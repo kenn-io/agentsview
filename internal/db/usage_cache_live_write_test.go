@@ -292,84 +292,86 @@ func TestUsageCoverageLeaseOutlivesDetachedWork(t *testing.T) {
 }
 
 func TestUsageCoverageTickAllowsNotificationsAndJoinsOnClose(t *testing.T) {
-	oldInterval := usageCoverageInterval
-	usageCoverageInterval = time.Second
-	t.Cleanup(func() { usageCoverageInterval = oldInterval })
-	database := testDB(t)
-	seedLiveWriteSession(t, database, "first", "project", "2026-08-10T09:00:00Z", 0, 10)
-	seedLiveWriteSession(t, database, "second", "project", "2026-08-10T09:00:00Z", 0, 10)
-	cache := warmJournaledUsage(t, database, UsageFilter{Timezone: "UTC"})
-	entered, release, extracted := make(chan struct{}), make(chan struct{}), make(chan struct{}, 1)
-	gateEntered, gateRelease := make(chan struct{}), make(chan struct{})
-	coverageEntered, coverageRelease, coverageEnded := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	var once, gateOnce, coverageOnce, coverageReleaseOnce sync.Once
-	unblock := func() {
-		once.Do(func() { close(release) })
-		gateOnce.Do(func() { close(gateRelease) })
-		coverageReleaseOnce.Do(func() { close(coverageRelease) })
-	}
-	t.Cleanup(unblock)
-	var gateHeld atomic.Bool
-	database.SetUsageCacheNotificationWork(func() (func(), bool) {
-		if !gateHeld.Swap(true) {
-			close(gateEntered)
-			<-gateRelease
+	synctest.Test(t, func(t *testing.T) {
+		oldInterval := usageCoverageInterval
+		usageCoverageInterval = time.Second
+		t.Cleanup(func() { usageCoverageInterval = oldInterval })
+		database := testDB(t)
+		seedLiveWriteSession(t, database, "first", "project", "2026-08-10T09:00:00Z", 0, 10)
+		seedLiveWriteSession(t, database, "second", "project", "2026-08-10T09:00:00Z", 0, 10)
+		cache := warmJournaledUsage(t, database, UsageFilter{Timezone: "UTC"})
+		entered, release, extracted := make(chan struct{}), make(chan struct{}), make(chan struct{}, 1)
+		gateEntered, gateRelease := make(chan struct{}), make(chan struct{})
+		coverageEntered, coverageRelease, coverageEnded := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		var once, gateOnce, coverageOnce, coverageReleaseOnce sync.Once
+		unblock := func() {
+			once.Do(func() { close(release) })
+			gateOnce.Do(func() { close(gateRelease) })
+			coverageReleaseOnce.Do(func() { close(coverageRelease) })
 		}
-		return func() {}, true
-	})
-	waitUsageNotification(t, gateEntered)
-	cache.fill.observer.afterCoverage = func() {
-		coverageOnce.Do(func() {
-			close(coverageEntered)
-			<-coverageRelease
-			close(coverageEnded)
+		t.Cleanup(unblock)
+		var gateHeld atomic.Bool
+		database.SetUsageCacheNotificationWork(func() (func(), bool) {
+			if !gateHeld.Swap(true) {
+				close(gateEntered)
+				<-gateRelease
+			}
+			return func() {}, true
 		})
-	}
-	var held atomic.Bool
-	cache.rollup.observer.beforeEnsure = func() {
-		if !held.Swap(true) {
-			close(entered)
-			<-release
+		waitUsageNotification(t, gateEntered)
+		cache.fill.observer.afterCoverage = func() {
+			coverageOnce.Do(func() {
+				close(coverageEntered)
+				<-coverageRelease
+				close(coverageEnded)
+			})
 		}
-	}
-	cache.fill.observer.afterExtract = func(versions []usageSourceVersion) {
-		for _, version := range versions {
-			if version.SessionID == "second" {
-				select {
-				case extracted <- struct{}{}:
-				default:
+		var held atomic.Bool
+		cache.rollup.observer.beforeEnsure = func() {
+			if !held.Swap(true) {
+				close(entered)
+				<-release
+			}
+		}
+		cache.fill.observer.afterExtract = func(versions []usageSourceVersion) {
+			for _, version := range versions {
+				if version.SessionID == "second" {
+					select {
+					case extracted <- struct{}{}:
+					default:
+					}
 				}
 			}
 		}
-	}
-	_, err := cache.db.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE session_id = 'first'`)
-	require.NoError(t, err)
-	gateOnce.Do(func() { close(gateRelease) })
-	waitUsageNotification(t, entered)
-	appendLiveWriteMessage(t, database, "second", "2026-08-10T10:00:00Z", 1, 7)
-	waitUsageNotification(t, extracted)
-	closed := make(chan struct{})
-	go func() { cache.fill.Close(); close(closed) }()
-	waitUsageNotification(t, coverageEntered)
-	waitUsageNotification(t, cache.fill.ctx.Done())
-	waitUsageNotification(t, cache.fill.done)
-	select {
-	case <-closed:
-		require.FailNow(t, "close returned before coverage was released")
-	case <-time.After(100 * time.Millisecond):
-	}
-	coverageReleaseOnce.Do(func() { close(coverageRelease) })
-	select {
-	case <-closed:
-	case <-time.After(10 * time.Second):
-		stacktest.Dump(t)
-		require.FailNow(t, "coverage worker did not stop")
-	}
-	select {
-	case <-coverageEnded:
-	default:
-		require.FailNow(t, "close returned before coverage stopped")
-	}
+		_, err := cache.db.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE session_id = 'first'`)
+		require.NoError(t, err)
+		gateOnce.Do(func() { close(gateRelease) })
+		waitUsageNotification(t, entered)
+		appendLiveWriteMessage(t, database, "second", "2026-08-10T10:00:00Z", 1, 7)
+		waitUsageNotification(t, extracted)
+		closed := make(chan struct{})
+		go func() { cache.fill.Close(); close(closed) }()
+		waitUsageNotification(t, coverageEntered)
+		waitUsageNotification(t, cache.fill.ctx.Done())
+		waitUsageNotification(t, cache.fill.done)
+		select {
+		case <-closed:
+			require.FailNow(t, "close returned before coverage was released")
+		case <-time.After(100 * time.Millisecond):
+		}
+		coverageReleaseOnce.Do(func() { close(coverageRelease) })
+		select {
+		case <-closed:
+		case <-time.After(10 * time.Second):
+			stacktest.Dump(t)
+			require.FailNow(t, "coverage worker did not stop")
+		}
+		select {
+		case <-coverageEnded:
+		default:
+			require.FailNow(t, "close returned before coverage stopped")
+		}
+	})
 }
 
 func TestUsageCoverageSkipsStalePricingSessionDiscovery(t *testing.T) {
