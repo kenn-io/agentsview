@@ -1154,6 +1154,21 @@ func TestLiveEmbeddingsSetupDisclosesVerifiedRepairSize(t *testing.T) {
 }
 
 func TestCLIEmbeddingsSetup(t *testing.T) {
+	t.Run("retry shared server", func(t *testing.T) {
+		setTestHome(t, t.TempDir())
+		dir := testDataDir(t)
+		startEmbeddingsTestDaemon(t, dir, map[string]http.HandlerFunc{
+			"GET /api/v1/embeddings/status": func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, `{"setup":{"action":"turn-on","provider":"configured","server":"example.com:8080","error":"index failed"}}`)
+			},
+		})
+		var out strings.Builder
+		err := runEmbeddingsBuild(t.Context(), &out, strings.NewReader("no\n"), EmbeddingsBuildOptions{})
+		require.ErrorContains(t, err, "search setup declined")
+		assert.Contains(t, out.String(), "example.com:8080")
+		assert.NotContains(t, out.String(), "nomic-embed-text")
+	})
 	for _, tc := range []struct {
 		name       string
 		postStatus int

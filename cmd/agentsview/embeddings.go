@@ -1466,8 +1466,7 @@ func setupEmbeddingsBuild(ctx context.Context, out io.Writer, in *bufio.Scanner,
 		approved = setup.MissingBytes
 		fmt.Fprintf(out, "%s downloads %d MB once, shared by all Kenn apps.\n", action, downloadMegabytes(approved))
 	} else {
-		provider := strings.Replace(setup.Provider, "ollama", "Ollama", 1)
-		fmt.Fprintf(out, "%s uses %s with %s.\n", action, provider, cfg.Vector.Embeddings.Model)
+		printSetupProvider(out, action, setup, cfg.Vector.Embeddings.Model)
 	}
 	if !confirmScanned(in, out, question) {
 		return errors.New("search setup declined")
@@ -1481,6 +1480,15 @@ func setupEmbeddingsBuild(ctx context.Context, out io.Writer, in *bufio.Scanner,
 		return err
 	}
 	return pollDaemonBuildStatus(ctx, out, client, true)
+}
+
+func printSetupProvider(out io.Writer, action string, setup *vector.SetupStatus, model string) {
+	if setup.Server != "" {
+		fmt.Fprintf(out, "%s uses %s.\n", action, setup.Server)
+		return
+	}
+	provider := strings.Replace(setup.Provider, "ollama", "Ollama", 1)
+	fmt.Fprintf(out, "%s uses %s with %s.\n", action, provider, model)
 }
 
 func joinActiveSetup(ctx context.Context, out io.Writer, cfg config.Config, client embeddingsDaemonClient, status vector.BuildStatus) (bool, error) {
