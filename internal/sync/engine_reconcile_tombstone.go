@@ -316,8 +316,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 						)
 						if replacementIdentity != "" && provider != nil {
 							if replacementIndex == nil {
-								state, _ := ctx.Value(handoffPassKey{}).(*handoffPassState)
-								if spool != nil && (state == nil || !state.yielded) {
+								if spool != nil {
 									if !allProviderRootsCovered {
 										// A scoped pass cannot prove that a same-identity
 										// replacement does not exist under another configured root.

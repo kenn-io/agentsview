@@ -1122,7 +1122,7 @@ func TestWatcherLivePathHandoffsBoundConcurrentCallbacks(t *testing.T) {
 	})
 }
 
-func TestWatcherLivePathsWaitBehindOrderedCallbacks(t *testing.T) {
+func TestWatcherLivePathsPassOrderedCallbacks(t *testing.T) {
 	tests := []struct {
 		name  string
 		event backendEvent
@@ -1169,10 +1169,9 @@ func TestWatcherLivePathsWaitBehindOrderedCallbacks(t *testing.T) {
 				synctest.Wait()
 				time.Sleep(time.Second)
 				synctest.Wait()
-				assert.Equal(t, int32(1), callbackCount.Load())
-				releaseOnce()
 				fresh := receiveWatchBatch(t, calls)
 				assert.Equal(t, []string{"/other/new.jsonl"}, fresh.Paths)
+				releaseOnce()
 			})
 		})
 	}

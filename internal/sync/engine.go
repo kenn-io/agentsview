@@ -4732,7 +4732,6 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 	}
 	ctx = e.parsePolicyContext(ctx)
 	ctx = withHandoffPass(ctx)
-	ctx = context.WithValue(ctx, discoveryHandoffKey{}, !force && !e.forceParse && !e.forceFullParse)
 	if force {
 		preparation, _ := ctx.Value(recoveryCachePreparationKey{}).(*recoveryCachePreparation)
 		if preparation == nil || !preparation.prepared {
@@ -5021,37 +5020,21 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		}
 	}
 	handoffState, _ := ctx.Value(handoffPassKey{}).(*handoffPassState)
-	if handoffState != nil && len(handoffState.sources) > 0 {
-		authority := newReconciliationAuthority(authoritativeProviders, providers, completedScopes, spool)
-		withheld := make([]reconciliationSourceScope, 0, len(handoffState.sources))
-		relevant := make(map[reconciliationSourceScope]struct{})
-		shared := make(map[reconciliationSourceScope]struct{})
-		for source := range handoffState.sources {
-			_, wasShared := handoffState.shared[source]
-			source.Path = authority.physicalPath(source.Provider, source.Path)
-			for _, scope := range completedScopes {
-				if scope.agent == source.Provider && db.StoredSourcePathHintScopesContain(source.Path, storedSourceDBHintScopes(scope.proofScopes)) {
-					withheld = append(withheld, source)
-					relevant[source] = struct{}{}
-					if wasShared {
-						shared[source] = struct{}{}
-					}
-					break
-				}
-			}
+	if handoffState != nil && handoffState.yielded {
+		var retryRoots []string
+		for _, scope := range completedScopes {
+			retryRoots = append(retryRoots, scope.roots...)
 		}
-		handoffState.sources = relevant
-		handoffState.shared = shared
-		if err := spool.AddNonAuthoritativeScopes(ctx, withheld); err != nil {
-			retErr = errors.Join(retErr, err)
-		}
+		slices.Sort(retryRoots)
+		retryRoots = slices.Compact(retryRoots)
+		retErr = errors.Join(retErr, &incompleteReconciliationError{roots: retryRoots, completed: completedScopes, cause: errors.New("reconciliation changed during handoff")})
 	}
 	canTombstoneCompletedScopes :=
 		retErr == nil && (failures > 0 || stats.Deferred > 0) &&
 			stats.Failed == 0 && !stats.Aborted
 	if failures > 0 || stats.Deferred > 0 {
 		retryRoots := append([]string(nil), failedRoots...)
-		if retErr != nil || stats.deferredRetryOverflow || (handoffState != nil && len(handoffState.shared) > 0) {
+		if retErr != nil || stats.deferredRetryOverflow {
 			for _, completed := range completedScopes {
 				retryRoots = append(retryRoots, completed.roots...)
 			}
@@ -5108,15 +5091,6 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 				retErr = tombstoneErr
 			}
 		}
-	}
-	if retErr == nil && handoffState != nil && len(handoffState.shared) > 0 {
-		var retryRoots []string
-		for _, scope := range completedScopes {
-			retryRoots = append(retryRoots, scope.roots...)
-		}
-		slices.Sort(retryRoots)
-		retryRoots = slices.Compact(retryRoots)
-		retErr = &incompleteReconciliationError{roots: retryRoots, completed: completedScopes, cause: errors.New("reconciliation changed during handoff")}
 	}
 	if ctx.Err() == nil && !passEpilogueDeferred(ctx) {
 		e.flushFailureCache(ctx)
@@ -5516,7 +5490,6 @@ func (e *Engine) streamReconciliationCandidates(
 				}
 			}
 			err = discover(ctx, func(source parser.SourceRef) error {
-				e.yieldDuringDiscovery(ctx)
 				emitted = true
 				candidate, ok := e.reconciliationCandidate(ctx,
 					provider, source, rankingRoots, watchRoots,
@@ -5576,7 +5549,6 @@ func (e *Engine) streamReconciliationCandidates(
 				}
 				return spoolErr
 			})
-			e.yieldDuringDiscovery(ctx)
 			if err == nil && agent == parser.AgentKiro {
 				for _, identity := range slices.Sorted(maps.Keys(kiroWinners)) {
 					candidate := kiroWinners[identity]
@@ -6600,8 +6572,6 @@ func (e *Engine) syncAllLocked(
 		}
 	}()
 	ctx = e.parsePolicyContext(ctx)
-	ctx = withHandoffPass(ctx)
-	ctx = context.WithValue(ctx, discoveryHandoffKey{}, writeMode == syncWriteDefault && !e.forceParse && !e.forceFullParse && !forceDiscoveredFiles && firstImportFromContext(ctx) == nil)
 	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
 	ctx = parser.WithCodexParentInventoryBatch(ctx)
@@ -6682,9 +6652,6 @@ func (e *Engine) syncAllLocked(
 	// needs a completion for every discovered session, so a cutoff-filtered
 	// pass must stay unpromotable (see opencode_container_gate.go).
 	e.beginSQLiteContainerPass(providerFound, preContainerStates)
-	if state, _ := ctx.Value(handoffPassKey{}).(*handoffPassState); state != nil && state.yielded {
-		e.poisonSQLiteContainerPass()
-	}
 
 	quickSyncCutoff := !since.IsZero()
 	if wave != nil && wave.partial {
@@ -7855,7 +7822,7 @@ func getOrCreateScopedDBDiscovery(groups *map[parser.AgentType]*scopedDBDiscover
 // current, reproducing the legacy *PendingSessionIDs behavior.
 func (e *Engine) syncProviderDBBacked(
 	ctx context.Context, agent parser.AgentType, scope *rootSyncScope,
-	flush func([]pendingWrite) bool, cached *scopedDBDiscovery, allowHandoff bool,
+	flush func([]pendingWrite) bool, cached *scopedDBDiscovery,
 ) (int, int, error) {
 	roots := make([]string, 0, len(e.sources().agentDirs[agent]))
 	for _, dir := range e.sources().agentDirs[agent] {
@@ -7938,8 +7905,7 @@ func (e *Engine) syncProviderDBBacked(
 	if agent == parser.AgentPiebald {
 		piebaldPruneRoots = piebaldAuthoritativeRoots(roots, os.Stat)
 	}
-	cacheValid := true
-	visitSource := func(source parser.SourceRef) error {
+	visit := func(source parser.SourceRef) error {
 		discovered++
 		if agent == parser.AgentPiebald {
 			if key, _, ok := piebaldFailureSourcePaths(source); ok {
@@ -7951,7 +7917,7 @@ func (e *Engine) syncProviderDBBacked(
 				return nil
 			}
 		}
-		if cached != nil && cacheValid {
+		if cached != nil {
 			_, version, active, found := cached.after.State(string(agent), e.effectiveSourcePath(providerDiscoveredPath(source)))
 			if found && active && version >= db.CurrentDataVersion() {
 				return queueBaseline(source)
@@ -8038,19 +8004,7 @@ func (e *Engine) syncProviderDBBacked(
 		}
 		return ctx.Err()
 	}
-	visit := func(source parser.SourceRef) error {
-		err := visitSource(source)
-		if err != nil || !allowHandoff || e.forceParse || e.forceFullParse || firstImportFromContext(ctx) != nil || !e.syncMu.liveWaiting() {
-			return err
-		}
-		if err := flushBaselines(); err != nil {
-			return err
-		}
-		if e.handoffLive(ctx) {
-			cacheValid = false
-		}
-		return ctx.Err()
-	}
+
 	var err error
 	if cached == nil {
 		err = discoverer.DiscoverEach(ctx, visit)
@@ -8211,7 +8165,7 @@ func (e *Engine) syncProviderDBBackedAgent(
 		return complete
 	}
 	discovered, sourceFailures, discoveryErr := e.syncProviderDBBacked(
-		ctx, agent, scope, flush, cached, writeMode == syncWriteDefault,
+		ctx, agent, scope, flush, cached,
 	)
 	for range sourceFailures {
 		stats.recordProviderProcessingFailure()
@@ -8298,7 +8252,7 @@ func (e *Engine) startWorkers(
 					})
 					continue
 				}
-				result := e.processHandoffSource(ctx, file)
+				result := e.processFile(ctx, file)
 				emitResult(syncJob{
 					processResult:  result,
 					agent:          file.Agent,
@@ -8871,7 +8825,7 @@ func (e *Engine) collectAndBatchWithOptions(
 		}
 		var r syncJob
 		for {
-			if gate != nil && len(pending) > 0 {
+			if gate != nil && e.syncMu.liveWaiting() && len(pending) > 0 {
 				if err := turn.hold(ctx); err != nil {
 					turnFailed = true
 					stats.Aborted = true
@@ -8942,16 +8896,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			goto flush
 		}
 		e.noteHandoffSource(r.agent, r.path)
-		if e.handoffTouchedSource(ctx, r.agent, r.path) {
-			stats.recordDeferred(e.handoffPhysicalSource(r.agent, r.path))
-			if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
-				tracker.addNonAuthoritativeScope(r.agent, r.path)
-			}
-			r.sourceMissingMembers = nil
-			r.excludedSessionIDs = nil
-			r.needsRetry = true
-			r.noCacheSkip = true
-		}
+
 		scannedSinceFlush++
 		if options.observeResult != nil {
 			options.observeResult(r)
@@ -14358,8 +14303,9 @@ func (e *Engine) processAndWriteSessionFile(
 	excluded := e.applyIDPrefixToSessionIDs(res.excludedSessionIDs)
 	resultIDs := make([]string, 0, len(res.results))
 	for _, pr := range res.results {
-		resultIDs = append(resultIDs, applyIDPrefixToID(e.idPrefix, pr.Session.ID))
+		resultIDs = append(resultIDs, pr.Session.ID)
 	}
+	resultIDs = e.applyIDPrefixToSessionIDs(resultIDs)
 	priorChildren, childErr := e.db.SubagentChildSessionIDs(ctx,
 		append(append([]string{}, excluded...), resultIDs...),
 	)

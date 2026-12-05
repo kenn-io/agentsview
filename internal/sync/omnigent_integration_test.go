@@ -22,7 +22,6 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
-	"go.kenn.io/agentsview/internal/testutil"
 )
 
 type omnigentParseCountingFactory struct {
@@ -149,6 +148,78 @@ func omnigentDefaultProviderFactory(t *testing.T) parser.ProviderFactory {
 	return nil
 }
 
+const omnigentSplitSyncDDL = `
+CREATE TABLE conversations (
+	workspace_id BIGINT NOT NULL DEFAULT 0, id VARCHAR(64),
+	created_at INTEGER, updated_at INTEGER, title TEXT,
+	parent_conversation_id VARCHAR(64), root_conversation_id VARCHAR(64),
+	next_position INTEGER, PRIMARY KEY (workspace_id, id)
+);
+CREATE INDEX ix_conversations_updated_at
+	ON conversations(workspace_id, updated_at, id);
+CREATE TABLE omnigent_conversation_metadata (
+	workspace_id BIGINT NOT NULL DEFAULT 0, id VARCHAR(64),
+	kind SMALLINT, sub_agent_name VARCHAR(128), session_usage TEXT,
+	workspace VARCHAR(2048), git_branch VARCHAR(255),
+	PRIMARY KEY (workspace_id, id)
+);
+CREATE TABLE agent_configuration (
+	workspace_id BIGINT NOT NULL DEFAULT 0, conversation_id VARCHAR(64),
+	agent_id VARCHAR(64), reasoning_effort VARCHAR(32),
+	model_override VARCHAR(128), harness_override VARCHAR(64),
+	PRIMARY KEY (workspace_id, conversation_id)
+);
+CREATE TABLE conversation_items (
+	workspace_id BIGINT NOT NULL DEFAULT 0,
+	conversation_id VARCHAR(64) NOT NULL, id VARCHAR(64) NOT NULL,
+	position INTEGER NOT NULL, type SMALLINT NOT NULL,
+	data TEXT NOT NULL, search_text TEXT NOT NULL,
+	PRIMARY KEY (workspace_id, conversation_id, id)
+);
+CREATE INDEX ix_conversation_items_conversation_id_position
+	ON conversation_items(workspace_id, conversation_id, position);`
+
+func writeOmnigentSplitSyncDB(t *testing.T, root string, count int) string {
+	t.Helper()
+
+	path := filepath.Join(root, "chat.db")
+	database, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = database.ExecContext(t.Context(),
+		`CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)`,
+	)
+	require.NoError(t, err)
+	for _, statement := range splitSQLStatements(omnigentSplitSyncDDL) {
+		_, err = database.ExecContext(t.Context(), statement)
+		require.NoError(t, err)
+	}
+	_, err = database.ExecContext(t.Context(), `INSERT INTO alembic_version VALUES ('split-sync-test')`)
+	require.NoError(t, err)
+	tx, err := database.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	for i := range count {
+		id := fmt.Sprintf("conv_%04d", i)
+		updatedAt := int64(1_700_000_000 + i)
+		_, err = tx.ExecContext(t.Context(), `INSERT INTO conversations
+			(workspace_id, id, created_at, updated_at, title, root_conversation_id)
+			VALUES (0, ?, ?, ?, ?, ?)`,
+			id, updatedAt-1, updatedAt, id, id)
+		require.NoError(t, err)
+		_, err = tx.ExecContext(t.Context(), `INSERT INTO omnigent_conversation_metadata
+			(workspace_id, id, kind, workspace)
+			VALUES (0, ?, 1, '/work/project')`, id)
+		require.NoError(t, err)
+		_, err = tx.ExecContext(t.Context(), `INSERT INTO conversation_items
+			(workspace_id, conversation_id, id, position, type, data, search_text)
+			VALUES (0, ?, ?, 0, 1, ?, 'initial')`, id, id+"_0",
+			`{"role":"user","content":[{"type":"input_text","text":"initial"}]}`)
+		require.NoError(t, err)
+	}
+	require.NoError(t, tx.Commit())
+	require.NoError(t, database.Close())
+	return path
+}
+
 // migrateOmnigentSplitSyncDBWorkspace rewrites a split-generation chat.db so
 // its conversations move to a new workspace ID, changing their derived
 // session key (and therefore their session ID) while the physical file path
@@ -268,7 +339,7 @@ func TestSyncOmnigentChangedPathWorkIsBounded(t *testing.T) {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
-			dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, archiveSize)
+			dbPath := writeOmnigentSplitSyncDB(t, root, archiveSize)
 			changedID := fmt.Sprintf("conv_%04d", archiveSize/2)
 			archive := dbtest.OpenTestDB(t)
 			engine := sync.NewEngine(t.Context(), archive, sync.EngineConfig{
@@ -374,7 +445,7 @@ func TestSyncOmnigentUnchangedAfterBoundedInitializationDoesNoWork(t *testing.T)
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	testutil.WriteOmnigentSplitSyncDB(t, root, 200)
+	writeOmnigentSplitSyncDB(t, root, 200)
 	archive := dbtest.OpenTestDB(t)
 	var parseCount atomic.Int64
 	factory := omnigentParseCountingFactory{
@@ -402,7 +473,7 @@ func TestSyncOmnigentInitialContainerFailureIsRetried(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, 3)
+	dbPath := writeOmnigentSplitSyncDB(t, root, 3)
 	archive := dbtest.OpenTestDB(t)
 	var failed atomic.Bool
 	factory := omnigentParseCountingFactory{
@@ -434,7 +505,7 @@ func TestSyncOmnigentFailedMemberIsReplayedByScheduledContainerSync(t *testing.T
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, 1)
+	dbPath := writeOmnigentSplitSyncDB(t, root, 1)
 	archive := dbtest.OpenTestDB(t)
 	var failed atomic.Bool
 	factory := omnigentParseCountingFactory{
@@ -488,7 +559,7 @@ func TestSyncAllSinceOmnigentCutoffDefersStaleMemberUntilFullSync(t *testing.T) 
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, 1)
+	dbPath := writeOmnigentSplitSyncDB(t, root, 1)
 	archive := dbtest.OpenTestDB(t)
 	var failed atomic.Bool
 	factory := omnigentParseCountingFactory{
@@ -574,8 +645,8 @@ func TestOmnigentStaleMemberSurvivesUnrelatedScopedSync(t *testing.T) {
 			t.Parallel()
 			rootA := t.TempDir()
 			rootB := t.TempDir()
-			dbA := testutil.WriteOmnigentSplitSyncDB(t, rootA, 1)
-			dbB := testutil.WriteOmnigentSplitSyncDB(t, rootB, 1)
+			dbA := writeOmnigentSplitSyncDB(t, rootA, 1)
+			dbB := writeOmnigentSplitSyncDB(t, rootB, 1)
 			setOmnigentSyncWorkspace(t, dbB, 1)
 			archive := dbtest.OpenTestDB(t)
 			var failed atomic.Bool
@@ -673,7 +744,7 @@ func TestSyncOmnigentFullSyncWritesOnlyChangedMembers(t *testing.T) {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
-			dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, archiveSize)
+			dbPath := writeOmnigentSplitSyncDB(t, root, archiveSize)
 			archive := dbtest.OpenTestDB(t)
 			var parseCount, resultCount atomic.Int64
 			factory := omnigentParseCountingFactory{
@@ -732,7 +803,7 @@ func TestSyncOmnigentRestartCacheWarmsBoundedChangeTracker(t *testing.T) {
 	for _, archiveSize := range []int{130, 390} {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
 			root := t.TempDir()
-			dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, archiveSize)
+			dbPath := writeOmnigentSplitSyncDB(t, root, archiveSize)
 			archive := dbtest.OpenTestDB(t)
 
 			firstEngine := sync.NewEngine(t.Context(), archive, sync.EngineConfig{
@@ -788,7 +859,7 @@ func TestResyncOmnigentForcesCompleteDiscovery(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	testutil.WriteOmnigentSplitSyncDB(t, root, 3)
+	writeOmnigentSplitSyncDB(t, root, 3)
 	archive := dbtest.OpenTestDB(t)
 	var parseCount, resultCount atomic.Int64
 	factory := omnigentParseCountingFactory{
@@ -823,7 +894,7 @@ func TestSyncOmnigentCompleteContainerMissingConversationPreservesArchive(
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, 2)
+	dbPath := writeOmnigentSplitSyncDB(t, root, 2)
 	archive := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), archive, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -870,7 +941,7 @@ func TestSyncOmnigentCompleteEmptyContainerPreservesFinalConversation(
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, 1)
+	dbPath := writeOmnigentSplitSyncDB(t, root, 1)
 	archive := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), archive, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -909,7 +980,7 @@ func TestSyncOmnigentDataVersionFailurePreventsContainerCache(t *testing.T) {
 	}
 	root := t.TempDir()
 	claudeRoot := t.TempDir()
-	testutil.WriteOmnigentSplitSyncDB(t, root, 2)
+	writeOmnigentSplitSyncDB(t, root, 2)
 	archive := dbtest.OpenTestDB(t)
 	raw, err := sql.Open("sqlite3", archive.Path())
 	require.NoError(t, err)
@@ -968,7 +1039,7 @@ func TestSyncOmnigentFailedCurrentUpdateForcesContentReplacement(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, 1)
+	dbPath := writeOmnigentSplitSyncDB(t, root, 1)
 	archive := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), archive, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -1032,7 +1103,7 @@ func TestSyncSingleSessionOmnigentFailedWriteDemotesDataVersion(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, 1)
+	dbPath := writeOmnigentSplitSyncDB(t, root, 1)
 	archive := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), archive, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -1094,7 +1165,7 @@ func TestSyncOmnigentPersistsJSONStringToolResult(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, 1)
+	dbPath := writeOmnigentSplitSyncDB(t, root, 1)
 	writer, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
 	_, err = writer.ExecContext(t.Context(), `INSERT INTO conversation_items
@@ -1129,7 +1200,7 @@ func TestSyncOmnigentFallbackUsageAppearsInAnalytics(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, 1)
+	dbPath := writeOmnigentSplitSyncDB(t, root, 1)
 	writer, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
 	_, err = writer.ExecContext(t.Context(), `INSERT INTO agent_configuration
@@ -1172,7 +1243,7 @@ func TestSyncOmnigentInPlaceEditIsReconciledByFullSync(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, 1)
+	dbPath := writeOmnigentSplitSyncDB(t, root, 1)
 	archive := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), archive, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -1225,7 +1296,7 @@ func TestSyncOmnigentArchiveAuditDetectsInPlaceItemEdit(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, 1)
+	dbPath := writeOmnigentSplitSyncDB(t, root, 1)
 	archive := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), archive, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -1261,7 +1332,7 @@ func TestAuditOmnigentDetectsMultiWorkspaceMetadataOnlyEdit(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, 128)
+	dbPath := writeOmnigentSplitSyncDB(t, root, 128)
 	writer, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
 	_, err = writer.ExecContext(t.Context(), `INSERT INTO conversations
@@ -1327,7 +1398,7 @@ func TestScheduledOmnigentReconciliationCatchesMetadataOnlyUsageEdit(t *testing.
 	for _, archiveSize := range []int{130, 390} {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
 			root := t.TempDir()
-			dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, archiveSize)
+			dbPath := writeOmnigentSplitSyncDB(t, root, archiveSize)
 			archive := dbtest.OpenTestDB(t)
 			var parseCount atomic.Int64
 			factory := omnigentParseCountingFactory{
@@ -1394,7 +1465,7 @@ func TestSyncPathsOmnigentRootMetadataRefreshesExistingSubagent(t *testing.T) {
 	for _, archiveSize := range []int{130, 390} {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
 			root := t.TempDir()
-			dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, archiveSize)
+			dbPath := writeOmnigentSplitSyncDB(t, root, archiveSize)
 			writer, err := sql.Open("sqlite3", dbPath)
 			require.NoError(t, err)
 			_, err = writer.ExecContext(t.Context(), `
@@ -1485,7 +1556,7 @@ func TestScheduledOmnigentReconciliationIsBoundedByChangedMembers(t *testing.T) 
 	for _, archiveSize := range []int{130, 390} {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
 			root := t.TempDir()
-			dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, archiveSize)
+			dbPath := writeOmnigentSplitSyncDB(t, root, archiveSize)
 			archive := dbtest.OpenTestDB(t)
 			var parseCount atomic.Int64
 			factory := omnigentParseCountingFactory{
@@ -1614,7 +1685,7 @@ func TestSyncPathsOmnigentSchemaChangeHonorsLegacyDeletionState(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
-			dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, 1)
+			dbPath := writeOmnigentSplitSyncDB(t, root, 1)
 			archive := dbtest.OpenTestDB(t)
 			engine := sync.NewEngine(t.Context(), archive, sync.EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{
@@ -1641,7 +1712,7 @@ func TestSyncOmnigentRetiresDeletedConversationAndPreservesSurvivors(t *testing.
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, 65)
+	dbPath := writeOmnigentSplitSyncDB(t, root, 65)
 	archive := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), archive, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -1700,7 +1771,7 @@ func TestSyncOmnigentCwdFilterDeletionAppliesWithUnchangedSurvivors(
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, 2)
+	dbPath := writeOmnigentSplitSyncDB(t, root, 2)
 	archive := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), archive, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -1750,7 +1821,7 @@ func TestSyncOmnigentCwdFilterFreezesDisallowedMissingMember(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, 3)
+	dbPath := writeOmnigentSplitSyncDB(t, root, 3)
 	writer, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
 	_, err = writer.ExecContext(t.Context(), `UPDATE omnigent_conversation_metadata
@@ -1814,7 +1885,7 @@ func TestReconcileOmnigentMissingContainerPreservesArchive(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, 2)
+	dbPath := writeOmnigentSplitSyncDB(t, root, 2)
 	archive := dbtest.OpenTestDB(t)
 	var parseCount atomic.Int64
 	factory := omnigentParseCountingFactory{
@@ -1849,7 +1920,7 @@ func TestSyncOmnigentUnsupportedSchemaPreservesArchive(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, 1)
+	dbPath := writeOmnigentSplitSyncDB(t, root, 1)
 	archive := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), archive, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -1891,7 +1962,7 @@ func TestReconcileOmnigentUnsupportedSchemaIsNonfatalAndPreservesArchive(
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	dbPath := testutil.WriteOmnigentSplitSyncDB(t, root, 1)
+	dbPath := writeOmnigentSplitSyncDB(t, root, 1)
 	archive := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), archive, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -1918,7 +1989,7 @@ func TestReconcileOmnigentUnsupportedSchemaIsNonfatalAndPreservesArchive(
 
 // omnigentBinaryIDSyncDDL mirrors the current pinned Omnigent generation used
 // by internal/parser (omnigentBinaryIDGenDDL): id columns are 16-byte UUID
-// BLOBs rather than the text ids the text fixture exercises.
+// BLOBs rather than the text ids omnigentSplitSyncDDL above exercises.
 const omnigentBinaryIDSyncDDL = `
 CREATE TABLE conversations (
 	id BLOB NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,

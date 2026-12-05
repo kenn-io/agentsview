@@ -178,7 +178,6 @@ func (e *Engine) discoverProviderSources(
 		}
 		tDiscover := time.Now()
 		sources, err := provider.Discover(ctx)
-		e.yieldDuringDiscovery(ctx)
 		// Log only providers whose discovery is slow enough to matter, so a
 		// single pathological provider (e.g. a per-source map rebuild) stands
 		// out instead of hiding inside the aggregate discovery timing.

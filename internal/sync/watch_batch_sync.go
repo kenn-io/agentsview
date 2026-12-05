@@ -460,7 +460,7 @@ func (e *Engine) SyncWatchBatchThenRun(
 	ctx = context.WithValue(ctx, recoveryCachePreparationKey{}, preparation)
 	var titleRetry WatchBatch
 	ctx = context.WithValue(ctx, nativeTitleRetryContextKey{}, &titleRetry)
-	if len(batch.Paths) > 0 && !batch.FullSync && len(batch.Renames) == 0 && len(batch.ReconcileRoots) == 0 && len(batch.lifecycleTokens) == 0 && work == nil {
+	if watchBatchAllowsLiveHandoff(batch) && work == nil {
 		e.syncMu.LockLive()
 	} else {
 		e.syncMu.Lock()
