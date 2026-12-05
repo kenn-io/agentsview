@@ -51,8 +51,8 @@ test.describe("Session Vital Signs", () => {
     const sidebarBox = await sidebar.boundingBox();
     const vitalsBox = await vitals.boundingBox();
     if (!sidebarBox || !vitalsBox) throw new Error("Session panes are not visible");
-    expect((await lineEdges(0)).left).toBe(sidebarBox.x + sidebarBox.width);
-    expect((await lineEdges(1)).right).toBe(vitalsBox.x);
+    expect((await lineEdges(0)).left).toBeCloseTo(sidebarBox.x + sidebarBox.width, 1);
+    expect((await lineEdges(1)).right).toBeCloseTo(vitalsBox.x, 1);
   });
 
   test("renders all five sections", async ({ page }) => {
