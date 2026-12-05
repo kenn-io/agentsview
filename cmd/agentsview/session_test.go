@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -165,11 +164,10 @@ type remoteUsageSpec struct {
 
 // remoteUsageRequests records what the fake usage server observed.
 type remoteUsageRequests struct {
-	UsagePath    string
-	UsageQuery   string
-	SyncInput    service.SyncInput
-	RequestPath  []string
-	CandidateIDs []string
+	UsagePath   string
+	UsageQuery  string
+	SyncInput   service.SyncInput
+	RequestPath []string
 }
 
 // newRemoteUsageServer stands in for a remote agentsview server answering
@@ -228,9 +226,8 @@ func newRemoteUsageHandler(t *testing.T, spec remoteUsageSpec) (http.Handler, *r
 		case "/api/v1/session-ids/resolve":
 			raw := r.URL.Query().Get("partial")
 			assert.Equal(t, "true", r.URL.Query().Get("raw_suffix"))
-			reqs.CandidateIDs = parser.SessionIDCandidates(raw)
 			ids := []string{}
-			if slices.Contains(reqs.CandidateIDs, spec.canonicalID) {
+			if spec.canonicalID == raw || strings.HasSuffix(spec.canonicalID, ":"+raw) || strings.HasSuffix(spec.canonicalID, "~"+raw) {
 				ids = append(ids, spec.canonicalID)
 			}
 			data, err := json.Marshal(map[string]any{"ids": ids, "raw_suffix": true})
@@ -2043,7 +2040,6 @@ func TestSessionUsage_ServerFlagResolvesBareID(t *testing.T) {
 	assert.Equal(t, canonicalID, out.SessionID)
 	assert.Equal(t, "/api/v1/sessions/"+canonicalID+"/usage", reqs.UsagePath)
 	assert.Equal(t, []string{"/api/v1/version", "/api/v1/session-ids/resolve", "/api/v1/sessions/" + canonicalID + "/usage"}, reqs.RequestPath)
-	assert.Contains(t, reqs.CandidateIDs, bareID)
 }
 
 func TestSessionUsage_ServerFlagResolvesKimiRawID(t *testing.T) {

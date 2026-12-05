@@ -55,11 +55,4 @@ func TestResolveSessionIDsEndpointTrashedExact(t *testing.T) {
 	w := te.get(t, "/api/v1/session-ids/resolve?partial=abc&raw_suffix=true")
 	assertStatus(t, w, http.StatusOK)
 	assert.JSONEq(t, `{"ids":[],"raw_suffix":false}`, w.Body.String())
-	resp := decode[struct {
-		IDs       []string `json:"ids"`
-		RawSuffix *bool    `json:"raw_suffix"`
-	}](t, w)
-	assert.Empty(t, resp.IDs)
-	require.NotNil(t, resp.RawSuffix)
-	assert.False(t, *resp.RawSuffix)
 }
