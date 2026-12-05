@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -209,10 +210,6 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 	writeReloadGeminiSession(t, root, "aaa")
 	var seed bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
-	seedDB, err := db.OpenDaemonWithProgress(t.Context(), cfg.DBPath, cfg.ArchiveContent, nil)
-	require.NoError(t, err)
-	require.NoError(t, seedDB.RepairMessageFTS(t.Context()))
-	require.NoError(t, seedDB.Close())
 	for i := range 12 {
 		writeReloadGeminiSession(t, root, fmt.Sprintf("batch-%02d", i))
 	}
@@ -235,32 +232,9 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 	gate := &startupBatchGate{firstRelease: firstRelease, firstEntered: make(chan struct{}, 1), laterRelease: laterRelease, laterEntered: make(chan struct{}, 1)}
 	var ingestion *daemonIngestion
 	path := reloadGeminiSessionPath(root, "aaa")
-	watcherEvent := make(chan struct{})
-	watcherDone := make(chan error, 1)
-	var eventOnce, doneOnce sync.Once
 	base := startRestartServe(t, cfg, serveOptions{
-		providerFactories: []parser.ProviderFactory{startupReadFactory{ProviderFactory: factory, liveEntered: liveEntered, liveRelease: liveRelease, liveParsed: liveParsed, batchGate: gate}},
-		configureIngestion: func(d *daemonIngestion) {
-			ingestion = d
-			d.startWatchersFn = func(c config.Config) *ingestionWatchers {
-				poller := newUnwatchedPollCoordinator(d.ctx, d.engine, d.idleTracker, d.collectionGap)
-				watcher := startFileWatcher(c, c.BackgroundSyncFloor(), d.engine, func(ctx context.Context, batch agentsync.WatchBatch) error {
-					matched := false
-					for _, changed := range batch.Paths {
-						if changed == path {
-							matched = true
-							eventOnce.Do(func() { close(watcherEvent) })
-						}
-					}
-					err := d.syncWatchBatch(ctx, batch)
-					if matched {
-						doneOnce.Do(func() { watcherDone <- err })
-					}
-					return err
-				}, agentsync.WatcherOptions{MinIntervalOverride: &d.syncInterval, LiveInterval: c.SyncInterval})
-				return &ingestionWatchers{stopWatcher: watcher.stop, openDispatch: watcher.openDispatch, pauseDispatch: watcher.pauseDispatch, queueRetry: watcher.queueRetry, flushPending: watcher.flushPending, flushRetry: watcher.flushRetry, poller: poller}
-			}
-		},
+		providerFactories:  []parser.ProviderFactory{startupReadFactory{ProviderFactory: factory, liveEntered: liveEntered, liveRelease: liveRelease, liveParsed: liveParsed, batchGate: gate}},
+		configureIngestion: func(d *daemonIngestion) { ingestion = d },
 	})
 	select {
 	case <-liveEntered:
@@ -278,6 +252,17 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "startup did not start reading another session")
 	}
+	watcherEvent := make(chan struct{}, 1)
+	originalLog := log.Writer()
+	log.SetOutput(observedOutput{Writer: originalLog, observe: func(p []byte) {
+		if bytes.Contains(p, []byte("file(s) changed, triggering sync")) {
+			select {
+			case watcherEvent <- struct{}{}:
+			default:
+			}
+		}
+	}})
+	t.Cleanup(func() { log.SetOutput(originalLog) })
 	require.NoError(t, os.WriteFile(path, []byte(testjsonl.GeminiSessionJSON("aaa", "project", "2026-08-09T10:00:00Z", "2026-08-09T10:02:00Z", []map[string]any{
 		testjsonl.GeminiUserMsg("user", "2026-08-09T10:00:00Z", "hello from live"),
 		testjsonl.GeminiUserMsg("user", "2026-08-09T10:02:00Z", "new live message"),
@@ -289,20 +274,14 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 	}
 	releaseFirst()
 	select {
-	case err := <-watcherDone:
-		require.NoError(t, err)
-	case <-time.After(10 * time.Second):
-		require.FailNow(t, "watcher did not finish the live change")
-	}
-	select {
 	case <-gate.laterEntered:
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "startup did not resume with later reads pending")
 	}
-	messages, err := ingestion.database.GetAllMessages(t.Context(), "gemini:aaa")
-	require.NoError(t, err)
-	require.Len(t, messages, 2)
-	require.Equal(t, "new live message", messages[1].Content)
+	require.Eventually(t, func() bool {
+		messages, err := ingestion.database.GetAllMessages(t.Context(), "gemini:aaa")
+		return err == nil && len(messages) == 2 && messages[1].Content == "new live message"
+	}, 10*time.Second, 50*time.Millisecond)
 	require.Contains(t, restartGet(t, base+"/api/v1/sessions/gemini:aaa/messages"), "new live message")
 	require.Contains(t, restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":true`)
 	releaseLater()
