@@ -120,6 +120,11 @@ The latest release is
   clearer separation, and the update notice directs users back to the source
   they used to install AgentsView.
 
+- The Docker image can sync [SSH remote hosts](/docs/remote-access/#ssh-remote-sync)
+  without a custom build, because it now includes an SSH client. See
+  [SSH hosts from a container](/docs/configuration/#ssh-hosts-from-a-container)
+  for mounting a dedicated key.
+
 **Bug fixes**
 
 - The status bar now highlights failed `[[remote_hosts]]` syncs in red (with
