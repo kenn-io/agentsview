@@ -179,7 +179,7 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 	require.Contains(t, restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":true`)
 }
 
-func TestIncrementalStartupRunsCatchupWhileWatcherSetupRuns(t *testing.T) {
+func TestIncrementalStartupWaitsForWatcherSetup(t *testing.T) {
 	isolateServeTestHome(t)
 	cfg := testConfigWithClaudeFixture(t)
 	root := filepath.Join(t.TempDir(), "gemini")
@@ -189,12 +189,7 @@ func TestIncrementalStartupRunsCatchupWhileWatcherSetupRuns(t *testing.T) {
 	var seed bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
 	path := reloadGeminiSessionPath(root, "live")
-	require.NoError(t, os.WriteFile(path, []byte(testjsonl.GeminiSessionJSON("live", "project", "2026-08-09T10:00:00Z", "2026-08-09T10:02:00Z", []map[string]any{
-		testjsonl.GeminiUserMsg("user", "2026-08-09T10:00:00Z", "hello from live"),
-		testjsonl.GeminiUserMsg("user", "2026-08-09T10:02:00Z", "new live message"),
-	})), 0o644))
-	now := time.Now()
-	require.NoError(t, os.Chtimes(path, now, now.Add(time.Minute)))
+
 	// Fill one startup write batch while the unrelated old session remains
 	// blocked. The live session must be in that saved batch before catch-up ends.
 	for i := range 99 {
@@ -232,8 +227,20 @@ func TestIncrementalStartupRunsCatchupWhileWatcherSetupRuns(t *testing.T) {
 	}
 	select {
 	case <-liveEntered:
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "startup waited for watcher setup before reading the live session")
+		require.FailNow(t, "startup read a session before watcher setup finished")
+	case <-time.After(200 * time.Millisecond):
+	}
+	require.NoError(t, os.WriteFile(path, []byte(testjsonl.GeminiSessionJSON("live", "project", "2026-08-09T10:00:00Z", "2026-08-09T10:02:00Z", []map[string]any{
+		testjsonl.GeminiUserMsg("user", "2026-08-09T10:00:00Z", "hello from live"),
+		testjsonl.GeminiUserMsg("user", "2026-08-09T10:02:00Z", "new live message"),
+	})), 0o644))
+	now := time.Now()
+	require.NoError(t, os.Chtimes(path, now, now.Add(time.Minute)))
+	releaseWatchers()
+	select {
+	case <-liveEntered:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "startup did not read the live session after watcher setup")
 	}
 	select {
 	case <-oldEntered:
@@ -245,7 +252,6 @@ func TestIncrementalStartupRunsCatchupWhileWatcherSetupRuns(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return strings.Contains(strings.Join(restartContents(t, base+"/api/v1/sessions/gemini:live/messages"), "\n"), "new live message")
 	}, 10*time.Second, 50*time.Millisecond)
-	releaseWatchers()
 	releaseOld()
 	require.Eventually(t, func() bool {
 		return strings.Contains(restartGet(t, base+"/api/v1/sessions/gemini:live/messages"), "new live message")
