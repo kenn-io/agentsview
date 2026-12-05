@@ -749,6 +749,40 @@ func ensureUsageRollupsAcross(ctx context.Context, cache *usageCache, snapshot u
 	return installs, total, nil
 }
 
+func (db *DB) advanceUsageCoverage(ctx context.Context, cache *usageCache) {
+	locations, err := usageBackfillLocations(ctx, cache, (UsageFilter{}).Location())
+	if err != nil {
+		if ctx.Err() == nil && !errors.Is(err, errUsageCacheSourceChanged) {
+			log.Printf("usage cache notification coverage: %v", err)
+		}
+		return
+	}
+	var pricing string
+	if db.usageSource == nil {
+		snapshot, captureErr := db.captureUsageSnapshot(ctx, UsageFilter{}, func(context.Context, *sql.Tx, *usageQuerySnapshot) error { return nil })
+		if captureErr != nil {
+			if ctx.Err() == nil && !errors.Is(captureErr, errUsageCacheSourceChanged) {
+				log.Printf("usage cache notification coverage pricing: %v", captureErr)
+			}
+			return
+		}
+		pricing = snapshot.PricingIdentity
+	}
+	for i, location := range locations {
+		filter := UsageFilter{}
+		if i > 0 {
+			filter.Timezone = location.String()
+		}
+		_, _, err = db.prepareJournaledUsageWindowWithPricing(ctx, filter, usageQueryKindDayTotals, false, func(string) {}, pricing)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil && !errors.Is(err, errUsageCacheSourceChanged) {
+			log.Printf("usage cache notification coverage %s: %v", location, err)
+		}
+	}
+}
+
 func (db *DB) refreshUsageRollups(ctx context.Context, cache *usageCache, fills map[string]usageFillResult) {
 	if !db.isUsageBackfillEnabled() {
 		return

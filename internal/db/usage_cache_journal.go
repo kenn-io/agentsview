@@ -158,6 +158,10 @@ func (cache *usageCache) claimUsageZone(ctx context.Context, identity usageTimez
 }
 
 func (db *DB) prepareJournaledUsageWindow(ctx context.Context, filter UsageFilter, kind usageQueryKind, cursor bool, report func(string)) (usagePreparedWindow, bool, error) {
+	return db.prepareJournaledUsageWindowWithPricing(ctx, filter, kind, cursor, report, "")
+}
+
+func (db *DB) prepareJournaledUsageWindowWithPricing(ctx context.Context, filter UsageFilter, kind usageQueryKind, cursor bool, report func(string), pricing string) (usagePreparedWindow, bool, error) {
 	started := time.Now()
 	databaseID, err := db.GetDatabaseID(ctx)
 	if err != nil {
@@ -192,7 +196,7 @@ func (db *DB) prepareJournaledUsageWindow(ctx context.Context, filter UsageFilte
 		}
 		return nil
 	}
-	if !zone.revision.Valid || zone.foreignPricing {
+	if !zone.revision.Valid || zone.foreignPricing || (pricing != "" && zone.pricing != pricing) {
 		return usagePreparedWindow{claimZone: &zone, claimDatabaseID: databaseID}, false, fallback()
 	}
 	if partial {

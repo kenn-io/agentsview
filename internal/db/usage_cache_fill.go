@@ -32,6 +32,24 @@ const (
 
 var errUsageCacheSourceChanged = errors.New("usage cache source archive changed")
 
+const usageCoverageTimeout = 30 * time.Second
+
+var usageCoverageInterval = 15 * time.Second
+
+type usageCoverageWorkKey struct{}
+
+// A coverage lease must outlive shared work even when its waiter times out.
+func waitUsageCoverageWork(ctx context.Context, done <-chan struct{}) {
+	coordinatorDone, ok := ctx.Value(usageCoverageWorkKey{}).(<-chan struct{})
+	if !ok {
+		return
+	}
+	select {
+	case <-done:
+	case <-coordinatorDone:
+	}
+}
+
 type usageFillResult struct {
 	InstallRevision int64
 	Deleted         bool
@@ -62,6 +80,7 @@ type usageFillObserver struct {
 	afterExtract           func([]usageSourceVersion)
 	beforeInstall          func([]usageSourceVersion)
 	afterNotificationBatch func()
+	afterCoverage          func()
 	afterMaintenance       func()
 	beforeDeletionSweep    func()
 }
@@ -80,6 +99,7 @@ type usageFillCoordinator struct {
 	notify       chan usageFillNotification
 	overflow     map[string]bool
 	done         chan struct{}
+	coverageDone chan struct{}
 
 	notificationDone func()
 }
@@ -95,17 +115,20 @@ func newUsageFillCoordinator(
 	ctx, cancel := context.WithCancel(parent)
 	c := &usageFillCoordinator{
 		archive: archive, cache: cache, ctx: ctx, cancel: cancel,
-		calls:  make(map[string]*usageFillCall),
-		notify: make(chan usageFillNotification, usageFillNotificationCapacity),
-		done:   make(chan struct{}),
+		calls:        make(map[string]*usageFillCall),
+		notify:       make(chan usageFillNotification, usageFillNotificationCapacity),
+		done:         make(chan struct{}),
+		coverageDone: make(chan struct{}),
 	}
 	go c.runNotifications()
+	go c.runCoverage()
 	return c
 }
 
 func (c *usageFillCoordinator) Close() {
 	c.cancel()
 	<-c.done
+	<-c.coverageDone
 }
 
 // Ensure makes the requested source versions and Cursor prefix available in
@@ -153,6 +176,9 @@ func (c *usageFillCoordinator) Ensure(
 	for id, call := range waiting {
 		select {
 		case <-ctx.Done():
+			for _, pending := range waiting {
+				waitUsageCoverageWork(ctx, pending.done)
+			}
 			return nil, ctx.Err()
 		case <-call.done:
 			if call.err != nil {
@@ -1760,6 +1786,48 @@ func (db *DB) notifyUsageSessions(sessionIDs []string) {
 func (db *DB) notifyCursorUsage() {
 	if db.usageCache != nil {
 		db.usageCache.NotifyCursorUsage()
+	}
+}
+
+func (c *usageFillCoordinator) runCoverage() {
+	defer close(c.coverageDone)
+	ticker := time.NewTicker(usageCoverageInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-ticker.C:
+			ctx, cancel := context.WithTimeout(c.ctx, usageCoverageTimeout)
+			c.runCoveragePass(ctx)
+			cancel()
+		}
+	}
+}
+
+func (c *usageFillCoordinator) runCoveragePass(ctx context.Context) {
+	if !c.archive.isUsageBackfillEnabled() {
+		return
+	}
+	c.archive.usageBackfillMu.Lock()
+	begin := c.archive.usageNotifyWork
+	c.archive.usageBackfillMu.Unlock()
+	done := func() {}
+	if begin != nil {
+		var ok bool
+		done, ok = begin()
+		if !ok {
+			return
+		}
+	}
+	ctx = context.WithValue(ctx, usageCoverageWorkKey{}, c.ctx.Done())
+	c.archive.advanceUsageCoverage(ctx, c.cache)
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) && c.ctx.Err() == nil {
+		log.Printf("usage cache coverage: %v", ctx.Err())
+	}
+	done()
+	if c.observer.afterCoverage != nil {
+		c.observer.afterCoverage()
 	}
 }
 
