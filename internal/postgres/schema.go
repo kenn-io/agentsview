@@ -563,7 +563,6 @@ CREATE TABLE IF NOT EXISTS source_worktree_project_mappings (
     original_project  TEXT NOT NULL DEFAULT '',
     enabled           BOOLEAN NOT NULL DEFAULT TRUE,
     updated_at        TEXT NOT NULL DEFAULT '',
-    pattern           TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (source_archive_id, machine, path_prefix)
 );
 
@@ -1432,9 +1431,7 @@ func createPartialIndexesPG(ctx context.Context, db pgSessionExecer) error {
 			return fmt.Errorf("creating PG index: %w", err)
 		}
 	}
-	if _, err := db.ExecContext(ctx,
-		`DROP INDEX IF EXISTS idx_messages_usage_timestamp`,
-	); err != nil {
+	if _, err := db.ExecContext(ctx, `DROP INDEX IF EXISTS idx_messages_usage_timestamp`); err != nil {
 		return fmt.Errorf("dropping legacy PG usage index: %w", err)
 	}
 	return nil
@@ -1451,7 +1448,11 @@ func createContentSearchIndexesPG(ctx context.Context, pg interface {
 	if _, err := pg.ExecContext(ctx, `CREATE EXTENSION IF NOT EXISTS pg_trgm`); err != nil {
 		return err
 	}
-	quotedExt, err := pgTrgmSchema(ctx, pg)
+	var extSchema string
+	if err := pg.QueryRowContext(ctx, `SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace WHERE e.extname='pg_trgm'`).Scan(&extSchema); err != nil {
+		return err
+	}
+	quotedExt, err := quoteIdentifier(extSchema)
 	if err != nil {
 		return err
 	}
@@ -2613,7 +2614,7 @@ func CheckSchemaCompat(
 	}
 	_, err = db.ExecContext(ctx,
 		`SELECT source_archive_id, machine, path_prefix, layout, project,
-			pattern, original_project, enabled, updated_at
+			original_project, enabled, updated_at
 		 FROM source_worktree_project_mappings LIMIT 0`)
 	if err != nil {
 		return fmt.Errorf(

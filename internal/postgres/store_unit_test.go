@@ -291,6 +291,9 @@ func (c *emptyTrashProbeConn) ExecContext(
 	case strings.HasPrefix(strings.TrimSpace(normalized), "delete from commit_links"),
 		strings.Contains(normalized, "update commit_links"):
 		return driver.RowsAffected(0), nil
+	case strings.Contains(normalized, "pg_advisory_xact_lock_shared"):
+		// Ordinary stores also support databases without advisory locks.
+		return nil, &pgconn.PgError{Code: "42883", Message: "advisory locks unavailable"}
 	case strings.Contains(normalized, "set deleted_at = deleted_at"):
 		return driver.RowsAffected(c.state.trashedCountLocked()), nil
 	case strings.Contains(normalized, "insert into excluded_sessions"):
@@ -317,6 +320,12 @@ func (c *emptyTrashProbeConn) QueryContext(
 			columns: []string{"exists"},
 			values:  [][]driver.Value{{true}},
 		}, nil
+	}
+	if strings.Contains(normalized, "from sessions s") &&
+		strings.Contains(normalized, "left join session_aliases a") &&
+		strings.Contains(normalized, "s.agent") &&
+		strings.Contains(normalized, "s.rollout_hidden") {
+		return &emptyTrashProbeRows{}, nil
 	}
 	if !strings.Contains(normalized, "left join session_aliases") ||
 		!strings.Contains(normalized, "for update of s") {
