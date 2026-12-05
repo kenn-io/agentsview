@@ -36,9 +36,10 @@ type RecursiveWatchResult struct {
 }
 
 const (
-	// A callback can hold one batch while the event loop accumulates the next.
-	// Bounding each batch keeps watcher backpressure below two bounded path
-	// sets instead of allowing a slow sync to retain an unbounded event storm.
+	// Callbacks hold at most 1+maxLivePathHandoffs batches while the event loop
+	// accumulates the next. Bounding each batch keeps watcher backpressure to
+	// that many bounded path sets plus the pending one, instead of allowing a
+	// slow sync to retain an unbounded event storm.
 	defaultWatchBatchMaxEntries   = 8192
 	defaultWatchBatchMaxPathBytes = 2 << 20
 )
@@ -74,6 +75,16 @@ type WatchBatch struct {
 	preparedRecovery *Engine
 }
 
+// Keep nested live handoffs bounded while allowing a later path batch to pass
+// an in-progress handoff.
+const maxLivePathHandoffs = 2
+
+func watchBatchAllowsLiveHandoff(batch WatchBatch) bool {
+	return len(batch.Paths) > 0 && len(batch.Renames) == 0 &&
+		len(batch.ReconcileRoots) == 0 && !batch.FullSync && !batch.LostEvents &&
+		len(batch.lifecycleTokens) == 0 && batch.preparedRecovery == nil
+}
+
 type WatchCallback func(context.Context, WatchBatch) error
 
 // PollingScope identifies one configured provider root within a polling obligation.
@@ -103,6 +114,10 @@ type PollingObligation struct {
 // WatcherOptions configures runtime ownership handoffs that are not needed by
 // portable watcher backends.
 type WatcherOptions struct {
+	// LivePathHandoffs allows independent path batches to overlap a callback
+	// whose engine can yield to them. Renames, roots, lifecycle work, retries,
+	// and full syncs remain serialized.
+	LivePathHandoffs   bool
 	OnCoverageDegraded func([]string) error
 	OnPollingRequired  func(PollingObligation) error
 	OnPollingReleased  func(string) error
@@ -140,6 +155,7 @@ type WatchRetryError interface {
 // in favor of one full-sync marker until Take resets the accumulator.
 type pendingWatchBatch struct {
 	paths            map[string]struct{}
+	orderedPaths     map[string]struct{}
 	renames          map[WatchRename]struct{}
 	backendRenames   map[pendingBackendRename]struct{}
 	roots            map[string]struct{}
@@ -164,6 +180,7 @@ type pendingBackendRename struct {
 func newPendingWatchBatch(maxEntries, maxPathBytes int) *pendingWatchBatch {
 	return &pendingWatchBatch{
 		paths:          make(map[string]struct{}),
+		orderedPaths:   make(map[string]struct{}),
 		renames:        make(map[WatchRename]struct{}),
 		backendRenames: make(map[pendingBackendRename]struct{}),
 		roots:          make(map[string]struct{}),
@@ -354,6 +371,11 @@ func (p *pendingWatchBatch) merge(other *pendingWatchBatch) {
 	for token := range other.lifecycle {
 		p.AddLifecycle(token)
 	}
+	for path := range other.orderedPaths {
+		if _, ok := p.paths[path]; ok {
+			p.orderedPaths[path] = struct{}{}
+		}
+	}
 }
 
 func (p *pendingWatchBatch) retainStrings(values ...string) bool {
@@ -411,6 +433,7 @@ func (p *pendingWatchBatch) overflow(reason WatchBatchPromotionReason) {
 func (p *pendingWatchBatch) makeFullSync(lostEvents bool) {
 	p.preparedRecovery = nil
 	clear(p.paths)
+	clear(p.orderedPaths)
 	clear(p.renames)
 	clear(p.backendRenames)
 	clear(p.roots)
@@ -495,6 +518,7 @@ func (p *pendingWatchBatch) TakeWithRootAgents(
 	}
 	slices.Sort(roots)
 	clear(p.paths)
+	clear(p.orderedPaths)
 	clear(p.renames)
 	clear(p.backendRenames)
 	clear(p.roots)
@@ -532,6 +556,8 @@ type watchEventSink struct {
 	handoff   atomic.Pointer[pendingWatchBatch]
 	overflows boundedCounter
 	wake      chan struct{}
+	// liveWake nudges the pass holding the engine lock to take pending paths.
+	liveWake atomic.Pointer[func()]
 }
 
 type boundedCounter struct {
@@ -673,6 +699,123 @@ func (s *watchEventSink) take(
 	return s.pending.TakeWithRootAgents(agentsForRoot)
 }
 
+// watchPathIndex answers whether a path overlaps an ordered scope without
+// comparing every pending path against every scope.
+type watchPathIndex struct {
+	scopes    map[string]struct{}
+	ancestors map[string]struct{}
+}
+
+func visitWatchPathPrefixes(path string, visit func(string)) {
+	path = filepath.Clean(path)
+	if path == "." || path == "" {
+		return
+	}
+	visit(path)
+	for i := range len(path) {
+		if !changedPathBoundary(path[i]) {
+			continue
+		}
+		prefix := path[:i]
+		if i == 0 && path[i] == byte(filepath.Separator) {
+			prefix = string(filepath.Separator)
+		}
+		if prefix != "" && prefix != "." && filepath.Clean(prefix) == prefix {
+			visit(prefix)
+		}
+	}
+}
+
+func (index *watchPathIndex) add(path string) {
+	path = filepath.Clean(path)
+	if path == "." || path == "" {
+		return
+	}
+	index.scopes[path] = struct{}{}
+	visitWatchPathPrefixes(path, func(prefix string) { index.ancestors[prefix] = struct{}{} })
+}
+
+func (index *watchPathIndex) overlaps(path string) bool {
+	path = filepath.Clean(path)
+	if _, ok := index.ancestors[path]; ok {
+		return true
+	}
+	found := false
+	visitWatchPathPrefixes(path, func(prefix string) {
+		if _, ok := index.scopes[prefix]; ok {
+			found = true
+		}
+	})
+	return found
+}
+
+// independentPaths returns fresh paths outside pending ordered work.
+func (p *pendingWatchBatch) independentPaths() []string {
+	index := watchPathIndex{scopes: make(map[string]struct{}), ancestors: make(map[string]struct{})}
+	for path := range p.orderedPaths {
+		index.add(path)
+	}
+	for root := range p.roots {
+		index.add(root)
+	}
+	for rename := range p.renames {
+		index.add(rename.Path)
+	}
+	for rename := range p.backendRenames {
+		index.add(rename.Path)
+	}
+	var paths []string
+	for path := range p.paths {
+		if !index.overlaps(path) {
+			paths = append(paths, path)
+		}
+	}
+	slices.Sort(paths)
+	return paths
+}
+
+// PathsOnlyPending reports whether independent fresh paths can run now.
+func (s *watchEventSink) PathsOnlyPending() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.absorbHandoff()
+	return len(s.pending.independentPaths()) > 0
+}
+
+func (s *watchEventSink) TakePathsOnly() (WatchBatch, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.absorbHandoff()
+	p := s.pending
+	paths := p.independentPaths()
+	if len(paths) == 0 {
+		return WatchBatch{}, false
+	}
+	for _, path := range paths {
+		delete(p.paths, path)
+	}
+	// Rebuild the unique-string budget for the ordered work left behind.
+	clear(p.strings)
+	p.pathBytes = 0
+	for path := range p.paths {
+		p.retainStrings(path)
+	}
+	for root := range p.roots {
+		p.retainStrings(root)
+	}
+	for rename := range p.renames {
+		p.retainStrings(rename.Path, rename.Root, rename.Agent)
+	}
+	for rename := range p.backendRenames {
+		p.retainStrings(rename.Path, rename.Root)
+	}
+	if p.Empty() {
+		p.immediate = false
+		p.preparedRecovery = nil
+	}
+	return WatchBatch{Paths: paths}, true
+}
+
 // RetainRetry keeps failed work in the retry slot until its backoff expires.
 func (s *watchEventSink) RetainRetry(retry WatchBatch) {
 	s.mu.Lock()
@@ -685,6 +828,11 @@ func (s *watchEventSink) RetainRetryImmediate(retry WatchBatch) {
 	s.mu.Lock()
 	s.absorbHandoff()
 	retainWatchRetry(s.pending, retry)
+	for _, path := range retry.Paths {
+		if _, ok := s.pending.paths[path]; ok {
+			s.pending.orderedPaths[path] = struct{}{}
+		}
+	}
 	s.pending.immediate = true
 	s.mu.Unlock()
 	s.signal()
@@ -694,6 +842,9 @@ func (s *watchEventSink) MarkImmediate() {
 	s.mu.Lock()
 	s.absorbHandoff()
 	if !s.pending.Empty() {
+		for path := range s.pending.paths {
+			s.pending.orderedPaths[path] = struct{}{}
+		}
 		s.pending.immediate = true
 	}
 	s.mu.Unlock()
@@ -751,6 +902,7 @@ func (s *watchEventSink) immediatePending() bool {
 // batching and a dispatch floor.
 type Watcher struct {
 	onChange           WatchCallback
+	livePathHandoffs   bool
 	onCoverageDegraded func([]string) error
 	onPollingRequired  func(PollingObligation) error
 	callbackCtx        context.Context
@@ -897,6 +1049,7 @@ func newWatcherWithBackendOptions(
 	callbackCtx, callbackCancel := context.WithCancel(context.Background())
 	w := &Watcher{
 		onChange:           onChange,
+		livePathHandoffs:   options.LivePathHandoffs,
 		onCoverageDegraded: options.OnCoverageDegraded,
 		onPollingRequired:  options.OnPollingRequired,
 		callbackCtx:        callbackCtx,
@@ -1263,17 +1416,46 @@ func (w *Watcher) finish() {
 	w.doneOnce.Do(func() { close(w.done) })
 }
 
+// liveHandoffOpen reports whether independent paths may pass a running callback.
+func (w *Watcher) liveHandoffOpen(callbackBusy bool) bool {
+	return w.livePathHandoffs && callbackBusy
+}
+
+// signalLiveFull reports that every callback slot is busy. The pass holding the
+// engine lock then takes the pending paths itself once its running reads finish.
+func (w *Watcher) signalLiveFull(liveBusy int) bool {
+	if liveBusy < maxLivePathHandoffs {
+		return false
+	}
+	if w.eventSink.PathsOnlyPending() {
+		w.eventSink.signalLive()
+	}
+	return true
+}
+
+// liveCtx lets a callback's engine take pending paths when no slot is free.
+func (w *Watcher) liveCtx() context.Context {
+	if !w.livePathHandoffs {
+		return w.callbackCtx
+	}
+	return context.WithValue(w.callbackCtx, liveInboxKey{}, w.eventSink)
+}
+
 func (w *Watcher) loop() {
-	batches := make(chan WatchBatch)
 	type callbackResult struct {
 		batch     WatchBatch
 		startedAt time.Time
 		err       error
+		secondary bool
+		retry     bool
 	}
-	callbackDone := make(chan callbackResult, 1)
+	callbackDone := make(chan callbackResult, 1+maxLivePathHandoffs)
 	var worker sync.WaitGroup
-	worker.Go(func() {
-		for batch := range batches {
+	var lastDispatch time.Time
+	startCallback := func(batch WatchBatch, secondary, retry bool) {
+		startedAt := time.Now()
+		lastDispatch = startedAt
+		worker.Go(func() {
 			if batch.FullSync {
 				log.Printf(
 					"watcher: authoritative full sync requested (pending overflows=%d)",
@@ -1282,23 +1464,25 @@ func (w *Watcher) loop() {
 			} else {
 				log.Printf("watcher: %d file(s) changed, triggering sync", len(batch.Paths))
 			}
-			startedAt := time.Now()
-			err := w.onChange(w.callbackCtx, batch)
-			callbackDone <- callbackResult{batch: batch, startedAt: startedAt, err: err}
-		}
-	})
+			err := w.onChange(w.liveCtx(), batch)
+			select {
+			case callbackDone <- callbackResult{batch: batch, startedAt: startedAt, err: err, secondary: secondary, retry: retry}:
+			case <-w.stop:
+			}
+		})
+	}
 
 	var firstPendingAt time.Time
+	var firstLivePendingAt time.Time
 	pendingDelay := w.batchDelay
-	var lastDispatch time.Time
 	consecutiveFailures := 0
 	var timer *time.Timer
 	var timerC <-chan time.Time
 	callbackBusy := false
-	immediatePending := false
+	liveBusy := 0
 	// retryDueAt gates the sink's retained retry; fresh work keeps its own delay.
 	var retryDueAt time.Time
-	dispatchedRetry := false
+	immediatePending := false
 	var flush chan error
 	// flushRetry marks a flush batch that carries the retained retry.
 	flushRetry := false
@@ -1330,44 +1514,78 @@ func (w *Watcher) loop() {
 	}
 	defer func() {
 		stopTimer()
-		close(batches)
 		worker.Wait()
 		w.finish()
 	}()
 
 	schedule := func() {
-		if !w.dispatchEnabled.Load() || callbackBusy || timerC != nil || flush != nil {
+		if !w.dispatchEnabled.Load() || timerC != nil || flush != nil {
 			return
 		}
 		var deadline time.Time
-		if !w.eventSink.PendingEmpty() {
-			deadline = firstPendingAt.Add(pendingDelay)
-		}
-		if !w.eventSink.RetryEmpty() &&
-			(deadline.IsZero() || retryDueAt.Before(deadline)) {
-			deadline = retryDueAt
+		if callbackBusy || liveBusy > 0 {
+			if !w.liveHandoffOpen(callbackBusy) {
+				return
+			}
+			if !w.eventSink.PathsOnlyPending() {
+				firstLivePendingAt = time.Time{}
+				return
+			}
+			if firstLivePendingAt.IsZero() {
+				firstLivePendingAt = time.Now()
+			}
+			deadline = firstLivePendingAt.Add(w.batchDelay)
+		} else {
+			firstLivePendingAt = time.Time{}
+			if !w.eventSink.PendingEmpty() {
+				deadline = firstPendingAt.Add(pendingDelay)
+			}
+			if !w.eventSink.RetryEmpty() && (deadline.IsZero() || retryDueAt.Before(deadline)) {
+				deadline = retryDueAt
+			}
+			if !deadline.IsZero() && !lastDispatch.IsZero() {
+				floor := lastDispatch.Add(minInterval)
+				if floor.After(deadline) {
+					deadline = floor
+				}
+			}
 		}
 		if deadline.IsZero() {
 			return
-		}
-		if !lastDispatch.IsZero() {
-			floor := lastDispatch.Add(minInterval)
-			if floor.After(deadline) {
-				deadline = floor
-			}
 		}
 		timer = time.NewTimer(time.Until(deadline))
 		timerC = timer.C
 	}
 
 	dispatch := func() bool {
-		if !w.dispatchEnabled.Load() || callbackBusy || w.eventSink.Empty() || flush != nil {
+		if !w.dispatchEnabled.Load() || w.eventSink.Empty() || flush != nil {
 			return true
 		}
 		w.dispatchMu.Lock()
 		defer w.dispatchMu.Unlock()
 		if w.stopping {
 			return false
+		}
+		if callbackBusy || liveBusy > 0 {
+			if !w.liveHandoffOpen(callbackBusy) || w.signalLiveFull(liveBusy) {
+				firstLivePendingAt = time.Time{}
+				return true
+			}
+			batch, ok := w.eventSink.TakePathsOnly()
+			if !ok {
+				firstLivePendingAt = time.Time{}
+				schedule()
+				return true
+			}
+			firstLivePendingAt = time.Time{}
+			if w.eventSink.PendingEmpty() {
+				firstPendingAt = time.Time{}
+				pendingDelay = w.batchDelay
+				immediatePending = false
+			}
+			liveBusy++
+			startCallback(batch, true, false)
+			return true
 		}
 		// Urgent work carries any retained retry with it, as before the split.
 		includeRetry := !time.Now().Before(retryDueAt) ||
@@ -1382,17 +1600,17 @@ func (w *Watcher) loop() {
 			schedule()
 			return true
 		}
-		dispatchedRetry = includeRetry && retryWaiting
+		dispatchedRetry := includeRetry && retryWaiting
 		firstPendingAt = time.Time{}
 		pendingDelay = w.batchDelay
 		immediatePending = false
 		callbackBusy = true
-		batches <- batch
+		startCallback(batch, false, dispatchedRetry)
 		return true
 	}
 
 	for {
-		if flush != nil && !callbackBusy {
+		if flush != nil && !callbackBusy && liveBusy == 0 {
 			if flushStarted || !flushHasBatch {
 				flush <- flushErr
 				flush, flushErr = nil, nil
@@ -1404,8 +1622,8 @@ func (w *Watcher) loop() {
 					w.dispatchMu.Unlock()
 					return
 				}
-				callbackBusy, flushStarted, dispatchedRetry = true, true, flushRetry
-				batches <- flushBatch
+				callbackBusy, flushStarted = true, true
+				startCallback(flushBatch, false, flushRetry)
 				w.dispatchMu.Unlock()
 			}
 		}
@@ -1511,7 +1729,11 @@ func (w *Watcher) loop() {
 			}
 
 		case result := <-callbackDone:
-			callbackBusy = false
+			if result.secondary {
+				liveBusy--
+			} else {
+				callbackBusy = false
+			}
 			if flush != nil {
 				flushErr = errors.Join(flushErr, result.err)
 			}
@@ -1598,9 +1820,11 @@ func (w *Watcher) loop() {
 					pendingDelay = 0
 				}
 			} else {
-				lastDispatch = result.startedAt
+				if result.startedAt.After(lastDispatch) {
+					lastDispatch = result.startedAt
+				}
 				// A fresh batch succeeding says nothing about the retry still waiting.
-				if dispatchedRetry || w.eventSink.RetryEmpty() {
+				if result.retry || w.eventSink.RetryEmpty() {
 					consecutiveFailures = 0
 				}
 				for _, token := range result.batch.lifecycleTokens {
