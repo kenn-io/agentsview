@@ -658,6 +658,9 @@ it.each(crossProviderSyncs)("keeps $running sync controls on reopen", async (sce
   await clickSync();
   await rerender({ ...p, open: false });
   await rerender({ ...p, initialProvider: scenario.shortcut });
+  const selected = screen.getByRole("button", { name: scenario.shortcut === "chatgpt" ? "ChatGPT" : "Claude.ai" });
+  expect(selected.classList.contains("selected")).toBe(true);
+  expect(screen.getByText(m.import_sync_tab_note({ site: scenario.site }))).toBeTruthy();
   pending.reject(new ApiError(0, "Auth required", "browser_sync_auth_required"));
   await waitFor(() => expect(screen.getByText("Signed out")).toBeTruthy());
   const signedOut = m.import_sync_signed_out({ site: scenario.site });
@@ -678,8 +681,11 @@ it("keeps the failure and partial counts when a requested export follows a runni
   pending.reject(new Error("Connection interrupted"));
   await waitFor(() => expect(screen.getByText("Connection interrupted")).toBeTruthy());
   expect(screen.getByText(String(stats.imported))).toBeTruthy();
-  const claude = screen.getByRole("button", { name: "Claude.ai" });
-  expect(claude.classList.contains("selected")).toBe(true);
+  const chatgpt = screen.getByRole("button", { name: "ChatGPT" });
+  expect(chatgpt.classList.contains("selected")).toBe(true);
+  expect(screen.getByText(m.import_sync_tab_note({ site: "claude.ai" }))).toBeTruthy();
+  await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(syncBrowser.mock.calls.map((call) => call[0])).toEqual(["claude-ai", "claude-ai"]);
 });
 
 async function choosesExportAfterSync(outcome: "result" | "error" | "flag" | "none") {
