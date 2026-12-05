@@ -66,6 +66,7 @@ type daemonIngestion struct {
 	watchersStarted bool
 	pendingRetries  []agentsync.WatchBatch
 	dispatchOpen    bool
+	livePathsOpen   bool
 	live            *liveActivity
 	stopped         bool
 	applying        sync.WaitGroup
@@ -95,6 +96,7 @@ type daemonIngestion struct {
 	// startWatchersFn overrides startWatchers in tests to synchronize watcher
 	// installation with concurrent startup or foreground syncs.
 	startWatchersFn    func(config.Config) *ingestionWatchers
+	watchersReady      chan struct{}
 	catchupOnOpen      bool
 	skipStartupCatchup bool
 }
@@ -104,6 +106,7 @@ type daemonIngestion struct {
 type ingestionWatchers struct {
 	stopWatcher   func()
 	openDispatch  func()
+	openLivePaths func()
 	pauseDispatch func()
 	queueRetry    func(agentsync.WatchBatch)
 	flushPending  func(context.Context) error
@@ -128,6 +131,7 @@ func newDaemonIngestion(
 	d := newDaemonIngestionDeferred(ctx, cfg, engine, database, idleTracker, load)
 	d.watchersStarted = true
 	d.watchers = d.startWatchers(cfg)
+	close(d.watchersReady)
 	return d
 }
 
@@ -150,6 +154,7 @@ func newDaemonIngestionDeferred(
 		load:          load,
 		readHold:      readLiveHold,
 		catchupBudget: ingestionWaitBudget,
+		watchersReady: make(chan struct{}),
 	}
 	d.cfg.Store(&cfg)
 	return d
@@ -157,20 +162,29 @@ func newDaemonIngestionDeferred(
 
 // StartWatchers registers filesystem watchers and unwatched-root polling in the
 // background so recursive directory walks never delay HTTP readiness.
-func (d *daemonIngestion) StartWatchers() {
+func (d *daemonIngestion) StartWatchers() <-chan struct{} {
 	d.mu.Lock()
-	if d.stopped || d.watchersStarted {
+	if d.watchersStarted {
 		d.mu.Unlock()
-		return
+		return d.watchersReady
+	}
+	if d.stopped {
+		d.watchersStarted = true
+		close(d.watchersReady)
+		d.mu.Unlock()
+		return d.watchersReady
 	}
 	finish, ok := d.idleTracker.BeginWork()
 	if !ok {
+		d.watchersStarted = true
+		close(d.watchersReady)
 		d.mu.Unlock()
-		return
+		return d.watchersReady
 	}
 	d.watchersStarted = true
 	d.mu.Unlock()
 	d.applying.Go(func() {
+		defer close(d.watchersReady)
 		defer finish()
 		d.applyMu.Lock()
 		defer d.applyMu.Unlock()
@@ -206,6 +220,7 @@ func (d *daemonIngestion) StartWatchers() {
 		d.installWatchersLocked(watchers, false)
 		d.mu.Unlock()
 	})
+	return d.watchersReady
 }
 
 // SkipDeferredWatcherCatchup prevents the post-registration catch-up batch from
@@ -241,6 +256,15 @@ func (d *daemonIngestion) OpenWatcherDispatch() {
 	}
 	if !d.paused && d.watchers != nil {
 		d.watchers.openDispatch()
+	}
+}
+
+func (d *daemonIngestion) OpenLivePathDispatch() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.livePathsOpen = true
+	if !d.dispatchOpen && !d.paused && d.watchers != nil {
+		d.watchers.openLivePaths()
 	}
 }
 
@@ -470,6 +494,8 @@ func (d *daemonIngestion) endPauseLocked() {
 	d.paused = false
 	if d.dispatchOpen && d.watchers != nil {
 		d.watchers.openDispatch()
+	} else if d.livePathsOpen && d.watchers != nil {
+		d.watchers.openLivePaths()
 	}
 }
 
@@ -773,6 +799,8 @@ func (d *daemonIngestion) installWatchersLocked(watchers *ingestionWatchers, liv
 	}
 	if d.dispatchOpen && !d.paused {
 		watchers.openDispatch()
+	} else if d.livePathsOpen && !d.paused {
+		watchers.openLivePaths()
 	}
 	if live {
 		d.live = startLiveActivityPoller(
@@ -809,6 +837,7 @@ func (d *daemonIngestion) startWatchers(cfg config.Config) *ingestionWatchers {
 	return &ingestionWatchers{
 		stopWatcher:   watcher.stop,
 		openDispatch:  watcher.openDispatch,
+		openLivePaths: watcher.openLivePaths,
 		pauseDispatch: watcher.pauseDispatch,
 		queueRetry:    watcher.queueRetry,
 		flushPending:  watcher.flushPending,

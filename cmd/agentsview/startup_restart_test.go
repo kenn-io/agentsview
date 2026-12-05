@@ -116,7 +116,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 		name                          string
 		scoped, skip, fail, persisted bool
 	}{
-		{name: "ordinary"},
+		{name: "incremental in daemon"},
 		{name: "scoped upgrade", scoped: true},
 		{name: "persisted scoped upgrade with skip initial sync", scoped: true, skip: true, persisted: true},
 		{name: "scoped upgrade with incomplete pass", scoped: true, fail: true},
@@ -130,13 +130,15 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			cfg.EventsCoalesceInterval = 0
 			const sessionID = "visible-seed-0"
 			path := writeRestartSession(t, cfg, sessionID)
-			content := testjsonl.NewSessionBuilder().
-				AddClaudeUser("2026-01-02T00:00:00Z", sessionID).
-				AddClaudeAssistantUsage("2026-01-02T00:00:01Z", "reply", testjsonl.ClaudeAssistantUsage{
-					MessageID: "message-a", RequestID: "request-a", Model: "claude-sonnet-4-5", InputTokens: 1234, OutputTokens: 42,
-				}).
-				AddClaudeUser("2026-01-02T00:00:02Z", "follow up").String()
-			require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+			if tc.scoped {
+				content := testjsonl.NewSessionBuilder().
+					AddClaudeUser("2026-01-02T00:00:00Z", sessionID).
+					AddClaudeAssistantUsage("2026-01-02T00:00:01Z", "reply", testjsonl.ClaudeAssistantUsage{
+						MessageID: "message-a", RequestID: "request-a", Model: "claude-sonnet-4-5", InputTokens: 1234, OutputTokens: 42,
+					}).
+					AddClaudeUser("2026-01-02T00:00:02Z", "follow up").String()
+				require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+			}
 			var seed bytes.Buffer
 			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
 			if tc.scoped {
@@ -148,13 +150,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				_, err = conn.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id IN (SELECT id FROM sessions WHERE agent='claude') AND content LIKE 'visible-seed-%'`)
 				require.NoError(t, err)
 				if tc.persisted {
-					_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE agent='claude'`, oldVersion)
-					require.NoError(t, err)
-					_, err = conn.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
-					require.NoError(t, err)
-					var version int
-					require.NoError(t, conn.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version))
-					require.Equal(t, db.CurrentDataVersion(), version)
+					markScopedUpgradePending(t, conn, oldVersion)
 				} else {
 					_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=?`, oldVersion)
 					require.NoError(t, err)
@@ -186,6 +182,14 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			})
 			t.Cleanup(restore)
 			base := startRestartServe(t, cfg, serveOptions{SkipInitialSync: tc.skip})
+			if !tc.scoped {
+				require.Eventually(t, func() bool {
+					status := restartGet(t, base+"/api/v1/sync/status")
+					return strings.Contains(status, `"startup_pending":false`) &&
+						strings.Contains(restartGet(t, base+"/api/v1/sessions/sidebar-index?limit=500"), "before-worker")
+				}, 30*time.Second, 100*time.Millisecond)
+				return
+			}
 			select {
 			case request := <-started:
 				require.Equal(t, "startup", request.Mode)
@@ -288,6 +292,19 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 	}
 }
 
+// markScopedUpgradePending records a parser upgrade that a restart must
+// apply in the startup worker.
+func markScopedUpgradePending(t *testing.T, conn *sql.DB, oldVersion int) {
+	t.Helper()
+	_, err := conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE agent='claude'`, oldVersion)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
+	require.NoError(t, err)
+	var version int
+	require.NoError(t, conn.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version))
+	require.Equal(t, db.CurrentDataVersion(), version)
+}
+
 func TestServeStartupWorkerFailure(t *testing.T) {
 	isolateServeTestHome(t)
 	t.Setenv(syncWorkerChildEnvVar, "1")
@@ -297,6 +314,10 @@ func TestServeStartupWorkerFailure(t *testing.T) {
 	path := writeRestartSession(t, cfg, "visible-seed")
 	var seed bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
+	conn, err := sql.Open("sqlite3", cfg.DBPath)
+	require.NoError(t, err)
+	markScopedUpgradePending(t, conn, 188)
+	require.NoError(t, conn.Close())
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	require.NoError(t, err)
 	_, err = f.WriteString(testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-02T00:00:03Z", "partial-commit").String())
