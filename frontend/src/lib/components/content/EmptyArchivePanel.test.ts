@@ -65,7 +65,7 @@ describe("EmptyArchivePanel", () => {
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
     expect(document.body.textContent).toContain("Bring in your AI conversations");
-    const autoSessions = "Claude Code and Codex sessions appear automatically";
+    const autoSessions = "Claude Code and Codex sessions in watched folders appear automatically";
     expect(document.body.textContent).toContain(autoSessions);
     for (const [label, provider] of [
       ["Import ChatGPT export", "chatgpt"],
@@ -87,6 +87,6 @@ describe("EmptyArchivePanel", () => {
     settings.disabledAgents = [agent];
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
-    expect(document.body.textContent).not.toContain("sessions appear automatically");
+    expect(document.body.textContent).not.toContain("sessions in watched folders");
   });
 });
