@@ -455,25 +455,44 @@ func (e *Engine) SyncWatchBatchThenRun(
 	if err := ValidateWatchBatch(batch, recovery); err != nil {
 		return SyncStats{}, err
 	}
-	changed := false
-	preparation := &recoveryCachePreparation{prepared: batch.preparedRecovery == e && !batch.FullSync && len(batch.Renames) == 0}
-	ctx = context.WithValue(ctx, recoveryCachePreparationKey{}, preparation)
-	var titleRetry WatchBatch
-	ctx = context.WithValue(ctx, nativeTitleRetryContextKey{}, &titleRetry)
+	ctx, drain := e.bindLiveDrain(ctx)
 	if watchBatchAllowsLiveHandoff(batch) && work == nil {
 		e.syncMu.LockLive()
 	} else {
 		e.syncMu.Lock()
 	}
+	changed := false
+	defer func() {
+		e.syncMu.Unlock()
+		if changed {
+			e.emit("sessions")
+		}
+	}()
+	stats, changed, err = e.applyWatchBatchLocked(ctx, batch, recovery, work)
+	if drain != nil {
+		err = composeWatchBatchErrors(err, drain.err)
+	}
+	return stats, err
+}
+
+// applyWatchBatchLocked applies one validated batch while the caller holds the
+// engine lock. It reports whether sessions changed so the caller can announce
+// them after releasing the lock.
+func (e *Engine) applyWatchBatchLocked(
+	ctx context.Context,
+	batch WatchBatch,
+	recovery *WatchRecoveryScope,
+	work func() error,
+) (stats SyncStats, changed bool, err error) {
+	preparation := &recoveryCachePreparation{prepared: batch.preparedRecovery == e && !batch.FullSync && len(batch.Renames) == 0}
+	ctx = context.WithValue(ctx, recoveryCachePreparationKey{}, preparation)
+	var titleRetry WatchBatch
+	ctx = context.WithValue(ctx, nativeTitleRetryContextKey{}, &titleRetry)
 	defer func() {
 		if len(titleRetry.Paths) > 0 {
 			err = composeWatchBatchErrors(err, &watchBatchApplyError{cause: errors.New("native title reconciliation failed"), retry: titleRetry})
 		}
 		e.clearCurrentProgress()
-		e.syncMu.Unlock()
-		if changed {
-			e.emit("sessions")
-		}
 	}()
 	e.reportProgress(nil, Progress{
 		Phase:  PhaseDiscovering,
@@ -485,7 +504,7 @@ func (e *Engine) SyncWatchBatchThenRun(
 	}
 	plan, err := planWatchBatch(ctx, e, batch, recovery, statPath)
 	if err != nil {
-		return SyncStats{}, err
+		return SyncStats{}, changed, err
 	}
 	var pathPhaseErr error
 
@@ -502,7 +521,7 @@ func (e *Engine) SyncWatchBatchThenRun(
 						[]string(nil), plan.reconcileRoots...,
 					)
 				}
-				return stats, &watchBatchApplyError{cause: pathErr, retry: retry}
+				return stats, changed, &watchBatchApplyError{cause: pathErr, retry: retry}
 			}
 			pathPhaseErr = watchBatchReconciliationError(
 				pathErr, plan.paths, nil, plan.full, plan.lostEvents,
@@ -535,13 +554,13 @@ func (e *Engine) SyncWatchBatchThenRun(
 		}
 	}
 	if err := composeWatchBatchErrors(pathPhaseErr, reconcilePhaseErr); err != nil {
-		return stats, err
+		return stats, changed, err
 	}
 	if err := ctx.Err(); err != nil {
-		return stats, err
+		return stats, changed, err
 	}
 	if stats.Deferred > 0 {
-		return stats, nil
+		return stats, changed, nil
 	}
 	e.clearCurrentProgress()
 	if work != nil {
@@ -550,10 +569,10 @@ func (e *Engine) SyncWatchBatchThenRun(
 		// the debounce: a live watcher batch arrives every few seconds.
 		e.signalSched.flushAllInline(ctx)
 		if err := work(); err != nil {
-			return stats, err
+			return stats, changed, err
 		}
 	}
-	return stats, nil
+	return stats, changed, nil
 }
 
 // watchRecoveryAvailableRoots keeps the recovery dereference local to the

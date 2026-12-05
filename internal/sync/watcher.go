@@ -556,6 +556,8 @@ type watchEventSink struct {
 	handoff   atomic.Pointer[pendingWatchBatch]
 	overflows boundedCounter
 	wake      chan struct{}
+	// liveWake nudges the pass holding the engine lock to take pending paths.
+	liveWake atomic.Pointer[func()]
 }
 
 type boundedCounter struct {
@@ -1417,6 +1419,31 @@ func (w *Watcher) finish() {
 	w.doneOnce.Do(func() { close(w.done) })
 }
 
+// liveHandoffOpen reports whether independent paths may pass a running callback.
+func (w *Watcher) liveHandoffOpen(callbackBusy bool) bool {
+	return w.livePathHandoffs && callbackBusy
+}
+
+// signalLiveFull reports that every callback slot is busy. The pass holding the
+// engine lock then takes the pending paths itself once its running reads finish.
+func (w *Watcher) signalLiveFull(liveBusy int) bool {
+	if liveBusy < maxLivePathHandoffs {
+		return false
+	}
+	if w.eventSink.PathsOnlyPending() {
+		w.eventSink.signalLive()
+	}
+	return true
+}
+
+// liveCtx lets a callback's engine take pending paths when no slot is free.
+func (w *Watcher) liveCtx() context.Context {
+	if !w.livePathHandoffs {
+		return w.callbackCtx
+	}
+	return context.WithValue(w.callbackCtx, liveInboxKey{}, w.eventSink)
+}
+
 func (w *Watcher) loop() {
 	type callbackResult struct {
 		batch     WatchBatch
@@ -1440,7 +1467,7 @@ func (w *Watcher) loop() {
 			} else {
 				log.Printf("watcher: %d file(s) changed, triggering sync", len(batch.Paths))
 			}
-			err := w.onChange(w.callbackCtx, batch)
+			err := w.onChange(w.liveCtx(), batch)
 			select {
 			case callbackDone <- callbackResult{batch: batch, startedAt: startedAt, err: err, secondary: secondary, retry: retry}:
 			case <-w.stop:
@@ -1458,9 +1485,6 @@ func (w *Watcher) loop() {
 	liveBusy := 0
 	// retryDueAt gates the sink's retained retry; fresh work keeps its own delay.
 	var retryDueAt time.Time
-	liveHandoffAllowed := func() bool {
-		return w.livePathHandoffs && callbackBusy && liveBusy < maxLivePathHandoffs
-	}
 	immediatePending := false
 	var flush chan error
 	// flushRetry marks a flush batch that carries the retained retry.
@@ -1503,7 +1527,7 @@ func (w *Watcher) loop() {
 		}
 		var deadline time.Time
 		if callbackBusy || liveBusy > 0 {
-			if !liveHandoffAllowed() {
+			if !w.liveHandoffOpen(callbackBusy) {
 				return
 			}
 			if !w.eventSink.PathsOnlyPending() {
@@ -1546,7 +1570,7 @@ func (w *Watcher) loop() {
 			return false
 		}
 		if callbackBusy || liveBusy > 0 {
-			if !liveHandoffAllowed() {
+			if !w.liveHandoffOpen(callbackBusy) || w.signalLiveFull(liveBusy) {
 				firstLivePendingAt = time.Time{}
 				return true
 			}

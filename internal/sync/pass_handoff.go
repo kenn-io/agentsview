@@ -10,33 +10,48 @@ type handoffPassKey struct{}
 
 type handoffPassState struct{ yielded bool }
 
-// handoffLive suspends pass-owned state while queued live syncs run. The caller
-// has drained its workers and holds syncMu. Nested passes retain their own state.
+// suspendedPass holds the state a pass owns while other live work uses the lock.
+type suspendedPass struct {
+	pass      *sqliteContainerPass
+	claims    map[string]string
+	anomalies anomalySnapshot
+}
+
+// suspendPass clears pass-owned state for live work. The caller holds syncMu.
+func (e *Engine) suspendPass() suspendedPass {
+	e.containerMu.Lock()
+	s := suspendedPass{pass: e.containerPass}
+	if s.pass != nil {
+		s.pass.poisoned = true
+	}
+	e.containerPass = nil
+	e.containerMu.Unlock()
+	s.claims = e.swapSourceClaims(nil)
+	s.anomalies = e.anomalies.swap(anomalySnapshot{})
+	e.clearCurrentProgress()
+	return s
+}
+
+func (e *Engine) resumePass(s suspendedPass) {
+	e.containerMu.Lock()
+	e.containerPass = s.pass
+	e.containerMu.Unlock()
+	e.swapSourceClaims(s.claims)
+	e.anomalies.swap(s.anomalies)
+}
+
+// handoffLive suspends pass-owned state while queued live syncs run, or while
+// watched paths the watcher could not start as callbacks run in place. The
+// caller has drained its workers and holds syncMu. Nested passes retain their
+// own state.
 func (e *Engine) handoffLive(ctx context.Context) bool {
-	var pass *sqliteContainerPass
-	var claims map[string]string
-	var anomalies anomalySnapshot
-	yielded := e.syncMu.yieldLive(func() {
-		e.containerMu.Lock()
-		pass = e.containerPass
-		if pass != nil {
-			pass.poisoned = true
-		}
-		e.containerPass = nil
-		e.containerMu.Unlock()
-		claims = e.swapSourceClaims(nil)
-		anomalies = e.anomalies.swap(anomalySnapshot{})
-		e.clearCurrentProgress()
-	})
-	if !yielded {
+	var s suspendedPass
+	suspend := func() { s = e.suspendPass() }
+	if !e.syncMu.yieldLive(suspend) && !e.drainLivePaths(ctx, suspend) {
 		return false
 	}
 	parser.ResetClaudeSubagentIndex(ctx)
-	e.containerMu.Lock()
-	e.containerPass = pass
-	e.containerMu.Unlock()
-	e.swapSourceClaims(claims)
-	e.anomalies.swap(anomalies)
+	e.resumePass(s)
 	if state, _ := ctx.Value(handoffPassKey{}).(*handoffPassState); state != nil {
 		state.yielded = true
 	}

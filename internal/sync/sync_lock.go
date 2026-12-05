@@ -139,6 +139,19 @@ func (l *engineSyncLock) liveArrivals() <-chan struct{} {
 	return l.arrival
 }
 
+// signalLive wakes a pass waiting for live arrivals without queueing a caller.
+func (l *engineSyncLock) signalLive() {
+	l.state.Lock()
+	defer l.state.Unlock()
+	if l.arrival == nil {
+		l.arrival = make(chan struct{}, 1)
+	}
+	select {
+	case l.arrival <- struct{}{}:
+	default:
+	}
+}
+
 // yieldLive runs the leading live waiters, then resumes the suspended pass
 // before any maintenance waiter. Nested live work queues ahead of suspended passes.
 func (l *engineSyncLock) yieldLive(beforeRelease func()) bool {
