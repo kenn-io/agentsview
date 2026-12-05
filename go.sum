@@ -410,6 +410,8 @@ github.com/yusufpapurcu/wmi v1.2.4 h1:zFUKzehAFReQwLys1b/iSMl+JQGSCSjtVqQn9bBrPo
 github.com/yusufpapurcu/wmi v1.2.4/go.mod h1:SBZ9tNy3G9/m5Oi98Zks0QjeHVDvuK0qfxQmPyzfmi0=
 go.kenn.io/docbank v0.19.1-0.20261204044412-1b0baf995f01 h1:45G0sXlZN3WCfbGtsOruBdstK+yqzY7NmWqACmAHJes=
 go.kenn.io/docbank v0.19.1-0.20261204044412-1b0baf995f01/go.mod h1:iIZ5LQ1tWk7QpWHakIBW2RSHAybZK4fM67DvGLfYXCE=
+go.kenn.io/docbank v0.19.1-0.20261205120408-70a590a7ff7b h1:8ACz8A5cxcaHgg8d9drwK5uBkbcls6olAuKZSqI1/88=
+go.kenn.io/docbank v0.19.1-0.20261205120408-70a590a7ff7b/go.mod h1:qxiKxZniJIBEjSr48wGXpyxIXRgS41VEkxqSvjTQSsU=
 go.kenn.io/kata v0.24.0 h1:tWLZeGWFRtOCg5dUlffT68kbSD60YBE25WO/WTPSRKU=
 go.kenn.io/kata v0.24.0/go.mod h1:nHuuNQ5S+JF0TJCvJaaT2YTt67khDfHFNrBaGXHUudA=
 go.kenn.io/kit v0.64.1-0.20261205061925-9dd1fde40507 h1:JfxExUSVy0ZQ188uRb9zkgchEYWFjD3v1h2YLi5ghk8=
