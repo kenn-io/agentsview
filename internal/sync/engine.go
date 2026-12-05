@@ -3994,6 +3994,14 @@ func (e *Engine) RunExclusiveCtx(ctx context.Context, work func() error) error {
 	return work()
 }
 
+// HoldExclusiveCtx holds the archive lock until the returned function is called.
+func (e *Engine) HoldExclusiveCtx(ctx context.Context) (func(), error) {
+	if err := lockctx.Lock(ctx, &e.syncMu); err != nil {
+		return nil, err
+	}
+	return e.syncMu.Unlock, nil
+}
+
 // ErrSyncInProgress reports that non-blocking foreground sync coordination
 // found another sync or maintenance pass holding the exclusive engine lock.
 var ErrSyncInProgress = errors.New("sync already in progress")
@@ -6752,6 +6760,9 @@ func (e *Engine) syncAllLocked(
 		writeMode = syncWriteBatched
 	}
 	options := collectAndBatchOptions{}
+	if writeTurnFrom(ctx) != nil {
+		ctx = context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
+	}
 	if wave != nil || pendingUpgrade {
 		sortDiscoveredFilesByMtime(ctx, all)
 	}
@@ -6763,6 +6774,11 @@ func (e *Engine) syncAllLocked(
 	}
 	stats = e.collectAndBatchWithOptions(ctx, e.startWorkers(ctx, all), len(all), progressTotal, onProgress, writeMode, options)
 	stats.filesDiscovered = fileCount
+	postFilesTurn, err := HoldWriteTurn(context.WithoutCancel(ctx))
+	if err != nil {
+		stats.Aborted = true
+		return stats
+	}
 	if err := e.finishCodexParentInventoryBatch(ctx, &stats); err != nil {
 		log.Printf("%v", err)
 	}
@@ -6786,6 +6802,7 @@ func (e *Engine) syncAllLocked(
 		)
 		verifiedPassFinished = true
 	}
+	postFilesTurn()
 	stats.nonContainerDiscovered = nonContainerDiscovered
 	if verbose || writeMode == syncWriteBulk || (since.IsZero() && scope == nil) {
 		log.Printf(
@@ -6921,23 +6938,23 @@ func (e *Engine) syncAllLocked(
 			return stats
 		}
 	}
-	// Link subagent child sessions to their parents after all DB-backed
-	// agent writes (including provider-authoritative Crush, Forge, Goose,
-	// Piebald, and ZCode).
-	// LinkSubagentSessions is idempotent — its WHERE filter and partial index
-	// make it a cheap no-op when nothing new was written — so no guard is
-	// needed.
-	e.reportFinalizingProgress(
-		onProgress, writeMode, finalizingAllLinksDetail,
-	)
-	linked, err := e.linkSubagentSessions(ctx)
-	if err != nil {
-		log.Printf("link subagent sessions: %v", err)
-		stats.RecordFailed()
-	} else {
-		stats.RecordLinksUpdated(linked)
+	if writeTurnFrom(ctx) == nil {
+		e.reportFinalizingProgress(onProgress, writeMode, finalizingAllLinksDetail)
+		linked, err := e.linkSubagentSessions(ctx)
+		if err != nil {
+			log.Printf("link subagent sessions: %v", err)
+			stats.RecordFailed()
+		} else {
+			stats.RecordLinksUpdated(linked)
+		}
 	}
 	e.reconcileNativeTitlesLocked(ctx, &stats)
+	releaseTurn, err := HoldWriteTurn(ctx)
+	if err != nil {
+		stats.Aborted = true
+		return stats
+	}
+	defer releaseTurn()
 
 	e.reportFinalizingProgress(
 		onProgress, writeMode, finalizingSkipCacheDetail,
@@ -8530,6 +8547,30 @@ func (e *Engine) collectAndBatchWithOptions(
 			if !e.discardWritesOnCancel {
 				completionCtx = context.WithoutCancel(ctx)
 			}
+			if writeTurnFrom(ctx) != nil {
+				// Another pass may have drained the queue while these writes
+				// waited in memory, so seed it again under this write turn.
+				ids := make([]string, 0, len(pending))
+				for _, pw := range pending {
+					ids = append(ids, applyIDPrefixToID(e.idPrefix, pw.sess.ID))
+				}
+				children, err := e.db.SubagentChildSessionIDs(completionCtx, ids)
+				if err == nil {
+					err = e.db.QueueSubagentParentCleanupRepairs(completionCtx, children)
+				}
+				if err != nil {
+					log.Printf("queue remote child repairs: %v", err)
+					stats.RecordFailed()
+					stats.Aborted = true
+					return
+				}
+				if err := e.db.QueueSubagentParentRepairs(completionCtx, ids); err != nil {
+					log.Printf("queue remote parent repairs: %v", err)
+					stats.RecordFailed()
+					stats.Aborted = true
+					return
+				}
+			}
 			var outcome writeBatchOutcome
 			if e.writeBatchOverride != nil {
 				writtenSessions, writtenMessages, failedSessions, cwdFiltered := e.writeBatchOverride(pending, writeMode, false)
@@ -8689,7 +8730,11 @@ func (e *Engine) collectAndBatchWithOptions(
 		}
 		budget.scavengeIfNeeded()
 	}()
+	turn := writeTurnFrom(ctx)
+	turnFailed := false
+	defer turn.drop()
 	for i := range total {
+		turn.drop()
 		var r syncJob
 		for {
 			var pressure <-chan struct{}
@@ -8702,7 +8747,14 @@ func (e *Engine) collectAndBatchWithOptions(
 				drainResults(results, total-i)
 				goto flush
 			case <-pressure:
+				if err := turn.hold(ctx); err != nil {
+					turnFailed = true
+					stats.Aborted = true
+					drainResults(results, total-i)
+					goto flush
+				}
 				flushPending()
+				turn.drop()
 				continue
 			case r = <-results:
 				if runtimeMetrics != nil {
@@ -8710,6 +8762,13 @@ func (e *Engine) collectAndBatchWithOptions(
 				}
 			}
 			break
+		}
+		if err := turn.hold(ctx); err != nil {
+			turnFailed = true
+			stats.Aborted = true
+			r.releaseAll()
+			drainResults(results, total-i-1)
+			goto flush
 		}
 		scannedSinceFlush++
 		if options.observeResult != nil {
@@ -8867,6 +8926,18 @@ func (e *Engine) collectAndBatchWithOptions(
 			e.noteSQLiteContainerResult(r.containerResultPath(), false)
 			r.releaseAll()
 			continue
+		}
+		if turn != nil && r.incremental != nil {
+			// Full replacements queue their IDs at flush; incremental writes run now.
+			if err := e.db.QueueSubagentParentRepairs(completionCtx, []string{r.incremental.sessionID}); err != nil {
+				log.Printf("queue remote parent repairs: %v", err)
+				stats.RecordFailed()
+				stats.Aborted = true
+				r.releaseAll()
+				drainResults(results, total-i-1)
+				turnFailed = true
+				goto flush
+			}
 		}
 		atomicDAG := sourceRequiresAtomicDAGCompletion(
 			r.agent, len(r.results),
@@ -9236,6 +9307,13 @@ func (e *Engine) collectAndBatchWithOptions(
 	}
 
 flush:
+	if turnFailed || turn.hold(ctx) != nil {
+		stats.Aborted = true
+		releaseParseRetentionLeases(pendingLeases)
+		closeCodexStagingSinks(pendingStaged)
+		releaseStagedGCGuards(pendingStagedGC)
+		return stats
+	}
 	if len(pending) > 0 {
 		e.reportFinalizingProgress(
 			onProgress, writeMode, finalizingSessionWritesDetail,
@@ -9283,10 +9361,15 @@ flush:
 		postWriteCtx = context.WithoutCancel(ctx)
 	}
 
+	turn.drop()
 	// Link subagent child sessions to their parents via
 	// tool_calls.subagent_session_id references. Run once
 	// after all batches to avoid repeated full-table scans.
 	if deferred, _ := ctx.Value(deferGlobalLinkContextKey{}).(bool); !deferred {
+		if err := turn.hold(postWriteCtx); err != nil {
+			stats.Aborted = true
+			return stats
+		}
 		e.reportFinalizingProgress(
 			onProgress, writeMode, finalizingFileLinksDetail,
 		)
@@ -9298,6 +9381,11 @@ flush:
 			stats.RecordLinksUpdated(linked)
 		}
 	}
+	turn.drop()
+	if err := turn.hold(postWriteCtx); err != nil {
+		stats.Aborted = true
+		return stats
+	}
 	e.reportFinalizingProgress(
 		onProgress, writeMode, finalizingParentRepairDetail,
 	)
@@ -9307,7 +9395,11 @@ flush:
 			e.reportSubagentRepairProgress(onProgress, done, total)
 		}
 	}
-	repaired, err := e.db.RepairQueuedSubagentParentsContext(postWriteCtx, repairProgress)
+	var yield func() error
+	if turn != nil {
+		yield = func() error { turn.drop(); return turn.hold(postWriteCtx) }
+	}
+	repaired, err := e.db.RepairQueuedSubagentParentsContext(postWriteCtx, repairProgress, yield)
 	if err != nil {
 		log.Printf("repair queued subagent parents: %v", err)
 		stats.RecordFailed()
