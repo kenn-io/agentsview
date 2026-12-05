@@ -172,21 +172,19 @@ bash docs/assets/update-static-assets-branch.sh --push
 
 ## Publishing
 
-The Vercel project should be linked from the repository root with `docs/` as the
-Vercel root directory:
+The `agentsview.io` Vercel project uses `docs/` as its root, and `vercel.json`
+supplies these settings:
 
 | Setting          | Value                                    |
 | ---------------- | ---------------------------------------- |
-| Framework preset | `Other`                                  |
-| Root directory   | `docs`                                   |
 | Install command  | `uv sync --frozen --no-dev`              |
 | Build command    | `uv run --frozen bash ./vercel-build.sh` |
 | Output directory | `site`                                   |
 
-Link the checkout once from the repository root:
+Link `docs/` once (add `--scope <team>` if you belong to several teams):
 
 ```bash
-vercel link
+(cd docs && vercel link --project agentsview.io)
 ```
 
 Deploy committed docs changes with:
