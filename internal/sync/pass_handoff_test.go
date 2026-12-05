@@ -330,3 +330,52 @@ func TestReconcileRetriesAfterLiveHandoff(t *testing.T) {
 	require.NotNil(t, session)
 	assert.NotNil(t, session.SourceMissingAt, "the retry marks missing sources")
 }
+
+func TestReconcileStopsAfterTwoLiveHandoffs(t *testing.T) {
+	archive := openTestDB(t)
+	root := t.TempDir()
+	writeGroupedClaudeFixture(t, root, "missing")
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	require.NoError(t, engine.ReconcileProviderRoots(t.Context(), parser.AgentClaude, []string{root}))
+	require.NoError(t, os.Remove(filepath.Join(root, "project", "missing.jsonl")))
+
+	defaultFactory := engine.reconciliationSpoolFactory
+	var passes atomic.Int32
+	started := make(chan struct{}, 2)
+	resume := make(chan struct{}, 2)
+	engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
+		if passes.Add(1) <= 2 {
+			started <- struct{}{}
+			select {
+			case <-resume:
+				engine.handoffLive(ctx)
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return defaultFactory(ctx, path)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	done := make(chan error, 1)
+	go func() { done <- engine.ReconcileProviderRoots(ctx, parser.AgentClaude, []string{root}) }()
+	for range 2 {
+		requireReceiveWithin(t, started, 10*time.Second)
+		liveDone := make(chan struct{})
+		go func() {
+			engine.syncMu.LockLive()
+			engine.syncMu.Unlock()
+			close(liveDone)
+		}()
+		require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
+		resume <- struct{}{}
+		requireReceiveWithin(t, liveDone, 10*time.Second)
+	}
+	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
+	assert.EqualValues(t, 2, passes.Load())
+	session, err := archive.GetSessionFull(t.Context(), "missing")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Nil(t, session.SourceMissingAt, "handed-off passes must not mark missing sources")
+}
