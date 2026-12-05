@@ -465,29 +465,13 @@ func (d *daemonIngestion) sessionRefresh(sessionID string) <-chan struct{} {
 	d.refreshing[sessionID] = done
 	d.applying.Go(func() {
 		defer finish()
-		d.syncSessionRetrying(sessionID)
+		_ = d.engine.SyncSessionWithSubagentsContext(d.ctx, sessionID)
 		d.mu.Lock()
 		delete(d.refreshing, sessionID)
 		d.mu.Unlock()
 		close(done)
 	})
 	return done
-}
-
-// syncSessionRetrying waits out a running sync until it can sync the session
-// or the daemon stops.
-func (d *daemonIngestion) syncSessionRetrying(sessionID string) {
-	for {
-		err := d.engine.TrySyncSessionWithSubagentsContext(d.ctx, sessionID)
-		if !errors.Is(err, agentsync.ErrSyncInProgress) {
-			return
-		}
-		select {
-		case <-d.ctx.Done():
-			return
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
 }
 
 // readFlushDueLocked reports whether a read should sync the changes the
