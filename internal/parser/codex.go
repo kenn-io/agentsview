@@ -2960,7 +2960,7 @@ func (p *codexProvider) parseSessionFromDetailed(ctx context.Context,
 		)
 	}
 	return p.parseSessionFromSnapshot(ctx,
-		path, offset, startOrdinal, includeExec, f, info, info.Size(), codexStoredUsageTargets{},
+		path, offset, startOrdinal, includeExec, f, info, info.Size(), true, codexStoredUsageTargets{},
 	)
 }
 
@@ -2972,6 +2972,7 @@ func (p *codexProvider) parseSessionFromSnapshot(ctx context.Context,
 	f *os.File,
 	info os.FileInfo,
 	limit int64,
+	prefixReserved bool,
 	targets codexStoredUsageTargets,
 ) (codexIncrementalParseResult, error) {
 	return p.parseSessionFromWithSources(ctx,
@@ -2984,6 +2985,9 @@ func (p *codexProvider) parseSessionFromSnapshot(ctx context.Context,
 			return readCodexJSONLSectionContext(ctx, f, offset, limit, fn)
 		},
 		func() (codexIncrementalSeed, error) {
+			if !prefixReserved {
+				return codexIncrementalSeed{}, ErrIncrementalPrefixNotReserved
+			}
 			return seedCodexIncrementalStateFromReader(ctx, p.spec.agent,
 				io.NewSectionReader(f, 0, offset),
 				p.parentTurnResolver(ctx, path),

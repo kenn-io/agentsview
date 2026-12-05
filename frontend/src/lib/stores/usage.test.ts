@@ -3162,3 +3162,144 @@ describe("invalid machine refetches", () => {
     expect(usage.errors.summary).toBe("unknown machine");
   });
 });
+
+describe("catching up", () => {
+  it("shows installed totals until the exact summary arrives", async () => {
+    installStorage();
+    vi.clearAllMocks();
+    const exact = Promise.withResolvers<UsageSummaryResponse>();
+    const provisional = { ...usageSummary(1), catchingUp: true };
+    usageServiceMocks.getApiV1UsageSummary
+      .mockReset()
+      .mockResolvedValueOnce(provisional)
+      .mockReturnValueOnce(exact.promise);
+    const { usage } = await loadStore();
+    const pending = usage.fetchSummary({ loadComparison: false });
+    await vi.waitFor(() => expect(usage.catchingUp).toBe(true));
+    expect(usage.summary).toEqual(provisional);
+    expect(usage.loading.summary).toBe(false);
+    expect(usageServiceMocks.getApiV1UsageSummary.mock.calls[0]?.[0].partial).toBe(true);
+    expect(usageServiceMocks.getApiV1UsageSummary.mock.calls[1]?.[0].partial).toBe(false);
+    const current = usageSummary(2);
+    exact.resolve(current);
+    await pending;
+    expect(usage.summary).toEqual(current);
+    expect(usage.catchingUp).toBe(false);
+  });
+
+  it("keeps the catch-up marker after refresh failure until another scope fails", async () => {
+    installStorage();
+    vi.clearAllMocks();
+    usageServiceMocks.getApiV1UsageSummary
+      .mockReset()
+      .mockResolvedValueOnce({ ...usageSummary(1), catchingUp: true })
+      .mockRejectedValueOnce(new Error("could not refresh"))
+      .mockRejectedValueOnce(new Error("could not load filters"));
+    const { usage } = await loadStore();
+    await usage.fetchSummary({ loadComparison: false });
+    expect(usage.summary?.catchingUp).toBe(true);
+    expect(usage.catchingUp).toBe(true);
+    expect(usage.errors.summary).toBe("could not refresh");
+    await usage.fetchSummary({ loadComparison: false, params: { agent: "codex" } });
+    expect(usage.catchingUp).toBe(false);
+    expect(usage.errors.summary).toBe("could not load filters");
+  });
+
+  it("clears the catch-up marker when a machine filter is rejected", async () => {
+    installStorage();
+    vi.clearAllMocks();
+    usageServiceMocks.getApiV1UsageSummary
+      .mockReset()
+      .mockResolvedValueOnce({ ...usageSummary(1), catchingUp: true })
+      .mockRejectedValueOnce(
+        new apiRuntimeMocks.ApiError(400, "unknown machine", "invalid_machine_filter"),
+      );
+    const { usage } = await loadStore();
+    await usage.fetchSummary({ loadComparison: false });
+    expect(usage.catchingUp).toBe(false);
+    expect(usage.errors.summary).toBe("unknown machine");
+    expect(usage.summary).toBeNull();
+  });
+
+  it.each([
+    ["context", 1],
+    ["attribution", 2],
+    ["reference", 3],
+  ] as const)(
+    "refreshes provisional %s when the primary summary is exact",
+    async (_name, staleIndex) => {
+      installStorage();
+      vi.clearAllMocks();
+      const { usage } = await loadStore();
+      usage.applyDateRange("2026-06-04", "2026-06-18");
+      usage.selectedTimeRange = { from: "2026-06-07", to: "2026-06-10" };
+      usage.selectedProjectKey = "pl1:sha256:alpha";
+      const first = [usageSummary(3), usageSummary(12), usageSummary(13), usageSummary(14)];
+      first[staleIndex] = { ...first[staleIndex]!, catchingUp: true };
+      const exact = Array.from({ length: 4 }, () => Promise.withResolvers<UsageSummaryResponse>());
+      const mock = usageServiceMocks.getApiV1UsageSummary.mockReset();
+      for (const response of first) mock.mockResolvedValueOnce(response);
+      for (const response of exact) mock.mockReturnValueOnce(response.promise);
+      const pending = usage.fetchSummary({
+        loadComparison: false,
+        params: usage.selectedTimeRange,
+        contextParams: { from: usage.from, to: usage.to },
+      });
+      await vi.waitFor(() => expect(usage.catchingUp).toBe(true));
+      expect(usage.summary).toEqual(first[0]);
+      expect(usage.timeSeriesSummary?.catchingUp).not.toBe(true);
+      exact.forEach((response, index) => response.resolve(usageSummary(20 + index)));
+      await pending;
+      expect(usage.timeSeriesSummary).toEqual(usageSummary(21));
+      expect(usage.attributionSummary).toEqual(usageSummary(22));
+      expect(usage.referenceSummary).toEqual(usageSummary(23));
+      expect(usage.catchingUp).toBe(false);
+    },
+  );
+
+  it("retains same-scope panels and replaces prior-scope panels during catch-up", async () => {
+    installStorage();
+    vi.clearAllMocks();
+    const { usage } = await loadStore();
+    usage.applyDateRange("2026-06-04", "2026-06-18");
+    usage.selectedTimeRange = { from: "2026-06-07", to: "2026-06-10" };
+    usage.selectedProjectKey = "pl1:sha256:alpha";
+    const params = usage.selectedTimeRange;
+    const parent = usageSummary(15);
+    const contextParams = { from: usage.from, to: usage.to };
+    usageServiceMocks.getApiV1UsageSummary.mockReset().mockResolvedValue(parent);
+    await usage.fetchSummary({ loadComparison: false, params, contextParams });
+    const sameScopeExact = Promise.withResolvers<UsageSummaryResponse>();
+    usageServiceMocks.getApiV1UsageSummary
+      .mockReset()
+      .mockImplementation((p) =>
+        p.partial
+          ? Promise.resolve({ ...usageSummary(4), catchingUp: true })
+          : sameScopeExact.promise,
+      );
+    const sameScopePending = usage.fetchSummary({ loadComparison: false, params, contextParams });
+    await vi.waitFor(() => expect(usage.catchingUp).toBe(true));
+    expect(usage.timeSeriesSummary).toEqual(parent);
+    expect(usage.attributionSummary).toEqual(parent);
+    expect(usage.referenceSummary).toEqual(parent);
+    sameScopeExact.resolve(parent);
+    await sameScopePending;
+    const exact = Promise.withResolvers<UsageSummaryResponse>();
+    const provisional = { ...usageSummary(5), catchingUp: true };
+    usageServiceMocks.getApiV1UsageSummary
+      .mockReset()
+      .mockImplementation((p) => (p.partial ? Promise.resolve(provisional) : exact.promise));
+    const pending = usage.fetchSummary({
+      loadComparison: false,
+      params: { agent: "codex" },
+      contextParams,
+    });
+    await vi.waitFor(() => expect(usage.summary).toEqual(provisional));
+    expect(usage.attributionSummary).toBeNull();
+    expect(usage.referenceSummary).toBeNull();
+    expect(usage.timeSeriesSummary).toEqual(provisional);
+    expect(usage.colorSummary).toEqual(provisional);
+    exact.resolve(usageSummary(6));
+    await pending;
+  });
+});

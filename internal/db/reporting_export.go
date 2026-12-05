@@ -879,7 +879,7 @@ func (db *DB) reportingStandaloneUsageCandidatesFrom(
 			if micros.Valid && micros.Int64 >= query.RangeStart.UnixMicro() && micros.Int64 < query.RangeEnd.UnixMicro() {
 				at := time.UnixMicro(micros.Int64).UTC()
 				ledger.cursorEvents = append(ledger.cursorEvents, reportingCursorEventRow{at: at, event: export.ReportingCursorEvent{
-					At: at.Format(time.RFC3339Nano), Key: row.UsageDedupKey, Model: row.Model,
+					At: at.Format(time.RFC3339Nano), Key: CursorUsageFingerprint(row.UsageDedupKey), Model: row.Model,
 					InputTokens: int64(row.InputTokens), OutputTokens: int64(row.OutputTokens),
 					CacheWriteTokens: int64(row.CacheCreationTokens), CacheReadTokens: int64(row.CacheReadTokens),
 					Cost: row.Cost, Account: account, PolledAt: polledAt, ConversationID: conversationID,

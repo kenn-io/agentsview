@@ -21,6 +21,7 @@ import (
 // the include_* polarity of the HTTP query parameters; BuildUsageFilter
 // inverts them to the db layer's exclude_* form.
 type UsageRequest struct {
+	Partial           bool   `json:"partial,omitempty"`
 	From              string `json:"from,omitempty"`
 	To                string `json:"to,omitempty"`
 	Timezone          string `json:"timezone,omitempty"`
@@ -202,6 +203,7 @@ func BuildUsageFilter(req UsageRequest, groups ModelGroups) (db.UsageFilter, err
 		sessionCounts = *req.SessionCounts
 	}
 	return db.UsageFilter{
+		Partial: req.Partial,
 		From:    from,
 		To:      to,
 		Agent:   req.Agent,
@@ -327,6 +329,7 @@ type UnsupportedUsage struct {
 // JSON shape served by GET /api/v1/usage/summary. The prior-period
 // comparison is a separate endpoint, so it is intentionally absent here.
 type UsageSummaryResult struct {
+	CatchingUp       bool                              `json:"catchingUp,omitempty,omitzero"`
 	SchemaVersion    int                               `json:"schema_version,omitempty"`
 	Pricing          *export.PricingBlock              `json:"pricing,omitempty"`
 	Projects         map[string]export.ProjectMapEntry `json:"projects"`
@@ -460,6 +463,7 @@ func buildUsageSummary(
 	planUsage db.PlanUsageSessionCounts,
 ) (*UsageSummaryResult, error) {
 	out := &UsageSummaryResult{
+		CatchingUp:             result.CatchingUp,
 		PlanOnlySessions:       planUsage.PlanOnly,
 		PartlyCapturedSessions: planUsage.PartlyCaptured,
 		SchemaVersion:          result.SchemaVersion,

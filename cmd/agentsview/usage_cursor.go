@@ -149,11 +149,15 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 
 	polledAt := time.Now().UTC()
 	rows := make([]db.CursorUsageEvent, 0, len(events))
-	fetched := make(map[string]bool, len(events))
+	fetched := make(map[string]map[string]bool, len(events))
 	for _, ev := range events {
 		row := cursorUsageRow(ev)
 		rows = append(rows, row)
-		fetched[db.CursorUsageEventDedupKey(row)] = true
+		key := db.CursorUsageEventDedupKey(row)
+		if fetched[key] == nil {
+			fetched[key] = make(map[string]bool)
+		}
+		fetched[key][row.ConversationID] = true
 	}
 	if err := database.InsertCursorUsageEvents(ctx, rows); err != nil {
 		return err
@@ -173,6 +177,20 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 			windowEnd = closedThrough
 		}
 		if start.Before(windowEnd) {
+			storedCounts := make(map[string]int, len(fetched))
+			for key, conversations := range fetched {
+				stored, err := database.CursorUsageConversations(ctx, key)
+				if err != nil {
+					return err
+				}
+				storedCounts[key] = len(stored)
+				if conversations[""] && len(conversations) == 1 {
+					delete(conversations, "")
+					if len(stored) == 1 {
+						conversations[stored[0]] = true
+					}
+				}
+			}
 			if windowEnd.After(pendingCutoff) {
 				pendingCutoff = windowEnd
 			}
@@ -249,18 +267,31 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 							continue
 						}
 						key := db.CursorUsageEventDedupKey(row)
-						if !fetched[key] {
+						if cursorAccountUnresolved(id, hour, row.ConversationID, storedCounts[key], fetched[key], ambiguous) {
 							continue
 						}
-						keyHours[key] = hour
-						if previous, ok := owners[key]; ok && previous != id {
-							if previous != "" {
-								ambiguous[db.CursorAccountHour{UserID: previous, Start: hour}] = true
+						for conversation := range fetched[key] {
+							// Insertion claims the unnamed row for a named conversation.
+							if conversation == "" && len(fetched[key]) > 1 {
+								continue
 							}
-							ambiguous[db.CursorAccountHour{UserID: id, Start: hour}] = true
-							owners[key] = ""
-						} else if !ok {
-							owners[key] = id
+							matchKey := key
+							if conversation != "" {
+								matchKey += ":" + conversation
+							}
+							if !cursorUsageMemberMatches(fetched[key], conversation, row.ConversationID) {
+								continue
+							}
+							keyHours[matchKey] = hour
+							if previous, ok := owners[matchKey]; ok && previous != id {
+								if previous != "" {
+									ambiguous[db.CursorAccountHour{UserID: previous, Start: hour}] = true
+								}
+								ambiguous[db.CursorAccountHour{UserID: id, Start: hour}] = true
+								owners[matchKey] = ""
+							} else if !ok {
+								owners[matchKey] = id
+							}
 						}
 					}
 				}
@@ -302,6 +333,18 @@ imported:
 		len(rows),
 	)
 	return withCLIHint(attributionErr, "rerun the same command to finish account attribution")
+}
+
+func cursorAccountUnresolved(id string, hour time.Time, memberConversation string, storedCount int, fetched map[string]bool, ambiguous map[db.CursorAccountHour]bool) bool {
+	if storedCount > 1 && (memberConversation == "" || len(fetched) == 0) || memberConversation == "" && len(fetched) > 1 {
+		ambiguous[db.CursorAccountHour{UserID: id, Start: hour, Preserve: true}] = true
+		return memberConversation == "" && storedCount > 1 && len(fetched) <= 1
+	}
+	return false
+}
+
+func cursorUsageMemberMatches(conversations map[string]bool, conversation, memberConversation string) bool {
+	return memberConversation != "" && memberConversation == conversation || len(conversations) == 1 && (memberConversation == "" || conversation == "")
 }
 
 func cursorUsageRow(ev cursorusage.UsageEvent) db.CursorUsageEvent {

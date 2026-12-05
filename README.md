@@ -4,20 +4,19 @@ Browse, search, and track costs across your AI coding agents. Your session
 archive stays on your machine unless you choose a feature that shares it.
 
 This README and the [documentation](https://agentsview.io/docs/) follow `main`.
-The latest release is **v0.49.1**. Check the
+The latest release is **v0.50.0**. Check the
 [changelog](https://agentsview.io/docs/changelog/) for what it includes.
 
-Version 0.49 adds
-[pull-request push links](https://agentsview.io/docs/session-api/#pull-request-links),
-[single-session conversation JSONL exports](https://agentsview.io/docs/conversation-export/),
-[one-command embedding server switching](https://agentsview.io/docs/semantic-search/)
-plus role and agent embedding filters,
-[`agentsview archive copy`](https://agentsview.io/docs/commands/#agentsview-archive),
-direct links to individual messages, View-menu reading width, nested `claude -p`
-and `codex exec` launcher runs, reporting schemas 7 and 8 (including per-reply
-repository credit and Codex Cloud account deduplication), faster startup,
-search, and `pg push` pipelining, and full keyboard and screen-reader
-accessibility across the main pages.
+Version 0.50 adds
+[scan folder and sync timing controls in Settings](https://agentsview.io/docs/usage/#settings),
+[moving tool-result images to files and compacting the archive from Settings](https://agentsview.io/docs/data/#storage-maintenance),
+CodeBuddy 5.x support,
+[worktree mapping rules](https://agentsview.io/docs/data/#rules) that group
+every worktree under its repository, one-click
+[Friction Log](https://agentsview.io/docs/quality/#friction-log) activation,
+commit-to-session links from full `Agent-Session` trailers with
+[`agentsview why --origin`](https://agentsview.io/docs/commands/#agentsview-why),
+remote-host sync failures in the status bar, and faster startup and search.
 
 <p align="center">
   <img src="https://agentsview.io/assets/generated/screenshots/dashboard.png" alt="Analytics dashboard" width="720">
@@ -77,7 +76,7 @@ machine, syncs them into a local SQLite database, and serves a web UI at
 
 The daemon is the server: the web UI, API, session sync, and file watchers share
 one process. Choose `serve` for a foreground process or `daemon start` for a
-background process. Foreground `serve` replaces a same-version temporary
+background process. Foreground `serve` replaces a same-version nonpersistent
 background daemon. If a persistent compatible daemon is running, `serve` reports
 its URL and exits with an error (status 1). `daemon stop` and `serve stop` both
 stop that writable server, including sync; `serve stop` also stops read-only

@@ -43,6 +43,19 @@ on its next launch without editing `config.toml`. To keep it off, set
 `[vector] enabled = false`. Configuring a custom model or server, or a
 PostgreSQL or ClickHouse target that receives vectors, also keeps it off.
 
+The shared choice can also name an embedding server, with its model and
+dimensions, and list the apps allowed to use it. When it lists AgentsView, the
+same rules apply: on its next launch AgentsView embeds through that server in
+place of the built-in one, without editing `config.toml`, and rebuilds once for
+the new model. **Settings → Embeddings** shows the server's host and port, such
+as **On · 127.0.0.1:4600**. AgentsView asks the server for the recorded
+dimensions. If the server rejects that request field when AgentsView starts,
+AgentsView leaves it off until the next start, which rebuilds the index if the
+answer changed. If the server is unreachable during that check, AgentsView
+assumes it accepts the field until the next start. Restart AgentsView after the
+server recovers if it rejects the field. A shared server that leaves AgentsView
+off its list, or that AgentsView can't read, changes nothing.
+
 The default recipe uses `nomic-embed-text` with 768 dimensions, 4,000 input
 characters, 2,048 context tokens, `search_query: ` for queries, and
 `search_document: ` for documents. Explicit model recipes keep their own

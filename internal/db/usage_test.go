@@ -6039,3 +6039,13 @@ func TestSortedUsageEventFingerprints(t *testing.T) {
 		})
 	}
 }
+
+func TestCursorUsageConversationsUsesIndex(t *testing.T) {
+	d := testDB(t)
+	rows, err := d.getReader().Query(t.Context(), "EXPLAIN QUERY PLAN "+cursorUsageConversationsQuery, "key", "key:", "key;")
+	require.NoError(t, err)
+	defer rows.Close()
+	plan := strings.Join(explainQueryPlanDetails(t, rows), "\n")
+	assert.Equal(t, 2, strings.Count(plan, "SEARCH cursor_usage_events USING INDEX idx_cursor_usage_events_dedup"), plan)
+	assert.NotContains(t, plan, "SCAN cursor_usage_events", plan)
+}

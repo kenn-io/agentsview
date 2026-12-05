@@ -40,12 +40,14 @@ func (db *DB) getDailyUsageUncached(
 	if filter.ActiveSince == "" && filter.Termination == "" {
 		kind = usageQueryKindDayTotals
 	}
-	_, facts, resolver, err := db.queryUsageRollups(
+	snapshot, facts, resolver, err := db.queryUsageRollups(
 		ctx, filter, kind, true, 0)
 	if err != nil {
 		return DailyUsageResult{}, err
 	}
-	return db.assembleDailyUsageFacts(ctx, filter, facts, resolver)
+	result, err := db.assembleDailyUsageFacts(ctx, filter, facts, resolver)
+	result.CatchingUp = snapshot.catchingUp
+	return result, err
 }
 
 func (snapshot *usageQuerySnapshot) dropDeleted(

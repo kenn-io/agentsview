@@ -99,6 +99,7 @@ func TestSessionUsageRawResolverErrors(t *testing.T) {
 		status, calls       int
 	}{
 		{"query", nil, errors.New("unavailable"), 500, 1},
+		{"trashed", nil, db.ErrSessionTrashed, 404, 1},
 		{"canceled", nil, fmt.Errorf("resolver: %w", context.Canceled), 500, 1},
 		{"deadline", nil, fmt.Errorf("resolver: %w", context.DeadlineExceeded), 504, 1},
 		{"exact query", errors.New("unavailable"), nil, 500, 0},

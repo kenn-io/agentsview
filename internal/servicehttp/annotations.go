@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/db"
@@ -42,11 +43,15 @@ func (b *httpBackend) SetSessionParent(
 		return nil, err
 	}
 	parentID = strings.TrimSpace(parentID)
-	response, err := api.PutAPIV1SessionsIDParentWithResponse(ctx,
-		&apiclient.PutAPIV1SessionsIDParentRequestOptions{
-			PathParams: &apiclient.PutAPIV1SessionsIDParentPath{ID: url.PathEscape(id)},
-			Body:       &apiclient.PutAPIV1SessionsIDParentBody{ParentSessionID: &parentID},
-		})
+	options := &apiclient.PutAPIV1SessionsIDParentRequestOptions{
+		PathParams: &apiclient.PutAPIV1SessionsIDParentPath{ID: url.PathEscape(id)},
+		Body:       &apiclient.PutAPIV1SessionsIDParentBody{ParentSessionID: &parentID},
+	}
+	if started, ok := service.LauncherStart(ctx); ok {
+		value := started.UTC().Format(time.RFC3339Nano)
+		options.Header = &apiclient.PutAPIV1SessionsIDParentHeaders{XLauncherStartedAt: &value}
+	}
+	response, err := api.PutAPIV1SessionsIDParentWithResponse(ctx, options)
 	if response == nil {
 		return nil, err
 	}
@@ -62,7 +67,11 @@ func (b *httpBackend) annotationClient(
 		return nil, fmt.Errorf("%s: daemon at %s is read-only: %w",
 			op, b.baseURL, db.ErrReadOnly)
 	}
-	if err := b.requireAPIVersion(ctx, service.SessionAnnotationsAPIVersion, "session labels, parent links, or their filters"); err != nil {
+	version, feature := service.SessionAnnotationsAPIVersion, "session labels, parent links, or their filters"
+	if _, ok := service.LauncherStart(ctx); op == "parent" && ok {
+		version, feature = service.LauncherStartAPIVersion, "launcher start times"
+	}
+	if err := b.requireAPIVersion(ctx, version, feature); err != nil {
 		return nil, err
 	}
 	return b.apiClient(b.client)

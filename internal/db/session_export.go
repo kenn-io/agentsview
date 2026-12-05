@@ -54,6 +54,7 @@ type SessionExportOptions struct {
 	SchemaVersion int
 	Filter        SessionFilter
 	StartFolders  bool
+	Locality      bool
 	Cursor        string
 	// UseCursorFilter resumes with the cursor's embedded filter instead of
 	// requiring Filter to repeat it. CLI callers set this after flag validation.
@@ -82,6 +83,7 @@ type SessionSummaryRow struct {
 	Agent                 string                       `json:"agent"`
 	Cwd                   string                       `json:"-"`
 	StartFolder           string                       `json:"start_folder,omitempty"`
+	Locality              string                       `json:"locality,omitempty"`
 	GitBranch             string                       `json:"-"`
 	StartedAt             *string                      `json:"started_at"`
 	EndedAt               *string                      `json:"ended_at"`
@@ -515,7 +517,7 @@ func (db *DB) exportSessionSummariesTx(
 		})
 	}
 	var ids machineIdentities
-	if opts.StartFolders {
+	if opts.StartFolders || opts.Locality {
 		if ids, err = loadMachineIdentities(ctx, tx); err != nil {
 			return SessionExportResult{}, err
 		}
@@ -523,6 +525,9 @@ func (db *DB) exportSessionSummariesTx(
 	local := db.reportingMachine
 	for i := range resultRows {
 		row := &resultRows[i]
+		if opts.Locality {
+			row.Locality = ids.locality(row.Agent, row.Machine, archiveID, local)
+		}
 		if !opts.StartFolders || local == "" || ids.origin(row.Machine, archiveID) != local {
 			row.StartFolder = ""
 		}

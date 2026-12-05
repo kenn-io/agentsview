@@ -208,8 +208,8 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	cont, releaseForegroundServeLaunch, err := prepareForegroundServeDaemon(ctx,
 		&cfg,
 		serveReplacementOptions{
-			Replace:           opts.ReplaceDaemon,
-			TakeOverTemporary: !runningAsBackgroundChild(),
+			Replace:            opts.ReplaceDaemon,
+			TakeOverBackground: !runningAsBackgroundChild(),
 		},
 	)
 	if err != nil {
@@ -256,6 +256,17 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		}
 	}
 
+	releaseOwnerLock, err := acquireServeDaemonOwnerLock(ctx, cfg)
+	if err != nil {
+		fatal("opening writable database: %v", err)
+	}
+	ownerLockManagedByShutdown := false
+	defer func() {
+		if !ownerLockManagedByShutdown {
+			releaseOwnerLock()
+		}
+	}()
+
 	startupProgress.SetPhase("opening database")
 	databaseProgress := newResyncProgressPrinter(os.Stdout, time.Now)
 	database, writeLock, err := openWriteDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
@@ -273,11 +284,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	}
 	databaseProgress.Finish()
 	runtimeRecordDataDir := ""
+	ownerLockManagedByShutdown = true
 	defer func() {
-		closeWriteDB(database, writeLock)
-		if runtimeRecordDataDir != "" {
-			RemoveDaemonRuntime(runtimeRecordDataDir)
-		}
+		finishServeWriteOwnership(database, writeLock, runtimeRecordDataDir, releaseOwnerLock)
 	}()
 
 	// Route every required full rebuild — data version upgrades, archive-only
@@ -576,7 +585,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		jobs = append(jobs, imageTextJob(imageTextManager, idleTracker))
 	}
 	if !database.ReadOnly() {
-		jobs = append(jobs, conversationPruneJob(database, idleTracker))
+		jobs = append(jobs, conversationPruneJob(database, idleTracker), launchParentJob(cfg.DataDir, database, emitter, idleTracker))
 	}
 	scheduler := poller.Start(ctx, jobs...)
 	codexCloudTrigger.scheduler.Store(scheduler)
@@ -2144,6 +2153,11 @@ func openWriteDBWith(
 		_ = lock.Close()
 		return nil, nil, err
 	}
+	if !runningAsSyncWorker() {
+		if err := launchParentJob(cfg.DataDir, database, nil, nil).Run(ctx); err != nil {
+			log.Printf("replay launcher links: %v", err)
+		}
+	}
 	return database, lock, nil
 }
 
@@ -2170,6 +2184,13 @@ func rejectLiveWritableDaemonBeforeDirectWrite(ctx context.Context, cfg config.C
 		)
 	}
 	if !hasLiveWritableDaemonRuntime(ctx, dataDir, cfg.AuthToken) {
+		if isExternalDaemonOwnerLockHeld(dataDir) {
+			return fmt.Errorf(
+				"%s; refusing to write directly. Retry through the daemon or "+
+					"run `agentsview daemon stop` first",
+				errLocalDaemonUnreachable.Error(),
+			)
+		}
 		return nil
 	}
 	// hasLiveWritableDaemonRuntime intentionally ignores API/data
@@ -2206,7 +2227,57 @@ func writeLockDataDir(cfg config.Config) string {
 	return "."
 }
 
+func acquireServeDaemonOwnerLock(ctx context.Context, cfg config.Config) (func(), error) {
+	if err := rejectLiveWritableDaemonBeforeDirectWrite(ctx, cfg); err != nil {
+		return nil, err
+	}
+	dataDir := writeLockDataDir(cfg)
+	release, acquired, err := tryAcquireDaemonOwnerLock(ctx, dataDir)
+	if err != nil {
+		return nil, err
+	}
+	if acquired {
+		return release, nil
+	}
+	if err := rejectLiveWritableDaemonBeforeDirectWrite(ctx, cfg); err != nil {
+		return nil, err
+	}
+	return nil, fmt.Errorf(
+		"daemon owner lock %s is held by another writable agentsview daemon; "+
+			"refusing to write directly. Retry through the daemon or run "+
+			"`agentsview daemon stop` first",
+		daemonOwnerLockPath(dataDir),
+	)
+}
+
+// finishServeWriteOwnership tears down the daemon's SQLite writer, runtime
+// record, and lifetime owner lock in order. RemoveDaemonRuntime runs before
+// releasing daemon.lock.owner so another process can never observe the record
+// on disk with the owner lock already free while this daemon is still alive.
+// If database.Close fails, both locks and the runtime record remain held until
+// process exit while the surviving SQLite connection stays open.
+func finishServeWriteOwnership(
+	database *db.DB,
+	writeLock *writeOwnerLock,
+	runtimeRecordDataDir string,
+	releaseOwnerLock func(),
+) {
+	if !closeWriteDBResult(database, writeLock) {
+		return
+	}
+	if runtimeRecordDataDir != "" {
+		RemoveDaemonRuntime(runtimeRecordDataDir)
+	}
+	if releaseOwnerLock != nil {
+		releaseOwnerLock()
+	}
+}
+
 func closeWriteDB(database *db.DB, lock *writeOwnerLock) {
+	_ = closeWriteDBResult(database, lock)
+}
+
+func closeWriteDBResult(database *db.DB, lock *writeOwnerLock) bool {
 	if database != nil {
 		if err := database.Close(); err != nil {
 			// A failed close means a connection may still hold the SQLite
@@ -2216,7 +2287,7 @@ func closeWriteDB(database *db.DB, lock *writeOwnerLock) {
 			log.Printf(
 				"close sqlite database: %v; keeping write-owner lock", err,
 			)
-			return
+			return false
 		}
 	}
 	if lock != nil {
@@ -2224,6 +2295,7 @@ func closeWriteDB(database *db.DB, lock *writeOwnerLock) {
 			log.Printf("release sqlite write-owner lock: %v", err)
 		}
 	}
+	return true
 }
 
 func mustOpenWriteDB(
@@ -3893,7 +3965,7 @@ func startRemoteHostSync(
 }
 
 type remoteSyncExclusiveRunner interface {
-	RunExclusive(func() error) error
+	HoldExclusiveCtx(context.Context) (func(), error)
 }
 
 type remoteSyncRunner func(
@@ -3904,9 +3976,8 @@ type remoteSyncRunner func(
 	bool,
 ) (remotesync.SyncStats, error)
 
-// remoteHostSyncFunc owns the HTTP cleanup registry around the engine lock.
-// Its injected transport must therefore run HTTP without acquiring that
-// registry recursively.
+// remoteHostSyncFunc owns the HTTP cleanup registry and supplies the archive
+// write turn to the transport without acquiring the registry recursively.
 func remoteHostSyncFunc(
 	ctx context.Context,
 	cfg config.Config,
@@ -3919,18 +3990,9 @@ func remoteHostSyncFunc(
 		if runner == nil {
 			return 0, errors.New("scheduled remote sync missing exclusive runner")
 		}
-		runExclusive := func() (remotesync.SyncStats, error) {
-			var stats remotesync.SyncStats
-			err := runner.RunExclusive(func() error {
-				var err error
-				stats, err = runRemote(
-					ctx, cfg, database, rh, false,
-				)
-				return err
-			})
-			return stats, err
-		}
-		stats, err := httpRemoteCleanupRegistry.Run(runExclusive)
+		stats, err := httpRemoteCleanupRegistry.Run(func() (remotesync.SyncStats, error) {
+			return runRemote(sync.WithWriteTurn(ctx, runner.HoldExclusiveCtx), cfg, database, rh, false)
+		})
 		return stats.SessionsSynced, err
 	}
 }

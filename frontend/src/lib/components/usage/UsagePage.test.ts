@@ -161,7 +161,33 @@ afterEach(() => {
   localStorage.clear();
 });
 
+// The toolbar status, without the hidden width samples that list every label.
+function refreshStatusText(): string {
+  return document.querySelector(".kit-refresh-control__text")?.textContent ?? "";
+}
+
 describe("UsagePage refresh behavior", () => {
+  it("labels catching-up totals and defers unsupported conclusions", async () => {
+    vi.spyOn(usage, "fetchAll").mockResolvedValue();
+    vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
+    usage.summary = usageSummaryWithUnsupported("copilot-no-token-data");
+    component = mount(UsagePage, { target: document.body });
+    await flushEffects();
+    expect(refreshStatusText()).toContain("Catching up on recent sessions");
+    expect(document.body.textContent).not.toContain("Copilot sessions matched this range");
+  });
+
+  it("labels saved totals after an exact-refresh error", async () => {
+    vi.spyOn(usage, "fetchAll").mockResolvedValue();
+    usage.summary = usageSummaryWithUnsupported();
+    usage.errors.summary = "Refresh failed";
+    vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
+    component = mount(UsagePage, { target: document.body });
+    await flushEffects();
+    // Nothing is loading any more, so the toolbar names the saved totals instead of claiming progress.
+    expect(refreshStatusText()).toContain("Showing saved totals");
+  });
+
   it.each(["sessions", "sync"] as const)("refreshes filter choices on %s events", async (scope) => {
     const refresh = vi.spyOn(sessions, "refreshFilterOptions").mockResolvedValue();
     const stats = vi.spyOn(sync, "loadStats").mockResolvedValue();

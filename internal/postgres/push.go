@@ -4165,7 +4165,7 @@ func bulkInsertUsageEvents(
 }
 
 func bulkInsertCursorUsageEvents(
-	ctx context.Context, tx *sql.Tx, events []db.CursorUsageEvent,
+	ctx context.Context, tx *sql.Tx, events []db.CursorUsageEvent, conversations bool,
 ) error {
 	if len(events) == 0 {
 		return nil
@@ -4176,24 +4176,39 @@ func bulkInsertCursorUsageEvents(
 		batch := events[i:end]
 
 		var b strings.Builder
-		b.WriteString(`INSERT INTO cursor_usage_events (
+		table := "cursor_usage_events"
+		if conversations {
+			table = "cursor_usage_conversations"
+		}
+		b.WriteString(`INSERT INTO ` + table + ` (
 			occurred_at, model, kind,
 			input_tokens, output_tokens,
 			cache_write_tokens, cache_read_tokens,
 			charged_microdollars, cursor_token_fee_microdollars,
-			user_id, user_email, is_headless, dedup_key, agent
-		) VALUES `)
+			user_id, user_email, is_headless, dedup_key, agent`)
+		if conversations {
+			b.WriteString(", fingerprint")
+		}
+		b.WriteString(`) VALUES `)
 		args := make([]any, 0, len(batch)*14)
 		for j, ev := range batch {
 			if j > 0 {
 				b.WriteByte(',')
 			}
-			p := j*14 + 1
+			width := 14
+			if conversations {
+				width++
+			}
+			p := j*width + 1
 			fmt.Fprintf(&b,
-				"($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d)",
+				"($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d",
 				p, p+1, p+2, p+3, p+4, p+5, p+6,
 				p+7, p+8, p+9, p+10, p+11, p+12, p+13,
 			)
+			if conversations {
+				fmt.Fprintf(&b, ", $%d", p+14)
+			}
+			b.WriteByte(')')
 			occurredAt, ok := ParseSQLiteTimestamp(ev.OccurredAt)
 			if !ok {
 				return fmt.Errorf("parsing cursor usage occurred_at %q", ev.OccurredAt)
@@ -4218,6 +4233,9 @@ func bulkInsertCursorUsageEvents(
 				sanitizePG(ev.DedupKey),
 				sanitizePG(agent),
 			)
+			if conversations {
+				args = append(args, sanitizePG(db.CursorUsageFingerprint(ev.DedupKey)))
+			}
 		}
 		b.WriteString(` ON CONFLICT DO NOTHING`)
 		if _, err := tx.ExecContext(ctx, b.String(), args...); err != nil {
@@ -4581,6 +4599,13 @@ const cursorUsageHighWaterKeyPrefix = "cursor_usage_max_id:"
 // generation, or a full push, sends every row again. The dedup index makes
 // rows the target already holds no-ops.
 func (s *Sync) syncCursorUsageEvents(ctx context.Context, full bool) error {
+	if err := s.syncCursorUsageTable(ctx, full, false); err != nil {
+		return err
+	}
+	return s.syncCursorUsageTable(ctx, full, true)
+}
+
+func (s *Sync) syncCursorUsageTable(ctx context.Context, full, conversations bool) error {
 	// Cursor admin rows are global and unattributed, so project-filtered pushes
 	// cannot sync them honestly.
 	if s.isFiltered() {
@@ -4595,6 +4620,9 @@ func (s *Sync) syncCursorUsageEvents(ctx context.Context, full bool) error {
 		return nil
 	}
 	key := cursorUsageHighWaterKeyPrefix + s.archiveID
+	if conversations {
+		key = "cursor_conversation_max_id_v1:" + s.archiveID
+	}
 	var sinceID int64
 	if !full {
 		var stored string
@@ -4630,7 +4658,15 @@ func (s *Sync) syncCursorUsageEvents(ctx context.Context, full bool) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := bulkInsertCursorUsageEvents(ctx, tx, events); err != nil {
+	selected := make([]db.CursorUsageEvent, 0, len(events))
+	for _, ev := range events {
+		ev, ok := db.CursorUsageMirrorRow(ev, conversations)
+		if !ok {
+			continue
+		}
+		selected = append(selected, ev)
+	}
+	if err := bulkInsertCursorUsageEvents(ctx, tx, selected, conversations); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `

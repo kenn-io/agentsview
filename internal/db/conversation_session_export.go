@@ -22,6 +22,7 @@ var ErrConversationSessionNotFound = errors.New("conversation session not found"
 
 // ConversationSessionOptions selects one session's conversation stream.
 type ConversationSessionOptions struct {
+	Locality  bool
 	TextMode  string
 	SessionID string
 	// MaxBytes bounds the text in one chunk record.
@@ -41,6 +42,7 @@ type ConversationSessionOptions struct {
 // revision from the separate tool journal counter. Session and Project are nil
 // for a session the archive no longer holds.
 type ConversationSessionHeader struct {
+	Locality      string                   `json:"locality,omitempty"`
 	Type          string                   `json:"type"`
 	SchemaVersion int                      `json:"schema_version"`
 	TextMode      string                   `json:"text_mode,omitempty"`
@@ -138,6 +140,13 @@ func (db *DB) ExportConversationSession(ctx context.Context, opts ConversationSe
 		return err
 	}
 	header.Revision = strconv.FormatInt(current, 10)
+	if opts.Locality {
+		values, err := conversationLocalities(ctx, tx, db, header.ArchiveID, []string{opts.SessionID})
+		if err != nil {
+			return err
+		}
+		header.Locality = values[opts.SessionID]
+	}
 	var known bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?)`, opts.SessionID).Scan(&known); err != nil {
 		return err

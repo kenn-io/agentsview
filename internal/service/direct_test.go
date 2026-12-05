@@ -53,6 +53,16 @@ func newDirectTestSvc(t *testing.T) (service.SessionService, *directTestEnv) {
 	return service.NewDirectBackend(d, nil), &directTestEnv{db: d}
 }
 
+func TestFindSessionIDsByRawSuffixTrashedExact(t *testing.T) {
+	svc, env := newDirectTestSvc(t)
+	dbtest.SeedSession(t, env.db, "abc", "project")
+	dbtest.SeedSession(t, env.db, "codex:abc", "project")
+	require.NoError(t, env.db.SoftDeleteSession(t.Context(), "abc"))
+	ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), "abc", 5)
+	require.ErrorIs(t, err, db.ErrSessionTrashed)
+	assert.Empty(t, ids)
+}
+
 type cursorCommitFixture struct {
 	commitHash           string
 	scoredAt             int64

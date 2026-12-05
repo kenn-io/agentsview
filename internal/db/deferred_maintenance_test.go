@@ -32,6 +32,7 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 		conversationVisibleBackfillPendingKey,
 		conversationUsageKeyBackfillPendingKey,
 		"missing cursor index",
+		"missing cursor cache index",
 	} {
 		t.Run(signal, func(t *testing.T) {
 			ctx := t.Context()
@@ -42,6 +43,9 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 			switch signal {
 			case conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey:
 				_, err = d.getWriter().ExecContext(ctx, `INSERT INTO archive_metadata(key, value) VALUES (?, '1')`, signal)
+				require.NoError(t, err)
+			case "missing cursor cache index":
+				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_cursor_usage_events_cache_source`)
 				require.NoError(t, err)
 			case "missing cursor index":
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_cursor_usage_events_account_time`)
@@ -307,6 +311,7 @@ func TestDaemonOpenDefersMaintenanceAndDrains(t *testing.T) {
 			`DROP TABLE IF EXISTS recall_entries_fts`,
 			`DROP INDEX IF EXISTS idx_sessions_cwd`,
 			`DROP INDEX IF EXISTS idx_tool_calls_file_path`,
+			`DROP INDEX IF EXISTS idx_cursor_usage_events_cache_source`,
 			`UPDATE tool_calls SET file_path = NULL`,
 			`DELETE FROM stats WHERE key = 'tool_call_field_backfill_v1'`,
 			`INSERT INTO stats(key, value) VALUES ('is_automated_classifier_hash', 'stale-hash')
@@ -334,10 +339,12 @@ func TestDaemonOpenDefersMaintenanceAndDrains(t *testing.T) {
 	assert.True(t, daemonDB.DeferredMaintenancePending())
 	assert.True(t, daemonDB.SearchRepairPending())
 
-	var hasCwdIdx, hasToolIdx, hasRecallFTS bool
+	var hasCwdIdx, hasToolIdx, hasRecallFTS, hasCursorCacheIdx bool
 	require.NoError(t, daemonDB.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_sessions_cwd')`).Scan(&hasCwdIdx))
 	require.NoError(t, daemonDB.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_tool_calls_file_path')`).Scan(&hasToolIdx))
 	require.NoError(t, daemonDB.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='recall_entries_fts')`).Scan(&hasRecallFTS))
+	require.NoError(t, daemonDB.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_cursor_usage_events_cache_source')`).Scan(&hasCursorCacheIdx))
+	assert.False(t, hasCursorCacheIdx)
 	assert.False(t, hasCwdIdx, "idx_sessions_cwd must be deferred on daemon open")
 	assert.False(t, hasToolIdx, "idx_tool_calls_file_path must be deferred on daemon open")
 	assert.False(t, hasRecallFTS, "recall_entries_fts rebuild must be deferred on daemon open")
@@ -371,6 +378,8 @@ func TestDaemonOpenDefersMaintenanceAndDrains(t *testing.T) {
 	require.NoError(t, daemonDB.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_sessions_cwd')`).Scan(&hasCwdIdx))
 	require.NoError(t, daemonDB.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_tool_calls_file_path')`).Scan(&hasToolIdx))
 	require.NoError(t, daemonDB.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='recall_entries_fts')`).Scan(&hasRecallFTS))
+	require.NoError(t, daemonDB.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_cursor_usage_events_cache_source')`).Scan(&hasCursorCacheIdx))
+	assert.True(t, hasCursorCacheIdx)
 	assert.True(t, hasCwdIdx)
 	assert.True(t, hasToolIdx)
 	assert.True(t, hasRecallFTS)

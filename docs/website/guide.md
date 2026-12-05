@@ -4,10 +4,10 @@ Your agents already write the raw session data. AgentsView turns it into a
 searchable archive, and turns that archive into answers your agents can use on
 their next run. Nine stops, five minutes.
 
-Updated for [v0.49.1](/docs/changelog/#0491) with pull-request push links,
-single-session conversation exports, one-command embedding server switching,
-message links, archive preview copies, and keyboard and screen-reader
-accessibility.
+Updated for [v0.50.0](/docs/changelog/#0500) with scan folder and sync timing
+controls in Settings, archive maintenance from Settings, CodeBuddy 5.x support,
+worktree mapping rules, one-click Friction Log activation, and remote-host sync
+failures in the status bar.
 
 ## 01. Capture every session
 

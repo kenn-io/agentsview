@@ -194,3 +194,45 @@ func TestHostedTenantUpgradePreservesAccountUsage(t *testing.T) {
 	assert.Equal(t, 3_000_000_004, got.Totals.CacheReadTokens)
 	assert.Zero(t, got.Totals.TotalCost.Microdollars)
 }
+
+func TestCursorConversationMirrorReconciliation(t *testing.T) {
+	pgURL := testPGSchemaURL(t, usageTestSchema)
+	local := testDB(t)
+	event := db.CursorUsageEvent{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10}
+	bare := db.CursorUsageEvent{OccurredAt: "2026-11-04T12:00:00Z", Model: "test", InputTokens: 10}
+	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{event, bare}))
+	syncer, err := New(t.Context(), pgURL, usageTestSchema, local, "first", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, syncer.Close()) })
+	_, err = syncer.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	a, b, c := event, event, event
+	a.ConversationID, b.ConversationID, c.ConversationID = "a", "b", "c"
+	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{a, c}))
+	_, err = syncer.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	peer := testDB(t)
+	require.NoError(t, peer.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{b, c}))
+	peerSync, err := New(t.Context(), pgURL, usageTestSchema, peer, "second", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, peerSync.Close()) })
+	_, err = peerSync.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	store, err := NewStore(t.Context(), pgURL, usageTestSchema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	result, err := store.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC"})
+	require.NoError(t, err)
+	assert.Equal(t, 40, result.Totals.InputTokens)
+	var keys []string
+	rows, err := syncer.pg.QueryContext(t.Context(), `SELECT dedup_key FROM cursor_usage_events ORDER BY dedup_key`)
+	require.NoError(t, err)
+	for rows.Next() {
+		var key string
+		require.NoError(t, rows.Scan(&key))
+		keys = append(keys, key)
+	}
+	require.NoError(t, rows.Err())
+	require.NoError(t, rows.Close())
+	assert.ElementsMatch(t, []string{db.CursorUsageEventDedupKey(event), db.CursorUsageEventDedupKey(bare)}, keys)
+}

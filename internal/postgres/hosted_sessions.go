@@ -155,8 +155,11 @@ func (h *HostedStore) findAliases(ctx context.Context, term string, limit int, s
 		if suffix {
 			var trashed bool
 			err := h.physical.pg.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE provenance_kind='legacy' AND id=$1 AND deleted_at IS NOT NULL)`, term).Scan(&trashed)
-			if err != nil || trashed {
+			if err != nil {
 				return nil, err
+			}
+			if trashed {
+				return nil, db.ErrSessionTrashed
 			}
 		}
 		predicate := `strpos(a.alias_id,$1)>0`

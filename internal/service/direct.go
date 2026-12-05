@@ -229,7 +229,7 @@ func (b *directBackend) FindSessionIDsByRawSuffix(
 		}
 	}
 	if session != nil && session.ID == raw && session.DeletedAt != nil {
-		return nil, nil
+		return nil, db.ErrSessionTrashed
 	}
 	return b.db.FindSessionIDsByRawSuffix(ctx, raw, limit)
 }
@@ -1081,7 +1081,8 @@ func (b *directBackend) UsageSummary(
 	if req.GroupModels {
 		summary.ModelAliases = b.modelGroups.Aliases()
 	}
-	if parser.AgentFilterLacksPerMessageTokenData(f.Agent) &&
+	if !result.CatchingUp &&
+		parser.AgentFilterLacksPerMessageTokenData(f.Agent) &&
 		db.NoTokenData(result.Totals) {
 		matchingSessions, err := b.db.GetUsageMatchingSessionCount(ctx, f)
 		if err != nil {

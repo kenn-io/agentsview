@@ -7,6 +7,8 @@
   interface Props {
     /** The failure detail, usually the server's error message. */
     message: string;
+    /** The heading. Defaults to "Failed to load". */
+    label?: string;
     /** Retries the failed read. Omit when nothing can retry it. */
     onRetry?: () => void;
     /** Reports the shown error to telemetry under this kind. */
@@ -14,10 +16,8 @@
     class?: string;
   }
 
-  let { message, onRetry = undefined, telemetry = undefined, class: className = "" }: Props =
+  let { message, label = m.shared_failed_to_load(), onRetry = undefined, telemetry = undefined, class: className = "" }: Props =
     $props();
-
-  const label = $derived(m.shared_failed_to_load());
 </script>
 
 <!-- The failed-load card for every page and panel: a kit-ui error Notice,

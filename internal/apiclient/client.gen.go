@@ -2916,6 +2916,7 @@ func (o *GetAPIV1SessionsIDMessagesRequestOptions) GetHeader() (map[string]strin
 type PutAPIV1SessionsIDParentRequestOptions struct {
 	PathParams *PutAPIV1SessionsIDParentPath
 	Body       *PutAPIV1SessionsIDParentBody
+	Header     *PutAPIV1SessionsIDParentHeaders
 }
 
 // Validate validates all the fields in the options.
@@ -2935,6 +2936,14 @@ func (o *PutAPIV1SessionsIDParentRequestOptions) Validate() error {
 		if v, ok := any(o.Body).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Body", err)
+			}
+		}
+	}
+
+	if o.Header != nil {
+		if v, ok := any(o.Header).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Header", err)
 			}
 		}
 	}
@@ -2962,7 +2971,7 @@ func (o *PutAPIV1SessionsIDParentRequestOptions) GetBody() any {
 
 // GetHeader returns the headers as a map.
 func (o *PutAPIV1SessionsIDParentRequestOptions) GetHeader() (map[string]string, error) {
-	return nil, nil
+	return runtime.AsMap[string](o.Header)
 }
 
 // GetAPIV1SessionsIDToolCallsRequestOptions is the options needed to make a request to GetAPIV1SessionsIDToolCalls.
@@ -23908,6 +23917,11 @@ type GetAPIV1SearchContentHeaders struct {
 	XAgentsViewSearchIntent *string `json:"X-AgentsView-Search-Intent,omitempty"`
 }
 
+type PutAPIV1SessionsIDParentHeaders struct {
+	// XLauncherStartedAt Start time of the launcher hook in RFC3339 format
+	XLauncherStartedAt *string `json:"X-Launcher-Started-At,omitempty"`
+}
+
 type GetAPIV1ActivityReportReportIDSessionsPath struct {
 	// ReportID Signed Activity report ID
 	ReportID string `json:"report_id" validate:"required"`
@@ -25628,6 +25642,9 @@ type GetAPIV1UsageSummaryQuery struct {
 
 	// SessionCounts Include distinct session counts
 	SessionCounts *bool `json:"session_counts,omitempty"`
+
+	// Partial Allow installed totals while usage catches up
+	Partial *bool `json:"partial,omitempty"`
 }
 
 func (g GetAPIV1UsageSummaryQuery) Validate() error {
@@ -32251,6 +32268,7 @@ type RemotesyncTargetSet struct {
 type ResolveSessionIDsResponse struct {
 	Ids       []string `json:"ids" validate:"required"`
 	RawSuffix *bool    `json:"raw_suffix,omitempty"`
+	Trashed   *bool    `json:"trashed,omitempty"`
 }
 
 func (r ResolveSessionIDsResponse) Validate() error {
@@ -33061,6 +33079,7 @@ type UpdateSessionLabelsInputBody struct {
 type UsageSummaryResponse struct {
 	AgentTotals            []AgentTotal                     `json:"agentTotals" validate:"required"`
 	CacheStats             CacheStats                       `json:"cacheStats"`
+	CatchingUp             *bool                            `json:"catchingUp,omitempty"`
 	Comparison             *Comparison                      `json:"comparison,omitempty"`
 	Daily                  []DBDailyUsageEntry              `json:"daily" validate:"required"`
 	From                   string                           `json:"from" validate:"required"`
@@ -33238,6 +33257,7 @@ type VectorSetupStatus struct {
 	Installing      bool    `json:"installing"`
 	MissingBytes    int64   `json:"missing_bytes"`
 	Provider        string  `json:"provider" validate:"required"`
+	Server          *string `json:"server,omitempty"`
 	TotalBytes      int64   `json:"total_bytes"`
 }
 
