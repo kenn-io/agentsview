@@ -169,21 +169,9 @@ a:hover {
 }
 
 .wordmark-glyph {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: block;
   width: 1.75rem;
   height: 1.75rem;
-  border: 1px solid var(--rule);
-  border-radius: 6px;
-  color: var(--blue);
-  background: var(--panel);
-  font-size: 0.72rem;
-  font-weight: 700;
-}
-
-.wordmark:hover .wordmark-glyph {
-  border-color: var(--blue);
 }
 
 .repo {
