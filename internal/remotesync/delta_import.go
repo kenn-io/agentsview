@@ -78,7 +78,7 @@ type PreparedDeltaImport struct {
 	save                func(*db.DB, *syncpkg.Engine, remotePathMap) error
 	apply               func(context.Context, string, []string, map[string]int64) error
 
-	antigravityTitleStates map[string]parser.SQLiteContainerState
+	antigravityTitleStates map[string]parser.AntigravityTitleState
 }
 
 func (im Importer) PreparePending(
@@ -127,6 +127,7 @@ func (im Importer) PreparePending(
 	}
 	config.ArchiveContent = im.DB.ArchiveContent()
 	config.CompleteSourceMirror = im.completeSourceMirror
+	config.OriginMetadata = im.OriginMetadata
 
 	physicalPaths := make([]string, 0, len(request.Journal.Entries))
 	for _, entry := range request.Journal.Entries {

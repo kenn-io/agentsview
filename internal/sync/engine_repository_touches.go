@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	gosync "sync"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -28,10 +29,23 @@ func (e *Engine) repositoryTouchObserver(ctx context.Context) (repositoryTouchOb
 	return repositoryTouchObserver{e: e, resolve: e.loadWorktreeProjectResolverContext(ctx), scope: scope}, err
 }
 
-// finalizeObservedRows resolves paths after reconciliation and before input is stripped.
-func (e *Engine) finalizeObservedRows(ctx context.Context, candidate ingest.Candidate, options ingest.ContentOptions, observe bool) (ingest.PreparedSession, error) {
+type batchTouchObserver struct {
+	once     gosync.Once
+	observer repositoryTouchObserver
+	err      error
+}
+
+func (b *batchTouchObserver) get(ctx context.Context, e *Engine) (repositoryTouchObserver, error) {
+	b.once.Do(func() {
+		b.observer, b.err = e.repositoryTouchObserver(ctx)
+	})
+	return b.observer, b.err
+}
+
+// finalizeObservedRowsWithObserver resolves paths after reconciliation and before input is stripped.
+func (e *Engine) finalizeObservedRowsWithObserver(ctx context.Context, candidate ingest.Candidate, options ingest.ContentOptions, observe bool, batchObserver *batchTouchObserver) (ingest.PreparedSession, error) {
 	if observe {
-		if err := e.observeRepositoryTouches(ctx, candidate.Session, candidate.Messages); err != nil {
+		if err := e.observeRepositoryTouchesWithObserver(ctx, candidate.Session, candidate.Messages, batchObserver); err != nil {
 			return ingest.PreparedSession{}, err
 		}
 	}
@@ -40,10 +54,22 @@ func (e *Engine) finalizeObservedRows(ctx context.Context, candidate ingest.Cand
 
 // observeRepositoryTouches captures evidence while the local checkout exists.
 func (e *Engine) observeRepositoryTouches(ctx context.Context, session db.Session, msgs []db.Message) error {
+	return e.observeRepositoryTouchesWithObserver(ctx, session, msgs, nil)
+}
+
+func (e *Engine) observeRepositoryTouchesWithObserver(ctx context.Context, session db.Session, msgs []db.Message, batchObserver *batchTouchObserver) error {
 	if session.Agent != string(parser.AgentClaude) && session.Agent != string(parser.AgentCodex) {
 		return nil
 	}
-	observer, err := e.repositoryTouchObserver(ctx)
+	var (
+		observer repositoryTouchObserver
+		err      error
+	)
+	if batchObserver != nil {
+		observer, err = batchObserver.get(ctx, e)
+	} else {
+		observer, err = e.repositoryTouchObserver(ctx)
+	}
 	if err == nil {
 		observer.observe(session, msgs)
 	}

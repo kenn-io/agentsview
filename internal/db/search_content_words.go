@@ -448,12 +448,19 @@ func substringBatchRows(
 	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, union string, args []any,
 	words, skip, need int,
 ) ([]ContentMatch, int, error) {
+	// Keep source IDs and body columns aligned with substringUnion.
 	query := `SELECT session_id, project, agent, transcript_revision, location, role, tool_name,
-			ordinal, ts, snippet, '', ?, total FROM (
+			ordinal, ts, CASE WHEN rn > ? AND rn < ? THEN CASE src
+			WHEN 0 THEN (SELECT COALESCE(dialogue_text, content) FROM messages WHERE id = row_id)
+			WHEN 1 THEN (SELECT input_json FROM tool_calls WHERE id = row_id)
+			WHEN 2 THEN (SELECT result_content FROM tool_calls WHERE id = row_id)
+			WHEN 3 THEN (SELECT content FROM tool_result_events WHERE id = row_id)
+			WHEN 4 THEN (SELECT thinking_text FROM messages WHERE id = row_id)
+			ELSE snippet END ELSE '' END, '', ?, total FROM (
 			SELECT u.*, row_number() OVER (ORDER BY ` + substringOrder + `) AS rn, count(*) OVER () AS total
 			FROM (` + union + `) u)
 		WHERE rn > ? AND rn <= ? OR rn = total ORDER BY rn`
-	args = append([]any{words}, args...)
+	args = append([]any{skip, skip + need, words}, args...)
 	args = append(args, skip, skip+need)
 	total := 0
 	rows, err := scanContentRows(ctx, tx, query, args, func(body, _ string) string {

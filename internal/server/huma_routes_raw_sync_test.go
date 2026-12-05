@@ -942,6 +942,9 @@ func TestRawSyncBearerRejectsOversizedHeader(t *testing.T) {
 func TestRawSyncAuthenticationUsesWriteTimeout(t *testing.T) {
 	t.Parallel()
 
+	// The request context outlives the test, so only the write deadline can
+	// end the blocked authentication.
+	var authErr error
 	auth := &rawSyncAuthStub{
 		authenticateToken: func(
 			ctx context.Context,
@@ -949,6 +952,7 @@ func TestRawSyncAuthenticationUsesWriteTimeout(t *testing.T) {
 			_ rawsync.DeviceTokenScope,
 		) (rawsync.AuthIdentity, error) {
 			<-ctx.Done()
+			authErr = ctx.Err()
 			return rawsync.AuthIdentity{}, ctx.Err()
 		},
 	}
@@ -960,7 +964,6 @@ func TestRawSyncAuthenticationUsesWriteTimeout(t *testing.T) {
 		WriteTimeout: 20 * time.Millisecond, //nolint:kennlint // deadlinetest: the blocked authentication ends only when the write deadline expires
 	}, nil, nil, WithRawSyncServices(auth, new(rawSyncCustodyStub)))
 
-	started := time.Now()
 	recorder := serveRawSyncJSON(
 		t, srv, http.MethodPost, "/api/v1/raw-sync/objects/missing",
 		`{"provider":"codex","objects":[]}`,
@@ -968,7 +971,7 @@ func TestRawSyncAuthenticationUsesWriteTimeout(t *testing.T) {
 	)
 
 	assert.Equal(t, http.StatusGatewayTimeout, recorder.Code, recorder.Body.String())
-	assert.Less(t, time.Since(started), time.Second)
+	require.ErrorIs(t, authErr, context.DeadlineExceeded)
 	assert.Equal(t, 1, auth.authenticateCalls)
 }
 

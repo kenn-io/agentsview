@@ -715,9 +715,6 @@ func (p *codexProvider) Parse(
 	if p.spec.relabel != nil {
 		p.spec.relabel(sess, msgs, nil)
 	}
-	if req.Fingerprint.Hash != "" {
-		sess.File.Hash = req.Fingerprint.Hash
-	}
 	var checkpoint []byte
 	if safe {
 		checkpoint, err = cursor.MarshalBinary()
@@ -832,13 +829,13 @@ func (p *codexProvider) ParseIncremental(
 			errors.New("codex source path unavailable")
 	}
 	if req.Offset < 0 || req.Fingerprint.Size < req.Offset {
-		return IncrementalOutcome{ForceReplace: true},
+		return IncrementalOutcome{ForceReplace: true, FullParseReason: "file truncated"},
 			IncrementalNeedsFullParse, nil
 	}
 	if isCompressedCodexRolloutPath(path) {
 		// A compressed rollout has no byte offsets the stored session could
 		// resume from: it is parsed in full and replaces the stored rows.
-		return IncrementalOutcome{ForceReplace: true},
+		return IncrementalOutcome{ForceReplace: true, FullParseReason: "compressed transcript"},
 			IncrementalNeedsFullParse, nil
 	}
 	f, err := os.Open(path)
@@ -854,7 +851,7 @@ func (p *codexProvider) ParseIncremental(
 	if (req.Fingerprint.Inode != 0 && req.Fingerprint.Inode != inode) ||
 		(req.Fingerprint.Device != 0 && req.Fingerprint.Device != device) ||
 		info.Size() < req.Fingerprint.Size {
-		return IncrementalOutcome{ForceReplace: true},
+		return IncrementalOutcome{ForceReplace: true, FullParseReason: "file replaced or shrank"},
 			IncrementalNeedsFullParse, nil
 	}
 	safe, err := codexSafeResumeOffsetFile(f, req.Offset)
@@ -862,20 +859,25 @@ func (p *codexProvider) ParseIncremental(
 		return IncrementalOutcome{}, IncrementalNeedsFullParse, err
 	}
 	if !safe {
-		return IncrementalOutcome{ForceReplace: true},
+		return IncrementalOutcome{ForceReplace: true, FullParseReason: "unsafe resume offset"},
 			IncrementalNeedsFullParse, nil
 	}
 	if req.Fingerprint.Size == req.Offset {
 		return IncrementalOutcome{}, IncrementalNoNewData, nil
 	}
 
+	targets := codexStoredUsageTargets{
+		pending:   req.StoredPendingUsageOrdinal,
+		reasoning: req.StoredReasoningOrdinal,
+		exact:     req.StoredUsageTargetsExact,
+	}
 	var result codexIncrementalParseResult
 	if len(req.Seed) > 0 {
 		var seed codexCursorState
 		if err := seed.UnmarshalBinary(req.Seed); err != nil {
 			// A persisted cursor the current binary cannot decode must not
 			// resume; rebuild the transcript authoritatively.
-			return IncrementalOutcome{ForceReplace: true},
+			return IncrementalOutcome{ForceReplace: true, FullParseReason: "unreadable checkpoint"},
 				IncrementalNeedsFullParse, nil
 		}
 		result, err = p.parseSessionFromCheckpoint(ctx,
@@ -887,7 +889,7 @@ func (p *codexProvider) ParseIncremental(
 			info,
 			req.Fingerprint.Size,
 			seed,
-			req.StoredPendingUsageOrdinal,
+			targets,
 		)
 	} else {
 		result, err = p.parseSessionFromSnapshot(ctx,
@@ -898,12 +900,13 @@ func (p *codexProvider) ParseIncremental(
 			f,
 			info,
 			req.Fingerprint.Size,
-			req.StoredPendingUsageOrdinal,
+			!req.ForbidPrefixRescan,
+			targets,
 		)
 	}
 	if err != nil {
 		if IsIncrementalFullParseFallback(err) {
-			return IncrementalOutcome{ForceReplace: true},
+			return IncrementalOutcome{ForceReplace: true, FullParseReason: FullParseReason(err)},
 				IncrementalNeedsFullParse, nil
 		}
 		return IncrementalOutcome{}, IncrementalNeedsFullParse, err
@@ -912,7 +915,7 @@ func (p *codexProvider) ParseIncremental(
 		// The stored session has no genuine first prompt yet, so appending this
 		// tail would leave its persisted FirstMessage preview stale. A full parse
 		// can rebuild both the messages and the session summary atomically.
-		return IncrementalOutcome{ForceReplace: true},
+		return IncrementalOutcome{ForceReplace: true, FullParseReason: "first real prompt"},
 			IncrementalNeedsFullParse, nil
 	}
 	p.cursorCache.Put(

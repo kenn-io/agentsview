@@ -53,8 +53,8 @@ AFTER UPDATE OF content, dialogue_text, thinking_text ON messages BEGIN
 END;
 `
 
-// messagesTrigramADTriggerDDL is dropped and restored around bulk session
-// deletes, like messagesADTriggerDDL.
+// messagesTrigramADTriggerDDL mirrors message row removals into the trigram
+// substring FTS tables.
 const messagesTrigramADTriggerDDL = `
 CREATE TRIGGER IF NOT EXISTS messages_trigram_ad AFTER DELETE ON messages BEGIN
     INSERT INTO message_trigram_fts(message_trigram_fts, rowid, content)
@@ -63,15 +63,6 @@ CREATE TRIGGER IF NOT EXISTS messages_trigram_ad AFTER DELETE ON messages BEGIN
         VALUES ('delete', old.id, old.thinking_text);
 END;
 `
-
-// substringIndexBulkDeleteSQL removes one session's rows from both tables
-// before its messages are deleted with messages_trigram_ad dropped.
-var substringIndexBulkDeleteSQL = []string{
-	`INSERT INTO message_trigram_fts(message_trigram_fts, rowid, content)
-	 SELECT 'delete', id, content FROM message_trigram_source WHERE session_id = ?`,
-	`INSERT INTO thinking_trigram_fts(thinking_trigram_fts, rowid, thinking)
-	 SELECT 'delete', id, thinking FROM message_trigram_source WHERE session_id = ?`,
-}
 
 var dropSubstringIndexSQL = []string{
 	"DROP TRIGGER IF EXISTS messages_trigram_ai",
@@ -104,6 +95,15 @@ var (
 	toolSubstringBatchRows             = 1024
 	toolSubstringLargeBatchBytes int64 = 64 << 20
 )
+
+// SetToolSubstringBatchRowsForTest overrides toolSubstringBatchRows so tests
+// outside this package can cross a batch boundary with a few rows. It returns
+// a func restoring the previous value. Callers must not run in parallel.
+func SetToolSubstringBatchRowsForTest(rows int) (restore func()) {
+	prev := toolSubstringBatchRows
+	toolSubstringBatchRows = rows
+	return func() { toolSubstringBatchRows = prev }
+}
 
 type toolSubstringField struct{ index, source, column string }
 

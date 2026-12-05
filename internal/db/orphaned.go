@@ -536,6 +536,7 @@ func (d *DB) CopySyncStateFrom(ctx context.Context, sourcePath string) error {
 			   OR key LIKE 'pg\_full\_push\_run\_v1:%' ESCAPE '\'
 			   OR key = 'pg_push_state_saved_v1'
 			   OR key LIKE 'pg\_push\_state\_saved\_v1:%' ESCAPE '\'
+			   OR key LIKE 'cursor\_attribution\_pending\_v1:%' ESCAPE '\'
 			   OR key LIKE 'artifact\_%' ESCAPE '\'
 			   OR key LIKE 'machine\_label:%' ESCAPE '\'
 			   OR key LIKE 'machine\_alias:%' ESCAPE '\'

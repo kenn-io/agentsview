@@ -158,7 +158,7 @@
   --usage-series-teal: var(--accent-teal); /* kit-ui-check-ignore: app token definition */
   --usage-series-amber: var(--accent-amber); /* kit-ui-check-ignore: app token definition */
   --accent-rose: #fb7185; /* kit-ui-check-ignore: app token definition */
-  --accent-coral: #f34e3f; /* kit-ui-check-ignore: app token definition */
+  --accent-coral: #ff6f61; /* kit-ui-check-ignore: app token definition */
   --accent-black: #b0b0b0; /* kit-ui-check-ignore: app token definition */
   --accent-indigo: #818cf8; /* kit-ui-check-ignore: app token definition */
   --accent-orange: #f0a050; /* kit-ui-check-ignore: app token definition */
@@ -204,13 +204,14 @@
   --chart-series-6: #e66767; /* kit-ui-check-ignore: app token definition */
   --chart-series-other: #898781; /* kit-ui-check-ignore: app token definition */
   --usage-series-other: color-mix(in srgb, var(--text-muted) 42%, var(--bg-surface));
-  --user-bg: color-mix(in srgb, var(--accent-blue) 7%, var(--bg-primary));
-  --assistant-bg: color-mix(in srgb, var(--text-primary) 2%, var(--bg-primary));
-  /* Dark tool groups sit a step above the page, so thinking needs a larger
-     violet share than light to read as the same faint band. */
-  --thinking-bg: color-mix(in srgb, var(--accent-purple) 12%, var(--bg-primary));
-  --tool-bg: color-mix(in srgb, var(--text-primary) 3.5%, var(--bg-primary));
-  --code-bg: #0d0d14; /* kit-ui-check-ignore: app token definition */
+  --user-bg: color-mix(in srgb, var(--accent-blue) 8%, var(--bg-surface));
+  --assistant-bg: var(--bg-surface);
+  /* Mix role surfaces from --bg-surface (matching light mode) so cards stay
+     distinct above pure-black canvases, while tool groups step slightly above
+     assistant prose and code blocks recess below cards. */
+  --thinking-bg: color-mix(in srgb, var(--accent-purple) 10%, var(--bg-surface));
+  --tool-bg: color-mix(in srgb, var(--text-primary) 3%, var(--bg-surface));
+  --code-bg: #08090c; /* kit-ui-check-ignore: app token definition */
   --code-text: #cdd6f4; /* kit-ui-check-ignore: app token definition */
   --viewport-indicator: rgba(255, 255, 255, 0.08); /* kit-ui-check-ignore: app token definition */
   --message-role-tint: 14%;

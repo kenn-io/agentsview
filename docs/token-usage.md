@@ -244,7 +244,7 @@ The toolbar at the top of the page scopes the entire dashboard. Pick a start
 and end date with the date inputs, or narrow the view with the **Project**,
 **Agent**, and **Model** dropdowns. Usage opens to a rolling 30-day range.
 Linking its date selection to other date-aware pages is optional; to turn it
-on, go to **Settings > Date ranges > Link date ranges across pages**. The URL
+on, go to **Settings > General > Link date ranges across pages**. The URL
 preserves dates and shareable filters, while project exclusions by key and the
 opened attribution project stay on the current page because project keys belong
 to the current archive set. A **Clear filters** link appears next to the
@@ -344,8 +344,9 @@ preserve the range selected with the chart's brush.
 
 Pick **Smooth**, **Lines**, or **Bars** in the chart header, and the page
 saves that style in your browser. Days with no spend stay visible as zero, and
-you can drag across the chart to select a narrower date range. The same
-controls work in **Tokens** mode.
+you can drag across the chart to select a narrower date range. Hovering a day
+shows the day's total cost or tokens above the per-series breakdown, counting
+only the series drawn on the chart. The same controls work in **Tokens** mode.
 
 ![Cost over time chart](/docs/assets/generated/screenshots/usage-cost-trend.png)
 
@@ -929,8 +930,8 @@ reporting workflow also:
   second index to keep fresh.
 - **Reads committed archive data.** Daily reports can run while the daemon
   imports new source changes. Run `agentsview source sync` first if those
-  changes must be included. Statusline finishes pending startup ingestion
-  before querying, while session usage attempts a targeted refresh by default
+  changes must be included. Statusline reads saved totals without waiting for
+  startup ingestion, while session usage attempts a targeted refresh by default
   and can return saved totals while startup is pending.
 
 <a id="agentsview-usage-daily"></a>
@@ -1269,8 +1270,8 @@ the display label or catalog key, represents project continuity.
 ## `agentsview report usage statusline`
 
 Print today's spend on a single line for shell prompts, tmux status lines, and
-window titles. The command has a 30-second deadline covering startup and the
-report request, and returns an error if that deadline expires.
+window titles. The command has a 30-second deadline covering daemon startup and
+the report request, and returns an error if that deadline expires.
 
 ```bash
 agentsview report usage statusline [flags]
@@ -1363,12 +1364,11 @@ continue serving the retained archive with a stale warning. Scoped upgrades
 serve saved rows while affected agents reparse. Schema repairs finish before
 the daemon serves requests.
 
-`usage statusline` waits for pending startup ingestion to finish before
-querying, even when an earlier daily report started the daemon. After startup
-ingestion finishes, subsequent queries do not repeat a full sync. The daemon's
-file watcher handles later source changes. During a full parser rebuild,
-statusline skips startup ingestion and reads the retained archive with a stale
-warning.
+`usage statusline` reads saved archive totals without waiting for startup
+ingestion, both during routine startup and during a full parser rebuild.
+Sessions imported later can appear on a later refresh. During a full parser
+rebuild, statusline reads the retained archive with a stale warning. The
+daemon's file watcher handles later source changes.
 
 By default, `session usage` (and its `token-use` alias) tries to refresh known
 sessions without waiting. To wait for startup or a rebuild before refreshing,

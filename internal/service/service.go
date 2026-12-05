@@ -440,7 +440,7 @@ type SessionList struct {
 const SessionAnnotationsAPIVersion = 11
 
 // LauncherStartAPIVersion is the first daemon API that respects launcher start times.
-const LauncherStartAPIVersion = 44
+const LauncherStartAPIVersion = 46
 
 // RecallTimeBoundsAPIVersion is the first daemon API that filters Recall
 // lists by updated_since and created_since; older daemons ignore them.

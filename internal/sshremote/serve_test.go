@@ -176,6 +176,7 @@ func TestServeRefusesAnArchiveOnlyDatabase(t *testing.T) {
 	}{
 		{OpTargets, serveRequest{}},
 		{OpManifest, serveRequest{Targets: &allowed}},
+		{OpOriginMetadata, serveRequest{OriginMetadata: &remotesync.OriginMetadataRequest{}}},
 		{OpArchive, serveRequest{Archive: &remotesync.ArchiveRequest{TargetSet: allowed}}},
 	} {
 		t.Run(string(tt.op), func(t *testing.T) {

@@ -82,8 +82,10 @@ type daemonIngestion struct {
 	missedScheduled bool
 	catchup         chan struct{}
 	catchupDeadline time.Time
-	lastCatchup     time.Time
-	liveEnabled     bool
+	// catchupBudget is how long readers wait on a catch-up they share.
+	catchupBudget time.Duration
+	lastCatchup   time.Time
+	liveEnabled   bool
 	// readHold is how long a read keeps the live interval held. The hold
 	// lasts until readHoldUntil; readHoldTimer releases it after that.
 	readHold        time.Duration
@@ -141,12 +143,13 @@ func newDaemonIngestionDeferred(
 	load func() (config.Config, error),
 ) *daemonIngestion {
 	d := &daemonIngestion{
-		ctx:         ctx,
-		engine:      engine,
-		database:    database,
-		idleTracker: idleTracker,
-		load:        load,
-		readHold:    readLiveHold,
+		ctx:           ctx,
+		engine:        engine,
+		database:      database,
+		idleTracker:   idleTracker,
+		load:          load,
+		readHold:      readLiveHold,
+		catchupBudget: ingestionWaitBudget,
 	}
 	d.cfg.Store(&cfg)
 	return d
@@ -478,7 +481,7 @@ func (d *daemonIngestion) finishCatchup(done chan struct{}) {
 }
 
 func (d *daemonIngestion) registerCatchupLocked() chan struct{} {
-	d.catchup, d.catchupDeadline = make(chan struct{}), time.Now().Add(ingestionWaitBudget)
+	d.catchup, d.catchupDeadline = make(chan struct{}), time.Now().Add(d.catchupBudget)
 	return d.catchup
 }
 

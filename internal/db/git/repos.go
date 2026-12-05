@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/pathutil"
 
+	"go.kenn.io/kit/consolewindow"
 	gitenv "go.kenn.io/kit/git/env"
 	gitrepo "go.kenn.io/kit/git/repo"
 	"go.kenn.io/kit/pathresolve"
@@ -87,7 +88,7 @@ func repoIdentity(ctx context.Context, root string) string {
 func originURL(ctx context.Context, root string) string {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "config", "--get", "remote.origin.url")
+	cmd := consolewindow.CommandContext(ctx, "git", "config", "--get", "remote.origin.url")
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {
@@ -443,7 +444,7 @@ func repoRootHeadValid(ctx context.Context, path string) bool {
 func repoRootWorktreeInactive(ctx context.Context, gitdir, config string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "config", "--no-includes", "--file", config,
+	cmd := consolewindow.CommandContext(ctx, "git", "config", "--no-includes", "--file", config,
 		"--type=bool", "--get", "extensions.worktreeConfig")
 	cmd.Dir = gitdir
 	cmd.Env = gitenv.StripAll(os.Environ())

@@ -4,23 +4,20 @@ Browse, search, and track costs across your AI coding agents. Your session
 archive stays on your machine unless you choose a feature that shares it.
 
 This README and the [documentation](https://agentsview.io/docs/) follow `main`.
-The latest release is **v0.48.0**. Check the
+The latest release is **v0.49.1**. Check the
 [changelog](https://agentsview.io/docs/changelog/) for what it includes.
 
-Version 0.48.0 adds Chrome Sync for
-[ChatGPT, Gemini Apps, and Grok web](https://agentsview.io/docs/chat-import/), a
-[`t` prompt picker](https://agentsview.io/docs/usage/#jump-to-a-prompt),
-word-order full-text search across SQLite and mirrors, optional
-[OCR search for tool-result images](https://agentsview.io/docs/configuration/#image-text),
-and
-[Factory Droid](https://agentsview.io/docs/configuration/#session-discovery),
-[Muse Personal](https://agentsview.io/docs/configuration/#muse-personal), and
-[Direct API](https://agentsview.io/docs/token-usage/#direct-api-sessions)
-support. It also adds
-[`agentsview agent setup`](https://agentsview.io/docs/commands/#agentsview-agent-setup)
-and the Claude Code plugin marketplace, default secret masking in exports, a
-calmer transcript layout with Reading width and Match device theme settings,
-faster startup and reporting, and x86-64-v2 CPU compatibility.
+Version 0.49 adds
+[pull-request push links](https://agentsview.io/docs/session-api/#pull-request-links),
+[single-session conversation JSONL exports](https://agentsview.io/docs/conversation-export/),
+[one-command embedding server switching](https://agentsview.io/docs/semantic-search/)
+plus role and agent embedding filters,
+[`agentsview archive copy`](https://agentsview.io/docs/commands/#agentsview-archive),
+direct links to individual messages, View-menu reading width, nested `claude -p`
+and `codex exec` launcher runs, reporting schemas 7 and 8 (including per-reply
+repository credit and Codex Cloud account deduplication), faster startup,
+search, and `pg push` pipelining, and full keyboard and screen-reader
+accessibility across the main pages.
 
 <p align="center">
   <img src="https://agentsview.io/assets/generated/screenshots/dashboard.png" alt="Analytics dashboard" width="720">
@@ -80,11 +77,11 @@ machine, syncs them into a local SQLite database, and serves a web UI at
 
 The daemon is the server: the web UI, API, session sync, and file watchers share
 one process. Choose `serve` for a foreground process or `daemon start` for a
-background process. Foreground `serve` replaces a same-version temporary
-background daemon. If a persistent compatible daemon is running, `serve`
-reports its URL and exits with an error (status 1).
-`daemon stop` and `serve stop` both stop that writable server, including sync;
-`serve stop` also stops read-only replica servers for the same data directory.
+background process. Foreground `serve` replaces a same-version nonpersistent
+background daemon. If a persistent compatible daemon is running, `serve` reports
+its URL and exits with an error (status 1). `daemon stop` and `serve stop` both
+stop that writable server, including sync; `serve stop` also stops read-only
+replica servers for the same data directory.
 
 For custom directories, additional agent homes, and supported S3 sources, see
 [Session discovery](https://agentsview.io/docs/configuration/#session-discovery).
@@ -307,7 +304,7 @@ agentsview report stats --include-git-outcomes
   for Chinese, Japanese, and Korean text in SQLite, including Chinese word
   segmentation through `simple`/cppjieba
 - **Semantic search** (opt-in) -- search by meaning using local embeddings by
-  default. Choose Settings → Embeddings → Turn on or run
+  default. Choose Settings → Search by meaning → Turn on or run
   `agentsview index embeddings build` to set it up. Agents use keyword search
   until indexing is ready; content-search matches cite the conversation unit
   they came from. Configure other providers in

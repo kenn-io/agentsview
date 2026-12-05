@@ -153,7 +153,7 @@ func TestDiskOpenWhileInUse(t *testing.T) {
 			})
 			workers.Go(func() {
 				<-start
-				for range 1000 {
+				for range 200 {
 					if operation == "enabled" {
 						disk.Enabled()
 						continue

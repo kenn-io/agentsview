@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawsync"
+	"go.kenn.io/kit/consolewindow"
 )
 
 const (
@@ -208,7 +209,7 @@ func (p *SubprocessParser) execute(parent context.Context, source string, req pa
 	// caller cancellation or wall deadline with an internal cancellation.
 	childCtx, stopChild := context.WithCancel(ctx)
 	defer stopChild()
-	cmd := exec.CommandContext(childCtx, exe, ParserChildFlag, source, jail)
+	cmd := consolewindow.CommandContext(childCtx, exe, ParserChildFlag, source, jail)
 	cmd.Env = []string{"GOMAXPROCS=2", "GOMEMLIMIT=" + parserGoMemoryLimit, "TZ=UTC", "LANG=C"}
 	if err = configureParserNamespace(cmd); err != nil {
 		return ParsedManifest{}, err

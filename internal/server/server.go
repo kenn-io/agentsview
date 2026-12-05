@@ -78,7 +78,7 @@ type VersionInfo struct {
 // Bump it when a client-visible contract cannot be decoded safely by an older
 // CLI or daemon.
 const (
-	APIVersion = 44
+	APIVersion = 46
 	// SyncPendingAPIVersion reports catch-up in sync status.
 	SyncPendingAPIVersion = 15
 	// UsageWaitAPIVersion supports bounded usage waits and safe refresh retries.
@@ -111,7 +111,7 @@ const (
 		service.SemanticSearchIntentHeader + ", " + rawSyncDeviceIDHeader +
 		", " + rawSyncUploadOffsetHeader
 	corsExposedResponseHeaders = rawSyncUploadOffsetHeader + ", " +
-		rawSyncUploadLengthHeader + ", " + rawSyncUploadCompleteHeader + ", Location, Retry-After, " + apiclient.ArchiveStaleHeader
+		rawSyncUploadLengthHeader + ", " + rawSyncUploadCompleteHeader + ", Location, Retry-After, " + apiclient.ArchiveStaleHeader + ", " + apiclient.NotCollectingHeader
 )
 
 // Server is the HTTP server that serves the SPA and REST API.
@@ -822,7 +822,7 @@ func (s *Server) humaConfig() huma.Config {
 		"application/json": jsonFormat,
 		"json":             jsonFormat,
 	}
-	cfg.Info.Description = "HTTP API for browsing, searching, syncing, and managing local agent sessions. Responses carry X-Agentsview-Archive-Stale: true while a required archive rebuild is incomplete, or when a catch-up of changes held back by the background sync interval or an idle pause did not finish within the read's wait. A read within two minutes of another read starts no catch-up, because the watcher keeps syncing at sync_interval; it shares the remaining wait of a catch-up already running and is otherwise not marked. GET /api/v1/sync/status reports its state."
+	cfg.Info.Description = "HTTP API for browsing, searching, syncing, and managing local agent sessions. Responses carry X-Agentsview-Archive-Stale: true while a required archive rebuild is incomplete, or when a catch-up of changes held back by the background sync interval or an idle pause did not finish within the read's wait. A read within two minutes of another read starts no catch-up, because the watcher keeps syncing at sync_interval; it shares the remaining wait of a catch-up already running and is otherwise not marked. Responses carry X-Agentsview-Not-Collecting: true when local collection is off. GET /api/v1/sync/status reports its state."
 	cfg.OpenAPIPath = "/api/openapi"
 	cfg.DocsPath = ""
 	cfg.SchemasPath = ""
@@ -1063,10 +1063,29 @@ func archiveFreshnessExempt(r *http.Request) bool {
 			(path == "/api/v1/sync" && archiveWriteRequest(r)))
 }
 
+func archiveSessionRead(r *http.Request) bool {
+	if r.Method == http.MethodPost && r.URL.Path == "/api/v1/commits/sessions" {
+		return true
+	}
+	return r.Method == http.MethodGet && (r.URL.Path == "/api/v1/recent-edits" || r.URL.Path == "/api/v1/session-ids/resolve" || r.URL.Path == "/api/v1/session-stats" || r.URL.Path == "/api/v1/sessions" || strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") || r.URL.Path == "/api/v1/search" || strings.HasPrefix(r.URL.Path, "/api/v1/search/"))
+}
+
+// CollectionOff reports whether a writable local archive has no collector.
+func CollectionOff(noSync, readOnly bool) bool {
+	return noSync && !readOnly
+}
+
+func (s *Server) collectionOff() bool {
+	return s.db != nil && CollectionOff(s.cfg.NoSync, s.db.ReadOnly())
+}
+
 func (s *Server) archiveStaleMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			probe := archiveFreshnessProbe(r.URL.Path)
+			if archiveSessionRead(r) && s.collectionOff() {
+				w.Header().Set(apiclient.NotCollectingHeader, "true")
+			}
 			pending := false
 			scopedPending := false
 			if !probe {

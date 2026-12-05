@@ -161,12 +161,13 @@ const serveMemoryLimitBytes = 4 << 30
 // the operator already set one via GOMEMLIMIT. Only the serve daemon
 // is capped: one-shot CLI commands exit immediately, and the resync
 // worker child returns all memory to the OS when it exits, so a cap
-// would only slow its full-archive rebuild down.
-func applyServeMemoryLimit() {
+// would only slow its full-archive rebuild down. The serve daemon passes
+// debug.SetMemoryLimit as setLimit.
+func applyServeMemoryLimit(setLimit func(int64) int64) {
 	if os.Getenv("GOMEMLIMIT") != "" {
 		return
 	}
-	debug.SetMemoryLimit(serveMemoryLimitBytes)
+	setLimit(serveMemoryLimitBytes)
 }
 
 func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restartPort int) error {
@@ -184,7 +185,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		cfg.NoSync = true
 	}
 	start := time.Now()
-	applyServeMemoryLimit()
+	applyServeMemoryLimit(debug.SetMemoryLimit)
 
 	if err := validateServeConfig(cfg); err != nil {
 		fatal("invalid serve config: %v", err)
@@ -207,8 +208,8 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	cont, releaseForegroundServeLaunch, err := prepareForegroundServeDaemon(ctx,
 		&cfg,
 		serveReplacementOptions{
-			Replace:           opts.ReplaceDaemon,
-			TakeOverTemporary: !runningAsBackgroundChild(),
+			Replace:            opts.ReplaceDaemon,
+			TakeOverBackground: !runningAsBackgroundChild(),
 		},
 	)
 	if err != nil {
@@ -255,6 +256,17 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		}
 	}
 
+	releaseOwnerLock, err := acquireServeDaemonOwnerLock(ctx, cfg)
+	if err != nil {
+		fatal("opening writable database: %v", err)
+	}
+	ownerLockManagedByShutdown := false
+	defer func() {
+		if !ownerLockManagedByShutdown {
+			releaseOwnerLock()
+		}
+	}()
+
 	startupProgress.SetPhase("opening database")
 	databaseProgress := newResyncProgressPrinter(os.Stdout, time.Now)
 	database, writeLock, err := openWriteDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
@@ -272,11 +284,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	}
 	databaseProgress.Finish()
 	runtimeRecordDataDir := ""
+	ownerLockManagedByShutdown = true
 	defer func() {
-		closeWriteDB(database, writeLock)
-		if runtimeRecordDataDir != "" {
-			RemoveDaemonRuntime(runtimeRecordDataDir)
-		}
+		finishServeWriteOwnership(database, writeLock, runtimeRecordDataDir, releaseOwnerLock)
 	}()
 
 	// Route every required full rebuild — data version upgrades, archive-only
@@ -382,7 +392,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			DisabledAgents:          cfg.DisabledAgents,
 			IncludeCwdPrefixes:      cfg.SyncIncludeCwdPrefixes,
 			ScanProtectedPaths:      cfg.ScanProtectedPaths,
-			Machine:                 cfg.InstallationID,
+			Machine:                 cfg.LocalSessionMachine(),
 			BlockedResultCategories: cfg.ResultContentBlockedCategories,
 			ArchiveContent:          cfg.ArchiveContent,
 			FrictionEnabled:         cfg.Friction.Enabled,
@@ -537,7 +547,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		identityBackfillEngine := engine
 		if identityBackfillEngine == nil {
 			identityBackfillEngine = sync.NewEngine(ctx, database, sync.EngineConfig{
-				Machine:            cfg.InstallationID,
+				Machine:            cfg.LocalSessionMachine(),
 				ScanProtectedPaths: cfg.ScanProtectedPaths,
 				ArchiveContent:     cfg.ArchiveContent,
 			})
@@ -813,9 +823,18 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		go idleTracker.Run(ctx)
 	}
 	startDaemonUsageCacheBackfill(ctx, database, idleTracker)
+	workerStartupDone := make(chan struct{})
+	if completeWorkerStartup == nil {
+		close(workerStartupDone)
+	}
 	repairDone := make(chan struct{})
 	go func() {
 		defer close(repairDone)
+		select {
+		case <-ctx.Done():
+			return
+		case <-workerStartupDone:
+		}
 		for {
 			repairMessageFTS(ctx, idleTracker, database.RepairMessageFTS)
 			select {
@@ -830,6 +849,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	go func() {
 		defer close(maintenanceDone)
 		if !database.DeferredMaintenancePending() {
+			runDeferredArchiveTask(ctx, idleTracker, "archive maintenance", database.RunDeferredStartupRepairs)
 			return
 		}
 		fmt.Println("Finishing background archive maintenance...")
@@ -838,11 +858,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		}
 	}()
 	defer func() { requestRestart(nil); <-maintenanceDone }()
-	prLinksDone := make(chan struct{})
-	go func() {
-		defer close(prLinksDone)
-		runDeferredArchiveTask(ctx, idleTracker, "pull request link backfill", database.BackfillPRLinks)
-	}()
+	prLinksDone := startDeferredArchiveTaskAfter(ctx, workerStartupDone, idleTracker, "pull request link backfill", database.BackfillPRLinks)
 	defer func() { requestRestart(nil); <-prLinksDone }()
 	if imageTextManager == nil {
 		imageTextClearDone := make(chan struct{})
@@ -909,7 +925,6 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	// background now that the URL banner is out and every background service
 	// is started, joining it on shutdown.
 	if completeWorkerStartup != nil {
-		workerStartupDone := make(chan struct{})
 		go func() {
 			defer close(workerStartupDone)
 			completeWorkerStartup()
@@ -925,6 +940,28 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		return restart
 	}
 	return err
+}
+
+func startDeferredArchiveTaskAfter(
+	ctx context.Context,
+	ready <-chan struct{},
+	idleTracker *server.IdleTracker,
+	label string,
+	run func(context.Context) error,
+) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if ready != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ready:
+			}
+		}
+		runDeferredArchiveTask(ctx, idleTracker, label, run)
+	}()
+	return done
 }
 
 func repairMessageFTS(ctx context.Context, idleTracker *server.IdleTracker, repair func(context.Context) error) {
@@ -2147,6 +2184,13 @@ func rejectLiveWritableDaemonBeforeDirectWrite(ctx context.Context, cfg config.C
 		)
 	}
 	if !hasLiveWritableDaemonRuntime(ctx, dataDir, cfg.AuthToken) {
+		if isExternalDaemonOwnerLockHeld(dataDir) {
+			return fmt.Errorf(
+				"%s; refusing to write directly. Retry through the daemon or "+
+					"run `agentsview daemon stop` first",
+				errLocalDaemonUnreachable.Error(),
+			)
+		}
 		return nil
 	}
 	// hasLiveWritableDaemonRuntime intentionally ignores API/data
@@ -2183,7 +2227,57 @@ func writeLockDataDir(cfg config.Config) string {
 	return "."
 }
 
+func acquireServeDaemonOwnerLock(ctx context.Context, cfg config.Config) (func(), error) {
+	if err := rejectLiveWritableDaemonBeforeDirectWrite(ctx, cfg); err != nil {
+		return nil, err
+	}
+	dataDir := writeLockDataDir(cfg)
+	release, acquired, err := tryAcquireDaemonOwnerLock(ctx, dataDir)
+	if err != nil {
+		return nil, err
+	}
+	if acquired {
+		return release, nil
+	}
+	if err := rejectLiveWritableDaemonBeforeDirectWrite(ctx, cfg); err != nil {
+		return nil, err
+	}
+	return nil, fmt.Errorf(
+		"daemon owner lock %s is held by another writable agentsview daemon; "+
+			"refusing to write directly. Retry through the daemon or run "+
+			"`agentsview daemon stop` first",
+		daemonOwnerLockPath(dataDir),
+	)
+}
+
+// finishServeWriteOwnership tears down the daemon's SQLite writer, runtime
+// record, and lifetime owner lock in order. RemoveDaemonRuntime runs before
+// releasing daemon.lock.owner so another process can never observe the record
+// on disk with the owner lock already free while this daemon is still alive.
+// If database.Close fails, both locks and the runtime record remain held until
+// process exit while the surviving SQLite connection stays open.
+func finishServeWriteOwnership(
+	database *db.DB,
+	writeLock *writeOwnerLock,
+	runtimeRecordDataDir string,
+	releaseOwnerLock func(),
+) {
+	if !closeWriteDBResult(database, writeLock) {
+		return
+	}
+	if runtimeRecordDataDir != "" {
+		RemoveDaemonRuntime(runtimeRecordDataDir)
+	}
+	if releaseOwnerLock != nil {
+		releaseOwnerLock()
+	}
+}
+
 func closeWriteDB(database *db.DB, lock *writeOwnerLock) {
+	_ = closeWriteDBResult(database, lock)
+}
+
+func closeWriteDBResult(database *db.DB, lock *writeOwnerLock) bool {
 	if database != nil {
 		if err := database.Close(); err != nil {
 			// A failed close means a connection may still hold the SQLite
@@ -2193,7 +2287,7 @@ func closeWriteDB(database *db.DB, lock *writeOwnerLock) {
 			log.Printf(
 				"close sqlite database: %v; keeping write-owner lock", err,
 			)
-			return
+			return false
 		}
 	}
 	if lock != nil {
@@ -2201,6 +2295,7 @@ func closeWriteDB(database *db.DB, lock *writeOwnerLock) {
 			log.Printf("release sqlite write-owner lock: %v", err)
 		}
 	}
+	return true
 }
 
 func mustOpenWriteDB(

@@ -1047,7 +1047,8 @@ func promoteScopedUpgradeForTest(t *testing.T, path string) {
 	t.Helper()
 	raw, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
-	_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", db.CurrentDataVersion()-1))
+	// Leave the latest full-archive parser scope pending; the newest version is storage-only.
+	_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", db.CurrentDataVersion()-3))
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 	database, err := db.OpenIsolated(t.Context(), path)

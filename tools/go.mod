@@ -8,15 +8,16 @@ tool (
 )
 
 require (
-	github.com/ebitengine/purego v0.11.2 // indirect
-	github.com/golangci/rowserrcheck v0.0.0-20261005233414-e0740d52dee8 // indirect
+	github.com/ebitengine/purego v0.11.3 // indirect
+	github.com/golangci/rowserrcheck v0.0.0-20261101210309-7f680fea35ce // indirect
 	github.com/ryanrolds/sqlclosecheck v0.6.0 // indirect
 	github.com/spf13/pathologize v1.1.0 // indirect
-	go.kenn.io/kit v0.47.3 // indirect
-	golang.org/x/mod v0.42.0 // indirect
-	golang.org/x/sync v0.24.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/tools v0.52.0 // indirect
+	github.com/yuin/goldmark/v2 v2.1.16 // indirect
+	go.kenn.io/kit v0.63.1-0.20261204120028-b78c0022f2f4 // indirect
+	golang.org/x/mod v0.43.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/tools v0.53.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	mvdan.cc/sh/v3 v3.14.1 // indirect
 )

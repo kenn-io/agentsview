@@ -562,7 +562,7 @@ func TestWorkerAttemptTimeoutStopsRunawayPipelineAndRecordsDeadline(t *testing.T
 	manifest := workerTestManifest(t, rawsync.ManifestSnapshot)
 	lease.ManifestID = manifest.ManifestID
 	queue := &workerQueueFixture{leases: []JobLease{lease}}
-	parseStopped := make(chan struct{})
+	parseStopped := make(chan error, 1)
 	worker := newWorkerForTest(t, queue,
 		manifestSourceFunc(func(context.Context, JobLease) (rawsync.CanonicalManifest, error) {
 			return manifest, nil
@@ -571,10 +571,11 @@ func TestWorkerAttemptTimeoutStopsRunawayPipelineAndRecordsDeadline(t *testing.T
 			return &Materialization{root: t.TempDir(), entries: map[string]string{}}, nil
 		}),
 		sourceParserFunc(func(ctx context.Context, _ rawsync.CanonicalManifest, _ *Materialization) (ParsedManifest, error) {
-			defer close(parseStopped)
 			select {
 			case <-ctx.Done():
-			case <-time.After(5 * time.Second):
+				parseStopped <- ctx.Err()
+			case <-time.After(time.Minute):
+				parseStopped <- errors.New("the attempt deadline never ended the parse")
 			}
 			return ParsedManifest{}, ctx.Err()
 		}),
@@ -589,11 +590,11 @@ func TestWorkerAttemptTimeoutStopsRunawayPipelineAndRecordsDeadline(t *testing.T
 	result, err := worker.RunBatch(t.Context())
 
 	require.Error(t, err)
-	assert.Less(t, time.Since(started), 5*time.Second,
-		"a cooperative pipeline must observe the per-attempt deadline, not outlive the lease")
 	select {
-	case <-parseStopped:
-	case <-time.After(5 * time.Second):
+	case parseErr := <-parseStopped:
+		require.ErrorIs(t, parseErr, context.DeadlineExceeded,
+			"a cooperative pipeline must observe the per-attempt deadline, not outlive the lease")
+	case <-time.After(time.Minute):
 		require.FailNow(t, "the parse pipeline never observed the attempt deadline")
 	}
 	assert.Equal(t, BatchResult{Claimed: 1, Retried: 1}, result)

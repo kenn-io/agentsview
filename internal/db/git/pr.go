@@ -6,9 +6,10 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
+
+	"go.kenn.io/kit/consolewindow"
 )
 
 // PRResult holds pull-request counts for a window. Opened counts PRs created
@@ -73,7 +74,7 @@ func AggregatePRs(
 func countPRs(
 	ctx context.Context, repo, ghToken string, args []string,
 ) (int, error) {
-	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd := consolewindow.CommandContext(ctx, "gh", args...)
 	cmd.Dir = repo
 	cmd.Env = ghEnv(ghToken)
 	var stderr bytes.Buffer
@@ -146,7 +147,7 @@ func (pr HeadBranchPR) OpenAt(at time.Time) bool {
 // HeadBranchPRs finds PRs in the pushed repository and its parent for a fork.
 func HeadBranchPRs(ctx context.Context, repo, branch, token string, calls []time.Time) ([]HeadBranchPR, error) {
 	api := func(args ...string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, "gh", append([]string{"api", "--hostname", "github.com"}, args...)...)
+		cmd := consolewindow.CommandContext(ctx, "gh", append([]string{"api", "--hostname", "github.com"}, args...)...)
 		cmd.Env = ghEnv(token)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr

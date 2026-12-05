@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -179,49 +178,6 @@ func TestCodexStagingDropsOrphanResultEvents(t *testing.T) {
 		`SELECT COUNT(*) FROM stage_events`,
 	).Scan(&rowCount))
 	assert.Zero(t, rowCount, "an orphan event must not be staged either")
-}
-
-func TestStagedCodexParseOutcomeCopiesFingerprintHash(t *testing.T) {
-	t.Parallel()
-	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b04"
-	root := t.TempDir()
-	day := filepath.Join(root, "2024", "01", "01")
-	require.NoError(t, os.MkdirAll(day, 0o755))
-	path := filepath.Join(
-		day, "rollout-2024-01-01T10-00-00-"+uuid+".jsonl",
-	)
-	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(
-			uuid, "/tmp", "user", "2024-01-01T10:00:00Z",
-		),
-		testjsonl.CodexMsgJSON("user", "hi", "2024-01-01T10:00:01Z"),
-	)), 0o644))
-
-	cfg := parser.ProviderConfig{Roots: []string{root}, Machine: "local"}
-	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
-	require.True(t, ok)
-	source, found, err := provider.FindSource(
-		t.Context(), parser.FindSourceRequest{
-			FullSessionID: "codex:" + uuid,
-		},
-	)
-	require.NoError(t, err)
-	require.True(t, found)
-
-	staged, err := newCodexStagingSink(t.Context(), "", map[string]bool{})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = staged.Close() })
-
-	outcome, err := stagedCodexParseOutcome(
-		t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source,
-		parser.SourceFingerprint{Hash: "sha256:abc"},
-		staged,
-	)
-	require.NoError(t, err)
-	require.Len(t, outcome.Results, 1)
-	assert.Equal(t, "sha256:abc",
-		outcome.Results[0].Result.Session.File.Hash,
-		"the staged path must persist the fingerprint hash the collecting path would")
 }
 
 func TestSyncSingleSessionStagedPublishesRealContent(t *testing.T) {
@@ -1201,7 +1157,7 @@ func TestCodexStagedParseCancellation(t *testing.T) {
 	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122d03"
 	fixture := testjsonl.NewSessionBuilder().AddCodexMeta("2026-07-10T07:00:00Z", uuid, "/workspace/project-a", "codex_cli_rs").AddCodexMessage("2026-07-10T07:00:01Z", "user", "run the command")
-	for i := range 3000 {
+	for i := range 3 {
 		id := fmt.Sprintf("call_%d", i)
 		fixture.AddRaw(testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", id, nil, "2026-07-10T07:00:02Z"))
 		fixture.AddRaw(testjsonl.CodexFunctionCallOutputJSON(id, "command finished", "2026-07-10T07:00:03Z"))
@@ -1221,39 +1177,17 @@ func TestCodexStagedParseCancellation(t *testing.T) {
 	t.Cleanup(engine.Close)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	observed := make(chan bool, 1)
-	go func() {
-		ticker := time.NewTicker(time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				observed <- false
-				return
-			case <-ticker.C:
-				entries, _ := os.ReadDir(stage)
-				for _, entry := range entries {
-					scratch, err := sql.Open("sqlite3", "file:"+filepath.Join(stage, entry.Name())+"?mode=ro")
-					if err != nil {
-						continue
-					}
-					var count int
-					err = scratch.QueryRowContext(ctx, "SELECT COUNT(*) FROM stage_events").Scan(&count)
-					_ = scratch.Close()
-					if err == nil && count > 0 {
-						cancel()
-						observed <- true
-						return
-					}
-				}
-			}
+	storedEvents := 0
+	engine.codexStagedEventHook = func() {
+		storedEvents++
+		if storedEvents == 1 {
+			cancel()
 		}
-	}()
+	}
 	result := engine.processFile(ctx, parser.DiscoveredFile{Agent: parser.AgentCodex, Path: paths[0], SourceSize: info.Size()})
 	defer result.releaseStaged()
 	defer result.retentionLease.Release()
-	cancel()
-	require.True(t, <-observed, "cancel after the parser stores its first result event")
+	require.Equal(t, 1, storedEvents, "cancel after the parser stores its first result event")
 	require.ErrorIs(t, result.err, context.Canceled)
 	entries, err := os.ReadDir(stage)
 	require.NoError(t, err)

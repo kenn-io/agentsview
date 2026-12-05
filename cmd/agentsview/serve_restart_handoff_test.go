@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -426,6 +427,43 @@ func TestServeRestartRefusesBusyExplicitPortOnNewHost(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, saved, 0o600))
 	replacement := restartAndWait(t, dataDir, base, "")
 	assert.Equal(t, port, replacement.Port)
+}
+
+func TestForegroundServeTakesOverZeroIdleTimeoutDaemon(t *testing.T) {
+	_, dataDir := isolateServeTestHome(t)
+	cfg, err := config.Load(nil)
+	require.NoError(t, err)
+	require.NoError(t, cfg.SaveSettings(map[string]any{"daemon_idle_timeout": "0s"}))
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
+		defer cancel()
+		_, err := stopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir})
+		assert.NoError(t, err)
+	})
+	output, err := exec.CommandContext(t.Context(), os.Args[0], "session", "list", "--json").CombinedOutput()
+	require.NoError(t, err, "%s", output)
+	old := waitForRestartRuntime(t, dataDir)
+	require.False(t, old.Persistent)
+	require.NotNil(t, old.IdleTimeout)
+	require.Zero(t, *old.IdleTimeout)
+	waitForBackgroundLaunchLock(t, dataDir)
+	process, done := startRestartFixture(t, dataDir, "foreground")
+	var current *DaemonRuntime
+	var processErr error
+	var processExited bool
+	require.Eventually(t, func() bool {
+		select {
+		case processErr = <-done:
+			processExited = true
+			return true
+		default:
+		}
+		current = FindDaemonRuntime(t.Context(), dataDir)
+		return current != nil && current.Record.PID == process.Pid
+	}, 30*time.Second, 100*time.Millisecond)
+	require.False(t, processExited, "foreground exited before publishing its runtime: %v", processErr)
+	assert.False(t, daemon.RuntimeProcessAlive(old.Record))
+	assert.NotEmpty(t, restartTestInstance(t, fmt.Sprintf("http://127.0.0.1:%d", current.Port), ""))
 }
 
 func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
@@ -986,4 +1024,67 @@ func restartTestPing(t *testing.T, client *http.Client, base string) (*http.Resp
 
 func TestServeHandoffPortArgsWithoutKnownPort(t *testing.T) {
 	assert.Empty(t, serveHandoffPortArgs(0, nil))
+}
+
+func TestSessionExportCollectionOff(t *testing.T) {
+	for _, tc := range []struct {
+		name                                  string
+		fallback, noSync, newer, missingToken bool
+	}{
+		{"runtime collecting", false, false, false, false},
+		{"runtime collection off", false, true, false, false},
+		{"runtime newer collection off", false, true, true, false},
+		{"fallback collecting", true, false, false, false},
+		{"fallback collection off", true, true, false, false},
+		{"fallback newer collection off", true, true, true, false},
+		{"fallback missing token", true, true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, dataDir := isolateServeTestHome(t)
+			source := filepath.Join(t.TempDir(), "session.jsonl")
+			require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
+			seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
+			pinged := make(chan struct{}, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				pinged <- struct{}{}
+				http.Error(w, "unexpected probe", http.StatusInternalServerError)
+			}))
+			defer server.Close()
+			ep := serverEndpoint(t, server)
+			api := daemonAPIVersion
+			if tc.newer {
+				api++
+			}
+			if tc.fallback {
+				createTime, ok := processCreateTimeMillis(os.Getpid())
+				require.True(t, ok)
+				writeStartupFallbackFixture(t, dataDir, ep.Host, ep.Port, os.Getpid(), strconv.FormatInt(createTime, 10))
+				state := readStartupState(dataDir)
+				require.NotNil(t, state)
+				state.NoSync, state.NoSyncKnown, state.APIVersion = tc.noSync, true, api
+				data, err := json.Marshal(state)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(startupStatePath(dataDir), data, 0o600))
+			} else {
+				writeRuntimeRecordFixture(t, dataDir, daemonRuntimeRecord(ep.Host, ep.Port, withRuntimeNoSync(tc.noSync), withRuntimeAPIVersion(api)))
+			}
+			if tc.missingToken {
+				t.Setenv("AGENTSVIEW_MODE", "serve")
+				t.Setenv("AGENTSVIEW_AUTH_TOKEN_FILE", filepath.Join(t.TempDir(), "missing-token"))
+			}
+			var stdout, stderr bytes.Buffer
+			require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr))
+			assert.Contains(t, stdout.String(), "example")
+			if tc.noSync && !tc.newer {
+				assert.Equal(t, "Warning: "+apiclient.NotCollectingWarning+"\n", stderr.String())
+			} else {
+				assert.Empty(t, stderr.String())
+			}
+			select {
+			case <-pinged:
+				assert.Fail(t, "export probed the daemon")
+			default:
+			}
+		})
+	}
 }

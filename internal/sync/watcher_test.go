@@ -2315,7 +2315,8 @@ func TestWatcherSchedulerBackendErrorsRemainDrainable(t *testing.T) {
 	}, 8, 1_000)
 	t.Cleanup(w.Stop)
 
-	for i := range 1_000 {
+	// More errors than the event sink holds entries.
+	for i := range 16 {
 		backend.sendError(t, fmt.Errorf("backend error %d", i))
 	}
 

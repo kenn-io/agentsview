@@ -32,6 +32,7 @@ func (im Importer) ImportExtracted(
 	}
 	config.ArchiveContent = im.DB.ArchiveContent()
 	config.CompleteSourceMirror = im.completeSourceMirror
+	config.OriginMetadata = im.OriginMetadata
 
 	engine := syncpkg.NewEngine(ctx, im.DB, config)
 	defer engine.Close()

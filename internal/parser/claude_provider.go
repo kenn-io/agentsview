@@ -350,6 +350,25 @@ func (p *claudeProvider) ParseUploadedTranscript(
 	return results, nil
 }
 
+func claudeIncrementalScanFor(req IncrementalRequest) claudeIncrementalScan {
+	return claudeIncrementalScan{
+		limit:         req.Fingerprint.Size,
+		startOrdinal:  req.StartOrdinal,
+		lastEntryUUID: req.LastEntryUUID,
+		stored: claudeStoredIdentity{
+			agentLabel:  req.StoredAgentLabel,
+			entrypoint:  req.StoredEntrypoint,
+			sessionKind: req.StoredSessionKind,
+		},
+		storedLinearParse:         req.StoredClaudeLinearParse,
+		storedTailClaudeMessageID: req.StoredLastClaudeMessageID,
+		storedTailTimestamp:       req.StoredTailTimestamp,
+		storedSessionName:         req.StoredSessionName,
+		storedPRLinks:             req.StoredPRLinks,
+		persistedSizes:            req.PersistedToolResultSizes,
+	}
+}
+
 func (p *claudeProvider) ParseIncremental(
 	ctx context.Context,
 	req IncrementalRequest,
@@ -363,7 +382,7 @@ func (p *claudeProvider) ParseIncremental(
 			errors.New("claude source path unavailable")
 	}
 	if req.Offset > 0 && req.Fingerprint.Size < req.Offset {
-		return IncrementalOutcome{ForceReplace: true},
+		return IncrementalOutcome{ForceReplace: true, FullParseReason: "file truncated"},
 			IncrementalNeedsFullParse, nil
 	}
 	if req.Fingerprint.Size == req.Offset {
@@ -380,27 +399,14 @@ func (p *claudeProvider) ParseIncremental(
 		// carry later ordinals. The session rebuilds authoritatively. The check
 		// sits after the no-new-data arm so an unchanged transcript never pays
 		// for the companion lookup.
-		return IncrementalOutcome{ForceReplace: true},
+		return IncrementalOutcome{ForceReplace: true, FullParseReason: "sibling subagent transcript"},
 			IncrementalNeedsFullParse, nil
 	}
 	newMsgs, links, endedAt, consumed, err := claudeParseSessionFrom(
 		ctx,
 		path,
 		req.Offset,
-		claudeIncrementalScan{
-			startOrdinal:  req.StartOrdinal,
-			lastEntryUUID: req.LastEntryUUID,
-			stored: claudeStoredIdentity{
-				agentLabel:  req.StoredAgentLabel,
-				entrypoint:  req.StoredEntrypoint,
-				sessionKind: req.StoredSessionKind,
-			},
-			storedLinearParse:         req.StoredClaudeLinearParse,
-			storedTailClaudeMessageID: req.StoredLastClaudeMessageID,
-			storedTailTimestamp:       req.StoredTailTimestamp,
-			storedSessionName:         req.StoredSessionName,
-			storedPRLinks:             req.StoredPRLinks,
-		},
+		claudeIncrementalScanFor(req),
 	)
 	if err != nil {
 		if IsIncrementalFullParseFallback(err) || errorsIsClaudeDAG(err) {
@@ -409,7 +415,7 @@ func (p *claudeProvider) ParseIncremental(
 			// fork means the full parse may drop or re-branch stored
 			// messages (small-gap retries follow the latest child),
 			// which the append-only write path would silently retain.
-			return IncrementalOutcome{ForceReplace: true},
+			return IncrementalOutcome{ForceReplace: true, FullParseReason: FullParseReason(err)},
 				IncrementalNeedsFullParse, nil
 		}
 		return IncrementalOutcome{}, IncrementalNeedsFullParse, err
@@ -426,7 +432,7 @@ func (p *claudeProvider) ParseIncremental(
 		return IncrementalOutcome{}, IncrementalNoNewData, nil
 	}
 	if req.StoredUserMessageCount == 0 && req.StoredSessionKind == "" && req.StoredEntrypoint == "sdk-cli" && slices.ContainsFunc(newMsgs, isRealClaudeUserMessage) {
-		return IncrementalOutcome{ForceReplace: true}, IncrementalNeedsFullParse, nil
+		return IncrementalOutcome{ForceReplace: true, FullParseReason: "first real prompt"}, IncrementalNeedsFullParse, nil
 	}
 	totalOut, peakCtx, hasTotalOut, hasPeakCtx := claudeProviderTokenTotals(newMsgs)
 	return IncrementalOutcome{

@@ -17,17 +17,28 @@ func readPersistedToolResultBytes(reader io.Reader) ([]byte, error) {
 // readPersistedToolResultText reads a saved tool output from f and returns it
 // as markTruncatedPersistedToolResult cuts it. The file is read straight into
 // the string, which is sized from the file's length, so an output of several
-// megabytes is allocated once.
-func readPersistedToolResultText(ctx context.Context, f *os.File) (string, error) {
+// megabytes is allocated once. limit is at most the 16 MiB cap, and reads stop
+// one byte past it.
+func readPersistedToolResultText(ctx context.Context, f *os.File, limit int64) (string, bool, error) {
 	var text strings.Builder
 	if info, err := f.Stat(); err == nil && info.Mode().IsRegular() {
-		text.Grow(int(min(info.Size(), maxPersistedToolResultSize+1)))
+		text.Grow(int(min(info.Size(), limit+1)))
 	}
-	r := io.LimitReader(ctxio.Reader{Context: ctx, Reader: f}, maxPersistedToolResultSize+1)
+	r := io.LimitReader(ctxio.Reader{Context: ctx, Reader: f}, limit+1)
 	if _, err := io.Copy(&text, r); err != nil {
-		return "", err
+		return "", false, err
 	}
-	return markTruncatedPersistedToolResult(text.String()), nil
+	return capPersistedToolResultText(text.String(), limit)
+}
+
+// capPersistedToolResultText applies the 16 MiB cap to text read up to limit.
+// Text that outgrew a limit below the cap is unresolved: cutting it would store
+// partial content as the whole output.
+func capPersistedToolResultText(text string, limit int64) (string, bool, error) {
+	if int64(len(text)) > limit && limit < maxPersistedToolResultSize {
+		return "", false, nil
+	}
+	return markTruncatedPersistedToolResult(text), true, nil
 }
 
 const persistedToolResultTruncatedSuffix = "\n\n[agentsview: persisted tool result truncated at 16 MiB]"

@@ -7,12 +7,10 @@ import (
 	"log"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 
 	"github.com/BurntSushi/toml"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/kit/atomicfile"
 )
 
 // AgentDirectoryConfig is the shared [agents.<id>] configuration. A nil
@@ -208,36 +206,9 @@ func (c *Config) migrateAgentTables() error {
 		if err != nil || !changed {
 			return err
 		}
-		path := c.configPath()
-		temp, err := os.CreateTemp(filepath.Dir(path), ".config.toml.*")
-		if err != nil {
-			return fmt.Errorf("creating temporary agent configuration: %w", err)
+		if err := writeConfigFileAtomically(c.configPath(), []byte(converted)); err != nil {
+			return fmt.Errorf("writing agent configuration: %w", err)
 		}
-		tempPath := temp.Name()
-		defer func() {
-			if tempPath != "" {
-				_ = os.Remove(tempPath)
-			}
-		}()
-		if err := temp.Chmod(0o600); err != nil {
-			_ = temp.Close()
-			return fmt.Errorf("setting temporary agent configuration permissions: %w", err)
-		}
-		if _, err := temp.WriteString(converted); err != nil {
-			_ = temp.Close()
-			return fmt.Errorf("writing temporary agent configuration: %w", err)
-		}
-		if err := temp.Sync(); err != nil {
-			_ = temp.Close()
-			return fmt.Errorf("syncing temporary agent configuration: %w", err)
-		}
-		if err := temp.Close(); err != nil {
-			return fmt.Errorf("closing temporary agent configuration: %w", err)
-		}
-		if err := atomicfile.Replace(tempPath, path); err != nil {
-			return fmt.Errorf("replacing agent configuration: %w", err)
-		}
-		tempPath = ""
 		return nil
 	})
 }

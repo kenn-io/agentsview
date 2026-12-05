@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -51,31 +52,43 @@ var messageUpdateSetClause = func() string {
 // Both sides go through the same resolve helpers the insert path
 // uses, so equality is defined on exactly the persisted tuples.
 func messageRowEqual(a, b Message) bool {
-	if a.DialogueText != b.DialogueText &&
-		(a.DialogueText == nil || b.DialogueText == nil || *a.DialogueText != *b.DialogueText) {
-		return false
-	}
-	if a.SessionID != b.SessionID || a.Ordinal != b.Ordinal ||
-		a.Role != b.Role || a.Content != b.Content ||
-		a.ThinkingText != b.ThinkingText || a.Timestamp != b.Timestamp ||
-		a.HasThinking != b.HasThinking || a.HasToolUse != b.HasToolUse ||
-		a.ContentLength != b.ContentLength || a.IsSystem != b.IsSystem ||
-		a.Model != b.Model || a.ReasoningEffort != b.ReasoningEffort ||
-		!bytes.Equal(a.TokenUsage, b.TokenUsage) ||
-		a.ContextTokens != b.ContextTokens || a.OutputTokens != b.OutputTokens ||
-		a.ProviderID != b.ProviderID ||
-		a.HasContextTokens != b.HasContextTokens ||
-		a.HasOutputTokens != b.HasOutputTokens ||
-		a.ClaudeMessageID != b.ClaudeMessageID ||
-		a.ClaudeRequestID != b.ClaudeRequestID ||
-		a.SourceType != b.SourceType || a.SourceSubtype != b.SourceSubtype ||
-		a.PromptSource != b.PromptSource || a.SourceUUID != b.SourceUUID ||
-		a.SourceParentUUID != b.SourceParentUUID ||
-		a.IsSidechain != b.IsSidechain ||
-		a.IsCompactBoundary != b.IsCompactBoundary {
-		return false
-	}
+	return messageColumnsEqual(a, b) && messageToolsEqual(a, b)
+}
 
+func messageColumnsEqual(a, b Message) bool {
+	return messageDialogueEqual(a, b) &&
+		bytes.Equal(a.TokenUsage, b.TokenUsage) &&
+		messageCoreColumnsEqual(a, b)
+}
+
+func messageDialogueEqual(a, b Message) bool {
+	if a.DialogueText == b.DialogueText {
+		return true
+	}
+	return a.DialogueText != nil && b.DialogueText != nil && *a.DialogueText == *b.DialogueText
+}
+
+func messageCoreColumnsEqual(a, b Message) bool {
+	return a.SessionID == b.SessionID && a.Ordinal == b.Ordinal &&
+		a.Role == b.Role && a.Content == b.Content &&
+		a.ThinkingText == b.ThinkingText && a.Timestamp == b.Timestamp &&
+		a.HasThinking == b.HasThinking && a.HasToolUse == b.HasToolUse &&
+		a.ContentLength == b.ContentLength && a.IsSystem == b.IsSystem &&
+		a.Model == b.Model && a.ReasoningEffort == b.ReasoningEffort &&
+		a.ContextTokens == b.ContextTokens && a.OutputTokens == b.OutputTokens &&
+		a.ProviderID == b.ProviderID &&
+		a.HasContextTokens == b.HasContextTokens &&
+		a.HasOutputTokens == b.HasOutputTokens &&
+		a.ClaudeMessageID == b.ClaudeMessageID &&
+		a.ClaudeRequestID == b.ClaudeRequestID &&
+		a.SourceType == b.SourceType && a.SourceSubtype == b.SourceSubtype &&
+		a.PromptSource == b.PromptSource && a.SourceUUID == b.SourceUUID &&
+		a.SourceParentUUID == b.SourceParentUUID &&
+		a.IsSidechain == b.IsSidechain &&
+		a.IsCompactBoundary == b.IsCompactBoundary
+}
+
+func messageToolsEqual(a, b Message) bool {
 	aCalls := resolveToolCalls([]Message{a}, []int64{0})
 	bCalls := resolveToolCalls([]Message{b}, []int64{0})
 	if len(aCalls) != len(bCalls) {
@@ -111,7 +124,11 @@ func messageRowEqual(a, b Message) bool {
 }
 
 // toolCallRowEqual compares the persisted tool_calls columns except
-// message_id (rowid-derived on both sides of a diff).
+// message_id (rowid-derived on both sides of a diff), repository_touches
+// (persisted in place by carryRepositoryTouches/saveObservedRepositoryTouches),
+// and observed_outcome/observed_repeat/sequence_ending (persisted in place by
+// updateToolObservationsTx when a caller supplies observations, and preserved
+// when a caller omits them).
 func toolCallRowEqual(a, b ToolCall) bool {
 	return a.SessionID == b.SessionID &&
 		a.ToolName == b.ToolName &&
@@ -126,15 +143,88 @@ func toolCallRowEqual(a, b ToolCall) bool {
 		a.CallIndex == b.CallIndex
 }
 
+func stringPtrEqual(a, b *string) bool {
+	if a == b {
+		return true
+	}
+	return a != nil && b != nil && *a == *b
+}
+
+func messageToolObservationsEqual(a, b Message) bool {
+	if len(a.ToolCalls) == 0 && len(b.ToolCalls) == 0 {
+		return true
+	}
+	aCalls := resolveToolCalls([]Message{a}, []int64{0})
+	bCalls := resolveToolCalls([]Message{b}, []int64{0})
+	if len(aCalls) != len(bCalls) {
+		return false
+	}
+	for i := range aCalls {
+		if aCalls[i].CallIndex != i || bCalls[i].CallIndex != i {
+			return false
+		}
+		if !stringPtrEqual(aCalls[i].ObservedOutcome, bCalls[i].ObservedOutcome) ||
+			!stringPtrEqual(aCalls[i].ObservedRepeat, bCalls[i].ObservedRepeat) ||
+			!stringPtrEqual(aCalls[i].SequenceEnding, bCalls[i].SequenceEnding) {
+			return false
+		}
+	}
+	return true
+}
+
+// retainedToolObservationsMatch reports whether every stored tool_calls row
+// that plan leaves in place already holds the observations applied to incoming.
+// When true, the caller can skip updateToolObservationsTx after applying plan.
+func retainedToolObservationsMatch(
+	stored, incoming []Message, plan messageDiffPlan,
+) bool {
+	rebuilt := make(map[int]bool, len(plan.updates))
+	for _, u := range plan.updates {
+		if u.toolsChanged || !u.rowChanged {
+			rebuilt[u.msg.Ordinal] = true
+		}
+	}
+	incomingByOrdinal := make(map[int]Message, len(incoming))
+	for _, m := range incoming {
+		incomingByOrdinal[m.Ordinal] = m
+	}
+	for _, old := range stored {
+		if rebuilt[old.Ordinal] {
+			continue
+		}
+		cur, ok := incomingByOrdinal[old.Ordinal]
+		if !ok {
+			return false
+		}
+		if !messageToolObservationsEqual(old, cur) {
+			return false
+		}
+	}
+	return true
+}
+
+type messageUpdateKind uint8
+
+const (
+	messageUpdateFull messageUpdateKind = iota
+	messageUpdateDialogueOnly
+	messageUpdateTokenUsageOnly
+	messageUpdateDialogueAndTokenUsage
+)
+
 type messageDiffUpdate struct {
-	id  int64
-	msg Message
+	id           int64
+	msg          Message
+	rowChanged   bool
+	toolsChanged bool
+	updateKind   messageUpdateKind
 }
 
 type messageDiffPlan struct {
 	updates            []messageDiffUpdate
 	inserts            []Message
 	unsafePinUpdateIDs []int64
+	bodyChanged        bool
 }
 
 // firstWrittenOrdinal returns the lowest ordinal the plan updates or
@@ -192,6 +282,9 @@ func reconcileReplacedConversationTx(
 func reconcileRewrittenConversationTx(
 	tx transactionQueries, sessionID string, stored, msgs []Message, usageOnly bool,
 ) error {
+	if err := fillPendingConversationUsageKeysTx(tx, sessionID, math.MinInt); err != nil {
+		return err
+	}
 	withoutToolCalls := func(in []Message) []Message {
 		out := make([]Message, len(in))
 		for i, m := range in {
@@ -309,6 +402,10 @@ func transcriptMessageEqual(a, b Message) bool {
 		msg.ToolCalls = append([]ToolCall(nil), msg.ToolCalls...)
 		for i := range msg.ToolCalls {
 			msg.ToolCalls[i].ResultContentLength = 0
+			msg.ToolCalls[i].RepositoryTouches = nil
+			msg.ToolCalls[i].ObservedOutcome = nil
+			msg.ToolCalls[i].ObservedRepeat = nil
+			msg.ToolCalls[i].SequenceEnding = nil
 			msg.ToolCalls[i].ResultEvents = append(
 				[]ToolResultEvent(nil),
 				msg.ToolCalls[i].ResultEvents...,
@@ -335,7 +432,7 @@ func transcriptMessageEqual(a, b Message) bool {
 //     (the ordinal now holds a different message, so pins must be
 //     re-matched by source_uuid — full replace's job), unless the
 //     stored row had none and gains one used once in incoming while
-//     staying unchanged or completing its text;
+//     keeping its role and content or completing its text;
 //   - more than half the stored rows changed (an ordinal-shifting
 //     rewrite, where full replace's source_uuid pin re-matching and
 //     bulk FTS handling are the right tool). Rows that only gain a
@@ -368,7 +465,24 @@ func planSessionMessageDiff(
 		switch {
 		case !exists:
 			plan.inserts = append(plan.inserts, m)
-		case !messageRowEqual(old, m):
+		default:
+			rowChanged := !messageColumnsEqual(old, m)
+			toolsChanged := !messageToolsEqual(old, m)
+			if !rowChanged && !toolsChanged {
+				continue
+			}
+			// When a message row itself changed, preserve the contract that
+			// rewriting that row rebuilds its tool calls unless the incoming
+			// tool calls already carry matching stored observations (as in a
+			// scoped upgrade after ApplyToolObservations). Identical rows
+			// (!rowChanged && !toolsChanged) still skip tool rewrites so
+			// writers that omit observations never blank unchanged sessions.
+			if rowChanged && !toolsChanged && !messageToolObservationsEqual(old, m) {
+				toolsChanged = true
+			}
+			if old.Role != m.Role || old.Content != m.Content {
+				plan.bodyChanged = true
+			}
 			gainsSourceUUID := old.SourceUUID == "" && m.SourceUUID != "" &&
 				incomingUUIDCounts[m.SourceUUID] == 1
 			if old.SourceUUID != m.SourceUUID && !gainsSourceUUID {
@@ -377,18 +491,39 @@ func planSessionMessageDiff(
 			withSourceUUID := old
 			withSourceUUID.SourceUUID = m.SourceUUID
 			onlyGainsSourceUUID := gainsSourceUUID && messageRowEqual(withSourceUUID, m)
+			// Only changes that replace the message body at an ordinal can
+			// represent an ordinal-shifting rewrite. In-place metadata,
+			// dialogue classification, or tool-metadata updates at the same
+			// ordinal/role/content keep every row identity stable.
+			sameMessageBody := old.Role == m.Role &&
+				(old.Content == m.Content || IsTextExtension(old.Content, m.Content))
 			// A gained ID proves nothing about which message moved where,
-			// so the row must be unchanged or the same reply completed.
-			if gainsSourceUUID && !onlyGainsSourceUUID &&
-				(old.Role != m.Role || !IsTextExtension(old.Content, m.Content)) {
+			// so the row must keep its body or complete the same reply.
+			if gainsSourceUUID && !sameMessageBody {
 				return messageDiffPlan{}, false
 			}
-			if !onlyGainsSourceUUID {
+			if !onlyGainsSourceUUID && !sameMessageBody {
 				shifting++
 			}
+			updateKind := messageUpdateFull
+			if rowChanged && messageCoreColumnsEqual(old, m) {
+				dialogueChanged := !messageDialogueEqual(old, m)
+				tokenUsageChanged := !bytes.Equal(old.TokenUsage, m.TokenUsage)
+				switch {
+				case dialogueChanged && tokenUsageChanged:
+					updateKind = messageUpdateDialogueAndTokenUsage
+				case dialogueChanged:
+					updateKind = messageUpdateDialogueOnly
+				case tokenUsageChanged:
+					updateKind = messageUpdateTokenUsageOnly
+				}
+			}
 			plan.updates = append(plan.updates, messageDiffUpdate{
-				id:  old.ID,
-				msg: m,
+				id:           old.ID,
+				msg:          m,
+				rowChanged:   rowChanged,
+				toolsChanged: toolsChanged,
+				updateKind:   updateKind,
 			})
 			if !messagePinIdentityStable(
 				old, m, storedUUIDCounts, incomingUUIDCounts,
@@ -488,40 +623,67 @@ func applySessionMessageDiffTx(ctx context.Context,
 	tx *sql.Tx, sessionID string, plan messageDiffPlan,
 ) error {
 	if len(plan.updates) > 0 {
+		const (
+			updateDialogueOnlySQL          = "UPDATE messages SET dialogue_text = ?, dialogue_is_content = ? WHERE id = ?"
+			updateTokenUsageOnlySQL        = "UPDATE messages SET token_usage = ?, usage_output_tokens = ?, usage_web_search_requests = ? WHERE id = ?"
+			updateDialogueAndTokenUsageSQL = "UPDATE messages SET dialogue_text = ?, dialogue_is_content = ?, token_usage = ?, usage_output_tokens = ?, usage_web_search_requests = ? WHERE id = ?"
+		)
 		updateSQL := "UPDATE messages SET " +
 			messageUpdateSetClause + " WHERE id = ?"
-		ids := make([]int64, 0, len(plan.updates))
-		ordinals := make([]int, 0, len(plan.updates))
-		msgs := make([]Message, 0, len(plan.updates))
+		toolIDs := make([]int64, 0)
+		toolOrdinals := make([]int, 0)
+		toolMsgs := make([]Message, 0)
 		for _, u := range plan.updates {
-			args := append(messageInsertArgs(u.msg), u.id)
-			if _, err := tx.ExecContext(ctx, updateSQL, args...); err != nil {
-				return fmt.Errorf(
-					"updating message ord=%d: %w",
-					u.msg.Ordinal, err,
-				)
+			updateRow := u.rowChanged || !u.toolsChanged
+			if updateRow {
+				var err error
+				switch u.updateKind {
+				case messageUpdateDialogueOnly:
+					dialogue, dialogueIsContent := StoredDialogue(u.msg.Content, u.msg.ThinkingText, u.msg.DialogueText)
+					_, err = tx.ExecContext(ctx, updateDialogueOnlySQL, dialogue, dialogueIsContent, u.id)
+				case messageUpdateTokenUsageOnly:
+					usageOutputTokens, usageWebSearchRequests := storedMessageUsageCounters(string(u.msg.TokenUsage))
+					_, err = tx.ExecContext(ctx, updateTokenUsageOnlySQL, string(u.msg.TokenUsage), usageOutputTokens, usageWebSearchRequests, u.id)
+				case messageUpdateDialogueAndTokenUsage:
+					dialogue, dialogueIsContent := StoredDialogue(u.msg.Content, u.msg.ThinkingText, u.msg.DialogueText)
+					usageOutputTokens, usageWebSearchRequests := storedMessageUsageCounters(string(u.msg.TokenUsage))
+					_, err = tx.ExecContext(ctx, updateDialogueAndTokenUsageSQL, dialogue, dialogueIsContent, string(u.msg.TokenUsage), usageOutputTokens, usageWebSearchRequests, u.id)
+				default:
+					args := append(messageInsertArgs(u.msg), u.id)
+					_, err = tx.ExecContext(ctx, updateSQL, args...)
+				}
+				if err != nil {
+					return fmt.Errorf(
+						"updating message ord=%d: %w",
+						u.msg.Ordinal, err,
+					)
+				}
 			}
-			ids = append(ids, u.id)
-			ordinals = append(ordinals, u.msg.Ordinal)
-			msgs = append(msgs, u.msg)
+			if u.toolsChanged || !u.rowChanged {
+				toolIDs = append(toolIDs, u.id)
+				toolOrdinals = append(toolOrdinals, u.msg.Ordinal)
+				toolMsgs = append(toolMsgs, u.msg)
+			}
 		}
-		if err := deleteToolRowsForMessagesTx(ctx,
-			tx, sessionID, ids, ordinals,
-		); err != nil {
-			return err
-		}
-		if err := insertToolCallsTx(
-			tx, resolveToolCalls(msgs, ids),
-		); err != nil {
-			return err
-		}
-		if err := insertToolResultEventsTx(
-			tx, resolveToolResultEvents(msgs),
-		); err != nil {
-			return err
-		}
-		if err := journalConversationToolSessionTx(tx, sessionID); err != nil {
-			return err
+		if len(toolIDs) > 0 {
+			if err := deleteToolRowsForMessagesTx(ctx,
+				tx, sessionID, toolIDs, toolOrdinals,
+			); err != nil {
+				return err
+			}
+			if err := insertToolCallsTx(
+				tx, resolveToolCalls(toolMsgs, toolIDs),
+			); err != nil {
+				return err
+			}
+			if err := insertToolResultEventsTx(
+				tx, resolveToolResultEvents(toolMsgs),
+			); err != nil {
+				return err
+			}
+			if err := journalConversationToolSessionTx(tx, sessionID); err != nil {
+				return err
+			}
 		}
 	}
 

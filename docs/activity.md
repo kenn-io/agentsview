@@ -24,7 +24,7 @@ current time.
 
 The toolbar uses the shared range picker with calendar **Day**, **Week**,
 **Month**, and **Custom** selections. Activity opens to the current day. It
-adopts and publishes shared ranges only when **Settings > Date ranges > Link
+adopts and publishes shared ranges only when **Settings > General > Link
 date ranges across pages** is enabled, and it does not adopt a shared range
 wider than Activity can represent.
 

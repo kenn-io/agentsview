@@ -13685,6 +13685,25 @@ func TestIncrementalSync_ClaudeOrdinalDriftRebuildsSession(t *testing.T) {
 	assert.Equal(t, 3, stored.NextOrdinal)
 }
 
+func TestClaudeIncrementalCausePrecedesSubagentTitleChange(t *testing.T) {
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	path := env.writeSession(t, env.claudeDir, filepath.Join("proj", "parent", "subagents", "agent-precedence.jsonl"), testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("first", tsZero),
+		testjsonl.ClaudeAssistantJSON("answer", tsZeroS1),
+	))
+	require.Zero(t, env.engine.SyncAll(t.Context(), nil).Failed)
+	require.NoError(t, env.db.InsertMessages(t.Context(), []db.Message{{SessionID: "agent-precedence", Ordinal: 2, Role: "user", Content: "stray"}}))
+	require.NoError(t, os.WriteFile(strings.TrimSuffix(path, ".jsonl")+".meta.json", []byte(`{"description":"Updated task"}`), 0o644))
+	appendClaudeSplitLines(t, path, testjsonl.ClaudeUserJSON("continued", tsZeroS5))
+	var logs lockedLogBuffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	env.engine.SyncPaths([]string{path})
+	assert.Contains(t, logs.String(), "full parse claude "+path+": stored ordinals drifted")
+	assert.NotContains(t, logs.String(), "full parse claude "+path+": subagent title changed")
+}
+
 func TestClaudeOrdinalDriftKeepsAmbiguousPinnedNote(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -14755,10 +14774,91 @@ func TestIncrementalSync_CodexFallbackLogIsProviderAgnostic(t *testing.T) {
 	log.SetOutput(prev)
 
 	logs := logBuf.String()
-	require.Contains(t, logs, "explicit full parse fallback",
+	require.Contains(t, logs, "full parse codex "+path+": subagent event",
 		"appended spawn-end event should force the full-parse fallback")
 	assert.NotContains(t, logs, "Claude",
 		"codex fallback must not be described as appended Claude lines")
+}
+
+func TestIncrementalSync_FirstImportsHaveNoFullParseCause(t *testing.T) {
+	env := setupTestEnv(t)
+	for _, id := range []string{"11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"} {
+		env.writeClaudeSession(t, "proj", id+".jsonl", testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("hello", tsEarly)))
+		env.writeCodexSession(t, filepath.Join("2026", "07", "14"), "rollout-2026-07-14T12-00-00-"+id+".jsonl", testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaJSON(id, "/workspace/project", "user", tsEarly),
+			testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1),
+		))
+	}
+	var logs lockedLogBuffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	require.Equal(t, 4, env.engine.SyncAll(t.Context(), nil).Synced)
+	assert.NotContains(t, logs.String(), "full parse claude ")
+	assert.NotContains(t, logs.String(), "full parse codex ")
+}
+
+func TestIncrementalSync_ClaudeRestoredSourceFullParseCause(t *testing.T) {
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	path := env.writeClaudeSession(t, "proj", "restored.jsonl", testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("first", tsEarly),
+		testjsonl.ClaudeAssistantJSON("answer", tsEarlyS1),
+	))
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	marked, err := env.db.MarkSessionSourceMissing(t.Context(), "local", "claude", "restored", path)
+	require.NoError(t, err)
+	require.True(t, marked)
+	appendClaudeSplitLines(t, path, testjsonl.ClaudeUserJSON("continued", tsEarlyS5))
+	var logs lockedLogBuffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	env.engine.SyncPaths([]string{path})
+	assert.Equal(t, 1, strings.Count(logs.String(), "full parse claude "))
+	assert.Contains(t, logs.String(), "full parse claude "+path+": source restored")
+	session, err := env.db.GetSessionFull(t.Context(), "restored")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Nil(t, session.SourceMissingAt)
+	assertSessionMessageCount(t, env.db, "restored", 3)
+}
+
+func TestIncrementalSync_CodexSameSizeFullParseCause(t *testing.T) {
+	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+	uuid := "c1d2e3f4-1234-4abc-9def-0123456789ae"
+	content := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "user", tsEarly),
+		testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1),
+	)
+	path := env.writeCodexSession(t, filepath.Join("2026", "07", "14"), "rollout-2026-07-14T12-00-00-"+uuid+".jsonl", content)
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(content, "hello", "other", 1)), 0o644))
+	var logs lockedLogBuffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	env.engine.SyncPaths([]string{path})
+	assert.Contains(t, logs.String(), "full parse codex "+path+": mtime changed, size unchanged")
+}
+
+func TestIncrementalSync_ClaudeRefreshFullParseCause(t *testing.T) {
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	path := env.writeClaudeSession(t, "proj", "refresh.jsonl", testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("hello", tsEarly),
+		testjsonl.ClaudeAssistantJSON("hello", tsEarlyS1),
+	))
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	var logs lockedLogBuffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	require.NoError(t, env.engine.SyncSingleSessionContext(t.Context(), "refresh"))
+	assert.NotContains(t, logs.String(), "full parse claude "+path)
+	content, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(string(content), "hello", "other", 1)), 0o644))
+	require.NoError(t, env.engine.SyncSingleSessionContext(t.Context(), "refresh"))
+	assert.Contains(t, logs.String(), "full parse claude "+path+": rewritten in place")
 }
 
 // A plain tool_result (no toolUseResult.agentId) appended after its
@@ -18769,5 +18869,141 @@ func TestImageTextSurvivesFullResync(t *testing.T) {
 				require.Equal(t, "orphan-image", after.Results[0].SessionID)
 			}
 		})
+	}
+}
+
+func TestIncrementalAppendRetentionUnderHeldLease(t *testing.T) {
+	t.Parallel()
+	smallStart := testjsonl.ClaudeUserJSON("start", tsZero)
+	splitLines := append([]string(nil),
+		claudeSplitShapes["cumulative_text"].lines...,
+	)
+	splitLines[0] = strings.ReplaceAll(
+		splitLines[0], "context", strings.Repeat("x", 600<<10),
+	)
+
+	for _, tt := range []struct {
+		name              string
+		capacity          int64
+		initial           []string
+		append            []string
+		sessionID         string
+		wantNoFullParse   bool
+		checkLeaseRelease bool
+		sidecarSize       int64
+		priorSidecar      bool
+		wantPressure      bool
+	}{
+		{
+			name: "persisted output", capacity: 2 << 20, initial: []string{smallStart},
+			sessionID: "sidecar", sidecarSize: 600 << 10, wantPressure: true,
+			checkLeaseRelease: true,
+		},
+		{
+			name: "prior persisted output", capacity: 2 << 20, initial: []string{smallStart},
+			append: []string{testjsonl.ClaudeUserJSON("next", tsZeroS5)}, sessionID: "prior", sidecarSize: 600 << 10, priorSidecar: true,
+		},
+		{
+			name: "oversized persisted output", capacity: 128 << 20, initial: []string{smallStart},
+			sessionID: "oversized", sidecarSize: 40 << 20,
+		},
+		{
+			name:              "split suffix",
+			capacity:          2 << 20,
+			initial:           splitLines[:3],
+			append:            splitLines[3:],
+			sessionID:         "split",
+			wantNoFullParse:   true,
+			checkLeaseRelease: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
+			env, dir := newClaudeSplitTestEnv(
+				t, counter, config.ArchiveContentFull,
+			)
+			sync.SetParseRetentionCapacity(env.engine, tt.capacity)
+			path := filepath.Join(dir, "proj", tt.sessionID+".jsonl")
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+			if tt.sidecarSize > 0 {
+				sidecar := filepath.Join(dir, "proj", tt.sessionID, "tool-results", "output.txt")
+				require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o755))
+				f, err := os.Create(sidecar)
+				require.NoError(t, err)
+				require.NoError(t, f.Truncate(tt.sidecarSize))
+				require.NoError(t, f.Close())
+				line := fmt.Sprintf(`{"type":"user","timestamp":"2024-01-01T10:00:03Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"<persisted-output>"}]},"toolUseResult":{"persistedOutputPath":%q}}`, sidecar)
+				if tt.priorSidecar {
+					tt.initial = append(tt.initial, line)
+				} else {
+					tt.append = []string{line}
+				}
+			}
+			require.NoError(t, os.WriteFile(path, []byte(strings.Join(tt.initial, "\n")+"\n"), 0o644))
+			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+			counter.full.Store(0)
+
+			syncAppendWhileRetentionIsHeld(
+				t, env.engine, path, strings.Join(tt.append, "\n")+"\n",
+				tt.wantPressure, tt.checkLeaseRelease,
+			)
+			if tt.wantNoFullParse {
+				assert.Zero(t, counter.full.Load(),
+					"finishing the split response must not re-parse the transcript")
+				msgs := fetchMessages(t, env.db, tt.sessionID)
+				require.Len(t, msgs, 2)
+				assert.Equal(t, "Hello world", msgs[1].Content)
+			}
+		})
+	}
+}
+
+func syncAppendWhileRetentionIsHeld(
+	t *testing.T, engine *sync.Engine, path, appended string,
+	wantPressure, checkLeaseRelease bool,
+) {
+	t.Helper()
+	release, err := sync.HoldParseRetention(t.Context(), engine, 1)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	completed := false
+	started := false
+	t.Cleanup(func() {
+		cancel()
+		release()
+		if started && !completed {
+			<-done
+		}
+	})
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(appended)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	started = true
+	go func() { done <- engine.SyncPathsContext(ctx, []string{path}) }()
+	select {
+	case <-sync.ParseRetentionPressure(engine):
+		require.True(t, wantPressure,
+			"an admitted append waited for the held retention lease")
+		release()
+		err = <-done
+		completed = true
+		require.NoError(t, err)
+	case err = <-done:
+		completed = true
+		require.False(t, wantPressure,
+			"a prefix rebuild should wait for the held retention lease")
+		require.NoError(t, err)
+	}
+	if checkLeaseRelease {
+		release()
+		cancelled, cancelNow := context.WithCancel(t.Context())
+		cancelNow()
+		releaseAll, err := sync.HoldParseRetention(cancelled, engine, -1)
+		require.NoError(t, err, "the append lease must be released after sync")
+		releaseAll()
 	}
 }

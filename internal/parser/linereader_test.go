@@ -195,3 +195,24 @@ func BenchmarkReadCodexJSONLReader(b *testing.B) {
 	b.StopTimer()
 	require.NoError(b, err)
 }
+
+func TestReadJSONLFromCountingCapturedLimit(t *testing.T) {
+	first := `{"type":"user","message":"first"}` + "\n"
+	second := `{"type":"user","message":"second"}`
+	path := createTestFile(t, "limited.jsonl", first+second)
+	var lines []string
+	consumed, _, err := readJSONLFromCounting(t.Context(), path, int64(len(first)), int64(len(first)+len(second)), func(line string) {
+		lines = append(lines, line)
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(len(second)), consumed)
+	assert.Equal(t, []string{second}, lines)
+
+	lines = nil
+	consumed, _, err = readJSONLFromCounting(t.Context(), path, int64(len(first)), int64(len(first)+len(second)-1), func(line string) {
+		lines = append(lines, line)
+	})
+	require.NoError(t, err)
+	assert.Zero(t, consumed)
+	assert.Empty(t, lines)
+}

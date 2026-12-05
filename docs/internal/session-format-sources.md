@@ -5628,14 +5628,25 @@ schemas keep their existing ordering behavior.
   `conversation_summaries(conversation_id PRIMARY KEY, title, ...)` in the
   desktop app. The IDE root is read the same way but remains unconfirmed;
   `antigravity-cli` shares the same title store table and reconciliation path
-  (reverified 2026-11-26 against local `antigravity-acp` profiles under
+  (reverified 2026-12-03 against local `antigravity-acp` profiles under
   `~/.t3/userdata/providers/antigravity/<hash>/antigravity-acp`, where
   `conversation_summaries.title` holds generated conversation titles, and
   standalone `~/.gemini/antigravity-cli/conversation_summaries.db`, where
-  `title` was empty `""`). Titles stay out of the transcript fingerprint:
-  parsing copies the saved title, and each sync pass copies changed titles
-  onto stored sessions, including those whose transcript is gone. A NULL title
-  or unreadable store keeps the stored title; a blank title clears it.
+  `title` was empty `""`). When `conversation_summaries.title` is NULL, empty
+  `""`, or has no row, AgentsView falls back to
+  `<root>/annotations/<uuid>.pbtxt` (`title:"..."`; reverified 2026-12-04:
+  all 1,333 local `antigravity-cli` and `antigravity-acp` annotation files
+  have a `title:"..."` line). IDE annotation titles are read the same way but
+  remain unconfirmed. Parsing copies the resolved title, and each sync pass
+  copies changed titles onto stored sessions, including those whose transcript
+  is gone. CLI titles stay out of the transcript fingerprint. For IDE sessions
+  backed by `conversations/<uuid>.db`, the annotation file is a fingerprint
+  companion (it also carries `last_user_view_time`), so an annotation change
+  reparses the session; for brain-only IDE sessions it updates only the title.
+  An unreadable store keeps the stored title. A blank summary title clears it
+  only when the annotations directory can be listed and holds no title for the
+  conversation; an unreadable annotation file or directory keeps the stored
+  title of each affected conversation.
   Rechecked 2026-10-13 with synthetic stores: missing tables or columns
   preserve archived titles; 17 roots retain applied title states; checkpointed
   renames with matching markers refresh on main-file or framed-WAL events,
@@ -5822,10 +5833,10 @@ schemas keep their existing ordering behavior.
   `antigravity-cli`, expands per-instance roots dynamically across both T3
   Code and user-configured meta-harness containers
   (`internal/config/meta_harnesses.go`, `internal/parser/instance_container.go`,
-  and `internal/parser/antigravity_cli_provider.go`), and imports
-  `conversation_summaries.title` into `session_name` on parse and native-title
-  reconciliation (excluding `implicit/` sessions). Evidence remains
-  `no-public-source`.
+  and `internal/parser/antigravity_cli_provider.go`), and imports titles into
+  `session_name` on parse and native-title reconciliation (excluding
+  `implicit/` sessions) with precedence `conversation_summaries.title`, then
+  `annotations/<uuid>.pbtxt`. Evidence remains `no-public-source`.
 
 ## iFlow CLI (`iflow`)
 
