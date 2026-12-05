@@ -1,0 +1,60 @@
+package sync
+
+import (
+	"context"
+	"sync"
+)
+
+type passGateKey struct{}
+
+type passGate struct {
+	mu      sync.Mutex
+	paused  bool
+	started int
+	resume  chan struct{}
+}
+
+func (e *Engine) withPassGate(ctx context.Context, mode syncWriteMode) context.Context {
+	if e.forceParse || e.forceFullParse || mode != syncWriteDefault || firstImportFromContext(ctx) != nil || ctx.Value(noHandoffKey{}) != nil {
+		return ctx
+	}
+	return context.WithValue(ctx, passGateKey{}, &passGate{resume: make(chan struct{})})
+}
+
+func passGateFrom(ctx context.Context) *passGate {
+	gate, _ := ctx.Value(passGateKey{}).(*passGate)
+	return gate
+}
+
+// admit serializes starting a read with live callers entering the lock queue.
+func (g *passGate) admit(ctx context.Context, lock *engineSyncLock) {
+	for {
+		lock.state.Lock()
+		live := len(lock.queue) > 0 && lock.queue[0].live
+		g.mu.Lock()
+		if !g.paused && !live {
+			g.started++
+			g.mu.Unlock()
+			lock.state.Unlock()
+			return
+		}
+		resume := g.resume
+		g.mu.Unlock()
+		lock.state.Unlock()
+		select {
+		case <-resume:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func (g *passGate) stop() int { g.mu.Lock(); defer g.mu.Unlock(); g.paused = true; return g.started }
+
+func (g *passGate) resumeAll() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.paused = false
+	close(g.resume)
+	g.resume = make(chan struct{})
+}

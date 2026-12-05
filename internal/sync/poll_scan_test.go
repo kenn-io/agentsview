@@ -250,6 +250,27 @@ func TestPollProviderRootsGroupedSyncsChangesAcrossPages(t *testing.T) {
 	}
 }
 
+func TestPolledPathsUseOrdinaryQueue(t *testing.T) {
+	root := t.TempDir()
+	pollPath := filepath.Join(root, "project", "poll.jsonl")
+	writeClaudePollSession(t, pollPath, "poll")
+	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(engine.Close)
+
+	pollDone := make(chan error, 1)
+	func() {
+		engine.syncMu.Lock()
+		defer engine.syncMu.Unlock()
+		go func() { pollDone <- engine.syncPollScanPaths(t.Context(), []string{pollPath}) }()
+		require.Eventually(t, func() bool { return engine.syncMu.waiting() == 1 }, 10*time.Second, time.Millisecond)
+		assert.False(t, engine.syncMu.liveWaiting())
+	}()
+	require.NoError(t, requireReceiveWithin(t, pollDone, 10*time.Second))
+}
+
 func TestPollProviderRootsGroupedReconcilesRootsItCannotCompare(t *testing.T) {
 	t.Parallel()
 	requirePollChangeTimes(t)
