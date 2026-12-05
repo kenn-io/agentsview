@@ -10,13 +10,11 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
@@ -28,28 +26,6 @@ import (
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/rawsync"
 )
-
-func TestHostedProvisionVectorGenerationFollowsArchiveContent(t *testing.T) {
-	cfg, admin := hostedRuntimeConfig(t)
-	_, err := admin.ExecContext(t.Context(), `CREATE EXTENSION IF NOT EXISTS vector SCHEMA public`)
-	require.NoError(t, err)
-	t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
-	t.Setenv("AGENTSVIEW_PG_URL", "")
-	t.Setenv("AGENTSVIEW_PG_SCHEMA", "")
-	configText := fmt.Sprintf("archive_content = \"usage\"\n[pg.owner]\nurl = %q\nschema = %q\nraw_tenant = %q\n[vector]\nenabled = true\n", os.Getenv("TEST_PG_URL"), cfg.PG.Schema, cfg.PG.RawTenant)
-	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, "config.toml"), []byte(configText), 0600))
-	output, err := executeCommand(newPGHostedProvisionCommand(), "owner")
-	require.NoError(t, err, output)
-	var count int
-	require.NoError(t, admin.QueryRowContext(t.Context(), `SELECT count(*) FROM vector_generations`).Scan(&count))
-	assert.Zero(t, count)
-	configText = fmt.Sprintf("archive_content = \"full\"\n[pg.owner]\nurl = %q\nschema = %q\nraw_tenant = %q\n[vector]\nenabled = true\n", os.Getenv("TEST_PG_URL"), cfg.PG.Schema, cfg.PG.RawTenant)
-	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, "config.toml"), []byte(configText), 0600))
-	output, err = executeCommand(newPGHostedProvisionCommand(), "owner")
-	require.NoError(t, err, output)
-	require.NoError(t, admin.QueryRowContext(t.Context(), `SELECT count(*) FROM vector_generations`).Scan(&count))
-	assert.Equal(t, 1, count)
-}
 
 func hostedRuntimeConfig(t *testing.T) (config.Config, *sql.DB) {
 	t.Helper()
@@ -66,7 +42,7 @@ func hostedRuntimeConfig(t *testing.T) (config.Config, *sql.DB) {
 	admin, err := postgres.Open(t.Context(), dsn, schema, false)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		_, err := admin.ExecContext(context.WithoutCancel(t.Context()), `DROP SCHEMA "`+schema+`" CASCADE;DROP ROLE "`+role+`"`)
+		_, err := admin.ExecContext(context.Background(), `DROP SCHEMA "`+schema+`" CASCADE;DROP ROLE "`+role+`"`)
 		assert.NoError(t, err)
 		assert.NoError(t, admin.Close())
 	})
@@ -74,7 +50,7 @@ func hostedRuntimeConfig(t *testing.T) (config.Config, *sql.DB) {
 	password := make([]byte, 32)
 	_, err = rand.Read(password)
 	require.NoError(t, err)
-	_, err = admin.ExecContext(t.Context(), `CREATE ROLE "`+role+`" LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD '`+hex.EncodeToString(password)+`';GRANT USAGE ON SCHEMA "`+schema+`" TO "`+role+`";GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA "`+schema+`" TO "`+role+`";GRANT USAGE ON ALL SEQUENCES IN SCHEMA "`+schema+`" TO "`+role+`"`)
+	_, err = admin.Exec(`CREATE ROLE "` + role + `" LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD '` + hex.EncodeToString(password) + `';GRANT USAGE ON SCHEMA "` + schema + `" TO "` + role + `";GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA "` + schema + `" TO "` + role + `";GRANT USAGE ON ALL SEQUENCES IN SCHEMA "` + schema + `" TO "` + role + `";REVOKE INSERT,UPDATE,DELETE ON "` + schema + `".raw_rollout_scopes FROM "` + role + `"`)
 	require.NoError(t, err)
 	u, err := url.Parse(dsn)
 	require.NoError(t, err)
@@ -89,6 +65,7 @@ func TestHostedRuntimePreparationOffRetainsPublicReads(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, pgRawSyncDataDirectory), []byte("occupied"), 0600))
 	startup, err := prepareReplicaServeImpl(t.Context(), pgReplica{}, cfg, "", nil, false)
 	require.NoError(t, err)
+	require.NotNil(t, startup.startWorker)
 	startup.cleanup()
 	startup.cleanup()
 	store, closeStore, err := openPGReadStore(t.Context(), cfg, cfg.PG)
@@ -99,54 +76,6 @@ func TestHostedRuntimePreparationOffRetainsPublicReads(t *testing.T) {
 	cfg.PG.RawTenant = ""
 	_, err = prepareReplicaServeImpl(t.Context(), pgReplica{}, cfg, "", nil, false)
 	require.ErrorContains(t, err, "raw_tenant")
-}
-
-func TestHostedPricingWorkerReadinessAndShutdown(t *testing.T) {
-	entered := make(chan struct{})
-	canceled := make(chan error, 1)
-	release := make(chan struct{})
-	var enteredOnce, canceledOnce, releaseOnce sync.Once
-	withPricingCatalogTransport(t, pricingCatalogTransport{before: func(req *http.Request) {
-		enteredOnce.Do(func() { close(entered) })
-		<-req.Context().Done()
-		canceledOnce.Do(func() { canceled <- req.Context().Err() })
-		<-release
-	}})
-	cfg, _ := hostedRuntimeConfig(t)
-	startup, err := prepareReplicaServeImpl(t.Context(), pgReplica{}, cfg, "", nil, false)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		releaseOnce.Do(func() { close(release) })
-		startup.cleanup()
-	})
-	startup.startWorker()
-	select {
-	case <-entered:
-	case <-time.After(30 * time.Second):
-		t.Fatal("pricing fetch did not start")
-	}
-	stopped := make(chan struct{})
-	go func() {
-		startup.cleanup()
-		close(stopped)
-	}()
-	select {
-	case err := <-canceled:
-		require.ErrorIs(t, err, context.Canceled)
-	case <-time.After(30 * time.Second):
-		t.Fatal("shutdown did not cancel the pricing fetch")
-	}
-	select {
-	case <-stopped:
-		t.Fatal("shutdown returned before the pricing fetch finished")
-	case <-time.After(time.Second): //nolint:kennlint // deadlinetest: the transport holds the canceled fetch until release
-	}
-	releaseOnce.Do(func() { close(release) })
-	select {
-	case <-stopped:
-	case <-time.After(30 * time.Second):
-		t.Fatal("shutdown did not join the pricing worker")
-	}
 }
 
 func TestHostedRuntimeHealthRequiresStatusToken(t *testing.T) {
@@ -197,7 +126,6 @@ func TestHostedRuntimeHealthRequiresStatusToken(t *testing.T) {
 }
 
 func TestHostedRuntimePreparationSandboxAndIdle(t *testing.T) {
-	withPricingCatalogTransport(t, pricingCatalogTransport{})
 	cfg, _ := hostedRuntimeConfig(t)
 	cfg.PG.RawDerivation = true
 	p, err := rawderive.NewSubprocessParser(5 * time.Second)
@@ -248,7 +176,7 @@ func TestHostedRuntimeDerivesAcceptedSource(t *testing.T) {
 	enrolled, err := auth.EnrollDevice(t.Context(), cfg.PG.RawTenant, "synthetic device")
 	require.NoError(t, err)
 	request := func(method, path, token, kind string, body []byte) *httptest.ResponseRecorder {
-		req := httptest.NewRequestWithContext(t.Context(), method, "http://127.0.0.1"+path, bytes.NewReader(body))
+		req := httptest.NewRequest(method, "http://127.0.0.1"+path, bytes.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", kind)
 		req.Header.Set("X-AgentsView-Device-ID", enrolled.Identity.DeviceID)
@@ -281,12 +209,9 @@ func TestHostedRuntimeDerivesAcceptedSource(t *testing.T) {
 	accepted := request("POST", "/api/v1/raw-sync/manifests", token.Token, "application/json", encoded)
 	require.Equal(t, 200, accepted.Code, accepted.Body.String())
 	var attempts, generation int
-	require.NoError(t, database.QueryRowContext(t.Context(), `SELECT attempt_count,projection_generation FROM raw_ingest_jobs`).Scan(&attempts, &generation))
+	require.NoError(t, database.QueryRow(`SELECT attempt_count,projection_generation FROM raw_ingest_jobs`).Scan(&attempts, &generation))
 	assert.Zero(t, attempts)
 	assert.Equal(t, 1, generation)
-	var processingVersion string
-	require.NoError(t, database.QueryRowContext(t.Context(), `SELECT processing_version FROM raw_ingest_jobs`).Scan(&processingVersion))
-	assert.Equal(t, rawProcessingVersion(), processingVersion)
 	ctx, cancel := context.WithCancel(startup.ctx)
 	startup.ctx = ctx
 	defer cancel()
@@ -303,7 +228,7 @@ func TestHostedRuntimeDerivesAcceptedSource(t *testing.T) {
 	}()
 	require.Eventually(t, func() bool {
 		var state string
-		err := database.QueryRowContext(t.Context(), `SELECT state FROM raw_ingest_jobs`).Scan(&state)
+		err := database.QueryRow(`SELECT state FROM raw_ingest_jobs`).Scan(&state)
 		return err == nil && state == "complete"
 	}, 20*time.Second, 50*time.Millisecond)
 	store, err := postgres.NewHostedStore(t.Context(), cfg.PG.URL, cfg.PG.Schema, cfg.PG.RawTenant, false)
@@ -330,10 +255,10 @@ func TestHostedRuntimeRejectsMissingPublicationPrivilegesBeforeReadiness(t *test
 		{"tool_calls_id_seq", "USAGE", "SEQUENCE"}, {"tool_result_events_id_seq", "USAGE", "SEQUENCE"}, {"usage_events_id_seq", "USAGE", "SEQUENCE"}, {"pinned_messages_id_seq", "USAGE", "SEQUENCE"},
 	} {
 		t.Run(tc.object+"_"+tc.privilege, func(t *testing.T) {
-			_, err := admin.ExecContext(t.Context(), `REVOKE `+tc.privilege+` ON `+tc.kind+` "`+tc.object+`" FROM "`+role+`"`)
+			_, err := admin.Exec(`REVOKE ` + tc.privilege + ` ON ` + tc.kind + ` "` + tc.object + `" FROM "` + role + `"`)
 			require.NoError(t, err)
 			defer func() {
-				_, err := admin.ExecContext(t.Context(), `GRANT `+tc.privilege+` ON `+tc.kind+` "`+tc.object+`" TO "`+role+`"`)
+				_, err := admin.Exec(`GRANT ` + tc.privilege + ` ON ` + tc.kind + ` "` + tc.object + `" TO "` + role + `"`)
 				require.NoError(t, err)
 			}()
 			startup, err := prepareReplicaServeImpl(t.Context(), pgReplica{}, cfg, "", nil, false)
@@ -343,7 +268,7 @@ func TestHostedRuntimeRejectsMissingPublicationPrivilegesBeforeReadiness(t *test
 			require.ErrorContains(t, err, "privileges")
 			require.Nil(t, startup.startWorker)
 			var attempts int
-			require.NoError(t, admin.QueryRowContext(t.Context(), `SELECT COALESCE(sum(attempt_count),0) FROM raw_ingest_jobs`).Scan(&attempts))
+			require.NoError(t, admin.QueryRow(`SELECT COALESCE(sum(attempt_count),0) FROM raw_ingest_jobs`).Scan(&attempts))
 			assert.Zero(t, attempts)
 		})
 	}

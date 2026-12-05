@@ -11,7 +11,7 @@ import (
 
 // HostedTable describes a tenant-owned table. Keys omit tenant_id; the installer
 // always prefixes it. Extend the inventory with projection tables when their
-// schema lands. Unknown tables fail closed.
+// schema lands. Unknown tables (including vector storage) fail closed.
 type HostedTable struct {
 	Name        string
 	Key         []string
@@ -59,6 +59,7 @@ var hostedTables = append([]HostedTable{
 	{Name: "vector_generation_machines", Key: []string{"generation_id", "machine"}},
 	{Name: "vector_documents", Key: []string{"doc_key"}},
 	{Name: "vector_push_state", Key: []string{"generation_id", "session_id"}},
+	{Name: "raw_rollout_scopes", Key: []string{"device_id", "provider"}},
 	{Name: "hosted_tenant_binding", Key: []string{"singleton"}},
 	{Name: "sync_metadata", Key: []string{"key"}},
 	{Name: "sessions", Key: []string{"id"}},
@@ -120,6 +121,7 @@ var hostedCoreUpgradeTables = []struct{ name, ddl string }{
 	{"image_text", imageTextDDL},
 	{"retained_commit_links", retainedCommitLinksDDL},
 	{"pricing_meta", pricingMetaDDL},
+	{"raw_rollout_scopes", rawRolloutDDL},
 }
 
 // installHostedCoreUpgrade adds only missing upgrade tables to an already
