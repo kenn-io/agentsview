@@ -1539,61 +1539,114 @@ func TestUsageJournaledRepricesSavedZeroCostGemini4AfterUpgrade(t *testing.T) {
 }
 
 func TestUsageJournaledPartialReads(t *testing.T) {
+	changedMessages := []Message{{
+		SessionID:  "session",
+		Ordinal:    0,
+		Role:       "assistant",
+		Model:      "journal-model",
+		Timestamp:  "2026-08-10T23:30:00Z",
+		TokenUsage: []byte(`{"input_tokens":900}`),
+	}}
 	for _, tc := range []struct {
-		name        string
-		activeSince string
-		want        int
+		name         string
+		from         string
+		activeSince  string
+		want         int
+		catchingUp   bool
+		warm         bool
+		messages     []Message
+		cursorEvents []CursorUsageEvent
+		lostInstall  bool
+		pricing      []ModelPricing
+		checkExact   bool
+		exactTokens  int
 	}{
-		{"day totals", "", 100},
-		{"recent", "2026-08-01T00:00:00Z", 100},
-		{"not recent", "2026-09-01T00:00:00Z", 0},
-		{"pricing", "", 900},
-		{"cursor gap", "", 100},
-		{"lost install", "", 0},
+		{
+			name:        "changed session",
+			from:        "2026-08-10",
+			want:        100,
+			catchingUp:  true,
+			warm:        true,
+			messages:    changedMessages,
+			checkExact:  true,
+			exactTokens: 900,
+		},
+		{
+			name:        "recent sessions",
+			from:        "2026-08-10",
+			activeSince: "2026-08-01T00:00:00Z",
+			want:        100,
+			catchingUp:  true,
+			messages:    changedMessages,
+		},
+		{
+			name:        "sessions outside active-since filter",
+			from:        "2026-08-10",
+			activeSince: "2026-09-01T00:00:00Z",
+			want:        0,
+			catchingUp:  true,
+			messages:    changedMessages,
+		},
+		{
+			name:     "pricing change",
+			from:     "2026-08-10",
+			want:     900,
+			messages: changedMessages,
+			pricing:  []ModelPricing{{ModelPattern: "journal-model", InputPerMTok: money.Money{Microdollars: 2_000_000}}},
+		},
+		{
+			name:         "cursor gap",
+			from:         "2026-08-03",
+			want:         100,
+			catchingUp:   true,
+			cursorEvents: []CursorUsageEvent{{OccurredAt: "2026-08-04T09:00:00Z", Model: "journal-model", InputTokens: 11, Charged: money.MustParseDollars("0.10"), DedupKey: "interactive"}},
+			checkExact:   true,
+			exactTokens:  111,
+		},
+		{
+			name:        "lost install",
+			from:        "2026-08-10",
+			want:        0,
+			catchingUp:  true,
+			lostInstall: true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			database := testDB(t)
 			seedJournaledUsage(t, database, "session")
-			filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", ActiveSince: tc.activeSince, Breakdowns: tc.name == "day totals"}
-			if tc.name == "cursor gap" {
-				filter.From = "2026-08-03"
-			}
+			filter := UsageFilter{From: tc.from, To: "2026-08-10", Timezone: "UTC", ActiveSince: tc.activeSince}
 			cache := warmJournaledUsage(t, database, filter)
-			if tc.name == "day totals" {
+			if tc.warm {
 				filter.Partial = true
 				warm, err := database.GetDailyUsage(t.Context(), filter)
 				require.NoError(t, err)
 				assert.False(t, warm.CatchingUp)
 				assert.Equal(t, 100, warm.Totals.InputTokens)
-				filter.Partial = false
 			}
-			switch tc.name {
-			case "cursor gap":
-				require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{{OccurredAt: "2026-08-04T09:00:00Z", Model: "journal-model", InputTokens: 11, Charged: money.MustParseDollars("0.10"), DedupKey: "interactive"}}))
-			case "lost install":
+			if tc.messages != nil {
+				require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", tc.messages))
+			}
+			if len(tc.cursorEvents) > 0 {
+				require.NoError(t, database.InsertCursorUsageEvents(t.Context(), tc.cursorEvents))
+			}
+			if tc.lostInstall {
 				_, err := cache.db.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE session_id = 'session'`)
 				require.NoError(t, err)
-			default:
-				require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Ordinal: 0, Role: "assistant", Model: "journal-model", Timestamp: "2026-08-10T23:30:00Z", TokenUsage: []byte(`{"input_tokens":900}`)}}))
 			}
-			if tc.name == "pricing" {
-				require.NoError(t, database.UpsertModelPricing([]ModelPricing{{ModelPattern: "journal-model", InputPerMTok: money.Money{Microdollars: 2_000_000}}}))
+			if tc.pricing != nil {
+				require.NoError(t, database.UpsertModelPricing(tc.pricing))
 			}
 			filter.Partial = true
 			partial, err := database.GetDailyUsage(t.Context(), filter)
 			require.NoError(t, err)
-			assert.Equal(t, tc.name != "pricing", partial.CatchingUp)
+			assert.Equal(t, tc.catchingUp, partial.CatchingUp)
 			assert.Equal(t, tc.want, partial.Totals.InputTokens)
-			if tc.name == "day totals" || tc.name == "cursor gap" {
+			if tc.checkExact {
 				filter.Partial = false
 				exact, err := database.GetDailyUsage(t.Context(), filter)
 				require.NoError(t, err)
 				assert.False(t, exact.CatchingUp)
-				if tc.name == "cursor gap" {
-					assert.Equal(t, partial.Totals.InputTokens+11, exact.Totals.InputTokens)
-				} else {
-					assert.Equal(t, 900, exact.Totals.InputTokens)
-				}
+				assert.Equal(t, tc.exactTokens, exact.Totals.InputTokens)
 			}
 		})
 	}

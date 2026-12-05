@@ -42,9 +42,7 @@ afterEach(() => {
     unmount(component);
     component = undefined;
   }
-  usage.cancelInFlightReads();
   usage.summary = null;
-  usage.errors.summary = null;
   vi.restoreAllMocks();
   document.body.innerHTML = "";
 });

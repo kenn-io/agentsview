@@ -572,21 +572,28 @@ func TestUsageRoutesRejectUnknownProjectKeysBeforeQuerying(t *testing.T) {
 
 func TestUsageSummaryPartialOptIn(t *testing.T) {
 	for _, tc := range []struct {
-		name, suffix string
-		partial      bool
+		name, suffix     string
+		partial          bool
+		resultCatchingUp bool
 	}{
-		{"default", "", false},
-		{"partial", "&partial=true", true},
+		{"default exact", "", false, false},
+		{"partial catches up", "&partial=true", true, true},
+		{"partial exact answer", "&partial=true", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			spy := &usageSummaryCountsSpy{result: db.DailyUsageResult{CatchingUp: tc.partial, Daily: []db.DailyUsageEntry{{Date: "2024-06-01"}}}}
+			spy := &usageSummaryCountsSpy{
+				result: db.DailyUsageResult{
+					CatchingUp: tc.resultCatchingUp,
+					Daily:      []db.DailyUsageEntry{{Date: "2024-06-01"}},
+				},
+			}
 			s := newRoutedTestServerWithStore(t, spy)
 			w := serveGet(t, s, "/api/v1/usage/summary?"+oneDayUsageRange+tc.suffix)
 			assertRecorderStatus(t, w, http.StatusOK)
 			var response UsageSummaryResponse
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
-			assert.Equal(t, tc.partial, response.CatchingUp)
-			if !tc.partial {
+			assert.Equal(t, tc.resultCatchingUp, response.CatchingUp)
+			if !tc.resultCatchingUp {
 				assert.NotContains(t, w.Body.String(), `"catchingUp"`)
 			}
 			require.Len(t, spy.filters, 1)

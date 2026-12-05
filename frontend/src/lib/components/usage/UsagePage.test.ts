@@ -121,7 +121,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  usage.cancelInFlightReads();
   document.body.innerHTML = "";
   router.route = "sessions";
   router.params = {};
