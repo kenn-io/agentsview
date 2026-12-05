@@ -303,11 +303,14 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if startupRebuild {
 		skipInitialSync = false
 	}
+	var scopedUpgradePending bool
+	scopedUpgradeChecked := false
 	if !hosted && !startupRebuild && !cfg.NoSync && !archiveOnly && skipInitialSync {
 		pending, pendingErr := database.ScopedUpgradePending(ctx)
 		if pendingErr != nil {
 			fatal("checking scoped upgrade before startup: %v", pendingErr)
 		}
+		scopedUpgradePending, scopedUpgradeChecked = pending, true
 		if pending {
 			skipInitialSync = false
 		}
@@ -396,7 +399,6 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	var attachedSources *archivesource.Manager
 	var reloadIngestion server.IngestionReloader
 	var completeWorkerStartup func()
-	var watchersReady <-chan struct{}
 	var memoryRefresh *memoryRefreshQueue
 	if !hosted && !cfg.NoSync {
 		var onStartupReconciled func(sync.SyncStats, error)
@@ -481,16 +483,15 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 					return
 				}
 				defer done()
-				pending, err := database.ScopedUpgradePending(ctx)
-				if err != nil {
-					log.Printf("checking scoped upgrade before startup sync: %v", err)
-				} else if !pending {
-					select {
-					case <-ctx.Done():
-						return
-					case <-watchersReady:
+				if !scopedUpgradeChecked {
+					pending, err := database.ScopedUpgradePending(ctx)
+					if err != nil {
+						log.Printf("checking scoped upgrade before startup sync: %v", err)
+					} else {
+						scopedUpgradePending, scopedUpgradeChecked = pending, true
 					}
-					ingestion.SkipDeferredWatcherCatchup()
+				}
+				if scopedUpgradeChecked && !scopedUpgradePending {
 					ingestion.OpenWatcherDispatch()
 					if _, _, err := engine.RunStartupSyncFallback(ctx, nil); err != nil && ctx.Err() == nil {
 						log.Printf("startup sync: %v", err)
@@ -869,7 +870,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	}
 	vectorServe.Start()
 	if ingestion != nil {
-		watchersReady = ingestion.StartWatchers()
+		ingestion.StartWatchers()
 	}
 	if idleTracker != nil {
 		go idleTracker.Run(ctx)

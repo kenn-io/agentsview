@@ -95,7 +95,6 @@ type daemonIngestion struct {
 	// startWatchersFn overrides startWatchers in tests to synchronize watcher
 	// installation with concurrent startup or foreground syncs.
 	startWatchersFn    func(config.Config) *ingestionWatchers
-	watchersReady      chan struct{}
 	catchupOnOpen      bool
 	skipStartupCatchup bool
 }
@@ -129,7 +128,6 @@ func newDaemonIngestion(
 	d := newDaemonIngestionDeferred(ctx, cfg, engine, database, idleTracker, load)
 	d.watchersStarted = true
 	d.watchers = d.startWatchers(cfg)
-	close(d.watchersReady)
 	return d
 }
 
@@ -152,7 +150,6 @@ func newDaemonIngestionDeferred(
 		load:          load,
 		readHold:      readLiveHold,
 		catchupBudget: ingestionWaitBudget,
-		watchersReady: make(chan struct{}),
 	}
 	d.cfg.Store(&cfg)
 	return d
@@ -160,21 +157,20 @@ func newDaemonIngestionDeferred(
 
 // StartWatchers registers filesystem watchers and unwatched-root polling in the
 // background so recursive directory walks never delay HTTP readiness.
-func (d *daemonIngestion) StartWatchers() <-chan struct{} {
+func (d *daemonIngestion) StartWatchers() {
 	d.mu.Lock()
 	if d.watchersStarted || d.stopped {
 		d.mu.Unlock()
-		return d.watchersReady
+		return
 	}
 	finish, ok := d.idleTracker.BeginWork()
 	if !ok {
 		d.mu.Unlock()
-		return d.watchersReady
+		return
 	}
 	d.watchersStarted = true
 	d.mu.Unlock()
 	d.applying.Go(func() {
-		defer close(d.watchersReady)
 		defer finish()
 		d.applyMu.Lock()
 		defer d.applyMu.Unlock()
@@ -210,7 +206,6 @@ func (d *daemonIngestion) StartWatchers() <-chan struct{} {
 		d.installWatchersLocked(watchers, false)
 		d.mu.Unlock()
 	})
-	return d.watchersReady
 }
 
 // SkipDeferredWatcherCatchup prevents the post-registration catch-up batch from
