@@ -52,11 +52,13 @@ func TestSessionAnnotationValidationAndEmptyArrays(t *testing.T) {
 func TestSessionParentAPI(t *testing.T) {
 	te := setup(t)
 	seedAnnotatedSession(t, te, "manager", nil)
+
 	w := te.put(t, "/api/v1/sessions/worker/parent",
 		`{"parent_session_id":"manager"}`)
 	assertStatus(t, w, http.StatusOK)
 
-	w = te.put(t, "/api/v1/sessions/worker/parent", `{"parent_session_id":"worker"}`)
+	w = te.put(t, "/api/v1/sessions/manager/parent",
+		`{"parent_session_id":"worker"}`)
 	assertStatus(t, w, http.StatusBadRequest)
 }
 

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -136,9 +135,6 @@ func (b *directBackend) setSessionParent(
 	dataDir := filepath.Dir(b.local.Path())
 	if err := recordPendingLauncherEdit(dataDir, id, started); err != nil {
 		return nil, fmt.Errorf("record parent edit: %w", err)
-	}
-	if err := os.Remove(PendingLauncherPath(dataDir, id)); err != nil && !os.IsNotExist(err) {
-		return nil, fmt.Errorf("remove superseded launcher link: %w", err)
 	}
 	return &link, nil
 }

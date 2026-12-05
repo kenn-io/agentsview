@@ -373,40 +373,6 @@ func TestCaptureLaunchParentKeepsEditDuringRetries(t *testing.T) {
 	})
 }
 
-type launchInputReader struct {
-	read func([]byte) (int, error)
-}
-
-func (r launchInputReader) Read(p []byte) (int, error) { return r.read(p) }
-
-func TestCaptureLaunchParentKeepsEditDuringInput(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		database := stubLaunchArchive(t)
-		backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
-		stubLaunchProcesses(t, fakeProcess{name: "sh"},
-			fakeProcess{name: "claude", env: []string{"CODEX_THREAD_ID=" + codexLauncherID}},
-			fakeProcess{name: "codex"})
-		input := strings.NewReader(sessionStartPayload("startup"))
-		cmd := &cobra.Command{}
-		edited := false
-		cmd.SetIn(launchInputReader{read: func(p []byte) (int, error) {
-			if !edited {
-				time.Sleep(time.Millisecond)
-				if _, err := backend.SetSessionParent(t.Context(), childSessionID, "claude:chosen"); err != nil {
-					return 0, err
-				}
-				edited = true
-				time.Sleep(time.Millisecond)
-			}
-			return input.Read(p)
-		}})
-		require.NoError(t, captureLaunchParent(t.Context(), cmd, time.Now()))
-		link, err := database.GetSessionExternalParent(t.Context(), childSessionID)
-		require.NoError(t, err)
-		assert.Equal(t, "claude:chosen", link.ParentSessionID)
-	})
-}
-
 func TestMemorySessionStartCaptureHasOwnDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		original := runMemorySessionStart

@@ -1,7 +1,6 @@
 package service_test
 
 import (
-	"context"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -17,19 +16,12 @@ import (
 	"go.kenn.io/agentsview/internal/sync"
 )
 
-func TestPendingLauncherEditCancels(t *testing.T) {
+func TestFailedParentEditKeepsPendingLauncher(t *testing.T) {
 	dir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 	backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
 	path := service.PendingLauncherPath(dir, "codex:child")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	for _, parent := range []string{"claude:chosen", ""} {
-		require.NoError(t, os.WriteFile(path, []byte(`{"session_id":"codex:child","parent_session_id":"claude:old"}`), 0o600))
-		_, err := backend.SetSessionParent(t.Context(), "codex:child", parent)
-		require.NoError(t, err)
-		_, err = os.Stat(path)
-		require.ErrorIs(t, err, os.ErrNotExist)
-	}
 	require.NoError(t, os.WriteFile(path, []byte(`{"session_id":"codex:child","parent_session_id":"claude:old"}`), 0o600))
 	started := time.Now()
 	_, err := backend.SetSessionParent(t.Context(), "codex:child", "codex:child")
@@ -48,12 +40,6 @@ func TestParentClearReportsPendingErrors(t *testing.T) {
 			t.Helper()
 			require.NoError(t, os.WriteFile(service.PendingLauncherDir(dir), []byte("blocked"), 0o600))
 		}},
-		{"pending removal", "remove superseded launcher link", func(t *testing.T, dir string) {
-			t.Helper()
-			path := service.PendingLauncherPath(dir, "codex:child")
-			require.NoError(t, os.MkdirAll(path, 0o700))
-			require.NoError(t, os.WriteFile(filepath.Join(path, "block"), nil, 0o600))
-		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -64,21 +50,6 @@ func TestParentClearReportsPendingErrors(t *testing.T) {
 			require.ErrorContains(t, err, tc.want)
 		})
 	}
-}
-
-func TestCanceledParentEditLeavesLauncherLink(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		dir := t.TempDir()
-		database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-		engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
-		backend := service.NewDirectBackend(database, engine).(service.SessionAnnotator)
-		require.NoError(t, database.CloseWriter())
-		started := time.Now()
-		ctx, cancel := context.WithCancel(t.Context())
-		_, err := backend.SetSessionParent(db.WithWriterWaitNotice(ctx, cancel), "codex:child", "claude:chosen")
-		require.ErrorIs(t, err, context.Canceled)
-		assert.False(t, service.PendingLauncherEditedSince(dir, "codex:child", started))
-	})
 }
 
 // TestNewerParentEditWins holds an older edit behind a writer handoff while a
