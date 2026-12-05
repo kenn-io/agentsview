@@ -173,6 +173,10 @@ func storedSource(session *db.Session, host string) (string, error) {
 	return "", sourceReadError(errSourceUnavailable)
 }
 
+func isLocalSessionMachine(cfg config.Config, machine string) bool {
+	return machine == "" || machine == "local" || machine == cfg.LocalSessionMachine() || (cfg.LocalMachineName != "" && machine == cfg.LocalMachineName)
+}
+
 func readConfiguredLocal(ctx context.Context, cfg config.Config, session *db.Session, stored, id string) ([]sourceFile, string, error) {
 	localMachine := cfg.LocalSessionMachine()
 	var roots []string
@@ -180,7 +184,7 @@ func readConfiguredLocal(ctx context.Context, cfg config.Config, session *db.Ses
 		if strings.HasPrefix(root, "s3://") {
 			continue
 		}
-		if machine := rootMachine(cfg, root); machine == session.Machine || (session.Machine == cfg.LocalMachineName && machine == localMachine) {
+		if machine := rootMachine(cfg, root); machine == session.Machine || (machine == localMachine && isLocalSessionMachine(cfg, session.Machine)) {
 			roots = append(roots, root)
 		}
 	}

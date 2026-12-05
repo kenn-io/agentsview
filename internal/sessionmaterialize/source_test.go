@@ -406,17 +406,25 @@ func TestS3SourceMachineOwnership(t *testing.T) {
 
 func TestLocalSourceReportingMachineOwnership(t *testing.T) {
 	const (
-		id       = "12345678-1234-1234-1234-123456789abc"
-		contents = "{\"type\":\"user\",\"sessionId\":\"" + id + "\",\"message\":{\"content\":\"fixture\"}}\n"
+		id          = "12345678-1234-1234-1234-123456789abc"
+		installID   = "0123456789abcdef0123456789abcdef"
+		reportingID = "fedcba9876543210fedcba9876543210"
+		contents    = "{\"type\":\"user\",\"sessionId\":\"" + id + "\",\"message\":{\"content\":\"fixture\"}}\n"
 	)
 	tests := []struct {
 		name           string
+		reportingID    string
+		rootMachine    string
 		sessionMachine string
 		wantErr        string
 	}{
-		{name: "reporting machine matches unlabeled local root", sessionMachine: "reporting-id"},
-		{name: "local machine name matches unlabeled local root", sessionMachine: "workstation"},
-		{name: "old installation id does not match reporting machine root", sessionMachine: "install-id", wantErr: "native resume requires the original transcript"},
+		{name: "reporting machine matches unlabeled local root", reportingID: reportingID, sessionMachine: reportingID},
+		{name: "local machine name matches unlabeled local root", reportingID: reportingID, sessionMachine: "workstation"},
+		{name: "legacy local sentinel matches hex installation root", sessionMachine: "local"},
+		{name: "legacy empty machine matches hex installation root", sessionMachine: ""},
+		{name: "legacy local sentinel matches reporting machine root", reportingID: reportingID, sessionMachine: "local"},
+		{name: "legacy local sentinel does not match peer-labeled root", rootMachine: "peer-host", sessionMachine: "local", wantErr: "native resume requires the original transcript"},
+		{name: "old installation id does not match reporting machine root", reportingID: reportingID, sessionMachine: installID, wantErr: "native resume requires the original transcript"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -428,10 +436,15 @@ func TestLocalSourceReportingMachineOwnership(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Dir(src), 0o700))
 			require.NoError(t, os.WriteFile(src, []byte(contents), 0o600))
 			cfg := config.Config{
-				InstallationID:     "install-id",
-				ReportingMachineID: "reporting-id",
+				InstallationID:     installID,
+				ReportingMachineID: tc.reportingID,
 				LocalMachineName:   "workstation",
 				AgentDirs:          map[parser.AgentType][]string{parser.AgentClaude: {root}},
+			}
+			if tc.rootMachine != "" {
+				cfg.SourceMachines = map[parser.AgentType]map[string]string{
+					parser.AgentClaude: {root: tc.rootMachine},
+				}
 			}
 			s := &db.Session{ID: id, Agent: "claude", Machine: tc.sessionMachine, FilePath: &src}
 			dest := filepath.Join(home, "projects", "project", id+".jsonl")

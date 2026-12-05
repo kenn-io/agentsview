@@ -28,6 +28,8 @@ func TestClearClaudeWorktree(t *testing.T) {
 		{name: "other conversation", input: `{"type":"user","sessionId":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","message":{"role":"user","content":"other"}}`, noPrefix: true, invalid: true},
 		{name: "parent", input: `{"type":"user","sessionId":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","message":{"content":"parent"}}` + "\n", sourceID: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", noPrefix: true},
 		{name: "wrong parent", input: `{"type":"user","sessionId":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","message":{"content":"parent"}}` + "\n", sourceID: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", noPrefix: true, invalid: true},
+		{name: "lone surrogate escape", input: `{"type":"user","sessionId":"` + id + `","message":{"role":"user","content":"truncated\ud83d"}}` + "\n", noPrefix: true},
+		{name: "invalid utf8 and duplicate keys", input: `{"type":"user","sessionId":"` + id + `","extra":"` + "\xff" + `","extra":"dup","message":{"role":"user","role":"user","content":"ok"}}` + "\n", noPrefix: true},
 	}
 	prefix := `{"type":"user","sessionId":"` + id + `","message":{"role":"user","content":"hello"}}` + "\n"
 	for _, tt := range tests {

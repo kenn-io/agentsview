@@ -9,6 +9,11 @@ The latest release is
 
 ## Unreleased
 
+**New features**
+
+- Resume a Claude session in a local checkout by installing its original files
+  from configured sources with `agentsview session materialize`.
+
 **Bug fixes**
 
 - Launcher links that cannot be written wait up to seven days for a running
@@ -95,11 +100,6 @@ The latest release is
   `GET /api/v1/embeddings/generations` report `search_endpoint` (without
   credentials) on the active generation so callers can identify which embedding
   server search uses. See [Semantic Search](/docs/semantic-search/).
-
-**New features**
-
-- Resume a Claude session in a local checkout by installing its original files
-  from configured sources with `agentsview session materialize`.
 
 **Improvements**
 

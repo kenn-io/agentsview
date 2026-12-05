@@ -70,6 +70,7 @@ func isJSONNull(value jsontext.Value) bool {
 // clearClaudeWorktree preserves the transcript while preventing Claude from
 // restoring a worktree belonging to the machine that recorded it.
 func clearClaudeWorktree(data []byte, sessionID, sourceSessionID string) ([]byte, error) {
+	decodeOpts := json.JoinOptions(jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
 	var bound bool
 	var found bool
 	for line := range bytes.SplitSeq(data, []byte{'\n'}) {
@@ -84,22 +85,22 @@ func clearClaudeWorktree(data []byte, sessionID, sourceSessionID string) ([]byte
 			Message         jsontext.Value `json:"message"`
 			WorktreeSession jsontext.Value `json:"worktreeSession"`
 		}
-		if err := json.Unmarshal(line, &entry); err != nil {
+		if err := json.Unmarshal(line, &entry, decodeOpts); err != nil {
 			return nil, fmt.Errorf("invalid transcript record: %w", err)
 		}
 		var kind string
-		if err := json.Unmarshal(entry.Type, &kind); err != nil {
+		if err := json.Unmarshal(entry.Type, &kind, decodeOpts); err != nil {
 			continue
 		}
 		var id string
-		idErr := json.Unmarshal(entry.SessionID, &id)
+		idErr := json.Unmarshal(entry.SessionID, &id, decodeOpts)
 		switch kind {
 		case "user", "assistant":
 			if found || idErr != nil || (id != sessionID && (sourceSessionID == "" || id != sourceSessionID)) {
 				continue
 			}
 			var message map[string]jsontext.Value
-			if json.Unmarshal(entry.Message, &message) != nil {
+			if json.Unmarshal(entry.Message, &message, decodeOpts) != nil {
 				continue
 			}
 			content, ok := message["content"]
