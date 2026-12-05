@@ -400,6 +400,8 @@
       width: 280px;
       /* The drawer has no resize handle, so it keeps its own edge. */
       border-right: 1px solid var(--border-default);
+      /* The floating drawer lifts to the panel color above the scrim. */
+      background: var(--bg-surface);
       z-index: 50;
       box-shadow: var(--shadow-lg);
       display: flex;

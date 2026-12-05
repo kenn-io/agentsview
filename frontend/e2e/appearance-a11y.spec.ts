@@ -814,5 +814,11 @@ test.describe("Named kit-ui themes", () => {
     expect(await rootToken(page, "--bg-primary")).toBe("#0c0d10");
     expect(await rootToken(page, "--bg-surface")).toBe("#14151a");
     await expect(page.locator(".sidebar")).toHaveCSS("background-color", "rgb(12, 13, 16)");
+
+    await page.setViewportSize({ width: 400, height: 900 });
+    if (!(await page.locator(".sidebar").isVisible())) {
+      await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+    }
+    await expect(page.locator(".sidebar")).toHaveCSS("background-color", "rgb(20, 21, 26)");
   });
 });
