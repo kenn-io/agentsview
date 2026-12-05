@@ -137,6 +137,7 @@ func NoTokenData(t UsageTotals) bool {
 // UsageFilter controls the date range, agent, and timezone
 // for daily usage aggregation queries.
 type UsageFilter struct {
+	Partial bool   // permit installed daily totals while the cache catches up
 	From    string // YYYY-MM-DD, inclusive
 	To      string // YYYY-MM-DD, inclusive
 	Agent   string // "" for all; supports comma-separated
@@ -1928,6 +1929,7 @@ type UsageTotals struct {
 
 // DailyUsageResult wraps the daily entries and totals.
 type DailyUsageResult struct {
+	CatchingUp    bool                              `json:"catchingUp,omitempty,omitzero"`
 	Pairwise      *UsagePairwiseSides               `json:"-"`
 	SchemaVersion int                               `json:"schema_version,omitempty"`
 	Pricing       *export.PricingBlock              `json:"pricing,omitempty"`

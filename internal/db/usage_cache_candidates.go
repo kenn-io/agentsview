@@ -78,6 +78,7 @@ type usageQueryInterval struct {
 type usageQuerySnapshot struct {
 	resetEpoch           int64
 	exactAccountRevision bool
+	catchingUp           bool
 	deferAccountBuild    bool
 	ChangeIDs            []string
 	ChangeRevision       int64

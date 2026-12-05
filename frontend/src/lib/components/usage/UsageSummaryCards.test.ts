@@ -153,6 +153,19 @@ describe("UsageSummaryCards", () => {
     expect(reportErrorShown).toHaveBeenCalledExactlyOnceWith("analytics");
   });
 
+  it("keeps saved values after an exact-refresh error", async () => {
+    const saved = summary();
+    saved.totals.inputTokens = 150;
+    usage.summary = saved;
+    usage.errors.summary = "could not refresh";
+    vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
+    component = mount(UsageSummaryCards, { target: document.body });
+    await tick();
+    expect(cardValue("Total Input")).toBe("990");
+    expect(cardValue("Uncached Input")).toBe("150");
+    expect(document.body.textContent).toContain("Couldn't refresh totals");
+  });
+
   it("uses the selected token types for aggregate token cards", async () => {
     usage.summary = summary();
     usage.mode = "token";
@@ -325,6 +338,7 @@ describe("UsageSummaryCards", () => {
     // The kept summary may answer other filters or dates, so no totals show.
     expect(cardValue("Total Input")).toBe("--");
     const alert = document.querySelector('[role="alert"]')!;
+    expect(alert.textContent).toContain("Failed to load");
     expect(alert.textContent).toContain("boom");
     // Retry keeps the brush and refetches its full-window context like any refresh.
     alert.querySelector<HTMLButtonElement>("button")!.click();

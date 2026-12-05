@@ -435,3 +435,76 @@ func TestDailyUsageKeptJoinerSurvivesRepeatedCancel(t *testing.T) {
 	}
 	assert.EqualValues(t, 3, prepares.Load())
 }
+
+func TestDailyUsageKeptPartialDoesNotShareExactFlight(t *testing.T) {
+	database := testDB(t)
+	seedJournaledUsage(t, database, "session")
+	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Partial: true}
+	warmFilter := filter
+	warmFilter.Partial = false
+	warmJournaledUsage(t, database, warmFilter)
+	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", replacementUsageMessages900Tokens()))
+	deadline, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	started, resume := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	defer release()
+	var first atomic.Bool
+	database.usageCache.usageWindowObserver.afterRead = func(bool) {
+		if first.CompareAndSwap(false, true) {
+			close(started)
+			<-resume
+		}
+	}
+	type result struct {
+		value DailyUsageResult
+		err   error
+	}
+	partialDone := make(chan result, 1)
+	go func() {
+		value, err := database.GetDailyUsage(deadline, filter)
+		partialDone <- result{value, err}
+	}()
+	select {
+	case <-started:
+	case <-deadline.Done():
+		require.FailNow(t, "partial read did not start")
+	}
+	exactStarted := make(chan struct{}, 1)
+	database.SetUsageWindowPrepareForTest(func(context.Context) { exactStarted <- struct{}{} })
+	exactFilter := filter
+	exactFilter.Partial = false
+	exactDone := make(chan result, 1)
+	go func() {
+		value, err := database.GetDailyUsage(deadline, exactFilter)
+		exactDone <- result{value, err}
+	}()
+	select {
+	case <-exactStarted:
+	case <-deadline.Done():
+		require.FailNow(t, "exact read joined the partial flight")
+	}
+	release()
+	var exact result
+	select {
+	case exact = <-exactDone:
+	case <-deadline.Done():
+		require.FailNow(t, "exact read did not return")
+	}
+	require.NoError(t, exact.err)
+	assert.False(t, exact.value.CatchingUp)
+	assert.Equal(t, 900, exact.value.Totals.InputTokens)
+	var partial result
+	select {
+	case partial = <-partialDone:
+	case <-deadline.Done():
+		require.FailNow(t, "partial read did not return")
+	}
+	require.NoError(t, partial.err)
+	assert.True(t, partial.value.CatchingUp)
+	assert.Equal(t, 100, partial.value.Totals.InputTokens)
+	current, err := database.GetDailyUsage(t.Context(), exactFilter)
+	require.NoError(t, err)
+	assert.False(t, current.CatchingUp)
+	assert.Equal(t, 900, current.Totals.InputTokens)
+}

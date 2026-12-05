@@ -827,6 +827,19 @@ describe("AttributionPanel job groups", () => {
     }
   });
 
+  it("defers empty conclusions while totals catch up", async () => {
+    const catchingUp = vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
+    usage.summary = summaryWithAgents([]);
+    const summaryPanel = mountPanel();
+    await tick();
+    expect(document.body.textContent).not.toContain("No data for this period");
+    catchingUp.mockReturnValue(false);
+    usage.summary = summaryWithAgents([]);
+    await tick();
+    expect(document.querySelector(".empty")?.textContent).toBe("No data for this period");
+    unmount(summaryPanel);
+  });
+
   it.each(["switching attribution dimensions", "the project leaving the refreshed summary"])(
     "handles zoom after %s",
     async (event) => {
