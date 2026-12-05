@@ -173,13 +173,16 @@ func resolveSessionUsageBackend(cmd *cobra.Command, noSync bool) (*sessionUsageB
 			if capabilities.APIVersion < minimum {
 				return nil, fmt.Errorf("server API version %d does not support --wait; upgrade or restart the server", capabilities.APIVersion)
 			}
+			query.APIVersion = capabilities.APIVersion
 		}
 		if !query.OwnOnly && !query.Wait {
-			if err := requireRemoteSubagentUsageSupport(
+			version, err := requireRemoteSubagentUsageSupport(
 				ctx, remote, token, !query.NoSync,
-			); err != nil {
+			)
+			if err != nil {
 				return nil, err
 			}
+			query.APIVersion = version
 		}
 		return &sessionUsageBackend{
 			service: servicehttp.NewHTTPBackend(remote, token, false, ""),
@@ -228,6 +231,18 @@ func resolveSessionUsageBackend(cmd *cobra.Command, noSync bool) (*sessionUsageB
 	var svc service.SessionService
 	switch b := backend.(type) {
 	case daemonArchiveQueryBackend:
+		if query.Wait {
+			capabilities, err := servicehttp.ProbeHTTPServerCapabilities(ctx, b.tr.URL, b.authToken)
+			if err != nil {
+				if !servicehttp.IsHTTPNotFound(err) {
+					closeArchiveQueryBackend(cleanup)
+					return nil, err
+				}
+				query.APIVersion = service.RawSessionLookupAPIVersion - 1
+			} else {
+				query.APIVersion = capabilities.APIVersion
+			}
+		}
 		svc = servicehttp.NewHTTPBackend(b.tr.URL, b.authToken, b.tr.ReadOnly, b.tr.BrowserURL)
 	case localArchiveQueryBackend:
 		svc = service.NewReadOnlyBackend(b.database)
@@ -243,28 +258,28 @@ func resolveSessionUsageBackend(cmd *cobra.Command, noSync bool) (*sessionUsageB
 
 func requireRemoteSubagentUsageSupport(
 	ctx context.Context, baseURL, token string, refresh bool,
-) error {
+) (int, error) {
 	capabilities, err := servicehttp.ProbeHTTPServerCapabilities(
 		ctx, baseURL, token,
 	)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if capabilities.APIVersion < server.SubagentUsageAPIVersion {
-		return fmt.Errorf(
+		return 0, fmt.Errorf(
 			"server API version %d does not support combined subagent usage; "+
 				"upgrade or restart the server, or pass --own-only",
 			capabilities.APIVersion,
 		)
 	}
 	if refresh && capabilities.APIVersion < server.UsageRefreshAPIVersion {
-		return fmt.Errorf(
+		return 0, fmt.Errorf(
 			"server API version %d does not support usage refresh without waiting for ingestion; "+
 				"upgrade or restart the server, or pass --no-sync",
 			capabilities.APIVersion,
 		)
 	}
-	return nil
+	return capabilities.APIVersion, nil
 }
 
 func readOnlySessionUsageDaemonError(url string) error {
@@ -287,6 +302,9 @@ func httpSessionUsageData(
 	}
 	sessionID := query.SessionID
 	backend := servicehttp.NewHTTPBackend(baseURL, token, false, "")
+	if query.APIVersion != 0 {
+		backend = servicehttp.NewHTTPBackendForServer(baseURL, token, servicehttp.HTTPServerCapabilities{APIVersion: query.APIVersion})
+	}
 	waitCtx := ctx
 	extend := func() {}
 	if query.Wait {

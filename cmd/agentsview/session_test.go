@@ -1546,7 +1546,6 @@ func TestSessionUsage_ServerFlagUsesHTTP(t *testing.T) {
 	}, reqs.SyncInput)
 	assert.Equal(t, []string{
 		"/api/v1/version",
-		"/api/v1/version",
 		"/api/v1/session-ids/resolve",
 		"/api/v1/sessions/sync",
 		"/api/v1/sessions/remote-session/usage",
@@ -2043,7 +2042,7 @@ func TestSessionUsage_ServerFlagResolvesBareID(t *testing.T) {
 	assert.Equal(t, tokenUseExitOK, code)
 	assert.Equal(t, canonicalID, out.SessionID)
 	assert.Equal(t, "/api/v1/sessions/"+canonicalID+"/usage", reqs.UsagePath)
-	assert.Equal(t, []string{"/api/v1/version", "/api/v1/version", "/api/v1/session-ids/resolve", "/api/v1/sessions/" + canonicalID + "/usage"}, reqs.RequestPath)
+	assert.Equal(t, []string{"/api/v1/version", "/api/v1/session-ids/resolve", "/api/v1/sessions/" + canonicalID + "/usage"}, reqs.RequestPath)
 	assert.Contains(t, reqs.CandidateIDs, bareID)
 }
 
@@ -3186,6 +3185,93 @@ func TestSessionUsageWaitRemoteCapability(t *testing.T) {
 			assert.Equal(t, 42, out.TotalOutputTokens)
 		})
 	}
+}
+
+func TestSessionUsageWaitReusesVersion(t *testing.T) {
+	shortenSessionUsagePoll(t)
+	for _, explicit := range []bool{true, false} {
+		t.Run(fmt.Sprintf("explicit=%t", explicit), func(t *testing.T) {
+			dataDir := newAgentDataDir(t)
+			ts, requests := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "codex:abc"})
+			original := ts.Config.Handler
+			statuses := 0
+			ping := daemon.NewPingHandler(daemon.PingHandlerOptions{Service: daemonService, Version: "test"})
+			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/ping" {
+					ping.ServeHTTP(w, r)
+					return
+				}
+				if r.URL.Path == "/api/v1/machines" {
+					writeJSONResponse(w, `{"machines":[],"machine_labels":{},"machine_aliases":{}}`)
+					return
+				}
+				if r.URL.Path == "/api/v1/sync/status" {
+					statuses++
+					writeJSONResponse(w, `{}`)
+					return
+				}
+				if r.URL.Path == "/api/v1/session-ids/resolve" && statuses < 2 {
+					requests.RequestPath = append(requests.RequestPath, r.URL.Path)
+					writeJSONResponse(w, `{"ids":[],"raw_suffix":true}`)
+					return
+				}
+				original.ServeHTTP(w, r)
+			})
+			args := []string{"session", "usage", "abc", "--wait", "--no-sync"}
+			if explicit {
+				args = append(args, "--server", ts.URL)
+			} else {
+				registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+			}
+			cmd := sessionUsageCommand(t, args...)
+			out, _, err := sessionUsageDataForCommand(cmd, "abc")
+			require.NoError(t, err)
+			require.NotNil(t, out)
+			assert.Equal(t, "codex:abc", out.SessionID)
+			var versions, resolves int
+			for _, path := range requests.RequestPath {
+				if path == "/api/v1/version" {
+					versions++
+				}
+				if path == "/api/v1/session-ids/resolve" {
+					resolves++
+				}
+			}
+			assert.Equal(t, 1, versions)
+			assert.Greater(t, resolves, 1)
+		})
+	}
+}
+
+func TestSessionUsageWaitWithoutVersionRoute(t *testing.T) {
+	dataDir := newAgentDataDir(t)
+	ts, requests := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "codex:abc"})
+	original := ts.Config.Handler
+	ping := daemon.NewPingHandler(daemon.PingHandlerOptions{Service: daemonService, Version: "test"})
+	ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/ping":
+			ping.ServeHTTP(w, r)
+		case "/api/v1/machines":
+			writeJSONResponse(w, `{"machines":[],"machine_labels":{},"machine_aliases":{}}`)
+		case "/api/v1/version":
+			requests.RequestPath = append(requests.RequestPath, r.URL.Path)
+			http.NotFound(w, r)
+		case "/api/v1/sync/status":
+			writeJSONResponse(w, `{}`)
+		default:
+			original.ServeHTTP(w, r)
+		}
+	})
+	registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+	cmd := sessionUsageCommand(t, "session", "usage", "abc", "--wait", "--no-sync")
+	out, _, err := sessionUsageDataForCommand(cmd, "abc")
+	require.NoError(t, err)
+	require.NotNil(t, out)
+	assert.Equal(t, "codex:abc", out.SessionID)
+	require.NotEmpty(t, requests.RequestPath)
+	assert.Equal(t, "/api/v1/version", requests.RequestPath[0])
+	assert.NotContains(t, requests.RequestPath, "/api/v1/session-ids/resolve")
 }
 
 func TestSessionUsageWaitStartsDeferredIngestion(t *testing.T) {
