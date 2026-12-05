@@ -231,17 +231,8 @@ func resolveSessionUsageBackend(cmd *cobra.Command, noSync bool) (*sessionUsageB
 	var svc service.SessionService
 	switch b := backend.(type) {
 	case daemonArchiveQueryBackend:
-		if query.Wait {
-			capabilities, err := servicehttp.ProbeHTTPServerCapabilities(ctx, b.tr.URL, b.authToken)
-			if err != nil {
-				if !servicehttp.IsHTTPNotFound(err) {
-					closeArchiveQueryBackend(cleanup)
-					return nil, err
-				}
-				query.APIVersion = service.RawSessionLookupAPIVersion - 1
-			} else {
-				query.APIVersion = capabilities.APIVersion
-			}
+		if query.Wait && b.tr.Runtime != nil {
+			query.APIVersion = b.tr.Runtime.API
 		}
 		svc = servicehttp.NewHTTPBackend(b.tr.URL, b.authToken, b.tr.ReadOnly, b.tr.BrowserURL)
 	case localArchiveQueryBackend:
@@ -550,10 +541,7 @@ func resolveStoreSessionID(
 	matches, err := store.FindSessionIDsByRawSuffix(
 		ctx, sessionID, tokenUseResolveMatchLimit,
 	)
-	if errors.Is(err, db.ErrSessionTrashed) {
-		return resolveServiceSessionID(ctx, service.NewReadOnlyBackend(store), sessionID)
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, db.ErrSessionTrashed) {
 		return "", err
 	}
 	if len(matches) > 0 {

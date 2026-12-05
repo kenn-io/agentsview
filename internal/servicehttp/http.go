@@ -30,9 +30,6 @@ import (
 // explicitly below.
 var errHTTPNotFound = errors.New("http: not found")
 
-// IsHTTPNotFound reports whether the server returned HTTP 404.
-func IsHTTPNotFound(err error) bool { return errors.Is(err, errHTTPNotFound) }
-
 // errHTTPNotImplemented is returned (wrapped in *notImplementedBodyError) by
 // the generated client adapter for 501 responses so callers can map a capability-absent daemon
 // (e.g. search with no FTS index) to a typed sentinel instead of

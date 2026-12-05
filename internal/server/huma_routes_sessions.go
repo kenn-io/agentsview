@@ -187,8 +187,8 @@ type resolveSessionIDsInput struct {
 
 type resolveSessionIDsResponse struct {
 	IDs []string `json:"ids"`
-	// RawSuffix is absent for partial lookup, false for an exact trashed ID, and true for a completed suffix lookup.
-	RawSuffix *bool `json:"raw_suffix,omitempty"`
+	// RawSuffix is true for a completed suffix lookup and false for an exact trashed ID.
+	RawSuffix bool `json:"raw_suffix,omitempty"`
 }
 
 func (in *sessionFilterInput) listFilter() (service.ListFilter, error) {
@@ -367,11 +367,9 @@ func (s *Server) humaResolveSessionIDs(
 		}
 		return nil, serverError(err)
 	}
-	response := resolveSessionIDsResponse{IDs: ids}
-	if in.RawSuffix {
-		response.RawSuffix = new(!trashed)
-	}
-	return &jsonOutput[resolveSessionIDsResponse]{Body: response}, nil
+	return &jsonOutput[resolveSessionIDsResponse]{
+		Body: resolveSessionIDsResponse{IDs: ids, RawSuffix: in.RawSuffix && !trashed},
+	}, nil
 }
 
 func (s *Server) humaGetSession(

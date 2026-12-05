@@ -3237,41 +3237,14 @@ func TestSessionUsageWaitReusesVersion(t *testing.T) {
 					resolves++
 				}
 			}
-			assert.Equal(t, 1, versions)
+			if explicit {
+				assert.Equal(t, 1, versions)
+			} else {
+				assert.Zero(t, versions)
+			}
 			assert.Greater(t, resolves, 1)
 		})
 	}
-}
-
-func TestSessionUsageWaitWithoutVersionRoute(t *testing.T) {
-	dataDir := newAgentDataDir(t)
-	ts, requests := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "codex:abc"})
-	original := ts.Config.Handler
-	ping := daemon.NewPingHandler(daemon.PingHandlerOptions{Service: daemonService, Version: "test"})
-	ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/ping":
-			ping.ServeHTTP(w, r)
-		case "/api/v1/machines":
-			writeJSONResponse(w, `{"machines":[],"machine_labels":{},"machine_aliases":{}}`)
-		case "/api/v1/version":
-			requests.RequestPath = append(requests.RequestPath, r.URL.Path)
-			http.NotFound(w, r)
-		case "/api/v1/sync/status":
-			writeJSONResponse(w, `{}`)
-		default:
-			original.ServeHTTP(w, r)
-		}
-	})
-	registerSyncRouteTestRuntime(t, dataDir, ts.URL)
-	cmd := sessionUsageCommand(t, "session", "usage", "abc", "--wait", "--no-sync")
-	out, _, err := sessionUsageDataForCommand(cmd, "abc")
-	require.NoError(t, err)
-	require.NotNil(t, out)
-	assert.Equal(t, "codex:abc", out.SessionID)
-	require.NotEmpty(t, requests.RequestPath)
-	assert.Equal(t, "/api/v1/version", requests.RequestPath[0])
-	assert.NotContains(t, requests.RequestPath, "/api/v1/session-ids/resolve")
 }
 
 func TestSessionUsageWaitStartsDeferredIngestion(t *testing.T) {
