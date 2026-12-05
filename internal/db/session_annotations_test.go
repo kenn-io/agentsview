@@ -28,7 +28,7 @@ func TestSetSessionExternalParentCanceledWhileWaitingForWriter(t *testing.T) {
 	case err := <-done:
 		require.ErrorIs(t, err, context.Canceled)
 	case <-time.After(5 * time.Second):
-		t.Fatal("parent write did not stop after cancellation")
+		require.FailNow(t, "parent write did not stop after cancellation")
 	}
 }
 

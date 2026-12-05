@@ -39,7 +39,7 @@ func TestServiceParentEditsDuringSync(t *testing.T) {
 				require.NoError(t, err)
 				link, err := archive.GetSessionExternalParent(t.Context(), "worker")
 				if parent == "" {
-					assert.ErrorIs(t, err, sql.ErrNoRows)
+					require.ErrorIs(t, err, sql.ErrNoRows)
 				} else {
 					require.NoError(t, err)
 					assert.Equal(t, parent, link.ParentSessionID)
