@@ -12,11 +12,13 @@ import * as runtime from "../../api/runtime.js";
 import { SyncService } from "../../api/generated/index.js";
 
 let component: ReturnType<typeof mount>;
+const writableVersion = {} as NonNullable<typeof sync.serverVersion>;
 
 beforeEach(() => {
   localStorage.clear();
   initI18n();
   settings.loaded = true;
+  sync.serverVersion = writableVersion;
   sync.collectionOff = false;
   settings.sessionProviders = [
     { id: "claude", display_name: "Claude Code", dirs: ["/sessions/claude"] },
@@ -44,6 +46,20 @@ afterEach(() => {
 });
 
 describe("EmptyArchivePanel", () => {
+  it("waits for server metadata before offering import actions", async () => {
+    sync.serverVersion = null;
+    component = mount(EmptyArchivePanel, { target: document.body });
+    await tick();
+    expect(document.body.textContent).not.toContain("Import ChatGPT export");
+    expect(document.body.textContent).not.toContain("Import Claude.ai export");
+    expect(document.body.textContent).not.toContain("Sync from browser");
+    sync.serverVersion = writableVersion;
+    await tick();
+    expect(document.body.textContent).toContain("Import ChatGPT export");
+    expect(document.body.textContent).toContain("Import Claude.ai export");
+    expect(document.body.textContent).toContain("Sync from browser");
+  });
+
   it("restores the desktop sidebar and transfers focus between toggles", async () => {
     ui.sidebarOpen = true;
     ui.isMobileViewport = false;
@@ -170,6 +186,13 @@ describe("EmptyArchivePanel", () => {
     vi.spyOn(runtime, "isRemoteConnection").mockReturnValue(true);
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
-    expect(document.body.textContent).toContain("Browser sync is available on the local instance.");
+    const notice = "Browser sync is available on the local instance.";
+    expect(document.body.textContent).toContain(notice);
+    ui.openImport();
+    await tick();
+    expect(document.body.textContent).not.toContain(notice);
+    ui.importOpen = false;
+    await tick();
+    expect(document.body.textContent).toContain(notice);
   });
 });

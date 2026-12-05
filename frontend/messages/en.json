@@ -2134,7 +2134,6 @@
   "pinned_unpin": "Unpin",
   "settings_session_providers_title": "Session providers",
   "settings_session_providers_description": "Choose which agent session sources AgentsView discovers and syncs.",
-  "settings_session_providers_not_configured": "No directories configured",
   "settings_session_providers_enable_aria": "Enable {provider} session sync",
   "settings_session_providers_enabled": "Enabled",
   "settings_session_providers_disabled": "Disabled",

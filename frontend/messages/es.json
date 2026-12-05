@@ -2138,7 +2138,6 @@
   "pinned_unresolved": "El mensaje fijado ya no está en esta transcripción.",
   "settings_session_providers_title": "Proveedores de sesiones",
   "settings_session_providers_description": "Elige qué fuentes de sesiones de agentes detecta y sincroniza AgentsView.",
-  "settings_session_providers_not_configured": "No hay directorios configurados",
   "settings_session_providers_enable_aria": "Activar la sincronización de sesiones de {provider}",
   "settings_session_providers_enabled": "Activado",
   "settings_session_providers_disabled": "Desactivado",

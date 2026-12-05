@@ -2105,7 +2105,6 @@
   "pinned_unpin": "ピン留めを外す",
   "settings_session_providers_title": "セッションプロバイダー",
   "settings_session_providers_description": "AgentsView が検出して同期するエージェント セッション ソースを選択します。",
-  "settings_session_providers_not_configured": "ディレクトリが設定されていません",
   "settings_session_providers_enable_aria": "{provider} セッション同期を有効にする",
   "settings_session_providers_enabled": "有効",
   "settings_session_providers_disabled": "無効",

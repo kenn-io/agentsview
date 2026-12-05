@@ -8,7 +8,7 @@
   import { ui } from "../../stores/ui.svelte.js";
   import SidebarToggleButton from "../layout/SidebarToggleButton.svelte";
 
-  const canImport = $derived(!sync.readOnly && !sync.archiveOnly);
+  const canImport = $derived(sync.serverVersion !== null && !sync.readOnly && !sync.archiveOnly);
   const providers = $derived(settings.sessionProviders.filter((provider) => ["claude", "codex"].includes(provider.id) && !settings.disabledAgents.includes(provider.id) && provider.dirs.length > 0));
   const showAgentNote = $derived(canImport && sync.collectionOff === false && settings.loaded && !settings.error && providers.length > 0);
   const agentNames = $derived(new Intl.ListFormat(getLocale(), { type: "conjunction" }).format(providers.map((provider) => provider.display_name)));
@@ -30,7 +30,7 @@
         <Button onclick={() => ui.openImport("claude-ai")}>{m.empty_archive_import_claude()}</Button>
         <Button onclick={() => ui.openImport()}>{m.empty_archive_sync_browser()}</Button>
       </div>
-      {#if isRemoteConnection()}
+      {#if isRemoteConnection() && !ui.importOpen}
         <p class="empty-archive-remote">{m.import_sync_remote_unavailable()}</p>
       {/if}
     {/if}

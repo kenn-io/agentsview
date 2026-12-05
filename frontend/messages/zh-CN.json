@@ -2035,7 +2035,6 @@
   "pinned_unpin": "取消固定",
   "settings_session_providers_title": "会话提供商",
   "settings_session_providers_description": "选择 AgentsView 要发现和同步的代理会话来源。",
-  "settings_session_providers_not_configured": "未配置目录",
   "settings_session_providers_enable_aria": "启用 {provider} 会话同步",
   "settings_session_providers_enabled": "已启用",
   "settings_session_providers_disabled": "已停用",

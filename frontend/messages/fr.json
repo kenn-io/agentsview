@@ -2135,7 +2135,6 @@
   "pinned_unpin": "Désépingler",
   "settings_session_providers_title": "Fournisseurs de sessions",
   "settings_session_providers_description": "Choisissez les sources de sessions d’agents qu’AgentsView détecte et synchronise.",
-  "settings_session_providers_not_configured": "Aucun répertoire configuré",
   "settings_session_providers_enable_aria": "Activer la synchronisation des sessions {provider}",
   "settings_session_providers_enabled": "Activé",
   "settings_session_providers_disabled": "Désactivé",

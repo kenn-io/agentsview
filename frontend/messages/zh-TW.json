@@ -2035,7 +2035,6 @@
   "pinned_unpin": "取消釘選",
   "settings_session_providers_title": "工作階段提供者",
   "settings_session_providers_description": "選擇 AgentsView 要探索及同步的代理工作階段來源。",
-  "settings_session_providers_not_configured": "未設定目錄",
   "settings_session_providers_enable_aria": "啟用 {provider} 工作階段同步",
   "settings_session_providers_enabled": "已啟用",
   "settings_session_providers_disabled": "已停用",

@@ -2037,7 +2037,6 @@
   "pinned_unpin": "고정 해제",
   "settings_session_providers_title": "세션 공급자",
   "settings_session_providers_description": "AgentsView가 검색하고 동기화할 에이전트 세션 소스를 선택합니다.",
-  "settings_session_providers_not_configured": "구성된 디렉터리 없음",
   "settings_session_providers_enable_aria": "{provider} 세션 동기화 사용",
   "settings_session_providers_enabled": "사용",
   "settings_session_providers_disabled": "사용 안 함",
