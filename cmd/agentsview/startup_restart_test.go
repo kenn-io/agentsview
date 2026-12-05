@@ -207,15 +207,17 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			require.Contains(t, restartGet(t, base+"/api/v1/sessions/sidebar-index?limit=500"), "visible-seed-0")
 			statusBody := restartGet(t, base+"/api/v1/sync/status")
 			require.Contains(t, statusBody, `"startup_pending":true`)
-			var status struct {
-				WritesPaused bool `json:"writes_paused"`
+			if tc.scoped {
+				var status struct {
+					WritesPaused bool `json:"writes_paused"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(statusBody), &status))
+				assert.True(t, status.WritesPaused)
+				contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
+				require.Contains(t, contents, "old transcript")
+				assert.NotContains(t, contents, sessionID)
 			}
-			require.NoError(t, json.Unmarshal([]byte(statusBody), &status))
-			assert.True(t, status.WritesPaused)
-			contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
-			require.Contains(t, contents, "old transcript")
-			assert.NotContains(t, contents, sessionID)
-			if !tc.persisted && !tc.fail {
+			if tc.scoped && !tc.persisted && !tc.fail {
 				require.Eventually(t, func() bool {
 					status := restartGet(t, base+"/api/v1/sync/status")
 					return strings.Contains(status, `"upgrade_pending":true`)
@@ -279,17 +281,19 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				return err == nil && !stale && strings.Contains(status, `"startup_pending":false`) &&
 					strings.Contains(status, `"writes_paused":false`)
 			}, 30*time.Second, 100*time.Millisecond)
-			require.Eventually(t, func() bool {
-				conn, err := sql.Open("sqlite3", cfg.DBPath)
-				if err != nil {
-					return false
-				}
-				defer conn.Close()
-				var state string
-				return conn.QueryRowContext(t.Context(), "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state) == nil && state == "1:ready"
-			}, 30*time.Second, 100*time.Millisecond)
+			if tc.scoped {
+				require.Eventually(t, func() bool {
+					conn, err := sql.Open("sqlite3", cfg.DBPath)
+					if err != nil {
+						return false
+					}
+					defer conn.Close()
+					var state string
+					return conn.QueryRowContext(t.Context(), "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state) == nil && state == "1:ready"
+				}, 30*time.Second, 100*time.Millisecond)
+			}
 			require.Contains(t, restartGet(t, base+"/api/v1/sessions/sidebar-index?limit=500"), "before-worker")
-			contents = restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
+			contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
 			require.Contains(t, contents, sessionID)
 			require.NotContains(t, contents, "old transcript")
 		})

@@ -303,14 +303,11 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if startupRebuild {
 		skipInitialSync = false
 	}
-	var scopedUpgradePending bool
-	scopedUpgradeChecked := false
 	if !hosted && !startupRebuild && !cfg.NoSync && !archiveOnly && skipInitialSync {
 		pending, pendingErr := database.ScopedUpgradePending(ctx)
 		if pendingErr != nil {
 			fatal("checking scoped upgrade before startup: %v", pendingErr)
 		}
-		scopedUpgradePending, scopedUpgradeChecked = pending, true
 		if pending {
 			skipInitialSync = false
 		}
@@ -483,15 +480,11 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 					return
 				}
 				defer done()
-				if !scopedUpgradeChecked {
-					pending, err := database.ScopedUpgradePending(ctx)
-					if err != nil {
-						log.Printf("checking scoped upgrade before startup sync: %v", err)
-					} else {
-						scopedUpgradePending, scopedUpgradeChecked = pending, true
-					}
+				pending, err := database.ScopedUpgradePending(ctx)
+				if err != nil {
+					log.Printf("checking scoped upgrade before startup sync: %v", err)
 				}
-				if scopedUpgradeChecked && !scopedUpgradePending {
+				if err == nil && !pending {
 					ingestion.OpenWatcherDispatch()
 					if _, _, err := engine.RunStartupSyncFallback(ctx, nil); err != nil && ctx.Err() == nil {
 						log.Printf("startup sync: %v", err)
