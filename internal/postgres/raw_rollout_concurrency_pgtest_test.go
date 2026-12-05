@@ -34,6 +34,12 @@ func TestRawRolloutVisibilityAfterWait(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, gate.Commit())
 	require.NoError(t, <-projected)
+	resolved, err := f.sink.Resolve(t.Context(), "codex:portable")
+	require.NoError(t, err)
+	require.Equal(t, RawIdentityGone, resolved.State,
+		"shadowed sessions must disappear from public lookup")
+	require.Error(t, f.sink.SetCuration(t.Context(), "codex:portable", "starred", true),
+		"hidden-session edits must be rejected")
 	var hidden bool
 	require.NoError(t, f.runtime.QueryRow(`SELECT rollout_hidden FROM sessions WHERE provenance_kind='raw'`).Scan(&hidden))
 	require.True(t, hidden, "new physical row must inherit shadow")
@@ -51,6 +57,8 @@ func TestRawRolloutVisibilityAfterWait(t *testing.T) {
 		return err == nil && count == 1
 	}, 5*time.Second, 10*time.Millisecond)
 	_, err = gate.ExecContext(ctx, `DELETE FROM raw_rollout_scopes`)
+	require.NoError(t, err)
+	_, err = gate.ExecContext(ctx, `UPDATE sessions SET rollout_hidden=false WHERE provenance_kind='raw'`)
 	require.NoError(t, err)
 	require.NoError(t, gate.Commit())
 	require.NoError(t, <-curated)
@@ -123,17 +131,26 @@ func TestRawRolloutWriterWaitsForPublication(t *testing.T) {
 			lease := f.lease(t, m)
 			write := func(ctx context.Context) error { return f.sink.Project(ctx, lease, m, projectionOutcome("hello")) }
 			table := "messages"
+			clearDevice := ""
 			if action == "clear" {
 				require.NoError(t, write(t.Context()))
 				require.NoError(t, ChangeRawRollout(t.Context(), f.admin, f.schema, f.tenant, "", "", "shadow"))
+				// Keep the curation target publicly eligible while it is paused.
+				// Clearing this narrower active override then hides the saved row in
+				// the same rollout publication that removes the policy.
+				_, err := f.admin.Exec(`INSERT INTO raw_rollout_scopes(tenant_id,device_id,state) VALUES($1,'device-a','active')`, f.tenant)
+				require.NoError(t, err)
+				_, err = f.admin.Exec(`UPDATE sessions SET rollout_hidden=false WHERE provenance_kind='raw'`)
+				require.NoError(t, err)
 				write = func(ctx context.Context) error { return f.sink.SetCuration(ctx, "codex:portable", "starred", true) }
 				table = "starred_sessions"
+				clearDevice = "device-a"
 			}
 			before := f.revisions(t)
 			f.parkOn(t, "INSERT", table, "true")
 			scoped := make(chan error, 1)
 			f.whileParked(t, write, func(ctx context.Context) error {
-				go func() { scoped <- ChangeRawRollout(t.Context(), f.admin, f.schema, f.tenant, "", "", action) }()
+				go func() { scoped <- ChangeRawRollout(t.Context(), f.admin, f.schema, f.tenant, clearDevice, "", action) }()
 				require.Eventually(t, func() bool {
 					var waiting int
 					err := f.admin.QueryRowContext(ctx, `SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted AND classid=((hashtextextended($1,0)>>32)&4294967295)::oid AND objid=(hashtextextended($1,0)&4294967295)::oid`, "agentsview-rollout:"+f.schema).Scan(&waiting)
@@ -152,7 +169,18 @@ func TestRawRolloutWriterWaitsForPublication(t *testing.T) {
 			require.Equal(t, before.identity+identityDelta, after.identity)
 			var hidden bool
 			require.NoError(t, f.runtime.QueryRow(`SELECT rollout_hidden FROM sessions WHERE provenance_kind='raw'`).Scan(&hidden))
-			require.Equal(t, action == "shadow", hidden)
+			require.True(t, hidden, "the final saved row must reflect the effective shadow policy")
+			if action == "clear" {
+				resolved, err := f.sink.Resolve(t.Context(), "codex:portable")
+				require.NoError(t, err)
+				require.Equal(t, RawIdentityGone, resolved.State,
+					"hidden sessions must disappear from public lookup")
+				require.Error(t, f.sink.SetCuration(t.Context(), "codex:portable", "display_name", "hidden edit"),
+					"hidden-session edits must remain rejected")
+				var starred bool
+				require.NoError(t, f.runtime.QueryRow(`SELECT EXISTS(SELECT 1 FROM starred_sessions WHERE session_id=(SELECT id FROM sessions WHERE provenance_kind='raw'))`).Scan(&starred))
+				require.True(t, starred, "saved curation must survive the visibility transition")
+			}
 		})
 	}
 }

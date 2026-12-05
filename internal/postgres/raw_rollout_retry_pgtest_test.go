@@ -21,10 +21,20 @@ func testRawRolloutRetry(t *testing.T, code, operation string) {
 	f := newProjectionFixture(t)
 	m, _ := f.accept(t, "device-a", "retry", "")
 	lease := f.lease(t, m)
+	var physicalID string
 	table := "raw_content_revisions"
 	if operation != "projection" {
 		require.NoError(t, f.sink.Project(t.Context(), lease, m, projectionOutcome("retained")))
+		resolved, err := f.sink.Resolve(t.Context(), "codex:portable")
+		require.NoError(t, err)
+		require.Equal(t, RawIdentityUnique, resolved.State)
+		physicalID = resolved.SessionID
 		table = map[string]string{"curation": "raw_curation", "scope": "raw_rollout_scopes"}[operation]
+	} else {
+		// Projection is the first materialization, so its physical ID is only
+		// available after the retried write. Keep this case independent from the
+		// curation and rollout visibility cases below.
+		physicalID = ""
 	}
 	_, err := f.admin.Exec(`CREATE SEQUENCE rollout_attempt;
  CREATE FUNCTION rollout_retry() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
@@ -55,8 +65,16 @@ func testRawRolloutRetry(t *testing.T, code, operation string) {
 	require.Equal(t, before.identity+identityDelta, after.identity)
 	resolved, err := f.sink.Resolve(t.Context(), "codex:portable")
 	require.NoError(t, err)
-	require.Equal(t, RawIdentityUnique, resolved.State)
-	messages, err := (&Store{pg: f.runtime}).GetMessages(t.Context(), resolved.SessionID, 0, 10, true)
+	if operation == "scope" {
+		require.Equal(t, RawIdentityGone, resolved.State,
+			"shadowed sessions must disappear from public lookup")
+		require.Error(t, f.sink.SetCuration(t.Context(), "codex:portable", "starred", true),
+			"hidden sessions must reject public edits")
+	} else {
+		require.Equal(t, RawIdentityUnique, resolved.State)
+		physicalID = resolved.SessionID
+	}
+	messages, err := (&Store{pg: f.runtime}).GetMessages(t.Context(), physicalID, 0, 10, true)
 	require.NoError(t, err)
 	require.Len(t, messages, 2)
 	require.Equal(t, "retained", messages[0].Content)
@@ -74,7 +92,7 @@ func testRawRolloutRetry(t *testing.T, code, operation string) {
 	require.Equal(t, 1, rows)
 	if operation == "curation" {
 		var starred bool
-		require.NoError(t, f.runtime.QueryRow(`SELECT EXISTS(SELECT 1 FROM starred_sessions WHERE session_id=$1) AND EXISTS(SELECT 1 FROM raw_curation WHERE field='starred' AND value='true'::jsonb)`, resolved.SessionID).Scan(&starred))
+		require.NoError(t, f.runtime.QueryRow(`SELECT EXISTS(SELECT 1 FROM starred_sessions WHERE session_id=$1) AND EXISTS(SELECT 1 FROM raw_curation WHERE field='starred' AND value='true'::jsonb)`, physicalID).Scan(&starred))
 		require.True(t, starred)
 	}
 	if operation == "scope" {

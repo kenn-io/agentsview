@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -100,16 +101,22 @@ func TestHandler_Internal_DeadlineExceededSkipsBlockedPendingRead(t *testing.T) 
 	}()
 	<-readsPaused
 
-	// Check the freshness guard directly with a context whose Done channel is
-	// nil. If it starts the marker read before checking Err, the paused reader
-	// keeps this call blocked until the archive swap is released.
+	// Check the freshness guard with a genuinely expired context while recording
+	// cancellation-channel access. If it starts the marker read before checking
+	// Err, the paused reader reaches the context's Done channel and blocks until
+	// the archive swap is released.
+	pendingBase, cancelPending := expiredCtx(t)
+	defer cancelPending()
+	pendingCtx := &recordingExpiredContext{Context: pendingBase}
 	pendingDone := make(chan bool, 1)
 	go func() {
-		pendingDone <- s.scopedUpgradePending(newExpiredNoCancelContext(t.Context()))
+		pendingDone <- s.scopedUpgradePending(pendingCtx)
 	}()
 	select {
 	case pending := <-pendingDone:
 		require.True(t, pending)
+		require.False(t, pendingCtx.doneAccess.Load(),
+			"freshness check must return from Err before reading Done")
 	case <-time.After(5 * time.Second):
 		require.Fail(t, "expired freshness check remained blocked on the pending-marker read")
 	}
@@ -144,25 +151,27 @@ func TestHandler_Internal_DeadlineExceededSkipsBlockedPendingRead(t *testing.T) 
 	}
 }
 
-// expiredNoCancelContext has an expired deadline but leaves Done nil. A paused
-// SQLite reader therefore blocks if the freshness guard attempts the marker
-// read before checking Err.
-type expiredNoCancelContext struct {
+// recordingExpiredContext wraps a real expired context and records access to
+// its cancellation channel. A paused SQLite reader therefore blocks if the
+// freshness guard attempts the marker read before checking Err.
+type recordingExpiredContext struct {
 	context.Context
+	doneAccess atomic.Bool
 }
 
-func newExpiredNoCancelContext(parent context.Context) *expiredNoCancelContext {
-	return &expiredNoCancelContext{Context: parent}
+func (c *recordingExpiredContext) Deadline() (time.Time, bool) {
+	return c.Context.Deadline()
 }
 
-func (c *expiredNoCancelContext) Deadline() (time.Time, bool) {
-	return time.Now().Add(-time.Hour), true
+func (c *recordingExpiredContext) Done() <-chan struct{} {
+	c.doneAccess.Store(true)
+	return c.Context.Done()
 }
 
-func (c *expiredNoCancelContext) Done() <-chan struct{} {
-	return nil
+func (c *recordingExpiredContext) Err() error {
+	return c.Context.Err()
 }
 
-func (c *expiredNoCancelContext) Err() error {
-	return context.DeadlineExceeded
+func (c *recordingExpiredContext) Value(key any) any {
+	return c.Context.Value(key)
 }
