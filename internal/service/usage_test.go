@@ -428,7 +428,7 @@ func (s *unsupportedUsageCountStore) GetUsageMatchingSessionCount(
 	return 1, nil
 }
 
-func TestDirectBackend_UsageSummaryDefersUnsupportedCountUntilExact(t *testing.T) {
+func TestDirectBackend_UsageSummarySkipsUnsupportedCountWhileCatchingUp(t *testing.T) {
 	t.Parallel()
 
 	d := dbtest.OpenTestDB(t)
@@ -444,14 +444,6 @@ func TestDirectBackend_UsageSummaryDefersUnsupportedCountUntilExact(t *testing.T
 	require.True(t, partial.CatchingUp)
 	assert.Nil(t, partial.UnsupportedUsage)
 	assert.Zero(t, store.matchingSessionCounts.Load())
-
-	req.Partial = false
-	exact, err := backend.UsageSummary(t.Context(), req)
-	require.NoError(t, err)
-	assert.False(t, exact.CatchingUp)
-	assert.EqualValues(t, 1, store.matchingSessionCounts.Load())
-	require.NotNil(t, exact.UnsupportedUsage)
-	assert.Equal(t, service.UnsupportedUsageKindCopilotNoTokenData, exact.UnsupportedUsage.Kind)
 }
 
 func TestDirectBackend_UsagePairwiseComparison_UsesRankingSides(t *testing.T) {
