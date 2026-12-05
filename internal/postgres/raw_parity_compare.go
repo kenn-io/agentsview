@@ -212,6 +212,7 @@ var (
 		"PreserveStoredAutomation": true,
 		"UsageAutomationProjected": true,
 		// Curation & non-carried archive metadata
+		"ProjectAssigned":         true, // local override marker; sessions.project is still compared and differences emit local_project_override
 		"DisplayName":             true,
 		"SessionName":             true,
 		"DeletedAt":               true,
@@ -430,8 +431,8 @@ func compareRawParitySnapshots(
 	// 7. Friction findings (when rules versions match and neither side skipped).
 	lFricVer := legacy.Session.FrictionRulesVersion
 	hFricVer := hosted.Session.FrictionRulesVersion
-	lHasFric := lFricVer != "" && lFricVer != friction.SkippedRulesVersion
-	hHasFric := hFricVer != "" && hFricVer != friction.SkippedRulesVersion
+	lHasFric := lFricVer != "" && !strings.HasSuffix(lFricVer, ":skipped")
+	hHasFric := hFricVer != "" && !strings.HasSuffix(hFricVer, ":skipped")
 	switch {
 	case lFricVer == hFricVer && lHasFric:
 		if legacy.Session.FrictionCount != hosted.Session.FrictionCount {

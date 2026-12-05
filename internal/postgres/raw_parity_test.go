@@ -555,6 +555,48 @@ func TestCompareRawParityVersionSkewAndRecencyGating(t *testing.T) {
 		assert.Contains(t, diff.Differing, "sessions.quality_signal_version")
 		assert.Contains(t, diff.Differing, "sessions.friction_rules_version")
 	})
+
+	t.Run("skipped friction versions across different rules versions note skew without failing", func(t *testing.T) {
+		legacy := sampleRawParitySnapshot()
+		hosted := sampleRawParitySnapshot()
+		legacy.Session.FrictionRulesVersion = "friction-v1:skipped"
+		legacy.Session.FrictionCount = 0
+		legacy.Friction = nil
+		hosted.Session.FrictionRulesVersion = "friction-v2:skipped"
+		hosted.Session.FrictionCount = 0
+		hosted.Friction = nil
+
+		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+		require.NoError(t, err)
+		assert.Empty(t, diff.Differing)
+		assert.Contains(t, diff.Notes, "friction_rules_version_skew")
+
+		// Completed legacy friction against skipped hosted friction must still fail.
+		legacy.Session.FrictionRulesVersion = "friction-v1"
+		legacy.Session.FrictionCount = 1
+		legacy.Friction = sampleRawParitySnapshot().Friction
+		diff, err = compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+		require.NoError(t, err)
+		assert.Contains(t, diff.Differing, "sessions.friction_rules_version")
+	})
+
+	t.Run("local project_assigned override passes with note when project matches and fails when project differs", func(t *testing.T) {
+		legacy := sampleRawParitySnapshot()
+		hosted := sampleRawParitySnapshot()
+		legacy.Session.ProjectAssigned = true
+		hosted.Session.ProjectAssigned = false
+
+		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+		require.NoError(t, err)
+		assert.Empty(t, diff.Differing)
+		assert.Contains(t, diff.Notes, "local_project_override")
+
+		hosted.Session.Project = "different-project"
+		diff, err = compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"sessions.project"}, diff.Differing)
+		assert.Contains(t, diff.Notes, "local_project_override")
+	})
 }
 
 func TestCompareRawParityRelationships(t *testing.T) {
