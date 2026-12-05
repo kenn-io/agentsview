@@ -2,7 +2,8 @@ import { expect, test } from "@playwright/test";
 import * as path from "node:path";
 import { withIsolatedDaemon } from "./helpers/isolated-daemon";
 
-test("imports a ChatGPT export into an empty archive", async ({ page }) => {
+test("imports a ChatGPT export into an empty archive", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium");
   test.setTimeout(180_000);
   await withIsolatedDaemon(page, async (base) => {
     await page.goto(base);

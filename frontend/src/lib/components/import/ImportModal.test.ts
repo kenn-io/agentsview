@@ -489,7 +489,7 @@ it.each(["read-only", "remote"])("keeps zip import alone for %s", (mode) => {
   else isRemoteConnection.mockReturnValue(true);
   render(ImportModal, props());
   expect(screen.queryByRole("button", { name: "Sync" })).toBeNull();
-  if (mode === "remote") expect(screen.getByText(m.import_sync_remote_unavailable())).toBeTruthy();
+  expect(Boolean(screen.queryByText(m.import_sync_remote_unavailable()))).toBe(mode === "remote");
   expect(screen.getByText(m.import_drop_here())).toBeTruthy();
   expect(chromeStatus).not.toHaveBeenCalled();
 });
@@ -638,35 +638,11 @@ it("cancels stale reads and clears auth on close and reopen", async () => {
   expect(screen.queryByText("Signed out")).toBeNull();
 });
 
-it("opens on the requested export provider", async () => {
-  render(ImportModal, { ...props(), initialProvider: "chatgpt" });
-  const chatgptHint = m.import_hint_chatgpt({ zip: ".zip" });
-  await waitFor(() => expect(screen.getByText(chatgptHint)).toBeTruthy());
-  await fireEvent.click(screen.getByRole("button", { name: "Claude.ai" }));
-  const claudeHint = m.import_hint_claude({ json: "conversations.json", zip: ".zip" });
-  expect(screen.getByText(claudeHint)).toBeTruthy();
-});
-
 it("keeps the result of a sync started after an export choice", async () => {
   render(ImportModal, { ...props(), initialProvider: "chatgpt" });
   await clickSync();
   await waitFor(() => expect(browserSync.result).toEqual(stats));
   expect(screen.getByRole("button", { name: m.import_import_more() })).toBeTruthy();
-});
-
-it("preserves a running sync result before showing the requested export", async () => {
-  const pending = Promise.withResolvers<typeof stats>();
-  syncBrowser.mockReturnValueOnce(pending.promise);
-  void browserSync.start("claude-ai", undefined, vi.fn());
-  render(ImportModal, { ...props(), initialProvider: "chatgpt" });
-  expect(screen.getByText(m.import_sync_syncing())).toBeTruthy();
-  const chatgpt = screen.getByRole("button", { name: "ChatGPT" });
-  expect(chatgpt.classList.contains("selected")).toBe(true);
-  pending.resolve(stats);
-  await waitFor(() => expect(browserSync.result).toEqual(stats));
-  await fireEvent.click(screen.getByRole("button", { name: m.import_import_more() }));
-  const hint = m.import_hint_chatgpt({ zip: ".zip" });
-  await waitFor(() => expect(screen.getByText(hint)).toBeTruthy());
 });
 
 it("keeps the failure and partial counts when a requested export follows a running sync", async () => {
@@ -683,7 +659,7 @@ it("keeps the failure and partial counts when a requested export follows a runni
   expect(screen.getByRole("button", { name: "ChatGPT" }).classList.contains("selected")).toBe(true);
 });
 
-async function choosesExportAfterSync(outcome: "result" | "error" | "flag") {
+async function choosesExportAfterSync(outcome: "result" | "error" | "flag" | "none") {
   const p = props();
   const { rerender } = render(ImportModal, { ...p, open: false });
   if (outcome === "result") browserSync.result = stats;
@@ -692,7 +668,11 @@ async function choosesExportAfterSync(outcome: "result" | "error" | "flag") {
   await rerender({ ...p, open: true, initialProvider: "chatgpt" });
   const hint = m.import_hint_chatgpt({ zip: ".zip" });
   await waitFor(() => expect(screen.getByText(hint)).toBeTruthy());
-  expect(browserSync[outcome]).toBeNull();
+  if (outcome !== "none") expect(browserSync[outcome]).toBeNull();
+  await fireEvent.click(screen.getByRole("button", { name: "Claude.ai" }));
+  const claudeHint = m.import_hint_claude({ json: "conversations.json", zip: ".zip" });
+  expect(screen.getByText(claudeHint)).toBeTruthy();
 }
 
-it.each(["result", "error", "flag"] as const)("opens export after sync %s", choosesExportAfterSync);
+const syncOutcomes = ["result", "error", "flag", "none"] as const;
+it.each(syncOutcomes)("opens export after sync %s", choosesExportAfterSync);

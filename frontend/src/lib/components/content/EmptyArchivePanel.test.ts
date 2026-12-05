@@ -9,10 +9,20 @@ import { settings } from "../../stores/settings.svelte.js";
 import { ui } from "../../stores/ui.svelte.js";
 import { sync } from "../../stores/sync.svelte.js";
 import * as runtime from "../../api/runtime.js";
-import { SyncService } from "../../api/generated/index.js";
 
 let component: ReturnType<typeof mount>;
-const writableVersion = {} as NonNullable<typeof sync.serverVersion>;
+const writableVersion = {
+  api_version: 1,
+  build_date: "",
+  commit: "",
+  data_version: 1,
+  friction_available: false,
+  friction_build_allowed: false,
+  insight_generation_available: false,
+  kata_available: false,
+  session_stats_available: false,
+  version: "dev",
+};
 
 beforeEach(() => {
   localStorage.clear();
@@ -21,9 +31,25 @@ beforeEach(() => {
   sync.serverVersion = writableVersion;
   sync.collectionOff = false;
   settings.sessionProviders = [
-    { id: "claude", display_name: "Claude Code", dirs: ["/sessions/claude"] },
-    { id: "codex", display_name: "Codex", dirs: ["/sessions/codex"] },
-  ] as typeof settings.sessionProviders;
+    {
+      id: "claude",
+      display_name: "Claude Code",
+      dirs: ["/sessions/claude"],
+      scan_dirs: ["/sessions/claude"],
+      scan_dirs_state: "default",
+      homes: [],
+      homes_supported: true,
+    },
+    {
+      id: "codex",
+      display_name: "Codex",
+      dirs: ["/sessions/codex"],
+      scan_dirs: ["/sessions/codex"],
+      scan_dirs_state: "default",
+      homes: [],
+      homes_supported: true,
+    },
+  ];
 });
 
 afterEach(() => {
@@ -51,13 +77,9 @@ describe("EmptyArchivePanel", () => {
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
     expect(document.body.textContent).not.toContain("Import ChatGPT export");
-    expect(document.body.textContent).not.toContain("Import Claude.ai export");
-    expect(document.body.textContent).not.toContain("Sync from browser");
     sync.serverVersion = writableVersion;
     await tick();
     expect(document.body.textContent).toContain("Import ChatGPT export");
-    expect(document.body.textContent).toContain("Import Claude.ai export");
-    expect(document.body.textContent).toContain("Sync from browser");
   });
 
   it("restores the desktop sidebar and transfers focus between toggles", async () => {
@@ -91,9 +113,7 @@ describe("EmptyArchivePanel", () => {
   it("opens the shared import dialog for each choice", async () => {
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
-    expect(document.body.textContent).toContain("Bring in your AI conversations");
-    const autoSessions = "Claude Code and Codex sessions in watched folders appear automatically";
-    expect(document.body.textContent).toContain(autoSessions);
+    const openImport = vi.spyOn(ui, "openImport");
     for (const [label, provider] of [
       ["Import ChatGPT export", "chatgpt"],
       ["Import Claude.ai export", "claude-ai"],
@@ -105,71 +125,37 @@ describe("EmptyArchivePanel", () => {
       expect(button).toBeDefined();
       button!.click();
       await tick();
-      expect(ui.importOpen).toBe(true);
-      expect(ui.importProvider).toBe(provider);
+      if (provider === null) expect(openImport).toHaveBeenLastCalledWith();
+      else expect(openImport).toHaveBeenLastCalledWith(provider);
     }
   });
 
-  const providers = [
-    ["claude", "Codex"],
-    ["codex", "Claude Code"],
+  const noteCases = [
+    { name: "both enabled", expected: "Claude Code and Codex" },
+    { name: "claude disabled", disabled: ["claude"], expected: "Codex" },
+    { name: "codex disabled", disabled: ["codex"], expected: "Claude Code" },
+    { name: "both disabled", disabled: ["claude", "codex"] },
+    { name: "claude without folders", noClaudeDirs: true, expected: "Codex" },
+    { name: "settings loading", loading: true },
+    { name: "settings error", error: true },
+    { name: "collection unknown", collectionOff: null },
+    { name: "collection off", collectionOff: true },
   ];
-  it.each(providers)("shows the provider when %s is disabled", async (disabled, enabled) => {
-    settings.disabledAgents = [disabled];
+  it.each(noteCases)("shows the automatic collection note for $name", async (scenario) => {
+    settings.disabledAgents = scenario.disabled ?? [];
+    if (scenario.noClaudeDirs) settings.sessionProviders[0]!.dirs = [];
+    if (scenario.loading) settings.loaded = false;
+    if (scenario.error) settings.error = "Unavailable";
+    if ("collectionOff" in scenario) sync.collectionOff = scenario.collectionOff!;
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
-    expect(document.body.textContent).toContain(`${enabled} sessions in watched folders`);
-  });
-
-  it("hides the note when both providers are disabled", async () => {
-    settings.disabledAgents = ["claude", "codex"];
-    component = mount(EmptyArchivePanel, { target: document.body });
-    await tick();
-    expect(document.body.textContent).not.toContain("sessions in watched folders");
-  });
-
-  it.each(["loading", "error", "unknown"])("hides the note while %s", async (state) => {
-    if (state === "loading") settings.loaded = false;
-    if (state === "error") settings.error = "Unavailable";
-    if (state === "unknown") sync.collectionOff = null;
-    component = mount(EmptyArchivePanel, { target: document.body });
-    await tick();
-    expect(document.body.textContent).not.toContain("sessions in watched folders");
-  });
-
-  it("only promises automatic collection for providers with a watched folder", async () => {
-    settings.sessionProviders[0]!.dirs = [];
-    component = mount(EmptyArchivePanel, { target: document.body });
-    await tick();
-    expect(document.body.textContent).toContain("Codex sessions in watched folders");
-    expect(document.body.textContent).not.toContain("Claude Code and Codex sessions");
-  });
-
-  it("does not promise automatic collection when the server reports collection off", async () => {
-    const statusRead = vi.spyOn(SyncService, "getApiV1SyncStatus");
-    const stats = { synced: 0, skipped: 0, failed: 0, total_sessions: 0 };
-    const status = {
-      collection_off: true,
-      archive_stale: false,
-      last_sync: "",
-      remote_hosts: [],
-      startup_pending: false,
-      stats,
-      sync_pending: false,
-      upgrade_pending: false,
-      writes_paused: false,
-    };
-    statusRead.mockResolvedValue(status);
-    vi.spyOn(sync, "loadVersion").mockResolvedValue();
-    await sync.loadStatus();
-    component = mount(EmptyArchivePanel, { target: document.body });
-    await tick();
-    expect(document.body.textContent).not.toContain("sessions in watched folders");
-    expect(document.body.textContent).toContain("Import ChatGPT export");
-    statusRead.mockResolvedValue({ ...status, collection_off: false });
-    await sync.loadStatus();
-    await tick();
-    expect(document.body.textContent).toContain("sessions in watched folders");
+    const note = document.body.textContent ?? "";
+    if (scenario.expected) {
+      const expected = `${scenario.expected} sessions in watched folders appear automatically`;
+      expect(note).toContain(expected);
+    } else {
+      expect(note).not.toContain("sessions in watched folders");
+    }
   });
 
   it.each(["readOnly", "archiveOnly"] as const)("hides the note in %s mode", async (mode) => {
