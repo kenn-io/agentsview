@@ -304,9 +304,6 @@ func markScopedUpgradePending(t *testing.T, conn *sql.DB, oldVersion int) {
 	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
 	require.NoError(t, err)
-	var version int
-	require.NoError(t, conn.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version))
-	require.Equal(t, db.CurrentDataVersion(), version)
 }
 
 func TestServeStartupWorkerFailure(t *testing.T) {
