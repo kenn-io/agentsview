@@ -24,6 +24,7 @@ const conversationRevisionKey = "conversation_publication_revision"
 
 var (
 	ErrConversationReconciliationRequired = errors.New("conversation reconciliation required")
+	ErrConversationLocalityReset          = fmt.Errorf("%w: locality added to an existing walk", ErrConversationReconciliationRequired)
 	ErrConversationRevisionChanged        = errors.New("conversation message revision changed")
 	ErrConversationInitializationRequired = errors.New("conversation export initialization is incomplete")
 )
@@ -167,7 +168,7 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 			return result, fmt.Errorf("%w: invalid conversation position", ErrInvalidCursor)
 		}
 		if position.Version == 1 && opts.Locality {
-			return result, ErrConversationReconciliationRequired
+			return result, ErrConversationLocalityReset
 		}
 		opts.Locality = position.Version == 2
 	}

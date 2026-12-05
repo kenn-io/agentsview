@@ -38,6 +38,7 @@ identities recorded when it is read.
 When a remote origin is recorded, the next changes cycle republishes its sessions.
 To add locality to a saved checkpoint without it, start a new changes walk.
 Locality stays enabled when you resume a walk that included it.
+If the reporting identity changes, start a new changes walk to refresh saved locality values.
 
 ## Start a copy and keep it current
 

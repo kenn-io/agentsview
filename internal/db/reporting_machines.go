@@ -87,6 +87,9 @@ func (m machineIdentities) locality(agent, machine, archiveID, host string) stri
 	if host == "" {
 		return "unknown"
 	}
+	if machine != "local" && m.aliases[machine] == "" && (m.local == "" || !strings.EqualFold(machine, m.local)) {
+		return "unknown"
+	}
 	origin := m.origin(machine, archiveID)
 	if strings.EqualFold(origin, host) {
 		return "local"
