@@ -1,9 +1,11 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -99,8 +101,7 @@ func TestHandler_Internal_DeadlineExceededSkipsBlockedPendingRead(t *testing.T) 
 	}()
 	<-readsPaused
 
-	ctx, cancel := expiredCtx(t)
-	defer cancel()
+	ctx := newExpiredNoCancelContext(t.Context())
 	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/sessions", nil)
 	// Exercise the complete request handler, including host validation.
 	req.Host = "127.0.0.1:0"
@@ -114,15 +115,46 @@ func TestHandler_Internal_DeadlineExceededSkipsBlockedPendingRead(t *testing.T) 
 	case <-done:
 		assertRecorderStatus(t, w, http.StatusGatewayTimeout)
 		assertContentType(t, w, "application/json")
-	case <-time.After(5 * time.Second): //nolint:kennlint // deadlinetest: blocked archive reads must not outlive the expired request
-		require.Fail(t, "expired request remained blocked on the paused archive read")
+	case <-time.After(5 * time.Second):
+		require.Fail(t, "expired request remained blocked on the pending-marker read")
 	}
 
 	close(releaseReads)
 	select {
 	case err := <-swapDone:
 		require.NoError(t, err)
-	case <-time.After(5 * time.Second): //nolint:kennlint // deadlinetest: archive swap must join after the read gate is released
+	case <-time.After(5 * time.Second):
 		require.Fail(t, "archive swap did not finish after releasing reads")
 	}
+}
+
+// expiredNoCancelContext has an expired deadline but leaves Done nil. A paused
+// SQLite reader therefore blocks if the freshness guard attempts the marker
+// read before checking Err.
+type expiredNoCancelContext struct {
+	context.Context
+	done chan struct{}
+	once sync.Once
+}
+
+func newExpiredNoCancelContext(parent context.Context) *expiredNoCancelContext {
+	return &expiredNoCancelContext{Context: parent, done: make(chan struct{})}
+}
+
+func (c *expiredNoCancelContext) Deadline() (time.Time, bool) {
+	return time.Now().Add(-time.Hour), true
+}
+
+func (c *expiredNoCancelContext) Done() <-chan struct{} {
+	select {
+	case <-c.done:
+		return c.done
+	default:
+		return nil
+	}
+}
+
+func (c *expiredNoCancelContext) Err() error {
+	c.once.Do(func() { close(c.done) })
+	return context.DeadlineExceeded
 }
