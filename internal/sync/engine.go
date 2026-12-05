@@ -8791,6 +8791,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			if err := turn.hold(ctx); err != nil {
 				turnFailed = true
 				stats.Aborted = true
+				resumeGate()
 				drainResults(results, total-i)
 				goto flush
 			}
@@ -8803,6 +8804,7 @@ func (e *Engine) collectAndBatchWithOptions(
 				if err := turn.hold(ctx); err != nil {
 					turnFailed = true
 					stats.Aborted = true
+					resumeGate()
 					drainResults(results, total-i)
 					goto flush
 				}
@@ -8824,6 +8826,7 @@ func (e *Engine) collectAndBatchWithOptions(
 					if err := turn.hold(ctx); err != nil {
 						turnFailed = true
 						stats.Aborted = true
+						resumeGate()
 						drainResults(results, total-i)
 						goto flush
 					}
@@ -8840,6 +8843,7 @@ func (e *Engine) collectAndBatchWithOptions(
 				if err := turn.hold(ctx); err != nil {
 					turnFailed = true
 					stats.Aborted = true
+					resumeGate()
 					drainResults(results, total-i)
 					goto flush
 				}
@@ -8856,6 +8860,7 @@ func (e *Engine) collectAndBatchWithOptions(
 		if err := turn.hold(ctx); err != nil {
 			turnFailed = true
 			stats.Aborted = true
+			resumeGate()
 			r.releaseAll()
 			drainResults(results, total-i-1)
 			goto flush
@@ -9416,6 +9421,11 @@ flush:
 	flushPending()
 	if gate != nil && ctx.Err() == nil {
 		handoff()
+		if err := turn.hold(ctx); err != nil {
+			resumeGate()
+			stats.Aborted = true
+			return stats
+		}
 	}
 	resumeGate()
 	if ctx.Err() != nil && e.discardWritesOnCancel {
