@@ -4572,6 +4572,15 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		if !state.yielded || err != nil || ctx.Err() != nil {
 			break
 		}
+		if attempt == 1 {
+			var retryRoots []string
+			for _, plan := range plans {
+				retryRoots = append(retryRoots, plan.requestRoots...)
+			}
+			slices.Sort(retryRoots)
+			retryRoots = slices.Compact(retryRoots)
+			err = &incompleteReconciliationError{roots: retryRoots, retryCauses: "live work interrupted missing-source checks"}
+		}
 	}
 	if len(wakePaths) > 0 && ctx.Err() == nil && !stats.Aborted {
 		wakeStats, wakeTombstoned, wakeErr := e.syncChangedPathsLocked(ctx, wakePaths)
