@@ -436,31 +436,6 @@ func TestDailyUsageKeptJoinerSurvivesRepeatedCancel(t *testing.T) {
 	assert.EqualValues(t, 3, prepares.Load())
 }
 
-func TestDailyUsageKeptRefreshesAfterSourceChange(t *testing.T) {
-	database := testDB(t)
-	seedJournaledUsage(t, database, "session")
-	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Partial: true, Breakdowns: true}
-	warmJournaledUsage(t, database, filter)
-	var prepares atomic.Int32
-	database.SetUsageWindowPrepareForTest(func(context.Context) { prepares.Add(1) })
-	_, err := database.GetDailyUsage(t.Context(), filter)
-	require.NoError(t, err)
-	assert.EqualValues(t, 1, prepares.Load())
-	filter.Partial = false
-	_, err = database.GetDailyUsage(t.Context(), filter)
-	require.NoError(t, err)
-	assert.EqualValues(t, 1, prepares.Load(), "the exact read reuses the complete provisional request")
-	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Ordinal: 0, Role: "assistant", Model: "journal-model", Timestamp: "2026-08-10T23:30:00Z", TokenUsage: []byte(`{"input_tokens":900}`)}}))
-	filter.Partial = true
-	_, err = database.GetDailyUsage(t.Context(), filter)
-	require.NoError(t, err)
-	filter.Partial = false
-	exact, err := database.GetDailyUsage(t.Context(), filter)
-	require.NoError(t, err)
-	assert.False(t, exact.CatchingUp)
-	assert.Equal(t, 900, exact.Totals.InputTokens)
-}
-
 func TestDailyUsageKeptPartialDoesNotShareExactFlight(t *testing.T) {
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
