@@ -122,6 +122,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   usage.cancelInFlightReads();
+  Reflect.set(usage, "catchingUpScope", null);
   document.body.innerHTML = "";
   router.route = "sessions";
   router.params = {};
@@ -207,8 +208,6 @@ describe("UsagePage refresh behavior", () => {
     await flushEffects();
     // Nothing is loading any more, so the toolbar names the saved totals instead of claiming progress.
     expect(refreshStatusText()).toContain("Showing saved totals");
-    vi.mocked(UsageService.getApiV1UsageSummary).mockResolvedValueOnce(saved);
-    await usage.fetchSummary({ loadComparison: false });
   });
 
   it.each(["sessions", "sync"] as const)("refreshes filter choices on %s events", async (scope) => {

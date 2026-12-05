@@ -562,6 +562,21 @@ func TestBufferedUsageSummaryQueryPreservesStreamFields(t *testing.T) {
 		field := fields.Field(i)
 		require.Equal(t, reflect.Pointer, field.Kind())
 		field.Set(reflect.New(field.Type().Elem()))
+		switch value := field.Elem(); value.Kind() {
+		case reflect.String:
+			value.SetString(fields.Type().Field(i).Name)
+		case reflect.Int64:
+			value.SetInt(int64(i + 1))
+		case reflect.Bool:
+			value.SetBool(i%2 == 0)
+		case reflect.Struct:
+			date := reflect.ValueOf(time.Date(2026, 1, i+1, 0, 0, 0, 0, time.UTC))
+			if value.Type() == date.Type() {
+				value.Set(date)
+			} else {
+				value.FieldByName("Time").Set(date)
+			}
+		}
 	}
 	buffered := reflect.ValueOf(bufferedUsageSummaryQuery(stream))
 	for i := 0; i < fields.NumField(); i++ {

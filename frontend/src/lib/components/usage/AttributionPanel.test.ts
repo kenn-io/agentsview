@@ -807,7 +807,7 @@ describe("AttributionPanel job groups", () => {
     },
   );
 
-  it("defers empty conclusions until the usage view is authoritative", async () => {
+  it("does not call an open project empty while its refresh is failing", async () => {
     usage.setOpenProject("pl1:sha256:first");
     await vi.waitFor(() => expect(usage.loading.zoom).toBe(false));
     await vi.waitFor(() => expect(usage.isQuerying).toBe(false));
@@ -826,15 +826,9 @@ describe("AttributionPanel job groups", () => {
       usage.errors.zoom = null;
     }
 
-    usage.backToProjects();
-    usage.cancelInFlightReads();
-    usage.selectedProjectKey = "";
-    usage.selectedModel = "";
-    usage.excludedProjectKeys = "";
-    usage.excludedModels = "";
-    usage.errors.summary = null;
-    usage.summary = null;
-    usage.attributionSummary = null;
+  });
+
+  it("defers empty conclusions while totals catch up", async () => {
     const exact = Promise.withResolvers<UsageSummaryResponse>();
     const saved = { ...summaryWithAgents([]), catchingUp: true };
     usageServiceMocks.getApiV1UsageSummary

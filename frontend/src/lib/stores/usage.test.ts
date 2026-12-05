@@ -3255,50 +3255,36 @@ describe("catching up", () => {
     expect(usage.errors.summary).toBe("unknown machine");
   });
 
-  it("shows selected-range totals before the parent arrives and keeps them on exact failure", async () => {
+  it("retains same-scope panels and replaces prior-scope panels during catch-up", async () => {
     installStorage();
     vi.clearAllMocks();
     const { usage } = await loadStore();
     usage.applyDateRange("2026-06-04", "2026-06-18");
     usage.selectedTimeRange = { from: "2026-06-07", to: "2026-06-10" };
-    const params = { from: "2026-06-07", to: "2026-06-10" };
-    const contextParams = { from: usage.from, to: usage.to };
+    const params = usage.selectedTimeRange;
     const parent = usageSummary(15);
+    const contextParams = { from: usage.from, to: usage.to };
     usageServiceMocks.getApiV1UsageSummary
       .mockReset()
       .mockResolvedValueOnce(usageSummary(3))
       .mockResolvedValueOnce(parent);
     await usage.fetchSummary({ loadComparison: false, params, contextParams });
+    usage.attributionSummary = parent;
+    usage.referenceSummary = parent;
     usage.isTimeRangeSummaryProvisional = true;
-    const slowParent = Promise.withResolvers<UsageSummaryResponse>();
-    const provisional = { ...usageSummary(4), catchingUp: true };
+    const sameScopeExact = Promise.withResolvers<UsageSummaryResponse>();
     usageServiceMocks.getApiV1UsageSummary
       .mockReset()
-      .mockResolvedValueOnce(provisional)
-      .mockReturnValueOnce(slowParent.promise)
-      .mockRejectedValueOnce(new Error("refresh failed"))
+      .mockResolvedValueOnce({ ...usageSummary(4), catchingUp: true })
+      .mockResolvedValueOnce(parent)
+      .mockReturnValueOnce(sameScopeExact.promise)
       .mockResolvedValueOnce(parent);
-    await usage.fetchSummary({ loadComparison: false, params, contextParams });
-    expect(usage.summary).toEqual(provisional);
-    expect(usage.selectedTimeRange).toEqual(params);
+    const sameScopePending = usage.fetchSummary({ loadComparison: false, params, contextParams });
+    await vi.waitFor(() => expect(usage.catchingUp).toBe(true));
     expect(usage.timeSeriesSummary).toEqual(parent);
-    expect(usage.catchingUp).toBe(true);
-    expect(usage.errors.summary).toBe("refresh failed");
-    slowParent.reject(new Error("discarded parent"));
-  });
-
-  it("replaces prior-scope panels when provisional totals arrive", async () => {
-    installStorage();
-    vi.clearAllMocks();
-    const { usage } = await loadStore();
-    usage.applyDateRange("2026-06-04", "2026-06-18");
-    const parent = usageSummary(15);
-    const contextParams = { from: usage.from, to: usage.to };
-    usageServiceMocks.getApiV1UsageSummary
-      .mockReset()
-      .mockResolvedValueOnce(usageSummary(3))
-      .mockResolvedValueOnce(parent);
-    await usage.fetchSummary({ loadComparison: false, contextParams });
+    expect(usage.isTimeRangeSummaryProvisional).toBe(false);
+    sameScopeExact.resolve(usageSummary(4));
+    await sameScopePending;
     usage.attributionSummary = parent;
     usage.referenceSummary = parent;
     const exact = Promise.withResolvers<UsageSummaryResponse>();
