@@ -96,7 +96,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	204: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	205: {}, // Stored usage keys need no source reparse.
 	206: {parser.AgentAntigravity, parser.AgentAntigravityCLI},
-	207: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentEvener},
+	207: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentEvener, parser.AgentInterpreter},
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions

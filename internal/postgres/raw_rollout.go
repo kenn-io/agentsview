@@ -64,10 +64,11 @@ func beginRawRollout(ctx context.Context, database *sql.DB, schema, tenant strin
 	if err := validateHostedBinding(schema, tenant); err != nil {
 		return nil, err
 	}
+	// Rollout reads and writes use the same repeatable-read snapshot. In
+	// particular, a write must decide whether the tenant scope exists and
+	// which narrower scopes are present from one consistent view; read
+	// committed would make the narrower-scope guard depend on statement timing.
 	options := &sql.TxOptions{ReadOnly: !write, Isolation: sql.LevelRepeatableRead}
-	if write {
-		options = nil
-	}
 	tx, err := database.BeginTx(ctx, options)
 	if err != nil {
 		return nil, err

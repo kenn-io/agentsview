@@ -215,7 +215,9 @@ func TestRawParityAnchoredRelationships(t *testing.T) {
 	next, _ := f.acceptScoped(t, "device-a", "anchored", accepted.Receipt, parser.AgentCodex, "root-a", "own.jsonl")
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, next), next, combined))
 	other, _ := f.acceptScoped(t, "device-b", "variant", "", parser.AgentCodex, "root-a", "other.jsonl")
-	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, other), other, projectionOutcome("different parent")))
+	parentCopy := projectionOutcome("different parent")
+	parentCopy.Outcome.Results[0].Result.Session.SourceSessionID = "parent-copy"
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, other), other, parentCopy))
 	require.NoError(t, CheckHostedTenant(t.Context(), f.runtime, f.schema, f.tenant))
 	tx := parityTx(t, f.runtime)
 	var childID string
@@ -227,4 +229,7 @@ func TestRawParityAnchoredRelationships(t *testing.T) {
 		assert.False(t, link.Missing)
 		assert.Equal(t, []string{target}, link.Targets)
 	}
+	var sourceSessionID string
+	require.NoError(t, tx.QueryRowContext(t.Context(), `SELECT source_session_id FROM sessions WHERE id=$1`, target).Scan(&sourceSessionID))
+	assert.Equal(t, "portable", sourceSessionID, "the anchored parent link must retain the designated parent copy")
 }
