@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,6 +16,7 @@ import (
 func TestSetSessionExternalParentCanceledWhileWaitingForWriter(t *testing.T) {
 	d := testDB(t)
 	d.mu.Lock()
+	t.Cleanup(d.mu.Unlock)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
@@ -22,9 +24,12 @@ func TestSetSessionExternalParentCanceledWhileWaitingForWriter(t *testing.T) {
 		done <- err
 	}()
 	cancel()
-	err := <-done
-	d.mu.Unlock()
-	require.ErrorIs(t, err, context.Canceled)
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("parent write did not stop after cancellation")
+	}
 }
 
 func TestSessionPRLinksRoundTripAndFilter(t *testing.T) {

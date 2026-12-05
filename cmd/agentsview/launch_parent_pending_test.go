@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -74,6 +73,17 @@ func TestPendingLauncherReplay(t *testing.T) {
 	link, err = database.GetSessionExternalParent(t.Context(), "codex:closed")
 	require.NoError(t, err)
 	assert.Equal(t, "claude:parent", link.ParentSessionID)
+
+	backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
+	started := time.Now()
+	_, err = backend.SetSessionParent(t.Context(), "codex:child", "")
+	require.NoError(t, err)
+	require.NoError(t, savePendingLaunch(dir, "codex:child", "claude:launcher", started))
+	require.NoError(t, job.Run(t.Context()))
+	_, err = os.Stat(service.PendingLauncherPath(dir, "codex:child"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, err = database.GetSessionExternalParent(t.Context(), "codex:child")
+	assert.ErrorIs(t, err, sql.ErrNoRows)
 }
 
 func TestPendingLauncherReplaysOnDirectWrite(t *testing.T) {
@@ -128,43 +138,16 @@ func TestPendingLauncherNoSyncEmitsSessionEvent(t *testing.T) {
 	assert.True(t, found, "replaying a link should notify open views: %v", scanner.Err())
 }
 
-// TestPendingLauncherReplayKeepsLaterEdit covers a link the hook saved just
-// after a parent edit that started later than the hook.
-func TestPendingLauncherReplayKeepsLaterEdit(t *testing.T) {
-	dir := t.TempDir()
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
-	started := time.Now()
-	_, err := backend.SetSessionParent(t.Context(), "codex:child", "")
-	require.NoError(t, err)
-	require.NoError(t, savePendingLaunch(dir, "codex:child", "claude:launcher", started))
-	require.NoError(t, launchParentJob(dir, database, nil, nil).Run(t.Context()))
-	_, err = os.Stat(service.PendingLauncherPath(dir, "codex:child"))
-	require.ErrorIs(t, err, os.ErrNotExist)
-	_, err = database.GetSessionExternalParent(t.Context(), "codex:child")
-	assert.ErrorIs(t, err, sql.ErrNoRows)
-}
-
-type writerWaitContext struct {
-	context.Context
-	waiting chan struct{}
-	once    sync.Once
-}
-
-func (c *writerWaitContext) Done() <-chan struct{} {
-	c.once.Do(func() { close(c.waiting) })
-	return c.Context.Done()
-}
-
 func TestPendingLauncherCleanupKeepsFreshEdit(t *testing.T) {
 	dir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 	path := service.PendingLauncherEditPath(dir, "codex:child")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	require.NoError(t, os.WriteFile(path, []byte("old"), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte(time.Now().Add(-2*service.PendingLauncherLifetime).Format(time.RFC3339Nano)), 0o600))
 	old := time.Now().Add(-2 * service.PendingLauncherLifetime)
 	require.NoError(t, os.Chtimes(path, old, old))
 
+	fresh := time.Now().Format(time.RFC3339Nano)
 	locked := make(chan struct{})
 	release := make(chan struct{})
 	writerDone := make(chan error, 1)
@@ -172,26 +155,25 @@ func TestPendingLauncherCleanupKeepsFreshEdit(t *testing.T) {
 		writerDone <- database.WithSessionParentWriter(t.Context(), func(*db.SessionParentWriter) error {
 			close(locked)
 			<-release
-			return os.WriteFile(path, []byte("fresh"), 0o600)
+			return os.WriteFile(path, []byte(fresh), 0o600)
 		})
 	}()
 	<-locked
 	jobDone := make(chan error, 1)
-	ctx := &writerWaitContext{Context: t.Context(), waiting: make(chan struct{})}
-	go func() { jobDone <- launchParentJob(dir, database, nil, nil).Run(ctx) }()
+	go func() { jobDone <- launchParentJob(dir, database, nil, nil).Run(t.Context()) }()
 	select {
 	case err := <-jobDone:
 		close(release)
 		<-writerDone
 		require.FailNow(t, "cleanup ran while the archive writer was held", "%v", err)
-	case <-ctx.waiting:
+	case <-time.After(200 * time.Millisecond): //nolint:kennlint // deadlinetest: cleanup must wait while the writer is held.
 	}
 	close(release)
 	require.NoError(t, <-writerDone)
 	require.NoError(t, <-jobDone)
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.Equal(t, "fresh", string(data))
+	assert.Equal(t, fresh, string(data))
 	require.NoError(t, os.Chtimes(path, old, old))
 	require.NoError(t, launchParentJob(dir, database, nil, nil).Run(t.Context()))
 	_, err = os.Stat(path)

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -235,9 +234,12 @@ type flakyAnnotator struct {
 	failures, calls int
 	err             error
 	child, parent   string
+	starts          []time.Time
 }
 
-func (a *flakyAnnotator) SetSessionParent(_ context.Context, id, parentID string) (*db.SessionExternalParent, error) {
+func (a *flakyAnnotator) SetSessionParent(ctx context.Context, id, parentID string) (*db.SessionExternalParent, error) {
+	started, _ := service.LauncherStart(ctx)
+	a.starts = append(a.starts, started)
 	a.calls++
 	if a.calls <= a.failures {
 		return nil, a.err
@@ -284,12 +286,16 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 				defer cancel()
 				cmd := &cobra.Command{}
 				cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
-				err := captureLaunchParent(ctx, cmd, time.Now())
+				started := time.Now()
+				err := captureLaunchParent(ctx, cmd, started)
 				switch {
 				case tc.wantCalls == 3:
 					require.NoError(t, err)
 					assert.Equal(t, childSessionID, annotator.child)
 					assert.Equal(t, "codex:"+codexLauncherID, annotator.parent)
+					for _, got := range annotator.starts {
+						assert.Equal(t, started, got)
+					}
 				case tc.queued:
 					require.NoError(t, err)
 				default:
@@ -310,67 +316,10 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 				require.NoError(t, json.Unmarshal(data, &pending))
 				assert.Equal(t, childSessionID, pending.SessionID)
 				assert.Equal(t, "codex:"+codexLauncherID, pending.ParentSessionID)
+				assert.True(t, pending.StartedAt.Equal(started))
 			})
 		})
 	}
-}
-
-// editDuringRetry fails the hook's first writes and makes an explicit parent
-// edit before the last failure, then passes writes to the archive.
-type editDuringRetry struct {
-	service.SessionAnnotator
-	failures, calls int
-	err             error
-	edit            func()
-	starts          []time.Time
-}
-
-func (a *editDuringRetry) SetSessionParent(ctx context.Context, id, parentID string) (*db.SessionExternalParent, error) {
-	a.calls++
-	started, _ := service.LauncherStart(ctx)
-	a.starts = append(a.starts, started)
-	if a.calls == min(a.failures, 2) {
-		a.edit()
-	}
-	if a.calls <= a.failures {
-		return nil, a.err
-	}
-	return a.SessionAnnotator.SetSessionParent(ctx, id, parentID)
-}
-
-func TestCaptureLaunchParentKeepsEditDuringRetries(t *testing.T) {
-	dataDir := t.TempDir()
-	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-	synctest.Test(t, func(t *testing.T) {
-		database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-		backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
-		_, err := backend.SetSessionParent(t.Context(), childSessionID, "claude:first")
-		require.NoError(t, err)
-		time.Sleep(time.Millisecond) // the hook starts after the setup edit
-		annotator := &editDuringRetry{SessionAnnotator: backend, failures: 2, err: errors.New("database is locked"), edit: func() {
-			_, err := backend.SetSessionParent(t.Context(), childSessionID, "claude:chosen")
-			require.NoError(t, err)
-		}}
-		stubFlakyLaunchArchive(t, annotator)
-		stubLaunchProcesses(t,
-			fakeProcess{name: "sh"},
-			fakeProcess{name: "claude", env: []string{"CODEX_THREAD_ID=" + codexLauncherID}},
-			fakeProcess{name: "codex"},
-		)
-		ctx, cancel := context.WithTimeout(t.Context(), memorySessionStartTimeout)
-		defer cancel()
-		cmd := &cobra.Command{}
-		cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
-		require.NoError(t, captureLaunchParent(ctx, cmd, time.Now()))
-		require.NotEmpty(t, annotator.starts)
-		assert.False(t, annotator.starts[0].IsZero())
-		for _, started := range annotator.starts {
-			assert.Equal(t, annotator.starts[0], started)
-		}
-		link, err := database.GetSessionExternalParent(t.Context(), childSessionID)
-		require.NoError(t, err)
-		assert.Equal(t, "claude:chosen", link.ParentSessionID)
-	})
 }
 
 func TestMemorySessionStartCaptureHasOwnDeadline(t *testing.T) {

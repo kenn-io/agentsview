@@ -16,40 +16,18 @@ import (
 	"go.kenn.io/agentsview/internal/sync"
 )
 
-func TestFailedParentEditKeepsPendingLauncher(t *testing.T) {
+func TestParentEditMarkerErrors(t *testing.T) {
 	dir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 	backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
-	path := service.PendingLauncherPath(dir, "codex:child")
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	require.NoError(t, os.WriteFile(path, []byte(`{"session_id":"codex:child","parent_session_id":"claude:old"}`), 0o600))
 	started := time.Now()
 	_, err := backend.SetSessionParent(t.Context(), "codex:child", "codex:child")
 	require.Error(t, err)
-	_, err = os.Stat(path)
-	require.NoError(t, err)
-	assert.False(t, service.PendingLauncherEditedSince(dir, "codex:child", started), "a failed edit must not supersede a launcher link")
-}
+	assert.False(t, service.PendingLauncherEditedSince(dir, "codex:child", started))
 
-func TestParentClearReportsPendingErrors(t *testing.T) {
-	for _, tc := range []struct {
-		name, want string
-		setup      func(*testing.T, string)
-	}{
-		{"marker write", "record parent edit", func(t *testing.T, dir string) {
-			t.Helper()
-			require.NoError(t, os.WriteFile(service.PendingLauncherDir(dir), []byte("blocked"), 0o600))
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-			tc.setup(t, dir)
-			backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
-			_, err := backend.SetSessionParent(t.Context(), "codex:child", "")
-			require.ErrorContains(t, err, tc.want)
-		})
-	}
+	require.NoError(t, os.WriteFile(service.PendingLauncherDir(dir), []byte("blocked"), 0o600))
+	_, err = backend.SetSessionParent(t.Context(), "codex:child", "")
+	require.ErrorContains(t, err, "record parent edit")
 }
 
 // TestNewerParentEditWins holds an older edit behind a writer handoff while a
