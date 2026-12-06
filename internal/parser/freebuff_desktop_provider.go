@@ -275,6 +275,10 @@ func freebuffDesktopRawCaptureKey(configuredRoot map[string]string, raw dbBacked
 // providers once and reuses them for every audit, so the project list from
 // startup would miss projects created later. Source keys come from the
 // projects folder and each project folder's name, so they do not change.
+//
+// The watch plan still holds the project folders found at startup, so a
+// project created later is captured by the next periodic audit, not on file
+// events. That eventual consistency is acceptable for raw sync.
 func (p *freebuffDesktopProvider) currentRawCapture() (*dbBackedProvider, map[string]string) {
 	roots, configured := normalizeFreebuffDesktopRoots(p.originalRoots)
 	base := *p.dbBackedProvider
@@ -282,6 +286,23 @@ func (p *freebuffDesktopProvider) currentRawCapture() (*dbBackedProvider, map[st
 	base.sources.tracker = p.sources.tracker
 	base.sources.stableSnapshot = p.sources.stableSnapshot
 	return &base, configured
+}
+
+// planConfiguredRoot maps one project folder to the configured root that
+// covers it without listing the projects folder, because each audit plans
+// every store. A configured root covers the folder when it is the folder, its
+// desktop-v2.db, or the projects folder above it; the first match wins, as in
+// normalizeFreebuffDesktopRoots.
+func (p *freebuffDesktopProvider) planConfiguredRoot(projectDir string) map[string]string {
+	for _, root := range cleanJSONLRoots(p.originalRoots) {
+		root = filepath.Clean(root)
+		if samePath(root, projectDir) ||
+			samePath(root, filepath.Join(projectDir, FreebuffDesktopDBName)) ||
+			samePath(root, filepath.Dir(projectDir)) {
+			return map[string]string{projectDir: root}
+		}
+	}
+	return nil
 }
 
 func decorateFreebuffDesktopRawCaptureSource(configuredRoot map[string]string, source SourceRef) SourceRef {
@@ -328,8 +349,7 @@ func (p *freebuffDesktopProvider) PlanRawCapture(
 	if !ok || raw.Root == "" || raw.DBPath == "" {
 		return RawCapturePlan{}, invalidRawCapturePlan("database source path unavailable")
 	}
-	_, configuredRoot := p.currentRawCapture()
-	configured, captureRoot, key := freebuffDesktopRawCaptureKey(configuredRoot, raw)
+	configured, captureRoot, key := freebuffDesktopRawCaptureKey(p.planConfiguredRoot(raw.Root), raw)
 	if source.Provider != AgentFreebuffDesktop || source.Key != key ||
 		!samePath(raw.DBPath, filepath.Join(raw.Root, FreebuffDesktopDBName)) ||
 		!IsRegularFile(raw.DBPath) {

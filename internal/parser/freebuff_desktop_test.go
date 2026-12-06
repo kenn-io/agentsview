@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -636,4 +637,29 @@ func TestFreebuffDesktopRawCaptureFindsProjectsAddedAfterStartup(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, changed, 1)
 	assert.Equal(t, "proj-c/desktop-v2.db", changed[0].Key)
+}
+
+// Each audit plans every discovered store, so planning must not list the
+// projects folder. With the folder unreadable but still traversable, a plan
+// that lists it cannot map the store back to its configured root.
+func TestFreebuffDesktopRawCapturePlanDoesNotListProjects(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory read permission is POSIX-specific")
+	}
+	root := t.TempDir()
+	writeFreebuffDesktopRawCaptureStore(t, root, "proj-a", "thread-a")
+	provider := newFreebuffDesktopProviderFactory(AgentDef{
+		Type: AgentFreebuffDesktop, IDPrefix: "freebuff-desktop:",
+	}).NewProvider(ProviderConfig{Roots: []string{root}})
+	discovery, err := DiscoverRawCaptureSources(t.Context(), provider)
+	require.NoError(t, err)
+	require.Len(t, discovery.Sources, 1)
+
+	require.NoError(t, os.Chmod(root, 0o311))
+	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
+	plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, discovery.Sources[0])
+	require.NoError(t, err)
+	require.True(t, supported)
+	assert.Equal(t, "proj-a/desktop-v2.db", plan.SourceKey)
+	assert.Equal(t, root, plan.ConfiguredRoot)
 }
