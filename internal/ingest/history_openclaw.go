@@ -7,6 +7,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 func reconcileOpenClawSQLiteArchive(
@@ -131,8 +132,11 @@ func openClawMessageCoversStored(cur, stored db.Message, usageOnly bool) bool {
 		(!cur.HasContextTokens || cur.ContextTokens < stored.ContextTokens) {
 		return false
 	}
+	if !openClawUsageCoversStored(cur, stored) {
+		return false
+	}
 	if usageOnly {
-		return !openCodeUsageLooksIncomplete(cur, stored)
+		return true
 	}
 	storedContent := db.SanitizeUTF8(stored.Content)
 	curContent := db.SanitizeUTF8(cur.Content)
@@ -151,11 +155,46 @@ func openClawMessageCoversStored(cur, stored db.Message, usageOnly bool) bool {
 		storedThinking := db.SanitizeUTF8(stored.ThinkingText)
 		curThinking := db.SanitizeUTF8(cur.ThinkingText)
 		if len(curThinking) < len(storedThinking) ||
-			(strings.TrimSpace(storedThinking) != "" && curThinking == "") {
+			(strings.TrimSpace(storedThinking) != "" &&
+				curThinking != storedThinking &&
+				!strings.HasPrefix(curThinking, storedThinking)) {
 			return false
 		}
 	}
 	return openClawToolCallsCoverStored(cur.ToolCalls, stored.ToolCalls)
+}
+
+func openClawUsageCoversStored(cur, stored db.Message) bool {
+	if stored.Model != "" && cur.Model == "" {
+		return false
+	}
+	if stored.ProviderID != "" && cur.ProviderID == "" {
+		return false
+	}
+	if len(stored.TokenUsage) == 0 {
+		return true
+	}
+	if len(cur.TokenUsage) == 0 {
+		return false
+	}
+	curUsage := usagefacts.ParseTokenUsage(string(cur.TokenUsage))
+	storedUsage := usagefacts.ParseTokenUsage(string(stored.TokenUsage))
+	if curUsage.InputTokens < storedUsage.InputTokens ||
+		curUsage.OutputTokens < storedUsage.OutputTokens ||
+		curUsage.ReasoningTokens < storedUsage.ReasoningTokens ||
+		curUsage.CacheCreationTokens < storedUsage.CacheCreationTokens ||
+		curUsage.CacheCreation1hTokens < storedUsage.CacheCreation1hTokens ||
+		curUsage.CacheReadTokens < storedUsage.CacheReadTokens ||
+		curUsage.WebSearchRequests < storedUsage.WebSearchRequests {
+		return false
+	}
+	if storedUsage.RecordedCostMicrodollars != nil {
+		if curUsage.RecordedCostMicrodollars == nil ||
+			*curUsage.RecordedCostMicrodollars < *storedUsage.RecordedCostMicrodollars {
+			return false
+		}
+	}
+	return true
 }
 
 func openClawToolCallsCoverStored(cur, stored []db.ToolCall) bool {
@@ -196,16 +235,45 @@ func openClawToolCallCoversStored(cur, stored db.ToolCall) bool {
 	if stored.SubagentSessionID != "" && cur.SubagentSessionID != stored.SubagentSessionID {
 		return false
 	}
-	if cur.ResultContentLength < stored.ResultContentLength {
-		return false
-	}
-	if len(cur.ResultEvents) < len(stored.ResultEvents) {
+	if !openClawResultEventsCoverStored(cur.ResultEvents, stored.ResultEvents) {
 		return false
 	}
 	if stored.ResultContent != "" {
-		curResult := db.SanitizeUTF8(cur.ResultContent)
-		storedResult := db.SanitizeUTF8(stored.ResultContent)
-		if curResult == "" || len(curResult) < len(storedResult) {
+		return db.SanitizeUTF8(cur.ResultContent) == db.SanitizeUTF8(stored.ResultContent)
+	}
+	if stored.ResultContentLength > 0 {
+		return cur.ResultContentLength == stored.ResultContentLength
+	}
+	return true
+}
+
+func openClawResultEventsCoverStored(cur, stored []db.ToolResultEvent) bool {
+	if len(cur) < len(stored) {
+		return false
+	}
+	j := 0
+	for _, se := range stored {
+		matched := false
+		for j < len(cur) {
+			ce := cur[j]
+			j++
+			if se.ToolUseID != "" && ce.ToolUseID != se.ToolUseID {
+				continue
+			}
+			if se.Source != "" && ce.Source != se.Source {
+				continue
+			}
+			if se.Content != "" {
+				if db.SanitizeUTF8(ce.Content) != db.SanitizeUTF8(se.Content) {
+					continue
+				}
+			} else if se.ContentLength > 0 && ce.ContentLength != se.ContentLength {
+				continue
+			}
+			matched = true
+			break
+		}
+		if !matched {
 			return false
 		}
 	}

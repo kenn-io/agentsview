@@ -147,6 +147,31 @@ func TestReconcileProviderHistoryOpenClawSQLitePreservesIncompleteArchive(t *tes
 			wantPriorContributed: true,
 			wantContents:         []string{""},
 		},
+		{
+			name:        "longer earlier tool result does not overwrite shorter archived final result",
+			hasStripped: true,
+			stored: []db.Message{
+				{
+					Ordinal: 0, Role: "assistant", Timestamp: t2, HasToolUse: true,
+					ToolCalls: []db.ToolCall{{
+						ToolUseID: "call_1", ToolName: "bash", Category: "Bash",
+						ResultContent: "final ok", ResultContentLength: len("final ok"),
+					}},
+				},
+			},
+			parsed: []db.Message{
+				{
+					Ordinal: 0, Role: "assistant", Timestamp: t2, HasToolUse: true,
+					ToolCalls: []db.ToolCall{{
+						ToolUseID: "call_1", ToolName: "bash", Category: "Bash",
+						ResultContent: "early verbose partial output", ResultContentLength: len("early verbose partial output"),
+					}},
+				},
+			},
+			wantAction:           ingest.HistoryPreserve,
+			wantPriorContributed: true,
+			wantContents:         []string{""},
+		},
 	}
 
 	for _, tc := range tests {
@@ -169,6 +194,84 @@ func TestReconcileProviderHistoryOpenClawSQLitePreservesIncompleteArchive(t *tes
 				assert.Equal(t, want, got.Candidate.Messages[i].Content)
 			}
 		})
+	}
+}
+
+func TestReconcileProviderHistoryOpenClawSQLitePreservesUsageMetadata(t *testing.T) {
+	t.Parallel()
+	t2 := timeutil.Format(time.Date(2026, 9, 22, 10, 0, 2, 0, time.UTC))
+
+	fullUsage := []byte(`{"cache_creation_input_tokens":0,"cache_read_input_tokens":50,"input_tokens":10,"output_tokens":25,"recorded_cost_microdollars":1500}`)
+	storedMsg := db.Message{
+		Ordinal: 0, Role: "assistant", Timestamp: t2, IsSystem: true,
+		Model: "claude-sonnet-4", TokenUsage: fullUsage,
+		OutputTokens: 25, HasOutputTokens: true,
+		ContextTokens: 60, HasContextTokens: true,
+	}
+
+	for _, archiveMode := range []config.ArchiveContent{
+		config.ArchiveContentFull,
+		config.ArchiveContentUsage,
+	} {
+		modeName := string(archiveMode)
+		if modeName == "" {
+			modeName = "full"
+		}
+		for _, tc := range []struct {
+			name   string
+			parsed db.Message
+		}{
+			{
+				name: "loses model while keeping aggregate tokens",
+				parsed: db.Message{
+					Ordinal: 0, Role: "assistant", Timestamp: t2, IsSystem: true,
+					Model: "", TokenUsage: fullUsage,
+					OutputTokens: 25, HasOutputTokens: true,
+					ContextTokens: 60, HasContextTokens: true,
+				},
+			},
+			{
+				name: "loses recorded cost while keeping model and tokens",
+				parsed: db.Message{
+					Ordinal: 0, Role: "assistant", Timestamp: t2, IsSystem: true,
+					Model:        "claude-sonnet-4",
+					TokenUsage:   []byte(`{"cache_creation_input_tokens":0,"cache_read_input_tokens":50,"input_tokens":10,"output_tokens":25}`),
+					OutputTokens: 25, HasOutputTokens: true,
+					ContextTokens: 60, HasContextTokens: true,
+				},
+			},
+			{
+				name: "loses cache_read breakdown while keeping aggregate context total",
+				parsed: db.Message{
+					Ordinal: 0, Role: "assistant", Timestamp: t2, IsSystem: true,
+					Model:        "claude-sonnet-4",
+					TokenUsage:   []byte(`{"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"input_tokens":60,"output_tokens":25,"recorded_cost_microdollars":1500}`),
+					OutputTokens: 25, HasOutputTokens: true,
+					ContextTokens: 60, HasContextTokens: true,
+				},
+			},
+		} {
+			t.Run(modeName+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				prior := &ingest.PriorSession{
+					Session:  db.Session{ID: "openclaw:main:s1", Agent: string(parser.AgentOpenClaw)},
+					Messages: []db.Message{storedMsg},
+				}
+				candidate := openClawSQLiteCandidate([]db.Message{tc.parsed}, true)
+
+				got, err := ingest.ReconcileProviderHistory(
+					t.Context(), candidate, prior, ingest.ContentOptions{
+						ArchiveContent: archiveMode,
+					},
+				)
+				require.NoError(t, err)
+				assert.Equal(t, ingest.HistoryPreserve, got.Action)
+				assert.True(t, got.PriorContributed)
+				require.Len(t, got.Candidate.Messages, 1)
+				assert.Equal(t, "claude-sonnet-4", got.Candidate.Messages[0].Model)
+				assert.JSONEq(t, string(fullUsage), string(got.Candidate.Messages[0].TokenUsage))
+			})
+		}
 	}
 }
 

@@ -331,11 +331,22 @@ func TestOpenClawSQLiteSameTimestampAndMultiResultStrippingPreserveArchive(
 		`{"type":"session","version":3,"id":"multi-res","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
 		`{"type":"message","id":"u1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"run"}}`,
 		`{"type":"message","id":"a1","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_1","name":"bash","arguments":{"cmd":"make"}}]}}`,
-		`{"type":"message","id":"r1","timestamp":"2026-09-22T10:00:03Z","message":{"role":"toolResult","toolCallId":"call_1","content":[{"type":"text","text":"early partial output"}]}}`,
-		`{"type":"message","id":"r2","timestamp":"2026-09-22T10:00:04Z","message":{"role":"toolResult","toolCallId":"call_1","content":[{"type":"text","text":"final complete output"}]}}`,
+		`{"type":"message","id":"r1","timestamp":"2026-09-22T10:00:03Z","message":{"role":"toolResult","toolCallId":"call_1","content":[{"type":"text","text":"early verbose partial output longer than final"}]}}`,
+		`{"type":"message","id":"r2","timestamp":"2026-09-22T10:00:04Z","message":{"role":"toolResult","toolCallId":"call_1","content":[{"type":"text","text":"final ok"}]}}`,
 	} {
 		execSQL(
 			`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES ('multi-res', ?, ?, ?)`,
+			seq, raw, 1_700_000_000_000+int64(seq),
+		)
+	}
+	for seq, raw := range []string{
+		`{"type":"session","version":3,"id":"spaced-empty-res","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
+		`{"type":"message","id":"u1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"check"}}`,
+		`{"type":"message","id":"a1","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_spaced","name":"bash","arguments":{"cmd":"pwd"}}]}}`,
+		`{"type":"message","id":"r1","timestamp":"2026-09-22T10:00:03Z","message":{"role":"toolResult","toolCallId":"call_spaced","content":[{"type":"text","text":"/workspace/project-a"}]}}`,
+	} {
+		execSQL(
+			`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES ('spaced-empty-res', ?, ?, ?)`,
 			seq, raw, 1_700_000_000_000+int64(seq),
 		)
 	}
@@ -362,10 +373,17 @@ func TestOpenClawSQLiteSameTimestampAndMultiResultStrippingPreserveArchive(
 		`{"type":"message","id":"a2","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"earlier archived reply"}]}}`,
 	)
 
-	// Later toolResult for call_1 stripped while earlier partial result stays intact.
+	// Later toolResult for call_1 stripped without toolCallId while earlier longer
+	// partial result stays intact.
 	execSQL(
 		`UPDATE transcript_events SET event_json = NULL, navigation_json = ? WHERE session_id = 'multi-res' AND seq = 4`,
-		`{"version":1,"model":{"type":"message","id":"r2","timestamp":"2026-09-22T10:00:04Z","message":{"role":"toolResult","toolCallId":"call_1","content":[]}}}`,
+		`{"version":1,"model":{"type":"message","id":"r2","timestamp":"2026-09-22T10:00:04Z","message":{"role":"toolResult","content":[]}}}`,
+	)
+
+	// Sole stripped row is a whitespace-formatted empty array `[ ]`.
+	execSQL(
+		`UPDATE transcript_events SET event_json = NULL, navigation_json = ? WHERE session_id = 'spaced-empty-res' AND seq = 3`,
+		`{"version":1,"model":{"type":"message","id":"r1","timestamp":"2026-09-22T10:00:03Z","message":{"role":"toolResult","toolCallId":"call_spaced","content":[ ]}}}`,
 	)
 
 	stats = engine.SyncAll(t.Context(), nil)
@@ -382,7 +400,13 @@ func TestOpenClawSQLiteSameTimestampAndMultiResultStrippingPreserveArchive(
 	require.NoError(t, err)
 	require.Len(t, msgs, 2)
 	require.Len(t, msgs[1].ToolCalls, 1)
-	assert.Equal(t, "final complete output", msgs[1].ToolCalls[0].ResultContent)
+	assert.Equal(t, "final ok", msgs[1].ToolCalls[0].ResultContent)
+
+	spacedMsgs, err := database.GetMessages(t.Context(), "openclaw:main:spaced-empty-res", 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, spacedMsgs, 2)
+	require.Len(t, spacedMsgs[1].ToolCalls, 1)
+	assert.Equal(t, "/workspace/project-a", spacedMsgs[1].ToolCalls[0].ResultContent)
 }
 
 func TestOpenClawSQLiteStrippedRestorationEnforcesBlockedResultCategories(

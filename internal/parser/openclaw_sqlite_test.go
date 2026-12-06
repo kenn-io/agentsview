@@ -2365,6 +2365,15 @@ func TestOpenClawSQLiteTracksStrippedNavigationMessages(t *testing.T) {
 			('stripped-tool-result', 0, ?, 1700000000000, NULL, NULL),
 			('stripped-tool-result', 1, ?, 1700000000001, NULL, NULL),
 			('stripped-tool-result', 2, NULL, 1700000000002, 128, ?),
+			('stripped-tool-result-spaced-arr', 0, ?, 1700000000000, NULL, NULL),
+			('stripped-tool-result-spaced-arr', 1, ?, 1700000000001, NULL, NULL),
+			('stripped-tool-result-spaced-arr', 2, NULL, 1700000000002, 128, ?),
+			('stripped-tool-result-spaced-obj', 0, ?, 1700000000000, NULL, NULL),
+			('stripped-tool-result-spaced-obj', 1, ?, 1700000000001, NULL, NULL),
+			('stripped-tool-result-spaced-obj', 2, NULL, 1700000000002, 128, ?),
+			('intact-image-tool-result', 0, ?, 1700000000000, NULL, NULL),
+			('intact-image-tool-result', 1, ?, 1700000000001, NULL, NULL),
+			('intact-image-tool-result', 2, NULL, 1700000000002, 128, ?),
 			('intact-nav', 0, ?, 1700000000000, NULL, NULL),
 			('intact-nav', 1, NULL, 1700000000001, 128, ?),
 			('intact-nav', 2, NULL, 1700000000002, 128, ?)`,
@@ -2379,6 +2388,18 @@ func TestOpenClawSQLiteTracksStrippedNavigationMessages(t *testing.T) {
 		`{"type":"message","id":"c1","timestamp":"2026-09-01T11:32:41.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_1","name":"bash","arguments":{"cmd":"pwd"}}]}}`,
 		`{"version":1,"model":{"type":"message","id":"r1","timestamp":"2026-09-01T11:32:42.000Z","message":{"role":"toolResult","toolCallId":"call_1","content":[]}}}`,
 
+		`{"type":"session","version":3,"id":"stripped-tool-result-spaced-arr","cwd":"/workspace/proj"}`,
+		`{"type":"message","id":"c2","timestamp":"2026-09-01T11:32:41.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_2","name":"bash","arguments":{"cmd":"pwd"}}]}}`,
+		`{"version":1,"model":{"type":"message","id":"r2","timestamp":"2026-09-01T11:32:42.000Z","message":{"role":"toolResult","toolCallId":"call_2","content":[ ]}}}`,
+
+		`{"type":"session","version":3,"id":"stripped-tool-result-spaced-obj","cwd":"/workspace/proj"}`,
+		`{"type":"message","id":"c3","timestamp":"2026-09-01T11:32:41.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_3","name":"bash","arguments":{"cmd":"pwd"}}]}}`,
+		`{"version":1,"model":{"type":"message","id":"r3","timestamp":"2026-09-01T11:32:42.000Z","message":{"role":"toolResult","toolCallId":"call_3","content":{ }}}}`,
+
+		`{"type":"session","version":3,"id":"intact-image-tool-result","cwd":"/workspace/proj"}`,
+		`{"type":"message","id":"c4","timestamp":"2026-09-01T11:32:41.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_4","name":"read","arguments":{"path":"img.png"}}]}}`,
+		`{"version":1,"model":{"type":"message","id":"r4","timestamp":"2026-09-01T11:32:42.000Z","message":{"role":"toolResult","toolCallId":"call_4","content":[{"type":"image","data":"aGVsbG8=","mimeType":"image/png"}]}}}`,
+
 		`{"type":"session","version":3,"id":"intact-nav","cwd":"/workspace/proj"}`,
 		`{"version":1,"report":{"kind":"ignored"},"navigation":{},"model":{}}`,
 		`{"version":1,"model":{"type":"message","id":"ok1","timestamp":"2026-09-01T11:32:43.000Z","message":{"role":"assistant","content":[{"type":"text","text":"full nav reply"}]}}}`,
@@ -2390,7 +2411,7 @@ func TestOpenClawSQLiteTracksStrippedNavigationMessages(t *testing.T) {
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
-	require.Len(t, sources, 4)
+	require.Len(t, sources, 7)
 
 	gotStripped := make(map[string]bool, len(sources))
 	for _, src := range sources {
@@ -2406,5 +2427,8 @@ func TestOpenClawSQLiteTracksStrippedNavigationMessages(t *testing.T) {
 	assert.True(t, gotStripped["openclaw:main:stripped-user"])
 	assert.True(t, gotStripped["openclaw:main:stripped-usage"])
 	assert.True(t, gotStripped["openclaw:main:stripped-tool-result"])
+	assert.True(t, gotStripped["openclaw:main:stripped-tool-result-spaced-arr"])
+	assert.True(t, gotStripped["openclaw:main:stripped-tool-result-spaced-obj"])
+	assert.False(t, gotStripped["openclaw:main:intact-image-tool-result"])
 	assert.False(t, gotStripped["openclaw:main:intact-nav"])
 }

@@ -913,11 +913,30 @@ func openClawParsedMessageEmptyContent(msg ParsedMessage) bool {
 
 func openClawToolResultRawHasBody(raw string) bool {
 	trimmed := strings.TrimSpace(raw)
-	return trimmed != "" &&
-		trimmed != `""` &&
-		trimmed != "null" &&
-		trimmed != "[]" &&
-		trimmed != "{}"
+	if trimmed == "" {
+		return false
+	}
+	if !gjson.Valid(trimmed) {
+		return true
+	}
+	v := gjson.Parse(trimmed)
+	switch {
+	case v.Type == gjson.Null:
+		return false
+	case v.Type == gjson.String:
+		return strings.TrimSpace(v.Str) != ""
+	case v.IsArray():
+		return len(v.Array()) > 0
+	case v.IsObject():
+		hasMember := false
+		v.ForEach(func(_, _ gjson.Result) bool {
+			hasMember = true
+			return false
+		})
+		return hasMember
+	default:
+		return true
+	}
 }
 
 func openClawSQLiteIsMessageNavigation(navJSON, eventJSON string) bool {
