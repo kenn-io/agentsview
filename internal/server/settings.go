@@ -32,13 +32,16 @@ type settingsResponse struct {
 }
 
 type sessionProviderResponse struct {
-	ScanDirs           []string               `json:"scan_dirs"`
-	ScanDirsState      string                 `json:"scan_dirs_state" enum:"default,saved,env"`
-	SessionSources     []config.SessionSource `json:"session_sources,omitempty"`
-	ID                 parser.AgentType       `json:"id"`
-	DisplayName        string                 `json:"display_name"`
-	Dirs               []string               `json:"dirs"`
-	PostAnswerToolWork bool                   `json:"post_answer_tool_work,omitzero"`
+	ScanDirs       []string               `json:"scan_dirs"`
+	ScanDirsState  string                 `json:"scan_dirs_state" enum:"default,saved,env"`
+	SessionSources []config.SessionSource `json:"session_sources,omitempty"`
+	ID             parser.AgentType       `json:"id"`
+	DisplayName    string                 `json:"display_name"`
+	Dirs           []string               `json:"dirs"`
+	// FoundDirs lists the entries of Dirs that exist on the server's
+	// machine, so a client can say which agents it detected there.
+	FoundDirs          []string `json:"found_dirs"`
+	PostAnswerToolWork bool     `json:"post_answer_tool_work,omitzero"`
 	// HomesSupported reports whether the provider accepts alternate home
 	// directories through agent_homes. Homes lists the configured ones.
 	HomesSupported bool     `json:"homes_supported"`

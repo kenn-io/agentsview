@@ -8278,6 +8278,10 @@ components:
           type: array
         display_name:
           type: string
+        found_dirs:
+          items:
+            type: string
+          type: array
         homes:
           items:
             type: string
@@ -8308,6 +8312,7 @@ components:
         - id
         - display_name
         - dirs
+        - found_dirs
         - homes_supported
         - homes
       type: object
