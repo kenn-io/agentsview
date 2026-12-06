@@ -214,23 +214,39 @@ func (p *freebuffDesktopProvider) Fingerprint(
 	return fp, nil
 }
 
-func (p *freebuffDesktopProvider) rawCaptureKey(raw dbBackedRawSource) (configured, captureRoot, key string) {
-	configured = p.configuredRoot[raw.Root]
-	if configured == "" {
+// freebuffDesktopRawCaptureKey reports raw capture identity for one project
+// store. Raw capture roots must be directories, so a desktop-v2.db root
+// captures from the folder that holds it.
+func freebuffDesktopRawCaptureKey(configuredRoot map[string]string, raw dbBackedRawSource) (configured, captureRoot, key string) {
+	configured = configuredRoot[raw.Root]
+	if configured == "" || filepath.Base(configured) == FreebuffDesktopDBName {
 		configured = raw.Root
 	}
-	if !samePath(configured, raw.Root) && filepath.Base(configured) != FreebuffDesktopDBName {
+	if !samePath(configured, raw.Root) {
 		return configured, configured, filepath.ToSlash(filepath.Join(filepath.Base(raw.Root), FreebuffDesktopDBName))
 	}
 	return configured, raw.Root, FreebuffDesktopDBName
 }
 
-func (p *freebuffDesktopProvider) decorateRawCaptureSource(source SourceRef) SourceRef {
+// currentRawCapture expands the configured roots again. Raw sync builds its
+// providers once and reuses them for every audit, so the project list from
+// startup would miss projects created later. Source keys come from the
+// projects folder and each project folder's name, so they do not change.
+func (p *freebuffDesktopProvider) currentRawCapture() (*dbBackedProvider, map[string]string) {
+	roots, configured := normalizeFreebuffDesktopRoots(p.originalRoots)
+	base := *p.dbBackedProvider
+	base.sources = newDBBackedSourceSet(p.spec, roots)
+	base.sources.tracker = p.sources.tracker
+	base.sources.stableSnapshot = p.sources.stableSnapshot
+	return &base, configured
+}
+
+func decorateFreebuffDesktopRawCaptureSource(configuredRoot map[string]string, source SourceRef) SourceRef {
 	raw, ok := source.Opaque.(dbBackedRawSource)
 	if !ok {
 		return source
 	}
-	configured, _, key := p.rawCaptureKey(raw)
+	configured, _, key := freebuffDesktopRawCaptureKey(configuredRoot, raw)
 	source.Key = key
 	source.ConfiguredRoot = configured
 	return source
@@ -239,20 +255,22 @@ func (p *freebuffDesktopProvider) decorateRawCaptureSource(source SourceRef) Sou
 func (p *freebuffDesktopProvider) DiscoverRawCaptureSourcesEach(
 	ctx context.Context, yield func(SourceRef) error,
 ) (bool, error) {
-	return p.dbBackedProvider.DiscoverRawCaptureSourcesEach(ctx, func(source SourceRef) error {
-		return yield(p.decorateRawCaptureSource(source))
+	provider, configured := p.currentRawCapture()
+	return provider.DiscoverRawCaptureSourcesEach(ctx, func(source SourceRef) error {
+		return yield(decorateFreebuffDesktopRawCaptureSource(configured, source))
 	})
 }
 
 func (p *freebuffDesktopProvider) RawCaptureSourcesForChangedPath(
 	ctx context.Context, req ChangedPathRequest,
 ) ([]SourceRef, error) {
-	sources, err := p.dbBackedProvider.RawCaptureSourcesForChangedPath(ctx, req)
+	provider, configured := p.currentRawCapture()
+	sources, err := provider.RawCaptureSourcesForChangedPath(ctx, req)
 	if err != nil {
 		return nil, err
 	}
 	for i := range sources {
-		sources[i] = p.decorateRawCaptureSource(sources[i])
+		sources[i] = decorateFreebuffDesktopRawCaptureSource(configured, sources[i])
 	}
 	return sources, nil
 }
@@ -267,7 +285,8 @@ func (p *freebuffDesktopProvider) PlanRawCapture(
 	if !ok || raw.Root == "" || raw.DBPath == "" {
 		return RawCapturePlan{}, invalidRawCapturePlan("database source path unavailable")
 	}
-	configured, captureRoot, key := p.rawCaptureKey(raw)
+	_, configuredRoot := p.currentRawCapture()
+	configured, captureRoot, key := freebuffDesktopRawCaptureKey(configuredRoot, raw)
 	if source.Provider != AgentFreebuffDesktop || source.Key != key ||
 		!samePath(raw.DBPath, filepath.Join(raw.Root, FreebuffDesktopDBName)) ||
 		!IsRegularFile(raw.DBPath) {

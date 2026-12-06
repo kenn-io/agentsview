@@ -575,3 +575,65 @@ func TestFreebuffDesktopProviderRootsFingerprintAndRawCapture(t *testing.T) {
 	expanded, _ := normalizeFreebuffDesktopRoots([]string{storeA.dbPath})
 	assert.Equal(t, []string{storeA.projectDir}, expanded)
 }
+
+func writeFreebuffDesktopRawCaptureStore(t *testing.T, root, slug, threadID string) *freebuffDesktopTestStore {
+	t.Helper()
+	return newFreebuffDesktopTestStore(t, root, slug).write(t, freebuffDesktopTestThread{
+		ID: threadID, Title: threadID, CreatedAt: freebuffDesktopTestTS, UpdatedAt: freebuffDesktopTestTS,
+		Messages: []freebuffDesktopTestMessage{{
+			Role: "user", Parts: `[{"kind":"text","text":"x"}]`, TS: freebuffDesktopTestTS,
+		}},
+	})
+}
+
+func resolveFreebuffDesktopRawPlans(t *testing.T, provider Provider) map[string]RawCapturePlan {
+	t.Helper()
+	discovery, err := DiscoverRawCaptureSources(t.Context(), provider)
+	require.NoError(t, err)
+	plans := make(map[string]RawCapturePlan)
+	for _, source := range discovery.Sources {
+		plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, source)
+		require.NoError(t, err)
+		require.True(t, supported)
+		plans[plan.SourceKey] = plan
+	}
+	return plans
+}
+
+// Raw capture roots must be directories, so a desktop-v2.db root captures
+// from the folder that holds it.
+func TestFreebuffDesktopRawCaptureAcceptsDatabaseFileRoot(t *testing.T) {
+	store := writeFreebuffDesktopRawCaptureStore(t, t.TempDir(), "proj-a", "thread-a")
+	provider := newFreebuffDesktopProviderFactory(AgentDef{
+		Type: AgentFreebuffDesktop, IDPrefix: "freebuff-desktop:",
+	}).NewProvider(ProviderConfig{Roots: []string{store.dbPath}})
+
+	plans := resolveFreebuffDesktopRawPlans(t, provider)
+	require.Contains(t, plans, FreebuffDesktopDBName)
+	plan := plans[FreebuffDesktopDBName]
+	assert.Equal(t, store.projectDir, plan.ConfiguredRoot)
+	assert.Equal(t, store.projectDir, plan.CaptureRoot)
+}
+
+// Raw sync builds its providers once and reuses them for every audit, so a
+// project created after startup must be found on the next discovery.
+func TestFreebuffDesktopRawCaptureFindsProjectsAddedAfterStartup(t *testing.T) {
+	root := t.TempDir()
+	writeFreebuffDesktopRawCaptureStore(t, root, "proj-a", "thread-a")
+	provider := newFreebuffDesktopProviderFactory(AgentDef{
+		Type: AgentFreebuffDesktop, IDPrefix: "freebuff-desktop:",
+	}).NewProvider(ProviderConfig{Roots: []string{root}})
+	require.Len(t, resolveFreebuffDesktopRawPlans(t, provider), 1)
+
+	added := writeFreebuffDesktopRawCaptureStore(t, root, "proj-c", "thread-c")
+	plans := resolveFreebuffDesktopRawPlans(t, provider)
+	require.Contains(t, plans, "proj-c/desktop-v2.db")
+	assert.Equal(t, root, plans["proj-c/desktop-v2.db"].ConfiguredRoot)
+
+	changed, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{
+		Path: added.dbPath, EventKind: "write",
+	})
+	require.NoError(t, err)
+	require.Len(t, changed, 1)
+	assert.Equal(t, "proj-c/desktop-v2.db", changed[0].Key)
+}
