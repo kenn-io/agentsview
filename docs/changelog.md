@@ -38,6 +38,9 @@ The latest release is
 
 **Bug fixes**
 
+- PostgreSQL vector sync and semantic search now accept pgvector extension
+  versions with extra numeric revision components (such as `0.8.1.3` on Alibaba
+  Cloud RDS) while still requiring pgvector 0.8.0 or later.
 - Launcher links that cannot be written wait up to seven days for a running
   writable daemon; setting or clearing the parent cancels the waiting link.
 
