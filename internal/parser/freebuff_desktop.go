@@ -290,7 +290,7 @@ func readFreebuffDesktopMessages(
 		if row.ts > lastTS {
 			lastTS = row.ts
 		}
-		messages = append(messages, buildFreebuffDesktopMessage(row, len(messages)))
+		messages = append(messages, buildFreebuffDesktopMessage(threadID, row, len(messages)))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, 0, err
@@ -392,11 +392,14 @@ func freebuffDesktopModel(threadModel string, harness *freebuffDesktopHarnessSta
 	return agentType
 }
 
-func buildFreebuffDesktopMessage(row freebuffDesktopMessageRow, ordinal int) ParsedMessage {
+// buildFreebuffDesktopMessage scopes SourceUUID to the thread because
+// messages.seq restarts in each project's desktop-v2.db, while usage reports
+// dedupe on agent and source ID across every session.
+func buildFreebuffDesktopMessage(threadID string, row freebuffDesktopMessageRow, ordinal int) ParsedMessage {
 	msg := ParsedMessage{
 		Ordinal:    ordinal,
 		Timestamp:  time.UnixMilli(row.ts).UTC(),
-		SourceUUID: strconv.FormatInt(row.seq, 10),
+		SourceUUID: threadID + ":" + strconv.FormatInt(row.seq, 10),
 	}
 	switch row.role {
 	case "user":

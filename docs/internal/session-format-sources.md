@@ -6532,7 +6532,9 @@ schemas keep their existing ordering behavior.
   `threads` (`id`, `project_id`, `project_path`, `title`, `status`, `model`,
   `branch`, `last_turn_outcome`, `created_at`, `updated_at`, `harness_state`)
   and `messages` (`seq`, `thread_id`, `role`, `parts_json`,
-  `attachments_json`, `metrics_json`, `ts`). The schema declares every
+  `attachments_json`, `metrics_json`, `ts`). `messages.seq` is
+  `INTEGER PRIMARY KEY AUTOINCREMENT` (v0.0.209), so it is unique within one
+  store and restarts in each project's store. The schema declares every
   `messages` column NOT NULL, and declares `threads.id`, `project_id`,
   `project_path`, `title` (default `New thread`), `status`, `created_at`, and
   `updated_at` NOT NULL. Timestamps are epoch milliseconds from `Date.now()`.
@@ -6587,9 +6589,11 @@ schemas keep their existing ordering behavior.
   in `ParsedMessage.TokenUsage` (with `recorded_cost_microdollars` via
   `SetRecordedCost`, so catalog pricing applies to known models and non-zero
   recorded costs act as fallback) and rolled up with
-  `accumulateMessageTokenUsageContext`. `Cwd` is `threads.project_path`.
-  `EndedAt` uses the newest `messages.ts` (or `created_at` when empty). Model
-  resolution checks `threads.model`, BYOK `harness_state.inference.model`, and
+  `accumulateMessageTokenUsageContext`. Message source IDs are
+  `<thread-id>:<seq>`, because usage reports dedupe on agent and source ID
+  across sessions. `Cwd` is `threads.project_path`. `EndedAt` uses the newest
+  `messages.ts` (or `created_at` when empty). Model resolution checks
+  `threads.model`, BYOK `harness_state.inference.model`, and
   `agentTemplates[agentType].model`, skipping `fbm1.*` ciphertext blobs and
   reporting opaque `m-<hex>` keys verbatim (fallback `agentType`). Deleted
   threads remain archived (`ExplicitDeletionOnly`).

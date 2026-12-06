@@ -5,10 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -111,4 +113,28 @@ func TestSyncFreebuffDesktopLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, preserved)
 	assert.Nil(t, preserved.DeletedAt)
+}
+
+// Each project has its own desktop-v2.db whose messages.seq restarts at 1, so
+// two projects' turns share seq values. Usage reports dedupe on agent plus
+// source ID across sessions, so both turns count only when the ID names its
+// thread.
+func TestSyncFreebuffDesktopUsageCountsTurnsAcrossProjects(t *testing.T) {
+	root := t.TempDir()
+	seedFreebuffDesktopStore(t, root, "proj-a", "thread-a", "/workspace/a")
+	seedFreebuffDesktopStore(t, root, "proj-b", "thread-b", "/workspace/b")
+	archive := openTestDB(t)
+	engine := NewEngine(t.Context(), archive, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentFreebuffDesktop: {root}},
+		Machine:   "devbox",
+	})
+	t.Cleanup(engine.Close)
+	runSyncAndAssert(t, engine, SyncStats{TotalSessions: 2, Synced: 2})
+
+	day := time.UnixMilli(freebuffDesktopSyncTS).UTC().Format("2006-01-02")
+	daily, err := archive.GetDailyUsage(t.Context(), db.UsageFilter{
+		From: day, To: day, Agent: string(parser.AgentFreebuffDesktop), Timezone: "UTC",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 240, daily.Totals.OutputTokens)
 }
