@@ -158,3 +158,216 @@ INSERT INTO assistant_usage_events VALUES
 		assert.Equal(t, id+":agent:child", children[0].ID, "agent IDs are scoped to their source session")
 	}
 }
+
+func TestCopilotSubagentInterruptedImportRecoversUnchangedSource(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		syncSingle bool
+	}{
+		{name: "batch sync"},
+		{name: "single session sync", syncSingle: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "session-state", "subagents.jsonl")
+			content, err := os.ReadFile("../parser/testdata/data-version-corpus/copilot/session-state/subagents.jsonl")
+			require.NoError(t, err)
+			dbtest.WriteTestFile(t, path, content)
+
+			archive := dbtest.OpenTestDB(t)
+			raw, err := sql.Open("sqlite3", archive.Path())
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, raw.Close()) })
+
+			const (
+				parentID = "copilot:subagents"
+				childAID = "copilot:subagents:agent:child-a"
+				childBID = "copilot:subagents:agent:child-b"
+			)
+			_, err = raw.ExecContext(t.Context(), `
+				CREATE TRIGGER fail_copilot_child_b
+				BEFORE INSERT ON sessions
+				WHEN NEW.id = 'copilot:subagents:agent:child-b'
+				BEGIN
+					SELECT RAISE(FAIL, 'injected Copilot child write failure');
+				END;
+			`)
+			require.NoError(t, err)
+
+			engine := agentsync.NewEngine(t.Context(), archive, agentsync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}},
+				Machine:   "local",
+			})
+			t.Cleanup(engine.Close)
+
+			if tc.syncSingle {
+				err := engine.SyncSingleSession(parentID)
+				require.Error(t, err)
+			} else {
+				stats := engine.SyncAll(t.Context(), nil)
+				assert.Equal(t, 2, stats.Synced, "parent and child-a commit before child-b fails")
+				assert.Equal(t, 1, stats.Failed)
+			}
+
+			parent, err := archive.GetSession(t.Context(), parentID)
+			require.NoError(t, err)
+			require.NotNil(t, parent)
+			assert.Less(t, parent.DataVersion, db.CurrentDataVersion(),
+				"parent must stay retryable until every child commits")
+
+			childA, err := archive.GetSession(t.Context(), childAID)
+			require.NoError(t, err)
+			require.NotNil(t, childA)
+			assert.Less(t, childA.DataVersion, db.CurrentDataVersion(),
+				"committed child must stay retryable until every sibling commits")
+
+			childB, err := archive.GetSession(t.Context(), childBID)
+			require.NoError(t, err)
+			assert.Nil(t, childB)
+
+			_, err = raw.ExecContext(t.Context(), `DROP TRIGGER fail_copilot_child_b`)
+			require.NoError(t, err)
+
+			// A restarted engine seeing the unchanged source must recover
+			// the missing child and promote all members together.
+			restarted := agentsync.NewEngine(t.Context(), archive, agentsync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}},
+				Machine:   "local",
+			})
+			t.Cleanup(restarted.Close)
+
+			if tc.syncSingle {
+				require.NoError(t, restarted.SyncSingleSession(parentID))
+			} else {
+				retry := restarted.SyncAll(t.Context(), nil)
+				assert.Equal(t, 3, retry.Synced)
+				assert.Zero(t, retry.Failed)
+			}
+
+			for _, id := range []string{parentID, childAID, childBID} {
+				assert.Equal(t, db.CurrentDataVersion(), archive.GetSessionDataVersion(t.Context(), id),
+					"session %s should reach current data version once complete", id)
+			}
+			children, err := archive.GetChildSessions(t.Context(), parentID)
+			require.NoError(t, err)
+			require.Len(t, children, 2)
+			assert.Equal(t, []string{childAID, childBID}, []string{children[0].ID, children[1].ID})
+			for id, want := range map[string]int{parentID: 10, childAID: 7, childBID: 3} {
+				usage, err := archive.GetSessionUsage(t.Context(), id, true)
+				require.NoError(t, err)
+				require.NotNil(t, usage)
+				assert.Equal(t, want, usage.TotalOutputTokens)
+			}
+
+			assert.Zero(t, restarted.SyncAll(t.Context(), nil).Synced,
+				"unchanged recovered source must stay fresh")
+		})
+	}
+}
+
+func TestCopilotSubagentInterruptedUpgradeRecoversUnchangedSource(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "session-state", "subagents.jsonl")
+	content, err := os.ReadFile("../parser/testdata/data-version-corpus/copilot/session-state/subagents.jsonl")
+	require.NoError(t, err)
+	dbtest.WriteTestFile(t, path, content)
+
+	provider, ok := parser.NewProvider(parser.AgentCopilot, parser.ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	fingerprint, err := provider.Fingerprint(t.Context(), sources[0])
+	require.NoError(t, err)
+
+	archive := dbtest.OpenTestDB(t)
+	const (
+		parentID = "copilot:subagents"
+		childAID = "copilot:subagents:agent:child-a"
+		childBID = "copilot:subagents:agent:child-b"
+		previous = 208
+	)
+	require.NoError(t, archive.UpsertSessionWithMessages(t.Context(), db.Session{
+		ID: parentID, Agent: "copilot", Project: "unknown", Machine: "local",
+		FilePath: &path, FileHash: &fingerprint.Hash, FileSize: &fingerprint.Size, FileMtime: &fingerprint.MTimeNS,
+		MessageCount: 2, UserMessageCount: 1,
+	}, []db.Message{
+		{SessionID: parentID, Ordinal: 0, Role: "user", Content: "Review the example module."},
+		{SessionID: parentID, Ordinal: 1, Role: "assistant", Content: "The module exports one function."},
+	}))
+	name := "Saved review"
+	require.NoError(t, archive.RenameSession(t.Context(), parentID, &name))
+	_, err = archive.StarSession(t.Context(), parentID)
+	require.NoError(t, err)
+	require.NoError(t, archive.SetSessionDataVersion(t.Context(), parentID, previous))
+	require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", previous))
+		return err
+	}))
+	dbPath := archive.Path()
+	require.NoError(t, archive.Close())
+
+	archive, err = db.OpenIsolated(t.Context(), dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, archive.Close()) })
+	require.Equal(t, previous, archive.GetSessionDataVersion(t.Context(), parentID))
+
+	raw, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	_, err = raw.ExecContext(t.Context(), `
+		CREATE TRIGGER fail_copilot_upgrade_child_b
+		BEFORE INSERT ON sessions
+		WHEN NEW.id = 'copilot:subagents:agent:child-b'
+		BEGIN
+			SELECT RAISE(FAIL, 'injected upgrade interruption');
+		END;
+	`)
+	require.NoError(t, err)
+
+	engine := agentsync.NewEngine(t.Context(), archive, agentsync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(engine.Close)
+
+	failed := engine.SyncAll(t.Context(), nil)
+	assert.Equal(t, 2, failed.Synced)
+	assert.Equal(t, 1, failed.Failed)
+	assert.Less(t, archive.GetSessionDataVersion(t.Context(), parentID), db.CurrentDataVersion(),
+		"interrupted 209 upgrade must leave parent below current data version")
+	childB, err := archive.GetSession(t.Context(), childBID)
+	require.NoError(t, err)
+	assert.Nil(t, childB)
+
+	_, err = raw.ExecContext(t.Context(), `DROP TRIGGER fail_copilot_upgrade_child_b`)
+	require.NoError(t, err)
+
+	restarted := agentsync.NewEngine(t.Context(), archive, agentsync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(restarted.Close)
+	recovered := restarted.SyncAll(t.Context(), nil)
+	assert.Equal(t, 3, recovered.Synced)
+	assert.Zero(t, recovered.Failed)
+
+	parent, err := archive.GetSessionFull(t.Context(), parentID)
+	require.NoError(t, err)
+	require.NotNil(t, parent)
+	assert.Equal(t, &name, parent.DisplayName)
+	assert.Equal(t, db.CurrentDataVersion(), archive.GetSessionDataVersion(t.Context(), parentID))
+	children, err := archive.GetChildSessions(t.Context(), parentID)
+	require.NoError(t, err)
+	require.Len(t, children, 2)
+	assert.Equal(t, []string{childAID, childBID}, []string{children[0].ID, children[1].ID})
+	childBMessages, err := archive.GetAllMessages(t.Context(), childBID)
+	require.NoError(t, err)
+	require.Len(t, childBMessages, 2)
+	assert.Equal(t, "No issues found.", childBMessages[1].Content)
+	starred, err := archive.ListSessions(t.Context(), db.SessionFilter{Starred: true, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, starred.Sessions, 1)
+	assert.Equal(t, parentID, starred.Sessions[0].ID)
+	assert.Zero(t, restarted.SyncAll(t.Context(), nil).Synced)
+}

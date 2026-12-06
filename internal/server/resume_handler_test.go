@@ -422,6 +422,38 @@ func TestResumeSession(t *testing.T) {
 		assert.Equal(t, "copilot --resume=abc123", resp.Command)
 	})
 
+	t.Run("copilot subagent resumes owning conversation", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			id   string
+		}{
+			{"local child", "copilot:abc123:agent:child-a"},
+			{"remote child", "devbox1~copilot:abc123:agent:child-a"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				projectDir := t.TempDir()
+				te.seedSession(t, tc.id, projectDir, 2, func(s *db.Session) {
+					parentID := "copilot:abc123"
+					s.Agent = "copilot"
+					s.ParentSessionID = &parentID
+					s.RelationshipType = "subagent"
+				})
+				w := te.post(t,
+					"/api/v1/sessions/"+tc.id+"/resume",
+					`{"command_only":true}`,
+				)
+				assertStatus(t, w, http.StatusOK)
+				var resp struct {
+					Launched bool   `json:"launched"`
+					Command  string `json:"command"`
+				}
+				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+				assert.False(t, resp.Launched, "expected launched=false for command_only")
+				assert.Equal(t, "copilot --resume=abc123", resp.Command)
+			})
+		}
+	})
+
 	t.Run("copilot ignores model-bearing messages", func(t *testing.T) {
 		projectDir := t.TempDir()
 		te.seedSession(t, "copilot:model-bearing", projectDir, 3, func(s *db.Session) {

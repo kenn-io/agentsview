@@ -3,8 +3,10 @@ package parser
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"os"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/tidwall/gjson"
@@ -97,17 +99,82 @@ type copilotSubagent struct {
 }
 
 type copilotConversation struct {
-	main   *copilotSessionBuilder
-	agents map[string]*copilotSubagent
-	order  []string
-	spawns map[string]string
+	main                  *copilotSessionBuilder
+	agents                map[string]*copilotSubagent
+	order                 []string
+	spawns                map[string]string
+	confirmedSpawns       map[string]bool
+	provisionalSpawns     map[string]string
+	unresolvedParentTools map[string]struct{}
 }
 
 func newCopilotConversation() *copilotConversation {
 	return &copilotConversation{
-		main: newCopilotSessionBuilder(), agents: make(map[string]*copilotSubagent),
-		spawns: make(map[string]string),
+		main:                  newCopilotSessionBuilder(),
+		agents:                make(map[string]*copilotSubagent),
+		spawns:                make(map[string]string),
+		confirmedSpawns:       make(map[string]bool),
+		provisionalSpawns:     make(map[string]string),
+		unresolvedParentTools: make(map[string]struct{}),
 	}
+}
+
+func newCopilotConversationWithSpawns(spawns map[string]string) *copilotConversation {
+	conv := newCopilotConversation()
+	for callID, agentID := range spawns {
+		if callID == "" || agentID == "" {
+			continue
+		}
+		conv.spawns[callID] = agentID
+		conv.confirmedSpawns[callID] = true
+	}
+	return conv
+}
+
+func (c *copilotConversation) recordSpawn(callID, id string, confirmed bool) {
+	if callID == "" || id == "" {
+		return
+	}
+	if confirmed {
+		if !c.confirmedSpawns[callID] {
+			c.spawns[callID] = id
+			c.confirmedSpawns[callID] = true
+		}
+		return
+	}
+	if c.spawns[callID] == "" {
+		c.spawns[callID] = id
+		c.provisionalSpawns[callID] = id
+	}
+}
+
+func (c *copilotConversation) resolvedSpawns(
+	store []copilotStoreUsageEvent,
+) (map[string]string, bool) {
+	resolved := maps.Clone(c.spawns)
+	confirmed := maps.Clone(c.confirmedSpawns)
+	for _, event := range store {
+		if event.AgentID != "" && event.ParentToolCallID != "" && !confirmed[event.ParentToolCallID] {
+			resolved[event.ParentToolCallID] = event.AgentID
+			confirmed[event.ParentToolCallID] = true
+		}
+	}
+	for _, event := range store {
+		if event.AgentID == "" && event.ParentToolCallID != "" && resolved[event.ParentToolCallID] == "" {
+			resolved[event.ParentToolCallID] = "tool-" + event.ParentToolCallID
+		}
+	}
+	for callID := range c.unresolvedParentTools {
+		if resolved[callID] != "" {
+			return resolved, true
+		}
+	}
+	for callID, provisionalID := range c.provisionalSpawns {
+		if resolved[callID] != "" && resolved[callID] != provisionalID {
+			return resolved, true
+		}
+	}
+	return resolved, false
 }
 
 func (c *copilotConversation) agent(id string) *copilotSubagent {
@@ -124,17 +191,31 @@ func (c *copilotConversation) processLine(ctx context.Context, line string) {
 	id := gjson.Get(line, "agentId").Str
 	typ := gjson.Get(line, "type").Str
 	data := gjson.Get(line, "data")
-	if typ == "subagent.started" {
+	parentCallID := data.Get("parentToolCallId").Str
+	if strings.HasPrefix(typ, "subagent.") {
 		callID := data.Get("toolCallId").Str
-		if id == "" && callID != "" {
-			id = "tool-" + callID
-		}
-		if id != "" && callID != "" {
-			c.spawns[callID] = id
+		if callID != "" {
+			if id != "" {
+				c.recordSpawn(callID, id, true)
+			} else if existing := c.spawns[callID]; existing != "" {
+				id = existing
+			} else if typ == "subagent.started" {
+				id = "tool-" + callID
+				c.recordSpawn(callID, id, false)
+			} else {
+				c.unresolvedParentTools[callID] = struct{}{}
+			}
 		}
 	}
-	if id == "" {
-		id = c.spawns[data.Get("parentToolCallId").Str]
+	if id != "" && parentCallID != "" {
+		c.recordSpawn(parentCallID, id, true)
+	}
+	if id == "" && parentCallID != "" {
+		if existing := c.spawns[parentCallID]; existing != "" {
+			id = existing
+		} else {
+			c.unresolvedParentTools[parentCallID] = struct{}{}
+		}
 	}
 	if id == "" {
 		c.main.processLine(ctx, line)
@@ -164,6 +245,16 @@ func copilotSubagentSessionID(root, agent string) string {
 	return "copilot:" + root + ":agent:" + agent
 }
 
+// CopilotConversationID strips the synthetic ":agent:<id>" suffix from a raw
+// Copilot subagent session ID so callers needing Copilot's conversation ID
+// (such as source lookup and CLI resume) resolve the owning conversation.
+func CopilotConversationID(rawID string) string {
+	if base, _, ok := strings.Cut(rawID, ":agent:"); ok && base != "" {
+		return base
+	}
+	return rawID
+}
+
 func (c *copilotConversation) results(
 	path, machine, rawID string, info os.FileInfo, malformed int,
 	store []copilotStoreUsageEvent,
@@ -171,7 +262,7 @@ func (c *copilotConversation) results(
 	// Parent-tool-only receipts can precede rows identifying the same child.
 	for _, event := range store {
 		if event.AgentID != "" && event.ParentToolCallID != "" {
-			c.spawns[event.ParentToolCallID] = event.AgentID
+			c.recordSpawn(event.ParentToolCallID, event.AgentID, true)
 		}
 	}
 	storeByAgent := make(map[string][]ParsedUsageEvent)
@@ -181,7 +272,7 @@ func (c *copilotConversation) results(
 			id = c.spawns[event.ParentToolCallID]
 			if id == "" {
 				id = "tool-" + event.ParentToolCallID
-				c.spawns[event.ParentToolCallID] = id
+				c.recordSpawn(event.ParentToolCallID, id, false)
 			}
 		}
 		if id != "" {

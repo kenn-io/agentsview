@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -638,24 +639,29 @@ func (p *copilotProvider) parseSessionsWithStore(ctx context.Context,
 	}
 	defer f.Close()
 
-	lr := newLineReaderContext(ctx, f, maxLineSize)
-	defer releaseLineReader(lr)
-	conversation := newCopilotConversation()
-
-	for {
-		line, ok := lr.next()
-		if !ok {
-			break
+	scanLines := func(conv *copilotConversation) (int, error) {
+		lr := newLineReaderContext(ctx, f, maxLineSize)
+		defer releaseLineReader(lr)
+		for {
+			line, ok := lr.next()
+			if !ok {
+				break
+			}
+			if !gjson.Valid(line) {
+				continue
+			}
+			conv.processLine(ctx, line)
 		}
-		if !gjson.Valid(line) {
-			continue
+		if err := lr.Err(); err != nil {
+			return 0, fmt.Errorf("reading copilot %s: %w", path, err)
 		}
-		conversation.processLine(ctx, line)
+		return lr.SkippedLines(), nil
 	}
 
-	if err := lr.Err(); err != nil {
-		return nil,
-			fmt.Errorf("reading copilot %s: %w", path, err)
+	conversation := newCopilotConversation()
+	malformed, err := scanLines(conversation)
+	if err != nil {
+		return nil, err
 	}
 
 	rawSessionID := conversation.main.sessionID
@@ -669,7 +675,17 @@ func (p *copilotProvider) parseSessionsWithStore(ctx context.Context,
 			return nil, err
 		}
 	}
-	return conversation.results(path, machine, rawSessionID, info, lr.SkippedLines(), storeUsage), nil
+	if spawns, reprocess := conversation.resolvedSpawns(storeUsage); reprocess {
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return nil, fmt.Errorf("rewinding copilot %s: %w", path, err)
+		}
+		conversation = newCopilotConversationWithSpawns(spawns)
+		malformed, err = scanLines(conversation)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return conversation.results(path, machine, rawSessionID, info, malformed, storeUsage), nil
 }
 
 func (b *copilotSessionBuilder) result(

@@ -317,7 +317,7 @@ func (s copilotSourceSet) FindSource(
 // (<uuid>.jsonl), so the richer directory form takes precedence. Returns "" for
 // invalid IDs or when no file resolves.
 func (s copilotSourceSet) findSourceFile(root, rawID string) string {
-	rawID, _, _ = strings.Cut(rawID, ":agent:")
+	rawID = CopilotConversationID(rawID)
 	if root == "" || !IsValidSessionID(rawID) {
 		return ""
 	}
