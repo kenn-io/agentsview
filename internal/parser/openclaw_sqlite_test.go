@@ -1773,3 +1773,579 @@ func TestOpenClawSQLiteCorruptZstdEventIsolatedToItsSession(t *testing.T) {
 	assert.Equal(t, "openclaw:main:c-corrupt", outcome.SourceErrors[0].SessionID)
 	assert.False(t, outcome.ResultSetComplete)
 }
+
+func createOpenClawSQLiteSchema43DB(t *testing.T, root, agentID string) (*sql.DB, string) {
+	t.Helper()
+	dbPath := openClawSQLiteDBPath(root, agentID)
+	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
+	db, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	_, err = db.ExecContext(t.Context(), `
+		CREATE TABLE transcript_events (
+			session_id TEXT NOT NULL,
+			seq INTEGER NOT NULL,
+			event_json TEXT,
+			created_at INTEGER NOT NULL,
+			event_zstd BLOB,
+			event_utf8_bytes INTEGER CHECK (event_utf8_bytes IS NULL OR event_utf8_bytes >= 0),
+			navigation_json TEXT,
+			navigation_type TEXT,
+			navigation_custom_type TEXT,
+			navigation_display INTEGER NOT NULL DEFAULT 0,
+			message_role TEXT,
+			navigation_last_type TEXT,
+			navigation_last_custom_type TEXT,
+			navigation_valid INTEGER NOT NULL DEFAULT 1,
+			PRIMARY KEY (session_id, seq),
+			CHECK (
+				(event_json IS NOT NULL AND event_zstd IS NULL)
+				OR (
+					event_json IS NULL AND event_zstd IS NOT NULL
+					AND event_utf8_bytes IS NOT NULL
+					AND event_utf8_bytes BETWEEN 1 AND 4194304
+					AND length(event_zstd) BETWEEN 1 AND 4194304
+					AND navigation_json IS NOT NULL
+				)
+				OR (
+					event_json IS NULL AND event_zstd IS NULL
+					AND event_utf8_bytes IS NOT NULL
+					AND event_utf8_bytes BETWEEN 1 AND 4194304
+					AND navigation_json IS NOT NULL
+				)
+			)
+		) STRICT
+	`)
+	require.NoError(t, err)
+	return db, dbPath
+}
+
+func TestOpenClawSQLiteNavigationJSONEvents(t *testing.T) {
+	root := t.TempDir()
+	db, dbPath := createOpenClawSQLiteSchema43DB(t, root, "main")
+
+	enc, err := zstd.NewWriter(nil)
+	require.NoError(t, err)
+	defer enc.Close()
+
+	zstdEvent := `{"type":"message","id":"m2","timestamp":"2026-09-01T11:32:39.000Z","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"from zstd"}],"timestamp":"2026-09-01T11:32:39.000Z"}}`
+	zstdBlob := enc.EncodeAll([]byte(zstdEvent), nil)
+
+	navWithContent := `{"version":1,"report":{"kind":"canonical","hasParentId":true,"entry":{"id":"m1","parentId":null,"timestamp":"2026-09-01T11:32:38.177Z","type":"message"}},"navigation":{"type":"message","id":"m1","message":{"role":"user"}},"reset":{"type":"message","id":"m1","message":{"role":"user"}},"model":{"type":"message","id":"m1","timestamp":"2026-09-01T11:32:38.177Z","message":{"role":"user","content":[{"type":"text","text":"hello from navigation_json"}],"providerReplay":{}}},"modelBytes":303,"modelWithoutCheckpointBytes":303,"withoutCustomDataBytes":303}`
+	navShadowedByZstd := `{"version":1,"report":{"kind":"canonical","hasParentId":true,"entry":{"id":"m2","parentId":"m1","timestamp":"2026-09-01T11:32:39.000Z","type":"message"}},"navigation":{"type":"message","id":"m2","message":{"role":"assistant"}},"reset":{"type":"message","id":"m2","message":{"role":"assistant"}},"model":{"type":"message","id":"m2","timestamp":"2026-09-01T11:32:39.000Z","message":{"role":"assistant","content":[],"providerReplay":{}}},"modelBytes":120,"modelWithoutCheckpointBytes":120,"withoutCustomDataBytes":120}`
+	navStrippedCold := `{"version":1,"report":{"kind":"canonical","hasParentId":true,"entry":{"id":"m3","parentId":"m2","timestamp":"2026-09-01T11:32:40.000Z","type":"message"}},"navigation":{"type":"message","id":"m3","message":{"role":"user"}},"reset":{"type":"message","id":"m3","message":{"role":"user"}},"model":{"type":"message","id":"m3","message":{"role":"user","content":[],"providerReplay":{}}},"modelBytes":100,"modelWithoutCheckpointBytes":100,"withoutCustomDataBytes":100}`
+	navToolCall := `{"version":1,"report":{"kind":"canonical","hasParentId":true,"entry":{"id":"m4","parentId":"m3","timestamp":"2026-09-01T11:32:41.000Z","type":"message"}},"navigation":{"type":"message","id":"m4","message":{"role":"assistant"}},"reset":{"type":"message","id":"m4","message":{"role":"assistant"}},"model":{"type":"message","id":"m4","timestamp":"2026-09-01T11:32:41.000Z","message":{"role":"assistant","model":"claude-sonnet-4-6","usage":{"input":12,"output":5,"cacheRead":0,"cacheWrite":0},"content":[{"type":"toolCall","id":"call-nav-1","name":"read"}]}},"modelBytes":220,"modelWithoutCheckpointBytes":220,"withoutCustomDataBytes":220}`
+	navShadowedByEventJSON := `{"version":1,"report":{"kind":"canonical","hasParentId":true,"entry":{"id":"m5","parentId":"m4","timestamp":"2026-09-01T11:32:42.000Z","type":"message"}},"navigation":{"type":"message","id":"m5","message":{"role":"assistant"}},"reset":{"type":"message","id":"m5","message":{"role":"assistant"}},"model":{"type":"message","id":"m5","timestamp":"2026-09-01T11:32:42.000Z","message":{"role":"assistant","content":[{"type":"text","text":"stale nav"}]}},"modelBytes":150,"modelWithoutCheckpointBytes":150,"withoutCustomDataBytes":150}`
+	plainFinalEvent := `{"type":"message","id":"m5","timestamp":"2026-09-01T11:32:42.000Z","message":{"role":"assistant","content":[{"type":"text","text":"from event_json"}],"timestamp":"2026-09-01T11:32:42.000Z"}}`
+
+	type row struct {
+		seq       int
+		eventJSON any
+		eventZstd []byte
+		utf8Bytes any
+		navJSON   any
+		createdAt int64
+	}
+	rows := []row{
+		{
+			seq:       0,
+			eventJSON: `{"type":"session","version":3,"id":"nav-mixed","timestamp":"2026-09-01T11:32:38.000Z","cwd":"/workspace/nav-proj"}`,
+			createdAt: 1_788_262_358_000,
+		},
+		{
+			seq:       1,
+			utf8Bytes: 303,
+			navJSON:   navWithContent,
+			createdAt: 1_788_262_358_177,
+		},
+		{
+			seq:       2,
+			eventZstd: zstdBlob,
+			utf8Bytes: len(zstdEvent),
+			navJSON:   navShadowedByZstd,
+			createdAt: 1_788_262_359_000,
+		},
+		{
+			seq:       3,
+			utf8Bytes: 100,
+			navJSON:   navStrippedCold,
+			createdAt: 1_788_262_360_000,
+		},
+		{
+			seq:       4,
+			utf8Bytes: 220,
+			navJSON:   navToolCall,
+			createdAt: 1_788_262_361_000,
+		},
+		{
+			seq:       5,
+			eventJSON: plainFinalEvent,
+			navJSON:   navShadowedByEventJSON,
+			createdAt: 1_788_262_362_000,
+		},
+	}
+	for _, r := range rows {
+		_, err = db.ExecContext(t.Context(),
+			`INSERT INTO transcript_events(session_id, seq, event_json, created_at, event_zstd, event_utf8_bytes, navigation_json) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			"nav-mixed", r.seq, r.eventJSON, r.createdAt, r.eventZstd, r.utf8Bytes, r.navJSON,
+		)
+		require.NoError(t, err)
+	}
+	// Also include an all-stripped cold session (only empty content:[] rows).
+	_, err = db.ExecContext(t.Context(),
+		`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES (?, 0, ?, ?)`,
+		"nav-all-cold",
+		`{"type":"session","version":3,"id":"nav-all-cold","timestamp":"2026-09-01T11:00:00.000Z","cwd":"/workspace/cold"}`,
+		1_788_260_400_000,
+	)
+	require.NoError(t, err)
+	_, err = db.ExecContext(t.Context(),
+		`INSERT INTO transcript_events(session_id, seq, event_json, created_at, event_zstd, event_utf8_bytes, navigation_json) VALUES (?, 1, NULL, ?, NULL, 303, ?)`,
+		"nav-all-cold", 1_788_260_401_000, navStrippedCold,
+	)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}, Machine: "m"})
+	require.True(t, ok)
+
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 2)
+
+	var mixedSrc, coldSrc SourceRef
+	for _, src := range sources {
+		switch src.DisplayPath {
+		case VirtualSourcePath(dbPath, "main:nav-mixed"):
+			mixedSrc = src
+		case VirtualSourcePath(dbPath, "main:nav-all-cold"):
+			coldSrc = src
+		}
+	}
+	require.NotEmpty(t, mixedSrc.DisplayPath)
+	require.NotEmpty(t, coldSrc.DisplayPath)
+
+	// Discovery fingerprint and path-only fingerprint must agree.
+	discFP, err := provider.Fingerprint(t.Context(), mixedSrc)
+	require.NoError(t, err)
+	pathFP, err := provider.Fingerprint(t.Context(), SourceRef{DisplayPath: mixedSrc.DisplayPath})
+	require.NoError(t, err)
+	assert.Equal(t, discFP, pathFP)
+
+	outcome, err := provider.Parse(t.Context(), ParseRequest{
+		Source:      mixedSrc,
+		Fingerprint: discFP,
+	})
+	require.NoError(t, err)
+	require.True(t, outcome.ResultSetComplete)
+	require.Empty(t, outcome.SourceErrors)
+	require.Len(t, outcome.Results, 1)
+
+	res := outcome.Results[0].Result
+	assert.Equal(t, "openclaw:main:nav-mixed", res.Session.ID)
+	assert.Equal(t, "nav_proj", res.Session.Project)
+	assert.Equal(t, discFP.Hash, res.Session.File.Hash)
+	assert.Equal(t, time.Date(2026, 9, 1, 11, 32, 38, 0, time.UTC), res.Session.StartedAt)
+	assert.Equal(t, time.Date(2026, 9, 1, 11, 32, 42, 0, time.UTC), res.Session.EndedAt)
+	require.Len(t, res.Messages, 4)
+	assert.Equal(t, "hello from navigation_json", res.Messages[0].Content)
+	assert.Equal(t, time.Date(2026, 9, 1, 11, 32, 38, 177_000_000, time.UTC), res.Messages[0].Timestamp)
+	assert.Equal(t, "from zstd", res.Messages[1].Content)
+	assert.True(t, res.Messages[2].HasToolUse)
+	require.Len(t, res.Messages[2].ToolCalls, 1)
+	assert.Equal(t, "read", res.Messages[2].ToolCalls[0].ToolName)
+	assert.Equal(t, "call-nav-1", res.Messages[2].ToolCalls[0].ToolUseID)
+	assert.Equal(t, "claude-sonnet-4-6", res.Messages[2].Model)
+	assert.Equal(t, 5, res.Messages[2].OutputTokens)
+	assert.Equal(t, "from event_json", res.Messages[3].Content)
+
+	// Container parse must produce the same result without error.
+	openClaw, ok := provider.(*openClawProvider)
+	require.True(t, ok)
+	container := openClaw.sources.sqlite.sourceRef(root, multiSessionMatch{
+		Path: dbPath, Container: dbPath,
+	})
+	containerOutcome, err := provider.Parse(t.Context(), ParseRequest{Source: container})
+	require.NoError(t, err)
+	assert.True(t, containerOutcome.ResultSetComplete)
+	assert.Empty(t, containerOutcome.SourceErrors)
+	require.Len(t, containerOutcome.Results, 1)
+	assert.Equal(t, res.Messages, containerOutcome.Results[0].Result.Messages)
+
+	// All-cold session with only stripped content:[] rows skips cleanly without error.
+	coldOutcome, err := provider.Parse(t.Context(), ParseRequest{Source: coldSrc})
+	require.NoError(t, err)
+	assert.True(t, coldOutcome.ResultSetComplete)
+	assert.Empty(t, coldOutcome.Results)
+	assert.Equal(t, SkipNoSession, coldOutcome.SkipReason)
+}
+
+func TestOpenClawSQLiteNavigationJSONVariants(t *testing.T) {
+	cases := []struct {
+		name      string
+		navJSON   string
+		createdAt int64
+		wantCount int
+		wantText  string
+		wantTS    time.Time
+	}{
+		{
+			name:      "timestamp from report.entry when model omits timestamp",
+			navJSON:   `{"version":1,"report":{"kind":"canonical","hasParentId":true,"entry":{"id":"m1","parentId":null,"timestamp":"2026-09-01T11:32:38.177Z","type":"message"}},"navigation":{"type":"message","id":"m1","message":{"role":"user"}},"reset":{"type":"message","id":"m1","message":{"role":"user"}},"model":{"type":"message","id":"m1","message":{"role":"user","content":[{"type":"text","text":"entry ts"}]}}}`,
+			createdAt: 1_700_000_000_000,
+			wantCount: 1,
+			wantText:  "entry ts",
+			wantTS:    time.Date(2026, 9, 1, 11, 32, 38, 177_000_000, time.UTC),
+		},
+		{
+			name:      "timestamp from report.entry when model has null timestamp",
+			navJSON:   `{"version":1,"report":{"kind":"canonical","hasParentId":true,"entry":{"id":"m1","parentId":null,"timestamp":"2026-09-01T11:32:38.177Z","type":"message"}},"model":{"type":"message","id":"m1","timestamp":null,"message":{"role":"user","content":[{"type":"text","text":"null ts"}]}}}`,
+			createdAt: 1_700_000_000_000,
+			wantCount: 1,
+			wantText:  "null ts",
+			wantTS:    time.Date(2026, 9, 1, 11, 32, 38, 177_000_000, time.UTC),
+		},
+		{
+			name:      "numeric top-level model timestamp normalized",
+			navJSON:   `{"version":1,"report":{"kind":"canonical","hasParentId":false,"entry":{"id":"m1","type":"message"}},"model":{"type":"message","id":"m1","timestamp":1788262358500,"message":{"role":"user","content":[{"type":"text","text":"top ms"}]}}}`,
+			createdAt: 1_700_000_000_000,
+			wantCount: 1,
+			wantText:  "top ms",
+			wantTS:    time.UnixMilli(1_788_262_358_500).UTC(),
+		},
+		{
+			name:      "timestamp from numeric message.timestamp when model and report.entry omit it",
+			navJSON:   `{"version":1,"report":{"kind":"canonical","hasParentId":false,"entry":{"id":"m1","type":"message"}},"model":{"type":"message","id":"m1","message":{"role":"user","timestamp":1788262358500,"content":[{"type":"text","text":"msg ms"}]}}}`,
+			createdAt: 1_700_000_000_000,
+			wantCount: 1,
+			wantText:  "msg ms",
+			wantTS:    time.UnixMilli(1_788_262_358_500).UTC(),
+		},
+		{
+			name:      "timestamp from created_at column when model and report.entry omit it",
+			navJSON:   `{"version":1,"report":{"kind":"canonical","hasParentId":false,"entry":{"id":"m1","type":"message"}},"model":{"type":"message","id":"m1","message":{"role":"user","content":[{"type":"text","text":"created_at ts"}]}}}`,
+			createdAt: 1_788_262_359_250,
+			wantCount: 1,
+			wantText:  "created_at ts",
+			wantTS:    time.UnixMilli(1_788_262_359_250).UTC(),
+		},
+		{
+			name:      "non-positive created_at omits fabricated epoch timestamp",
+			navJSON:   `{"version":1,"report":{"kind":"canonical","hasParentId":false,"entry":{"id":"m1","type":"message"}},"model":{"type":"message","id":"m1","message":{"role":"user","content":[{"type":"text","text":"zero ts"}]}}}`,
+			createdAt: 0,
+			wantCount: 1,
+			wantText:  "zero ts",
+		},
+		{
+			name:      "navigation object fallback when model is null",
+			navJSON:   `{"version":1,"report":{"kind":"canonical","entry":{"id":"m1","timestamp":"2026-09-01T11:32:38.177Z","type":"message"}},"navigation":{"type":"message","id":"m1","message":{"role":"user","content":[{"type":"text","text":"from navigation null model"}]}},"model":null}`,
+			createdAt: 1_700_000_000_000,
+			wantCount: 1,
+			wantText:  "from navigation null model",
+			wantTS:    time.Date(2026, 9, 1, 11, 32, 38, 177_000_000, time.UTC),
+		},
+		{
+			name:      "navigation object fallback when model is missing",
+			navJSON:   `{"version":1,"report":{"kind":"canonical","entry":{"id":"m1","timestamp":"2026-09-01T11:32:38.177Z","type":"message"}},"navigation":{"type":"message","id":"m1","message":{"role":"user","content":[{"type":"text","text":"from navigation omitted model"}]}}}`,
+			createdAt: 1_700_000_000_000,
+			wantCount: 1,
+			wantText:  "from navigation omitted model",
+			wantTS:    time.Date(2026, 9, 1, 11, 32, 38, 177_000_000, time.UTC),
+		},
+		{
+			name:      "unpaired utf16 surrogate string tolerates timestamp injection",
+			navJSON:   `{"version":1,"report":{"kind":"canonical","entry":{"id":"m1","timestamp":"2026-09-01T11:32:38.177Z","type":"message"}},"model":{"type":"message","id":"m1","message":{"role":"user","content":[{"type":"text","text":"bad \ud800 surrogate"}]}}}`,
+			createdAt: 1_700_000_000_000,
+			wantCount: 1,
+			wantText:  "bad \ufffd surrogate",
+			wantTS:    time.Date(2026, 9, 1, 11, 32, 38, 177_000_000, time.UTC),
+		},
+		{
+			name:      "model null ignored cleanly",
+			navJSON:   `{"version":1,"report":{"kind":"ignored"},"model":null}`,
+			createdAt: 1_788_262_359_250,
+			wantCount: 0,
+		},
+		{
+			name:      "model missing ignored cleanly",
+			navJSON:   `{"version":1,"report":{"kind":"ignored"}}`,
+			createdAt: 1_788_262_359_250,
+			wantCount: 0,
+		},
+		{
+			name:      "model empty object ignored cleanly",
+			navJSON:   `{"version":1,"report":{"kind":"ignored"},"navigation":{},"reset":{},"model":{}}`,
+			createdAt: 1_788_262_359_250,
+			wantCount: 0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dbPath := openClawSQLiteDBPath(root, "main")
+			require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
+			db, err := sql.Open("sqlite3", dbPath)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = db.Close() })
+			_, err = db.ExecContext(t.Context(), `
+				CREATE TABLE transcript_events (
+					session_id TEXT NOT NULL,
+					seq INTEGER NOT NULL,
+					event_json TEXT,
+					created_at INTEGER NOT NULL,
+					event_zstd BLOB,
+					event_utf8_bytes INTEGER,
+					navigation_json TEXT,
+					PRIMARY KEY (session_id, seq)
+				) STRICT
+			`)
+			require.NoError(t, err)
+			_, err = db.ExecContext(t.Context(),
+				`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES (?, 0, ?, ?)`,
+				"s1",
+				`{"type":"session","version":3,"id":"s1","cwd":"/workspace/proj"}`,
+				1_700_000_000_000,
+			)
+			require.NoError(t, err)
+			_, err = db.ExecContext(t.Context(),
+				`INSERT INTO transcript_events(session_id, seq, event_json, created_at, event_zstd, event_utf8_bytes, navigation_json) VALUES (?, 1, NULL, ?, NULL, 128, ?)`,
+				"s1", tc.createdAt, tc.navJSON,
+			)
+			require.NoError(t, err)
+			require.NoError(t, db.Close())
+
+			provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			sources, err := provider.Discover(t.Context())
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+
+			fp, err := provider.Fingerprint(t.Context(), sources[0])
+			require.NoError(t, err)
+			outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0], Fingerprint: fp})
+			require.NoError(t, err)
+			assert.True(t, outcome.ResultSetComplete)
+			assert.Empty(t, outcome.SourceErrors)
+
+			if tc.wantCount == 0 {
+				assert.Empty(t, outcome.Results)
+				assert.Equal(t, SkipNoSession, outcome.SkipReason)
+				return
+			}
+			require.Len(t, outcome.Results, 1)
+			res := outcome.Results[0].Result
+			require.Len(t, res.Messages, tc.wantCount)
+			assert.Equal(t, tc.wantText, res.Messages[0].Content)
+			assert.Equal(t, tc.wantTS, res.Messages[0].Timestamp)
+			assert.Equal(t, tc.wantTS, res.Session.StartedAt)
+			assert.Equal(t, tc.wantTS, res.Session.EndedAt)
+		})
+	}
+}
+
+func TestOpenClawSQLiteNavigationJSONFingerprintDetectsEdits(t *testing.T) {
+	root := t.TempDir()
+	db, dbPath := createOpenClawSQLiteSchema43DB(t, root, "main")
+	navInitial := `{"version":1,"report":{"kind":"canonical","hasParentId":true,"entry":{"id":"m1","parentId":null,"timestamp":"2026-09-01T11:32:38.177Z","type":"message"}},"navigation":{"type":"message","id":"m1","message":{"role":"user"}},"reset":{"type":"message","id":"m1","message":{"role":"user"}},"model":{"type":"message","id":"m1","timestamp":"2026-09-01T11:32:38.177Z","message":{"role":"user","content":[{"type":"text","text":"hello world"}]}}}`
+	navEdited := strings.Replace(navInitial, "hello world", "hello worlD", 1)
+
+	_, err := db.ExecContext(t.Context(),
+		`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES ('s1', 0, ?, 1700000000000)`,
+		`{"type":"session","version":3,"id":"s1","timestamp":"2026-09-01T11:32:38.000Z","cwd":"/workspace/proj"}`,
+	)
+	require.NoError(t, err)
+	_, err = db.ExecContext(t.Context(),
+		`INSERT INTO transcript_events(session_id, seq, event_json, created_at, event_zstd, event_utf8_bytes, navigation_json) VALUES ('s1', 1, NULL, 1700000000001, NULL, 300, ?)`,
+		navInitial,
+	)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	firstFP, err := provider.Fingerprint(t.Context(), sources[0])
+	require.NoError(t, err)
+
+	info, err := os.Stat(dbPath)
+	require.NoError(t, err)
+	editDB, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = editDB.Close() })
+	_, err = editDB.ExecContext(t.Context(),
+		`UPDATE transcript_events SET navigation_json = ? WHERE session_id = 's1' AND seq = 1`,
+		navEdited,
+	)
+	require.NoError(t, err)
+	require.NoError(t, editDB.Close())
+	require.NoError(t, os.Chtimes(dbPath, info.ModTime(), info.ModTime()))
+
+	sources, err = provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	updatedFP, err := provider.Fingerprint(t.Context(), sources[0])
+	require.NoError(t, err)
+	assert.NotEqual(t, firstFP.Hash, updatedFP.Hash)
+	assert.Equal(t, firstFP.Size, updatedFP.Size)
+	assert.Equal(t, firstFP.MTimeNS, updatedFP.MTimeNS)
+
+	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0], Fingerprint: updatedFP})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	assert.Equal(t, "hello worlD", outcome.Results[0].Result.Messages[0].Content)
+	assert.Equal(t, updatedFP.Hash, outcome.Results[0].Result.Session.File.Hash)
+}
+
+func TestOpenClawSQLiteCorruptNavigationJSONIsolatedToItsSession(t *testing.T) {
+	root := t.TempDir()
+	dbPath := openClawSQLiteDBPath(root, "main")
+	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
+	db, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	_, err = db.ExecContext(t.Context(), `
+		CREATE TABLE transcript_events (
+			session_id TEXT NOT NULL,
+			seq INTEGER NOT NULL,
+			event_json TEXT,
+			created_at INTEGER NOT NULL,
+			event_zstd BLOB,
+			event_utf8_bytes INTEGER,
+			navigation_json TEXT,
+			PRIMARY KEY (session_id, seq)
+		) STRICT
+	`)
+	require.NoError(t, err)
+	for _, id := range []string{"a-good", "b-good", "f-good"} {
+		for seq, event := range openClawSQLiteFixtureEvents(id) {
+			_, err = db.ExecContext(t.Context(),
+				`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES (?, ?, ?, ?)`,
+				id, seq, event, 1_700_000_000_000+seq,
+			)
+			require.NoError(t, err)
+		}
+	}
+	for _, bad := range []struct {
+		id        string
+		eventZstd []byte
+		navJSON   any
+	}{
+		{id: "c-corrupt-nav", navJSON: "{not valid json"},
+		{id: "d-nonobj-nav", navJSON: `[]`},
+		{id: "e-nonobj-model", navJSON: `{"version":1,"model":"not-an-object"}`},
+		{id: "g-corrupt-zstd-with-nav", eventZstd: []byte("not zstd"), navJSON: `{"version":1,"report":{"kind":"canonical"},"model":{"type":"message","id":"m1","timestamp":"2026-09-01T11:32:38.177Z","message":{"role":"user","content":[{"type":"text","text":"ignored"}]}}}`},
+		{id: "h-all-null", navJSON: nil},
+		{id: "i-nonobj-nav-fallback", navJSON: `{"version":1,"model":null,"navigation":"not-an-object"}`},
+		{id: "j-empty-nav", navJSON: ""},
+	} {
+		_, err = db.ExecContext(t.Context(),
+			`INSERT INTO transcript_events(session_id, seq, event_json, created_at, event_zstd, navigation_json) VALUES (?, 0, NULL, ?, ?, ?)`,
+			bad.id, 1_700_000_000_000, bad.eventZstd, bad.navJSON,
+		)
+		require.NoError(t, err)
+	}
+	require.NoError(t, db.Close())
+
+	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	var discovered []string
+	for _, src := range sources {
+		discovered = append(discovered, src.DisplayPath)
+	}
+	for _, id := range []string{"a-good", "b-good", "f-good"} {
+		assert.Contains(t, strings.Join(discovered, "\n"), "#main:"+id,
+			"discovery must still list %s", id)
+	}
+
+	openClaw, ok := provider.(*openClawProvider)
+	require.True(t, ok)
+	container := openClaw.sources.sqlite.sourceRef(root, multiSessionMatch{
+		Path: dbPath, Container: dbPath,
+	})
+	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: container})
+	require.NoError(t, err)
+	var parsed []string
+	for _, result := range outcome.Results {
+		parsed = append(parsed, result.Result.Session.ID)
+	}
+	assert.ElementsMatch(t,
+		[]string{"openclaw:main:a-good", "openclaw:main:b-good", "openclaw:main:f-good"}, parsed)
+	var errored []string
+	for _, srcErr := range outcome.SourceErrors {
+		errored = append(errored, srcErr.SessionID)
+	}
+	assert.ElementsMatch(t,
+		[]string{
+			"openclaw:main:c-corrupt-nav",
+			"openclaw:main:d-nonobj-nav",
+			"openclaw:main:e-nonobj-model",
+			"openclaw:main:g-corrupt-zstd-with-nav",
+			"openclaw:main:h-all-null",
+			"openclaw:main:i-nonobj-nav-fallback",
+			"openclaw:main:j-empty-nav",
+		},
+		errored)
+	assert.False(t, outcome.ResultSetComplete)
+
+	// Direct member parse on corrupt/missing rows also returns a malformed-member error.
+	for _, src := range sources {
+		if strings.HasSuffix(src.DisplayPath, "#main:c-corrupt-nav") ||
+			strings.HasSuffix(src.DisplayPath, "#main:g-corrupt-zstd-with-nav") {
+			_, err := provider.Parse(t.Context(), ParseRequest{Source: src})
+			var malformed openClawSQLiteMalformedMemberError
+			require.ErrorAs(t, err, &malformed)
+		}
+	}
+}
+
+func TestOpenClawSQLiteLegacySchemaAllNullIsolated(t *testing.T) {
+	root := t.TempDir()
+	dbPath := openClawSQLiteDBPath(root, "main")
+	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
+	db, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	_, err = db.ExecContext(t.Context(), `
+		CREATE TABLE transcript_events (
+			session_id TEXT NOT NULL,
+			seq INTEGER NOT NULL,
+			event_json TEXT,
+			created_at INTEGER NOT NULL,
+			PRIMARY KEY (session_id, seq)
+		) STRICT
+	`)
+	require.NoError(t, err)
+	for seq, event := range openClawSQLiteFixtureEvents("good") {
+		_, err = db.ExecContext(t.Context(),
+			`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES (?, ?, ?, ?)`,
+			"good", seq, event, 1_700_000_000_000+seq,
+		)
+		require.NoError(t, err)
+	}
+	_, err = db.ExecContext(t.Context(),
+		`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES ('bad', 0, NULL, 1700000000000)`,
+	)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 2)
+
+	var badSrc SourceRef
+	for _, src := range sources {
+		if src.DisplayPath == VirtualSourcePath(dbPath, "main:bad") {
+			badSrc = src
+		}
+	}
+	require.NotEmpty(t, badSrc.DisplayPath)
+	_, err = provider.Parse(t.Context(), ParseRequest{Source: badSrc})
+	require.Error(t, err)
+}
