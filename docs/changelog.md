@@ -47,6 +47,11 @@ The latest release is
   Cloud RDS) while still requiring pgvector 0.8.0 or later.
 - Launcher links that cannot be written wait up to seven days for a running
   writable daemon; setting or clearing the parent cancels the waiting link.
+- A Cursor agent transcript larger than 10 MiB no longer makes the whole local
+  sync report failed. Sync skips it with a warning, keeps any session already
+  archived from it, and imports everything else. To import larger
+  transcripts, raise `cursor_max_transcript_mb` and restart the daemon; see
+  [Config File](/docs/configuration/#config-file).
 
 ## 0.50.0
 

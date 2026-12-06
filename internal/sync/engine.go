@@ -9020,7 +9020,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			rowlessCached := !proofWithheld && e.cacheClaudeRowlessFreshness(ctx, r)
 			if !rowlessCached && r.cacheSkip && r.mtime != 0 &&
 				!r.noCacheSkip {
-				e.cacheSkip(r.skipCacheKey(), r.mtime)
+				e.cacheSkip(r.skipCacheKey(), r.mtime, r.sourceFingerprint)
 			}
 			stats.RecordSkip()
 			e.noteSQLiteContainerResult(r.containerResultPath(), !proofWithheld)
@@ -10097,6 +10097,15 @@ func (e *Engine) deleteParserExcludedSessions(ctx context.Context,
 		}
 	}
 	return excluded, nil
+}
+
+// skipSuppressesPresenceSweep reports whether a provider skip leaves the
+// source's stored sessions unproven rather than absent. An unsupported layout
+// or an oversized transcript still holds the sessions the archive kept from
+// earlier passes, so neither may let reconciliation or parse-diff treat those
+// sessions as gone.
+func skipSuppressesPresenceSweep(reason parser.SkipReason) bool {
+	return reason == parser.SkipUnsupportedSource || reason == parser.SkipOversized
 }
 
 func providerOutcomeAllowsCleanSkipCache(outcome parser.ParseOutcome) bool {
