@@ -44,11 +44,13 @@ type sourceFile struct {
 }
 
 type Result struct {
-	Source  string   `json:"source"`
-	Paths   []string `json:"paths"`
-	Cwd     string   `json:"cwd"`
-	Command string   `json:"command"`
-	Status  string   `json:"status"`
+	Source          string   `json:"source"`
+	Paths           []string `json:"paths"`
+	Cwd             string   `json:"cwd"`
+	Command         string   `json:"command"`
+	Status          string   `json:"status"`
+	ConfigDir       string   `json:"-"`
+	ProjectOverride string   `json:"-"`
 }
 
 // Materialize installs a Claude transcript and its own native dependencies.
@@ -173,11 +175,13 @@ func MaterializeWithDB(ctx context.Context, cfg config.Config, database *db.DB, 
 		status = "installed"
 	}
 	return Result{
-		Source:  source,
-		Paths:   paths,
-		Cwd:     cwd,
-		Command: claudeResumeCommand(cwd, id, home, projectOverride, runtime.GOOS == "windows"),
-		Status:  status,
+		Source:          source,
+		Paths:           paths,
+		Cwd:             cwd,
+		Command:         claudeResumeCommand(cwd, id, home, projectOverride, runtime.GOOS == "windows"),
+		Status:          status,
+		ConfigDir:       home,
+		ProjectOverride: projectOverride,
 	}, nil
 }
 
