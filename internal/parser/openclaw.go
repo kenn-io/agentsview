@@ -211,7 +211,7 @@ func (b *openClawRecordBuilder) finish(
 	ctx context.Context, path, project, machine string, info os.FileInfo,
 	agentID, fallbackSessionID string,
 ) (*ParsedSession, []ParsedMessage, error) {
-	if len(b.messages) == 0 {
+	if len(b.messages) == 0 && !b.hasStrippedNavigation {
 		return nil, nil, nil
 	}
 	sessionID := b.sessionID

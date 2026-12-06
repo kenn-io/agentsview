@@ -148,6 +148,18 @@ func TestReconcileProviderHistoryOpenClawSQLitePreservesIncompleteArchive(t *tes
 			wantContents:         []string{""},
 		},
 		{
+			name:        "fully stripped empty parsed transcript preserves archive",
+			hasStripped: true,
+			stored: []db.Message{
+				{Ordinal: 0, Role: "user", Timestamp: t1, Content: "saved prompt", ContentLength: len("saved prompt")},
+				{Ordinal: 1, Role: "assistant", Timestamp: t2, Content: "saved reply", ContentLength: len("saved reply")},
+			},
+			parsed:               nil,
+			wantAction:           ingest.HistoryPreserve,
+			wantPriorContributed: true,
+			wantContents:         []string{"saved prompt", "saved reply"},
+		},
+		{
 			name:        "longer earlier tool result does not overwrite shorter archived final result",
 			hasStripped: true,
 			stored: []db.Message{
@@ -466,19 +478,19 @@ func TestReconcileProviderHistoryOpenClawSQLiteEnforcesContentPolicies(t *testin
 		prior := &ingest.PriorSession{
 			Session: db.Session{ID: "openclaw:main:s1", Agent: string(parser.AgentOpenClaw)},
 			Messages: []db.Message{{
-				Ordinal: 0, Role: "assistant", Timestamp: tCall, Content: "[read]", ContentLength: len("[read]"),
+				Ordinal: 0, Role: "assistant", Timestamp: tCall, Content: "[search_docs]", ContentLength: len("[search_docs]"),
 				HasToolUse: true,
 				ToolCalls: []db.ToolCall{{
-					ToolUseID: "call-nav-1", ToolName: "read", Category: "Read",
-					InputJSON: `{"path":"README.md"}`, FilePath: "README.md",
+					ToolUseID: "call-nav-1", ToolName: "search_docs", Category: "Search",
+					InputJSON: `{"query":"schema 43"}`,
 				}},
 			}},
 		}
 		candidate := openClawSQLiteCandidate([]db.Message{{
-			Ordinal: 0, Role: "assistant", Timestamp: tCall, Content: "[read]", ContentLength: len("[read]"),
+			Ordinal: 0, Role: "assistant", Timestamp: tCall, Content: "[search_docs]", ContentLength: len("[search_docs]"),
 			HasToolUse: true,
 			ToolCalls: []db.ToolCall{{
-				ToolUseID: "call-nav-1", ToolName: "read", Category: "Read",
+				ToolUseID: "call-nav-1", ToolName: "search_docs", Category: "Search",
 			}},
 		}}, true)
 
@@ -488,8 +500,7 @@ func TestReconcileProviderHistoryOpenClawSQLiteEnforcesContentPolicies(t *testin
 		require.NoError(t, err)
 		assert.Equal(t, ingest.HistoryPreserve, got.Action)
 		require.Len(t, got.Candidate.Messages[0].ToolCalls, 1)
-		assert.Equal(t, `{"path":"README.md"}`, got.Candidate.Messages[0].ToolCalls[0].InputJSON)
-		assert.Equal(t, "README.md", got.Candidate.Messages[0].ToolCalls[0].FilePath)
+		assert.Equal(t, `{"query":"schema 43"}`, got.Candidate.Messages[0].ToolCalls[0].InputJSON)
 	})
 
 	t.Run("offload image policy normalizes inline images against stored references so appends sync", func(t *testing.T) {

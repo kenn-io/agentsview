@@ -1959,7 +1959,9 @@ func TestOpenClawSQLiteNavigationJSONEvents(t *testing.T) {
 	assert.Equal(t, 5, res.Messages[2].OutputTokens)
 	assert.Equal(t, "from event_json", res.Messages[3].Content)
 
-	// Container parse must produce the same result without error.
+	// Container parse must produce both nav-mixed and the empty stripped-only
+	// nav-all-cold sentinel (so archive preservation and rebuilds can retain
+	// previously synced history while initial import skips empty sessions).
 	openClaw, ok := provider.(*openClawProvider)
 	require.True(t, ok)
 	container := openClaw.sources.sqlite.sourceRef(root, multiSessionMatch{
@@ -1969,15 +1971,27 @@ func TestOpenClawSQLiteNavigationJSONEvents(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, containerOutcome.ResultSetComplete)
 	assert.Empty(t, containerOutcome.SourceErrors)
-	require.Len(t, containerOutcome.Results, 1)
-	assert.Equal(t, res.Messages, containerOutcome.Results[0].Result.Messages)
+	require.Len(t, containerOutcome.Results, 2)
+	byID := make(map[string]ParseResult, len(containerOutcome.Results))
+	for _, r := range containerOutcome.Results {
+		byID[r.Result.Session.ID] = r.Result
+	}
+	require.Contains(t, byID, "openclaw:main:nav-mixed")
+	assert.Equal(t, res.Messages, byID["openclaw:main:nav-mixed"].Messages)
+	require.Contains(t, byID, "openclaw:main:nav-all-cold")
+	assert.True(t, byID["openclaw:main:nav-all-cold"].Session.HasOpenClawStrippedNavigation)
+	assert.Empty(t, byID["openclaw:main:nav-all-cold"].Messages)
 
-	// All-cold session with only stripped content:[] rows skips cleanly without error.
+	// All-cold session with only stripped content:[] rows emits an empty
+	// HasOpenClawStrippedNavigation sentinel so history reconciliation can
+	// preserve archived messages across sync and rebuilds.
 	coldOutcome, err := provider.Parse(t.Context(), ParseRequest{Source: coldSrc})
 	require.NoError(t, err)
 	assert.True(t, coldOutcome.ResultSetComplete)
-	assert.Empty(t, coldOutcome.Results)
-	assert.Equal(t, SkipNoSession, coldOutcome.SkipReason)
+	require.Len(t, coldOutcome.Results, 1)
+	assert.Equal(t, "openclaw:main:nav-all-cold", coldOutcome.Results[0].Result.Session.ID)
+	assert.True(t, coldOutcome.Results[0].Result.Session.HasOpenClawStrippedNavigation)
+	assert.Empty(t, coldOutcome.Results[0].Result.Messages)
 }
 
 func TestOpenClawSQLiteNavigationJSONVariants(t *testing.T) {
@@ -2380,7 +2394,10 @@ func TestOpenClawSQLiteTracksStrippedNavigationMessages(t *testing.T) {
 			('intact-tool-call-args', 1, NULL, 1700000000001, 128, ?),
 			('intact-nav', 0, ?, 1700000000000, NULL, NULL),
 			('intact-nav', 1, NULL, 1700000000001, 128, ?),
-			('intact-nav', 2, NULL, 1700000000002, 128, ?)`,
+			('intact-nav', 2, NULL, 1700000000002, 128, ?),
+			('fully-stripped', 0, ?, 1700000000000, NULL, NULL),
+			('fully-stripped', 1, NULL, 1700000000001, 128, ?),
+			('fully-stripped', 2, NULL, 1700000000002, 128, ?)`,
 		`{"type":"session","version":3,"id":"stripped-user","cwd":"/workspace/proj"}`,
 		`{"version":1,"report":{"kind":"canonical","entry":{"id":"m1","timestamp":"2026-09-01T11:32:38.000Z","type":"message"}},"navigation":{"type":"message","id":"m1","message":{"role":"user"}},"model":null}`,
 		`{"type":"message","id":"m2","timestamp":"2026-09-01T11:32:39.000Z","message":{"role":"assistant","content":[{"type":"text","text":"kept reply"}]}}`,
@@ -2413,6 +2430,10 @@ func TestOpenClawSQLiteTracksStrippedNavigationMessages(t *testing.T) {
 		`{"type":"session","version":3,"id":"intact-nav","cwd":"/workspace/proj"}`,
 		`{"version":1,"report":{"kind":"ignored"},"navigation":{},"model":{}}`,
 		`{"version":1,"model":{"type":"message","id":"ok1","timestamp":"2026-09-01T11:32:43.000Z","message":{"role":"assistant","content":[{"type":"text","text":"full nav reply"}]}}}`,
+
+		`{"type":"session","version":3,"id":"fully-stripped","cwd":"/workspace/proj"}`,
+		`{"version":1,"report":{"kind":"canonical","entry":{"id":"fs1","timestamp":"2026-09-01T11:32:44.000Z","type":"message"}},"navigation":{"type":"message","id":"fs1","message":{"role":"user"}},"model":null}`,
+		`{"version":1,"model":{"type":"message","id":"fs2","timestamp":"2026-09-01T11:32:45.000Z","message":{"role":"assistant","content":[]}}}`,
 	)
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
@@ -2421,9 +2442,10 @@ func TestOpenClawSQLiteTracksStrippedNavigationMessages(t *testing.T) {
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
-	require.Len(t, sources, 9)
+	require.Len(t, sources, 10)
 
 	gotStripped := make(map[string]bool, len(sources))
+	gotMsgCount := make(map[string]int, len(sources))
 	for _, src := range sources {
 		fp, fpErr := provider.Fingerprint(t.Context(), src)
 		require.NoError(t, fpErr)
@@ -2432,6 +2454,7 @@ func TestOpenClawSQLiteTracksStrippedNavigationMessages(t *testing.T) {
 		require.Len(t, outcome.Results, 1)
 		res := outcome.Results[0].Result
 		gotStripped[res.Session.ID] = res.Session.HasOpenClawStrippedNavigation
+		gotMsgCount[res.Session.ID] = len(res.Messages)
 	}
 
 	assert.True(t, gotStripped["openclaw:main:stripped-user"])
@@ -2440,6 +2463,8 @@ func TestOpenClawSQLiteTracksStrippedNavigationMessages(t *testing.T) {
 	assert.True(t, gotStripped["openclaw:main:stripped-tool-result-spaced-arr"])
 	assert.True(t, gotStripped["openclaw:main:stripped-tool-result-spaced-obj"])
 	assert.True(t, gotStripped["openclaw:main:stripped-tool-call-args"])
+	assert.True(t, gotStripped["openclaw:main:fully-stripped"])
+	assert.Zero(t, gotMsgCount["openclaw:main:fully-stripped"])
 	assert.False(t, gotStripped["openclaw:main:intact-tool-call-args"])
 	assert.False(t, gotStripped["openclaw:main:intact-image-tool-result"])
 	assert.False(t, gotStripped["openclaw:main:intact-nav"])

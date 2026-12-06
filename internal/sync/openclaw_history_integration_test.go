@@ -665,4 +665,106 @@ func TestOpenClawSQLiteStrippedOnlyArchiveRebuildAndReducedToolCallAndOffload(
 		assert.Contains(t, msgs[0].ToolCalls[0].ResultContent, "agentsview_image")
 		assert.Equal(t, "appended after image offload", msgs[1].Content)
 	})
+
+	t.Run("fully stripped session skips initial import and survives sync and rebuild", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
+		require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
+
+		execSQL := func(query string, args ...any) {
+			sqlDB, err := sql.Open("sqlite3", dbPath)
+			require.NoError(t, err)
+			defer sqlDB.Close()
+			_, err = sqlDB.ExecContext(t.Context(), query, args...)
+			require.NoError(t, err)
+		}
+		execSQL(`
+			CREATE TABLE transcript_events (
+				session_id TEXT NOT NULL,
+				seq INTEGER NOT NULL,
+				event_json TEXT,
+				created_at INTEGER NOT NULL,
+				event_zstd BLOB,
+				navigation_json TEXT,
+				PRIMARY KEY (session_id, seq)
+			) STRICT
+		`)
+		// Seed one pre-stripped session with no usable message rows alongside
+		// one normal session. Initial import must skip the pre-stripped session
+		// instead of inserting an empty 0-message session row.
+		execSQL(
+			`INSERT INTO transcript_events(session_id, seq, event_json, created_at, navigation_json) VALUES
+				('initial-empty-stripped', 0, ?, 1700000000000, NULL),
+				('initial-empty-stripped', 1, NULL, 1700000000001, ?),
+				('initial-empty-stripped', 2, NULL, 1700000000002, ?),
+				('archived-then-all-stripped', 0, ?, 1700000000000, NULL),
+				('archived-then-all-stripped', 1, ?, 1700000000001, NULL),
+				('archived-then-all-stripped', 2, ?, 1700000000002, NULL)`,
+			`{"type":"session","version":3,"id":"initial-empty-stripped","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
+			`{"version":1,"report":{"kind":"canonical","entry":{"id":"ie1","timestamp":"2026-09-22T10:00:01Z","type":"message"}},"navigation":{"type":"message","id":"ie1","message":{"role":"user"}},"model":null}`,
+			`{"version":1,"model":{"type":"message","id":"ie2","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[]}}}`,
+			`{"type":"session","version":3,"id":"archived-then-all-stripped","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
+			`{"type":"message","id":"u1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"archived prompt"}}`,
+			`{"type":"message","id":"a1","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"archived reply"}]}}`,
+		)
+
+		database := dbtest.OpenTestDB(t)
+		engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
+			Machine:   "local",
+		})
+		t.Cleanup(engine.Close)
+
+		stats := engine.SyncAll(t.Context(), nil)
+		require.False(t, stats.Aborted, "initial sync aborted: %+v", stats)
+		require.Zero(t, stats.Failed)
+		require.Equal(t, 1, stats.Synced)
+
+		unrecoverable, err := database.GetSessionFull(t.Context(), "openclaw:main:initial-empty-stripped")
+		require.NoError(t, err)
+		assert.Nil(t, unrecoverable, "initial import must skip fully-stripped sessions with no archived history")
+
+		assertMessageContent(t, database, "openclaw:main:archived-then-all-stripped",
+			"archived prompt",
+			"archived reply",
+		)
+
+		// Now strip ALL message rows in archived-then-all-stripped to omitted
+		// metadata-only navigation_json placeholders (no usage, no tool calls),
+		// so the parser emits zero messages with HasOpenClawStrippedNavigation.
+		execSQL(
+			`UPDATE transcript_events SET event_json = NULL, navigation_json = ? WHERE session_id = 'archived-then-all-stripped' AND seq = 1`,
+			`{"version":1,"report":{"kind":"canonical","entry":{"id":"u1","timestamp":"2026-09-22T10:00:01Z","type":"message"}},"navigation":{"type":"message","id":"u1","message":{"role":"user"}},"model":null}`,
+		)
+		execSQL(
+			`UPDATE transcript_events SET event_json = NULL, navigation_json = ? WHERE session_id = 'archived-then-all-stripped' AND seq = 2`,
+			`{"version":1,"model":{"type":"message","id":"a1","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[]}}}`,
+		)
+
+		// Normal sync preserves the archived session.
+		stats = engine.SyncAll(t.Context(), nil)
+		require.False(t, stats.Aborted, "normal sync aborted: %+v", stats)
+		require.Zero(t, stats.Failed)
+		assertMessageContent(t, database, "openclaw:main:archived-then-all-stripped",
+			"archived prompt",
+			"archived reply",
+		)
+
+		// Rebuild containing ONLY the fully-stripped session (plus the skipped
+		// initial-empty-stripped session) must succeed and preserve its archive.
+		stats = engine.ResyncAll(t.Context(), nil)
+		require.False(t, stats.Aborted, "rebuild aborted: %+v", stats)
+		require.Zero(t, stats.Failed)
+		require.Equal(t, 1, stats.Synced)
+
+		unrecoverable, err = database.GetSessionFull(t.Context(), "openclaw:main:initial-empty-stripped")
+		require.NoError(t, err)
+		assert.Nil(t, unrecoverable)
+
+		assertMessageContent(t, database, "openclaw:main:archived-then-all-stripped",
+			"archived prompt",
+			"archived reply",
+		)
+	})
 }

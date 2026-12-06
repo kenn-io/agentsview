@@ -12356,9 +12356,12 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
+	if candidate.Parsed.Session.HasOpenClawStrippedNavigation &&
+		len(history.Candidate.Messages) == 0 {
+		return preparedSessionWrite{}, sessionWritePreserved, nil
+	}
 	if history.Action == ingest.HistoryPreserve &&
-		(e.archiveStore == nil || !candidate.Parsed.Session.HasOpenClawStrippedNavigation ||
-			len(history.Candidate.Messages) == 0) {
+		(e.archiveStore == nil || !candidate.Parsed.Session.HasOpenClawStrippedNavigation) {
 		return preparedSessionWrite{}, sessionWritePreserved, nil
 	}
 	candidate = history.Candidate
@@ -13041,7 +13044,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 		if pw.sourceReserved {
 			return false
 		}
-		if pw.staged != nil || pw.sess.CodexFork != nil {
+		if pw.staged != nil || pw.sess.CodexFork != nil || pw.sess.HasOpenClawStrippedNavigation {
 			return true
 		}
 		agent := pw.sess.Agent
