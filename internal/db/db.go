@@ -756,9 +756,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // in place; source and session identities are unchanged.)
 // (207: preserve Cursor conversation keys when exporting usage.)
 // (208: prevent older binaries from writing archives with pushed sessions.)
+// (209: split Copilot CLI subagent transcripts and usage into linked sessions.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = SessionPushDataVersion
+	dataVersion                         = 209
 )
 
 const archiveOnlyVersionBase = 1 << 20

@@ -1,0 +1,18 @@
+{"type":"session.start","timestamp":"2026-11-01T10:00:00Z","data":{"sessionId":"subagents"}}
+{"type":"user.message","timestamp":"2026-11-01T10:00:01Z","data":{"content":"Review the example module."}}
+{"type":"assistant.message","timestamp":"2026-11-01T10:00:02Z","data":{"toolRequests":[{"toolCallId":"spawn-a","name":"task","arguments":{"agent_type":"explore","description":"Inspect module"}},{"toolCallId":"spawn-b","name":"task","arguments":{"agent_type":"code-review","description":"Review module"}}]}}
+{"type":"subagent.started","agentId":"child-a","timestamp":"2026-11-01T10:00:03Z","data":{"toolCallId":"spawn-a","agentName":"explore","agentDisplayName":"module-explorer","model":"gpt-5.4"}}
+{"type":"subagent.started","agentId":"child-b","timestamp":"2026-11-01T10:00:04Z","data":{"toolCallId":"spawn-b","agentName":"code-review","agentDisplayName":"module-reviewer","model":"claude-sonnet-4.6"}}
+{"type":"user.message","agentId":"child-a","timestamp":"2026-11-01T10:00:05Z","data":{"content":"Inspect the module."}}
+{"type":"user.message","agentId":"child-b","timestamp":"2026-11-01T10:00:06Z","data":{"content":"Review the module."}}
+{"type":"session.usage_record","agentId":"child-a","timestamp":"2026-11-01T10:00:07Z","data":{"usage":{"model":"gpt-5.4","inputTokens":40,"cacheReadTokens":10,"outputTokens":7}}}
+{"type":"assistant.message","agentId":"child-a","occurredAt":"2026-11-01T10:00:07Z","timestamp":"2026-11-01T10:00:07.002Z","data":{"content":"The module exports one function.","model":"gpt-5.4","outputTokens":7}}
+{"type":"session.usage_record","agentId":"child-b","timestamp":"2026-11-01T10:00:08Z","data":{"usage":{"model":"claude-sonnet-4.6","inputTokens":30,"outputTokens":3}}}
+{"type":"assistant.message","agentId":"child-b","occurredAt":"2026-11-01T10:00:08Z","timestamp":"2026-11-01T10:00:08.002Z","data":{"content":"No issues found.","model":"claude-sonnet-4.6","outputTokens":3}}
+{"type":"subagent.completed","agentId":"child-a","timestamp":"2026-11-01T10:00:09Z","data":{"toolCallId":"spawn-a","agentName":"explore"}}
+{"type":"subagent.completed","agentId":"child-b","timestamp":"2026-11-01T10:00:10Z","data":{"toolCallId":"spawn-b","agentName":"code-review"}}
+{"type":"tool.execution_complete","timestamp":"2026-11-01T10:00:11Z","data":{"toolCallId":"spawn-a","success":true,"result":"Inspection complete."}}
+{"type":"tool.execution_complete","timestamp":"2026-11-01T10:00:12Z","data":{"toolCallId":"spawn-b","success":true,"result":"Review complete."}}
+{"type":"session.usage_record","timestamp":"2026-11-01T10:00:13Z","data":{"usage":{"model":"gpt-5.4","inputTokens":100,"outputTokens":10}}}
+{"type":"assistant.message","timestamp":"2026-11-01T10:00:13Z","data":{"content":"The review is complete.","model":"gpt-5.4","outputTokens":10}}
+{"type":"session.shutdown","timestamp":"2026-11-01T10:00:14Z","data":{"totalNanoAiu":1000000000,"modelMetrics":{"gpt-5.4":{"usage":{"inputTokens":140,"cacheReadTokens":10,"outputTokens":17}},"claude-sonnet-4.6":{"usage":{"inputTokens":30,"outputTokens":3}}},"agentMetrics":{"main":{"totalNanoAiu":600000000,"modelMetrics":{"gpt-5.4":{"usage":{"inputTokens":100,"outputTokens":10}}}},"explore":{"totalNanoAiu":250000000,"modelMetrics":{"gpt-5.4":{"usage":{"inputTokens":40,"cacheReadTokens":10,"outputTokens":7}}}},"code-review":{"totalNanoAiu":150000000,"modelMetrics":{"claude-sonnet-4.6":{"usage":{"inputTokens":30,"outputTokens":3}}}}}}}

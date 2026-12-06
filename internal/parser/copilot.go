@@ -15,8 +15,6 @@ import (
 
 	"github.com/mattn/go-sqlite3"
 	"github.com/tidwall/gjson"
-
-	"go.kenn.io/agentsview/internal/money"
 )
 
 // Copilot JSONL event types.
@@ -43,6 +41,7 @@ type copilotSessionBuilder struct {
 	messages                 []ParsedMessage
 	usageEvents              []ParsedUsageEvent
 	usageRecords             []ParsedUsageEvent
+	shutdowns                []copilotShutdown
 	uncoveredShutdownUsage   []ParsedUsageEvent
 	receiptAfterReportedCost bool
 	firstMessage             string
@@ -53,7 +52,6 @@ type copilotSessionBuilder struct {
 	ordinal                  int
 	currentModel             string
 	shutdownCoveredMessages  int
-	usageCoveredAt           time.Time
 	fallbackOutput           int
 	hasFallbackOutput        bool
 }
@@ -67,6 +65,9 @@ func newCopilotSessionBuilder() *copilotSessionBuilder {
 // processLine handles a single non-empty, valid JSON line.
 func (b *copilotSessionBuilder) processLine(ctx context.Context, line string) {
 	ts := parseTimestamp(gjson.Get(line, "timestamp").Str)
+	if occurred := parseTimestamp(gjson.Get(line, "occurredAt").Str); !occurred.IsZero() {
+		ts = occurred
+	}
 	if !ts.IsZero() {
 		if b.startedAt.IsZero() {
 			b.startedAt = ts
@@ -102,7 +103,10 @@ func (b *copilotSessionBuilder) processLine(ctx context.Context, line string) {
 			b.receiptAfterReportedCost = true
 		}
 	case copilotEventSessionShutdown:
-		b.handleShutdown(data, ts)
+		b.shutdowns = append(b.shutdowns, copilotShutdown{
+			data: data, timestamp: ts,
+			messages: len(b.messages), receipts: len(b.usageRecords),
+		})
 	}
 }
 
@@ -339,7 +343,7 @@ func (b *copilotSessionBuilder) clearReportedCost() {
 // handleShutdown extracts per-model token usage from the
 // session.shutdown event's modelMetrics field.
 func (b *copilotSessionBuilder) handleShutdown(
-	data gjson.Result, ts time.Time,
+	data gjson.Result, ts time.Time, messages, receipts int,
 ) {
 	useReportedCost := !b.startedAt.IsZero() &&
 		!b.startedAt.Before(copilotUsageBasedPricingStartedAt)
@@ -351,7 +355,7 @@ func (b *copilotSessionBuilder) handleShutdown(
 	// latest shutdown, including when that final value is zero.
 	if hasReportedCost {
 		b.clearReportedCost()
-		b.receiptAfterReportedCost = false
+		b.receiptAfterReportedCost = len(b.usageRecords) > receipts
 	}
 
 	occurredAt := timeString(ts, b.startedAt)
@@ -370,7 +374,7 @@ func (b *copilotSessionBuilder) handleShutdown(
 	)
 	if len(events) > 0 {
 		// Transcript order identifies covered messages even without timestamps.
-		b.shutdownCoveredMessages = len(b.messages)
+		b.shutdownCoveredMessages = messages
 	}
 	sort.Slice(events, func(i, j int) bool {
 		return events[i].Model < events[j].Model
@@ -378,7 +382,7 @@ func (b *copilotSessionBuilder) handleShutdown(
 	// Sum shutdown tokens before the first usable receipt, as in receipt-free sessions.
 	// After that receipt, shutdowns are cumulative snapshots of usage receipts already record.
 	// See the Copilot CLI 1.0.105 schema evidence in docs/internal/session-format-sources.md.
-	if len(b.usageRecords) == 0 {
+	if receipts == 0 {
 		b.uncoveredShutdownUsage = append(b.uncoveredShutdownUsage, events...)
 	}
 
@@ -390,12 +394,7 @@ func (b *copilotSessionBuilder) handleShutdown(
 				OccurredAt: occurredAt,
 			})
 		}
-		total := totalNanoAiu.Int()
-		microdollars := total / 100_000
-		if total%100_000 >= 50_000 {
-			microdollars++
-		}
-		cost := money.Money{Microdollars: microdollars}
+		cost := copilotCost(totalNanoAiu.Int())
 		// Carry the session-wide total on exactly one stable row so storage
 		// and sync remain row-oriented without multiplying it by model count.
 		events[0].Cost = &cost
@@ -405,11 +404,12 @@ func (b *copilotSessionBuilder) handleShutdown(
 	b.usageEvents = append(b.usageEvents, events...)
 }
 
-// retainStoreOutputRemainder treats pre-cutoff store and transcript output as
+// retainStoreOutputRemainder treats request and transcript output as
 // overlapping observations, not proof that every response reached the store.
 // Without a shared response ID, only the positive aggregate difference is
 // known to be absent. Keep it separate from per-request store facts rather than
-// attributing a missing call to an arbitrary transcript message.
+// attributing a missing call to an arbitrary transcript message. Receipt times
+// cannot bound coverage: a receipt can precede its own assistant messages.
 func (b *copilotSessionBuilder) retainStoreOutputRemainder() {
 	storeOutput := make(map[string]int)
 	for _, event := range b.usageEvents {
@@ -424,8 +424,7 @@ func (b *copilotSessionBuilder) retainStoreOutputRemainder() {
 	observed := make(map[string]observedOutput)
 	unknown := 0
 	for _, message := range b.messages {
-		if message.Role != RoleAssistant || !message.HasOutputTokens ||
-			(!message.Timestamp.IsZero() && message.Timestamp.After(b.usageCoveredAt)) {
+		if message.Role != RoleAssistant || !message.HasOutputTokens {
 			continue
 		}
 		if message.Model == "" {
@@ -469,9 +468,7 @@ func (b *copilotSessionBuilder) applyMessageUsageFallback() {
 	for i := range b.messages {
 		message := &b.messages[i]
 		if i < b.shutdownCoveredMessages || message.Role != RoleAssistant ||
-			!message.HasOutputTokens ||
-			(!b.usageCoveredAt.IsZero() &&
-				(message.Timestamp.IsZero() || !message.Timestamp.After(b.usageCoveredAt))) {
+			!message.HasOutputTokens {
 			continue
 		}
 		b.fallbackOutput += message.OutputTokens
@@ -485,17 +482,11 @@ func (b *copilotSessionBuilder) applyMessageUsageFallback() {
 	}
 }
 
-func (b *copilotSessionBuilder) markUsageCoveredAt(occurredAt time.Time) {
-	if occurredAt.After(b.usageCoveredAt) {
-		b.usageCoveredAt = occurredAt
-	}
-}
-
 // loadCopilotStoreUsage reads the CLI's observed per-request token data when
 // available. Billing semantics for this undocumented store are not assumed.
 func loadCopilotStoreUsage(ctx context.Context,
 	storePath, rawSessionID string,
-) ([]ParsedUsageEvent, error) {
+) ([]copilotStoreUsageEvent, error) {
 	if storePath == "" || rawSessionID == "" {
 		return nil, nil
 	}
@@ -511,9 +502,13 @@ func loadCopilotStoreUsage(ctx context.Context,
 	}
 	defer store.Close()
 
+	ownership, hasOwnership, err := copilotStoreOwnershipColumns(ctx, store.QueryRowContext)
+	if err != nil {
+		return nil, fmt.Errorf("reading copilot usage ownership schema: %w", err)
+	}
 	rows, err := store.QueryContext(ctx, `
 		SELECT id, model, input_tokens, output_tokens, cache_read_tokens,
-		       cache_write_tokens, reasoning_tokens, created_at
+		       cache_write_tokens, reasoning_tokens, created_at, `+ownership+`
 		FROM assistant_usage_events
 		WHERE session_id = ?
 		ORDER BY id
@@ -531,18 +526,20 @@ func loadCopilotStoreUsage(ctx context.Context,
 	}
 	defer rows.Close()
 
-	var events []ParsedUsageEvent
+	var events []copilotStoreUsageEvent
 	for rows.Next() {
 		var id int64
 		var model, createdAt string
+		var agentID, parentToolCallID string
 		var input, output, cacheRead, cacheWrite, reasoning sql.NullInt64
 		if err := rows.Scan(
 			&id, &model, &input, &output, &cacheRead, &cacheWrite, &reasoning,
-			&createdAt,
+			&createdAt, &agentID, &parentToolCallID,
 		); err != nil {
 			return nil, fmt.Errorf("scanning copilot session-store usage: %w", err)
 		}
-		events = append(events, ParsedUsageEvent{
+		events = append(events, copilotStoreUsageEvent{
+			AgentID: agentID, ParentToolCallID: parentToolCallID, HasOwnership: hasOwnership,
 			Source:                   "session-store",
 			Model:                    normalizeCopilotModel(model),
 			InputTokens:              max(int(input.Int64-cacheRead.Int64-cacheWrite.Int64), 0),
@@ -624,37 +621,26 @@ func readCopilotWorkspaceName(eventsPath string) string {
 	return ""
 }
 
-// parseSession parses a Copilot JSONL session file into the session, messages,
-// and usage events the provider consumes. Returns (nil, nil, nil, nil) if the
-// file doesn't exist or contains no user/assistant messages. This is the
-// provider-owned parse entrypoint; the package-level free function was folded
-// onto the provider.
-func (p *copilotProvider) parseSession(ctx context.Context,
-	path, machine string,
-) (*ParsedSession, []ParsedMessage, []ParsedUsageEvent, error) {
-	return p.parseSessionWithStore(ctx, path, machine, "")
-}
-
-func (p *copilotProvider) parseSessionWithStore(ctx context.Context,
+func (p *copilotProvider) parseSessionsWithStore(ctx context.Context,
 	path, machine, storePath string,
-) (*ParsedSession, []ParsedMessage, []ParsedUsageEvent, error) {
+) ([]ParseResult, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil, nil, nil
+			return nil, nil
 		}
-		return nil, nil, nil, fmt.Errorf("stat %s: %w", path, err)
+		return nil, fmt.Errorf("stat %s: %w", path, err)
 	}
 
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("open %s: %w", path, err)
+		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
 	defer f.Close()
 
 	lr := newLineReaderContext(ctx, f, maxLineSize)
 	defer releaseLineReader(lr)
-	b := newCopilotSessionBuilder()
+	conversation := newCopilotConversation()
 
 	for {
 		line, ok := lr.next()
@@ -664,37 +650,34 @@ func (p *copilotProvider) parseSessionWithStore(ctx context.Context,
 		if !gjson.Valid(line) {
 			continue
 		}
-		b.processLine(ctx, line)
+		conversation.processLine(ctx, line)
 	}
 
 	if err := lr.Err(); err != nil {
-		return nil, nil, nil,
+		return nil,
 			fmt.Errorf("reading copilot %s: %w", path, err)
 	}
 
-	// Filter: require at least one user or assistant message.
-	hasContent := false
-	for _, m := range b.messages {
-		if m.Content != "" {
-			hasContent = true
-			break
-		}
-	}
-	if !hasContent {
-		return nil, nil, nil, nil
-	}
-	rawSessionID := b.sessionID
+	rawSessionID := conversation.main.sessionID
 	if rawSessionID == "" {
 		rawSessionID = sessionIDFromPath(path)
 	}
-	usesRequestUsage := false
-	var storeUsage []ParsedUsageEvent
-	if !b.startedAt.Before(copilotUsageBasedPricingStartedAt) {
+	var storeUsage []copilotStoreUsageEvent
+	if !conversation.main.startedAt.Before(copilotUsageBasedPricingStartedAt) {
 		storeUsage, err = loadCopilotStoreUsage(ctx, storePath, rawSessionID)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, err
 		}
 	}
+	return conversation.results(path, machine, rawSessionID, info, lr.SkippedLines(), storeUsage), nil
+}
+
+func (b *copilotSessionBuilder) result(
+	path, machine, sessionID, sessionName string, info os.FileInfo,
+	storeUsage []ParsedUsageEvent, splitRoot bool,
+) ParseResult {
+	sessionTotal := b.applyShutdowns(splitRoot)
+	usesRequestUsage := false
 	if len(storeUsage) == 0 {
 		storeUsage = b.usageRecords
 		if len(storeUsage) > 0 && b.receiptAfterReportedCost {
@@ -705,9 +688,6 @@ func (p *copilotProvider) parseSessionWithStore(ctx context.Context,
 		}
 	}
 	if len(storeUsage) > 0 {
-		for _, event := range storeUsage {
-			b.markUsageCoveredAt(parseTimestamp(event.OccurredAt))
-		}
 		for _, event := range b.usageEvents {
 			if event.Cost == nil ||
 				event.CostSource != copilotReportedCostSource {
@@ -728,14 +708,12 @@ func (p *copilotProvider) parseSessionWithStore(ctx context.Context,
 	}
 	if usesRequestUsage {
 		b.retainStoreOutputRemainder()
+	} else {
+		b.applyMessageUsageFallback()
 	}
-	b.applyMessageUsageFallback()
-
-	sessionID := "copilot:" + rawSessionID
 
 	// The workspace.yaml name is the session name. It stands in for the
 	// first message only when the session has no user message.
-	sessionName := readCopilotWorkspaceName(path)
 	firstMessage := b.firstMessage
 	if firstMessage == "" {
 		firstMessage = sessionName
@@ -749,7 +727,6 @@ func (p *copilotProvider) parseSessionWithStore(ctx context.Context,
 	}
 
 	sess := &ParsedSession{
-		MalformedLines:   lr.SkippedLines(),
 		ID:               sessionID,
 		Project:          b.project,
 		Machine:          machine,
@@ -760,6 +737,7 @@ func (p *copilotProvider) parseSessionWithStore(ctx context.Context,
 		EndedAt:          b.endedAt,
 		MessageCount:     len(b.messages),
 		UserMessageCount: userCount,
+		SessionTotal:     sessionTotal,
 		File: FileInfo{
 			Path:  path,
 			Size:  info.Size(),
@@ -798,7 +776,8 @@ func (p *copilotProvider) parseSessionWithStore(ctx context.Context,
 		}
 	}
 
-	return sess, b.messages, b.usageEvents, nil
+	sess.UsageEvents = b.usageEvents
+	return ParseResult{Session: *sess, Messages: b.messages, UsageEvents: b.usageEvents}
 }
 
 // sessionIDFromPath extracts a session ID from a Copilot

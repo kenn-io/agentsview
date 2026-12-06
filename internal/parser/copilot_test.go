@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -36,7 +37,17 @@ func parseCopilotTestSession(
 	t *testing.T, path, machine string,
 ) (*ParsedSession, []ParsedMessage, []ParsedUsageEvent, error) {
 	t.Helper()
-	return newCopilotTestProvider(t).parseSession(t.Context(), path, machine)
+	return newCopilotTestProvider(t).parseSessionWithStore(t.Context(), path, machine, "")
+}
+
+func (p *copilotProvider) parseSessionWithStore(ctx context.Context,
+	path, machine, storePath string,
+) (*ParsedSession, []ParsedMessage, []ParsedUsageEvent, error) {
+	results, err := p.parseSessionsWithStore(ctx, path, machine, storePath)
+	if err != nil || len(results) == 0 {
+		return nil, nil, nil, err
+	}
+	return &results[0].Session, results[0].Messages, results[0].UsageEvents, nil
 }
 
 // discoverCopilotTestSessions discovers Copilot sessions under root through the
@@ -117,6 +128,124 @@ func TestParseCopilotSession_Basic(t *testing.T) {
 	assertEqual(t, RoleUser, msgs[0].Role, "msgs[0].Role")
 	assertEqual(t, RoleAssistant, msgs[1].Role, "msgs[1].Role")
 	assertEqual(t, "Fix the login bug", msgs[0].Content, "msgs[0].Content")
+}
+
+func TestCopilotProviderSeparatesSubagents(t *testing.T) {
+	root := t.TempDir()
+	data, err := os.ReadFile("testdata/data-version-corpus/copilot/session-state/subagents.jsonl")
+	require.NoError(t, err)
+	path := filepath.Join(root, "session-state", "subagents", "events.jsonl")
+	writeSourceFile(t, path, string(data))
+	provider := newCopilotTestProvider(t, root)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 3)
+	parent := outcome.Results[0].Result
+	a := outcome.Results[1].Result
+	b := outcome.Results[2].Result
+	assert.Equal(t, "copilot:subagents", parent.Session.ID)
+	assert.Equal(t, 1, parent.Session.UserMessageCount)
+	require.Len(t, parent.Messages, 5)
+	assert.Equal(t, "The review is complete.", parent.Messages[4].Content)
+	require.Len(t, parent.Messages[1].ToolCalls, 2)
+	assert.Equal(t, "copilot:subagents:agent:child-a", parent.Messages[1].ToolCalls[0].SubagentSessionID)
+	assert.Equal(t, "copilot:subagents:agent:child-b", parent.Messages[1].ToolCalls[1].SubagentSessionID)
+	assert.Equal(t, []int{10, 7, 3}, []int{parent.Session.TotalOutputTokens, a.Session.TotalOutputTokens, b.Session.TotalOutputTokens})
+	assert.Equal(t, "module-explorer", a.Session.SessionName)
+	assert.Equal(t, "explore", a.Session.AgentLabel)
+	assert.Equal(t, "module-reviewer", b.Session.SessionName)
+	assert.Equal(t, "Inspect the module.", a.Session.FirstMessage)
+	assert.Equal(t, "Review the module.", b.Session.FirstMessage)
+	for _, child := range []ParseResult{a, b} {
+		assert.Equal(t, RelSubagent, child.Session.RelationshipType)
+		assert.Equal(t, "copilot:subagents", child.Session.ParentSessionID)
+		assert.Equal(t, path, child.Session.File.Path)
+		require.Len(t, child.Messages, 2)
+		assert.Empty(t, child.Messages[1].TokenUsage, "relay persistence time must not double count a covered reply")
+		require.Len(t, child.UsageEvents, 1)
+		assert.Equal(t, child.Session.ID, child.UsageEvents[0].SessionID)
+		found, ok, err := provider.FindSource(t.Context(), FindSourceRequest{FullSessionID: child.Session.ID})
+		require.NoError(t, err)
+		require.True(t, ok)
+		assert.Equal(t, sources[0].Key, found.Key)
+	}
+	require.NotNil(t, parent.Session.SessionTotal)
+	assert.Equal(t, SubagentScopeIncluded, parent.Session.SessionTotal.SubagentScope)
+	assert.Equal(t, &money.Money{Microdollars: 10_000}, parent.Session.SessionTotal.Cost)
+	require.Len(t, parent.UsageEvents, 2)
+	assert.Equal(t, &money.Money{Microdollars: 6_000}, parent.UsageEvents[1].Cost, "parent cost must exclude children")
+	assert.Equal(t, 100, parent.UsageEvents[0].InputTokens)
+	assert.Equal(t, 30, a.UsageEvents[0].InputTokens)
+	assert.Equal(t, 10, a.UsageEvents[0].CacheReadInputTokens)
+}
+
+func TestCopilotSubagentsNestedAndResumed(t *testing.T) {
+	path := writeCopilotJSONL(t,
+		`{"type":"session.start","timestamp":"2026-11-01T10:00:00Z","data":{"sessionId":"nested"}}`,
+		`{"type":"assistant.message","data":{"toolRequests":[{"name":"task","toolCallId":"spawn-a"}]}}`,
+		`{"type":"subagent.started","agentId":"a","data":{"toolCallId":"spawn-a","agentName":"explore","model":"gpt-5.4"}}`,
+		`{"type":"assistant.message","agentId":"a","data":{"toolRequests":[{"name":"task","toolCallId":"spawn-b"},{"name":"view","toolCallId":"read"}]}}`,
+		`{"type":"subagent.started","agentId":"b","data":{"toolCallId":"spawn-b","agentName":"explore","model":"gpt-5.4"}}`,
+		`{"type":"tool.execution_complete","agentId":"a","data":{"toolCallId":"read","result":"Parent file","success":true}}`,
+		`{"type":"assistant.message","agentId":"b","data":{"toolRequests":[{"name":"view","toolCallId":"read"}]}}`,
+		`{"type":"tool.execution_complete","agentId":"b","data":{"toolCallId":"read","result":"Child file","success":true}}`,
+		`{"type":"session.usage_record","agentId":"b","timestamp":"2026-11-01T10:00:01Z","data":{"usage":{"model":"gpt-5.4","outputTokens":3}}}`,
+		`{"type":"assistant.message","agentId":"b","timestamp":"2026-11-01T10:00:01Z","data":{"content":"First turn","outputTokens":3}}`,
+		`{"type":"subagent.completed","agentId":"b","data":{"toolCallId":"spawn-b"}}`,
+		`{"type":"user.message","agentId":"b","data":{"content":"Continue the review."}}`,
+		`{"type":"session.usage_record","agentId":"b","timestamp":"2026-11-01T10:00:02Z","data":{"usage":{"model":"gpt-5.4","outputTokens":4}}}`,
+		`{"type":"assistant.message","agentId":"b","timestamp":"2026-11-01T10:00:02Z","data":{"content":"Second turn","outputTokens":4}}`,
+	)
+	results, err := newCopilotTestProvider(t).parseSessionsWithStore(t.Context(), path, "local", "")
+	require.NoError(t, err)
+	require.Len(t, results, 3)
+	assert.Equal(t, "copilot:nested:agent:a", results[2].Session.ParentSessionID)
+	assert.Equal(t, "copilot:nested:agent:b", results[1].Messages[0].ToolCalls[0].SubagentSessionID)
+	assert.Equal(t, 7, results[2].Session.TotalOutputTokens)
+	assert.Equal(t, "gpt-5.4", results[2].Messages[2].Model)
+	assert.Equal(t, "Parent file", results[1].Messages[0].ToolCalls[1].ResultEvents[0].Content)
+	assert.Equal(t, "Child file", results[2].Messages[0].ToolCalls[0].ResultEvents[0].Content)
+	assert.Equal(t, "Second turn", results[2].Messages[4].Content)
+}
+
+func TestCopilotSubagentWithoutStartDoesNotInheritAggregateUsage(t *testing.T) {
+	path := writeCopilotJSONL(t,
+		`{"type":"session.start","timestamp":"2026-11-01T10:00:00Z","data":{"sessionId":"partial"}}`,
+		`{"type":"assistant.message","timestamp":"2026-11-01T10:00:01Z","data":{"content":"Main answer","model":"gpt-5.4","outputTokens":2}}`,
+		`{"type":"assistant.message","agentId":"child","timestamp":"2026-11-01T10:00:02Z","data":{"content":"Child answer","model":"gpt-5.4","outputTokens":3}}`,
+		`{"type":"session.shutdown","timestamp":"2026-11-01T10:00:03Z","data":{"totalNanoAiu":1000000000,"modelMetrics":{"gpt-5.4":{"usage":{"inputTokens":50,"outputTokens":5}}}}}`,
+	)
+	results, err := newCopilotTestProvider(t).parseSessionsWithStore(t.Context(), path, "local", "")
+	require.NoError(t, err)
+	require.Len(t, results, 2)
+	assert.Equal(t, "copilot:partial", results[1].Session.ParentSessionID)
+	assert.Equal(t, []int{2, 3}, []int{results[0].Session.TotalOutputTokens, results[1].Session.TotalOutputTokens})
+	assert.Empty(t, results[0].UsageEvents, "inclusive totals are not additive parent usage")
+	require.NotNil(t, results[0].Session.SessionTotal)
+	require.Len(t, results[0].Session.SessionTotal.Models, 1)
+	assert.Equal(t, int64(50), results[0].Session.SessionTotal.Models[0].InputTokens)
+	assert.Equal(t, int64(5), results[0].Session.SessionTotal.Models[0].OutputTokens)
+}
+
+func TestCopilotSubagentParentToolCallOwnership(t *testing.T) {
+	path := writeCopilotJSONL(t,
+		`{"type":"session.start","data":{"sessionId":"legacy"}}`,
+		`{"type":"assistant.message","data":{"toolRequests":[{"name":"task","toolCallId":"spawn"}]}}`,
+		`{"type":"subagent.started","data":{"toolCallId":"spawn","agentName":"explore","model":"gpt-5.4"}}`,
+		`{"type":"assistant.message","data":{"parentToolCallId":"spawn","content":"Child answer","outputTokens":3}}`,
+		`{"type":"assistant.message","data":{"content":"Main answer","model":"gpt-5.4","outputTokens":2}}`,
+	)
+	results, err := newCopilotTestProvider(t).parseSessionsWithStore(t.Context(), path, "local", "")
+	require.NoError(t, err)
+	require.Len(t, results, 2)
+	assert.Equal(t, "copilot:legacy:agent:tool-spawn", results[1].Session.ID)
+	assert.Equal(t, "copilot:legacy:agent:tool-spawn", results[0].Messages[0].ToolCalls[0].SubagentSessionID)
+	assert.Equal(t, []int{2, 3}, []int{results[0].Session.TotalOutputTokens, results[1].Session.TotalOutputTokens})
+	require.Len(t, results[1].Messages, 1)
+	assert.Equal(t, "Child answer", results[1].Messages[0].Content)
 }
 
 func TestParseCopilotSession_ToolCalls(t *testing.T) {

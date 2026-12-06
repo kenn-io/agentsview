@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,6 +27,62 @@ func createCopilotUsageStore(t *testing.T, root string) *sql.DB {
  CREATE INDEX idx_assistant_usage_events_session ON assistant_usage_events(session_id, id);`)
 	require.NoError(t, err)
 	return store
+}
+
+func TestCopilotStoreSubagentOwnership(t *testing.T) {
+	for _, mode := range []string{"agent", "parent tool", "legacy store", "store only"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			store := createCopilotUsageStore(t, root)
+			_, err := store.ExecContext(t.Context(), `INSERT INTO sessions VALUES ('owned');
+INSERT INTO assistant_usage_events(id,session_id,model,input_tokens,output_tokens,created_at)
+VALUES (1,'owned','gpt-5.4',100,7,'2026-11-01T10:00:02Z'),
+       (2,'owned','gpt-5.4',200,11,'2026-11-01T10:00:03Z');`)
+			require.NoError(t, err)
+			if mode != "legacy store" {
+				_, err = store.ExecContext(t.Context(), `ALTER TABLE assistant_usage_events ADD COLUMN agent_id TEXT;
+ALTER TABLE assistant_usage_events ADD COLUMN parent_tool_call_id TEXT;`)
+				require.NoError(t, err)
+				if mode == "parent tool" {
+					_, err = store.ExecContext(t.Context(), `UPDATE assistant_usage_events SET parent_tool_call_id='spawn' WHERE id=2`)
+				} else {
+					_, err = store.ExecContext(t.Context(), `UPDATE assistant_usage_events SET agent_id='child' WHERE id=2`)
+				}
+				require.NoError(t, err)
+			}
+			lines := []string{
+				`{"type":"session.start","timestamp":"2026-11-01T10:00:00Z","data":{"sessionId":"owned"}}`,
+				`{"type":"session.usage_record","timestamp":"2026-11-01T10:00:02Z","data":{"usage":{"model":"gpt-5.4","outputTokens":2}}}`,
+				`{"type":"assistant.message","timestamp":"2026-11-01T10:00:02Z","data":{"content":"Main answer","model":"gpt-5.4","outputTokens":2,"toolRequests":[{"name":"task","toolCallId":"spawn"}]}}`,
+			}
+			if mode != "store only" {
+				lines = append(lines,
+					`{"type":"subagent.started","agentId":"child","data":{"toolCallId":"spawn","agentName":"explore"}}`,
+					`{"type":"session.usage_record","agentId":"child","timestamp":"2026-11-01T10:00:03Z","data":{"usage":{"model":"gpt-5.4","outputTokens":3}}}`,
+					`{"type":"assistant.message","agentId":"child","timestamp":"2026-11-01T10:00:03Z","data":{"content":"Child answer","model":"gpt-5.4","outputTokens":3}}`,
+				)
+			}
+			path := writeCopilotJSONL(t, lines...)
+			results, err := newCopilotTestProvider(t).parseSessionsWithStore(t.Context(), path, "local", filepath.Join(root, "session-store.db"))
+			require.NoError(t, err)
+			require.Len(t, results, 2)
+			assert.Equal(t, "copilot:owned:agent:child", results[1].Session.ID)
+			assert.Equal(t, "copilot:owned", results[1].Session.ParentSessionID)
+			if mode == "legacy store" {
+				assert.Equal(t, []int{2, 3}, []int{results[0].Session.TotalOutputTokens, results[1].Session.TotalOutputTokens})
+				assert.Equal(t, "usage-record", results[1].UsageEvents[0].Source)
+			} else {
+				assert.Equal(t, []int{7, 11}, []int{results[0].Session.TotalOutputTokens, results[1].Session.TotalOutputTokens})
+				require.Len(t, results[1].UsageEvents, 1)
+				assert.Equal(t, "session-store:2", results[1].UsageEvents[0].DedupKey)
+				assert.Equal(t, 200, results[1].UsageEvents[0].InputTokens)
+			}
+			if mode == "store only" {
+				assert.Empty(t, results[1].Messages)
+				assert.Equal(t, "2026-11-01T10:00:03Z", results[1].Session.StartedAt.Format(time.RFC3339))
+			}
+		})
+	}
 }
 
 func TestCopilotStoreGapRetainsOnlyAggregateOutputRemainder(t *testing.T) {
@@ -54,6 +111,7 @@ INSERT INTO assistant_usage_events(session_id,model,input_tokens,output_tokens,c
 VALUES ('gap','gpt-5.4',100,?,'2026-09-08T12:00:03Z')`, tc.requestOutput)
 				require.NoError(t, err)
 			}
+
 			lines := []string{
 				`{"type":"session.start","timestamp":"2026-09-08T12:00:00Z","data":{"sessionId":"gap"}}`,
 				fmt.Sprintf(`{"type":"assistant.message","timestamp":"2026-09-08T12:00:01Z","data":{"content":"First","model":%q,"outputTokens":3}}`, tc.firstModel),
@@ -82,6 +140,49 @@ VALUES ('gap','gpt-5.4',100,?,'2026-09-08T12:00:03Z')`, tc.requestOutput)
 				assert.Equal(t, tc.wantRemainder, events[1].OutputTokens)
 				assert.Nil(t, events[1].MessageOrdinal)
 			}
+		})
+	}
+}
+
+func TestCopilotRequestUsageBeforeAssistantReplies(t *testing.T) {
+	for _, source := range []string{"session-store", "usage-record"} {
+		t.Run(source, func(t *testing.T) {
+			root := t.TempDir()
+			if source == "session-store" {
+				store := createCopilotUsageStore(t, root)
+				_, err := store.ExecContext(t.Context(), `INSERT INTO assistant_usage_events
+(session_id,model,input_tokens,output_tokens,created_at)
+VALUES ('receipt-first','gpt-5.4',100,5,'2026-11-01T10:00:01Z')`)
+				require.NoError(t, err)
+			}
+			path := writeCopilotJSONL(t,
+				`{"type":"session.start","timestamp":"2026-11-01T10:00:00Z","data":{"sessionId":"receipt-first"}}`,
+				`{"type":"session.usage_record","timestamp":"2026-11-01T10:00:01Z","data":{"usage":{"model":"gpt-5.4","inputTokens":100,"outputTokens":5}}}`,
+				`{"type":"assistant.message","timestamp":"2026-11-01T10:00:02Z","data":{"content":"First part","model":"gpt-5.4","outputTokens":2}}`,
+				`{"type":"assistant.message","timestamp":"2026-11-01T10:00:03Z","data":{"content":"Second part","model":"gpt-5.4","outputTokens":3}}`,
+			)
+			provider := newCopilotTestProvider(t)
+			session, messages, usage, err := provider.parseSessionWithStore(t.Context(), path, "local", filepath.Join(root, "session-store.db"))
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			assert.Equal(t, 5, session.TotalOutputTokens)
+			require.Len(t, usage, 1)
+			assert.Equal(t, source, usage[0].Source)
+			for _, message := range messages {
+				assert.Empty(t, message.TokenUsage, "later persistence is not an extra request")
+			}
+			file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+			require.NoError(t, err)
+			_, err = file.WriteString(`{"type":"assistant.message","timestamp":"2026-11-01T10:00:04Z","data":{"content":"Unindexed request","model":"gpt-5.4","outputTokens":7}}` + "\n")
+			require.NoError(t, err)
+			require.NoError(t, file.Close())
+			session, _, usage, err = provider.parseSessionWithStore(t.Context(), path, "local", filepath.Join(root, "session-store.db"))
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			assert.Equal(t, 12, session.TotalOutputTokens)
+			require.Len(t, usage, 2)
+			assert.Equal(t, "transcript-output-remainder", usage[1].Source)
+			assert.Equal(t, 7, usage[1].OutputTokens, "genuinely missing output is still retained")
 		})
 	}
 }
