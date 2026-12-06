@@ -767,4 +767,71 @@ func TestOpenClawSQLiteStrippedOnlyArchiveRebuildAndReducedToolCallAndOffload(
 			"archived reply",
 		)
 	})
+
+	t.Run("zero-argument navigation toolCall updates partial result and appends subsequent turns", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
+		require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
+
+		execSQL := func(query string, args ...any) {
+			sqlDB, err := sql.Open("sqlite3", dbPath)
+			require.NoError(t, err)
+			defer sqlDB.Close()
+			_, err = sqlDB.ExecContext(t.Context(), query, args...)
+			require.NoError(t, err)
+		}
+		execSQL(`
+			CREATE TABLE transcript_events (
+				session_id TEXT NOT NULL,
+				seq INTEGER NOT NULL,
+				event_json TEXT,
+				created_at INTEGER NOT NULL,
+				event_zstd BLOB,
+				navigation_json TEXT,
+				PRIMARY KEY (session_id, seq)
+			) STRICT
+		`)
+		execSQL(
+			`INSERT INTO transcript_events(session_id, seq, event_json, created_at, navigation_json) VALUES
+				('empty-args-nav', 0, ?, 1700000000000, NULL),
+				('empty-args-nav', 1, NULL, 1700000000001, ?),
+				('empty-args-nav', 2, NULL, 1700000000002, ?)`,
+			`{"type":"session","version":3,"id":"empty-args-nav","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
+			`{"version":1,"model":{"type":"message","id":"a1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_status","name":"get_status","arguments":{}}]}}}`,
+			`{"version":1,"model":{"type":"message","id":"r1","timestamp":"2026-09-22T10:00:02Z","message":{"role":"toolResult","toolCallId":"call_status","content":[{"type":"text","text":"running..."}]}}}`,
+		)
+
+		database := dbtest.OpenTestDB(t)
+		engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
+			Machine:   "local",
+		})
+		t.Cleanup(engine.Close)
+
+		stats := engine.SyncAll(t.Context(), nil)
+		require.False(t, stats.Aborted)
+		require.Zero(t, stats.Failed)
+
+		// Replace the partial tool result with the final result and append a new turn.
+		execSQL(
+			`UPDATE transcript_events SET navigation_json = ? WHERE session_id = 'empty-args-nav' AND seq = 2`,
+			`{"version":1,"model":{"type":"message","id":"r1","timestamp":"2026-09-22T10:00:02Z","message":{"role":"toolResult","toolCallId":"call_status","content":[{"type":"text","text":"final status ok"}]}}}`,
+		)
+		execSQL(
+			`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES ('empty-args-nav', 3, ?, 1700000000003)`,
+			`{"type":"message","id":"u2","timestamp":"2026-09-22T10:00:03Z","message":{"role":"user","content":"next turn after status"}}`,
+		)
+
+		stats = engine.SyncAll(t.Context(), nil)
+		require.False(t, stats.Aborted)
+		require.Zero(t, stats.Failed)
+
+		msgs, err := database.GetMessages(t.Context(), "openclaw:main:empty-args-nav", 0, 10, true)
+		require.NoError(t, err)
+		require.Len(t, msgs, 2)
+		require.Len(t, msgs[0].ToolCalls, 1)
+		assert.Equal(t, "final status ok", msgs[0].ToolCalls[0].ResultContent)
+		assert.Equal(t, "next turn after status", msgs[1].Content)
+	})
 }

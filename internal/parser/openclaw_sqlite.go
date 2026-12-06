@@ -899,11 +899,30 @@ func openClawSQLiteRowIsStrippedNavigation(
 
 func openClawParsedMessageHasStrippedToolCalls(msg ParsedMessage) bool {
 	for _, tc := range msg.ToolCalls {
-		if !openClawToolResultRawHasBody(tc.InputJSON) {
+		if openClawToolCallInputMissing(tc.InputJSON) {
 			return true
 		}
 	}
 	return false
+}
+
+func openClawToolCallInputMissing(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return true
+	}
+	if !gjson.Valid(trimmed) {
+		return false
+	}
+	v := gjson.Parse(trimmed)
+	switch v.Type {
+	case gjson.Null:
+		return true
+	case gjson.String:
+		return strings.TrimSpace(v.Str) == ""
+	default:
+		return false
+	}
 }
 
 func openClawParsedMessageEmptyContent(msg ParsedMessage) bool {

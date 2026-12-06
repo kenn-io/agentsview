@@ -2390,6 +2390,10 @@ func TestOpenClawSQLiteTracksStrippedNavigationMessages(t *testing.T) {
 			('intact-image-tool-result', 2, NULL, 1700000000002, 128, ?),
 			('stripped-tool-call-args', 0, ?, 1700000000000, NULL, NULL),
 			('stripped-tool-call-args', 1, NULL, 1700000000001, 128, ?),
+			('stripped-null-tool-call-args', 0, ?, 1700000000000, NULL, NULL),
+			('stripped-null-tool-call-args', 1, NULL, 1700000000001, 128, ?),
+			('intact-empty-tool-call-args', 0, ?, 1700000000000, NULL, NULL),
+			('intact-empty-tool-call-args', 1, NULL, 1700000000001, 128, ?),
 			('intact-tool-call-args', 0, ?, 1700000000000, NULL, NULL),
 			('intact-tool-call-args', 1, NULL, 1700000000001, 128, ?),
 			('intact-nav', 0, ?, 1700000000000, NULL, NULL),
@@ -2424,6 +2428,12 @@ func TestOpenClawSQLiteTracksStrippedNavigationMessages(t *testing.T) {
 		`{"type":"session","version":3,"id":"stripped-tool-call-args","cwd":"/workspace/proj"}`,
 		`{"version":1,"model":{"type":"message","id":"tc1","timestamp":"2026-09-01T11:32:42.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call-nav-1","name":"read"}]}}}`,
 
+		`{"type":"session","version":3,"id":"stripped-null-tool-call-args","cwd":"/workspace/proj"}`,
+		`{"version":1,"model":{"type":"message","id":"tc1n","timestamp":"2026-09-01T11:32:42.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call-nav-1n","name":"read","arguments":null}]}}}`,
+
+		`{"type":"session","version":3,"id":"intact-empty-tool-call-args","cwd":"/workspace/proj"}`,
+		`{"version":1,"model":{"type":"message","id":"tc1e","timestamp":"2026-09-01T11:32:42.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call-nav-1e","name":"get_status","arguments":{}}]}}}`,
+
 		`{"type":"session","version":3,"id":"intact-tool-call-args","cwd":"/workspace/proj"}`,
 		`{"version":1,"model":{"type":"message","id":"tc2","timestamp":"2026-09-01T11:32:42.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call-nav-2","name":"read","arguments":{"path":"README.md"}}]}}}`,
 
@@ -2442,7 +2452,7 @@ func TestOpenClawSQLiteTracksStrippedNavigationMessages(t *testing.T) {
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
-	require.Len(t, sources, 10)
+	require.Len(t, sources, 12)
 
 	gotStripped := make(map[string]bool, len(sources))
 	gotMsgCount := make(map[string]int, len(sources))
@@ -2463,8 +2473,10 @@ func TestOpenClawSQLiteTracksStrippedNavigationMessages(t *testing.T) {
 	assert.True(t, gotStripped["openclaw:main:stripped-tool-result-spaced-arr"])
 	assert.True(t, gotStripped["openclaw:main:stripped-tool-result-spaced-obj"])
 	assert.True(t, gotStripped["openclaw:main:stripped-tool-call-args"])
+	assert.True(t, gotStripped["openclaw:main:stripped-null-tool-call-args"])
 	assert.True(t, gotStripped["openclaw:main:fully-stripped"])
 	assert.Zero(t, gotMsgCount["openclaw:main:fully-stripped"])
+	assert.False(t, gotStripped["openclaw:main:intact-empty-tool-call-args"])
 	assert.False(t, gotStripped["openclaw:main:intact-tool-call-args"])
 	assert.False(t, gotStripped["openclaw:main:intact-image-tool-result"])
 	assert.False(t, gotStripped["openclaw:main:intact-nav"])
