@@ -38,20 +38,26 @@ func validateScript(script string) error {
 	return nil
 }
 
-func (r Runner) command(ctx context.Context, script string) (*exec.Cmd, error) {
-	if err := validateScript(script); err != nil {
-		return nil, err
-	}
+// sshCommand returns the ssh executable and the options every connection
+// uses: no prompts, a bounded connect, and ServerAlive, which notices a dead
+// peer within about a minute where TCP keepalive alone takes hours while a
+// sync holds the mirror lock.
+func (r Runner) sshCommand() []string {
 	path := r.SSHPath
 	if path == "" {
 		path = "ssh"
 	}
-	// ServerAlive notices a dead peer within about a minute; TCP keepalive
-	// alone takes hours while a sync holds the mirror lock.
-	cmd := exec.CommandContext(ctx, path,
+	return []string{path,
 		"-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "Compression=no",
-		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4",
-		"--", r.Destination, "sh -c '"+script+"'")
+		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"}
+}
+
+func (r Runner) command(ctx context.Context, script string) (*exec.Cmd, error) {
+	if err := validateScript(script); err != nil {
+		return nil, err
+	}
+	args := append(r.sshCommand(), "--", r.Destination, "sh -c '"+script+"'")
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 	// Untranslated system error text keeps offline classification reliable.
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	// Bound how long Wait blocks on pipes after ctx kills ssh.
