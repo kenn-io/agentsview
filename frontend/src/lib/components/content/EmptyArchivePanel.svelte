@@ -21,7 +21,7 @@
 
   const canImport = $derived(sync.serverVersion !== null && !sync.readOnly && !sync.archiveOnly);
   const enabledProviders = $derived(settings.sessionProviders.filter((provider) => !settings.disabledAgents.includes(provider.id)));
-  // Servers older than API version 52 send no found_dirs, or no providers at
+  // Servers older than API version 54 send no found_dirs, or no providers at
   // all, so they cannot say whether a folder exists. With every provider
   // turned off there is nothing to detect.
   const showDetection = $derived(
