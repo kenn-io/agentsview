@@ -2515,3 +2515,60 @@ func TestProcessS3ClaudeSourceMissingPrimaryUsesRowlessMarker(
 	require.NoError(t, err)
 	assertSourceMissingState(t, primary)
 }
+
+// An oversized Cursor object is a skip on the first S3 pass, not an
+// uncounted empty result, and the skip cache keeps it from being fetched
+// again while the object is unchanged.
+func TestSyncAllCursorS3OversizedTranscriptIsSkipped(t *testing.T) {
+	database := openTestDB(t)
+	const root = "s3://bucket/laptop/raw/cursor"
+	const uri = root + "/demo-proj/11111111-2222-4333-8444-666666666666.jsonl"
+	content := `{"role":"user","message":{"content":[{"type":"text","text":"` +
+		strings.Repeat("x", 11<<20) + `"}]}}` + "\n"
+	mtime := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC)
+	oldFetch, oldStat := fetchS3Object, statS3Object
+	t.Cleanup(func() { fetchS3Object, statS3Object = oldFetch, oldStat })
+	var fetches atomic.Int32
+	fetchS3Object = func(got string) (io.ReadCloser, error) {
+		if got != uri {
+			return nil, missingS3ObjectError()
+		}
+		fetches.Add(1)
+		return io.NopCloser(strings.NewReader(content)), nil
+	}
+	statS3Object = func(string) (parser.S3Object, error) {
+		return parser.S3Object{}, missingS3ObjectError()
+	}
+	def, ok := parser.AgentByType(parser.AgentCursor)
+	require.True(t, ok)
+	factory := processFixtureFactory{provider: &processFixtureProvider{
+		Def: def, Caps: parser.Capabilities{
+			Source: parser.SourceCapabilities{DiscoverSources: parser.CapabilitySupported},
+		},
+		discovered: []parser.SourceRef{{
+			Provider: parser.AgentCursor, Key: uri, DisplayPath: uri,
+			FingerprintKey: uri, ProjectHint: "demo-proj",
+			Opaque: parser.S3DiscoveredSource{
+				URI: uri, Project: "demo-proj",
+				Machine: "laptop", Size: int64(len(content)), MtimeNS: mtime.UnixNano(),
+			},
+		}},
+	}}
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCursor: {root}},
+		Machine:   "local", DisableFilesystemProjectDiscovery: true,
+		ProviderFactories: []parser.ProviderFactory{factory},
+	})
+	t.Cleanup(engine.Close)
+
+	stats := engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	assert.Zero(t, stats.Synced)
+	assert.Equal(t, 1, stats.Skipped)
+	assert.EqualValues(t, 1, fetches.Load())
+
+	stats = engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	assert.Equal(t, 1, stats.Skipped)
+	assert.EqualValues(t, 1, fetches.Load(), "an unchanged oversized object must not be fetched again")
+}
