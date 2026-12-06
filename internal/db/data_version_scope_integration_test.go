@@ -447,7 +447,7 @@ func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
 		{"full rebuild with marker", 133, 133, true, false},
 		{"unpromoted version 188", 188, 0, true, false}, // Version 189 reparses Claude sessions.
 		{"unpromoted version 204", 204, 0, true, false},
-		{"unpromoted version 207", 207, 0, true, false}, // Version 208 reparses Codex-format sessions.
+		{"unpromoted version 208", 208, 0, true, false}, // Version 209 reparses Codex-format sessions.
 		{"unpromoted before an empty scope", db.CurrentDataVersion() - 1, 0, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

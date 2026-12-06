@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -227,6 +228,12 @@ func TestPushCompatibilityUpgradePreservesPendingWork(t *testing.T) {
 	// The push version reparses nothing, so only the version before it can
 	// move to it without a reparse.
 	const previous = SessionPushDataVersion - 1
+	// Later versions may reparse sources; empty them so only the push step runs.
+	scopes := maps.Clone(dataVersionScopes)
+	for version := SessionPushDataVersion + 1; version <= dataVersion; version++ {
+		scopes[version] = []parser.AgentType{}
+	}
+	t.Cleanup(InstallDataVersionScopesForTest(scopes))
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "push compatibility upgrade")
 	for _, id := range []string{"complete", "retry"} {
@@ -246,7 +253,7 @@ func TestPushCompatibilityUpgradePreservesPendingWork(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	assert.False(t, reopened.NeedsResync())
-	assert.Equal(t, SessionPushDataVersion, reopened.GetSessionDataVersion(ctx, "complete"))
+	assert.Equal(t, dataVersion, reopened.GetSessionDataVersion(ctx, "complete"))
 	assert.Equal(t, previous-1, reopened.GetSessionDataVersion(ctx, "retry"))
 	var pending int
 	require.NoError(t, reopened.getReader().QueryRow(ctx, "SELECT value FROM stats WHERE key = ?", scopedUpgradePendingKey).Scan(&pending))
