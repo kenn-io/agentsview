@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -164,7 +165,9 @@ func TestCapturerSQLiteArchiveReleasesObservedFileDescriptors(t *testing.T) {
 	capturer.files.openRoot = func(dir *os.Root, rel string) (*os.File, error) {
 		openNow := 0
 		for _, handle := range opened {
-			if _, err := handle.Stat(); !errors.Is(err, os.ErrClosed) {
+			// Seek checks poll.FD closure on every platform, whereas Stat on
+			// Windows returns ERROR_INVALID_HANDLE rather than os.ErrClosed.
+			if _, err := handle.Seek(0, io.SeekCurrent); !errors.Is(err, os.ErrClosed) {
 				openNow++
 			}
 		}
@@ -184,8 +187,8 @@ func TestCapturerSQLiteArchiveReleasesObservedFileDescriptors(t *testing.T) {
 	assert.GreaterOrEqual(t, len(opened), transcriptCount+1)
 	assert.Zero(t, maxOpenBeforeNext, "each observed file handle must close before the next entry opens")
 	for _, handle := range opened {
-		_, statErr := handle.Stat()
-		require.ErrorIs(t, statErr, os.ErrClosed)
+		_, seekErr := handle.Seek(0, io.SeekCurrent)
+		require.ErrorIs(t, seekErr, os.ErrClosed)
 	}
 
 	base, found, err := store.CaptureBase(t.Context(), result.Source)

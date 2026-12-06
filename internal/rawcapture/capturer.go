@@ -837,8 +837,8 @@ func rejectOversizedManifest(
 		return Result{}, err
 	}
 	log.Printf(
-		"raw capture rejected %s source %q: %v; it is not uploaded until it fits, "+
-			"so remove or shorten files in it, or split it into smaller sources",
+		"raw capture rejected %s source %q: %v; manifest size measures entry metadata "+
+			"(paths and object references), so it is not uploaded until it has fewer entries or shorter paths",
 		identity.Provider, identity.SourceKey, err,
 	)
 	return Result{Status: StatusRejected, Source: identity}, nil
