@@ -11,6 +11,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -520,4 +521,148 @@ func TestOpenClawSQLiteStrippedRestorationEnforcesBlockedResultCategories(
 			assert.Equal(t, len(resBashOut), msgs[2].ToolCalls[0].ResultContentLength)
 		})
 	}
+}
+
+func TestOpenClawSQLiteStrippedOnlyArchiveRebuildAndReducedToolCallAndOffload(
+	t *testing.T,
+) {
+	t.Parallel()
+
+	t.Run("rebuild containing only preserved stripped OpenClaw session succeeds", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
+		require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
+
+		execSQL := func(query string, args ...any) {
+			sqlDB, err := sql.Open("sqlite3", dbPath)
+			require.NoError(t, err)
+			defer sqlDB.Close()
+			_, err = sqlDB.ExecContext(t.Context(), query, args...)
+			require.NoError(t, err)
+		}
+		execSQL(`
+			CREATE TABLE transcript_events (
+				session_id TEXT NOT NULL,
+				seq INTEGER NOT NULL,
+				event_json TEXT,
+				created_at INTEGER NOT NULL,
+				event_zstd BLOB,
+				navigation_json TEXT,
+				PRIMARY KEY (session_id, seq)
+			) STRICT
+		`)
+		for seq, raw := range []string{
+			`{"type":"session","version":3,"id":"only-stripped","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
+			`{"type":"message","id":"u1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"saved prompt"}}`,
+			`{"type":"message","id":"a1","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"saved answer"},{"type":"toolCall","id":"call-nav-1","name":"read","arguments":{"path":"README.md"}}]}}`,
+		} {
+			execSQL(
+				`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES ('only-stripped', ?, ?, ?)`,
+				seq, raw, 1_700_000_000_000+int64(seq),
+			)
+		}
+
+		database := dbtest.OpenTestDB(t)
+		engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
+			Machine:   "local",
+		})
+		t.Cleanup(engine.Close)
+
+		stats := engine.SyncAll(t.Context(), nil)
+		require.False(t, stats.Aborted)
+		require.Zero(t, stats.Failed)
+
+		// Reduce seq=2 to a navToolCall shape (name+id only, text and arguments dropped).
+		execSQL(
+			`UPDATE transcript_events SET event_json = NULL, navigation_json = ? WHERE session_id = 'only-stripped' AND seq = 2`,
+			`{"version":1,"model":{"type":"message","id":"a1","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call-nav-1","name":"read"}]}}}`,
+		)
+
+		// Rebuild with unchanged category/image policies must not abort even when
+		// the only session in the archive is preserved.
+		stats = engine.ResyncAll(t.Context(), nil)
+		require.False(t, stats.Aborted, "rebuild aborted: %+v", stats)
+		require.Zero(t, stats.Failed)
+		require.Equal(t, 1, stats.Synced)
+
+		msgs, err := database.GetMessages(t.Context(), "openclaw:main:only-stripped", 0, 10, true)
+		require.NoError(t, err)
+		require.Len(t, msgs, 2)
+		assert.Equal(t, "saved prompt", msgs[0].Content)
+		assert.Contains(t, msgs[1].Content, "saved answer")
+		require.Len(t, msgs[1].ToolCalls, 1)
+		assert.JSONEq(t, `{"path":"README.md"}`, msgs[1].ToolCalls[0].InputJSON)
+		assert.Equal(t, "README.md", msgs[1].ToolCalls[0].FilePath)
+	})
+
+	t.Run("offload image policy allows appended messages alongside pre-stripped row", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		assetsDir := t.TempDir()
+		dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
+		require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
+
+		execSQL := func(query string, args ...any) {
+			sqlDB, err := sql.Open("sqlite3", dbPath)
+			require.NoError(t, err)
+			defer sqlDB.Close()
+			_, err = sqlDB.ExecContext(t.Context(), query, args...)
+			require.NoError(t, err)
+		}
+		execSQL(`
+			CREATE TABLE transcript_events (
+				session_id TEXT NOT NULL,
+				seq INTEGER NOT NULL,
+				event_json TEXT,
+				created_at INTEGER NOT NULL,
+				event_zstd BLOB,
+				navigation_json TEXT,
+				PRIMARY KEY (session_id, seq)
+			) STRICT
+		`)
+		execSQL(
+			`INSERT INTO transcript_events(session_id, seq, event_json, created_at, navigation_json) VALUES
+				('offload-mixed', 0, ?, 1700000000000, NULL),
+				('offload-mixed', 1, NULL, 1700000000001, ?),
+				('offload-mixed', 2, ?, 1700000000002, NULL),
+				('offload-mixed', 3, ?, 1700000000003, NULL)`,
+			`{"type":"session","version":3,"id":"offload-mixed","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
+			`{"version":1,"model":{"type":"message","id":"m1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":[]}}}`,
+			`{"type":"message","id":"m2","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_img","name":"read","arguments":{"path":"img.png"}}]}}`,
+			`{"type":"message","id":"m3","timestamp":"2026-09-22T10:00:03Z","message":{"role":"toolResult","toolCallId":"call_img","content":[{"type":"text","text":"[{\"type\":\"input_image\",\"image_url\":\"data:image/png;base64,aGVsbG8=\"}]"}]}}`,
+		)
+
+		database := dbtest.OpenTestDB(t)
+		database.SetAssetsDir(assetsDir)
+		database.SetToolResultImages(config.ToolResultImagesOffload)
+		engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+			AgentDirs:        map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
+			Machine:          "local",
+			ToolResultImages: config.ToolResultImagesOffload,
+			AssetsDir:        assetsDir,
+		})
+		t.Cleanup(engine.Close)
+
+		stats := engine.SyncAll(t.Context(), nil)
+		require.False(t, stats.Aborted)
+		require.Zero(t, stats.Failed)
+
+		// Append a new user turn while the pre-stripped row and offloaded image stay.
+		execSQL(
+			`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES ('offload-mixed', 4, ?, 1700000000004)`,
+			`{"type":"message","id":"m4","timestamp":"2026-09-22T10:00:04Z","message":{"role":"user","content":"appended after image offload"}}`,
+		)
+		stats = engine.SyncAll(t.Context(), nil)
+		require.False(t, stats.Aborted)
+		require.Zero(t, stats.Failed)
+
+		msgs, err := database.GetMessages(t.Context(), "openclaw:main:offload-mixed", 0, 10, true)
+		require.NoError(t, err)
+		require.Len(t, msgs, 2)
+		require.Len(t, msgs[0].ToolCalls, 1)
+		assert.Contains(t, msgs[0].ToolCalls[0].ResultContent, "agentsview_image")
+		assert.Equal(t, "appended after image offload", msgs[1].Content)
+	})
 }

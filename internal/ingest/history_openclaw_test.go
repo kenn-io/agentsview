@@ -424,4 +424,116 @@ func TestReconcileProviderHistoryOpenClawSQLiteEnforcesContentPolicies(t *testin
 		assert.Empty(t, got.Candidate.Messages[0].ToolCalls[0].ResultContent)
 		assert.Equal(t, len(imgOut), got.Candidate.Messages[0].ToolCalls[0].ResultContentLength)
 	})
+
+	t.Run("usage-only archiving preserves sessions_spawn delegation calls", func(t *testing.T) {
+		t.Parallel()
+		usageJSON := []byte(`{"input_tokens":10,"output_tokens":20}`)
+		prior := &ingest.PriorSession{
+			Session: db.Session{ID: "openclaw:main:s1", Agent: string(parser.AgentOpenClaw)},
+			Messages: []db.Message{{
+				Ordinal: 0, Role: "assistant", Timestamp: tCall,
+				Model: "claude-sonnet-4", TokenUsage: usageJSON,
+				OutputTokens: 20, HasOutputTokens: true,
+				ContextTokens: 10, HasContextTokens: true,
+				HasToolUse: true,
+				ToolCalls: []db.ToolCall{{
+					ToolUseID: "call_spawn", ToolName: "subagent", Category: "Task",
+					SubagentSessionID: "openclaw:worker:child-1",
+				}},
+			}},
+		}
+		candidate := openClawSQLiteCandidate([]db.Message{{
+			Ordinal: 0, Role: "assistant", Timestamp: tCall, IsSystem: true,
+			Model: "claude-sonnet-4", TokenUsage: usageJSON,
+			OutputTokens: 20, HasOutputTokens: true,
+			ContextTokens: 10, HasContextTokens: true,
+		}}, true)
+
+		got, err := ingest.ReconcileProviderHistory(
+			t.Context(), candidate, prior, ingest.ContentOptions{
+				ArchiveContent: config.ArchiveContentUsage,
+			},
+		)
+		require.NoError(t, err)
+		assert.Equal(t, ingest.HistoryPreserve, got.Action)
+		require.Len(t, got.Candidate.Messages, 1)
+		require.Len(t, got.Candidate.Messages[0].ToolCalls, 1)
+		assert.Equal(t, "openclaw:worker:child-1", got.Candidate.Messages[0].ToolCalls[0].SubagentSessionID)
+	})
+
+	t.Run("reduced toolCall losing InputJSON preserves archived tool arguments", func(t *testing.T) {
+		t.Parallel()
+		prior := &ingest.PriorSession{
+			Session: db.Session{ID: "openclaw:main:s1", Agent: string(parser.AgentOpenClaw)},
+			Messages: []db.Message{{
+				Ordinal: 0, Role: "assistant", Timestamp: tCall, Content: "[read]", ContentLength: len("[read]"),
+				HasToolUse: true,
+				ToolCalls: []db.ToolCall{{
+					ToolUseID: "call-nav-1", ToolName: "read", Category: "Read",
+					InputJSON: `{"path":"README.md"}`, FilePath: "README.md",
+				}},
+			}},
+		}
+		candidate := openClawSQLiteCandidate([]db.Message{{
+			Ordinal: 0, Role: "assistant", Timestamp: tCall, Content: "[read]", ContentLength: len("[read]"),
+			HasToolUse: true,
+			ToolCalls: []db.ToolCall{{
+				ToolUseID: "call-nav-1", ToolName: "read", Category: "Read",
+			}},
+		}}, true)
+
+		got, err := ingest.ReconcileProviderHistory(
+			t.Context(), candidate, prior, ingest.ContentOptions{},
+		)
+		require.NoError(t, err)
+		assert.Equal(t, ingest.HistoryPreserve, got.Action)
+		require.Len(t, got.Candidate.Messages[0].ToolCalls, 1)
+		assert.Equal(t, `{"path":"README.md"}`, got.Candidate.Messages[0].ToolCalls[0].InputJSON)
+		assert.Equal(t, "README.md", got.Candidate.Messages[0].ToolCalls[0].FilePath)
+	})
+
+	t.Run("offload image policy normalizes inline images against stored references so appends sync", func(t *testing.T) {
+		t.Parallel()
+		tNext := timeutil.Format(time.Date(2026, 9, 22, 10, 0, 5, 0, time.UTC))
+		storedOffloaded, _ := db.ProjectToolResultImagesWithoutWriting(
+			[]db.Message{{
+				Ordinal: 0, Role: "assistant", Timestamp: tCall, HasToolUse: true,
+				ToolCalls: []db.ToolCall{{
+					ToolUseID: "call_img", ToolName: "read", Category: "Read",
+					ResultContent: imgOut, ResultContentLength: len(imgOut),
+				}},
+			}},
+			config.ToolResultImagesOffload, ".",
+		)
+		require.NotEqual(t, imgOut, storedOffloaded[0].ToolCalls[0].ResultContent)
+
+		prior := &ingest.PriorSession{
+			Session:  db.Session{ID: "openclaw:main:s1", Agent: string(parser.AgentOpenClaw)},
+			Messages: storedOffloaded,
+		}
+		candidate := openClawSQLiteCandidate([]db.Message{
+			{
+				Ordinal: 0, Role: "assistant", Timestamp: tCall, HasToolUse: true,
+				ToolCalls: []db.ToolCall{{
+					ToolUseID: "call_img", ToolName: "read", Category: "Read",
+					ResultContent: imgOut, ResultContentLength: len(imgOut),
+				}},
+			},
+			{
+				Ordinal: 1, Role: "user", Timestamp: tNext,
+				Content: "appended after offload", ContentLength: len("appended after offload"),
+			},
+		}, true)
+
+		got, err := ingest.ReconcileProviderHistory(
+			t.Context(), candidate, prior, ingest.ContentOptions{
+				ToolResultImages: config.ToolResultImagesOffload,
+			},
+		)
+		require.NoError(t, err)
+		assert.Equal(t, ingest.HistoryReplace, got.Action)
+		assert.False(t, got.PriorContributed)
+		require.Len(t, got.Candidate.Messages, 2)
+		assert.Equal(t, "appended after offload", got.Candidate.Messages[1].Content)
+	})
 }

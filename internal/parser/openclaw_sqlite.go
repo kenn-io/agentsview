@@ -890,9 +890,20 @@ func openClawSQLiteRowIsStrippedNavigation(
 	navJSON, eventJSON string,
 ) bool {
 	if len(builder.messages) > beforeLen {
-		return openClawParsedMessageEmptyContent(builder.messages[beforeLen])
+		msg := builder.messages[beforeLen]
+		return openClawParsedMessageEmptyContent(msg) ||
+			openClawParsedMessageHasStrippedToolCalls(msg)
 	}
 	return openClawSQLiteIsMessageNavigation(navJSON, eventJSON)
+}
+
+func openClawParsedMessageHasStrippedToolCalls(msg ParsedMessage) bool {
+	for _, tc := range msg.ToolCalls {
+		if !openClawToolResultRawHasBody(tc.InputJSON) {
+			return true
+		}
+	}
+	return false
 }
 
 func openClawParsedMessageEmptyContent(msg ParsedMessage) bool {

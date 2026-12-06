@@ -12356,7 +12356,9 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
-	if history.Action == ingest.HistoryPreserve {
+	if history.Action == ingest.HistoryPreserve &&
+		(e.archiveStore == nil || !candidate.Parsed.Session.HasOpenClawStrippedNavigation ||
+			len(history.Candidate.Messages) <= 0) {
 		return preparedSessionWrite{}, sessionWritePreserved, nil
 	}
 	candidate = history.Candidate

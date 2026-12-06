@@ -87,8 +87,10 @@ func openClawSQLiteArchiveLooksIncomplete(
 		return true
 	}
 	policySession := db.Session{Agent: string(parser.AgentOpenClaw)}
-	_, cur := db.ProjectSessionForStoragePolicy(policySession, parsed, options.ArchiveContent)
-	_, prev := db.ProjectSessionForStoragePolicy(policySession, stored, options.ArchiveContent)
+	projectedParsed, _ := projectOpenClawToolResultImagesForComparison(parsed, options)
+	projectedStored, _ := projectOpenClawToolResultImagesForComparison(stored, options)
+	_, cur := db.ProjectSessionForStoragePolicy(policySession, projectedParsed, options.ArchiveContent)
+	_, prev := db.ProjectSessionForStoragePolicy(policySession, projectedStored, options.ArchiveContent)
 	if len(cur) < len(prev) {
 		return true
 	}
@@ -136,7 +138,7 @@ func openClawMessageCoversStored(cur, stored db.Message, usageOnly bool) bool {
 		return false
 	}
 	if usageOnly {
-		return true
+		return openClawToolCallsCoverStored(cur.ToolCalls, stored.ToolCalls)
 	}
 	storedContent := db.SanitizeUTF8(stored.Content)
 	curContent := db.SanitizeUTF8(cur.Content)
@@ -233,6 +235,13 @@ func openClawToolCallsCoverStored(cur, stored []db.ToolCall) bool {
 
 func openClawToolCallCoversStored(cur, stored db.ToolCall) bool {
 	if stored.SubagentSessionID != "" && cur.SubagentSessionID != stored.SubagentSessionID {
+		return false
+	}
+	if stored.FilePath != "" && cur.FilePath != stored.FilePath {
+		return false
+	}
+	if stored.InputJSON != "" &&
+		db.SanitizeUTF8(cur.InputJSON) != db.SanitizeUTF8(stored.InputJSON) {
 		return false
 	}
 	if !openClawResultEventsCoverStored(cur.ResultEvents, stored.ResultEvents) {
@@ -360,6 +369,27 @@ func dropOpenClawToolResultImages(
 	}
 	projected, stats := db.ProjectToolResultImagesWithoutWriting(
 		messages, options.ToolResultImages, "",
+	)
+	return projected, stats.Payloads > 0
+}
+
+func projectOpenClawToolResultImagesForComparison(
+	messages []db.Message, options ContentOptions,
+) ([]db.Message, bool) {
+	if len(messages) == 0 {
+		return []db.Message{}, false
+	}
+	if (options.ToolResultImages != config.ToolResultImagesDrop &&
+		options.ToolResultImages != config.ToolResultImagesOffload) ||
+		options.ArchiveContent.OmitsToolContent() {
+		return messages, false
+	}
+	assetsDir := ""
+	if options.ToolResultImages == config.ToolResultImagesOffload {
+		assetsDir = "."
+	}
+	projected, stats := db.ProjectToolResultImagesWithoutWriting(
+		messages, options.ToolResultImages, assetsDir,
 	)
 	return projected, stats.Payloads > 0
 }
