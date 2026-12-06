@@ -123,6 +123,17 @@ fi
     tar --null --no-recursion -cf - -T -
 ) | (cd "$tmp_docs" && tar -xf -)
 
+# Emit the docs favicon from the inline periscope logo override so main keeps
+# no tracked docs SVG while Zensical's theme favicon serves a standalone file.
+mkdir -p "$tmp_docs/assets/images"
+awk '/^<svg /, /^<\/svg>/' "$docs_root/overrides/partials/logo.html" |
+  sed 's/ aria-hidden="true" focusable="false"//' > "$tmp_docs/assets/images/favicon.svg"
+if [[ ! -s "$tmp_docs/assets/images/favicon.svg" ]]; then
+  printf 'failed to generate docs favicon from %s\n' \
+    "$docs_root/overrides/partials/logo.html" >&2
+  exit 1
+fi
+
 # Docs render under /docs/; the hand-written website tier owns the site root.
 docs_output_dir="$site_output_dir/docs"
 

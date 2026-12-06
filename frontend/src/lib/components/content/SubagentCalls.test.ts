@@ -33,6 +33,7 @@ describe("SubagentCalls measured timing", () => {
             primary_category: "Mixed",
             calls: [
               {
+                call_index: 0,
                 tool_use_id: "a",
                 tool_name: "Bash",
                 category: "Bash",
@@ -41,6 +42,7 @@ describe("SubagentCalls measured timing", () => {
                 input_preview: "pwd",
               },
               {
+                call_index: 1,
                 tool_use_id: "b",
                 tool_name: "Read",
                 category: "Read",
@@ -58,6 +60,7 @@ describe("SubagentCalls measured timing", () => {
             primary_category: "Task",
             calls: [
               {
+                call_index: 0,
                 tool_use_id: "c",
                 tool_name: "Task",
                 category: "Task",

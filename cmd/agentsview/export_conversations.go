@@ -70,6 +70,8 @@ func newConversationChangesCommand() *cobra.Command {
 	command.Flags().BoolVar(&options.Locality, "include-locality", false, "Include each session's locality")
 	command.Flags().BoolVar(&options.ToolSummaries, "tool-summaries", false, "Also list a tool_summary change per session: calls, errors and measured time by tool category, and skills by name")
 	command.Flags().BoolVar(&options.Repositories, "repositories", false, "Include repositories in first-touch order (requires --tool-summaries)")
+	command.Flags().BoolVar(&options.Machines, "machines", false, "Include each session's originating machine_id and this archive's local_machine_id (requires --text-mode visible)")
+	command.Flags().BoolVar(&options.DisplayNames, "display-names", false, "Include each session's display_name (requires --text-mode visible)")
 	return command
 }
 
@@ -148,6 +150,8 @@ func newConversationSessionCommand() *cobra.Command {
 	command.Flags().BoolVar(&options.Locality, "include-locality", false, "Include each session's locality")
 	command.Flags().BoolVar(&options.ToolSummaries, "tool-summaries", false, "Include the session's tool_summary record")
 	command.Flags().BoolVar(&options.Repositories, "repositories", false, "Include repositories in first-touch order (requires --tool-summaries)")
+	command.Flags().BoolVar(&options.Machines, "machines", false, "Include the session's originating machine_id and this archive's local_machine_id in the header (requires --text-mode visible)")
+	command.Flags().BoolVar(&options.DisplayNames, "display-names", false, "Include the session's display_name in the header (requires --text-mode visible)")
 	command.Flags().BoolVar(&options.RevealSecrets, "reveal", false, "Show full secret values (unredacted)")
 	return command
 }

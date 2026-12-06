@@ -72,6 +72,11 @@ func localOriginMachinesFromConfig(cfg config.Config) []string {
 	if id := strings.TrimSpace(cfg.InstallationID); id != "" {
 		machines = append(machines, id)
 	}
+	// A restored archive stores this host's new sessions under
+	// reporting_machine_id rather than the installation it came from.
+	if id := strings.TrimSpace(cfg.ReportingMachineID); id != "" && id != cfg.InstallationID {
+		machines = append(machines, id)
+	}
 	if name := strings.TrimSpace(cfg.LocalMachineName); name != "" {
 		machines = append(machines, name)
 	}

@@ -83,6 +83,7 @@ func groupCommands(root *cobra.Command) {
 		"agentsview source cursor sync-usage --since 2026-01-01")
 	source.AddCommand(cursor)
 	addCanonicalCommand(root, "source cursor sync-usage", newUsageCursorCommand())
+	directCLICommand(root, "project").AddCommand(newProjectIdentitiesCommand())
 
 	for _, move := range commandMoves() {
 		legacy := directCLICommand(root, move.legacy)

@@ -130,6 +130,8 @@ describe("AppHeader export actions", () => {
     document.body.innerHTML = "";
     ui.isMobileViewport = false;
     ui.sidebarOpen = true;
+    ui.importOpen = false;
+    ui.importProvider = null;
     router.route = "sessions";
     settings.loaded = false;
     settings.readOnly = false;
@@ -179,6 +181,16 @@ describe("AppHeader export actions", () => {
       expect(document.querySelector('[role="dialog"]') !== null).toBe(!importDisabled);
     },
   );
+
+  it("consumes the requested export provider after opening import", async () => {
+    component = mount(AppHeader, { target: document.body });
+    ui.openImport("chatgpt");
+    await tick();
+    expect(ui.importProvider).toBeNull();
+    const buttons = [...document.querySelectorAll("button")];
+    const chatgpt = buttons.find((button) => button.textContent?.trim() === "ChatGPT");
+    expect(chatgpt?.classList.contains("selected")).toBe(true);
+  });
 
   it.each([
     ["claude-ai", "Claude.ai"],

@@ -334,6 +334,7 @@ syncing while idle, set `sync_idle_after` to `"0"` and restart the server.
 | `archive_content`                   | How much of each session the archive stores: `"full"` (default), `"transcripts"`, or `"usage"`; changes require a daemon restart — see [Archive content](#archive-content)                                                                                                                                                                                                                                                                                                       |
 | `host`                              | Interface the server binds to (default `127.0.0.1`); non-loopback values require `require_auth = true`                                                                                                                                                                                                                                                                                                                                                                           |
 | `require_auth`                      | Require bearer-token authentication for API access                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `accept_session_push`               | Accept explicit single-session pushes (default `false`); operator-only, requires `require_auth = true` and writable SQLite. Restart after changing. See [Push one archived session](/docs/remote-access/#push-one-archived-session).                                                                                                                                                                                                                                             |
 | `auth_token`                        | Auto-generated 256-bit bearer token for remote access; overridden by `AGENTSVIEW_AUTH_TOKEN`, or by `AGENTSVIEW_AUTH_TOKEN_FILE` under a [container deployment](#container-deployment)                                                                                                                                                                                                                                                                                           |
 | `public_url`                        | Browser URL, trusted origin, and managed Caddy site address                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `public_origins`                    | Additional trusted origins for request Host/Origin checks                                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -476,6 +477,7 @@ with the invalid mode error instead.
 | `PG_SERVE`                           | `1`, `true`, `yes`, or `on` selects `pg serve` when `AGENTSVIEW_MODE=serve`; kept for older deployments                                                                                             |
 | `AGENTSVIEW_HOST`                    | Listener address. A non-loopback value needs `AGENTSVIEW_REQUIRE_AUTH=true` or `require_auth = true`                                                                                                |
 | `AGENTSVIEW_REQUIRE_AUTH`            | Require bearer authentication for API access                                                                                                                                                        |
+| `AGENTSVIEW_ACCEPT_SESSION_PUSH`     | Accept single-session ingest on writable SQLite (default `false`); requires bearer authentication. Applies only in deployment mode.                                                                 |
 | `AGENTSVIEW_NO_BROWSER`              | Do not open a browser on start                                                                                                                                                                      |
 | `AGENTSVIEW_AUTH_TOKEN_FILE`         | File holding the bearer token; overrides `auth_token` in `config.toml`. `~/` expands to the home directory. Cannot be combined with `AGENTSVIEW_AUTH_TOKEN`                                         |
 | `AGENTSVIEW_PG_ALLOW_INSECURE`       | Sets `allow_insecure` for the default PostgreSQL target, for a database on a private network without TLS                                                                                            |
@@ -1941,7 +1943,11 @@ machine = "0123456789abcdef0123456789abcdef" # Peer installation ID
 ```
 
 Each entry takes `agent`, `dir`, and an optional `machine`, and adds to the
-per-agent arrays, defaults, and environment variables above. AgentsView
+per-agent arrays, defaults, and environment variables above. A remote entry can
+also name `identities`, the file the peer exported with
+[`agentsview project identities`](/docs/commands/#agentsview-project-identities),
+so its sessions keep the repositories resolved on the peer (see
+[Keep repository identities](/docs/filesystem-sync/#keep-repository-identities)). AgentsView
 deduplicates equivalent roots, using the structured entry's `machine` key when
 it duplicates a shorthand root. For a remote root, pass the peer's ID from
 `telemetry-install-id`. For a local root, omit `machine` to use this
@@ -3011,3 +3017,11 @@ and enabling it again extracts images from scratch. The endpoint must be an
 results; otherwise it stays off and logs a warning. See
 [search text in images](commands.md#search-text-in-images) for supported images
 and search modes.
+
+## Hosted raw capture mode
+
+After verifying raw uploads and hosted server reads, set `hosted = true` in
+`[raw_sync]` to stop local derivation. The `AGENTSVIEW_RAW_SYNC_HOSTED`
+environment variable overrides the setting. See
+[Hosted raw sync](hosted-raw-sync.md) for the read-only behavior, blocked
+commands, and recovery steps.

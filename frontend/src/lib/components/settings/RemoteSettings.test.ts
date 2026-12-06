@@ -12,6 +12,7 @@ beforeEach(() => {
   initI18n();
   settings.requireAuth = false;
   settings.authToken = "";
+  settings.saveError = null;
   settings.host = "127.0.0.1";
   settings.port = 8080;
   settings.restartSupported = true;
@@ -24,6 +25,7 @@ afterEach(() => {
   localStorage.clear();
   settings.requireAuth = false;
   settings.authToken = "";
+  settings.saveError = null;
 });
 
 describe("RemoteSettings", () => {
@@ -91,12 +93,16 @@ describe("RemoteSettings", () => {
     }
   });
 
-  it("rolls back when saving leaves authentication unchanged", async () => {
-    const saveSpy = vi.spyOn(settings, "save").mockImplementation(async (patch) => {
-      expect(patch).toEqual({ require_auth: true });
+  it("rolls back and announces the error when saving leaves authentication unchanged", async () => {
+    settings.requireAuth = true;
+    const reason =
+      "Disable accept_session_push in operator configuration and restart the daemon before disabling authentication.";
+    const saveSpy = vi.spyOn(settings, "save").mockImplementationOnce(async (patch) => {
+      expect(patch).toEqual({ require_auth: false });
+      settings.saveError = reason;
       return false;
     });
-    const { getByRole } = render(RemoteSettings);
+    const { getByRole, queryByRole } = render(RemoteSettings);
     const requireAuth = getByRole("switch", {
       name: "Require auth token",
     }) as HTMLInputElement;
@@ -105,8 +111,19 @@ describe("RemoteSettings", () => {
     await waitFor(() => expect(requireAuth.disabled).toBe(false));
 
     expect(saveSpy).toHaveBeenCalledOnce();
-    expect(settings.requireAuth).toBe(false);
-    expect(requireAuth.checked).toBe(false);
-    expect(requireAuth.closest("label")?.textContent).toContain("Disabled");
+    expect(settings.requireAuth).toBe(true);
+    expect(requireAuth.checked).toBe(true);
+    expect(requireAuth.closest("label")?.textContent).toContain("Enabled");
+    expect(getByRole("alert").textContent).toBe(reason);
+
+    saveSpy.mockImplementationOnce(async (patch) => {
+      expect(patch).toEqual({ require_auth: false });
+      settings.saveError = null;
+      settings.requireAuth = false;
+      return true;
+    });
+    await fireEvent.click(requireAuth);
+    await waitFor(() => expect(requireAuth.disabled).toBe(false));
+    expect(queryByRole("alert")).toBeNull();
   });
 });

@@ -350,12 +350,12 @@ agentsview export digest --schema-version 5 --project-key <project-key> \
 ```
 
 To filter by more than one project, repeat `--project-key`. Take those keys from
-the project breakdowns or `joint.projects` of an unscoped export. A session
-export's project map uses label keys, which do not select these groups. Passing
-no keys exports the whole archive, including unattributed usage. Passing an
-explicit key selects only that project, and an unknown key produces an empty
-replacement rather than an error. An empty key is invalid, and version 3 rejects
-project selection.
+the project breakdowns or `joint.projects` of an unscoped export. A
+[session export](/docs/session-export/)'s project map uses label keys, which do
+not select these groups. Passing no keys exports the whole archive, including
+unattributed usage. Passing an explicit key selects only that project, and an
+unknown key produces an empty replacement rather than an error. An empty key is
+invalid, and version 3 rejects project selection.
 
 Use `--bucket` to set the duration for both activity buckets and joint cells.
 You can pass any positive whole-minute duration that divides one hour evenly,

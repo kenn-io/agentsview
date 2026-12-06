@@ -1404,6 +1404,61 @@ machine = "buildbox"
 `,
 			wantErr: "session_sources supports filesystem roots only",
 		},
+		{
+			name: "identities without machine",
+			config: `
+[[session_sources]]
+agent = "claude"
+dir = "/sessions/archive"
+identities = "~/sessions/identities.json"
+`,
+			wantErr: "entry 1 (claude): identities requires machine",
+		},
+		{
+			name: "relative identities",
+			config: `
+[[session_sources]]
+agent = "claude"
+dir = "/sessions/archive"
+machine = "buildbox"
+identities = "identities.json"
+`,
+			wantErr: `entry 1 (claude): identities "identities.json" must be an absolute path`,
+		},
+		{
+			name: "two identities files for one machine",
+			config: `
+[[session_sources]]
+agent = "claude"
+dir = "/sessions/claude"
+machine = "buildbox"
+identities = "~/sessions/one.json"
+
+[[session_sources]]
+agent = "codex"
+dir = "/sessions/codex"
+machine = "buildbox"
+identities = "~/sessions/two.json"
+`,
+			wantErr: `machine "buildbox" names two identities files`,
+		},
+		{
+			name: "one identities file for two machines",
+			config: `
+[[session_sources]]
+agent = "claude"
+dir = "/sessions/build"
+machine = "buildbox"
+identities = "~/sessions/identities.json"
+
+[[session_sources]]
+agent = "claude"
+dir = "/sessions/laptop"
+machine = "laptop"
+identities = "~/sessions/identities.json"
+`,
+			wantErr: "a file describes one machine",
+		},
 	}
 
 	for _, tt := range tests {
@@ -3049,6 +3104,36 @@ machine = "archivebox"
 	assert.Contains(t, cfg.ResolveDirs(parser.AgentCopilot), want)
 	assert.Equal(t, "archivebox", cfg.SourceMachines[parser.AgentCopilot][want])
 	assert.NotContains(t, cfg.ResolveDirs(parser.AgentCopilot), "~/sessions/archive")
+}
+
+func TestLoadFileSessionSourceIdentitiesMapMachineToFile(t *testing.T) {
+	f := newConfigFixture(t)
+	f.WriteConfigText(t, `
+[[session_sources]]
+agent = "claude"
+dir = "/sessions/laptop/claude"
+machine = "laptop"
+identities = "~/sessions/laptop/identities.json"
+
+[[session_sources]]
+agent = "codex"
+dir = "/sessions/laptop/codex"
+machine = "laptop"
+identities = "~/sessions/laptop/identities.json"
+
+[[session_sources]]
+agent = "codex"
+dir = "/sessions/buildbox/codex"
+machine = "buildbox"
+`)
+
+	cfg := f.LoadMinimal(t)
+
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{
+		"laptop": filepath.Join(home, "sessions", "laptop", "identities.json"),
+	}, cfg.SourceIdentities)
 }
 
 func TestLoadFileSessionSourceHomeRelativeDirDeduplicatesExpandedLegacyRoot(t *testing.T) {

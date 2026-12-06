@@ -122,6 +122,7 @@ func newRootCommand() *cobra.Command {
 	root.AddCommand(newChromeCommand())
 	root.AddCommand(newChromeHostCommand())
 	root.AddCommand(newExportCommand())
+	root.AddCommand(newPushSessionCommand())
 	root.AddCommand(newProjectsCommand())
 	root.AddCommand(newHealthCommand())
 	root.AddCommand(newUsageCommand())
@@ -786,7 +787,7 @@ func newActivityReportCommand() *cobra.Command {
 func newPGCommand() *cobra.Command {
 	cmd := newReplicaCommand(
 		pgReplica{}, newPGVectorsCommand(), newPGServiceCommand(),
-		newPGHostedProvisionCommand(), newPGRawReparseCommand(), newPGToolSearchIndexCommand(),
+		newPGHostedProvisionCommand(), newPGRawReparseCommand(), newPGRawParityCommand(), newPGToolSearchIndexCommand(),
 	)
 	cmd.Long = "Mirror archived SQLite data to PostgreSQL and serve the mirror through a read-only API. " +
 		"Configure a PostgreSQL target before pushing or inspecting status. " +

@@ -24,26 +24,58 @@ release includes.
   <a class="md-button" href="https://github.com/kenn-io/agentsview">View on GitHub</a>
 </p>
 
-## Start here
+## Guides by task
 
-| If you want to…                                   | Read…                                                                                                                                                                                                      |
-| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Install and see your sessions in under a minute   | [Quick Start](/docs/quickstart/)                                                                                                                                                                           |
-| Learn the web interface                           | [Usage Guide](/docs/usage/)                                                                                                                                                                                |
-| See when agents ran, overlapped, and what it cost | [Activity](/docs/activity/)                                                                                                                                                                                |
-| Get daily token and cost reports                  | [Token Usage & Costs](/docs/token-usage/)                                                                                                                                                                  |
-| Search transcripts by meaning as well as exact words | [Semantic Search](/docs/semantic-search/) |
-| Correct project names and worktree assignments | [Data](/docs/data/) |
-| Review each day's corrections, tool errors, and recurring problems | [Friction Log](/docs/quality/#friction-log) |
-| Score session health and outcomes                 | [Session Intelligence](/docs/session-intelligence/)                                                                                                                                                        |
-| Browse extracted, provenance-linked knowledge     | [Recall](/docs/recall/)                                                                                                                                                                                    |
-| Give agents and scripts access to the archive     | [MCP Server](/docs/mcp/) and [Session API](/docs/session-api/)                                                                                                                                             |
-| Share sessions across machines                    | [Local Session Archive](https://agentsview.io/docs/commands/#agentsview-archive), [Hosted Raw Sync](/docs/hosted-raw-sync/), [PostgreSQL Sync](/docs/pg-sync/), [ClickHouse Sync](/docs/clickhouse-sync/), [Filesystem Session Sync](/docs/filesystem-sync/) |
-| Sync web chats through Chrome or import chat exports | [Chat Import](/docs/chat-import/) |
-| Fetch Codex cloud chats | [Codex Cloud](/docs/configuration/#codex-cloud) |
-| Sync a remote machine over SSH | [SSH Remote Sync](/docs/remote-access/#ssh-remote-sync) |
-| Configure discovery, paths, and settings          | [Configuration](/docs/configuration/)                                                                                                                                                                      |
-| Look up a command or flag                         | [CLI Reference](/docs/commands/)                                                                                                                                                                           |
+### Getting Started
+
+- **[Quick Start](/docs/quickstart/)** — Install the desktop app, CLI, or Docker image and see your sessions in under a minute.
+- **[Usage Guide](/docs/usage/)** — Learn the web interface: session browser, message viewer, search, dashboard charts, and settings.
+- **[Configuration](/docs/configuration/)** — Configure the data directory, session discovery, retention policies, [Codex Cloud](/docs/configuration/#codex-cloud), and runtime settings.
+- **[Data](/docs/data/)** — Fix project names with worktree mapping rules, use the opt-in project workspace, and compact or clean up archive storage.
+
+### Browsing & Search
+
+- **[Recent Edits](/docs/recent-edits/)** — Browse the files your agents edited most recently across every session.
+- **[Semantic Search](/docs/semantic-search/)** — Search transcripts by meaning using local or OpenAI-compatible embeddings alongside keyword search.
+- **[Semantic Search Internals](/docs/semantic-search-internals/)** — Architecture and invariants of the `vectors.db` index for maintainers.
+- **[Recall (Experimental)](/docs/recall/)** — Browse extracted, provenance-linked lessons, generated insights, and tool-effectiveness reports.
+
+### Costs, Activity & Quality
+
+- **[Token Usage & Costs](/docs/token-usage/)** — Daily token and cost reports, custom model pricing, and Cursor or xAI billing imports.
+- **[Activity](/docs/activity/)** — See when agents ran, how much work overlapped, and what each period cost by project, model, or agent.
+- **[Session Intelligence](/docs/session-intelligence/)** — Per-session health grades, outcome classification, tool-health signals, and observed tool sequences.
+- **[Quality](/docs/quality/)** — Deterministic quality patterns, rule-based recommendations, and the daily [Friction Log](/docs/quality/#friction-log).
+- **[Stats](/docs/stats/)** — Experimental CLI workspace analytics, session archetypes, and optional Git or GitHub outcome counts.
+
+### Agents & Integrations
+
+- **[MCP Server](/docs/mcp/)** — Connect coding assistants to your session archive over MCP with the full or memory profile.
+- **[Chat Import](/docs/chat-import/)** — Sync Claude.ai, ChatGPT, Gemini Apps, and Grok web chats through Chrome or import export archives.
+- **[Kata](/docs/kata/)** — Connect to a Kata issue tracker and file Friction Log patterns as issues by hand or automatically.
+- **[One-shot CI Capture](/docs/one-shot-capture/)** — Measure exact token and cost usage from a single non-interactive Claude or Codex run in CI.
+
+### CLI, API & Exports
+
+- **[CLI Reference](/docs/commands/)** — Look up every command, flag, environment variable, exit code, and [local archive](/docs/commands/#agentsview-archive) workflow.
+- **[Session API](/docs/session-api/)** — Read and script session data through `agentsview session` and the HTTP REST and SSE endpoints.
+- **[Session Export](/docs/session-export/)** — Export content-free session summaries with pricing and project evidence as JSON or NDJSON.
+- **[Conversation Export](/docs/conversation-export/)** — Export stored user and assistant messages incrementally or follow the live change stream.
+- **[Reporting Export](/docs/reporting-export/)** — Export canonical UTC hourly and daily activity and usage reports with content digests.
+
+### Sync & Multi-Machine
+
+- **[Remote Access](/docs/remote-access/)** — Enable bearer-token auth, serve behind a proxy, and collect sessions over HTTP or [SSH](/docs/remote-access/#ssh-remote-sync).
+- **[PostgreSQL Sync](/docs/pg-sync/)** — Push local sessions to PostgreSQL and serve a read-only team dashboard.
+- **[ClickHouse Sync](/docs/clickhouse-sync/)** — Push the SQLite archive into ClickHouse and serve a read-only web UI.
+- **[Hosted Raw Sync](/docs/hosted-raw-sync/)** — Upload original provider files to an operator-managed server with isolated PostgreSQL projection.
+- **[Filesystem Session Sync](/docs/filesystem-sync/)** — Transport native agent directories over Git, rsync, or NFS into one primary viewer.
+- **[Artifact Folder Sync](/docs/artifact-sync/)** — Exchange normalized sessions manually between machines through a trusted shared folder.
+
+### Project
+
+- **[Changelog](/docs/changelog/)** — Release history, new features, and upgrade notes.
+- **[Contributing](/docs/contributing/)** — Engineering standards, validation commands, and pull-request workflow for human contributors.
 
 ## How the archive fits together
 

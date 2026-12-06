@@ -82,6 +82,11 @@ func schemaColumnMigrations() []columnMigration {
 			"adding sessions.spawn_linked",
 		},
 		{
+			"sessions", "received_by_push",
+			`received_by_push BOOLEAN NOT NULL DEFAULT FALSE`,
+			"adding sessions.received_by_push",
+		},
+		{
 			"sessions", "total_output_tokens",
 			`total_output_tokens INT NOT NULL DEFAULT 0`,
 			"adding sessions.total_output_tokens",

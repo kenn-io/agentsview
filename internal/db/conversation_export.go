@@ -39,12 +39,24 @@ type ConversationExportOptions struct {
 	ToolSummaries bool
 	// Repositories adds first-touch references to live tool summaries; requires ToolSummaries.
 	Repositories bool
+	// Machines adds each session's originating machine and the archive's
+	// local machine identity; requires visible text mode.
+	Machines bool
+	// DisplayNames adds each session's display name; requires visible text
+	// mode.
+	DisplayNames bool
 }
 
 // ConversationSession describes the session independently of optional usage summaries.
+// MachineID and DisplayName are present only when requested. MachineID uses
+// the change stream's originating machine identities; DisplayName is the
+// session's name as the session list shows it, with secrets masked, and is
+// empty when the session has none.
 type ConversationSession struct {
-	Agent      string `json:"agent"`
-	Automation string `json:"automation"`
+	Agent       string `json:"agent"`
+	Automation  string `json:"automation"`
+	MachineID   string `json:"machine_id,omitempty"`
+	DisplayName string `json:"display_name,omitempty"`
 }
 
 type ConversationChange struct {
@@ -68,13 +80,16 @@ type ConversationChange struct {
 }
 
 type ConversationExportResult struct {
-	TextMode      string               `json:"text_mode,omitempty"`
-	SchemaVersion int                  `json:"schema_version"`
-	ArchiveID     string               `json:"archive_id"`
-	DatabaseID    string               `json:"database_id"`
-	Changes       []ConversationChange `json:"changes"`
-	NextCursor    string               `json:"next_cursor"`
-	Checkpoint    string               `json:"checkpoint"`
+	TextMode      string `json:"text_mode,omitempty"`
+	SchemaVersion int    `json:"schema_version"`
+	ArchiveID     string `json:"archive_id"`
+	DatabaseID    string `json:"database_id"`
+	// LocalMachineID is this installation's machine identity, present only
+	// when machine IDs were requested.
+	LocalMachineID string               `json:"local_machine_id,omitempty"`
+	Changes        []ConversationChange `json:"changes"`
+	NextCursor     string               `json:"next_cursor"`
+	Checkpoint     string               `json:"checkpoint"`
 }
 
 type ConversationMessageOptions struct {
@@ -270,7 +285,14 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 			result.Changes, more = append(result.Changes, summaries...), remaining
 		}
 	}
-	if err := db.attachConversationMetadata(ctx, tx, result.ArchiveID, result.Changes, mode); err != nil {
+	fields, err := conversationSessionFieldsTx(ctx, tx, mode, opts.Machines, opts.DisplayNames)
+	if err != nil {
+		return result, err
+	}
+	if fields.machines != nil {
+		result.LocalMachineID = fields.machines.local
+	}
+	if err := db.attachConversationMetadata(ctx, tx, result.ArchiveID, result.Changes, mode, fields); err != nil {
 		return result, err
 	}
 	if err := attachConversationToolSummaries(ctx, tx, result.Changes, time.Now().UTC(), opts.Repositories); err != nil {
@@ -436,7 +458,7 @@ func (db *DB) GetConversationMessage(ctx context.Context, opts ConversationMessa
 		return ConversationMessage{}, ErrConversationRevisionChanged
 	}
 	changes := []ConversationChange{result.ConversationChange}
-	if err := db.attachConversationMetadata(ctx, tx, result.ArchiveID, changes, mode); err != nil {
+	if err := db.attachConversationMetadata(ctx, tx, result.ArchiveID, changes, mode, conversationSessionFields{}); err != nil {
 		return ConversationMessage{}, err
 	}
 	result.Project, result.Session = changes[0].Project, changes[0].Session
@@ -485,7 +507,7 @@ func (db *DB) GetConversationMessage(ctx context.Context, opts ConversationMessa
 	return result, nil
 }
 
-func (db *DB) attachConversationMetadata(ctx context.Context, tx *sql.Tx, archiveID string, changes []ConversationChange, mode string) error {
+func (db *DB) attachConversationMetadata(ctx context.Context, tx *sql.Tx, archiveID string, changes []ConversationChange, mode string, fields conversationSessionFields) error {
 	if len(changes) == 0 {
 		return nil
 	}
@@ -503,7 +525,7 @@ func (db *DB) attachConversationMetadata(ctx context.Context, tx *sql.Tx, archiv
 		return err
 	}
 	if mode == "visible" {
-		if err := attachConversationSessions(ctx, tx, changes); err != nil {
+		if err := attachConversationSessions(ctx, tx, archiveID, changes, fields); err != nil {
 			return err
 		}
 	}

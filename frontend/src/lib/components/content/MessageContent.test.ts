@@ -293,6 +293,7 @@ describe("MessageContent", () => {
             primary_category: "Bash",
             calls: [
               {
+                call_index: 0,
                 tool_use_id: "call-1",
                 tool_name: "Bash",
                 category: "Bash",

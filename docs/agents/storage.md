@@ -104,11 +104,11 @@ unaffected sessions with the new version. Provider-wide scopes delete their
 providers' skip and failure cache entries. A session condition deletes skip
 entries for sources holding stale sessions and retries failed sources. Skipped
 files with no stored session remain skipped; use a provider-wide scope when a
-parser change can create a session from one.
-Rows already below the archive version are retry markers and also stay stale.
-Matching sessions whose sources are gone keep their old parser version.
-Session conditions apply to local sources; attached archive targets and remote
-mirror imports continue to reparse affected providers in full.
+parser change can create a session from one. Rows already below the archive
+version are retry markers and also stay stale. Matching sessions whose sources
+are gone keep their old parser version. Session conditions apply to local
+sources; attached archive targets and remote mirror imports continue to reparse
+affected providers in full.
 
 During a scoped upgrade, a full sync refreshes recent affected sources first and
 notifies open views after each committed batch.
@@ -118,15 +118,16 @@ that key is set, startup runs its initial sync and direct exports and offline
 reports can read saved rows and warn that those rows may be stale. Before
 handing a scoped upgrade to a worker, the daemon initializes a cold conversation
 export index so reads can use it during the pass. A full, authoritative sync
-pass deletes the key, even when individual sources failed to parse. Incremental passes, aborted passes, and passes with
-provider failures or deferred sources leave it in place.
-Writable servers keep serving saved rows while affected sources reparse and mark
-archive-data API responses with `X-Agentsview-Archive-Stale: true`. This header
-warns that some rows may be old; it does not set `archive_stale` or request a
-full rebuild. `/sync/status` reports the durable marker as `upgrade_pending` and
-the live writer barrier separately as `writes_paused`. A failed pass can reopen
-the writer and clear `writes_paused` while `upgrade_pending` remains true.
-Writes that reach a closed writer receive HTTP 503 with `Retry-After: 5`.
+pass deletes the key, even when individual sources failed to parse. Incremental
+passes, aborted passes, and passes with provider failures or deferred sources
+leave it in place. Writable servers keep serving saved rows while affected
+sources reparse and mark archive-data API responses with
+`X-Agentsview-Archive-Stale: true`. This header warns that some rows may be old;
+it does not set `archive_stale` or request a full rebuild. `/sync/status`
+reports the durable marker as `upgrade_pending` and the live writer barrier
+separately as `writes_paused`. A failed pass can reopen the writer and clear
+`writes_paused` while `upgrade_pending` remains true. Writes that reach a closed
+writer receive HTTP 503 with `Retry-After: 5`.
 
 The replacement archive's writer raises `wal_autocheckpoint` to 128 MiB of pages
 for the bulk load; the live writer keeps SQLite's 1,000-page default. The
@@ -244,6 +245,9 @@ rebuilds; ordinary archives keep their parser version unchanged. Data version
 173 requires no source reparse; it keeps older binaries from writing archives
 whose image-text index they cannot maintain.
 
+Data version 208 requires no source reparse; it keeps older binaries from
+writing archives with pushed sessions they cannot preserve.
+
 ### Artifact checkpoint landings
 
 Land artifact checkpoints only through
@@ -265,10 +269,10 @@ every message.
 
 Message IDs are opaque archive identities, not row IDs, ordinals, timestamps, or
 text hashes. Preserve them through verified appends, unchanged complete
-reparses, and unambiguous native source IDs, including retained tombstones.
-A message without a native ID keeps its ID while its ordinal, role, timestamp,
-and text are unchanged. Identical messages at the same position keep that ID.
-A message gaining a unique native ID keeps its ID if no stored row or tombstone
+reparses, and unambiguous native source IDs, including retained tombstones. A
+message without a native ID keeps its ID while its ordinal, role, timestamp, and
+text are unchanged. Identical messages at the same position keep that ID. A
+message gaining a unique native ID keeps its ID if no stored row or tombstone
 already holds that source ID. Changed or moved rows report identity ambiguity.
 Rebuilds retain these IDs and tombstones but use the new database generation for
 revisions and cursors.
@@ -284,21 +288,20 @@ its export ID.
   clock at the current head. Each tombstone survives one to two retention
   periods unless the session is pruned early due to churn. Freed pages are
   reused by later writes; the file shrinks only on `db compact`.
-- The same job prunes a session early when it has live messages and at least
-  ten times as many source-less tombstones. It saves progress and any
-  unfinished session in `conversation_churn_scan`. The first run records the
-  current revision. Later runs scan up to a revision saved on an earlier run
-  in bounded pages and revisit sessions with new tombstones, including those
-  with native source IDs.
-  Each run limits pages and delete batches; unfinished work resumes next run.
-  Each delete batch raises the reader restart floor to the newest revision it
-  removes in the same transaction.
+- The same job prunes a session early when it has live messages and at least ten
+  times as many source-less tombstones. It saves progress and any unfinished
+  session in `conversation_churn_scan`. The first run records the current
+  revision. Later runs scan up to a revision saved on an earlier run in
+  bounded pages and revisit sessions with new tombstones, including those with
+  native source IDs. Each run limits pages and delete batches; unfinished work
+  resumes next run. Each delete batch raises the reader restart floor to the
+  newest revision it removes in the same transaction.
 - `db compact` prunes every such tombstone before it vacuums. It stops the
   usage-cache backfill first, so no long read snapshot pins the WAL.
 
 All three raise `conversation_pruned_revision` in `archive_metadata` to the
-newest removed revision. Retention and compaction scan on a reader and raise
-the floor before deleting. The churn path raises it with each batch's delete.
+newest removed revision. Retention and compaction scan on a reader and raise the
+floor before deleting. The churn path raises it with each batch's delete.
 Deletes run in rowid batches, so the writer is held only briefly, the WAL stays
 small, and tombstones written meanwhile survive.
 
@@ -316,12 +319,12 @@ projection rows, and the first `export conversations changes` builds the index
 from stored messages in one writer transaction, through the daemon when one owns
 the archive. Before a scoped upgrade, the daemon also initializes a cold index
 before handing the archive to the worker. From then on the archive is active,
-and message writes maintain the index in their own transactions. A rebuild copies the source's cold or active
-state with the archive identity before any other copy, and copies between
-archives in different states fail. Session-level records (policy gaps, deletion,
-project changes) stay transactional in both states. Copied orphans and trash use
-the same stored records; absent source files do not make their archived text
-unavailable.
+and message writes maintain the index in their own transactions. A rebuild
+copies the source's cold or active state with the archive identity before any
+other copy, and copies between archives in different states fail. Session-level
+records (policy gaps, deletion, project changes) stay transactional in both
+states. Copied orphans and trash use the same stored records; absent source
+files do not make their archived text unavailable.
 
 Archive refresh seeks live conversation rows by `(session_id, ordinal)` through
 `idx_conversation_messages_ordinal`, which excludes removed rows. Keep this
