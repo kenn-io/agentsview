@@ -3167,7 +3167,7 @@ func TestHTTPSyncDisarmedFullReplayKeepsALargeFileScopedSnapshot(t *testing.T) {
 	previousMaxEntries := mirrorJournalMaxEntries
 	mirrorJournalMaxEntries = 4
 	t.Cleanup(func() { mirrorJournalMaxEntries = previousMaxEntries })
-	mirroredStateDB, err := safeRemappedRemotePath(mirrorRoot, stateDB)
+	mirroredStateDB, err := SafeRemappedRemotePath(mirrorRoot, stateDB)
 	require.NoError(t, err)
 	exports := filepath.Join(filepath.Dir(mirroredStateDB), "exports")
 	require.NoError(t, os.MkdirAll(exports, 0o755))

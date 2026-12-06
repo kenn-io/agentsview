@@ -1484,7 +1484,7 @@ func (p *PreparedRemote) antigravityTitlesPending() (bool, error) {
 	current := make(map[string]parser.AntigravityTitleState)
 	for _, agent := range []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI} {
 		for _, remoteRoot := range p.targets.Dirs[agent] {
-			root, err := safeRemappedRemotePath(p.root, remoteRoot)
+			root, err := SafeRemappedRemotePath(p.root, remoteRoot)
 			if err != nil {
 				return false, err
 			}
@@ -1507,6 +1507,8 @@ func (p *PreparedRemote) antigravityTitlesPending() (bool, error) {
 					current[store] = state
 				}
 			}
+
+
 		}
 	}
 	applied := loadAntigravityTitleVerification(p.root)
