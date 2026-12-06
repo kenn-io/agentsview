@@ -3230,5 +3230,12 @@
   "session_toc_search": "搜索提示",
   "session_toc_no_match": "没有匹配的提示",
   "shortcuts_toggle_session_toc": "跳转到提示",
-  "session_diagnostics_hide": "隐藏诊断"
+  "session_diagnostics_hide": "隐藏诊断",
+  "import_chatgpt_sync_scope": "同步范围",
+  "import_chatgpt_sync_regular": "普通对话",
+  "import_chatgpt_project_url": "ChatGPT 项目链接",
+  "import_chatgpt_project_name": "项目名称（选填）",
+  "import_chatgpt_save_project": "保存项目",
+  "import_chatgpt_projects_error": "ChatGPT 项目配置出错",
+  "import_chatgpt_remove_project": "移除 {name}"
 }

@@ -361,6 +361,23 @@ func (a *anomalyAccumulator) reset() {
 	a.mu.Unlock()
 }
 
+// anomalySnapshot is a pass's accumulated anomalies, set aside while a nested
+// pass runs.
+type anomalySnapshot struct {
+	stats              AnomalyStats
+	malformedFiles     map[string]bool
+	unsupportedSources map[string]bool
+}
+
+// swap installs next as the accumulated anomalies and returns the previous ones.
+func (a *anomalyAccumulator) swap(next anomalySnapshot) anomalySnapshot {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	prev := anomalySnapshot{a.stats, a.malformedFiles, a.unsupportedSources}
+	a.stats, a.malformedFiles, a.unsupportedSources = next.stats, next.malformedFiles, next.unsupportedSources
+	return prev
+}
+
 func (a *anomalyAccumulator) recordUnsupportedSourceLayout(agent, source string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

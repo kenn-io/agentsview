@@ -922,8 +922,8 @@ func openUsageCacheDatabase(ctx context.Context, path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("opening usage cache %s: %w", path, err)
 	}
-	database.SetMaxOpenConns(readerMaxOpenConns)
-	database.SetMaxIdleConns(readerMaxOpenConns)
+	database.SetMaxOpenConns(usageCacheReaderConns)
+	database.SetMaxIdleConns(usageCacheReaderConns)
 	if err := database.PingContext(ctx); err != nil {
 		_ = database.Close()
 		return nil, fmt.Errorf("opening usage cache %s: %w", path, err)

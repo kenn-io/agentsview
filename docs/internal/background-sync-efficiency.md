@@ -6,14 +6,23 @@ lives primarily in `internal/sync/watcher.go`,
 `internal/parser/codex_cursor.go`, and the provider incremental path in
 `internal/sync/engine_incremental.go`.
 
+## Startup memory
+
+Incremental startup sync runs in the daemon so active-session reads can refresh
+while it catches up. It shares the daemon's Go soft memory limit, which defaults
+to 4 GiB and can be set with `GOMEMLIMIT`; SQLite allocations through cgo sit
+outside that limit. Rebuilds and scoped upgrades retain the separate worker
+path, which returns its memory to the operating system on exit. If the scoped
+upgrade worker cannot start, the daemon falls back to an in-process sync.
+
 ## Watcher runtime contract
 
 - Production watcher events use a 500 ms first-event batching window. Later
   events join the pending set without postponing its deadline.
-- Watcher callback start times are at least one dispatch floor apart. One worker
-  runs callbacks serially while the fsnotify loop continues draining events
-  and errors, so a long sync cannot block event intake or overlap another
-  sync.
+- Engine-backed watchers allow one extra callback for changed paths outside
+  pending ordered work. A running pass hands over the lock after its in-flight
+  reads finish. Flushes also hand off independent paths, while renames, roots,
+  lifecycle work, retries, and full syncs stay serial.
 - The daemon's floor is the background interval, ten minutes by default (see
   [`background_sync_interval`](../configuration.md#config-file)). A holder of
   `IntervalOverride` shortens it for as long as someone is watching the

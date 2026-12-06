@@ -69,6 +69,9 @@ type daemonIngestion struct {
 	live            *liveActivity
 	stopped         bool
 	applying        sync.WaitGroup
+	// refreshing maps a session to the end of its running selected-session
+	// refresh, which readers during startup catch-up share.
+	refreshing map[string]chan struct{}
 	// paused holds watcher dispatch and polling after client inactivity. The
 	// watcher stays attached and keeps collecting changed paths.
 	paused bool
@@ -94,9 +97,10 @@ type daemonIngestion struct {
 	readHoldRelease func()
 	// startWatchersFn overrides startWatchers in tests to synchronize watcher
 	// installation with concurrent startup or foreground syncs.
-	startWatchersFn    func(config.Config) *ingestionWatchers
-	catchupOnOpen      bool
-	skipStartupCatchup bool
+	startWatchersFn       func(config.Config) *ingestionWatchers
+	catchupOnOpen         bool
+	skipStartupCatchup    bool
+	watcherCatchupPending bool
 }
 
 // ingestionWatchers is one generation of change detection for a fixed
@@ -169,6 +173,7 @@ func (d *daemonIngestion) StartWatchers() {
 		return
 	}
 	d.watchersStarted = true
+	d.watcherCatchupPending = !d.skipStartupCatchup
 	d.mu.Unlock()
 	d.applying.Go(func() {
 		defer finish()
@@ -214,6 +219,7 @@ func (d *daemonIngestion) SkipDeferredWatcherCatchup() {
 	d.mu.Lock()
 	d.skipStartupCatchup = true
 	d.catchupOnOpen = false
+	d.watcherCatchupPending = false
 	d.mu.Unlock()
 }
 
@@ -412,6 +418,63 @@ func (d *daemonIngestion) EnsureFresh(ctx context.Context) bool {
 	case <-done:
 		return !d.Pending()
 	}
+}
+
+// RefreshSessionDuringStartupCatchup refreshes a session until startup and the
+// watcher registration catch-up complete. A request that gives up after its
+// budget leaves the daemon's refresh running for the next read.
+func (d *daemonIngestion) RefreshSessionDuringStartupCatchup(ctx context.Context, sessionID string) {
+	d.mu.Lock()
+	pending := !d.stopped && (!d.engine.StartupReconciled() || d.watcherCatchupPending)
+	d.mu.Unlock()
+	if !pending || d.database.NeedsResync() {
+		return
+	}
+	upgrade, err := d.database.ScopedUpgradePending(ctx)
+	if err != nil || upgrade {
+		return
+	}
+	done := d.sessionRefresh(sessionID)
+	if done == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, ingestionWaitBudget)
+	defer cancel()
+	select {
+	case <-ctx.Done():
+	case <-done:
+	}
+}
+
+// sessionRefresh returns the channel closed when the session's refresh ends,
+// starting one on the daemon context unless one is already running.
+func (d *daemonIngestion) sessionRefresh(sessionID string) <-chan struct{} {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if done, ok := d.refreshing[sessionID]; ok {
+		return done
+	}
+	finish, ok := d.idleTracker.BeginWork()
+	if !ok || d.stopped {
+		if ok {
+			finish()
+		}
+		return nil
+	}
+	done := make(chan struct{})
+	if d.refreshing == nil {
+		d.refreshing = map[string]chan struct{}{}
+	}
+	d.refreshing[sessionID] = done
+	d.applying.Go(func() {
+		defer finish()
+		_ = d.engine.RefreshSessionWithSubagentsContext(d.ctx, sessionID)
+		d.mu.Lock()
+		delete(d.refreshing, sessionID)
+		d.mu.Unlock()
+		close(done)
+	})
+	return done
 }
 
 // readFlushDueLocked reports whether a read should sync the changes the
@@ -818,8 +881,15 @@ func (d *daemonIngestion) startWatchers(cfg config.Config) *ingestionWatchers {
 }
 
 func (d *daemonIngestion) syncWatchBatch(
-	_ context.Context, batch agentsync.WatchBatch,
+	ctx context.Context, batch agentsync.WatchBatch,
 ) error {
+	d.mu.Lock()
+	completesStartupCatchup := batch.StartupCatchup ||
+		batch.FullSync && d.watcherCatchupPending && d.watchers != nil && !d.catchupOnOpen
+	if completesStartupCatchup {
+		batch.StartupCatchup = true
+	}
+	d.mu.Unlock()
 	done, ok := d.idleTracker.BeginWork()
 	if !ok {
 		return context.Canceled
@@ -827,9 +897,55 @@ func (d *daemonIngestion) syncWatchBatch(
 	defer done()
 	// The serve ctx reaches watcher-driven syncs so SIGTERM can interrupt
 	// database reconciliation before Stop waits for it.
-	return syncWatchBatch(d.ctx, d.engine, batch, func() watchRecoveryScope {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(d.ctx, cancel)()
+	err := syncWatchBatch(ctx, d.engine, batch, func() watchRecoveryScope {
 		return probeWatchRecoveryScope(d.Config())
 	})
+	if err != nil && batch.StartupCatchup {
+		err = startupCatchupRetry(err)
+	}
+	if err == nil && completesStartupCatchup {
+		d.mu.Lock()
+		d.watcherCatchupPending = false
+		d.mu.Unlock()
+	}
+	return err
+}
+
+type startupCatchupRetryError struct {
+	cause error
+	retry agentsync.WatchBatch
+}
+
+func (e startupCatchupRetryError) Error() string { return e.cause.Error() }
+
+func (e startupCatchupRetryError) Unwrap() error { return e.cause }
+
+func (e startupCatchupRetryError) WatchRetryBatch() agentsync.WatchBatch {
+	retry := e.retry
+	retry.Paths = append([]string(nil), retry.Paths...)
+	retry.ReconcileRoots = append([]string(nil), retry.ReconcileRoots...)
+	return retry
+}
+
+func (e startupCatchupRetryError) ReconciliationRetryDeferOnly() bool {
+	deferOnly, ok := errors.AsType[interface {
+		error
+		ReconciliationRetryDeferOnly() bool
+	}](e.cause)
+	return ok && deferOnly.ReconciliationRetryDeferOnly()
+}
+
+func startupCatchupRetry(err error) error {
+	retryErr, ok := errors.AsType[agentsync.WatchRetryError](err)
+	if !ok {
+		return err
+	}
+	retry := retryErr.WatchRetryBatch()
+	retry.StartupCatchup = true
+	return startupCatchupRetryError{cause: err, retry: retry}
 }
 
 func engineSourceConfig(cfg config.Config) agentsync.SourceConfig {

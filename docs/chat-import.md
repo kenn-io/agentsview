@@ -247,6 +247,35 @@ in a new tab, and keeps Sync running if you close the dialog. The desktop app
 also syncs ChatGPT through Chrome; its own sign-in window serves Claude.ai
 only.
 
+To include chats from a ChatGPT Project, paste its project page link into the
+ChatGPT card and choose **Save Project**. A saved project starts selected;
+change the selection under **Sync scope**, and leave **Regular conversations**
+selected to include both the active and archived chat lists in the same run.
+Remove a project with the button next to its name. The Chrome profile must be
+signed in to an account that can open each selected project.
+
+The dialog stores these choices in `config.toml`, so
+`agentsview source import --type chatgpt --sync` syncs the same scope. You can
+also edit the table by hand:
+
+```toml
+[agents.chatgpt]
+include_regular = true
+
+[[agents.chatgpt.projects]]
+id = "g-p-0123456789abcdef0123456789abcdef"
+name = "Research"
+selected = true
+```
+
+- `id` is the `g-p-` part of the project page link. `name` is optional, and an
+  entry without `selected` is selected.
+- An invalid value or any other key in `[agents.chatgpt]` stops ChatGPT Sync
+  with an error naming `config.toml`, and the dialog will not edit the table
+  until it is fixed.
+- The server reads hand edits when it starts. Restart AgentsView after editing
+  the file.
+
 Sync reuses an open ChatGPT tab. If none is open, it opens one in the
 background and leaves it open.
 
@@ -258,8 +287,14 @@ extension.
 
 What Sync fetches:
 
-- Both active and archived chat lists. Coverage of Project chats and Business
-  workspaces is unverified.
+- The selected ChatGPT Project lists and, when selected, the regular active and
+  archived lists. A chat listed in more than one place is processed once using
+  its latest list timestamp.
+- A selected project that this account cannot open (HTTP 403) or that no longer
+  exists (HTTP 404) counts as one error. Sync still imports the other scopes,
+  then reports the project by name.
+- Project Sync reads conversations. Project files and instructions stay in
+  ChatGPT. Coverage for Business workspaces is unverified.
 - Only chats whose list `update_time` differs from the last Sync, or whose
   stored copy changed since then. A chat whose list and conversation timestamps
   differ by more than 5 seconds is fetched again on the next Sync. The first
