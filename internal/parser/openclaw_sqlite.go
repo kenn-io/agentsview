@@ -791,8 +791,14 @@ func openClawSQLiteFingerprintsEachTx(
 					reason: fmt.Sprintf("event %d: %v", seq, decodeErr),
 				}
 			}
+			beforeLen := len(builder.messages)
 			if err := builder.consume(ctx, eventJSON, true); err != nil {
 				return openClawSQLiteMalformedMemberError{reason: err.Error()}
+			}
+			if !eventText.Valid && len(eventZstd) == 0 && navText.Valid {
+				openClawSQLiteRecordStrippedMessage(
+					builder, beforeLen, navText.String, eventJSON, createdAt,
+				)
 			}
 		}
 	}
@@ -876,6 +882,136 @@ func openClawSQLiteEventFromNavigation(
 		return entry.Raw, nil
 	}
 	return openClawSQLiteWithTimestamp(entry.Raw, fallbackTS)
+}
+
+func openClawSQLiteRecordStrippedMessage(
+	builder *openClawRecordBuilder,
+	beforeLen int,
+	navJSON, eventJSON string,
+	createdAt any,
+) {
+	rawRole, toolUseID := openClawSQLiteNavigationRoleAndToolUse(navJSON, eventJSON)
+	if len(builder.messages) > beforeLen {
+		msg := builder.messages[beforeLen]
+		if openClawParsedMessageEmptyContent(msg) {
+			if rawRole == "toolResult" || len(msg.ToolResults) > 0 {
+				if toolUseID == "" && len(msg.ToolResults) > 0 {
+					toolUseID = msg.ToolResults[0].ToolUseID
+				}
+				builder.stripped = append(builder.stripped, OpenClawStrippedMessage{
+					EmittedOrdinal: msg.Ordinal,
+					BeforeOrdinal:  msg.Ordinal,
+					Role:           RoleUser,
+					Timestamp:      msg.Timestamp,
+					IsToolResult:   true,
+					ToolUseID:      toolUseID,
+				})
+				return
+			}
+			builder.stripped = append(builder.stripped, OpenClawStrippedMessage{
+				EmittedOrdinal: msg.Ordinal,
+				BeforeOrdinal:  msg.Ordinal,
+				Role:           msg.Role,
+				Timestamp:      msg.Timestamp,
+			})
+		}
+		return
+	}
+	if !openClawSQLiteIsMessageNavigation(navJSON, eventJSON) {
+		return
+	}
+	ts := parseTimestamp(gjson.Get(eventJSON, "message.timestamp").Str)
+	if ts.IsZero() {
+		ts = parseOpenClawTimestamp(eventJSON)
+	}
+	if ts.IsZero() && gjson.Valid(navJSON) {
+		root := gjson.Parse(navJSON)
+		if tsStr := openClawSQLiteNavigationTimestamp(root, gjson.Result{}, createdAt); tsStr != "" {
+			ts = parseTimestamp(tsStr)
+		}
+	}
+	nextOrdinal := builder.ordinal
+	if rawRole == "toolResult" {
+		builder.stripped = append(builder.stripped, OpenClawStrippedMessage{
+			EmittedOrdinal: -1,
+			BeforeOrdinal:  nextOrdinal,
+			Role:           RoleUser,
+			Timestamp:      ts,
+			IsToolResult:   true,
+			ToolUseID:      toolUseID,
+		})
+		return
+	}
+	builder.stripped = append(builder.stripped, OpenClawStrippedMessage{
+		EmittedOrdinal: -1,
+		BeforeOrdinal:  nextOrdinal,
+		Role:           normalizeOpenClawNavigationRole(rawRole),
+		Timestamp:      ts,
+	})
+}
+
+func openClawParsedMessageEmptyContent(msg ParsedMessage) bool {
+	if strings.TrimSpace(msg.Content) != "" ||
+		strings.TrimSpace(msg.ThinkingText) != "" ||
+		len(msg.ToolCalls) > 0 {
+		return false
+	}
+	for _, tr := range msg.ToolResults {
+		if tr.ContentLength > 0 ||
+			strings.TrimSpace(tr.ContentText) != "" ||
+			openClawToolResultRawHasBody(tr.ContentRaw) {
+			return false
+		}
+	}
+	return true
+}
+
+func openClawToolResultRawHasBody(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	return trimmed != "" &&
+		trimmed != `""` &&
+		trimmed != "null" &&
+		trimmed != "[]" &&
+		trimmed != "{}"
+}
+
+func openClawSQLiteIsMessageNavigation(navJSON, eventJSON string) bool {
+	eventType := gjson.Get(eventJSON, "type").Str
+	if eventType == "message" {
+		return true
+	}
+	if eventType != "" {
+		return false
+	}
+	return gjson.Get(navJSON, "report.entry.type").Str == "message"
+}
+
+func openClawSQLiteNavigationRoleAndToolUse(navJSON, eventJSON string) (rawRole, toolUseID string) {
+	toolUseID = firstNonEmpty(
+		gjson.Get(eventJSON, "message.toolCallId").Str,
+		gjson.Get(navJSON, "model.message.toolCallId").Str,
+		gjson.Get(navJSON, "navigation.message.toolCallId").Str,
+		gjson.Get(navJSON, "report.entry.message.toolCallId").Str,
+	)
+	rawRole = firstNonEmpty(
+		gjson.Get(eventJSON, "message.role").Str,
+		gjson.Get(navJSON, "model.message.role").Str,
+		gjson.Get(navJSON, "navigation.message.role").Str,
+		gjson.Get(navJSON, "report.entry.role").Str,
+		gjson.Get(navJSON, "report.entry.message.role").Str,
+	)
+	return rawRole, toolUseID
+}
+
+func normalizeOpenClawNavigationRole(rawRole string) RoleType {
+	switch rawRole {
+	case "assistant":
+		return RoleAssistant
+	case "user":
+		return RoleUser
+	default:
+		return ""
+	}
 }
 
 func openClawSQLiteNavigationEntry(

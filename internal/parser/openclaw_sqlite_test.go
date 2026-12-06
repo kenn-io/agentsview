@@ -2349,3 +2349,61 @@ func TestOpenClawSQLiteLegacySchemaAllNullIsolated(t *testing.T) {
 	_, err = provider.Parse(t.Context(), ParseRequest{Source: badSrc})
 	require.Error(t, err)
 }
+
+func TestOpenClawSQLiteTracksStrippedNavigationMessages(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	db, _ := createOpenClawSQLiteSchema43DB(t, root, "main")
+
+	_, err := db.ExecContext(t.Context(),
+		`INSERT INTO transcript_events(session_id, seq, event_json, created_at, event_utf8_bytes, navigation_json) VALUES
+			('s1', 0, ?, 1700000000000, NULL, NULL),
+			('s1', 1, NULL, 1700000000001, 128, ?),
+			('s1', 2, NULL, 1700000000002, 128, ?),
+			('s1', 3, ?, 1700000000003, NULL, NULL),
+			('s1', 4, NULL, 1700000000004, 128, ?)`,
+		`{"type":"session","version":3,"id":"s1","cwd":"/workspace/proj"}`,
+		// Omitted empty user navigation_json message
+		`{"version":1,"report":{"kind":"canonical","entry":{"id":"m1","timestamp":"2026-09-01T11:32:38.000Z","type":"message"}},"navigation":{"type":"message","id":"m1","message":{"role":"user"}},"model":null}`,
+		// Ignored non-message navigation_json row
+		`{"version":1,"report":{"kind":"ignored"},"navigation":{},"model":{}}`,
+		// Intact full assistant message
+		`{"type":"message","id":"m2","timestamp":"2026-09-01T11:32:39.000Z","message":{"role":"assistant","content":[{"type":"text","text":"kept reply"}]}}`,
+		// Usage-only metadata assistant navigation_json row
+		`{"version":1,"model":{"type":"message","id":"m3","timestamp":"2026-09-01T11:32:40.000Z","message":{"role":"assistant","model":"claude-sonnet-4","content":[],"usage":{"input":12,"output":8}}}}`,
+	)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+
+	fp, err := provider.Fingerprint(t.Context(), sources[0])
+	require.NoError(t, err)
+	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0], Fingerprint: fp})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+
+	res := outcome.Results[0].Result
+	require.Len(t, res.Messages, 2)
+	assert.Equal(t, "kept reply", res.Messages[0].Content)
+	assert.Equal(t, "", res.Messages[1].Content)
+	assert.True(t, res.Messages[1].IsSystem)
+
+	stripped := res.Session.OpenClawStrippedMessages
+	require.Len(t, stripped, 2)
+	assert.Equal(t, -1, stripped[0].EmittedOrdinal)
+	assert.Equal(t, 0, stripped[0].BeforeOrdinal)
+	assert.Equal(t, RoleUser, stripped[0].Role)
+	assert.False(t, stripped[0].IsToolResult)
+	assert.Equal(t, time.Date(2026, 9, 1, 11, 32, 38, 0, time.UTC), stripped[0].Timestamp)
+
+	assert.Equal(t, 1, stripped[1].EmittedOrdinal)
+	assert.Equal(t, 1, stripped[1].BeforeOrdinal)
+	assert.Equal(t, RoleAssistant, stripped[1].Role)
+	assert.False(t, stripped[1].IsToolResult)
+	assert.Equal(t, time.Date(2026, 9, 1, 11, 32, 40, 0, time.UTC), stripped[1].Timestamp)
+}

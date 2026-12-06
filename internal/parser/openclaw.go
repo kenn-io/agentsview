@@ -75,6 +75,7 @@ type openClawRecordBuilder struct {
 	cwd           string
 	// sessionName is the session node title supplied by the SQLite adapter.
 	sessionName string
+	stripped    []OpenClawStrippedMessage
 }
 
 func newOpenClawRecordBuilder() *openClawRecordBuilder {
@@ -231,17 +232,18 @@ func (b *openClawRecordBuilder) finish(
 		firstMsg = truncate(b.sessionName, 300)
 	}
 	sess := &ParsedSession{
-		ID:               "openclaw:" + agentID + ":" + sessionID,
-		Project:          project,
-		Machine:          machine,
-		Agent:            AgentOpenClaw,
-		FirstMessage:     firstMsg,
-		SessionName:      b.sessionName,
-		StartedAt:        b.startedAt,
-		EndedAt:          b.endedAt,
-		MessageCount:     len(b.messages),
-		UserMessageCount: b.realUserCount,
-		File:             FileInfo{Path: path},
+		ID:                       "openclaw:" + agentID + ":" + sessionID,
+		Project:                  project,
+		Machine:                  machine,
+		Agent:                    AgentOpenClaw,
+		FirstMessage:             firstMsg,
+		SessionName:              b.sessionName,
+		StartedAt:                b.startedAt,
+		EndedAt:                  b.endedAt,
+		MessageCount:             len(b.messages),
+		UserMessageCount:         b.realUserCount,
+		File:                     FileInfo{Path: path},
+		OpenClawStrippedMessages: b.stripped,
 	}
 	if info != nil {
 		sess.File.Size = info.Size()

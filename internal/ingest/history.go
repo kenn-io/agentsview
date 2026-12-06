@@ -112,6 +112,10 @@ func ReconcileProviderHistory(
 	}
 
 	switch agent {
+	case parser.AgentOpenClaw:
+		return reconcileOpenClawSQLiteArchive(
+			ctx, candidate, *prior, options, result,
+		)
 	case parser.AgentCodeBuddy:
 		if prior.Session.FilePath != nil &&
 			RestoresPersistedToolResults(parser.AgentCodeBuddy, *prior.Session.FilePath) {

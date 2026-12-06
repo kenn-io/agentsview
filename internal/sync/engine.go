@@ -12564,7 +12564,26 @@ func (e *Engine) reconcileProviderHistoryContext(
 		case parser.AgentOpenClaw:
 			path := candidate.Parsed.Session.File.Path
 			_, _, sqliteMember := parser.ParseVirtualSourcePathForBase(path, "openclaw-agent.sqlite")
-			if sqliteMember || !parser.IsOpenClawSessionFile(filepath.Base(path)) || candidate.Session.FilePath == nil {
+			if sqliteMember {
+				if len(candidate.Parsed.Session.OpenClawStrippedMessages) == 0 {
+					break
+				}
+				store := e.historyStore()
+				stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
+				if err != nil {
+					return ingest.HistoryResult{}, err
+				}
+				if stored != nil {
+					prior = &ingest.PriorSession{
+						Session: *stored,
+						LoadMessages: func(ctx context.Context) ([]db.Message, error) {
+							return store.GetAllMessages(ctx, candidate.Session.ID)
+						},
+					}
+				}
+				break
+			}
+			if !parser.IsOpenClawSessionFile(filepath.Base(path)) || candidate.Session.FilePath == nil {
 				break
 			}
 			store := e.historyStore()
