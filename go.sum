@@ -410,10 +410,14 @@ github.com/yusufpapurcu/wmi v1.2.4 h1:zFUKzehAFReQwLys1b/iSMl+JQGSCSjtVqQn9bBrPo
 github.com/yusufpapurcu/wmi v1.2.4/go.mod h1:SBZ9tNy3G9/m5Oi98Zks0QjeHVDvuK0qfxQmPyzfmi0=
 go.kenn.io/docbank v0.19.1-0.20261204044412-1b0baf995f01 h1:45G0sXlZN3WCfbGtsOruBdstK+yqzY7NmWqACmAHJes=
 go.kenn.io/docbank v0.19.1-0.20261204044412-1b0baf995f01/go.mod h1:iIZ5LQ1tWk7QpWHakIBW2RSHAybZK4fM67DvGLfYXCE=
+go.kenn.io/docbank v0.19.1-0.20261206142434-f3359798838a h1:dcchliSN03lJN3o+yatPCB38Yx0s8+rDz4o+XcLaMms=
+go.kenn.io/docbank v0.19.1-0.20261206142434-f3359798838a/go.mod h1:qxiKxZniJIBEjSr48wGXpyxIXRgS41VEkxqSvjTQSsU=
 go.kenn.io/kata v0.24.0 h1:tWLZeGWFRtOCg5dUlffT68kbSD60YBE25WO/WTPSRKU=
 go.kenn.io/kata v0.24.0/go.mod h1:nHuuNQ5S+JF0TJCvJaaT2YTt67khDfHFNrBaGXHUudA=
 go.kenn.io/kit v0.64.1-0.20261205061925-9dd1fde40507 h1:JfxExUSVy0ZQ188uRb9zkgchEYWFjD3v1h2YLi5ghk8=
 go.kenn.io/kit v0.64.1-0.20261205061925-9dd1fde40507/go.mod h1:1k0ebi/ghoVrKCovoqkPK0QrUdjDHL0oRj192xZMqI4=
+go.kenn.io/kit v0.64.1-0.20261206012229-143d68dbb400 h1:dAalCf6tEfqhIiC7RkB8QtJLljtP7itQtJGGfTZLzuM=
+go.kenn.io/kit v0.64.1-0.20261206012229-143d68dbb400/go.mod h1:1k0ebi/ghoVrKCovoqkPK0QrUdjDHL0oRj192xZMqI4=
 go.mongodb.org/mongo-driver/v2 v2.10.0 h1:BYJLuVSu3/xDvToG+VQyoTPS+jxq9tuQDf+1nAlFKSE=
 go.mongodb.org/mongo-driver/v2 v2.10.0/go.mod h1:PxPyIAlsI1jkYZvUNfTr++ggyBP+RSaxHYctt6TcZc4=
 go.opentelemetry.io/auto/sdk v1.2.1 h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=
