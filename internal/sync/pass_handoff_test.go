@@ -409,7 +409,7 @@ func TestFlushPendingHandsOffPathsWithLiveCallbackBusy(t *testing.T) {
 	require.NotNil(t, session)
 	select {
 	case err := <-flushed:
-		t.Fatalf("flush finished before primary callback: %v", err)
+		require.FailNowf(t, "flush finished before primary callback", "%v", err)
 	default:
 	}
 	releaseOnce()

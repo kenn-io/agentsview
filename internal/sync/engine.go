@@ -5980,7 +5980,7 @@ func (e *Engine) kiroCandidateSuperseded(ctx context.Context, page kiroPage, pat
 		return false, nil
 	}
 	stored := e.db.GetSessionFilePath(ctx, applyIDPrefixToID(e.idPrefix, "kiro:"+candidate.Identity))
-	if stored == "" || stored == candidate.StoredPath {
+	if stored == "" || sameReconciliationSourcePath(stored, candidate.StoredPath) {
 		return false, nil
 	}
 	sources, err := page.provider.SourcesForChangedPath(ctx, parser.ChangedPathRequest{Path: stored, EventKind: "write"})
@@ -5989,7 +5989,7 @@ func (e *Engine) kiroCandidateSuperseded(ctx context.Context, page kiroPage, pat
 	}
 	for _, source := range sources {
 		current, ok := e.reconciliationCandidate(ctx, page.provider, source, e.sources().agentDirs[parser.AgentKiro], nil)
-		if ok && current.Identity == candidate.Identity && current.StoredPath == stored {
+		if ok && current.Identity == candidate.Identity && sameReconciliationSourcePath(current.StoredPath, stored) {
 			return reconciliationCandidatePreferred(current, candidate), nil
 		}
 	}

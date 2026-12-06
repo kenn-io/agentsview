@@ -2761,7 +2761,7 @@ func TestWatcherLivePathHandoffSerializesExtraCallback(t *testing.T) {
 		synctest.Wait()
 		select {
 		case batch := <-calls:
-			t.Fatalf("unexpected concurrent callback: %+v", batch)
+			require.FailNowf(t, "unexpected concurrent callback", "%+v", batch)
 		default:
 		}
 		releaseSecondary()
@@ -2807,7 +2807,7 @@ func TestWatcherLiveHandoffRequiresPathsOnlyAndOption(t *testing.T) {
 				synctest.Wait()
 				select {
 				case batch := <-calls:
-					t.Fatalf("unexpected callback: %+v", batch)
+					require.FailNowf(t, "unexpected callback", "%+v", batch)
 				default:
 				}
 				releaseOnce()
