@@ -3236,5 +3236,12 @@
   "session_toc_search": "프롬프트 검색",
   "session_toc_no_match": "일치하는 프롬프트가 없습니다",
   "shortcuts_toggle_session_toc": "프롬프트로 이동",
-  "session_diagnostics_hide": "진단 숨기기"
+  "session_diagnostics_hide": "진단 숨기기",
+  "import_chatgpt_sync_scope": "동기화 범위",
+  "import_chatgpt_sync_regular": "일반 대화",
+  "import_chatgpt_project_url": "ChatGPT 프로젝트 링크",
+  "import_chatgpt_project_name": "프로젝트 이름(선택 사항)",
+  "import_chatgpt_save_project": "프로젝트 저장",
+  "import_chatgpt_projects_error": "ChatGPT 프로젝트 오류",
+  "import_chatgpt_remove_project": "{name} 제거"
 }

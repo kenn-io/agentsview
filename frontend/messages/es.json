@@ -3381,5 +3381,12 @@
   "session_toc_search": "Buscar prompts",
   "session_toc_no_match": "Ningún prompt coincide",
   "shortcuts_toggle_session_toc": "Ir a un prompt",
-  "session_diagnostics_hide": "Ocultar diagnósticos"
+  "session_diagnostics_hide": "Ocultar diagnósticos",
+  "import_chatgpt_sync_scope": "Alcance de sincronización",
+  "import_chatgpt_sync_regular": "Conversaciones normales",
+  "import_chatgpt_project_url": "Enlace del proyecto de ChatGPT",
+  "import_chatgpt_project_name": "Nombre del proyecto (opcional)",
+  "import_chatgpt_save_project": "Guardar proyecto",
+  "import_chatgpt_projects_error": "Error de proyectos de ChatGPT",
+  "import_chatgpt_remove_project": "Quitar {name}"
 }

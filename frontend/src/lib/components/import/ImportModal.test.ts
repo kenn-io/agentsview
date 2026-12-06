@@ -17,6 +17,10 @@ const host = vi.hoisted(() => ({ connect: vi.fn(), close: vi.fn(), fetch: vi.fn(
 const getBrowserHost = vi.hoisted(() => vi.fn());
 const isRemoteConnection = vi.hoisted(() => vi.fn());
 const chromeStatus = vi.hoisted(() => vi.fn());
+const listChatGPTProjects = vi.hoisted(() => vi.fn());
+const saveChatGPTProject = vi.hoisted(() => vi.fn());
+const saveChatGPTProjectSelection = vi.hoisted(() => vi.fn());
+const removeChatGPTProject = vi.hoisted(() => vi.fn());
 const syncBrowser = vi.hoisted(() => vi.fn());
 vi.mock("../../api/browserHost.js", () => ({ getBrowserHost }));
 vi.mock("../../api/runtime.js", async (original) => ({
@@ -25,7 +29,13 @@ vi.mock("../../api/runtime.js", async (original) => ({
 }));
 vi.mock("../../api/generated/index.js", async (original) => ({
   ...(await original<typeof import("../../api/generated/index.js")>()),
-  ImportService: { getApiV1ImportClaudeAiChrome: chromeStatus },
+  ImportService: {
+    getApiV1ImportClaudeAiChrome: chromeStatus,
+    getApiV1ImportChatgptProjects: listChatGPTProjects,
+    postApiV1ImportChatgptProjects: saveChatGPTProject,
+    putApiV1ImportChatgptProjectsSelection: saveChatGPTProjectSelection,
+    deleteApiV1ImportChatgptProjectsById: removeChatGPTProject,
+  },
 }));
 vi.mock("../../api/client.js", async (original) => ({
   relayHost: (await original<typeof import("../../api/client.js")>()).relayHost,
@@ -47,6 +57,12 @@ beforeEach(() => {
   isRemoteConnection.mockReturnValue(false);
   getBrowserHost.mockReturnValue(undefined);
   chromeStatus.mockResolvedValue(ready);
+  listChatGPTProjects.mockResolvedValue({
+    projects: [],
+    selected_project_ids: [],
+    include_regular: true,
+  });
+  saveChatGPTProjectSelection.mockResolvedValue(undefined);
   syncBrowser.mockResolvedValue(stats);
   void setLocale("en", { reload: false });
 });
@@ -707,3 +723,121 @@ async function choosesExportAfterSync(outcome: "result" | "error" | "flag" | "no
 
 const syncOutcomes = ["result", "error", "flag", "none"] as const;
 it.each(syncOutcomes)("opens export after sync %s", choosesExportAfterSync);
+
+it("saves a ChatGPT Project link and shows the saved Projects the server returns", async () => {
+  const projectID = "g-p-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const project = {
+    id: projectID,
+    name: "Research",
+    url: `https://chatgpt.com/g/${projectID}/project`,
+  };
+  saveChatGPTProject.mockResolvedValueOnce(project);
+  render(ImportModal, { ...props(), initialProvider: "chatgpt" });
+  await waitFor(() => expect(syncButton().disabled).toBe(false));
+  listChatGPTProjects.mockResolvedValueOnce({
+    projects: [project],
+    selected_project_ids: [projectID],
+    include_regular: true,
+  });
+  const urlInput = screen.getByLabelText(m.import_chatgpt_project_url());
+  const nameInput = screen.getByLabelText(m.import_chatgpt_project_name());
+  await fireEvent.input(urlInput, { target: { value: project.url } });
+  await fireEvent.input(nameInput, { target: { value: "Research" } });
+  await fireEvent.click(screen.getByRole("button", { name: m.import_chatgpt_save_project() }));
+  await waitFor(() =>
+    expect(saveChatGPTProject).toHaveBeenCalledExactlyOnceWith({
+      url: project.url,
+      name: "Research",
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: m.import_chatgpt_remove_project({ name: "Research" }) }),
+    ).toBeTruthy(),
+  );
+  // The server selects a newly saved Project, so the modal writes no selection.
+  expect(saveChatGPTProjectSelection).not.toHaveBeenCalled();
+  expect((urlInput as HTMLInputElement).value).toBe("");
+});
+
+it("removes a saved ChatGPT Project", async () => {
+  const keep = "g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const drop = "g-p-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const saved = (id: string, name: string) => ({
+    id,
+    name,
+    url: `https://chatgpt.com/g/${id}/project`,
+  });
+  listChatGPTProjects.mockResolvedValueOnce({
+    projects: [saved(keep, "Roadmap"), saved(drop, "Old launch")],
+    selected_project_ids: [keep, drop],
+    include_regular: true,
+  });
+  listChatGPTProjects.mockResolvedValueOnce({
+    projects: [saved(keep, "Roadmap")],
+    selected_project_ids: [keep],
+    include_regular: true,
+  });
+  removeChatGPTProject.mockResolvedValueOnce(undefined);
+  render(ImportModal, { ...props(), initialProvider: "chatgpt" });
+  const removeLabel = m.import_chatgpt_remove_project({ name: "Old launch" });
+  await waitFor(() => expect(screen.getByRole("button", { name: removeLabel })).toBeTruthy());
+  await waitFor(() =>
+    expect((screen.getByRole("button", { name: removeLabel }) as HTMLButtonElement).disabled).toBe(
+      false,
+    ),
+  );
+  await fireEvent.click(screen.getByRole("button", { name: removeLabel }));
+  await waitFor(() => expect(removeChatGPTProject).toHaveBeenCalledExactlyOnceWith({ id: drop }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: removeLabel })).toBeNull());
+  expect(
+    screen.getByRole("button", { name: m.import_chatgpt_remove_project({ name: "Roadmap" }) }),
+  ).toBeTruthy();
+});
+
+it("disables Sync when no ChatGPT scopes are selected", async () => {
+  listChatGPTProjects.mockResolvedValueOnce({
+    projects: [],
+    selected_project_ids: [],
+    include_regular: false,
+  });
+  render(ImportModal, { ...props(), initialProvider: "chatgpt" });
+  await waitFor(() => expect(listChatGPTProjects).toHaveBeenCalledOnce());
+  await waitFor(() => expect(screen.getByText("Connected")).toBeTruthy());
+  expect(syncButton().disabled).toBe(true);
+});
+
+it("rolls back selection and shows an error when saving ChatGPT scopes fails", async () => {
+  const projectID = "g-p-cccccccccccccccccccccccccccccccc";
+  listChatGPTProjects.mockResolvedValueOnce({
+    projects: [{ id: projectID, name: "Docs", url: `https://chatgpt.com/g/${projectID}/project` }],
+    selected_project_ids: [],
+    include_regular: true,
+  });
+  saveChatGPTProjectSelection.mockRejectedValueOnce(new Error("Could not save selection"));
+  render(ImportModal, { ...props(), initialProvider: "chatgpt" });
+  await waitFor(() => expect(syncButton().disabled).toBe(false));
+  const scopeTrigger = screen.getByRole("button", {
+    name: new RegExp(m.import_chatgpt_sync_scope()),
+  });
+  await fireEvent.click(scopeTrigger);
+  await fireEvent.mouseDown(screen.getByRole("option", { name: "Docs" }));
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain("Could not save selection"),
+  );
+  expect(saveChatGPTProjectSelection).toHaveBeenCalledExactlyOnceWith(
+    { project_ids: [projectID], include_regular: true },
+    { keepalive: true },
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("option", { name: "Docs" }).getAttribute("aria-selected")).toBe(
+      "false",
+    ),
+  );
+  expect(
+    screen
+      .getByRole("option", { name: m.import_chatgpt_sync_regular() })
+      .getAttribute("aria-selected"),
+  ).toBe("true");
+  expect(syncButton().disabled).toBe(false);
+});

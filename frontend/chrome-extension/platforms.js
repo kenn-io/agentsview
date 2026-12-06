@@ -18,7 +18,13 @@ export const platforms = {
     newTabURL: "https://chatgpt.com/",
     scripts: ["page_fetch.js", "chatgpt_fetch.js"],
     fetchFunction: "chatgptFetch",
-    params: { conversation: uuid, offset: "[0-9]+", archived: "(?:false|true)" },
+    params: {
+      conversation: uuid,
+      offset: "[0-9]+",
+      archived: "(?:false|true)",
+      project: "g-p-[0-9a-f]{32}",
+      cursor: "(?:[A-Za-z0-9_.~+\\-]|%[0-9A-Fa-f]{2}){1,512}",
+    },
   },
   "gemini-apps": {
     origin: "https://gemini.google.com",
