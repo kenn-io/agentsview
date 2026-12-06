@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -435,6 +437,7 @@ type usageCache struct {
 	db         *sql.DB
 	path       string
 	temporary  bool
+	memory     bool
 	databaseID string
 	fill       *usageFillCoordinator
 	rollup     *usageRollupCoordinator
@@ -461,6 +464,7 @@ type usageCacheManager struct {
 	usageWindowObserver usageWindowObserver
 
 	archivePath string
+	memoryOnly  bool
 	archive     *DB
 	ctx         context.Context
 	cancel      context.CancelFunc
@@ -567,6 +571,37 @@ func RelabelCopiedUsageRollups(ctx context.Context, path, archivePath string) (r
 	return tx.Commit()
 }
 
+// memoryUsageCacheName names an in-memory usage cache that every connection in
+// the process shares. The memdb VFS locks like a file, so a conflict returns
+// SQLITE_BUSY and the busy timeout waits. Shared-cache mode would return
+// SQLITE_LOCKED, which no busy handler waits on.
+func memoryUsageCacheName(sequence uint64) string {
+	return fmt.Sprintf("file:/hosted-usage-%d?vfs=memdb", sequence)
+}
+
+// memoryUsageCacheDSN gives a memory cache pool the pragmas makeDSN gives a
+// disk cache: cascades need foreign keys, and writers wait on the busy timeout.
+func memoryUsageCacheDSN(name string) string {
+	params := url.Values{}
+	params.Set("_busy_timeout", "5000")
+	params.Set("_foreign_keys", "ON")
+	return name + "&" + params.Encode()
+}
+
+// spoolAttachName names a disk spool for ATTACH on one of this cache's
+// connections. An attached database inherits the main database's VFS, which is
+// memdb for a memory cache, so the spool must name the default VFS.
+func (cache *usageCache) spoolAttachName(path string) string {
+	if !cache.memory {
+		return path
+	}
+	vfs := "unix"
+	if runtime.GOOS == "windows" {
+		vfs = "win32"
+	}
+	return "file:" + (&url.URL{Path: path}).EscapedPath() + "?vfs=" + vfs
+}
+
 func (m *usageCacheManager) Generation(
 	ctx context.Context, databaseID string,
 ) (*usageCache, error) {
@@ -591,13 +626,23 @@ func (m *usageCacheManager) Generation(
 		return cache, nil
 	}
 
-	cache, err := m.openPersistentGeneration(ctx, databaseID)
-	if err != nil {
+	var cache *usageCache
+	var err error
+	if m.memoryOnly {
+		name := memoryUsageCacheName(emptyArchiveSequence.Add(1))
+		cache, err = initializeUsageCacheDSN(ctx, name, databaseID, true, memoryUsageCacheDSN(name))
+	} else {
+		cache, err = m.openPersistentGeneration(ctx, databaseID)
+	}
+	if err != nil && !m.memoryOnly {
 		log.Printf("warning: opening persistent usage cache in %s failed; using a temporary cache: %v", filepath.Dir(m.archivePath), err)
 		cache, err = openTemporaryUsageCache(ctx, databaseID)
 		if err != nil {
 			return nil, fmt.Errorf("opening temporary usage cache: %w", err)
 		}
+	}
+	if err != nil {
+		return nil, err
 	}
 	if cache == nil {
 		return nil, errors.New("opening usage cache returned no database")
@@ -828,8 +873,26 @@ func openTemporaryUsageCache(
 func initializeUsageCache(
 	ctx context.Context, path, databaseID string, temporary bool,
 ) (*usageCache, error) {
-	database, err := openUsageCacheDatabase(ctx, path)
+	return initializeUsageCacheDSN(ctx, path, databaseID, temporary, "")
+}
+
+func initializeUsageCacheDSN(ctx context.Context, path, databaseID string, temporary bool, memoryDSN string) (*usageCache, error) {
+	var database *sql.DB
+	var err error
+	if memoryDSN != "" {
+		database, err = sql.Open(sqliteUsageDriverName, memoryDSN)
+		if err == nil {
+			database.SetMaxOpenConns(readerMaxOpenConns)
+			database.SetMaxIdleConns(readerMaxOpenConns)
+			err = database.PingContext(ctx)
+		}
+	} else {
+		database, err = openUsageCacheDatabase(ctx, path)
+	}
 	if err != nil {
+		if database != nil {
+			_ = database.Close()
+		}
 		return nil, err
 	}
 	failed := true
@@ -882,12 +945,14 @@ func initializeUsageCache(
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("committing usage cache metadata: %w", err)
 	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		return nil, fmt.Errorf("securing usage cache: %w", err)
+	if memoryDSN == "" {
+		if err := os.Chmod(path, 0o600); err != nil {
+			return nil, fmt.Errorf("securing usage cache: %w", err)
+		}
 	}
 	failed = false
 	return &usageCache{
-		db: database, path: path, temporary: temporary, databaseID: databaseID,
+		db: database, path: path, temporary: temporary, memory: memoryDSN != "", databaseID: databaseID,
 	}, nil
 }
 
@@ -1256,7 +1321,9 @@ func retireUsageCaches(
 			errs = append(errs, leaseErr)
 		}
 		if cache.temporary {
-			errs = append(errs, removeUsageCacheFiles(cache.path))
+			if !cache.memory {
+				errs = append(errs, removeUsageCacheFiles(cache.path))
+			}
 		} else if removePersistent && closeErr == nil && leaseErr == nil {
 			_, err := retireUsageCacheGeneration(
 				context.Background(), archivePath, cache.path,

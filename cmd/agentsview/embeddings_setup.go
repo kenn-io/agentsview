@@ -61,7 +61,7 @@ type sharedChoice struct {
 
 func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database *db.DB) (config.Config, sharedChoice) {
 	var shared sharedChoice
-	if !cfg.Vector.Enabled && cfg.DeploymentEmbeddings == nil && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
+	if !cfg.HostedRawMode() && !cfg.Vector.Enabled && cfg.DeploymentEmbeddings == nil && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
 		// An unreadable server record leaves that server off.
 		named, listed, err := embedlocal.ServerFor(sharedServerApp)
 		if err != nil {
@@ -370,6 +370,9 @@ func (v *liveVectorServing) Manager(store string) server.EmbeddingsManager {
 }
 
 func (v *liveVectorServing) ServerOptions() []server.Option {
+	if v.cfg.HostedRawMode() {
+		return []server.Option{server.WithEmbeddingsUnavailableReason(config.ErrHostedRawMode.Error())}
+	}
 	options := []server.Option{
 		server.WithEmbeddingsRuntime(v),
 		server.WithVectorPushSource(v.push),

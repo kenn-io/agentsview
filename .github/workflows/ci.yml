@@ -795,7 +795,7 @@ jobs:
       # permissions that capture deliberately rejects. Use a private directory
       # directly on the system drive for this job's fixtures.
       - name: Prepare capture test temporary directory
-        if: contains(matrix.package, './internal/capture')
+        if: (contains(matrix.package, './internal/capture') || matrix.suite == 'windows-cli-a-p')
         shell: pwsh
         run: |
           $testTemp = Join-Path $env:SystemDrive ("agentsview-ci-" + [guid]::NewGuid().ToString("N"))
@@ -814,7 +814,7 @@ jobs:
           CGO_ENABLED: "1"
 
       - name: Remove capture test temporary directory
-        if: always() && contains(matrix.package, './internal/capture') && env.AGENTSVIEW_CI_TEMP != ''
+        if: always() && (contains(matrix.package, './internal/capture') || matrix.suite == 'windows-cli-a-p') && env.AGENTSVIEW_CI_TEMP != ''
         shell: pwsh
         run: Remove-Item -LiteralPath $env:AGENTSVIEW_CI_TEMP -Recurse -Force
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -493,4 +494,50 @@ func TestArchiveCopyPreservesCustomPricing(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, cfg.CustomModelPricing, "model")
 	assert.EqualValues(t, 2000000, cfg.CustomModelPricing["model"].InputMicrodollarsPerMTok)
+}
+
+// Copy has its own recovery call site. Hosted mode must refuse a pending
+// compaction without recovering the source, a local copy still recovers it,
+// and a hosted copy of a clean archive is not refused.
+func TestArchiveCopyHostedCompactionRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		hosted, pending bool
+	}{
+		{"hosted_pending", true, true}, {"local_pending", false, true}, {"hosted_clean", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := testDataDir(t)
+			t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", strconv.FormatBool(tc.hosted))
+			cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db")}
+			var pending interruptedCompaction
+			if tc.pending {
+				pending = interruptedCompactionFixture(t, cfg, false, "missing")
+			} else {
+				database, err := db.OpenIsolated(t.Context(), cfg.DBPath)
+				require.NoError(t, err)
+				require.NoError(t, database.Close())
+			}
+			destination := filepath.Join(t.TempDir(), "copy")
+			output, err := executeCommand(newRootCommand(), "archive", "copy", destination)
+			if tc.hosted && tc.pending {
+				require.ErrorContains(t, err, "interrupted archive compaction requires recovery")
+				require.ErrorContains(t, err, "Disable raw_sync.hosted")
+				pending.requireUntouched(t)
+				require.NoDirExists(t, destination)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, destination+"\n", output)
+			assert.FileExists(t, filepath.Join(destination, "sessions.db"))
+			if tc.pending {
+				stillPending, err := db.CompactRecoveryPending(cfg.DBPath)
+				require.NoError(t, err)
+				assert.False(t, stillPending)
+				restored, err := os.ReadFile(cfg.DBPath)
+				require.NoError(t, err)
+				assert.Equal(t, pending.backup, restored)
+			}
+		})
+	}
 }

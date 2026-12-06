@@ -781,7 +781,7 @@ func (c *usageFillCoordinator) replaceExternalAccounts(ctx context.Context, targ
 		return err
 	}
 	defer tx.Close()
-	if _, err := tx.ExecContext(ctx, `ATTACH DATABASE ? AS usage_account_spool`, spool.path); err != nil {
+	if _, err := tx.ExecContext(ctx, `ATTACH DATABASE ? AS usage_account_spool`, c.cache.spoolAttachName(spool.path)); err != nil {
 		return err
 	}
 	defer func() { _, _ = tx.ExecContext(context.WithoutCancel(ctx), `DETACH DATABASE usage_account_spool`) }()

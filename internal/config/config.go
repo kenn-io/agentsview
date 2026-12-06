@@ -1167,6 +1167,7 @@ type sessionSourceConfig struct {
 //
 //nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type Config struct {
+	RawSync RawSyncConfig `json:"raw_sync" toml:"raw_sync"`
 	// CodexCloud is the [agents.codex-cloud] table, read from config.toml
 	// only.
 	CodexCloud CodexCloudConfig `json:"-" toml:"-"`
@@ -1965,6 +1966,11 @@ func (c *Config) loadFileReadOnly() error {
 }
 
 func (c *Config) loadFileWithMigration(migrate bool) error {
+	if hosted, set, err := hostedRawEnv(); err != nil {
+		return err
+	} else if set {
+		c.RawSync.Hosted = hosted
+	}
 	if migrate {
 		if err := c.migrateJSONToTOML(); err != nil {
 			return err
@@ -2076,6 +2082,7 @@ func (c *Config) applyConfigTOML(data string) error {
 		return err
 	}
 	var file struct {
+		RawSync                        rawSyncFileConfig      `toml:"raw_sync"`
 		LocalMachineName               *string                `toml:"local_machine_name"`
 		ReportingMachineID             string                 `toml:"reporting_machine_id"`
 		GithubToken                    string                 `toml:"github_token"`
@@ -2131,7 +2138,7 @@ func (c *Config) applyConfigTOML(data string) error {
 	}
 	meta, err := toml.Decode(data, &file)
 	if err != nil {
-		return fmt.Errorf("parsing config: %w", err)
+		return classifyRawSyncDecodeError(data, err)
 	}
 	for _, key := range meta.Undecoded() {
 		if len(key) == 0 {
@@ -2146,6 +2153,9 @@ func (c *Config) applyConfigTOML(data string) error {
 	}
 	c.WorktreeMappings, err = normalizeWorktreeMappings(file.WorktreeMappings)
 	if err != nil {
+		return err
+	}
+	if err := rejectUnknownRawSyncKeys(meta); err != nil {
 		return err
 	}
 	c.ArchiveSources = file.ArchiveSources
@@ -2178,6 +2188,9 @@ func (c *Config) applyConfigTOML(data string) error {
 	var raw map[string]any
 	if _, err := toml.Decode(data, &raw); err != nil {
 		return fmt.Errorf("parsing config raw: %w", err)
+	}
+	if os.Getenv("AGENTSVIEW_RAW_SYNC_HOSTED") == "" {
+		c.RawSync.Hosted = bool(file.RawSync.Hosted)
 	}
 	if file.GithubToken != "" {
 		c.GithubToken = file.GithubToken

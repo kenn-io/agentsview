@@ -1042,3 +1042,55 @@ from outside the network. To plan a rollback, remove the machine route and stop
 its listener while keeping replay state, and revoke signing keys and native
 device credentials separately. This feature performs no public routing or
 deployment.
+
+## Stop local derivation
+
+Use a build that supports this setting. After confirming that raw uploads and
+hosted server reads work, set:
+
+```toml
+[raw_sync]
+hosted = true
+```
+
+`AGENTSVIEW_RAW_SYNC_HOSTED=true` overrides the config file. AgentsView rejects
+any other key under `[raw_sync]`, so a typo such as `hostd` cannot leave local
+derivation on unnoticed. A value that is not a boolean in
+`AGENTSVIEW_RAW_SYNC_HOSTED` is also rejected, and `source raw backfill` names
+the variable so you can fix it. Stop or restart any existing local daemon or
+other local process you intend to keep so it picks up the setting.
+`source raw watch` and `source raw backfill` continue capturing and uploading
+sources. The local archive is served read-only. Local semantic search is
+unavailable because query encoding stops. `report usage statusline` and
+`token-use` read the local archive, which can be out of date. Before enabling
+hosted mode, move per-session lookups from `token-use` to
+`agentsview session usage ID --server URL --json`, including any hooks that run
+it, and read current aggregate totals from the server's usage report. Hosted
+local reads skip pricing refresh and use stored, custom, or fallback pricing as
+applicable.
+
+A build without this setting does not recognize `[raw_sync]` or
+`AGENTSVIEW_RAW_SYNC_HOSTED`. It ignores them like any other unknown setting and
+continues local derivation, so the setting does not stop a daemon or command
+from such a build that shares the same data directory.
+
+Raw capture does not cover every provider or S3 root.
+`agentsview source raw status` lists enabled providers with coverage gaps in the
+JSON key `unsupported_enabled_providers`. The key holds provider names only, not
+roots, and is absent when no enabled provider has a gap. Those inputs,
+configured archive attachments, and remote host sync stop deriving locally and
+need separate collection. Supported filesystem roots continue to be captured
+even when another root uses S3. The existing opt-in Codex Cloud fetch and live
+mirror acquisition continue unless `--no-sync` or archive-only mode disables
+them.
+
+Local parsing, classification, embedding, extraction, replica pushes, and
+archive writes are blocked. This includes sync and artifact exchange, imports,
+pruning, database maintenance, and usage cursor writes. One-shot `capture run`
+and unfinished `capture report` recovery also stop. Sealed reports remain
+readable. A pending archive compaction prevents hosted archive reads until
+recovery is complete. To recover or resume local writes, disable the setting and
+its environment override, then restart local ingestion. An older archive schema
+also requires this writable restart to upgrade before hosted reads can open it.
+Verify uploads and hosted reads before enabling hosted mode again. `--local`
+does not re-enable local derivation.

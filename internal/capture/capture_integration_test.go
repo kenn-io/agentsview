@@ -161,6 +161,48 @@ func TestRunInvalidatesExistingResultBeforeStartingProducer(t *testing.T) {
 	assert.Equal(t, "current-occurrence", result.OccurrenceID)
 }
 
+// An unfinished capture is only recoverable under a valid, non-hosted
+// configuration. Report forwards each configuration sentinel before it touches
+// the capture. The config package owns which files and environment values
+// produce each sentinel, so a stub loader returns them directly. A plain load
+// error still seals a failure result, which
+// TestReportPricingFailureWritesOrReplaysFailureResult owns.
+func TestReportInvalidHostedConfigLeavesUnfinishedCaptureUntouched(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{"environment", config.ErrRawSyncHostedEnv},
+		{"invalid configuration", config.ErrRawSyncConfig},
+		{"hosted refusal", config.ErrHostedRawMode},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			captureDir := filepath.Join(t.TempDir(), "capture")
+			resultPath := filepath.Join(t.TempDir(), "result.json")
+			started := time.Now().UTC()
+			state, err := createState(captureDir, manifest{
+				OccurrenceID: "hosted-config", Provider: string(ProviderClaude),
+				ProviderSessionID: "11111111-1111-4111-8111-111111111111",
+				ProviderRoot:      t.TempDir(), ProviderWorkDir: t.TempDir(),
+				StartedAt: started, Execution: ExecutionOutcome{StartedAt: started},
+				Invocation: invocationName(ProviderClaude), Limits: testLimits(),
+			})
+			require.NoError(t, err)
+			state.close()
+			before, err := os.ReadFile(filepath.Join(captureDir, manifestFileName))
+			require.NoError(t, err)
+			load := func() (map[string]config.CustomModelRate, error) { return nil, tc.want }
+			_, err = Report(t.Context(), ReportOptions{CaptureDir: captureDir, ResultPath: resultPath, LoadCustomPricing: load})
+			require.ErrorIs(t, err, tc.want)
+			_, err = os.Stat(resultPath)
+			require.True(t, os.IsNotExist(err))
+			after, err := os.ReadFile(filepath.Join(captureDir, manifestFileName))
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
+		})
+	}
+}
+
 func TestReportPricingFailureWritesOrReplaysFailureResult(t *testing.T) {
 	tests := []struct {
 		name        string

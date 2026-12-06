@@ -65,6 +65,7 @@ func TestHostedSemanticUnavailableGuidance(t *testing.T) {
 
 func TestHostedReadOnlyStartsWithoutVectorGeneration(t *testing.T) {
 	cfg, admin := hostedRuntimeConfig(t)
+	cfg.RawSync.Hosted = true
 	_, err := admin.ExecContext(t.Context(), `CREATE EXTENSION IF NOT EXISTS vector SCHEMA public`)
 	require.NoError(t, err)
 	database, err := postgres.OpenHosted(t.Context(), cfg.PG.URL, cfg.PG.Schema, cfg.PG.RawTenant, false)
@@ -94,6 +95,10 @@ func TestHostedReadOnlyStartsWithoutVectorGeneration(t *testing.T) {
 	lexical := request("substring")
 	assert.Equal(t, http.StatusOK, lexical.Code, lexical.Body.String())
 	assert.Contains(t, lexical.Body.String(), "visible text")
+	semantic := request("semantic")
+	assert.Equal(t, http.StatusNotImplemented, semantic.Code, semantic.Body.String())
+	assert.Contains(t, semantic.Body.String(), "hosted-provision")
+	assert.NotContains(t, semantic.Body.String(), config.ErrHostedRawMode.Error())
 	startup.cleanup()
 	cfg.PG.RawDerivation = true
 	workerStartup, err := prepareReplicaServeImpl(t.Context(), pgReplica{}, cfg, "", nil, false)
@@ -105,6 +110,7 @@ func TestHostedReadOnlyStartsWithoutVectorGeneration(t *testing.T) {
 
 func TestHostedDeploymentEmbeddingsSearch(t *testing.T) {
 	cfg, admin := hostedRuntimeConfig(t)
+	cfg.RawSync.Hosted = true
 	defaults, err := config.Default()
 	require.NoError(t, err)
 	cfg.Vector = defaults.Vector
@@ -281,7 +287,6 @@ func TestHostedCaptureSemanticSearch(t *testing.T) {
 		}
 		assert.True(c, original)
 	}, 30*time.Second, time.Second)
-
 }
 
 type testHostedRawParser struct{ *rawderive.ProviderParser }

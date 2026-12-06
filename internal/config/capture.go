@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/BurntSushi/toml"
+
 	"go.kenn.io/agentsview/internal/pathutil"
 )
 
@@ -17,11 +19,37 @@ const maxCaptureConfigBytes = 2 << 20
 // daemon, or runtime-record settings.
 type CaptureConfig struct {
 	CustomModelPricing map[string]CustomModelRate
+	// HostedRawMode mirrors [raw_sync] hosted, with the environment override
+	// taking precedence, so one-shot capture can refuse local derivation.
+	HostedRawMode bool
 }
 
-// LoadCapture reads only custom pricing from the normal read-only config
-// location. It does not construct a Config or resolve any archive backend.
+// LoadCapture reads only custom pricing and the hosted raw setting from the
+// normal read-only config location. It does not construct a Config or resolve
+// any archive backend.
+//
+// Unrelated pricing or file errors do not hide the hosted setting: when it is
+// determinable (an explicit environment value, or a valid TOML file), the
+// returned config reports it alongside the error so callers can refuse before
+// treating the failure as ordinary. Invalid hosted settings return a zero
+// config and their own sentinel error; an invalid raw_sync section is reported
+// ahead of an invalid environment value.
 func LoadCapture() (CaptureConfig, error) {
+	cfg, err := loadCaptureFile()
+	if errors.Is(err, ErrRawSyncConfig) {
+		return CaptureConfig{}, err
+	}
+	envHosted, envSet, envErr := hostedRawEnv()
+	if envErr != nil {
+		return CaptureConfig{}, envErr
+	}
+	if envSet {
+		cfg.HostedRawMode = envHosted
+	}
+	return cfg, err
+}
+
+func loadCaptureFile() (CaptureConfig, error) {
 	dataDir := dataDirFromEnv()
 	if dataDir == "" {
 		home, err := os.UserHomeDir()
@@ -52,11 +80,26 @@ func LoadCapture() (CaptureConfig, error) {
 		}
 		data = []byte(converted)
 	}
-	customModelPricing, err := decodeCustomModelPricing(string(data))
+	return decodeCaptureConfig(string(data))
+}
+
+// decodeCaptureConfig reads the hosted setting before pricing so a pricing
+// error still reports a valid hosted=true. A pricing error returns the config
+// with no pricing map.
+func decodeCaptureConfig(data string) (CaptureConfig, error) {
+	var file struct {
+		RawSync rawSyncFileConfig `toml:"raw_sync"`
+	}
+	meta, err := toml.Decode(data, &file)
 	if err != nil {
+		return CaptureConfig{}, classifyRawSyncDecodeError(data, err)
+	}
+	if err := rejectUnknownRawSyncKeys(meta); err != nil {
 		return CaptureConfig{}, err
 	}
-	return CaptureConfig{CustomModelPricing: customModelPricing}, nil
+	cfg := CaptureConfig{HostedRawMode: bool(file.RawSync.Hosted)}
+	cfg.CustomModelPricing, err = decodeCustomModelPricing(data)
+	return cfg, err
 }
 
 func readCaptureConfig(path string) ([]byte, bool, error) {

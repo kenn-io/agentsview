@@ -38,19 +38,31 @@ func TestVersionReportsArchiveOnly(t *testing.T) {
 func TestArchiveOnlyRejectsManualSync(t *testing.T) {
 	f := newSyncRouteFixture(t)
 	require.NoError(t, f.db.EnableArchiveOnly(t.Context()))
-	for _, path := range []string{"/api/v1/sync", "/api/v1/sync/remotes", "/api/v1/sessions/sync", "/api/v1/push/pg", "/api/v1/push/clickhouse"} {
-		t.Run(path, func(t *testing.T) {
-			var body any = map[string]string{"id": "archived"}
-			if path == "/api/v1/sync/remotes" {
-				body = remoteSyncRequest{}
-			}
-			if path == "/api/v1/push/pg" || path == "/api/v1/push/clickhouse" {
-				body = daemonPushRequest{}
-			}
-			response := serveJSON(t, f.handler, http.MethodPost, path, body)
-			assert.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
-			assert.Contains(t, response.Body.String(), "archive-only")
-		})
+	// The hosted switch refuses the same routes on an ordinary archive, so an
+	// archive-only refusal cannot stand in for it.
+	hostedFixture := newSyncRouteFixture(t)
+	hostedConfig := hostedFixture.srv.cfg
+	hostedConfig.RawSync.Hosted = true
+	hosted := New(hostedConfig, hostedFixture.db, nil, WithReplicas(hostedFixture.srv.replicas...)).Handler()
+	for _, mode := range []struct {
+		name    string
+		handler http.Handler
+		message string
+	}{{"archive-only", f.handler, "archive-only"}, {"hosted", hosted, "[raw_sync] hosted"}} {
+		for _, path := range []string{"/api/v1/sync", "/api/v1/sync/remotes", "/api/v1/sessions/sync", "/api/v1/push/pg", "/api/v1/push/clickhouse"} {
+			t.Run(mode.name+path, func(t *testing.T) {
+				var body any = map[string]string{"id": "archived"}
+				if path == "/api/v1/sync/remotes" {
+					body = remoteSyncRequest{}
+				}
+				if path == "/api/v1/push/pg" || path == "/api/v1/push/clickhouse" {
+					body = daemonPushRequest{}
+				}
+				response := serveJSON(t, mode.handler, http.MethodPost, path, body)
+				assert.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
+				assert.Contains(t, response.Body.String(), mode.message)
+			})
+		}
 	}
 	f.srv.cfg.AuthToken = "test-token"
 	transferServer := New(f.srv.cfg, f.db, nil, WithArtifactExchangeRunner(func(context.Context, ArtifactExchangeRequest) (artifact.SyncResult, error) {

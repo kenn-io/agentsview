@@ -773,3 +773,33 @@ func TestRawSyncBackfillOwnsOverlappingRootsLikeWatch(t *testing.T) {
 	assert.Positive(t, result.Unchanged)
 	assert.Zero(t, result.Captured, "watch must not upload a transcript backfill already sent")
 }
+
+// One case per recognized sentinel reaches the caller, and one generic case
+// guards against forwarding every load error. Which raw_sync values produce
+// ErrRawSyncConfig, and their redaction, are owned by internal/config. The
+// unrelated invalid type also checks that its value is not echoed.
+func TestRawSyncBackfillSurfacesConfigurationErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name, env, file string
+		want            string
+	}{
+		{"invalid environment", "2", "", "AGENTSVIEW_RAW_SYNC_HOSTED must be a boolean"},
+		{"unknown raw key", "", "[raw_sync]\nhostd = true\n", "raw_sync.hostd"},
+		{"unrelated invalid type", "", "port = \"secret-value\"\n", "raw-sync backfill: configuration could not be loaded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			root := filepath.Join(t.TempDir(), "claude")
+			configureRawSyncBackfillCommand(t, dataDir, root)
+			t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", tc.env)
+			if tc.file != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(tc.file), 0o600))
+			}
+			_, err := executeCommand(newRootCommand(), "source", "raw", "backfill", "--run-id", "env-a", "--provider", "claude", "--allow-insecure-http")
+			require.ErrorContains(t, err, tc.want)
+			assert.NotContains(t, err.Error(), root)
+			assert.NotContains(t, err.Error(), dataDir)
+			assert.NotContains(t, err.Error(), "secret-value")
+		})
+	}
+}
