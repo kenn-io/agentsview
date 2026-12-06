@@ -935,7 +935,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			timer := time.NewTimer(grace)
 			defer timer.Stop()
 			ran, fallbackErr := runDeferredStartupSyncFallback(
-				fallbackCtx, cfg, engine, database, writeLock, idleTracker, timer.C, firstImport,
+				fallbackCtx, engine, idleTracker, timer.C, firstImport, ingestion.OpenWatcherDispatch,
 			)
 			if fallbackErr != nil && ctx.Err() == nil {
 				log.Printf("deferred startup sync: %v", fallbackErr)
@@ -1117,13 +1117,11 @@ func isFirstImport(ctx context.Context, cfg config.Config) (bool, error) {
 
 func runDeferredStartupSyncFallback(
 	ctx context.Context,
-	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
-	lock *writeOwnerLock,
 	idleTracker *server.IdleTracker,
 	timeout <-chan time.Time,
 	firstImport bool,
+	openWatcherDispatch func(),
 ) (bool, error) {
 	select {
 	case <-ctx.Done():
@@ -1137,12 +1135,8 @@ func runDeferredStartupSyncFallback(
 	}
 	defer done()
 
-	// A foreground `agentsview sync` may have already driven startup
-	// reconciliation through newForegroundSyncRunner; skip the redundant worker
-	// pass in that case. This is only the fast path: a foreground worker still
-	// in flight records reconciliation before releasing the exclusive lock, and
-	// runWorkerSyncPass rechecks the gate while holding that lock, so the timer
-	// firing mid-pass cannot launch a second archive-scale worker.
+	// A foreground sync may already have completed startup reconciliation.
+	// RunStartupSyncFallback checks again after acquiring the sync lock.
 	if engine.StartupReconciled() {
 		return false, nil
 	}
@@ -1152,25 +1146,8 @@ func runDeferredStartupSyncFallback(
 		return ran, err
 	}
 
-	// Route the skipped startup sync through the worker so it does not run at
-	// archive scale in the daemon. Only a failure in which no worker ran — a
-	// spawn or pre-launch handoff failure — (or a test binary) falls back to
-	// the in-process path; a worker that ran and reported failure is surfaced
-	// without re-running. Both paths acknowledge startup so the watcher leaves
-	// collecting mode.
-	if !testing.Testing() {
-		_, ran, err := runWorkerSyncPass(
-			ctx, ctx, cfg, engine, database, lock, true, nil,
-		)
-		if err == nil || !workerNeverRan(err) {
-			return ran, err
-		}
-		log.Printf(
-			"deferred startup sync worker did not run: %v "+
-				"(falling back in-process)", err,
-		)
-	}
-
+	// Open dispatch before the pass so watched changes can use its handoffs.
+	openWatcherDispatch()
 	_, ran, err := engine.RunStartupSyncFallback(ctx, nil)
 	return ran, err
 }
