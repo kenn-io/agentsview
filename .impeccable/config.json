@@ -11,6 +11,132 @@
         ],
         "createdAt": "2026-09-29T02:58:00.053Z",
         "reason": "Agent review: the border marks Markdown blockquotes rather than cards; the blockquote rule predates this PR and remains unchanged."
+      },
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "files": [
+          "docs/stylesheets/extra.css"
+        ],
+        "createdAt": "2026-12-04T03:41:30.301Z",
+        "reason": "Agent: the docs styles explicitly load bundled Inter weights and use Inter as their body font; this is a deliberate typography choice."
+      },
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "files": [
+          "docs/website/404.html"
+        ],
+        "createdAt": "2026-12-04T03:41:30.556Z",
+        "reason": "Agent: the docs site explicitly uses its bundled Inter font; the popularity warning is a preference, not a defect."
+      },
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "files": [
+          "docs/website/guide/index.html"
+        ],
+        "createdAt": "2026-12-04T03:41:31.158Z",
+        "reason": "Agent: the docs site explicitly uses its bundled Inter font; the popularity warning is a preference, not a defect."
+      },
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "files": [
+          "docs/website/index.html"
+        ],
+        "createdAt": "2026-12-04T03:41:31.837Z",
+        "reason": "Agent: the docs site explicitly uses its bundled Inter font; the popularity warning is a preference, not a defect."
+      },
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "files": [
+          "docs/website/styles/site.css"
+        ],
+        "createdAt": "2026-12-04T03:41:32.196Z",
+        "reason": "Agent: the docs site explicitly loads bundled Inter and selects it as its body font; the popularity warning is a preference, not a defect."
+      },
+      {
+        "rule": "marquee",
+        "value": "*",
+        "files": [
+          "desktop/ui/index.html"
+        ],
+        "createdAt": "2026-12-04T03:41:32.487Z",
+        "reason": "Agent: this is an indeterminate loading bar that reports workspace startup progress; it is not scrolling text or content, and reduced-motion settings disable its animation."
+      },
+      {
+        "rule": "low-contrast",
+        "value": "*",
+        "files": [
+          "docs/website/404.html"
+        ],
+        "createdAt": "2026-12-04T03:41:32.806Z",
+        "reason": "Agent: the detected hover pair comes from the primary button base rule; its specific hover rule uses dark text on the lighter blue, and regular links remain on the dark page."
+      },
+      {
+        "rule": "low-contrast",
+        "value": "*",
+        "files": [
+          "docs/website/guide/index.html"
+        ],
+        "createdAt": "2026-12-04T03:41:33.067Z",
+        "reason": "Agent: the detected hover pair comes from the primary button base rule; its specific hover rule uses dark text on the lighter blue, and regular links remain on the dark page."
+      },
+      {
+        "rule": "low-contrast",
+        "value": "*",
+        "files": [
+          "docs/website/index.html"
+        ],
+        "createdAt": "2026-12-04T03:41:33.608Z",
+        "reason": "Agent: the detected hover pair comes from the primary button base rule; its specific hover rule uses dark text on the lighter blue, and regular links remain on the dark page."
+      },
+      {
+        "rule": "hero-eyebrow-chip",
+        "value": "*",
+        "files": [
+          "docs/website/404.html"
+        ],
+        "createdAt": "2026-12-04T03:41:45.549Z",
+        "reason": "Agent: 404 identifies the missing-page state and helps the user understand why the requested URL failed."
+      },
+      {
+        "rule": "hero-eyebrow-chip",
+        "value": "*",
+        "files": [
+          "docs/website/guide/index.html"
+        ],
+        "createdAt": "2026-12-04T03:41:45.836Z",
+        "reason": "Agent: Five-minute guide gives the reader a useful time estimate before starting the walkthrough."
+      },
+      {
+        "rule": "broken-image",
+        "value": "*",
+        "files": [
+          "docs/website/guide/index.html"
+        ],
+        "createdAt": "2026-12-04T03:41:46.170Z",
+        "reason": "Agent: this image is inside a closed lightbox; its click handler sets src before opening the dialog and clears it on close."
+      },
+      {
+        "rule": "broken-image",
+        "value": "*",
+        "files": [
+          "docs/website/index.html"
+        ],
+        "createdAt": "2026-12-04T03:41:46.416Z",
+        "reason": "Agent: this image is inside a closed lightbox; its click handler sets src before opening the dialog and clears it on close."
+      },
+      {
+        "rule": "kicker-above-heading",
+        "value": "*",
+        "files": [
+          "docs/website/guide/index.html"
+        ],
+        "createdAt": "2026-12-04T03:41:46.731Z",
+        "reason": "Agent: Next marks the progression from the guide steps to the final step, Run it on your own history."
       }
     ]
   }
