@@ -544,6 +544,14 @@ becomes eligible. An incomplete attempt prints current aggregate progress and
 exits with status 2. Fix the unavailable root, local spool capacity, device
 authorization, network, or server rejection, then run the same command again.
 
+For Pi, Oh My Pi, OMO, StepCode, and Prime Agent, a transcript symlink or a
+directory symlink that points outside its configured root leaves discovery
+incomplete for that provider. Healthy transcripts can still be captured and
+uploaded, but backfill cannot finish and watch defers deletions for that
+provider. Remove the symlink, or make it point inside the root, then run the
+command again. Status and errors do not include paths, so you may need to
+inspect the configured roots to find it.
+
 Two failures end a run for good. Repeating the run cannot finish it, so start a
 new run ID to capture the affected source again:
 
@@ -700,6 +708,43 @@ hermes: raw capture skipped /data/agents/sessions: it holds its own state.db or 
 `agentsview source raw watch` watches supported local provider roots, captures
 their original files, and uploads durable generations. It does not parse
 sessions or write to the normal local SQLite archive, and S3 roots are excluded.
+
+Pi, Oh My Pi, OMO, StepCode, and Prime Agent support native raw capture and
+hosted parsing on `main`. The client captures the original JSONL and parent
+files inside the configured root. It omits a parent outside that root or one
+whose path would make the primary transcript ambiguous; a parent outside that
+root may leave a dangling link until multi-root capture is supported. It also
+omits a parent that is a different file from an already captured one and whose
+path differs from it only by letter case, because the server rejects such
+manifests. That omission may also leave a dangling link, and multi-root capture
+does not change it. An ambiguous parent filename that differs only by letter
+case may likewise have no hosted parent link. Hosted parsing uses the captured
+files and derives project and skill names without reading the client working
+directory. A parent whose
+session header follows a record over 64 MiB resolves as local parsing does,
+while the capture still holds its bytes. Captured parent bytes count against
+the capture budget, so a child plus its parent can exceed the default 1 GiB
+outbox. The capture is marked degraded when it exceeds the outbox limit.
+Periodic audits refresh parent dependencies.
+
+Captures without root aliases use manifest v1, including queued captures from
+older clients. A Pi-family capture whose parent needs an alternate root
+spelling uses manifest v2, so upgrade the server first. The client records a
+spelling only after the filesystem confirms that it names the configured root:
+a symlink to it, or a spelling that differs only by letter case on a
+case-insensitive POSIX filesystem. Windows compares paths without regard to
+case, so it needs no alias for that spelling. A parent that the capture already
+holds under the configured spelling needs no alias and keeps the capture on v1.
+When only the verified aliases change, the client publishes a new generation
+that reuses the existing objects instead of uploading their bytes again.
+On a case-sensitive filesystem, a directory whose name differs only by letter
+case is a different directory, so a parent in it is outside the root. An older
+server rejects the entire v2 capture, including the primary transcript. After
+the upgrade, a later capture or audit replaces it.
+
+For appends, the client can reuse existing objects and upload only new bytes.
+It still reads and hashes the existing prefix of each appendable file, and it
+may upload the full capture if incremental validation falls back.
 
 You can pass the server URL and device ID as flags or environment variables. The
 device credential is environment-only so it does not appear in process

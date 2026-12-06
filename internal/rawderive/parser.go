@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -155,6 +156,7 @@ func (p *ProviderParser) prepareSource(
 		Machine:               p.machine,
 		StableSourceSnapshots: true,
 		PathRewriter:          paths.rewrite,
+		StoredPathResolver:    paths.resolve,
 	})
 	if provider == nil {
 		return nil, parser.SourceRef{}, nil, nil, nil, fmt.Errorf("%w: provider construction failed", rawsync.ErrInvalid)
@@ -393,7 +395,16 @@ func sameMaterializedEntryFile(planPath, materializedPath string) bool {
 	resolvedPlan, planErr := filepath.EvalSymlinks(planPath)
 	resolvedMaterialized, materializedErr := filepath.EvalSymlinks(materializedPath)
 	return planErr == nil && materializedErr == nil &&
-		filepath.Clean(resolvedPlan) == filepath.Clean(resolvedMaterialized)
+		sameResolvedPath(resolvedPlan, resolvedMaterialized)
+}
+
+func sameResolvedPath(left, right string) bool {
+	left = filepath.Clean(left)
+	right = filepath.Clean(right)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(left, right)
+	}
+	return left == right
 }
 
 func matchProviderSource(
@@ -419,6 +430,12 @@ func matchProviderSource(
 	}
 	var matches, primaryMatches []match
 	for _, source := range sources {
+		if !localArchive && isPiFamily(manifest.Manifest.Provider) && source.Key == source.DisplayPath {
+			primaryPath, err := materialized.EntryPath(sourceEntry)
+			if err != nil || !sameResolvedPath(source.DisplayPath, primaryPath) {
+				continue
+			}
+		}
 		var members []parser.SourceRef
 		var plan parser.RawCapturePlan
 		var supported bool
@@ -476,6 +493,15 @@ func matchProviderSource(
 	return matches[0].source, matches[0].members, nil
 }
 
+func isPiFamily(agent parser.AgentType) bool {
+	switch agent {
+	case parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentPrimeAgent, parser.AgentStepCode:
+		return true
+	default:
+		return false
+	}
+}
+
 // rawCaptureSourceIdentityMatches validates the provider-owned logical source
 // identity independently of its physical capture entries. Logical keys must
 // survive capture exactly. A source keyed by its display path instead uses the
@@ -498,7 +524,15 @@ type stablePathMap struct {
 	root    string
 	forward map[string]string
 	reverse map[string]string
-	prefix  string
+	// piFamily marks Pi-family providers, whose stored parent paths are
+	// literal: a '#' is part of the filename, so resolve never falls back from
+	// "file#id" to a shared container. These providers also get the
+	// case/separator-folded Windows lookup index. Every other provider keeps
+	// exact stable-path lookup plus the virtual-source container fallback, and
+	// windowsReverse stays nil.
+	piFamily       bool
+	windowsReverse map[string]string
+	prefix         string
 }
 
 func newStablePathMap(
@@ -506,10 +540,11 @@ func newStablePathMap(
 	materialized *Materialization,
 ) *stablePathMap {
 	paths := &stablePathMap{
-		root:    filepath.Clean(materialized.Root()),
-		forward: make(map[string]string, len(manifest.Manifest.Entries)),
-		reverse: make(map[string]string, len(manifest.Manifest.Entries)),
-		prefix:  "raw-manifest:" + manifest.ManifestID + ":",
+		root:     filepath.Clean(materialized.Root()),
+		forward:  make(map[string]string, len(manifest.Manifest.Entries)),
+		reverse:  make(map[string]string, len(manifest.Manifest.Entries)),
+		prefix:   "raw-manifest:" + manifest.ManifestID + ":",
+		piFamily: isPiFamily(manifest.Manifest.Provider),
 	}
 	sourceEntry := manifestPrimaryEntry(manifest)
 	clientRoot, separator := clientSourceRoot(manifest.Manifest.SourceKey, sourceEntry)
@@ -536,6 +571,7 @@ func newStablePathMap(
 		}
 	}
 	paths.bindClientAliases(manifest, sourceEntry, materialized)
+	paths.indexWindowsPaths()
 	return paths
 }
 
@@ -558,6 +594,7 @@ func manifestPrimaryEntry(manifest rawsync.CanonicalManifest) string {
 func (m *stablePathMap) bindSource(source parser.SourceRef, stable string) {
 	m.bind(source.DisplayPath, stable)
 	m.bind(source.FingerprintKey, stable)
+	m.indexWindowsPaths()
 }
 
 // bindClientAliases registers safe lexical aliases so an absolute client
@@ -581,6 +618,10 @@ func (m *stablePathMap) bindClientAliases(
 	if root == "" {
 		return
 	}
+	clientRoots := []string{root}
+	if m.piFamily {
+		clientRoots = append(clientRoots, manifest.Manifest.RootAliases...)
+	}
 	for _, entry := range manifest.Manifest.Entries {
 		local, err := materialized.EntryPath(entry.Path)
 		if err != nil {
@@ -590,15 +631,24 @@ func (m *stablePathMap) bindClientAliases(
 		if entry.Path == sourceEntry {
 			stable = manifest.Manifest.SourceKey
 		}
-		for _, alias := range []string{
-			joinClientSourcePath(root, separator, entry.Path),
-			joinClientSourcePath(root, "/", entry.Path),
-		} {
-			if alias == stable {
-				continue
+		for _, clientRoot := range clientRoots {
+			rootSeparator := separator
+			if strings.Contains(clientRoot, `\`) {
+				rootSeparator = `\`
 			}
-			if _, exists := m.reverse[alias]; !exists {
-				m.reverse[alias] = local
+			// A drive-root alias such as `C:\` keeps its separator after
+			// cleaning; trim it so both spellings join like the primary root.
+			clientRoot = strings.TrimRight(clientRoot, `/\`)
+			for _, alias := range []string{
+				joinClientSourcePath(clientRoot, rootSeparator, entry.Path),
+				joinClientSourcePath(clientRoot, "/", entry.Path),
+			} {
+				if alias == stable {
+					continue
+				}
+				if _, exists := m.reverse[alias]; !exists {
+					m.reverse[alias] = local
+				}
 			}
 		}
 	}
@@ -678,9 +728,22 @@ func (m *stablePathMap) resolve(stable string) (string, bool) {
 	if ok {
 		return local, true
 	}
-	if base, _, hasSuffix := parser.ParseVirtualSourcePath(stable); hasSuffix {
-		local, ok = m.reverse[base]
+	if !m.piFamily {
+		if base, _, hasSuffix := parser.ParseVirtualSourcePath(stable); hasSuffix {
+			local, ok = m.reverse[base]
+			if ok {
+				return local, true
+			}
+		}
 	}
+	if m.windowsReverse == nil {
+		return "", false
+	}
+	key, windowsPath := windowsStablePathKey(stable)
+	if !windowsPath {
+		return "", false
+	}
+	local, ok = m.windowsReverse[key]
 	return local, ok
 }
 
@@ -688,6 +751,49 @@ func (m *stablePathMap) resolve(stable string) (string, bool) {
 func SourceKeyEndsWithEntry(sourceKey, entry string) bool {
 	key := strings.ReplaceAll(sourceKey, "\\", "/")
 	return key == entry || strings.HasSuffix(key, "/"+entry)
+}
+
+func (m *stablePathMap) indexWindowsPaths() {
+	if !m.piFamily {
+		return
+	}
+	m.windowsReverse = make(map[string]string)
+	ambiguousWindowsReverse := make(map[string]struct{})
+	for stable, local := range m.reverse {
+		key, windowsPath := windowsStablePathKey(stable)
+		if !windowsPath {
+			continue
+		}
+		if _, ambiguous := ambiguousWindowsReverse[key]; ambiguous {
+			continue
+		}
+		if previous, exists := m.windowsReverse[key]; exists && previous != local {
+			delete(m.windowsReverse, key)
+			ambiguousWindowsReverse[key] = struct{}{}
+			continue
+		}
+		m.windowsReverse[key] = local
+	}
+}
+
+func windowsStablePathKey(value string) (string, bool) {
+	normalized := strings.ReplaceAll(value, `\`, "/")
+	if !strings.HasPrefix(value, `\\`) && !hasWindowsDrivePrefix(normalized) {
+		return "", false
+	}
+	cleaned := path.Clean(normalized)
+	if strings.HasPrefix(normalized, "//") && !strings.HasPrefix(cleaned, "//") {
+		cleaned = "/" + cleaned
+	}
+	return strings.ToLower(cleaned), true
+}
+
+func hasWindowsDrivePrefix(value string) bool {
+	if len(value) < 3 || value[1] != ':' || value[2] != '/' {
+		return false
+	}
+	first := value[0]
+	return first >= 'A' && first <= 'Z' || first >= 'a' && first <= 'z'
 }
 
 func sourceKeyEndsWithEntry(sourceKey, entry string) bool {

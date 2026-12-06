@@ -135,6 +135,12 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		return Result{}, ErrUnsupportedProvider
 	}
 	originalPlan := plan
+	// Aliases are compared and published in canonical order so plan ordering
+	// alone never produces an upload.
+	rootAliases, err := rawsync.NormalizeRootAliases(originalPlan.RootAliases)
+	if err != nil {
+		return Result{}, fmt.Errorf("rawcapture: invalid root aliases: %w", err)
+	}
 	root, err := c.store.ResolveConfiguredRoot(ctx, source.Provider, originalPlan.ConfiguredRoot)
 	if err != nil {
 		return Result{}, err
@@ -331,7 +337,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 	if base.PermanentlyRejected {
 		provisional = c.fullAssessment(observed, sourceBytes)
 	}
-	reservationBytes := captureReservationBytes(provisional)
+	reservationBytes := captureReservationBytes(provisional, rootAliases)
 	if reservation.ID == "" {
 		reservation, err = c.store.ReserveSourceCapture(ctx, identity, reservationBytes)
 		if errors.Is(err, rawcheckpoint.ErrOutboxFull) {
@@ -341,7 +347,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 			return Result{}, err
 		}
 	}
-	assessment, err := c.assessCapture(ctx, observed, sourceBytes, base, hasBase)
+	assessment, err := c.assessCapture(ctx, observed, sourceBytes, base, hasBase, rootAliases)
 	if err != nil {
 		return Result{}, err
 	}
@@ -395,16 +401,16 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		return Result{}, err
 	}
 	capturedAt := c.storeNow()
-	if err := c.validateForUpload(identity, captureID, capturedAt, assessment.entries); err != nil {
+	if err := c.validateForUpload(identity, captureID, capturedAt, assessment.entries, rootAliases); err != nil {
 		if assessment.mode != captureAppend {
 			return rejectOversizedManifest(identity, err)
 		}
 		assessment = c.fullAssessment(observed, sourceBytes)
-		if err := c.validateForUpload(identity, captureID, capturedAt, assessment.entries); err != nil {
+		if err := c.validateForUpload(identity, captureID, capturedAt, assessment.entries, rootAliases); err != nil {
 			return rejectOversizedManifest(identity, err)
 		}
 	}
-	requiredBytes := captureReservationBytes(assessment)
+	requiredBytes := captureReservationBytes(assessment, rootAliases)
 	if requiredBytes > reservation.ReservedBytes {
 		if err := c.store.ReleaseReservation(ctx, reservation.ID); err != nil {
 			return Result{}, err
@@ -473,7 +479,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 	if err := verifyOriginal(); err != nil {
 		return Result{}, err
 	}
-	if err := c.validateForUpload(identity, captureID, capturedAt, entries); err != nil {
+	if err := c.validateForUpload(identity, captureID, capturedAt, entries, rootAliases); err != nil {
 		return rejectOversizedManifest(identity, err)
 	}
 	predecessor := ""
@@ -487,6 +493,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		CapturedAt:           capturedAt,
 		Kind:                 rawsync.ManifestSnapshot,
 		Entries:              entries,
+		RootAliases:          slices.Clone(rootAliases),
 	}
 	var publishErr error
 	if runID == "" {
@@ -555,13 +562,13 @@ func (c *Capturer) provisionalAssessment(
 	}
 }
 
-func captureReservationBytes(assessment captureAssessment) int64 {
+func captureReservationBytes(assessment captureAssessment, rootAliases []string) int64 {
 	objectReferences := 0
 	for _, entry := range assessment.entries {
 		objectReferences += len(entry.Objects)
 	}
 	metadataBytes := rawcheckpoint.CaptureMetadataCharge(
-		len(assessment.entries), objectReferences,
+		len(assessment.entries), objectReferences, rootAliases...,
 	)
 	if assessment.objectBytes > math.MaxInt64-metadataBytes {
 		return math.MaxInt64
@@ -703,6 +710,7 @@ func (c *Capturer) assessCapture(
 	sourceBytes int64,
 	base rawcheckpoint.CaptureBaseState,
 	hasBase bool,
+	rootAliases []string,
 ) (captureAssessment, error) {
 	full := c.fullAssessment(observed, sourceBytes)
 	if !hasBase || len(observed) != len(base.Entries) {
@@ -760,9 +768,11 @@ func (c *Capturer) assessCapture(
 		}
 		prospective = append(prospective, cloneCapturedEntry(previous))
 	}
-	if suffixBytes == 0 {
+	if suffixBytes == 0 && slices.Equal(rootAliases, base.RootAliases) {
 		return captureAssessment{entries: prospective, unchanged: true}, nil
 	}
+	// A new, removed or changed alias with identical entries reuses every base
+	// object and publishes only the new alias metadata.
 	return captureAssessment{
 		mode: captureAppend, objectBytes: suffixBytes, entries: prospective,
 		appendBases: appendBases,
@@ -804,6 +814,7 @@ func (c *Capturer) validateForUpload(
 	captureID string,
 	capturedAt time.Time,
 	entries []rawcheckpoint.CapturedEntry,
+	rootAliases []string,
 ) error {
 	manifestEntries := make([]rawsync.Entry, 0, len(entries))
 	for _, entry := range entries {
@@ -814,7 +825,7 @@ func (c *Capturer) validateForUpload(
 		})
 	}
 	return rawsync.ValidateManifestForUpload(rawsync.Manifest{
-		SchemaVersion:    rawsync.ManifestSchemaVersion,
+		SchemaVersion:    rawsync.ManifestVersionForAliases(rootAliases),
 		Provider:         identity.Provider,
 		ConfiguredRootID: identity.ConfiguredRootID,
 		SourceKey:        identity.SourceKey,
@@ -822,6 +833,7 @@ func (c *Capturer) validateForUpload(
 		CapturedAt:       capturedAt,
 		Kind:             rawsync.ManifestSnapshot,
 		Entries:          manifestEntries,
+		RootAliases:      slices.Clone(rootAliases),
 	}, c.manifestLimits)
 }
 
@@ -864,7 +876,8 @@ func cloneCapturedEntry(entry rawcheckpoint.CapturedEntry) rawcheckpoint.Capture
 func sameCapturePlan(a, b parser.RawCapturePlan) bool {
 	if a.ConfiguredRoot != b.ConfiguredRoot || a.CaptureRoot != b.CaptureRoot ||
 		a.SourceKey != b.SourceKey || a.SnapshotPath != b.SnapshotPath || len(a.Entries) != len(b.Entries) ||
-		!slices.Equal(a.SidecarRoots, b.SidecarRoots) {
+		!slices.Equal(a.SidecarRoots, b.SidecarRoots) ||
+		!slices.Equal(a.RootAliases, b.RootAliases) {
 		return false
 	}
 	for i := range a.Entries {

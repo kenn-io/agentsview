@@ -36,6 +36,16 @@ func TestProviderCapabilitiesS3DiscoveryMatchConsumers(t *testing.T) {
 	}
 }
 
+func TestDirectAPIDoesNotAdvertiseRawCapture(t *testing.T) {
+	for _, factory := range ProviderFactories() {
+		if factory.Definition().Type == AgentDirectAPI {
+			assert.Equal(t, RawCaptureCapabilities{}, factory.Capabilities().RawCapture)
+			return
+		}
+	}
+	require.Fail(t, "Direct API provider not registered")
+}
+
 func TestProviderCapabilitiesAppOwnedStorePaths(t *testing.T) {
 	for _, agent := range []AgentType{AgentHermes, AgentAugureDesktop, AgentPi, AgentClaude, AgentType("unknown")} {
 		for _, path := range []string{"state.db", "state.db#one", "profile#one/state.db#two", "sessions/one.jsonl", "session_one.json", ""} {
