@@ -71,13 +71,17 @@ func TestCodexRawReplay(t *testing.T) {
 				plan, supported, err := parser.ResolveRawCapturePlan(t.Context(), provider, discovery.Sources[0])
 				require.NoError(t, err)
 				require.True(t, supported)
-				assert.Contains(t, plan.Entries, parser.RawCaptureEntry{Path: "alias-homes/case/session_index.jsonl", LocalPath: index})
+				assertRawCaptureEntryPath(t, plan.Entries, "alias-homes/case/session_index.jsonl", index)
 			}
 			if layout == "unlabeled run home" {
 				plan, supported, err := parser.ResolveRawCapturePlan(t.Context(), provider, discovery.Sources[0])
 				require.NoError(t, err)
 				require.True(t, supported)
-				assert.Equal(t, home, plan.CaptureRoot)
+				wantHome, err := filepath.EvalSymlinks(home)
+				require.NoError(t, err)
+				gotHome, err := filepath.EvalSymlinks(plan.CaptureRoot)
+				require.NoError(t, err)
+				assert.Equal(t, wantHome, gotHome)
 			}
 			if layout == "overlapping roots" || layout == "symlinked sessions" {
 				direct, err := provider.Parse(t.Context(), parser.ParseRequest{Source: discovery.Sources[0], ForceParse: true})
@@ -127,8 +131,8 @@ func TestCodexRawReplayMultipleHomeIndexes(t *testing.T) {
 	plan, supported, err := parser.ResolveRawCapturePlan(t.Context(), provider, discovery.Sources[0])
 	require.NoError(t, err)
 	require.True(t, supported)
-	assert.Contains(t, plan.Entries, parser.RawCaptureEntry{Path: "alias-homes/case/session_index.jsonl", LocalPath: filepath.Join(label, parser.CodexSessionIndexFilename)})
-	assert.Contains(t, plan.Entries, parser.RawCaptureEntry{Path: "alias-homes/case/.codex-run-v1-test/session_index.jsonl", LocalPath: filepath.Join(home, parser.CodexSessionIndexFilename)})
+	assertRawCaptureEntryPath(t, plan.Entries, "alias-homes/case/session_index.jsonl", filepath.Join(label, parser.CodexSessionIndexFilename))
+	assertRawCaptureEntryPath(t, plan.Entries, "alias-homes/case/.codex-run-v1-test/session_index.jsonl", filepath.Join(home, parser.CodexSessionIndexFilename))
 	manifest, objects := manifestFromCapturePlan(t, parser.AgentCodex, provider, discovery.Sources[0])
 	materialized, err := (Materializer{Store: &materializerStore{objects: objects}, BaseDir: t.TempDir(), MaxTotalBytes: 1 << 20}).Materialize(t.Context(), manifest)
 	require.NoError(t, err)
@@ -139,6 +143,22 @@ func TestCodexRawReplayMultipleHomeIndexes(t *testing.T) {
 		assert.Equal(t, []string{filepath.Join(materialized.Root(), "alias-homes", "case", ".codex-run-v1-test"), filepath.Join(materialized.Root(), "alias-homes", "case")}, dirs)
 	}
 	assertCodexReplayMatchesDirect(t, provider, discovery.Sources[0], "alias-homes/case")
+}
+
+func assertRawCaptureEntryPath(t *testing.T, entries []parser.RawCaptureEntry, logical, expected string) {
+	t.Helper()
+	want, err := filepath.EvalSymlinks(expected)
+	require.NoError(t, err)
+	for _, entry := range entries {
+		if entry.Path != logical {
+			continue
+		}
+		actual, err := filepath.EvalSymlinks(entry.LocalPath)
+		if err == nil && actual == want {
+			return
+		}
+	}
+	assert.Failf(t, "missing raw capture entry", "path %q with target %q", logical, want)
 }
 
 func assertCodexReplayMatchesDirect(t *testing.T, provider parser.Provider, source parser.SourceRef, wantProject string) {

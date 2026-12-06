@@ -31,10 +31,19 @@ var (
 )
 
 const (
-	ManifestSchemaVersion = 1
-	maxOpaqueIDBytes      = 128
-	maxSourceKeyBytes     = 4096
+	ManifestSchemaVersion        = 1
+	aliasesManifestSchemaVersion = 2
+	maxRootAliases               = 32
+	maxOpaqueIDBytes             = 128
 )
+
+// ManifestVersionForAliases selects the oldest wire format that carries the aliases.
+func ManifestVersionForAliases(aliases []string) int {
+	if len(aliases) == 0 {
+		return ManifestSchemaVersion
+	}
+	return aliasesManifestSchemaVersion
+}
 
 // AuthIdentity is the tenant and device identity supplied by authentication.
 type AuthIdentity struct {
@@ -100,6 +109,7 @@ type Manifest struct {
 	CapturedAt            time.Time        `json:"captured_at"`
 	Kind                  ManifestKind     `json:"kind"`
 	Entries               []Entry          `json:"entries,omitempty"`
+	RootAliases           []string         `json:"root_aliases,omitempty"`
 }
 
 // ManifestLimits bounds work and retained metadata before object-store access.
@@ -143,6 +153,7 @@ type canonicalEnvelope struct {
 	CapturedAt            time.Time        `json:"captured_at"`
 	Kind                  ManifestKind     `json:"kind"`
 	Entries               []Entry          `json:"entries,omitempty"`
+	RootAliases           []string         `json:"root_aliases,omitempty"`
 }
 
 // ParseCanonicalManifest reconstructs a canonical manifest only when the
@@ -179,6 +190,7 @@ func ParseCanonicalManifest(
 		CapturedAt:            envelope.CapturedAt,
 		Kind:                  envelope.Kind,
 		Entries:               envelope.Entries,
+		RootAliases:           envelope.RootAliases,
 	}, limits)
 	if err != nil {
 		return CanonicalManifest{}, err
@@ -209,9 +221,14 @@ func ValidateAndCanonicalize(
 		return CanonicalManifest{}, err
 	}
 
+	aliases, err := NormalizeRootAliases(manifest.RootAliases)
+	if err != nil {
+		return CanonicalManifest{}, err
+	}
 	canonical := manifest
 	canonical.CapturedAt = manifest.CapturedAt.UTC()
 	canonical.Entries = cloneEntries(manifest.Entries)
+	canonical.RootAliases = aliases
 	slices.SortFunc(canonical.Entries, func(a, b Entry) int {
 		return strings.Compare(a.Path, b.Path)
 	})
@@ -232,6 +249,7 @@ func ValidateAndCanonicalize(
 		CapturedAt:            canonical.CapturedAt,
 		Kind:                  canonical.Kind,
 		Entries:               canonical.Entries,
+		RootAliases:           canonical.RootAliases,
 	}
 	encoded, err := json.Marshal(envelope)
 	if err != nil {
@@ -299,6 +317,7 @@ func manifestsEqual(a, b Manifest) bool {
 		a.CapturedAt.Equal(b.CapturedAt) &&
 		a.CapturedAt.Location() == b.CapturedAt.Location() &&
 		a.Kind == b.Kind &&
+		slices.Equal(a.RootAliases, b.RootAliases) &&
 		slices.EqualFunc(a.Entries, b.Entries, entriesEqual)
 }
 
@@ -346,8 +365,12 @@ func integrityManifestLimits(manifest CanonicalManifest) ManifestLimits {
 }
 
 func validateManifestHeader(manifest Manifest) error {
-	if manifest.SchemaVersion != ManifestSchemaVersion {
+	if manifest.SchemaVersion != ManifestSchemaVersion &&
+		manifest.SchemaVersion != aliasesManifestSchemaVersion {
 		return fmt.Errorf("%w: unsupported manifest schema version %d", ErrInvalid, manifest.SchemaVersion)
+	}
+	if manifest.SchemaVersion == ManifestSchemaVersion && len(manifest.RootAliases) != 0 {
+		return fmt.Errorf("%w: manifest schema version 1 cannot declare root aliases", ErrInvalid)
 	}
 	if err := validateProvider(manifest.Provider); err != nil {
 		return err
@@ -382,14 +405,30 @@ func validateManifestHeader(manifest Manifest) error {
 	return nil
 }
 
-func validateSourceKey(value string) error {
-	if value == "" || len(value) > maxSourceKeyBytes || !utf8.ValidString(value) {
-		return fmt.Errorf("%w: source key is missing, oversized, or invalid UTF-8", ErrInvalid)
+// NormalizeRootAliases validates and sorts absolute client-side root aliases.
+// The aliases are lookup prefixes only; hosted replay never probes them.
+func NormalizeRootAliases(aliases []string) ([]string, error) {
+	if len(aliases) > maxRootAliases {
+		return nil, fmt.Errorf("%w: manifest root alias limit exceeded", ErrInvalid)
 	}
-	for _, r := range value {
-		if unicode.IsControl(r) {
-			return fmt.Errorf("%w: source key contains a control character", ErrInvalid)
+	validated := slices.Clone(aliases)
+	seen := make(map[string]struct{}, len(validated))
+	for _, alias := range validated {
+		if err := rawpath.ValidateRootAlias(alias); err != nil {
+			return nil, fmt.Errorf("%w: %s", ErrInvalid, err.Error())
 		}
+		if _, exists := seen[alias]; exists {
+			return nil, fmt.Errorf("%w: duplicate manifest root alias", ErrInvalid)
+		}
+		seen[alias] = struct{}{}
+	}
+	slices.Sort(validated)
+	return validated, nil
+}
+
+func validateSourceKey(value string) error {
+	if err := rawpath.ValidateSourceKey(value); err != nil {
+		return fmt.Errorf("%w: %s", ErrInvalid, err.Error())
 	}
 	return nil
 }
@@ -406,8 +445,8 @@ func validateEntries(manifest Manifest, limits ManifestLimits) ([]ObjectRef, err
 		if err := validateEntryPath(entry.Path, limits.MaxPathBytes); err != nil {
 			return nil, err
 		}
-		if err := claimEntryPath(entry.Path, filePaths, directoryPaths); err != nil {
-			return nil, err
+		if err := rawpath.ClaimEntry(entry.Path, filePaths, directoryPaths); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
 		if entry.Type != "file" {
 			return nil, fmt.Errorf("%w: unsupported entry type %q", ErrInvalid, entry.Type)
@@ -459,46 +498,6 @@ func validateEntryPath(value string, maxBytes int) error {
 		return fmt.Errorf("%w: entry path: %w", ErrInvalid, err)
 	}
 	return nil
-}
-
-// claimEntryPath records one file entry path and rejects the collisions that
-// make a manifest unmaterializable: two entries claiming one logical
-// location, exactly or under case-insensitive platform comparison, and one
-// file path doubling as a parent directory of another. Detection works from
-// maps of already-claimed locations, so the outcome never depends on entry
-// order.
-func claimEntryPath(entryPath string, filePaths, directoryPaths map[string]string) error {
-	key := rawpath.PlatformKey(entryPath)
-	if other, ok := filePaths[key]; ok {
-		if other == entryPath {
-			return fmt.Errorf("%w: duplicate manifest path %q", ErrInvalid, entryPath)
-		}
-		return fmt.Errorf(
-			"%w: manifest path %q differs from %q only by letter case", ErrInvalid, entryPath, other,
-		)
-	}
-	if descendant, ok := directoryPaths[key]; ok {
-		return fmt.Errorf(
-			"%w: manifest file path %q is also a parent directory of %q",
-			ErrInvalid, entryPath, descendant,
-		)
-	}
-	filePaths[key] = entryPath
-	for ancestor := key; ; {
-		slash := strings.LastIndex(ancestor, "/")
-		if slash <= 0 {
-			return nil
-		}
-		ancestor = ancestor[:slash]
-		if file, ok := filePaths[ancestor]; ok {
-			return fmt.Errorf(
-				"%w: manifest file path %q is also a parent directory of %q", ErrInvalid, file, entryPath,
-			)
-		}
-		if _, ok := directoryPaths[ancestor]; !ok {
-			directoryPaths[ancestor] = entryPath
-		}
-	}
 }
 
 // validateProvider fails closed for providers the server cannot classify and
