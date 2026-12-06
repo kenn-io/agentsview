@@ -139,10 +139,13 @@ func QueryFrictionErrors(ctx context.Context, query func(context.Context, string
 
 // frictionReviewed reports whether any live session carries a review marker.
 // The Friction Log is opt-in, and review stamps the marker even when it finds
-// nothing, so its absence separates "never reviewed" from "no match".
+// nothing, so its absence separates "never reviewed" from "no match". Sessions
+// review skipped (too large, or a detector failed) carry a ":skipped" marker
+// and do not count.
 func frictionReviewed(ctx context.Context, query func(context.Context, string, ...any) (*sql.Rows, error)) (bool, error) {
 	rows, err := query(ctx, `SELECT 1 FROM sessions
-		WHERE deleted_at IS NULL AND COALESCE(friction_rules_version, '') <> '' LIMIT 1`)
+		WHERE deleted_at IS NULL AND COALESCE(friction_rules_version, '') <> ''
+		  AND friction_rules_version NOT LIKE '%:skipped' LIMIT 1`)
 	if err != nil {
 		return false, fmt.Errorf("checking friction review: %w", err)
 	}

@@ -85,6 +85,14 @@ func TestLookupFrictionErrorsReportsUnreviewedArchive(t *testing.T) {
 	_, err := d.LookupFrictionErrors(ctx, q)
 	require.ErrorIs(t, err, ErrFrictionNotReviewed)
 
+	// A session review skipped is not a completed review.
+	insertSession(t, d, "skipped", "proj")
+	require.NoError(t, d.UpdateSessionSignals(ctx, "skipped", SessionSignalUpdate{Friction: &SessionFrictionUpdate{
+		RulesVersion: friction.SkippedRulesVersion, Hash: FrictionHash(nil, friction.SkippedRulesVersion),
+	}}))
+	_, err = d.LookupFrictionErrors(ctx, q)
+	require.ErrorIs(t, err, ErrFrictionNotReviewed)
+
 	// Review stamps a session even when it finds nothing, so an empty
 	// result then means the error was not seen.
 	require.NoError(t, d.UpdateSessionSignals(ctx, "unreviewed", SessionSignalUpdate{Friction: &SessionFrictionUpdate{
