@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"database/sql"
@@ -188,8 +187,6 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "gemini")
 	cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), InstallationID: "0123456789abcdef0123456789abcdef", AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
 	cfg.Host = "127.0.0.1"
-	cfg.SyncInterval = 10 * time.Millisecond
-	cfg.BackgroundSyncInterval = 10 * time.Millisecond
 	writeReloadGeminiSession(t, root, "aaa")
 	var seed bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
@@ -259,6 +256,13 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 		testjsonl.GeminiUserMsg("user", "2026-08-09T10:00:00Z", "hello from live"),
 		testjsonl.GeminiUserMsg("user", "2026-08-09T10:02:00Z", "new live message"),
 	})), 0o644))
+	releaseWatchers()
+	require.Eventually(t, func() bool {
+		ingestion.mu.Lock()
+		defer ingestion.mu.Unlock()
+		return ingestion.watchers != nil && ingestion.startupCatchupPending
+	}, 10*time.Second, 10*time.Millisecond, "monitoring must attach while startup is still pending")
+	require.Contains(t, restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":true`)
 	restartGet(t, base+"/api/v1/sessions/gemini:aaa/messages")
 	ingestion.mu.Lock()
 	pendingRefresh := ingestion.refreshing["gemini:aaa"]
@@ -280,48 +284,46 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 		return strings.Contains(restartGet(t, base+"/api/v1/sessions/gemini:aaa/messages"), "new live message")
 	}, 10*time.Second, 50*time.Millisecond)
 	require.Contains(t, restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":true`)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/events", nil)
-	require.NoError(t, err)
-	resp, err := http.DefaultClient.Do(req)
-	require.NoError(t, err)
-	defer resp.Body.Close()
-	scanner := bufio.NewScanner(resp.Body)
-	require.True(t, scanner.Scan())
-	require.Contains(t, scanner.Text(), "events_ready")
 	releaseLater()
-	found := false
-	for scanner.Scan() {
-		if strings.Contains(scanner.Text(), `"scope":"sync"`) {
-			found = true
-			break
-		}
-	}
-	require.True(t, found, "startup should emit a sync event: %v", scanner.Err())
 	require.Eventually(t, func() bool {
-		return strings.Contains(restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":false`)
-	}, 30*time.Second, 100*time.Millisecond)
-	require.Contains(t, restartGet(t, base+"/api/v1/sessions/gemini:aaa/messages"), "new live message")
+		ingestion.mu.Lock()
+		defer ingestion.mu.Unlock()
+		return !ingestion.startupCatchupPending
+	}, 30*time.Second, 100*time.Millisecond, "the initial watcher catch-up should finish")
+}
 
-	for {
-		select {
-		case <-liveEntered:
-		default:
-			goto drainedLiveReads
-		}
-	}
-
-drainedLiveReads:
+func TestStartupCatchupSkipsSettledSessionRefresh(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "source")
+	cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
+	writeReloadGeminiSession(t, root, "aaa")
+	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: cfg.AgentDirs})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	const sessionID = "gemini:aaa"
+	before, err := database.GetSessionFull(t.Context(), sessionID)
+	require.NoError(t, err)
+	require.NotNil(t, before)
+	ingestion := newDaemonIngestionDeferred(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
+	defer func() {
+		ingestion.mu.Lock()
+		ingestion.watchers = nil
+		ingestion.mu.Unlock()
+		ingestion.Stop()
+	}()
 	ingestion.mu.Lock()
-	watchers := ingestion.watchers
 	ingestion.watchers = &ingestionWatchers{}
 	ingestion.mu.Unlock()
-	ingestion.RefreshSessionDuringWatcherSetup(t.Context(), "gemini:aaa")
-	ingestion.mu.Lock()
-	ingestion.watchers = watchers
-	ingestion.mu.Unlock()
-	require.Empty(t, liveEntered, "a read after watcher attachment must not start a session refresh")
+	require.NoError(t, os.WriteFile(reloadGeminiSessionPath(root, "aaa"), []byte(testjsonl.GeminiSessionJSON("aaa", "project", "2026-08-09T10:00:00Z", "2026-08-09T10:02:00Z", []map[string]any{
+		testjsonl.GeminiUserMsg("user", "2026-08-09T10:00:00Z", "hello from aaa"),
+		testjsonl.GeminiUserMsg("user", "2026-08-09T10:02:00Z", "new after catch-up"),
+	})), 0o644))
+	ingestion.RefreshSessionDuringStartupCatchup(t.Context(), sessionID)
+	after, err := database.GetSessionFull(t.Context(), sessionID)
+	require.NoError(t, err)
+	require.NotNil(t, after)
+	assert.Equal(t, before.MessageCount, after.MessageCount, "settled monitoring must not refresh a changed source")
 }
 
 func TestStartupSessionRefreshPreservesArchiveAndFreshness(t *testing.T) {

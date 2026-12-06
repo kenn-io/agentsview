@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -117,7 +116,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 		name                          string
 		scoped, skip, fail, persisted bool
 	}{
-		{name: "ordinary"},
+		{name: "no scoped upgrade"},
 		{name: "scoped upgrade", scoped: true},
 		{name: "persisted scoped upgrade with skip initial sync", scoped: true, skip: true, persisted: true},
 		{name: "scoped upgrade with incomplete pass", scoped: true, fail: true},
@@ -131,20 +130,17 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			cfg.EventsCoalesceInterval = 0
 			const sessionID = "visible-seed-0"
 			path := writeRestartSession(t, cfg, sessionID)
-			if tc.scoped {
-				content := testjsonl.NewSessionBuilder().
-					AddClaudeUser("2026-01-02T00:00:00Z", sessionID).
-					AddClaudeAssistantUsage("2026-01-02T00:00:01Z", "reply", testjsonl.ClaudeAssistantUsage{
-						MessageID: "message-a", RequestID: "request-a", Model: "claude-sonnet-4-5", InputTokens: 1234, OutputTokens: 42,
-					}).
-					AddClaudeUser("2026-01-02T00:00:02Z", "follow up").String()
-				require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
-			}
+			content := testjsonl.NewSessionBuilder().
+				AddClaudeUser("2026-01-02T00:00:00Z", sessionID).
+				AddClaudeAssistantUsage("2026-01-02T00:00:01Z", "reply", testjsonl.ClaudeAssistantUsage{
+					MessageID: "message-a", RequestID: "request-a", Model: "claude-sonnet-4-5", InputTokens: 1234, OutputTokens: 42,
+				}).
+				AddClaudeUser("2026-01-02T00:00:02Z", "follow up").String()
+			require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 			var seed bytes.Buffer
 			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
 			if tc.scoped {
-				const oldVersion = scopedUpgradeFixtureVersion
-				require.NotEmpty(t, db.ScopedDataVersionProviders(oldVersion, db.CurrentDataVersion()),
+				require.NotEmpty(t, db.ScopedDataVersionProviders(scopedUpgradeFixtureVersion, db.CurrentDataVersion()),
 					"fixture must exercise a scoped parser upgrade")
 				require.Equal(t, 208, db.CurrentDataVersion(), "update fixture for the latest parser upgrade")
 				conn, err := sql.Open("sqlite3", cfg.DBPath)
@@ -152,11 +148,17 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				_, err = conn.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id IN (SELECT id FROM sessions WHERE agent='claude') AND content LIKE 'visible-seed-%'`)
 				require.NoError(t, err)
 				if tc.persisted {
-					markScopedUpgradePending(t, conn, oldVersion)
-				} else {
-					_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=?`, oldVersion)
+					_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE agent='claude'`, scopedUpgradeFixtureVersion)
 					require.NoError(t, err)
-					_, err = conn.ExecContext(t.Context(), fmt.Sprintf(`PRAGMA user_version=%d`, oldVersion))
+					_, err = conn.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
+					require.NoError(t, err)
+					var version int
+					require.NoError(t, conn.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version))
+					require.Equal(t, db.CurrentDataVersion(), version)
+				} else {
+					_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=?`, scopedUpgradeFixtureVersion)
+					require.NoError(t, err)
+					_, err = conn.ExecContext(t.Context(), fmt.Sprintf(`PRAGMA user_version=%d`, scopedUpgradeFixtureVersion))
 					require.NoError(t, err)
 				}
 				require.NoError(t, conn.Close())
@@ -169,11 +171,6 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, f.Close())
 			}
-
-			watchersEntered, watchersRelease := make(chan struct{}), make(chan struct{})
-			releaseWatchers := sync.OnceFunc(func() { close(watchersRelease) })
-			defer releaseWatchers()
-			var ingestion *daemonIngestion
 
 			started, release := make(chan syncWorkerRequest, 1), make(chan struct{})
 			restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
@@ -199,32 +196,14 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				return decodeSingleResult(t, &out), err
 			})
 			t.Cleanup(restore)
-			serveOpts := serveOptions{SkipInitialSync: tc.skip}
-			if tc.scoped {
-				serveOpts.configureIngestion = func(d *daemonIngestion) {
-					ingestion = d
-					d.startWatchersFn = func(c config.Config) *ingestionWatchers {
-						close(watchersEntered)
-						<-watchersRelease
-						return d.startWatchers(c)
-					}
-				}
-			}
-			base := startRestartServe(t, cfg, serveOpts)
-			if tc.scoped {
-				select {
-				case <-watchersEntered:
-				case <-time.After(10 * time.Second):
-					require.FailNow(t, "watcher setup did not start")
-				}
-			}
+			base := startRestartServe(t, cfg, serveOptions{SkipInitialSync: tc.skip})
 			if !tc.scoped {
 				require.Eventually(t, func() bool {
 					status := restartGet(t, base+"/api/v1/sync/status")
 					return strings.Contains(status, `"startup_pending":false`) &&
 						strings.Contains(restartGet(t, base+"/api/v1/sessions/sidebar-index?limit=500"), "before-worker")
 				}, 30*time.Second, 100*time.Millisecond)
-				assert.Empty(t, started, "ordinary startup must not launch a worker in a test binary")
+				assert.Empty(t, started, "a restart without a scoped upgrade should keep startup in-process")
 				return
 			}
 			select {
@@ -245,12 +224,9 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
 				require.Contains(t, contents, "old transcript")
 				assert.NotContains(t, contents, sessionID)
-				ingestion.mu.Lock()
-				watchersAttached, refreshCount := ingestion.watchers != nil, len(ingestion.refreshing)
-				ingestion.mu.Unlock()
-				assert.False(t, watchersAttached)
-				assert.Zero(t, refreshCount, "a scoped upgrade must not start a session refresh")
-				releaseWatchers()
+				if tc.fail {
+					assert.NotContains(t, contents, "partial-commit")
+				}
 			}
 			if tc.scoped && !tc.persisted && !tc.fail {
 				require.Eventually(t, func() bool {
@@ -283,7 +259,6 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			require.True(t, scanner.Scan())
 			require.Contains(t, scanner.Text(), "events_ready")
 			if tc.fail {
-				require.NotContains(t, restartGet(t, base+"/api/v1/sessions/"+sessionID+"/messages"), "partial-commit")
 				close(release)
 				require.Eventually(t, func() bool {
 					status := restartGet(t, base+"/api/v1/sync/status")
@@ -299,7 +274,8 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 					}
 				}
 				require.True(t, found, "failed worker should invalidate session details: %v", scanner.Err())
-				require.Contains(t, restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages"), "partial-commit")
+				require.Contains(t, restartContents(t,
+					base+"/api/v1/sessions/"+sessionID+"/messages"), "partial-commit")
 				response, err := restartTestRequest(t, http.MethodPut,
 					base+"/api/v1/sessions/missing/star", "{}", "")
 				require.NoError(t, err)
@@ -340,16 +316,6 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			require.NotContains(t, contents, "old transcript")
 		})
 	}
-}
-
-// markScopedUpgradePending records a parser upgrade that a restart must
-// apply in the startup worker.
-func markScopedUpgradePending(t *testing.T, conn *sql.DB, oldVersion int) {
-	t.Helper()
-	_, err := conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE agent='claude'`, oldVersion)
-	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
-	require.NoError(t, err)
 }
 
 func TestServeStartupWorkerWithoutChangesDoesNotEmitSessions(t *testing.T) {

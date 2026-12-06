@@ -409,7 +409,7 @@ func (s *Server) humaGetMessages(
 	in *messageListInput,
 ) (*jsonOutput[*service.MessageList], error) {
 	if s.ingestionFreshness != nil {
-		s.ingestionFreshness.RefreshSessionDuringWatcherSetup(ctx, in.ID)
+		s.ingestionFreshness.RefreshSessionDuringStartupCatchup(ctx, in.ID)
 	}
 	limit := clampLimit(in.Limit, db.DefaultMessageLimit, db.MaxMessageLimit)
 	filter := service.MessageFilter{
