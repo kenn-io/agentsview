@@ -932,12 +932,14 @@ func (s cursorSourceSet) Fingerprint(
 		return SourceFingerprint{}, fmt.Errorf("stat %s: source is a directory", path)
 	}
 	key := firstNonEmptyJSONLString(source.FingerprintKey, source.Key, path)
-	if info.Size() > maxCursorTranscriptSize {
+	if info.Size() > CursorMaxTranscriptBytes() {
 		// Parse skips an oversized transcript without reading its companion
 		// store, so the store must not change this fingerprint. A store hash
 		// here would never match the hash stored for a session archived
 		// before the transcript grew, which invalidates the skip-cache entry
-		// and rereads the file on every pass.
+		// and rereads the file on every pass. Raising the cap above the
+		// file's size switches it back to a content-hash fingerprint, which
+		// changes its skip-cache key, so the next pass parses it.
 		return SourceFingerprint{
 			Key:     key,
 			Size:    info.Size(),

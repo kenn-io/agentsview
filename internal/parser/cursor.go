@@ -11,19 +11,56 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
 	"github.com/tidwall/gjson"
 )
 
-// maxCursorTranscriptSize is the maximum transcript file size
-// we'll read into memory. Cursor transcripts are typically
-// under 500 KB; 10 MB provides generous headroom.
-const maxCursorTranscriptSize = 10 << 20
+// DefaultCursorMaxTranscriptMB is the default largest Cursor transcript, in
+// MiB, that the parser reads into memory. Cursor transcripts are typically
+// under 500 KB; 10 MiB provides generous headroom.
+const DefaultCursorMaxTranscriptMB = 10
+
+// cursorMaxTranscriptBytes holds the configured transcript cap. It is
+// process-wide so every provider instance, the sync-worker child, and the S3
+// skip cache agree on which transcripts are oversized.
+var cursorMaxTranscriptBytes atomic.Int64
+
+func init() {
+	cursorMaxTranscriptBytes.Store(DefaultCursorMaxTranscriptMB << 20)
+}
+
+// SetCursorMaxTranscriptMB sets the largest Cursor transcript, in MiB, that
+// the parser reads. A value below 1 restores the default.
+func SetCursorMaxTranscriptMB(mb int) {
+	if mb < 1 {
+		mb = DefaultCursorMaxTranscriptMB
+	}
+	cursorMaxTranscriptBytes.Store(int64(mb) << 20)
+}
+
+// CursorMaxTranscriptBytes returns the current Cursor transcript cap in bytes.
+func CursorMaxTranscriptBytes() int64 {
+	return cursorMaxTranscriptBytes.Load()
+}
+
+// CursorTranscriptCacheQualifier returns empty for a Cursor transcript of the
+// given size that the parser will read, or names the cap that makes it
+// oversized. The S3 skip cache records it with the object fingerprint, which
+// does not otherwise change with the cap, so raising the cap fetches an
+// unchanged oversized object again.
+func CursorTranscriptCacheQualifier(size int64) string {
+	limit := CursorMaxTranscriptBytes()
+	if size <= limit {
+		return ""
+	}
+	return "cursor_max_bytes=" + strconv.FormatInt(limit, 10)
+}
 
 // errCursorTranscriptTooLarge reports a transcript over
-// maxCursorTranscriptSize. Parse turns it into a SkipOversized outcome.
+// CursorMaxTranscriptBytes. Parse turns it into a SkipOversized outcome.
 var errCursorTranscriptTooLarge = errors.New("file too large")
 
 // parseSession parses a Cursor agent transcript file. Transcripts are plain
@@ -55,26 +92,25 @@ func (p *cursorProvider) parseSession(
 	// Reject a file already over the cap without reading it. A stored
 	// session on an older data version bypasses the skip cache on every
 	// pass, so this check must stay cheap.
-	if info.Size() > maxCursorTranscriptSize {
+	limit := CursorMaxTranscriptBytes()
+	if info.Size() > limit {
 		return nil, nil, fmt.Errorf(
 			"skip %s: %w (size %d bytes, max %d)",
-			path, errCursorTranscriptTooLarge, info.Size(), maxCursorTranscriptSize,
+			path, errCursorTranscriptTooLarge, info.Size(), limit,
 		)
 	}
 
 	// Use LimitReader to enforce the size cap even if the
 	// file grows after Fstat. Read one extra byte so we can
 	// detect truncation.
-	data, err := io.ReadAll(
-		io.LimitReader(f, maxCursorTranscriptSize+1),
-	)
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return nil, nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	if int64(len(data)) > maxCursorTranscriptSize {
+	if int64(len(data)) > limit {
 		return nil, nil, fmt.Errorf(
 			"skip %s: %w (read %d bytes, max %d)",
-			path, errCursorTranscriptTooLarge, len(data), maxCursorTranscriptSize,
+			path, errCursorTranscriptTooLarge, len(data), limit,
 		)
 	}
 

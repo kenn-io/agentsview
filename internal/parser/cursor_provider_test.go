@@ -400,7 +400,7 @@ func TestCursorProviderSkipsOversizedTranscript(t *testing.T) {
 	require.NoError(t, os.MkdirAll(transcriptsDir, 0o755))
 	file, err := os.Create(sourcePath)
 	require.NoError(t, err)
-	require.NoError(t, file.Truncate(maxCursorTranscriptSize+1))
+	require.NoError(t, file.Truncate(CursorMaxTranscriptBytes()+1))
 	require.NoError(t, file.Close())
 
 	provider, ok := NewProvider(AgentCursor, ProviderConfig{
@@ -415,7 +415,7 @@ func TestCursorProviderSkipsOversizedTranscript(t *testing.T) {
 	fingerprint, err := provider.Fingerprint(t.Context(), sources[0])
 	require.NoError(t, err)
 	assert.Equal(t, sourcePath, fingerprint.Key)
-	assert.Equal(t, int64(maxCursorTranscriptSize+1), fingerprint.Size)
+	assert.Equal(t, CursorMaxTranscriptBytes()+1, fingerprint.Size)
 	assert.Positive(t, fingerprint.MTimeNS)
 	assert.Empty(t, fingerprint.Hash)
 

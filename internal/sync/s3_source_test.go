@@ -2673,3 +2673,65 @@ func TestProcessFileS3CodexCachedSkipChecksIndexTitle(t *testing.T) {
 	assert.False(t, res.skip)
 	assert.True(t, res.noCacheSkip)
 }
+
+// Raising cursor_max_transcript_mb fetches and imports an S3 Cursor object
+// that an earlier pass skip-cached as oversized. This test changes the
+// process-wide cap, so it must not run in parallel.
+func TestSyncAllCursorS3RaisedCapImportsSkippedObject(t *testing.T) {
+	t.Cleanup(func() { parser.SetCursorMaxTranscriptMB(0) })
+	database := openTestDB(t)
+	const root = "s3://bucket/laptop/raw/cursor"
+	const uri = root + "/demo-proj/11111111-2222-4333-8444-777777777777.jsonl"
+	content := `{"role":"user","message":{"content":[{"type":"text","text":"` +
+		strings.Repeat("x", 11<<20) + `"}]}}` + "\n"
+	mtime := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC)
+	oldFetch, oldStat := fetchS3Object, statS3Object
+	t.Cleanup(func() { fetchS3Object, statS3Object = oldFetch, oldStat })
+	var fetches atomic.Int32
+	fetchS3Object = func(got string) (io.ReadCloser, error) {
+		if got != uri {
+			return nil, missingS3ObjectError()
+		}
+		fetches.Add(1)
+		return io.NopCloser(strings.NewReader(content)), nil
+	}
+	statS3Object = func(string) (parser.S3Object, error) {
+		return parser.S3Object{}, missingS3ObjectError()
+	}
+	def, ok := parser.AgentByType(parser.AgentCursor)
+	require.True(t, ok)
+	factory := processFixtureFactory{provider: &processFixtureProvider{
+		Def: def, Caps: parser.Capabilities{
+			Source: parser.SourceCapabilities{DiscoverSources: parser.CapabilitySupported},
+		},
+		discovered: []parser.SourceRef{{
+			Provider: parser.AgentCursor, Key: uri, DisplayPath: uri,
+			FingerprintKey: uri, ProjectHint: "demo-proj",
+			Opaque: parser.S3DiscoveredSource{
+				URI: uri, Project: "demo-proj",
+				Machine: "laptop", Size: int64(len(content)), MtimeNS: mtime.UnixNano(),
+				Fingerprint: "etag-1",
+			},
+		}},
+	}}
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCursor: {root}},
+		Machine:   "local", DisableFilesystemProjectDiscovery: true,
+		ProviderFactories: []parser.ProviderFactory{factory},
+	})
+	t.Cleanup(engine.Close)
+
+	stats := engine.SyncAll(t.Context(), nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Skipped)
+	require.EqualValues(t, 1, fetches.Load())
+
+	parser.SetCursorMaxTranscriptMB(12)
+	stats = engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	assert.Equal(t, 1, stats.Synced)
+	assert.EqualValues(t, 2, fetches.Load())
+	sess, err := database.GetSession(t.Context(), "laptop~cursor:11111111-2222-4333-8444-777777777777")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+}

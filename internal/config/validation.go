@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // ValidationScope selects the sections consumed by a command. Zero validates
@@ -43,6 +45,7 @@ func (c *Config) validateSections() error {
 		name     string
 		validate func() error
 	}{
+		{ScopeLocal, "cursor_max_transcript_mb", c.applyCursorMaxTranscriptMB},
 		{ScopeServer, "proxy", func() error { return normalizeProxyConfig(&c.Proxy) }},
 		// The public URL joins the allowed origins, so one bad value is one warning.
 		{ScopeServer, "public_url/public_origins", c.resolvePublicConfig},
@@ -64,6 +67,24 @@ func (c *Config) validateSections() error {
 			return err
 		}
 	}
+	return nil
+}
+
+// maxCursorTranscriptMB bounds cursor_max_transcript_mb. Sync reads a whole
+// transcript into memory, so the cap is also a memory limit per parse.
+const maxCursorTranscriptMB = 4096
+
+// applyCursorMaxTranscriptMB validates cursor_max_transcript_mb and applies it
+// process-wide, so every sync engine, worker, and S3 pass uses the same cap.
+func (c *Config) applyCursorMaxTranscriptMB() error {
+	mb := c.CursorMaxTranscriptMB
+	if mb < 0 || mb > maxCursorTranscriptMB {
+		return fmt.Errorf(
+			"cursor_max_transcript_mb must be between 1 and %d, got %d",
+			maxCursorTranscriptMB, mb,
+		)
+	}
+	parser.SetCursorMaxTranscriptMB(mb)
 	return nil
 }
 

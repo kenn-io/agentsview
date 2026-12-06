@@ -43,17 +43,23 @@ func s3SourceFileInfo(file parser.DiscoveredFile) (os.FileInfo, error) {
 }
 
 func s3SourceFingerprint(file parser.DiscoveredFile) string {
-	if file.SourceFingerprint != "" {
-		return file.SourceFingerprint
+	fingerprint := file.SourceFingerprint
+	size := file.SourceSize
+	if fingerprint == "" && file.SourceMtime == 0 {
+		obj, err := statS3SourceObject(file)
+		if err != nil {
+			return ""
+		}
+		fingerprint, size = obj.Fingerprint, obj.Size
 	}
-	if file.SourceMtime != 0 {
-		return ""
+	if file.Agent == parser.AgentCursor {
+		// An oversized Cursor object is skip-cached under the cap that made
+		// it oversized, so raising the cap fetches it again.
+		if qualifier := parser.CursorTranscriptCacheQualifier(size); qualifier != "" {
+			return fingerprint + "|" + qualifier
+		}
 	}
-	obj, err := statS3SourceObject(file)
-	if err != nil {
-		return ""
-	}
-	return obj.Fingerprint
+	return fingerprint
 }
 
 func statS3SourceObject(file parser.DiscoveredFile) (parser.S3Object, error) {
