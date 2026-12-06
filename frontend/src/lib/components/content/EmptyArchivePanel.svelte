@@ -14,7 +14,7 @@
   import { router } from "../../stores/router.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { settings } from "../../stores/settings.svelte.js";
-  import { isRemoteConnection } from "../../api/runtime.js";
+  import { isLoopbackHostname, isRemoteConnection } from "../../api/runtime.js";
   import { ui } from "../../stores/ui.svelte.js";
   import SidebarToggleButton from "../layout/SidebarToggleButton.svelte";
   import InlineCode from "../shared/InlineCode.svelte";
@@ -31,8 +31,15 @@
   );
   const detected = $derived(enabledProviders.filter((provider) => provider.found_dirs.length > 0));
   const checkedFolders = $derived(enabledProviders.filter((provider) => provider.dirs.length > 0));
+  // Same-origin non-loopback pages (LAN IP or reverse proxy) have no saved
+  // remote URL, so check the page hostname as well as Remote settings.
+  const isRemoteServer = $derived(
+    isRemoteConnection() ||
+      typeof window === "undefined" ||
+      !isLoopbackHostname(window.location.hostname),
+  );
   // The prompt sets up the computer the browser runs on, not a remote server.
-  const showPrompt = $derived(!isRemoteConnection());
+  const showPrompt = $derived(!isRemoteServer);
   // Odd segments were inside backticks and render as inline code.
   const promptSegments = AGENT_SETUP_PROMPT.split("`");
 
@@ -72,7 +79,7 @@
         <section class="empty-archive-sheet" aria-labelledby="empty-archive-detected">
           <div class="empty-archive-sheet-head">
             <h3 id="empty-archive-detected">
-              {isRemoteConnection() ? m.empty_archive_detected_remote_title() : m.empty_archive_detected_title()}
+              {isRemoteServer ? m.empty_archive_detected_remote_title() : m.empty_archive_detected_title()}
             </h3>
             {#if detected.length === 0}
               <span class="empty-archive-status"><StatusDot status="stale" label="" />{m.empty_archive_none_found()}</span>

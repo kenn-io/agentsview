@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({ copyToClipboard: vi.fn<(text: string) => Promi
 vi.mock("../../utils/clipboard.js", () => ({ copyToClipboard: mocks.copyToClipboard }));
 
 let component: ReturnType<typeof mount> | null = null;
+const originalLocation = window.location;
 const writableVersion = {
   api_version: 1,
   build_date: "",
@@ -76,6 +77,11 @@ afterEach(() => {
   mocks.copyToClipboard.mockReset();
   router.route = "sessions";
   router.params = {};
+  Object.defineProperty(window, "location", {
+    value: originalLocation,
+    configurable: true,
+    writable: true,
+  });
   window.history.replaceState(null, "", "/");
 });
 
@@ -146,15 +152,16 @@ describe("EmptyArchivePanel", () => {
     expect(detectedText()).toContain("Claude Code");
     expect(detectedText()).toContain("/sessions/claude");
     expect(detectedText()).not.toContain("Codex");
-    expect(document.body.textContent).not.toContain("No session folders found yet");
+    expect(document.body.textContent).not.toContain("No folders found for enabled providers");
   });
 
-  it("says no folders were found when no enabled agent has one", async () => {
+  it("clarifies enabled providers and Settings when only a disabled agent has a folder", async () => {
     settings.disabledAgents = ["claude"];
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
     expect(document.querySelector(".empty-archive-detected")).toBeNull();
-    expect(document.body.textContent).toContain("No session folders found yet");
+    expect(document.body.textContent).toContain("No folders found for enabled providers");
+    expect(document.body.textContent).toContain("Settings > Session providers");
   });
 
   it("lists only enabled agents' folders under the folders AgentsView checks", async () => {
@@ -193,7 +200,7 @@ describe("EmptyArchivePanel", () => {
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
     expect(document.body.textContent).not.toContain("Detected on");
-    expect(document.body.textContent).not.toContain("No session folders found yet");
+    expect(document.body.textContent).not.toContain("No folders found for enabled providers");
     expect(document.body.textContent).toContain("Import a ChatGPT export");
   });
 
@@ -294,6 +301,42 @@ describe("EmptyArchivePanel", () => {
     );
     expect(document.body.textContent).not.toContain("Set up with your coding agent");
   });
+
+  it.each(["192.0.2.10", "agentsview.example.com", ""])(
+    "treats direct same-origin access at %j as remote when no Remote URL is saved",
+    async (hostname) => {
+      Object.defineProperty(window, "location", {
+        value: { ...originalLocation, hostname },
+        configurable: true,
+        writable: true,
+      });
+      expect(runtime.isRemoteConnection()).toBe(false);
+      component = mount(EmptyArchivePanel, { target: document.body });
+      await tick();
+      expect(document.querySelector("#empty-archive-detected")?.textContent?.trim()).toBe(
+        "Detected on the server",
+      );
+      expect(document.body.textContent).not.toContain("Set up with your coding agent");
+    },
+  );
+
+  it.each(["127.0.0.1", "[::1]", "tauri.localhost"])(
+    "treats loopback origin %s as local when no Remote URL is saved",
+    async (hostname) => {
+      Object.defineProperty(window, "location", {
+        value: { ...originalLocation, hostname },
+        configurable: true,
+        writable: true,
+      });
+      expect(runtime.isRemoteConnection()).toBe(false);
+      component = mount(EmptyArchivePanel, { target: document.body });
+      await tick();
+      expect(document.querySelector("#empty-archive-detected")?.textContent?.trim()).toBe(
+        "Detected on this computer",
+      );
+      expect(document.body.textContent).toContain("Set up with your coding agent");
+    },
+  );
 
   it("explains browser sync on a remote connection", async () => {
     vi.spyOn(runtime, "isRemoteConnection").mockReturnValue(true);
