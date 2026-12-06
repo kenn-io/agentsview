@@ -2390,7 +2390,7 @@ func TestOpenClawSQLiteTracksStrippedNavigationMessages(t *testing.T) {
 	res := outcome.Results[0].Result
 	require.Len(t, res.Messages, 2)
 	assert.Equal(t, "kept reply", res.Messages[0].Content)
-	assert.Equal(t, "", res.Messages[1].Content)
+	assert.Empty(t, res.Messages[1].Content)
 	assert.True(t, res.Messages[1].IsSystem)
 
 	stripped := res.Session.OpenClawStrippedMessages

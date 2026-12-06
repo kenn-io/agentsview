@@ -1,7 +1,9 @@
 package ingest
 
 import (
+	"bytes"
 	"context"
+	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -27,18 +29,47 @@ func reconcileOpenClawSQLiteArchive(
 		return result, ctx.Err()
 	}
 
-	merged, changed, preserve, restoredFirstUser := mergeOpenClawSQLiteArchive(
+	merged, restoredFlags, changed, preserve, restoredFirstUser := mergeOpenClawSQLiteArchive(
 		candidate.Messages, stripped, prior.Messages,
 	)
+	priorContributed := changed
 	if preserve {
-		result.Candidate.Session = prior.Session
-		result.Candidate.Messages = prior.Messages
-		result.Action = HistoryPreserve
-		result.PriorContributed = true
-		return result, ctx.Err()
-	}
-	if !changed {
-		return result, ctx.Err()
+		filtered, blockedChanged := applyOpenClawBlockedResultCategories(
+			prior.Messages, options.BlockedResultCategories,
+		)
+		if !blockedChanged {
+			result.Candidate.Session = prior.Session
+			result.Candidate.Messages = prior.Messages
+			result.Action = HistoryPreserve
+			result.PriorContributed = true
+			return result, ctx.Err()
+		}
+		merged = filtered
+		restoredFirstUser = prior.Session.FirstMessage != nil
+		if candidate.Session.SessionName == nil && prior.Session.SessionName != nil {
+			candidate.Session.SessionName = cloneStringPtr(prior.Session.SessionName)
+		}
+		priorContributed = true
+	} else {
+		baseMessages := merged
+		if !changed || len(baseMessages) == 0 {
+			baseMessages = candidate.Messages
+		}
+		var err error
+		var repaired bool
+		merged, repaired, err = repairOpenClawRestoredToolResultsContext(
+			ctx, baseMessages, restoredFlags, candidate.Parsed.Messages, stripped,
+			options.BlockedResultCategories,
+		)
+		if err != nil {
+			return HistoryResult{}, err
+		}
+		if !changed && !repaired {
+			return result, ctx.Err()
+		}
+		merged, _ = applyOpenClawBlockedResultCategories(
+			merged, options.BlockedResultCategories,
+		)
 	}
 
 	merged = dropToolResultImagesIfPolicy(merged, options)
@@ -59,7 +90,7 @@ func reconcileOpenClawSQLiteArchive(
 	}
 	result.Candidate = candidate
 	result.Action = HistoryMerge
-	result.PriorContributed = true
+	result.PriorContributed = priorContributed
 	return result, ctx.Err()
 }
 
@@ -67,7 +98,7 @@ func mergeOpenClawSQLiteArchive(
 	parsed []db.Message,
 	stripped []parser.OpenClawStrippedMessage,
 	stored []db.Message,
-) (merged []db.Message, changed bool, preserve bool, restoredFirstUser bool) {
+) (merged []db.Message, restoredFlags []bool, changed bool, preserve bool, restoredFirstUser bool) {
 	// PairAndFilterContext drops empty toolResult carriers without renumbering
 	// db.Message.Ordinal, so correlate by stable Ordinal rather than slice index.
 	ordinalToSlice := make(map[int]int, len(parsed))
@@ -99,20 +130,9 @@ func mergeOpenClawSQLiteArchive(
 
 	// Anchor non-stripped parsed messages to their stored rows first so
 	// gap boundaries stay tight for adjacent stripped metadata-only slots.
-	for pass := range 3 {
-		for i, pm := range parsed {
-			if parsedToStored[i] >= 0 {
-				continue
-			}
-			if _, isStripped := emittedSliceSet[i]; isStripped {
-				continue
-			}
-			if idx := findStoredMatchForOpenClawParsed(pm, stored, usedStored, pass); idx >= 0 {
-				parsedToStored[i] = idx
-				usedStored[idx] = true
-			}
-		}
-	}
+	anchorOpenClawParsedMessages(
+		parsed, stored, emittedSliceSet, strippedMessages, parsedToStored, usedStored,
+	)
 
 	emittedRestored := make(map[int]int)
 	omittedInserts := make(map[int][]int)
@@ -143,7 +163,7 @@ func mergeOpenClawSQLiteArchive(
 			st, isEmitted, ts, stored, usedStored, lo, hi,
 		)
 		if ambiguous {
-			return nil, false, true, false
+			return []db.Message{}, nil, false, true, false
 		}
 		if claimedEmpty >= 0 {
 			usedStored[claimedEmpty] = true
@@ -173,11 +193,11 @@ func mergeOpenClawSQLiteArchive(
 		)
 	}
 	if !changed && !toolCallChanged {
-		return nil, false, false, false
+		return []db.Message{}, nil, false, false, false
 	}
 
 	merged = make([]db.Message, 0, len(parsedCopy)+len(strippedMessages))
-	restoredFlags := make([]bool, 0, len(parsedCopy)+len(strippedMessages))
+	restoredFlags = make([]bool, 0, len(parsedCopy)+len(strippedMessages))
 	for i := 0; i <= len(parsedCopy); i++ {
 		for _, storedIdx := range omittedInserts[i] {
 			merged = append(merged, stored[storedIdx])
@@ -205,7 +225,226 @@ func mergeOpenClawSQLiteArchive(
 			break
 		}
 	}
-	return merged, true, false, restoredFirstUser
+	return merged, restoredFlags, true, false, restoredFirstUser
+}
+
+type openClawRoleKey struct {
+	role  string
+	value string
+}
+
+type openClawRoleTSContent struct {
+	role    string
+	ts      string
+	content string
+}
+
+func anchorOpenClawParsedMessages(
+	parsed []db.Message,
+	stored []db.Message,
+	emittedSliceSet map[int]parser.OpenClawStrippedMessage,
+	strippedMessages []parser.OpenClawStrippedMessage,
+	parsedToStored []int,
+	usedStored []bool,
+) {
+	strippedRoleTS := make(map[openClawRoleKey]bool)
+	strippedAnyRoleTS := make(map[string]bool)
+	for _, st := range strippedMessages {
+		if st.Timestamp.IsZero() {
+			continue
+		}
+		ts := timeutil.Format(st.Timestamp)
+		if st.Role == "" {
+			strippedAnyRoleTS[ts] = true
+			continue
+		}
+		strippedRoleTS[openClawRoleKey{role: string(st.Role), value: ts}] = true
+	}
+	strippedCompetesForTS := func(role, ts string) bool {
+		if ts == "" {
+			return false
+		}
+		return strippedAnyRoleTS[ts] || strippedRoleTS[openClawRoleKey{role: role, value: ts}]
+	}
+
+	isCandidateParsed := func(i int) bool {
+		if parsedToStored[i] >= 0 {
+			return false
+		}
+		_, isStripped := emittedSliceSet[i]
+		return !isStripped
+	}
+
+	// Pass 0: unique stable SourceUUID when available.
+	anchorOpenClawUniqueKey(
+		parsed, stored, isCandidateParsed, parsedToStored, usedStored,
+		func(m db.Message) (openClawRoleKey, bool) {
+			if m.SourceUUID == "" {
+				return openClawRoleKey{}, false
+			}
+			return openClawRoleKey{role: m.Role, value: m.SourceUUID}, true
+		},
+		nil,
+	)
+
+	// Pass 1: unique shared ToolUseID identity.
+	storedClaims := make(map[int]int)
+	toolMatches := make(map[int]int)
+	for i, pm := range parsed {
+		if !isCandidateParsed(i) || len(pm.ToolCalls) == 0 {
+			continue
+		}
+		matchIdx := -1
+		ambiguous := false
+		for j, sm := range stored {
+			if usedStored[j] || !openClawMessagesShareToolIdentity(pm, sm) {
+				continue
+			}
+			if matchIdx != -1 {
+				ambiguous = true
+				break
+			}
+			matchIdx = j
+		}
+		if matchIdx >= 0 && !ambiguous {
+			toolMatches[i] = matchIdx
+			storedClaims[matchIdx]++
+		}
+	}
+	for i, j := range toolMatches {
+		if storedClaims[j] == 1 {
+			parsedToStored[i] = j
+			usedStored[j] = true
+		}
+	}
+
+	// Pass 2: exact (role, timestamp, content) groups with equal multiplicity.
+	parsedByTSContent := make(map[openClawRoleTSContent][]int)
+	storedByTSContent := make(map[openClawRoleTSContent][]int)
+	for i, pm := range parsed {
+		if !isCandidateParsed(i) || pm.Timestamp == "" {
+			continue
+		}
+		k := openClawRoleTSContent{role: pm.Role, ts: pm.Timestamp, content: pm.Content}
+		parsedByTSContent[k] = append(parsedByTSContent[k], i)
+	}
+	for j, sm := range stored {
+		if usedStored[j] || sm.Timestamp == "" {
+			continue
+		}
+		k := openClawRoleTSContent{role: sm.Role, ts: sm.Timestamp, content: sm.Content}
+		storedByTSContent[k] = append(storedByTSContent[k], j)
+	}
+	for k, pIdxs := range parsedByTSContent {
+		sIdxs := storedByTSContent[k]
+		if len(pIdxs) != len(sIdxs) {
+			continue
+		}
+		for pos := range pIdxs {
+			parsedToStored[pIdxs[pos]] = sIdxs[pos]
+			usedStored[sIdxs[pos]] = true
+		}
+	}
+
+	// Pass 3: unique (role, timestamp) when no stripped slot competes for it.
+	anchorOpenClawUniqueKey(
+		parsed, stored, isCandidateParsed, parsedToStored, usedStored,
+		func(m db.Message) (openClawRoleKey, bool) {
+			if m.Timestamp == "" {
+				return openClawRoleKey{}, false
+			}
+			return openClawRoleKey{role: m.Role, value: m.Timestamp}, true
+		},
+		func(_, sm db.Message) bool {
+			return !strippedCompetesForTS(sm.Role, sm.Timestamp)
+		},
+	)
+
+	// Pass 4: unique (role, content) unless a stripped slot claims stored's timestamp.
+	anchorOpenClawUniqueKey(
+		parsed, stored, isCandidateParsed, parsedToStored, usedStored,
+		func(m db.Message) (openClawRoleKey, bool) {
+			if m.Content == "" {
+				return openClawRoleKey{}, false
+			}
+			return openClawRoleKey{role: m.Role, value: m.Content}, true
+		},
+		func(pm, sm db.Message) bool {
+			return sm.Timestamp == "" ||
+				pm.Timestamp == sm.Timestamp ||
+				!strippedCompetesForTS(sm.Role, sm.Timestamp)
+		},
+	)
+}
+
+func anchorOpenClawUniqueKey(
+	parsed []db.Message,
+	stored []db.Message,
+	isCandidateParsed func(int) bool,
+	parsedToStored []int,
+	usedStored []bool,
+	keyFn func(db.Message) (openClawRoleKey, bool),
+	allow func(pm, sm db.Message) bool,
+) {
+	parsedByKey := make(map[openClawRoleKey][]int)
+	storedByKey := make(map[openClawRoleKey][]int)
+	for i, pm := range parsed {
+		if !isCandidateParsed(i) {
+			continue
+		}
+		if k, ok := keyFn(pm); ok {
+			parsedByKey[k] = append(parsedByKey[k], i)
+		}
+	}
+	for j, sm := range stored {
+		if usedStored[j] {
+			continue
+		}
+		if k, ok := keyFn(sm); ok {
+			storedByKey[k] = append(storedByKey[k], j)
+		}
+	}
+	for k, pIdxs := range parsedByKey {
+		sIdxs := storedByKey[k]
+		if len(pIdxs) != 1 || len(sIdxs) != 1 {
+			continue
+		}
+		pi, si := pIdxs[0], sIdxs[0]
+		if allow != nil && !allow(parsed[pi], stored[si]) {
+			continue
+		}
+		parsedToStored[pi] = si
+		usedStored[si] = true
+	}
+}
+
+func openClawMessagesShareToolIdentity(parsed, stored db.Message) bool {
+	if parsed.Role != stored.Role || len(parsed.ToolCalls) == 0 || len(stored.ToolCalls) == 0 {
+		return false
+	}
+	parsedIDs := make(map[string]string, len(parsed.ToolCalls))
+	for _, call := range parsed.ToolCalls {
+		id := strings.TrimSpace(call.ToolUseID)
+		if id != "" {
+			parsedIDs[id] = strings.TrimSpace(call.ToolName)
+		}
+	}
+	for _, call := range stored.ToolCalls {
+		id := strings.TrimSpace(call.ToolUseID)
+		if id == "" {
+			continue
+		}
+		parsedName, ok := parsedIDs[id]
+		if !ok {
+			continue
+		}
+		storedName := strings.TrimSpace(call.ToolName)
+		if parsedName != "" && storedName != "" && parsedName != storedName {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 func openClawSlicePosForOrdinal(parsed []db.Message, ordinal int) int {
@@ -243,6 +482,7 @@ func restoreOpenClawStrippedToolResults(
 				storedByID[sc.ToolUseID] = sc
 			}
 		}
+		clonedCalls := false
 		for callIdx, tc := range parsed[sliceIdx].ToolCalls {
 			if !strippedIDs[tc.ToolUseID] ||
 				tc.ResultContent != "" || tc.ResultContentLength > 0 {
@@ -252,13 +492,14 @@ func restoreOpenClawStrippedToolResults(
 			if !ok || (sc.ResultContent == "" && sc.ResultContentLength == 0 && len(sc.ResultEvents) == 0) {
 				continue
 			}
-			if !changed {
+			if !clonedCalls {
 				parsed[sliceIdx].ToolCalls = append([]db.ToolCall(nil), parsed[sliceIdx].ToolCalls...)
+				clonedCalls = true
 			}
 			restoredCall := tc
 			restoredCall.ResultContent = sc.ResultContent
 			restoredCall.ResultContentLength = sc.ResultContentLength
-			restoredCall.ResultEvents = sc.ResultEvents
+			restoredCall.ResultEvents = append([]db.ToolResultEvent(nil), sc.ResultEvents...)
 			parsed[sliceIdx].ToolCalls[callIdx] = restoredCall
 			changed = true
 		}
@@ -266,39 +507,231 @@ func restoreOpenClawStrippedToolResults(
 	return changed
 }
 
-func findStoredMatchForOpenClawParsed(
-	pm db.Message,
-	stored []db.Message,
-	usedStored []bool,
-	pass int,
-) int {
-	matchIdx := -1
-	for idx, sm := range stored {
-		if usedStored[idx] || sm.Role != pm.Role {
-			continue
-		}
-		var ok bool
-		switch pass {
-		case 0:
-			ok = pm.Timestamp != "" && sm.Timestamp == pm.Timestamp &&
-				sm.Content == pm.Content
-		case 1:
-			ok = pm.Timestamp != "" && sm.Timestamp == pm.Timestamp
-		default:
-			ok = pm.Content != "" && sm.Content == pm.Content
-		}
-		if !ok {
-			continue
-		}
-		if matchIdx != -1 {
-			if pass == 2 {
-				return -1
-			}
-			break
-		}
-		matchIdx = idx
+func repairOpenClawRestoredToolResultsContext(
+	ctx context.Context,
+	merged []db.Message,
+	restoredFlags []bool,
+	parsedMessages []parser.ParsedMessage,
+	stripped []parser.OpenClawStrippedMessage,
+	blocked map[string]bool,
+) ([]db.Message, bool, error) {
+	if len(merged) == 0 {
+		return merged, false, ctx.Err()
 	}
-	return matchIdx
+	strippedResultOrdinals := make(map[int]bool)
+	strippedToolResultIDs := make(map[string]bool)
+	for _, st := range stripped {
+		if !st.IsToolResult {
+			continue
+		}
+		if st.EmittedOrdinal >= 0 {
+			strippedResultOrdinals[st.EmittedOrdinal] = true
+		}
+		if st.ToolUseID != "" {
+			strippedToolResultIDs[st.ToolUseID] = true
+		}
+	}
+
+	type intactCarrier struct {
+		timestamp string
+		results   []parser.ParsedToolResult
+	}
+	var carriers []intactCarrier
+	intactIDs := make(map[string]bool)
+	for _, pm := range parsedMessages {
+		if len(pm.ToolResults) == 0 || strippedResultOrdinals[pm.Ordinal] {
+			continue
+		}
+		for _, tr := range pm.ToolResults {
+			if tr.ToolUseID != "" {
+				intactIDs[tr.ToolUseID] = true
+			}
+		}
+		carriers = append(carriers, intactCarrier{
+			timestamp: timeutil.Format(pm.Timestamp),
+			results:   pm.ToolResults,
+		})
+	}
+	if len(intactIDs) == 0 {
+		return merged, false, ctx.Err()
+	}
+
+	targetCallIDs := make(map[string]bool)
+	var targetMsgIndices []int
+	for mi := range merged {
+		if len(merged[mi].ToolCalls) == 0 {
+			continue
+		}
+		isRestored := mi < len(restoredFlags) && restoredFlags[mi]
+		msgTargeted := false
+		for _, tc := range merged[mi].ToolCalls {
+			if tc.ToolUseID == "" || !intactIDs[tc.ToolUseID] {
+				continue
+			}
+			if isRestored || strippedToolResultIDs[tc.ToolUseID] {
+				targetCallIDs[tc.ToolUseID] = true
+				msgTargeted = true
+			}
+		}
+		if msgTargeted {
+			targetMsgIndices = append(targetMsgIndices, mi)
+		}
+	}
+	if len(targetCallIDs) == 0 {
+		return merged, false, ctx.Err()
+	}
+
+	pairMsgs := make([]db.Message, 0, len(targetMsgIndices)+len(carriers))
+	for _, mi := range targetMsgIndices {
+		msg := merged[mi]
+		msg.ToolCalls = append([]db.ToolCall(nil), msg.ToolCalls...)
+		for ci := range msg.ToolCalls {
+			if !targetCallIDs[msg.ToolCalls[ci].ToolUseID] {
+				continue
+			}
+			msg.ToolCalls[ci].ResultContent = ""
+			msg.ToolCalls[ci].ResultContentLength = 0
+			msg.ToolCalls[ci].ResultEvents = nil
+		}
+		pairMsgs = append(pairMsgs, msg)
+	}
+	for _, c := range carriers {
+		var relevant []parser.ParsedToolResult
+		for _, tr := range c.results {
+			if targetCallIDs[tr.ToolUseID] {
+				relevant = append(relevant, tr)
+			}
+		}
+		if len(relevant) == 0 {
+			continue
+		}
+		converted, err := ConvertToolResultsContext(ctx, relevant)
+		if err != nil {
+			return nil, false, err
+		}
+		pairMsgs = append(pairMsgs, db.Message{
+			Role:        string(parser.RoleUser),
+			Timestamp:   c.timestamp,
+			ToolResults: converted,
+		})
+	}
+	if err := PairToolResultsContext(ctx, pairMsgs, blocked); err != nil {
+		return nil, false, err
+	}
+
+	var out []db.Message
+	for i, mi := range targetMsgIndices {
+		msgChanged := false
+		for ci := range pairMsgs[i].ToolCalls {
+			if !targetCallIDs[pairMsgs[i].ToolCalls[ci].ToolUseID] {
+				continue
+			}
+			if err := pairToolCallResultSummaryContext(
+				ctx, &pairMsgs[i].ToolCalls[ci], blocked,
+			); err != nil {
+				return nil, false, err
+			}
+			if !openClawToolCallResultEqual(merged[mi].ToolCalls[ci], pairMsgs[i].ToolCalls[ci]) {
+				msgChanged = true
+			}
+		}
+		if !msgChanged {
+			continue
+		}
+		if out == nil {
+			out = append([]db.Message(nil), merged...)
+		}
+		out[mi] = pairMsgs[i]
+	}
+	if out == nil {
+		return merged, false, ctx.Err()
+	}
+	return out, true, ctx.Err()
+}
+
+func openClawToolCallResultEqual(a, b db.ToolCall) bool {
+	if a.ResultContent != b.ResultContent ||
+		a.ResultContentLength != b.ResultContentLength {
+		return false
+	}
+	return slices.EqualFunc(a.ResultEvents, b.ResultEvents, func(x, y db.ToolResultEvent) bool {
+		return x.ToolUseID == y.ToolUseID &&
+			x.Source == y.Source &&
+			x.Status == y.Status &&
+			x.Content == y.Content &&
+			x.ContentLength == y.ContentLength &&
+			x.Timestamp == y.Timestamp &&
+			x.EventIndex == y.EventIndex &&
+			bytes.Equal(x.RawContentDigest, y.RawContentDigest)
+	})
+}
+
+func applyOpenClawBlockedResultCategories(
+	messages []db.Message, blocked map[string]bool,
+) ([]db.Message, bool) {
+	if len(messages) == 0 {
+		return []db.Message{}, false
+	}
+	if len(blocked) == 0 {
+		return messages, false
+	}
+	var out []db.Message
+	for mi := range messages {
+		msg := messages[mi]
+		var calls []db.ToolCall
+		for ci := range msg.ToolCalls {
+			call := msg.ToolCalls[ci]
+			if !blocked[call.Category] {
+				continue
+			}
+			callChanged := false
+			if call.ResultContent != "" {
+				call.ResultContentLength = db.ResolveResultContentLength(
+					call.ResultContent, call.ResultContentLength,
+				)
+				call.ResultContent = ""
+				callChanged = true
+			}
+			var events []db.ToolResultEvent
+			for ei := range call.ResultEvents {
+				ev := call.ResultEvents[ei]
+				if ev.Content == "" {
+					continue
+				}
+				if events == nil {
+					events = append([]db.ToolResultEvent(nil), call.ResultEvents...)
+				}
+				ev.ContentLength = db.ResolveResultContentLength(
+					ev.Content, ev.ContentLength,
+				)
+				ev.Content = ""
+				events[ei] = ev
+				callChanged = true
+			}
+			if events != nil {
+				call.ResultEvents = events
+			}
+			if !callChanged {
+				continue
+			}
+			if calls == nil {
+				calls = append([]db.ToolCall(nil), msg.ToolCalls...)
+			}
+			calls[ci] = call
+		}
+		if calls == nil {
+			continue
+		}
+		if out == nil {
+			out = append([]db.Message(nil), messages...)
+		}
+		msg.ToolCalls = calls
+		out[mi] = msg
+	}
+	if out == nil {
+		return messages, false
+	}
+	return out, true
 }
 
 func openClawStrippedStoredGap(
@@ -344,19 +777,34 @@ func matchStoredRowForOpenClawStripped(
 		return st.Role == "" || sm.Role == string(st.Role)
 	}
 	if ts != "" {
-		if idx := uniqueOpenClawStoredIndex(stored, usedStored, lo, hi, func(sm db.Message) bool {
-			return matchesRole(sm) && sm.Timestamp == ts && openClawStoredHasContent(sm)
-		}); idx >= 0 {
-			return idx, -1, false
+		var tsMatches []int
+		hasContentMatch := false
+		for i := lo; i < hi; i++ {
+			if usedStored[i] || !matchesRole(stored[i]) || stored[i].Timestamp != ts {
+				continue
+			}
+			tsMatches = append(tsMatches, i)
+			if openClawStoredHasContent(stored[i]) {
+				hasContentMatch = true
+			}
 		}
-		if isEmitted {
-			// Already-empty usage-only row with a matching timestamp: claim it so
-			// later gap fallback does not accidentally resurrect a deleted sibling.
-			if idx := uniqueOpenClawStoredIndex(stored, usedStored, lo, hi, func(sm db.Message) bool {
-				return matchesRole(sm) && sm.Timestamp == ts && !openClawStoredHasContent(sm)
-			}); idx >= 0 {
+		if len(tsMatches) == 1 {
+			idx := tsMatches[0]
+			if openClawStoredHasContent(stored[idx]) {
+				return idx, -1, false
+			}
+			if isEmitted {
+				// Already-empty usage-only row with a matching timestamp: claim it so
+				// later gap fallback does not accidentally resurrect a deleted sibling.
 				return -1, idx, false
 			}
+			return -1, -1, false
+		}
+		if len(tsMatches) > 1 {
+			if hasContentMatch {
+				return -1, -1, true
+			}
+			return -1, -1, false
 		}
 	}
 
@@ -379,25 +827,6 @@ func matchStoredRowForOpenClawStripped(
 	return -1, -1, false
 }
 
-func uniqueOpenClawStoredIndex(
-	stored []db.Message,
-	usedStored []bool,
-	lo, hi int,
-	pred func(db.Message) bool,
-) int {
-	match := -1
-	for i := lo; i < hi; i++ {
-		if usedStored[i] || !pred(stored[i]) {
-			continue
-		}
-		if match != -1 {
-			return -1
-		}
-		match = i
-	}
-	return match
-}
-
 func openClawStoredHasContent(sm db.Message) bool {
 	return strings.TrimSpace(sm.Content) != "" ||
 		strings.TrimSpace(sm.ThinkingText) != "" ||
@@ -415,8 +844,8 @@ func restoreOpenClawStrippedMessage(
 	restored.ThinkingText = stored.ThinkingText
 	restored.HasThinking = stored.HasThinking
 	restored.HasToolUse = stored.HasToolUse
-	restored.ToolCalls = stored.ToolCalls
-	restored.ToolResults = stored.ToolResults
+	restored.ToolCalls = append([]db.ToolCall(nil), stored.ToolCalls...)
+	restored.ToolResults = append([]db.ToolResult(nil), stored.ToolResults...)
 	restored.IsSystem = stored.IsSystem
 	restored.SourceType = stored.SourceType
 	restored.SourceSubtype = stored.SourceSubtype
