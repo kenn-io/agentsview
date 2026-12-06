@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -53,10 +54,17 @@ func s3SourceFingerprint(file parser.DiscoveredFile) string {
 		fingerprint, size = obj.Fingerprint, obj.Size
 	}
 	if file.Agent == parser.AgentCursor {
-		// An oversized Cursor object is skip-cached under the cap that made
-		// it oversized, so raising the cap fetches it again.
-		if qualifier := parser.CursorTranscriptCacheQualifier(size); qualifier != "" {
-			return fingerprint + "|" + qualifier
+		// The Cursor transcript cap decides whether an object imports, so it
+		// is part of the skip-cache identity of an oversized object, and of
+		// any object without a fingerprint of its own: an empty fingerprint
+		// would let the cached skip survive a raised cap.
+		limit := parser.CursorMaxTranscriptBytes()
+		capIdentity := "cursor_max_bytes=" + strconv.FormatInt(limit, 10)
+		if fingerprint == "" {
+			return capIdentity
+		}
+		if size > limit {
+			return fingerprint + "|" + capIdentity
 		}
 	}
 	return fingerprint

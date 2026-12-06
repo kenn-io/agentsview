@@ -2675,9 +2675,28 @@ func TestProcessFileS3CodexCachedSkipChecksIndexTitle(t *testing.T) {
 }
 
 // Raising cursor_max_transcript_mb fetches and imports an S3 Cursor object
-// that an earlier pass skip-cached as oversized. This test changes the
-// process-wide cap, so it must not run in parallel.
+// that an earlier pass skip-cached as oversized, with or without an object
+// fingerprint and across a restart. These tests change the process-wide cap,
+// so they must not run in parallel.
 func TestSyncAllCursorS3RaisedCapImportsSkippedObject(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		fingerprint string
+		restart     bool
+	}{
+		{name: "etag", fingerprint: "etag-1"},
+		{name: "etag after restart", fingerprint: "etag-1", restart: true},
+		{name: "no fingerprint", fingerprint: ""},
+		{name: "no fingerprint after restart", fingerprint: "", restart: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			testCursorS3RaisedCapImportsSkippedObject(t, tt.fingerprint, tt.restart)
+		})
+	}
+}
+
+func testCursorS3RaisedCapImportsSkippedObject(t *testing.T, fingerprint string, restart bool) {
+	t.Helper()
 	t.Cleanup(func() { parser.SetCursorMaxTranscriptMB(0) })
 	database := openTestDB(t)
 	const root = "s3://bucket/laptop/raw/cursor"
@@ -2710,22 +2729,32 @@ func TestSyncAllCursorS3RaisedCapImportsSkippedObject(t *testing.T) {
 			Opaque: parser.S3DiscoveredSource{
 				URI: uri, Project: "demo-proj",
 				Machine: "laptop", Size: int64(len(content)), MtimeNS: mtime.UnixNano(),
-				Fingerprint: "etag-1",
+				Fingerprint: fingerprint,
 			},
 		}},
 	}}
-	engine := NewEngine(t.Context(), database, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentCursor: {root}},
-		Machine:   "local", DisableFilesystemProjectDiscovery: true,
-		ProviderFactories: []parser.ProviderFactory{factory},
-	})
-	t.Cleanup(engine.Close)
+	newEngine := func() *Engine {
+		engine := NewEngine(t.Context(), database, EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCursor: {root}},
+			Machine:   "local", DisableFilesystemProjectDiscovery: true,
+			ProviderFactories: []parser.ProviderFactory{factory},
+		})
+		t.Cleanup(engine.Close)
+		return engine
+	}
+	engine := newEngine()
 
 	stats := engine.SyncAll(t.Context(), nil)
 	require.Zero(t, stats.Failed)
 	require.Equal(t, 1, stats.Skipped)
 	require.EqualValues(t, 1, fetches.Load())
+	stats = engine.SyncAll(t.Context(), nil)
+	require.Equal(t, 1, stats.Skipped)
+	require.EqualValues(t, 1, fetches.Load(), "an unchanged oversized object stays cached")
 
+	if restart {
+		engine = newEngine()
+	}
 	parser.SetCursorMaxTranscriptMB(12)
 	stats = engine.SyncAll(t.Context(), nil)
 	assert.Zero(t, stats.Failed)

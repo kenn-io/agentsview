@@ -46,19 +46,6 @@ func CursorMaxTranscriptBytes() int64 {
 	return cursorMaxTranscriptBytes.Load()
 }
 
-// CursorTranscriptCacheQualifier returns empty for a Cursor transcript of the
-// given size that the parser will read, or names the cap that makes it
-// oversized. The S3 skip cache records it with the object fingerprint, which
-// does not otherwise change with the cap, so raising the cap fetches an
-// unchanged oversized object again.
-func CursorTranscriptCacheQualifier(size int64) string {
-	limit := CursorMaxTranscriptBytes()
-	if size <= limit {
-		return ""
-	}
-	return "cursor_max_bytes=" + strconv.FormatInt(limit, 10)
-}
-
 // errCursorTranscriptTooLarge reports a transcript over
 // CursorMaxTranscriptBytes. Parse turns it into a SkipOversized outcome.
 var errCursorTranscriptTooLarge = errors.New("file too large")
