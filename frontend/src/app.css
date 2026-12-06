@@ -207,7 +207,7 @@
   --user-bg: color-mix(in srgb, var(--accent-blue) 8%, var(--bg-surface));
   --assistant-bg: var(--bg-surface);
   /* Mix role surfaces from --bg-surface (matching light mode) so cards stay
-     distinct above pure-black canvases, while tool groups step slightly above
+     distinct above the canvas, while tool groups step slightly above
      assistant prose and code blocks recess below cards. */
   --thinking-bg: color-mix(in srgb, var(--accent-purple) 10%, var(--bg-surface));
   --tool-bg: color-mix(in srgb, var(--text-primary) 3%, var(--bg-surface));
