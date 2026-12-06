@@ -85,6 +85,54 @@ ALTER TABLE assistant_usage_events ADD COLUMN parent_tool_call_id TEXT;`)
 	}
 }
 
+func TestCopilotStoreLinksNestedSubagentsWithoutStarts(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		rows string
+	}{
+		{"parent tool first", `(NULL,'spawn-b',11),('child-a','spawn-a',7),('child-b','spawn-b',13)`},
+		{"explicit agent first", `('child-b','spawn-b',13),('child-a','spawn-a',7),(NULL,'spawn-b',11)`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			store := createCopilotUsageStore(t, root)
+			_, err := store.ExecContext(t.Context(), `ALTER TABLE assistant_usage_events ADD COLUMN agent_id TEXT;
+ALTER TABLE assistant_usage_events ADD COLUMN parent_tool_call_id TEXT;
+INSERT INTO sessions VALUES ('store-nested');
+INSERT INTO assistant_usage_events(agent_id,parent_tool_call_id,output_tokens) VALUES `+tc.rows+`;
+UPDATE assistant_usage_events SET session_id='store-nested', model='gpt-5.4', created_at='2026-11-01T10:00:03Z';`)
+			require.NoError(t, err)
+			path := filepath.Join(root, "session-state", "store-nested", "events.jsonl")
+			writeSourceFile(t, path, `{"type":"session.start","timestamp":"2026-11-01T10:00:00Z","data":{"sessionId":"store-nested"}}
+{"type":"assistant.message","timestamp":"2026-11-01T10:00:01Z","data":{"content":"Delegate inspection","model":"gpt-5.4","outputTokens":2,"toolRequests":[{"name":"task","toolCallId":"spawn-a"}]}}
+{"type":"assistant.message","agentId":"child-a","timestamp":"2026-11-01T10:00:02Z","data":{"toolRequests":[{"name":"task","toolCallId":"spawn-b"}]}}
+`)
+			provider := newCopilotTestProvider(t, root)
+			sources, err := provider.Discover(t.Context())
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+			outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0], Machine: "local"})
+			require.NoError(t, err)
+			require.Len(t, outcome.Results, 3, "partial ownership must not create a duplicate synthetic child")
+			parent, a, b := outcome.Results[0].Result, outcome.Results[1].Result, outcome.Results[2].Result
+			assert.Equal(t, "copilot:store-nested:agent:child-a", a.Session.ID)
+			assert.Equal(t, "copilot:store-nested:agent:child-b", b.Session.ID)
+			assert.Equal(t, "copilot:store-nested", a.Session.ParentSessionID)
+			assert.Equal(t, "copilot:store-nested:agent:child-a", b.Session.ParentSessionID)
+			require.Len(t, parent.Messages, 1)
+			require.Len(t, a.Messages, 1)
+			require.Len(t, parent.Messages[0].ToolCalls, 1)
+			require.Len(t, a.Messages[0].ToolCalls, 1)
+			assert.Equal(t, "copilot:store-nested:agent:child-a", parent.Messages[0].ToolCalls[0].SubagentSessionID)
+			assert.Equal(t, "copilot:store-nested:agent:child-b", a.Messages[0].ToolCalls[0].SubagentSessionID)
+			assert.Equal(t, []int{2, 7, 24}, []int{parent.Session.TotalOutputTokens, a.Session.TotalOutputTokens, b.Session.TotalOutputTokens})
+			require.Len(t, b.UsageEvents, 2)
+			assert.Equal(t, "copilot:store-nested:agent:child-b", b.UsageEvents[0].SessionID)
+			assert.Equal(t, "copilot:store-nested:agent:child-b", b.UsageEvents[1].SessionID)
+		})
+	}
+}
+
 func TestCopilotStoreGapRetainsOnlyAggregateOutputRemainder(t *testing.T) {
 	for _, tc := range []struct {
 		name          string

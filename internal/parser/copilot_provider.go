@@ -550,6 +550,8 @@ func copilotProviderCapabilities() Capabilities {
 			FirstMessage:         CapabilitySupported,
 			SessionName:          CapabilitySupported,
 			Cwd:                  CapabilitySupported,
+			Relationships:        CapabilitySupported,
+			Subagents:            CapabilitySupported,
 			Thinking:             CapabilitySupported,
 			ToolCalls:            CapabilitySupported,
 			ToolResults:          CapabilitySupported,

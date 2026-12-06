@@ -168,6 +168,12 @@ func (c *copilotConversation) results(
 	path, machine, rawID string, info os.FileInfo, malformed int,
 	store []copilotStoreUsageEvent,
 ) []ParseResult {
+	// Parent-tool-only receipts can precede rows identifying the same child.
+	for _, event := range store {
+		if event.AgentID != "" && event.ParentToolCallID != "" {
+			c.spawns[event.ParentToolCallID] = event.AgentID
+		}
+	}
 	storeByAgent := make(map[string][]ParsedUsageEvent)
 	for _, event := range store {
 		id := event.AgentID
