@@ -1671,6 +1671,70 @@ components:
         - units_total
         - entries
       type: object
+    DbFrictionErrorOccurrence:
+      additionalProperties: false
+      properties:
+        call_index:
+          description: Zero-based tool call index within that message
+          format: int64
+          type: integer
+        failing_ordinal:
+          description: Ordinal of the message containing the failed tool call
+          format: int64
+          type: integer
+        occurred_at:
+          format: date-time
+          type:
+            - string
+            - "null"
+        session_id:
+          type: string
+        text:
+          description: Stored error text, which may be truncated by the detector
+          type: string
+        tool_name:
+          type: string
+        web_url:
+          type: string
+      required:
+        - session_id
+        - failing_ordinal
+        - call_index
+        - tool_name
+        - text
+        - occurred_at
+      type: object
+    DbFrictionLookupQuery:
+      additionalProperties: false
+      properties:
+        limit:
+          description: Maximum matching failures (default 20)
+          format: int64
+          maximum: 100
+          minimum: 0
+          type: integer
+        text:
+          description: Case-sensitive literal substring of the stored error text
+          maxLength: 65536
+          minLength: 1
+          type: string
+        tool:
+          description: Exact tool name; omit to search across tools
+          maxLength: 256
+          type: string
+      required:
+        - text
+      type: object
+    DbFrictionLookupResult:
+      additionalProperties: false
+      properties:
+        occurrences:
+          items:
+            $ref: "#/components/schemas/DbFrictionErrorOccurrence"
+          type: array
+      required:
+        - occurrences
+      type: object
     DbHeatmapEntry:
       additionalProperties: false
       properties:
@@ -15808,6 +15872,91 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
       summary: List friction findings
+      tags:
+        - Friction
+  /api/v1/friction/lookup:
+    post:
+      operationId: post-api-v1-friction-lookup
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DbFrictionLookupQuery"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DbFrictionLookupResult"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Look up historical tool errors by literal text
       tags:
         - Friction
   /api/v1/friction/patterns:

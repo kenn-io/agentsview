@@ -117,6 +117,7 @@ func TestPGPushFrictionRoundTrip(t *testing.T) {
 	const id = "friction-sess-001"
 	seedFrictionSession(t, local, id)
 	findings := testFrictionRows(id)
+	findings[1].OccurredAt = findings[0].OccurredAt
 	hash := db.FrictionHash(findings, friction.RulesVersion)
 	require.NoError(t, local.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{
 		Friction: &db.SessionFrictionUpdate{
@@ -135,6 +136,27 @@ func TestPGPushFrictionRoundTrip(t *testing.T) {
 	assert.Equal(t, 2, count)
 	assert.Equal(t, friction.RulesVersion, version)
 	assert.Equal(t, hash, pgHash)
+
+	store, err := NewStore(ctx, pgURL, "agentsview", true)
+	require.NoError(t, err)
+	defer store.Close()
+	for _, tc := range []struct {
+		q    db.FrictionLookupQuery
+		want int
+	}{
+		{db.FrictionLookupQuery{Text: findings[1].Text}, 1},
+		{db.FrictionLookupQuery{Text: "command not found", Tool: "Bash"}, 1},
+		{db.FrictionLookupQuery{Text: "command not found", Tool: "bash"}, 0},
+		{db.FrictionLookupQuery{Text: "command%found"}, 0},
+		{db.FrictionLookupQuery{Text: findings[0].Text}, 0},
+	} {
+		want, err := local.LookupFrictionErrors(ctx, tc.q)
+		require.NoError(t, err)
+		require.Len(t, want.Occurrences, tc.want)
+		got, err := store.LookupFrictionErrors(ctx, tc.q)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, tc.q)
+	}
 }
 
 func TestPGPushFrictionChangeRepushesAndUnchangedSkips(t *testing.T) {

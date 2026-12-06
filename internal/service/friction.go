@@ -5,6 +5,8 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"time"
+
+	"go.kenn.io/agentsview/internal/db"
 )
 
 // ErrFrictionDigestNotFound is returned when the requested (or latest)
@@ -17,13 +19,17 @@ type FrictionCapability interface {
 	SupportsFriction() bool
 }
 
+// FrictionLookupAPIVersion is the first daemon API serving error lookups.
+const FrictionLookupAPIVersion = 52
+
 // FrictionService reads stored friction digests, findings and recurrence
-// patterns.
+// patterns, and looks up recurring tool errors.
 type FrictionService interface {
 	FrictionDigest(ctx context.Context, date string) (*FrictionDigestView, error)
 	FrictionDigests(ctx context.Context, from, to string) ([]FrictionDigestListItem, error)
 	FrictionFindings(ctx context.Context, f FrictionFindingFilter) (*FrictionFindingPage, error)
 	FrictionPatterns(ctx context.Context, f FrictionPatternFilter) (*FrictionPatternPage, error)
+	LookupFrictionErrors(ctx context.Context, q db.FrictionLookupQuery) (*db.FrictionLookupResult, error)
 }
 
 // SupportsFriction reports whether svc can serve friction reads.
@@ -34,6 +40,15 @@ func SupportsFriction(svc SessionService) bool {
 	}
 	_, ok = svc.(FrictionService)
 	return ok
+}
+
+// SupportsFrictionLookup checks the separate version gate on remote readers.
+func SupportsFrictionLookup(svc SessionService) bool {
+	if !SupportsFriction(svc) {
+		return false
+	}
+	c, ok := svc.(interface{ SupportsFrictionLookup() bool })
+	return !ok || c.SupportsFrictionLookup()
 }
 
 // FrictionDigestView is one stored digest. Summary holds the stored summary

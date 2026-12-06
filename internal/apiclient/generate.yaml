@@ -86,6 +86,7 @@ filter:
       - get-api-v1-friction-digests-date-md
       - get-api-v1-friction-findings
       - get-api-v1-friction-patterns
+      - post-api-v1-friction-lookup
       - post-api-v1-friction-patterns-fingerprint-issue
       - put-api-v1-friction-patterns-fingerprint-issue
       - delete-api-v1-friction-patterns-fingerprint-issue
