@@ -646,11 +646,10 @@ func ApplyToolObservations(messages []Message, observations []ToolObservation) {
 		}
 	}
 	for _, fact := range observations {
-		calls := byOrdinal[fact.MessageOrdinal]
-		if fact.CallIndex < 0 || fact.CallIndex >= len(calls) {
+		call := FindToolCallByIndex(byOrdinal[fact.MessageOrdinal], fact.CallIndex)
+		if call == nil {
 			continue
 		}
-		call := &calls[fact.CallIndex]
 		outcome, repeat := fact.Outcome, fact.Repeat
 		call.ObservedOutcome, call.ObservedRepeat, call.SequenceEnding = &outcome, &repeat, fact.SequenceEnding
 	}

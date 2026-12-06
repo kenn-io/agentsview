@@ -918,8 +918,23 @@ func TestSessionPushKeepsStoredToolCallIndexes(t *testing.T) {
 	source := testDB(t)
 	session := db.Session{ID: "gapped", Agent: "claude", Machine: "source", MessageCount: 1}
 	_, err := source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: []db.Message{{
-		SessionID: session.ID, Role: "assistant", Content: "work",
-		ToolCalls: []db.ToolCall{{SessionID: session.ID, ToolUseID: "first", ToolName: "Read", CallIndex: 1}, {SessionID: session.ID, ToolUseID: "second", ToolName: "Read", CallIndex: 3}},
+		SessionID: session.ID, Ordinal: 0, Role: "assistant", Content: "work",
+		ToolCalls: []db.ToolCall{
+			{
+				SessionID: session.ID, ToolUseID: "first", ToolName: "Read", Category: "Read", CallIndex: 1,
+				ResultContent: "first failed",
+				ResultEvents: []db.ToolResultEvent{{
+					ToolUseID: "first", Source: "tool_execution", Status: "errored", Content: "first failed",
+				}},
+			},
+			{
+				SessionID: session.ID, ToolUseID: "second", ToolName: "Read", Category: "Read", CallIndex: 3,
+				ResultContent: "second succeeded",
+				ResultEvents: []db.ToolResultEvent{{
+					ToolUseID: "second", Source: "tool_execution", Status: "completed", Content: "second succeeded",
+				}},
+			},
+		},
 	}}, ReplaceMessages: true}})
 	require.NoError(t, err)
 	packet, _, err := EncodeSessionPush(t.Context(), source, session.ID, "")
@@ -929,10 +944,79 @@ func TestSessionPushKeepsStoredToolCallIndexes(t *testing.T) {
 	receiver := testDB(t)
 	_, err = receiver.ApplySessionPush(t.Context(), receipt, write)
 	require.NoError(t, err)
+
 	got, err := receiver.GetAllMessages(t.Context(), session.ID)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	require.Len(t, got[0].ToolCalls, 2)
 	assert.Equal(t, 1, got[0].ToolCalls[0].CallIndex)
+	assert.Equal(t, "first failed", got[0].ToolCalls[0].ResultContent)
+	require.Len(t, got[0].ToolCalls[0].ResultEvents, 1)
+	assert.Equal(t, "first failed", got[0].ToolCalls[0].ResultEvents[0].Content)
+	assert.Equal(t, "errored", got[0].ToolCalls[0].ResultEvents[0].Status)
+	require.NotNil(t, got[0].ToolCalls[0].ObservedOutcome)
+	assert.Equal(t, "errored", *got[0].ToolCalls[0].ObservedOutcome)
+
 	assert.Equal(t, 3, got[0].ToolCalls[1].CallIndex)
+	assert.Equal(t, "second succeeded", got[0].ToolCalls[1].ResultContent)
+	require.Len(t, got[0].ToolCalls[1].ResultEvents, 1)
+	assert.Equal(t, "second succeeded", got[0].ToolCalls[1].ResultEvents[0].Content)
+	assert.Equal(t, "completed", got[0].ToolCalls[1].ResultEvents[0].Status)
+	require.NotNil(t, got[0].ToolCalls[1].ObservedOutcome)
+	assert.Equal(t, "content", *got[0].ToolCalls[1].ObservedOutcome)
+
+	// Verify persisted tool_result_events rows use the skipped call_index coordinates.
+	rows, err := receiver.Reader().QueryContext(t.Context(), `
+		SELECT tool_call_message_ordinal, call_index, COALESCE(tool_use_id, ''), content
+		FROM tool_result_events
+		WHERE session_id = ?
+		ORDER BY tool_call_message_ordinal, call_index, event_index`, session.ID)
+	require.NoError(t, err)
+	defer rows.Close()
+	type storedEvent struct {
+		ordinal   int
+		callIndex int
+		toolUseID string
+		content   string
+	}
+	var events []storedEvent
+	for rows.Next() {
+		var row storedEvent
+		require.NoError(t, rows.Scan(&row.ordinal, &row.callIndex, &row.toolUseID, &row.content))
+		events = append(events, row)
+	}
+	require.NoError(t, rows.Err())
+	assert.Equal(t, []storedEvent{
+		{ordinal: 0, callIndex: 1, toolUseID: "first", content: "first failed"},
+		{ordinal: 0, callIndex: 3, toolUseID: "second", content: "second succeeded"},
+	}, events)
+
+	// Verify Recall evidence joins each call with its own result event by call_index.
+	window, err := receiver.BuildRecallEvidenceWindow(t.Context(), session.ID, 0, 0)
+	require.NoError(t, err)
+	require.Len(t, window.Messages, 1)
+	require.Len(t, window.Messages[0].ToolCalls, 2)
+	assert.Equal(t, "first", window.Messages[0].ToolCalls[0].ToolUseID)
+	assert.Equal(t, "first failed", window.Messages[0].ToolCalls[0].ResultContent)
+	assert.Equal(t, "second", window.Messages[0].ToolCalls[1].ToolUseID)
+	assert.Equal(t, "second succeeded", window.Messages[0].ToolCalls[1].ResultContent)
+
+	// Forwarding the pushed session must preserve skipped call indexes and result events.
+	forwarded, _, err := EncodeSessionPush(t.Context(), receiver, session.ID, "")
+	require.NoError(t, err)
+	_, forwardWrite, err := DecodeSessionPush(forwarded)
+	require.NoError(t, err)
+	require.Len(t, forwardWrite.Messages, 1)
+	require.Len(t, forwardWrite.Messages[0].ToolCalls, 2)
+	assert.Equal(t, 1, forwardWrite.Messages[0].ToolCalls[0].CallIndex)
+	require.Len(t, forwardWrite.Messages[0].ToolCalls[0].ResultEvents, 1)
+	assert.Equal(t, "first failed", forwardWrite.Messages[0].ToolCalls[0].ResultEvents[0].Content)
+	assert.Equal(t, 3, forwardWrite.Messages[0].ToolCalls[1].CallIndex)
+	require.Len(t, forwardWrite.Messages[0].ToolCalls[1].ResultEvents, 1)
+	assert.Equal(t, "second succeeded", forwardWrite.Messages[0].ToolCalls[1].ResultEvents[0].Content)
+	require.Len(t, forwardWrite.Signals.ToolObservations, 2)
+	assert.Equal(t, 1, forwardWrite.Signals.ToolObservations[0].CallIndex)
+	assert.Equal(t, "errored", forwardWrite.Signals.ToolObservations[0].Outcome)
+	assert.Equal(t, 3, forwardWrite.Signals.ToolObservations[1].CallIndex)
+	assert.Equal(t, "content", forwardWrite.Signals.ToolObservations[1].Outcome)
 }
