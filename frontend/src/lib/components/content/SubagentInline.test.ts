@@ -43,10 +43,13 @@ vi.mock("../../stores/sessions.svelte.js", () => ({
 }));
 
 vi.mock("../../stores/router.svelte.js", () => ({
+  getBasePath: () => "",
   router: {
     route: "sessions",
     navigate: vi.fn(() => true),
     buildSessionHref: vi.fn((id: string) => `#/sessions/${id}`),
+    // Rendered messages carry a link button that builds this href.
+    buildMessageHref: vi.fn((id: string, ordinal: number) => `#/sessions/${id}?msg=${ordinal}`),
   },
 }));
 
