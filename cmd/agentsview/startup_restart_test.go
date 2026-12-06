@@ -219,18 +219,12 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				}
 			}
 			if !tc.scoped {
-				select {
-				case request := <-started:
-					require.Equal(t, "startup", request.Mode)
-				case <-time.After(30 * time.Second):
-					require.FailNow(t, "worker did not start")
-				}
-				close(release)
 				require.Eventually(t, func() bool {
 					status := restartGet(t, base+"/api/v1/sync/status")
 					return strings.Contains(status, `"startup_pending":false`) &&
 						strings.Contains(restartGet(t, base+"/api/v1/sessions/sidebar-index?limit=500"), "before-worker")
 				}, 30*time.Second, 100*time.Millisecond)
+				assert.Empty(t, started, "ordinary startup must not launch a worker in a test binary")
 				return
 			}
 			select {
