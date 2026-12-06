@@ -465,7 +465,7 @@ func (d *daemonIngestion) sessionRefresh(sessionID string) <-chan struct{} {
 	d.refreshing[sessionID] = done
 	d.applying.Go(func() {
 		defer finish()
-		_ = d.engine.SyncSessionWithSubagentsContext(d.ctx, sessionID)
+		_ = d.engine.RefreshSessionWithSubagentsContext(d.ctx, sessionID)
 		d.mu.Lock()
 		delete(d.refreshing, sessionID)
 		d.mu.Unlock()
