@@ -261,12 +261,25 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 		defer ingestion.mu.Unlock()
 		return ingestion.watchers != nil && !ingestion.engine.StartupReconciled()
 	}, 10*time.Second, 10*time.Millisecond, "monitoring must attach while startup is still pending")
-	response := make(chan *http.Response, 1)
-	requestErr := make(chan error, 1)
+	response := make(chan struct {
+		status int
+		err    error
+	}, 1)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/v1/sessions/gemini:aaa/messages", nil)
+	require.NoError(t, err)
+	request.Header.Set("Origin", base)
+	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 	go func() {
-		resp, err := restartTestRequest(t, http.MethodGet, base+"/api/v1/sessions/gemini:aaa/messages", "", "")
-		response <- resp
-		requestErr <- err
+		resp, err := client.Do(request)
+		result := struct {
+			status int
+			err    error
+		}{err: err}
+		if err == nil {
+			result.status = resp.StatusCode
+			result.err = resp.Body.Close()
+		}
+		response <- result
 	}()
 	require.Eventually(t, func() bool {
 		ingestion.mu.Lock()
@@ -274,10 +287,9 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 		return ingestion.refreshing["gemini:aaa"] != nil
 	}, 10*time.Second, 10*time.Millisecond)
 	releaseFirst()
-	require.NoError(t, <-requestErr)
-	resp := <-response
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	require.NoError(t, resp.Body.Close())
+	result := <-response
+	require.NoError(t, result.err)
+	require.Equal(t, http.StatusOK, result.status)
 	select {
 	case <-liveParsed:
 	case <-time.After(10 * time.Second):
