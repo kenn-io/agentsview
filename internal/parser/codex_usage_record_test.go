@@ -497,6 +497,7 @@ func TestCodexCursorCheckpointPersistsRecordMirrorState(t *testing.T) {
 		lastTokenCountTotalKnown:     true,
 		lastTokenCountTotal:          224,
 		recordTotalSinceTokenCount:   112,
+		pendingUsageRecordTotal:      112,
 
 		pendingUsageRecordThreadTotal:      336,
 		pendingUsageRecordThreadTotalKnown: true,
@@ -515,14 +516,17 @@ func TestCodexCursorCheckpointPersistsRecordMirrorState(t *testing.T) {
 	assert.Equal(t, seed.lastTokenCountTotalKnown, got.lastTokenCountTotalKnown)
 	assert.Equal(t, seed.lastTokenCountTotal, got.lastTokenCountTotal)
 	assert.Equal(t, seed.recordTotalSinceTokenCount, got.recordTotalSinceTokenCount)
+	assert.Equal(t, seed.pendingUsageRecordTotal, got.pendingUsageRecordTotal)
 	assert.Equal(t, seed.pendingUsageRecordThreadTotal, got.pendingUsageRecordThreadTotal)
 	assert.Equal(t, seed.pendingUsageRecordThreadTotalKnown, got.pendingUsageRecordThreadTotalKnown)
 	assert.Equal(t, seed.pendingUsageRecordResponseID, got.pendingUsageRecordResponseID)
 
-	// A version 6 checkpoint has no record-mirror state. Rejecting it sends
-	// the caller to a full parse, as for any other version mismatch.
-	blob[0] = 6
-	require.Error(t, got.UnmarshalBinary(blob))
+	// Older checkpoints lack pendingUsageRecordTotal. Rejecting them sends the
+	// caller to a full parse, as for any other version mismatch.
+	for _, oldVersion := range []byte{6, 9} {
+		blob[0] = oldVersion
+		require.Error(t, got.UnmarshalBinary(blob))
+	}
 }
 
 func codexUsageCountLineWithTotals(t *testing.T, ts string, totalInput, totalCached, totalOutput, totalReasoning, totalTokens, lastInput, lastCached, lastOutput, lastReasoning, lastTokens int) string {
@@ -689,6 +693,122 @@ func TestCodexRecordMirrorAfterCompactionCountsEachResponseOnce(t *testing.T) {
 		}
 		assert.Equal(t, 4, usageRows)
 		assert.Equal(t, 500, totalOutput)
+	})
+
+	t.Run("separate identical count-only response after compaction without recompute still counts", func(t *testing.T) {
+		// When recompute_token_usage does not emit a zero-counter token_count,
+		// the compacted line must still exclude the unmirrored compaction
+		// record's tokens from recordTotalSinceTokenCount so a later separate
+		// response with equal per-call counters is not misclassified as a mirror.
+		prefix := codexUsageFixture(t,
+			testjsonl.CodexMsgJSON("assistant", "Hello.", "2026-12-01T15:00:03Z"),
+			codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:04Z", "resp-1", 1100, 1000, 400, 100, 0, 1100),
+			codexUsageCountLineWithTotals(t, "2026-12-01T15:00:05Z", 1000, 400, 100, 0, 1100, 1000, 400, 100, 0, 1100),
+			codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:06Z", "resp-2", 3400, 2000, 0, 300, 0, 2300),
+		)
+		tail := testjsonl.JoinJSONL(
+			codexCompactedResponseLine(t, "2026-12-01T15:00:07Z", "Summary.", "resp-2", 2),
+			testjsonl.CodexTurnContextJSON("gpt-5.4", "2026-12-01T15:00:08Z"),
+			testjsonl.CodexMsgJSON("assistant", "First after compaction.", "2026-12-01T15:00:10Z"),
+			codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:11Z", "resp-3", 4050, 600, 500, 50, 0, 650),
+			testjsonl.CodexMsgJSON("assistant", "Second with equal counters.", "2026-12-01T15:00:12Z"),
+			// Cumulative grew by 1300 (two 650-token responses), not 650.
+			codexUsageCountLineWithTotals(t, "2026-12-01T15:00:13Z", 2200, 1400, 200, 0, 2400, 600, 500, 50, 0, 650),
+		) + "\n"
+		assertCodexUsageCount(t, prefix, tail, 4)
+	})
+
+	t.Run("copied fork after parent compaction seeds cumulative baseline for first child turn", func(t *testing.T) {
+		const (
+			parentID = "0198c0de-0000-7000-8000-00000000c0e1"
+			childID  = "0198c0de-0000-7000-8000-00000000c0e2"
+		)
+		parentTurn := mustCodexLine(t, map[string]any{
+			"type": "turn_context", "timestamp": "2026-12-01T15:00:01Z",
+			"payload": map[string]any{"turn_id": "parent-turn-1", "cwd": "/workspace/project", "model": "gpt-5.4"},
+		})
+		childTurn := mustCodexLine(t, map[string]any{
+			"type": "turn_context", "timestamp": "2026-12-01T15:00:08Z",
+			"payload": map[string]any{"turn_id": "child-turn-1", "cwd": "/workspace/project", "model": "gpt-5.4"},
+		})
+		parentLines := []string{
+			testjsonl.CodexSessionMetaJSON(parentID, "/workspace/project", "codex_cli_rs", "2026-12-01T15:00:00Z"),
+			parentTurn,
+			testjsonl.CodexMsgJSON("user", "Parent prompt.", "2026-12-01T15:00:02Z"),
+			testjsonl.CodexMsgJSON("assistant", "Parent reply.", "2026-12-01T15:00:03Z"),
+			codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:04Z", "resp-1", 1100, 1000, 400, 100, 0, 1100),
+			codexUsageCountLineWithTotals(t, "2026-12-01T15:00:05Z", 1000, 400, 100, 0, 1100, 1000, 400, 100, 0, 1100),
+			codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:06Z", "resp-2", 3400, 2000, 0, 300, 0, 2300),
+			codexCompactedResponseLine(t, "2026-12-01T15:00:07Z", "Parent summary.", "resp-2", 2),
+		}
+
+		for _, tc := range []struct {
+			name       string
+			childLines []string
+			wantUsage  int
+			wantOutput int
+		}{
+			{
+				name: "first child response mirrored counts once",
+				childLines: []string{
+					childTurn,
+					testjsonl.CodexMsgJSON("user", "Child prompt.", "2026-12-01T15:00:09Z"),
+					testjsonl.CodexMsgJSON("assistant", "Child reply.", "2026-12-01T15:00:10Z"),
+					codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:11Z", "resp-3", 4050, 600, 500, 50, 0, 650),
+					codexUsageCountLineWithTotals(t, "2026-12-01T15:00:12Z", 1600, 900, 150, 0, 1750, 600, 500, 50, 0, 650),
+				},
+				wantUsage:  1,
+				wantOutput: 50,
+			},
+			{
+				name: "first child unmirrored record plus separate identical count-only response counts twice",
+				childLines: []string{
+					childTurn,
+					testjsonl.CodexMsgJSON("user", "Child prompt.", "2026-12-01T15:00:09Z"),
+					testjsonl.CodexMsgJSON("assistant", "Child reply 1.", "2026-12-01T15:00:10Z"),
+					codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:11Z", "resp-3", 4050, 600, 500, 50, 0, 650),
+					testjsonl.CodexMsgJSON("assistant", "Child reply 2.", "2026-12-01T15:00:12Z"),
+					// Cumulative grew by 1300 from parent's 1100 (two 650-token responses),
+					// still below thread_token_usage 4050 because of the parent compaction.
+					codexUsageCountLineWithTotals(t, "2026-12-01T15:00:13Z", 2200, 1400, 200, 0, 2400, 600, 500, 50, 0, 650),
+				},
+				wantUsage:  2,
+				wantOutput: 100,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				root := t.TempDir()
+				writeCodexProviderSessionContent(t, root, parentID, testjsonl.JoinJSONL(parentLines...))
+				forkMeta := mustCodexLine(t, map[string]any{
+					"type": "session_meta", "timestamp": "2026-12-01T15:00:08Z",
+					"payload": map[string]any{
+						"id": childID, "cwd": "/workspace/project", "originator": "codex_cli_rs",
+						"forked_from_id": parentID,
+					},
+				})
+				forkLines := append([]string{forkMeta}, parentLines[1:]...)
+				forkLines = append(forkLines, tc.childLines...)
+				writeCodexProviderSessionContent(t, root, childID, testjsonl.JoinJSONL(forkLines...))
+
+				provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+				require.True(t, ok)
+				source := requireCodexProviderSource(t, provider, childID)
+				ctx := WithoutFilesystemProjectDiscovery(t.Context())
+				outcome, err := provider.Parse(ctx, ParseRequest{Source: source})
+				require.NoError(t, err)
+				require.Len(t, outcome.Results, 1)
+				msgs := outcome.Results[0].Result.Messages
+				var usageRows, totalOutput int
+				for _, m := range msgs {
+					if len(m.TokenUsage) > 0 {
+						usageRows++
+					}
+					totalOutput += m.OutputTokens
+				}
+				assert.Equal(t, tc.wantUsage, usageRows)
+				assert.Equal(t, tc.wantOutput, totalOutput)
+			})
+		}
 	})
 
 	t.Run("fork or revert page after parent compaction mirrors first record", func(t *testing.T) {

@@ -22,6 +22,9 @@ const (
 	// codexCursorCheckpointVersion is the wire version for the persisted
 	// cursor encoding. Bump when the encoding changes; decode failures fall
 	// back to a full parse.
+	// Version 10 persists pendingUsageRecordTotal so an incremental resume
+	// split between a compaction token_usage_record and its compacted line can
+	// still exclude the compaction's tokens from recordTotalSinceTokenCount.
 	// Version 9 persists token_usage_record state: the record identity, the
 	// pending record awaiting its token_count mirror, and the previous
 	// token_count's repeat key and cumulative total, kept separate so each
@@ -35,7 +38,7 @@ const (
 	// full parsing; version 2 retained the oldest unresolved occurrence.
 	// The fork replay gate is process-only state: it is re-armed from the
 	// transcript on every parse and is not part of the persisted cursor.
-	codexCursorCheckpointVersion   = 9
+	codexCursorCheckpointVersion   = 10
 	codexCursorCheckpointMaxString = 1 << 20
 
 	// Account for the map bucket, list element, pointers, string headers, and
@@ -77,6 +80,7 @@ type codexCursorState struct {
 	lastTokenCountTotalKnown   bool
 	lastTokenCountTotal        int64 // previous token_count cumulative total_tokens
 	recordTotalSinceTokenCount int64 // total_tokens of records counted since then
+	pendingUsageRecordTotal    int64 // per-call total_tokens of the pending record
 	// pendingUsageRecordThreadTotal is the pending record's
 	// thread_token_usage.total_tokens, the session total after its response.
 	pendingUsageRecordThreadTotal      int64
@@ -165,6 +169,9 @@ func (s *codexCursorState) MarshalBinary() ([]byte, error) {
 		return nil, err
 	}
 	if err := write(s.recordTotalSinceTokenCount); err != nil {
+		return nil, err
+	}
+	if err := write(s.pendingUsageRecordTotal); err != nil {
 		return nil, err
 	}
 	if err := write(s.pendingUsageRecordThreadTotal); err != nil {
@@ -292,6 +299,9 @@ func (s *codexCursorState) UnmarshalBinary(data []byte) error {
 		return err
 	}
 	if err := read(&s.recordTotalSinceTokenCount); err != nil {
+		return err
+	}
+	if err := read(&s.pendingUsageRecordTotal); err != nil {
 		return err
 	}
 	if err := read(&s.pendingUsageRecordThreadTotal); err != nil {
@@ -479,8 +489,47 @@ func (s *codexCursorState) expirePendingUsageRecord() {
 	s.pendingUsageRecord = false
 	s.pendingUsageRecordDigest = [sha256.Size]byte{}
 	s.pendingUsageRecordResponseID = ""
+	s.pendingUsageRecordTotal = 0
 	s.pendingUsageRecordThreadTotal = 0
 	s.pendingUsageRecordThreadTotalKnown = false
+}
+
+// observeCompacted removes an unmirrored compaction record's tokens from
+// recordTotalSinceTokenCount because foreground remote compaction advances
+// thread_token_usage without advancing token_count.total_token_usage. Local
+// compaction emits its token_count mirror before the compacted line, so
+// pendingUsageRecord is already false there.
+func (s *codexCursorState) observeCompacted(compactionResponseID string) {
+	if !s.pendingUsageRecord {
+		return
+	}
+	if compactionResponseID != "" && s.pendingUsageRecordResponseID != "" && compactionResponseID != s.pendingUsageRecordResponseID {
+		return
+	}
+	s.recordTotalSinceTokenCount = max(0, s.recordTotalSinceTokenCount-s.pendingUsageRecordTotal)
+	s.expirePendingUsageRecord()
+}
+
+// observeSuppressedTokenUsageRecord updates cumulative baseline tracking across
+// suppressed fork-replay records without affecting dedup keys for child turns.
+func (s *codexCursorState) observeSuppressedTokenUsageRecord(raw, responseID string) {
+	total := codexUsageTotalTokens(raw)
+	s.pendingUsageRecord = true
+	s.pendingUsageRecordResponseID = responseID
+	s.pendingUsageRecordTotal = total
+	s.recordTotalSinceTokenCount += total
+}
+
+// observeSuppressedTokenCount seeds the cumulative token_count baseline from
+// suppressed fork-replay events without affecting dedup keys for child turns.
+func (s *codexCursorState) observeSuppressedTokenCount(cumulative int64, hasCumulative bool) {
+	if !hasCumulative {
+		return
+	}
+	s.lastTokenCountTotal = cumulative
+	s.lastTokenCountTotalKnown = true
+	s.recordTotalSinceTokenCount = 0
+	s.expirePendingUsageRecord()
 }
 
 // expireUsageRecordAtTurn ends the pending mirror at a turn boundary. A record
@@ -520,15 +569,17 @@ func (s *codexCursorState) observeTokenUsageRecord(raw, responseID string, threa
 	if duplicate {
 		return true
 	}
+	total := codexUsageTotalTokens(raw)
 	s.lastTokenUsageRecordDigest = digest
 	s.lastTokenUsageResponseID = responseID
 	s.lastTokenUsageSeen = true
 	s.pendingUsageRecordDigest = digest
 	s.pendingUsageRecordResponseID = responseID
+	s.pendingUsageRecordTotal = total
 	s.pendingUsageRecordThreadTotal = threadTotal
 	s.pendingUsageRecordThreadTotalKnown = hasThreadTotal
 	s.pendingUsageRecord = true
-	s.recordTotalSinceTokenCount += codexUsageTotalTokens(raw)
+	s.recordTotalSinceTokenCount += total
 	return false
 }
 

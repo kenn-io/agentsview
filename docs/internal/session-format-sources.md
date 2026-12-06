@@ -914,7 +914,12 @@ fixtures retain this field; missing identities remain source-local.
   Repeated records use the counters and `response_id` when present, so
   distinct responses with equal counters can still count. The parser stores
   `reasoning_output_tokens` separately. `output_tokens` already includes those
-  tokens, so billing counts them once. Checkpoint version 9 retains this state
+  tokens, so billing counts them once. A `compacted` record removes an
+  unmirrored compaction record's tokens from the pending `token_count` delta
+  budget so missing `recompute_token_usage` snapshots cannot inflate mirror
+  limits, and suppressed fork-replay usage records, `compacted` lines, and
+  `token_count` events seed the cumulative baseline for the child's first turn
+  without affecting dedup keys. Checkpoint version 10 retains this state
   across appends. Data version 201 reparses Codex, TraeX, Augure Code, and
   Open Interpreter. Data version 209 reparses Codex-family sessions whose
   transcripts contain `token_usage_record` in place.

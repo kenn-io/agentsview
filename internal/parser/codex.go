@@ -445,6 +445,9 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 			return false, nil
 		}
 		if b.suppresses(codexTypeEventMsg, payload) {
+			if payload.Get("type").Str == "token_count" {
+				b.observeSuppressedTokenCountPayload(payload)
+			}
 			return false, nil
 		}
 		b.handleEventMsg(payload)
@@ -452,11 +455,13 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 		return false, b.handleHistoryMutation(ctx, payload, ts)
 	case codexTypeTokenUsageRecord:
 		if b.suppresses(codexTypeTokenUsageRecord, payload) {
+			b.observeSuppressedTokenUsageRecordPayload(payload)
 			return false, nil
 		}
 		b.handleTokenUsageRecord(payload)
 	case codexTypeCompacted:
 		if b.suppresses(codexTypeCompacted, payload) {
+			b.observeCompacted(payload.Get("compaction_response_id").Str)
 			return false, nil
 		}
 		b.handleCompacted(payload, ts)
@@ -472,6 +477,7 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 // replayed. The boundary is never a usage target: the compaction call's usage
 // belongs to the response that produced it.
 func (b *codexSessionBuilder) handleCompacted(payload gjson.Result, ts time.Time) {
+	b.observeCompacted(payload.Get("compaction_response_id").Str)
 	// A copy keeps the stored row from holding the whole line, which carries
 	// replacement_history, in memory.
 	content := strings.Clone(strings.TrimSpace(payload.Get("message").Str))
@@ -763,22 +769,50 @@ func (b *codexSessionBuilder) handleHistoryMutation(
 	return nil
 }
 
+func codexUsageRecordHasCounter(usage gjson.Result) bool {
+	if !usage.IsObject() {
+		return false
+	}
+	for _, counter := range []string{"input_tokens", "cached_input_tokens", "output_tokens", "cache_write_input_tokens"} {
+		if usage.Get(counter).Type == gjson.Number {
+			return true
+		}
+	}
+	return false
+}
+
 func (b *codexSessionBuilder) handleTokenUsageRecord(
 	payload gjson.Result,
 ) {
 	usage := payload.Get("usage")
-	if !usage.IsObject() {
+	if !codexUsageRecordHasCounter(usage) {
 		return
 	}
-	for _, counter := range []string{"input_tokens", "cached_input_tokens", "output_tokens", "cache_write_input_tokens"} {
-		if usage.Get(counter).Type == gjson.Number {
-			threadTotal := payload.Get("thread_token_usage.total_tokens")
-			if !b.observeTokenUsageRecord(usage.Raw, payload.Get("response_id").Str, threadTotal.Int(), threadTotal.Exists()) {
-				b.attachTokenUsage(usage.Raw)
-			}
-			return
-		}
+	threadTotal := payload.Get("thread_token_usage.total_tokens")
+	if !b.observeTokenUsageRecord(usage.Raw, payload.Get("response_id").Str, threadTotal.Int(), threadTotal.Exists()) {
+		b.attachTokenUsage(usage.Raw)
 	}
+}
+
+func (b *codexSessionBuilder) observeSuppressedTokenUsageRecordPayload(
+	payload gjson.Result,
+) {
+	usage := payload.Get("usage")
+	if !codexUsageRecordHasCounter(usage) {
+		return
+	}
+	b.observeSuppressedTokenUsageRecord(usage.Raw, payload.Get("response_id").Str)
+}
+
+func (b *codexSessionBuilder) observeSuppressedTokenCountPayload(
+	payload gjson.Result,
+) {
+	info := payload.Get("info")
+	if info.Get("last_token_usage").Raw == "" {
+		return
+	}
+	total := info.Get("total_token_usage.total_tokens")
+	b.observeSuppressedTokenCount(total.Int(), total.Exists())
 }
 
 func (b *codexSessionBuilder) markFirstUserReplayPossible() {
