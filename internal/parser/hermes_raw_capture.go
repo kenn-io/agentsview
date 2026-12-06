@@ -508,7 +508,24 @@ func hermesRawClientHome(sourcePath string) string {
 		home = "/" + home // path.Dir collapses the UNC prefix.
 	}
 	if windows {
+		// On Windows, filepath.Dir/Clean keeps the trailing separator for drive
+		// roots (C:\) and UNC share roots (\\server\share\), whereas POSIX
+		// path.Dir strips it.
+		if isWindowsVolumeRoot(home) {
+			home += "/"
+		}
 		home = strings.ReplaceAll(home, "/", `\`)
 	}
 	return home
+}
+
+func isWindowsVolumeRoot(p string) bool {
+	if len(p) == 2 && p[1] == ':' {
+		return true
+	}
+	if strings.HasPrefix(p, "//") {
+		rest := p[2:]
+		return strings.Count(rest, "/") == 1 && !strings.HasPrefix(rest, "/") && !strings.HasSuffix(rest, "/")
+	}
+	return false
 }
