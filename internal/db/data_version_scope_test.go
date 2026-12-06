@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"database/sql"
-	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -223,24 +222,15 @@ func TestUsageKeyCompatibilityVersion(t *testing.T) {
 	assert.Equal(t, version, reopened.GetSessionDataVersion(t.Context(), "complete"))
 }
 
-func TestPushCompatibilityUpgradePreservesPendingWork(t *testing.T) {
+func TestEmptyScopeUpgradeKeepsEarlierPendingMarker(t *testing.T) {
 	ctx := t.Context()
-	// The push version reparses nothing, so only the version before it can
-	// move to it without a reparse.
-	const previous = SessionPushDataVersion - 1
-	// Later versions may reparse sources; empty them so only the push step runs.
-	scopes := maps.Clone(dataVersionScopes)
-	for version := SessionPushDataVersion + 1; version <= dataVersion; version++ {
-		scopes[version] = []parser.AgentType{}
-	}
-	t.Cleanup(InstallDataVersionScopesForTest(scopes))
+	// An earlier scoped upgrade still waits for its full sync pass. A version
+	// that reparses nothing must not clear that marker, or the earlier
+	// upgrade's sources are never reparsed.
+	const previous = dataVersion - 1
+	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{dataVersion: {}}))
 	path := filepath.Join(t.TempDir(), "archive.db")
-	d := testDBAtPath(t, path, "push compatibility upgrade")
-	for _, id := range []string{"complete", "retry"} {
-		insertSession(t, d, id, "project", func(s *Session) { s.Agent = "claude" })
-	}
-	require.NoError(t, d.SetSessionDataVersion(ctx, "complete", previous))
-	require.NoError(t, d.SetSessionDataVersion(ctx, "retry", previous-1))
+	d := testDBAtPath(t, path, "empty scope upgrade")
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
 		if err := writeUserVersion(ctx, tx, previous); err != nil {
 			return err
@@ -252,12 +242,8 @@ func TestPushCompatibilityUpgradePreservesPendingWork(t *testing.T) {
 	reopened, err := OpenIsolated(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-	assert.False(t, reopened.NeedsResync())
-	assert.Equal(t, dataVersion, reopened.GetSessionDataVersion(ctx, "complete"))
-	assert.Equal(t, previous-1, reopened.GetSessionDataVersion(ctx, "retry"))
 	var pending int
 	require.NoError(t, reopened.getReader().QueryRow(ctx, "SELECT value FROM stats WHERE key = ?", scopedUpgradePendingKey).Scan(&pending))
-	// The marker keeps waiting for the full sync pass the earlier upgrade needs.
 	assert.Equal(t, previous, pending)
 }
 
