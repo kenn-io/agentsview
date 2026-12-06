@@ -8846,6 +8846,12 @@ func (e *Engine) collectAndBatchWithOptions(
 	}
 	for i := range total {
 		turn.drop()
+		if ctx.Err() != nil {
+			resumeGate()
+			stats.Aborted = true
+			drainResults(results, total-i)
+			goto flush
+		}
 		if pauseAt >= 0 && i >= pauseAt {
 			if err := turn.hold(ctx); err != nil {
 				turnFailed = true
