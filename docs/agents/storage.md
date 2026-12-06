@@ -14,15 +14,19 @@ Dashboard analytics, report, and search scans, change stream reads, and other
 multi-second scans over message or usage rows, take the lane; the list and
 sidebar reads every page loads (session list, stats, project list) and reads
 scoped to one session stay outside. The lane uses `acquireBulkRead`, using at
-most `readerMaxOpenConns - 1` reader connections so quick reads always get one.
-Each holder uses one reader connection at a time. Validate input before
-acquiring a permit. Release it before waiting for another bulk reader or doing
-host git/GitHub lookups.
+most three reader connections. Each holder uses one reader connection at a time.
+Validate input before acquiring a permit. Release it before waiting for another
+bulk reader or doing host git/GitHub lookups.
+
+`DB.Search` and archive-wide content searches in FTS or hybrid mode share an
+FTS lane capped at three concurrent searches. The three FTS slots and three
+bulk-read slots leave two of the eight reader connections available for quick
+reads.
 
 The archive writer and its serving reader pool cache up to 64 prepared SQL
 statements per connection. This avoids compiling repeated import, project
 attribution, session, and transcript queries. The cache stays in memory and
-closes with its connection. The serving pool retains at most four connections.
+closes with its connection. The serving pool retains at most eight connections.
 Cold read-only opens and standalone schema probes use their existing uncached
 connections.
 
