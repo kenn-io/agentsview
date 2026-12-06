@@ -684,9 +684,14 @@ func (m *stablePathMap) resolve(stable string) (string, bool) {
 	return local, ok
 }
 
-func sourceKeyEndsWithEntry(sourceKey, entry string) bool {
+// SourceKeyEndsWithEntry checks the lexical source-key binding at a path boundary.
+func SourceKeyEndsWithEntry(sourceKey, entry string) bool {
 	key := strings.ReplaceAll(sourceKey, "\\", "/")
 	return key == entry || strings.HasSuffix(key, "/"+entry)
+}
+
+func sourceKeyEndsWithEntry(sourceKey, entry string) bool {
+	return SourceKeyEndsWithEntry(sourceKey, entry)
 }
 
 func rewriteParseOutcome(outcome *parser.ParseOutcome, paths *stablePathMap, root string) {
