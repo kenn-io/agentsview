@@ -18,6 +18,9 @@ func (e *Engine) withPassGate(ctx context.Context, mode syncWriteMode) context.C
 	if e.forceParse || e.forceFullParse || mode != syncWriteDefault || firstImportFromContext(ctx) != nil || ctx.Value(noHandoffKey{}) != nil {
 		return ctx
 	}
+	if ctx.Value(handoffPassKey{}) == nil {
+		ctx = withHandoffPass(ctx)
+	}
 	return context.WithValue(ctx, passGateKey{}, &passGate{resume: make(chan struct{})})
 }
 

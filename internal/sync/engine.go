@@ -4877,15 +4877,6 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		pageCtx := context.WithValue(
 			ctx, reconciliationBaselineContextKey{}, baselineTracker,
 		)
-		kiroCandidates := make(map[string]reconciliationCandidate)
-		for _, candidate := range page {
-			if candidate.Provider == parser.AgentKiro {
-				kiroCandidates[candidate.Path] = candidate
-			}
-		}
-		if len(kiroCandidates) > 0 {
-			pageCtx = context.WithValue(pageCtx, kiroPageKey{}, kiroPage{candidates: kiroCandidates, provider: providers[parser.AgentKiro]})
-		}
 		pageCtx = e.withPassGate(pageCtx, syncWriteDefault)
 		pageStats := e.collectAndBatch(
 			pageCtx, e.startWorkers(pageCtx, files), len(files), len(files), onProgress,
@@ -5025,13 +5016,13 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		}
 	}
 	handoffState, _ := ctx.Value(handoffPassKey{}).(*handoffPassState)
-	yielded := handoffState != nil && handoffState.yielded
+	yielded := handoffState != nil && handoffState.yielded.Load()
 	canTombstoneCompletedScopes :=
 		!yielded && retErr == nil && (failures > 0 || stats.Deferred > 0) &&
 			stats.Failed == 0 && !stats.Aborted
-	if failures > 0 || stats.Deferred > 0 {
+	if failures > 0 || stats.Deferred > 0 || yielded {
 		retryRoots := append([]string(nil), failedRoots...)
-		if retErr != nil || stats.deferredRetryOverflow {
+		if yielded || retErr != nil || stats.deferredRetryOverflow {
 			for _, completed := range completedScopes {
 				retryRoots = append(retryRoots, completed.roots...)
 			}
@@ -5046,8 +5037,11 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			overflow:    stats.deferredRetryOverflow,
 			completed:   completedScopes,
 			cause:       discoveryErr,
-			deferOnly:   failures == 0 && retErr == nil && discoveryErr == nil && stats.Failed == 0 && !stats.Aborted,
+			deferOnly:   !yielded && failures == 0 && retErr == nil && discoveryErr == nil && stats.Failed == 0 && !stats.Aborted,
 			retryCauses: stats.retryCauseSample(),
+		}
+		if yielded && incomplete.retryCauses == "" {
+			incomplete.retryCauses = "live work interrupted missing-source checks"
 		}
 		if retErr == nil {
 			retErr = incomplete
@@ -5965,35 +5959,6 @@ func reconciliationWatchRoot(
 		}
 	}
 	return best
-}
-
-type kiroPageKey struct{}
-
-type kiroPage struct {
-	candidates map[string]reconciliationCandidate
-	provider   parser.Provider
-}
-
-func (e *Engine) kiroCandidateSuperseded(ctx context.Context, page kiroPage, path string) (bool, error) {
-	candidate, ok := page.candidates[path]
-	if !ok {
-		return false, nil
-	}
-	stored := e.db.GetSessionFilePath(ctx, applyIDPrefixToID(e.idPrefix, "kiro:"+candidate.Identity))
-	if stored == "" || sameReconciliationSourcePath(stored, candidate.StoredPath) {
-		return false, nil
-	}
-	sources, err := page.provider.SourcesForChangedPath(ctx, parser.ChangedPathRequest{Path: stored, EventKind: "write"})
-	if err != nil {
-		return false, err
-	}
-	for _, source := range sources {
-		current, ok := e.reconciliationCandidate(ctx, page.provider, source, e.sources().agentDirs[parser.AgentKiro], nil)
-		if ok && current.Identity == candidate.Identity && sameReconciliationSourcePath(current.StoredPath, stored) {
-			return reconciliationCandidatePreferred(current, candidate), nil
-		}
-	}
-	return false, nil
 }
 
 func (e *Engine) rehydrateReconciliationPage(
@@ -8300,6 +8265,29 @@ func (e *Engine) startWorkers(
 					})
 					continue
 				}
+				if state, _ := ctx.Value(handoffPassKey{}).(*handoffPassState); state != nil && state.yielded.Load() && file.Agent == parser.AgentKiro && file.ProviderSource != nil {
+					factory := e.sources().providerFactories[file.Agent]
+					provider := factory.NewProvider(parser.ProviderConfig{Roots: e.sources().agentDirs[file.Agent], Machine: e.machine})
+					choices, err := provider.SourcesForChangedPath(ctx, parser.ChangedPathRequest{Path: file.Path, EventKind: "write"})
+					if err != nil {
+						result := processResult{err: err}
+						emitResult(syncJob{processResult: result, agent: file.Agent, path: file.Path})
+						continue
+					}
+					found := false
+					for _, choice := range choices {
+						if sameReconciliationSourcePath(providerDiscoveredPath(choice), file.Path) {
+							file.ProviderSource = &choice
+							found = true
+							break
+						}
+					}
+					if !found {
+						result := processResult{skip: true, suppressPresenceSweep: true}
+						emitResult(syncJob{processResult: result, agent: file.Agent, path: file.Path})
+						continue
+					}
+				}
 				result := e.processFile(ctx, file)
 				emitResult(syncJob{
 					processResult:  result,
@@ -8923,22 +8911,6 @@ func (e *Engine) collectAndBatchWithOptions(
 			goto flush
 		}
 
-		if state, _ := ctx.Value(handoffPassKey{}).(*handoffPassState); state != nil && state.yielded && r.agent == parser.AgentKiro {
-			if page, ok := ctx.Value(kiroPageKey{}).(kiroPage); ok {
-				stale, err := e.kiroCandidateSuperseded(ctx, page, r.path)
-				if err != nil {
-					stats.RecordFailed()
-					log.Printf("check Kiro source after handoff: %v", err)
-					r.releaseAll()
-					continue
-				}
-				if stale {
-					stats.RecordSkip()
-					r.releaseAll()
-					continue
-				}
-			}
-		}
 		scannedSinceFlush++
 		if options.observeResult != nil {
 			options.observeResult(r)

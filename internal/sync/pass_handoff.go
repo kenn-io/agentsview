@@ -2,13 +2,14 @@ package sync
 
 import (
 	"context"
+	"sync/atomic"
 
 	"go.kenn.io/agentsview/internal/parser"
 )
 
 type handoffPassKey struct{}
 
-type handoffPassState struct{ yielded bool }
+type handoffPassState struct{ yielded atomic.Bool }
 
 // suspendedPass holds the state a pass owns while other live work uses the lock.
 type suspendedPass struct {
@@ -62,7 +63,7 @@ func (e *Engine) handoffLive(ctx context.Context) bool {
 	parser.ResetReconciliationCache(ctx)
 	e.resumePass(s)
 	if state, _ := ctx.Value(handoffPassKey{}).(*handoffPassState); state != nil {
-		state.yielded = true
+		state.yielded.Store(true)
 	}
 	return true
 }

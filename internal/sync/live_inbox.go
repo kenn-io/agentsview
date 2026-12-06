@@ -64,10 +64,14 @@ func (e *Engine) drainLivePaths(ctx context.Context, suspend func()) bool {
 	ctx = context.WithValue(ctx, reconciliationBaselineContextKey{}, (*reconciliationBaselineTracker)(nil))
 	ctx = context.WithValue(ctx, reconciliationMetricsContextKey{}, (*reconciliationRuntimeMetrics)(nil))
 	_, changed, err := e.applyWatchBatchLocked(ctx, batch, nil, nil)
+	if err != nil {
+		if _, ok := callbackRetryBatch(err); !ok {
+			err = &watchBatchApplyError{cause: err, retry: batch}
+		}
+		drain.err = composeWatchBatchErrors(drain.err, err)
+	}
 	if work != nil {
 		work.done <- err
-	} else {
-		drain.err = composeWatchBatchErrors(drain.err, err)
 	}
 	if changed {
 		e.emit("sessions")

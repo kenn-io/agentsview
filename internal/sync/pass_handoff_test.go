@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 type hookedProviderFactory struct {
 	parser.ProviderFactory
 	parse func(context.Context, parser.ParseRequest)
+	fail  func(parser.ParseRequest) error
 }
 
 func (f hookedProviderFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
@@ -36,6 +38,11 @@ func (p hookedProvider) DiscoverEach(ctx context.Context, visit func(parser.Sour
 }
 
 func (p hookedProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
+	if p.fail != nil {
+		if err := p.fail(req); err != nil {
+			return parser.ParseOutcome{}, err
+		}
+	}
 	if p.parse != nil {
 		p.parse(ctx, req)
 	}
@@ -237,13 +244,14 @@ func TestReconcileSkipsTombstonesAfterLiveHandoff(t *testing.T) {
 	livePath := filepath.Join(root, "project", "live.jsonl")
 	writeGroupedClaudeFixture(t, root, "missing")
 	missingPath := filepath.Join(root, "project", "missing.jsonl")
-	require.NoError(t, engine.ReconcileProviderRoots(t.Context(), parser.AgentClaude, []string{root}))
+	groups := []ProviderRootsGroup{{Agent: parser.AgentClaude, Roots: []string{root}}}
+	require.NoError(t, engine.PollProviderRootsGrouped(t.Context(), groups, false))
 	require.NoError(t, os.Remove(missingPath))
 	for _, id := range []string{"old-a", "old-b", "old-c"} {
 		writeGroupedClaudeFixture(t, root, id)
 	}
 	done := make(chan error, 1)
-	go func() { done <- engine.ReconcileProviderRoots(t.Context(), parser.AgentClaude, []string{root}) }()
+	go func() { done <- engine.PollProviderRootsGrouped(t.Context(), groups, false) }()
 	requireReceiveWithin(t, started, 10*time.Second)
 	writeGroupedClaudeFixture(t, root, "live")
 	live := make(chan error, 1)
@@ -252,7 +260,7 @@ func TestReconcileSkipsTombstonesAfterLiveHandoff(t *testing.T) {
 	releaseFirst()
 	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
 	releaseLater()
-	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
+	require.Error(t, requireReceiveWithin(t, done, 10*time.Second))
 	session, err := archive.GetSessionFull(t.Context(), "missing")
 	require.NoError(t, err)
 	require.NotNil(t, session)
@@ -261,6 +269,10 @@ func TestReconcileSkipsTombstonesAfterLiveHandoff(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, liveSession)
 	assert.Nil(t, liveSession.SourceMissingAt)
+	require.NoError(t, engine.PollProviderRootsGrouped(t.Context(), groups, false))
+	session, err = archive.GetSessionFull(t.Context(), "missing")
+	require.NoError(t, err)
+	assert.NotNil(t, session.SourceMissingAt)
 }
 
 func TestHandoffKeepsPreferredKiroSession(t *testing.T) {
@@ -275,7 +287,7 @@ func TestHandoffKeepsPreferredKiroSession(t *testing.T) {
 		return database, path
 	}
 	bestDB, bestPath := openSource(preferred)
-	oldDB, _ := openSource(older)
+	oldDB, oldPath := openSource(older)
 	payload, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "kiro_sqlite", "overlap_payload.json"))
 	require.NoError(t, err)
 	insert := func(database *sql.DB, reply string) {
@@ -283,6 +295,8 @@ func TestHandoffKeepsPreferredKiroSession(t *testing.T) {
 		require.NoError(t, err)
 	}
 	insert(oldDB, "old reply")
+	_, err = oldDB.ExecContext(t.Context(), `INSERT INTO conversations_v2 VALUES (?, ?, ?, ?, ?)`, "/project", "sibling-session", string(payload), 1779015600000, 1779015610000)
+	require.NoError(t, err)
 	archive := openTestDB(t)
 	roots := []string{preferred, older}
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentKiro: roots}, Machine: "local"})
@@ -294,15 +308,21 @@ func TestHandoffKeepsPreferredKiroSession(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, cleanup()) })
 	var sources []parser.SourceRef
 	require.NoError(t, provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, func(source parser.SourceRef) error { sources = append(sources, source); return nil }))
-	require.Len(t, sources, 1)
+	require.Len(t, sources, 2)
+	if !strings.Contains(sources[0].DisplayPath, "overlap-session") {
+		sources[0], sources[1] = sources[1], sources[0]
+	}
 	candidate, ok := engine.reconciliationCandidate(ctx, provider, sources[0], roots, nil)
 	require.True(t, ok)
 	files, err := engine.rehydrateReconciliationPage(ctx, []reconciliationCandidate{candidate}, map[parser.AgentType]parser.Provider{parser.AgentKiro: provider}, false)
 	require.NoError(t, err)
 	require.Len(t, files, 1)
+	dbSources, err := provider.SourcesForChangedPath(ctx, parser.ChangedPathRequest{Path: oldPath, EventKind: "write"})
+	require.NoError(t, err)
+	require.Len(t, dbSources, 1)
+	files = append(files, parser.DiscoveredFile{Agent: parser.AgentKiro, Path: oldPath, ProviderSource: &dbSources[0], ProviderProcess: true})
 	insert(bestDB, "live reply")
 	ctx = withHandoffPass(ctx)
-	ctx = context.WithValue(ctx, kiroPageKey{}, kiroPage{candidates: map[string]reconciliationCandidate{candidate.Path: candidate}, provider: provider})
 	engine.syncMu.Lock()
 	defer engine.syncMu.Unlock()
 	done := make(chan error, 1)
@@ -310,12 +330,81 @@ func TestHandoffKeepsPreferredKiroSession(t *testing.T) {
 	require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
 	require.True(t, engine.handoffLive(ctx))
 	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
-	engine.collectAndBatch(ctx, engine.startWorkers(ctx, files), 1, 1, nil, syncWriteDefault)
+	engine.collectAndBatch(ctx, engine.startWorkers(ctx, files), len(files), len(files), nil, syncWriteDefault)
 	messages, err := archive.GetAllMessages(t.Context(), "kiro:overlap-session")
 	require.NoError(t, err)
 	require.Len(t, messages, 2)
 	assert.Equal(t, "live reply", messages[1].Content)
 	assert.Equal(t, parser.KiroSQLiteVirtualPath(bestPath, "overlap-session"), archive.GetSessionFilePath(t.Context(), "kiro:overlap-session"))
+	assert.Equal(t, parser.KiroSQLiteVirtualPath(oldPath, "sibling-session"), archive.GetSessionFilePath(t.Context(), "kiro:sibling-session"))
+}
+
+func TestPublicSyncKeepsPreferredKiroAfterHandoff(t *testing.T) {
+	t.Run("all", func(t *testing.T) {
+		base := t.TempDir()
+		blockRoot, bestRoot, oldRoot := filepath.Join(base, "a"), filepath.Join(base, "b"), filepath.Join(base, "c")
+		openSource := func(root string) (*sql.DB, string) {
+			require.NoError(t, os.MkdirAll(root, 0o755))
+			path := filepath.Join(root, "data.sqlite3")
+			source, err := sql.Open("sqlite3", path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, source.Close()) })
+			_, err = source.ExecContext(t.Context(), `CREATE TABLE conversations_v2 (key TEXT NOT NULL, conversation_id TEXT NOT NULL, value TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (key, conversation_id))`)
+			require.NoError(t, err)
+			return source, path
+		}
+		blockDB, blockPath := openSource(blockRoot)
+		bestDB, bestPath := openSource(bestRoot)
+		oldDB, oldPath := openSource(oldRoot)
+		payload, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "kiro_sqlite", "overlap_payload.json"))
+		require.NoError(t, err)
+		insert := func(source *sql.DB, id, reply string) {
+			_, err := source.ExecContext(t.Context(), `INSERT INTO conversations_v2 VALUES (?, ?, ?, ?, ?)`, "/project", id, strings.ReplaceAll(string(payload), "Using the SQLite version.", reply), 1779015600000, 1779015610000)
+			require.NoError(t, err)
+		}
+		insert(blockDB, "block", "block")
+		insert(oldDB, "overlap-session", "old reply")
+		insert(oldDB, "sibling-session", "sibling reply")
+		started, release := make(chan struct{}), make(chan struct{})
+		releaseOnce := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(releaseOnce)
+		factory, ok := parser.ProviderFactoryByType(parser.AgentKiro)
+		require.True(t, ok)
+		var once sync.Once
+		wrapped := hookedProviderFactory{ProviderFactory: factory, parse: func(ctx context.Context, req parser.ParseRequest) {
+			if strings.HasPrefix(req.Source.DisplayPath, blockPath) {
+				once.Do(func() { close(started); <-release })
+			}
+		}}
+		archive := openTestDB(t)
+		roots := []string{bestRoot, oldRoot, blockRoot}
+		engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentKiro: roots}, Machine: "local", ProviderFactories: []parser.ProviderFactory{wrapped}})
+		engine.workerCountOverride = 1
+		t.Cleanup(engine.Close)
+		done := make(chan error, 1)
+		go func() {
+			stats := engine.SyncAll(t.Context(), nil)
+			if stats.Failed != 0 || stats.Aborted {
+				done <- errors.New("sync failed")
+				return
+			}
+			done <- nil
+		}()
+		requireReceiveWithin(t, started, 10*time.Second)
+		insert(bestDB, "overlap-session", "live reply")
+		live := make(chan error, 1)
+		go func() { live <- engine.SyncPathsContext(t.Context(), []string{bestPath}) }()
+		require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
+		releaseOnce()
+		require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
+		require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
+		messages, err := archive.GetAllMessages(t.Context(), "kiro:overlap-session")
+		require.NoError(t, err)
+		require.Len(t, messages, 2)
+		assert.Equal(t, "live reply", messages[1].Content)
+		assert.Equal(t, parser.KiroSQLiteVirtualPath(bestPath, "overlap-session"), archive.GetSessionFilePath(t.Context(), "kiro:overlap-session"))
+		assert.Equal(t, parser.KiroSQLiteVirtualPath(oldPath, "sibling-session"), archive.GetSessionFilePath(t.Context(), "kiro:sibling-session"))
+	})
 }
 
 func TestPendingWritesFlushWhileLiveWaits(t *testing.T) {
@@ -426,9 +515,73 @@ func TestFlushDrainReportsFailure(t *testing.T) {
 	sink.offerFlushLive(&flushLiveWork{batch: WatchBatch{Paths: []string{filepath.Join(root, "session.jsonl")}}, done: done})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	ctx = context.WithValue(ctx, liveDrainKey{}, &liveDrain{sink: sink})
+	drain := &liveDrain{sink: sink}
+	ctx = context.WithValue(ctx, liveDrainKey{}, drain)
 	engine.syncMu.Lock()
 	defer engine.syncMu.Unlock()
 	require.True(t, engine.drainLivePaths(ctx, func() {}))
 	require.Error(t, requireReceiveWithin(t, done, 10*time.Second))
+	retry, ok := callbackRetryBatch(drain.err)
+	require.True(t, ok)
+	assert.Equal(t, []string{filepath.Join(root, "session.jsonl")}, retry.Paths)
+}
+
+func TestFlushDrainRetriesFailedPath(t *testing.T) {
+	archive := openTestDB(t)
+	root := t.TempDir()
+	for _, id := range []string{"secondary", "flushed"} {
+		writeGroupedClaudeFixture(t, root, id)
+	}
+	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	require.True(t, ok)
+	var failing atomic.Bool
+	failing.Store(true)
+	wrapped := hookedProviderFactory{ProviderFactory: factory, fail: func(req parser.ParseRequest) error {
+		if filepath.Base(req.Source.DisplayPath) == "flushed.jsonl" && failing.Load() {
+			return errors.New("temporary source read failure")
+		}
+		return nil
+	}}
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{wrapped}})
+	t.Cleanup(engine.Close)
+	backend := newFakeWatchBackend()
+	started, handoff, handedOff, release := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	handoffOnce, releaseOnce := sync.OnceFunc(func() { close(handoff) }), sync.OnceFunc(func() { close(release) })
+	var calls atomic.Int32
+	w, err := newLiveWatcherWithBackend(0, 0, func(ctx context.Context, batch WatchBatch) error {
+		if calls.Add(1) == 1 {
+			ctx, drain := engine.bindLiveDrain(ctx)
+			engine.syncMu.Lock()
+			defer engine.syncMu.Unlock()
+			close(started)
+			<-handoff
+			engine.handoffLive(ctx)
+			close(handedOff)
+			<-release
+			return drain.err
+		}
+		_, err := engine.SyncWatchBatchThenRun(ctx, batch, nil, nil)
+		return err
+	}, backend, 32, 4096)
+	require.NoError(t, err)
+	w.Start()
+	t.Cleanup(func() { handoffOnce(); releaseOnce(); w.Stop() })
+	backend.sendEvent(t, filepath.Join(root, "primary"))
+	requireReceiveWithin(t, started, 10*time.Second)
+	backend.sendEvent(t, filepath.Join(root, "project", "secondary.jsonl"))
+	require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
+	path := filepath.Join(root, "project", "flushed.jsonl")
+	w.eventSink.Add(backendEvent{Path: path, Op: backendOpWrite})
+	flushed := make(chan error, 1)
+	go func() { flushed <- w.FlushPending(t.Context()) }()
+	require.Eventually(t, func() bool { w.eventSink.mu.Lock(); defer w.eventSink.mu.Unlock(); return w.eventSink.flushLive != nil }, 10*time.Second, time.Millisecond)
+	handoffOnce()
+	requireReceiveWithin(t, handedOff, 10*time.Second)
+	failing.Store(false)
+	releaseOnce()
+	require.Error(t, requireReceiveWithin(t, flushed, 10*time.Second))
+	require.Eventually(t, func() bool {
+		session, err := archive.GetSessionFull(t.Context(), "flushed")
+		return err == nil && session != nil
+	}, 10*time.Second, 10*time.Millisecond)
 }
