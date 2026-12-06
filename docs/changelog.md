@@ -305,7 +305,8 @@ The latest release is
 - Syncs that run for 30 seconds or longer now report in `debug.log` whether
   they are waiting for the engine lock or processing sources, with a heartbeat
   every 30 seconds and a final record with lock-wait and running times. Quicker
-  syncs write nothing. Recovery source counts accumulate across processing
+  syncs write nothing. Waiting syncs name whatever holds the engine lock,
+  including maintenance work. Recovery source counts accumulate across processing
   pages. The records contain aggregate counts without source paths or
   transcript contents.
 
