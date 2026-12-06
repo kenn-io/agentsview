@@ -1118,6 +1118,10 @@ const (
 	SkipUnsupportedSource
 	SkipNonInteractive
 	SkipShadowedBySidecar
+	// SkipOversized marks a source larger than the provider will read into
+	// memory. The source holds a session the archive cannot ingest, so the
+	// sync counts it as skipped rather than failed and keeps any stored rows.
+	SkipOversized
 )
 
 // IncrementalRequest is the append-only parse input.

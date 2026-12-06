@@ -392,7 +392,7 @@ func TestCursorProviderParse(t *testing.T) {
 	assert.Len(t, result.Result.Messages, 2)
 }
 
-func TestCursorProviderFingerprintSkipsOversizedTranscriptHash(t *testing.T) {
+func TestCursorProviderSkipsOversizedTranscript(t *testing.T) {
 	root := t.TempDir()
 	projectDir := "Users-fiona-Documents-demo"
 	transcriptsDir := filepath.Join(root, projectDir, "agent-transcripts")
@@ -419,12 +419,15 @@ func TestCursorProviderFingerprintSkipsOversizedTranscriptHash(t *testing.T) {
 	assert.Positive(t, fingerprint.MTimeNS)
 	assert.Empty(t, fingerprint.Hash)
 
-	_, err = provider.Parse(t.Context(), ParseRequest{
+	outcome, err := provider.Parse(t.Context(), ParseRequest{
 		Source:      sources[0],
 		Fingerprint: fingerprint,
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "file too large")
+	require.NoError(t, err)
+	assert.Equal(t, SkipOversized, outcome.SkipReason)
+	assert.True(t, outcome.ResultSetComplete)
+	assert.Empty(t, outcome.Results)
+	assert.Empty(t, outcome.SourceErrors)
 }
 
 func TestCursorPathFromSourceMaterializedFile(t *testing.T) {

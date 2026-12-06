@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -20,6 +21,10 @@ import (
 // we'll read into memory. Cursor transcripts are typically
 // under 500 KB; 10 MB provides generous headroom.
 const maxCursorTranscriptSize = 10 << 20
+
+// errCursorTranscriptTooLarge reports a transcript over
+// maxCursorTranscriptSize. Parse turns it into a SkipOversized outcome.
+var errCursorTranscriptTooLarge = errors.New("file too large")
 
 // parseSession parses a Cursor agent transcript file. Transcripts are plain
 // text with "user:" and "assistant:" role markers, tool calls, and thinking
@@ -59,8 +64,8 @@ func (p *cursorProvider) parseSession(
 	}
 	if int64(len(data)) > maxCursorTranscriptSize {
 		return nil, nil, fmt.Errorf(
-			"skip %s: file too large (read %d bytes, max %d)",
-			path, len(data), maxCursorTranscriptSize,
+			"skip %s: %w (read %d bytes, max %d)",
+			path, errCursorTranscriptTooLarge, len(data), maxCursorTranscriptSize,
 		)
 	}
 

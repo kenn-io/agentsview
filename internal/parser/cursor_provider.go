@@ -127,6 +127,13 @@ func (p *cursorProvider) Parse(
 	sess, msgs, err := p.parseSession(
 		ctx, path, req.Source.ProjectHint, cwd, machine,
 	)
+	if errors.Is(err, errCursorTranscriptTooLarge) {
+		log.Printf("warning: %v", err)
+		return ParseOutcome{
+			ResultSetComplete: true,
+			SkipReason:        SkipOversized,
+		}, nil
+	}
 	if err != nil {
 		return ParseOutcome{}, err
 	}
