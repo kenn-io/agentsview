@@ -201,10 +201,12 @@ func (p *freebuffDesktopProvider) ResolveReconciliationScopes(
 
 // freebuffDesktopReconciliationContainer maps a database path, a sidecar
 // matching the watch globs, or a virtual session to its project folder. It
-// does not stat, so a deleted database still resolves.
+// does not stat, so a deleted database still resolves. A session split is
+// accepted only when its container is a desktop-v2.db, because a parent
+// folder name may contain '#'.
 func freebuffDesktopReconciliationContainer(requested string) (string, bool) {
 	physical := requested
-	if container, _, ok := ParseVirtualSourcePath(physical); ok {
+	if container, _, ok := ParseVirtualSourcePathForBase(requested, FreebuffDesktopDBName); ok {
 		physical = container
 	}
 	base := filepath.Base(physical)

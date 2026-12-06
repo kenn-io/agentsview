@@ -143,20 +143,25 @@ func TestSyncFreebuffDesktopUsageCountsTurnsAcrossProjects(t *testing.T) {
 // change, reach the archive only through scheduled checks. A desktop-v2.db
 // root must cover the <db>#<thread> sessions inside it.
 func TestFreebuffDesktopDatabaseFileReconcileScopeCoversThreads(t *testing.T) {
-	dbPath := seedFreebuffDesktopStore(t, t.TempDir(), "proj-a", "thread-a", "/workspace/a")
-	provider, ok := parser.NewProvider(parser.AgentFreebuffDesktop, parser.ProviderConfig{Roots: []string{dbPath}})
-	require.True(t, ok)
+	// A '#' in a parent folder name must not be read as a session separator.
+	for _, slug := range []string{"proj-a", "team#1"} {
+		t.Run(slug, func(t *testing.T) {
+			dbPath := seedFreebuffDesktopStore(t, t.TempDir(), slug, "thread-a", "/workspace/a")
+			provider, ok := parser.NewProvider(parser.AgentFreebuffDesktop, parser.ProviderConfig{Roots: []string{dbPath}})
+			require.True(t, ok)
 
-	plan, err := provider.ResolveReconciliationScopes(t.Context(), parser.ReconciliationScopeRequest{Roots: []string{dbPath}})
-	require.NoError(t, err)
-	require.Len(t, plan.Scopes, 1)
-	scope := plan.Scopes[0]
-	assert.Equal(t, []string{dbPath}, scope.TraversalRoots)
-	proofs := make([]db.StoredSourcePathHintScope, 0, len(scope.PhysicalProofScopes))
-	for _, proof := range scope.PhysicalProofScopes {
-		proofs = append(proofs, db.StoredSourcePathHintScope{
-			Path: proof.Path, IncludeVirtualMembers: proof.IncludeVirtualMembers,
+			plan, err := provider.ResolveReconciliationScopes(t.Context(), parser.ReconciliationScopeRequest{Roots: []string{dbPath}})
+			require.NoError(t, err)
+			require.Len(t, plan.Scopes, 1)
+			scope := plan.Scopes[0]
+			assert.Equal(t, []string{dbPath}, scope.TraversalRoots)
+			proofs := make([]db.StoredSourcePathHintScope, 0, len(scope.PhysicalProofScopes))
+			for _, proof := range scope.PhysicalProofScopes {
+				proofs = append(proofs, db.StoredSourcePathHintScope{
+					Path: proof.Path, IncludeVirtualMembers: proof.IncludeVirtualMembers,
+				})
+			}
+			assert.True(t, db.StoredSourcePathHintScopesContain(dbPath+"#thread-a", proofs))
 		})
 	}
-	assert.True(t, db.StoredSourcePathHintScopesContain(dbPath+"#thread-a", proofs))
 }
