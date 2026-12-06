@@ -24,6 +24,8 @@ The latest release is
   `agentsview project identities` and name the file in the source's
   `identities` setting. See
   [Keep repository identities](/docs/filesystem-sync/#keep-repository-identities).
+- Resume a Claude session in a local checkout by installing its original files
+  from configured sources with `agentsview session materialize`.
 
 **Bug fixes**
 
