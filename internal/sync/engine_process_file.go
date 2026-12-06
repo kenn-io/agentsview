@@ -1590,7 +1590,7 @@ func (e *Engine) processProviderFile(
 			cacheKey:             cacheKey,
 			noCacheSkip:          !cleanCache,
 			forceReplace:         outcome.ForceReplace,
-			suppressPresenceSweep: outcome.SkipReason == parser.SkipUnsupportedSource ||
+			suppressPresenceSweep: skipSuppressesPresenceSweep(outcome.SkipReason) ||
 				!outcome.ResultSetComplete,
 			providerFailureCount:     providerFailureCount,
 			providerWideFailureCount: providerWideFailureCount,
@@ -1696,7 +1696,7 @@ func (e *Engine) processProviderFile(
 		noCacheSkip:          !cleanCache || truncationVerifyFailed,
 		forceReplace:         outcome.ForceReplace || incForceReplace,
 		ordinalDrift:         incRes.ordinalDrift,
-		suppressPresenceSweep: outcome.SkipReason == parser.SkipUnsupportedSource ||
+		suppressPresenceSweep: skipSuppressesPresenceSweep(outcome.SkipReason) ||
 			!outcome.ResultSetComplete,
 		providerFailureCount:     providerFailureCount,
 		providerWideFailureCount: providerWideFailureCount,

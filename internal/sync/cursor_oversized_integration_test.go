@@ -78,4 +78,19 @@ func TestSyncEngineCursorOversizedTranscriptIsSkipped(t *testing.T) {
 	fresh, err := d.GetSession(t.Context(), "cursor:"+freshID)
 	require.NoError(t, err)
 	assert.Nil(t, fresh)
+
+	// Parse-diff must not report the archived session as parser drift just
+	// because its transcript is now too large to parse.
+	diff := sync.NewDiffEngine(t.Context(), d, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCursor: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(func() { diff.Close() })
+	report, err := diff.ParseDiff(t.Context(), sync.ParseDiffOptions{
+		Agents: []parser.AgentType{parser.AgentCursor},
+	})
+	require.NoError(t, err)
+	assert.Zero(t, report.Totals.Changed)
+	assert.Zero(t, report.Totals.ParseErrors)
+	assert.False(t, report.HasFailures())
 }

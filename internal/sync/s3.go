@@ -601,7 +601,7 @@ func (e *Engine) parseMaterializedS3Source(
 		excludedSessionIDs:       append([]string(nil), outcome.ExcludedSessionIDs...),
 		forceReplace:             outcome.ForceReplace,
 		retrySessionIDs:          retrySessionIDs,
-		suppressPresenceSweep:    !outcome.ResultSetComplete,
+		suppressPresenceSweep:    skipSuppressesPresenceSweep(outcome.SkipReason) || !outcome.ResultSetComplete,
 		providerFailureCount:     providerFailureCount,
 		providerWideFailureCount: providerWideFailureCount,
 		noCacheSkip:              !providerOutcomeAllowsCleanSkipCache(outcome),
