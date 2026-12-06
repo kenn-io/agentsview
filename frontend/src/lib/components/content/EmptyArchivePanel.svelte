@@ -1,24 +1,23 @@
 <script lang="ts" module>
   // Commands and URLs here must exist in the CLI and on agentsview.io.
   export const AGENT_SETUP_PROMPT =
-    "Help me set up AgentsView on this computer. Read https://agentsview.io/llms.txt. " +
-    "Run `agentsview source list --json` to see which agents AgentsView supports and " +
-    "`agentsview doctor sync` to see which of their session folders exist here. " +
-    "If one of my agents saves sessions in a folder AgentsView does not check, help me add it. " +
-    "Then run `agentsview agent setup` so Claude Code and Codex can search my past sessions, " +
-    "and tell me what is ready.";
+    "Help me set up AgentsView on this computer. Read https://agentsview.io/llms.txt, " +
+    "make sure AgentsView finds the session folders of every coding agent I use, " +
+    "then run `agentsview agent setup` so Claude Code and Codex can search my past sessions.";
 </script>
 
 <script lang="ts">
-  import { Button, CopyButton, Disclosure, EmptyState, StatusDot, overlayScrollbars } from "@kenn-io/kit-ui";
+  import { Button, Disclosure, EmptyState, StatusDot, overlayScrollbars } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
-  import { ArchiveIcon, GlobeIcon } from "../../icons.js";
+  import { ArchiveIcon, CheckIcon, CopyIcon, GlobeIcon } from "../../icons.js";
+  import { copyToClipboard } from "../../utils/clipboard.js";
   import { router } from "../../stores/router.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { settings } from "../../stores/settings.svelte.js";
   import { isRemoteConnection } from "../../api/runtime.js";
   import { ui } from "../../stores/ui.svelte.js";
   import SidebarToggleButton from "../layout/SidebarToggleButton.svelte";
+  import InlineCode from "../shared/InlineCode.svelte";
 
   const canImport = $derived(sync.serverVersion !== null && !sync.readOnly && !sync.archiveOnly);
   const enabledProviders = $derived(settings.sessionProviders.filter((provider) => !settings.disabledAgents.includes(provider.id)));
@@ -30,6 +29,19 @@
   );
   const detected = $derived(enabledProviders.filter((provider) => provider.found_dirs.length > 0));
   const checkedFolders = $derived(enabledProviders.filter((provider) => provider.dirs.length > 0));
+  // Odd segments were inside backticks and render as inline code.
+  const promptSegments = AGENT_SETUP_PROMPT.split("`");
+
+  let promptCopied = $state(false);
+  let promptCopiedTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => () => clearTimeout(promptCopiedTimer));
+
+  async function copyPrompt(): Promise<void> {
+    if (!(await copyToClipboard(AGENT_SETUP_PROMPT))) return;
+    promptCopied = true;
+    clearTimeout(promptCopiedTimer);
+    promptCopiedTimer = setTimeout(() => (promptCopied = false), 1500);
+  }
 </script>
 
 <div class="empty-archive-panel" {@attach overlayScrollbars({ axis: "y" })}>
@@ -115,15 +127,15 @@
       <section class="empty-archive-sheet empty-archive-prompt" aria-labelledby="empty-archive-prompt-title">
         <div class="empty-archive-sheet-head">
           <h3 id="empty-archive-prompt-title">{m.empty_archive_agent_prompt_title()}</h3>
-          <CopyButton
-            text={AGENT_SETUP_PROMPT}
-            ariaLabel={m.empty_archive_copy_prompt()}
-            title={m.empty_archive_copy_prompt()}
-            copiedAriaLabel={m.common_copied()}
-            copiedTitle={m.common_copied()}
-          />
         </div>
-        <p class="empty-archive-prompt-text">{AGENT_SETUP_PROMPT}</p>
+        <p class="empty-archive-prompt-text">
+          {#each promptSegments as segment, i (i)}{#if i % 2 === 1}<InlineCode>{segment}</InlineCode>{:else}{segment}{/if}{/each}
+        </p>
+        <div class="empty-archive-prompt-actions">
+          <Button size="sm" label={promptCopied ? m.empty_archive_prompt_copied() : m.empty_archive_copy_prompt()} onclick={copyPrompt}>
+            {#if promptCopied}<CheckIcon size="14" aria-hidden="true" />{:else}<CopyIcon size="14" aria-hidden="true" />{/if}
+          </Button>
+        </div>
       </section>
 
       <p class="empty-archive-docs">
@@ -243,14 +255,12 @@
   .empty-archive-prompt { margin-top: var(--space-5); }
   .empty-archive-prompt-text {
     margin: 0;
-    padding: var(--space-3);
-    font-family: var(--font-mono);
-    font-size: var(--font-size-xs);
+    padding: var(--space-3) var(--space-3) 0;
+    font-size: var(--font-size-sm);
     line-height: 1.5;
-    color: var(--code-text);
-    background: var(--code-bg);
     overflow-wrap: anywhere;
   }
+  .empty-archive-prompt-actions { padding: var(--space-3); }
 
   .empty-archive-docs {
     display: flex;
