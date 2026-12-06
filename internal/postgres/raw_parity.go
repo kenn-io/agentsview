@@ -937,8 +937,7 @@ func loadRawParityTools(ctx context.Context, tx *sql.Tx, id string, snap *rawPar
 // Missing is true only when no active branch resolves a target at that
 // coordinate (matching HostedStore's inner-join semantics across multi-device dedup).
 func loadRawParityLinks(ctx context.Context, tx *sql.Tx, id string) ([]rawParityLink, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT e.kind, e.ordinal, e.call_index, e.event_index,
-		array_to_json(array_agg(DISTINCT e.target_alias ORDER BY e.target_alias))::text,
+	rows, err := tx.QueryContext(ctx, `SELECT e.kind, e.ordinal, e.call_index, e.event_index, e.target_alias,
 		array_to_json(COALESCE(
 			array_agg(DISTINCT target.session_id ORDER BY target.session_id)
 				FILTER (WHERE target.session_id IS NOT NULL),
@@ -976,8 +975,8 @@ func loadRawParityLinks(ctx context.Context, tx *sql.Tx, id string) ([]rawParity
 	WHERE owner.session_id = $1
 		AND e.kind IN ('parent', 'call', 'event', 'usage_root')
 		AND NOT COALESCE(`+rawBranchExclusionSQL("owner", "")+`, false)
-	GROUP BY e.kind, e.ordinal, e.call_index, e.event_index
-	ORDER BY e.kind, e.ordinal, e.call_index, e.event_index`, id)
+	GROUP BY e.kind, e.ordinal, e.call_index, e.event_index, e.target_alias
+	ORDER BY e.kind, e.ordinal, e.call_index, e.event_index, e.target_alias`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -985,15 +984,12 @@ func loadRawParityLinks(ctx context.Context, tx *sql.Tx, id string) ([]rawParity
 	var links []rawParityLink
 	for rows.Next() {
 		var link rawParityLink
-		var aliasesJSON, targetsJSON string
+		var targetsJSON string
 		if err := rows.Scan(
-			&link.Kind, &link.Ordinal, &link.CallIndex, &link.EventIndex,
-			&aliasesJSON, &targetsJSON, &link.Missing,
+			&link.Kind, &link.Ordinal, &link.CallIndex, &link.EventIndex, &link.TargetAlias,
+			&targetsJSON, &link.Missing,
 		); err != nil {
 			return nil, err
-		}
-		if err := json.Unmarshal([]byte(aliasesJSON), &link.TargetAliases); err != nil {
-			return nil, fmt.Errorf("decoding raw parity link aliases: %w", err)
 		}
 		if err := json.Unmarshal([]byte(targetsJSON), &link.Targets); err != nil {
 			return nil, fmt.Errorf("decoding raw parity link targets: %w", err)

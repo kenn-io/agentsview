@@ -43,16 +43,16 @@ type rawParitySnapshot struct {
 	OrphanToolResults int
 }
 
-// rawParityLink is one hosted relationship coordinate resolved from
-// source-owned raw_session_links in the same snapshot.
+// rawParityLink is one hosted relationship (coordinate, target_alias) resolved
+// from source-owned raw_session_links in the same snapshot.
 type rawParityLink struct {
-	Kind          string
-	Ordinal       int
-	CallIndex     int
-	EventIndex    int
-	TargetAliases []string
-	Targets       []string
-	Missing       bool
+	Kind        string
+	Ordinal     int
+	CallIndex   int
+	EventIndex  int
+	TargetAlias string
+	Targets     []string
+	Missing     bool
 }
 
 // rawParityCandidate holds identity metadata for one legacy or hosted session.
@@ -875,19 +875,15 @@ func compareParityRelationships(
 	hostedEvents := map[relCoord]string{}
 	hostedCallAlias := map[relCoord]string{}
 	hostedEventAlias := map[relCoord]string{}
-	hostedCallExists := map[relCoord]bool{}
-	hostedEventExists := map[relCoord]bool{}
 	for _, m := range hosted.Messages {
 		for _, c := range m.ToolCalls {
 			ck := relCoord{kind: "call", ordinal: m.Ordinal, call: c.CallIndex}
-			hostedCallExists[ck] = true
 			hostedCallAlias[ck] = c.SubagentSessionID
 			if c.SubagentSessionID != "" {
 				hostedCalls[ck] = unresolvedToken
 			}
 			for _, e := range c.ResultEvents {
 				ek := relCoord{kind: "event", ordinal: m.Ordinal, call: c.CallIndex, event: e.EventIndex}
-				hostedEventExists[ek] = true
 				hostedEventAlias[ek] = e.SubagentSessionID
 				if e.SubagentSessionID != "" {
 					hostedEvents[ek] = unresolvedToken
@@ -904,17 +900,14 @@ func compareParityRelationships(
 		}
 	}
 
-	aliasMatches := func(stored string, linkAliases []string) bool {
-		if stored == "" {
-			return false
-		}
-		if len(linkAliases) == 0 {
-			return true
-		}
-		return slices.Contains(linkAliases, stored)
+	// Index resolved source-owned links by (coordinate, target_alias) so each
+	// non-empty materialized alias resolves through its own link without letting
+	// stale links from shorter prefix-folded branches create false mismatches.
+	type linkKey struct {
+		coord relCoord
+		alias string
 	}
-
-	seen := map[relCoord]bool{}
+	resolvedByKey := make(map[linkKey][]string, len(hosted.RawLinks))
 	for _, link := range hosted.RawLinks {
 		key := relCoord{kind: link.Kind}
 		switch link.Kind {
@@ -926,10 +919,10 @@ func compareParityRelationships(
 		default:
 			return errors.New("unknown parity relationship kind")
 		}
-		if seen[key] {
+		lk := linkKey{coord: key, alias: link.TargetAlias}
+		if _, dup := resolvedByKey[lk]; dup {
 			return errors.New("duplicate parity relationship coordinate")
 		}
-		seen[key] = true
 
 		targets := make([]string, 0, len(link.Targets)+1)
 		for _, physicalID := range link.Targets {
@@ -944,38 +937,43 @@ func compareParityRelationships(
 		}
 		slices.Sort(targets)
 		targets = slices.Compact(targets)
+		resolvedByKey[lk] = targets
+	}
 
-		if link.Kind == "parent" {
-			if !aliasMatches(hostedParentAlias, link.TargetAliases) {
-				addDiff("relationships.parent")
-				continue
-			}
+	singleTarget := func(targets []string) string {
+		if len(targets) == 0 {
+			return unresolvedToken
+		}
+		if len(targets) > 1 {
+			return "\x00plural:" + strings.Join(targets, "\x00")
+		}
+		return targets[0]
+	}
+
+	if hostedParentAlias != "" {
+		if targets, ok := resolvedByKey[linkKey{coord: relCoord{kind: "parent"}, alias: hostedParentAlias}]; ok {
 			hostedParents = targets
+		}
+	}
+	if hostedUsageRootAlias != "" {
+		if targets, ok := resolvedByKey[linkKey{coord: relCoord{kind: "usage_root"}, alias: hostedUsageRootAlias}]; ok {
+			hostedUsageRoot = singleTarget(targets)
+		}
+	}
+	for ck, alias := range hostedCallAlias {
+		if alias == "" {
 			continue
 		}
-		single := targets[0]
-		if len(targets) > 1 {
-			single = "\x00plural:" + strings.Join(targets, "\x00")
+		if targets, ok := resolvedByKey[linkKey{coord: ck, alias: alias}]; ok {
+			hostedCalls[ck] = singleTarget(targets)
 		}
-		switch link.Kind {
-		case "usage_root":
-			if hosted.PlanUsage == nil || !aliasMatches(hostedUsageRootAlias, link.TargetAliases) {
-				addDiff("relationships.usage_root")
-				continue
-			}
-			hostedUsageRoot = single
-		case "call":
-			if !hostedCallExists[key] || !aliasMatches(hostedCallAlias[key], link.TargetAliases) {
-				addDiff("relationships.call_subagent")
-				continue
-			}
-			hostedCalls[key] = single
-		case "event":
-			if !hostedEventExists[key] || !aliasMatches(hostedEventAlias[key], link.TargetAliases) {
-				addDiff("relationships.event_subagent")
-				continue
-			}
-			hostedEvents[key] = single
+	}
+	for ek, alias := range hostedEventAlias {
+		if alias == "" {
+			continue
+		}
+		if targets, ok := resolvedByKey[linkKey{coord: ek, alias: alias}]; ok {
+			hostedEvents[ek] = singleTarget(targets)
 		}
 	}
 

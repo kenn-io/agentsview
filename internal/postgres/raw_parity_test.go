@@ -247,10 +247,10 @@ func sampleRawParitySnapshot() rawParitySnapshot {
 			},
 		},
 		RawLinks: []rawParityLink{
-			{Kind: "parent", Ordinal: -1, CallIndex: -1, EventIndex: -1, TargetAliases: []string{"claude:parent-1"}, Targets: []string{"raw-parent-1"}},
-			{Kind: "usage_root", Ordinal: -1, CallIndex: -1, EventIndex: -1, TargetAliases: []string{"claude:root-1"}, Targets: []string{"raw-root-1"}},
-			{Kind: "call", Ordinal: 0, CallIndex: 0, EventIndex: -1, TargetAliases: []string{"claude:sub-1"}, Targets: []string{"raw-sub-1"}},
-			{Kind: "event", Ordinal: 0, CallIndex: 0, EventIndex: 0, TargetAliases: []string{"claude:sub-evt-1"}, Targets: []string{"raw-sub-evt-1"}},
+			{Kind: "parent", Ordinal: -1, CallIndex: -1, EventIndex: -1, TargetAlias: "claude:parent-1", Targets: []string{"raw-parent-1"}},
+			{Kind: "usage_root", Ordinal: -1, CallIndex: -1, EventIndex: -1, TargetAlias: "claude:root-1", Targets: []string{"raw-root-1"}},
+			{Kind: "call", Ordinal: 0, CallIndex: 0, EventIndex: -1, TargetAlias: "claude:sub-1", Targets: []string{"raw-sub-1"}},
+			{Kind: "event", Ordinal: 0, CallIndex: 0, EventIndex: 0, TargetAlias: "claude:sub-evt-1", Targets: []string{"raw-sub-evt-1"}},
 		},
 		MessageCounters: map[int]rawParityMessageCounters{
 			0: {UsageOutputTokens: new(int64(250)), UsageWebSearchRequests: new(int64(1))},
@@ -688,6 +688,35 @@ func TestCompareRawParityRelationships(t *testing.T) {
 		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"relationships.usage_root"}, diff.Differing)
+	})
+
+	t.Run("stale usage_root link from shorter folded capture is ignored when materialized counted_under is empty", func(t *testing.T) {
+		legacy := sampleRawParitySnapshot()
+		hosted := sampleRawParitySnapshot()
+		legacy.PlanUsage.CountedUnder = ""
+		hosted.PlanUsage.CountedUnder = ""
+		// hosted.RawLinks[1] still carries a stale usage_root link from a shorter branch.
+
+		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+		require.NoError(t, err)
+		assert.Empty(t, diff.Differing)
+	})
+
+	t.Run("distinct usage_root aliases on folded branches resolve the materialized alias only", func(t *testing.T) {
+		legacy := sampleRawParitySnapshot()
+		hosted := sampleRawParitySnapshot()
+		hosted.RawLinks = append(hosted.RawLinks, rawParityLink{
+			Kind:        "usage_root",
+			Ordinal:     -1,
+			CallIndex:   -1,
+			EventIndex:  -1,
+			TargetAlias: "claude:stale-root",
+			Targets:     []string{"raw-stale-root"},
+		})
+
+		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+		require.NoError(t, err)
+		assert.Empty(t, diff.Differing)
 	})
 }
 

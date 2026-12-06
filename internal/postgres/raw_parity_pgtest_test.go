@@ -428,8 +428,6 @@ func TestRawParityColumnCoverage(t *testing.T) {
 			token_usage = '{"a":2}',
 			context_tokens = 999,
 			output_tokens = 999,
-			usage_output_tokens = 999,
-			usage_web_search_requests = 9,
 			provider_id = 'other-provider',
 			has_context_tokens = false,
 			has_output_tokens = false,
@@ -444,34 +442,41 @@ func TestRawParityColumnCoverage(t *testing.T) {
 			is_compact_boundary = true
 		WHERE session_id = $1 AND ordinal = 0`,
 		map[string]string{
-			"role":                      "messages.role",
-			"content":                   "messages.content",
-			"thinking_text":             "messages.thinking_text",
-			"timestamp":                 "messages.timestamp",
-			"has_thinking":              "messages.has_thinking",
-			"has_tool_use":              "messages.has_tool_use",
-			"content_length":            "messages.content_length",
-			"is_system":                 "messages.is_system",
-			"model":                     "messages.model",
-			"reasoning_effort":          "messages.reasoning_effort",
-			"token_usage":               "messages.token_usage",
-			"context_tokens":            "messages.context_tokens",
-			"output_tokens":             "messages.output_tokens",
-			"usage_output_tokens":       "messages.usage_output_tokens",
-			"usage_web_search_requests": "messages.usage_web_search_requests",
-			"provider_id":               "messages.provider_id",
-			"has_context_tokens":        "messages.has_context_tokens",
-			"has_output_tokens":         "messages.has_output_tokens",
-			"claude_message_id":         "messages.claude_message_id",
-			"claude_request_id":         "messages.claude_request_id",
-			"source_type":               "messages.source_type",
-			"source_subtype":            "messages.source_subtype",
-			"prompt_source":             "messages.prompt_source",
-			"source_uuid":               "messages.source_uuid",
-			"source_parent_uuid":        "messages.source_parent_uuid",
-			"is_sidechain":              "messages.is_sidechain",
-			"is_compact_boundary":       "messages.is_compact_boundary",
+			"role":                "messages.role",
+			"content":             "messages.content",
+			"thinking_text":       "messages.thinking_text",
+			"timestamp":           "messages.timestamp",
+			"has_thinking":        "messages.has_thinking",
+			"has_tool_use":        "messages.has_tool_use",
+			"content_length":      "messages.content_length",
+			"is_system":           "messages.is_system",
+			"model":               "messages.model",
+			"reasoning_effort":    "messages.reasoning_effort",
+			"token_usage":         "messages.token_usage",
+			"context_tokens":      "messages.context_tokens",
+			"output_tokens":       "messages.output_tokens",
+			"provider_id":         "messages.provider_id",
+			"has_context_tokens":  "messages.has_context_tokens",
+			"has_output_tokens":   "messages.has_output_tokens",
+			"claude_message_id":   "messages.claude_message_id",
+			"claude_request_id":   "messages.claude_request_id",
+			"source_type":         "messages.source_type",
+			"source_subtype":      "messages.source_subtype",
+			"prompt_source":       "messages.prompt_source",
+			"source_uuid":         "messages.source_uuid",
+			"source_parent_uuid":  "messages.source_parent_uuid",
+			"is_sidechain":        "messages.is_sidechain",
+			"is_compact_boundary": "messages.is_compact_boundary",
 		},
+	)
+	// Verify persisted usage counters independently while output_tokens stays unchanged.
+	checkMutation("messages",
+		`UPDATE messages SET usage_output_tokens = 999 WHERE session_id = $1 AND ordinal = 0`,
+		map[string]string{"usage_output_tokens": "messages.usage_output_tokens"},
+	)
+	checkMutation("messages",
+		`UPDATE messages SET usage_web_search_requests = 9 WHERE session_id = $1 AND ordinal = 0`,
+		map[string]string{"usage_web_search_requests": "messages.usage_web_search_requests"},
 	)
 	checkMutation("messages",
 		`UPDATE messages SET ordinal = 5 WHERE session_id = $1 AND ordinal = 0`,
@@ -725,9 +730,10 @@ func TestRawParityColumnCoverage(t *testing.T) {
 			"data_version": true, "quality_signal_version": true,
 			"signals_pending_since": true, "secrets_rules_version": true,
 			"friction_rules_version": true, "friction_hash": true,
-			// Auxiliary relationship bookkeeping (relationships compared via parent_session_id + raw_session_links)
+			// Auxiliary relationship & push-receipt bookkeeping (relationships compared via parent_session_id + raw_session_links)
 			"parser_parent_session_id": true, "external_parent_session_id": true,
-			"parser_relationship_type": true, "relationship_inferred": true, "spawn_linked": true,
+			"parser_relationship_type": true, "relationship_inferred": true,
+			"spawn_linked": true, "received_by_push": true,
 		},
 		"messages": {
 			"tenant_id": true, "session_id": true, "dialogue_text": true,
@@ -826,9 +832,19 @@ func captureAndProjectToHosted(
 	t *testing.T, f hostedFixture, version string, agent parser.AgentType, root string,
 ) string {
 	t.Helper()
+	return captureAndProjectToHostedAsDevice(t, f, version, agent, root, "")
+}
+
+func captureAndProjectToHostedAsDevice(
+	t *testing.T, f hostedFixture, version string, agent parser.AgentType, root, deviceID string,
+) string {
+	t.Helper()
 	metadata, err := NewHostedRawIngestStore(f.runtime, f.tenant, version)
 	require.NoError(t, err)
 	identity := rawIngestIdentity(t, f.tenant)
+	if deviceID != "" {
+		identity.DeviceID = deviceID
+	}
 	credHash := make([]byte, 32)
 	_, err = rand.Read(credHash)
 	require.NoError(t, err)
@@ -1329,4 +1345,133 @@ func TestCompareRawParitySameSchemaAdopted(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, "adopted-drift", got.GitBranch)
+}
+
+func TestCompareRawParityMultiDeviceFoldedUsageRoot(t *testing.T) {
+	t.Parallel()
+	dsn := testPGURL(t)
+	const version = "parser-data-folded-usage-v1"
+
+	legacySchema := newRandomParitySchema(t, "legacy_folded_usage")
+	legacyAdmin, err := Open(t.Context(), dsn, legacySchema, false)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
+		defer cancel()
+		_, dropErr := legacyAdmin.ExecContext(ctx, `DROP SCHEMA IF EXISTS "`+legacySchema+`" CASCADE`)
+		assert.NoError(t, dropErr)
+		assert.NoError(t, legacyAdmin.Close())
+	})
+	require.NoError(t, EnsureSchema(t.Context(), legacyAdmin, legacySchema))
+
+	hosted := newHostedFixture(t, "tenant-parity-folded-usage")
+
+	claudeRoot := t.TempDir()
+	rawtest.Claude(t, claudeRoot)
+	const usageRootID = "captured-usage-root"
+	require.NoError(t, os.WriteFile(
+		filepath.Join(claudeRoot, "project", usageRootID+".jsonl"),
+		[]byte(
+			`{"type":"user","uuid":"ru1","sessionId":"`+usageRootID+`","timestamp":"2026-07-06T12:00:00Z","cwd":"/workspace/project","message":{"content":"usage root"}}`+"\n"+
+				`{"type":"assistant","uuid":"ra1","parentUuid":"ru1","timestamp":"2026-07-06T12:00:01Z","message":{"id":"resp-r1","model":"claude-sonnet-4-6","content":"done","usage":{"input_tokens":10,"output_tokens":5}}}`+"\n",
+		),
+		0o600,
+	))
+	claudeOracle, claudeEngine := rawtest.Oracle(t, parser.AgentClaude, claudeRoot, "", "")
+	require.Equal(t, 2, rawtest.SyncOracle(t, claudeEngine))
+
+	syncer, err := New(t.Context(), dsn, legacySchema, claudeOracle, "capture-device", false, storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, syncer.Close()) })
+	_, err = syncer.Push(t.Context(), true, nil)
+	require.NoError(t, err)
+
+	// Capture the same thread from two distinct devices so two active branches
+	// fold onto the same physical hosted session.
+	deviceA := captureAndProjectToHostedAsDevice(t, hosted, version, parser.AgentClaude, claudeRoot, "device-a")
+	deviceB := captureAndProjectToHostedAsDevice(t, hosted, version, parser.AgentClaude, claudeRoot, "device-b")
+	require.NotEqual(t, deviceA, deviceB)
+
+	var hostedClaudeID string
+	require.NoError(t, hosted.runtime.QueryRowContext(t.Context(),
+		`SELECT DISTINCT session_id FROM raw_session_branches WHERE member_id = $1 AND active`,
+		rawtest.ClaudeID,
+	).Scan(&hostedClaudeID))
+
+	rows, err := hosted.runtime.QueryContext(t.Context(), `
+		SELECT b.branch_id, p.device_id
+		FROM raw_session_branches b
+		JOIN raw_source_projections p ON p.source_id = b.source_id
+		WHERE b.session_id = $1 AND b.active
+		ORDER BY p.device_id`, hostedClaudeID)
+	require.NoError(t, err)
+	branchesByDevice := map[string]string{}
+	for rows.Next() {
+		var branchID, devID string
+		require.NoError(t, rows.Scan(&branchID, &devID))
+		branchesByDevice[devID] = branchID
+	}
+	require.NoError(t, rows.Err())
+	require.NoError(t, rows.Close())
+	require.Len(t, branchesByDevice, 2, "expected two active branches from two devices folded onto one session")
+	branchA := branchesByDevice[deviceA]
+	branchB := branchesByDevice[deviceB]
+
+	// Seed direct usage (counted_under = '') on both legacy and hosted while
+	// device A's folded branch still holds a stale usage_root link.
+	for _, target := range []struct {
+		db  *sql.DB
+		sid string
+	}{{legacyAdmin, rawtest.ClaudeID}, {hosted.runtime, hostedClaudeID}} {
+		_, err = target.db.ExecContext(t.Context(), `
+			INSERT INTO session_plan_usage (
+				session_id, has_plan_usage, data_as_of, data_status, usage_source,
+				groups_json, is_final, outcome_kind, counted_under, has_coverage, uncaptured_turns
+			) VALUES ($1, true, '2026-06-01T12:05:00Z', 'complete', 'codex-cloud', '[]', true, 'complete', '', true, 0)`,
+			target.sid)
+		require.NoError(t, err)
+	}
+	_, err = hosted.runtime.ExecContext(t.Context(), `
+		INSERT INTO raw_session_links (branch_id, kind, ordinal, call_index, event_index, target_alias)
+		VALUES ($1, 'usage_root', -1, -1, -1, $2)`, branchA, usageRootID)
+	require.NoError(t, err)
+
+	// 1. Both unscoped and scoped to device B must pass despite device A's stale usage_root link.
+	report, err := CompareRawParity(t.Context(), legacyAdmin, hosted.runtime, RawParityOptions{ProcessingVersion: version})
+	require.NoError(t, err)
+	assert.True(t, report.Pass, "unscoped direct usage must ignore stale usage_root link: %+v", report.Discrepancies)
+
+	scopedReport, err := CompareRawParity(t.Context(), legacyAdmin, hosted.runtime, RawParityOptions{
+		Machine:           "capture-device",
+		Device:            deviceB,
+		ProcessingVersion: version,
+	})
+	require.NoError(t, err)
+	assert.True(t, scopedReport.Pass, "scoped direct usage on device B must ignore device A's stale usage_root link: %+v", scopedReport.Discrepancies)
+
+	// 2. When materialized counted_under is non-empty, only its matching target_alias
+	// resolves (ignoring device A's stale alias on the same physical session).
+	_, err = legacyAdmin.ExecContext(t.Context(), `UPDATE session_plan_usage SET counted_under = $2 WHERE session_id = $1`, rawtest.ClaudeID, usageRootID)
+	require.NoError(t, err)
+	_, err = hosted.runtime.ExecContext(t.Context(), `UPDATE session_plan_usage SET counted_under = $2 WHERE session_id = $1`, hostedClaudeID, usageRootID)
+	require.NoError(t, err)
+	_, err = hosted.runtime.ExecContext(t.Context(), `UPDATE raw_session_links SET target_alias = 'stale-other-root' WHERE branch_id = $1 AND kind = 'usage_root'`, branchA)
+	require.NoError(t, err)
+	_, err = hosted.runtime.ExecContext(t.Context(), `
+		INSERT INTO raw_session_links (branch_id, kind, ordinal, call_index, event_index, target_alias)
+		VALUES ($1, 'usage_root', -1, -1, -1, $2)`, branchB, usageRootID)
+	require.NoError(t, err)
+
+	report, err = CompareRawParity(t.Context(), legacyAdmin, hosted.runtime, RawParityOptions{ProcessingVersion: version})
+	require.NoError(t, err)
+	assert.True(t, report.Pass, "active usage_root alias must resolve cleanly alongside stale alias on another branch: %+v", report.Discrepancies)
+
+	// 3. Deleting branch B's matching link leaves materialized counted_under unresolved -> fails.
+	_, err = hosted.runtime.ExecContext(t.Context(), `DELETE FROM raw_session_links WHERE branch_id = $1 AND kind = 'usage_root'`, branchB)
+	require.NoError(t, err)
+	report, err = CompareRawParity(t.Context(), legacyAdmin, hosted.runtime, RawParityOptions{ProcessingVersion: version})
+	require.NoError(t, err)
+	assert.False(t, report.Pass)
+	require.Len(t, report.Discrepancies, 1)
+	assert.Contains(t, report.Discrepancies[0].Differing, "relationships.usage_root")
 }
