@@ -58,9 +58,8 @@ func materializePi(ctx context.Context, cfg config.Config, session *db.Session, 
 			return Result{}, err
 		}
 		data, err = readPiFile(ctx, root, name, id)
-		err = errors.Join(err, lock.Close())
-		if err != nil {
-			return Result{}, fmt.Errorf("reading native Pi transcript: %w", err)
+		if closeErr := lock.Close(); err != nil || closeErr != nil {
+			return Result{}, fmt.Errorf("reading native Pi transcript: %w", errors.Join(err, closeErr))
 		}
 	} else {
 		name, data, err = findPiSource(ctx, cfg, session, source, id)
@@ -153,6 +152,9 @@ func readPiFile(ctx context.Context, root, name, id string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(data) == 0 {
+		return nil, errors.New("empty Pi session transcript")
+	}
 	if _, err := relocatePiHeader(data, id, filepath.Base(name), ""); err != nil {
 		return nil, err
 	}
@@ -165,7 +167,13 @@ func readPiFile(ctx context.Context, root, name, id string) ([]byte, error) {
 
 // relocatePiHeader changes only the cwd value, keeping the rest of the JSONL byte-for-byte.
 func relocatePiHeader(data []byte, id, basename, cwd string) ([]byte, error) {
-	line, _, _ := bytes.Cut(data, []byte{'\n'})
+	line, _, ok := bytes.Cut(data, []byte{'\n'})
+	if !ok {
+		line = data
+	}
+	if len(line) == 0 {
+		return nil, errors.New("invalid Pi session header")
+	}
 	var header struct {
 		Type string `json:"type"`
 		ID   string `json:"id"`
