@@ -2839,6 +2839,10 @@ ID and ordinal to inspect the original message. After a transcript changes,
 lookup waits for refreshed findings before returning its coordinates. `--limit`
 caps the number of matching failures returned (default 20, maximum 100). To
 search both successful and failed output, use `session search --in tool_result`.
+Lookup reads Friction Log findings, so it needs the
+[Friction Log](/docs/configuration/#friction-log) turned on. When no session has
+been reviewed yet, it reports that instead of returning an empty list, and the
+HTTP route answers 409.
 
 The same lookup is available via `POST /api/v1/friction/lookup` with JSON fields
 `text` (up to 65,536 bytes), `tool` (optional, up to 256 bytes), and `limit`

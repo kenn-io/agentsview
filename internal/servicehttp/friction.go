@@ -8,6 +8,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -230,6 +231,9 @@ func (b *httpBackend) LookupFrictionErrors(ctx context.Context, q db.FrictionLoo
 	resp, err := api.PostAPIV1FrictionLookupWithResponse(ctx, &apiclient.PostAPIV1FrictionLookupRequestOptions{Body: &q})
 	if resp == nil {
 		return nil, err
+	}
+	if resp.StatusCode == http.StatusConflict {
+		return nil, db.ErrFrictionNotReviewed
 	}
 	if err := serviceResponseError(resp.HTTPResponse, resp.Body, err); err != nil {
 		return nil, fmt.Errorf("friction lookup: %w", err)

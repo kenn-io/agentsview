@@ -103,3 +103,18 @@ func TestFrictionLookupCLIOldServer(t *testing.T) {
 		})
 	}
 }
+
+func TestFrictionLookupCLIUnreviewedArchive(t *testing.T) {
+	dataDir := testDataDir(t)
+	d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "claude:unreviewed", Agent: "claude", Project: "sample", Machine: "local"}))
+	ts := localServerProxy(t, d, dataDir)
+
+	root := newRootCommand()
+	root.SetOut(&bytes.Buffer{})
+	root.SetErr(&bytes.Buffer{})
+	root.SetArgs([]string{"friction", "lookup", "--server", ts.URL, "TS2322"})
+	err := root.ExecuteContext(t.Context())
+	require.ErrorIs(t, err, db.ErrFrictionNotReviewed)
+	assert.EqualError(t, err, db.ErrFrictionNotReviewed.Error())
+}

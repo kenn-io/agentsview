@@ -75,3 +75,28 @@ func TestLookupFrictionErrors(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want[2:], stale.Occurrences)
 }
+
+func TestLookupFrictionErrorsReportsUnreviewedArchive(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "unreviewed", "proj")
+	q := FrictionLookupQuery{Text: "boom"}
+
+	_, err := d.LookupFrictionErrors(ctx, q)
+	require.ErrorIs(t, err, ErrFrictionNotReviewed)
+
+	// Review stamps a session even when it finds nothing, so an empty
+	// result then means the error was not seen.
+	require.NoError(t, d.UpdateSessionSignals(ctx, "unreviewed", SessionSignalUpdate{Friction: &SessionFrictionUpdate{
+		RulesVersion: friction.RulesVersion, Hash: FrictionHash(nil, friction.RulesVersion),
+	}}))
+	got, err := d.LookupFrictionErrors(ctx, q)
+	require.NoError(t, err)
+	assert.Empty(t, got.Occurrences)
+
+	// A trashed session's review does not count.
+	_, err = d.getWriter().ExecContext(ctx, "UPDATE sessions SET deleted_at = '2026-09-16T12:00:00Z' WHERE id = 'unreviewed'")
+	require.NoError(t, err)
+	_, err = d.LookupFrictionErrors(ctx, q)
+	require.ErrorIs(t, err, ErrFrictionNotReviewed)
+}

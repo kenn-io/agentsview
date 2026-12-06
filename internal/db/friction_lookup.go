@@ -18,6 +18,11 @@ const (
 
 var ErrInvalidFrictionLookup = errors.New("invalid friction lookup")
 
+// ErrFrictionNotReviewed means no session has been through Friction Log
+// review, so an empty lookup would say nothing about the error's history.
+var ErrFrictionNotReviewed = errors.New("no tool errors are recorded because Friction Log review has not run on this archive; " +
+	"turn on the Friction Log, or search tool output instead")
+
 // FrictionLookupQuery searches the stored text of individual tool failures.
 type FrictionLookupQuery struct {
 	Text  string `json:"text" minLength:"1" maxLength:"65536" doc:"Case-sensitive literal substring of the stored error text"`
@@ -116,5 +121,35 @@ func QueryFrictionErrors(ctx context.Context, query func(context.Context, string
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("reading friction lookup: %w", err)
 	}
+	if len(out.Occurrences) > 0 {
+		return out, nil
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("closing friction lookup: %w", err)
+	}
+	reviewed, err := frictionReviewed(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	if !reviewed {
+		return nil, ErrFrictionNotReviewed
+	}
 	return out, nil
+}
+
+// frictionReviewed reports whether any live session carries a review marker.
+// The Friction Log is opt-in, and review stamps the marker even when it finds
+// nothing, so its absence separates "never reviewed" from "no match".
+func frictionReviewed(ctx context.Context, query func(context.Context, string, ...any) (*sql.Rows, error)) (bool, error) {
+	rows, err := query(ctx, `SELECT 1 FROM sessions
+		WHERE deleted_at IS NULL AND COALESCE(friction_rules_version, '') <> '' LIMIT 1`)
+	if err != nil {
+		return false, fmt.Errorf("checking friction review: %w", err)
+	}
+	defer rows.Close()
+	reviewed := rows.Next()
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("checking friction review: %w", err)
+	}
+	return reviewed, nil
 }
