@@ -2583,3 +2583,93 @@ func TestSyncAllCursorS3OversizedTranscriptIsSkipped(t *testing.T) {
 	assert.Equal(t, 1, stats.Skipped)
 	assert.EqualValues(t, 2, fetches.Load(), "a changed object must be fetched again")
 }
+
+// A cached S3 skip for an unchanged Codex rollout must still notice a title
+// change in session_index.jsonl, and must not hide an index read failure.
+func TestProcessFileS3CodexCachedSkipChecksIndexTitle(t *testing.T) {
+	database := openTestDB(t)
+	const uuid = "11111111-1111-4111-8111-111111111111"
+	path := "s3://bucket/laptop/raw/codex/2026/06/24/" +
+		"rollout-2026-06-24T00-00-00-" + uuid + ".jsonl"
+	indexPath := "s3://bucket/laptop/raw/session_index.jsonl"
+	content := testjsonl.NewSessionBuilder().
+		AddCodexMeta("2024-01-01T00:00:00Z", uuid, "/repo", "codex").
+		AddCodexMessage("2024-01-01T00:00:01Z", "user", "Hello").
+		String()
+	mtime := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC).UnixNano()
+	const fingerprint = "s3:fingerprint:rollout"
+
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
+		ID:          "laptop~codex:" + uuid,
+		Project:     "repo",
+		Machine:     "laptop",
+		Agent:       "codex",
+		FilePath:    strPtr(path),
+		FileSize:    int64Ptr(int64(len(content))),
+		FileMtime:   int64Ptr(mtime),
+		FileHash:    strPtr(fingerprint),
+		SessionName: strPtr("Old title"),
+	}))
+	require.NoError(t, database.SetSessionDataVersion(t.Context(),
+		"laptop~codex:"+uuid, db.CurrentDataVersion(),
+	))
+
+	oldStat, oldFetch := statS3Object, fetchS3Object
+	t.Cleanup(func() { statS3Object, fetchS3Object = oldStat, oldFetch })
+	index := `{"id":"` + uuid + `","thread_name":"Old title","updated_at":"2026-06-24T12:30:00Z"}` + "\n"
+	indexMtime := time.Date(2026, 6, 24, 12, 30, 0, 0, time.UTC)
+	var indexErr error
+	statS3Object = func(got string) (parser.S3Object, error) {
+		require.Equal(t, indexPath, got)
+		return parser.S3Object{
+			URI: indexPath, Size: int64(len(index)), LastModified: indexMtime,
+			Fingerprint: "s3:fingerprint:index:" + index,
+		}, nil
+	}
+	fetchS3Object = func(got string) (io.ReadCloser, error) {
+		if got == path {
+			return io.NopCloser(strings.NewReader(content)), nil
+		}
+		require.Equal(t, indexPath, got)
+		if indexErr != nil {
+			return nil, indexErr
+		}
+		return io.NopCloser(strings.NewReader(index)), nil
+	}
+
+	e := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	t.Cleanup(e.Close)
+	file := parser.DiscoveredFile{
+		Agent:             parser.AgentCodex,
+		Path:              path,
+		Machine:           "laptop",
+		SourceSize:        int64(len(content)),
+		SourceMtime:       mtime,
+		SourceFingerprint: fingerprint,
+	}
+	e.cacheSkip(path, mtime, fingerprint)
+
+	res := e.processFile(t.Context(), file)
+	require.NoError(t, res.err)
+	assert.True(t, res.cachedSkip, "an unchanged title keeps the cached skip")
+	res.releaseStaged()
+
+	index = `{"id":"` + uuid + `","thread_name":"New title","updated_at":"2026-06-24T13:00:00Z"}` + "\n"
+	indexMtime = indexMtime.Add(time.Hour)
+	e.resetS3CodexIndexCache() // each sync pass starts with a fresh index snapshot
+	res = e.processFile(t.Context(), file)
+	t.Cleanup(res.releaseStaged)
+	require.NoError(t, res.err)
+	assert.False(t, res.cachedSkip, "a changed index title must bypass the cached skip")
+	require.Len(t, res.results, 1)
+	assert.Equal(t, "New title", res.results[0].Session.SessionName)
+
+	e.cacheSkip(path, mtime, fingerprint)
+	indexErr = errors.New("temporary index read failure")
+	indexMtime = indexMtime.Add(time.Hour)
+	e.resetS3CodexIndexCache() // each sync pass starts with a fresh index snapshot
+	res = e.processFile(t.Context(), file)
+	require.Error(t, res.err)
+	assert.False(t, res.skip)
+	assert.True(t, res.noCacheSkip)
+}

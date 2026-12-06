@@ -293,7 +293,12 @@ func (e *Engine) processFile(
 	// fingerprint are unchanged.
 	if cacheSkip && !e.forceParseBypassesCache(file) {
 		if e.shouldUseCachedSkip(file, mtime, sourceFingerprint) {
-			if e.pathNeedsCachedSkipBypass(ctx, file.Agent, file.Path) {
+			indexChanged, indexErr := e.s3CodexCachedSkipIndexChanged(ctx, file)
+			if indexErr != nil {
+				return processResult{err: indexErr, noCacheSkip: true}
+			}
+			if indexChanged ||
+				e.pathNeedsCachedSkipBypass(ctx, file.Agent, file.Path) {
 				e.clearSkip(ctx, file.Path)
 			} else {
 				return processResult{
