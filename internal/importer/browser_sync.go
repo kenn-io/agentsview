@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/httputil"
 	"go.kenn.io/agentsview/internal/parser"
@@ -54,8 +55,8 @@ type BrowserSyncOptions struct {
 	// ClaudeAIOrganizations lists lowercase organization UUIDs to import;
 	// empty imports every chat organization. Only Claude.ai reads it.
 	ClaudeAIOrganizations []string
-	// ChatGPTProjects lists selected Project IDs in sync order. Empty uses the ordinary chat lists.
-	ChatGPTProjects []string
+	// ChatGPTProjects lists selected Projects in sync order. Empty uses the ordinary chat lists.
+	ChatGPTProjects []config.ChatGPTProject
 	// ChatGPTIncludeRegular also scans the ordinary chat lists when Projects are selected.
 	ChatGPTIncludeRegular bool
 	// Now reads the current time; nil means time.Now. Only tests set it.

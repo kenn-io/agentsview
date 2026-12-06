@@ -3239,5 +3239,6 @@
   "import_chatgpt_project_url": "ChatGPT 專案連結",
   "import_chatgpt_project_name": "專案名稱（選填）",
   "import_chatgpt_save_project": "儲存專案",
-  "import_chatgpt_projects_error": "ChatGPT 專案設定發生錯誤"
+  "import_chatgpt_projects_error": "ChatGPT 專案設定發生錯誤",
+  "import_chatgpt_remove_project": "移除 {name}"
 }

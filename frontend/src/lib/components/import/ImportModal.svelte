@@ -1,7 +1,8 @@
 <script lang="ts">
   import { ImportService, type ChromeStatusOutputBody, type ImporterImportStats as ImportStats } from "../../api/generated/index.js";
-  import { Button, Card, Chip, CodeBlock, Modal, Notice, Spinner, TextInput, Typeahead } from "@kenn-io/kit-ui";
+  import { Button, Card, Chip, CodeBlock, IconButton, Modal, Notice, Spinner, TextInput, Typeahead } from "@kenn-io/kit-ui";
   import { LatestRead } from "../../utils/latest-read.js";
+  import { XIcon } from "../../icons.js";
   import { m } from "../../i18n/index.js";
   import { untrack } from "svelte";
   import {
@@ -142,13 +143,6 @@
     void saveSelection(next);
   }
 
-  function chatGPTSelection(scopes: readonly string[]) {
-    return {
-      projectIDs: scopes.filter((id) => id !== regularScope),
-      includeRegular: scopes.includes(regularScope),
-    };
-  }
-
   async function saveSelection(scopes: string[]) {
     selectedScopes = scopes;
     queuedSelection = scopes;
@@ -160,9 +154,8 @@
       while (queuedSelection) {
         const next = queuedSelection;
         queuedSelection = undefined;
-        const { projectIDs, includeRegular } = chatGPTSelection(next);
         await ImportService.putApiV1ImportChatgptProjectsSelection(
-          { project_ids: projectIDs, include_regular: includeRegular },
+          { project_ids: next.filter((id) => id !== regularScope), include_regular: next.includes(regularScope) },
           { keepalive: true },
         );
         savedSelection = next;
@@ -176,29 +169,38 @@
     }
   }
 
+  // The server saves new Projects selected; reload so the scope list shows
+  // the saved state.
   async function saveProject(e: SubmitEvent) {
     e.preventDefault();
     const url = projectURL.trim();
     const name = projectName.trim();
     if (!url || !canSync || busy || loadingProjects || savingProject || savingSelection) return;
+    await editProjects(async () => {
+      await ImportService.postApiV1ImportChatgptProjects({ url, name: name || undefined });
+      projectURL = "";
+      projectName = "";
+    });
+  }
+
+  async function removeProject(id: string) {
+    if (!canSync || busy || loadingProjects || savingProject || savingSelection) return;
+    await editProjects(() => ImportService.deleteApiV1ImportChatgptProjectsById({ id }));
+  }
+
+  async function editProjects(edit: () => Promise<unknown>) {
     savingProject = true;
     projectError = null;
     try {
-      const project = await ImportService.postApiV1ImportChatgptProjects({ url, name: name || undefined });
-      savedProjects = savedProjects.some(({ id }) => id === project.id)
-        ? savedProjects.map((saved) => saved.id === project.id ? project : saved)
-        : [...savedProjects, project];
+      await edit();
       if (browserSync.error && provider === "chatgpt") browserSync.dismiss();
-      projectURL = "";
-      projectName = "";
-      if (!selectedScopes.includes(project.id)) {
-        await saveSelection([...selectedScopes, project.id]);
-      }
     } catch (e) {
       projectError = e instanceof Error ? e.message : m.import_chatgpt_projects_error();
+      return;
     } finally {
       savingProject = false;
     }
+    await loadProjects();
   }
 
   $effect(() => {
@@ -270,8 +272,7 @@
     error = null;
     signInError = null;
     result = null;
-    const selection = targetProvider === "chatgpt" ? chatGPTSelection(selectedScopes) : undefined;
-    void browserSync.start(targetProvider, relayHost(targetProvider, host), onimported, selection);
+    void browserSync.start(targetProvider, relayHost(targetProvider, host), onimported);
   }
 
   const fileSize = $derived(
@@ -622,6 +623,23 @@
                   />
                 </div>
               </form>
+              {#if savedProjects.length > 0}
+                <ul class="chatgpt-saved-projects">
+                  {#each savedProjects as project (project.id)}
+                    <li>
+                      <span title={project.url}>{project.name}</span>
+                      <IconButton
+                        size="sm"
+                        ariaLabel={m.import_chatgpt_remove_project({ name: project.name })}
+                        disabled={busy || loadingProjects || savingProject || savingSelection}
+                        onclick={() => void removeProject(project.id)}
+                      >
+                        <XIcon size="12" strokeWidth="2" aria-hidden="true" />
+                      </IconButton>
+                    </li>
+                  {/each}
+                </ul>
+              {/if}
               {#if projectError}
                 <Notice tone="error" toneLabel={m.import_chatgpt_projects_error()} message={projectError} />
               {/if}
@@ -775,6 +793,28 @@
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: var(--space-2);
+  }
+
+  .chatgpt-saved-projects {
+    display: grid;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .chatgpt-saved-projects li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+
+  .chatgpt-saved-projects span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* ── Provider strip ── */

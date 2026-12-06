@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,25 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 )
-
-func TestSavedChatGPTProjectsNormalizeAndRetainMultipleLinks(t *testing.T) {
-	const firstID = "g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	const secondID = "g-p-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	file := filepath.Join(t.TempDir(), "chatgpt-projects.json")
-	first, err := parseChatGPTProjectLink("https://chatgpt.com/g/"+firstID+"-test-name/project?shared=ignored", "")
-	require.NoError(t, err)
-	assert.Equal(t, chatGPTProjectConfig{ID: firstID, URL: "https://chatgpt.com/g/" + firstID + "/project", Name: "test name"}, first)
-	require.NoError(t, saveChatGPTProject(file, first))
-	second, err := parseChatGPTProjectLink("https://chatgpt.com/g/"+secondID+"/project", "Another test")
-	require.NoError(t, err)
-	require.NoError(t, saveChatGPTProject(file, second))
-	first.Name = "Renamed"
-	require.NoError(t, saveChatGPTProject(file, first))
-	saved, err := readChatGPTProjects(file)
-	require.NoError(t, err)
-	assert.Equal(t, []chatGPTProjectConfig{first, second}, saved.Projects)
-}
 
 func TestSavedChatGPTProjectRejectsExternalOrConversationLinks(t *testing.T) {
 	for _, link := range []string{
@@ -100,81 +84,115 @@ func TestSavedChatGPTProjectLinkNormalizationEdgeCases(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, id, got.ID)
-			assert.Equal(t, "https://chatgpt.com/g/"+id+"/project", got.URL)
-			assert.Equal(t, tc.wantName, got.Name)
+			assert.Equal(t, config.ChatGPTProject{ID: id, Name: tc.wantName, Selected: true}, got)
 		})
 	}
 }
 
-func TestSavedChatGPTProjectSelection(t *testing.T) {
-	const firstID = "g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	const secondID = "g-p-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	file := filepath.Join(t.TempDir(), "chatgpt-projects.json")
-	for _, id := range []string{firstID, secondID} {
-		project, err := parseChatGPTProjectLink("https://chatgpt.com/g/"+id+"/project", "")
-		require.NoError(t, err)
-		require.NoError(t, saveChatGPTProject(file, project))
+func chatGPTProjectRequest(t *testing.T, srv *Server, method, route, body, forwarded string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), method, route, strings.NewReader(body))
+	req.Host = "127.0.0.1:0"
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Header.Set("Origin", "http://127.0.0.1:0")
+	req.Header.Set("Content-Type", "application/json")
+	if forwarded != "" {
+		req.Header.Set("Forwarded", forwarded)
 	}
-	got, err := readChatGPTProjects(file)
-	require.NoError(t, err)
-	assert.Empty(t, got.SelectedProjectIDs)
-	assert.True(t, got.IncludeRegular)
-	require.NoError(t, saveChatGPTProjectSelection(file, []string{secondID, firstID, secondID}, true))
-	require.ErrorIs(t, saveChatGPTProjectSelection(file, []string{"unregistered"}, false), errUnknownChatGPTProject)
-	got, err = readChatGPTProjects(file)
-	require.NoError(t, err)
-	assert.Equal(t, []string{secondID, firstID}, got.SelectedProjectIDs)
-	assert.True(t, got.IncludeRegular)
-	assert.Len(t, got.Projects, 2)
-	require.NoError(t, saveChatGPTProjectSelection(file, nil, false))
-	got, err = readChatGPTProjects(file)
-	require.NoError(t, err)
-	assert.Empty(t, got.SelectedProjectIDs)
-	assert.False(t, got.IncludeRegular)
-	assert.Len(t, got.Projects, 2)
+	res := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(res, req)
+	return res
 }
 
 func TestSavedChatGPTProjectRoutes(t *testing.T) {
-	const id = "g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const first = "g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const second = "g-p-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	const path = "/api/v1/import/chatgpt/projects"
 	srv := testServer(t, 5*time.Second)
-	request := func(method, route, body, forwarded string) *httptest.ResponseRecorder {
-		req := httptest.NewRequestWithContext(t.Context(), method, route, strings.NewReader(body))
-		req.Host = "127.0.0.1:0"
-		req.RemoteAddr = "127.0.0.1:1234"
-		req.Header.Set("Origin", "http://127.0.0.1:0")
-		req.Header.Set("Content-Type", "application/json")
-		if forwarded != "" {
-			req.Header.Set("Forwarded", forwarded)
-		}
-		res := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(res, req)
-		return res
+	request := func(method, route, body string) *httptest.ResponseRecorder {
+		return chatGPTProjectRequest(t, srv, method, route, body, "")
 	}
-	require.Equal(t, http.StatusOK, request(http.MethodPost, path,
-		`{"url":"https://chatgpt.com/g/`+id+`/project","name":"Example"}`, "").Code)
-	require.Equal(t, http.StatusNoContent, request(http.MethodPut, path+"/selection",
-		`{"project_ids":["`+id+`"],"include_regular":true}`, "").Code)
-	assert.Equal(t, http.StatusForbidden, request(http.MethodPut, path+"/selection",
-		`{"project_ids":[],"include_regular":false}`, "for=192.0.2.10").Code)
-	assert.Equal(t, http.StatusForbidden, request(http.MethodGet, path, "", "for=192.0.2.10").Code)
-	public := request(http.MethodGet, path, "", "")
-	require.Equal(t, http.StatusOK, public.Code)
-	var state chatGPTProjectState
-	require.NoError(t, json.Unmarshal(public.Body.Bytes(), &state))
-	assert.Equal(t, []string{id}, state.SelectedProjectIDs)
-	assert.True(t, state.IncludeRegular)
-	assert.Equal(t, http.StatusBadRequest, request(http.MethodPost,
-		"/api/v1/import/chatgpt/sync?browser=chrome&project_ids=invalid", "", "").Code)
-	assert.Equal(t, http.StatusBadRequest, request(http.MethodPost,
-		"/api/v1/import/chatgpt/sync?browser=chrome&project_ids="+strings.ToUpper(id), "", "").Code)
-	assert.Equal(t, http.StatusBadRequest, request(http.MethodPost,
-		"/api/v1/import/claude-ai/sync?browser=chrome&include_regular=true", "", "").Code)
-	assert.Equal(t, http.StatusBadRequest, request(http.MethodPost,
-		"/api/v1/import/chatgpt/sync?include_regular=true", "", "").Code)
-	assert.Equal(t, http.StatusConflict, request(http.MethodPost,
-		"/api/v1/import/chatgpt/sync?browser=chrome&project_ids="+id+","+id+"&include_regular=true", "", "").Code)
+	state := func() chatGPTProjectState {
+		t.Helper()
+		res := request(http.MethodGet, path, "")
+		require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+		var state chatGPTProjectState
+		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &state))
+		return state
+	}
+	assert.Equal(t, chatGPTProjectState{Projects: []chatGPTProjectConfig{}, SelectedProjectIDs: []string{}, IncludeRegular: true}, state())
+
+	saved := request(http.MethodPost, path, `{"url":"https://chatgpt.com/g/`+first+`-test-name/project?shared=ignored"}`)
+	require.Equal(t, http.StatusOK, saved.Code, saved.Body.String())
+	require.Equal(t, http.StatusOK, request(http.MethodPost, path, `{"url":"https://chatgpt.com/g/`+second+`/project","name":"Research"}`).Code)
+	firstURL := "https://chatgpt.com/g/" + first + "/project"
+	secondURL := "https://chatgpt.com/g/" + second + "/project"
+	assert.Equal(t, chatGPTProjectState{
+		Projects:           []chatGPTProjectConfig{{ID: first, URL: firstURL, Name: "test name"}, {ID: second, URL: secondURL, Name: "Research"}},
+		SelectedProjectIDs: []string{first, second},
+		IncludeRegular:     true,
+	}, state())
+
+	require.Equal(t, http.StatusNoContent, request(http.MethodPut, path+"/selection", `{"project_ids":["`+second+`"],"include_regular":false}`).Code)
+	assert.Equal(t, http.StatusBadRequest, request(http.MethodPut, path+"/selection", `{"project_ids":["g-p-cccccccccccccccccccccccccccccccc"],"include_regular":true}`).Code)
+	// Saving a known link again renames it and keeps its selection.
+	require.Equal(t, http.StatusOK, request(http.MethodPost, path, `{"url":"`+firstURL+`","name":"Renamed"}`).Code)
+	assert.Equal(t, chatGPTProjectState{
+		Projects:           []chatGPTProjectConfig{{ID: first, URL: firstURL, Name: "Renamed"}, {ID: second, URL: secondURL, Name: "Research"}},
+		SelectedProjectIDs: []string{second},
+		IncludeRegular:     false,
+	}, state())
+
+	require.Equal(t, http.StatusNoContent, request(http.MethodDelete, path+"/"+second, "").Code)
+	assert.Equal(t, http.StatusNotFound, request(http.MethodDelete, path+"/"+second, "").Code)
+	assert.Equal(t, chatGPTProjectState{
+		Projects:           []chatGPTProjectConfig{{ID: first, URL: firstURL, Name: "Renamed"}},
+		SelectedProjectIDs: []string{},
+		IncludeRegular:     false,
+	}, state())
+
+	// The daemon reads the same table the next time it loads config.toml.
+	data, err := os.ReadFile(filepath.Join(srv.cfg.DataDir, "config.toml"))
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `id = "`+first+`"`)
+	assert.Contains(t, string(data), `name = "Renamed"`)
+	assert.Contains(t, string(data), `include_regular = false`)
+
+	// Nothing is selected, so Sync refuses before it reaches Chrome.
+	res := request(http.MethodPost, "/api/v1/import/chatgpt/sync?browser=chrome", "")
+	assert.Equal(t, http.StatusConflict, res.Code)
+	assert.Contains(t, res.Body.String(), "chatgpt_scope_empty")
+
+	for _, route := range []struct{ method, path string }{
+		{http.MethodGet, path},
+		{http.MethodPut, path + "/selection"},
+		{http.MethodDelete, path + "/" + first},
+	} {
+		assert.Equal(t, http.StatusForbidden, chatGPTProjectRequest(t, srv, route.method, route.path, `{"project_ids":[],"include_regular":true}`, "for=192.0.2.10").Code, route)
+	}
+}
+
+func TestChatGPTProjectRoutesRefuseInvalidTable(t *testing.T) {
+	const path = "/api/v1/import/chatgpt/projects"
+	srv := testServer(t, 5*time.Second)
+	const broken = "[agents.chatgpt]\ninclude_regular = \"no\"\n"
+	configPath := filepath.Join(srv.cfg.DataDir, "config.toml")
+	require.NoError(t, os.WriteFile(configPath, []byte(broken), 0o600))
+	res := chatGPTProjectRequest(t, srv, http.MethodPost, path, `{"url":"https://chatgpt.com/g/g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/project"}`, "")
+	assert.Equal(t, http.StatusConflict, res.Code)
+	assert.Contains(t, res.Body.String(), "chatgpt_config_invalid")
+	data, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	assert.Equal(t, broken, string(data))
+	// The failed edit also stops Sync and the list until the table is fixed.
+	for _, route := range []struct{ method, path string }{
+		{http.MethodGet, path},
+		{http.MethodPost, "/api/v1/import/chatgpt/sync?browser=chrome"},
+	} {
+		res := chatGPTProjectRequest(t, srv, route.method, route.path, "", "")
+		assert.Equal(t, http.StatusConflict, res.Code, route)
+		assert.Contains(t, res.Body.String(), "include_regular", route)
+	}
 }
 
 func TestSavedChatGPTProjectRoutesArchiveChecks(t *testing.T) {
@@ -198,6 +216,7 @@ func TestSavedChatGPTProjectRoutesArchiveChecks(t *testing.T) {
 				{http.MethodGet, "/api/v1/import/chatgpt/projects", ""},
 				{http.MethodPost, "/api/v1/import/chatgpt/projects", `{"url":"https://chatgpt.com/g/` + id + `/project"}`},
 				{http.MethodPut, "/api/v1/import/chatgpt/projects/selection", `{"project_ids":[],"include_regular":true}`},
+				{http.MethodDelete, "/api/v1/import/chatgpt/projects/" + id, ""},
 			} {
 				req := httptest.NewRequestWithContext(t.Context(), endpoint.method, endpoint.path, strings.NewReader(endpoint.body))
 				req.Host = "127.0.0.1:0"

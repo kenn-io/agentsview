@@ -3350,5 +3350,6 @@
   "import_chatgpt_project_url": "ChatGPT Project linki",
   "import_chatgpt_project_name": "Layihə adı (istəyə görə)",
   "import_chatgpt_save_project": "Layihəni saxla",
-  "import_chatgpt_projects_error": "ChatGPT layihələri ilə bağlı xəta"
+  "import_chatgpt_projects_error": "ChatGPT layihələri ilə bağlı xəta",
+  "import_chatgpt_remove_project": "{name} layihəsini sil"
 }

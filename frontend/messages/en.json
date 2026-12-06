@@ -3361,5 +3361,6 @@
   "import_chatgpt_project_url": "ChatGPT Project link",
   "import_chatgpt_project_name": "Project name (optional)",
   "import_chatgpt_save_project": "Save Project",
-  "import_chatgpt_projects_error": "ChatGPT Projects error"
+  "import_chatgpt_projects_error": "ChatGPT Projects error",
+  "import_chatgpt_remove_project": "Remove {name}"
 }

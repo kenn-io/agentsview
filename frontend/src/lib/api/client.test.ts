@@ -11,32 +11,6 @@ vi.mock("../utils/telemetry.js", () => ({ reportTelemetry: vi.fn() }));
 describe("syncBrowser", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("sends selected ChatGPT Project IDs and includes ordinary conversations when selected", async () => {
-    const projectIDs = [
-      "g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "g-p-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    ];
-    const fetch = vi.fn().mockResolvedValue(
-      new Response('event: done\ndata: {"imported":1,"updated":0,"skipped":0,"errors":0}\n\n', {
-        headers: { "Content-Type": "text/event-stream" },
-      }),
-    );
-    vi.stubGlobal("fetch", fetch);
-
-    await syncBrowser("chatgpt", undefined, undefined, undefined, {
-      projectIDs,
-      includeRegular: true,
-    });
-
-    expect(fetch).toHaveBeenCalledTimes(1);
-    const [request, options] = fetch.mock.calls[0]!;
-    const url = new URL(request, "http://localhost");
-    expect(url.pathname).toBe("/api/v1/import/chatgpt/sync");
-    expect(url.searchParams.get("project_ids")).toBe(projectIDs.join(","));
-    expect(url.searchParams.get("include_regular")).toBe("true");
-    expect(options).toMatchObject({ method: "POST" });
-  });
-
   it("uses the native host query and receives only counts without posting results", async () => {
     const fetch = vi
       .fn()

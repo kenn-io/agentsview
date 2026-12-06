@@ -3242,5 +3242,6 @@
   "import_chatgpt_project_url": "ChatGPT 프로젝트 링크",
   "import_chatgpt_project_name": "프로젝트 이름(선택 사항)",
   "import_chatgpt_save_project": "프로젝트 저장",
-  "import_chatgpt_projects_error": "ChatGPT 프로젝트 오류"
+  "import_chatgpt_projects_error": "ChatGPT 프로젝트 오류",
+  "import_chatgpt_remove_project": "{name} 제거"
 }

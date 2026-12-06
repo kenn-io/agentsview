@@ -12,7 +12,16 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 )
+
+func chatGPTProjects(ids ...string) []config.ChatGPTProject {
+	projects := make([]config.ChatGPTProject, len(ids))
+	for i, id := range ids {
+		projects[i] = config.ChatGPTProject{ID: id, Name: "Project " + strconv.Itoa(i+1), Selected: true}
+	}
+	return projects
+}
 
 func TestSyncChatGPTProjectPagesAndUpdatesInPlace(t *testing.T) {
 	const project = "g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -44,7 +53,7 @@ func TestSyncChatGPTProjectPagesAndUpdatesInPlace(t *testing.T) {
 				require.Failf(t, "request outside the selected Projects", "%s", path)
 				return BrowserResponse{}, nil
 			}
-		}, BrowserSyncOptions{ChatGPTProjects: []string{project, anotherProject}}, nil)
+		}, BrowserSyncOptions{ChatGPTProjects: chatGPTProjects(project, anotherProject)}, nil)
 		require.NoError(t, err)
 		assert.Zero(t, stats.Errors)
 		return stats
@@ -70,7 +79,7 @@ func TestSyncChatGPTProjectRejectsRepeatedCursor(t *testing.T) {
 		calls++
 		body := fmt.Sprintf(`{"items":[{"id":%q,"update_time":1}],"cursor":"0"}`, chatGPTSyncID)
 		return BrowserResponse{Status: 200, Body: []byte(body)}, nil
-	}, BrowserSyncOptions{ChatGPTProjects: []string{project}}, nil)
+	}, BrowserSyncOptions{ChatGPTProjects: chatGPTProjects(project)}, nil)
 	require.ErrorContains(t, err, project)
 	require.ErrorContains(t, err, "repeated pagination cursor")
 	assert.Equal(t, 1, calls)
@@ -83,25 +92,66 @@ func TestSyncChatGPTProjectStopsOnEmptyPageWithCursor(t *testing.T) {
 	stats, err := syncChatGPT(t.Context(), store, func(_ context.Context, _ string) (BrowserResponse, error) {
 		calls++
 		return BrowserResponse{Status: 200, Body: []byte(`{"items":[],"cursor":"next"}`)}, nil
-	}, BrowserSyncOptions{ChatGPTProjects: []string{project}}, nil)
+	}, BrowserSyncOptions{ChatGPTProjects: chatGPTProjects(project)}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, calls)
 	assert.Zero(t, stats.Imported)
 	assert.Zero(t, stats.Errors)
 }
 
-func TestSyncChatGPTProjectListErrorNamesProject(t *testing.T) {
-	const project = "g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	store := testDB(t)
-	for _, status := range []int{403, 404} {
-		t.Run(fmt.Sprintf("HTTP_%d", status), func(t *testing.T) {
-			_, err := syncChatGPT(t.Context(), store, func(_ context.Context, _ string) (BrowserResponse, error) {
-				return BrowserResponse{Status: status}, nil
-			}, BrowserSyncOptions{ChatGPTProjects: []string{project}}, nil)
-			require.ErrorContains(t, err, project)
-			require.ErrorContains(t, err, strconv.Itoa(status))
+func TestSyncChatGPTUnavailableProjectDoesNotStopOtherScopes(t *testing.T) {
+	const missing = "g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const project = "g-p-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	const regularID = "33333333-3333-4333-8333-333333333333"
+	for _, tc := range []struct {
+		status int
+		want   string
+	}{
+		{403, `ChatGPT Project "Project 1" (` + missing + `): ChatGPT access denied (HTTP 403)`},
+		{404, `ChatGPT Project "Project 1" (` + missing + `): ChatGPT returned HTTP 404`},
+	} {
+		t.Run(fmt.Sprintf("HTTP_%d", tc.status), func(t *testing.T) {
+			store := testDB(t)
+			fetch := func(_ context.Context, path string) (BrowserResponse, error) {
+				switch path {
+				case "/backend-api/gizmos/" + missing + "/conversations?cursor=0&limit=20":
+					return BrowserResponse{Status: tc.status}, nil
+				case "/backend-api/gizmos/" + project + "/conversations?cursor=0&limit=20":
+					return BrowserResponse{Status: 200, Body: []byte(fmt.Sprintf(`{"items":[{"id":%q,"update_time":1}]}`, chatGPTSyncID))}, nil
+				case chatGPTRequest(chatGPTListRequest, "", 0, false):
+					return BrowserResponse{Status: 200, Body: []byte(fmt.Sprintf(`{"items":[{"id":%q,"update_time":1}],"total":1}`, regularID))}, nil
+				case chatGPTRequest(chatGPTListRequest, "", 0, true):
+					return BrowserResponse{Status: 200, Body: []byte(`{"items":[],"total":0}`)}, nil
+				case chatGPTRequest(chatGPTDetailRequest, chatGPTSyncID, 0, false):
+					return BrowserResponse{Status: 200, Body: []byte(chatGPTSyncDetail(1, false, "Project question"))}, nil
+				case chatGPTRequest(chatGPTDetailRequest, regularID, 0, false):
+					body := strings.ReplaceAll(chatGPTSyncDetail(1, false, "Regular question"), chatGPTSyncID, regularID)
+					return BrowserResponse{Status: 200, Body: []byte(body)}, nil
+				default:
+					require.Failf(t, "request outside the selected scopes", "%s", path)
+					return BrowserResponse{}, nil
+				}
+			}
+			stats, err := syncChatGPT(t.Context(), store, fetch, BrowserSyncOptions{
+				ChatGPTProjects: chatGPTProjects(missing, project), ChatGPTIncludeRegular: true,
+			}, nil)
+			require.EqualError(t, err, tc.want)
+			assert.Equal(t, 2, stats.Imported)
+			assert.Equal(t, 1, stats.Errors)
 		})
 	}
+}
+
+func TestSyncChatGPTProjectServerErrorStopsSync(t *testing.T) {
+	const project = "g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	store := testDB(t)
+	calls := 0
+	_, err := syncChatGPT(t.Context(), store, func(_ context.Context, _ string) (BrowserResponse, error) {
+		calls++
+		return BrowserResponse{Status: 400}, nil
+	}, BrowserSyncOptions{ChatGPTProjects: chatGPTProjects(project), ChatGPTIncludeRegular: true}, nil)
+	require.EqualError(t, err, `ChatGPT Project "Project 1" (`+project+`): ChatGPT returned HTTP 400`)
+	assert.Equal(t, 1, calls)
 }
 
 func TestChatGPTProjectCursorParsing(t *testing.T) {
@@ -162,7 +212,7 @@ func TestSyncChatGPTProjectAndRegularChatsDeduplicate(t *testing.T) {
 	}
 	store := testDB(t)
 	opts := BrowserSyncOptions{
-		ChatGPTProjects: []string{project}, ChatGPTIncludeRegular: true,
+		ChatGPTProjects: chatGPTProjects(project), ChatGPTIncludeRegular: true,
 	}
 	stats, err := syncChatGPT(t.Context(), store, fetch, opts, nil)
 	require.NoError(t, err)
@@ -210,7 +260,7 @@ func TestSyncChatGPTProjectFindsAnOldChatAfterUnchangedPrefix(t *testing.T) {
 		}
 		return BrowserResponse{Status: 200, Body: []byte(body)}, nil
 	}
-	options := BrowserSyncOptions{ChatGPTProjects: []string{project}}
+	options := BrowserSyncOptions{ChatGPTProjects: chatGPTProjects(project)}
 	first, err := syncChatGPT(t.Context(), store, fetch, options, nil)
 	require.NoError(t, err)
 	assert.Equal(t, len(items), first.Imported)

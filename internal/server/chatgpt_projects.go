@@ -2,21 +2,14 @@ package server
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
-	"unicode"
-	"unicode/utf8"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/importer"
-	"go.kenn.io/kit/atomicfile"
 )
 
 type chatGPTProjectConfig struct {
@@ -47,128 +40,90 @@ type chatGPTProjectSelectionInput struct {
 	}
 }
 
+type chatGPTProjectDeleteInput struct {
+	ID string `path:"id" doc:"Saved ChatGPT Project ID"`
+}
+
 type chatGPTProjectState struct {
 	Projects           []chatGPTProjectConfig `json:"projects"`
 	SelectedProjectIDs []string               `json:"selected_project_ids"`
 	IncludeRegular     bool                   `json:"include_regular"`
 }
 
-var errUnknownChatGPTProject = errors.New("select IDs from the saved ChatGPT Projects")
+var (
+	errUnknownChatGPTProject = errors.New("select IDs from the saved ChatGPT Projects")
+	errMissingChatGPTProject = errors.New("ChatGPT Project is not saved")
+)
 
-// Only writes need serialization; each atomic write publishes a complete file.
-var chatGPTProjectsWriteMu sync.Mutex
+func chatGPTProjectURL(id string) string {
+	return "https://chatgpt.com/g/" + id + "/project"
+}
 
-func parseChatGPTProjectLink(link, name string) (chatGPTProjectConfig, error) {
+func parseChatGPTProjectLink(link, name string) (config.ChatGPTProject, error) {
 	u, err := url.Parse(strings.TrimSpace(link))
 	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Host, "chatgpt.com") || u.User != nil {
-		return chatGPTProjectConfig{}, errors.New("use an HTTPS ChatGPT Project page link")
+		return config.ChatGPTProject{}, errors.New("use an HTTPS ChatGPT Project page link")
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 	if len(parts) != 3 || parts[0] != "g" || parts[2] != "project" {
-		return chatGPTProjectConfig{}, errors.New("use the Project page link, ending in /project")
+		return config.ChatGPTProject{}, errors.New("use the Project page link, ending in /project")
 	}
 	const idLength = len("g-p-") + 32
 	if len(parts[1]) < idLength || (len(parts[1]) > idLength && parts[1][idLength] != '-') {
-		return chatGPTProjectConfig{}, errors.New("invalid ChatGPT Project URL")
+		return config.ChatGPTProject{}, errors.New("invalid ChatGPT Project URL")
 	}
 	id := strings.ToLower(parts[1][:idLength])
-	if !importer.ValidChatGPTProjectID(id) {
-		return chatGPTProjectConfig{}, errors.New("invalid ChatGPT Project ID")
+	if !config.ValidChatGPTProjectID(id) {
+		return config.ChatGPTProject{}, errors.New("invalid ChatGPT Project ID")
 	}
 	name = strings.TrimSpace(name)
-	if !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) {
-		return chatGPTProjectConfig{}, errors.New("invalid project name")
-	}
-	if utf8.RuneCountInString(name) > 80 {
-		return chatGPTProjectConfig{}, errors.New("project name is too long")
+	if !config.ValidChatGPTProjectName(name) {
+		return config.ChatGPTProject{}, errors.New("use a project name of at most 80 characters without control characters")
 	}
 	slug := strings.TrimPrefix(parts[1][idLength:], "-")
-	if name == "" && slug != "" && utf8.ValidString(slug) && !strings.ContainsFunc(slug, unicode.IsControl) && utf8.RuneCountInString(slug) <= 80 {
+	if name == "" && config.ValidChatGPTProjectName(slug) {
 		name = strings.TrimSpace(strings.ReplaceAll(slug, "-", " "))
 	}
 	if name == "" {
-		name = "Project " + id[len(id)-8:]
+		name = config.DefaultChatGPTProjectName(id)
 	}
-	return chatGPTProjectConfig{ID: id, Name: name, URL: "https://chatgpt.com/g/" + id + "/project"}, nil
+	return config.ChatGPTProject{ID: id, Name: name, Selected: true}, nil
 }
 
-func readChatGPTProjects(path string) (chatGPTProjectState, error) {
+func chatGPTProjectStateFrom(cfg config.ChatGPTConfig) chatGPTProjectState {
 	state := chatGPTProjectState{
-		Projects:           []chatGPTProjectConfig{},
+		Projects:           make([]chatGPTProjectConfig, 0, len(cfg.Projects)),
 		SelectedProjectIDs: []string{},
-		IncludeRegular:     true,
+		IncludeRegular:     !cfg.SkipRegular,
 	}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return state, nil
+	for _, project := range cfg.Projects {
+		state.Projects = append(state.Projects, chatGPTProjectConfig{ID: project.ID, URL: chatGPTProjectURL(project.ID), Name: project.Name})
+		if project.Selected {
+			state.SelectedProjectIDs = append(state.SelectedProjectIDs, project.ID)
+		}
+	}
+	return state
+}
+
+// updateChatGPTProjects edits the [agents.chatgpt] table and maps its
+// errors to API responses.
+func (s *Server) updateChatGPTProjects(update func(*config.ChatGPTConfig) error) error {
+	s.mu.Lock()
+	err := s.cfg.UpdateChatGPT(update)
+	s.mu.Unlock()
+	if configErr, ok := errors.AsType[*config.ChatGPTConfigError](err); ok {
+		return apiErrorWithCode(http.StatusConflict, "chatgpt_config_invalid", configErr.Error())
+	}
+	if errors.Is(err, errUnknownChatGPTProject) {
+		return apiError(http.StatusBadRequest, err.Error())
+	}
+	if errors.Is(err, errMissingChatGPTProject) {
+		return apiError(http.StatusNotFound, err.Error())
 	}
 	if err != nil {
-		return state, err
+		return internalError("save ChatGPT Projects", err)
 	}
-	err = json.Unmarshal(data, &state)
-	if state.Projects == nil {
-		state.Projects = []chatGPTProjectConfig{}
-	}
-	if state.SelectedProjectIDs == nil {
-		state.SelectedProjectIDs = []string{}
-	}
-	return state, err
-}
-
-func updateChatGPTProjects(path string, update func(*chatGPTProjectState) error) error {
-	chatGPTProjectsWriteMu.Lock()
-	defer chatGPTProjectsWriteMu.Unlock()
-	state, err := readChatGPTProjects(path)
-	if err != nil {
-		return err
-	}
-	if err := update(&state); err != nil {
-		return err
-	}
-	data, err := json.Marshal(state)
-	if err != nil {
-		return err
-	}
-	return atomicfile.WriteFile(path, data, atomicfile.WithPrivate())
-}
-
-func saveChatGPTProject(path string, project chatGPTProjectConfig) error {
-	return updateChatGPTProjects(path, func(state *chatGPTProjectState) error {
-		index := slices.IndexFunc(state.Projects, func(p chatGPTProjectConfig) bool { return p.ID == project.ID })
-		if index >= 0 {
-			state.Projects[index] = project
-		} else {
-			state.Projects = append(state.Projects, project)
-		}
-		return nil
-	})
-}
-
-func saveChatGPTProjectSelection(path string, ids []string, includeRegular bool) error {
-	return updateChatGPTProjects(path, func(state *chatGPTProjectState) error {
-		known := make(map[string]bool, len(state.Projects))
-		for _, project := range state.Projects {
-			known[project.ID] = true
-		}
-		selection := make([]string, 0, len(ids))
-		for _, id := range ids {
-			if !known[id] {
-				return errUnknownChatGPTProject
-			}
-			if !slices.Contains(selection, id) {
-				selection = append(selection, id)
-			}
-		}
-		state.SelectedProjectIDs = selection
-		state.IncludeRegular = includeRegular
-		return nil
-	})
-}
-
-func (s *Server) chatGPTProjectsFile() string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return filepath.Join(s.cfg.DataDir, "chatgpt-browser-sync.json")
+	return nil
 }
 
 func (s *Server) requireLocalWritableImport() error {
@@ -185,13 +140,16 @@ func (s *Server) humaListChatGPTProjects(_ context.Context, _ *struct{}) (*chatG
 	if err := s.requireLocalWritableImport(); err != nil {
 		return nil, err
 	}
-	state, err := readChatGPTProjects(s.chatGPTProjectsFile())
-	if err != nil {
-		return nil, apiError(http.StatusInternalServerError, "Could not read saved ChatGPT Projects")
+	s.mu.RLock()
+	cfg := s.cfg.ChatGPT
+	s.mu.RUnlock()
+	if cfg.Err != nil {
+		return nil, apiErrorWithCode(http.StatusConflict, "chatgpt_config_invalid", cfg.Err.Error())
 	}
-	return &chatGPTProjectList{Body: state}, nil
+	return &chatGPTProjectList{Body: chatGPTProjectStateFrom(cfg)}, nil
 }
 
+// humaSaveChatGPTProject adds a Project, selected, or renames a saved one.
 func (s *Server) humaSaveChatGPTProject(_ context.Context, in *chatGPTProjectSaveInput) (*chatGPTProjectSaveOutput, error) {
 	if err := s.requireLocalWritableImport(); err != nil {
 		return nil, err
@@ -200,22 +158,49 @@ func (s *Server) humaSaveChatGPTProject(_ context.Context, in *chatGPTProjectSav
 	if err != nil {
 		return nil, apiError(http.StatusBadRequest, err.Error())
 	}
-	if err := saveChatGPTProject(s.chatGPTProjectsFile(), project); err != nil {
-		return nil, apiError(http.StatusInternalServerError, "Could not save ChatGPT Project")
+	err = s.updateChatGPTProjects(func(cfg *config.ChatGPTConfig) error {
+		index := slices.IndexFunc(cfg.Projects, func(p config.ChatGPTProject) bool { return p.ID == project.ID })
+		if index >= 0 {
+			cfg.Projects[index].Name = project.Name
+		} else {
+			cfg.Projects = append(cfg.Projects, project)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return &chatGPTProjectSaveOutput{Body: project}, nil
+	return &chatGPTProjectSaveOutput{Body: chatGPTProjectConfig{ID: project.ID, URL: chatGPTProjectURL(project.ID), Name: project.Name}}, nil
 }
 
 func (s *Server) humaSaveChatGPTProjectSelection(_ context.Context, in *chatGPTProjectSelectionInput) (*struct{}, error) {
 	if err := s.requireLocalWritableImport(); err != nil {
 		return nil, err
 	}
-	err := saveChatGPTProjectSelection(s.chatGPTProjectsFile(), in.Body.ProjectIDs, in.Body.IncludeRegular)
-	if errors.Is(err, errUnknownChatGPTProject) {
-		return nil, apiError(http.StatusBadRequest, err.Error())
+	return nil, s.updateChatGPTProjects(func(cfg *config.ChatGPTConfig) error {
+		for _, id := range in.Body.ProjectIDs {
+			if !slices.ContainsFunc(cfg.Projects, func(p config.ChatGPTProject) bool { return p.ID == id }) {
+				return errUnknownChatGPTProject
+			}
+		}
+		for i := range cfg.Projects {
+			cfg.Projects[i].Selected = slices.Contains(in.Body.ProjectIDs, cfg.Projects[i].ID)
+		}
+		cfg.SkipRegular = !in.Body.IncludeRegular
+		return nil
+	})
+}
+
+func (s *Server) humaDeleteChatGPTProject(_ context.Context, in *chatGPTProjectDeleteInput) (*struct{}, error) {
+	if err := s.requireLocalWritableImport(); err != nil {
+		return nil, err
 	}
-	if err != nil {
-		return nil, apiError(http.StatusInternalServerError, "Could not save the ChatGPT Project selection")
-	}
-	return nil, nil
+	return nil, s.updateChatGPTProjects(func(cfg *config.ChatGPTConfig) error {
+		index := slices.IndexFunc(cfg.Projects, func(p config.ChatGPTProject) bool { return p.ID == in.ID })
+		if index < 0 {
+			return errMissingChatGPTProject
+		}
+		cfg.Projects = slices.Delete(cfg.Projects, index, index+1)
+		return nil
+	})
 }

@@ -1177,7 +1177,10 @@ type Config struct {
 	CodexCloud CodexCloudConfig `json:"-" toml:"-"`
 	// ClaudeAI is the organizations setting of [agents.claude-ai], read
 	// from config.toml only.
-	ClaudeAI             ClaudeAIConfig              `json:"-" toml:"-"`
+	ClaudeAI ClaudeAIConfig `json:"-" toml:"-"`
+	// ChatGPT is the [agents.chatgpt] table of saved Projects, read from
+	// config.toml and written by UpdateChatGPT.
+	ChatGPT              ChatGPTConfig               `json:"-" toml:"-"`
 	Host                 string                      `json:"host" toml:"host"`
 	Port                 int                         `json:"port" toml:"port"`
 	ChartPalette         ChartPalette                `json:"chart_palette" toml:"chart_palette"`
@@ -2585,6 +2588,7 @@ func (c *Config) applyConfigTOML(data string) error {
 
 	c.CodexCloud = parseCodexCloudTable(c.configPath(), raw["agents"])
 	c.ClaudeAI = parseClaudeAITable(c.configPath(), raw["agents"])
+	c.ChatGPT = parseChatGPTTable(c.configPath(), raw["agents"])
 	if err := c.applyAgentDirectories(raw["agents"]); err != nil {
 		return err
 	}

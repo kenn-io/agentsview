@@ -4356,9 +4356,7 @@ func (c *Client) PostAPIV1ImportPlatformSyncStreamWithResponse(ctx context.Conte
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"browser":         {Style: "form", Explode: &[]bool{false}[0]},
-		"include_regular": {Style: "form", Explode: &[]bool{false}[0]},
-		"project_ids":     {Style: "form", Explode: &[]bool{false}[0]},
+		"browser": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/api/v1/import/{platform}/sync",
@@ -24816,12 +24814,6 @@ type GetAPIV1FrictionPatternsQuery struct {
 type PostAPIV1ImportPlatformSyncQuery struct {
 	// Browser Fetch through the Chrome extension. Required except for claude-ai, which a client can relay
 	Browser *PostAPIV1ImportPlatformSyncQueryBrowser `json:"browser,omitempty"`
-
-	// ProjectIds Comma-separated ChatGPT Project IDs to sync.
-	ProjectIds *string `json:"project_ids,omitempty"`
-
-	// IncludeRegular Also sync the ordinary ChatGPT chat lists alongside the selected Projects.
-	IncludeRegular *bool `json:"include_regular,omitempty"`
 }
 
 func (p PostAPIV1ImportPlatformSyncQuery) Validate() error {

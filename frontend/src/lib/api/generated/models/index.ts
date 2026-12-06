@@ -211,6 +211,7 @@ export * from "./dbWorktreeReclassificationPreview.ts";
 export * from "./dbWorktreeReclassificationProjectSample.ts";
 export * from "./dbWorktreeReclassificationSessionSample.ts";
 export * from "./deleteApiV1FrictionPatternsByFingerprintIssuePathParameters.ts";
+export * from "./deleteApiV1ImportChatgptProjectsByIdPathParameters.ts";
 export * from "./deleteApiV1InsightsByIdPathParameters.ts";
 export * from "./deleteApiV1SessionsByIdMessagesByMessageIdPinPathParameters.ts";
 export * from "./deleteApiV1SessionsByIdPathParameters.ts";

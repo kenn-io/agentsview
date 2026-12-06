@@ -8,6 +8,7 @@ import type {
   ChatGPTProjectSelectionInputBody,
   ChatGPTProjectState,
   ChromeStatusOutputBody,
+  DeleteApiV1ImportChatgptProjectsByIdPathParameters,
   PostApiV1ImportByPlatformSyncParams,
   PostApiV1ImportByPlatformSyncPathParameters,
   PostApiV1ImportChatgptBody,
@@ -150,6 +151,25 @@ export const putApiV1ImportChatgptProjectsSelection = async (
     method: "PUT",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(chatGPTProjectSelectionInputBody),
+  });
+};
+
+export const getDeleteApiV1ImportChatgptProjectsByIdUrl = ({
+  id,
+}: DeleteApiV1ImportChatgptProjectsByIdPathParameters) => {
+  return `/api/v1/import/chatgpt/projects/${encodeURIComponent(String(id))}`;
+};
+
+/**
+ * @summary Remove a saved ChatGPT Project
+ */
+export const deleteApiV1ImportChatgptProjectsById = async (
+  { id }: DeleteApiV1ImportChatgptProjectsByIdPathParameters,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<void> => {
+  return orvalFetch<void>(getDeleteApiV1ImportChatgptProjectsByIdUrl({ id }), {
+    ...options,
+    method: "DELETE",
   });
 };
 

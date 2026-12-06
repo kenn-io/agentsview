@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -25,12 +26,6 @@ const (
 	chatGPTDetailRequest
 	chatGPTProjectListRequest
 )
-
-var chatGPTProjectID = regexp.MustCompile(`^g-p-[0-9a-f]{32}$`)
-
-func ValidChatGPTProjectID(id string) bool {
-	return chatGPTProjectID.MatchString(id)
-}
 
 // The list and detail endpoints stamp update_time independently; one real capture showed detail 0.68 s later.
 const chatGPTUpdateSkew = 5 * time.Second
@@ -145,8 +140,18 @@ func syncChatGPT(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch
 		}
 		return nil
 	})
+	// A Project the signed-in account cannot open (403) or that no longer
+	// exists (404) counts as one error and does not stop the other scopes.
+	var projectErrs []error
 	for _, project := range opts.ChatGPTProjects {
-		if err := syncChatGPTProjectPages(ctx, platform, fetch, project, collect); err != nil {
+		err := syncChatGPTProjectPages(ctx, platform, fetch, project, collect)
+		if httpErr, ok := errors.AsType[*browserHTTPError](err); ok && (httpErr.status == 403 || httpErr.status == 404) {
+			stats.Errors++
+			cb.progress(stats)
+			projectErrs = append(projectErrs, err)
+			continue
+		}
+		if err != nil {
 			return stats, err
 		}
 	}
@@ -163,7 +168,7 @@ func syncChatGPT(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch
 			return stats, err
 		}
 	}
-	return stats, runner.formatErr
+	return stats, errors.Join(append(projectErrs, runner.formatErr)...)
 }
 
 func syncChatGPTRegularPages(ctx context.Context, platform BrowserPlatform, fetch BrowserFetch, visit func([]jsontext.Value) error) error {
@@ -202,17 +207,17 @@ func chatGPTProjectListPath(project, cursor string) string {
 	return browserRequest(chatGPTRequests, chatGPTProjectListRequest, "{project}", project, "{cursor}", url.QueryEscape(cursor))
 }
 
-func syncChatGPTProjectPages(ctx context.Context, platform BrowserPlatform, fetch BrowserFetch, project string, visit func([]jsontext.Value) error) error {
-	if !ValidChatGPTProjectID(project) {
+func syncChatGPTProjectPages(ctx context.Context, platform BrowserPlatform, fetch BrowserFetch, project config.ChatGPTProject, visit func([]jsontext.Value) error) error {
+	if !config.ValidChatGPTProjectID(project.ID) {
 		return errors.New("invalid ChatGPT Project ID")
 	}
 	wrapProjectErr := func(err error) error {
-		return fmt.Errorf("ChatGPT Project %s: %w", project, err)
+		return fmt.Errorf("ChatGPT Project %q (%s): %w", project.Name, project.ID, err)
 	}
 	cursor := "0"
 	seenCursors := map[string]struct{}{cursor: {}}
 	for {
-		path := chatGPTProjectListPath(project, cursor)
+		path := chatGPTProjectListPath(project.ID, cursor)
 		raw, err := fetchBrowser(ctx, platform, fetch, path)
 		if err != nil {
 			return wrapProjectErr(err)

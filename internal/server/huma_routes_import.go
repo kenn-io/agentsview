@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"sync"
 
@@ -50,6 +49,8 @@ func (s *Server) registerImportRoutes() {
 	registerRoute(group, http.MethodPost, "/chatgpt/projects", "Save a ChatGPT Project", s.humaSaveChatGPTProject,
 		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localChrome) })
 	registerRoute(group, http.MethodPut, "/chatgpt/projects/selection", "Save the selected ChatGPT Projects", s.humaSaveChatGPTProjectSelection,
+		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localChrome) })
+	registerRoute(group, http.MethodDelete, "/chatgpt/projects/{id}", "Remove a saved ChatGPT Project", s.humaDeleteChatGPTProject,
 		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localChrome) })
 	s.stream(group, http.MethodPost, "/{platform}/sync", "Sync browser conversations",
 		func(ctx context.Context, in *browserSyncInput) (*huma.StreamResponse, error) {
@@ -109,10 +110,8 @@ func (s *Server) humaChromeStatus(_ context.Context, _ *struct{}) (*chromeStatus
 }
 
 type browserSyncInput struct {
-	Platform       string `path:"platform" doc:"Platform to sync, named by its agent type, such as claude-ai"`
-	Browser        string `query:"browser" enum:"chrome" doc:"Fetch through the Chrome extension. Required except for claude-ai, which a client can relay"`
-	ProjectIDs     string `query:"project_ids" doc:"Comma-separated ChatGPT Project IDs to sync."`
-	IncludeRegular bool   `query:"include_regular" doc:"Also sync the ordinary ChatGPT chat lists alongside the selected Projects."`
+	Platform string `path:"platform" doc:"Platform to sync, named by its agent type, such as claude-ai"`
+	Browser  string `query:"browser" enum:"chrome" doc:"Fetch through the Chrome extension. Required except for claude-ai, which a client can relay"`
 }
 
 type browserSyncResultInput struct {
@@ -138,20 +137,6 @@ func (s *Server) humaSyncBrowser(ctx context.Context, in *browserSyncInput, resu
 		return nil, apiError(http.StatusUnprocessableEntity, "unsupported sync platform: "+in.Platform)
 	}
 	chrome := in.Browser == "chrome"
-	if (in.IncludeRegular || in.ProjectIDs != "") && (!chrome || platform.Agent != parser.AgentChatGPT) {
-		return nil, apiError(http.StatusBadRequest, "ChatGPT sync scopes require ChatGPT through Chrome")
-	}
-	var projectIDs []string
-	if in.ProjectIDs != "" {
-		for id := range strings.SplitSeq(in.ProjectIDs, ",") {
-			if !importer.ValidChatGPTProjectID(id) {
-				return nil, apiError(http.StatusBadRequest, "Invalid ChatGPT Project ID")
-			}
-			if !slices.Contains(projectIDs, id) {
-				projectIDs = append(projectIDs, id)
-			}
-		}
-	}
 	if !chrome && !platform.ClientRelay {
 		return nil, apiError(http.StatusBadRequest, platform.Label+" Sync requires browser=chrome")
 	}
@@ -168,10 +153,20 @@ func (s *Server) humaSyncBrowser(ctx context.Context, in *browserSyncInput, resu
 	if !ok {
 		return nil, apiError(http.StatusNotImplemented, "sync requires a local archive")
 	}
-	opts := importer.BrowserSyncOptions{
-		Machine:               s.cfg.InstallationID,
-		ChatGPTProjects:       projectIDs,
-		ChatGPTIncludeRegular: in.IncludeRegular,
+	opts := importer.BrowserSyncOptions{Machine: s.cfg.InstallationID}
+	if platform.Agent == parser.AgentChatGPT {
+		s.mu.RLock()
+		chatGPT := s.cfg.ChatGPT
+		s.mu.RUnlock()
+		if err := chatGPT.Err; err != nil {
+			return nil, apiErrorWithCode(http.StatusConflict, "chatgpt_config_invalid", err.Error())
+		}
+		opts.ChatGPTProjects = chatGPT.SelectedProjects()
+		opts.ChatGPTIncludeRegular = !chatGPT.SkipRegular
+		if len(opts.ChatGPTProjects) == 0 && chatGPT.SkipRegular {
+			return nil, apiErrorWithCode(http.StatusConflict, "chatgpt_scope_empty",
+				"Select regular conversations or a saved ChatGPT Project, then Sync again")
+		}
 	}
 	if platform.Agent == parser.AgentClaudeAI {
 		if err := s.cfg.ClaudeAI.Err; err != nil {

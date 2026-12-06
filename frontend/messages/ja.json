@@ -3310,5 +3310,6 @@
   "import_chatgpt_project_url": "ChatGPT プロジェクトのリンク",
   "import_chatgpt_project_name": "プロジェクト名（任意）",
   "import_chatgpt_save_project": "プロジェクトを保存",
-  "import_chatgpt_projects_error": "ChatGPT プロジェクトのエラー"
+  "import_chatgpt_projects_error": "ChatGPT プロジェクトのエラー",
+  "import_chatgpt_remove_project": "{name} を削除"
 }

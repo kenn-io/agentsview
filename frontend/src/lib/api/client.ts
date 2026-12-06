@@ -402,11 +402,6 @@ async function readImportResponse(
 // platform segment of the Sync route.
 export type BrowserSyncPlatform = "claude-ai" | "chatgpt";
 
-export interface ChatGPTSyncSelection {
-  projectIDs: readonly string[];
-  includeRegular: boolean;
-}
-
 // The desktop app relays only Claude.ai requests through its own browser
 // window. Every other platform syncs through Chrome, even in the desktop app.
 export function relayHost(
@@ -431,10 +426,8 @@ export async function syncBrowser(
   desktopHost: BrowserHost | undefined,
   cb?: ImportCallbacks,
   signal?: AbortSignal,
-  selection?: ChatGPTSyncSelection,
 ): Promise<ImportStats> {
   const host = relayHost(platform, desktopHost);
-  const chatGPT = platform === "chatgpt" ? selection : undefined;
   // Sync outlives the import dialog, so the selected server can change
   // mid-run. Pin every request to the server the run started on, so a late
   // browser response never relays chat contents to the new server.
@@ -456,13 +449,7 @@ export async function syncBrowser(
     await previous;
     const response = await ImportService.postApiV1ImportByPlatformSync(
       { platform },
-      host
-        ? undefined
-        : {
-            browser: "chrome",
-            project_ids: chatGPT?.projectIDs.length ? chatGPT.projectIDs.join(",") : undefined,
-            include_regular: chatGPT?.includeRegular || undefined,
-          },
+      host ? undefined : { browser: "chrome" },
       { ...server, signal: controller.signal },
     );
     let fail: (error: unknown) => void = () => {};
