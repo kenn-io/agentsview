@@ -170,6 +170,11 @@ func TestSavedChatGPTProjectRoutes(t *testing.T) {
 	} {
 		assert.Equal(t, http.StatusForbidden, chatGPTProjectRequest(t, srv, route.method, route.path, `{"project_ids":[],"include_regular":true}`, "for=192.0.2.10").Code, route)
 	}
+
+	// Deleting the last saved Project leaves the config valid for subsequent edits.
+	require.Equal(t, http.StatusNoContent, request(http.MethodDelete, path+"/"+first, "").Code)
+	require.Equal(t, http.StatusNoContent, request(http.MethodPut, path+"/selection", `{"project_ids":[],"include_regular":true}`).Code)
+	assert.Equal(t, chatGPTProjectState{Projects: []chatGPTProjectConfig{}, SelectedProjectIDs: []string{}, IncludeRegular: true}, state())
 }
 
 func TestChatGPTProjectRoutesRefuseInvalidTable(t *testing.T) {

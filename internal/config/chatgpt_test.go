@@ -29,6 +29,12 @@ func TestChatGPTTable(t *testing.T) {
 			}},
 		},
 		{name: "regular lists off", toml: "[agents.chatgpt]\ninclude_regular = false\n", want: ChatGPTConfig{SkipRegular: true}},
+		{name: "empty projects list", toml: "[agents.chatgpt]\ninclude_regular = true\nprojects = []\n", want: ChatGPTConfig{}},
+		{
+			name: "inline project table",
+			toml: "[agents.chatgpt]\nprojects = [{ id = \"" + first + "\", name = \"Inline\", selected = false }]\n",
+			want: ChatGPTConfig{Projects: []ChatGPTProject{{ID: first, Name: "Inline", Selected: false}}},
+		},
 		{name: "misspelled key", toml: "[agents.chatgpt]\nproject = []\n", wantErr: `unknown setting "project"`},
 		{name: "include_regular string", toml: "[agents.chatgpt]\ninclude_regular = \"no\"\n", wantErr: "expected true or false"},
 		{name: "invalid id", toml: "[[agents.chatgpt.projects]]\nid = \"g-p-short\"\n", wantErr: "entry 1: expected an id"},
@@ -39,6 +45,7 @@ func TestChatGPTTable(t *testing.T) {
 		},
 		{name: "unknown entry key", toml: "[[agents.chatgpt.projects]]\nid = \"" + first + "\"\nurl = \"x\"\n", wantErr: `entry 1: unknown setting "url"`},
 		{name: "projects not tables", toml: "[agents.chatgpt]\nprojects = [\"" + first + "\"]\n", wantErr: "expected [[agents.chatgpt.projects]] entries"},
+		{name: "projects mixed with non-table", toml: "[agents.chatgpt]\nprojects = [{ id = \"" + first + "\" }, \"bad\"]\n", wantErr: "expected [[agents.chatgpt.projects]] entries"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := setupTestEnv(t)
@@ -103,4 +110,36 @@ func TestUpdateChatGPTRefusesInvalidTable(t *testing.T) {
 	after, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, string(before), string(after))
+}
+
+func TestUpdateChatGPTDeletingLastProjectStaysValid(t *testing.T) {
+	const first = "g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	setupTestEnv(t)
+	cfg, err := LoadMinimal()
+	require.NoError(t, err)
+
+	require.NoError(t, cfg.UpdateChatGPT(func(c *ChatGPTConfig) error {
+		c.Projects = []ChatGPTProject{{ID: first, Name: "Only", Selected: true}}
+		return nil
+	}))
+	require.NoError(t, cfg.UpdateChatGPT(func(c *ChatGPTConfig) error {
+		c.Projects = nil
+		return nil
+	}))
+	assert.Equal(t, ChatGPTConfig{}, cfg.ChatGPT)
+
+	reloaded, err := LoadMinimal()
+	require.NoError(t, err)
+	require.Nil(t, reloaded.ChatGPT.Err)
+	assert.Equal(t, ChatGPTConfig{}, reloaded.ChatGPT)
+
+	// Editing the scope again with no saved Projects must succeed.
+	require.NoError(t, reloaded.UpdateChatGPT(func(c *ChatGPTConfig) error {
+		c.SkipRegular = true
+		return nil
+	}))
+	reloadedAgain, err := LoadMinimal()
+	require.NoError(t, err)
+	require.Nil(t, reloadedAgain.ChatGPT.Err)
+	assert.Equal(t, ChatGPTConfig{SkipRegular: true}, reloadedAgain.ChatGPT)
 }

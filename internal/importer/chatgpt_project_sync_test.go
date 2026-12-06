@@ -37,10 +37,10 @@ func TestSyncChatGPTProjectPagesAndUpdatesInPlace(t *testing.T) {
 				body := fmt.Sprintf(`{"items":[{"id":%q,"update_time":%g}],"cursor":"next+/="}`, chatGPTSyncID, updated)
 				return BrowserResponse{Status: 200, Body: []byte(body)}, nil
 			case "/backend-api/gizmos/" + project + "/conversations?cursor=next%2B%2F%3D&limit=20":
-				body := fmt.Sprintf(`{"items":[{"id":%q,"update_time":%g}],"cursor":null}`, chatGPTSyncID, updated)
+				body := fmt.Sprintf(`{"items":[{"id":%q,"update_time":1}],"cursor":null}`, second)
 				return BrowserResponse{Status: 200, Body: []byte(body)}, nil
 			case "/backend-api/gizmos/" + anotherProject + "/conversations?cursor=0&limit=20":
-				body := fmt.Sprintf(`{"items":[{"id":%q,"update_time":%g},{"id":%q,"update_time":1}]}`, chatGPTSyncID, updated, second)
+				body := fmt.Sprintf(`{"items":[{"id":%q,"update_time":%g}]}`, chatGPTSyncID, updated)
 				return BrowserResponse{Status: 200, Body: []byte(body)}, nil
 			case "/backend-api/conversation/" + chatGPTSyncID:
 				details[chatGPTSyncID]++

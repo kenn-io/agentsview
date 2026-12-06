@@ -122,9 +122,24 @@ func parseChatGPTTable(cfgPath string, agents any) ChatGPTConfig {
 }
 
 func parseChatGPTProjects(raw any) ([]ChatGPTProject, string) {
-	entries, ok := raw.([]map[string]any)
-	if !ok {
+	var entries []map[string]any
+	switch typed := raw.(type) {
+	case []map[string]any:
+		entries = typed
+	case []any:
+		entries = make([]map[string]any, 0, len(typed))
+		for _, item := range typed {
+			entry, ok := item.(map[string]any)
+			if !ok {
+				return nil, "expected [[agents.chatgpt.projects]] entries with an id"
+			}
+			entries = append(entries, entry)
+		}
+	default:
 		return nil, "expected [[agents.chatgpt.projects]] entries with an id"
+	}
+	if len(entries) == 0 {
+		return nil, ""
 	}
 	projects := make([]ChatGPTProject, 0, len(entries))
 	for i, entry := range entries {
@@ -188,6 +203,9 @@ func (c *Config) UpdateChatGPT(update func(*ChatGPTConfig) error) error {
 		}
 		if err := update(&current); err != nil {
 			return err
+		}
+		if len(current.Projects) == 0 {
+			current.Projects = nil
 		}
 		projects := make([]map[string]any, len(current.Projects))
 		for i, project := range current.Projects {
