@@ -529,7 +529,7 @@ func TestIssue1476WatchBatchKeepsExactDeferredPath(t *testing.T) {
 		roots: []string{`C:\sessions\hard-failure`}, paths: []string{deferredPath},
 	}
 	err := watchBatchReconciliationError(
-		cause, []string{`C:\sessions\changed.jsonl`}, []string{`C:\sessions`}, false, false,
+		cause, []string{`C:\sessions\changed.jsonl`}, []string{`C:\sessions`}, false, false, 0,
 	)
 	var retry interface{ WatchRetryBatch() WatchBatch }
 	require.ErrorAs(t, err, &retry)
@@ -546,7 +546,7 @@ func TestIssue1476FullOriginKeepsTypedRetryScope(t *testing.T) {
 		paths: []string{deferredPath},
 	}
 	err := watchBatchReconciliationError(
-		cause, []string{`C:\\sessions\\changed.jsonl`}, nil, true, true,
+		cause, []string{`C:\\sessions\\changed.jsonl`}, nil, true, true, 0,
 	)
 	var retry interface{ WatchRetryBatch() WatchBatch }
 	require.ErrorAs(t, err, &retry)

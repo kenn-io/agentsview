@@ -67,10 +67,10 @@ func TestWatchBatchDeferOnlyCompositionAndRootScope(t *testing.T) {
 	rootCause := errors.New("typed root")
 	pathPhase := watchBatchReconciliationError(&watchBatchTestError{
 		cause: pathCause, paths: []string{"path", "path"}, deferOnly: true,
-	}, []string{"fallback"}, nil, false, false)
+	}, []string{"fallback"}, nil, false, false, 0)
 	rootPhase := watchBatchReconciliationError(&watchBatchTestError{
 		cause: rootCause, roots: []string{"failed", "failed"},
-	}, nil, []string{"successful", "failed"}, false, true)
+	}, nil, []string{"successful", "failed"}, false, true, 0)
 	err := composeWatchBatchErrors(pathPhase, rootPhase)
 	var retry interface{ WatchRetryBatch() WatchBatch }
 	require.ErrorAs(t, err, &retry)
@@ -81,7 +81,7 @@ func TestWatchBatchDeferOnlyCompositionAndRootScope(t *testing.T) {
 	}, retry.WatchRetryBatch())
 	untyped := watchBatchReconciliationError(
 		errors.New("untyped root"), nil,
-		[]string{"successful", "failed"}, false, false,
+		[]string{"successful", "failed"}, false, false, 0,
 	)
 	require.ErrorAs(t, untyped, &retry)
 	assert.Equal(t, []string{"successful", "failed"}, retry.WatchRetryBatch().ReconcileRoots)
@@ -99,7 +99,7 @@ func TestWatchBatchKeepsEmptyTypedRootScope(t *testing.T) {
 	cause := errors.New("deferred path")
 	err := watchBatchReconciliationError(&watchBatchTestError{
 		cause: cause, paths: []string{"deferred"}, roots: []string{},
-	}, []string{"fallback"}, []string{"original-root"}, false, false)
+	}, []string{"fallback"}, []string{"original-root"}, false, false, 0)
 
 	var retry interface{ WatchRetryBatch() WatchBatch }
 	require.ErrorAs(t, err, &retry)
