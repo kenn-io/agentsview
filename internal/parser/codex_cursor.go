@@ -510,26 +510,15 @@ func (s *codexCursorState) observeCompacted(compactionResponseID string) {
 	s.expirePendingUsageRecord()
 }
 
-// observeSuppressedTokenUsageRecord updates cumulative baseline tracking across
-// suppressed fork-replay records without affecting dedup keys for child turns.
-func (s *codexCursorState) observeSuppressedTokenUsageRecord(raw, responseID string) {
-	total := codexUsageTotalTokens(raw)
-	s.pendingUsageRecord = true
-	s.pendingUsageRecordResponseID = responseID
-	s.pendingUsageRecordTotal = total
-	s.recordTotalSinceTokenCount += total
-}
-
-// observeSuppressedTokenCount seeds the cumulative token_count baseline from
-// suppressed fork-replay events without affecting dedup keys for child turns.
-func (s *codexCursorState) observeSuppressedTokenCount(cumulative int64, hasCumulative bool) {
-	if !hasCumulative {
-		return
-	}
-	s.lastTokenCountTotal = cumulative
-	s.lastTokenCountTotalKnown = true
-	s.recordTotalSinceTokenCount = 0
-	s.expirePendingUsageRecord()
+// clearUsageDedupKeys resets record and token_count dedup keys at a fork's
+// parent-to-child boundary while preserving the cumulative token_count
+// baseline seeded from suppressed parent replay.
+func (s *codexCursorState) clearUsageDedupKeys() {
+	s.lastTokenUsageSeen = false
+	s.lastTokenUsageRecordDigest = [sha256.Size]byte{}
+	s.lastTokenUsageResponseID = ""
+	s.lastTokenCountSeen = false
+	s.lastTokenUsageDigest = [sha256.Size]byte{}
 }
 
 // expireUsageRecordAtTurn ends the pending mirror at a turn boundary. A record

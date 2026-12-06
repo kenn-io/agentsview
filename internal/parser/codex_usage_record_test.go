@@ -743,10 +743,11 @@ func TestCodexRecordMirrorAfterCompactionCountsEachResponseOnce(t *testing.T) {
 		}
 
 		for _, tc := range []struct {
-			name       string
-			childLines []string
-			wantUsage  int
-			wantOutput int
+			name            string
+			extraParentLine []string
+			childLines      []string
+			wantUsage       int
+			wantOutput      int
 		}{
 			{
 				name: "first child response mirrored counts once",
@@ -775,10 +776,47 @@ func TestCodexRecordMirrorAfterCompactionCountsEachResponseOnce(t *testing.T) {
 				wantUsage:  2,
 				wantOutput: 100,
 			},
+			{
+				name: "repeated parent compaction record does not inflate child mirror limit",
+				extraParentLine: []string{
+					// Repeat resp-2 before child starts; dedup keeps recordTotalSinceTokenCount at 0.
+					codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:07Z", "resp-2", 3400, 2000, 0, 300, 0, 2300),
+				},
+				childLines: []string{
+					childTurn,
+					testjsonl.CodexMsgJSON("user", "Child prompt.", "2026-12-01T15:00:09Z"),
+					testjsonl.CodexMsgJSON("assistant", "Child reply 1.", "2026-12-01T15:00:10Z"),
+					codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:11Z", "resp-3", 4050, 600, 500, 50, 0, 650),
+					testjsonl.CodexMsgJSON("assistant", "Child reply 2.", "2026-12-01T15:00:12Z"),
+					codexUsageCountLineWithTotals(t, "2026-12-01T15:00:13Z", 2200, 1400, 200, 0, 2400, 600, 500, 50, 0, 650),
+				},
+				wantUsage:  2,
+				wantOutput: 100,
+			},
+			{
+				name: "unchanged parent token_count repeat preserves unmatched parent record budget",
+				extraParentLine: []string{
+					// Unmirrored parent SpendingOnly record (+500) followed by an
+					// unchanged repeat of the earlier token_count (1100).
+					codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:07Z", "resp-2b", 3900, 450, 0, 50, 0, 500),
+					codexUsageCountLineWithTotals(t, "2026-12-01T15:00:07Z", 1000, 400, 100, 0, 1100, 1000, 400, 100, 0, 1100),
+				},
+				childLines: []string{
+					childTurn,
+					testjsonl.CodexMsgJSON("user", "Child prompt.", "2026-12-01T15:00:09Z"),
+					testjsonl.CodexMsgJSON("assistant", "Child reply.", "2026-12-01T15:00:10Z"),
+					codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:11Z", "resp-3", 4550, 600, 500, 50, 0, 650),
+					// Cumulative includes parent's 1100 + parent's 500 + child's 650 = 2250.
+					codexUsageCountLineWithTotals(t, "2026-12-01T15:00:12Z", 2050, 900, 200, 0, 2250, 600, 500, 50, 0, 650),
+				},
+				wantUsage:  1,
+				wantOutput: 50,
+			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				root := t.TempDir()
-				writeCodexProviderSessionContent(t, root, parentID, testjsonl.JoinJSONL(parentLines...))
+				parentWithExtra := append(append([]string(nil), parentLines...), tc.extraParentLine...)
+				writeCodexProviderSessionContent(t, root, parentID, testjsonl.JoinJSONL(parentWithExtra...))
 				forkMeta := mustCodexLine(t, map[string]any{
 					"type": "session_meta", "timestamp": "2026-12-01T15:00:08Z",
 					"payload": map[string]any{
@@ -786,7 +824,7 @@ func TestCodexRecordMirrorAfterCompactionCountsEachResponseOnce(t *testing.T) {
 						"forked_from_id": parentID,
 					},
 				})
-				forkLines := append([]string{forkMeta}, parentLines[1:]...)
+				forkLines := append([]string{forkMeta}, parentWithExtra[1:]...)
 				forkLines = append(forkLines, tc.childLines...)
 				writeCodexProviderSessionContent(t, root, childID, testjsonl.JoinJSONL(forkLines...))
 

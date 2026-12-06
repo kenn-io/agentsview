@@ -285,7 +285,12 @@ func (b *codexSessionBuilder) suppresses(
 		b.resolveParentTurns != nil {
 		b.parentTurnIDs, _ = b.resolveParentTurns(b.forkGate.parentSessionID)
 	}
-	return b.forkGate.suppresses(lineType, payload, b.parentTurnIDs)
+	wasActive := b.forkGate.active
+	suppressed := b.forkGate.suppresses(lineType, payload, b.parentTurnIDs)
+	if wasActive && !b.forkGate.active {
+		b.clearUsageDedupKeys()
+	}
+	return suppressed
 }
 
 func (b *codexSessionBuilder) incrementalSeed() codexIncrementalSeed {
@@ -446,7 +451,7 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 		}
 		if b.suppresses(codexTypeEventMsg, payload) {
 			if payload.Get("type").Str == "token_count" {
-				b.observeSuppressedTokenCountPayload(payload)
+				b.observeTokenCountPayload(payload)
 			}
 			return false, nil
 		}
@@ -455,7 +460,7 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 		return false, b.handleHistoryMutation(ctx, payload, ts)
 	case codexTypeTokenUsageRecord:
 		if b.suppresses(codexTypeTokenUsageRecord, payload) {
-			b.observeSuppressedTokenUsageRecordPayload(payload)
+			b.observeTokenUsageRecordPayload(payload)
 			return false, nil
 		}
 		b.handleTokenUsageRecord(payload)
@@ -781,38 +786,41 @@ func codexUsageRecordHasCounter(usage gjson.Result) bool {
 	return false
 }
 
+func (b *codexSessionBuilder) observeTokenUsageRecordPayload(
+	payload gjson.Result,
+) (string, bool) {
+	usage := payload.Get("usage")
+	if !codexUsageRecordHasCounter(usage) {
+		return "", false
+	}
+	threadTotal := payload.Get("thread_token_usage.total_tokens")
+	if b.observeTokenUsageRecord(usage.Raw, payload.Get("response_id").Str, threadTotal.Int(), threadTotal.Exists()) {
+		return "", false
+	}
+	return usage.Raw, true
+}
+
 func (b *codexSessionBuilder) handleTokenUsageRecord(
 	payload gjson.Result,
 ) {
-	usage := payload.Get("usage")
-	if !codexUsageRecordHasCounter(usage) {
-		return
-	}
-	threadTotal := payload.Get("thread_token_usage.total_tokens")
-	if !b.observeTokenUsageRecord(usage.Raw, payload.Get("response_id").Str, threadTotal.Int(), threadTotal.Exists()) {
-		b.attachTokenUsage(usage.Raw)
+	if raw, ok := b.observeTokenUsageRecordPayload(payload); ok {
+		b.attachTokenUsage(raw)
 	}
 }
 
-func (b *codexSessionBuilder) observeSuppressedTokenUsageRecordPayload(
+func (b *codexSessionBuilder) observeTokenCountPayload(
 	payload gjson.Result,
-) {
-	usage := payload.Get("usage")
-	if !codexUsageRecordHasCounter(usage) {
-		return
-	}
-	b.observeSuppressedTokenUsageRecord(usage.Raw, payload.Get("response_id").Str)
-}
-
-func (b *codexSessionBuilder) observeSuppressedTokenCountPayload(
-	payload gjson.Result,
-) {
+) (string, bool) {
 	info := payload.Get("info")
-	if info.Get("last_token_usage").Raw == "" {
-		return
+	raw := info.Get("last_token_usage").Raw
+	if raw == "" {
+		return "", false
 	}
 	total := info.Get("total_token_usage.total_tokens")
-	b.observeSuppressedTokenCount(total.Int(), total.Exists())
+	if b.observeTokenUsage(raw, info.Raw, total.Int(), total.Exists()) {
+		return "", false
+	}
+	return raw, true
 }
 
 func (b *codexSessionBuilder) markFirstUserReplayPossible() {
@@ -822,16 +830,9 @@ func (b *codexSessionBuilder) markFirstUserReplayPossible() {
 func (b *codexSessionBuilder) handleTokenCountEvent(
 	payload gjson.Result,
 ) {
-	info := payload.Get("info")
-	raw := info.Get("last_token_usage").Raw
-	if raw == "" {
-		return
+	if raw, ok := b.observeTokenCountPayload(payload); ok {
+		b.attachTokenUsage(raw)
 	}
-	total := info.Get("total_token_usage.total_tokens")
-	if b.observeTokenUsage(raw, info.Raw, total.Int(), total.Exists()) {
-		return
-	}
-	b.attachTokenUsage(raw)
 }
 
 // handleTokenUsageRecord and handleTokenCountEvent dedupe first, then
