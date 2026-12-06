@@ -524,3 +524,279 @@ func TestCodexCursorCheckpointPersistsRecordMirrorState(t *testing.T) {
 	blob[0] = 6
 	require.Error(t, got.UnmarshalBinary(blob))
 }
+
+func codexUsageCountLineWithTotals(t *testing.T, ts string, totalInput, totalCached, totalOutput, totalReasoning, totalTokens, lastInput, lastCached, lastOutput, lastReasoning, lastTokens int) string {
+	t.Helper()
+	return mustCodexLine(t, map[string]any{
+		"type": "event_msg", "timestamp": ts,
+		"payload": map[string]any{
+			"type": "token_count",
+			"info": map[string]any{
+				"total_token_usage": map[string]int{
+					"input_tokens": totalInput, "cached_input_tokens": totalCached,
+					"cache_write_input_tokens": 0, "output_tokens": totalOutput,
+					"reasoning_output_tokens": totalReasoning, "total_tokens": totalTokens,
+				},
+				"last_token_usage": map[string]int{
+					"input_tokens": lastInput, "cached_input_tokens": lastCached,
+					"cache_write_input_tokens": 0, "output_tokens": lastOutput,
+					"reasoning_output_tokens": lastReasoning, "total_tokens": lastTokens,
+				},
+				"last_usage_includes_reasoning": true,
+				"model_context_window":          272000,
+			},
+		},
+	})
+}
+
+func codexCompactedResponseLine(t *testing.T, ts, message, responseID string, window int) string {
+	t.Helper()
+	return mustCodexLine(t, map[string]any{
+		"type": "compacted", "timestamp": ts,
+		"payload": map[string]any{
+			"message":                message,
+			"replacement_history":    []any{},
+			"compaction_response_id": responseID,
+			"window_number":          window,
+		},
+	})
+}
+
+// TestCodexRecordMirrorAfterCompactionCountsEachResponseOnce reproduces the
+// post-compaction double-counting regression where a foreground remote
+// compaction records a token_usage_record (advancing thread_token_usage)
+// without advancing token_count.total_token_usage. Every later response's
+// mirrored token_count still trails thread_token_usage by the compaction's
+// tokens and must still be recognized as a mirror.
+func TestCodexRecordMirrorAfterCompactionCountsEachResponseOnce(t *testing.T) {
+	t.Run("compaction with zero-counter recompute token_count", func(t *testing.T) {
+		content := codexUsageFixture(t,
+			testjsonl.CodexMsgJSON("assistant", "Hello.", "2026-12-01T15:00:03Z"),
+			codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:04Z", "resp-1", 1100, 1000, 400, 100, 0, 1100),
+			codexUsageCountLineWithTotals(t, "2026-12-01T15:00:05Z", 1000, 400, 100, 0, 1100, 1000, 400, 100, 0, 1100),
+			codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:06Z", "resp-2", 3400, 2000, 0, 300, 0, 2300),
+			codexCompactedResponseLine(t, "2026-12-01T15:00:07Z", "Summary of the earlier conversation.", "resp-2", 2),
+			testjsonl.CodexTurnContextJSON("gpt-5.4", "2026-12-01T15:00:08Z"),
+			codexUsageCountLineWithTotals(t, "2026-12-01T15:00:09Z", 1000, 400, 100, 0, 1100, 0, 0, 0, 0, 500),
+			testjsonl.CodexMsgJSON("assistant", "Hello again.", "2026-12-01T15:00:10Z"),
+			codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:11Z", "resp-3", 4050, 600, 500, 50, 0, 650),
+			codexUsageCountLineWithTotals(t, "2026-12-01T15:00:12Z", 1600, 900, 150, 0, 1750, 600, 500, 50, 0, 650),
+			testjsonl.CodexMsgJSON("assistant", "Third reply.", "2026-12-01T15:00:13Z"),
+			codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:14Z", "resp-4", 4950, 800, 600, 100, 0, 900),
+			codexUsageCountLineWithTotals(t, "2026-12-01T15:00:15Z", 2400, 1500, 250, 0, 2650, 800, 600, 100, 0, 900),
+		)
+		_, messages := runCodexParserTest(t, "post-compaction.jsonl", content, false)
+
+		// Expect: user, "Hello." (100), compaction usage-only (300),
+		// compact_boundary (no usage), "Hello again." (50), "Third reply." (100).
+		// No extra empty assistant rows for mirrored token_counts.
+		require.Len(t, messages, 6)
+		assert.Equal(t, "hello", messages[0].Content)
+		assert.Equal(t, "Hello.", messages[1].Content)
+		assert.Equal(t, 100, messages[1].OutputTokens)
+		assert.True(t, messages[2].IsSystem)
+		assert.Empty(t, messages[2].Content)
+		assert.Equal(t, 300, messages[2].OutputTokens)
+		assert.True(t, messages[3].IsCompactBoundary)
+		assert.Empty(t, messages[3].TokenUsage)
+		assert.Equal(t, "Hello again.", messages[4].Content)
+		assert.Equal(t, 50, messages[4].OutputTokens)
+		assert.Equal(t, "Third reply.", messages[5].Content)
+		assert.Equal(t, 100, messages[5].OutputTokens)
+
+		var totalOutput int
+		for _, m := range messages {
+			totalOutput += m.OutputTokens
+		}
+		assert.Equal(t, 550, totalOutput)
+	})
+
+	t.Run("compaction without recompute token_count", func(t *testing.T) {
+		content := codexUsageFixture(t,
+			testjsonl.CodexMsgJSON("assistant", "Hello.", "2026-12-01T15:00:03Z"),
+			codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:04Z", "resp-1", 1100, 1000, 400, 100, 0, 1100),
+			codexUsageCountLineWithTotals(t, "2026-12-01T15:00:05Z", 1000, 400, 100, 0, 1100, 1000, 400, 100, 0, 1100),
+			codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:06Z", "resp-2", 3400, 2000, 0, 300, 0, 2300),
+			codexCompactedResponseLine(t, "2026-12-01T15:00:07Z", "Summary.", "resp-2", 2),
+			testjsonl.CodexTurnContextJSON("gpt-5.4", "2026-12-01T15:00:08Z"),
+			testjsonl.CodexMsgJSON("assistant", "Hello again.", "2026-12-01T15:00:10Z"),
+			codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:11Z", "resp-3", 4050, 600, 500, 50, 0, 650),
+			codexUsageCountLineWithTotals(t, "2026-12-01T15:00:12Z", 1600, 900, 150, 0, 1750, 600, 500, 50, 0, 650),
+		)
+		_, messages := runCodexParserTest(t, "post-compaction-no-recompute.jsonl", content, false)
+		require.Len(t, messages, 5)
+		var totalOutput int
+		for _, m := range messages {
+			totalOutput += m.OutputTokens
+		}
+		assert.Equal(t, 450, totalOutput)
+	})
+
+	t.Run("multiple compactions keep mirroring subsequent responses", func(t *testing.T) {
+		content := codexUsageFixture(t,
+			testjsonl.CodexMsgJSON("assistant", "First.", "2026-12-01T15:00:03Z"),
+			codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:04Z", "resp-1", 1100, 1000, 400, 100, 0, 1100),
+			codexUsageCountLineWithTotals(t, "2026-12-01T15:00:05Z", 1000, 400, 100, 0, 1100, 1000, 400, 100, 0, 1100),
+			codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:06Z", "resp-2", 3400, 2000, 0, 300, 0, 2300),
+			codexCompactedResponseLine(t, "2026-12-01T15:00:07Z", "Summary 1.", "resp-2", 2),
+			testjsonl.CodexTurnContextJSON("gpt-5.4", "2026-12-01T15:00:08Z"),
+			codexUsageCountLineWithTotals(t, "2026-12-01T15:00:09Z", 1000, 400, 100, 0, 1100, 0, 0, 0, 0, 500),
+			testjsonl.CodexMsgJSON("assistant", "Second.", "2026-12-01T15:00:10Z"),
+			codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:11Z", "resp-3", 4050, 600, 500, 50, 0, 650),
+			codexUsageCountLineWithTotals(t, "2026-12-01T15:00:12Z", 1600, 900, 150, 0, 1750, 600, 500, 50, 0, 650),
+			codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:13Z", "resp-4", 7250, 3000, 0, 200, 0, 3200),
+			codexCompactedResponseLine(t, "2026-12-01T15:00:14Z", "Summary 2.", "resp-4", 3),
+			testjsonl.CodexTurnContextJSON("gpt-5.4", "2026-12-01T15:00:15Z"),
+			codexUsageCountLineWithTotals(t, "2026-12-01T15:00:16Z", 1600, 900, 150, 0, 1750, 0, 0, 0, 0, 400),
+			testjsonl.CodexMsgJSON("assistant", "Third.", "2026-12-01T15:00:17Z"),
+			codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:18Z", "resp-5", 7925, 600, 400, 75, 0, 675),
+			codexUsageCountLineWithTotals(t, "2026-12-01T15:00:19Z", 2200, 1300, 225, 0, 2425, 600, 400, 75, 0, 675),
+		)
+		_, messages := runCodexParserTest(t, "post-two-compactions.jsonl", content, false)
+		var usageRows, totalOutput int
+		for _, m := range messages {
+			if len(m.TokenUsage) > 0 {
+				usageRows++
+			}
+			totalOutput += m.OutputTokens
+		}
+		assert.Equal(t, 5, usageRows)
+		assert.Equal(t, 725, totalOutput)
+	})
+
+	t.Run("separate identical count-only response after compaction still counts", func(t *testing.T) {
+		content := codexUsageFixture(t,
+			testjsonl.CodexMsgJSON("assistant", "Hello.", "2026-12-01T15:00:03Z"),
+			codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:04Z", "resp-1", 1100, 1000, 400, 100, 0, 1100),
+			codexUsageCountLineWithTotals(t, "2026-12-01T15:00:05Z", 1000, 400, 100, 0, 1100, 1000, 400, 100, 0, 1100),
+			codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:06Z", "resp-2", 3400, 2000, 0, 300, 0, 2300),
+			codexCompactedResponseLine(t, "2026-12-01T15:00:07Z", "Summary.", "resp-2", 2),
+			testjsonl.CodexTurnContextJSON("gpt-5.4", "2026-12-01T15:00:08Z"),
+			codexUsageCountLineWithTotals(t, "2026-12-01T15:00:09Z", 1000, 400, 100, 0, 1100, 0, 0, 0, 0, 500),
+			testjsonl.CodexMsgJSON("assistant", "First after compaction.", "2026-12-01T15:00:10Z"),
+			codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:11Z", "resp-3", 4050, 600, 500, 50, 0, 650),
+			testjsonl.CodexMsgJSON("assistant", "Second with equal counters.", "2026-12-01T15:00:12Z"),
+			// Cumulative grew by 1300 (two 650-token responses), not 650.
+			codexUsageCountLineWithTotals(t, "2026-12-01T15:00:13Z", 2200, 1400, 200, 0, 2400, 600, 500, 50, 0, 650),
+		)
+		_, messages := runCodexParserTest(t, "post-compaction-separate.jsonl", content, false)
+		var usageRows, totalOutput int
+		for _, m := range messages {
+			if len(m.TokenUsage) > 0 {
+				usageRows++
+			}
+			totalOutput += m.OutputTokens
+		}
+		assert.Equal(t, 4, usageRows)
+		assert.Equal(t, 500, totalOutput)
+	})
+
+	t.Run("fork or revert page after parent compaction mirrors first record", func(t *testing.T) {
+		// No prior token_count in this file; thread_token_usage includes an
+		// earlier parent compaction (2300 tokens) that total_token_usage omits.
+		prefix := codexUsageFixture(t,
+			testjsonl.CodexMsgJSON("assistant", "Hello again.", "2026-12-01T15:00:10Z"),
+			codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:11Z", "resp-3", 4050, 600, 500, 50, 0, 650),
+		)
+		tail := codexUsageCountLineWithTotals(t, "2026-12-01T15:00:12Z", 1600, 900, 150, 0, 1750, 600, 500, 50, 0, 650) + "\n"
+		assertCodexUsageCount(t, prefix, tail, 1)
+	})
+
+	t.Run("resumed legacy session whose thread total starts behind token_count", func(t *testing.T) {
+		// Earlier turn had only token_count (no token_usage_record); after a
+		// Codex upgrade the first record starts thread_token_usage from 0
+		// while token_count.total_token_usage continues from 10000.
+		prefix := codexUsageFixture(t,
+			testjsonl.CodexMsgJSON("assistant", "Legacy reply.", "2026-12-01T15:00:03Z"),
+			codexUsageCountLineWithTotals(t, "2026-12-01T15:00:04Z", 9000, 0, 1000, 0, 10000, 9000, 0, 1000, 0, 10000),
+			testjsonl.CodexTurnContextJSON("gpt-5.4", "2026-12-01T15:00:05Z"),
+			testjsonl.CodexMsgJSON("assistant", "Upgraded reply.", "2026-12-01T15:00:06Z"),
+			codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:07Z", "resp-2", 650, 600, 500, 50, 0, 650),
+		)
+		tail := codexUsageCountLineWithTotals(t, "2026-12-01T15:00:08Z", 9600, 500, 1050, 0, 10650, 600, 500, 50, 0, 650) + "\n"
+		assertCodexUsageCount(t, prefix, tail, 2)
+	})
+}
+
+func TestCodexPostCompactionIncrementalMatchesFullParse(t *testing.T) {
+	const uuid = "0198c0de-0000-7000-8000-00000000c0df"
+	lines := []string{
+		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex_cli_rs", "2026-12-01T15:00:00Z"),
+		testjsonl.CodexTurnContextJSON("gpt-5.4", "2026-12-01T15:00:01Z"),
+		testjsonl.CodexMsgJSON("user", "Say hello.", "2026-12-01T15:00:02Z"),
+		testjsonl.CodexMsgJSON("assistant", "Hello.", "2026-12-01T15:00:03Z"),
+		codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:04Z", "resp-1", 1100, 1000, 400, 100, 0, 1100),
+		codexUsageCountLineWithTotals(t, "2026-12-01T15:00:05Z", 1000, 400, 100, 0, 1100, 1000, 400, 100, 0, 1100),
+		codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:06Z", "resp-2", 3400, 2000, 0, 300, 0, 2300),
+		codexCompactedResponseLine(t, "2026-12-01T15:00:07Z", "Summary.", "resp-2", 2),
+		testjsonl.CodexTurnContextJSON("gpt-5.4", "2026-12-01T15:00:08Z"),
+		codexUsageCountLineWithTotals(t, "2026-12-01T15:00:09Z", 1000, 400, 100, 0, 1100, 0, 0, 0, 0, 500),
+		testjsonl.CodexMsgJSON("assistant", "Hello again.", "2026-12-01T15:00:10Z"),
+		codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:11Z", "resp-3", 4050, 600, 500, 50, 0, 650),
+		codexUsageCountLineWithTotals(t, "2026-12-01T15:00:12Z", 1600, 900, 150, 0, 1750, 600, 500, 50, 0, 650),
+	}
+	clearOrigins := func(msgs []ParsedMessage) []ParsedMessage {
+		out := append([]ParsedMessage(nil), msgs...)
+		for i := range out {
+			out[i].CodexOrigin = CodexMessageOrigin{}
+		}
+		return out
+	}
+
+	fullContent := testjsonl.JoinJSONL(lines...)
+	fullPath := createTestFile(t, "post-compact-full.jsonl", fullContent)
+	_, fullMessages, err := parseCodexTestSession(t, fullPath, "local", false)
+	require.NoError(t, err)
+	require.Len(t, fullMessages, 5)
+	want := clearOrigins(fullMessages)
+
+	for _, split := range []struct {
+		name  string
+		index int
+	}{
+		{"after compaction record", 7},
+		{"after recompute token_count", 10},
+		{"between post-compaction record and mirror", 12},
+	} {
+		t.Run(split.name, func(t *testing.T) {
+			prefix := testjsonl.JoinJSONL(lines[:split.index]...)
+			tail := testjsonl.JoinJSONL(lines[split.index:]...)
+			root := t.TempDir()
+			path := writeCodexProviderSessionContent(t, root, uuid, prefix)
+			provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			source := requireCodexProviderSource(t, provider, uuid)
+			ctx := WithoutFilesystemProjectDiscovery(t.Context())
+
+			fp, err := provider.Fingerprint(ctx, source)
+			require.NoError(t, err)
+			parsed, err := provider.Parse(ctx, ParseRequest{Source: source, Fingerprint: fp})
+			require.NoError(t, err)
+			require.Len(t, parsed.Results, 1)
+			prefixRes := parsed.Results[0].Result
+			require.NotEmpty(t, prefixRes.Checkpoint)
+
+			// Drop the in-memory cursor cache so resume proves the binary
+			// checkpoint carries the post-compaction mirror state.
+			provider.(*codexProvider).cursorCache = newProductionCodexCursorCache()
+
+			appendCodexProviderContent(t, path, tail)
+			fp, err = provider.Fingerprint(ctx, source)
+			require.NoError(t, err)
+			inc, status, err := provider.ParseIncremental(ctx, IncrementalRequest{
+				Source:                  source,
+				Fingerprint:             fp,
+				SessionID:               "codex:" + uuid,
+				Offset:                  int64(len(prefix)),
+				StartOrdinal:            len(prefixRes.Messages),
+				Seed:                    prefixRes.Checkpoint,
+				StoredUsageTargetsExact: true,
+			})
+			require.NoError(t, err)
+			require.Equal(t, IncrementalApplied, status)
+			require.Empty(t, inc.MessageTokenUsageUpdates)
+			got := clearOrigins(append(append([]ParsedMessage(nil), prefixRes.Messages...), inc.Messages...))
+			assert.Equal(t, want, got)
+		})
+	}
+}

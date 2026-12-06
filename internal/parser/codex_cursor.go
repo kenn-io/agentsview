@@ -498,6 +498,17 @@ func (s *codexCursorState) forgetIDlessUsageRecord() {
 	}
 }
 
+// codexUsageTotalTokens returns the per-call token total from a Codex usage
+// object, falling back to input_tokens + output_tokens when total_tokens is
+// absent or zero.
+func codexUsageTotalTokens(raw string) int64 {
+	usage := gjson.Parse(raw)
+	if total := usage.Get("total_tokens").Int(); total > 0 {
+		return total
+	}
+	return usage.Get("input_tokens").Int() + usage.Get("output_tokens").Int()
+}
+
 // observeTokenUsageRecord applies record-level deduplication while retaining
 // the record identity across its mirrored token_count event. A repeated record
 // leaves all deduplication state untouched.
@@ -517,18 +528,21 @@ func (s *codexCursorState) observeTokenUsageRecord(raw, responseID string, threa
 	s.pendingUsageRecordThreadTotal = threadTotal
 	s.pendingUsageRecordThreadTotalKnown = hasThreadTotal
 	s.pendingUsageRecord = true
-	s.recordTotalSinceTokenCount += gjson.Get(raw, "total_tokens").Int()
+	s.recordTotalSinceTokenCount += codexUsageTotalTokens(raw)
 	return false
 }
 
 // observeTokenUsage dedupes token_count by its full info object, separately
 // from record identity, so an unchanged repeat never consumes a record's
 // pending mirror. A token_count mirrors the pending record when its per-call
-// counters match and its cumulative total equals the record's thread total.
-// A record without a thread total falls back to the previous token_count: the
-// cumulative total may grow by no more than the records counted since then.
-// A larger total means it also covers this token_count's own response, so
-// both count. With neither total, matching counters are a mirror.
+// counters match and its cumulative total fits the records counted since the
+// previous token_count (or, before the first token_count in this file, does
+// not exceed the record's thread total). Comparing the delta from the previous
+// token_count first keeps matching mirrors after foreground remote compaction,
+// which advances thread_token_usage without advancing token_count's cumulative
+// total, and in resumed legacy sessions whose thread total starts behind
+// token_count. A larger total means it also covers this token_count's own
+// response, so both count. With neither total, matching counters are a mirror.
 func (s *codexCursorState) observeTokenUsage(raw, dedupKey string, cumulative int64, hasCumulative bool) bool {
 	canonical := jsontext.Value(dedupKey).Clone()
 	if err := canonical.Canonicalize(jsontext.CanonicalizeRawInts(false)); err != nil {
@@ -541,12 +555,16 @@ func (s *codexCursorState) observeTokenUsage(raw, dedupKey string, cumulative in
 	mirror := s.pendingUsageRecord && tokenUsageDigest(raw) == s.pendingUsageRecordDigest
 	switch {
 	case !mirror || !hasCumulative:
-	case s.pendingUsageRecordThreadTotalKnown:
-		// The record states the thread total after its response; its mirror
-		// reports the same total, and a separate response a larger one.
-		mirror = cumulative == s.pendingUsageRecordThreadTotal
-	case s.lastTokenCountTotalKnown:
+	case s.lastTokenCountTotalKnown && cumulative >= s.lastTokenCountTotal:
+		// A mirror grows total_token_usage by at most the records counted
+		// since the previous token_count; a separate response adds its own
+		// tokens on top.
 		mirror = cumulative-s.lastTokenCountTotal <= s.recordTotalSinceTokenCount
+	case s.pendingUsageRecordThreadTotalKnown:
+		// Before the first token_count in this file (a fresh session, fork, or
+		// revert page), the record's thread total bounds a mirror even when an
+		// earlier compaction left total_token_usage behind thread_token_usage.
+		mirror = cumulative <= s.pendingUsageRecordThreadTotal
 	}
 	s.lastTokenUsageDigest = digest
 	s.lastTokenCountSeen = true
