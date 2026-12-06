@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 type freebuffDesktopProviderFactory struct {
@@ -169,6 +170,48 @@ func (p *freebuffDesktopProvider) SourcesForChangedPath(
 		sources[i] = p.withConfiguredRoot(sources[i])
 	}
 	return sources, nil
+}
+
+// ResolveReconciliationScopes widens a desktop-v2.db path, one of its sidecar
+// files, or a <db>#<thread> session to the project folder that holds it, so a
+// database-file root covers the sessions inside it. Traversal keeps the
+// configured database-file spelling so the scoped provider attributes sources
+// to the same configured root as a full sync.
+func (p *freebuffDesktopProvider) ResolveReconciliationScopes(
+	_ context.Context, req ReconciliationScopeRequest,
+) (ReconciliationScopePlan, error) {
+	if err := ValidateReconciliationScopeRoots(
+		p.Def.Type, p.Config.Roots, req.Roots,
+	); err != nil {
+		return ReconciliationScopePlan{}, err
+	}
+	plan := containerAwareReconciliationScopePlan(
+		p.Config.Roots, req.Roots, freebuffDesktopReconciliationContainer,
+	)
+	for i := range plan.Scopes {
+		for j, root := range plan.Scopes[i].TraversalRoots {
+			configured := p.configuredRoot[filepath.Clean(root)]
+			if filepath.Base(configured) == FreebuffDesktopDBName {
+				plan.Scopes[i].TraversalRoots[j] = configured
+			}
+		}
+	}
+	return plan, nil
+}
+
+// freebuffDesktopReconciliationContainer maps a database path, a sidecar
+// matching the watch globs, or a virtual session to its project folder. It
+// does not stat, so a deleted database still resolves.
+func freebuffDesktopReconciliationContainer(requested string) (string, bool) {
+	physical := requested
+	if container, _, ok := ParseVirtualSourcePath(physical); ok {
+		physical = container
+	}
+	base := filepath.Base(physical)
+	if base != FreebuffDesktopDBName && !strings.HasPrefix(base, FreebuffDesktopDBName+"-") {
+		return "", false
+	}
+	return filepath.Dir(physical), true
 }
 
 func (p *freebuffDesktopProvider) FindSource(

@@ -138,3 +138,25 @@ func TestSyncFreebuffDesktopUsageCountsTurnsAcrossProjects(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 240, daily.Totals.OutputTokens)
 }
+
+// Thread-row updates without a new message, such as a standalone outcome
+// change, reach the archive only through scheduled checks. A desktop-v2.db
+// root must cover the <db>#<thread> sessions inside it.
+func TestFreebuffDesktopDatabaseFileReconcileScopeCoversThreads(t *testing.T) {
+	dbPath := seedFreebuffDesktopStore(t, t.TempDir(), "proj-a", "thread-a", "/workspace/a")
+	provider, ok := parser.NewProvider(parser.AgentFreebuffDesktop, parser.ProviderConfig{Roots: []string{dbPath}})
+	require.True(t, ok)
+
+	plan, err := provider.ResolveReconciliationScopes(t.Context(), parser.ReconciliationScopeRequest{Roots: []string{dbPath}})
+	require.NoError(t, err)
+	require.Len(t, plan.Scopes, 1)
+	scope := plan.Scopes[0]
+	assert.Equal(t, []string{dbPath}, scope.TraversalRoots)
+	proofs := make([]db.StoredSourcePathHintScope, 0, len(scope.PhysicalProofScopes))
+	for _, proof := range scope.PhysicalProofScopes {
+		proofs = append(proofs, db.StoredSourcePathHintScope{
+			Path: proof.Path, IncludeVirtualMembers: proof.IncludeVirtualMembers,
+		})
+	}
+	assert.True(t, db.StoredSourcePathHintScopesContain(dbPath+"#thread-a", proofs))
+}
