@@ -12,6 +12,7 @@ describe("turnHasCategory", () => {
       primary_category: "Mixed",
       calls: [
         {
+          call_index: 0,
           tool_use_id: "bash",
           tool_name: "Bash",
           category: "Bash",
@@ -20,6 +21,7 @@ describe("turnHasCategory", () => {
           input_preview: "pwd",
         },
         {
+          call_index: 1,
           tool_use_id: "read",
           tool_name: "Read",
           category: "Read",
@@ -61,6 +63,7 @@ describe("callsHaveTiming", () => {
           duration_ms: turnDurationMs,
           primary_category: "Bash",
           calls: durations.map((duration_ms, i) => ({
+            call_index: i,
             tool_use_id: `c${i}`,
             tool_name: "Bash",
             category: "Bash",

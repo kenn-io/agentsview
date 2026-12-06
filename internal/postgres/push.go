@@ -4284,7 +4284,7 @@ func bulkInsertToolCalls(
 	var rows []tcRow
 	for _, m := range msgs {
 		for i, tc := range m.ToolCalls {
-			rows = append(rows, tcRow{m.Ordinal, i, tc})
+			rows = append(rows, tcRow{m.Ordinal, db.ResolvedToolCallIndex(i, tc), tc})
 		}
 	}
 	if len(rows) == 0 {
@@ -4355,8 +4355,9 @@ func bulkInsertToolResultEvents(
 	var rows []evRow
 	for _, m := range msgs {
 		for i, tc := range m.ToolCalls {
+			callIndex := db.ResolvedToolCallIndex(i, tc)
 			for _, ev := range tc.ResultEvents {
-				rows = append(rows, evRow{m.Ordinal, i, ev})
+				rows = append(rows, evRow{m.Ordinal, callIndex, ev})
 			}
 		}
 	}

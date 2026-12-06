@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"strings"
@@ -457,7 +458,7 @@ func (db *DB) ToolCallFingerprints(ctx context.Context,
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
 		rows, err := db.getReader().Query(ctx, `
-			SELECT tc.session_id, m.ordinal, tc.tool_name, tc.category,
+			SELECT tc.session_id, m.ordinal, tc.call_index, tc.tool_name, tc.category,
 				COALESCE(tc.tool_use_id, ''), COALESCE(tc.input_json, ''),
 				COALESCE(tc.skill_name, ''),
 				COALESCE(tc.subagent_session_id, ''),
@@ -467,7 +468,7 @@ func (db *DB) ToolCallFingerprints(ctx context.Context,
 			 FROM tool_calls tc
 			 JOIN messages m ON m.id = tc.message_id
 			 WHERE tc.session_id IN (`+ph+`)
-			 ORDER BY tc.session_id, m.ordinal ASC, tc.id ASC`,
+			 ORDER BY tc.session_id, m.ordinal ASC, COALESCE(tc.call_index, 2147483647) ASC, tc.id ASC`,
 			args...,
 		)
 		if err != nil {
@@ -479,15 +480,21 @@ func (db *DB) ToolCallFingerprints(ctx context.Context,
 		for rows.Next() {
 			var sessionID string
 			var r ToolCallFingerprintFields
+			var callIndex sql.NullInt64
 			if err := rows.Scan(
-				&sessionID, &r.MessageOrdinal, &r.ToolName, &r.Category,
+				&sessionID, &r.MessageOrdinal, &callIndex, &r.ToolName, &r.Category,
 				&r.ToolUseID, &r.InputValue, &r.SkillName,
 				&r.SubagentSessionID, &r.ResultContentLength,
 				&r.ResultValue, &r.FilePathValue, &r.ObservedOutcome, &r.ObservedRepeat, &r.SequenceEnding,
 			); err != nil {
 				return err
 			}
-			r.CallIndex = indexer.next(sessionID, r.MessageOrdinal)
+			pos := indexer.next(sessionID, r.MessageOrdinal)
+			if callIndex.Valid && int(callIndex.Int64) > pos {
+				r.CallIndex = int(callIndex.Int64)
+			} else {
+				r.CallIndex = pos
+			}
 			r.appendTo(builders.get(sessionID))
 		}
 		if err := rows.Err(); err != nil {
@@ -889,8 +896,9 @@ func MessageComparisonRow(m Message, normalizeTimestamp func(string) string) Mes
 		promptSource: m.PromptSource, sourceUUID: m.SourceUUID, sourceParentUUID: m.SourceParentUUID, isSidechain: m.IsSidechain, isCompactBoundary: m.IsCompactBoundary,
 	}.appendTo(&token)
 	for i, tc := range m.ToolCalls {
+		callIndex := ResolvedToolCallIndex(i, tc)
 		call := ToolCallFingerprintFields{
-			MessageOrdinal: m.Ordinal, CallIndex: i, ToolName: tc.ToolName, Category: tc.Category, ToolUseID: tc.ToolUseID, InputValue: tc.InputJSON,
+			MessageOrdinal: m.Ordinal, CallIndex: callIndex, ToolName: tc.ToolName, Category: tc.Category, ToolUseID: tc.ToolUseID, InputValue: tc.InputJSON,
 			SkillName: tc.SkillName, SubagentSessionID: tc.SubagentSessionID, ResultContentLength: tc.ResultContentLength,
 			ResultValue: DedupToolCallResultSummary(tc.ResultContent, tc.ResultEvents), FilePathValue: tc.FilePath,
 		}
@@ -906,7 +914,7 @@ func MessageComparisonRow(m Message, normalizeTimestamp func(string) string) Mes
 		call.appendComparisonTo(&toolCalls)
 		for _, ev := range tc.ResultEvents {
 			toolResultEventFingerprintRow{
-				messageOrdinal: m.Ordinal, callIndex: i, eventIndex: ev.EventIndex, toolUseID: ev.ToolUseID, agentID: ev.AgentID,
+				messageOrdinal: m.Ordinal, callIndex: callIndex, eventIndex: ev.EventIndex, toolUseID: ev.ToolUseID, agentID: ev.AgentID,
 				subagentSessionID: ev.SubagentSessionID, source: ev.Source, status: ev.Status, content: ev.Content, contentLength: ev.ContentLength, timestamp: ev.Timestamp,
 			}.appendTo(&toolResults, normalizeTimestamp)
 		}

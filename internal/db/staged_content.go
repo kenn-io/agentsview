@@ -686,7 +686,7 @@ func replaceSessionMessagesTxStaged(
 				SkillName:         m.ToolCalls[callIdx].SkillName,
 				SubagentSessionID: m.ToolCalls[callIdx].SubagentSessionID,
 				FilePath:          m.ToolCalls[callIdx].FilePath,
-				CallIndex:         repositoryTouchCallIndex(callIdx, m.ToolCalls[callIdx]),
+				CallIndex:         ResolvedToolCallIndex(callIdx, m.ToolCalls[callIdx]),
 				RepositoryTouches: m.ToolCalls[callIdx].RepositoryTouches, usageTouchCandidate: m.ToolCalls[callIdx].usageTouchCandidate, usageRebuildTouch: m.ToolCalls[callIdx].usageRebuildTouch,
 			}
 			occurrence := callOccurrences[tc.ToolUseID]
@@ -709,7 +709,7 @@ func replaceSessionMessagesTxStaged(
 					positions[stageKey] = StagedToolCallPosition{
 						ToolUseID: tc.ToolUseID,
 						Ordinal:   m.Ordinal,
-						CallIndex: callIdx,
+						CallIndex: tc.CallIndex,
 					}
 					summary, length, err := staged.ResolveSummary(
 						ctx, stageKey,

@@ -413,14 +413,14 @@ func attachArtifactNestedCollectionsTx(
 	})
 	for _, row := range resultEvents {
 		messageIndex, ok := messageByOrdinal[row.messageOrdinal]
-		if !ok || row.callIndex < 0 ||
-			row.callIndex >= len(messages[messageIndex].ToolCalls) {
+		if !ok {
 			continue
 		}
-		messages[messageIndex].ToolCalls[row.callIndex].ResultEvents = append(
-			messages[messageIndex].ToolCalls[row.callIndex].ResultEvents,
-			row.event,
-		)
+		tc := FindToolCallByIndex(messages[messageIndex].ToolCalls, row.callIndex)
+		if tc == nil {
+			continue
+		}
+		tc.ResultEvents = append(tc.ResultEvents, row.event)
 	}
 	return nil
 }

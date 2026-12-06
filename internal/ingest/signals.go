@@ -278,7 +278,7 @@ func ExtractToolCallRows(messages []db.Message) []signals.ToolCallRow {
 				ToolName: call.ToolName, Category: call.Category,
 				InputJSON: call.InputJSON, ResultContent: call.ResultContent,
 				FilePath:       call.FilePath,
-				MessageOrdinal: message.Ordinal, CallIndex: callIndex,
+				MessageOrdinal: message.Ordinal, CallIndex: db.ResolvedToolCallIndex(callIndex, call),
 				ToolUseID: call.ToolUseID, ResultContentLength: call.ResultContentLength,
 				EventStatus:          status,
 				ResultContentUnknown: ToolResultContentUnknown(call),
@@ -315,16 +315,17 @@ func ScanSecretsFromMessages(
 	for _, message := range messages {
 		items = append(items, scanItem{message.SessionID, "message", message.Ordinal, nil, nil, message.Content})
 		for callIndex, call := range message.ToolCalls {
-			items = append(items, scanItem{message.SessionID, "tool_input", message.Ordinal, &callIndex, nil, call.InputJSON})
+			resolvedCallIndex := db.ResolvedToolCallIndex(callIndex, call)
+			items = append(items, scanItem{message.SessionID, "tool_input", message.Ordinal, &resolvedCallIndex, nil, call.InputJSON})
 			if len(call.ResultEvents) > 0 {
 				for eventIndex, event := range call.ResultEvents {
 					items = append(items, scanItem{
 						message.SessionID, "tool_result_event", message.Ordinal,
-						&callIndex, &eventIndex, event.Content,
+						&resolvedCallIndex, &eventIndex, event.Content,
 					})
 				}
 			} else {
-				items = append(items, scanItem{message.SessionID, "tool_result", message.Ordinal, &callIndex, nil, call.ResultContent})
+				items = append(items, scanItem{message.SessionID, "tool_result", message.Ordinal, &resolvedCallIndex, nil, call.ResultContent})
 			}
 		}
 	}

@@ -12588,7 +12588,7 @@ func stagedToolCallPositions(
 			positions[stageKey] = db.StagedToolCallPosition{
 				ToolUseID: tc.ToolUseID,
 				Ordinal:   m.Ordinal,
-				CallIndex: callIdx,
+				CallIndex: db.ResolvedToolCallIndex(callIdx, tc),
 			}
 		}
 	}

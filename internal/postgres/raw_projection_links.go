@@ -40,11 +40,12 @@ func writeRawLinks(ctx context.Context, tx *sql.Tx, branch string, p ingest.Prep
 	}
 	for _, m := range p.Messages {
 		for ci, c := range m.ToolCalls {
-			if err := add("call", m.Ordinal, ci, -1, c.SubagentSessionID); err != nil {
+			callIndex := db.ResolvedToolCallIndex(ci, c)
+			if err := add("call", m.Ordinal, callIndex, -1, c.SubagentSessionID); err != nil {
 				return err
 			}
 			for ei, e := range c.ResultEvents {
-				if err := add("event", m.Ordinal, ci, ei, e.SubagentSessionID); err != nil {
+				if err := add("event", m.Ordinal, callIndex, ei, e.SubagentSessionID); err != nil {
 					return err
 				}
 			}

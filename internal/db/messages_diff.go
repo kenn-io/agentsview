@@ -160,7 +160,7 @@ func messageToolObservationsEqual(a, b Message) bool {
 		return false
 	}
 	for i := range aCalls {
-		if aCalls[i].CallIndex != i || bCalls[i].CallIndex != i {
+		if aCalls[i].CallIndex != bCalls[i].CallIndex {
 			return false
 		}
 		if !stringPtrEqual(aCalls[i].ObservedOutcome, bCalls[i].ObservedOutcome) ||
