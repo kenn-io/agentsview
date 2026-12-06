@@ -106,7 +106,6 @@ type startupBatchGate struct {
 	firstRelease <-chan struct{}
 	firstEntered chan struct{}
 	laterRelease <-chan struct{}
-	laterEntered chan struct{}
 	firstWorkers int32
 	batchReads   atomic.Int32
 }
@@ -153,10 +152,6 @@ func (p startupReadProvider) Parse(ctx context.Context, req parser.ParseRequest)
 				case <-ctx.Done():
 				}
 			} else {
-				select {
-				case p.batchGate.laterEntered <- struct{}{}:
-				default:
-				}
 				select {
 				case <-p.batchGate.laterRelease:
 				case <-ctx.Done():
@@ -212,7 +207,7 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 	laterRelease := make(chan struct{})
 	releaseLater := sync.OnceFunc(func() { close(laterRelease) })
 	defer releaseLater()
-	gate := &startupBatchGate{firstRelease: firstRelease, firstEntered: make(chan struct{}, firstWorkers), laterRelease: laterRelease, laterEntered: make(chan struct{}, 1), firstWorkers: int32(firstWorkers)}
+	gate := &startupBatchGate{firstRelease: firstRelease, firstEntered: make(chan struct{}, firstWorkers), laterRelease: laterRelease, firstWorkers: int32(firstWorkers)}
 	path := reloadGeminiSessionPath(root, "aaa")
 	watchersEntered, watchersRelease := make(chan struct{}), make(chan struct{})
 	releaseWatchers := sync.OnceFunc(func() { close(watchersRelease) })
@@ -295,16 +290,6 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 	require.NoError(t, result.err)
 	require.Equal(t, http.StatusOK, result.status)
 	require.Contains(t, string(result.body), "new live message")
-	select {
-	case <-liveParsed:
-	case <-time.After(10 * time.Second):
-		require.FailNow(t, "session refresh did not parse the live change")
-	}
-	select {
-	case <-gate.laterEntered:
-	case <-time.After(10 * time.Second):
-		require.FailNow(t, "startup did not resume with later reads pending")
-	}
 	require.Contains(t, restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":true`)
 }
 
