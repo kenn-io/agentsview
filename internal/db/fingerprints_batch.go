@@ -490,7 +490,7 @@ func (db *DB) ToolCallFingerprints(ctx context.Context,
 				return err
 			}
 			pos := indexer.next(sessionID, r.MessageOrdinal)
-			if callIndex.Valid {
+			if callIndex.Valid && int(callIndex.Int64) > pos {
 				r.CallIndex = int(callIndex.Int64)
 			} else {
 				r.CallIndex = pos

@@ -1082,7 +1082,59 @@ func TestSkippedToolCallIndexesPreserveResultEventsAndObservations(t *testing.T)
 	batchFPs, err := d.ToolCallFingerprints(ctx, []string{"gapped-sess"})
 	require.NoError(t, err)
 	assert.Equal(t, singleFP, batchFPs["gapped-sess"])
-	assert.Contains(t, singleFP, "0|1|")
-	assert.Contains(t, singleFP, "0|3|")
-	assert.Contains(t, singleFP, "1|2|")
+
+	var wantFP strings.Builder
+	for _, r := range []ToolCallFingerprintFields{
+		{
+			MessageOrdinal: 0, CallIndex: 1, ToolName: "Read", Category: "Read",
+			ToolUseID: "tu-1", ResultContentLength: len("result one"),
+			ObservedOutcome: "errored", ObservedRepeat: "none",
+		},
+		{
+			MessageOrdinal: 0, CallIndex: 3, ToolName: "Read", Category: "Read",
+			ToolUseID: "tu-3", ResultContentLength: len("result three"),
+			ObservedOutcome: "content", ObservedRepeat: "none",
+		},
+		{
+			MessageOrdinal: 1, CallIndex: 2, ToolName: "Bash", Category: "Bash",
+			ToolUseID: "tu-2", ResultContentLength: len("turn two result"),
+			ObservedOutcome: "content", ObservedRepeat: "none",
+		},
+	} {
+		r.appendTo(&wantFP)
+	}
+	assert.Equal(t, wantFP.String(), singleFP)
+
+	timing, err := d.GetSessionTiming(ctx, "gapped-sess")
+	require.NoError(t, err)
+	require.NotNil(t, timing)
+	require.Len(t, timing.Turns, 2)
+	require.Len(t, timing.Turns[0].Calls, 2)
+	assert.Equal(t, 1, timing.Turns[0].Calls[0].CallIndex)
+	assert.Equal(t, 3, timing.Turns[0].Calls[1].CallIndex)
+	require.Len(t, timing.Turns[1].Calls, 1)
+	assert.Equal(t, 2, timing.Turns[1].Calls[0].CallIndex)
+
+	// Legacy duplicate zero call_index rows must fingerprint identically to
+	// the positional indexes ResolvedToolCallIndex publishes to mirrors.
+	insertSession(t, d, "legacy-zero", "proj")
+	insertMessages(t, d, Message{SessionID: "legacy-zero", Ordinal: 0, Role: "assistant", Content: "work"})
+	var legacyMsgID int64
+	require.NoError(t, d.getReader().QueryRowContext(ctx,
+		`SELECT id FROM messages WHERE session_id = 'legacy-zero' AND ordinal = 0`,
+	).Scan(&legacyMsgID))
+	_, err = d.getWriter().ExecContext(ctx, `
+		INSERT INTO tool_calls (message_id, session_id, tool_name, category, tool_use_id, call_index)
+		VALUES (?, 'legacy-zero', 'Read', 'Read', 'a', 0),
+		       (?, 'legacy-zero', 'Edit', 'Edit', 'b', 0)`, legacyMsgID, legacyMsgID)
+	require.NoError(t, err)
+	legacySingle, err := d.ToolCallFingerprint(ctx, "legacy-zero")
+	require.NoError(t, err)
+	legacyBatch, err := d.ToolCallFingerprints(ctx, []string{"legacy-zero"})
+	require.NoError(t, err)
+	assert.Equal(t, legacySingle, legacyBatch["legacy-zero"])
+	var wantLegacy strings.Builder
+	ToolCallFingerprintFields{MessageOrdinal: 0, CallIndex: 0, ToolName: "Read", Category: "Read", ToolUseID: "a"}.appendTo(&wantLegacy)
+	ToolCallFingerprintFields{MessageOrdinal: 0, CallIndex: 1, ToolName: "Edit", Category: "Edit", ToolUseID: "b"}.appendTo(&wantLegacy)
+	assert.Equal(t, wantLegacy.String(), legacySingle)
 }

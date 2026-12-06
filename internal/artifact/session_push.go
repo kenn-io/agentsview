@@ -73,12 +73,15 @@ type sessionPushIdentityMessage struct {
 }
 
 type sessionPushIdentityToolCall struct {
-	Name     string                     `json:"name"`
-	ID       string                     `json:"id"`
-	Input    string                     `json:"input"`
-	Result   string                     `json:"result"`
-	Subagent string                     `json:"subagent"`
-	Events   []sessionPushIdentityEvent `json:"events"`
+	// CallIndex is omitted when it equals the call's list position so
+	// contiguous transcripts keep the v1 receipt hash unchanged.
+	CallIndex *int                       `json:"call_index,omitzero"`
+	Name      string                     `json:"name"`
+	ID        string                     `json:"id"`
+	Input     string                     `json:"input"`
+	Result    string                     `json:"result"`
+	Subagent  string                     `json:"subagent"`
+	Events    []sessionPushIdentityEvent `json:"events"`
 }
 
 type sessionPushIdentityEvent struct {
@@ -99,6 +102,9 @@ func sessionPushIdentity(m segmentMessage) sessionPushIdentityMessage {
 	projected, _ := db.ProjectToolResultImagesWithoutWriting([]db.Message{message}, config.ToolResultImagesOffload, ".")
 	for i, call := range m.ToolCalls {
 		tool := sessionPushIdentityToolCall{Name: call.ToolName, ID: call.ToolUseID, Input: call.InputJSON, Result: projected[0].ToolCalls[i].ResultContent, Subagent: call.SubagentSessionID}
+		if call.CallIndex != i {
+			tool.CallIndex = new(call.CallIndex)
+		}
 		for j, event := range call.ResultEvents {
 			tool.Events = append(tool.Events, sessionPushIdentityEvent{ID: event.ToolUseID, Agent: event.AgentID, Subagent: event.SubagentSessionID, Source: event.Source, Status: event.Status, Content: projected[0].ToolCalls[i].ResultEvents[j].Content, Timestamp: event.Timestamp})
 		}
@@ -281,13 +287,9 @@ func decodeSessionPush(data []byte) (db.SessionPushReceipt, db.SessionBatchWrite
 				return zero, noWrite, errors.New("message ordinal must be nonnegative")
 			}
 			// Export keeps stored call indexes, which may skip positions but
-			// never fall below them or repeat.
-			previous := -1
-			for position, call := range message.ToolCalls {
-				if call.CallIndex < position || call.CallIndex <= previous {
-					return zero, noWrite, errors.New("invalid tool call coordinate")
-				}
-				previous = call.CallIndex
+			// never fall below them, repeat, or exceed PostgreSQL INT bounds.
+			if err := validateSegmentToolCallIndexes(message.ToolCalls, false); err != nil {
+				return zero, noWrite, err
 			}
 			if err := resolveDialogueRanges(&message); err != nil {
 				return zero, noWrite, err

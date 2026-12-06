@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -1019,4 +1020,87 @@ func TestSessionPushKeepsStoredToolCallIndexes(t *testing.T) {
 	assert.Equal(t, "errored", forwardWrite.Signals.ToolObservations[0].Outcome)
 	assert.Equal(t, 3, forwardWrite.Signals.ToolObservations[1].CallIndex)
 	assert.Equal(t, "content", forwardWrite.Signals.ToolObservations[1].Outcome)
+
+	// Changing only a skipped call_index from the same origin must change the
+	// receipt identity and conflict instead of returning unchanged.
+	_, err = source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: []db.Message{{
+		SessionID: session.ID, Ordinal: 0, Role: "assistant", Content: "work",
+		ToolCalls: []db.ToolCall{
+			{
+				SessionID: session.ID, ToolUseID: "first", ToolName: "Read", Category: "Read", CallIndex: 1,
+				ResultContent: "first failed",
+				ResultEvents: []db.ToolResultEvent{{
+					ToolUseID: "first", Source: "tool_execution", Status: "errored", Content: "first failed",
+				}},
+			},
+			{
+				SessionID: session.ID, ToolUseID: "second", ToolName: "Read", Category: "Read", CallIndex: 4,
+				ResultContent: "second succeeded",
+				ResultEvents: []db.ToolResultEvent{{
+					ToolUseID: "second", Source: "tool_execution", Status: "completed", Content: "second succeeded",
+				}},
+			},
+		},
+	}}, ReplaceMessages: true}})
+	require.NoError(t, err)
+	shiftedPacket, _, err := EncodeSessionPush(t.Context(), source, session.ID, "")
+	require.NoError(t, err)
+	shiftedReceipt, shiftedWrite, err := DecodeSessionPush(shiftedPacket)
+	require.NoError(t, err)
+	assert.NotEqual(t, receipt.PayloadHash, shiftedReceipt.PayloadHash)
+	_, err = receiver.ApplySessionPush(t.Context(), shiftedReceipt, shiftedWrite)
+	require.ErrorIs(t, err, db.ErrSessionPushConflict)
+}
+
+func TestValidateSegmentToolCallIndexes(t *testing.T) {
+	t.Parallel()
+	encodeRaw := func(calls []segmentToolCall) []byte {
+		t.Helper()
+		rec := segmentMessage{
+			Version:   messageSegmentFormatVersion,
+			Ordinal:   0,
+			Role:      "assistant",
+			Content:   "work",
+			ToolCalls: calls,
+		}
+		data, err := canonicalJSON(rec)
+		require.NoError(t, err)
+		return data
+	}
+
+	// Legacy segments with all-zero call_index decode cleanly.
+	msgs, err := decodeSegment(encodeRaw([]segmentToolCall{
+		{ToolName: "Read", CallIndex: 0},
+		{ToolName: "Edit", CallIndex: 0},
+	}))
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	require.Len(t, msgs[0].ToolCalls, 2)
+
+	// Strictly increasing skipped coordinates decode cleanly.
+	msgs, err = decodeSegment(encodeRaw([]segmentToolCall{
+		{ToolName: "Read", CallIndex: 1},
+		{ToolName: "Edit", CallIndex: 3},
+	}))
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, 1, msgs[0].ToolCalls[0].CallIndex)
+	assert.Equal(t, 3, msgs[0].ToolCalls[1].CallIndex)
+
+	// Invalid coordinates (duplicate, non-monotonic, negative, > MaxInt32) are rejected.
+	for name, calls := range map[string][]segmentToolCall{
+		"duplicate":     {{ToolName: "Read", CallIndex: 1}, {ToolName: "Edit", CallIndex: 1}},
+		"out of order":  {{ToolName: "Read", CallIndex: 3}, {ToolName: "Edit", CallIndex: 0}},
+		"negative":      {{ToolName: "Read", CallIndex: -1}},
+		"exceeds int32": {{ToolName: "Read", CallIndex: math.MaxInt32 + 1}},
+	} {
+		_, err := decodeSegment(encodeRaw(calls))
+		require.Error(t, err, name)
+		require.Error(t, validateSegmentToolCallIndexes(calls, false), name)
+	}
+	// Strict session-push mode rejects duplicate all-zero coordinates too.
+	require.Error(t, validateSegmentToolCallIndexes([]segmentToolCall{
+		{ToolName: "Read", CallIndex: 0},
+		{ToolName: "Edit", CallIndex: 0},
+	}, false))
 }

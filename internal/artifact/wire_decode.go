@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -183,12 +184,43 @@ func decodePreflightedSegment(preflight segmentPreflight) ([]db.Message, error) 
 		if err := json.Unmarshal(line, &record); err != nil {
 			return nil, fmt.Errorf("decoding message segment: %w", err)
 		}
+		if err := validateSegmentToolCallIndexes(record.ToolCalls, true); err != nil {
+			return nil, fmt.Errorf("decoding message segment: %w", err)
+		}
 		if err := resolveDialogueRanges(&record); err != nil {
 			return nil, err
 		}
 		msgs = append(msgs, record.dbMessage())
 	}
 	return msgs, nil
+}
+
+// validateSegmentToolCallIndexes ensures stored call_index values are
+// strictly increasing, never fall below their list position, and fit in a
+// 32-bit signed integer (matching PostgreSQL's INT column). When allowAllZero
+// is true, legacy segments that left every call_index at 0 are accepted and
+// numbered by position.
+func validateSegmentToolCallIndexes(calls []segmentToolCall, allowAllZero bool) error {
+	if allowAllZero {
+		allZero := true
+		for _, call := range calls {
+			if call.CallIndex != 0 {
+				allZero = false
+				break
+			}
+		}
+		if allZero {
+			return nil
+		}
+	}
+	previous := -1
+	for position, call := range calls {
+		if call.CallIndex < position || call.CallIndex <= previous || call.CallIndex > math.MaxInt32 {
+			return errors.New("invalid tool call coordinate")
+		}
+		previous = call.CallIndex
+	}
+	return nil
 }
 
 // resolveDialogueRanges rebuilds dialogue text from content positions, so every

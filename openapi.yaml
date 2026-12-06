@@ -1092,6 +1092,9 @@ components:
     DbCallTiming:
       additionalProperties: false
       properties:
+        call_index:
+          format: int64
+          type: integer
         category:
           type: string
         duration_ms:
@@ -1112,6 +1115,7 @@ components:
         tool_use_id:
           type: string
       required:
+        - call_index
         - tool_use_id
         - tool_name
         - category

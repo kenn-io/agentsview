@@ -4350,7 +4350,7 @@ func toolCallFingerprintWithQuerier(ctx context.Context, q messageRowsQuerier, s
 			return "", err
 		}
 		pos := indexer.next(sessionID, r.MessageOrdinal)
-		if callIndex.Valid {
+		if callIndex.Valid && int(callIndex.Int64) > pos {
 			r.CallIndex = int(callIndex.Int64)
 		} else {
 			r.CallIndex = pos
