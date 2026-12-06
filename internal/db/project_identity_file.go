@@ -3,7 +3,6 @@ package db
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 )
 
 // ProjectIdentityFileVersion is the format version of ProjectIdentityFile.
@@ -21,21 +20,16 @@ type ProjectIdentityFile struct {
 	Sessions   []RemoteOriginSessionIdentity `json:"sessions"`
 }
 
-// ReadProjectIdentityFile reads and validates an identity export.
-func ReadProjectIdentityFile(path string) (ProjectIdentityFile, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return ProjectIdentityFile{}, fmt.Errorf("opening identities file: %w", err)
-	}
-	defer func() { _ = f.Close() }()
+// ParseProjectIdentityFile decodes and validates an identity export.
+func ParseProjectIdentityFile(data []byte) (ProjectIdentityFile, error) {
 	var file ProjectIdentityFile
-	if err := json.NewDecoder(f).Decode(&file); err != nil {
-		return ProjectIdentityFile{}, fmt.Errorf("decoding identities file %s: %w", path, err)
+	if err := json.Unmarshal(data, &file); err != nil {
+		return ProjectIdentityFile{}, fmt.Errorf("decoding identities file: %w", err)
 	}
 	if file.Version != ProjectIdentityFileVersion {
 		return ProjectIdentityFile{}, fmt.Errorf(
-			"identities file %s has version %d; this release reads version %d",
-			path, file.Version, ProjectIdentityFileVersion,
+			"identities file has version %d; this release reads version %d",
+			file.Version, ProjectIdentityFileVersion,
 		)
 	}
 	return file, nil

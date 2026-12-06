@@ -4393,6 +4393,7 @@ func (e *Engine) reconcileProviderRootsGroupedWithOutcomes(
 		e.syncMu.Lock()
 		defer e.syncMu.Unlock()
 		defer e.clearCurrentProgress()
+		e.refreshSourceIdentities(ctx)
 		repairEligible := false
 		linkEligible := false
 		persistEligible := false
@@ -4487,6 +4488,7 @@ func (e *Engine) reconcileScopedWatchRoots(
 		e.syncMu.Lock()
 		defer e.syncMu.Unlock()
 		defer e.clearCurrentProgress()
+		e.refreshSourceIdentities(ctx)
 		return e.reconcileScopedWatchRootsLocked(
 			ctx, agent, roots, full, force, onProgress,
 		)
@@ -13958,6 +13960,7 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 	defer e.syncMu.Unlock()
 	e.resetS3CodexIndexCache()
 	e.resetSourceClaims()
+	e.refreshSourceIdentities(ctx)
 
 	if strings.HasPrefix(e.db.GetSessionFilePath(ctx, sessionID), "archive://") {
 		return errors.New("reparse attached archive sessions with agentsview source sync --full")

@@ -86,7 +86,9 @@ func (e *Engine) originSessionProject(
 			return proj, true
 		}
 	}
-	if e.idPrefix == "" || e.db == nil {
+	// A stored resolved snapshot keeps the label when the current identities
+	// file lacks the session or could not be read.
+	if !e.hasOriginIdentities(machine) || e.db == nil {
 		return "", false
 	}
 	proj, ok, err := e.db.GetRemoteSessionOriginSnapshotProject(ctx, storedSessionID)

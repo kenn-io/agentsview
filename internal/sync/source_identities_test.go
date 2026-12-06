@@ -108,13 +108,9 @@ func TestSourceIdentitiesResolveCopiedSessionsFromTheirMachine(t *testing.T) {
 	assert.NotEqual(t, export.ProjectResolutionResolved, local.RemoteResolution)
 }
 
-func TestSourceIdentitiesApplyToIndexedSessionsAndSurviveReparse(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	identities := filepath.Join(t.TempDir(), "laptop-identities.json")
-	path := writeOriginClaudeSession(t, root, "copied-session.jsonl", 1)
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{
+func newSourceIdentityEngine(t *testing.T, database *db.DB, root, identities string) *Engine {
+	t.Helper()
+	return NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
 		SourceMachines: map[parser.AgentType]map[string]string{
 			parser.AgentClaude: {root: "laptopbox"},
@@ -122,6 +118,77 @@ func TestSourceIdentitiesApplyToIndexedSessionsAndSurviveReparse(t *testing.T) {
 		SourceIdentities: map[string]string{"laptopbox": identities},
 		Machine:          "hubbox",
 	})
+}
+
+// Every way a pass can reach an already indexed session applies an
+// identities file that arrived after that session.
+func TestSourceIdentitiesArrivingAfterTheirSessionsApplyOnEveryPass(t *testing.T) {
+	t.Parallel()
+	passes := map[string]func(t *testing.T, engine *Engine, root string){
+		"scheduled reconcile": func(t *testing.T, engine *Engine, root string) {
+			t.Helper()
+			require.NoError(t, engine.ReconcileProviderRoots(t.Context(), parser.AgentClaude, []string{root}))
+		},
+		"single session refresh": func(t *testing.T, engine *Engine, _ string) {
+			t.Helper()
+			require.NoError(t, engine.SyncSingleSessionContext(t.Context(), "copied-session"))
+		},
+		"full resync": func(t *testing.T, engine *Engine, _ string) {
+			t.Helper()
+			require.False(t, engine.ResyncAll(t.Context(), nil).Aborted)
+		},
+	}
+	for name, pass := range passes {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			identities := filepath.Join(t.TempDir(), "laptop-identities.json")
+			writeOriginClaudeSession(t, root, "copied-session.jsonl", 1)
+			database := openTestDB(t)
+			engine := newSourceIdentityEngine(t, database, root, identities)
+			require.False(t, engine.SyncAll(t.Context(), nil).Aborted)
+			require.Empty(t, sessionIdentity(t, database, "copied-session").GitRemote)
+
+			writeIdentityFile(t, identities, "https://example.com/acme/widget.git", "copied-session")
+			pass(t, engine, root)
+
+			identity := sessionIdentity(t, database, "copied-session")
+			assert.Equal(t, "https://example.com/acme/widget.git", identity.GitRemote)
+			assert.Equal(t, export.ProjectResolutionResolved, identity.RemoteResolution)
+		})
+	}
+}
+
+// After a restart without the identities file, re-parsing a copied session
+// keeps the repository label that the file supplied earlier.
+func TestSourceIdentitiesSurviveForcedReparseWithoutTheFile(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	identities := filepath.Join(t.TempDir(), "laptop-identities.json")
+	writeOriginClaudeSession(t, root, "copied-session.jsonl", 1)
+	writeIdentityFile(t, identities, "https://example.com/acme/widget.git", "copied-session")
+	database := openTestDB(t)
+	require.False(t, newSourceIdentityEngine(t, database, root, identities).SyncAll(t.Context(), nil).Aborted)
+	require.NoError(t, os.Remove(identities))
+
+	restarted := newSourceIdentityEngine(t, database, root, identities)
+	require.False(t, restarted.SyncAllForceParse(t.Context(), nil).Aborted)
+
+	sess, err := database.GetSessionFull(t.Context(), "copied-session")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, "widget", sess.Project)
+	assert.Equal(t, "https://example.com/acme/widget.git",
+		sessionIdentity(t, database, "copied-session").GitRemote)
+}
+
+func TestSourceIdentitiesApplyToIndexedSessionsAndSurviveReparse(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	identities := filepath.Join(t.TempDir(), "laptop-identities.json")
+	path := writeOriginClaudeSession(t, root, "copied-session.jsonl", 1)
+	database := openTestDB(t)
+	engine := newSourceIdentityEngine(t, database, root, identities)
 
 	// The session arrives before its machine's identities file.
 	require.False(t, engine.SyncAll(t.Context(), nil).Aborted)

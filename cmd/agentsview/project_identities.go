@@ -4,10 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/atomicfile"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -67,28 +66,13 @@ func exportProjectIdentities(cmd *cobra.Command, cfg config.Config, out string) 
 
 // writeProjectIdentityFile publishes file at path by rename, so a reader
 // never sees a partial export.
-func writeProjectIdentityFile(path string, file db.ProjectIdentityFile) (err error) {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+func writeProjectIdentityFile(path string, file db.ProjectIdentityFile) error {
+	data, err := json.Marshal(file)
 	if err != nil {
-		return fmt.Errorf("creating identities file: %w", err)
+		return fmt.Errorf("encoding identities file: %w", err)
 	}
-	defer func() {
-		if err != nil {
-			_ = tmp.Close()
-			_ = os.Remove(tmp.Name())
-		}
-	}()
-	if err := json.NewEncoder(tmp).Encode(file); err != nil {
+	if err := atomicfile.WriteFile(path, data, atomicfile.WithPrivate()); err != nil {
 		return fmt.Errorf("writing identities file: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		return fmt.Errorf("syncing identities file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("closing identities file: %w", err)
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return fmt.Errorf("publishing identities file: %w", err)
 	}
 	return nil
 }

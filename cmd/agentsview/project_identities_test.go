@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -49,7 +50,9 @@ func TestProjectIdentitiesExportsThisMachinesResolvedSessions(t *testing.T) {
 
 	require.NoError(t, exportProjectIdentities(cmd, cfg, out))
 
-	file, err := db.ReadProjectIdentityFile(out)
+	data, err := os.ReadFile(out)
+	require.NoError(t, err)
+	file, err := db.ParseProjectIdentityFile(data)
 	require.NoError(t, err)
 	require.Len(t, file.Sessions, 1)
 	assert.Equal(t, "own-session", file.Sessions[0].SessionID)
