@@ -12356,7 +12356,12 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
-	if history.Action == ingest.HistoryPreserve {
+	if candidate.Parsed.Session.HasOpenClawStrippedNavigation &&
+		len(history.Candidate.Messages) == 0 {
+		return preparedSessionWrite{}, sessionWritePreserved, nil
+	}
+	if history.Action == ingest.HistoryPreserve &&
+		(e.archiveStore == nil || !candidate.Parsed.Session.HasOpenClawStrippedNavigation) {
 		return preparedSessionWrite{}, sessionWritePreserved, nil
 	}
 	candidate = history.Candidate
@@ -12564,7 +12569,26 @@ func (e *Engine) reconcileProviderHistoryContext(
 		case parser.AgentOpenClaw:
 			path := candidate.Parsed.Session.File.Path
 			_, _, sqliteMember := parser.ParseVirtualSourcePathForBase(path, "openclaw-agent.sqlite")
-			if sqliteMember || !parser.IsOpenClawSessionFile(filepath.Base(path)) || candidate.Session.FilePath == nil {
+			if sqliteMember {
+				if !candidate.Parsed.Session.HasOpenClawStrippedNavigation {
+					break
+				}
+				store := e.historyStore()
+				stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
+				if err != nil {
+					return ingest.HistoryResult{}, err
+				}
+				if stored != nil {
+					prior = &ingest.PriorSession{
+						Session: *stored,
+						LoadMessages: func(ctx context.Context) ([]db.Message, error) {
+							return store.GetAllMessages(ctx, candidate.Session.ID)
+						},
+					}
+				}
+				break
+			}
+			if !parser.IsOpenClawSessionFile(filepath.Base(path)) || candidate.Session.FilePath == nil {
 				break
 			}
 			store := e.historyStore()
@@ -13020,7 +13044,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 		if pw.sourceReserved {
 			return false
 		}
-		if pw.staged != nil || pw.sess.CodexFork != nil {
+		if pw.staged != nil || pw.sess.CodexFork != nil || pw.sess.HasOpenClawStrippedNavigation {
 			return true
 		}
 		agent := pw.sess.Agent
