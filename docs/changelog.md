@@ -42,9 +42,6 @@ The latest release is
 
 **Bug fixes**
 
-- Claude Cowork's default folders now match the operating system, so Windows
-  no longer lists macOS and Linux folders in `agentsview source list` and
-  Settings.
 - Launcher links that cannot be written wait up to seven days for a running
   writable daemon; setting or clearing the parent cancels the waiting link.
 
