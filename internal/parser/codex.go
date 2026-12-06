@@ -79,6 +79,7 @@ type codexSessionBuilder struct {
 	// batches into a scratch store.
 	sink                        CodexSessionSink
 	resolveParentTurns          codexParentTurnResolver
+	resolveHistoryBase          codexHistoryBaseResolver
 	parentTurnIDs               map[string]struct{}
 	firstMessage                string
 	startedAt                   time.Time
@@ -157,6 +158,50 @@ func (g *codexForkGate) retryReason() string {
 }
 
 type codexParentTurnResolver func(string) (map[string]struct{}, bool)
+
+const codexHistoryBaseMaxDepth = 64
+
+type codexHistoryBase struct {
+	rolloutID     string
+	endOrdinal    int64
+	hasEndOrdinal bool
+	endByteOffset int64
+}
+
+type codexHistoryBaseResolver func(
+	threadID, metaSessionID, forkedFromID string,
+	base codexHistoryBase,
+) (int64, bool)
+
+func parseCodexHistoryBase(payload gjson.Result) (codexHistoryBase, bool) {
+	hb := payload.Get("history_base")
+	if !hb.Exists() {
+		return codexHistoryBase{}, false
+	}
+	rolloutID := strings.TrimSpace(hb.Get("thread_id").Str)
+	if rolloutID == "" {
+		return codexHistoryBase{}, false
+	}
+	endOrd := hb.Get("end_ordinal_exclusive")
+	endOff := hb.Get("end_byte_offset")
+	var byteOffset int64
+	if endOff.Exists() && endOff.Int() > 0 {
+		byteOffset = endOff.Int()
+	}
+	return codexHistoryBase{
+		rolloutID:     strings.Clone(rolloutID),
+		endOrdinal:    endOrd.Int(),
+		hasEndOrdinal: endOrd.Exists(),
+		endByteOffset: byteOffset,
+	}, true
+}
+
+func codexRolloutIDFromSessionKey(key string) string {
+	if _, rolloutID, ok := strings.Cut(key, "_"); ok {
+		return rolloutID
+	}
+	return key
+}
 
 // armFromMeta records explicit lineage and activates replay filtering only
 // when the referenced parent transcript was resolved. Missing parents fail
@@ -524,6 +569,16 @@ func (b *codexSessionBuilder) handleSessionMeta(
 	b.historyBase = strings.Clone(strings.TrimSpace(payload.Get("history_base.thread_id").Str))
 	b.forkedFromID = strings.Clone(strings.TrimSpace(payload.Get("forked_from_id").Str))
 	b.forkBaseInherited = codexForkBaseInherited(payload, b.historyBase, b.forkedFromID)
+	if !b.lastTokenCountTotalKnown && b.resolveHistoryBase != nil {
+		if base, ok := parseCodexHistoryBase(payload); ok {
+			if total, ok := b.resolveHistoryBase(
+				b.sessionID, b.metaSessionID, b.forkedFromID, base,
+			); ok {
+				b.lastTokenCountTotal = total
+				b.lastTokenCountTotalKnown = true
+			}
+		}
+	}
 	b.agentPath = strings.Clone(strings.TrimSpace(payload.Get("agent_path").Str))
 	if b.agentPath == "" {
 		b.agentPath = strings.Clone(strings.TrimSpace(
@@ -2143,6 +2198,208 @@ func codexTurnContextID(line string) (string, bool) {
 	return strings.Clone(gjson.Get(line, "payload.turn_id").Str), true
 }
 
+// historyBaseBaselineResolver recovers the last inherited token_count
+// cumulative total from a paginated revert page or referenced fork's
+// history_base chain. Codex seeds Session state.token_info from the last
+// non-null token_count in the inherited lineage, so recovering that total lets
+// observeTokenUsage compare the first token_count delta instead of falling
+// back to thread_token_usage (which can sit ahead after a prior compaction).
+func (p *codexProvider) historyBaseBaselineResolver(
+	ctx context.Context, childPath string,
+) codexHistoryBaseResolver {
+	ctx = p.parentInventoryContext(ctx)
+	roots := p.parentRoots(childPath)
+	return func(
+		threadID, metaSessionID, forkedFromID string,
+		base codexHistoryBase,
+	) (int64, bool) {
+		visited := map[string]struct{}{filepath.Clean(childPath): {}}
+		curThreadID := threadID
+		curMetaSessionID := metaSessionID
+		curForkedFromID := forkedFromID
+		curBase := base
+
+		for range codexHistoryBaseMaxDepth {
+			if ctx.Err() != nil {
+				return 0, false
+			}
+			if curBase.rolloutID == "" || (curBase.hasEndOrdinal && curBase.endOrdinal <= 0) {
+				return 0, false
+			}
+			basePath, ok := p.findHistoryBaseRollout(
+				ctx, roots, visited,
+				curThreadID, curMetaSessionID, curForkedFromID, curBase.rolloutID,
+			)
+			if !ok {
+				return 0, false
+			}
+			visited[filepath.Clean(basePath)] = struct{}{}
+
+			res := scanCodexHistoryBaseTokenCount(ctx, basePath, curBase)
+			if res.found {
+				return res.lastTotal, true
+			}
+			if res.sawTokenCount || !res.hasNextBase {
+				return 0, false
+			}
+			curThreadID = res.nextThreadID
+			curMetaSessionID = res.nextMetaSessionID
+			curForkedFromID = res.nextForkedFromID
+			curBase = res.nextBase
+		}
+		return 0, false
+	}
+}
+
+func (p *codexProvider) findHistoryBaseRollout(
+	ctx context.Context,
+	roots []string,
+	visited map[string]struct{},
+	threadID, metaSessionID, forkedFromID, rolloutID string,
+) (string, bool) {
+	if !IsValidSessionID(rolloutID) {
+		return "", false
+	}
+	candidates := make([]string, 0, 4)
+	for _, id := range []string{threadID, metaSessionID, forkedFromID, rolloutID} {
+		if id != "" && IsValidSessionID(id) && !slices.Contains(candidates, id) {
+			candidates = append(candidates, id)
+		}
+	}
+	for _, root := range roots {
+		if ctx.Err() != nil {
+			return "", false
+		}
+		if root == "" || isS3URI(root) {
+			continue
+		}
+		for _, candidateID := range candidates {
+			paths, err := p.sources.findThreadSourceFiles(ctx, root, candidateID)
+			if err != nil {
+				continue
+			}
+			for _, candidatePath := range paths {
+				clean := filepath.Clean(candidatePath)
+				if _, seen := visited[clean]; seen {
+					continue
+				}
+				key := CodexSessionUUIDFromFilename(filepath.Base(clean))
+				if codexRolloutIDFromSessionKey(key) == rolloutID {
+					return clean, true
+				}
+			}
+		}
+	}
+	return "", false
+}
+
+type codexHistoryBaseScanResult struct {
+	lastTotal         int64
+	found             bool
+	sawTokenCount     bool
+	nextThreadID      string
+	nextMetaSessionID string
+	nextForkedFromID  string
+	nextBase          codexHistoryBase
+	hasNextBase       bool
+}
+
+func scanCodexHistoryBaseTokenCount(
+	ctx context.Context,
+	basePath string,
+	bound codexHistoryBase,
+) codexHistoryBaseScanResult {
+	f, err := openCodexRolloutLines(basePath)
+	if err != nil {
+		return codexHistoryBaseScanResult{}
+	}
+	defer f.Close()
+
+	var r io.Reader = f
+	if bound.endByteOffset > 0 {
+		r = io.LimitReader(f, bound.endByteOffset)
+	}
+	lr := newLineReaderContext(ctx, r, maxLineSize)
+	defer releaseLineReader(lr)
+
+	var res codexHistoryBaseScanResult
+	var sawMeta bool
+	var nextFallbackOrd int64
+
+	for {
+		if ctx.Err() != nil {
+			return codexHistoryBaseScanResult{}
+		}
+		line, ok := lr.next()
+		if !ok {
+			break
+		}
+		if !gjson.Valid(line) {
+			continue
+		}
+		lineType := gjson.Get(line, "type").Str
+		if !sawMeta && lineType == codexTypeSessionMeta {
+			payload := gjson.Get(line, "payload")
+			sawMeta = true
+			res.nextThreadID = strings.Clone(strings.TrimSpace(payload.Get("id").Str))
+			res.nextMetaSessionID = strings.Clone(strings.TrimSpace(payload.Get("session_id").Str))
+			res.nextForkedFromID = strings.Clone(strings.TrimSpace(payload.Get("forked_from_id").Str))
+			res.nextBase, res.hasNextBase = parseCodexHistoryBase(payload)
+
+			var lineOrd int64
+			if ord := gjson.Get(line, "ordinal"); ord.Exists() {
+				lineOrd = ord.Int()
+				nextFallbackOrd = lineOrd + 1
+			} else {
+				if res.hasNextBase && res.nextBase.hasEndOrdinal && res.nextBase.endOrdinal > 0 {
+					nextFallbackOrd = res.nextBase.endOrdinal
+				}
+				lineOrd = nextFallbackOrd
+				nextFallbackOrd++
+			}
+			if bound.hasEndOrdinal && lineOrd >= bound.endOrdinal {
+				break
+			}
+			continue
+		}
+
+		var lineOrd int64
+		if ord := gjson.Get(line, "ordinal"); ord.Exists() {
+			lineOrd = ord.Int()
+			nextFallbackOrd = lineOrd + 1
+		} else {
+			lineOrd = nextFallbackOrd
+			nextFallbackOrd++
+		}
+		if bound.hasEndOrdinal && lineOrd >= bound.endOrdinal {
+			break
+		}
+		if lineType != codexTypeEventMsg {
+			continue
+		}
+		payload := gjson.Get(line, "payload")
+		if payload.Get("type").Str != "token_count" {
+			continue
+		}
+		info := payload.Get("info")
+		if info.Get("last_token_usage").Raw == "" {
+			continue
+		}
+		res.sawTokenCount = true
+		if total := info.Get("total_token_usage.total_tokens"); total.Exists() {
+			res.lastTotal = total.Int()
+			res.found = true
+		} else {
+			res.lastTotal = 0
+			res.found = false
+		}
+	}
+	if lr.Err() != nil {
+		return codexHistoryBaseScanResult{}
+	}
+	return res
+}
+
 func (p *codexProvider) parentInventoryContext(ctx context.Context) context.Context {
 	if !p.Config.StableSourceSnapshots {
 		return ctx
@@ -2327,6 +2584,7 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 	b := newCodexSessionBuilder(
 		p.spec.agent, includeExec, p.parentTurnResolver(ctx, path), sink,
 	)
+	b.resolveHistoryBase = p.historyBaseBaselineResolver(ctx, path)
 	malformedLines := 0
 
 	for {
@@ -2760,6 +3018,7 @@ func (p *codexProvider) seedCodexIncrementalState(ctx context.Context,
 	seed, err := seedCodexIncrementalStateFromReader(ctx, p.spec.agent,
 		io.LimitReader(f, offset),
 		p.parentTurnResolver(ctx, path),
+		p.historyBaseBaselineResolver(ctx, path),
 	)
 	if err != nil {
 		return codexIncrementalSeed{}, fmt.Errorf(
@@ -2772,11 +3031,13 @@ func (p *codexProvider) seedCodexIncrementalState(ctx context.Context,
 func seedCodexIncrementalStateFromReader(ctx context.Context, agent AgentType,
 	r io.Reader,
 	resolveParentTurns codexParentTurnResolver,
+	resolveHistoryBase codexHistoryBaseResolver,
 ) (codexIncrementalSeed, error) {
 	sink := newCodexSeedSink()
 	b := newCodexSessionBuilder(
 		agent, false, resolveParentTurns, sink,
 	)
+	b.resolveHistoryBase = resolveHistoryBase
 	lr := newLineReaderContext(ctx, r, maxLineSize)
 	defer releaseLineReader(lr)
 	for {
@@ -3026,6 +3287,7 @@ func (p *codexProvider) parseSessionFromSnapshot(ctx context.Context,
 			return seedCodexIncrementalStateFromReader(ctx, p.spec.agent,
 				io.NewSectionReader(f, 0, offset),
 				p.parentTurnResolver(ctx, path),
+				p.historyBaseBaselineResolver(ctx, path),
 			)
 		},
 		targets,

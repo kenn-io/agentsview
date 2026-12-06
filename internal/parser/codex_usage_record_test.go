@@ -1,6 +1,8 @@
 package parser
 
 import (
+	"encoding/json/v2"
+	"maps"
 	"os"
 	"testing"
 
@@ -957,4 +959,297 @@ func TestCodexPostCompactionIncrementalMatchesFullParse(t *testing.T) {
 			assert.Equal(t, want, got)
 		})
 	}
+}
+
+func TestCodexPaginatedHistoryBaseSeedsUsageBaseline(t *testing.T) {
+	const (
+		threadID  = "0198c0de-0000-7000-8000-00000000c101"
+		page1ID   = "0198c0de-0000-7000-8000-00000000c102"
+		page2ID   = "0198c0de-0000-7000-8000-00000000c103"
+		forkID    = "0198c0de-0000-7000-8000-00000000c104"
+		missingID = "0198c0de-0000-7000-8000-00000000c199"
+	)
+
+	withOrdinal := func(ordinal int, line string) string {
+		t.Helper()
+		var obj map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &obj))
+		obj["ordinal"] = ordinal
+		return mustCodexLine(t, obj)
+	}
+
+	countUsage := func(msgs []ParsedMessage) (usageRows, totalOutput int) {
+		for _, m := range msgs {
+			if len(m.TokenUsage) > 0 {
+				usageRows++
+			}
+			totalOutput += m.OutputTokens
+		}
+		return usageRows, totalOutput
+	}
+
+	baseCompactedLines := func() []string {
+		return []string{
+			withOrdinal(0, testjsonl.CodexSessionMetaWithFieldsJSON(
+				threadID, "/workspace/project", "codex_cli_rs", "2026-12-01T15:00:00Z",
+				map[string]any{"history_mode": "paginated"},
+			)),
+			withOrdinal(1, testjsonl.CodexTurnContextJSON("gpt-5.4", "2026-12-01T15:00:01Z")),
+			withOrdinal(2, testjsonl.CodexMsgJSON("user", "Base prompt.", "2026-12-01T15:00:02Z")),
+			withOrdinal(3, testjsonl.CodexMsgJSON("assistant", "Base reply.", "2026-12-01T15:00:03Z")),
+			withOrdinal(4, codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:04Z", "resp-1", 1100, 1000, 400, 100, 0, 1100)),
+			withOrdinal(5, codexUsageCountLineWithTotals(t, "2026-12-01T15:00:05Z", 1000, 400, 100, 0, 1100, 1000, 400, 100, 0, 1100)),
+			withOrdinal(6, codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:00:06Z", "resp-2", 3400, 2000, 0, 300, 0, 2300)),
+			withOrdinal(7, codexCompactedResponseLine(t, "2026-12-01T15:00:07Z", "Summary.", "resp-2", 2)),
+			// Undone turn after ordinal 8: must be ignored when end_ordinal_exclusive is 8.
+			withOrdinal(8, testjsonl.CodexTurnContextJSON("gpt-5.4", "2026-12-01T15:00:08Z")),
+			withOrdinal(9, testjsonl.CodexMsgJSON("assistant", "Undone reply.", "2026-12-01T15:00:09Z")),
+			withOrdinal(10, codexUsageCountLineWithTotals(t, "2026-12-01T15:00:10Z", 4600, 0, 400, 0, 5000, 3600, 0, 300, 0, 3900)),
+		}
+	}
+
+	pageMeta := func(id, baseRolloutID string, endOrdinal int, endByteOffset int64, extra map[string]any) string {
+		hb := map[string]any{
+			"thread_id":             baseRolloutID,
+			"end_ordinal_exclusive": endOrdinal,
+		}
+		if endByteOffset > 0 {
+			hb["end_byte_offset"] = endByteOffset
+		}
+		fields := map[string]any{
+			"history_mode": "paginated",
+			"history_base": hb,
+		}
+		maps.Copy(fields, extra)
+		return testjsonl.CodexSessionMetaWithFieldsJSON(
+			id, "/workspace/project", "codex_cli_rs", "2026-12-01T15:01:00Z", fields,
+		)
+	}
+
+	parseKey := func(t *testing.T, root, rawKey string) []ParsedMessage {
+		t.Helper()
+		provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+		require.True(t, ok)
+		source := requireCodexProviderSource(t, provider, rawKey)
+		ctx := WithoutFilesystemProjectDiscovery(t.Context())
+		outcome, err := provider.Parse(ctx, ParseRequest{Source: source})
+		require.NoError(t, err)
+		require.Len(t, outcome.Results, 1)
+		return outcome.Results[0].Result.Messages
+	}
+
+	t.Run("revert page mirrors first response and counts separate identical count-only response", func(t *testing.T) {
+		baseLines := baseCompactedLines()
+		basePrefixBytes := int64(len(testjsonl.JoinJSONL(baseLines[:8]...)))
+
+		for _, tc := range []struct {
+			name       string
+			pageLines  []string
+			wantUsage  int
+			wantOutput int
+		}{
+			{
+				name: "mirrored first response counts once",
+				pageLines: []string{
+					withOrdinal(8, pageMeta(threadID, threadID, 8, basePrefixBytes, nil)),
+					withOrdinal(9, testjsonl.CodexTurnContextJSON("gpt-5.4", "2026-12-01T15:01:01Z")),
+					withOrdinal(10, testjsonl.CodexMsgJSON("user", "Retry prompt.", "2026-12-01T15:01:02Z")),
+					withOrdinal(11, testjsonl.CodexMsgJSON("assistant", "Retry reply.", "2026-12-01T15:01:03Z")),
+					withOrdinal(12, codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:01:04Z", "resp-3", 4050, 600, 500, 50, 0, 650)),
+					// Cumulative grew by 650 from base's 1100 -> mirror.
+					withOrdinal(13, codexUsageCountLineWithTotals(t, "2026-12-01T15:01:05Z", 1600, 900, 150, 0, 1750, 600, 500, 50, 0, 650)),
+				},
+				wantUsage:  1,
+				wantOutput: 50,
+			},
+			{
+				name: "separate identical count-only response counts twice despite compaction gap",
+				pageLines: []string{
+					withOrdinal(8, pageMeta(threadID, threadID, 8, basePrefixBytes, nil)),
+					withOrdinal(9, testjsonl.CodexTurnContextJSON("gpt-5.4", "2026-12-01T15:01:01Z")),
+					withOrdinal(10, testjsonl.CodexMsgJSON("user", "Retry prompt.", "2026-12-01T15:01:02Z")),
+					withOrdinal(11, testjsonl.CodexMsgJSON("assistant", "Retry reply 1.", "2026-12-01T15:01:03Z")),
+					withOrdinal(12, codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:01:04Z", "resp-3", 4050, 600, 500, 50, 0, 650)),
+					withOrdinal(13, testjsonl.CodexMsgJSON("assistant", "Retry reply 2.", "2026-12-01T15:01:05Z")),
+					// Cumulative grew by 1300 from base's 1100 (two 650-token responses),
+					// still below thread_token_usage 4050 because of compaction in the base.
+					withOrdinal(14, codexUsageCountLineWithTotals(t, "2026-12-01T15:01:06Z", 2200, 1400, 200, 0, 2400, 600, 500, 50, 0, 650)),
+				},
+				wantUsage:  2,
+				wantOutput: 100,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				root := t.TempDir()
+				writeRevertRollout(t, root, threadID, baseLines...)
+				pageKey := threadID + "_" + page1ID
+				writeRevertRollout(t, root, pageKey, tc.pageLines...)
+
+				usageRows, totalOutput := countUsage(parseKey(t, root, pageKey))
+				assert.Equal(t, tc.wantUsage, usageRows)
+				assert.Equal(t, tc.wantOutput, totalOutput)
+			})
+		}
+	})
+
+	t.Run("chained revert pages walk ancestors past empty intermediate page", func(t *testing.T) {
+		root := t.TempDir()
+		writeRevertRollout(t, root, threadID, baseCompactedLines()...)
+
+		page1Key := threadID + "_" + page1ID
+		writeRevertRollout(t, root, page1Key,
+			withOrdinal(8, pageMeta(threadID, threadID, 8, 0, nil)),
+			withOrdinal(9, testjsonl.CodexTurnContextJSON("gpt-5.4", "2026-12-01T15:01:01Z")),
+			withOrdinal(10, testjsonl.CodexMsgJSON("user", "Aborted turn.", "2026-12-01T15:01:02Z")),
+			// Undone token_count past ordinal 11 must be ignored by page 2.
+			withOrdinal(11, codexUsageCountLineWithTotals(t, "2026-12-01T15:01:03Z", 5500, 0, 500, 0, 6000, 4500, 0, 400, 0, 4900)),
+		)
+
+		page2Key := threadID + "_" + page2ID
+		writeRevertRollout(t, root, page2Key,
+			withOrdinal(11, pageMeta(threadID, page1ID, 11, 0, nil)),
+			withOrdinal(12, testjsonl.CodexTurnContextJSON("gpt-5.4", "2026-12-01T15:02:01Z")),
+			withOrdinal(13, testjsonl.CodexMsgJSON("user", "Second retry.", "2026-12-01T15:02:02Z")),
+			withOrdinal(14, testjsonl.CodexMsgJSON("assistant", "Reply 1.", "2026-12-01T15:02:03Z")),
+			withOrdinal(15, codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:02:04Z", "resp-3", 4050, 600, 500, 50, 0, 650)),
+			withOrdinal(16, testjsonl.CodexMsgJSON("assistant", "Reply 2.", "2026-12-01T15:02:05Z")),
+			withOrdinal(17, codexUsageCountLineWithTotals(t, "2026-12-01T15:02:06Z", 2200, 1400, 200, 0, 2400, 600, 500, 50, 0, 650)),
+		)
+
+		usageRows, totalOutput := countUsage(parseKey(t, root, page2Key))
+		assert.Equal(t, 2, usageRows)
+		assert.Equal(t, 100, totalOutput)
+	})
+
+	t.Run("referenced paginated fork recovers baseline from fork source thread", func(t *testing.T) {
+		root := t.TempDir()
+		writeRevertRollout(t, root, threadID, baseCompactedLines()...)
+		writeRevertRollout(t, root, forkID,
+			withOrdinal(8, pageMeta(forkID, threadID, 8, 0, map[string]any{
+				"forked_from_id":                threadID,
+				"forked_from_ordinal_exclusive": 8,
+			})),
+			withOrdinal(9, mustCodexLine(t, map[string]any{
+				"type": "turn_context", "timestamp": "2026-12-01T15:02:01Z",
+				"payload": map[string]any{"turn_id": "fork-turn-1", "cwd": "/workspace/project", "model": "gpt-5.4"},
+			})),
+			withOrdinal(10, testjsonl.CodexMsgJSON("user", "Fork prompt.", "2026-12-01T15:02:02Z")),
+			withOrdinal(11, testjsonl.CodexMsgJSON("assistant", "Fork reply 1.", "2026-12-01T15:02:03Z")),
+			withOrdinal(12, codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:02:04Z", "resp-3", 4050, 600, 500, 50, 0, 650)),
+			withOrdinal(13, testjsonl.CodexMsgJSON("assistant", "Fork reply 2.", "2026-12-01T15:02:05Z")),
+			withOrdinal(14, codexUsageCountLineWithTotals(t, "2026-12-01T15:02:06Z", 2200, 1400, 200, 0, 2400, 600, 500, 50, 0, 650)),
+		)
+
+		usageRows, totalOutput := countUsage(parseKey(t, root, forkID))
+		assert.Equal(t, 2, usageRows)
+		assert.Equal(t, 100, totalOutput)
+	})
+
+	t.Run("missing or cyclic history_base falls back to thread_token_usage bound", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			setup func(t *testing.T, root string) string
+		}{
+			{
+				name: "missing base rollout",
+				setup: func(t *testing.T, root string) string {
+					t.Helper()
+					pageKey := threadID + "_" + page1ID
+					writeRevertRollout(t, root, pageKey,
+						withOrdinal(8, pageMeta(threadID, missingID, 8, 0, nil)),
+						withOrdinal(9, testjsonl.CodexTurnContextJSON("gpt-5.4", "2026-12-01T15:01:01Z")),
+						withOrdinal(10, testjsonl.CodexMsgJSON("assistant", "Retry reply.", "2026-12-01T15:01:03Z")),
+						withOrdinal(11, codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:01:04Z", "resp-3", 4050, 600, 500, 50, 0, 650)),
+						withOrdinal(12, codexUsageCountLineWithTotals(t, "2026-12-01T15:01:05Z", 1600, 900, 150, 0, 1750, 600, 500, 50, 0, 650)),
+					)
+					return pageKey
+				},
+			},
+			{
+				name: "cyclic base rollouts",
+				setup: func(t *testing.T, root string) string {
+					t.Helper()
+					page1Key := threadID + "_" + page1ID
+					page2Key := threadID + "_" + page2ID
+					writeRevertRollout(t, root, page1Key,
+						withOrdinal(8, pageMeta(threadID, page2ID, 9, 0, nil)),
+						withOrdinal(9, testjsonl.CodexTurnContextJSON("gpt-5.4", "2026-12-01T15:01:01Z")),
+						withOrdinal(10, testjsonl.CodexMsgJSON("assistant", "Retry reply.", "2026-12-01T15:01:03Z")),
+						withOrdinal(11, codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:01:04Z", "resp-3", 4050, 600, 500, 50, 0, 650)),
+						withOrdinal(12, codexUsageCountLineWithTotals(t, "2026-12-01T15:01:05Z", 1600, 900, 150, 0, 1750, 600, 500, 50, 0, 650)),
+					)
+					writeRevertRollout(t, root, page2Key,
+						withOrdinal(8, pageMeta(threadID, page1ID, 9, 0, nil)),
+					)
+					return page1Key
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				root := t.TempDir()
+				pageKey := tc.setup(t, root)
+				usageRows, totalOutput := countUsage(parseKey(t, root, pageKey))
+				assert.Equal(t, 1, usageRows)
+				assert.Equal(t, 50, totalOutput)
+			})
+		}
+	})
+
+	t.Run("incremental append preserves history_base baseline across persisted checkpoint", func(t *testing.T) {
+		root := t.TempDir()
+		writeRevertRollout(t, root, threadID, baseCompactedLines()...)
+
+		prefixLines := []string{
+			withOrdinal(8, pageMeta(threadID, threadID, 8, 0, nil)),
+			withOrdinal(9, testjsonl.CodexTurnContextJSON("gpt-5.4", "2026-12-01T15:01:01Z")),
+			withOrdinal(10, testjsonl.CodexMsgJSON("user", "Retry prompt.", "2026-12-01T15:01:02Z")),
+			withOrdinal(11, testjsonl.CodexMsgJSON("assistant", "Retry reply 1.", "2026-12-01T15:01:03Z")),
+			withOrdinal(12, codexUsageRecordLineWithThreadTotal(t, "2026-12-01T15:01:04Z", "resp-3", 4050, 600, 500, 50, 0, 650)),
+		}
+		tailLines := []string{
+			withOrdinal(13, testjsonl.CodexMsgJSON("assistant", "Retry reply 2.", "2026-12-01T15:01:05Z")),
+			withOrdinal(14, codexUsageCountLineWithTotals(t, "2026-12-01T15:01:06Z", 2200, 1400, 200, 0, 2400, 600, 500, 50, 0, 650)),
+		}
+		pageKey := threadID + "_" + page1ID
+		pagePath := writeRevertRollout(t, root, pageKey, prefixLines...)
+
+		provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+		require.True(t, ok)
+		source := requireCodexProviderSource(t, provider, pageKey)
+		ctx := WithoutFilesystemProjectDiscovery(t.Context())
+
+		fp, err := provider.Fingerprint(ctx, source)
+		require.NoError(t, err)
+		parsed, err := provider.Parse(ctx, ParseRequest{Source: source, Fingerprint: fp})
+		require.NoError(t, err)
+		require.Len(t, parsed.Results, 1)
+		prefixRes := parsed.Results[0].Result
+		require.NotEmpty(t, prefixRes.Checkpoint)
+
+		// Drop the in-memory cursor cache so resume proves the checkpoint
+		// persists the baseline recovered from history_base.
+		provider.(*codexProvider).cursorCache = newProductionCodexCursorCache()
+
+		prefixLen := int64(len(testjsonl.JoinJSONL(prefixLines...)))
+		appendCodexProviderContent(t, pagePath, testjsonl.JoinJSONL(tailLines...))
+		fp, err = provider.Fingerprint(ctx, source)
+		require.NoError(t, err)
+		inc, status, err := provider.ParseIncremental(ctx, IncrementalRequest{
+			Source:                  source,
+			Fingerprint:             fp,
+			SessionID:               "codex:" + pageKey,
+			Offset:                  prefixLen,
+			StartOrdinal:            len(prefixRes.Messages),
+			Seed:                    prefixRes.Checkpoint,
+			StoredUsageTargetsExact: true,
+		})
+		require.NoError(t, err)
+		require.Equal(t, IncrementalApplied, status)
+		require.Empty(t, inc.MessageTokenUsageUpdates)
+
+		combined := append(append([]ParsedMessage(nil), prefixRes.Messages...), inc.Messages...)
+		usageRows, totalOutput := countUsage(combined)
+		assert.Equal(t, 2, usageRows)
+		assert.Equal(t, 100, totalOutput)
+	})
 }
