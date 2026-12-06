@@ -4451,8 +4451,16 @@ func (e *Engine) reconcileProviderRootsGroupedWithOutcomes(
 				break
 			}
 			if i > 0 {
-				// The waiting sync owns CurrentProgress while it runs.
-				e.syncMu.yield(e.clearCurrentProgress)
+				// The waiting sync owns CurrentProgress while it runs. Hand
+				// diagnostic ownership over with the lock so progress,
+				// counters and timing keep attributing to this pass after
+				// it reacquires, and the wait is counted as lock_wait.
+				if e.syncMu.yield(func() {
+					op.beforeYield()
+					e.clearCurrentProgress()
+				}) {
+					op.afterYield()
+				}
 			}
 			if e.groupedReconcileGroupHook != nil {
 				e.groupedReconcileGroupHook(i)

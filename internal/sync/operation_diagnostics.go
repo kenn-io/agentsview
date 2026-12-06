@@ -60,6 +60,8 @@ type syncOperation struct {
 
 	mu         gosync.Mutex
 	acquired   time.Time
+	waitTotal  time.Duration
+	heldTotal  time.Duration
 	progress   syncOperationProgress
 	beforePass syncOperationCounts
 }
@@ -92,9 +94,54 @@ func (op *syncOperation) run(ctx context.Context) {
 }
 
 func (op *syncOperation) acquiredLock() {
+	now := time.Now()
 	op.mu.Lock()
-	op.acquired = time.Now()
+	op.waitTotal += now.Sub(op.waiting)
+	op.acquired = now
 	op.progress.phase = "processing"
+	op.mu.Unlock()
+	op.owner.active.Store(op)
+}
+
+// beforeYield hands diagnostic ownership over with the lock before it is
+// yielded to a waiting sync. It stops the running clock, starts a new wait
+// period, and clears the active operation so the sync that takes the lock
+// registers itself and waiters see the true holder while this operation
+// waits to reacquire. Call afterYield once the lock is held again: without
+// it, later progress is reported through the active operation and is lost.
+func (op *syncOperation) beforeYield() {
+	if op == nil {
+		return
+	}
+	now := time.Now()
+	op.mu.Lock()
+	if op.acquired.IsZero() {
+		op.mu.Unlock()
+		return
+	}
+	op.heldTotal += now.Sub(op.acquired)
+	op.acquired = time.Time{}
+	op.waiting = now
+	op.mu.Unlock()
+	op.owner.active.CompareAndSwap(op, nil)
+}
+
+// afterYield restores diagnostic ownership after the lock is reacquired
+// following a yield. It resumes the running clock and counts the time spent
+// waiting as lock_wait, preserving the cumulative progress, counters and
+// durations recorded before the yield.
+func (op *syncOperation) afterYield() {
+	if op == nil {
+		return
+	}
+	now := time.Now()
+	op.mu.Lock()
+	if !op.acquired.IsZero() {
+		op.mu.Unlock()
+		return
+	}
+	op.waitTotal += now.Sub(op.waiting)
+	op.acquired = now
 	op.mu.Unlock()
 	op.owner.active.Store(op)
 }
@@ -188,6 +235,8 @@ func (op *syncOperation) reconciled(stats SyncStats) {
 func (op *syncOperation) writeLog(ctx context.Context, state string, err error) {
 	op.mu.Lock()
 	progress, acquired := op.progress, op.acquired
+	waitTotal, heldTotal := op.waitTotal, op.heldTotal
+	waiting := op.waiting
 	op.mu.Unlock()
 	now := time.Now()
 	agent := string(op.scope.agent)
@@ -204,13 +253,18 @@ func (op *syncOperation) writeLog(ctx context.Context, state string, err error) 
 		log.Print(message)
 		return
 	}
-	waiting, running := now.Sub(op.waiting), time.Duration(0)
-	if !acquired.IsZero() {
-		waiting, running = acquired.Sub(op.waiting), now.Sub(acquired)
+	// Lock_wait and running accumulate across yields: time spent waiting to
+	// (re)acquire the lock counts as lock_wait, time holding it as running.
+	// The open period, if any, is added to the matching total.
+	waitingTotal, runningTotal := waitTotal, heldTotal
+	if acquired.IsZero() {
+		waitingTotal += now.Sub(waiting)
+	} else {
+		runningTotal += now.Sub(acquired)
 	}
 	message += fmt.Sprintf(
 		" lock_wait=%s running=%s canceled=%t error=%t pass=%d pages=%d sources_done=%d sources_total=%d total_known=%t updated=%d unchanged=%d errors=%d deferred=%d",
-		waiting.Round(time.Millisecond), running.Round(time.Millisecond), ctx.Err() != nil, err != nil,
+		waitingTotal.Round(time.Millisecond), runningTotal.Round(time.Millisecond), ctx.Err() != nil, err != nil,
 		progress.pass, progress.pages, progress.sourcesDone, progress.sourcesTotal,
 		progress.totalKnown, progress.updated, progress.unchanged, progress.errors, progress.deferred,
 	)
