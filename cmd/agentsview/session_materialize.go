@@ -52,7 +52,7 @@ func newSessionMaterializeCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			result, err := sessionmaterialize.Materialize(cmd.Context(), cfg, session, cwd)
+			result, err := sessionmaterialize.MaterializeWithDB(cmd.Context(), cfg, database, session, cwd)
 			if err != nil {
 				return err
 			}

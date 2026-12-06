@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/capture"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/ctxio"
@@ -51,7 +52,33 @@ type Result struct {
 }
 
 // Materialize installs a Claude transcript and its own native dependencies.
-func Materialize(ctx context.Context, cfg config.Config, session *db.Session, cwd string) (Result, error) {
+// Materialize installs from configured native sources, or from an attached
+// archive when called with (database, session, cwd). The four-argument form
+// (session, cwd) remains supported for callers without the local archive DB.
+func Materialize(ctx context.Context, cfg config.Config, args ...any) (Result, error) {
+	var database *db.DB
+	var session *db.Session
+	var cwd string
+	switch len(args) {
+	case 2:
+		session, _ = args[0].(*db.Session)
+		cwd, _ = args[1].(string)
+	case 3:
+		database, _ = args[0].(*db.DB)
+		session, _ = args[1].(*db.Session)
+		cwd, _ = args[2].(string)
+	default:
+		return Result{}, errors.New("materialize requires a session and cwd")
+	}
+	if session == nil || cwd == "" {
+		return Result{}, errors.New("materialize requires a session and cwd")
+	}
+	return MaterializeWithDB(ctx, cfg, database, session, cwd)
+}
+
+// MaterializeWithDB also recognizes sessions imported from an attached raw
+// archive and reconstructs their selected transcript snapshot before install.
+func MaterializeWithDB(ctx context.Context, cfg config.Config, database *db.DB, session *db.Session, cwd string) (Result, error) {
 	if session == nil || session.Agent != "claude" {
 		return Result{}, errors.New("only Claude sessions can currently be installed")
 	}
@@ -71,12 +98,31 @@ func Materialize(ctx context.Context, cfg config.Config, session *db.Session, cw
 		return Result{}, err
 	}
 	var files []sourceFile
-	if strings.HasPrefix(source, "s3://") {
+	fromSnapshot := false
+	if database != nil {
+		owners, ownerErr := database.ArchiveSessionOwners(ctx, session.ID)
+		if ownerErr != nil {
+			return Result{}, ownerErr
+		}
+		if len(owners) != 0 {
+			if owners[0].NativeSessionID != id || owners[0].Source.DeviceID != session.Machine {
+				return Result{}, errors.New("archive session identity differs")
+			}
+			var snapshot string
+			files, snapshot, err = readSnapshotSource(ctx, cfg, owners, id)
+			if err != nil {
+				return Result{}, sourceReadError(err)
+			}
+			source = "snapshot:" + snapshot
+			fromSnapshot = true
+		}
+	}
+	if !fromSnapshot && strings.HasPrefix(source, "s3://") {
 		if host != "" && host != session.Machine {
 			return Result{}, errors.New("S3 source host does not match session identity")
 		}
 		files, err = readS3Source(ctx, cfg, session.Machine, source, id, maxSourceBytes)
-	} else if host != "" {
+	} else if !fromSnapshot && host != "" {
 		if !slices.ContainsFunc(cfg.RemoteHosts, func(remote config.RemoteHost) bool { return remote.Host == host }) {
 			return Result{}, errors.New("session host is not configured")
 		}
@@ -85,7 +131,7 @@ func Materialize(ctx context.Context, cfg config.Config, session *db.Session, cw
 			return Result{}, errors.New("mirror source host does not match session identity")
 		}
 		files, err = readMirrorSource(ctx, remotesync.MirrorDir(cfg.DataDir, host), remotePath, id)
-	} else {
+	} else if !fromSnapshot {
 		files, source, err = readConfiguredLocal(ctx, cfg, session, source, id)
 	}
 	if err != nil {
@@ -133,6 +179,20 @@ func Materialize(ctx context.Context, cfg config.Config, session *db.Session, cw
 		Command: claudeResumeCommand(cwd, id, home, projectOverride, runtime.GOOS == "windows"),
 		Status:  status,
 	}, nil
+}
+
+func readSnapshotSource(ctx context.Context, cfg config.Config, owners []db.ArchiveSessionProvenance, id string) (_ []sourceFile, snapshot string, retErr error) {
+	tree, primary, snapshot, err := archivesource.MaterializeSnapshot(ctx, cfg.ArchiveSources, owners, "claude", maxSourceBytes)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { retErr = errors.Join(retErr, tree.Cleanup()) }()
+	name, err := tree.EntryPath(primary)
+	if err != nil {
+		return nil, "", err
+	}
+	files, err := readLocalSource(ctx, tree.Root(), name, id, maxSourceBytes)
+	return files, snapshot, err
 }
 
 // readMirrorSource holds the mirror lock while reading so a concurrent remote
