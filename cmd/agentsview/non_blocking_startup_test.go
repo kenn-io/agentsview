@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -263,6 +264,7 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 	}, 10*time.Second, 10*time.Millisecond, "monitoring must attach while startup is still pending")
 	response := make(chan struct {
 		status int
+		body   []byte
 		err    error
 	}, 1)
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/v1/sessions/gemini:aaa/messages", nil)
@@ -273,11 +275,13 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 		resp, err := client.Do(request)
 		result := struct {
 			status int
+			body   []byte
 			err    error
 		}{err: err}
 		if err == nil {
 			result.status = resp.StatusCode
-			result.err = resp.Body.Close()
+			result.body, result.err = io.ReadAll(resp.Body)
+			result.err = errors.Join(result.err, resp.Body.Close())
 		}
 		response <- result
 	}()
@@ -290,6 +294,7 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 	result := <-response
 	require.NoError(t, result.err)
 	require.Equal(t, http.StatusOK, result.status)
+	require.Contains(t, string(result.body), "new live message")
 	select {
 	case <-liveParsed:
 	case <-time.After(10 * time.Second):
@@ -300,9 +305,6 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "startup did not resume with later reads pending")
 	}
-	require.Eventually(t, func() bool {
-		return strings.Contains(restartGet(t, base+"/api/v1/sessions/gemini:aaa/messages"), "new live message")
-	}, 10*time.Second, 50*time.Millisecond)
 	require.Contains(t, restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":true`)
 }
 
