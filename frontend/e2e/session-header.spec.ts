@@ -1,6 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import { SessionsPage } from "./pages/sessions-page";
 
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "wait" });
+});
+
 type Box = { x: number; y: number; width: number; height: number };
 
 async function box(page: Page, selector: string): Promise<Box> {
@@ -322,7 +326,6 @@ for (const width of [320, 360, 400]) {
       expect(layout.actionsRight).toBeLessThanOrEqual(width);
       expect(layout.pageOverflow).toBeLessThanOrEqual(0);
     }).toPass({ timeout: 5_000 });
-    await page.unrouteAll({ behavior: "wait" });
   });
 }
 
@@ -562,7 +565,6 @@ for (const locale of PHONE_LOCALES) {
         path: testInfo.outputPath("header-320-resumed.png"),
       });
     }
-    await page.unrouteAll({ behavior: "wait" });
   });
 }
 
@@ -719,7 +721,6 @@ test("phone Resume feedback names what happened in a visible status panel", asyn
   // The trigger stays compact.
   expect((await trigger.boundingBox())!.width).toBeLessThanOrEqual(before.width + 0.5);
   await expectPhoneHeaderFits(page, "copied feedback");
-  await page.unrouteAll({ behavior: "wait" });
 });
 
 test("a failed rename at 320px shows its error and keeps every action on screen", async ({
@@ -758,7 +759,6 @@ test("a failed rename at 320px shows its error and keeps every action on screen"
   expect(layout.right).toBeLessThanOrEqual(320);
   expect(layout.top).toBeGreaterThanOrEqual(layout.headerBottom);
   expect(layout.clipped).toBe(false);
-  await page.unrouteAll({ behavior: "wait" });
 });
 
 test("the plan usage popup opens inside a 320px screen after scrolling into view", async ({
@@ -800,5 +800,4 @@ test("the plan usage popup opens inside a 320px screen after scrolling into view
     expect(placed.y).toBeGreaterThanOrEqual(anchor.y + anchor.height - 0.5);
     expect(placed.y + placed.height).toBeLessThanOrEqual(800);
   }).toPass({ timeout: 1_500 });
-  await page.unrouteAll({ behavior: "wait" });
 });
