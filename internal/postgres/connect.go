@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -323,4 +324,37 @@ func OpenHosted(ctx context.Context, dsn, schema, tenant string, allowInsecure b
 		return nil, err
 	}
 	return database, nil
+}
+
+// pgConnCleanupDone returns pgx's asynchronous connection-cleanup channel when
+// conn is backed by pgx's database/sql driver, or nil otherwise. Call this
+// before running cancellable statements so cleanup can still wait for a
+// canceled connection's server-side teardown after database/sql marks conn
+// closed.
+func pgConnCleanupDone(conn *sql.Conn) <-chan struct{} {
+	var done <-chan struct{}
+	_ = conn.Raw(func(driverConn any) error {
+		if pgxConn, ok := driverConn.(*stdlib.Conn); ok && pgxConn != nil {
+			if c := pgxConn.Conn(); c != nil {
+				if pc := c.PgConn(); pc != nil {
+					done = pc.CleanupDone()
+				}
+			}
+		}
+		return nil
+	})
+	return done
+}
+
+// discardPGConn drops conn from the pool and waits (bounded by ctx) for pgx's
+// async teardown to finish so session-level locks held by the backend are
+// released before the caller returns.
+func discardPGConn(ctx context.Context, conn *sql.Conn, cleanupDone <-chan struct{}) {
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+	if cleanupDone != nil {
+		select {
+		case <-cleanupDone:
+		case <-ctx.Done():
+		}
+	}
 }

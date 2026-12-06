@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"fmt"
 	"log"
@@ -1534,6 +1533,7 @@ func createMissingToolSearchIndexesPG(ctx context.Context, pg *sql.DB, schema st
 		return false, err
 	}
 	defer conn.Close()
+	cleanupDone := pgConnCleanupDone(conn)
 	const lockSQL = `hashtextextended('agentsview-tool-indexes:' || $1, 0)`
 	var locked bool
 	if err = conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(`+lockSQL+`)`, schema).Scan(&locked); err != nil {
@@ -1548,7 +1548,7 @@ func createMissingToolSearchIndexesPG(ctx context.Context, pg *sql.DB, schema st
 		var unlocked bool
 		unlockErr := conn.QueryRowContext(cleanupCtx, `SELECT pg_advisory_unlock(`+lockSQL+`)`, schema).Scan(&unlocked)
 		if unlockErr != nil || !unlocked {
-			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			discardPGConn(cleanupCtx, conn, cleanupDone)
 			if err == nil {
 				err = fmt.Errorf("unlock tool search indexes: %w", errors.Join(unlockErr, errors.New("advisory unlock failed")))
 				complete = false
