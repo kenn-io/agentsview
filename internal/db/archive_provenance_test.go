@@ -299,6 +299,7 @@ func TestArchiveRebuildRetainsOwnerAuthority(t *testing.T) {
 		})
 	}
 }
+
 func TestArchiveSessionOwnersAcceptsEquivalentMemberships(t *testing.T) {
 	database := testDB(t)
 	write := archiveProvenanceWrite(t, database)
