@@ -52,6 +52,15 @@ func (p *cursorProvider) parseSession(
 			"skip %s: not a regular file", path,
 		)
 	}
+	// Reject a file already over the cap without reading it. A stored
+	// session on an older data version bypasses the skip cache on every
+	// pass, so this check must stay cheap.
+	if info.Size() > maxCursorTranscriptSize {
+		return nil, nil, fmt.Errorf(
+			"skip %s: %w (size %d bytes, max %d)",
+			path, errCursorTranscriptTooLarge, info.Size(), maxCursorTranscriptSize,
+		)
+	}
 
 	// Use LimitReader to enforce the size cap even if the
 	// file grows after Fstat. Read one extra byte so we can
