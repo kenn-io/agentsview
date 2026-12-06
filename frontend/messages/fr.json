@@ -3370,6 +3370,8 @@
   "empty_archive_agent_prompt_title": "Configurer avec votre agent de code",
   "empty_archive_copy_prompt": "Copier le prompt",
   "empty_archive_prompt_copied": "Copié",
+  "empty_archive_prompt_copied_status": "Prompt copié",
+  "empty_archive_copy_failed": "Impossible de copier. Sélectionnez le prompt et copiez-le.",
   "empty_archive_docs": "Documentation",
   "empty_archive_docs_quickstart": "Démarrage rapide",
   "empty_archive_docs_discovery": "Découverte des sessions",

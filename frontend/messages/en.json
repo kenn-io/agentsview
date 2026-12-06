@@ -3344,6 +3344,8 @@
   "empty_archive_agent_prompt_title": "Set up with your coding agent",
   "empty_archive_copy_prompt": "Copy prompt",
   "empty_archive_prompt_copied": "Copied",
+  "empty_archive_prompt_copied_status": "Prompt copied",
+  "empty_archive_copy_failed": "Couldn't copy. Select the prompt and copy it.",
   "empty_archive_docs": "Docs",
   "empty_archive_docs_quickstart": "Quick start",
   "empty_archive_docs_discovery": "Session discovery",

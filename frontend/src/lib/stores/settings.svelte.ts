@@ -93,6 +93,8 @@ function forbiddenMessage(serverMessage: string): string {
 class SettingsStore {
   private mutationQueue: Promise<void> | null = null;
   private loadVersion = 0;
+  /** Counts applied responses, so a background refresh never overwrites a newer one. */
+  private appliedVersion = 0;
   private serverUrl = getServerUrl();
   agentDirs: Record<string, string[]> = $state({});
   sessionProviders: SessionProvider[] = $state([]);
@@ -176,6 +178,23 @@ class SettingsStore {
     }
   }
 
+  /** Reread the session providers, such as which of their folders exist,
+   *  without marking settings as loading. Keeps the current list on error. */
+  async refreshSessionProviders(): Promise<void> {
+    if (this.loading || this.saving) return;
+    const appliedVersion = this.appliedVersion;
+    let data: SettingsResponse;
+    try {
+      data = await SettingsService.getApiV1Settings();
+    } catch {
+      return;
+    }
+    if (appliedVersion !== this.appliedVersion || this.loading || this.saving) return;
+    this.appliedVersion++;
+    this.sessionProviders = data.session_providers ?? [];
+    this.disabledAgents = data.disabled_agents ?? [];
+  }
+
   /** The image policy only takes effect after a restart, so its saved response must say whether one is pending. */
   private applySaved(patch: Partial<AppSettings>, data: SettingsResponse): void {
     this.applySettings(data);
@@ -190,6 +209,7 @@ class SettingsStore {
     if (!isChartPalette(data.chart_palette)) {
       throw new Error(`Invalid chart_palette in settings response: ${String(data.chart_palette)}`);
     }
+    this.appliedVersion++;
     this.agentDirs = data.agent_dirs;
     this.sessionProviders = data.session_providers ?? [];
     this.disabledAgents = data.disabled_agents ?? [];

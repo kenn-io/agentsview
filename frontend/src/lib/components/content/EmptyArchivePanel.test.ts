@@ -13,7 +13,7 @@ import * as runtime from "../../api/runtime.js";
 const mocks = vi.hoisted(() => ({ copyToClipboard: vi.fn<(text: string) => Promise<boolean>>() }));
 vi.mock("../../utils/clipboard.js", () => ({ copyToClipboard: mocks.copyToClipboard }));
 
-let component: ReturnType<typeof mount>;
+let component: ReturnType<typeof mount> | null = null;
 const writableVersion = {
   api_version: 1,
   build_date: "",
@@ -58,7 +58,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  unmount(component);
+  if (component) unmount(component);
+  component = null;
+  vi.useRealTimers();
   document.body.innerHTML = "";
   settings.loaded = false;
   settings.error = null;
@@ -155,12 +157,24 @@ describe("EmptyArchivePanel", () => {
     expect(document.body.textContent).toContain("No session folders found yet");
   });
 
+  it("lists only enabled agents' folders under the folders AgentsView checks", async () => {
+    settings.disabledAgents = ["codex"];
+    component = mount(EmptyArchivePanel, { target: document.body });
+    await tick();
+    const folders = document.querySelector(".empty-archive-folders")?.textContent ?? "";
+    expect(folders).toContain("/sessions/claude");
+    expect(folders).not.toContain("/sessions/codex");
+  });
+
   const hiddenDetectionCases = [
     { name: "settings loading", loading: true },
     { name: "settings error", error: true },
     { name: "collection unknown", collectionOff: null },
     { name: "collection off", collectionOff: true },
     { name: "a server that does not report found folders", olderServer: true },
+    { name: "a server that reports no providers", noProviders: true },
+    { name: "a provider with null found folders", nullFound: true },
+    { name: "every provider turned off", allDisabled: true },
   ];
   it.each(hiddenDetectionCases)("hides detection for $name", async (scenario) => {
     if (scenario.loading) settings.loaded = false;
@@ -171,6 +185,11 @@ describe("EmptyArchivePanel", () => {
         delete (provider as Partial<typeof provider>).found_dirs;
       }
     }
+    if (scenario.noProviders) settings.sessionProviders = [];
+    if (scenario.nullFound) {
+      (settings.sessionProviders[1] as { found_dirs: string[] | null }).found_dirs = null;
+    }
+    if (scenario.allDisabled) settings.disabledAgents = ["claude", "codex"];
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
     expect(document.body.textContent).not.toContain("Detected on");
@@ -178,8 +197,12 @@ describe("EmptyArchivePanel", () => {
     expect(document.body.textContent).toContain("Import a ChatGPT export");
   });
 
-  it("opens session provider settings and starts a sync", async () => {
-    const triggerSync = vi.spyOn(sync, "triggerSync").mockImplementation(() => {});
+  it("opens session provider settings, and rereads found folders once a sync finishes", async () => {
+    let finishSync: (() => void) | undefined;
+    const triggerSync = vi.spyOn(sync, "triggerSync").mockImplementation((onComplete) => {
+      finishSync = onComplete;
+    });
+    const refresh = vi.spyOn(settings, "refreshSessionProviders").mockResolvedValue();
     const navigate = vi.spyOn(router, "navigate");
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
@@ -187,6 +210,9 @@ describe("EmptyArchivePanel", () => {
       [...document.querySelectorAll("button")].find((item) => item.textContent?.trim() === label)!;
     button("Sync now").click();
     expect(triggerSync).toHaveBeenCalledTimes(1);
+    expect(refresh).not.toHaveBeenCalled();
+    finishSync?.();
+    expect(refresh).toHaveBeenCalledTimes(1);
     button("Choose folders").click();
     expect(navigate).toHaveBeenCalledWith("settings", { panel: "agent-directories" });
   });
@@ -206,7 +232,11 @@ describe("EmptyArchivePanel", () => {
       ["Copy prompt", "Copied"].includes(item.textContent?.trim() ?? ""),
     )!;
 
-  it("copies the setup prompt with its commands and confirms the copy", async () => {
+  const copyStatus = () =>
+    document.querySelector<HTMLElement>(".empty-archive-prompt [role='status']")!;
+
+  it("copies the setup prompt, announces it, and resets the label", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     mocks.copyToClipboard.mockResolvedValue(true);
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
@@ -215,19 +245,54 @@ describe("EmptyArchivePanel", () => {
     );
     promptButton().click();
     await vi.waitFor(() => expect(promptButton().textContent?.trim()).toBe("Copied"));
+    expect(copyStatus().textContent?.trim()).toBe("Prompt copied");
     const copied = mocks.copyToClipboard.mock.calls[0]![0];
     expect(copied).toContain("https://agentsview.io/llms.txt");
     expect(copied).toContain("`agentsview agent setup`");
+    vi.advanceTimersByTime(1500);
+    await tick();
+    expect(promptButton().textContent?.trim()).toBe("Copy prompt");
+    expect(copyStatus().textContent?.trim()).toBe("");
   });
 
-  it("keeps the copy label when the clipboard refuses", async () => {
+  it("shows and announces a failed copy", async () => {
     mocks.copyToClipboard.mockResolvedValue(false);
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
     promptButton().click();
-    await vi.waitFor(() => expect(mocks.copyToClipboard).toHaveBeenCalledTimes(1));
-    await tick();
+    await vi.waitFor(() =>
+      expect(copyStatus().textContent?.trim()).toBe(
+        "Couldn't copy. Select the prompt and copy it.",
+      ),
+    );
+    expect(copyStatus().classList.contains("kit-sr-only")).toBe(false);
     expect(promptButton().textContent?.trim()).toBe("Copy prompt");
+  });
+
+  it("schedules no label reset when the copy finishes after the page closes", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let finishCopy!: (ok: boolean) => void;
+    mocks.copyToClipboard.mockReturnValue(new Promise((resolve) => (finishCopy = resolve)));
+    component = mount(EmptyArchivePanel, { target: document.body });
+    await tick();
+    promptButton().click();
+    unmount(component);
+    component = null;
+    const timersAfterUnmount = vi.getTimerCount();
+    finishCopy(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(vi.getTimerCount()).toBe(timersAfterUnmount);
+  });
+
+  it("names the server and leaves out the local setup prompt on a remote connection", async () => {
+    vi.spyOn(runtime, "isRemoteConnection").mockReturnValue(true);
+    component = mount(EmptyArchivePanel, { target: document.body });
+    await tick();
+    expect(document.querySelector("#empty-archive-detected")?.textContent?.trim()).toBe(
+      "Detected on the server",
+    );
+    expect(document.body.textContent).not.toContain("Set up with your coding agent");
   });
 
   it("explains browser sync on a remote connection", async () => {

@@ -21,26 +21,39 @@
 
   const canImport = $derived(sync.serverVersion !== null && !sync.readOnly && !sync.archiveOnly);
   const enabledProviders = $derived(settings.sessionProviders.filter((provider) => !settings.disabledAgents.includes(provider.id)));
-  // Servers older than API version 52 do not report found_dirs, so they
-  // cannot say whether a folder exists.
+  // Servers older than API version 52 send no found_dirs, or no providers at
+  // all, so they cannot say whether a folder exists. With every provider
+  // turned off there is nothing to detect.
   const showDetection = $derived(
     canImport && sync.collectionOff === false && settings.loaded && !settings.error &&
-      enabledProviders.every((provider) => provider.found_dirs !== undefined),
+      enabledProviders.length > 0 &&
+      settings.sessionProviders.every((provider) => Array.isArray(provider.found_dirs)),
   );
   const detected = $derived(enabledProviders.filter((provider) => provider.found_dirs.length > 0));
   const checkedFolders = $derived(enabledProviders.filter((provider) => provider.dirs.length > 0));
+  // The prompt sets up the computer the browser runs on, not a remote server.
+  const showPrompt = $derived(!isRemoteConnection());
   // Odd segments were inside backticks and render as inline code.
   const promptSegments = AGENT_SETUP_PROMPT.split("`");
 
-  let promptCopied = $state(false);
-  let promptCopiedTimer: ReturnType<typeof setTimeout> | undefined;
-  $effect(() => () => clearTimeout(promptCopiedTimer));
+  let copyState = $state<"idle" | "copied" | "failed">("idle");
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
+  $effect(() => () => {
+    disposed = true;
+    clearTimeout(copyTimer);
+  });
 
   async function copyPrompt(): Promise<void> {
-    if (!(await copyToClipboard(AGENT_SETUP_PROMPT))) return;
-    promptCopied = true;
-    clearTimeout(promptCopiedTimer);
-    promptCopiedTimer = setTimeout(() => (promptCopied = false), 1500);
+    const ok = await copyToClipboard(AGENT_SETUP_PROMPT);
+    if (disposed) return;
+    clearTimeout(copyTimer);
+    copyState = ok ? "copied" : "failed";
+    if (ok) copyTimer = setTimeout(() => (copyState = "idle"), 1500);
+  }
+
+  function syncNow(): void {
+    sync.triggerSync(() => void settings.refreshSessionProviders());
   }
 </script>
 
@@ -80,12 +93,14 @@
               <p class="empty-archive-muted">{m.empty_archive_none_found_desc()}</p>
             {/if}
             <div class="empty-archive-buttons">
-              <Button size="sm" surface="solid" tone="info" onclick={() => router.navigate("settings", { panel: "agent-directories" })}>
-                {m.empty_archive_choose_folders()}
-              </Button>
-              <Button size="sm" busy={sync.syncing} disabled={sync.syncing} onclick={() => sync.triggerSync()}>
-                {m.empty_archive_sync_now()}
-              </Button>
+              <Button
+                size="sm"
+                surface="solid"
+                tone="info"
+                label={m.empty_archive_choose_folders()}
+                onclick={() => router.navigate("settings", { panel: "agent-directories" })}
+              />
+              <Button size="sm" busy={sync.syncing} label={m.empty_archive_sync_now()} onclick={syncNow} />
             </div>
             {#if checkedFolders.length > 0}
               <Disclosure variant="plain" title={m.empty_archive_checked_folders()} class="empty-archive-checked">
@@ -124,19 +139,28 @@
         <p class="empty-archive-muted empty-archive-remote">{m.import_sync_remote_unavailable()}</p>
       {/if}
 
-      <section class="empty-archive-sheet empty-archive-prompt" aria-labelledby="empty-archive-prompt-title">
-        <div class="empty-archive-sheet-head">
-          <h3 id="empty-archive-prompt-title">{m.empty_archive_agent_prompt_title()}</h3>
-        </div>
-        <p class="empty-archive-prompt-text">
-          {#each promptSegments as segment, i (i)}{#if i % 2 === 1}<InlineCode>{segment}</InlineCode>{:else}{segment}{/if}{/each}
-        </p>
-        <div class="empty-archive-prompt-actions">
-          <Button size="sm" label={promptCopied ? m.empty_archive_prompt_copied() : m.empty_archive_copy_prompt()} onclick={copyPrompt}>
-            {#if promptCopied}<CheckIcon size="14" aria-hidden="true" />{:else}<CopyIcon size="14" aria-hidden="true" />{/if}
-          </Button>
-        </div>
-      </section>
+      {#if showPrompt}
+        <section class="empty-archive-sheet empty-archive-prompt" aria-labelledby="empty-archive-prompt-title">
+          <div class="empty-archive-sheet-head">
+            <h3 id="empty-archive-prompt-title">{m.empty_archive_agent_prompt_title()}</h3>
+          </div>
+          <p class="empty-archive-prompt-text" lang="en">
+            {#each promptSegments as segment, i (i)}{#if i % 2 === 1}<InlineCode>{segment}</InlineCode>{:else}{segment}{/if}{/each}
+          </p>
+          <div class="empty-archive-prompt-actions">
+            <Button
+              size="sm"
+              label={copyState === "copied" ? m.empty_archive_prompt_copied() : m.empty_archive_copy_prompt()}
+              onclick={copyPrompt}
+            >
+              {#if copyState === "copied"}<CheckIcon size="14" aria-hidden="true" />{:else}<CopyIcon size="14" aria-hidden="true" />{/if}
+            </Button>
+            <p class="empty-archive-copy-status" class:kit-sr-only={copyState !== "failed"} role="status">
+              {#if copyState === "copied"}{m.empty_archive_prompt_copied_status()}{:else if copyState === "failed"}{m.empty_archive_copy_failed()}{/if}
+            </p>
+          </div>
+        </section>
+      {/if}
 
       <p class="empty-archive-docs">
         <span>{m.empty_archive_docs()}</span>
@@ -170,6 +194,7 @@
     margin: auto;
     padding: var(--space-6) 0;
     color: var(--text-primary);
+    container: empty-archive / inline-size;
   }
 
   h2 { margin: 0; font-size: var(--font-size-lg); font-weight: 600; }
@@ -221,8 +246,13 @@
   .empty-archive-detected li {
     display: grid;
     grid-template-columns: auto minmax(8rem, max-content) minmax(0, 1fr);
-    align-items: center;
+    align-items: baseline;
     gap: var(--space-2);
+  }
+  /* Centers the dot on the agent name's first line when the path wraps. */
+  .empty-archive-detected li > :global(.kit-status-dot) {
+    align-self: start;
+    margin-top: calc((1lh - 6px) / 2);
   }
   .empty-archive-agent { font-weight: 600; }
   .empty-archive-detected code, .empty-archive-folders code {
@@ -260,7 +290,18 @@
     line-height: 1.5;
     overflow-wrap: anywhere;
   }
-  .empty-archive-prompt-actions { padding: var(--space-3); }
+  .empty-archive-prompt-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-3);
+  }
+  .empty-archive-copy-status {
+    margin: 0;
+    color: var(--accent-red);
+    font-size: var(--font-size-sm);
+  }
 
   .empty-archive-docs {
     display: flex;
@@ -272,8 +313,9 @@
   }
   .empty-archive-docs a { color: var(--accent-blue, var(--text-primary)); }
 
-  @media (max-width: 640px) {
-    .empty-archive-detected li { grid-template-columns: auto minmax(0, 1fr); }
+  @container empty-archive (max-width: 560px) {
+    .empty-archive-detected { gap: var(--space-3); }
+    .empty-archive-detected li { grid-template-columns: auto minmax(0, 1fr); row-gap: var(--space-1); }
     .empty-archive-detected code { grid-column: 2; }
     .empty-archive-row { flex-wrap: wrap; }
   }
