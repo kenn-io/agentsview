@@ -80,7 +80,7 @@
 
   let mainModelInfo = $derived(
     messagesStore.sessionId === session?.id
-      ? messagesStore.mainModelInfo
+      ? messagesStore.displayMainModelInfo
       : { model: "", reasoningEffort: "" },
   );
   let mainModel = $derived(formatModelEffort(mainModelInfo));

@@ -672,13 +672,26 @@ quoted model keys to `~/.agentsview/config.toml`, then restart AgentsView:
 
 Usage combines both variants as `qwen3.6` and adds their tokens and costs
 together. Analytics gets the grouped **Model** filter, though it has no
-per-model rows. Each variant keeps its own pricing before totals are combined.
+per-model rows. Activity shows the group in its session table and model
+breakdown. Each variant keeps its own pricing before totals are combined.
 Keys and names must be non-empty, cannot have surrounding whitespace or commas,
 and cannot form alias chains or use the reserved names `__all__` and
 `__other__`.
 
 Plan-only usage counts each session once per model group, even if the session
 uses several variants in that group.
+
+Activity names models once its backend has aggregated the period, so its session
+table and model breakdown show a group name rather than the gateway key behind
+it. Breakdown rows that land in one group merge, and their agent minutes and
+costs add up under it. The **Models** total counts those groups.
+
+A session page names models the same way: its header badge, the chip that marks
+a message from another model, and each row of its usage breakdown show the
+group. Only the displayed name changes. The archive, the session messages and
+usage API, session exports, `report usage daily`, MCP, and the Resume command
+keep the reported model name. The session usage API also returns the
+`model_aliases` map, which the page uses to show group names.
 
 A saved filter naming one model variant keeps its one-variant meaning after you
 configure an alias, and the picker reflects that selection on the group row.

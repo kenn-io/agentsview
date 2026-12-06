@@ -33028,6 +33028,7 @@ type SessionUsageResponse struct {
 	HasCost             bool                            `json:"has_cost"`
 	HasRollupCost       *bool                           `json:"has_rollup_cost,omitempty"`
 	HasTokenData        bool                            `json:"has_token_data"`
+	ModelAliases        map[string]string               `json:"model_aliases,omitempty"`
 	Models              []string                        `json:"models" validate:"required"`
 	PeakContextTokens   int64                           `json:"peak_context_tokens"`
 	PlanUsage           *DBPlanUsageView                `json:"plan_usage,omitempty"`

@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vite-plus/test";
-import { computeMainModel, computeMainModelInfo, formatModelEffort } from "./model.js";
+import {
+  computeMainModel,
+  computeMainModelInfo,
+  formatModelEffort,
+  groupModelName,
+} from "./model.js";
 import type { DbMessage as Message } from "../api/generated/index.js";
 
 function msg(role: string, model: string, reasoning_effort?: string): Message {
@@ -122,6 +127,29 @@ describe("computeMainModelInfo", () => {
     ).toEqual({ model: "model", reasoningEffort: "" });
   });
 
+  it("counts gateway keys toward their model group", () => {
+    const aliases = { "m-00000000a1": "vendor/group", "m-00000000a2": "vendor/group" };
+    expect(
+      computeMainModelInfo(
+        [
+          msg("assistant", "m-00000000a1", "high"),
+          msg("assistant", "m-00000000a2", "high"),
+          msg("assistant", "other", "low"),
+        ],
+        aliases,
+      ),
+    ).toEqual({ model: "vendor/group", reasoningEffort: "high" });
+    // Without the map, the single "other" message wins the alphabetical tie
+    // against each one-message key.
+    expect(
+      computeMainModel([
+        msg("assistant", "m-00000000a1"),
+        msg("assistant", "m-00000000a2"),
+        msg("assistant", "other"),
+      ]),
+    ).toBe("m-00000000a1");
+  });
+
   it("formats absent effort as model only", () => {
     expect(formatModelEffort({ model: "model", reasoningEffort: "" })).toBe("model");
     expect(formatModelEffort({ model: "model", reasoningEffort: "high" })).toBe("model high");
@@ -129,5 +157,17 @@ describe("computeMainModelInfo", () => {
 
   it("formats an empty model as an empty label", () => {
     expect(formatModelEffort({ model: "", reasoningEffort: "high" })).toBe("");
+  });
+});
+
+describe("groupModelName", () => {
+  it("never resolves a reported name to an inherited object property", () => {
+    expect(groupModelName({}, "constructor")).toBe("constructor");
+    expect(groupModelName({}, "toString")).toBe("toString");
+    expect(computeMainModel([msg("assistant", "constructor")])).toBe("constructor");
+  });
+
+  it("applies an alias configured for such a name", () => {
+    expect(groupModelName({ constructor: "vendor/group" }, "constructor")).toBe("vendor/group");
   });
 });

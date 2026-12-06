@@ -10,6 +10,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   import { formatMessageForCopy } from "../../utils/copy-message.js";
   import { sessionAncestryMatches } from "../../utils/session-ancestry.js";
   import { messages as messagesStore } from "../../stores/messages.svelte.js";
+  import { modelAliases } from "../../stores/modelAliases.svelte.js";
   import { sessionTiming } from "../../stores/sessionTiming.svelte.js";
   import { liveTick } from "../../stores/liveTick.svelte.js";
   import { generatedErrorMessage, isRemoteConnection } from "../../api/runtime.js";
@@ -65,10 +66,13 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   let hasSearchQuery = $derived(activeSearchOrdinal !== undefined && inSessionSearch.isActive);
   let isUser = $derived(message.role === "user");
   let mainModel = $derived(!isSubagentContext && messagesStore.sessionId === message.session_id
-    ? messagesStore.mainModel : "");
+    ? messagesStore.displayMainModel : "");
+  // Compare and show group names, so two gateway keys for one model do not
+  // mark each other's messages as from another model.
   let offMainModel = $derived.by((): string => {
     if (isUser || !message.model || !mainModel) return "";
-    return message.model !== mainModel ? message.model : "";
+    const model = modelAliases.name(message.model);
+    return model !== mainModel ? model : "";
   });
   let hasContextTokens = $derived(message.has_context_tokens ?? message.context_tokens > 0);
   let hasOutputTokens = $derived(message.has_output_tokens ?? message.output_tokens > 0);
