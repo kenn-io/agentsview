@@ -182,9 +182,9 @@ func (h *chromeHost) read(conn *chromeConnection) {
 		if reply.Error != "" {
 			response.err = errors.New(reply.Error)
 		}
-		if reply.Unsupported {
-			// The extension predates this platform. Fail only this request;
-			// the connection still serves the platforms it knows.
+		if reply.Unsupported || reply.Error == chromehost.UnsupportedBrowserFetchPath {
+			// The extension predates this platform or request shape. Fail only
+			// this request; the connection still serves what the extension knows.
 			response.err = chromehost.ErrCompatibility
 		}
 		conn.mu.Lock()

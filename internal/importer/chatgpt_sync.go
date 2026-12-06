@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"net/url"
 	"regexp"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -22,6 +24,7 @@ var chatGPTRequests = browserRequests(parser.AgentChatGPT)
 const (
 	chatGPTListRequest = iota
 	chatGPTDetailRequest
+	chatGPTProjectListRequest
 )
 
 // The list and detail endpoints stamp update_time independently; one real capture showed detail 0.68 s later.
@@ -44,37 +47,50 @@ func chatGPTFreshness(updatedAt time.Time, session *db.Session) uint64 {
 	return browserFreshness(strconv.FormatInt(updatedAt.UnixMilli(), 10), session)
 }
 
-// chatGPTDetailGap delays each detail request by 3 s with jitter.
+// chatGPTDetailGap spaces detail request starts by 3 s with jitter.
 // Tests set it to zero to disable pacing.
 var chatGPTDetailGap = 3 * time.Second
+
+func paceChatGPTDetails(fetch BrowserFetch, gap time.Duration) BrowserFetch {
+	var next time.Time
+	return func(ctx context.Context, path string) (BrowserResponse, error) {
+		if err := waitBrowserDelay(ctx, time.Until(next)); err != nil {
+			return BrowserResponse{}, err
+		}
+		if err := ctx.Err(); err != nil {
+			return BrowserResponse{}, err
+		}
+		next = time.Now().Add(jitteredBrowserGap(gap))
+		return fetch(ctx, path)
+	}
+}
 
 // syncChatGPT appends new turns and replaces edited conversation branches.
 func syncChatGPT(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch, opts BrowserSyncOptions, cb *ImportCallbacks) (stats ImportStats, retErr error) {
 	platform := chatGPTPlatform()
-	seen := make(map[string]struct{})
 	runner := newBrowserSync(store, platform, &stats, opts, cb)
-	for _, archived := range []bool{false, true} {
-		for offset := 0; ; {
-			raw, err := fetchBrowser(ctx, platform, fetch, chatGPTRequest(chatGPTListRequest, "", offset, archived))
-			if err != nil {
-				return stats, err
-			}
-			var page struct {
-				Items []jsontext.Value `json:"items"`
-				Total *int             `json:"total"`
-			}
-			if err := json.Unmarshal(raw, &page); err != nil {
-				return stats, err
-			}
-			if page.Items == nil {
-				return stats, errors.New("ChatGPT list had no items")
-			}
-			if len(page.Items) == 0 {
-				break
-			}
-			for _, item := range page.Items {
+	fetchDetail := paceChatGPTDetails(fetch, chatGPTDetailGap)
+	syncOne := func(id string, updatedAt time.Time) error {
+		sessionID := "chatgpt:" + id
+		return runner.conversation(ctx, sessionID, browserConversation{
+			freshness: func(session *db.Session) uint64 { return chatGPTFreshness(updatedAt, session) },
+			fetch: func(ctx context.Context) ([]byte, error) {
+				return fetchBrowser(ctx, platform, fetchDetail, chatGPTRequest(chatGPTDetailRequest, id, 0, false))
+			},
+			parse: func(detail []byte) (parser.ParseResult, error) {
+				return parseChatGPTSyncConversation(platform, detail, sessionID)
+			},
+			write: syncChatGPTConversation,
+			matches: func(_ []byte, result parser.ParseResult) bool {
+				return result.Session.EndedAt.Sub(updatedAt).Abs() <= chatGPTUpdateSkew
+			},
+		})
+	}
+	visitItems := func(visit func(string, time.Time) error) func([]jsontext.Value) error {
+		return func(items []jsontext.Value) error {
+			for _, item := range items {
 				if err := ctx.Err(); err != nil {
-					return stats, err
+					return err
 				}
 				var marker struct {
 					ID        string         `json:"id"`
@@ -82,41 +98,101 @@ func syncChatGPT(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch
 				}
 				parseErr := json.Unmarshal(item, &marker)
 				_, uuidErr := uuid.Parse(marker.ID)
-				if parseErr != nil || uuidErr != nil {
-					stats.Errors++
-					cb.progress(stats)
-					continue
-				}
 				updatedAt, validTime := chatGPTUpdateTime(marker.UpdatedAt)
-				if !validTime {
+				if parseErr != nil || uuidErr != nil || !validTime {
 					stats.Errors++
 					cb.progress(stats)
 					continue
 				}
-				if _, ok := seen[marker.ID]; ok {
-					continue
+				if err := visit(marker.ID, updatedAt); err != nil {
+					return err
 				}
-				seen[marker.ID] = struct{}{}
-				id := "chatgpt:" + marker.ID
-				err := runner.conversation(ctx, id, browserConversation{
-					freshness: func(session *db.Session) uint64 { return chatGPTFreshness(updatedAt, session) },
-					fetch: func(ctx context.Context) ([]byte, error) {
-						if err := waitBrowserGap(ctx, chatGPTDetailGap); err != nil {
-							return nil, err
-						}
-						return fetchBrowser(ctx, platform, fetch, chatGPTRequest(chatGPTDetailRequest, marker.ID, 0, false))
-					},
-					parse: func(detail []byte) (parser.ParseResult, error) {
-						return parseChatGPTSyncConversation(platform, detail, id)
-					},
-					write: syncChatGPTConversation,
-					matches: func(_ []byte, result parser.ParseResult) bool {
-						return result.Session.EndedAt.Sub(updatedAt).Abs() <= chatGPTUpdateSkew
-					},
-				})
-				if err != nil {
-					return stats, err
-				}
+			}
+			return nil
+		}
+	}
+	if len(opts.ChatGPTProjects) == 0 {
+		seen := make(map[string]bool)
+		visit := visitItems(func(id string, updatedAt time.Time) error {
+			if seen[id] {
+				return nil
+			}
+			seen[id] = true
+			return syncOne(id, updatedAt)
+		})
+		if err := syncChatGPTRegularPages(ctx, platform, fetch, visit); err != nil {
+			return stats, err
+		}
+		return stats, runner.formatErr
+	}
+
+	// Project and ordinary lists can report different timestamps for the same chat.
+	// Use its newest marker while preserving the order in which chats first appeared.
+	var order []string
+	newest := make(map[string]time.Time)
+	collect := visitItems(func(id string, updatedAt time.Time) error {
+		previous, seen := newest[id]
+		if !seen {
+			order = append(order, id)
+		}
+		if !seen || updatedAt.After(previous) {
+			newest[id] = updatedAt
+		}
+		return nil
+	})
+	// A Project the signed-in account cannot open (403) or that no longer
+	// exists (404) counts as one error and does not stop the other scopes.
+	var projectErrs []error
+	for _, project := range opts.ChatGPTProjects {
+		err := syncChatGPTProjectPages(ctx, platform, fetch, project, collect)
+		if httpErr, ok := errors.AsType[*browserHTTPError](err); ok && (httpErr.status == 403 || httpErr.status == 404) {
+			stats.Errors++
+			cb.progress(stats)
+			projectErrs = append(projectErrs, err)
+			continue
+		}
+		if err != nil {
+			return stats, err
+		}
+	}
+	if opts.ChatGPTIncludeRegular {
+		if err := syncChatGPTRegularPages(ctx, platform, fetch, collect); err != nil {
+			return stats, err
+		}
+	}
+	for _, id := range order {
+		if err := ctx.Err(); err != nil {
+			return stats, err
+		}
+		if err := syncOne(id, newest[id]); err != nil {
+			return stats, err
+		}
+	}
+	return stats, errors.Join(append(projectErrs, runner.formatErr)...)
+}
+
+func syncChatGPTRegularPages(ctx context.Context, platform BrowserPlatform, fetch BrowserFetch, visit func([]jsontext.Value) error) error {
+	for _, archived := range []bool{false, true} {
+		for offset := 0; ; {
+			raw, err := fetchBrowser(ctx, platform, fetch, chatGPTRequest(chatGPTListRequest, "", offset, archived))
+			if err != nil {
+				return err
+			}
+			var page struct {
+				Items []jsontext.Value `json:"items"`
+				Total *int             `json:"total"`
+			}
+			if err := json.Unmarshal(raw, &page); err != nil {
+				return err
+			}
+			if page.Items == nil {
+				return errors.New("ChatGPT list had no items")
+			}
+			if len(page.Items) == 0 {
+				break
+			}
+			if err := visit(page.Items); err != nil {
+				return err
 			}
 			if page.Total != nil && offset+len(page.Items) >= *page.Total {
 				break
@@ -124,7 +200,72 @@ func syncChatGPT(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch
 			offset += len(page.Items)
 		}
 	}
-	return stats, runner.formatErr
+	return nil
+}
+
+func chatGPTProjectListPath(project, cursor string) string {
+	return browserRequest(chatGPTRequests, chatGPTProjectListRequest, "{project}", project, "{cursor}", url.QueryEscape(cursor))
+}
+
+func syncChatGPTProjectPages(ctx context.Context, platform BrowserPlatform, fetch BrowserFetch, project config.ChatGPTProject, visit func([]jsontext.Value) error) error {
+	if !config.ValidChatGPTProjectID(project.ID) {
+		return errors.New("invalid ChatGPT Project ID")
+	}
+	wrapProjectErr := func(err error) error {
+		return fmt.Errorf("ChatGPT Project %q (%s): %w", project.Name, project.ID, err)
+	}
+	cursor := "0"
+	seenCursors := map[string]struct{}{cursor: {}}
+	for {
+		path := chatGPTProjectListPath(project.ID, cursor)
+		raw, err := fetchBrowser(ctx, platform, fetch, path)
+		if err != nil {
+			return wrapProjectErr(err)
+		}
+		var page struct {
+			Items  []jsontext.Value `json:"items"`
+			Cursor jsontext.Value   `json:"cursor"`
+		}
+		if err := json.Unmarshal(raw, &page); err != nil {
+			return wrapProjectErr(err)
+		}
+		if page.Items == nil {
+			return wrapProjectErr(errors.New("list had no items"))
+		}
+		if len(page.Items) == 0 {
+			return nil
+		}
+		if err := visit(page.Items); err != nil {
+			return err
+		}
+		next, err := chatGPTProjectCursor(page.Cursor)
+		if err != nil {
+			return wrapProjectErr(err)
+		}
+		if next == "" {
+			return nil
+		}
+		if _, exists := seenCursors[next]; exists {
+			return wrapProjectErr(errors.New("repeated pagination cursor"))
+		}
+		seenCursors[next] = struct{}{}
+		cursor = next
+	}
+}
+
+func chatGPTProjectCursor(raw jsontext.Value) (string, error) {
+	if len(raw) == 0 || raw.Kind() == 'n' {
+		return "", nil
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err == nil && len(value) <= 512 {
+		return value, nil
+	}
+	var numeric uint64
+	if err := json.Unmarshal(raw, &numeric); err == nil {
+		return strconv.FormatUint(numeric, 10), nil
+	}
+	return "", errors.New("ChatGPT Project returned an invalid pagination cursor")
 }
 
 func parseChatGPTSyncConversation(platform BrowserPlatform, detail []byte, id string) (parser.ParseResult, error) {

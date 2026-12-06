@@ -44,6 +44,14 @@ func (s *Server) registerImportRoutes() {
 	}
 	registerRoute(group, http.MethodGet, "/claude-ai/chrome", "Get Chrome Sync status", s.humaChromeStatus,
 		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localChrome) })
+	registerRoute(group, http.MethodGet, "/chatgpt/projects", "List saved ChatGPT Projects", s.humaListChatGPTProjects,
+		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localChrome) })
+	registerRoute(group, http.MethodPost, "/chatgpt/projects", "Save a ChatGPT Project", s.humaSaveChatGPTProject,
+		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localChrome) })
+	registerRoute(group, http.MethodPut, "/chatgpt/projects/selection", "Save the selected ChatGPT Projects", s.humaSaveChatGPTProjectSelection,
+		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localChrome) })
+	registerRoute(group, http.MethodDelete, "/chatgpt/projects/{id}", "Remove a saved ChatGPT Project", s.humaDeleteChatGPTProject,
+		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localChrome) })
 	s.stream(group, http.MethodPost, "/{platform}/sync", "Sync browser conversations",
 		func(ctx context.Context, in *browserSyncInput) (*huma.StreamResponse, error) {
 			return s.humaSyncBrowser(ctx, in, &results)
@@ -146,6 +154,20 @@ func (s *Server) humaSyncBrowser(ctx context.Context, in *browserSyncInput, resu
 		return nil, apiError(http.StatusNotImplemented, "sync requires a local archive")
 	}
 	opts := importer.BrowserSyncOptions{Machine: s.cfg.InstallationID}
+	if platform.Agent == parser.AgentChatGPT {
+		s.mu.RLock()
+		chatGPT := s.cfg.ChatGPT
+		s.mu.RUnlock()
+		if err := chatGPT.Err; err != nil {
+			return nil, apiErrorWithCode(http.StatusConflict, "chatgpt_config_invalid", err.Error())
+		}
+		opts.ChatGPTProjects = chatGPT.SelectedProjects()
+		opts.ChatGPTIncludeRegular = !chatGPT.SkipRegular
+		if len(opts.ChatGPTProjects) == 0 && chatGPT.SkipRegular {
+			return nil, apiErrorWithCode(http.StatusConflict, "chatgpt_scope_empty",
+				"Select regular conversations or a saved ChatGPT Project, then Sync again")
+		}
+	}
 	if platform.Agent == parser.AgentClaudeAI {
 		if err := s.cfg.ClaudeAI.Err; err != nil {
 			return nil, apiErrorWithCode(http.StatusConflict, "claude_ai_config_invalid", err.Error())

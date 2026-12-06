@@ -3,7 +3,12 @@
  */
 import type {
   BrowserSyncResultInputBody,
+  ChatGPTProjectConfig,
+  ChatGPTProjectSaveInputBody,
+  ChatGPTProjectSelectionInputBody,
+  ChatGPTProjectState,
   ChromeStatusOutputBody,
+  DeleteApiV1ImportChatgptProjectsByIdPathParameters,
   PostApiV1ImportByPlatformSyncParams,
   PostApiV1ImportByPlatformSyncPathParameters,
   PostApiV1ImportChatgptBody,
@@ -54,6 +59,117 @@ export const postApiV1ImportChatgpt = async (
     ...options,
     method: "POST",
     body: formData,
+  });
+};
+
+export const getGetApiV1ImportChatgptProjectsUrl = () => {
+  return `/api/v1/import/chatgpt/projects`;
+};
+
+/**
+ * @summary List saved ChatGPT Projects
+ */
+export const getApiV1ImportChatgptProjects = async (
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<ChatGPTProjectState> => {
+  return orvalFetch<ChatGPTProjectState>(getGetApiV1ImportChatgptProjectsUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getPostApiV1ImportChatgptProjectsUrl = () => {
+  return `/api/v1/import/chatgpt/projects`;
+};
+
+/**
+ * @summary Save a ChatGPT Project
+ */
+export const postApiV1ImportChatgptProjects = async (
+  chatGPTProjectSaveInputBody: ChatGPTProjectSaveInputBody,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<ChatGPTProjectConfig> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return orvalFetch<ChatGPTProjectConfig>(getPostApiV1ImportChatgptProjectsUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(chatGPTProjectSaveInputBody),
+  });
+};
+
+export const getPutApiV1ImportChatgptProjectsSelectionUrl = () => {
+  return `/api/v1/import/chatgpt/projects/selection`;
+};
+
+/**
+ * @summary Save the selected ChatGPT Projects
+ */
+export const putApiV1ImportChatgptProjectsSelection = async (
+  chatGPTProjectSelectionInputBody: ChatGPTProjectSelectionInputBody,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<void> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return orvalFetch<void>(getPutApiV1ImportChatgptProjectsSelectionUrl(), {
+    ...options,
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(chatGPTProjectSelectionInputBody),
+  });
+};
+
+export const getDeleteApiV1ImportChatgptProjectsByIdUrl = ({
+  id,
+}: DeleteApiV1ImportChatgptProjectsByIdPathParameters) => {
+  return `/api/v1/import/chatgpt/projects/${encodeURIComponent(String(id))}`;
+};
+
+/**
+ * @summary Remove a saved ChatGPT Project
+ */
+export const deleteApiV1ImportChatgptProjectsById = async (
+  { id }: DeleteApiV1ImportChatgptProjectsByIdPathParameters,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<void> => {
+  return orvalFetch<void>(getDeleteApiV1ImportChatgptProjectsByIdUrl({ id }), {
+    ...options,
+    method: "DELETE",
   });
 };
 

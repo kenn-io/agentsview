@@ -8,11 +8,17 @@ import (
 
 const FrameLimit = 64 << 20
 
-// Version covers message encoding and supported request shapes; bump both
-// peers together. A new request field, or a new or changed path shape for a
-// platform an older extension already knows, needs a bump. A new platform does
-// not: an extension that does not know it replies unsupported.
+// Version covers message encoding and request fields; bump both peers together
+// when changing the wire format or adding a request field. A new platform does
+// not need a bump (an older extension replies unsupported), and a new path
+// shape on a known platform fails only that request with
+// UnsupportedBrowserFetchPath, which the server maps to ErrCompatibility.
 const Version = 2
+
+// UnsupportedBrowserFetchPath is the error text shipped extensions return when
+// a request path does not match their allowlist. Keep this string in sync with
+// frontend/chrome-extension/worker.js.
+const UnsupportedBrowserFetchPath = "Unsupported browser fetch path"
 
 var ErrCompatibility = errors.New("Restart AgentsView if you upgraded it, run agentsview source chrome setup, reload the extension at chrome://extensions, then Sync again.") //nolint:staticcheck // Recovery instructions appear directly in the UI.
 

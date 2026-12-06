@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/httputil"
 	"go.kenn.io/agentsview/internal/parser"
@@ -54,6 +55,10 @@ type BrowserSyncOptions struct {
 	// ClaudeAIOrganizations lists lowercase organization UUIDs to import;
 	// empty imports every chat organization. Only Claude.ai reads it.
 	ClaudeAIOrganizations []string
+	// ChatGPTProjects lists selected Projects in sync order. Empty uses the ordinary chat lists.
+	ChatGPTProjects []config.ChatGPTProject
+	// ChatGPTIncludeRegular also scans the ordinary chat lists when Projects are selected.
+	ChatGPTIncludeRegular bool
 	// Now reads the current time; nil means time.Now. Only tests set it.
 	Now func() time.Time
 }
@@ -154,11 +159,22 @@ func recentlyUpdated(updatedAt, now time.Time) bool {
 // waitBrowserGap paces detail requests: it waits gap with up to 400 ms of
 // jitter either way. A zero gap does not wait.
 func waitBrowserGap(ctx context.Context, gap time.Duration) error {
+	return waitBrowserDelay(ctx, jitteredBrowserGap(gap))
+}
+
+func jitteredBrowserGap(gap time.Duration) time.Duration {
 	if gap <= 0 {
-		return nil
+		return 0
 	}
 	jitter := time.Duration(rand.Int64N(int64(800*time.Millisecond))) - 400*time.Millisecond
-	timer := time.NewTimer(gap + jitter)
+	return gap + jitter
+}
+
+func waitBrowserDelay(ctx context.Context, delay time.Duration) error {
+	if delay <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():

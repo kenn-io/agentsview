@@ -50,9 +50,10 @@ func TestClaudeAIFreshnessGolden(t *testing.T) {
 // allowlist accepts every fixture line, so Go and the extension agree on
 // each path Sync builds.
 const (
-	browserPathOrganization = "11111111-1111-4111-8111-111111111111"
-	browserPathConversation = "22222222-2222-4222-8222-222222222222"
-	browserPathGeminiChat   = "c_0123456789abcdef"
+	browserPathOrganization   = "11111111-1111-4111-8111-111111111111"
+	browserPathConversation   = "22222222-2222-4222-8222-222222222222"
+	browserPathChatGPTProject = "g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	browserPathGeminiChat     = "c_0123456789abcdef"
 	// Grok page tokens are UUIDs; the allowlist accepts no other value.
 	browserPathGrokPageToken = "33333333-3333-4333-8333-333333333333"
 )
@@ -71,6 +72,8 @@ var browserPathBuilders = map[parser.AgentType]func() []string{
 			chatGPTRequest(chatGPTListRequest, "", 0, false),
 			chatGPTRequest(chatGPTListRequest, "", 50, true),
 			chatGPTRequest(chatGPTDetailRequest, browserPathConversation, 0, false),
+			chatGPTProjectListPath(browserPathChatGPTProject, "0"),
+			chatGPTProjectListPath(browserPathChatGPTProject, "next+/="),
 		}
 	},
 	parser.AgentGeminiApps: func() []string {
