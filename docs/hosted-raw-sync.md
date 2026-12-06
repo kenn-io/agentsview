@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-19
+last_edited: 2026-12-05
 title: Hosted Raw Sync
 description: Upload original session files to an operator-managed server and resume interrupted transfers
 ---
@@ -311,10 +311,16 @@ that limit before another claim fails the job with error class `lease`.
 Exhausted jobs stay failed until a new source or processing-version selection
 provides new work, or an operator runs `replica pg raw-reparse --repair`.
 
+A capture whose canonical manifest exceeds 1 MiB is never uploaded. The laptop
+names the source in a `raw capture rejected` warning on standard error, reports
+the backfill or watch pass incomplete, continues with other sources, and keeps
+the generations already uploaded for that source.
+
 Equivalent content from several devices coalesces when it shares a stable
-provider session identity. Piebald's numeric database IDs stay scoped to their
-source, so unrelated chats on different devices do not merge. Without a stable
-provider identity, sources stay separate even when their content matches.
+provider session identity. Piebald's numeric database IDs and Hermes session IDs
+stay scoped to their physical source, so unrelated chats, profiles, or devices
+do not merge. Without a stable provider identity, sources stay separate even
+when their content matches.
 
 Device machine filters are available in 0.47.0 and later. The **Machine** filter
 lists contributing devices by their enrollment display names. Its stable
@@ -447,8 +453,8 @@ Omit `hosted` to use `default_pg`. Both targets must already be migrated to a
 current schema, and the hosted parse worker must run the same processing version
 as the CLI binary. To compare one laptop at a time, pass
 `--machine <legacy-machine>` and `--device <hosted-device-id>` together, and
-optionally `--provider <agent>`. Unscoped runs treat Piebald sessions and
-host-prefixed legacy IDs (`host~id`) as unmatchable or legacy-only; pass
+optionally `--provider <agent>`. Unscoped runs treat Piebald and Hermes sessions
+and host-prefixed legacy IDs (`host~id`) as unmatchable or legacy-only; pass
 `--machine` and `--device` together to pair them. To verify an adopted schema
 that holds both retained legacy rows and new raw projections in one schema, pass
 the same hosted target name to `--legacy` and as the hosted target.
@@ -565,6 +571,129 @@ Keep the same device ID, credential, server, and provider configuration for the
 handoff. Because the watcher owns the same checkpoint writer and continues from
 the acknowledged source heads left by the backfill, do not run both commands at
 the same time.
+
+### Hermes homes and profiles
+
+Hermes supports native raw backfill and watch. Upgrade the hosted parse worker
+before uploading Hermes raw captures, or run `replica pg raw-reparse --repair`
+if an older worker already failed a Hermes job. Select Hermes with
+`--provider hermes` during backfill. Each home or profile uploads as one source:
+an online backup of `state.db`, when present, plus its JSONL and legacy
+`session_*.json` transcripts. Committed WAL content is included in the backup;
+SQLite coordination files are not uploaded separately. Homes containing only
+legacy transcripts are also supported. Augure Desktop remains separate and does
+not support raw capture.
+
+Every selected home or profile container must exist. A default configuration
+selects `~/.hermes/sessions`, `~/AppData/Local/hermes/sessions` and
+`~/.hermes/profiles` on every operating system, and backfill refuses to start
+while a selected root is missing. Set `hermes_sessions_dirs` to the roots that
+exist before the initial backfill.
+
+How a root is spelled decides what it captures:
+
+- `~/.hermes/sessions`, or any bare `.../sessions`, is the transcript directory
+  of its parent home, so the home is `~/.hermes` and its database is
+  `~/.hermes/state.db`. When that `sessions` is a link to a directory outside
+  the home, even a missing one, raw capture still uploads the home's own
+  database, never one next to the link's target. The outside transcripts are
+  not uploaded with the home, so discovery for that home stays incomplete and
+  warns. Adding that directory to `hermes_sessions_dirs` uploads it as a
+  separate source under its own root; the home's warning and incomplete status
+  remain. A link to another directory inside the home keeps that directory's
+  transcripts, and raw watch also watches the home's database and its WAL.
+- `.../state.db` makes its directory the home, whether the database exists yet
+  or not, including `~/.hermes/profiles/state.db`, which selects that database
+  alone unless `~/.hermes/profiles` is also configured as a container. Use it
+  for a home whose own directory is named `sessions`: a bare `.../sessions`
+  that contains its own `state.db` or `sessions/` is skipped as incomplete
+  discovery, with a message naming the `.../sessions/state.db` spelling to
+  configure instead.
+- Any other directory, including a link to another home's `sessions/`, is a home
+  or a flat transcript directory of its own and never picks up a database next
+  to it. An alias to a directory named `sessions`, `state.db` or
+  `.hermes/profiles` is uploaded as that directory's own home, never as a
+  container and never as its parent home.
+- `~/.hermes/profiles`, including a link to it, is a profiles container.
+
+Roles follow the spelling you configured, even after AgentsView resolves links
+in it. Two spellings of one directory, such as a link `~/.hermes/sessions` and
+an alias to the same transcripts, each keep their own role in either order and
+upload as two sources that carry the same transcript files. This includes a
+profiles container and a bare `.../sessions` directory that resolve to the same
+directory. Start a new run ID if you retarget a configured link or change a
+directory between an ordinary home and a profiles container, even if its
+resolved path stays the same. A database-only home can omit `sessions/`;
+AgentsView captures `state.db` and keeps the sessions path in its watch plan for
+transcripts added later. A configured profiles container stays the owner of its
+individual profile sources, including profiles created later. Symlinks and files
+directly inside the container are not profiles, as in local parsing, so they are
+not captured and do not stop the other profiles.
+
+Raw capture follows a linked `sessions/` directory or transcript only when the
+link resolves inside the same home, so one profile never captures another's
+files. A link to anywhere else, a dangling link and a directory with a
+transcript-shaped name are skipped without failing the home, while the rest of
+the home still uploads. A `sessions/` directory outside the home, including a
+missing outside target, leaves that home incomplete and warns even when the rest
+uploads. Add it as its own root, as described above, to upload it.
+
+Hosted Hermes refreshes replace session content but preserve archived sessions
+omitted from later snapshots, including removed database rows or transcripts.
+Delete or exclude archived sessions explicitly in AgentsView. Identical native
+session IDs in different homes stay separate and receive source-scoped public
+IDs (`hermes:<id>~source-...`); a bare local `hermes:<id>` resolves against
+`--server` only when unique across profiles and sources. Adding or removing a
+home's database keeps the same source identity. Offset-free transcript
+timestamps use the parser machine's timezone; exact local/hosted timestamp
+parity requires the same timezone.
+
+#### Hermes home size limits
+
+Each home or profile is one source with one manifest, so the
+[shared limits](#isolation-and-processing-limits) apply to each home separately,
+not summed across profiles:
+
+- **4,096 manifest entries.** `state.db` counts as one entry, and so does each
+  `.jsonl` and `session_*.json` transcript. A session with both a JSONL and a
+  legacy JSON transcript counts twice.
+- **1 MiB canonical manifest.** Entry paths count toward it, so a home within
+  the entry limit can still exceed the bound when its file names are long. Raw
+  capture then skips that home without uploading it, names it in a
+  `raw capture rejected` warning on standard error, and reports the pass
+  incomplete while other homes continue.
+- **1 GiB materialized source.** Custody can still retain a larger capture, but
+  the hosted worker fails that generation with a `size_limit` diagnostic.
+
+AgentsView counts a home's entries before backing up `state.db` or hashing any
+file. A home with more than 4,096 entries is skipped: discovery records it as
+incomplete with the home, the count it reached and the limit, then continues
+with sibling profiles and other providers. Watch keeps capturing and uploading
+the other homes, and a full audit reports discovery as incomplete. A backfill
+captures the other homes but stays incomplete, with `discovery_incomplete` in
+its failures, until the home is back within the limit. Sessions already archived
+from a skipped or `size_limit` home stay archived; skipping never deletes them.
+
+Watch limits how much discovery it does per audit. If an oversized home comes
+first, watch can take several hours to reach a later sibling without filesystem
+events. The discovery cursor resumes where it stopped at each audit interval.
+
+Backfill output, including `--format json`, and the checkpoint omit local paths,
+so they report only that discovery is incomplete. Each discovery pass of
+backfill or watch also writes a warning to standard error that names the skipped
+home or root and what to change, for example:
+
+```text
+hermes: raw capture skipped /data/hermes: Hermes home has at least 4097 manifest entries; the per-home limit is 4096
+hermes: raw capture skipped /data/agents/sessions: it holds its own state.db or sessions directory; configure /data/agents/sessions/state.db to upload it as a Hermes home
+```
+
+| Example                                                     | Entries      | Result                                |
+| ----------------------------------------------------------- | ------------ | ------------------------------------- |
+| `~/.hermes` with a 300 MiB `state.db` and 1,200 transcripts | 1,201        | Supported, about 0.5 GiB materialized |
+| Three profiles, each with a database and 4,095 transcripts  | 4,096 each   | Supported; each profile is separate   |
+| A home with `state.db` and 4,096 transcripts                | 4,097        | Skipped; discovery incomplete         |
+| A 900 MiB `state.db` plus 200 MiB of transcripts            | Within limit | Retained; worker reports `size_limit` |
 
 ## Laptop raw watch daemon
 

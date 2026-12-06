@@ -11,6 +11,15 @@ The latest release is
 
 **New features**
 
+- Hermes sessions can now reach hosted archives through native raw sync. Set
+  `hermes_sessions_dirs` to existing homes or profiles roots, then run
+  `agentsview source raw backfill --provider hermes` and
+  `agentsview source raw watch`. Each Hermes home or profile uploads as one
+  source: a consistent backup of its database plus its transcripts. Sessions
+  stay archived after Hermes prunes them. A home with more than 4,096 files,
+  counting its database, is skipped and keeps the backfill incomplete while the
+  other homes still upload; see
+  [Hermes homes and profiles](/docs/hosted-raw-sync/#hermes-homes-and-profiles).
 - Push one archived session to another authenticated AgentsView instance with
   `agentsview push`. Enable `accept_session_push` on the receiving instance.
   See [Push one archived session](/docs/remote-access/#push-one-archived-session).

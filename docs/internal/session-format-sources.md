@@ -5080,6 +5080,53 @@ schemas keep their existing ordering behavior.
   checks because an ancestor can change their resolved job. Other selected
   members read transcript payloads. The new fingerprint format causes one
   reparse of previously imported sessions as they are checked.
+- **Raw capture check (2026-11-02):** Reverified
+  [hermes_state.py](https://github.com/NousResearch/hermes-agent/blob/489c1ac298f8ed13ccd688c97e4097f161046c0b/hermes_state.py)
+  and
+  [hermes_state_dbfile.py](https://github.com/NousResearch/hermes-agent/blob/489c1ac298f8ed13ccd688c97e4097f161046c0b/hermes_state_dbfile.py),
+  and
+  [hermes_state_wal.py](https://github.com/NousResearch/hermes-agent/blob/489c1ac298f8ed13ccd688c97e4097f161046c0b/hermes_state_wal.py).
+  The database lives at `get_hermes_home()/state.db`; a replaced database can
+  fall back to appending `HERMES_HOME/sessions/<id>.jsonl`. WAL/SHM belong to the
+  live database generation. AgentsView captures a standalone online backup with
+  committed WAL content and the JSONL/legacy JSON companions its parser reads.
+  Each configured home/profile keeps its own source identity, including homes
+  temporarily lacking a database. Hosted snapshots preserve omitted archived
+  members. See [Hermes raw capture](../hosted-raw-sync.md#hermes-homes-and-profiles)
+  for root availability, retention and timezone limits.
+- **Profiles and backfill check (2026-11-03):** Reverified the pinned
+  [profiles guide](https://github.com/NousResearch/hermes-agent/blob/c4b2beea778ceca1462b91282589338b5e80781f/website/docs/user-guide/profiles.md)
+  and
+  [session-storage guide](https://github.com/NousResearch/hermes-agent/blob/c4b2beea778ceca1462b91282589338b5e80781f/website/docs/developer-guide/session-storage.md):
+  named profiles are separate Hermes homes below
+  `~/.hermes/profiles/<name>/`, and each home stores its own `state.db`.
+  `HERMES_HOME` identifies the selected profile home. The parent `profiles`
+  directory is a dynamic container, so a configured symlink to that container
+  must retain its container role after raw backfill canonicalizes and resumes
+  saved roots.
+- **Configured sessions path check (2026-11-04, revised 2026-11-28):** A
+  Hermes home keeps `state.db` beside its `sessions/` directory, so raw capture
+  takes a root's role from its configured spelling rather than from link
+  targets or current contents. See
+  [Hermes homes and profiles](../hosted-raw-sync.md#hermes-homes-and-profiles).
+- **Raw capture limit check (2026-11-28):** Reverified the
+  [profiles guide](https://github.com/NousResearch/hermes-agent/blob/aca4f1df/website/docs/user-guide/profiles.md),
+  [session-storage guide](https://github.com/NousResearch/hermes-agent/blob/aca4f1df/website/docs/developer-guide/session-storage.md)
+  and
+  [hermes_state.py](https://github.com/NousResearch/hermes-agent/blob/aca4f1df/hermes_state.py)
+  at Hermes `aca4f1df`. `state.db` holds message history and replaces the
+  earlier per-session JSONL files. `divert_session_transcript_jsonl` still
+  appends `HERMES_HOME/sessions/<id>.jsonl`, but only when `state.db` was
+  replaced under a live process, and nothing at this revision writes
+  `session_*.json`. Transcript files in a home therefore come mostly from older
+  releases. Named profiles are directories under `~/.hermes/profiles/`; clones
+  are staged beside that container and published with one rename, and the guide
+  describes no symlinked profile directories. Raw capture skips symlinks and
+  files directly inside the container, as local parsing does, and counts
+  `state.db` plus each transcript against the 4,096-entry manifest limit per
+  home. Upstream recognizes a profile only when it has identity files;
+  AgentsView still treats every child directory as a profile. See
+  [Hermes home size limits](../hosted-raw-sync.md#hermes-home-size-limits).
 - **Model usage check (2026-10-22):**
   [hermes_state_usage.py](https://github.com/NousResearch/hermes-agent/blob/3ba2b0787ed3a73ec3b08085ed0137f235209cf4/hermes_state_usage.py)
   records per-model and billing-route deltas in `session_model_usage`.

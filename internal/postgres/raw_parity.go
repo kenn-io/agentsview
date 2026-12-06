@@ -233,7 +233,7 @@ func CompareRawParity(
 	}
 
 	matches := matchRawParityCandidates(legacyCandidates, hostedCandidates, scopedMachineDevice)
-	// Also include any scoped unique matches (e.g. Piebald when scoped to one machine+device).
+	// Also include any scoped unique matches (e.g. Piebald/Hermes when scoped to one machine+device).
 	for _, m := range matches {
 		if m.Class == "equal" {
 			if _, exists := rawToLegacy[m.Raw[0].ID]; !exists {
@@ -624,7 +624,7 @@ func loadHostedParityCandidates(
 		if err := json.Unmarshal([]byte(devicesJSON), &c.Devices); err != nil {
 			return nil, fmt.Errorf("decoding hosted parity devices: %w", err)
 		}
-		c.SourceLocal = c.Agent == string(parser.AgentPiebald)
+		c.SourceLocal = rawSessionIdentityIsSourceLocal(c.Agent)
 		out = append(out, c)
 	}
 	return out, rows.Err()
@@ -965,6 +965,7 @@ func loadRawParityLinks(ctx context.Context, tx *sql.Tx, id string) ([]rawParity
 			JOIN sessions materialized ON materialized.id = b.session_id
 			WHERE a.alias_id = e.target_alias
 				AND (b.source_id = owner.source_id OR (NOT authority.exact
+					AND owner_source.provider NOT IN (`+rawSourceLocalProvidersSQL+`)
 					AND target_source.tenant_id = owner_source.tenant_id
 					AND target_source.device_id = owner_source.device_id
 					AND target_source.provider = owner_source.provider
