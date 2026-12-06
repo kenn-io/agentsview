@@ -231,6 +231,10 @@ type EngineConfig struct {
 
 	AgentDirs      map[parser.AgentType][]string
 	SourceMachines map[parser.AgentType]map[string]string
+	// SourceIdentities maps a source machine key to the project identity
+	// file that machine exported, so its copied sessions keep the
+	// repository identity resolved where they were recorded.
+	SourceIdentities map[string]string
 	// ProviderMetadata carries the resolved metadata directories used to
 	// configure provider instances, including temporary remote imports.
 	ProviderMetadata map[parser.AgentType]map[string][]string
@@ -462,6 +466,10 @@ type Engine struct {
 	completeSourceMirror    bool
 	emitter                 Emitter
 	providerMigrationModes  map[parser.AgentType]parser.ProviderMigrationMode
+
+	// sourceIdentities holds the identity files named by filesystem
+	// session sources, reloaded when a file changes.
+	sourceIdentities sourceIdentityCache
 
 	providerWatchRootsMu    gosync.Mutex
 	providerWatchRoots      map[parser.AgentType][]parser.WatchRoot
@@ -781,6 +789,7 @@ func NewEngine(ctx context.Context,
 		}
 		cfg.AgentDirs = nil
 		cfg.SourceMachines = nil
+		cfg.SourceIdentities = nil
 		cfg.ProviderMetadata = nil
 		cfg.DisableFilesystemProjectDiscovery = true
 	}
@@ -885,6 +894,7 @@ func NewEngine(ctx context.Context,
 		SourceMachines:   cfg.SourceMachines,
 		ProviderMetadata: cfg.ProviderMetadata,
 		DisabledAgents:   cfg.DisabledAgents,
+		SourceIdentities: cfg.SourceIdentities,
 	}))
 	if !cfg.Ephemeral {
 		if err := e.failures.Load(ctx, database); err != nil {
@@ -1747,6 +1757,7 @@ func (e *Engine) syncChangedPathsLocked(
 		return SyncStats{Aborted: true}, 0, err
 	}
 	defer func() { retErr = errors.Join(retErr, closeProviderCache()) }()
+	e.refreshSourceIdentities(ctx)
 	e.reportProgress(nil, Progress{
 		Phase:  PhaseDiscovering,
 		Detail: "Preparing changed session paths",
@@ -4382,6 +4393,7 @@ func (e *Engine) reconcileProviderRootsGroupedWithOutcomes(
 		e.syncMu.Lock()
 		defer e.syncMu.Unlock()
 		defer e.clearCurrentProgress()
+		e.refreshSourceIdentities(ctx)
 		repairEligible := false
 		linkEligible := false
 		persistEligible := false
@@ -4476,6 +4488,7 @@ func (e *Engine) reconcileScopedWatchRoots(
 		e.syncMu.Lock()
 		defer e.syncMu.Unlock()
 		defer e.clearCurrentProgress()
+		e.refreshSourceIdentities(ctx)
 		return e.reconcileScopedWatchRootsLocked(
 			ctx, agent, roots, full, force, onProgress,
 		)
@@ -6548,6 +6561,7 @@ func (e *Engine) syncAllLocked(
 	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
 	ctx = parser.WithCodexParentInventoryBatch(ctx)
+	e.refreshSourceIdentities(ctx)
 
 	if recordSyncState {
 		e.recordSyncStarted(ctx)
@@ -12181,8 +12195,8 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	applySourceCwdResolution(
 		&s, pw.sourceCwdResolution, pw.sourceCwdStored, pw.sourceCwdStoredOK,
 	)
-	if !pw.sourceIdentityUnverified && e.idPrefix != "" {
-		if origProj, ok := e.originSessionProject(ctx, pw.sess.ID, s.ID, s.FilePath); ok {
+	if !pw.sourceIdentityUnverified && e.hasOriginIdentities(s.Machine) {
+		if origProj, ok := e.originSessionProject(ctx, s.Machine, pw.sess.ID, s.ID, s.FilePath); ok {
 			s.Project = origProj
 		}
 	}
@@ -13946,6 +13960,7 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 	defer e.syncMu.Unlock()
 	e.resetS3CodexIndexCache()
 	e.resetSourceClaims()
+	e.refreshSourceIdentities(ctx)
 
 	if strings.HasPrefix(e.db.GetSessionFilePath(ctx, sessionID), "archive://") {
 		return errors.New("reparse attached archive sessions with agentsview source sync --full")

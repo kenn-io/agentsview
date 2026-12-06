@@ -1155,12 +1155,16 @@ type SessionSource struct {
 	Agent   parser.AgentType `toml:"agent" json:"agent"`
 	Dir     string           `toml:"dir" json:"dir"`
 	Machine string           `toml:"machine,omitempty" json:"machine,omitempty"`
+	// Identities names a project identity file that the source machine
+	// exported with 'agentsview project identities'.
+	Identities string `toml:"identities,omitempty" json:"-"`
 }
 
 type sessionSourceConfig struct {
-	Agent   string  `toml:"agent"`
-	Dir     string  `toml:"dir"`
-	Machine *string `toml:"machine"`
+	Agent      string  `toml:"agent"`
+	Dir        string  `toml:"dir"`
+	Machine    *string `toml:"machine"`
+	Identities string  `toml:"identities"`
 }
 
 // Config holds all application configuration.
@@ -1244,6 +1248,9 @@ type Config struct {
 	// each effective configured root to its machine label for sync.
 	SessionSources []SessionSource                        `json:"-" toml:"-"`
 	SourceMachines map[parser.AgentType]map[string]string `json:"-" toml:"-"`
+	// SourceIdentities maps a remote source machine to the project identity
+	// file it exported, from session_sources identities settings.
+	SourceIdentities map[string]string `json:"-" toml:"-"`
 	// ProviderMetadata holds provider-resolved metadata directories keyed by
 	// canonical transcript root. It is computed once while loading configuration.
 	ProviderMetadata     map[parser.AgentType]map[string][]string `json:"-" toml:"-"`
@@ -3335,6 +3342,31 @@ func (c *Config) resolveSessionSources() error {
 			continue
 		}
 		machine := c.LocalSessionMachine()
+		identities := ""
+		if raw := strings.TrimSpace(input.Identities); raw != "" {
+			if input.Machine == nil {
+				problems = append(problems,
+					fmt.Sprintf("entry %d (%s): identities requires machine, because the file describes another machine's sessions", entry, agent))
+				continue
+			}
+			if strings.ContainsRune(raw, '\x00') {
+				problems = append(problems,
+					fmt.Sprintf("entry %d (%s): identities %q contains a NUL byte", entry, agent, input.Identities))
+				continue
+			}
+			expanded, err := pathutil.ExpandHome(raw)
+			if err != nil {
+				problems = append(problems,
+					fmt.Sprintf("entry %d (%s): expanding identities %q: %v", entry, agent, input.Identities, err))
+				continue
+			}
+			if !filepath.IsAbs(expanded) {
+				problems = append(problems,
+					fmt.Sprintf("entry %d (%s): identities %q must be an absolute path", entry, agent, input.Identities))
+				continue
+			}
+			identities = filepath.Clean(expanded)
+		}
 		if input.Machine != nil {
 			machine = strings.TrimSpace(*input.Machine)
 			if machine == "" {
@@ -3375,8 +3407,27 @@ func (c *Config) resolveSessionSources() error {
 		recordMetadata(agent, dir, metadataDir)
 		c.agentDirSource[agent] = dirFile
 		resolved = append(resolved, SessionSource{
-			Agent: agent, Dir: dir, Machine: machine,
+			Agent: agent, Dir: dir, Machine: machine, Identities: identities,
 		})
+	}
+	sourceIdentities := make(map[string]string)
+	identityMachines := make(map[string]string)
+	for _, source := range resolved {
+		if source.Identities == "" {
+			continue
+		}
+		if existing, ok := sourceIdentities[source.Machine]; ok && existing != source.Identities {
+			problems = append(problems,
+				fmt.Sprintf("machine %q names two identities files, %q and %q; use one file per machine", source.Machine, existing, source.Identities))
+			continue
+		}
+		if owner, ok := identityMachines[source.Identities]; ok && owner != source.Machine {
+			problems = append(problems,
+				fmt.Sprintf("identities %q is named by machines %q and %q; a file describes one machine", source.Identities, owner, source.Machine))
+			continue
+		}
+		sourceIdentities[source.Machine] = source.Identities
+		identityMachines[source.Identities] = source.Machine
 	}
 	if len(problems) > 0 {
 		return fmt.Errorf("session_sources: %s", strings.Join(problems, "; "))
@@ -3395,6 +3446,7 @@ func (c *Config) resolveSessionSources() error {
 	}
 	c.SessionSources = resolved
 	c.SourceMachines = sourceMachines
+	c.SourceIdentities = sourceIdentities
 	c.ProviderMetadata = metadata
 	return nil
 }

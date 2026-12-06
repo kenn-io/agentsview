@@ -420,12 +420,15 @@ func (db *DB) ApplyRemoteOriginMetadata(
 	updated := 0
 	err := db.Update(ctx, func(tx *sql.Tx) error {
 		if len(snap.Sessions) > 0 {
+			scope := originSessionScope{
+				machine: host, idPrefix: host + "~", matchFilePath: true,
+			}
 			mappings, err := db.loadActiveWorktreeMappings(ctx, tx, host)
 			if err != nil {
 				return err
 			}
 			for _, item := range snap.Sessions {
-				changed, err := applyOriginSessionTx(ctx, tx, host, mappings, item)
+				changed, err := applyOriginSessionTx(ctx, tx, scope, mappings, item)
 				if err != nil {
 					return err
 				}
@@ -456,6 +459,52 @@ func (db *DB) ApplyRemoteOriginMetadata(
 		return nil
 	})
 	return updated, err
+}
+
+// ApplySourceOriginIdentities applies identity snapshots that another
+// machine's archive exported to the sessions a filesystem session source
+// indexed under that machine's key. Filesystem sources keep native session
+// IDs, so snapshots match by session ID within machine only.
+func (db *DB) ApplySourceOriginIdentities(
+	ctx context.Context,
+	machine string,
+	sessions []RemoteOriginSessionIdentity,
+) (int, error) {
+	if err := db.requireWritable(); err != nil {
+		return 0, err
+	}
+	machine = strings.TrimSpace(machine)
+	if machine == "" || len(sessions) == 0 {
+		return 0, nil
+	}
+	scope := originSessionScope{machine: machine}
+	updated := 0
+	err := db.Update(ctx, func(tx *sql.Tx) error {
+		mappings, err := db.loadActiveWorktreeMappings(ctx, tx, machine)
+		if err != nil {
+			return err
+		}
+		for _, item := range sessions {
+			changed, err := applyOriginSessionTx(ctx, tx, scope, mappings, item)
+			if err != nil {
+				return err
+			}
+			if changed {
+				updated++
+			}
+		}
+		return nil
+	})
+	return updated, err
+}
+
+// originSessionScope names where an origin snapshot's session lives in this
+// archive: the machine key it was indexed under, the prefix that archive adds
+// to native session IDs, and whether the origin file path may identify it.
+type originSessionScope struct {
+	machine       string
+	idPrefix      string
+	matchFilePath bool
 }
 
 type matchedRemoteSession struct {
@@ -489,7 +538,7 @@ type storedSnapshotRow struct {
 func applyOriginSessionTx(
 	ctx context.Context,
 	tx *sql.Tx,
-	host string,
+	scope originSessionScope,
 	mappings []WorktreeProjectMapping,
 	item RemoteOriginSessionIdentity,
 ) (bool, error) {
@@ -500,7 +549,7 @@ func applyOriginSessionTx(
 		return false, nil
 	}
 
-	target, found, err := findRemoteSessionForOriginTx(ctx, tx, host, item.SessionID, item.FilePath)
+	target, found, err := findOriginSessionTx(ctx, tx, scope, item.SessionID, item.FilePath)
 	if err != nil || !found {
 		return false, err
 	}
@@ -692,27 +741,29 @@ func applyOriginSessionTx(
 	return true, nil
 }
 
-func findRemoteSessionForOriginTx(
+func findOriginSessionTx(
 	ctx context.Context,
 	tx *sql.Tx,
-	host, rawSessionID, remoteFilePath string,
+	scope originSessionScope,
+	rawSessionID, remoteFilePath string,
 ) (matchedRemoteSession, bool, error) {
+	host := scope.machine
 	var target matchedRemoteSession
 	err := tx.QueryRowContext(ctx, `
 		SELECT id, machine, project, cwd
 		FROM sessions
 		WHERE id = ? AND machine = ? AND deleted_at IS NULL`,
-		host+"~"+rawSessionID, host,
+		scope.idPrefix+rawSessionID, host,
 	).Scan(&target.id, &target.machine, &target.project, &target.cwd)
 	if err == nil {
 		return target, true, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return matchedRemoteSession{}, false, fmt.Errorf("looking up remote session %s: %w", rawSessionID, err)
+		return matchedRemoteSession{}, false, fmt.Errorf("looking up origin session %s: %w", rawSessionID, err)
 	}
 
 	remoteFilePath = strings.TrimSpace(remoteFilePath)
-	if remoteFilePath == "" {
+	if !scope.matchFilePath || remoteFilePath == "" {
 		return matchedRemoteSession{}, false, nil
 	}
 	exactPath := host + ":" + remoteFilePath

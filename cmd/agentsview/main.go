@@ -404,6 +404,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 				return archivesource.RebuildContributors(ctx, cfg)
 			},
 			SourceMachines:          cfg.SourceMachines,
+			SourceIdentities:        cfg.SourceIdentities,
 			ProviderMetadata:        cfg.ProviderMetadata,
 			DisabledAgents:          cfg.DisabledAgents,
 			IncludeCwdPrefixes:      cfg.SyncIncludeCwdPrefixes,
@@ -3709,6 +3710,7 @@ func startPeriodicSync(
 	runScheduled := func(ctx context.Context) {
 		log.Println("Running scheduled reconciliation...")
 		current := ingestion.Config()
+		engine.RefreshSourceIdentities(ctx)
 		runScheduledSyncPass(ctx, engine, scheduledReconcileTargets(current))
 		runRemoteSourceSyncPass(ctx, engine, remoteSourceSyncRoots(current))
 		if _, err := attachedSources.DrainScheduled(ctx); err != nil && ctx.Err() == nil {

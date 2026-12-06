@@ -387,6 +387,7 @@ func (s *Server) applyIngestionSettings(
 			onDemand.ReconfigureSources(syncpkg.SourceConfig{
 				AgentDirs: cfg.AgentDirs, SourceMachines: cfg.SourceMachines,
 				ProviderMetadata: cfg.ProviderMetadata, DisabledAgents: cfg.DisabledAgents,
+				SourceIdentities: cfg.SourceIdentities,
 			})
 		}()
 	}

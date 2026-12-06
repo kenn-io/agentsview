@@ -374,6 +374,7 @@ func (b localArchiveQueryBackend) SessionUsage(
 		engine := sync.NewEngine(ctx, b.database, sync.EngineConfig{
 			AgentDirs:               b.cfg.AgentDirs,
 			SourceMachines:          b.cfg.SourceMachines,
+			SourceIdentities:        b.cfg.SourceIdentities,
 			ProviderMetadata:        b.cfg.ProviderMetadata,
 			DisabledAgents:          b.cfg.DisabledAgents,
 			IncludeCwdPrefixes:      b.cfg.SyncIncludeCwdPrefixes,
