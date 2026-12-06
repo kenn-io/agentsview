@@ -726,6 +726,7 @@ keeps the default directories.
 | DeepSeek Harness      | `~/.dsh/sessions/` (or `$DSH_HOME/sessions/`)                                                                                                                    | Plain or multi-frame zstd JSONL per session                                                                                                                   |
 | Factory Droid         | `~/.factory/sessions/`                                                                                                                                           | JSONL per session plus a `<id>.settings.json` token-usage sidecar                                                                                             |
 | Forge                 | `~/.forge/`                                                                                                                                                      | SQLite database (`.forge.db`)                                                                                                                                 |
+| Freebuff Desktop      | `~/.config/freebuff-desktop/projects/`                                                                                                                           | Per-project SQLite `desktop-v2.db`, one session per thread, with per-turn token counters and recorded costs                                                   |
 | Gemini CLI            | `~/.gemini/`                                                                                                                                                     | JSONL in `tmp/` subdirectory                                                                                                                                  |
 | Goose                 | (platform-specific, see below)                                                                                                                                   | SQLite `sessions.db` with transcripts, tool activity, relationships, usage, and recorded costs                                                                |
 | gptme                 | `~/.local/share/gptme/logs/`                                                                                                                                     | JSONL logs                                                                                                                                                    |
@@ -1099,6 +1100,20 @@ parser classifies each session. Both CLIs move their config directory to
 `FREEBUFF_CONFIG_DIR` when set, and AgentsView then looks under
 `<FREEBUFF_CONFIG_DIR>/projects` instead of `~/.config/manicode/projects`.
 `CODEBUFF_DIR` or `agents.codebuff.dirs` take precedence over both.
+
+**Freebuff Desktop** is a separate `freebuff-desktop` agent. The app keeps one
+WAL-mode SQLite store per project under
+`~/.config/freebuff-desktop/projects/<project>/desktop-v2.db`, with one thread
+row per session. Set `FREEBUFF_DESKTOP_DIR` or `agents.freebuff-desktop.dirs` to
+the projects directory, one project directory, or a `desktop-v2.db` file.
+Per-turn token counters are stored on each assistant message with the cached
+prefix split from billable input; recorded `costUsd` values act as fallback
+pricing when a model has no catalog rate. Tool results live only in each
+thread's pruned recent run-state window, so older tool calls can appear without
+output. Opaque gateway model keys (`m-<hex>`) are reported verbatim and can be
+grouped or priced with `[model_aliases]` and `[custom_model_pricing]` in
+`config.toml`. Archived sessions stay preserved if the desktop app deletes a
+thread.
 
 **OpenHands CLI shallow watch.** OpenHands stores each conversation in its own
 subdirectory, which would use one recursive file watch per session and can

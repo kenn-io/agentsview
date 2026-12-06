@@ -1310,6 +1310,8 @@ func providerFactoryForDef(def AgentDef) ProviderFactory {
 		return newCommandCodeProviderFactory(def)
 	case AgentCrush:
 		return newCrushProviderFactory(def)
+	case AgentFreebuffDesktop:
+		return newFreebuffDesktopProviderFactory(def)
 	case AgentCodex:
 		return newCodexProviderFactory(def)
 	case AgentTraeX:

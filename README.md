@@ -366,6 +366,7 @@ local Amp thread JSON files.
 | DeepSeek Harness      | `~/.dsh/sessions/` (or `$DSH_HOME/sessions/`)                                                                                                                                                                                                        |
 | Factory Droid         | `~/.factory/sessions/`                                                                                                                                                                                                                               |
 | Forge                 | `~/.forge/`                                                                                                                                                                                                                                          |
+| Freebuff Desktop      | `~/.config/freebuff-desktop/projects/<project>/desktop-v2.db` (one SQLite store per project)                                                                                                                                                         |
 | Gemini CLI            | `~/.gemini/`                                                                                                                                                                                                                                         |
 | Goose                 | `~/.local/share/goose/sessions/` (macOS and Linux), `%APPDATA%\\Block\\goose\\data\\sessions\\` (Windows)                                                                                                                                            |
 | Crush                 | `~/.local/share/crush/projects.json` registry pointing at per-project `~/<project>/.crush/crush.db` stores (macOS and Linux), `%LOCALAPPDATA%\\crush\\projects.json` (Windows)                                                                       |
@@ -443,6 +444,13 @@ not available. The project registry lives at
 `%LOCALAPPDATA%\crush\projects.json` (Windows). Set `CRUSH_DIR` or
 `agents.crush.dirs` to one or more Crush data directories, `.crush` directories,
 or `crush.db` files.
+
+Freebuff Desktop sessions are read from each project's SQLite `desktop-v2.db`,
+including transcript content, thinking, tool calls, and per-turn token counters.
+Tool results are retained only for each thread's recent window, so older tool
+calls can appear without output. Set `FREEBUFF_DESKTOP_DIR` or
+`agents.freebuff-desktop.dirs` to the projects directory, one project directory,
+or a `desktop-v2.db` file.
 
 Cline support covers the CLI, not the VS Code extension. Augure Code is tracked
 separately from Codex and resumes through the Augure CLI; its proprietary models
