@@ -189,16 +189,17 @@ func TestPGToolSearchIndexInterruptedBuild(t *testing.T) {
 	go func() { result <- BuildToolSearchIndexes(ctx, installer, schema, true) }()
 	require.Eventually(t, func() bool {
 		var waiting bool
-		err := pg.QueryRowContext(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name='tool-index-interrupted' AND wait_event_type='Lock' AND query LIKE 'CREATE INDEX%')`).Scan(&waiting)
+		err := pg.QueryRowContext(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND application_name='tool-index-interrupted' AND wait_event_type='Lock' AND query LIKE 'CREATE INDEX%')`).Scan(&waiting)
 		return err == nil && waiting
 	}, 20*time.Second, 10*time.Millisecond)
 	cancel()
 	require.ErrorIs(t, <-result, context.Canceled)
-	require.Eventually(t, func() bool {
-		var building bool
-		err := pg.QueryRowContext(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name='tool-index-interrupted' AND state='active' AND query LIKE 'CREATE INDEX%')`).Scan(&building)
-		return err == nil && !building
-	}, 20*time.Second, 10*time.Millisecond)
+	var advisoryLocks int
+	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid=l.pid WHERE a.datname=current_database() AND a.application_name='tool-index-interrupted' AND l.locktype='advisory'`).Scan(&advisoryLocks))
+	require.Zero(t, advisoryLocks)
+	var building bool
+	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND application_name='tool-index-interrupted' AND state='active' AND query LIKE 'CREATE INDEX%')`).Scan(&building))
+	require.False(t, building)
 	require.NoError(t, blocker.Commit())
 	var valid bool
 	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname='idx_tool_calls_input_trgm'`).Scan(&valid))
