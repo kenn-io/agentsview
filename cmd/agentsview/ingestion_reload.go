@@ -818,7 +818,7 @@ func (d *daemonIngestion) startWatchers(cfg config.Config) *ingestionWatchers {
 }
 
 func (d *daemonIngestion) syncWatchBatch(
-	_ context.Context, batch agentsync.WatchBatch,
+	ctx context.Context, batch agentsync.WatchBatch,
 ) error {
 	done, ok := d.idleTracker.BeginWork()
 	if !ok {
@@ -827,7 +827,10 @@ func (d *daemonIngestion) syncWatchBatch(
 	defer done()
 	// The serve ctx reaches watcher-driven syncs so SIGTERM can interrupt
 	// database reconciliation before Stop waits for it.
-	return syncWatchBatch(d.ctx, d.engine, batch, func() watchRecoveryScope {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(d.ctx, cancel)()
+	return syncWatchBatch(ctx, d.engine, batch, func() watchRecoveryScope {
 		return probeWatchRecoveryScope(d.Config())
 	})
 }

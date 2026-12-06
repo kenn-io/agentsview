@@ -2872,6 +2872,9 @@ func startFileWatcher(
 ) fileWatcher {
 	t := time.Now()
 	roots, unwatchedDirs, symlinkGatedDirs, persistentDirAgents := collectWatchRoots(cfg)
+	if engine != nil {
+		options.LivePathHandoffs = true
+	}
 	if engine != nil && options.OnNativeEventsLost == nil {
 		options.OnNativeEventsLost = engine.InvalidateEventDependentTrust
 	}

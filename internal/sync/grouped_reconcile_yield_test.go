@@ -76,7 +76,19 @@ func TestReconcileProviderRootsGroupedYieldsToWaitingSyncBetweenGroups(t *testin
 	assert.True(t, requireReceiveWithin(t, liveSyncedBeforeSecond, 10*time.Second),
 		"a sync waiting during one group must run before the next group starts")
 	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
-	require.NoError(t, requireReceiveWithin(t, grouped, 10*time.Second))
+	if err := requireReceiveWithin(t, grouped, 10*time.Second); err != nil {
+		var groupedErrors interface{ Unwrap() []error }
+		require.ErrorAs(t, err, &groupedErrors)
+		require.Len(t, groupedErrors.Unwrap(), 1)
+		var incomplete *incompleteReconciliationError
+		require.ErrorAs(t, err, &incomplete)
+		assert.Zero(t, incomplete.failures)
+		assert.Zero(t, incomplete.deferred)
+		assert.NoError(t, incomplete.cause)
+		assert.Equal(t, []string{rootA}, incomplete.ReconciliationRetryRoots())
+		assert.False(t, incomplete.ReconciliationRetryDeferOnly())
+		require.NoError(t, engine.ReconcileProviderRoots(t.Context(), parser.AgentClaude, []string{rootA}))
+	}
 
 	for _, id := range []string{"grouped-a", "grouped-b", "live-session"} {
 		session, err := database.GetSession(t.Context(), id)

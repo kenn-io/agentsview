@@ -277,7 +277,7 @@ func (e *Engine) syncPollScanPaths(ctx context.Context, paths []string) error {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(append(errs, err)...)
 		}
-		if err := e.SyncPathsContext(ctx, page); err != nil {
+		if err := e.syncPathsWithLockContext(ctx, page, false, false, e.lockSync); err != nil {
 			errs = append(errs, err)
 		}
 	}
