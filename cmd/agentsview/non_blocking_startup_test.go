@@ -261,13 +261,23 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 		defer ingestion.mu.Unlock()
 		return ingestion.watchers != nil && !ingestion.engine.StartupReconciled()
 	}, 10*time.Second, 10*time.Millisecond, "monitoring must attach while startup is still pending")
-	restartGet(t, base+"/api/v1/sessions/gemini:aaa/messages")
-	ingestion.mu.Lock()
-	pendingRefresh := ingestion.refreshing["gemini:aaa"]
-	ingestion.mu.Unlock()
-	require.NotNil(t, pendingRefresh)
-	require.Equal(t, (<-chan struct{})(pendingRefresh), ingestion.sessionRefresh("gemini:aaa"))
+	response := make(chan *http.Response, 1)
+	requestErr := make(chan error, 1)
+	go func() {
+		resp, err := restartTestRequest(t, http.MethodGet, base+"/api/v1/sessions/gemini:aaa/messages", "", "")
+		response <- resp
+		requestErr <- err
+	}()
+	require.Eventually(t, func() bool {
+		ingestion.mu.Lock()
+		defer ingestion.mu.Unlock()
+		return ingestion.refreshing["gemini:aaa"] != nil
+	}, 10*time.Second, 10*time.Millisecond)
 	releaseFirst()
+	require.NoError(t, <-requestErr)
+	resp := <-response
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
 	select {
 	case <-liveParsed:
 	case <-time.After(10 * time.Second):
@@ -312,6 +322,23 @@ func TestStartupSessionRefreshCatchupGate(t *testing.T) {
 					defer ingestion.mu.Unlock()
 					return ingestion.watchers != nil && ingestion.catchupOnOpen
 				}, 10*time.Second, 10*time.Millisecond)
+				locked, unlock, released := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+				release := sync.OnceFunc(func() { close(unlock) })
+				defer release()
+				go func() {
+					released <- engine.RunExclusive(func() error {
+						close(locked)
+						<-unlock
+						return nil
+					})
+				}()
+				<-locked
+				first := ingestion.sessionRefresh("gemini:aaa")
+				require.NotNil(t, first)
+				assert.Equal(t, first, ingestion.sessionRefresh("gemini:aaa"))
+				release()
+				require.NoError(t, <-released)
+				<-first
 			}
 			require.NoError(t, os.WriteFile(reloadGeminiSessionPath(root, "aaa"), []byte(testjsonl.GeminiSessionJSON("aaa", "project", "2026-08-09T10:00:00Z", "2026-08-09T10:02:00Z", []map[string]any{
 				testjsonl.GeminiUserMsg("user", "2026-08-09T10:00:00Z", "hello from aaa"),
