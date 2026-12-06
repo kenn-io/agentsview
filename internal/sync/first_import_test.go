@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -63,7 +64,7 @@ func TestFirstImportRefreshesWhileOlderSessionsAreWritten(t *testing.T) {
 		cancel         bool
 	}{
 		{"resume", 250, 200, false},
-		{"cancel", 450, 400, true},
+		{"cancel", 350, 200, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -73,113 +74,164 @@ func TestFirstImportRefreshesWhileOlderSessionsAreWritten(t *testing.T) {
 			for i := range tc.count {
 				writeFirstImportClaudeSession(t, project, i, time.Unix(1700000000+int64(i), 0))
 			}
-			archive := openTestDB(t)
-			refresh := make(chan struct{}, 1)
-			releaseRefresh := make(chan struct{})
-			paused := make(chan struct{}, 1)
-			resume := make(chan struct{})
-			var fallback atomic.Bool
-			var events atomic.Int32
-			engine := NewEngine(t.Context(), archive, EngineConfig{
-				AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", DeferStartupMaintenance: true,
-				Emitter: emitterFunc(func(scope string) {
-					if scope != "sessions" || !fallback.Load() {
-						return
-					}
-					if tc.cancel {
-						if events.Add(1) == 1 {
-							refresh <- struct{}{}
-							<-releaseRefresh
+			synctest.Test(t, func(t *testing.T) {
+				archive := openTestDB(t)
+				refresh := make(chan struct{}, 1)
+				releaseRefresh := make(chan struct{})
+				paused := make(chan int, 2)
+				resumeFirst := make(chan struct{})
+				resumeSecond := make(chan struct{})
+				var fallback atomic.Bool
+				var events atomic.Int32
+				engine := NewEngine(t.Context(), archive, EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", DeferStartupMaintenance: true,
+					Emitter: emitterFunc(func(scope string) {
+						if scope != "sessions" || !fallback.Load() {
+							return
 						}
-					} else {
-						page, err := archive.ListSessions(t.Context(), db.SessionFilter{Limit: 300})
-						if err == nil && len(page.Sessions) > 100 && events.CompareAndSwap(0, 1) {
-							refresh <- struct{}{}
+						if tc.cancel {
+							if events.Add(1) == 1 {
+								refresh <- struct{}{}
+								<-releaseRefresh
+							}
+						} else {
+							page, err := archive.ListSessions(t.Context(), db.SessionFilter{Limit: 300})
+							if err == nil && len(page.Sessions) > 100 && events.CompareAndSwap(0, 1) {
+								refresh <- struct{}{}
+							}
 						}
-					}
-				}),
-			})
-			t.Cleanup(engine.Close)
-			engine.workerCountOverride = 1
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			done := make(chan error, 1)
-			go func() {
-				_, _, err := engine.RunFirstImport(ctx, func(progress Progress) {
-					if progress.Phase == PhaseSyncing && progress.SessionsTotal == tc.count {
-						fallback.Store(true)
-					}
-					if progress.Phase == PhaseSyncing && progress.SessionsDone == tc.pauseAt {
-						paused <- struct{}{}
-						<-resume
+					}),
+				})
+				t.Cleanup(engine.Close)
+				engine.workerCountOverride = 1
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				done := make(chan error, 1)
+				go func() {
+					_, _, err := engine.RunFirstImport(ctx, func(progress Progress) {
+						if progress.Phase == PhaseSyncing && progress.SessionsTotal == tc.count {
+							fallback.Store(true)
+						}
+						if progress.Phase == PhaseSyncing && progress.SessionsDone == tc.pauseAt {
+							paused <- progress.SessionsDone
+							<-resumeFirst
+						}
+						if tc.cancel && progress.Phase == PhaseSyncing && progress.SessionsDone == tc.pauseAt+batchSize {
+							paused <- progress.SessionsDone
+							<-resumeSecond
+						}
+					})
+					done <- err
+				}()
+				finished := false
+				unblockRefresh := sync.OnceFunc(func() { close(releaseRefresh) })
+				unblockFirst := sync.OnceFunc(func() { close(resumeFirst) })
+				unblockSecond := sync.OnceFunc(func() { close(resumeSecond) })
+				t.Cleanup(func() {
+					cancel()
+					unblockRefresh()
+					unblockFirst()
+					unblockSecond()
+					if !finished {
+						<-done
 					}
 				})
-				done <- err
-			}()
-			finished := false
-			var releaseOnce sync.Once
-			release := func() { releaseOnce.Do(func() { close(releaseRefresh); close(resume) }) }
-			t.Cleanup(func() {
-				release()
-				if !finished {
-					<-done
+				select {
+				case got := <-paused:
+					require.Equal(t, tc.pauseAt, got)
+				case <-time.After(30 * time.Second):
+					require.FailNow(t, "import did not reach the pause")
+				}
+				select {
+				case <-refresh:
+				case <-time.After(30 * time.Second):
+					require.FailNow(t, "no refresh while importing older sessions")
+				}
+				if tc.cancel {
+					// Advance one more batch while the first refresh emitter call
+					// is still held so another refresh is queued behind the throttle.
+					unblockFirst()
+					select {
+					case got := <-paused:
+						require.Equal(t, tc.pauseAt+batchSize, got)
+					case <-time.After(30 * time.Second):
+						require.FailNow(t, "import did not reach the second pause")
+					}
+				}
+				marker, err := archive.GetSyncState(t.Context(), "first_import_pending")
+				require.NoError(t, err)
+				require.Equal(t, "1", marker)
+				if tc.cancel {
+					// Let the emitter finish its first call and enter the throttle
+					// wait for the queued refresh before cancelling.
+					unblockRefresh()
+					synctest.Wait()
+					cancelAt := time.Now()
+					cancel()
+					unblockSecond()
+					select {
+					case err := <-done:
+						finished = true
+						require.ErrorIs(t, err, context.Canceled)
+					case <-time.After(30 * time.Second):
+						require.FailNow(t, "canceled import did not finish")
+					}
+					assert.Zero(t, time.Since(cancelAt), "pending refresh delayed cancellation")
+					assert.EqualValues(t, 1, events.Load())
+				} else {
+					page, err := archive.ListSessions(t.Context(), db.SessionFilter{Limit: 300})
+					require.NoError(t, err)
+					assert.Greater(t, len(page.Sessions), 100)
+					assert.Less(t, len(page.Sessions), tc.count)
+					newer, err := archive.GetSession(t.Context(), "session-149")
+					require.NoError(t, err)
+					older, err := archive.GetSession(t.Context(), "session-000")
+					require.NoError(t, err)
+					require.NotNil(t, newer)
+					require.Nil(t, older)
+					unblockRefresh()
+					unblockFirst()
+					unblockSecond()
+					select {
+					case err := <-done:
+						finished = true
+						require.NoError(t, err)
+					case <-time.After(30 * time.Second):
+						require.FailNow(t, "import did not finish")
+					}
+				}
+				marker, err = archive.GetSyncState(t.Context(), "first_import_pending")
+				require.NoError(t, err)
+				if tc.cancel {
+					assert.Equal(t, "1", marker)
+				} else {
+					assert.Empty(t, marker)
 				}
 			})
-			select {
-			case <-refresh:
-			case <-time.After(30 * time.Second):
-				require.FailNow(t, "no refresh while importing older sessions")
-			}
-			select {
-			case <-paused:
-			case <-time.After(30 * time.Second):
-				require.FailNow(t, "import did not reach the pause")
-			}
-			marker, err := archive.GetSyncState(t.Context(), "first_import_pending")
-			require.NoError(t, err)
-			require.Equal(t, "1", marker)
-			if tc.cancel {
-				cancel()
-			} else {
-				page, err := archive.ListSessions(t.Context(), db.SessionFilter{Limit: 300})
-				require.NoError(t, err)
-				assert.Greater(t, len(page.Sessions), 100)
-				assert.Less(t, len(page.Sessions), tc.count)
-				newer, err := archive.GetSession(t.Context(), "session-149")
-				require.NoError(t, err)
-				older, err := archive.GetSession(t.Context(), "session-000")
-				require.NoError(t, err)
-				require.NotNil(t, newer)
-				require.Nil(t, older)
-			}
-			release()
-			if tc.cancel {
-				select {
-				case <-done:
-					finished = true
-				case <-time.After(500 * time.Millisecond): //nolint:kennlint // deadlinetest: cancellation must finish within the deadline after the paused import and emitter are released
-					<-done
-					finished = true
-					require.FailNow(t, "pending refresh delayed cancellation")
-				}
-			} else {
-				select {
-				case err := <-done:
-					finished = true
-					require.NoError(t, err)
-				case <-time.After(30 * time.Second):
-					require.FailNow(t, "import did not finish")
-				}
-			}
-			marker, err = archive.GetSyncState(t.Context(), "first_import_pending")
-			require.NoError(t, err)
-			if tc.cancel {
-				assert.Equal(t, "1", marker)
-			} else {
-				assert.Empty(t, marker)
-			}
 		})
 	}
+}
+
+func TestEmitFirstImportRefreshesSkipsEmitAfterCancel(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var emitted atomic.Int32
+		engine := &Engine{
+			emitter: emitterFunc(func(string) {
+				emitted.Add(1)
+			}),
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		refresh := make(chan struct{}, 1)
+		refresh <- struct{}{}
+		done := make(chan struct{})
+		go engine.emitFirstImportRefreshes(ctx, refresh, done)
+		<-done
+
+		assert.Zero(t, emitted.Load())
+	})
 }
 
 type firstImportFailingProvider struct {
