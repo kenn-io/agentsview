@@ -992,3 +992,37 @@ func TestFindRepoRoot_WindowsStartPaths(t *testing.T) {
 		})
 	}
 }
+
+func TestGitToplevel_TimeoutBudget(t *testing.T) {
+	t.Run("tolerates slow git launch past 5s", func(t *testing.T) {
+		orig := gitRoot
+		t.Cleanup(func() { gitRoot = orig })
+		gitRoot = func(ctx context.Context, _ string) (string, error) {
+			select {
+			case <-time.After(10 * time.Second):
+				return "/repo", nil
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		}
+		synctest.Test(t, func(t *testing.T) {
+			assert.Equal(t, "/repo", gitToplevel(t.Context(), "/repo/sub"))
+		})
+	})
+
+	t.Run("bounds hung git invocation", func(t *testing.T) {
+		orig := gitRoot
+		t.Cleanup(func() { gitRoot = orig })
+		gitRoot = func(ctx context.Context, _ string) (string, error) {
+			<-ctx.Done()
+			return "", ctx.Err()
+		}
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			assert.Empty(t, gitToplevel(t.Context(), "/repo/sub"))
+			elapsed := time.Since(start)
+			assert.GreaterOrEqual(t, elapsed, 10*time.Second)
+			assert.LessOrEqual(t, elapsed, time.Minute)
+		})
+	})
+}
