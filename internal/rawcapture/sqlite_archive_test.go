@@ -3,6 +3,8 @@ package rawcapture
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -133,4 +135,61 @@ func TestCapturerFileOnlyArchiveRechecksMembershipAfterUnchangedRead(t *testing.
 	_, err = capturer.Capture(t.Context(), provider, source)
 	require.True(t, mutated)
 	require.ErrorIs(t, err, ErrSourceChanged)
+}
+
+// Capture must release each observed file handle before moving to the next
+// entry so large SQLite archives keep O(1) descriptors open rather than holding
+// one descriptor per transcript.
+func TestCapturerSQLiteArchiveReleasesObservedFileDescriptors(t *testing.T) {
+	t.Parallel()
+	provider, source, _ := sqliteArchiveFixture(t)
+	root := provider.plan.CaptureRoot
+	const transcriptCount = 32
+	entries := []parser.RawCaptureEntry{{Path: "state.db", LocalPath: filepath.Join(root, "state.db")}}
+	sessions := filepath.Join(root, "sessions")
+	require.NoError(t, os.Mkdir(sessions, 0o700))
+	for i := range transcriptCount {
+		name := fmt.Sprintf("%04d.jsonl", i)
+		local := filepath.Join(sessions, name)
+		require.NoError(t, os.WriteFile(local, []byte("transcript\n"), 0o600))
+		entries = append(entries, parser.RawCaptureEntry{Path: "sessions/" + name, LocalPath: local})
+	}
+	provider.plan.Entries = entries
+
+	store, _ := openCapturerTestStore(t, 32<<20)
+	capturer := New(store)
+	defaultOpen := capturer.files.openRoot
+	var opened []*os.File
+	maxOpenBeforeNext := 0
+	capturer.files.openRoot = func(dir *os.Root, rel string) (*os.File, error) {
+		openNow := 0
+		for _, handle := range opened {
+			if _, err := handle.Stat(); !errors.Is(err, os.ErrClosed) {
+				openNow++
+			}
+		}
+		if openNow > maxOpenBeforeNext {
+			maxOpenBeforeNext = openNow
+		}
+		file, err := defaultOpen(dir, rel)
+		if err == nil {
+			opened = append(opened, file)
+		}
+		return file, err
+	}
+
+	result, err := capturer.Capture(t.Context(), provider, source)
+	require.NoError(t, err)
+	require.Equal(t, StatusCaptured, result.Status)
+	assert.GreaterOrEqual(t, len(opened), transcriptCount+1)
+	assert.Zero(t, maxOpenBeforeNext, "each observed file handle must close before the next entry opens")
+	for _, handle := range opened {
+		_, statErr := handle.Stat()
+		require.ErrorIs(t, statErr, os.ErrClosed)
+	}
+
+	base, found, err := store.CaptureBase(t.Context(), result.Source)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Len(t, base.Entries, transcriptCount+1)
 }

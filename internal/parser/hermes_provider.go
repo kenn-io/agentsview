@@ -2037,6 +2037,9 @@ func hermesWatchRootPath(root string) string {
 }
 
 func sameHermesEventPath(first, second string) bool {
+	if samePath(first, second) {
+		return true
+	}
 	return samePath(hermesRawEventPath(first), hermesRawEventPath(second))
 }
 

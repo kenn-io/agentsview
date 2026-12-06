@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-28
+last_edited: 2026-12-05
 title: Hosted Raw Sync
 description: Upload original session files to an operator-managed server and resume interrupted transfers
 ---
@@ -453,8 +453,8 @@ Omit `hosted` to use `default_pg`. Both targets must already be migrated to a
 current schema, and the hosted parse worker must run the same processing version
 as the CLI binary. To compare one laptop at a time, pass
 `--machine <legacy-machine>` and `--device <hosted-device-id>` together, and
-optionally `--provider <agent>`. Unscoped runs treat Piebald sessions and
-host-prefixed legacy IDs (`host~id`) as unmatchable or legacy-only; pass
+optionally `--provider <agent>`. Unscoped runs treat Piebald and Hermes sessions
+and host-prefixed legacy IDs (`host~id`) as unmatchable or legacy-only; pass
 `--machine` and `--device` together to pair them. To verify an adopted schema
 that holds both retained legacy rows and new raw projections in one schema, pass
 the same hosted target name to `--legacy` and as the hosted target.
@@ -574,9 +574,11 @@ the same time.
 
 ### Hermes homes and profiles
 
-On `main` after v0.46.1, Hermes supports native raw backfill and watch. Select it
-with `--provider hermes` during backfill. Each home or profile uploads as one
-source: an online backup of `state.db`, when present, plus its JSONL and legacy
+Hermes supports native raw backfill and watch. Upgrade the hosted parse worker
+before uploading Hermes raw captures, or run `replica pg raw-reparse --repair`
+if an older worker already failed a Hermes job. Select Hermes with
+`--provider hermes` during backfill. Each home or profile uploads as one source:
+an online backup of `state.db`, when present, plus its JSONL and legacy
 `session_*.json` transcripts. Committed WAL content is included in the backup;
 SQLite coordination files are not uploaded separately. Homes containing only
 legacy transcripts are also supported. Augure Desktop remains separate and does
@@ -603,10 +605,10 @@ How a root is spelled decides what it captures:
 - `.../state.db` makes its directory the home, whether the database exists yet
   or not, including `~/.hermes/profiles/state.db`, which selects that database
   alone unless `~/.hermes/profiles` is also configured as a container. Use it
-  for a home whose own directory is named `sessions`: a bare
-  `.../sessions` that contains its own `state.db` or `sessions/` is skipped as
-  incomplete discovery, with a message naming the `.../sessions/state.db`
-  spelling to configure instead.
+  for a home whose own directory is named `sessions`: a bare `.../sessions`
+  that contains its own `state.db` or `sessions/` is skipped as incomplete
+  discovery, with a message naming the `.../sessions/state.db` spelling to
+  configure instead.
 - Any other directory, including a link to another home's `sessions/`, is a home
   or a flat transcript directory of its own and never picks up a database next
   to it. An alias to a directory named `sessions`, `state.db` or
@@ -621,10 +623,7 @@ upload as two sources that carry the same transcript files. This includes a
 profiles container and a bare `.../sessions` directory that resolve to the same
 directory. Start a new run ID if you retarget a configured link or change a
 directory between an ordinary home and a profiles container, even if its
-resolved path stays the same. A backfill run saved before this behavior resumes
-only for `.../state.db` roots and profiles containers. An ordinary home, a bare
-`.../sessions` or an alias could each have been saved as the same value, so
-those runs need a new run ID once. A database-only home can omit `sessions/`;
+resolved path stays the same. A database-only home can omit `sessions/`;
 AgentsView captures `state.db` and keeps the sessions path in its watch plan for
 transcripts added later. A configured profiles container stays the owner of its
 individual profile sources, including profiles created later. Symlinks and files
@@ -642,10 +641,12 @@ uploads. Add it as its own root, as described above, to upload it.
 Hosted Hermes refreshes replace session content but preserve archived sessions
 omitted from later snapshots, including removed database rows or transcripts.
 Delete or exclude archived sessions explicitly in AgentsView. Identical native
-session IDs in different homes stay separate, and adding or removing a home's
-database keeps the same source identity. Offset-free transcript timestamps use
-the parser machine's timezone; exact local/hosted timestamp parity requires the
-same timezone.
+session IDs in different homes stay separate and receive source-scoped public
+IDs (`hermes:<id>~source-...`); a bare local `hermes:<id>` resolves against
+`--server` only when unique across profiles and sources. Adding or removing a
+home's database keeps the same source identity. Offset-free transcript
+timestamps use the parser machine's timezone; exact local/hosted timestamp
+parity requires the same timezone.
 
 #### Hermes home size limits
 
@@ -677,10 +678,10 @@ Watch limits how much discovery it does per audit. If an oversized home comes
 first, watch can take several hours to reach a later sibling without filesystem
 events. The discovery cursor resumes where it stopped at each audit interval.
 
-Backfill output, including `--format json`, and the checkpoint omit local
-paths, so they report only that discovery is incomplete. Each discovery pass of
-backfill or watch also writes a warning to standard error that names the
-skipped home or root and what to change, for example:
+Backfill output, including `--format json`, and the checkpoint omit local paths,
+so they report only that discovery is incomplete. Each discovery pass of
+backfill or watch also writes a warning to standard error that names the skipped
+home or root and what to change, for example:
 
 ```text
 hermes: raw capture skipped /data/hermes: Hermes home has at least 4097 manifest entries; the per-home limit is 4096

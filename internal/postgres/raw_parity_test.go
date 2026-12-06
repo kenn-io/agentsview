@@ -730,12 +730,20 @@ func TestResolveRawParityProviderAgents(t *testing.T) {
 	require.ErrorContains(t, err, "unknown raw parity provider")
 }
 
+func TestRawSessionIdentityIsSourceLocal(t *testing.T) {
+	assert.True(t, rawSessionIdentityIsSourceLocal(string(parser.AgentPiebald)))
+	assert.True(t, rawSessionIdentityIsSourceLocal(string(parser.AgentHermes)))
+	assert.False(t, rawSessionIdentityIsSourceLocal(string(parser.AgentClaude)))
+	assert.Contains(t, hostedLinkFromSQL, "owner_source.provider NOT IN ('piebald','hermes')")
+}
+
 func TestMatchRawParityCandidates(t *testing.T) {
 	legacy := []rawParityCandidate{
 		{ID: "claude:1", PublicID: "claude:1", Agent: "claude", Machine: "m1"},
 		{ID: "codex:c1", PublicID: "codex:c1", Agent: "codex", Machine: "m1"},
 		{ID: "remote~claude:2", PublicID: "remote~claude:2", Agent: "claude", Machine: "m1"},
 		{ID: "piebald:1", PublicID: "piebald:1", Agent: string(parser.AgentPiebald), Machine: "m1"},
+		{ID: "hermes:h1", PublicID: "hermes:h1", Agent: string(parser.AgentHermes), Machine: "m1"},
 		{ID: "claude:ambig", PublicID: "claude:ambig", Agent: "claude", Machine: "m1"},
 		{ID: "claude:only-legacy", PublicID: "claude:only-legacy", Agent: "claude", Machine: "m1"},
 	}
@@ -743,13 +751,14 @@ func TestMatchRawParityCandidates(t *testing.T) {
 		{ID: "raw-1", PublicID: "claude:1", Agent: "claude", Group: "g1", MemberIDs: []string{"claude:1"}, Devices: []string{"d1"}},
 		{ID: "raw-c1", PublicID: "codex:c1", Agent: "codex", Group: "gc1", MemberIDs: []string{"codex:c1"}, Devices: []string{"d1"}},
 		{ID: "raw-2", PublicID: "claude:2", Agent: "claude", Group: "g2", MemberIDs: []string{"claude:2"}, Devices: []string{"d1"}},
-		{ID: "raw-p1", PublicID: "piebald:1~source-x", Agent: string(parser.AgentPiebald), Group: "gp1", MemberIDs: []string{"piebald:1"}, Devices: []string{"d1"}, SourceLocal: true},
+		{ID: "raw-p1", PublicID: "piebald:1~source-x", Agent: string(parser.AgentPiebald), Group: "gp1", MemberIDs: []string{"piebald:1"}, Devices: []string{"d1"}, SourceLocal: rawSessionIdentityIsSourceLocal(string(parser.AgentPiebald))},
+		{ID: "raw-h1", PublicID: "hermes:h1~source-y", Agent: string(parser.AgentHermes), Group: "gh1", MemberIDs: []string{"hermes:h1"}, Devices: []string{"d1"}, SourceLocal: rawSessionIdentityIsSourceLocal(string(parser.AgentHermes))},
 		{ID: "raw-a1", PublicID: "claude:ambig~b1", Agent: "claude", Group: "ga1", MemberIDs: []string{"claude:ambig"}, Devices: []string{"d1"}},
 		{ID: "raw-a2", PublicID: "claude:ambig~b2", Agent: "claude", Group: "ga1", MemberIDs: []string{"claude:ambig"}, Devices: []string{"d2"}},
 		{ID: "raw-only", PublicID: "claude:only-raw", Agent: "claude", Group: "go", MemberIDs: []string{"claude:only-raw"}, Devices: []string{"d1"}},
 	}
 
-	// Unscoped: remote~claude:2 stays legacy_only, piebald:1 is unmatchable, ambig has 2 raw branches.
+	// Unscoped: remote~claude:2 stays legacy_only, piebald:1 and hermes:h1 are unmatchable, ambig has 2 raw branches.
 	unscoped := matchRawParityCandidates(legacy, hosted, false)
 	counts := map[string]int{}
 	for _, m := range unscoped {
@@ -759,18 +768,18 @@ func TestMatchRawParityCandidates(t *testing.T) {
 		"equal":       2, // claude:1 and codex:c1
 		"legacy_only": 2, // remote~claude:2 and claude:only-legacy
 		"hosted_only": 2, // raw-2 and raw-only
-		"unmatchable": 1, // piebald:1
+		"unmatchable": 2, // piebald:1 and hermes:h1
 		"ambiguous":   1, // claude:ambig
 	}, counts)
 
-	// Scoped to one machine + one device: piebald:1 and host-prefixed remote~claude:2 can pair.
+	// Scoped to one machine + one device: piebald:1, hermes:h1, and host-prefixed remote~claude:2 can pair.
 	scoped := matchRawParityCandidates(legacy, hosted, true)
 	scopedCounts := map[string]int{}
 	for _, m := range scoped {
 		scopedCounts[m.Class]++
 	}
 	assert.Equal(t, map[string]int{
-		"equal":       4, // claude:1, codex:c1, remote~claude:2, piebald:1
+		"equal":       5, // claude:1, codex:c1, remote~claude:2, piebald:1, hermes:h1
 		"legacy_only": 1, // claude:only-legacy
 		"hosted_only": 1, // raw-only
 		"ambiguous":   1, // claude:ambig (still 2 raw branches)

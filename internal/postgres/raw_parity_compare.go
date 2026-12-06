@@ -87,8 +87,8 @@ type rawParityDiff struct {
 // matchRawParityCandidates builds a bipartite candidate graph using exact
 // (agent, parser session ID) edges. Host-prefixed legacy IDs (containing "~")
 // stay legacy_only unless explicitly scoped to a single machine and device.
-// Piebald IDs are SQLite row IDs (source-local), so they are unmatchable
-// unless scoped to one machine and device.
+// Piebald and Hermes IDs are local to one database/home (source-local), so
+// they are unmatchable unless scoped to one machine and device.
 func matchRawParityCandidates(
 	legacy, hosted []rawParityCandidate, scopedMachineDevice bool,
 ) []rawParityMatch {

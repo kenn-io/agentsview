@@ -64,8 +64,15 @@ type rawRelationshipProvenance struct {
 	Inferred           bool
 }
 
+var rawSourceLocalAgents = []string{
+	string(parser.AgentPiebald),
+	string(parser.AgentHermes),
+}
+
+var rawSourceLocalProvidersSQL = "'" + strings.Join(rawSourceLocalAgents, "','") + "'"
+
 func rawSessionIdentityIsSourceLocal(agent string) bool {
-	return agent == string(parser.AgentPiebald) || agent == string(parser.AgentHermes)
+	return slices.Contains(rawSourceLocalAgents, agent)
 }
 
 func encodeRawPayload(p ingest.PreparedSession) ([]byte, error) {
