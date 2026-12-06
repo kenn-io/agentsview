@@ -103,8 +103,7 @@ type copilotConversation struct {
 	agents                map[string]*copilotSubagent
 	order                 []string
 	spawns                map[string]string
-	confirmedSpawns       map[string]bool
-	provisionalSpawns     map[string]string
+	aliases               map[string]string
 	unresolvedParentTools map[string]struct{}
 }
 
@@ -113,68 +112,89 @@ func newCopilotConversation() *copilotConversation {
 		main:                  newCopilotSessionBuilder(),
 		agents:                make(map[string]*copilotSubagent),
 		spawns:                make(map[string]string),
-		confirmedSpawns:       make(map[string]bool),
-		provisionalSpawns:     make(map[string]string),
+		aliases:               make(map[string]string),
 		unresolvedParentTools: make(map[string]struct{}),
 	}
 }
 
-func newCopilotConversationWithSpawns(spawns map[string]string) *copilotConversation {
+func newCopilotConversationWithOwnership(
+	spawns, aliases map[string]string,
+) *copilotConversation {
 	conv := newCopilotConversation()
 	for callID, agentID := range spawns {
-		if callID == "" || agentID == "" {
-			continue
+		if callID != "" && agentID != "" {
+			conv.spawns[callID] = agentID
 		}
-		conv.spawns[callID] = agentID
-		conv.confirmedSpawns[callID] = true
+	}
+	for rawID, canonID := range aliases {
+		if rawID != "" && canonID != "" {
+			conv.aliases[rawID] = canonID
+		}
 	}
 	return conv
 }
 
-func (c *copilotConversation) recordSpawn(callID, id string, confirmed bool) {
+func (c *copilotConversation) canonicalID(id string) string {
+	if mapped := c.aliases[id]; mapped != "" {
+		return mapped
+	}
+	return id
+}
+
+func (c *copilotConversation) isCanonicalSpawnTarget(id string) bool {
+	for _, target := range c.spawns {
+		if target == id {
+			return true
+		}
+	}
+	return false
+}
+
+// bindSpawn associates a spawning toolCallId with its child identity.
+// The first observed identity for a spawn stays canonical so later
+// confirmation of an agentId never forks an already-archived child session.
+func (c *copilotConversation) bindSpawn(callID, id string) {
 	if callID == "" || id == "" {
 		return
 	}
-	if confirmed {
-		if !c.confirmedSpawns[callID] {
-			c.spawns[callID] = id
-			c.confirmedSpawns[callID] = true
+	if existing := c.spawns[callID]; existing != "" {
+		if id != existing && !strings.HasPrefix(id, "tool-") &&
+			c.aliases[id] == "" && !c.isCanonicalSpawnTarget(id) {
+			c.aliases[id] = existing
 		}
 		return
 	}
-	if c.spawns[callID] == "" {
-		c.spawns[callID] = id
-		c.provisionalSpawns[callID] = id
+	c.spawns[callID] = c.canonicalID(id)
+}
+
+func (c *copilotConversation) applyStoreOwnership(store []copilotStoreUsageEvent) {
+	for _, event := range store {
+		if event.ParentToolCallID == "" {
+			continue
+		}
+		id := event.AgentID
+		if id == "" {
+			id = "tool-" + event.ParentToolCallID
+		}
+		c.bindSpawn(event.ParentToolCallID, id)
 	}
 }
 
-func (c *copilotConversation) resolvedSpawns(
+func (c *copilotConversation) resolvedOwnership(
 	store []copilotStoreUsageEvent,
-) (map[string]string, bool) {
-	resolved := maps.Clone(c.spawns)
-	confirmed := maps.Clone(c.confirmedSpawns)
-	for _, event := range store {
-		if event.AgentID != "" && event.ParentToolCallID != "" && !confirmed[event.ParentToolCallID] {
-			resolved[event.ParentToolCallID] = event.AgentID
-			confirmed[event.ParentToolCallID] = true
-		}
-	}
-	for _, event := range store {
-		if event.AgentID == "" && event.ParentToolCallID != "" && resolved[event.ParentToolCallID] == "" {
-			resolved[event.ParentToolCallID] = "tool-" + event.ParentToolCallID
-		}
-	}
+) (map[string]string, map[string]string, bool) {
+	c.applyStoreOwnership(store)
 	for callID := range c.unresolvedParentTools {
-		if resolved[callID] != "" {
-			return resolved, true
+		if c.spawns[callID] != "" {
+			return maps.Clone(c.spawns), maps.Clone(c.aliases), true
 		}
 	}
-	for callID, provisionalID := range c.provisionalSpawns {
-		if resolved[callID] != "" && resolved[callID] != provisionalID {
-			return resolved, true
+	for rawID, target := range c.aliases {
+		if target != "" && target != rawID && c.agents[rawID] != nil {
+			return maps.Clone(c.spawns), maps.Clone(c.aliases), true
 		}
 	}
-	return resolved, false
+	return maps.Clone(c.spawns), maps.Clone(c.aliases), false
 }
 
 func (c *copilotConversation) agent(id string) *copilotSubagent {
@@ -196,21 +216,23 @@ func (c *copilotConversation) processLine(ctx context.Context, line string) {
 		callID := data.Get("toolCallId").Str
 		if callID != "" {
 			if id != "" {
-				c.recordSpawn(callID, id, true)
+				c.bindSpawn(callID, id)
 			} else if existing := c.spawns[callID]; existing != "" {
 				id = existing
 			} else if typ == "subagent.started" {
 				id = "tool-" + callID
-				c.recordSpawn(callID, id, false)
+				c.bindSpawn(callID, id)
 			} else {
 				c.unresolvedParentTools[callID] = struct{}{}
 			}
 		}
 	}
 	if id != "" && parentCallID != "" {
-		c.recordSpawn(parentCallID, id, true)
+		c.bindSpawn(parentCallID, id)
 	}
-	if id == "" && parentCallID != "" {
+	if id != "" {
+		id = c.canonicalID(id)
+	} else if parentCallID != "" {
 		if existing := c.spawns[parentCallID]; existing != "" {
 			id = existing
 		} else {
@@ -259,21 +281,12 @@ func (c *copilotConversation) results(
 	path, machine, rawID string, info os.FileInfo, malformed int,
 	store []copilotStoreUsageEvent,
 ) []ParseResult {
-	// Parent-tool-only receipts can precede rows identifying the same child.
-	for _, event := range store {
-		if event.AgentID != "" && event.ParentToolCallID != "" {
-			c.recordSpawn(event.ParentToolCallID, event.AgentID, true)
-		}
-	}
+	c.applyStoreOwnership(store)
 	storeByAgent := make(map[string][]ParsedUsageEvent)
 	for _, event := range store {
-		id := event.AgentID
+		id := c.canonicalID(event.AgentID)
 		if id == "" && event.ParentToolCallID != "" {
 			id = c.spawns[event.ParentToolCallID]
-			if id == "" {
-				id = "tool-" + event.ParentToolCallID
-				c.recordSpawn(event.ParentToolCallID, id, false)
-			}
 		}
 		if id != "" {
 			c.agent(id)

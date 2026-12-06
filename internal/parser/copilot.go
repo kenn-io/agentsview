@@ -675,11 +675,11 @@ func (p *copilotProvider) parseSessionsWithStore(ctx context.Context,
 			return nil, err
 		}
 	}
-	if spawns, reprocess := conversation.resolvedSpawns(storeUsage); reprocess {
+	if spawns, aliases, reprocess := conversation.resolvedOwnership(storeUsage); reprocess {
 		if _, err := f.Seek(0, io.SeekStart); err != nil {
 			return nil, fmt.Errorf("rewinding copilot %s: %w", path, err)
 		}
-		conversation = newCopilotConversationWithSpawns(spawns)
+		conversation = newCopilotConversationWithOwnership(spawns, aliases)
 		malformed, err = scanLines(conversation)
 		if err != nil {
 			return nil, err

@@ -87,11 +87,14 @@ ALTER TABLE assistant_usage_events ADD COLUMN parent_tool_call_id TEXT;`)
 
 func TestCopilotStoreLinksNestedSubagentsWithoutStarts(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		rows string
+		name      string
+		rows      string
+		wantChild string
 	}{
-		{"parent tool first", `(NULL,'spawn-b',11),('child-a','spawn-a',7),('child-b','spawn-b',13)`},
-		{"explicit agent first", `('child-b','spawn-b',13),('child-a','spawn-a',7),(NULL,'spawn-b',11)`},
+		// When an earlier row had only parent_tool_call_id, keeping tool-spawn-b
+		// preserves archived session identity if child-b arrives on a later sync.
+		{"parent tool first", `(NULL,'spawn-b',11),('child-a','spawn-a',7),('child-b','spawn-b',13)`, "copilot:store-nested:agent:tool-spawn-b"},
+		{"explicit agent first", `('child-b','spawn-b',13),('child-a','spawn-a',7),(NULL,'spawn-b',11)`, "copilot:store-nested:agent:child-b"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -116,7 +119,7 @@ UPDATE assistant_usage_events SET session_id='store-nested', model='gpt-5.4', cr
 			require.Len(t, outcome.Results, 3, "partial ownership must not create a duplicate synthetic child")
 			parent, a, b := outcome.Results[0].Result, outcome.Results[1].Result, outcome.Results[2].Result
 			assert.Equal(t, "copilot:store-nested:agent:child-a", a.Session.ID)
-			assert.Equal(t, "copilot:store-nested:agent:child-b", b.Session.ID)
+			assert.Equal(t, tc.wantChild, b.Session.ID)
 			assert.Equal(t, "copilot:store-nested", a.Session.ParentSessionID)
 			assert.Equal(t, "copilot:store-nested:agent:child-a", b.Session.ParentSessionID)
 			require.Len(t, parent.Messages, 1)
@@ -124,11 +127,11 @@ UPDATE assistant_usage_events SET session_id='store-nested', model='gpt-5.4', cr
 			require.Len(t, parent.Messages[0].ToolCalls, 1)
 			require.Len(t, a.Messages[0].ToolCalls, 1)
 			assert.Equal(t, "copilot:store-nested:agent:child-a", parent.Messages[0].ToolCalls[0].SubagentSessionID)
-			assert.Equal(t, "copilot:store-nested:agent:child-b", a.Messages[0].ToolCalls[0].SubagentSessionID)
+			assert.Equal(t, tc.wantChild, a.Messages[0].ToolCalls[0].SubagentSessionID)
 			assert.Equal(t, []int{2, 7, 24}, []int{parent.Session.TotalOutputTokens, a.Session.TotalOutputTokens, b.Session.TotalOutputTokens})
 			require.Len(t, b.UsageEvents, 2)
-			assert.Equal(t, "copilot:store-nested:agent:child-b", b.UsageEvents[0].SessionID)
-			assert.Equal(t, "copilot:store-nested:agent:child-b", b.UsageEvents[1].SessionID)
+			assert.Equal(t, tc.wantChild, b.UsageEvents[0].SessionID)
+			assert.Equal(t, tc.wantChild, b.UsageEvents[1].SessionID)
 		})
 	}
 }
@@ -385,7 +388,7 @@ UPDATE assistant_usage_events SET session_id='merge-provisional', model='gpt-5.4
 			require.Len(t, results, 2, "provisional tool-spawn and confirmed child-a must merge into one child")
 
 			parent, child := results[0], results[1]
-			assert.Equal(t, "copilot:merge-provisional:agent:child-a", child.Session.ID)
+			assert.Equal(t, "copilot:merge-provisional:agent:tool-spawn", child.Session.ID)
 			assert.Equal(t, "copilot:merge-provisional", child.Session.ParentSessionID)
 			assert.Equal(t, "module-explorer", child.Session.SessionName)
 			assert.Equal(t, "explore", child.Session.AgentLabel)

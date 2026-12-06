@@ -371,3 +371,150 @@ func TestCopilotSubagentInterruptedUpgradeRecoversUnchangedSource(t *testing.T) 
 	assert.Equal(t, parentID, starred.Sessions[0].ID)
 	assert.Zero(t, restarted.SyncAll(t.Context(), nil).Synced)
 }
+
+func TestCopilotSubagentLateConfirmationPreservesIdentityAndUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		withStart        bool
+		initialStoreRows string
+		confirmStoreRows string
+		confirmLines     string
+		wantChildOutput  int
+		wantChildMsgs    int
+	}{
+		{
+			name:             "idless start confirmed later by store",
+			withStart:        true,
+			initialStoreRows: `(1,'late',NULL,NULL,'gpt-5.4',100,2,0,0,0,'2026-11-01T10:00:01Z')`,
+			confirmStoreRows: `(2,'late','child-a','spawn','gpt-5.4',100,3,0,0,0,'2026-11-01T10:00:03Z'),(3,'late','child-a',NULL,'gpt-5.4',100,4,0,0,0,'2026-11-01T10:00:04Z')`,
+			confirmLines:     `{"type":"assistant.message","agentId":"child-a","timestamp":"2026-11-01T10:00:04Z","data":{"content":"Follow-up answer","model":"gpt-5.4","outputTokens":4}}` + "\n",
+			wantChildOutput:  7,
+			wantChildMsgs:    2,
+		},
+		{
+			name:            "idless start confirmed later by transcript completion",
+			withStart:       true,
+			confirmLines:    `{"type":"subagent.completed","agentId":"child-a","timestamp":"2026-11-01T10:00:04Z","data":{"toolCallId":"spawn","agentName":"explore"}}` + "\n" + `{"type":"assistant.message","agentId":"child-a","timestamp":"2026-11-01T10:00:05Z","data":{"content":"Follow-up answer","model":"gpt-5.4","outputTokens":4}}` + "\n",
+			wantChildOutput: 7,
+			wantChildMsgs:   2,
+		},
+		{
+			name:             "store parent-tool row confirmed later by agent_id row",
+			withStart:        false,
+			initialStoreRows: `(1,'late',NULL,NULL,'gpt-5.4',100,2,0,0,0,'2026-11-01T10:00:01Z'),(2,'late',NULL,'spawn','gpt-5.4',100,3,0,0,0,'2026-11-01T10:00:03Z')`,
+			confirmStoreRows: `(3,'late','child-a','spawn','gpt-5.4',100,5,0,0,0,'2026-11-01T10:00:04Z')`,
+			wantChildOutput:  8,
+			wantChildMsgs:    1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			storePath := filepath.Join(root, "session-store.db")
+			var store *sql.DB
+			if tc.initialStoreRows != "" || tc.confirmStoreRows != "" {
+				var err error
+				store, err = sql.Open("sqlite3", storePath)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, store.Close()) })
+				_, err = store.ExecContext(t.Context(), `PRAGMA journal_mode=WAL;
+CREATE TABLE sessions(id TEXT PRIMARY KEY);
+CREATE TABLE assistant_usage_events(id INTEGER PRIMARY KEY, session_id TEXT, agent_id TEXT,
+parent_tool_call_id TEXT, model TEXT, input_tokens INTEGER, output_tokens INTEGER,
+cache_read_tokens INTEGER, cache_write_tokens INTEGER, reasoning_tokens INTEGER, created_at TEXT);
+CREATE INDEX usage_session ON assistant_usage_events(session_id, id);
+INSERT INTO sessions VALUES ('late');`)
+				require.NoError(t, err)
+				if tc.initialStoreRows != "" {
+					_, err = store.ExecContext(t.Context(),
+						`INSERT INTO assistant_usage_events VALUES `+tc.initialStoreRows)
+					require.NoError(t, err)
+				}
+			}
+
+			path := filepath.Join(root, "session-state", "late", "events.jsonl")
+			initial := `{"type":"session.start","timestamp":"2026-11-01T10:00:00Z","data":{"sessionId":"late"}}` + "\n" +
+				`{"type":"assistant.message","timestamp":"2026-11-01T10:00:01Z","data":{"content":"Main","model":"gpt-5.4","outputTokens":2,"toolRequests":[{"name":"task","toolCallId":"spawn"}]}}` + "\n"
+			if tc.withStart {
+				initial += `{"type":"subagent.started","timestamp":"2026-11-01T10:00:02Z","data":{"toolCallId":"spawn","agentName":"explore","agentDisplayName":"module-explorer","model":"gpt-5.4"}}` + "\n"
+			}
+			initial += `{"type":"assistant.message","timestamp":"2026-11-01T10:00:03Z","data":{"parentToolCallId":"spawn","content":"First answer","model":"gpt-5.4","outputTokens":3}}` + "\n"
+			dbtest.WriteTestFile(t, path, []byte(initial))
+
+			archive := dbtest.OpenTestDB(t)
+			engine := agentsync.NewEngine(t.Context(), archive, agentsync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}},
+				Machine:   "local",
+			})
+			t.Cleanup(engine.Close)
+
+			first := engine.SyncAll(t.Context(), nil)
+			require.Zero(t, first.Failed)
+
+			const (
+				parentID = "copilot:late"
+				childID  = "copilot:late:agent:tool-spawn"
+			)
+			children, err := archive.GetChildSessions(t.Context(), parentID)
+			require.NoError(t, err)
+			require.Len(t, children, 1)
+			assert.Equal(t, childID, children[0].ID)
+
+			// Record user curation on the child before confirmation arrives.
+			customName := "Kept child note"
+			require.NoError(t, archive.RenameSession(t.Context(), childID, &customName))
+			_, err = archive.StarSession(t.Context(), childID)
+			require.NoError(t, err)
+
+			if tc.confirmStoreRows != "" {
+				_, err = store.ExecContext(t.Context(),
+					`INSERT INTO assistant_usage_events VALUES `+tc.confirmStoreRows)
+				require.NoError(t, err)
+			}
+			if tc.confirmLines != "" {
+				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+				require.NoError(t, err)
+				_, err = f.WriteString(tc.confirmLines)
+				require.NoError(t, err)
+				require.NoError(t, f.Close())
+			}
+
+			second := engine.SyncAll(t.Context(), nil)
+			require.Zero(t, second.Failed)
+
+			children, err = archive.GetChildSessions(t.Context(), parentID)
+			require.NoError(t, err)
+			require.Len(t, children, 1, "late agent confirmation must not create a duplicate child")
+			assert.Equal(t, childID, children[0].ID)
+
+			child, err := archive.GetSessionFull(t.Context(), childID)
+			require.NoError(t, err)
+			require.NotNil(t, child)
+			assert.Equal(t, &customName, child.DisplayName, "user rename must survive confirmation")
+
+			starred, err := archive.ListStarredSessionIDs(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, []string{childID}, starred, "user star must survive confirmation")
+
+			parentMsgs, err := archive.GetAllMessages(t.Context(), parentID)
+			require.NoError(t, err)
+			require.Len(t, parentMsgs, 1)
+			require.Len(t, parentMsgs[0].ToolCalls, 1)
+			assert.Equal(t, childID, parentMsgs[0].ToolCalls[0].SubagentSessionID)
+
+			childMsgs, err := archive.GetAllMessages(t.Context(), childID)
+			require.NoError(t, err)
+			require.Len(t, childMsgs, tc.wantChildMsgs)
+			assert.Equal(t, "First answer", childMsgs[0].Content)
+
+			parentUsage, err := archive.GetSessionUsage(t.Context(), parentID, true)
+			require.NoError(t, err)
+			require.NotNil(t, parentUsage)
+			assert.Equal(t, 2, parentUsage.TotalOutputTokens)
+
+			childUsage, err := archive.GetSessionUsage(t.Context(), childID, true)
+			require.NoError(t, err)
+			require.NotNil(t, childUsage)
+			assert.Equal(t, tc.wantChildOutput, childUsage.TotalOutputTokens)
+		})
+	}
+}
