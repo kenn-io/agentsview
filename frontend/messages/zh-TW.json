@@ -3222,6 +3222,8 @@
   "empty_archive_agent_prompt_title": "使用程式設計代理設定",
   "empty_archive_copy_prompt": "複製提示",
   "empty_archive_prompt_copied": "已複製",
+  "empty_archive_prompt_copied_status": "已複製提示",
+  "empty_archive_copy_failed": "無法複製。請選取提示後複製。",
   "empty_archive_docs": "文件",
   "empty_archive_docs_quickstart": "快速入門",
   "empty_archive_docs_discovery": "工作階段探索",

@@ -3333,6 +3333,8 @@
   "empty_archive_agent_prompt_title": "Kodlaşdırma agentinizlə qurun",
   "empty_archive_copy_prompt": "Sorğunu kopyala",
   "empty_archive_prompt_copied": "Kopyalandı",
+  "empty_archive_prompt_copied_status": "Sorğu kopyalandı",
+  "empty_archive_copy_failed": "Kopyalamaq alınmadı. Sorğunu seçib kopyalayın.",
   "empty_archive_docs": "Sənədlər",
   "empty_archive_docs_quickstart": "Sürətli başlanğıc",
   "empty_archive_docs_discovery": "Sessiyaların aşkarlanması",

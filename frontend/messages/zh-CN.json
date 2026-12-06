@@ -3219,6 +3219,8 @@
   "empty_archive_agent_prompt_title": "使用编程智能体设置",
   "empty_archive_copy_prompt": "复制提示词",
   "empty_archive_prompt_copied": "已复制",
+  "empty_archive_prompt_copied_status": "已复制提示词",
+  "empty_archive_copy_failed": "无法复制。请选中提示词后复制。",
   "empty_archive_docs": "文档",
   "empty_archive_docs_quickstart": "快速开始",
   "empty_archive_docs_discovery": "会话发现",

@@ -3293,6 +3293,8 @@
   "empty_archive_agent_prompt_title": "コーディングエージェントでセットアップ",
   "empty_archive_copy_prompt": "プロンプトをコピー",
   "empty_archive_prompt_copied": "コピーしました",
+  "empty_archive_prompt_copied_status": "プロンプトをコピーしました",
+  "empty_archive_copy_failed": "コピーできませんでした。プロンプトを選択してコピーしてください。",
   "empty_archive_docs": "ドキュメント",
   "empty_archive_docs_quickstart": "クイックスタート",
   "empty_archive_docs_discovery": "セッションの検出",
