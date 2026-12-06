@@ -7241,7 +7241,7 @@ func (e *Engine) recoverVanishedAgent(ctx context.Context, agent parser.AgentTyp
 	}
 	mergeReconciliationSyncStats(stats, recovered)
 	stats.providerFailures += recovered.providerFailures
-	if err != nil && recovered.Failed == 0 && (!deferredOnly || !incomplete.deferOnly) {
+	if err != nil && recovered.Failed == 0 && recovered.providerFailures == 0 && (!deferredOnly || !incomplete.deferOnly) {
 		stats.providerFailures++
 	}
 }
