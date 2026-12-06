@@ -201,11 +201,12 @@ func relocatePiHeader(data []byte, id, basename, cwd string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		keyName := key.String()
 		offset := int(decoder.InputOffset())
 		if _, err := decoder.ReadValue(); err != nil {
 			return nil, err
 		}
-		if key.String() == "cwd" {
+		if keyName == "cwd" {
 			count++
 			colon := bytes.IndexByte(line[offset:], ':')
 			if colon < 0 {
