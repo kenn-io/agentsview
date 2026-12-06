@@ -33,7 +33,9 @@ func TestProviderParserHermesCronKeepsClientPlatformGrouping(t *testing.T) {
 	stateDB := hermesCronStateDBBytes(t)
 	for _, tc := range []struct{ name, key, group string }{
 		{"unix", "/fixture/hermes/state.db", "job-a:02383368"},
+		{"unix root", "/state.db", "job-a:8a5edab2"},
 		{"unix literal backslash", `/fixture/a\b/hermes/state.db`, "job-a:80071ef7"},
+		{"unix leading backslash", `/\fixture/hermes/state.db`, "job-a:02383368"},
 		{"windows drive", `C:\Users\fixture\hermes\state.db`, "job-a:476c55f1"},
 		{"windows drive root", `C:\state.db`, "job-a:28f709d7"},
 		{"windows share", `\\server\share\hermes\state.db`, "job-a:f29e3e98"},
@@ -64,4 +66,28 @@ func TestProviderParserHermesCronKeepsClientPlatformGrouping(t *testing.T) {
 			})
 		}
 	}
+
+	// Two distinct captures of a transcript-only root home must keep one
+	// stable cron group key rather than embedding the manifest ID.
+	t.Run("unix root transcript stability across captures", func(t *testing.T) {
+		first := []byte("{\"role\":\"session_meta\",\"platform\":\"cron\"}\n{\"role\":\"user\",\"content\":\"first run\"}\n")
+		second := []byte("{\"role\":\"session_meta\",\"platform\":\"cron\"}\n{\"role\":\"user\",\"content\":\"second run\"}\n")
+		var groups []string
+		for _, body := range [][]byte{first, second} {
+			object := objectRefForBytes(t, body)
+			manifest := parserTestManifest(t, parser.AgentHermes, "/state.db", []rawsync.Entry{{
+				Path: "sessions/cron_job-a_20261007_120000.jsonl", Type: "file", Length: int64(len(body)), Objects: []rawsync.ObjectRef{object},
+			}})
+			materialized, err := (Materializer{Store: &materializerStore{objects: map[rawsync.ObjectRef][]byte{object: body}}, BaseDir: t.TempDir(), MaxTotalBytes: 1 << 20}).Materialize(t.Context(), manifest)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, materialized.Cleanup()) })
+			dispatcher, err := NewProviderParser(parser.ProviderFactories(), "capture-device")
+			require.NoError(t, err)
+			parsed, err := dispatcher.Parse(t.Context(), manifest, materialized)
+			require.NoError(t, err)
+			require.Len(t, parsed.Outcome.Results, 1)
+			groups = append(groups, parsed.Outcome.Results[0].Result.Session.GroupKey)
+		}
+		assert.Equal(t, []string{"job-a:8a5edab2", "job-a:8a5edab2"}, groups)
+	})
 }

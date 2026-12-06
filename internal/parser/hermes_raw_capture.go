@@ -504,10 +504,10 @@ func hermesRawClientHome(sourcePath string) string {
 	if path.Base(sourcePath) != "state.db" && path.Base(home) == "sessions" {
 		home = path.Dir(home)
 	}
-	if strings.HasPrefix(sourcePath, "//") {
-		home = "/" + home // path.Dir collapses the UNC prefix.
-	}
 	if windows {
+		if strings.HasPrefix(sourcePath, "//") {
+			home = "/" + home // path.Dir collapses the UNC prefix.
+		}
 		// On Windows, filepath.Dir/Clean keeps the trailing separator for drive
 		// roots (C:\) and UNC share roots (\\server\share\), whereas POSIX
 		// path.Dir strips it.

@@ -522,7 +522,7 @@ func newStablePathMap(
 		if manifest.Manifest.Provider == parser.AgentHermes && clientRoot != "" {
 			// Cron grouping belongs to the client home, never a generation's
 			// temporary materialization path or manifest ID.
-			stable = clientRoot + separator + strings.ReplaceAll(entry.Path, "/", separator)
+			stable = joinClientSourcePath(clientRoot, separator, entry.Path)
 		} else if entry.Path == sourceEntry {
 			stable = manifest.Manifest.SourceKey
 		}
@@ -590,10 +590,9 @@ func (m *stablePathMap) bindClientAliases(
 		if entry.Path == sourceEntry {
 			stable = manifest.Manifest.SourceKey
 		}
-		clientPath := strings.ReplaceAll(entry.Path, "/", separator)
 		for _, alias := range []string{
-			root + separator + clientPath,
-			root + "/" + entry.Path,
+			joinClientSourcePath(root, separator, entry.Path),
+			joinClientSourcePath(root, "/", entry.Path),
 		} {
 			if alias == stable {
 				continue
@@ -621,13 +620,24 @@ func clientSourceRoot(sourceKey, sourceEntry string) (string, string) {
 	}
 	root := strings.TrimRight(sourceKey[:len(sourceKey)-len(suffix)], "/\\")
 	if root == "" {
+		if strings.HasPrefix(sourceKey, "/") {
+			return "/", "/"
+		}
 		return "", ""
 	}
 	separator := "/"
-	if strings.Contains(sourceKey, "\\") {
+	if strings.Contains(sourceKey, "\\") && !strings.HasPrefix(sourceKey, "/") {
 		separator = "\\"
 	}
 	return root, separator
+}
+
+func joinClientSourcePath(root, separator, entryPath string) string {
+	clientPath := strings.ReplaceAll(entryPath, "/", separator)
+	if strings.HasSuffix(root, separator) {
+		return root + clientPath
+	}
+	return root + separator + clientPath
 }
 
 func (m *stablePathMap) bind(local, stable string) {

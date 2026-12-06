@@ -402,6 +402,9 @@ func TestHermesRawClientHomePreservesWindowsVolumeRoots(t *testing.T) {
 		{`\\server\share\sessions\cron_job-a_20261007_120000.jsonl`, `\\server\share\`},
 		{`\\server\share\hermes\state.db`, `\\server\share\hermes`},
 		{`/fixture/hermes/state.db`, `/fixture/hermes`},
+		{`/\fixture/hermes/state.db`, `/fixture/hermes`},
+		{`/state.db`, `/`},
+		{`/sessions/cron_job-a_20261007_120000.jsonl`, `/`},
 	} {
 		assert.Equal(t, tc.want, hermesRawClientHome(tc.sourcePath), tc.sourcePath)
 	}
