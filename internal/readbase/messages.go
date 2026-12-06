@@ -90,10 +90,7 @@ func (s Sessions) attachToolCalls(ctx context.Context, msgs []db.Message, ordina
 		}
 		tc.CallIndex = callIndex
 		if i, ok := index[ordinal]; ok && callIndex >= 0 {
-			for len(msgs[i].ToolCalls) <= callIndex {
-				msgs[i].ToolCalls = append(msgs[i].ToolCalls, db.ToolCall{})
-			}
-			msgs[i].ToolCalls[callIndex] = tc
+			msgs[i].ToolCalls = append(msgs[i].ToolCalls, tc)
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -125,9 +122,10 @@ func (s Sessions) attachToolResultEvents(
 			return s.backend.ReadError(ScanToolResultEvent, err)
 		}
 		ev.Timestamp = s.backend.FormatTime(ts)
-		if i, ok := index[ordinal]; ok && callIndex >= 0 && callIndex < len(msgs[i].ToolCalls) {
-			msgs[i].ToolCalls[callIndex].ResultEvents = append(
-				msgs[i].ToolCalls[callIndex].ResultEvents, ev)
+		if i, ok := index[ordinal]; ok {
+			if tc := db.FindToolCallByIndex(msgs[i].ToolCalls, callIndex); tc != nil {
+				tc.ResultEvents = append(tc.ResultEvents, ev)
+			}
 		}
 	}
 	return rows.Err()

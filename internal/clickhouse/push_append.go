@@ -100,11 +100,12 @@ func messageRowsFingerprints(messages []db.Message, images []db.ImageTextRow, cu
 			return nil, err
 		}
 		for j, tc := range m.ToolCalls {
-			if err := write(toolCallRow(m, tc, j, 0)); err != nil {
+			callIndex := db.ResolvedToolCallIndex(j, tc)
+			if err := write(toolCallRow(m, tc, callIndex, 0)); err != nil {
 				return nil, err
 			}
 			for _, ev := range tc.ResultEvents {
-				if err := write(toolResultEventRow(m, j, ev, 0)); err != nil {
+				if err := write(toolResultEventRow(m, callIndex, ev, 0)); err != nil {
 					return nil, err
 				}
 			}

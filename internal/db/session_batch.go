@@ -932,7 +932,7 @@ func fillEmptyToolResultsTx(
 				   AND COALESCE(result_content_length, 0) = 0`,
 				tc.ResultContent,
 				ResolveResultContentLength(tc.ResultContent, tc.ResultContentLength),
-				sessionID, j, sessionID, m.Ordinal,
+				sessionID, ResolvedToolCallIndex(j, tc), sessionID, m.Ordinal,
 			)
 			if err != nil {
 				return 0, fmt.Errorf(
