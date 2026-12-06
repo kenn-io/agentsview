@@ -1,7 +1,7 @@
 package main
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 
@@ -53,9 +53,6 @@ func exportProjectIdentities(cmd *cobra.Command, cfg config.Config, out string) 
 		DatabaseID: snap.DatabaseID,
 		Revision:   snap.Revision,
 		Sessions:   snap.Sessions,
-	}
-	if file.Sessions == nil {
-		file.Sessions = []db.RemoteOriginSessionIdentity{}
 	}
 	if err := writeProjectIdentityFile(out, file); err != nil {
 		return err

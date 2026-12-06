@@ -1,7 +1,7 @@
 package sync
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"os"
 	"path/filepath"
 	"testing"
@@ -136,6 +136,20 @@ func TestSourceIdentitiesArrivingAfterTheirSessionsApplyOnEveryPass(t *testing.T
 		"full resync": func(t *testing.T, engine *Engine, _ string) {
 			t.Helper()
 			require.False(t, engine.ResyncAll(t.Context(), nil).Aborted)
+		},
+		"scheduled identities refresh": func(t *testing.T, engine *Engine, _ string) {
+			t.Helper()
+			engine.RefreshSourceIdentities(t.Context())
+		},
+		// A rebuild applies a new file to its replacement database first. When
+		// that rebuild is discarded, the archive must still take the file.
+		"pass after an aborted rebuild": func(t *testing.T, engine *Engine, _ string) {
+			t.Helper()
+			archive := engine.db
+			engine.db = openTestDB(t)
+			engine.RefreshSourceIdentities(t.Context())
+			engine.db = archive
+			engine.RefreshSourceIdentities(t.Context())
 		},
 	}
 	for name, pass := range passes {

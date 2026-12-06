@@ -26,15 +26,16 @@ type sourceIdentityCache struct {
 
 // sourceIdentityFile is one loaded identities file. Size and modification
 // time decide when to read the file again; the content digest decides
-// whether a rewritten file changed. applied records whether the archive's
-// existing sessions have taken this content.
+// whether a rewritten file changed. appliedTo is the database whose existing
+// sessions have taken this content: a rebuild applies it to a replacement
+// database that an abort discards, so the archive still needs it then.
 type sourceIdentityFile struct {
-	machine string
-	size    int64
-	modTime time.Time
-	digest  [sha256.Size]byte
-	byID    map[string]db.RemoteOriginSessionIdentity
-	applied bool
+	machine   string
+	size      int64
+	modTime   time.Time
+	digest    [sha256.Size]byte
+	byID      map[string]db.RemoteOriginSessionIdentity
+	appliedTo *db.DB
 }
 
 func (c *sourceIdentityCache) get(path string) *sourceIdentityFile {
@@ -87,7 +88,7 @@ func (e *Engine) refreshSourceIdentities(ctx context.Context) {
 		if err != nil {
 			log.Printf("sync: identities for machine %s: %v", machine, err)
 		}
-		if file == nil || file.applied || e.forceParse || e.db == nil || e.db.ReadOnly() {
+		if file == nil || file.appliedTo == e.db || e.forceParse || e.db == nil || e.db.ReadOnly() {
 			continue
 		}
 		updated, err := e.db.ApplySourceOriginIdentities(
@@ -97,11 +98,23 @@ func (e *Engine) refreshSourceIdentities(ctx context.Context) {
 			log.Printf("sync: applying identities for machine %s: %v", machine, err)
 			continue
 		}
-		file.applied = true
+		file.appliedTo = e.db
 		if updated > 0 {
 			log.Printf("sync: applied %d project identities for machine %s from %s", updated, machine, path)
 		}
 	}
+}
+
+// RefreshSourceIdentities applies identities files that changed since the
+// last pass. The daemon's scheduled pass calls it so a file that arrives
+// without any transcript change still reaches the archive.
+func (e *Engine) RefreshSourceIdentities(ctx context.Context) {
+	if len(e.sources().sourceIdentityFiles) == 0 {
+		return
+	}
+	e.syncMu.Lock()
+	defer e.syncMu.Unlock()
+	e.refreshSourceIdentities(ctx)
 }
 
 // applySourceIdentitiesTo applies every loaded identities file to database,

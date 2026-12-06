@@ -3654,6 +3654,7 @@ func startPeriodicSync(
 	runScheduled := func(ctx context.Context) {
 		log.Println("Running scheduled reconciliation...")
 		current := ingestion.Config()
+		engine.RefreshSourceIdentities(ctx)
 		runScheduledSyncPass(ctx, engine, scheduledReconcileTargets(current))
 		runRemoteSourceSyncPass(ctx, engine, remoteSourceSyncRoots(current))
 		if _, err := attachedSources.DrainScheduled(ctx); err != nil && ctx.Err() == nil {
