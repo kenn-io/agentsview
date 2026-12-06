@@ -274,6 +274,83 @@ func TestSyncOperationHeartbeatReportsOwnerAndStops(t *testing.T) {
 	})
 }
 
+func TestSyncOperationYieldPreservesOwnershipTimingAndCounters(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureOperationLogs(t)
+		engine := &Engine{}
+		ctx := t.Context()
+		owner := engine.beginSyncOperation(ctx, syncOperationScope{kind: "grouped_reconciliation", roots: 2})
+		owner.acquiredLock()
+		owner.beginReconciliation()
+		owner.recordStats(SyncStats{Synced: 2})
+		synctest.Wait()
+		logs.take()
+
+		// Yield the lock: ownership clears and the running clock stops.
+		owner.beforeYield()
+		assert.Nil(t, engine.operationDiagnostics.active.Load(), "yield must clear the active operation")
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
+		output := logs.take()
+		records := operationLogRecords(t, output)
+		var heartbeats []map[string]string
+		for _, record := range records {
+			if record["operation"] == strconv.FormatUint(owner.id, 10) && record["state"] == "heartbeat" {
+				heartbeats = append(heartbeats, record)
+			}
+		}
+		require.Len(t, heartbeats, 1, "one heartbeat during the yield")
+		assert.Contains(t, output, "lock_wait=30s running=0s", "yield wait must count as lock_wait, not running")
+
+		// While the lock is yielded, a waiting operation sees no holder.
+		waiter := engine.beginSyncOperation(ctx, syncOperationScope{kind: "reconciliation"})
+		synctest.Wait()
+		logs.take()
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
+		records = operationLogRecords(t, logs.take())
+		var waiting []map[string]string
+		for _, record := range records {
+			if record["operation"] == strconv.FormatUint(waiter.id, 10) && record["state"] == "heartbeat" {
+				waiting = append(waiting, record)
+			}
+		}
+		require.Len(t, waiting, 1, "one heartbeat for the waiter")
+		assert.Equal(t, "0", waiting[0]["active_operation"], "yielded lock has no active operation")
+		assert.Equal(t, "untracked", waiting[0]["active_kind"], "yielded lock has no active kind")
+
+		// The sync that takes the yielded lock registers itself and clears
+		// ownership when it finishes.
+		other := engine.beginSyncOperation(ctx, syncOperationScope{kind: "watcher"})
+		other.acquiredLock()
+		assert.Same(t, other, engine.operationDiagnostics.active.Load(), "taking the lock must register the new holder")
+		other.finish(ctx, nil)
+		assert.Nil(t, engine.operationDiagnostics.active.Load(), "finishing must clear the active operation")
+		logs.take()
+
+		// Reacquiring restores ownership, and later work reported through
+		// the active operation still lands on this operation.
+		owner.afterYield()
+		assert.Same(t, owner, engine.operationDiagnostics.active.Load(), "reacquiring must restore the active operation")
+		engine.operationDiagnostics.active.Load().recordStats(SyncStats{Synced: 3})
+		owner.finish(ctx, nil)
+		output = logs.take()
+		records = operationLogRecords(t, output)
+		var finished []map[string]string
+		for _, record := range records {
+			if record["operation"] == strconv.FormatUint(owner.id, 10) && record["state"] == "finished" {
+				finished = append(finished, record)
+			}
+		}
+		require.Len(t, finished, 1, "one finished record for the owner")
+		assert.Contains(t, output, "lock_wait=1m0s running=0s", "finished record must include the yield wait, not count it as running")
+		assert.Equal(t, "5", finished[0]["updated"], "counters recorded after the yield must accumulate")
+		assert.NotContains(t, finished[0], "active_operation", "finished record of a lock holder names no active operation")
+
+		waiter.finish(ctx, nil)
+	})
+}
+
 func TestSyncOperationCancellationKeepsExclusiveWorkUnchanged(t *testing.T) {
 	sentinel := errors.New("exclusive work failed")
 	for _, tc := range []struct {
