@@ -1489,6 +1489,10 @@ func (s *Sync) pushBatchAttempt(
 	for _, sess := range batch {
 		sessionIDs = append(sessionIDs, sess.ID)
 	}
+	receivedByPush, err := s.local.SessionPushReservations(ctx, sessionIDs)
+	if err != nil {
+		return batchResult{}, fmt.Errorf("reading session push receipts: %w", err)
+	}
 	comparisons := (*pushMessageComparison)(nil)
 	if preloadComparisons && len(sessionIDs) > 0 {
 		comparisonsBatch, err := readPushSessionMessageComparisons(
@@ -1505,7 +1509,7 @@ func (s *Sync) pushBatchAttempt(
 
 	var newSessions *newSessionBatch
 	if batchNewSessions {
-		newSessions, err = s.prepareNewSessionBatch(ctx, conn, tx, batch, comparisons, markerID, legacyMarkerMachines, externalParents)
+		newSessions, err = s.prepareNewSessionBatch(ctx, conn, tx, batch, comparisons, markerID, legacyMarkerMachines, externalParents, receivedByPush)
 		if err != nil {
 			_ = tx.Rollback()
 			return batchResult{}, err
@@ -1548,8 +1552,8 @@ func (s *Sync) pushBatchAttempt(
 		mirrored := sess
 		mirrored.DataVersion = db.MirrorDataVersion(sess.DataVersion, len(imageRows) > 0)
 		if err := writePGSession(ctx, tx, mirrored, markerID, legacyMarkerMachines, pgSessionWriteOptions{
-			ExternalParent: externalParents[sess.ID],
-			Machine:        s.machine, ArchiveID: s.archiveID, DatabaseGeneration: s.databaseGeneration, UsageOnly: s.local.ArchiveContent().UsageOnly(),
+			ExternalParent: externalParents[sess.ID], ReceivedByPush: receivedByPush[sess.ID],
+			Machine: s.machine, ArchiveID: s.archiveID, DatabaseGeneration: s.databaseGeneration, UsageOnly: s.local.ArchiveContent().UsageOnly(),
 		}); err != nil {
 			if errors.Is(err, errSessionOwnershipConflict) {
 				skippedConflicts++
@@ -2791,10 +2795,25 @@ func (s *Sync) pushSession(
 	if err != nil {
 		return err
 	}
+	receivedByPush, err := s.receivedByPush(ctx, sess.ID)
+	if err != nil {
+		return err
+	}
 	return writePGSession(ctx, tx, sess, markerID, legacyMarkerMachines, pgSessionWriteOptions{
-		ExternalParent: externalParent,
-		Machine:        s.machine, ArchiveID: s.archiveID, DatabaseGeneration: s.databaseGeneration, UsageOnly: s.local.ArchiveContent().UsageOnly(),
+		ExternalParent: externalParent, ReceivedByPush: receivedByPush,
+		Machine: s.machine, ArchiveID: s.archiveID, DatabaseGeneration: s.databaseGeneration, UsageOnly: s.local.ArchiveContent().UsageOnly(),
 	})
+}
+
+func (s *Sync) receivedByPush(ctx context.Context, id string) (bool, error) {
+	if s.local == nil {
+		return false, nil
+	}
+	pushed, err := s.local.SessionPushReservations(ctx, []string{id})
+	if err != nil {
+		return false, fmt.Errorf("reading session push receipt for %s: %w", id, err)
+	}
+	return pushed[id], nil
 }
 
 func (s *Sync) externalParent(ctx context.Context, id string) (string, error) {
@@ -2812,7 +2831,10 @@ func (s *Sync) externalParent(ctx context.Context, id string) (string, error) {
 }
 
 type pgSessionWriteOptions struct {
-	ExternalParent     string
+	ExternalParent string
+	// ReceivedByPush marks a transcript another archive pushed here. Its tool
+	// calls only name other sessions; they never show that it launched them.
+	ReceivedByPush     bool
 	Machine, ArchiveID string
 	DatabaseGeneration string
 	UsageOnly          bool
@@ -2911,7 +2933,7 @@ func pgSessionUpsert(sess db.Session, markerID string, legacyMarkerMachines []st
 			trash_includes_codex_pages, source_trash_includes_codex_pages,
 			pr_links, labels,
 			friction_count, friction_rules_version, friction_hash,
-			parser_relationship_type, relationship_inferred, spawn_linked,
+			parser_relationship_type, relationship_inferred, spawn_linked, received_by_push,
 			updated_at
 			)
 			SELECT
@@ -2932,7 +2954,7 @@ func pgSessionUpsert(sess db.Session, markerID string, legacyMarkerMachines []st
 				$52, $53, $54, $55, $56, $57, $58, $59, $60, $61,
 				$62, $63, $64, $65, $66, $67, $68,
 				$70, $71, $72, $72, $73, $74::text[], $75, $76, $77,
-				$80, $81, $82, NOW()
+				$80, $81, $82, $83, NOW()
 			WHERE NOT EXISTS (
 				SELECT 1 FROM excluded_session
 			)
@@ -3013,6 +3035,7 @@ func pgSessionUpsert(sess db.Session, markerID string, legacyMarkerMachines []st
 			parser_relationship_type = EXCLUDED.parser_relationship_type,
 			relationship_inferred = EXCLUDED.relationship_inferred,
 			spawn_linked = EXCLUDED.spawn_linked,
+			received_by_push = EXCLUDED.received_by_push,
 			tool_failure_signal_count = EXCLUDED.tool_failure_signal_count,
 			tool_retry_count = EXCLUDED.tool_retry_count,
 			edit_churn_count = EXCLUDED.edit_churn_count,
@@ -3113,6 +3136,7 @@ func pgSessionUpsert(sess db.Session, markerID string, legacyMarkerMachines []st
 			OR sessions.parser_relationship_type IS DISTINCT FROM EXCLUDED.parser_relationship_type
 			OR sessions.relationship_inferred IS DISTINCT FROM EXCLUDED.relationship_inferred
 			OR sessions.spawn_linked IS DISTINCT FROM EXCLUDED.spawn_linked
+			OR sessions.received_by_push IS DISTINCT FROM EXCLUDED.received_by_push
 			OR sessions.tool_failure_signal_count IS DISTINCT FROM EXCLUDED.tool_failure_signal_count
 			OR sessions.tool_retry_count IS DISTINCT FROM EXCLUDED.tool_retry_count
 			OR sessions.edit_churn_count IS DISTINCT FROM EXCLUDED.edit_churn_count
@@ -3202,6 +3226,7 @@ func pgSessionUpsert(sess db.Session, markerID string, legacyMarkerMachines []st
 		sanitizePG(options.ExternalParent),
 		options.InsertOnly,
 		parserRelationship, relationshipInferred, sess.SpawnLinked(),
+		options.ReceivedByPush,
 	}
 	return query, args, nil
 }
@@ -4259,7 +4284,7 @@ func bulkInsertToolCalls(
 	var rows []tcRow
 	for _, m := range msgs {
 		for i, tc := range m.ToolCalls {
-			rows = append(rows, tcRow{m.Ordinal, i, tc})
+			rows = append(rows, tcRow{m.Ordinal, db.ResolvedToolCallIndex(i, tc), tc})
 		}
 	}
 	if len(rows) == 0 {
@@ -4330,8 +4355,9 @@ func bulkInsertToolResultEvents(
 	var rows []evRow
 	for _, m := range msgs {
 		for i, tc := range m.ToolCalls {
+			callIndex := db.ResolvedToolCallIndex(i, tc)
 			for _, ev := range tc.ResultEvents {
-				rows = append(rows, evRow{m.Ordinal, i, ev})
+				rows = append(rows, evRow{m.Ordinal, callIndex, ev})
 			}
 		}
 	}

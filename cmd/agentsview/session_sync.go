@@ -82,6 +82,7 @@ func syncService(ctx context.Context,
 	engine := sync.NewEngine(ctx, d, sync.EngineConfig{
 		AgentDirs:          cfg.AgentDirs,
 		SourceMachines:     cfg.SourceMachines,
+		SourceIdentities:   cfg.SourceIdentities,
 		ProviderMetadata:   cfg.ProviderMetadata,
 		DisabledAgents:     cfg.DisabledAgents,
 		IncludeCwdPrefixes: cfg.SyncIncludeCwdPrefixes,

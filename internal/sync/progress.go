@@ -125,12 +125,14 @@ type SyncStats struct {
 	nonContainerDiscovered     int
 	messagesIndexed            int // unexported: progress message counter
 	parserExcludedFiles        int // file-level intentional parser exclusions
+	sessionPushReservedFiles   int // source files fenced by immutable pushed snapshots
 	parserExcludedIDs          []string
 	providerFailures           int // provider discovery or source processing failures
 	providerProcessingFailures int // failures after a source was discovered
 	deferredRetryPaths         []string
 	deferredRetryOverflow      bool
 	deferredPreservedIDs       []string
+	deferredPreservedFiles     int
 	// preservedRetryFailures counts the Failed entries that are preserved
 	// Antigravity CLI fallbacks, whose saved rows a rebuild restores.
 	preservedRetryFailures int
@@ -357,6 +359,23 @@ func (a *anomalyAccumulator) reset() {
 	a.malformedFiles = nil
 	a.unsupportedSources = nil
 	a.mu.Unlock()
+}
+
+// anomalySnapshot is a pass's accumulated anomalies, set aside while a nested
+// pass runs.
+type anomalySnapshot struct {
+	stats              AnomalyStats
+	malformedFiles     map[string]bool
+	unsupportedSources map[string]bool
+}
+
+// swap installs next as the accumulated anomalies and returns the previous ones.
+func (a *anomalyAccumulator) swap(next anomalySnapshot) anomalySnapshot {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	prev := anomalySnapshot{a.stats, a.malformedFiles, a.unsupportedSources}
+	a.stats, a.malformedFiles, a.unsupportedSources = next.stats, next.malformedFiles, next.unsupportedSources
+	return prev
 }
 
 func (a *anomalyAccumulator) recordUnsupportedSourceLayout(agent, source string) {

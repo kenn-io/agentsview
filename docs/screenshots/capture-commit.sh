@@ -41,6 +41,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
+echo "==> Building the capture images" >&2
 docker build --quiet --platform linux/amd64 --target builder \
   --iidfile "$work/builder.id" "$script_dir" >/dev/null
 docker build --quiet --platform linux/amd64 --target runtime \
@@ -49,6 +50,7 @@ docker build --quiet --platform linux/amd64 --target runtime \
 git -C "$repo_root" fetch --quiet --depth=1 "$repository" refs/heads/docs-assets
 static_assets_revision="$(git -C "$repo_root" rev-parse FETCH_HEAD)"
 
+echo "==> Preparing dependencies for $revision" >&2
 prepared_sha256="$(python3 "$script_dir/prepare.py" prepare \
   --source "$repo_root" \
   --revision "$revision" \

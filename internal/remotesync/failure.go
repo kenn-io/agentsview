@@ -194,6 +194,12 @@ var (
 	}, platformUnreachableErrnos...)
 )
 
+// IsConnectionRefused reports whether the remote host refused the
+// connection, including the WSA code that Windows sockets report.
+func IsConnectionRefused(err error) bool {
+	return isAnyErrno(err, connRefusedErrnos)
+}
+
 func isAnyErrno(err error, errnos []error) bool {
 	for _, errno := range errnos {
 		if errors.Is(err, errno) {

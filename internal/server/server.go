@@ -78,7 +78,7 @@ type VersionInfo struct {
 // Bump it when a client-visible contract cannot be decoded safely by an older
 // CLI or daemon.
 const (
-	APIVersion = 50
+	APIVersion = 53
 	// SyncPendingAPIVersion reports catch-up in sync status.
 	SyncPendingAPIVersion = 15
 	// UsageWaitAPIVersion supports bounded usage waits and safe refresh retries.
@@ -244,6 +244,7 @@ type Server struct {
 	telemetryCapture http.Handler
 
 	artifactExchangeRunner ArtifactExchangeRunner
+	sessionPushMu          gosync.Mutex
 	rawSyncTenant          string
 	frictionRunner         *review.Runner
 	// The friction job runs its automatic filing passes sequentially.
@@ -675,6 +676,7 @@ func WithInsightLogDrainTimeouts(drain, stopWait time.Duration) Option {
 // IngestionFreshness tracks the local archive catch-up obligation.
 type IngestionFreshness interface {
 	EnsureFresh(context.Context) bool
+	RefreshSessionDuringStartupCatchup(context.Context, string)
 	Pending() bool
 	// FlushChanges syncs what the file watchers collected. It reports false
 	// when only a full discovery pass can bring the archive up to date.
@@ -1081,6 +1083,12 @@ func (s *Server) collectionOff() bool {
 
 func (s *Server) archiveStaleMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A session push reads no local sources and returns no archive rows;
+		// its handler reports pending rebuilds in its own error contract.
+		if r.URL.Path == sessionPushPath {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			probe := archiveFreshnessProbe(r.URL.Path)
 			if archiveSessionRead(r) && s.collectionOff() {

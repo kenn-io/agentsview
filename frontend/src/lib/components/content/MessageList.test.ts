@@ -994,6 +994,97 @@ describe("MessageList follow cancellation", () => {
     expect(ui.selectedOrdinal).toBe(0);
   });
 
+  it("jumps to tool calls matched by skipped call_index values and drops unowned gaps", async () => {
+    const gappedMessage = {
+      ...makeMessage(0),
+      role: "assistant" as const,
+      has_tool_use: true,
+      tool_calls: [
+        {
+          call_index: 1,
+          tool_name: "Grep",
+          category: "Grep",
+          tool_use_id: "first",
+          input_json: '{"pattern":"one"}',
+        },
+        {
+          call_index: 3,
+          tool_name: "Read",
+          category: "Read",
+          tool_use_id: "second",
+          input_json: '{"file_path":"two.go"}',
+        },
+      ],
+    };
+    vi.spyOn(messages, "ensureOrdinalLoaded").mockImplementation(async () => {
+      messages.messages = [gappedMessage, makeMessage(10)];
+    });
+
+    component = mount(MessageList, { target: document.body });
+    await tick();
+
+    ui.setFollowLatest(false);
+    ui.selectedOrdinal = 0;
+    (component as JumpList).scrollToOrdinal(0, {
+      index: 1,
+      toolUseId: "first",
+      fingerprint: toolCallFingerprint("Grep", '{"pattern":"one"}'),
+    });
+    await vi.waitFor(() => {
+      expect(virtualizerMock.scrollToIndex).toHaveBeenCalledWith(0, { align: "start" });
+    });
+    expect(ui.selectedOrdinal).toBe(0);
+
+    virtualizerMock.scrollToIndex.mockClear();
+    ui.selectedOrdinal = 0;
+    (component as JumpList).scrollToOrdinal(0, {
+      index: 3,
+      toolUseId: "second",
+      fingerprint: toolCallFingerprint("Read", '{"file_path":"two.go"}'),
+    });
+    await vi.waitFor(() => {
+      expect(virtualizerMock.scrollToIndex).toHaveBeenCalledWith(0, { align: "start" });
+    });
+    expect(ui.selectedOrdinal).toBe(0);
+
+    virtualizerMock.scrollToIndex.mockClear();
+    ui.selectedOrdinal = 0;
+    (component as JumpList).scrollToOrdinal(0, { index: 0, toolUseId: "first" });
+    await vi.waitFor(() => expect(ui.selectedOrdinal).toBeNull());
+    expect(virtualizerMock.scrollToIndex).not.toHaveBeenCalled();
+
+    ui.selectedOrdinal = 0;
+    (component as JumpList).scrollToOrdinal(0, { index: 1, toolUseId: "second" });
+    await vi.waitFor(() => expect(ui.selectedOrdinal).toBeNull());
+    expect(virtualizerMock.scrollToIndex).not.toHaveBeenCalled();
+  });
+
+  it("resolves legacy zero-indexed tool calls by position during jumps", async () => {
+    const legacyMessage = {
+      ...makeMessage(0),
+      role: "assistant" as const,
+      has_tool_use: true,
+      tool_calls: [
+        { call_index: 0, tool_name: "Grep", category: "Grep", tool_use_id: "c0" },
+        { call_index: 0, tool_name: "Read", category: "Read", tool_use_id: "c1" },
+      ],
+    };
+    vi.spyOn(messages, "ensureOrdinalLoaded").mockImplementation(async () => {
+      messages.messages = [legacyMessage, makeMessage(10)];
+    });
+
+    component = mount(MessageList, { target: document.body });
+    await tick();
+
+    ui.setFollowLatest(false);
+    ui.selectedOrdinal = 0;
+    (component as JumpList).scrollToOrdinal(0, { index: 1, toolUseId: "c1" });
+    await vi.waitFor(() => {
+      expect(virtualizerMock.scrollToIndex).toHaveBeenCalledWith(0, { align: "start" });
+    });
+    expect(ui.selectedOrdinal).toBe(0);
+  });
+
   it("renders an unknown revision divider at the earliest message", async () => {
     messages.messages = [makeMessage(0), makeMessage(1), makeMessage(2), makeMessage(3)];
     messages.messageCount = 4;

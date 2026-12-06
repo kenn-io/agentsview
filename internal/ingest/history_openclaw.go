@@ -1,0 +1,395 @@
+package ingest
+
+import (
+	"context"
+	"strings"
+
+	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/usagefacts"
+)
+
+func reconcileOpenClawSQLiteArchive(
+	ctx context.Context,
+	candidate Candidate,
+	prior PriorSession,
+	options ContentOptions,
+	result HistoryResult,
+) (HistoryResult, error) {
+	if !candidate.Parsed.Session.HasOpenClawStrippedNavigation {
+		return result, ctx.Err()
+	}
+	if err := prior.loadMessages(ctx); err != nil {
+		return HistoryResult{}, err
+	}
+	if len(prior.Messages) == 0 {
+		return result, ctx.Err()
+	}
+
+	filteredPrior, blockedChanged := applyOpenClawBlockedResultCategories(
+		prior.Messages, options.BlockedResultCategories,
+	)
+	filteredPrior, imageChanged := dropOpenClawToolResultImages(
+		filteredPrior, options,
+	)
+	if !openClawSQLiteArchiveLooksIncomplete(candidate.Messages, filteredPrior, options) {
+		return result, ctx.Err()
+	}
+
+	if !blockedChanged && !imageChanged {
+		result.Candidate.Session = prior.Session
+		result.Candidate.Messages = prior.Messages
+		result.Action = HistoryPreserve
+		result.PriorContributed = true
+		return result, ctx.Err()
+	}
+
+	candidate.Messages = filteredPrior
+	if prior.Session.FirstMessage != nil {
+		candidate.Session.FirstMessage = cloneStringPtr(prior.Session.FirstMessage)
+	}
+	if candidate.Session.SessionName == nil && prior.Session.SessionName != nil {
+		candidate.Session.SessionName = cloneStringPtr(prior.Session.SessionName)
+	}
+	candidate.Session.StartedAt = earlierSessionTime(prior.Session.StartedAt, candidate.Session.StartedAt)
+	candidate.Session.EndedAt = laterSessionTime(prior.Session.EndedAt, candidate.Session.EndedAt)
+	if err := ApplySessionMessageDerivedFieldsContext(
+		ctx, &candidate.Session, filteredPrior,
+		candidate.Parsed.Session.CountsAuthoritative,
+	); err != nil {
+		return HistoryResult{}, err
+	}
+	if err := ApplySessionTokenTotalsFromMessagesContext(
+		ctx, &candidate.Session, filteredPrior,
+	); err != nil {
+		return HistoryResult{}, err
+	}
+	result.Candidate = candidate
+	result.Action = HistoryMerge
+	result.PriorContributed = true
+	return result, ctx.Err()
+}
+
+// openClawSQLiteArchiveLooksIncomplete reports whether parsed lost archived
+// content, tool calls, tool results, or usage relative to stored. Because
+// OpenClaw SQLite rows carry no stable persisted message UUID, every stored
+// row must remain covered in order by a parsed row that is at least as
+// complete under the active storage policy; otherwise sync preserves the
+// archived session whole instead of attempting heuristic row-by-row merges.
+func openClawSQLiteArchiveLooksIncomplete(
+	parsed, stored []db.Message, options ContentOptions,
+) bool {
+	if len(stored) == 0 {
+		return false
+	}
+	if len(parsed) == 0 {
+		return true
+	}
+	policySession := db.Session{Agent: string(parser.AgentOpenClaw)}
+	projectedParsed, _ := projectOpenClawToolResultImagesForComparison(parsed, options)
+	projectedStored, _ := projectOpenClawToolResultImagesForComparison(stored, options)
+	_, cur := db.ProjectSessionForStoragePolicy(policySession, projectedParsed, options.ArchiveContent)
+	_, prev := db.ProjectSessionForStoragePolicy(policySession, projectedStored, options.ArchiveContent)
+	if len(cur) < len(prev) {
+		return true
+	}
+	usageOnly := options.ArchiveContent.UsageOnly()
+	j := 0
+	for _, sm := range prev {
+		matched := false
+		for j < len(cur) {
+			cm := cur[j]
+			j++
+			if openClawMessageCoversStored(cm, sm, usageOnly) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return true
+		}
+	}
+	return false
+}
+
+func openClawMessageCoversStored(cur, stored db.Message, usageOnly bool) bool {
+	if cur.Role != stored.Role {
+		return false
+	}
+	if !stored.IsSystem && cur.IsSystem {
+		return false
+	}
+	if stored.SourceUUID != "" && cur.SourceUUID != "" && cur.SourceUUID != stored.SourceUUID {
+		return false
+	}
+	if stored.Timestamp != "" && cur.Timestamp != stored.Timestamp {
+		return false
+	}
+	if stored.HasOutputTokens &&
+		(!cur.HasOutputTokens || cur.OutputTokens < stored.OutputTokens) {
+		return false
+	}
+	if stored.HasContextTokens &&
+		(!cur.HasContextTokens || cur.ContextTokens < stored.ContextTokens) {
+		return false
+	}
+	if !openClawUsageCoversStored(cur, stored) {
+		return false
+	}
+	if usageOnly {
+		return openClawToolCallsCoverStored(cur.ToolCalls, stored.ToolCalls)
+	}
+	storedContent := db.SanitizeUTF8(stored.Content)
+	curContent := db.SanitizeUTF8(cur.Content)
+	if len(curContent) < len(storedContent) {
+		return false
+	}
+	if strings.TrimSpace(storedContent) != "" &&
+		curContent != storedContent &&
+		!strings.HasPrefix(curContent, storedContent) {
+		return false
+	}
+	if stored.HasThinking {
+		if !cur.HasThinking {
+			return false
+		}
+		storedThinking := db.SanitizeUTF8(stored.ThinkingText)
+		curThinking := db.SanitizeUTF8(cur.ThinkingText)
+		if len(curThinking) < len(storedThinking) ||
+			(strings.TrimSpace(storedThinking) != "" &&
+				curThinking != storedThinking &&
+				!strings.HasPrefix(curThinking, storedThinking)) {
+			return false
+		}
+	}
+	return openClawToolCallsCoverStored(cur.ToolCalls, stored.ToolCalls)
+}
+
+func openClawUsageCoversStored(cur, stored db.Message) bool {
+	if stored.Model != "" && cur.Model == "" {
+		return false
+	}
+	if stored.ProviderID != "" && cur.ProviderID == "" {
+		return false
+	}
+	if len(stored.TokenUsage) == 0 {
+		return true
+	}
+	if len(cur.TokenUsage) == 0 {
+		return false
+	}
+	curUsage := usagefacts.ParseTokenUsage(string(cur.TokenUsage))
+	storedUsage := usagefacts.ParseTokenUsage(string(stored.TokenUsage))
+	if curUsage.InputTokens < storedUsage.InputTokens ||
+		curUsage.OutputTokens < storedUsage.OutputTokens ||
+		curUsage.ReasoningTokens < storedUsage.ReasoningTokens ||
+		curUsage.CacheCreationTokens < storedUsage.CacheCreationTokens ||
+		curUsage.CacheCreation1hTokens < storedUsage.CacheCreation1hTokens ||
+		curUsage.CacheReadTokens < storedUsage.CacheReadTokens ||
+		curUsage.WebSearchRequests < storedUsage.WebSearchRequests {
+		return false
+	}
+	if storedUsage.RecordedCostMicrodollars != nil {
+		if curUsage.RecordedCostMicrodollars == nil ||
+			*curUsage.RecordedCostMicrodollars < *storedUsage.RecordedCostMicrodollars {
+			return false
+		}
+	}
+	return true
+}
+
+func openClawToolCallsCoverStored(cur, stored []db.ToolCall) bool {
+	if len(cur) < len(stored) {
+		return false
+	}
+	if len(stored) == 0 {
+		return true
+	}
+	used := make([]bool, len(cur))
+	for _, sc := range stored {
+		matchIdx := -1
+		for i, cc := range cur {
+			if used[i] {
+				continue
+			}
+			if sc.ToolUseID != "" {
+				if cc.ToolUseID != sc.ToolUseID {
+					continue
+				}
+			} else if cc.ToolName != sc.ToolName {
+				continue
+			}
+			if openClawToolCallCoversStored(cc, sc) {
+				matchIdx = i
+				break
+			}
+		}
+		if matchIdx < 0 {
+			return false
+		}
+		used[matchIdx] = true
+	}
+	return true
+}
+
+func openClawToolCallCoversStored(cur, stored db.ToolCall) bool {
+	if stored.SubagentSessionID != "" && cur.SubagentSessionID != stored.SubagentSessionID {
+		return false
+	}
+	if stored.FilePath != "" && cur.FilePath != stored.FilePath {
+		return false
+	}
+	if stored.InputJSON != "" &&
+		db.SanitizeUTF8(cur.InputJSON) != db.SanitizeUTF8(stored.InputJSON) {
+		return false
+	}
+	if !openClawResultEventsCoverStored(cur.ResultEvents, stored.ResultEvents) {
+		return false
+	}
+	if stored.ResultContent != "" {
+		return db.SanitizeUTF8(cur.ResultContent) == db.SanitizeUTF8(stored.ResultContent)
+	}
+	if stored.ResultContentLength > 0 {
+		return cur.ResultContentLength == stored.ResultContentLength
+	}
+	return true
+}
+
+func openClawResultEventsCoverStored(cur, stored []db.ToolResultEvent) bool {
+	if len(cur) < len(stored) {
+		return false
+	}
+	j := 0
+	for _, se := range stored {
+		matched := false
+		for j < len(cur) {
+			ce := cur[j]
+			j++
+			if se.ToolUseID != "" && ce.ToolUseID != se.ToolUseID {
+				continue
+			}
+			if se.Source != "" && ce.Source != se.Source {
+				continue
+			}
+			if se.Content != "" {
+				if db.SanitizeUTF8(ce.Content) != db.SanitizeUTF8(se.Content) {
+					continue
+				}
+			} else if se.ContentLength > 0 && ce.ContentLength != se.ContentLength {
+				continue
+			}
+			matched = true
+			break
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
+}
+
+func applyOpenClawBlockedResultCategories(
+	messages []db.Message, blocked map[string]bool,
+) ([]db.Message, bool) {
+	if len(messages) == 0 {
+		return []db.Message{}, false
+	}
+	if len(blocked) == 0 {
+		return messages, false
+	}
+	var out []db.Message
+	for mi := range messages {
+		msg := messages[mi]
+		var calls []db.ToolCall
+		for ci := range msg.ToolCalls {
+			call := msg.ToolCalls[ci]
+			if !blocked[call.Category] {
+				continue
+			}
+			callChanged := false
+			if call.ResultContent != "" {
+				call.ResultContentLength = db.ResolveResultContentLength(
+					call.ResultContent, call.ResultContentLength,
+				)
+				call.ResultContent = ""
+				callChanged = true
+			}
+			var events []db.ToolResultEvent
+			for ei := range call.ResultEvents {
+				ev := call.ResultEvents[ei]
+				if ev.Content == "" {
+					continue
+				}
+				if events == nil {
+					events = append([]db.ToolResultEvent(nil), call.ResultEvents...)
+				}
+				ev.ContentLength = db.ResolveResultContentLength(
+					ev.Content, ev.ContentLength,
+				)
+				ev.Content = ""
+				events[ei] = ev
+				callChanged = true
+			}
+			if events != nil {
+				call.ResultEvents = events
+			}
+			if !callChanged {
+				continue
+			}
+			if calls == nil {
+				calls = append([]db.ToolCall(nil), msg.ToolCalls...)
+			}
+			calls[ci] = call
+		}
+		if calls == nil {
+			continue
+		}
+		if out == nil {
+			out = append([]db.Message(nil), messages...)
+		}
+		msg.ToolCalls = calls
+		out[mi] = msg
+	}
+	if out == nil {
+		return messages, false
+	}
+	return out, true
+}
+
+func dropOpenClawToolResultImages(
+	messages []db.Message, options ContentOptions,
+) ([]db.Message, bool) {
+	if len(messages) == 0 {
+		return []db.Message{}, false
+	}
+	if options.ToolResultImages != config.ToolResultImagesDrop ||
+		options.ArchiveContent.OmitsToolContent() {
+		return messages, false
+	}
+	projected, stats := db.ProjectToolResultImagesWithoutWriting(
+		messages, options.ToolResultImages, "",
+	)
+	return projected, stats.Payloads > 0
+}
+
+func projectOpenClawToolResultImagesForComparison(
+	messages []db.Message, options ContentOptions,
+) ([]db.Message, bool) {
+	if len(messages) == 0 {
+		return []db.Message{}, false
+	}
+	if (options.ToolResultImages != config.ToolResultImagesDrop &&
+		options.ToolResultImages != config.ToolResultImagesOffload) ||
+		options.ArchiveContent.OmitsToolContent() {
+		return messages, false
+	}
+	assetsDir := ""
+	if options.ToolResultImages == config.ToolResultImagesOffload {
+		assetsDir = "."
+	}
+	projected, stats := db.ProjectToolResultImagesWithoutWriting(
+		messages, options.ToolResultImages, assetsDir,
+	)
+	return projected, stats.Payloads > 0
+}

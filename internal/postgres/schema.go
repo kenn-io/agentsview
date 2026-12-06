@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"fmt"
 	"log"
@@ -182,6 +181,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     parser_relationship_type TEXT,
     relationship_inferred BOOLEAN NOT NULL DEFAULT FALSE,
     spawn_linked       BOOLEAN NOT NULL DEFAULT FALSE,
+    received_by_push   BOOLEAN NOT NULL DEFAULT FALSE,
     relationship_type  TEXT NOT NULL DEFAULT '',
     total_output_tokens INT NOT NULL DEFAULT 0,
     peak_context_tokens INT NOT NULL DEFAULT 0,
@@ -1533,6 +1533,7 @@ func createMissingToolSearchIndexesPG(ctx context.Context, pg *sql.DB, schema st
 		return false, err
 	}
 	defer conn.Close()
+	cleanupDone := pgConnCleanupDone(conn)
 	const lockSQL = `hashtextextended('agentsview-tool-indexes:' || $1, 0)`
 	var locked bool
 	if err = conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(`+lockSQL+`)`, schema).Scan(&locked); err != nil {
@@ -1547,7 +1548,7 @@ func createMissingToolSearchIndexesPG(ctx context.Context, pg *sql.DB, schema st
 		var unlocked bool
 		unlockErr := conn.QueryRowContext(cleanupCtx, `SELECT pg_advisory_unlock(`+lockSQL+`)`, schema).Scan(&unlocked)
 		if unlockErr != nil || !unlocked {
-			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			discardPGConn(cleanupCtx, conn, cleanupDone)
 			if err == nil {
 				err = fmt.Errorf("unlock tool search indexes: %w", errors.Join(unlockErr, errors.New("advisory unlock failed")))
 				complete = false
@@ -2482,7 +2483,7 @@ func CheckSchemaCompat(
 	}
 
 	_, err = db.ExecContext(ctx,
-		`SELECT source_display_name, source_deleted_at, deletion_cause, source_trash_includes_codex_pages, owner_marker, external_parent_session_id, parser_relationship_type, relationship_inferred, spawn_linked
+		`SELECT source_display_name, source_deleted_at, deletion_cause, source_trash_includes_codex_pages, owner_marker, external_parent_session_id, parser_relationship_type, relationship_inferred, spawn_linked, received_by_push
 		 FROM sessions LIMIT 0`)
 	if err != nil {
 		return fmt.Errorf(

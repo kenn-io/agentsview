@@ -460,9 +460,7 @@ func (s *Server) humaReadDeadline(timeout time.Duration) func(*huma.Operation) {
 	return func(op *huma.Operation) {
 		op.Middlewares = append(op.Middlewares, func(ctx huma.Context, next func(huma.Context)) {
 			_, writer := humago.Unwrap(ctx)
-			err := http.NewResponseController(writer).SetReadDeadline(
-				time.Now().Add(timeout),
-			)
+			err := extendRequestReadDeadline(writer, timeout)
 			if err != nil && !errors.Is(err, http.ErrNotSupported) {
 				log.Printf("extending request read deadline: %v", err)
 				_ = huma.WriteErr(
@@ -474,6 +472,10 @@ func (s *Server) humaReadDeadline(timeout time.Duration) func(*huma.Operation) {
 			next(ctx)
 		})
 	}
+}
+
+func extendRequestReadDeadline(writer http.ResponseWriter, timeout time.Duration) error {
+	return http.NewResponseController(writer).SetReadDeadline(time.Now().Add(timeout))
 }
 
 func handleHumaContextError(err error) error {
@@ -563,6 +565,9 @@ func (s *Server) SerializeArchiveWrite(ctx context.Context, work func() error) e
 		return s.engine.RunExclusive(work)
 	}
 	if local, ok := s.db.(*db.DB); ok {
+		if s.cfg.HostedRawMode() || local.ReadOnly() {
+			return db.ErrReadOnly
+		}
 		return s.syncEngineForLocal(ctx, local).RunExclusive(work)
 	}
 	return work()
@@ -578,6 +583,9 @@ func (s *Server) tryArchiveWrite(ctx context.Context, work func() error) error {
 		return s.engine.TryRunExclusive(work)
 	}
 	if local, ok := s.db.(*db.DB); ok {
+		if s.cfg.HostedRawMode() || local.ReadOnly() {
+			return db.ErrReadOnly
+		}
 		return s.syncEngineForLocal(ctx, local).TryRunExclusive(work)
 	}
 	return work()

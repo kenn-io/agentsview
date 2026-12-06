@@ -713,6 +713,22 @@
     return ++lastScrollRequest;
   }
 
+  function resolvedToolCallIndex(position: number, tc: { call_index?: number }): number {
+    return tc.call_index !== undefined && tc.call_index > position ? tc.call_index : position;
+  }
+
+  function findToolCallByIndex<T extends { call_index?: number }>(
+    calls: T[] | undefined,
+    callIndex: number,
+  ): T | undefined {
+    if (!calls || callIndex < 0) return undefined;
+    const direct = calls[callIndex];
+    if (direct !== undefined && resolvedToolCallIndex(callIndex, direct) === callIndex) {
+      return direct;
+    }
+    return calls.find((item, position) => resolvedToolCallIndex(position, item) === callIndex);
+  }
+
   async function scrollToOrdinalInternal(ordinal: number, call?: ScrollCall) {
     const reqId = endScrollOwnership();
     const sessionId = messages.sessionId;
@@ -732,7 +748,7 @@
       if (call.index === undefined) return true;
       const message = messages.messages.find((m) => m.ordinal === ordinal);
       if (message === undefined) return true;
-      const held = message.tool_calls?.[call.index];
+      const held = findToolCallByIndex(message.tool_calls, call.index);
       if (held === undefined || (held.tool_use_id ?? "") !== call.toolUseId) return abandon();
       // Some agents derive tool IDs from the call's position, so a rewrite can reuse one for another call.
       return (call.fingerprint === undefined ||

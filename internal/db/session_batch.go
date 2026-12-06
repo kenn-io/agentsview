@@ -91,6 +91,17 @@ func (db *DB) storageSessionBatchWrite(write SessionBatchWrite) SessionBatchWrit
 	return write
 }
 
+func (db *DB) storageImportedSessionBatchWrite(write SessionBatchWrite) SessionBatchWrite {
+	write = db.storageSessionBatchWrite(write)
+	if !db.usageOnlyStorage() && db.ArchiveContent().OmitsToolContent() {
+		// The sender's signals were computed from content this archive discards.
+		write.Signals = SessionSignalUpdate{}
+		write.Findings = nil
+		write.SkipSignalUpdates = false
+	}
+	return write
+}
+
 // SessionWouldShortenError reports a rejected message-count decrease.
 type SessionWouldShortenError struct {
 	SessionID        string
@@ -921,7 +932,7 @@ func fillEmptyToolResultsTx(
 				   AND COALESCE(result_content_length, 0) = 0`,
 				tc.ResultContent,
 				ResolveResultContentLength(tc.ResultContent, tc.ResultContentLength),
-				sessionID, j, sessionID, m.Ordinal,
+				sessionID, ResolvedToolCallIndex(j, tc), sessionID, m.Ordinal,
 			)
 			if err != nil {
 				return 0, fmt.Errorf(

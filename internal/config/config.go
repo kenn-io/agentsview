@@ -1155,24 +1155,32 @@ type SessionSource struct {
 	Agent   parser.AgentType `toml:"agent" json:"agent"`
 	Dir     string           `toml:"dir" json:"dir"`
 	Machine string           `toml:"machine,omitempty" json:"machine,omitempty"`
+	// Identities names a project identity file that the source machine
+	// exported with 'agentsview project identities'.
+	Identities string `toml:"identities,omitempty" json:"-"`
 }
 
 type sessionSourceConfig struct {
-	Agent   string  `toml:"agent"`
-	Dir     string  `toml:"dir"`
-	Machine *string `toml:"machine"`
+	Agent      string  `toml:"agent"`
+	Dir        string  `toml:"dir"`
+	Machine    *string `toml:"machine"`
+	Identities string  `toml:"identities"`
 }
 
 // Config holds all application configuration.
 //
 //nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type Config struct {
+	RawSync RawSyncConfig `json:"raw_sync" toml:"raw_sync"`
 	// CodexCloud is the [agents.codex-cloud] table, read from config.toml
 	// only.
 	CodexCloud CodexCloudConfig `json:"-" toml:"-"`
 	// ClaudeAI is the organizations setting of [agents.claude-ai], read
 	// from config.toml only.
-	ClaudeAI             ClaudeAIConfig              `json:"-" toml:"-"`
+	ClaudeAI ClaudeAIConfig `json:"-" toml:"-"`
+	// ChatGPT is the [agents.chatgpt] table of saved Projects, read from
+	// config.toml and written by UpdateChatGPT.
+	ChatGPT              ChatGPTConfig               `json:"-" toml:"-"`
 	Host                 string                      `json:"host" toml:"host"`
 	Port                 int                         `json:"port" toml:"port"`
 	ChartPalette         ChartPalette                `json:"chart_palette" toml:"chart_palette"`
@@ -1193,6 +1201,7 @@ type Config struct {
 	Terminal             TerminalConfig              `json:"terminal,omitempty" toml:"terminal"`
 	AuthToken            string                      `json:"auth_token,omitempty" toml:"auth_token"`
 	RequireAuth          bool                        `json:"require_auth" toml:"require_auth"`
+	AcceptSessionPush    bool                        `json:"-" toml:"accept_session_push"`
 	NoBrowser            bool                        `json:"no_browser" toml:"no_browser"`
 	DisableUpdateCheck   bool                        `json:"disable_update_check" toml:"disable_update_check"`
 	PersistentDaemon     bool                        `json:"-" toml:"-"`
@@ -1242,6 +1251,9 @@ type Config struct {
 	// each effective configured root to its machine label for sync.
 	SessionSources []SessionSource                        `json:"-" toml:"-"`
 	SourceMachines map[parser.AgentType]map[string]string `json:"-" toml:"-"`
+	// SourceIdentities maps a remote source machine to the project identity
+	// file it exported, from session_sources identities settings.
+	SourceIdentities map[string]string `json:"-" toml:"-"`
 	// ProviderMetadata holds provider-resolved metadata directories keyed by
 	// canonical transcript root. It is computed once while loading configuration.
 	ProviderMetadata     map[parser.AgentType]map[string][]string `json:"-" toml:"-"`
@@ -1964,7 +1976,9 @@ func (c *Config) loadFileReadOnly() error {
 }
 
 func (c *Config) loadFileWithMigration(migrate bool) error {
-	if migrate {
+	envHosted, envSet, envErr := hostedRawEnv()
+	canMigrate := migrate && envErr == nil
+	if canMigrate {
 		if err := c.migrateJSONToTOML(); err != nil {
 			return err
 		}
@@ -1973,9 +1987,22 @@ func (c *Config) loadFileWithMigration(migrate bool) error {
 		}
 	}
 
+	if err := c.loadConfigFile(canMigrate); err != nil {
+		return err
+	}
+	if envErr != nil {
+		return envErr
+	}
+	if envSet {
+		c.RawSync.Hosted = envHosted
+	}
+	return nil
+}
+
+func (c *Config) loadConfigFile(migrated bool) error {
 	path := c.configPath()
 	if _, err := os.Stat(path); os.IsNotExist(err) {
-		if migrate {
+		if migrated {
 			return nil
 		}
 		return c.loadLegacyJSONReadOnly()
@@ -2075,6 +2102,7 @@ func (c *Config) applyConfigTOML(data string) error {
 		return err
 	}
 	var file struct {
+		RawSync                        any                    `toml:"raw_sync"`
 		LocalMachineName               *string                `toml:"local_machine_name"`
 		ReportingMachineID             string                 `toml:"reporting_machine_id"`
 		GithubToken                    string                 `toml:"github_token"`
@@ -2100,6 +2128,7 @@ func (c *Config) applyConfigTOML(data string) error {
 		Terminal                       TerminalConfig         `toml:"terminal"`
 		AuthToken                      string                 `toml:"auth_token"`
 		RequireAuth                    bool                   `toml:"require_auth"`
+		AcceptSessionPush              bool                   `toml:"accept_session_push"`
 		RemoteAccess                   bool                   `toml:"remote_access"`
 		DisableUpdateCheck             bool                   `toml:"disable_update_check"`
 		ArchiveContent                 string                 `toml:"archive_content"`
@@ -2131,6 +2160,11 @@ func (c *Config) applyConfigTOML(data string) error {
 	if err != nil {
 		return fmt.Errorf("parsing config: %w", err)
 	}
+	rawSync, err := decodeRawSyncValue(file.RawSync)
+	if err != nil {
+		return err
+	}
+	c.RawSync = rawSync
 	for _, key := range meta.Undecoded() {
 		if len(key) == 0 {
 			continue
@@ -2274,6 +2308,7 @@ func (c *Config) applyConfigTOML(data string) error {
 		c.AuthToken = file.AuthToken
 	}
 	c.RequireAuth = file.RequireAuth || file.RemoteAccess
+	c.AcceptSessionPush = file.AcceptSessionPush
 	c.DisableUpdateCheck = file.DisableUpdateCheck
 	c.ResolvePushLinks = file.ResolvePushLinks
 	if meta.IsDefined("archive_content") {
@@ -2553,6 +2588,7 @@ func (c *Config) applyConfigTOML(data string) error {
 
 	c.CodexCloud = parseCodexCloudTable(c.configPath(), raw["agents"])
 	c.ClaudeAI = parseClaudeAITable(c.configPath(), raw["agents"])
+	c.ChatGPT = parseChatGPTTable(c.configPath(), raw["agents"])
 	if err := c.applyAgentDirectories(raw["agents"]); err != nil {
 		return err
 	}
@@ -3310,6 +3346,31 @@ func (c *Config) resolveSessionSources() error {
 			continue
 		}
 		machine := c.LocalSessionMachine()
+		identities := ""
+		if raw := strings.TrimSpace(input.Identities); raw != "" {
+			if input.Machine == nil {
+				problems = append(problems,
+					fmt.Sprintf("entry %d (%s): identities requires machine, because the file describes another machine's sessions", entry, agent))
+				continue
+			}
+			if strings.ContainsRune(raw, '\x00') {
+				problems = append(problems,
+					fmt.Sprintf("entry %d (%s): identities %q contains a NUL byte", entry, agent, input.Identities))
+				continue
+			}
+			expanded, err := pathutil.ExpandHome(raw)
+			if err != nil {
+				problems = append(problems,
+					fmt.Sprintf("entry %d (%s): expanding identities %q: %v", entry, agent, input.Identities, err))
+				continue
+			}
+			if !filepath.IsAbs(expanded) {
+				problems = append(problems,
+					fmt.Sprintf("entry %d (%s): identities %q must be an absolute path", entry, agent, input.Identities))
+				continue
+			}
+			identities = filepath.Clean(expanded)
+		}
 		if input.Machine != nil {
 			machine = strings.TrimSpace(*input.Machine)
 			if machine == "" {
@@ -3350,8 +3411,27 @@ func (c *Config) resolveSessionSources() error {
 		recordMetadata(agent, dir, metadataDir)
 		c.agentDirSource[agent] = dirFile
 		resolved = append(resolved, SessionSource{
-			Agent: agent, Dir: dir, Machine: machine,
+			Agent: agent, Dir: dir, Machine: machine, Identities: identities,
 		})
+	}
+	sourceIdentities := make(map[string]string)
+	identityMachines := make(map[string]string)
+	for _, source := range resolved {
+		if source.Identities == "" {
+			continue
+		}
+		if existing, ok := sourceIdentities[source.Machine]; ok && existing != source.Identities {
+			problems = append(problems,
+				fmt.Sprintf("machine %q names two identities files, %q and %q; use one file per machine", source.Machine, existing, source.Identities))
+			continue
+		}
+		if owner, ok := identityMachines[source.Identities]; ok && owner != source.Machine {
+			problems = append(problems,
+				fmt.Sprintf("identities %q is named by machines %q and %q; a file describes one machine", source.Identities, owner, source.Machine))
+			continue
+		}
+		sourceIdentities[source.Machine] = source.Identities
+		identityMachines[source.Identities] = source.Machine
 	}
 	if len(problems) > 0 {
 		return fmt.Errorf("session_sources: %s", strings.Join(problems, "; "))
@@ -3370,6 +3450,7 @@ func (c *Config) resolveSessionSources() error {
 	}
 	c.SessionSources = resolved
 	c.SourceMachines = sourceMachines
+	c.SourceIdentities = sourceIdentities
 	c.ProviderMetadata = metadata
 	return nil
 }

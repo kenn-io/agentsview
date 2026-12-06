@@ -78,6 +78,7 @@ func TestMessageRowsFingerprintsTrackKeptRows(t *testing.T) {
 		"tool result":       func(ms []db.Message, _ []db.ImageTextRow) { ms[1].ToolCalls[0].ResultContent = "late result" },
 		"result event":      func(ms []db.Message, _ []db.ImageTextRow) { ms[1].ToolCalls[0].ResultEvents[0].Status = "errored" },
 		"kept image text":   func(_ []db.Message, images []db.ImageTextRow) { images[0].Text = "changed" },
+		"tool call index":   func(ms []db.Message, _ []db.ImageTextRow) { ms[1].ToolCalls[0].CallIndex = 2 },
 		"tool call removed": func(ms []db.Message, _ []db.ImageTextRow) { ms[1].ToolCalls = nil },
 	} {
 		ms, images := appendTestMessages(), appendTestImages()

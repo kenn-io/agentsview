@@ -755,9 +755,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // project discovery disabled for remote roots. Re-parse Antigravity sources
 // in place; source and session identities are unchanged.)
 // (207: preserve Cursor conversation keys when exporting usage.)
+// (208: prevent older binaries from writing archives with pushed sessions.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 207
+	dataVersion                         = SessionPushDataVersion
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -776,8 +777,11 @@ const (
 	walCheckpointAttempts    = 3
 	walCheckpointRetryDelay  = 250 * time.Millisecond
 	sqliteCacheSizeKiB       = -8 * 1024
-	readerMaxOpenConns       = 4
-	bulkReadSlots            = readerMaxOpenConns - 1 // Keep one reader connection for quick reads.
+	readerMaxOpenConns       = 8
+	bulkReadSlots            = 3
+	quickReadReserve         = 2
+	ftsSearchSlots           = readerMaxOpenConns - bulkReadSlots - quickReadReserve
+	usageCacheReaderConns    = 4
 	readerConnMaxIdleTime    = 5 * time.Minute
 )
 
@@ -1115,13 +1119,8 @@ type DB struct {
 
 	cjkFTSUnavailableLog sync.Once
 
-	bulkReads struct {
-		once         sync.Once
-		slots        chan struct{}
-		waitMu       sync.Mutex
-		waitCount    int64
-		waitDuration time.Duration
-	}
+	bulkReads   readerLane
+	ftsSearches readerLane
 
 	// memberFreshnessPages counts ListVirtualContainerMemberFreshnessPage
 	// calls so tests can pin how many pages a sync pass reads. Serving readers
@@ -1564,39 +1563,61 @@ func (db *DB) waitForUsageRollups(ctx context.Context) error {
 	}
 }
 
-func (db *DB) tryAcquireBulkRead() (func(), bool) {
-	db.bulkReads.once.Do(func() {
-		db.bulkReads.slots = make(chan struct{}, bulkReadSlots)
+type readerLane struct {
+	once         sync.Once
+	slots        chan struct{}
+	waitMu       sync.Mutex
+	waitCount    int64
+	waitDuration time.Duration
+}
+
+func (lane *readerLane) tryAcquire(size int) (func(), bool) {
+	lane.once.Do(func() {
+		lane.slots = make(chan struct{}, size)
 	})
 	select {
-	case db.bulkReads.slots <- struct{}{}:
-		return func() { <-db.bulkReads.slots }, true
+	case lane.slots <- struct{}{}:
+		return func() { <-lane.slots }, true
 	default:
 		return nil, false
 	}
 }
 
-func (db *DB) acquireBulkRead(ctx context.Context) (func(), error) {
+func (lane *readerLane) acquire(ctx context.Context, size int, recordWait bool) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if release, ok := db.tryAcquireBulkRead(); ok {
+	if release, ok := lane.tryAcquire(size); ok {
 		return release, nil
 	}
-	started := time.Now()
-	defer func() {
-		waited := time.Since(started)
-		db.bulkReads.waitMu.Lock()
-		db.bulkReads.waitCount++
-		db.bulkReads.waitDuration += waited
-		db.bulkReads.waitMu.Unlock()
-	}()
+	if recordWait {
+		started := time.Now()
+		defer func() {
+			waited := time.Since(started)
+			lane.waitMu.Lock()
+			lane.waitCount++
+			lane.waitDuration += waited
+			lane.waitMu.Unlock()
+		}()
+	}
 	select {
-	case db.bulkReads.slots <- struct{}{}:
-		return func() { <-db.bulkReads.slots }, nil
+	case lane.slots <- struct{}{}:
+		return func() { <-lane.slots }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+func (db *DB) tryAcquireBulkRead() (func(), bool) {
+	return db.bulkReads.tryAcquire(bulkReadSlots)
+}
+
+func (db *DB) acquireBulkRead(ctx context.Context) (func(), error) {
+	return db.bulkReads.acquire(ctx, bulkReadSlots, true)
+}
+
+func (db *DB) acquireFTSLane(ctx context.Context) (func(), error) {
+	return db.ftsSearches.acquire(ctx, ftsSearchSlots, false)
 }
 
 // Open creates or opens a SQLite database at the given path.
@@ -1709,7 +1730,11 @@ func OpenFreshIsolatedContext(ctx context.Context, path string) (*DB, error) {
 	if !info.Mode().IsRegular() || info.Size() != 0 {
 		return nil, errors.New("fresh database file must be an empty regular file")
 	}
-	d, err := openAndInit(ctx, path, false, openOptions{}, nil)
+	return openFreshIsolated(ctx, path, "", "")
+}
+
+func openFreshIsolated(ctx context.Context, path, writerDSN, readerDSN string) (*DB, error) {
+	d, err := openAndInitDSN(ctx, path, false, openOptions{}, nil, writerDSN, readerDSN)
 	if err != nil {
 		return nil, err
 	}
@@ -1772,6 +1797,40 @@ func OpenFreshIsolatedContext(ctx context.Context, path string) (*DB, error) {
 	}
 	return d, nil
 }
+
+// OpenEmptyReadOnly creates an ephemeral, read-only empty archive in memory
+// without touching disk. Hosted mode uses it when no local sessions.db exists.
+func OpenEmptyReadOnly(ctx context.Context) (*DB, error) {
+	name := fmt.Sprintf("hosted-empty-%d", emptyArchiveSequence.Add(1))
+	writerDSN := "file:/" + name + "?vfs=memdb&_foreign_keys=on"
+	readerDSN := "file:/" + name + "?vfs=memdb&mode=ro&_foreign_keys=on&_stmt_cache_size=64"
+	d, err := openFreshIsolated(ctx, name, writerDSN, readerDSN)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.RebuildBulkImportIndexes(ctx); err != nil {
+		_ = d.Close()
+		return nil, err
+	}
+	if _, err := d.getWriter().ExecContext(ctx, "PRAGMA query_only=ON"); err != nil {
+		_ = d.Close()
+		return nil, err
+	}
+	d.readOnly = true
+	d.UseTemporaryUsageCache()
+	return d, nil
+}
+
+// UseTemporaryUsageCache directs derived usage caches into a temporary file
+// instead of creating cache databases or leases beside the archive. Call it
+// before the first usage query; generations already opened keep their storage.
+func (db *DB) UseTemporaryUsageCache() {
+	db.usageCache.mu.Lock()
+	defer db.usageCache.mu.Unlock()
+	db.usageCache.temporaryOnly = true
+}
+
+var emptyArchiveSequence atomic.Uint64
 
 // OpenOption configures writable archive initialization and startup migrations.
 type OpenOption func(*openOptions)
@@ -2456,6 +2515,7 @@ var readOnlyRequiredTables = []string{
 	"session_project_assignments",
 	"session_labels",
 	"session_external_parents",
+	"session_push_receipts",
 	"archive_metadata",
 	"background_migrations",
 	"project_identity_observations",
@@ -5581,10 +5641,26 @@ func openAndInit(
 	options openOptions,
 	progress OpenProgressFunc,
 ) (*DB, error) {
+	return openAndInitDSN(ctx, path, schemaRepairNeeded, options, progress, "", "")
+}
+
+func openAndInitDSN(
+	ctx context.Context,
+	path string,
+	schemaRepairNeeded bool,
+	options openOptions,
+	progress OpenProgressFunc,
+	writerDSN, readerDSN string,
+) (*DB, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	writer := openArchiveWriter(path)
+	var writer *sql.DB
+	if writerDSN != "" {
+		writer = openArchiveWriterDSN(writerDSN)
+	} else {
+		writer = openArchiveWriter(path)
+	}
 	if err := writer.PingContext(ctx); err != nil {
 		writer.Close()
 		return nil, fmt.Errorf("configuring wal: %w", err)
@@ -5598,7 +5674,12 @@ func openAndInit(
 		activityKept:       newActivityKeptMemo(),
 		sessionStatsFacts:  newSessionStatsFactsMemo(),
 	}
-	reader := db.openReader(path)
+	var reader *sql.DB
+	if readerDSN != "" {
+		reader = db.openReaderDSN(readerDSN)
+	} else {
+		reader = db.openReader(path)
+	}
 	db.usageCache.attachArchive(db)
 	db.writer.Store(writer)
 	db.reader.Store(reader)

@@ -398,3 +398,97 @@ ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 }
+
+func TestConversationVisibleSessionMachinesAndDisplayNames(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", "installation-a"))
+	require.NoError(t, d.SetSyncState(ctx, "machine_alias:oldhost.example", "installation-a"))
+	for _, s := range []struct{ id, machine, displayName, sessionName string }{
+		{id: "own", machine: "local"},
+		{id: "renamed-host", machine: "oldhost.example", sessionName: "Fix the parser"},
+		{id: "host-b~chat", machine: "host-b", displayName: "Rotate AKIA" + "7QHWN2DKR4FYPLJM", sessionName: "Source title"},
+	} {
+		require.NoError(t, d.UpsertSession(ctx, Session{ID: s.id, Agent: "codex", Project: "sample", Machine: s.machine}))
+		require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, "UPDATE sessions SET display_name=NULLIF(?,''), session_name=NULLIF(?,'') WHERE id=?", s.displayName, s.sessionName, s.id)
+			return err
+		}))
+		require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: s.id, Role: "user", Content: "hello", DialogueText: new("hello"), SourceUUID: "prompt"}}))
+	}
+
+	plain, err := d.ExportConversationChanges(ctx, ConversationExportOptions{TextMode: "visible"})
+	require.NoError(t, err)
+	wire, err := json.Marshal(plain)
+	require.NoError(t, err)
+	for _, field := range []string{"local_machine_id", "machine_id", "display_name"} {
+		assert.NotContains(t, string(wire), field, "a consumer that does not ask keeps the existing shape")
+	}
+
+	options := ConversationExportOptions{TextMode: "visible", Machines: true, DisplayNames: true}
+	page, err := d.ExportConversationChanges(ctx, options)
+	require.NoError(t, err)
+	assert.Equal(t, "installation-a", page.LocalMachineID)
+	type sessionFields struct{ machine, name string }
+	got := map[string]sessionFields{}
+	for _, change := range page.Changes {
+		if change.Type == "message" {
+			require.NotNil(t, change.Session)
+			got[change.SessionID] = sessionFields{change.Session.MachineID, change.Session.DisplayName}
+		}
+	}
+	assert.Equal(t, map[string]sessionFields{
+		"own":          {machine: "installation-a"},
+		"renamed-host": {machine: "installation-a", name: "Fix the parser"},
+		"host-b~chat":  {machine: "host-b", name: "Rotate AKIA…PLJM"},
+	}, got)
+
+	var header ConversationSessionHeader
+	require.NoError(t, d.ExportConversationSession(ctx, ConversationSessionOptions{TextMode: "visible", SessionID: "host-b~chat", Locality: true, Machines: true, DisplayNames: true}, func(record any) error {
+		if h, ok := record.(ConversationSessionHeader); ok {
+			header = h
+		}
+		return nil
+	}))
+	assert.Equal(t, "unknown", header.Locality)
+	assert.Equal(t, "installation-a", header.LocalMachineID)
+	require.NotNil(t, header.Session)
+	assert.Equal(t, "host-b", header.Session.MachineID)
+	assert.Equal(t, "Rotate AKIA…PLJM", header.Session.DisplayName)
+
+	// Renaming a session or moving it to another machine reaches incremental
+	// readers as a session change, without any message changing.
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET display_name='Ship the release' WHERE id='host-b~chat'"); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, "UPDATE sessions SET machine='host-c' WHERE id='own'")
+		return err
+	}))
+	options.Checkpoint = page.Checkpoint
+	delta, err := d.ExportConversationChanges(ctx, options)
+	require.NoError(t, err)
+	got = map[string]sessionFields{}
+	for _, change := range delta.Changes {
+		require.Equal(t, "session", change.Type)
+		require.NotNil(t, change.Session)
+		got[change.SessionID] = sessionFields{change.Session.MachineID, change.Session.DisplayName}
+	}
+	assert.Equal(t, map[string]sessionFields{
+		"host-b~chat": {machine: "host-b", name: "Ship the release"},
+		"own":         {machine: "host-c"},
+	}, got)
+
+	_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{TextMode: "stored", Machines: true})
+	assert.Error(t, err, "stored exports carry no session context")
+}
+
+func TestConversationVisibleMachinesRequireInstallationIdentity(t *testing.T) {
+	d := testDB(t)
+	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "own", Agent: "codex", Project: "sample", Machine: "local"}))
+	require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "own", Role: "user", Content: "hello", DialogueText: new("hello"), SourceUUID: "prompt"}}))
+	_, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{TextMode: "visible", Machines: true})
+	require.ErrorContains(t, err, "installation identity")
+	_, err = d.ExportConversationChanges(t.Context(), ConversationExportOptions{TextMode: "visible", DisplayNames: true})
+	require.NoError(t, err, "display names need no installation identity")
+}

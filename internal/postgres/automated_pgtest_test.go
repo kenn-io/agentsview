@@ -838,3 +838,40 @@ func TestAutomationAuditPGRelationshipFailureRollsBackAndRetries(t *testing.T) {
 	assert.Equal(t, "unknown", outcome)
 	assert.NotNil(t, auditHash)
 }
+
+func TestAutomationAuditPGIgnoresPushedTranscriptReference(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, syncer, _ := newUsageJournalFixture(t)
+	require.NoError(t, local.UpsertSession(ctx, db.Session{
+		ID: "review", Machine: "local", Project: "project", Agent: "codex",
+		SessionKind:  "non-interactive",
+		FirstMessage: new("You are a code reviewer. Review this change."), UserMessageCount: 1, MessageCount: 1,
+		CreatedAt: "2026-06-14T10:00:00Z",
+	}))
+	// A transcript pushed from another archive names the run in a tool call.
+	// The reference does not show that the transcript launched it.
+	_, err := local.ApplySessionPush(ctx,
+		db.SessionPushReceipt{SessionID: "pushed", SourceOrigin: "push-0123456789abcdef0123456789abcdef", PayloadHash: "fixture"},
+		db.SessionBatchWrite{
+			Session: db.Session{ID: "pushed", Project: "project", Agent: "claude", CreatedAt: "2026-06-14T10:00:00Z", MessageCount: 1, UserMessageCount: 1},
+			Messages: []db.Message{{SessionID: "pushed", Ordinal: 0, Role: "assistant", Content: "delegated", Timestamp: "2026-06-14T10:00:00Z",
+				ToolCalls: []db.ToolCall{{SessionID: "pushed", ToolName: "Task", Category: "Task", SubagentSessionID: "review"}}}},
+			ReplaceMessages: true,
+		})
+	require.NoError(t, err)
+	sqliteRow, err := local.GetSessionFull(ctx, "review")
+	require.NoError(t, err)
+	require.True(t, sqliteRow.IsAutomated)
+	require.Empty(t, sqliteRow.RelationshipType, "SQLite keeps the run Automated")
+	pgKeptPush(t, syncer, false)
+
+	require.NoError(t, backfillIsAutomatedPG(ctx, syncer.DB()))
+	var relationship string
+	var automated bool
+	require.NoError(t, syncer.DB().QueryRowContext(ctx,
+		`SELECT relationship_type, is_automated FROM sessions WHERE id = 'review'`,
+	).Scan(&relationship, &automated))
+	assert.True(t, automated)
+	assert.Empty(t, relationship, "the replica must match SQLite")
+}

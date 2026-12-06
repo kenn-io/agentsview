@@ -469,6 +469,15 @@ func (db *DB) searchVersion(ctx context.Context, cjk bool) string {
 }
 
 func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage, error) {
+	if StripFTSQuotes(PrepareFTSQuery(f.Query)) == "" {
+		return SearchPage{}, nil
+	}
+	// Hold an FTS lane slot for the rank walk so session search bursts leave readers for pages.
+	release, err := db.acquireFTSLane(ctx)
+	if err != nil {
+		return SearchPage{}, err
+	}
+	defer release()
 	ftsQuery, err := db.prepareMessageFTSQueryWithCJK(ctx, f.Query, cjk)
 	if err != nil {
 		return SearchPage{}, err

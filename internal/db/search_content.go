@@ -361,9 +361,13 @@ func SemanticContentSessionFilter(f ContentSearchFilter) SessionFilter {
 // the same universe the vector leg does — every other predicate (project,
 // agent, dates, automated, one-shot for top-level sessions) still applies
 // to each session's own row.
-func semanticSessionScopeSubquery(f ContentSearchFilter) (string, []any) {
+func semanticContentScopeWhere(f ContentSearchFilter) (string, []any) {
 	where, args := buildSessionBaseFilter(SemanticContentSessionFilter(f))
-	where, args = AppendExcludeSessionIDs(where, args, "id", f.ExcludeSessionIDs)
+	return AppendExcludeSessionIDs(where, args, "id", f.ExcludeSessionIDs)
+}
+
+func semanticSessionScopeSubquery(f ContentSearchFilter) (string, []any) {
+	where, args := semanticContentScopeWhere(f)
 	return "session_id IN (SELECT id FROM sessions WHERE " + where + ")", args
 }
 
@@ -516,7 +520,7 @@ func substringUnion(
 		sysPred = "m.is_system = 0 AND " +
 			SystemPrefixSQL("m.content", "m.role")
 	}
-	if hasSource(f, "messages") {
+	if hasSource(f, "messages") && !candidates.message.empty {
 		branches = append(branches, fmt.Sprintf(`
 			SELECT m.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
@@ -534,7 +538,7 @@ func substringUnion(
 		args = append(args, like)
 		args = append(args, candidates.message.args...)
 	}
-	if hasSource(f, "thinking") {
+	if hasSource(f, "thinking") && !candidates.thinking.empty {
 		branches = append(branches, fmt.Sprintf(`
 			SELECT m.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
@@ -551,7 +555,7 @@ func substringUnion(
 		args = append(args, like, like)
 		args = append(args, candidates.thinking.args...)
 	}
-	if hasSource(f, "tool_input") {
+	if hasSource(f, "tool_input") && !candidates.toolInput.empty {
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
@@ -579,7 +583,8 @@ func substringUnion(
 		// -- they may surface in both branches (a harmless duplicate) but are
 		// never missed. A precise per-call key would need a call_index on
 		// tool_calls, which SQLite does not store.
-		branches = append(branches, fmt.Sprintf(`
+		if !candidates.toolResult.empty {
+			branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
 				'tool_result' AS location,
@@ -595,11 +600,13 @@ func substringUnion(
 			    WHERE tre.session_id = tc.session_id
 			      AND tre.tool_use_id = tc.tool_use_id
 			      AND tc.tool_use_id <> '')`,
-			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolResult.sql))
-		args = append(args, scopeArgs...)
-		args = append(args, candidates.toolResult.args...)
-		args = append(args, like)
-		branches = append(branches, fmt.Sprintf(`
+				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolResult.sql))
+			args = append(args, scopeArgs...)
+			args = append(args, candidates.toolResult.args...)
+			args = append(args, like)
+		}
+		if !candidates.toolEvent.empty {
+			branches = append(branches, fmt.Sprintf(`
 			SELECT tre.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
 				'tool_result' AS location,
@@ -612,10 +619,11 @@ func substringUnion(
 			JOIN sessions s ON s.id = tre.session_id
 			`+eventAnchorJoin+`
 			WHERE tre.%s%s AND tre.content LIKE ? ESCAPE '\'`,
-			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), candidates.toolEvent.sql))
-		args = append(args, scopeArgs...)
-		args = append(args, candidates.toolEvent.args...)
-		args = append(args, like)
+				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), candidates.toolEvent.sql))
+			args = append(args, scopeArgs...)
+			args = append(args, candidates.toolEvent.args...)
+			args = append(args, like)
+		}
 	}
 	if hasSource(f, "tool_result") {
 		branches = append(branches, imageTextSearchBranches(f, scope, eventAnchorJoin, "c.text LIKE ? ESCAPE '\\'", false)...)
@@ -1309,6 +1317,13 @@ func (db *DB) searchContentFTS(
 		}
 		return ContentSearchPage{}, errFTSUnavailable
 	}
+	if f.SessionID == "" {
+		release, err := db.acquireFTSLane(ctx)
+		if err != nil {
+			return ContentSearchPage{}, err
+		}
+		defer release()
+	}
 	if _, q, words := routeContentWords(f); words {
 		return db.searchContentWords(ctx, f, q, false)
 	}
@@ -1950,6 +1965,13 @@ func (db *DB) searchContentHybrid(
 		}
 		return ContentSearchPage{}, errFTSUnavailable
 	}
+	if f.SessionID == "" {
+		release, err := db.acquireFTSLane(ctx)
+		if err != nil {
+			return ContentSearchPage{}, err
+		}
+		defer release()
+	}
 	ftsLeg, err := db.hybridFTSLeg(ctx, f, searcher, k)
 	if err != nil {
 		return ContentSearchPage{}, err
@@ -1972,7 +1994,7 @@ func (db *DB) hybridVectorLeg(
 	ctx context.Context, f ContentSearchFilter, searcher VectorSearcher, k int,
 ) (hybridLeg, error) {
 	leg := hybridLeg{display: make(map[string]hybridDisplay)}
-	hits, err := SelectSurvivingVectorHits(ctx, f, searcher, k, db.semanticAllowedSessionIDs)
+	hits, err := SelectSurvivingVectorHits(ctx, f, searcher, k, db.hybridAllowedSessionIDs)
 	if err != nil {
 		return hybridLeg{}, err
 	}
@@ -1989,6 +2011,17 @@ func (db *DB) hybridVectorLeg(
 		}
 	}
 	return leg, nil
+}
+
+func (db *DB) hybridAllowedSessionIDs(ctx context.Context, f ContentSearchFilter, ids []string) (map[string]bool, error) {
+	if f.SessionID == "" && len(ids) > 0 {
+		release, err := db.acquireFTSLane(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
+	return db.semanticAllowedSessionIDs(ctx, f, ids)
 }
 
 // maxHybridFTSBatches caps how many k-row FTS batches hybridFTSLeg fetches.
@@ -2062,9 +2095,9 @@ func (db *DB) hybridWordHits(
 		return nil, err
 	}
 	defer func() { _ = snapshot.Close() }()
-	scope, args := semanticSessionScopeSubquery(f)
+	sessionsWhere, sessionsArgs := semanticContentScopeWhere(f)
 	filter := contentWordFilter{
-		scope: scope, scopeArgs: args,
+		sessionsWhere: sessionsWhere, sessionsArgs: sessionsArgs,
 		where: "m.role IN ('user','assistant') AND m.is_system = 0 AND " + SystemPrefixSQL("m.content", "m.role"),
 	}
 	// Keep the fragment unredacted until enrichment locates it in the full
@@ -2490,7 +2523,7 @@ func imageTextSearchBranches(f ContentSearchFilter, scope, eventAnchorJoin, pred
 	}
 	cache := `JOIN image_text_occurrences o ON o.session_id=s.id
  JOIN image_text_cache c ON c.image_hash=o.image_hash AND c.succeeded=1`
-	call := fmt.Sprintf(`SELECT DISTINCT tc.session_id,s.project,s.agent,s.transcript_revision,'tool_result','assistant',tc.tool_name,mm.ordinal,COALESCE(mm.timestamp,''),c.text,COALESCE(s.ended_at,s.started_at,''),5 AS src,tc.id AS row_id%s
+	call := fmt.Sprintf(`SELECT DISTINCT tc.session_id AS session_id,s.project AS project,s.agent AS agent,s.transcript_revision AS transcript_revision,'tool_result' AS location,'assistant' AS role,tc.tool_name AS tool_name,mm.ordinal AS ordinal,COALESCE(mm.timestamp,'') AS ts,c.text AS snippet,COALESCE(s.ended_at,s.started_at,'') AS sort_ts,5 AS src,tc.id AS row_id%s
  FROM tool_calls tc JOIN messages mm ON mm.id=tc.message_id JOIN sessions s ON s.id=tc.session_id %s
  WHERE o.call_id=tc.id AND %s AND NOT EXISTS (SELECT 1 FROM tool_result_events tre WHERE tre.session_id=tc.session_id AND tre.tool_use_id=tc.tool_use_id AND tc.tool_use_id<>'') AND tc.%s`, legacy, cache, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()))
 	event := fmt.Sprintf(`SELECT DISTINCT tre.session_id,s.project,s.agent,s.transcript_revision,'tool_result','assistant','',tre.tool_call_message_ordinal,COALESCE(tre.timestamp,''),c.text,COALESCE(s.ended_at,s.started_at,''),6 AS src,tre.id AS row_id%s

@@ -1444,9 +1444,10 @@ func (s *Sync) insertDependents(ctx context.Context, writes []contentWrite, vers
 		for _, m := range p.messages[w.keep:] {
 			messages = append(messages, messageRow(m, version))
 			for i, tc := range m.ToolCalls {
-				toolCalls = append(toolCalls, toolCallRow(m, tc, i, version))
+				callIndex := db.ResolvedToolCallIndex(i, tc)
+				toolCalls = append(toolCalls, toolCallRow(m, tc, callIndex, version))
 				for _, ev := range tc.ResultEvents {
-					toolResults = append(toolResults, toolResultEventRow(m, i, ev, version))
+					toolResults = append(toolResults, toolResultEventRow(m, callIndex, ev, version))
 				}
 			}
 		}

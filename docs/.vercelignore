@@ -1,0 +1,7 @@
+# Upload docs/ without local build output or Vercel credentials. assets/ stays:
+# the Vercel build has no Git checkout and uses the hydrated files.
+/.venv
+/site
+/.zensical-build.*
+/zensical-public-docs.*
+/.env*.local

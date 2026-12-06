@@ -61,6 +61,9 @@ func doSync(ctx context.Context, cfg SyncConfig) (hadRemoteFailures bool) {
 	if err != nil {
 		fatal("loading config: %v", err)
 	}
+	if appCfg.HostedRawMode() {
+		fatal("%v", config.ErrHostedRawMode)
+	}
 	archiveOnly, err := archiveModeAfterRecovery(ctx, appCfg)
 	if err != nil {
 		fatal("reading archive mode: %v", err)
@@ -958,6 +961,7 @@ func localSyncEngineConfig(appCfg config.Config) sync.EngineConfig {
 			return archivesource.RebuildContributors(ctx, appCfg)
 		},
 		SourceMachines:          appCfg.SourceMachines,
+		SourceIdentities:        appCfg.SourceIdentities,
 		ProviderMetadata:        appCfg.ProviderMetadata,
 		DisabledAgents:          appCfg.DisabledAgents,
 		IncludeCwdPrefixes:      appCfg.SyncIncludeCwdPrefixes,

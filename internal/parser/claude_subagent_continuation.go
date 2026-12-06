@@ -68,6 +68,16 @@ func claudeSubagentIndexFrom(ctx context.Context) *ClaudeSubagentIndex {
 	return idx
 }
 
+// ResetClaudeSubagentIndex clears the pass index so subsequent lookups rescan.
+func ResetClaudeSubagentIndex(ctx context.Context) {
+	if idx := claudeSubagentIndexFrom(ctx); idx != nil {
+		idx.mu.Lock()
+		clear(idx.byKey)
+		clear(idx.scannedDir)
+		idx.mu.Unlock()
+	}
+}
+
 func (idx *ClaudeSubagentIndex) recordProjectScan(
 	projectDir string,
 	scan claudeSubagentProjectScan,

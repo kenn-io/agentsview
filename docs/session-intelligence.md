@@ -38,7 +38,9 @@ went, and which patterns deserve attention.
 For a model assessment of which calls helped, open **Session actions > Analyze
 tool effectiveness**. Its saved report cites the calls behind each conclusion.
 See [Tool effectiveness reports](/docs/recall/#tool-effectiveness-reports) for
-how to generate and read it, including what AgentsView sends to the model.
+how to generate and read it, including what AgentsView sends to the model. For
+archive-wide quality recommendations and the daily Friction Log, see
+[Quality](/docs/quality/).
 
 ## Health score
 

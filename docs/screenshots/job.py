@@ -19,6 +19,10 @@ from prepare import build, capture_source, inventory, immutable_image
 ROOT = Path(__file__).resolve().parent
 
 
+def step(text):
+    print(f"==> {text}", file=sys.stderr, flush=True)
+
+
 def preview_source(prepared, source):
     source.mkdir()
     with tarfile.open(prepared / "bundle/docs-source.tar") as archive:
@@ -95,15 +99,19 @@ def run(args):
     for number in (1, 2):
         attempt = output / f"run-{number}"
         attempt.mkdir()
+        step(f"Run {number} of 2: building AgentsView")
         build(prepared, attempt / "build")
+        step(f"Run {number} of 2: capturing screenshots")
         capture(argparse.Namespace(corpus=corpus, corpus_sha256=args.corpus_sha256,
                                    image=inputs["runtime_image"],
                                    application=attempt / "build/application",
                                    output=attempt / "capture"))
         receipt = json.loads((attempt / "capture/receipt.json").read_bytes())
+        step(f"Run {number} of 2: building the website preview")
         receipt["preview"] = preview(prepared, attempt / "capture/assets",
                                      attempt / "preview", manifest["reference_now"])
         receipts.append(receipt)
+    step("Checking that both runs match")
     compare(*receipts)
     receipt = {
         "schema": 1, "corpus_sha256": args.corpus_sha256,

@@ -895,6 +895,22 @@ func (e *Engine) resyncBuildLocked(
 		e.mu.Unlock()
 		return stats, err
 	}
+	// The old archive's snapshots can predate the current identities files,
+	// and the copy above prefers them, so apply the files once more.
+	if err := e.applySourceIdentitiesTo(ctx, newDB); err != nil {
+		log.Printf("resync: apply source identities: %v", err)
+		stats.Aborted = true
+		stats.Warnings = append(stats.Warnings,
+			"source identity apply failed, aborting swap: "+err.Error(),
+		)
+		newDB.Close()
+		removeTempDB(tempPath)
+		restoreSkipCache()
+		e.mu.Lock()
+		e.lastSyncStats = stats
+		e.mu.Unlock()
+		return stats, err
+	}
 	mappingMachines, err := ops.listActiveWorktreeMappingMachines(ctx, newDB)
 	if err != nil {
 		warning := "worktree mapping machine discovery failed, aborting swap: " +

@@ -1695,6 +1695,12 @@ type ParsedSession struct {
 	// ai-title records keep precedence across subagent continuations.
 	claudeMetaTitleOnly bool
 
+	// HasOpenClawStrippedNavigation reports that at least one SQLite
+	// transcript_events row decoded from metadata-only navigation_json with
+	// empty message or tool-result body content, so sync preserves previously
+	// archived transcript content instead of overwriting it with placeholders.
+	HasOpenClawStrippedNavigation bool `json:"has_openclaw_stripped_navigation,omitempty"`
+
 	TotalOutputTokens    int
 	PeakContextTokens    int
 	HasTotalOutputTokens bool

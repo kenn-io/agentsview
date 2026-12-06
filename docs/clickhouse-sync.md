@@ -16,8 +16,8 @@ The ClickHouse UI includes the session browser, search, analytics, usage,
 activity, recent edits, and project inventory. Rename, trash, insights, stars,
 and pins stay on the SQLite archive, and the ClickHouse UI does not write them.
 Semantic search works when you enable `[vector]` locally and include vectors in
-your push. See [Vector push](#vector-push). Hosted raw sync is not part of this
-path.
+your push. See [Vector push](#vector-push).
+[Hosted raw sync](/docs/hosted-raw-sync/) is not part of this path.
 
 In substring and regex modes, content search matches dialogue when you pass
 `--in messages` and reasoning when you pass `--in thinking`. Both modes include

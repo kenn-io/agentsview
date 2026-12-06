@@ -5,11 +5,48 @@ package clickhouse
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 )
+
+// usageCarryMergeTables lists every table whose active parts affect either the
+// raw carry fingerprint or the prepared row-identity check.
+func usageCarryMergeTables() []string {
+	return slices.Concat(chUsageCarryTables, []string{"sync_metadata"})
+}
+
+// stopMergesAndWait stops background merges on tables and waits for any
+// in-flight merge on those tables to finish before the caller captures a
+// parts snapshot.
+func stopMergesAndWait(t *testing.T, store *Store, tables []string) {
+	t.Helper()
+	for _, table := range tables {
+		execPreparedUsage(t, store, "SYSTEM STOP MERGES "+table)
+	}
+	require.Eventually(t, func() bool {
+		var merges uint64
+		require.NoError(t, store.DB().QueryRowContext(t.Context(),
+			`SELECT count() FROM system.merges WHERE database = currentDatabase() AND has(?, table)`,
+			tables).Scan(&merges))
+		return merges == 0
+	}, 30*time.Second, 50*time.Millisecond)
+}
+
+func stopUsageCarryMerges(t *testing.T, store *Store) {
+	t.Helper()
+	stopMergesAndWait(t, store, usageCarryMergeTables())
+}
+
+func startUsageCarryMerges(t *testing.T, store *Store) {
+	t.Helper()
+	for _, table := range usageCarryMergeTables() {
+		execPreparedUsage(t, store, "SYSTEM START MERGES "+table)
+	}
+}
 
 func TestUsageCarry(t *testing.T) {
 	for _, scenario := range []string{"healthy", "unpublished", "partial deletion", "changed after read", "parts move", "snapshot ahead", "equal count older row"} {
@@ -59,6 +96,9 @@ func TestUsageCarry(t *testing.T) {
 			filters := []db.UsageFilter{{Timezone: "UTC", Breakdowns: true}, {From: "2026-01-01", To: "2026-01-30", Timezone: "UTC", Breakdowns: true}}
 			if scenario == "equal count older row" {
 				filters = []db.UsageFilter{{Project: "older-row", Timezone: "UTC"}}
+			}
+			if scenario != "changed after read" {
+				stopUsageCarryMerges(t, store)
 			}
 			before := make([]preparedUsageRead, len(filters))
 			for i, f := range filters {
@@ -119,9 +159,7 @@ func TestUsageCarryVersionTables(t *testing.T) {
 		require.NoError(t, err)
 		return v
 	}
-	for _, table := range chUsageCarryTables {
-		execPreparedUsage(t, store, "SYSTEM STOP MERGES "+table)
-	}
+	stopUsageCarryMerges(t, store)
 	insert := func(table string) {
 		t.Helper()
 		var name, typ string
@@ -154,10 +192,12 @@ func TestUsageCarryDiskRestart(t *testing.T) {
 	runPreparedUsageRefresh(t, store)
 	filters := []db.UsageFilter{{Timezone: "UTC", Breakdowns: true}, {From: "2026-01-01", To: "2026-01-30", Timezone: "UTC", Breakdowns: true}}
 	execPreparedUsage(t, store, "TRUNCATE TABLE prepared_usage")
+	stopUsageCarryMerges(t, store)
 	store = newTestStore(t, syncer.conn, syncer.target)
 	require.NoError(t, store.openActivityReportDisk(syncer.target))
 	readPreparedUsage(t, store, filters[0])
 	runPreparedUsageRefresh(t, store)
+	stopMergesAndWait(t, store, []string{"prepared_usage"})
 	seed := newTestStore(t, syncer.conn, syncer.target)
 	require.NoError(t, seed.openActivityReportDisk(syncer.target))
 	prepared := readPreparedUsage(t, seed, filters[0])
@@ -174,14 +214,18 @@ func TestUsageCarryDiskRestart(t *testing.T) {
 	require.Equal(t, before, after)
 	require.Zero(t, proofs)
 	store.beforeUsageCarryCheck = nil
+	execPreparedUsage(t, store, "SYSTEM START MERGES prepared_usage")
+	startUsageCarryMerges(t, store)
 	republishRoundSession(t, local, 123)
 	pushPreparedUsage(t, syncer)
 	execPreparedUsage(t, store, "TRUNCATE TABLE prepared_usage")
+	stopUsageCarryMerges(t, store)
 	raw := make([]preparedUsageRead, len(filters))
 	for i, f := range filters {
 		raw[i] = readPreparedUsage(t, store, f)
 	}
 	runPreparedUsageRefresh(t, store)
+	stopMergesAndWait(t, store, []string{"prepared_usage"})
 	for _, f := range filters {
 		_, before := usageQueryCounts(t, store)
 		_, err := store.GetDailyUsage(t.Context(), f)

@@ -130,6 +130,17 @@ func (db *DB) setSessionExternalParentLocked(ctx context.Context, sessionID, par
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	link, err := setSessionExternalParentTx(ctx, tx, sessionID, parentID)
+	if err != nil {
+		return SessionExternalParent{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return SessionExternalParent{}, fmt.Errorf("committing session parent: %w", err)
+	}
+	return link, nil
+}
+
+func setSessionExternalParentTx(ctx context.Context, tx *sql.Tx, sessionID, parentID string) (SessionExternalParent, error) {
 	queryRow := func(ctx context.Context, query string, args ...any) rowScanner {
 		return tx.QueryRowContext(ctx, query, args...)
 	}
@@ -145,9 +156,6 @@ func (db *DB) setSessionExternalParentLocked(ctx context.Context, sessionID, par
 		return SessionExternalParent{}, err
 	}
 	link.Changed = moved > 0
-	if err := tx.Commit(); err != nil {
-		return SessionExternalParent{}, fmt.Errorf("committing session parent: %w", err)
-	}
 	return link, nil
 }
 
@@ -247,14 +255,29 @@ func (db *DB) clearSessionExternalParentLocked(ctx context.Context, sessionID st
 // named by alias as a spawned subagent. Linking derives that session's
 // parent from the edge, so a launcher-supplied link never owns it.
 func spawnEdgeExistsSQL(alias string) string {
-	return spawnEdgeExistsDialectSQL(alias, "IS NOT")
+	return SpawnEdgeExistsDialectSQL(alias, SQLiteQueryDialect())
 }
 
-func spawnEdgeExistsDialectSQL(alias, comparison string) string {
+// SpawnEdgeExistsDialectSQL is spawnEdgeExistsSQL for any dialect. A pushed
+// transcript's tool calls only name other sessions, and a pushed session was
+// launched elsewhere, so neither side of an edge may be a pushed session.
+// SQLite keeps push receipts; PostgreSQL mirrors them as received_by_push.
+func SpawnEdgeExistsDialectSQL(alias string, dialect QueryDialect) string {
+	if dialect.name != "sqlite" {
+		return `EXISTS (
+			SELECT 1 FROM tool_calls tc
+			WHERE tc.subagent_session_id = ` + alias + `.id
+			AND NOT ` + alias + `.received_by_push
+			AND tc.session_id IS DISTINCT FROM tc.subagent_session_id
+			AND NOT EXISTS (SELECT 1 FROM sessions spr WHERE spr.id = tc.session_id AND spr.received_by_push)
+		)`
+	}
 	return `EXISTS (
 			SELECT 1 FROM tool_calls tc
 			WHERE tc.subagent_session_id = ` + alias + `.id
-			AND tc.session_id ` + comparison + ` tc.subagent_session_id
+			AND NOT EXISTS (SELECT 1 FROM session_push_receipts own WHERE own.session_id = ` + alias + `.id)
+			AND tc.session_id IS NOT tc.subagent_session_id
+			AND ` + activeSubagentSpawnerSQL + `
 		)`
 }
 
@@ -465,22 +488,34 @@ func execSessionExternalParents(
 // storeExternalParent saves a launcher link after rejecting one whose parent
 // chain already leads back to the session. Unless replace is set, an existing
 // link stays. It reports whether it wrote the link.
+// rejectExternalParentCycle refuses a parent that already descends from the
+// session.
+func rejectExternalParentCycle(
+	ctx context.Context, queryRow func(context.Context, string, ...any) rowScanner,
+	sessionID, parentID string,
+) error {
+	var cyclic bool
+	if err := queryRow(ctx,
+		"SELECT "+externalParentChainSQL("?", "?"), parentID, sessionID,
+	).Scan(&cyclic); err != nil {
+		return fmt.Errorf("checking session parent ancestry: %w", err)
+	}
+	if cyclic {
+		return fmt.Errorf(
+			"%w: %s is already a descendant of %s",
+			ErrSessionExternalParentInvalid, parentID, sessionID)
+	}
+	return nil
+}
+
 func storeExternalParent(
 	ctx context.Context,
 	exec func(context.Context, string, ...any) (sql.Result, error),
 	queryRow func(context.Context, string, ...any) rowScanner,
 	sessionID, parentID string, replace bool,
 ) (bool, error) {
-	var cyclic bool
-	if err := queryRow(ctx,
-		"SELECT "+externalParentChainSQL("?", "?"), parentID, sessionID,
-	).Scan(&cyclic); err != nil {
-		return false, fmt.Errorf("checking session parent ancestry: %w", err)
-	}
-	if cyclic {
-		return false, fmt.Errorf(
-			"%w: %s is already a descendant of %s",
-			ErrSessionExternalParentInvalid, parentID, sessionID)
+	if err := rejectExternalParentCycle(ctx, queryRow, sessionID, parentID); err != nil {
+		return false, err
 	}
 	if _, err := exec(ctx, `
 		UPDATE sessions SET parser_relationship_type = CASE

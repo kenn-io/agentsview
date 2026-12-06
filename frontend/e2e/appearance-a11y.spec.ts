@@ -755,7 +755,10 @@ test.describe("Named kit-ui themes", () => {
     await page.getByRole("button", { name: "Toggle theme" }).click();
     await expect(page.locator("html")).toHaveClass(/\bdark\b/);
     expect(await kitTheme(page)).toBeNull();
-    expect(await rootToken(page, "--bg-primary")).toBe("#000");
+    expect(await rootToken(page, "--bg-primary")).toBe("#0c0d10");
+    expect(await rootToken(page, "--bg-surface")).toBe("#14151a");
+    const sidebar = page.locator(".sidebar");
+    await expect(sidebar).toHaveCSS("background-color", "rgb(12, 13, 16)");
 
     // Dark transcript cards stay lifted at or above --bg-surface, while code
     // blocks sit recessed darker than their parent assistant cards.
@@ -795,7 +798,19 @@ test.describe("Named kit-ui themes", () => {
     await page.getByRole("button", { name: "Toggle theme" }).click();
     await expect(page.locator("html")).toHaveClass(/\bdark\b/);
     expect(await kitTheme(page)).toBe("quiet");
-    expect(await rootToken(page, "--bg-primary")).toBe("#151618");
     expect(await rootToken(page, "--accent-teal")).toBe("#2dd4bf");
+  });
+
+  test("the host can select the quiet light theme", async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("theme", "light");
+      (globalThis as typeof globalThis & { __KIT_UI_HOST_THEME__: string }).__KIT_UI_HOST_THEME__ =
+        "quiet";
+    });
+    const sp = new SessionsPage(page);
+    await sp.goto();
+
+    expect(await kitTheme(page)).toBe("quiet");
+    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(247, 248, 250)");
   });
 });

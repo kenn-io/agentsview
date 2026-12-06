@@ -167,6 +167,7 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 	processingCtx = parser.WithClaudeSubagentIndex(processingCtx, parser.NewLazyClaudeSubagentIndex())
 	processingCtx = parser.WithProjectRootMemo(processingCtx)
 	processingCtx = parser.WithCodexParentInventoryBatch(processingCtx)
+	processingCtx = e.withPassGate(processingCtx, syncWriteDefault)
 	results := e.startWorkers(processingCtx, files)
 	affectedSessionIDs := make(changedSessionLinks)
 	stats = e.collectAndBatchWithOptions(

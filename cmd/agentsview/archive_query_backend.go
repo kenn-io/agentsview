@@ -88,6 +88,10 @@ func resolveArchiveQueryBackendWithConfig(
 	cfg config.Config,
 	policy archiveQueryPolicy,
 ) (archiveQueryBackend, func(), error) {
+	hosted := cfg.HostedRawMode()
+	if hosted {
+		fmt.Fprintln(os.Stderr, hostedLocalHistoryWarning)
+	}
 	if !policy.Offline {
 		tr, err := resolveArchiveQueryTransport(ctx, &cfg, policy)
 		if err != nil {
@@ -97,7 +101,7 @@ func resolveArchiveQueryBackendWithConfig(
 			switch {
 			case !tr.ReadOnly,
 				policy.ReadOnlyDaemon == archiveQueryUseReadOnlyDaemon:
-				if policy.AutoStart && !policy.SkipInitialSync && !policy.NoSync && !tr.ReadOnly {
+				if policy.AutoStart && !policy.SkipInitialSync && !policy.NoSync && !hosted && !tr.ReadOnly {
 					progress := newResyncProgressPrinter(os.Stderr, time.Now)
 					_, err := postDaemonPush[sync.SyncStats](ctx, tr, cfg.AuthToken,
 						startupSyncOperation, apiclient.DaemonPushRequest{}, progress.Print)
@@ -106,7 +110,7 @@ func resolveArchiveQueryBackendWithConfig(
 						return nil, nil, fmt.Errorf("waiting for startup sync: %w", err)
 					}
 				}
-				return daemonArchiveQueryBackend{tr: tr, authToken: cfg.AuthToken},
+				return daemonArchiveQueryBackend{tr: tr, authToken: cfg.AuthToken, noSync: policy.NoSync || hosted, hosted: hosted},
 					func() {}, nil
 			case policy.ReadOnlyDaemon == archiveQueryRejectReadOnlyDaemon:
 				return nil, nil, readOnlySessionUsageDaemonError(tr.URL)
@@ -141,7 +145,7 @@ func resolveArchiveQueryBackendWithConfig(
 		cfg:           cfg,
 		database:      database,
 		offline:       policy.Offline,
-		skipFreshData: policy.NoSync || policy.Offline || archiveOnly,
+		skipFreshData: policy.NoSync || hosted || policy.Offline || archiveOnly,
 	}, cleanup, nil
 }
 
@@ -150,8 +154,11 @@ func resolveArchiveQueryTransport(
 	cfg *config.Config,
 	policy archiveQueryPolicy,
 ) (transport, error) {
-	cfg.CollectOnNoSync = true
-	if policy.AutoStart && !policy.NoSync {
+	hosted := cfg.HostedRawMode()
+	if !hosted {
+		cfg.CollectOnNoSync = true
+	}
+	if policy.AutoStart && !policy.NoSync && !hosted {
 		// Queries that skip startup ingestion can read committed data
 		// while the daemon syncs after readiness.
 		cfg.SkipInitialSync = policy.SkipInitialSync
@@ -194,7 +201,7 @@ func openArchiveQueryDB(
 	cfg config.Config,
 	readOnly bool,
 ) (*db.DB, *writeOwnerLock, error) {
-	if readOnly {
+	if readOnly || cfg.HostedRawMode() {
 		database, err := openReadOnlyDBAllowScoped(ctx, cfg)
 		if err != nil {
 			return nil, nil, fmt.Errorf("opening database: %w", err)
@@ -211,6 +218,8 @@ func openArchiveQueryDB(
 type daemonArchiveQueryBackend struct {
 	tr        transport
 	authToken string
+	noSync    bool
+	hosted    bool
 }
 
 func (b daemonArchiveQueryBackend) ActivityReport(
@@ -237,6 +246,10 @@ func (b daemonArchiveQueryBackend) SessionUsage(
 	ctx context.Context,
 	query sessionUsageQuery,
 ) (*sessionUsageOutput, int, error) {
+	query.NoSync = query.NoSync || b.noSync
+	// A hosted daemon cannot ingest or rebuild locally, so waiting for it
+	// would only run to the deadline.
+	query.Wait = query.Wait && !b.hosted
 	return httpSessionUsageData(ctx, b.tr.URL, b.authToken, query)
 }
 
@@ -267,6 +280,9 @@ func (b localArchiveQueryBackend) ActivityReport(
 			fmt.Fprintln(os.Stderr, apiclient.ArchiveStaleWarning)
 		}
 	}
+	if b.cfg.HostedRawMode() {
+		return resolveActivityReport(ctx, cfg, b.database)
+	}
 	return resolveActivityReportPriced(
 		ctx, cfg, b.database, b.cfg.CustomModelPricing,
 	)
@@ -281,9 +297,11 @@ func (b localArchiveQueryBackend) DailyUsage(
 	if err != nil || upgradePending {
 		fmt.Fprintln(os.Stderr, apiclient.ArchiveStaleWarning)
 	}
-	ensureUsagePricing(
-		ctx, b.database, b.offline, b.cfg.CustomModelPricing,
-	)
+	if !b.cfg.HostedRawMode() {
+		ensureUsagePricing(
+			ctx, b.database, b.offline, b.cfg.CustomModelPricing,
+		)
+	}
 	filter := localDailyUsageFilter(query)
 	filter.Machine, err = db.ResolveMachineFilter(ctx, b.database, filter.Machine)
 	if err != nil {
@@ -335,11 +353,18 @@ func (b localArchiveQueryBackend) SessionUsage(
 	ctx context.Context,
 	query sessionUsageQuery,
 ) (*sessionUsageOutput, int, error) {
+	hosted := b.cfg.HostedRawMode()
 	applyCustomPricing(b.database, b.cfg)
-	ensureUsagePricing(ctx, b.database, b.offline, b.cfg.CustomModelPricing)
+	if !hosted {
+		ensureUsagePricing(ctx, b.database, b.offline, b.cfg.CustomModelPricing)
+	}
 
+	agentDirs := b.cfg.AgentDirs
+	if hosted {
+		agentDirs = nil
+	}
 	resolvedID, known := resolveRawSessionID(
-		ctx, b.database, b.cfg.AgentDirs, query.SessionID,
+		ctx, b.database, agentDirs, query.SessionID,
 	)
 
 	stale := b.database.NeedsResync()
@@ -349,6 +374,7 @@ func (b localArchiveQueryBackend) SessionUsage(
 		engine := sync.NewEngine(ctx, b.database, sync.EngineConfig{
 			AgentDirs:               b.cfg.AgentDirs,
 			SourceMachines:          b.cfg.SourceMachines,
+			SourceIdentities:        b.cfg.SourceIdentities,
 			ProviderMetadata:        b.cfg.ProviderMetadata,
 			DisabledAgents:          b.cfg.DisabledAgents,
 			IncludeCwdPrefixes:      b.cfg.SyncIncludeCwdPrefixes,
@@ -397,7 +423,7 @@ func (b localArchiveQueryBackend) SessionUsage(
 	} else if upgradeErr != nil || upgradePending {
 		fmt.Fprintln(os.Stderr, apiclient.ArchiveStaleWarning)
 	}
-	if len(u.UnpricedModels) > 0 && !b.offline {
+	if len(u.UnpricedModels) > 0 && !b.offline && !hosted {
 		refreshed, refErr := pricingrefresh.RefreshIfStale(
 			ctx, b.database, pricing.FetchCatalogContext,
 			pricingrefresh.RefreshCooldown, time.Now(),

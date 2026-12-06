@@ -139,10 +139,14 @@ func findMessageByOrdinal(msgs []Message, ordinal int) *Message {
 }
 
 func toolCallAt(calls []ToolCall, idx *int) (ToolCall, bool) {
-	if idx == nil || *idx < 0 || *idx >= len(calls) {
+	if idx == nil {
 		return ToolCall{}, false
 	}
-	return calls[*idx], true
+	tc := FindToolCallByIndex(calls, *idx)
+	if tc == nil {
+		return ToolCall{}, false
+	}
+	return *tc, true
 }
 
 func toolCallSource(calls []ToolCall, f SecretFinding) (string, bool) {

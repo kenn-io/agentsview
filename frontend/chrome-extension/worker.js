@@ -1,7 +1,9 @@
 import { allowedPath } from "./paths.js";
 import { platforms } from "./platforms.js";
 
-// Covers message encoding and request shapes; bump both peers together.
+// Covers message encoding and request fields; bump both peers together.
+// Unknown platforms reply unsupported; unknown path shapes return
+// "Unsupported browser fetch path", which the server maps to a reload prompt.
 const version = 2;
 
 async function loadedTab(id) {
@@ -37,6 +39,7 @@ async function request({ id, platform, path }, port) {
       result = { id, version, status: 0, unsupported: true };
     } else {
       const config = platforms[platform];
+      // Shipped error text matched by chromehost.UnsupportedBrowserFetchPath on the server.
       if (!(await allowedPath(platform, path))) throw new Error("Unsupported browser fetch path");
       let [tab] = await chrome.tabs.query({ url: `${config.origin}/*`, discarded: false });
       if (!tab) tab = await chrome.tabs.create({ url: config.newTabURL, active: false });

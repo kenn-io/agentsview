@@ -346,6 +346,10 @@ func (b *fakeWatchBackend) sendError(t *testing.T, err error) {
 	}
 }
 
+func newLiveWatcherWithBackend(batchDelay, minInterval time.Duration, onChange WatchCallback, backend watchBackend, maxEntries, maxPathBytes int) (*Watcher, error) {
+	return newWatcherWithBackendOptions(batchDelay, minInterval, onChange, backend, maxEntries, maxPathBytes, WatcherOptions{LivePathHandoffs: true})
+}
+
 func startFakeWatcherWithLimits(
 	t *testing.T,
 	backend *fakeWatchBackend,
@@ -2686,4 +2690,172 @@ func TestNewWatcher_NilOnChange(t *testing.T) {
 
 	expectedMsg := "onChange callback is nil"
 	assert.Equal(t, expectedMsg+": "+os.ErrInvalid.Error(), err.Error())
+}
+
+func TestWatcherLiveHandoffsStopAfterPrimary(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		backend := newFakeWatchBackend()
+		calls := make(chan WatchBatch, 8)
+		primary, live := make(chan struct{}), make(chan struct{})
+		releasePrimary := sync.OnceFunc(func() { close(primary) })
+		releaseLive := sync.OnceFunc(func() { close(live) })
+		w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+			calls <- batch
+			if slices.Contains(batch.Paths, "/primary") {
+				<-primary
+			}
+			if slices.Contains(batch.Paths, "/live") {
+				<-live
+			}
+			return nil
+		}, backend, 32, 4096)
+		require.NoError(t, err)
+		w.Start()
+		t.Cleanup(func() { releasePrimary(); releaseLive(); w.Stop() })
+		backend.sendEvent(t, "/primary")
+		receiveWatchBatch(t, calls)
+		backend.sendEvent(t, "/live")
+		receiveWatchBatch(t, calls)
+		releasePrimary()
+		synctest.Wait()
+		backend.sendBackendEvent(t, backendEvent{Path: "/ordered", Op: backendOpRename})
+		backend.sendEvent(t, "/fresh")
+		synctest.Wait()
+		select {
+		case batch := <-calls:
+			assert.Fail(t, "callback started before live work drained", "%+v", batch)
+		default:
+		}
+		releaseLive()
+		batch := receiveWatchBatch(t, calls)
+		assert.Equal(t, []string{"/fresh"}, batch.Paths)
+		assert.Equal(t, []WatchRename{{Path: "/ordered"}}, batch.Renames)
+	})
+}
+
+func TestWatcherLivePathHandoffSerializesExtraCallback(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		backend := newFakeWatchBackend()
+		calls := make(chan WatchBatch, 4)
+		primary, secondary := make(chan struct{}), make(chan struct{})
+		releasePrimary := sync.OnceFunc(func() { close(primary) })
+		releaseSecondary := sync.OnceFunc(func() { close(secondary) })
+		w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+			calls <- batch
+			if slices.Contains(batch.Paths, "/primary") {
+				<-primary
+			}
+			if slices.Contains(batch.Paths, "/secondary") {
+				<-secondary
+			}
+			return nil
+		}, backend, 32, 4096)
+		require.NoError(t, err)
+		w.Start()
+		t.Cleanup(func() { releasePrimary(); releaseSecondary(); w.Stop() })
+		backend.sendEvent(t, "/primary")
+		receiveWatchBatch(t, calls)
+		backend.sendEvent(t, "/secondary")
+		receiveWatchBatch(t, calls)
+		backend.sendEvent(t, "/third")
+		synctest.Wait()
+		select {
+		case batch := <-calls:
+			require.FailNowf(t, "unexpected concurrent callback", "%+v", batch)
+		default:
+		}
+		releaseSecondary()
+		assert.Equal(t, []string{"/third"}, receiveWatchBatch(t, calls).Paths)
+	})
+}
+
+func TestWatcherLiveHandoffRequiresPathsOnlyAndOption(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+		event   backendEvent
+	}{
+		{"disabled", false, backendEvent{Path: "/next", Op: backendOpWrite}},
+		{"rename", true, backendEvent{Path: "/next", Op: backendOpRename}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				backend := newFakeWatchBackend()
+				calls := make(chan WatchBatch, 2)
+				release := make(chan struct{})
+				releaseOnce := sync.OnceFunc(func() { close(release) })
+				callback := func(_ context.Context, batch WatchBatch) error {
+					calls <- batch
+					if slices.Contains(batch.Paths, "/primary") {
+						<-release
+					}
+					return nil
+				}
+				var w *Watcher
+				var err error
+				if tc.enabled {
+					w, err = newLiveWatcherWithBackend(0, 0, callback, backend, 32, 4096)
+				} else {
+					w, err = newWatcherWithBackend(0, 0, callback, backend, 32, 4096)
+				}
+				require.NoError(t, err)
+				w.Start()
+				t.Cleanup(func() { releaseOnce(); w.Stop() })
+				backend.sendEvent(t, "/primary")
+				receiveWatchBatch(t, calls)
+				backend.sendBackendEvent(t, tc.event)
+				synctest.Wait()
+				select {
+				case batch := <-calls:
+					require.FailNowf(t, "unexpected callback", "%+v", batch)
+				default:
+				}
+				releaseOnce()
+				receiveWatchBatch(t, calls)
+			})
+		})
+	}
+}
+
+func TestFlushPendingUsesFreedLiveCallback(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		backend := newFakeWatchBackend()
+		calls := make(chan WatchBatch, 4)
+		primary, secondary := make(chan struct{}), make(chan struct{})
+		releasePrimary := sync.OnceFunc(func() { close(primary) })
+		releaseSecondary := sync.OnceFunc(func() { close(secondary) })
+		w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+			calls <- batch
+			if slices.Contains(batch.Paths, "/primary") {
+				<-primary
+			}
+			if slices.Contains(batch.Paths, "/secondary") {
+				<-secondary
+			}
+			return nil
+		}, backend, 32, 4096)
+		require.NoError(t, err)
+		w.Start()
+		t.Cleanup(func() { releasePrimary(); releaseSecondary(); w.Stop() })
+		backend.sendEvent(t, "/primary")
+		receiveWatchBatch(t, calls)
+		backend.sendEvent(t, "/secondary")
+		receiveWatchBatch(t, calls)
+		w.eventSink.Add(backendEvent{Path: "/flushed", Op: backendOpWrite})
+		flushed := make(chan error, 1)
+		go func() { flushed <- w.FlushPending(t.Context()) }()
+		synctest.Wait()
+		releaseSecondary()
+		assert.Equal(t, []string{"/flushed"}, receiveWatchBatch(t, calls).Paths)
+		releasePrimary()
+		require.NoError(t, requireReceiveWithin(t, flushed, watcherTestTimeout))
+	})
+}
+
+func TestFlushPathsKeepOrderedScopesSerial(t *testing.T) {
+	batch := WatchBatch{Paths: []string{"/project/changed", "/elsewhere/file"}, ReconcileRoots: []string{"/project"}}
+	live := splitFlushPaths(&batch)
+	assert.Equal(t, []string{"/elsewhere/file"}, live.Paths)
+	assert.Equal(t, []string{"/project/changed"}, batch.Paths)
+	assert.Equal(t, []string{"/project"}, batch.ReconcileRoots)
 }

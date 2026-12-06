@@ -333,7 +333,7 @@ func (db *DB) commitStagedDerivedStateAndCheckpoint(
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := db.publishStagedSessionMetadataTx(ctx, tx, write); err != nil {
+	if err := db.publishStagedSessionMetadataTx(ctx, tx, sessionID, write); err != nil {
 		return err
 	}
 
@@ -441,7 +441,7 @@ func (db *DB) replaceSessionContentStaged(
 		return fmt.Errorf("beginning tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := db.publishStagedSessionMetadataTx(ctx, tx, write); err != nil {
+	if err := db.publishStagedSessionMetadataTx(ctx, tx, sessionID, write); err != nil {
 		return err
 	}
 
@@ -686,7 +686,7 @@ func replaceSessionMessagesTxStaged(
 				SkillName:         m.ToolCalls[callIdx].SkillName,
 				SubagentSessionID: m.ToolCalls[callIdx].SubagentSessionID,
 				FilePath:          m.ToolCalls[callIdx].FilePath,
-				CallIndex:         repositoryTouchCallIndex(callIdx, m.ToolCalls[callIdx]),
+				CallIndex:         ResolvedToolCallIndex(callIdx, m.ToolCalls[callIdx]),
 				RepositoryTouches: m.ToolCalls[callIdx].RepositoryTouches, usageTouchCandidate: m.ToolCalls[callIdx].usageTouchCandidate, usageRebuildTouch: m.ToolCalls[callIdx].usageRebuildTouch,
 			}
 			occurrence := callOccurrences[tc.ToolUseID]
@@ -709,7 +709,7 @@ func replaceSessionMessagesTxStaged(
 					positions[stageKey] = StagedToolCallPosition{
 						ToolUseID: tc.ToolUseID,
 						Ordinal:   m.Ordinal,
-						CallIndex: callIdx,
+						CallIndex: tc.CallIndex,
 					}
 					summary, length, err := staged.ResolveSummary(
 						ctx, stageKey,
@@ -789,9 +789,9 @@ func (db *DB) WriteSessionBatchStaged(ctx context.Context, write SessionBatchWri
 	return nil
 }
 
-func (db *DB) publishStagedSessionMetadataTx(ctx context.Context, tx *sql.Tx, write *SessionBatchWrite) error {
+func (db *DB) publishStagedSessionMetadataTx(ctx context.Context, tx *sql.Tx, sessionID string, write *SessionBatchWrite) error {
 	if write == nil {
-		return nil
+		return checkSessionPushReservationTx(ctx, tx, sessionID)
 	}
 	result, err := db.upsertSessionBatchTx(ctx, tx, *write)
 	if err != nil {

@@ -67,10 +67,10 @@ credential with `AGENTSVIEW_SERVER_TOKEN` or `--server-token-file PATH`.
 
 ## Who files issues
 
-Only the AgentsView instance that holds the aggregated archive can file to
-Kata: either `pg serve` on a PostgreSQL hub, or a standalone instance that does
-not push to PostgreSQL. A laptop that pushes to a hub reports `not_hub` and
-never contacts Kata, even when it shares the hub's `[kata]` config.
+Only the AgentsView instance that holds the aggregated archive can file to Kata:
+either `pg serve` on a PostgreSQL hub, or a standalone instance that does not
+push to PostgreSQL. A laptop that pushes to a hub reports `not_hub` and never
+contacts Kata, even when it shares the hub's `[kata]` config.
 
 ## File Friction Log patterns
 
@@ -89,11 +89,11 @@ agentsview friction link <fingerprint> <issue>
 agentsview friction unlink <fingerprint>
 ```
 
-- `friction file` first asks Kata for an issue already tagged with the
-  pattern's fingerprint in the `friction.fingerprint` metadata key. If Kata
-  finds one, AgentsView links it and creates a new issue only when none exists.
-  Filing a pattern again returns its existing link. If Kata returns more than
-  one candidate, filing stops so you can pick one with `friction link`.
+- `friction file` first asks Kata for an issue already tagged with the pattern's
+  fingerprint in the `friction.fingerprint` metadata key. If Kata finds one,
+  AgentsView links it and creates a new issue only when none exists. Filing a
+  pattern again returns its existing link. If Kata returns more than one
+  candidate, filing stops so you can pick one with `friction link`.
 - Pass `--dry-run` to print the issue without contacting Kata.
 - The issue title and body describe the finding the pattern was last seen as,
   along with how often it recurred. Before anything leaves the machine,
@@ -107,10 +107,10 @@ agentsview friction unlink <fingerprint>
   link in AgentsView, leaving the Kata issue as it is.
 
 Pattern reads show the link beside each pattern in the `ISSUE` column of
-`friction patterns`, the `issue` field of API and MCP results, and the digest's
-`patterns`. AgentsView does not rewrite stored digests, and links survive a
-full resync. The same actions are available over HTTP with `POST`, `PUT`, and
-`DELETE` on `/api/v1/friction/patterns/{fingerprint}/issue`. Like
+`friction patterns`, the `issue` field of API and [MCP](/docs/mcp/) results, and
+the digest's `patterns`. AgentsView does not rewrite stored digests, and links
+survive a full resync. The same actions are available over HTTP with `POST`,
+`PUT`, and `DELETE` on `/api/v1/friction/patterns/{fingerprint}/issue`. Like
 `friction run`, those endpoints require authentication or a localhost request.
 If a PostgreSQL hub's database role cannot write links, the hub refuses the
 request before contacting Kata.
@@ -130,10 +130,10 @@ min_sessions = 2 # Optional; file only patterns seen in at least this many sessi
 - Each hour, after building digests, the Friction Log job files unlinked
   patterns of a chosen kind that were last seen within
   `[friction] backfill_days` and appeared in at least `min_sessions` sessions
-  (default 2). It uses the same lookup as `friction file`, so it links an issue
-  Kata already holds instead of filing a duplicate.
-- With automatic filing enabled, the hourly job reopens a linked issue closed
-  as `done` if a signal in a saved digest within `backfill_days` occurred after
+  (default 2). It uses the same lookup as `friction file`, so it links an
+  issue Kata already holds instead of filing a duplicate.
+- With automatic filing enabled, the hourly job reopens a linked issue closed as
+  `done` if a signal in a saved digest within `backfill_days` occurred after
   the close, and adds a comment with the date it recurred.
 - Corrections, `pattern` findings, and deferrals are tracked per session, so
   each appears in only one session. At the default `min_sessions` they are
@@ -143,9 +143,9 @@ min_sessions = 2 # Optional; file only patterns seen in at least this many sessi
   retry do not count toward that limit.
 - While Kata is not ready, the job files nothing and records no failures.
 - After a failed request, the job retries in 1 hour, then doubles the wait up to
-  24 hours, even after the pattern is older than `backfill_days`. After 14 days
-  of failures, or when Kata rejects the request or holds several candidate
-  issues, the pattern waits for you to file or link it manually.
+  24 hours, even after the pattern is older than `backfill_days`. After 14
+  days of failures, or when Kata rejects the request or holds several
+  candidate issues, the pattern waits for you to file or link it manually.
 - Unlinking a pattern stops automatic filing for it. Filing or linking it by
   hand starts automatic filing again.
 - If you link a pattern by hand while the job is creating an issue for it, your

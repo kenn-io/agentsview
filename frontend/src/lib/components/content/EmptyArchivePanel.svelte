@@ -1,19 +1,17 @@
 <script lang="ts">
   import { Button, EmptyState, overlayScrollbars } from "@kenn-io/kit-ui";
-  import { m } from "../../i18n/index.js";
-  import { FolderIcon } from "../../icons.js";
-  import { router } from "../../stores/router.svelte.js";
+  import { getLocale, m } from "../../i18n/index.js";
+  import { ArchiveIcon, GlobeIcon, TerminalIcon } from "../../icons.js";
+  import { sync } from "../../stores/sync.svelte.js";
   import { settings } from "../../stores/settings.svelte.js";
+  import { isRemoteConnection } from "../../api/runtime.js";
   import { ui } from "../../stores/ui.svelte.js";
   import SidebarToggleButton from "../layout/SidebarToggleButton.svelte";
 
-  const folders = $derived(
-    settings.sessionProviders
-      .filter((provider) => !settings.disabledAgents.includes(provider.id))
-      .flatMap((provider) =>
-        provider.dirs.map((dir) => ({ name: provider.display_name, dir })),
-      ),
-  );
+  const canImport = $derived(sync.serverVersion !== null && !sync.readOnly && !sync.archiveOnly);
+  const providers = $derived(settings.sessionProviders.filter((provider) => ["claude", "codex"].includes(provider.id) && !settings.disabledAgents.includes(provider.id) && provider.dirs.length > 0));
+  const showAgentNote = $derived(canImport && sync.collectionOff === false && settings.loaded && !settings.error && providers.length > 0);
+  const agentNames = $derived(new Intl.ListFormat(getLocale(), { type: "conjunction" }).format(providers.map((provider) => provider.display_name)));
 </script>
 
 <div class="empty-archive-panel" {@attach overlayScrollbars({ axis: "y" })}>
@@ -22,30 +20,37 @@
       <SidebarToggleButton placement="content" />
     </div>
   {/if}
-  <EmptyState title={m.empty_archive_title()} description={m.empty_archive_desc()}>
-    {#snippet icon()}
-      <FolderIcon size="40" strokeWidth="1.6" aria-hidden="true" />
-    {/snippet}
-    {#if settings.loaded && !settings.error}
-      {#if folders.length === 0}
-        <p class="empty-archive-folders empty-archive-none">
-          {m.settings_session_providers_not_configured()}
-        </p>
-      {:else}
-        <ul class="empty-archive-folders" {@attach overlayScrollbars({ axis: "y" })}>
-          {#each folders as folder}
-            <li>{folder.name}: <code>{folder.dir}</code></li>
-          {/each}
-        </ul>
+  {#if canImport}
+    <section class="empty-archive-content" aria-labelledby="empty-archive-title">
+      <h2 id="empty-archive-title">{m.empty_archive_title()}</h2>
+      <p class="empty-archive-subtitle">{m.empty_archive_subtitle()}</p>
+      <div class="empty-archive-actions">
+        <div class="empty-archive-row">
+          <ArchiveIcon size="16" aria-hidden="true" />
+          <div class="empty-archive-copy"><div>{m.empty_archive_import_chatgpt()}</div><p>{m.empty_archive_chatgpt_desc()}</p></div>
+          <Button size="sm" surface="outline" ariaLabel={m.empty_archive_import_chatgpt()} onclick={() => ui.openImport("chatgpt")}>{m.empty_archive_choose_file()}</Button>
+        </div>
+        <div class="empty-archive-row">
+          <ArchiveIcon size="16" aria-hidden="true" />
+          <div class="empty-archive-copy"><div>{m.empty_archive_import_claude()}</div><p>{m.empty_archive_claude_desc()}</p></div>
+          <Button size="sm" surface="outline" ariaLabel={m.empty_archive_import_claude()} onclick={() => ui.openImport("claude-ai")}>{m.empty_archive_choose_file()}</Button>
+        </div>
+        <div class="empty-archive-row">
+          <GlobeIcon size="16" aria-hidden="true" />
+          <div class="empty-archive-copy"><div>{m.empty_archive_sync_browser()}</div><p>{m.empty_archive_browser_desc()}</p></div>
+          <Button size="sm" surface="outline" ariaLabel={m.empty_archive_sync_browser()} onclick={() => ui.openImport()}>{m.empty_archive_set_up()}</Button>
+        </div>
+      </div>
+      {#if showAgentNote}
+        <p class="empty-archive-note"><TerminalIcon size="16" aria-hidden="true" />{m.empty_archive_desc({ agents: agentNames })}</p>
       {/if}
-    {/if}
-    <Button
-      class="empty-archive-choose"
-      onclick={() => router.navigate("settings", { panel: "agent-directories" })}
-    >
-      {m.empty_archive_choose_folders()}
-    </Button>
-  </EmptyState>
+      {#if isRemoteConnection() && !ui.importOpen}
+        <p class="empty-archive-remote">{m.import_sync_remote_unavailable()}</p>
+      {/if}
+    </section>
+  {:else}
+    <EmptyState title={m.empty_archive_read_only_title()} />
+  {/if}
 </div>
 
 <style>
@@ -63,31 +68,25 @@
     flex-shrink: 0;
   }
 
-  .empty-archive-folders {
-    flex-basis: 100%;
-    margin: 0;
-    padding: 0;
+  .empty-archive-content {
+    width: min(640px, calc(100% - 48px));
+    margin: auto;
+    padding: var(--space-6) 0;
+    color: var(--text-primary);
+  }
+
+  h2 { margin: 0; font-size: var(--font-size-lg); font-weight: 600; }
+  .empty-archive-subtitle, .empty-archive-note, .empty-archive-remote {
     color: var(--text-muted);
-  }
-
-  /* Content-sized column, centred, so rows share a left edge on the panel axis. */
-  ul.empty-archive-folders {
-    display: grid;
-    justify-content: center;
-    gap: var(--space-1);
-    max-height: 240px;
-    overflow-y: auto;
-    list-style: none;
-    text-align: left;
-  }
-
-  .empty-archive-none,
-  .empty-archive-folders code {
     font-size: var(--font-size-sm);
-    overflow-wrap: anywhere;
   }
-
-  .empty-archive-panel :global(.empty-archive-choose) {
-    margin-top: var(--space-3);
-  }
+  .empty-archive-subtitle { margin: var(--space-2) 0 var(--space-4); }
+  .empty-archive-actions { border: 1px solid var(--border-muted); border-radius: 8px; overflow: hidden; background: var(--bg-surface); }
+  .empty-archive-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3); }
+  .empty-archive-row + .empty-archive-row { border-top: 1px solid var(--border-muted); }
+  .empty-archive-row > :global(svg) { flex: none; color: var(--text-muted); }
+  .empty-archive-copy { flex: 1; min-width: 0; font-size: var(--font-size-sm); font-weight: 600; }
+  .empty-archive-copy p { margin: var(--space-1) 0 0; color: var(--text-muted); font-weight: 400; }
+  .empty-archive-note { display: flex; align-items: flex-start; gap: var(--space-3); margin: var(--space-4) 0 0; }
+  .empty-archive-note :global(svg) { flex: none; }
 </style>

@@ -22,6 +22,7 @@
   let saving: boolean = $state(false);
   let testResults: { tone: "success" | "warning" | "error"; message: string }[] = $state([]);
   let saveMsg: string | null = $state(null);
+  let authError: string | null = $state(null);
   let remoteToggling: boolean = $state(false);
   let pendingRequireAuth: boolean = $state(settings.requireAuth);
 
@@ -96,8 +97,12 @@
     if (settings.saving || settings.readOnly) return;
     pendingRequireAuth = requireAuth;
     remoteToggling = true;
+    authError = null;
     try {
-      await settings.save({ require_auth: requireAuth });
+      const saved = await settings.save({ require_auth: requireAuth });
+      if (!saved) {
+        authError = settings.saveError ?? m.settings_save_failed();
+      }
     } finally {
       pendingRequireAuth = settings.requireAuth;
       remoteToggling = false;
@@ -128,6 +133,10 @@
           {pendingRequireAuth ? m.settings_remote_enabled() : m.settings_remote_disabled()}
         </Toggle>
       </div>
+
+      {#if authError}
+        <p class="msg error control-offset" role="alert">{authError}</p>
+      {/if}
 
       <p class="restart-note control-offset">
         {m.settings_remote_restart_note()}

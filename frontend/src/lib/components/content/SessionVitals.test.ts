@@ -192,6 +192,7 @@ describe("SessionVitals", () => {
     timing.turns[0]!.duration_ms = running ? null : 400;
     timing.turns[0]!.started_at = new Date(Date.now() - 3000).toISOString();
     timing.turns[0]!.calls = durations.map((duration_ms, i) => ({
+      call_index: i,
       tool_use_id: `call-${i}`,
       tool_name: "Bash",
       category: "Bash",
@@ -247,6 +248,7 @@ describe("SessionVitals", () => {
     timing.turns[0]!.duration_ms = 5000;
     timing.turns[0]!.calls[0]!.duration_ms = 2000;
     timing.turns[0]!.calls.push({
+      call_index: 1,
       tool_use_id: "unknown",
       tool_name: "Read",
       category: "Read",
@@ -833,6 +835,7 @@ function timingWithCall(): SessionTiming {
         primary_category: "Bash",
         calls: [
           {
+            call_index: 0,
             tool_use_id: "call-1",
             tool_name: "Bash",
             category: "Bash",
@@ -861,6 +864,7 @@ function parentTimingWithSubagent(): SessionTiming {
         primary_category: "task",
         calls: [
           {
+            call_index: 0,
             tool_use_id: "call-1",
             tool_name: "Task",
             category: "task",

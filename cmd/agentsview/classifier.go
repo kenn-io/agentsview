@@ -56,6 +56,9 @@ func newClassifierRebuildCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("loading config: %w", err)
 			}
+			if cfg.HostedRawMode() {
+				return config.ErrHostedRawMode
+			}
 			applyClassifierConfig(cfg)
 			tr, err := detectClientTransportContext(cmd.Context(), &cfg, 0)
 			if err != nil {
