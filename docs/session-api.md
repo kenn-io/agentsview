@@ -548,9 +548,19 @@ Response:
 
 Setting `command_only: true` returns the command without launching a terminal.
 If a launch attempt fails, the response still includes the command along with
-`launched: false` and an `error` code of `no_terminal_found` or
+`launched: false` and an `error` code such as `no_terminal_found`,
+`terminal_launch_failed`, `desktop_launch_failed`, `unsupported_opener`, or
 `launch_failed`. Read-only local mode can still return commands, while remote
 sessions and read-only remote serving cannot launch local programs.
+
+Pass `opener_id` with an ID from `GET /api/v1/openers` to launch a specific
+installed terminal or opener, such as `claude-desktop`. Omit `opener_id` to
+use the default terminal configured in [Settings](/docs/usage/#settings). On
+macOS, `opener_id: "rex"` focuses an existing
+[Rex](https://www.superlogical.com/rex) pane running the session when Rex has a
+resume record for it, or starts the resume command in a new Rex tab;
+`fork_session: true` always opens a new tab. See
+[Resuming in Rex](/docs/usage/#resuming-in-rex) for Rex setup and limits.
 
 For Claude Code sessions, passing `fork_session: true` without `from_ordinal`
 appends Claude's native `--fork-session` flag to the normal resume command.
