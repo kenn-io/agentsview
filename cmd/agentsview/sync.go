@@ -958,6 +958,7 @@ func localSyncEngineConfig(appCfg config.Config) sync.EngineConfig {
 			return archivesource.RebuildContributors(ctx, appCfg)
 		},
 		SourceMachines:          appCfg.SourceMachines,
+		SourceIdentities:        appCfg.SourceIdentities,
 		ProviderMetadata:        appCfg.ProviderMetadata,
 		DisabledAgents:          appCfg.DisabledAgents,
 		IncludeCwdPrefixes:      appCfg.SyncIncludeCwdPrefixes,

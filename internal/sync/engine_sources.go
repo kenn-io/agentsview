@@ -15,6 +15,9 @@ type SourceConfig struct {
 	SourceMachines   map[parser.AgentType]map[string]string
 	ProviderMetadata map[parser.AgentType]map[string][]string
 	DisabledAgents   []parser.AgentType
+	// SourceIdentities maps a source machine key to the project identity
+	// file that machine exported for its sessions.
+	SourceIdentities map[string]string
 }
 
 // engineSources is one immutable snapshot of the configured provider set.
@@ -23,6 +26,8 @@ type SourceConfig struct {
 type engineSources struct {
 	agentDirs      map[parser.AgentType][]string
 	sourceMachines map[parser.AgentType]map[string]string
+	// sourceIdentityFiles maps a source machine key to its identities file.
+	sourceIdentityFiles map[string]string
 	// preserveAgents lists the disabled providers whose archived sessions
 	// discovery must leave untouched.
 	preserveAgents    []parser.AgentType
@@ -63,6 +68,7 @@ func newEngineSources(
 	return &engineSources{
 		agentDirs:           dirs,
 		sourceMachines:      sourceMachines,
+		sourceIdentityFiles: maps.Clone(cfg.SourceIdentities),
 		preserveAgents:      disabledAgents,
 		providerFactories:   factoryMap,
 		providerStatHashers: buildProviderStatHashers(factoryMap),

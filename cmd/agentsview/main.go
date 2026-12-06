@@ -388,6 +388,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 				return archivesource.RebuildContributors(ctx, cfg)
 			},
 			SourceMachines:          cfg.SourceMachines,
+			SourceIdentities:        cfg.SourceIdentities,
 			ProviderMetadata:        cfg.ProviderMetadata,
 			DisabledAgents:          cfg.DisabledAgents,
 			IncludeCwdPrefixes:      cfg.SyncIncludeCwdPrefixes,

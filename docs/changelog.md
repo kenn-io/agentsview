@@ -19,6 +19,11 @@ The latest release is
   and show readable titles. Pass `--machines` and `--display-names` to
   `agentsview export conversations changes` or `session`. See
   [Conversation Export](/docs/conversation-export/).
+- Sessions copied from another machine through filesystem session sources can
+  keep the repositories that machine resolved. Export them with
+  `agentsview project identities` and name the file in the source's
+  `identities` setting. See
+  [Keep repository identities](/docs/filesystem-sync/#keep-repository-identities).
 
 **Bug fixes**
 

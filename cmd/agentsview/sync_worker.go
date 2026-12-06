@@ -477,6 +477,7 @@ func workerEngineConfig(cfg config.Config) sync.EngineConfig {
 			return archivesource.RebuildContributors(ctx, cfg)
 		},
 		SourceMachines:          cfg.SourceMachines,
+		SourceIdentities:        cfg.SourceIdentities,
 		ProviderMetadata:        cfg.ProviderMetadata,
 		DisabledAgents:          cfg.DisabledAgents,
 		IncludeCwdPrefixes:      cfg.SyncIncludeCwdPrefixes,

@@ -1940,6 +1940,27 @@ agentsview project list --json   # JSON array
 
 ______________________________________________________________________
 
+<a id="agentsview-project-identities"></a>
+
+### `agentsview project identities`
+
+Write the repository identity this archive resolved for each of its own
+sessions. Name the file in another instance's `[[session_sources]]` entry for
+this machine, so copied sessions keep their repositories. See
+[Keep repository identities](/docs/filesystem-sync/#keep-repository-identities).
+The command reads the archive without changing it and replaces the output file
+by rename.
+
+```bash
+agentsview project identities --out FILE
+```
+
+| Flag    | Default | Description                      |
+| ------- | ------- | -------------------------------- |
+| `--out` |         | File to write; required          |
+
+______________________________________________________________________
+
 <a id="agentsview-health"></a>
 
 ### `agentsview session health`

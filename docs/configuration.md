@@ -1943,7 +1943,11 @@ machine = "0123456789abcdef0123456789abcdef" # Peer installation ID
 ```
 
 Each entry takes `agent`, `dir`, and an optional `machine`, and adds to the
-per-agent arrays, defaults, and environment variables above. AgentsView
+per-agent arrays, defaults, and environment variables above. A remote entry can
+also name `identities`, the file the peer exported with
+[`agentsview project identities`](/docs/commands/#agentsview-project-identities),
+so its sessions keep the repositories resolved on the peer (see
+[Keep repository identities](/docs/filesystem-sync/#keep-repository-identities)). AgentsView
 deduplicates equivalent roots, using the structured entry's `machine` key when
 it duplicates a shorthand root. For a remote root, pass the peer's ID from
 `telemetry-install-id`. For a local root, omit `machine` to use this

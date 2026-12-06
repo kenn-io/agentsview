@@ -836,6 +836,7 @@ func engineSourceConfig(cfg config.Config) agentsync.SourceConfig {
 	return agentsync.SourceConfig{
 		AgentDirs:        cfg.AgentDirs,
 		SourceMachines:   cfg.SourceMachines,
+		SourceIdentities: cfg.SourceIdentities,
 		ProviderMetadata: cfg.ProviderMetadata,
 		DisabledAgents:   cfg.DisabledAgents,
 	}
