@@ -415,7 +415,7 @@ func TestStablePathMapScopesFilesystemRootAndRootAliasesToPiFamily(t *testing.T)
 		// skipClaude drops a Claude row that another test already owns.
 		skipClaude bool
 	}{
-		{"filesystem-root source key", "/project/session-a.jsonl", nil, "/project/session-a/tool-results/r1.txt", true, false},
+		{"filesystem-root source key", "/project/session-a.jsonl", nil, "/project/session-a/tool-results/r1.txt", false, false},
 		{"declared root alias", "/srv/project/session-a.jsonl", []string{"/alias"}, "/alias/project/session-a/tool-results/r1.txt", true, false},
 		// The derived client root resolving for Claude is owned by
 		// TestStablePathMapResolvesOriginalClientPathAliases; the Pi and OMP

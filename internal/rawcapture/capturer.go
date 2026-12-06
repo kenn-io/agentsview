@@ -407,7 +407,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		}
 		assessment = c.fullAssessment(observed, sourceBytes)
 		if err := c.validateForUpload(identity, captureID, capturedAt, assessment.entries, rootAliases); err != nil {
-			return Result{}, err
+			return rejectOversizedManifest(identity, err)
 		}
 	}
 	requiredBytes := captureReservationBytes(assessment, rootAliases)

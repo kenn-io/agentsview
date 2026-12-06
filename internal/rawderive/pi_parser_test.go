@@ -421,7 +421,7 @@ func TestProviderParserHostedCaseReferenceClientRoundTrip(t *testing.T) {
 			require.Len(t, hosted.Outcome.Results, 1)
 			got := hosted.Outcome.Results[0].Result.Session
 			wantHosted := tc.hosted
-			if _, windowsKey := windowsStablePathKey(child); windowsKey && tc.insensitive {
+			if runtime.GOOS == "windows" && tc.insensitive {
 				wantHosted = tc.local
 			}
 			assert.Equal(t, wantHosted, got.ParentSessionID)

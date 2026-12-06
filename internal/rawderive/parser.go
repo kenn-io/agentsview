@@ -550,7 +550,7 @@ func newStablePathMap(
 	clientRoot, separator := clientSourceRoot(
 		manifest.Manifest.SourceKey,
 		sourceEntry,
-		paths.piFamily || manifest.Manifest.Provider == parser.AgentHermes,
+		true,
 	)
 	for _, entry := range manifest.Manifest.Entries {
 		local, err := materialized.EntryPath(entry.Path)
@@ -621,7 +621,7 @@ func (m *stablePathMap) bindClientAliases(
 	root, separator := clientSourceRoot(
 		manifest.Manifest.SourceKey,
 		sourceEntry,
-		m.piFamily || manifest.Manifest.Provider == parser.AgentHermes,
+		true,
 	)
 	if root == "" {
 		return
