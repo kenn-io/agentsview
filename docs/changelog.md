@@ -36,6 +36,11 @@ The latest release is
 - Resume a Claude session in a local checkout by installing its original files
   from configured sources with `agentsview session materialize`.
 
+- The Docker image can sync [SSH remote hosts](/docs/remote-access/#ssh-remote-sync)
+  without a custom build, because it now includes an SSH client. See
+  [SSH hosts from a container](/docs/configuration/#ssh-hosts-from-a-container)
+  for mounting a dedicated key.
+
 **Bug fixes**
 
 - Launcher links that cannot be written wait up to seven days for a running
