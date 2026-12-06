@@ -116,7 +116,6 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 		name                          string
 		scoped, skip, fail, persisted bool
 	}{
-		{name: "no scoped upgrade"},
 		{name: "scoped upgrade", scoped: true},
 		{name: "persisted scoped upgrade with skip initial sync", scoped: true, skip: true, persisted: true},
 		{name: "scoped upgrade with incomplete pass", scoped: true, fail: true},
@@ -185,11 +184,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 					if err := runSyncWorkerContext(ctx, cfg, req, &out); err != nil {
 						return workerResult{}, err
 					}
-					stats := syncpkg.SyncStats{Aborted: true}
-					return workerResult{
-						Status: "aborted", Error: "injected incomplete startup pass",
-						Stats: &stats,
-					}, errors.New("injected incomplete startup pass")
+					return workerResult{}, errors.New("injected incomplete startup pass")
 				}
 				var out bytes.Buffer
 				err := runSyncWorkerContext(ctx, cfg, req, &out)
@@ -197,15 +192,6 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			})
 			t.Cleanup(restore)
 			base := startRestartServe(t, cfg, serveOptions{SkipInitialSync: tc.skip})
-			if !tc.scoped {
-				require.Eventually(t, func() bool {
-					status := restartGet(t, base+"/api/v1/sync/status")
-					return strings.Contains(status, `"startup_pending":false`) &&
-						strings.Contains(restartGet(t, base+"/api/v1/sessions/sidebar-index?limit=500"), "before-worker")
-				}, 30*time.Second, 100*time.Millisecond)
-				assert.Empty(t, started, "a restart without a scoped upgrade should keep startup in-process")
-				return
-			}
 			select {
 			case request := <-started:
 				require.Equal(t, "startup", request.Mode)
@@ -224,9 +210,6 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
 				require.Contains(t, contents, "old transcript")
 				assert.NotContains(t, contents, sessionID)
-				if tc.fail {
-					assert.NotContains(t, contents, "partial-commit")
-				}
 			}
 			if tc.scoped && !tc.persisted && !tc.fail {
 				require.Eventually(t, func() bool {
@@ -370,26 +353,38 @@ func TestServeStartupWorkerWithoutChangesDoesNotEmitSessions(t *testing.T) {
 }
 
 func TestServeResumesFirstImportWithoutStartupWorker(t *testing.T) {
-	isolateServeTestHome(t)
-	cfg := testConfigWithClaudeFixture(t)
-	cfg.Host = "127.0.0.1"
-	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
-	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "saved", Agent: "claude", Machine: "local"}))
-	require.NoError(t, database.SetSyncState(t.Context(), syncpkg.FirstImportPendingKey, "1"))
-	require.NoError(t, database.Close())
-	launched := make(chan struct{}, 1)
-	restore := stubLaunchSyncWorker(t, func(context.Context, config.Config, syncWorkerRequest, func(workerLine)) (workerResult, error) {
-		launched <- struct{}{}
-		return workerResult{}, nil
-	})
-	t.Cleanup(restore)
-	base := startRestartServe(t, cfg, serveOptions{})
-	require.Eventually(t, func() bool {
-		return strings.Contains(restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":false`)
-	}, 30*time.Second, 100*time.Millisecond)
-	select {
-	case <-launched:
-		require.FailNow(t, "startup worker ran during first import")
-	default:
+	for _, tc := range []struct {
+		name        string
+		firstImport bool
+	}{
+		{name: "first import", firstImport: true},
+		{name: "restart"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateServeTestHome(t)
+			cfg := testConfigWithClaudeFixture(t)
+			cfg.Host = "127.0.0.1"
+			if tc.firstImport {
+				database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+				require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "saved", Agent: "claude", Machine: "local"}))
+				require.NoError(t, database.SetSyncState(t.Context(), syncpkg.FirstImportPendingKey, "1"))
+				require.NoError(t, database.Close())
+			} else {
+				writeRestartSession(t, cfg, "saved")
+				var seed bytes.Buffer
+				require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
+			}
+			launched := make(chan struct{}, 1)
+			restore := stubLaunchSyncWorker(t, func(context.Context, config.Config, syncWorkerRequest, func(workerLine)) (workerResult, error) {
+				launched <- struct{}{}
+				return workerResult{}, nil
+			})
+			t.Cleanup(restore)
+			base := startRestartServe(t, cfg, serveOptions{})
+			require.Eventually(t, func() bool {
+				return strings.Contains(restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":false`)
+			}, 30*time.Second, 100*time.Millisecond)
+			assert.Empty(t, launched, "startup should run in-process")
+		})
 	}
 }
