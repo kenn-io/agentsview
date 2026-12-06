@@ -100,9 +100,6 @@ type daemonIngestion struct {
 	startWatchersFn    func(config.Config) *ingestionWatchers
 	catchupOnOpen      bool
 	skipStartupCatchup bool
-	// startupCatchupPending keeps message reads eligible until the first
-	// post-registration full sync completes.
-	startupCatchupPending bool
 }
 
 // ingestionWatchers is one generation of change detection for a fixed
@@ -203,7 +200,6 @@ func (d *daemonIngestion) StartWatchers() {
 		// queue until OpenWatcherDispatch so an incomplete/aborted startup pass
 		// is not overwritten before status is observed.
 		if !d.skipStartupCatchup {
-			d.startupCatchupPending = true
 			if d.dispatchOpen {
 				watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
 			} else {
@@ -221,7 +217,6 @@ func (d *daemonIngestion) SkipDeferredWatcherCatchup() {
 	d.mu.Lock()
 	d.skipStartupCatchup = true
 	d.catchupOnOpen = false
-	d.startupCatchupPending = false
 	d.mu.Unlock()
 }
 
@@ -423,12 +418,12 @@ func (d *daemonIngestion) EnsureFresh(ctx context.Context) bool {
 }
 
 // RefreshSessionDuringStartupCatchup covers writes made before a watch
-// attaches, until the watcher's initial catch-up processes them. The refresh
+// attaches, until startup reconciliation completes. The refresh
 // belongs to the daemon, so a request that gives up after its budget leaves it
 // running for the next read.
 func (d *daemonIngestion) RefreshSessionDuringStartupCatchup(ctx context.Context, sessionID string) {
 	d.mu.Lock()
-	pending := !d.stopped && (d.watchers == nil || d.startupCatchupPending)
+	pending := !d.stopped && (d.watchers == nil || !d.engine.StartupReconciled())
 	d.mu.Unlock()
 	if !pending || d.database.NeedsResync() {
 		return
@@ -896,15 +891,9 @@ func (d *daemonIngestion) syncWatchBatch(
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(d.ctx, cancel)()
-	err := syncWatchBatch(ctx, d.engine, batch, func() watchRecoveryScope {
+	return syncWatchBatch(ctx, d.engine, batch, func() watchRecoveryScope {
 		return probeWatchRecoveryScope(d.Config())
 	})
-	if err == nil && batch.FullSync {
-		d.mu.Lock()
-		d.startupCatchupPending = false
-		d.mu.Unlock()
-	}
-	return err
 }
 
 func engineSourceConfig(cfg config.Config) agentsync.SourceConfig {
