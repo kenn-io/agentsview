@@ -884,7 +884,11 @@ func (d *daemonIngestion) syncWatchBatch(
 	ctx context.Context, batch agentsync.WatchBatch,
 ) error {
 	d.mu.Lock()
-	completesStartupCatchup := batch.FullSync && d.watcherCatchupPending && d.watchers != nil && !d.catchupOnOpen
+	completesStartupCatchup := batch.StartupCatchup ||
+		batch.FullSync && d.watcherCatchupPending && d.watchers != nil && !d.catchupOnOpen
+	if completesStartupCatchup {
+		batch.StartupCatchup = true
+	}
 	d.mu.Unlock()
 	done, ok := d.idleTracker.BeginWork()
 	if !ok {
@@ -899,12 +903,49 @@ func (d *daemonIngestion) syncWatchBatch(
 	err := syncWatchBatch(ctx, d.engine, batch, func() watchRecoveryScope {
 		return probeWatchRecoveryScope(d.Config())
 	})
+	if err != nil && batch.StartupCatchup {
+		err = startupCatchupRetry(err)
+	}
 	if err == nil && completesStartupCatchup {
 		d.mu.Lock()
 		d.watcherCatchupPending = false
 		d.mu.Unlock()
 	}
 	return err
+}
+
+type startupCatchupRetryError struct {
+	cause error
+	retry agentsync.WatchBatch
+}
+
+func (e startupCatchupRetryError) Error() string { return e.cause.Error() }
+
+func (e startupCatchupRetryError) Unwrap() error { return e.cause }
+
+func (e startupCatchupRetryError) WatchRetryBatch() agentsync.WatchBatch {
+	retry := e.retry
+	retry.Paths = append([]string(nil), retry.Paths...)
+	retry.ReconcileRoots = append([]string(nil), retry.ReconcileRoots...)
+	return retry
+}
+
+func (e startupCatchupRetryError) ReconciliationRetryDeferOnly() bool {
+	deferOnly, ok := errors.AsType[interface {
+		error
+		ReconciliationRetryDeferOnly() bool
+	}](e.cause)
+	return ok && deferOnly.ReconciliationRetryDeferOnly()
+}
+
+func startupCatchupRetry(err error) error {
+	retryErr, ok := errors.AsType[agentsync.WatchRetryError](err)
+	if !ok {
+		return err
+	}
+	retry := retryErr.WatchRetryBatch()
+	retry.StartupCatchup = true
+	return startupCatchupRetryError{cause: err, retry: retry}
 }
 
 func engineSourceConfig(cfg config.Config) agentsync.SourceConfig {

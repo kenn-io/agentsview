@@ -258,6 +258,7 @@ func composeWatchBatchErrors(phases ...error) error {
 		combined.ReconcileRoots = append(combined.ReconcileRoots, batch.ReconcileRoots...)
 		combined.FullSync = combined.FullSync || batch.FullSync
 		combined.LostEvents = combined.LostEvents || batch.LostEvents
+		combined.StartupCatchup = combined.StartupCatchup || batch.StartupCatchup
 	}
 	if combined.FullSync {
 		combined.preparedRecovery = nil
