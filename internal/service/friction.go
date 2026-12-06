@@ -20,7 +20,7 @@ type FrictionCapability interface {
 }
 
 // FrictionLookupAPIVersion is the first daemon API serving error lookups.
-const FrictionLookupAPIVersion = 53
+const FrictionLookupAPIVersion = 54
 
 // FrictionService reads stored friction digests, findings and recurrence
 // patterns, and looks up recurring tool errors.

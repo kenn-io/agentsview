@@ -139,7 +139,7 @@ stored error text in `text` and an optional exact `tool` name. Each result is
 one observed failure, with its stored text, session ID, message ordinal, and
 zero-based call index. Pass the session ID and failing ordinal to `get_messages`
 to inspect the original message. Lookup supports SQLite and ordinary PostgreSQL
-mirrors. A remote daemon must report API version 53 or later. When no session
+mirrors. A remote daemon must report API version 54 or later. When no session
 has been through Friction Log review, the tool returns an error saying so rather
 than an empty list; use `search_content` on tool results instead.
 
