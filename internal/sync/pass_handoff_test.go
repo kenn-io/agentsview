@@ -342,7 +342,8 @@ func TestHandoffKeepsPreferredKiroSession(t *testing.T) {
 func TestPublicSyncKeepsPreferredKiroAfterHandoff(t *testing.T) {
 	t.Run("all", func(t *testing.T) {
 		base := t.TempDir()
-		blockRoot, bestRoot, oldRoot := filepath.Join(base, "a"), filepath.Join(base, "b"), filepath.Join(base, "c")
+		blockRoot, blockRoot2 := filepath.Join(base, "a"), filepath.Join(base, "b")
+		bestRoot, oldRoot := filepath.Join(base, "c"), filepath.Join(base, "d")
 		openSource := func(root string) (*sql.DB, string) {
 			require.NoError(t, os.MkdirAll(root, 0o755))
 			path := filepath.Join(root, "data.sqlite3")
@@ -354,6 +355,7 @@ func TestPublicSyncKeepsPreferredKiroAfterHandoff(t *testing.T) {
 			return source, path
 		}
 		blockDB, blockPath := openSource(blockRoot)
+		blockDB2, blockPath2 := openSource(blockRoot2)
 		bestDB, bestPath := openSource(bestRoot)
 		oldDB, oldPath := openSource(oldRoot)
 		payload, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "kiro_sqlite", "overlap_payload.json"))
@@ -363,23 +365,24 @@ func TestPublicSyncKeepsPreferredKiroAfterHandoff(t *testing.T) {
 			require.NoError(t, err)
 		}
 		insert(blockDB, "block", "block")
+		insert(blockDB2, "block-2", "block")
 		insert(oldDB, "overlap-session", "old reply")
 		insert(oldDB, "sibling-session", "sibling reply")
-		started, release := make(chan struct{}), make(chan struct{})
+		started, release := make(chan string, 2), make(chan struct{})
 		releaseOnce := sync.OnceFunc(func() { close(release) })
 		t.Cleanup(releaseOnce)
 		factory, ok := parser.ProviderFactoryByType(parser.AgentKiro)
 		require.True(t, ok)
-		var once sync.Once
 		wrapped := hookedProviderFactory{ProviderFactory: factory, parse: func(ctx context.Context, req parser.ParseRequest) {
-			if strings.HasPrefix(req.Source.DisplayPath, blockPath) {
-				once.Do(func() { close(started); <-release })
+			if req.Source.DisplayPath == blockPath || req.Source.DisplayPath == blockPath2 {
+				started <- req.Source.DisplayPath
+				<-release
 			}
 		}}
 		archive := openTestDB(t)
-		roots := []string{bestRoot, oldRoot, blockRoot}
+		roots := []string{bestRoot, oldRoot, blockRoot, blockRoot2}
 		engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentKiro: roots}, Machine: "local", ProviderFactories: []parser.ProviderFactory{wrapped}})
-		engine.workerCountOverride = 1
+		engine.workerCountOverride = 2
 		t.Cleanup(engine.Close)
 		done := make(chan error, 1)
 		go func() {
@@ -390,7 +393,9 @@ func TestPublicSyncKeepsPreferredKiroAfterHandoff(t *testing.T) {
 			}
 			done <- nil
 		}()
-		requireReceiveWithin(t, started, 10*time.Second)
+		first := requireReceiveWithin(t, started, 10*time.Second)
+		second := requireReceiveWithin(t, started, 10*time.Second)
+		require.ElementsMatch(t, []string{blockPath, blockPath2}, []string{first, second})
 		insert(bestDB, "overlap-session", "live reply")
 		live := make(chan error, 1)
 		go func() { live <- engine.SyncPathsContext(t.Context(), []string{bestPath}) }()
