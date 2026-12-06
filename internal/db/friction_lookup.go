@@ -18,9 +18,16 @@ const (
 
 var ErrInvalidFrictionLookup = errors.New("invalid friction lookup")
 
-// ErrFrictionNotReviewed means no session has been through Friction Log
-// review, so an empty lookup would say nothing about the error's history.
-var ErrFrictionNotReviewed = errors.New("no tool errors are recorded because Friction Log review has not run on this archive; " +
+// frictionLookupEligible selects error findings that still identify a tool
+// call in a live session.
+const frictionLookupEligible = `s.deleted_at IS NULL AND ff.kind = 'error'
+		  AND s.friction_rules_version = ff.rules_version
+		  AND ff.message_ordinal IS NOT NULL AND ff.call_index IS NOT NULL`
+
+// ErrNoFrictionErrors means the archive holds no tool errors that lookup can
+// return, so an empty result would say nothing about the error's history.
+// The Friction Log is opt-in, and usage-only archives store no text to review.
+var ErrNoFrictionErrors = errors.New("no tool errors are recorded in the Friction Log for this archive; " +
 	"turn on the Friction Log, or search tool output instead")
 
 // FrictionLookupQuery searches the stored text of individual tool failures.
@@ -91,9 +98,7 @@ func QueryFrictionErrors(ctx context.Context, query func(context.Context, string
 	rows, err := query(ctx, `
 		SELECT ff.session_id, ff.message_ordinal, ff.call_index, ff.tool_name, ff.text, ff.occurred_at
 		FROM friction_findings ff JOIN sessions s ON s.id = ff.session_id
-		WHERE s.deleted_at IS NULL AND ff.kind = 'error'
-		  AND s.friction_rules_version = ff.rules_version
-		  AND ff.message_ordinal IS NOT NULL AND ff.call_index IS NOT NULL
+		WHERE `+frictionLookupEligible+`
 		  AND `+match+`
 		ORDER BY `+sortAt+` DESC NULLS LAST, ff.session_id, ff.seq DESC, ff.id DESC
 		LIMIT `+limit, b.Args()...)
@@ -127,32 +132,30 @@ func QueryFrictionErrors(ctx context.Context, query func(context.Context, string
 	if err := rows.Close(); err != nil {
 		return nil, fmt.Errorf("closing friction lookup: %w", err)
 	}
-	reviewed, err := frictionReviewed(ctx, query)
+	recorded, err := frictionErrorsRecorded(ctx, query)
 	if err != nil {
 		return nil, err
 	}
-	if !reviewed {
-		return nil, ErrFrictionNotReviewed
+	if !recorded {
+		return nil, ErrNoFrictionErrors
 	}
 	return out, nil
 }
 
-// frictionReviewed reports whether any live session carries a review marker.
-// The Friction Log is opt-in, and review stamps the marker even when it finds
-// nothing, so its absence separates "never reviewed" from "no match". Sessions
-// review skipped (too large, or a detector failed) carry a ":skipped" marker
-// and do not count.
-func frictionReviewed(ctx context.Context, query func(context.Context, string, ...any) (*sql.Rows, error)) (bool, error) {
-	rows, err := query(ctx, `SELECT 1 FROM sessions
-		WHERE deleted_at IS NULL AND COALESCE(friction_rules_version, '') <> ''
-		  AND friction_rules_version NOT LIKE '%:skipped' LIMIT 1`)
+// frictionErrorsRecorded reports whether any tool error passes the lookup's
+// own filters. Review markers cannot answer this: usage-only archives stamp
+// the same marker without reviewing anything.
+func frictionErrorsRecorded(ctx context.Context, query func(context.Context, string, ...any) (*sql.Rows, error)) (bool, error) {
+	rows, err := query(ctx, `
+		SELECT 1 FROM friction_findings ff JOIN sessions s ON s.id = ff.session_id
+		WHERE `+frictionLookupEligible+` LIMIT 1`)
 	if err != nil {
-		return false, fmt.Errorf("checking friction review: %w", err)
+		return false, fmt.Errorf("checking recorded friction errors: %w", err)
 	}
 	defer rows.Close()
-	reviewed := rows.Next()
+	recorded := rows.Next()
 	if err := rows.Err(); err != nil {
-		return false, fmt.Errorf("checking friction review: %w", err)
+		return false, fmt.Errorf("checking recorded friction errors: %w", err)
 	}
-	return reviewed, nil
+	return recorded, nil
 }

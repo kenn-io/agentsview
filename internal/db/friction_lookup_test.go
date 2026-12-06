@@ -76,35 +76,40 @@ func TestLookupFrictionErrors(t *testing.T) {
 	assert.Equal(t, want[2:], stale.Occurrences)
 }
 
-func TestLookupFrictionErrorsReportsUnreviewedArchive(t *testing.T) {
+func TestLookupFrictionErrorsReportsArchiveWithoutErrors(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
-	insertSession(t, d, "unreviewed", "proj")
 	q := FrictionLookupQuery{Text: "boom"}
+	stamp := func(id string, u SessionFrictionUpdate) {
+		t.Helper()
+		insertSession(t, d, id, "proj")
+		require.NoError(t, d.UpdateSessionSignals(ctx, id, SessionSignalUpdate{Friction: &u}))
+	}
 
+	// None of these sessions recorded a tool error, so an empty result would
+	// not mean the error was never seen.
+	insertSession(t, d, "unreviewed", "proj")
+	stamp("skipped", SkippedFriction())
+	stamp("usage-only", SettledFriction())
 	_, err := d.LookupFrictionErrors(ctx, q)
-	require.ErrorIs(t, err, ErrFrictionNotReviewed)
+	require.ErrorIs(t, err, ErrNoFrictionErrors)
 
-	// A session review skipped is not a completed review.
-	insertSession(t, d, "skipped", "proj")
-	require.NoError(t, d.UpdateSessionSignals(ctx, "skipped", SessionSignalUpdate{Friction: &SessionFrictionUpdate{
-		RulesVersion: friction.SkippedRulesVersion, Hash: FrictionHash(nil, friction.SkippedRulesVersion),
-	}}))
-	_, err = d.LookupFrictionErrors(ctx, q)
-	require.ErrorIs(t, err, ErrFrictionNotReviewed)
-
-	// Review stamps a session even when it finds nothing, so an empty
-	// result then means the error was not seen.
-	require.NoError(t, d.UpdateSessionSignals(ctx, "unreviewed", SessionSignalUpdate{Friction: &SessionFrictionUpdate{
-		RulesVersion: friction.RulesVersion, Hash: FrictionHash(nil, friction.RulesVersion),
-	}}))
+	// Once any tool error is recorded, an empty result means no match.
+	other := FrictionFinding{
+		Kind: "error", Detector: "error", ToolName: "Bash", Text: "unrelated failure",
+		MessageOrdinal: new(1), CallIndex: new(0),
+	}
+	rows := []FrictionFinding{other}
+	stamp("reviewed", SessionFrictionUpdate{
+		Findings: rows, RulesVersion: friction.RulesVersion, Hash: FrictionHash(rows, friction.RulesVersion),
+	})
 	got, err := d.LookupFrictionErrors(ctx, q)
 	require.NoError(t, err)
 	assert.Empty(t, got.Occurrences)
 
-	// A trashed session's review does not count.
-	_, err = d.getWriter().ExecContext(ctx, "UPDATE sessions SET deleted_at = '2026-09-16T12:00:00Z' WHERE id = 'unreviewed'")
+	// A trashed session's errors do not count.
+	_, err = d.getWriter().ExecContext(ctx, "UPDATE sessions SET deleted_at = '2026-09-16T12:00:00Z' WHERE id = 'reviewed'")
 	require.NoError(t, err)
 	_, err = d.LookupFrictionErrors(ctx, q)
-	require.ErrorIs(t, err, ErrFrictionNotReviewed)
+	require.ErrorIs(t, err, ErrNoFrictionErrors)
 }

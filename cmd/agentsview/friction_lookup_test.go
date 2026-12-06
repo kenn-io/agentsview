@@ -115,6 +115,6 @@ func TestFrictionLookupCLIUnreviewedArchive(t *testing.T) {
 	root.SetErr(&bytes.Buffer{})
 	root.SetArgs([]string{"friction", "lookup", "--server", ts.URL, "TS2322"})
 	err := root.ExecuteContext(t.Context())
-	require.ErrorIs(t, err, db.ErrFrictionNotReviewed)
-	assert.EqualError(t, err, db.ErrFrictionNotReviewed.Error())
+	require.ErrorIs(t, err, db.ErrNoFrictionErrors)
+	assert.EqualError(t, err, db.ErrNoFrictionErrors.Error())
 }

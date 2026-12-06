@@ -233,7 +233,7 @@ func (b *httpBackend) LookupFrictionErrors(ctx context.Context, q db.FrictionLoo
 		return nil, err
 	}
 	if resp.StatusCode == http.StatusConflict {
-		return nil, db.ErrFrictionNotReviewed
+		return nil, db.ErrNoFrictionErrors
 	}
 	if err := serviceResponseError(resp.HTTPResponse, resp.Body, err); err != nil {
 		return nil, fmt.Errorf("friction lookup: %w", err)

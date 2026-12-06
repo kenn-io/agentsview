@@ -2840,9 +2840,10 @@ lookup waits for refreshed findings before returning its coordinates. `--limit`
 caps the number of matching failures returned (default 20, maximum 100). To
 search both successful and failed output, use `session search --in tool_result`.
 Lookup reads Friction Log findings, so it needs the
-[Friction Log](/docs/configuration/#friction-log) turned on. When no session has
-been reviewed yet, it reports that instead of returning an empty list, and the
-HTTP route answers 409.
+[Friction Log](/docs/configuration/#friction-log) turned on. When the archive
+holds no recorded tool errors, for example before review runs or in a
+usage-only archive, lookup reports that instead of returning an empty list, and
+the HTTP route answers 409.
 
 The same lookup is available via `POST /api/v1/friction/lookup` with JSON fields
 `text` (up to 65,536 bytes), `tool` (optional, up to 256 bytes), and `limit`

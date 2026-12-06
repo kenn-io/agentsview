@@ -232,7 +232,7 @@ func (s *Server) humaLookupFrictionErrors(ctx context.Context, in *frictionLooku
 	if errors.Is(err, db.ErrInvalidFrictionLookup) {
 		return nil, apiError(http.StatusBadRequest, err.Error())
 	}
-	if errors.Is(err, db.ErrFrictionNotReviewed) {
+	if errors.Is(err, db.ErrNoFrictionErrors) {
 		return nil, apiError(http.StatusConflict, err.Error())
 	}
 	if err != nil {
