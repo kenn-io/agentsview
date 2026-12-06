@@ -9014,7 +9014,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			rowlessCached := !proofWithheld && e.cacheClaudeRowlessFreshness(ctx, r)
 			if !rowlessCached && r.cacheSkip && r.mtime != 0 &&
 				!r.noCacheSkip {
-				e.cacheSkip(r.skipCacheKey(), r.mtime)
+				e.cacheSkip(r.skipCacheKey(), r.mtime, r.sourceFingerprint)
 			}
 			stats.RecordSkip()
 			e.noteSQLiteContainerResult(r.containerResultPath(), !proofWithheld)

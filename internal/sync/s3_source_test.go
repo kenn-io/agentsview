@@ -2517,8 +2517,8 @@ func TestProcessS3ClaudeSourceMissingPrimaryUsesRowlessMarker(
 }
 
 // An oversized Cursor object is a skip on the first S3 pass, not an
-// uncounted empty result, and the skip cache keeps it from being fetched
-// again while the object is unchanged.
+// uncounted empty result. The skip cache keeps its object fingerprint, so
+// later passes do not fetch it again until the object changes.
 func TestSyncAllCursorS3OversizedTranscriptIsSkipped(t *testing.T) {
 	database := openTestDB(t)
 	const root = "s3://bucket/laptop/raw/cursor"
@@ -2551,6 +2551,7 @@ func TestSyncAllCursorS3OversizedTranscriptIsSkipped(t *testing.T) {
 			Opaque: parser.S3DiscoveredSource{
 				URI: uri, Project: "demo-proj",
 				Machine: "laptop", Size: int64(len(content)), MtimeNS: mtime.UnixNano(),
+				Fingerprint: "etag-1",
 			},
 		}},
 	}}
@@ -2567,8 +2568,18 @@ func TestSyncAllCursorS3OversizedTranscriptIsSkipped(t *testing.T) {
 	assert.Equal(t, 1, stats.Skipped)
 	assert.EqualValues(t, 1, fetches.Load())
 
+	for range 2 {
+		stats = engine.SyncAll(t.Context(), nil)
+		assert.Zero(t, stats.Failed)
+		assert.Equal(t, 1, stats.Skipped)
+	}
+	assert.EqualValues(t, 1, fetches.Load(), "an unchanged oversized object must not be fetched again")
+
+	discovered := factory.provider.discovered[0].Opaque.(parser.S3DiscoveredSource)
+	discovered.Fingerprint = "etag-2"
+	factory.provider.discovered[0].Opaque = discovered
 	stats = engine.SyncAll(t.Context(), nil)
 	assert.Zero(t, stats.Failed)
 	assert.Equal(t, 1, stats.Skipped)
-	assert.EqualValues(t, 1, fetches.Load(), "an unchanged oversized object must not be fetched again")
+	assert.EqualValues(t, 2, fetches.Load(), "a changed object must be fetched again")
 }

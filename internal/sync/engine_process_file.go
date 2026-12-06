@@ -297,10 +297,11 @@ func (e *Engine) processFile(
 				e.clearSkip(ctx, file.Path)
 			} else {
 				return processResult{
-					skip:       true,
-					mtime:      mtime,
-					cacheSkip:  true,
-					cachedSkip: true,
+					skip:              true,
+					mtime:             mtime,
+					cacheSkip:         true,
+					cachedSkip:        true,
+					sourceFingerprint: sourceFingerprint,
 				}
 			}
 		}
