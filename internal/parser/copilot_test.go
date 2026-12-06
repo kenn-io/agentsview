@@ -230,6 +230,53 @@ func TestCopilotSubagentWithoutStartDoesNotInheritAggregateUsage(t *testing.T) {
 	assert.Equal(t, int64(5), results[0].Session.SessionTotal.Models[0].OutputTokens)
 }
 
+func TestCopilotSubagentMultiShutdownTotals(t *testing.T) {
+	t.Run("receipt-free segments sum and preserve earlier cost when omitted", func(t *testing.T) {
+		path := writeCopilotJSONL(t,
+			`{"type":"session.start","timestamp":"2026-11-01T10:00:00Z","data":{"sessionId":"multi-sub"}}`,
+			`{"type":"assistant.message","timestamp":"2026-11-01T10:00:01Z","data":{"content":"Main 1","model":"gpt-5.4","outputTokens":20}}`,
+			`{"type":"assistant.message","agentId":"child-a","timestamp":"2026-11-01T10:00:02Z","data":{"content":"Child 1","model":"gpt-5.4","outputTokens":30}}`,
+			`{"type":"session.shutdown","timestamp":"2026-11-01T10:00:03Z","data":{"totalNanoAiu":1250000000,"modelMetrics":{"gpt-5.4":{"usage":{"inputTokens":100,"outputTokens":50}}}}}`,
+			`{"type":"assistant.message","timestamp":"2026-11-01T10:00:04Z","data":{"content":"Main 2","model":"gpt-5.4","outputTokens":40}}`,
+			`{"type":"assistant.message","agentId":"child-a","timestamp":"2026-11-01T10:00:05Z","data":{"content":"Child 2","model":"gpt-5.4","outputTokens":40}}`,
+			`{"type":"session.shutdown","timestamp":"2026-11-01T10:00:06Z","data":{"modelMetrics":{"gpt-5.4":{"usage":{"inputTokens":200,"outputTokens":80}}}}}`,
+		)
+		results, err := newCopilotTestProvider(t).parseSessionsWithStore(t.Context(), path, "local", "")
+		require.NoError(t, err)
+		require.Len(t, results, 2)
+		total := results[0].Session.SessionTotal
+		require.NotNil(t, total)
+		require.NotNil(t, total.Cost, "omitted totalNanoAiu on later shutdown must keep prior reported cost")
+		assert.Equal(t, money.MustParseDollars("0.0125"), *total.Cost)
+		require.Len(t, total.Models, 1)
+		assert.Equal(t, "gpt-5.4", total.Models[0].Model)
+		assert.Equal(t, int64(300), total.Models[0].InputTokens)
+		assert.Equal(t, int64(130), total.Models[0].OutputTokens)
+	})
+
+	t.Run("cumulative post-receipt shutdowns do not double-count and mixed segments sum once", func(t *testing.T) {
+		path := writeCopilotJSONL(t,
+			`{"type":"session.start","timestamp":"2026-11-01T10:00:00Z","data":{"sessionId":"mixed-sub"}}`,
+			`{"type":"assistant.message","timestamp":"2026-11-01T10:00:01Z","data":{"content":"Pre","model":"gpt-5.4","outputTokens":20}}`,
+			`{"type":"assistant.message","agentId":"child-a","timestamp":"2026-11-01T10:00:02Z","data":{"content":"Child pre","model":"gpt-5.4","outputTokens":30}}`,
+			`{"type":"session.shutdown","timestamp":"2026-11-01T10:00:03Z","data":{"totalNanoAiu":1000000000,"modelMetrics":{"gpt-5.4":{"usage":{"inputTokens":100,"outputTokens":50}}}}}`,
+			`{"type":"session.usage_record","agentId":"child-a","timestamp":"2026-11-01T10:00:04Z","data":{"usage":{"model":"gpt-5.4","inputTokens":40,"outputTokens":7}}}`,
+			`{"type":"session.shutdown","timestamp":"2026-11-01T10:00:05Z","data":{"totalNanoAiu":1500000000,"modelMetrics":{"gpt-5.4":{"usage":{"inputTokens":40,"outputTokens":7}}}}}`,
+			`{"type":"session.shutdown","timestamp":"2026-11-01T10:00:06Z","data":{"totalNanoAiu":1500000000,"modelMetrics":{"gpt-5.4":{"usage":{"inputTokens":40,"outputTokens":7}}}}}`,
+		)
+		results, err := newCopilotTestProvider(t).parseSessionsWithStore(t.Context(), path, "local", "")
+		require.NoError(t, err)
+		require.Len(t, results, 2)
+		total := results[0].Session.SessionTotal
+		require.NotNil(t, total)
+		require.NotNil(t, total.Cost)
+		assert.Equal(t, money.MustParseDollars("0.015"), *total.Cost)
+		require.Len(t, total.Models, 1)
+		assert.Equal(t, int64(140), total.Models[0].InputTokens)
+		assert.Equal(t, int64(57), total.Models[0].OutputTokens)
+	})
+}
+
 func TestCopilotSubagentParentToolCallOwnership(t *testing.T) {
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"legacy"}}`,

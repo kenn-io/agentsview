@@ -406,6 +406,14 @@ func TestCopilotSubagentLateConfirmationPreservesIdentityAndUsage(t *testing.T) 
 			wantChildOutput:  8,
 			wantChildMsgs:    1,
 		},
+		{
+			name:             "store parent-tool row without start confirmed later by transcript agentId",
+			withStart:        false,
+			initialStoreRows: `(1,'late',NULL,NULL,'gpt-5.4',100,2,0,0,0,'2026-11-01T10:00:01Z'),(2,'late',NULL,'spawn','gpt-5.4',100,3,0,0,0,'2026-11-01T10:00:03Z')`,
+			confirmLines:     `{"type":"subagent.completed","agentId":"child-a","timestamp":"2026-11-01T10:00:04Z","data":{"toolCallId":"spawn","agentName":"explore"}}` + "\n" + `{"type":"assistant.message","agentId":"child-a","timestamp":"2026-11-01T10:00:05Z","data":{"parentToolCallId":"spawn","content":"Follow-up answer","model":"gpt-5.4","outputTokens":4}}` + "\n",
+			wantChildOutput:  7,
+			wantChildMsgs:    2,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
