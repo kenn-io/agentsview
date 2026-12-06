@@ -12,6 +12,7 @@ describe("CallGroup measured timing", () => {
   it.each([false, true])("keeps parallel durations separate when live=%s", async (isLive) => {
     const calls: CallTiming[] = [
       {
+        call_index: 0,
         tool_use_id: "a",
         tool_name: "Bash",
         category: "Bash",
@@ -20,6 +21,7 @@ describe("CallGroup measured timing", () => {
         input_preview: "pwd",
       },
       {
+        call_index: 1,
         tool_use_id: "b",
         tool_name: "Task",
         category: "Task",
@@ -65,6 +67,7 @@ describe("CallGroup measured timing", () => {
   it("keeps a measured final sibling closed when the group is live", async () => {
     const calls: CallTiming[] = [
       {
+        call_index: 0,
         tool_use_id: "a",
         tool_name: "Bash",
         category: "Bash",
@@ -73,6 +76,7 @@ describe("CallGroup measured timing", () => {
         input_preview: "pwd",
       },
       {
+        call_index: 1,
         tool_use_id: "b",
         tool_name: "Task",
         category: "Task",

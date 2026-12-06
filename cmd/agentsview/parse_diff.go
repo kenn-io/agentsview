@@ -130,6 +130,7 @@ func doParseDiff(ctx context.Context, cfg ParseDiffConfig) (failed bool) {
 	engine := sync.NewDiffEngine(ctx, database, sync.EngineConfig{
 		AgentDirs:               appCfg.AgentDirs,
 		SourceMachines:          appCfg.SourceMachines,
+		SourceIdentities:        appCfg.SourceIdentities,
 		ProviderMetadata:        appCfg.ProviderMetadata,
 		DisabledAgents:          appCfg.DisabledAgents,
 		IncludeCwdPrefixes:      appCfg.SyncIncludeCwdPrefixes,

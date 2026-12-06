@@ -250,6 +250,9 @@ func captureLaunchParent(ctx context.Context, cmd *cobra.Command, started time.T
 // stops once a parent edit started after the hook did.
 func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentID string, started time.Time) error {
 	cfg, cfgErr := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
+	if cfgErr == nil && cfg.HostedRawMode() {
+		return nil
+	}
 	dataDir := ""
 	if cfgErr == nil {
 		dataDir = cfg.DataDir
@@ -261,6 +264,9 @@ func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parent
 		err = writeLaunchParent(ctx, cmd, childID, parentID)
 		if err == nil || errors.Is(err, db.ErrSessionExternalParentInvalid) {
 			return err
+		}
+		if errors.Is(err, config.ErrHostedRawMode) {
+			return nil
 		}
 		if errors.Is(err, db.ErrReadOnly) {
 			break

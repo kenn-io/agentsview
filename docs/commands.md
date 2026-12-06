@@ -1720,6 +1720,27 @@ For the full field reference and exit-code contract, see
 
 ______________________________________________________________________
 
+### `agentsview push`
+
+Push exactly one stored session to an opted-in writable SQLite receiver:
+
+```bash
+agentsview push codex:example --agent codex \
+  --to https://agents.example.com --token-env TEAM_TOKEN --json
+```
+
+Use the exact archive ID; `--agent` verifies it without ID resolution. The
+sender reads its local archive only and never syncs source files or follows
+session references. Select the archive with `AGENTSVIEW_DATA_DIR`. Supply the
+token through `--token-env` (default `AGENTSVIEW_PUSH_TOKEN`) or `--token-file`.
+Success reports `session_id`, `agent`, and `status` (`created` or `unchanged`).
+Use `--json` or `--format json` for this confirmation. Failures return nonzero
+without success output.
+
+The first accepted transcript is immutable: a changed transcript or an existing
+unowned ID conflicts. HTTPS is required except for loopback receivers. See
+[receiver setup and transfer limits](/docs/remote-access/#push-one-archived-session).
+
 <a id="agentsview-pg-push"></a>
 
 ### `agentsview replica pg push`
@@ -1916,6 +1937,27 @@ agentsview project list [flags]
 agentsview project list         # tabular output
 agentsview project list --json   # JSON array
 ```
+
+______________________________________________________________________
+
+<a id="agentsview-project-identities"></a>
+
+### `agentsview project identities`
+
+Write the repository identity this archive resolved for each of its own
+sessions. Name the file in another instance's `[[session_sources]]` entry for
+this machine, so copied sessions keep their repositories. See
+[Keep repository identities](/docs/filesystem-sync/#keep-repository-identities).
+The command reads the archive without changing it and replaces the output file
+by rename.
+
+```bash
+agentsview project identities --out FILE
+```
+
+| Flag    | Default | Description                      |
+| ------- | ------- | -------------------------------- |
+| `--out` |         | File to write; required          |
 
 ______________________________________________________________________
 
@@ -2322,6 +2364,39 @@ agentsview session parent <id> <parent>  # record the launching session
 
 `session export` can locate the source through saved rows during a scoped
 parser upgrade. It reads the current source file.
+
+`session materialize <id> --cwd <path>` installs the original Claude Code
+transcript and its native companions for an existing local checkout, then
+prints a resume command. It reads the local archive without starting a daemon
+and finds originals in configured local roots, remote mirrors, or configured
+S3 roots. It does not recover retained or attached captures yet; Pi and Codex
+are not yet supported. Archive-only fork sessions cannot be installed; select a
+session with a native Claude UUID. The transcript and companions together are
+limited to 512 MiB. `--server`, `--server-token-file`, and `--pg` are
+unavailable. Use `--json` for the source, installed paths, checkout, command,
+and installed or unchanged status. Claude's native home and supported
+environment overrides determine the destination, independently of discovery
+roots. Local companions must resolve inside the configured root when the
+transcript is inside it; an externally linked project is confined to that
+project. Remote mirror files must remain inside the mirror root.
+An explicitly set `CLAUDE_CONFIG_DIR` must be an absolute path; the printed
+command preserves its spelling so Claude uses the same credentials.
+
+Existing identical files are reused; a different or non-regular file causes
+an error. Dependencies are installed before the transcript. If publication
+stops partway through, retry to reuse the files already installed. The command
+does not rewrite existing transcript records. If its last worktree binding is
+non-null, it appends Claude's native null worktree-state record to prevent
+restoring the original checkout, as observed in Claude Code 2.1.322.
+
+An already-running Claude session can attach in that process's existing
+directory. Claude's in-app resume picker can also fall back to a recorded
+project path for an unbound session. Start the printed command in a new process
+when the selected checkout matters: end the existing running session first.
+Materialize after Claude and any S3 uploader finish; S3 files can otherwise
+reflect different upload moments.
+If the destination is a configured Claude source root, a later sync may also
+discover the installed copy as a separate local session.
 
 In `session compactions`, `--limit` counts sessions per page rather than
 response bytes, and `--limit 0` uses the default of 20. Keep the same

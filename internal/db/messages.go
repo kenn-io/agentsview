@@ -1471,11 +1471,32 @@ func retainedUsageToolCalls(calls []ToolCall) []ToolCall {
 	return slices.DeleteFunc(slices.Clone(calls), discard)
 }
 
-func repositoryTouchCallIndex(index int, call ToolCall) int {
-	if call.usageTouchCandidate || call.CallIndex > 0 {
+// ResolvedToolCallIndex returns the call_index stored for call at slice
+// position index within its message. It preserves skipped call indexes (such
+// as those retained by usage-only projections or session pushes) while
+// deriving 0-based positions for callers that leave CallIndex unset.
+func ResolvedToolCallIndex(index int, call ToolCall) int {
+	if call.usageTouchCandidate || call.CallIndex > index {
 		return call.CallIndex
 	}
 	return index
+}
+
+// FindToolCallByIndex returns the tool call in calls whose resolved call_index
+// matches callIndex, or nil if none matches.
+func FindToolCallByIndex(calls []ToolCall, callIndex int) *ToolCall {
+	if callIndex < 0 {
+		return nil
+	}
+	if callIndex < len(calls) && ResolvedToolCallIndex(callIndex, calls[callIndex]) == callIndex {
+		return &calls[callIndex]
+	}
+	for i := range calls {
+		if ResolvedToolCallIndex(i, calls[i]) == callIndex {
+			return &calls[i]
+		}
+	}
+	return nil
 }
 
 func insertToolResultEventsChunkTx(
@@ -1624,10 +1645,7 @@ func (db *DB) insertMessages(ctx context.Context,
 	if err := db.requireWritable(); err != nil {
 		return err
 	}
-	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
-	rawMessages := msgs
-	msgs = db.messagesForStorage(ctx, msgs)
-	if len(rawMessages) == 0 {
+	if len(msgs) == 0 {
 		return nil
 	}
 	t := time.Now()
@@ -1651,6 +1669,15 @@ func (db *DB) insertMessages(ctx context.Context,
 		return fmt.Errorf("beginning tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	for _, sessionID := range messageSessionIDs(msgs) {
+		if err := checkSessionPushReservationTx(ctx, tx, sessionID); err != nil {
+			return err
+		}
+	}
+	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
+	rawMessages := msgs
+	msgs = db.messagesForStorage(ctx, msgs)
 
 	msgs, err = insertProjectedMessagesTx(ctx, tx, msgs, db.usageOnlyStorage())
 	if err != nil {
@@ -2206,18 +2233,6 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 		stored := db.sessionForStorage(*sess)
 		sess = &stored
 	}
-	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
-	msgs = append([]Message(nil), msgs...)
-	if _, err := ValidateAndSanitizeContext(ctx, nil, msgs, nil); err != nil {
-		return err
-	}
-	rawMessages := msgs
-	if sess != nil && db.usageOnlyStorage() {
-		msgs = usageOnlyMessages(msgs, usageBoundaryAgent(sess.Agent), codexUsageAgent(sess.Agent))
-	} else {
-		msgs = db.messagesForStorage(ctx, msgs)
-	}
-
 	t := time.Now()
 	var lockWait time.Duration
 	defer func() {
@@ -2234,6 +2249,25 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	db.mu.Lock()
 	lockWait = time.Since(t)
 	defer db.mu.Unlock()
+	tx, err := db.getWriter().Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("beginning tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := checkSessionPushReservationTx(ctx, tx, sessionID); err != nil {
+		return err
+	}
+	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
+	msgs = append([]Message(nil), msgs...)
+	if _, err := ValidateAndSanitizeContext(ctx, nil, msgs, nil); err != nil {
+		return err
+	}
+	rawMessages := msgs
+	if sess != nil && db.usageOnlyStorage() {
+		msgs = usageOnlyMessages(msgs, usageBoundaryAgent(sess.Agent), codexUsageAgent(sess.Agent))
+	} else {
+		msgs = db.messagesForStorage(ctx, msgs)
+	}
 
 	// Prefer an in-place diff (append/merge shapes from streaming
 	// syncs) so unchanged rows keep their rowids, pins, and FTS
@@ -2245,11 +2279,6 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	transcriptChanged := !storedLoaded ||
 		!transcriptMessagesEqual(stored, msgs)
 
-	tx, err := db.getWriter().Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("beginning tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
 	if sess != nil {
 		if _, err := db.upsertSessionTx(ctx, tx, *sess, true); err != nil {
 			return err
@@ -2643,6 +2672,9 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 		return fmt.Errorf("beginning tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := checkSessionPushReservationTx(ctx, tx, sessionID); err != nil {
+		return err
+	}
 	if useDiff {
 		needsPinRemap, err := messageDiffNeedsPinRemapTx(ctx, tx, plan)
 		if err != nil {
@@ -3477,13 +3509,11 @@ func attachToolResultEventsBatch(
 		if !ok {
 			continue
 		}
-		if callIndex < 0 || callIndex >= len(msgs[idx].ToolCalls) {
+		tc := FindToolCallByIndex(msgs[idx].ToolCalls, callIndex)
+		if tc == nil {
 			continue
 		}
-		msgs[idx].ToolCalls[callIndex].ResultEvents = append(
-			msgs[idx].ToolCalls[callIndex].ResultEvents,
-			ev,
-		)
+		tc.ResultEvents = append(tc.ResultEvents, ev)
 	}
 	return rows.Err()
 }
@@ -4288,7 +4318,7 @@ func (db *DB) ToolCallFingerprint(ctx context.Context, sessionID string) (string
 
 func toolCallFingerprintWithQuerier(ctx context.Context, q messageRowsQuerier, sessionID string) (string, error) {
 	rows, err := q.QueryContext(ctx,
-		`SELECT m.ordinal, tc.tool_name, tc.category,
+		`SELECT m.ordinal, tc.call_index, tc.tool_name, tc.category,
 			COALESCE(tc.tool_use_id, ''), COALESCE(tc.input_json, ''),
 			COALESCE(tc.skill_name, ''),
 			COALESCE(tc.subagent_session_id, ''),
@@ -4298,7 +4328,7 @@ func toolCallFingerprintWithQuerier(ctx context.Context, q messageRowsQuerier, s
 		 FROM tool_calls tc
 		 JOIN messages m ON m.id = tc.message_id
 		 WHERE tc.session_id = ?
-		 ORDER BY m.ordinal ASC, tc.id ASC`,
+		 ORDER BY m.ordinal ASC, COALESCE(tc.call_index, 2147483647) ASC, tc.id ASC`,
 		sessionID,
 	)
 	if err != nil {
@@ -4310,15 +4340,21 @@ func toolCallFingerprintWithQuerier(ctx context.Context, q messageRowsQuerier, s
 	var indexer toolCallIndexer
 	for rows.Next() {
 		var r ToolCallFingerprintFields
+		var callIndex sql.NullInt64
 		if err := rows.Scan(
-			&r.MessageOrdinal, &r.ToolName, &r.Category,
+			&r.MessageOrdinal, &callIndex, &r.ToolName, &r.Category,
 			&r.ToolUseID, &r.InputValue, &r.SkillName,
 			&r.SubagentSessionID, &r.ResultContentLength,
 			&r.ResultValue, &r.FilePathValue, &r.ObservedOutcome, &r.ObservedRepeat, &r.SequenceEnding,
 		); err != nil {
 			return "", err
 		}
-		r.CallIndex = indexer.next(sessionID, r.MessageOrdinal)
+		pos := indexer.next(sessionID, r.MessageOrdinal)
+		if callIndex.Valid && int(callIndex.Int64) > pos {
+			r.CallIndex = int(callIndex.Int64)
+		} else {
+			r.CallIndex = pos
+		}
 		r.appendTo(&b)
 	}
 	return b.String(), rows.Err()
@@ -4401,9 +4437,10 @@ func (db *DB) GetMessageByOrdinal(ctx context.Context,
 }
 
 // resolveToolCalls builds ToolCall rows from messages using
-// the parallel IDs slice from insertMessagesTx. CallIndex is derived
-// from each call's position within its message, so callers (sync,
-// importer) need not prepopulate it. Panics if len(ids) != len(msgs)
+// the parallel IDs slice from insertMessagesTx. CallIndex keeps
+// explicit skipped call indexes and otherwise derives each call's
+// 0-based position within its message, so callers (sync, importer)
+// need not prepopulate it. Panics if len(ids) != len(msgs)
 // since that indicates a caller bug.
 func resolveToolCalls(
 	msgs []Message, ids []int64,
@@ -4433,7 +4470,7 @@ func resolveToolCalls(
 				),
 				SubagentSessionID: tc.SubagentSessionID,
 				FilePath:          tc.FilePath,
-				CallIndex:         repositoryTouchCallIndex(callIdx, tc),
+				CallIndex:         ResolvedToolCallIndex(callIdx, tc),
 				ObservedOutcome:   tc.ObservedOutcome, ObservedRepeat: tc.ObservedRepeat, SequenceEnding: tc.SequenceEnding,
 				RepositoryTouches: tc.RepositoryTouches, usageTouchCandidate: tc.usageTouchCandidate, usageRebuildTouch: tc.usageRebuildTouch,
 			})
@@ -4467,6 +4504,7 @@ func resolveToolResultEvents(msgs []Message) []toolResultEventRow {
 	var rows []toolResultEventRow
 	for _, m := range msgs {
 		for callIndex, tc := range m.ToolCalls {
+			resolvedCallIndex := ResolvedToolCallIndex(callIndex, tc)
 			for eventIndex, ev := range tc.ResultEvents {
 				ev.EventIndex = eventIndex
 				ev.ContentLength = ResolveResultContentLength(
@@ -4481,7 +4519,7 @@ func resolveToolResultEvents(msgs []Message) []toolResultEventRow {
 				rows = append(rows, toolResultEventRow{
 					SessionID:      m.SessionID,
 					MessageOrdinal: m.Ordinal,
-					CallIndex:      callIndex,
+					CallIndex:      resolvedCallIndex,
 					Event:          ev,
 				})
 			}

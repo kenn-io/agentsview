@@ -782,13 +782,11 @@ func (s *Store) attachToolResultEventsBatch(
 		if !ok {
 			continue
 		}
-		if callIndex < 0 || callIndex >= len(msgs[idx].ToolCalls) {
+		tc := db.FindToolCallByIndex(msgs[idx].ToolCalls, callIndex)
+		if tc == nil {
 			continue
 		}
-		msgs[idx].ToolCalls[callIndex].ResultEvents = append(
-			msgs[idx].ToolCalls[callIndex].ResultEvents,
-			ev,
-		)
+		tc.ResultEvents = append(tc.ResultEvents, ev)
 	}
 	return rows.Err()
 }

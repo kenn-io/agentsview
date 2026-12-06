@@ -40,7 +40,21 @@ func (e *Engine) remoteFilePath(filePath *string) string {
 	return raw
 }
 
-func (e *Engine) lookupOriginSession(rawSessionID string, filePath *string) (db.RemoteOriginSessionIdentity, bool) {
+// hasOriginIdentities reports whether sessions attributed to machine can take
+// identities captured on their originating machine: every session of a remote
+// sync import, or a filesystem source machine with an identities file.
+func (e *Engine) hasOriginIdentities(machine string) bool {
+	if e.idPrefix != "" {
+		return true
+	}
+	_, ok := e.sources().sourceIdentityFiles[strings.TrimSpace(machine)]
+	return ok
+}
+
+func (e *Engine) lookupOriginSession(machine, rawSessionID string, filePath *string) (db.RemoteOriginSessionIdentity, bool) {
+	if orig, ok := e.lookupSourceIdentity(machine, rawSessionID); ok {
+		return orig, true
+	}
 	if e.originMetadata == nil {
 		return db.RemoteOriginSessionIdentity{}, false
 	}
@@ -62,16 +76,19 @@ func (e *Engine) lookupOriginSession(rawSessionID string, filePath *string) (db.
 // directory basename.
 func (e *Engine) originSessionProject(
 	ctx context.Context,
+	machine string,
 	rawSessionID string,
 	storedSessionID string,
 	filePath *string,
 ) (string, bool) {
-	if orig, ok := e.lookupOriginSession(rawSessionID, filePath); ok {
+	if orig, ok := e.lookupOriginSession(machine, rawSessionID, filePath); ok {
 		if proj := strings.TrimSpace(orig.Project); proj != "" {
 			return proj, true
 		}
 	}
-	if e.idPrefix == "" || e.db == nil {
+	// A stored resolved snapshot keeps the label when the current identities
+	// file lacks the session or could not be read.
+	if !e.hasOriginIdentities(machine) || e.db == nil {
 		return "", false
 	}
 	proj, ok, err := e.db.GetRemoteSessionOriginSnapshotProject(ctx, storedSessionID)
@@ -83,8 +100,8 @@ func (e *Engine) originSessionProject(
 }
 
 func (e *Engine) snapshotProjectForWrite(ctx context.Context, pw pendingWrite, s db.Session) string {
-	if !pw.sourceIdentityUnverified && e.idPrefix != "" {
-		if proj, ok := e.originSessionProject(ctx, pw.sess.ID, s.ID, s.FilePath); ok {
+	if !pw.sourceIdentityUnverified && e.hasOriginIdentities(s.Machine) {
+		if proj, ok := e.originSessionProject(ctx, s.Machine, pw.sess.ID, s.ID, s.FilePath); ok {
 			return proj
 		}
 	}
@@ -95,7 +112,7 @@ func (e *Engine) originProjectIdentityObservation(
 	s db.Session,
 	parserRecordedRemote string,
 ) (export.ProjectIdentityObservation, bool) {
-	if e.originMetadata == nil {
+	if e.originMetadata == nil && !e.hasOriginIdentities(s.Machine) {
 		return export.ProjectIdentityObservation{}, false
 	}
 	project := strings.TrimSpace(s.Project)
@@ -103,7 +120,7 @@ func (e *Engine) originProjectIdentityObservation(
 	if project == "" || machine == "" {
 		return export.ProjectIdentityObservation{}, false
 	}
-	orig, ok := e.lookupOriginSession(e.rawSessionID(s.ID), s.FilePath)
+	orig, ok := e.lookupOriginSession(machine, e.rawSessionID(s.ID), s.FilePath)
 	if !ok {
 		return export.ProjectIdentityObservation{}, false
 	}

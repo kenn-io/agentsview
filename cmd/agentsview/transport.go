@@ -461,7 +461,7 @@ func shouldReplaceForLookup(ctx context.Context, cfg *config.Config, rt *DaemonR
 	if shouldReplaceDaemonRuntime(rt, version) {
 		return true
 	}
-	if !cfg.CollectOnNoSync || rt.ReadOnly || !rt.NoSync || !rt.temporary() || rt.Record.Version != version {
+	if cfg.HostedRawMode() || !cfg.CollectOnNoSync || rt.ReadOnly || !rt.NoSync || !rt.temporary() || rt.Record.Version != version {
 		return false
 	}
 	archiveOnly, err := db.ArchiveOnlyAt(ctx, cfg.DBPath)

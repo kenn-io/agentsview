@@ -40,11 +40,12 @@ func writeRawLinks(ctx context.Context, tx *sql.Tx, branch string, p ingest.Prep
 	}
 	for _, m := range p.Messages {
 		for ci, c := range m.ToolCalls {
-			if err := add("call", m.Ordinal, ci, -1, c.SubagentSessionID); err != nil {
+			callIndex := db.ResolvedToolCallIndex(ci, c)
+			if err := add("call", m.Ordinal, callIndex, -1, c.SubagentSessionID); err != nil {
 				return err
 			}
 			for ei, e := range c.ResultEvents {
-				if err := add("event", m.Ordinal, ci, ei, e.SubagentSessionID); err != nil {
+				if err := add("event", m.Ordinal, callIndex, ei, e.SubagentSessionID); err != nil {
 					return err
 				}
 			}
@@ -79,6 +80,7 @@ var hostedLinkFromSQL = ` FROM raw_session_links e
      JOIN sessions materialized ON materialized.id=b.session_id
      WHERE a.alias_id=e.target_alias
        AND (b.source_id=owner.source_id OR (NOT authority.exact
+         AND owner_source.provider NOT IN (` + rawSourceLocalProvidersSQL + `)
          AND target_source.tenant_id=owner_source.tenant_id
          AND target_source.device_id=owner_source.device_id
          AND target_source.provider=owner_source.provider

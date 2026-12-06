@@ -19,6 +19,7 @@ describe("CallRow measured timing", () => {
     "renders $label from the call when live=$isLive",
     async ({ duration, isLive, label, width, liveClass }) => {
       const call: CallTiming = {
+        call_index: 0,
         tool_use_id: "call-1",
         tool_name: "Bash",
         category: "Bash",
@@ -53,6 +54,7 @@ describe("CallRow measured timing", () => {
       target: document.body,
       props: {
         call: {
+          call_index: 0,
           tool_use_id: "task-1",
           tool_name: "Task",
           category: "Task",
@@ -85,6 +87,7 @@ describe("CallRow measured timing", () => {
       target: document.body,
       props: {
         call: {
+          call_index: 0,
           tool_use_id: "call-1",
           tool_name: "Bash",
           category: "Bash",
@@ -108,6 +111,7 @@ describe("CallRow measured timing", () => {
       target: document.body,
       props: {
         call: {
+          call_index: 0,
           tool_use_id: "call-1",
           tool_name: "Bash",
           category: "Bash",

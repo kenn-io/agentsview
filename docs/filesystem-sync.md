@@ -71,6 +71,44 @@ the existing `agents.<id>.dirs` arrays; S3 ingestion has established
 machine-derived ID-prefix behavior that differs from filesystem labeling. Native
 SQLite-backed agent stores work when `dir` points at their filesystem root.
 
+## Keep repository identities
+
+A copied transcript records the directory each session ran in, but the primary
+viewer cannot open another machine's directories to find their Git repositories.
+Unless the agent records the repository in its own transcript, as Codex does,
+those sessions show only directory names.
+
+To carry repository identities with the transcripts, export them on the source
+machine and transport the file with its session roots:
+
+```bash
+agentsview project identities --out ~/session-export/identities.json
+```
+
+Then name the file in each `[[session_sources]]` entry for that machine:
+
+```toml
+[[session_sources]]
+agent = "claude"
+dir = "/srv/session-archive/laptop/claude/projects"
+machine = "fedcba9876543210fedcba9876543210" # Laptop installation ID
+identities = "/srv/session-archive/laptop/identities.json"
+```
+
+- The export reads the source archive without changing it and lists only the
+  source machine's own sessions.
+- AgentsView checks the file on every sync pass. When the file changes, it
+  applies the identities to sessions already in the archive. Sessions it
+  indexes later take their identity when they are first written, and
+  re-parsing a grown transcript keeps it.
+- Identities match by native session ID within the entry's `machine`, so
+  `identities` requires `machine`. Use one file per machine; several entries
+  for the same machine can name it.
+- Transport the file before the transcripts when you can. A file that arrives
+  after its sessions applies on the next sync pass.
+- Publish the file by rename, as the export command does, so AgentsView never
+  reads a partial copy.
+
 ## Transport rules
 
 Sync the **source agent's session files and native directory layout**. Never
@@ -154,19 +192,20 @@ the routine audit waits for AC power, while required archive rebuilds still run.
 - AgentsView stores the machine key per discovered source root. You can filter
   sessions by `machine` in the session browser, API, and analytics views.
 - A session keeps the machine key it received when it was first ingested.
-  Editing a source's `machine` value affects newly discovered sessions but does
-  not retroactively relabel existing ones, even when their source files later
-  change. `agentsview source sync --full` also preserves the stored key. The
+  Editing a source's `machine` value affects newly discovered sessions but
+  does not retroactively relabel existing ones, even when their source files
+  later change. `agentsview source sync --full` also preserves the stored key.
+  The
   [installation upgrade](/docs/configuration/#upgrading-historical-machine-keys)
   adopts recorded local keys; use
   [`db adopt-machine`](/docs/commands/#agentsview-db-adopt-machine) to select
   additional historical keys you own.
 - Filesystem machine keys do **not** namespace session IDs. If you copy the same
-  native session into two configured roots, AgentsView still deduplicates it by
-  the agent's native session ID.
+  native session into two configured roots, AgentsView still deduplicates it
+  by the agent's native session ID.
 - The filesystem watcher normally detects a newly transported or changed file.
-  Agents with partial watch coverage are also reconciled every 15 minutes, and a
-  daily archive audit covers the rest; see
+  Agents with partial watch coverage are also reconciled every 15 minutes, and
+  a daily archive audit covers the rest; see
   [Sync Behavior](/docs/configuration/#sync-behavior).
 - Roots that cannot be watched fall back to polling, as described under
   [Large Watch Trees](/docs/configuration/#large-watch-trees).
@@ -174,8 +213,8 @@ the routine audit waits for AC power, while required archive rebuilds still run.
   Do not intentionally place different sessions with the same native ID in
   separate roots.
 - Deleting a transported source file does not automatically erase the archived
-  session. The local SQLite database is a persistent archive; use pruning tools
-  when you want to remove sessions.
+  session. The local SQLite database is a persistent archive; use pruning
+  tools when you want to remove sessions.
 
 Filesystem sync is intentionally simple: one primary AgentsView stays in charge
 of the archive and UI. PostgreSQL remains the better fit for independently

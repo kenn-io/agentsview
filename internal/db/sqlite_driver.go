@@ -85,7 +85,11 @@ func configureArchiveWriterConnection(conn *sqlite3.SQLiteConn) error {
 }
 
 func openArchiveWriter(path string) *sql.DB {
-	writer := sql.OpenDB(&archiveWriterConnector{dsn: makeDSN(path, false)})
+	return openArchiveWriterDSN(makeDSN(path, false))
+}
+
+func openArchiveWriterDSN(dsn string) *sql.DB {
+	writer := sql.OpenDB(&archiveWriterConnector{dsn: dsn})
 	writer.SetMaxOpenConns(1)
 	return writer
 }
@@ -109,7 +113,10 @@ func (c *archiveReaderConnector) Connect(context.Context) (driver.Conn, error) {
 
 func (db *DB) openReader(path string) *sql.DB {
 	// Serving readers repeatedly execute the same session and transcript SQL.
-	dsn := makeDSN(path, true) + "&_stmt_cache_size=64"
+	return db.openReaderDSN(makeDSN(path, true) + "&_stmt_cache_size=64")
+}
+
+func (db *DB) openReaderDSN(dsn string) *sql.DB {
 	reader := sql.OpenDB(&archiveReaderConnector{dsn: dsn, reads: &db.reads})
 	configureReaderPool(reader)
 	return reader

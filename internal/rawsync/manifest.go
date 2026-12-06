@@ -24,6 +24,10 @@ var (
 	ErrNotFound      = errors.New("raw sync object not found")
 	ErrConflict      = errors.New("raw sync conflict")
 	ErrMissingObject = errors.New("raw sync manifest references missing object")
+
+	// ErrCanonicalTooLarge is the ErrInvalid failure for a canonical manifest
+	// over ManifestLimits.MaxCanonicalBytes, and no other.
+	ErrCanonicalTooLarge = fmt.Errorf("%w", ErrInvalid)
 )
 
 const (
@@ -111,7 +115,7 @@ type ManifestLimits struct {
 func DefaultManifestLimits() ManifestLimits {
 	return ManifestLimits{
 		MaxCanonicalBytes: 1 << 20,
-		MaxEntries:        4096,
+		MaxEntries:        parser.RawCaptureMaxEntries,
 		MaxObjects:        16384,
 		MaxPathBytes:      4096,
 		MaxFileBytes:      16 << 30,
@@ -236,7 +240,7 @@ func ValidateAndCanonicalize(
 	encoded = append(encoded, '\n')
 	if len(encoded) > limits.MaxCanonicalBytes {
 		return CanonicalManifest{}, fmt.Errorf(
-			"%w: canonical manifest exceeds %d bytes", ErrInvalid, limits.MaxCanonicalBytes,
+			"%w: canonical manifest exceeds %d bytes", ErrCanonicalTooLarge, limits.MaxCanonicalBytes,
 		)
 	}
 	digest := sha256.Sum256(encoded)

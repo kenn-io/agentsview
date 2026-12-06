@@ -445,6 +445,7 @@ func ensureFreshData(
 		engine := sync.NewEngine(ctx, database, sync.EngineConfig{
 			AgentDirs:          appCfg.AgentDirs,
 			SourceMachines:     appCfg.SourceMachines,
+			SourceIdentities:   appCfg.SourceIdentities,
 			ProviderMetadata:   appCfg.ProviderMetadata,
 			DisabledAgents:     appCfg.DisabledAgents,
 			IncludeCwdPrefixes: appCfg.SyncIncludeCwdPrefixes,
@@ -484,6 +485,7 @@ func ensureFreshData(
 	engine := sync.NewEngine(ctx, database, sync.EngineConfig{
 		AgentDirs:          appCfg.AgentDirs,
 		SourceMachines:     appCfg.SourceMachines,
+		SourceIdentities:   appCfg.SourceIdentities,
 		ProviderMetadata:   appCfg.ProviderMetadata,
 		DisabledAgents:     appCfg.DisabledAgents,
 		IncludeCwdPrefixes: appCfg.SyncIncludeCwdPrefixes,

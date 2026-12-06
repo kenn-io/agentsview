@@ -141,7 +141,13 @@ func runSyncWorkerContext(
 		}
 	}
 	onProgress := func(p sync.Progress) { emit(workerLine{Progress: &p}) }
-	archiveOnly, err := db.ArchiveOnlyAt(ctx, cfg.DBPath)
+	var archiveOnly bool
+	var err error
+	if cfg.HostedRawMode() {
+		err = config.ErrHostedRawMode
+	} else {
+		archiveOnly, err = db.ArchiveOnlyAt(ctx, cfg.DBPath)
+	}
 	if archiveOnly && mode != "resync-build" {
 		err = db.ErrArchiveOnly
 	}
@@ -477,6 +483,7 @@ func workerEngineConfig(cfg config.Config) sync.EngineConfig {
 			return archivesource.RebuildContributors(ctx, cfg)
 		},
 		SourceMachines:          cfg.SourceMachines,
+		SourceIdentities:        cfg.SourceIdentities,
 		ProviderMetadata:        cfg.ProviderMetadata,
 		DisabledAgents:          cfg.DisabledAgents,
 		IncludeCwdPrefixes:      cfg.SyncIncludeCwdPrefixes,

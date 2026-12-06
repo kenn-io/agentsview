@@ -120,7 +120,7 @@ func (s *Store) queryTurnRows(ctx context.Context, sess *db.Session) ([]db.TurnR
 // does not evaluate the correlated scalar subqueries the other stores use.
 func (s *Store) queryCallRows(ctx context.Context, sessionID string) ([]db.CallRow, error) {
 	rows, err := s.pageQueryContext(ctx, `
-		SELECT tc.message_id, tc.tool_use_id,
+		SELECT tc.message_id, tc.call_index, tc.tool_use_id,
 			tc.tool_name, tc.category, tc.skill_name,
 			tc.subagent_session_id, tc.input_json,
 			started.started_at, completed.completed_at,
@@ -158,7 +158,7 @@ func (s *Store) queryCallRows(ctx context.Context, sessionID string) ([]db.CallR
 		var skill, sub string
 		var executionStarted, executionCompleted, startedAt, endedAt any
 		if err := rows.Scan(
-			&r.MessageID, &r.ToolUseID, &r.ToolName, &r.Category,
+			&r.MessageID, &r.CallIndex, &r.ToolUseID, &r.ToolName, &r.Category,
 			&skill, &sub, &r.InputJSON, &executionStarted, &executionCompleted,
 			&startedAt, &endedAt,
 		); err != nil {

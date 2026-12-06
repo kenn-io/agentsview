@@ -22,41 +22,49 @@ type CaptureConfig struct {
 // LoadCapture reads only custom pricing from the normal read-only config
 // location. It does not construct a Config or resolve any archive backend.
 func LoadCapture() (CaptureConfig, error) {
-	dataDir := dataDirFromEnv()
-	if dataDir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return CaptureConfig{}, fmt.Errorf("determining home directory: %w", err)
-		}
-		dataDir = filepath.Join(home, ".agentsview")
-	}
-	dataDir, err := pathutil.ExpandHome(dataDir)
-	if err != nil {
-		return CaptureConfig{}, fmt.Errorf("locating capture pricing config: %w", err)
-	}
-	data, found, err := readCaptureConfig(filepath.Join(dataDir, "config.toml"))
-	if err != nil {
+	data, found, err := readCaptureConfigData()
+	if err != nil || !found {
 		return CaptureConfig{}, err
-	}
-	if !found {
-		data, found, err = readCaptureConfig(filepath.Join(dataDir, "config.json"))
-		if err != nil {
-			return CaptureConfig{}, err
-		}
-		if !found {
-			return CaptureConfig{}, nil
-		}
-		converted, convertErr := legacyJSONToTOML(data)
-		if convertErr != nil {
-			return CaptureConfig{}, convertErr
-		}
-		data = []byte(converted)
 	}
 	customModelPricing, err := decodeCustomModelPricing(string(data))
 	if err != nil {
 		return CaptureConfig{}, err
 	}
 	return CaptureConfig{CustomModelPricing: customModelPricing}, nil
+}
+
+func readCaptureConfigData() ([]byte, bool, error) {
+	dataDir := dataDirFromEnv()
+	if dataDir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, false, fmt.Errorf("determining home directory: %w", err)
+		}
+		dataDir = filepath.Join(home, ".agentsview")
+	}
+	dataDir, err := pathutil.ExpandHome(dataDir)
+	if err != nil {
+		return nil, false, fmt.Errorf("locating capture pricing config: %w", err)
+	}
+	data, found, err := readCaptureConfig(filepath.Join(dataDir, "config.toml"))
+	if err != nil {
+		return nil, false, err
+	}
+	if !found {
+		data, found, err = readCaptureConfig(filepath.Join(dataDir, "config.json"))
+		if err != nil {
+			return nil, false, err
+		}
+		if !found {
+			return nil, false, nil
+		}
+		converted, convertErr := legacyJSONToTOML(data)
+		if convertErr != nil {
+			return nil, false, convertErr
+		}
+		data = []byte(converted)
+	}
+	return data, true, nil
 }
 
 func readCaptureConfig(path string) ([]byte, bool, error) {

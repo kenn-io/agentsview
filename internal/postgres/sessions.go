@@ -188,6 +188,13 @@ func scanPGSession(
 func scanPGSessionWithSource(
 	rs interface{ Scan(...any) error }, includeSource bool,
 ) (db.Session, error) {
+	s, _, err := scanPGSessionWithExtras(rs, includeSource)
+	return s, err
+}
+
+func scanPGSessionWithExtras(
+	rs interface{ Scan(...any) error }, includeSource bool, extraDest ...any,
+) (db.Session, string, error) {
 	var s db.Session
 	var createdAt *time.Time
 	var startedAt, endedAt, deletedAt *time.Time
@@ -227,9 +234,10 @@ func scanPGSessionWithSource(
 	if includeSource {
 		targets = append(targets, &s.FilePath)
 	}
+	targets = append(targets, extraDest...)
 	err := rs.Scan(targets...)
 	if err != nil {
-		return s, err
+		return s, "", err
 	}
 	s.PRLinks = db.DecodePRLinks(prLinks)
 	if createdAt != nil {
@@ -247,7 +255,7 @@ func scanPGSessionWithSource(
 		str := FormatISO8601(*deletedAt)
 		s.DeletedAt = &str
 	}
-	return s, nil
+	return s, prLinks, nil
 }
 
 func (s *Store) FindSessionIDsByPartial(

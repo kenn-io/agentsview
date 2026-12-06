@@ -166,6 +166,10 @@ func (s *Server) humaGetSettings(
 	return &jsonOutput[settingsResponse]{Body: resp}, nil
 }
 
+func (s *Server) frictionCanEnable() bool {
+	return s.restartSupported() && !s.cfg.HostedRawMode() && s.db != nil && review.Supported(s.db, s.db.ReadOnly())
+}
+
 func (s *Server) humaUpdateSettings(
 	ctx context.Context,
 	in *settingsInput,
@@ -179,7 +183,7 @@ func (s *Server) humaUpdateSettings(
 			"settings cannot be modified in read-only mode")
 	}
 	if in.Body.FrictionEnabled != nil {
-		if !s.restartSupported() || !review.Supported(s.db, false) {
+		if !s.frictionCanEnable() {
 			return nil, apiError(http.StatusNotImplemented, "friction cannot be enabled on this server")
 		}
 	}
@@ -238,6 +242,10 @@ func (s *Server) humaUpdateSettings(
 		s.settingsApplyMu.Lock()
 		defer s.settingsApplyMu.Unlock()
 		s.mu.Lock()
+		if in.Body.RequireAuth != nil && !*in.Body.RequireAuth && s.cfg.AcceptSessionPush {
+			s.mu.Unlock()
+			return nil, apiError(http.StatusBadRequest, "Disable accept_session_push in operator configuration and restart the daemon before disabling authentication.")
+		}
 		if in.Body.ScanDirs != nil || in.Body.ResetScanDirs != nil {
 			raw := make(map[string][]string)
 			if in.Body.ScanDirs != nil {
@@ -379,6 +387,7 @@ func (s *Server) applyIngestionSettings(
 			onDemand.ReconfigureSources(syncpkg.SourceConfig{
 				AgentDirs: cfg.AgentDirs, SourceMachines: cfg.SourceMachines,
 				ProviderMetadata: cfg.ProviderMetadata, DisabledAgents: cfg.DisabledAgents,
+				SourceIdentities: cfg.SourceIdentities,
 			})
 		}()
 	}

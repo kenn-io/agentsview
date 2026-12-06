@@ -16,16 +16,17 @@ import (
 
 // AuditResult summarizes bounded work for one provider pass.
 type AuditResult struct {
-	Candidates   int
-	Changed      int
-	Unsupported  int
-	PassFinished bool
-	Visited      int
-	Captured     int
-	Unchanged    int
-	Tombstoned   int
-	Degraded     int
-	Complete     bool
+	Candidates     int
+	Changed        int
+	Unsupported    int
+	PassFinished   bool
+	Visited        int
+	Captured       int
+	Unchanged      int
+	Tombstoned     int
+	Degraded       int
+	Complete       bool
+	omittedSources bool
 }
 
 // Auditor rotates capture work and repairs sources missed by watcher events.
@@ -89,6 +90,7 @@ type auditDiscoveryScan struct {
 	checkedBefore int
 	checkedAfter  int
 	failed        bool
+	rejected      bool
 	events        <-chan auditDiscoveryEvent
 	cancel        context.CancelFunc
 	resume        chan struct{}
@@ -230,18 +232,29 @@ func (a *Auditor) auditProviderBounded(
 			a.stopDiscoveryScan(providerType)
 			return result, err
 		}
-		switch capture.Status {
-		case rawcapture.StatusCaptured:
-			result.Captured++
-		case rawcapture.StatusUnchanged:
-			result.Unchanged++
-		case rawcapture.StatusDegraded:
-			scan.failed = true
-			result.Degraded++
-		}
+		result.countCapture(capture.Status, scan)
 		if remaining == 0 {
 			return result, nil
 		}
+	}
+}
+
+// countCapture records one capture outcome. A degraded or rejected source
+// leaves the scan incomplete; only degraded also ends a backfill attempt, and
+// a rejected one makes a bounded watch pass report incomplete without changing
+// which absent sources reconcile.
+func (r *AuditResult) countCapture(status rawcapture.Status, scan *auditDiscoveryScan) {
+	switch status {
+	case rawcapture.StatusCaptured:
+		r.Captured++
+	case rawcapture.StatusUnchanged:
+		r.Unchanged++
+	case rawcapture.StatusDegraded:
+		scan.failed = true
+		r.Degraded++
+	case rawcapture.StatusRejected:
+		scan.failed = true
+		scan.rejected = true
 	}
 }
 
@@ -364,12 +377,16 @@ func (a *Auditor) finishDiscoveryScan(
 			}
 			*traversalRemaining--
 			if !rawAuditRootsComplete(ctx, scan.roots[scan.checkedAfter:scan.checkedAfter+1]) {
-				scan.failed = true
+				result.PassFinished = true
+				a.stopDiscoveryScan(providerType)
+				return result, event.err
 			}
 			scan.checkedAfter++
 		}
 		result.PassFinished = true
 		result.Complete = event.complete && event.err == nil && !scan.failed
+		result.omittedSources = (scan.rejected && event.complete && event.err == nil) ||
+			parser.OnlyRawCaptureOmissions(event.err)
 		a.stopDiscoveryScan(providerType)
 		return result, event.err
 	}
@@ -393,8 +410,8 @@ func (a *Auditor) finishDiscoveryScan(
 		}
 	}
 	result.PassFinished = true
-	result.Complete = discoveryComplete
-	if result.Complete {
+	result.Complete = discoveryComplete && !scan.rejected
+	if discoveryComplete {
 		for _, checkpoint := range scan.known {
 			if remaining == 0 {
 				break
@@ -471,6 +488,13 @@ func (a *Auditor) nextKnownSourcePage(
 		rootIndex := (start + offset) % len(roots)
 		a.nextKnownRoot[provider] = (rootIndex + 1) % len(roots)
 		*traversalRemaining--
+		if roots[rootIndex].Optional {
+			if _, err := os.Stat(roots[rootIndex].Path); errors.Is(err, os.ErrNotExist) {
+				continue
+			} else if err != nil {
+				return nil, nil, err
+			}
+		}
 		if !rawAuditRootsComplete(ctx, []parser.WatchRoot{roots[rootIndex]}) {
 			continue
 		}
@@ -551,6 +575,13 @@ func (a *Auditor) auditProviderFull(
 	degradedRootIDs := make(map[string]struct{})
 	if discovery.Complete {
 		for _, watchRoot := range watchPlan.Roots {
+			if watchRoot.Optional {
+				if _, err := os.Stat(watchRoot.Path); errors.Is(err, os.ErrNotExist) {
+					continue
+				} else if err != nil {
+					return result, err
+				}
+			}
 			root, err := a.store.ResolveConfiguredRoot(
 				ctx, provider.Definition().Type, watchRoot.Path,
 			)
@@ -600,7 +631,7 @@ func (a *Auditor) auditProviderFull(
 			result.Captured++
 		case rawcapture.StatusUnchanged:
 			result.Unchanged++
-		case rawcapture.StatusDegraded:
+		case rawcapture.StatusDegraded, rawcapture.StatusRejected:
 			result.Degraded++
 			degradedRootIDs[item.rootID] = struct{}{}
 		}
@@ -625,6 +656,9 @@ func rawAuditRootsComplete(ctx context.Context, roots []parser.WatchRoot) bool {
 		}
 		dir, err := os.Open(root.Path)
 		if err != nil {
+			if root.Optional && errors.Is(err, os.ErrNotExist) {
+				continue
+			}
 			return false
 		}
 		info, statErr := dir.Stat()

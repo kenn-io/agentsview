@@ -359,7 +359,7 @@
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    background: var(--bg-surface);
+    background: var(--bg-sidebar, var(--bg-surface));
   }
 
   .sidebar:not(.open) {

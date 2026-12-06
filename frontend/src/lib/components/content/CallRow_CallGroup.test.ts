@@ -35,6 +35,7 @@ if (CAPTURE_ARTIFACTS) {
 
 function makeCall(overrides: Partial<CallTiming> = {}): CallTiming {
   return {
+    call_index: 0,
     tool_use_id: "tu-1",
     tool_name: "Read",
     category: "Read",
