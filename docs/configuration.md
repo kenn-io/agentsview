@@ -3013,3 +3013,11 @@ and enabling it again extracts images from scratch. The endpoint must be an
 results; otherwise it stays off and logs a warning. See
 [search text in images](commands.md#search-text-in-images) for supported images
 and search modes.
+
+## Hosted raw capture mode
+
+After verifying raw uploads and hosted server reads, set `hosted = true` in
+`[raw_sync]` to stop local derivation. The `AGENTSVIEW_RAW_SYNC_HOSTED`
+environment variable overrides the setting. See
+[Hosted raw sync](hosted-raw-sync.md) for the read-only behavior, blocked
+commands, and recovery steps.

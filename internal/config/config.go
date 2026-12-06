@@ -1167,6 +1167,7 @@ type sessionSourceConfig struct {
 //
 //nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type Config struct {
+	RawSync RawSyncConfig `json:"raw_sync" toml:"raw_sync"`
 	// CodexCloud is the [agents.codex-cloud] table, read from config.toml
 	// only.
 	CodexCloud CodexCloudConfig `json:"-" toml:"-"`
@@ -1965,7 +1966,9 @@ func (c *Config) loadFileReadOnly() error {
 }
 
 func (c *Config) loadFileWithMigration(migrate bool) error {
-	if migrate {
+	envHosted, envSet, envErr := hostedRawEnv()
+	canMigrate := migrate && envErr == nil
+	if canMigrate {
 		if err := c.migrateJSONToTOML(); err != nil {
 			return err
 		}
@@ -1974,9 +1977,22 @@ func (c *Config) loadFileWithMigration(migrate bool) error {
 		}
 	}
 
+	if err := c.loadConfigFile(canMigrate); err != nil {
+		return err
+	}
+	if envErr != nil {
+		return envErr
+	}
+	if envSet {
+		c.RawSync.Hosted = envHosted
+	}
+	return nil
+}
+
+func (c *Config) loadConfigFile(migrated bool) error {
 	path := c.configPath()
 	if _, err := os.Stat(path); os.IsNotExist(err) {
-		if migrate {
+		if migrated {
 			return nil
 		}
 		return c.loadLegacyJSONReadOnly()
@@ -2076,6 +2092,7 @@ func (c *Config) applyConfigTOML(data string) error {
 		return err
 	}
 	var file struct {
+		RawSync                        any                    `toml:"raw_sync"`
 		LocalMachineName               *string                `toml:"local_machine_name"`
 		ReportingMachineID             string                 `toml:"reporting_machine_id"`
 		GithubToken                    string                 `toml:"github_token"`
@@ -2133,6 +2150,11 @@ func (c *Config) applyConfigTOML(data string) error {
 	if err != nil {
 		return fmt.Errorf("parsing config: %w", err)
 	}
+	rawSync, err := decodeRawSyncValue(file.RawSync)
+	if err != nil {
+		return err
+	}
+	c.RawSync = rawSync
 	for _, key := range meta.Undecoded() {
 		if len(key) == 0 {
 			continue

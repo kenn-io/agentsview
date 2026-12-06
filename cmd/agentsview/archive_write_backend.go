@@ -312,6 +312,9 @@ func resolveArchiveWriteBackend(
 	appCfg config.Config,
 	intent transportIntent,
 ) (archiveWriteBackend, func(), error) {
+	if appCfg.HostedRawMode() {
+		return nil, nil, config.ErrHostedRawMode
+	}
 	tr, err := ensureTransportContext(
 		ctx, &appCfg, intent, 0,
 	)

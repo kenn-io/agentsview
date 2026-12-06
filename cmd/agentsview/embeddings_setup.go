@@ -61,7 +61,7 @@ type sharedChoice struct {
 
 func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database *db.DB) (config.Config, sharedChoice) {
 	var shared sharedChoice
-	if !cfg.Vector.Enabled && cfg.DeploymentEmbeddings == nil && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
+	if !cfg.HostedRawMode() && !cfg.Vector.Enabled && cfg.DeploymentEmbeddings == nil && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
 		// An unreadable server record leaves that server off.
 		named, listed, err := embedlocal.ServerFor(sharedServerApp)
 		if err != nil {
@@ -148,6 +148,21 @@ func newLiveVectorServing(ctx context.Context, cfg config.Config, database *db.D
 // before HTTP listen. Pure config validation (such as backstop_interval) still
 // fails fast here. Call Start after the HTTP server is ready.
 func newDeferredLiveVectorServing(ctx context.Context, cfg config.Config, database *db.DB, idle *server.IdleTracker, reload func() (config.Config, error)) (*liveVectorServing, error) {
+	if cfg.HostedRawMode() {
+		ctx, cancel := context.WithCancel(ctx)
+		reason := config.ErrHostedRawMode.Error()
+		database.SetVectorUnavailableError(db.NewSemanticUnavailableError(reason))
+		return &liveVectorServing{
+			cfg:               cfg,
+			database:          database,
+			ctx:               ctx,
+			cancel:            cancel,
+			idle:              idle,
+			reload:            reload,
+			unavailableReason: reason,
+			push:              &vectorPushSource{cfg: cfg},
+		}, nil
+	}
 	if cfg.Vector.Enabled && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
 		if _, err := time.ParseDuration(cfg.Vector.Embed.BackstopInterval); err != nil {
 			return nil, fmt.Errorf(
@@ -370,6 +385,9 @@ func (v *liveVectorServing) Manager(store string) server.EmbeddingsManager {
 }
 
 func (v *liveVectorServing) ServerOptions() []server.Option {
+	if v.cfg.HostedRawMode() {
+		return []server.Option{server.WithEmbeddingsUnavailableReason(config.ErrHostedRawMode.Error())}
+	}
 	options := []server.Option{
 		server.WithEmbeddingsRuntime(v),
 		server.WithVectorPushSource(v.push),

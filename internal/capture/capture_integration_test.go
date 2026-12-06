@@ -224,6 +224,125 @@ func TestReportPricingFailureWritesOrReplaysFailureResult(t *testing.T) {
 	}
 }
 
+func TestReportBeforeFinalizeRefusesUnfinishedWithoutSealingAndReplaysSealedOrTerminal(t *testing.T) {
+	t.Run("unfinished stays recoverable when refused", func(t *testing.T) {
+		started := time.Now().UTC()
+		captureDir := filepath.Join(t.TempDir(), "capture")
+		resultPath := filepath.Join(t.TempDir(), "usage.json")
+		state, err := createState(captureDir, manifest{
+			OccurrenceID:      "hosted-refuse-unfinished",
+			Provider:          string(ProviderClaude),
+			ProviderSessionID: "22222222-2222-4222-8222-222222222222",
+			ProviderRoot:      t.TempDir(),
+			ProviderWorkDir:   t.TempDir(),
+			StartedAt:         started,
+			Execution:         ExecutionOutcome{StartedAt: started},
+			Invocation:        invocationName(ProviderClaude),
+			Limits:            testLimits(),
+		})
+		require.NoError(t, err)
+		state.close()
+
+		pricingCalled := false
+		_, err = Report(t.Context(), ReportOptions{
+			CaptureDir:     captureDir,
+			ResultPath:     resultPath,
+			BeforeFinalize: func() error { return config.ErrHostedRawMode },
+			LoadCustomPricing: func() (map[string]config.CustomModelRate, error) {
+				pricingCalled = true
+				return nil, nil
+			},
+			AgentsViewVersion: "test",
+		})
+		require.ErrorIs(t, err, config.ErrHostedRawMode)
+		assert.False(t, pricingCalled)
+		_, statErr := os.Stat(resultPath)
+		require.ErrorIs(t, statErr, os.ErrNotExist)
+
+		// Confirm nothing was sealed so a later report can still proceed.
+		reopened, err := openState(captureDir)
+		require.NoError(t, err)
+		defer reopened.close()
+		assert.Empty(t, reopened.manifest.SealedDigest)
+	})
+
+	t.Run("terminal failure replays even when BeforeFinalize refuses", func(t *testing.T) {
+		started := time.Now().UTC()
+		captureDir := filepath.Join(t.TempDir(), "capture")
+		resultPath := filepath.Join(t.TempDir(), "usage.json")
+		state, err := createState(captureDir, manifest{
+			OccurrenceID:      "hosted-replay-terminal",
+			Provider:          string(ProviderClaude),
+			ProviderSessionID: "33333333-3333-4333-8333-333333333333",
+			ProviderRoot:      t.TempDir(),
+			ProviderWorkDir:   t.TempDir(),
+			StartedAt:         started,
+			Execution:         ExecutionOutcome{StartedAt: started},
+			Invocation:        invocationName(ProviderClaude),
+			TerminalError:     ReasonChildStartFailed,
+			Limits:            testLimits(),
+		})
+		require.NoError(t, err)
+		state.close()
+
+		beforeCalled := false
+		reporting, err := Report(t.Context(), ReportOptions{
+			CaptureDir: captureDir,
+			ResultPath: resultPath,
+			BeforeFinalize: func() error {
+				beforeCalled = true
+				return config.ErrHostedRawMode
+			},
+			AgentsViewVersion: "test",
+		})
+		require.Error(t, err)
+		assert.False(t, beforeCalled)
+		assert.Equal(t, ReportingFailed, reporting.Outcome)
+		assert.Equal(t, ReasonChildStartFailed, reporting.Reason)
+	})
+
+	t.Run("sealed result replays even when BeforeFinalize refuses", func(t *testing.T) {
+		started := time.Now().UTC()
+		captureDir := filepath.Join(t.TempDir(), "capture")
+		resultPath := filepath.Join(t.TempDir(), "usage.json")
+		state, err := createState(captureDir, manifest{
+			OccurrenceID:      "hosted-replay-sealed",
+			Provider:          string(ProviderClaude),
+			ProviderSessionID: "44444444-4444-4444-8444-444444444444",
+			ProviderRoot:      t.TempDir(),
+			ProviderWorkDir:   t.TempDir(),
+			StartedAt:         started,
+			Execution:         ExecutionOutcome{StartedAt: started},
+			Invocation:        invocationName(ProviderClaude),
+			Limits:            testLimits(),
+		})
+		require.NoError(t, err)
+		sealed := failureResult(state.manifest, ReasonNoSession, "test")
+		data, err := encodeResult(sealed, state.manifest.Limits.MaxResultBytes)
+		require.NoError(t, err)
+		require.NoError(t, state.storeAttempt(data, true))
+		state.close()
+
+		beforeCalled := false
+		reporting, err := Report(t.Context(), ReportOptions{
+			CaptureDir: captureDir,
+			ResultPath: resultPath,
+			BeforeFinalize: func() error {
+				beforeCalled = true
+				return config.ErrHostedRawMode
+			},
+			AgentsViewVersion: "test",
+		})
+		require.NoError(t, err)
+		assert.False(t, beforeCalled)
+		assert.Equal(t, ReportingFailed, reporting.Outcome)
+		assert.Equal(t, ReasonNoSession, reporting.Reason)
+		got, err := os.ReadFile(resultPath)
+		require.NoError(t, err)
+		assert.Equal(t, data, got)
+	})
+}
+
 func TestRunFinalizesUsageAfterPostStartStreamError(t *testing.T) {
 	errStream := assert.AnError
 

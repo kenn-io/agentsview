@@ -565,6 +565,9 @@ func (s *Server) SerializeArchiveWrite(ctx context.Context, work func() error) e
 		return s.engine.RunExclusive(work)
 	}
 	if local, ok := s.db.(*db.DB); ok {
+		if s.cfg.HostedRawMode() || local.ReadOnly() {
+			return db.ErrReadOnly
+		}
 		return s.syncEngineForLocal(ctx, local).RunExclusive(work)
 	}
 	return work()
@@ -580,6 +583,9 @@ func (s *Server) tryArchiveWrite(ctx context.Context, work func() error) error {
 		return s.engine.TryRunExclusive(work)
 	}
 	if local, ok := s.db.(*db.DB); ok {
+		if s.cfg.HostedRawMode() || local.ReadOnly() {
+			return db.ErrReadOnly
+		}
 		return s.syncEngineForLocal(ctx, local).TryRunExclusive(work)
 	}
 	return work()

@@ -460,10 +460,11 @@ type usageCacheProbe struct {
 type usageCacheManager struct {
 	usageWindowObserver usageWindowObserver
 
-	archivePath string
-	archive     *DB
-	ctx         context.Context
-	cancel      context.CancelFunc
+	archivePath   string
+	temporaryOnly bool
+	archive       *DB
+	ctx           context.Context
+	cancel        context.CancelFunc
 
 	mu          sync.Mutex
 	retireMu    sync.Mutex
@@ -591,12 +592,21 @@ func (m *usageCacheManager) Generation(
 		return cache, nil
 	}
 
-	cache, err := m.openPersistentGeneration(ctx, databaseID)
-	if err != nil {
-		log.Printf("warning: opening persistent usage cache in %s failed; using a temporary cache: %v", filepath.Dir(m.archivePath), err)
+	var cache *usageCache
+	var err error
+	if m.temporaryOnly {
 		cache, err = openTemporaryUsageCache(ctx, databaseID)
 		if err != nil {
 			return nil, fmt.Errorf("opening temporary usage cache: %w", err)
+		}
+	} else {
+		cache, err = m.openPersistentGeneration(ctx, databaseID)
+		if err != nil {
+			log.Printf("warning: opening persistent usage cache in %s failed; using a temporary cache: %v", filepath.Dir(m.archivePath), err)
+			cache, err = openTemporaryUsageCache(ctx, databaseID)
+			if err != nil {
+				return nil, fmt.Errorf("opening temporary usage cache: %w", err)
+			}
 		}
 	}
 	if cache == nil {

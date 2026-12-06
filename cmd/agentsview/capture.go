@@ -42,6 +42,19 @@ func newCaptureCommand() *cobra.Command {
 	return cmd
 }
 
+// requireLocalCaptureAllowed refuses one-shot capture work in hosted raw mode
+// before touching capture state, launching a producer, or loading pricing.
+func requireLocalCaptureAllowed() error {
+	hosted, err := config.LoadHostedRawMode()
+	if err != nil {
+		return err
+	}
+	if hosted {
+		return config.ErrHostedRawMode
+	}
+	return nil
+}
+
 func newCaptureRunCommand() *cobra.Command {
 	flags := captureRunFlags{}
 	cmd := &cobra.Command{
@@ -51,6 +64,9 @@ func newCaptureRunCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cmd.ArgsLenAtDash() != 0 {
 				return errors.New("producer command must follow --")
+			}
+			if err := requireLocalCaptureAllowed(); err != nil {
+				return err
 			}
 			cfg, err := config.LoadCapture()
 			if err != nil {
@@ -126,7 +142,8 @@ func newCaptureReportCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			_, err := capture.Report(cmd.Context(), capture.ReportOptions{
 				CaptureDir: captureDir, ResultPath: result,
-				Stdout: cmd.OutOrStdout(),
+				Stdout:         cmd.OutOrStdout(),
+				BeforeFinalize: requireLocalCaptureAllowed,
 				LoadCustomPricing: func() (map[string]config.CustomModelRate, error) {
 					cfg, loadErr := config.LoadCapture()
 					if loadErr != nil {

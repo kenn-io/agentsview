@@ -46,9 +46,13 @@ type captureHooks struct {
 }
 
 type ReportOptions struct {
-	CaptureDir        string
-	ResultPath        string
-	Stdout            ioWriter
+	CaptureDir string
+	ResultPath string
+	Stdout     ioWriter
+	// BeforeFinalize, when set, runs after sealed or terminal result replay and
+	// before loading pricing or parsing unfinished capture state. Returning an
+	// error aborts reporting without sealing a failure result.
+	BeforeFinalize    func() error
 	CustomPricing     map[string]config.CustomModelRate
 	LoadCustomPricing func() (map[string]config.CustomModelRate, error)
 	AgentsViewVersion string
@@ -376,6 +380,11 @@ func Report(ctx context.Context, opts ReportOptions) (ReportingOutcome, error) {
 			state.manifest, opts.AgentsViewVersion,
 		)
 		return storeReportResult(state, resultPath, stdout, result, terminalErr)
+	}
+	if opts.BeforeFinalize != nil {
+		if err := opts.BeforeFinalize(); err != nil {
+			return ReportingOutcome{}, err
+		}
 	}
 	customPricing := opts.CustomPricing
 	if opts.LoadCustomPricing != nil {
