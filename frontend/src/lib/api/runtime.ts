@@ -54,6 +54,33 @@ export function isRemoteConnection(): boolean {
   return getServerUrl() !== "";
 }
 
+function isIPv4LoopbackLiteral(hostname: string): boolean {
+  const parts = hostname.split(".");
+  if (parts.length !== 4 || parts[0] !== "127") return false;
+  return parts.every((part) => {
+    if (!/^\d+$/.test(part)) return false;
+    const value = Number(part);
+    return value >= 0 && value <= 255;
+  });
+}
+
+/**
+ * Reports whether a URL hostname refers to this computer (loopback or the
+ * Windows Tauri webview origin). Non-loopback hostnames such as LAN IPs or
+ * reverse-proxied domains return false.
+ */
+export function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.trim().toLowerCase().replace(/\.+$/, "");
+  const unbracketed =
+    normalized.startsWith("[") && normalized.endsWith("]") ? normalized.slice(1, -1) : normalized;
+  return (
+    unbracketed === "localhost" ||
+    unbracketed === "tauri.localhost" ||
+    isIPv4LoopbackLiteral(unbracketed) ||
+    unbracketed === "::1"
+  );
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
