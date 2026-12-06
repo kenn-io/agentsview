@@ -1,7 +1,7 @@
 <script lang="ts" module>
   // Commands and URLs here must exist in the CLI and on agentsview.io.
   export const AGENT_SETUP_PROMPT =
-    "Help me set up AgentsView on this computer. Read https://agentsview.io/llms.txt, " +
+    "Help me set up AgentsView on the computer running it. Read https://agentsview.io/llms.txt, " +
     "make sure AgentsView finds the session folders of every coding agent I use, " +
     "then run `agentsview agent setup` so Claude Code and Codex can search my past sessions.";
 </script>
@@ -38,7 +38,8 @@
       typeof window === "undefined" ||
       !isLoopbackHostname(window.location.hostname),
   );
-  // The prompt sets up the computer the browser runs on, not a remote server.
+  // The prompt is omitted when the page is known to be talking to a remote
+  // server (saved Remote URL or non-loopback origin).
   const showPrompt = $derived(!isRemoteServer);
   // Odd segments were inside backticks and render as inline code.
   const promptSegments = AGENT_SETUP_PROMPT.split("`");
@@ -151,20 +152,23 @@
           <div class="empty-archive-sheet-head">
             <h3 id="empty-archive-prompt-title">{m.empty_archive_agent_prompt_title()}</h3>
           </div>
-          <p class="empty-archive-prompt-text" lang="en">
-            {#each promptSegments as segment, i (i)}{#if i % 2 === 1}<InlineCode>{segment}</InlineCode>{:else}{segment}{/if}{/each}
-          </p>
-          <div class="empty-archive-prompt-actions">
-            <Button
-              size="sm"
-              label={copyState === "copied" ? m.empty_archive_prompt_copied() : m.empty_archive_copy_prompt()}
-              onclick={copyPrompt}
-            >
-              {#if copyState === "copied"}<CheckIcon size="14" aria-hidden="true" />{:else}<CopyIcon size="14" aria-hidden="true" />{/if}
-            </Button>
-            <p class="empty-archive-copy-status" class:kit-sr-only={copyState !== "failed"} role="status">
-              {#if copyState === "copied"}{m.empty_archive_prompt_copied_status()}{:else if copyState === "failed"}{m.empty_archive_copy_failed()}{/if}
+          <div class="empty-archive-sheet-body">
+            <p class="empty-archive-muted">{m.empty_archive_agent_prompt_desc()}</p>
+            <p class="empty-archive-prompt-text" lang="en">
+              {#each promptSegments as segment, i (i)}{#if i % 2 === 1}<InlineCode>{segment}</InlineCode>{:else}{segment}{/if}{/each}
             </p>
+            <div class="empty-archive-prompt-actions">
+              <Button
+                size="sm"
+                label={copyState === "copied" ? m.empty_archive_prompt_copied() : m.empty_archive_copy_prompt()}
+                onclick={copyPrompt}
+              >
+                {#if copyState === "copied"}<CheckIcon size="14" aria-hidden="true" />{:else}<CopyIcon size="14" aria-hidden="true" />{/if}
+              </Button>
+              <p class="empty-archive-copy-status" class:kit-sr-only={copyState !== "failed"} role="status">
+                {#if copyState === "copied"}{m.empty_archive_prompt_copied_status()}{:else if copyState === "failed"}{m.empty_archive_copy_failed()}{/if}
+              </p>
+            </div>
           </div>
         </section>
       {/if}
@@ -292,7 +296,6 @@
   .empty-archive-prompt { margin-top: var(--space-5); }
   .empty-archive-prompt-text {
     margin: 0;
-    padding: var(--space-3) var(--space-3) 0;
     font-size: var(--font-size-sm);
     line-height: 1.5;
     overflow-wrap: anywhere;
@@ -302,7 +305,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2) var(--space-3);
-    padding: var(--space-3);
   }
   .empty-archive-copy-status {
     margin: 0;

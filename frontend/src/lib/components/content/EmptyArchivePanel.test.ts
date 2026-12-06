@@ -199,7 +199,8 @@ describe("EmptyArchivePanel", () => {
     if (scenario.allDisabled) settings.disabledAgents = ["claude", "codex"];
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
-    expect(document.body.textContent).not.toContain("Detected on");
+    expect(document.querySelector("#empty-archive-detected")).toBeNull();
+    expect(document.body.textContent).not.toContain("Detected agents");
     expect(document.body.textContent).not.toContain("No folders found for enabled providers");
     expect(document.body.textContent).toContain("Import a ChatGPT export");
   });
@@ -229,7 +230,7 @@ describe("EmptyArchivePanel", () => {
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
     expect(document.body.textContent).toContain("No sessions yet");
-    expect(document.body.textContent).not.toContain("Detected on");
+    expect(document.querySelector("#empty-archive-detected")).toBeNull();
     expect(document.body.textContent).not.toContain("Import a ChatGPT export");
     expect(document.body.textContent).not.toContain("Set up with your coding agent");
   });
@@ -247,6 +248,9 @@ describe("EmptyArchivePanel", () => {
     mocks.copyToClipboard.mockResolvedValue(true);
     component = mount(EmptyArchivePanel, { target: document.body });
     await tick();
+    expect(document.querySelector(".empty-archive-prompt")?.textContent).toContain(
+      "Run this in a coding agent on the computer running AgentsView.",
+    );
     expect(document.querySelector(".empty-archive-prompt-text code")?.textContent).toBe(
       "agentsview agent setup",
     );
@@ -254,6 +258,8 @@ describe("EmptyArchivePanel", () => {
     await vi.waitFor(() => expect(promptButton().textContent?.trim()).toBe("Copied"));
     expect(copyStatus().textContent?.trim()).toBe("Prompt copied");
     const copied = mocks.copyToClipboard.mock.calls[0]![0];
+    expect(copied).toContain("on the computer running it");
+    expect(copied).not.toContain("this computer");
     expect(copied).toContain("https://agentsview.io/llms.txt");
     expect(copied).toContain("`agentsview agent setup`");
     vi.advanceTimersByTime(1500);
@@ -321,7 +327,7 @@ describe("EmptyArchivePanel", () => {
   );
 
   it.each(["127.0.0.1", "[::1]", "tauri.localhost"])(
-    "treats loopback origin %s as local when no Remote URL is saved",
+    "uses machine-neutral wording and shows host-directed setup guidance on loopback origin %s",
     async (hostname) => {
       Object.defineProperty(window, "location", {
         value: { ...originalLocation, hostname },
@@ -332,9 +338,12 @@ describe("EmptyArchivePanel", () => {
       component = mount(EmptyArchivePanel, { target: document.body });
       await tick();
       expect(document.querySelector("#empty-archive-detected")?.textContent?.trim()).toBe(
-        "Detected on this computer",
+        "Detected agents",
       );
-      expect(document.body.textContent).toContain("Set up with your coding agent");
+      expect(document.body.textContent).not.toContain("this computer");
+      expect(document.body.textContent).toContain(
+        "Run this in a coding agent on the computer running AgentsView.",
+      );
     },
   );
 
