@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -509,36 +510,55 @@ func TestChromeHostCloseRemovesEndpointFiles(t *testing.T) {
 }
 
 // An extension older than the server replies unsupported for a platform it
-// does not know. Only that request fails; the connection stays for the
-// platforms the extension serves.
+// does not know, or "Unsupported browser fetch path" for a newer request shape
+// on a known platform. Only that request fails; the connection stays for what
+// the extension serves.
 func TestChromeHostUnsupportedPlatformReply(t *testing.T) {
-	srv := testServer(t, 5*time.Second)
-	_, conn := testChromeConnection(t, srv)
-	finished := make(chan error, 1)
-	go func() { _, err := srv.chrome.fetch(t.Context(), "claude-ai", "/api/organizations"); finished <- err }()
-	id, _ := readChromeRequest(t, conn)
-	payload, err := json.Marshal(map[string]any{"version": chromehost.Version, "id": id, "status": 0, "unsupported": true})
-	require.NoError(t, err)
-	require.NoError(t, chromehost.WriteFrame(conn, payload))
-	select {
-	case err := <-finished:
-		require.ErrorIs(t, err, chromehost.ErrCompatibility)
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "fetch did not finish")
-	}
-	assert.True(t, srv.chrome.Connected())
+	for _, tc := range []struct {
+		name  string
+		reply map[string]any
+	}{
+		{
+			name:  "unsupported platform",
+			reply: map[string]any{"status": 0, "unsupported": true},
+		},
+		{
+			name:  "unsupported path shape",
+			reply: map[string]any{"status": 0, "error": "Unsupported browser fetch path"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := testServer(t, 5*time.Second)
+			_, conn := testChromeConnection(t, srv)
+			finished := make(chan error, 1)
+			go func() { _, err := srv.chrome.fetch(t.Context(), "claude-ai", "/api/organizations"); finished <- err }()
+			id, _ := readChromeRequest(t, conn)
+			frame := map[string]any{"version": chromehost.Version, "id": id}
+			maps.Copy(frame, tc.reply)
+			payload, err := json.Marshal(frame)
+			require.NoError(t, err)
+			require.NoError(t, chromehost.WriteFrame(conn, payload))
+			select {
+			case err := <-finished:
+				require.ErrorIs(t, err, chromehost.ErrCompatibility)
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "fetch did not finish")
+			}
+			assert.True(t, srv.chrome.Connected())
 
-	next := make(chan importer.BrowserResponse, 1)
-	go func() {
-		response, _ := srv.chrome.fetch(t.Context(), "claude-ai", "/api/organizations")
-		next <- response
-	}()
-	id, _ = readChromeRequest(t, conn)
-	writeChromeReply(t, conn, id, 200, "[]")
-	select {
-	case reply := <-next:
-		assert.Equal(t, 200, reply.Status)
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "connection stopped serving after an unsupported reply")
+			next := make(chan importer.BrowserResponse, 1)
+			go func() {
+				response, _ := srv.chrome.fetch(t.Context(), "claude-ai", "/api/organizations")
+				next <- response
+			}()
+			id, _ = readChromeRequest(t, conn)
+			writeChromeReply(t, conn, id, 200, "[]")
+			select {
+			case reply := <-next:
+				assert.Equal(t, 200, reply.Status)
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "connection stopped serving after an unsupported reply")
+			}
+		})
 	}
 }

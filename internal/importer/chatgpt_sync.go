@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"net/url"
 	"regexp"
 	"slices"
@@ -205,33 +206,42 @@ func syncChatGPTProjectPages(ctx context.Context, platform BrowserPlatform, fetc
 	if !ValidChatGPTProjectID(project) {
 		return errors.New("invalid ChatGPT Project ID")
 	}
+	wrapProjectErr := func(err error) error {
+		return fmt.Errorf("ChatGPT Project %s: %w", project, err)
+	}
 	cursor := "0"
 	seenCursors := map[string]struct{}{cursor: {}}
 	for {
 		path := chatGPTProjectListPath(project, cursor)
 		raw, err := fetchBrowser(ctx, platform, fetch, path)
 		if err != nil {
-			return err
+			return wrapProjectErr(err)
 		}
 		var page struct {
 			Items  []jsontext.Value `json:"items"`
 			Cursor jsontext.Value   `json:"cursor"`
 		}
 		if err := json.Unmarshal(raw, &page); err != nil {
-			return err
+			return wrapProjectErr(err)
 		}
 		if page.Items == nil {
-			return errors.New("ChatGPT Project list had no items")
+			return wrapProjectErr(errors.New("list had no items"))
+		}
+		if len(page.Items) == 0 {
+			return nil
 		}
 		if err := visit(page.Items); err != nil {
 			return err
 		}
 		next, err := chatGPTProjectCursor(page.Cursor)
-		if err != nil || next == "" {
-			return err
+		if err != nil {
+			return wrapProjectErr(err)
+		}
+		if next == "" {
+			return nil
 		}
 		if _, exists := seenCursors[next]; exists {
-			return errors.New("ChatGPT Project returned a repeated pagination cursor")
+			return wrapProjectErr(errors.New("repeated pagination cursor"))
 		}
 		seenCursors[next] = struct{}{}
 		cursor = next

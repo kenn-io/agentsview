@@ -29,11 +29,28 @@ describe("browserSync", () => {
       undefined,
       expect.objectContaining({ onProgress: expect.any(Function) }),
       expect.any(AbortSignal),
+      undefined,
     );
     expect(browserSync.provider).toBe("chatgpt");
     expect(browserSync.running).toBe(false);
     expect(browserSync.result).toEqual(stats);
     expect(onimported).toHaveBeenCalledOnce();
+  });
+
+  it("forwards a ChatGPT project selection to syncBrowser", async () => {
+    syncBrowser.mockResolvedValueOnce(stats);
+    const selection = {
+      projectIDs: ["g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+      includeRegular: false,
+    };
+    await browserSync.start("chatgpt", undefined, vi.fn(), selection);
+    expect(syncBrowser).toHaveBeenCalledExactlyOnceWith(
+      "chatgpt",
+      undefined,
+      expect.objectContaining({ onProgress: expect.any(Function) }),
+      expect.any(AbortSignal),
+      selection,
+    );
   });
 
   it.each([

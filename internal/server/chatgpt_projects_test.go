@@ -34,12 +34,76 @@ func TestSavedChatGPTProjectsNormalizeAndRetainMultipleLinks(t *testing.T) {
 func TestSavedChatGPTProjectRejectsExternalOrConversationLinks(t *testing.T) {
 	for _, link := range []string{
 		"https://chatgpt.com.invalid/g/g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/project",
+		"https://www.chatgpt.com/g/g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/project",
+		"https://chatgpt.com:8443/g/g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/project",
 		"http://chatgpt.com/g/g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/project",
 		"https://chatgpt.com/g/g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/c/example",
 		"https://chatgpt.com/g/g-p-not-a-project/project",
 	} {
 		_, err := parseChatGPTProjectLink(link, "")
 		require.Error(t, err, link)
+	}
+}
+
+func TestSavedChatGPTProjectLinkNormalizationEdgeCases(t *testing.T) {
+	const id = "g-p-abcdef0123456789abcdef0123456789"
+	const fallbackName = "Project 23456789"
+	for _, tc := range []struct {
+		name     string
+		link     string
+		explicit string
+		wantName string
+		wantErr  bool
+	}{
+		{
+			name:     "uppercase ID normalized",
+			link:     "https://CHATGPT.COM/g/G-P-ABCDEF0123456789ABCDEF0123456789-My-Project/project",
+			wantName: "My Project",
+		},
+		{
+			name:     "dash-only slug falls back to default",
+			link:     "https://chatgpt.com/g/" + id + "---/project",
+			wantName: fallbackName,
+		},
+		{
+			name:     "slug longer than 80 runes falls back to default",
+			link:     "https://chatgpt.com/g/" + id + "-" + strings.Repeat("a", 81) + "/project",
+			wantName: fallbackName,
+		},
+		{
+			name:     "invalid UTF-8 slug falls back to default",
+			link:     "https://chatgpt.com/g/" + id + "-%FF/project",
+			wantName: fallbackName,
+		},
+		{
+			name:     "control char slug falls back to default",
+			link:     "https://chatgpt.com/g/" + id + "-bad%00slug/project",
+			wantName: fallbackName,
+		},
+		{
+			name:     "control char explicit name rejected",
+			link:     "https://chatgpt.com/g/" + id + "/project",
+			explicit: "bad\x00name",
+			wantErr:  true,
+		},
+		{
+			name:     "invalid UTF-8 explicit name rejected",
+			link:     "https://chatgpt.com/g/" + id + "/project",
+			explicit: string([]byte{0xff, 0xfe}),
+			wantErr:  true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseChatGPTProjectLink(tc.link, tc.explicit)
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, id, got.ID)
+			assert.Equal(t, "https://chatgpt.com/g/"+id+"/project", got.URL)
+			assert.Equal(t, tc.wantName, got.Name)
+		})
 	}
 }
 
@@ -103,4 +167,48 @@ func TestSavedChatGPTProjectRoutes(t *testing.T) {
 	assert.True(t, state.IncludeRegular)
 	assert.Equal(t, http.StatusBadRequest, request(http.MethodPost,
 		"/api/v1/import/chatgpt/sync?browser=chrome&project_ids=invalid", "", "").Code)
+	assert.Equal(t, http.StatusBadRequest, request(http.MethodPost,
+		"/api/v1/import/chatgpt/sync?browser=chrome&project_ids="+strings.ToUpper(id), "", "").Code)
+	assert.Equal(t, http.StatusBadRequest, request(http.MethodPost,
+		"/api/v1/import/claude-ai/sync?browser=chrome&include_regular=true", "", "").Code)
+	assert.Equal(t, http.StatusBadRequest, request(http.MethodPost,
+		"/api/v1/import/chatgpt/sync?include_regular=true", "", "").Code)
+	assert.Equal(t, http.StatusConflict, request(http.MethodPost,
+		"/api/v1/import/chatgpt/sync?browser=chrome&project_ids="+id+","+id+"&include_regular=true", "", "").Code)
+}
+
+func TestSavedChatGPTProjectRoutesArchiveChecks(t *testing.T) {
+	const id = "g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	for _, tc := range []struct {
+		name     string
+		readOnly bool
+		want     string
+	}{
+		{"read only", true, "import not available in read-only mode"},
+		{"non local archive", false, "sync requires a local archive"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := testServer(t, 5*time.Second)
+			srv.db = chromeStatusStore{Store: srv.db, readOnly: tc.readOnly}
+			for _, endpoint := range []struct {
+				method string
+				path   string
+				body   string
+			}{
+				{http.MethodGet, "/api/v1/import/chatgpt/projects", ""},
+				{http.MethodPost, "/api/v1/import/chatgpt/projects", `{"url":"https://chatgpt.com/g/` + id + `/project"}`},
+				{http.MethodPut, "/api/v1/import/chatgpt/projects/selection", `{"project_ids":[],"include_regular":true}`},
+			} {
+				req := httptest.NewRequestWithContext(t.Context(), endpoint.method, endpoint.path, strings.NewReader(endpoint.body))
+				req.Host = "127.0.0.1:0"
+				req.RemoteAddr = "127.0.0.1:1234"
+				req.Header.Set("Origin", "http://127.0.0.1:0")
+				req.Header.Set("Content-Type", "application/json")
+				res := httptest.NewRecorder()
+				srv.Handler().ServeHTTP(res, req)
+				assert.Equal(t, http.StatusNotImplemented, res.Code, endpoint.method+" "+endpoint.path)
+				assert.Contains(t, res.Body.String(), tc.want, endpoint.method+" "+endpoint.path)
+			}
+		})
+	}
 }

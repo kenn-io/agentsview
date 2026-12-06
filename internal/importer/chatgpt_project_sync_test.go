@@ -2,7 +2,9 @@ package importer
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -61,14 +63,73 @@ func TestSyncChatGPTProjectPagesAndUpdatesInPlace(t *testing.T) {
 }
 
 func TestSyncChatGPTProjectRejectsRepeatedCursor(t *testing.T) {
+	const project = "g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	store := testDB(t)
 	calls := 0
 	_, err := syncChatGPT(t.Context(), store, func(_ context.Context, _ string) (BrowserResponse, error) {
 		calls++
-		return BrowserResponse{Status: 200, Body: []byte(`{"items":[],"cursor":"0"}`)}, nil
-	}, BrowserSyncOptions{ChatGPTProjects: []string{"g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}, nil)
+		body := fmt.Sprintf(`{"items":[{"id":%q,"update_time":1}],"cursor":"0"}`, chatGPTSyncID)
+		return BrowserResponse{Status: 200, Body: []byte(body)}, nil
+	}, BrowserSyncOptions{ChatGPTProjects: []string{project}}, nil)
+	require.ErrorContains(t, err, project)
 	require.ErrorContains(t, err, "repeated pagination cursor")
 	assert.Equal(t, 1, calls)
+}
+
+func TestSyncChatGPTProjectStopsOnEmptyPageWithCursor(t *testing.T) {
+	const project = "g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	store := testDB(t)
+	calls := 0
+	stats, err := syncChatGPT(t.Context(), store, func(_ context.Context, _ string) (BrowserResponse, error) {
+		calls++
+		return BrowserResponse{Status: 200, Body: []byte(`{"items":[],"cursor":"next"}`)}, nil
+	}, BrowserSyncOptions{ChatGPTProjects: []string{project}}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, calls)
+	assert.Zero(t, stats.Imported)
+	assert.Zero(t, stats.Errors)
+}
+
+func TestSyncChatGPTProjectListErrorNamesProject(t *testing.T) {
+	const project = "g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	store := testDB(t)
+	for _, status := range []int{403, 404} {
+		t.Run(fmt.Sprintf("HTTP_%d", status), func(t *testing.T) {
+			_, err := syncChatGPT(t.Context(), store, func(_ context.Context, _ string) (BrowserResponse, error) {
+				return BrowserResponse{Status: status}, nil
+			}, BrowserSyncOptions{ChatGPTProjects: []string{project}}, nil)
+			require.ErrorContains(t, err, project)
+			require.ErrorContains(t, err, strconv.Itoa(status))
+		})
+	}
+}
+
+func TestChatGPTProjectCursorParsing(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		raw     string
+		want    string
+		wantErr bool
+	}{
+		{name: "null", raw: `null`, want: ""},
+		{name: "empty string", raw: `""`, want: ""},
+		{name: "string", raw: `"abc+/="`, want: "abc+/="},
+		{name: "numeric", raw: `42`, want: "42"},
+		{name: "max length string", raw: `"` + strings.Repeat("x", 512) + `"`, want: strings.Repeat("x", 512)},
+		{name: "too long string", raw: `"` + strings.Repeat("x", 513) + `"`, wantErr: true},
+		{name: "object rejected", raw: `{"next":1}`, wantErr: true},
+		{name: "negative number rejected", raw: `-1`, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := chatGPTProjectCursor(jsontext.Value(tc.raw))
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
 }
 
 func TestSyncChatGPTProjectAndRegularChatsDeduplicate(t *testing.T) {

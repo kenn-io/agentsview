@@ -210,10 +210,6 @@ func (s *Server) humaSyncBrowser(ctx context.Context, in *browserSyncInput, resu
 		if chrome {
 			fetch = func(ctx context.Context, path string) (importer.BrowserResponse, error) {
 				response, err := s.chrome.fetch(ctx, string(platform.Agent), path)
-				// Older extensions know ChatGPT but do not allow the Project list path.
-				if len(projectIDs) != 0 && err != nil && err.Error() == "Unsupported browser fetch path" {
-					err = chromehost.ErrCompatibility
-				}
 				if errors.Is(err, chromehost.ErrCompatibility) && compatibilityErr == nil {
 					compatibilityErr = err
 					cancel()

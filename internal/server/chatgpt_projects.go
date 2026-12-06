@@ -11,8 +11,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/kit/atomicfile"
 )
@@ -74,12 +76,15 @@ func parseChatGPTProjectLink(link, name string) (chatGPTProjectConfig, error) {
 		return chatGPTProjectConfig{}, errors.New("invalid ChatGPT Project ID")
 	}
 	name = strings.TrimSpace(name)
+	if !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) {
+		return chatGPTProjectConfig{}, errors.New("invalid project name")
+	}
 	if utf8.RuneCountInString(name) > 80 {
 		return chatGPTProjectConfig{}, errors.New("project name is too long")
 	}
 	slug := strings.TrimPrefix(parts[1][idLength:], "-")
-	if name == "" && slug != "" && utf8.RuneCountInString(slug) <= 80 {
-		name = strings.ReplaceAll(slug, "-", " ")
+	if name == "" && slug != "" && utf8.ValidString(slug) && !strings.ContainsFunc(slug, unicode.IsControl) && utf8.RuneCountInString(slug) <= 80 {
+		name = strings.TrimSpace(strings.ReplaceAll(slug, "-", " "))
 	}
 	if name == "" {
 		name = "Project " + id[len(id)-8:]
@@ -101,6 +106,12 @@ func readChatGPTProjects(path string) (chatGPTProjectState, error) {
 		return state, err
 	}
 	err = json.Unmarshal(data, &state)
+	if state.Projects == nil {
+		state.Projects = []chatGPTProjectConfig{}
+	}
+	if state.SelectedProjectIDs == nil {
+		state.SelectedProjectIDs = []string{}
+	}
 	return state, err
 }
 
@@ -160,7 +171,20 @@ func (s *Server) chatGPTProjectsFile() string {
 	return filepath.Join(s.cfg.DataDir, "chatgpt-browser-sync.json")
 }
 
+func (s *Server) requireLocalWritableImport() error {
+	if s.db.ReadOnly() {
+		return apiError(http.StatusNotImplemented, "import not available in read-only mode")
+	}
+	if _, ok := s.db.(*db.DB); !ok {
+		return apiError(http.StatusNotImplemented, "sync requires a local archive")
+	}
+	return nil
+}
+
 func (s *Server) humaListChatGPTProjects(_ context.Context, _ *struct{}) (*chatGPTProjectList, error) {
+	if err := s.requireLocalWritableImport(); err != nil {
+		return nil, err
+	}
 	state, err := readChatGPTProjects(s.chatGPTProjectsFile())
 	if err != nil {
 		return nil, apiError(http.StatusInternalServerError, "Could not read saved ChatGPT Projects")
@@ -169,8 +193,8 @@ func (s *Server) humaListChatGPTProjects(_ context.Context, _ *struct{}) (*chatG
 }
 
 func (s *Server) humaSaveChatGPTProject(_ context.Context, in *chatGPTProjectSaveInput) (*chatGPTProjectSaveOutput, error) {
-	if s.db.ReadOnly() {
-		return nil, apiError(http.StatusConflict, "Cannot save Projects in a read-only archive")
+	if err := s.requireLocalWritableImport(); err != nil {
+		return nil, err
 	}
 	project, err := parseChatGPTProjectLink(in.Body.URL, in.Body.Name)
 	if err != nil {
@@ -183,8 +207,8 @@ func (s *Server) humaSaveChatGPTProject(_ context.Context, in *chatGPTProjectSav
 }
 
 func (s *Server) humaSaveChatGPTProjectSelection(_ context.Context, in *chatGPTProjectSelectionInput) (*struct{}, error) {
-	if s.db.ReadOnly() {
-		return nil, apiError(http.StatusConflict, "Cannot save Projects in a read-only archive")
+	if err := s.requireLocalWritableImport(); err != nil {
+		return nil, err
 	}
 	err := saveChatGPTProjectSelection(s.chatGPTProjectsFile(), in.Body.ProjectIDs, in.Body.IncludeRegular)
 	if errors.Is(err, errUnknownChatGPTProject) {

@@ -93,7 +93,7 @@
   );
   const syncDisabled = $derived(
     busy ||
-      (provider === "chatgpt" && (loadingProjects || savingProject || savingSelection || selectedScopes.length === 0)) ||
+      (syncProvider === "chatgpt" && (loadingProjects || savingProject || savingSelection || selectedScopes.length === 0)) ||
       ["checking", "disconnected"].includes(chromeState),
   );
 
@@ -110,6 +110,10 @@
       }
     } catch (e) {
       if (projectsRead.isCurrent(signal)) {
+        if (e instanceof ApiError && [403, 501].includes(e.status)) {
+          chromeRefused = true;
+          return;
+        }
         projectError = e instanceof Error ? e.message : m.import_chatgpt_projects_error();
       }
     } finally {
@@ -118,7 +122,7 @@
   }
 
   $effect(() => {
-    if (!canSync || provider !== "chatgpt") return;
+    if (!canSync || syncProvider !== "chatgpt") return;
     untrack(() => {
       projectError = null;
       if (!savingProject && !savingSelection) void loadProjects();
@@ -134,7 +138,7 @@
     const next = selectedScopes.includes(id)
       ? selectedScopes.filter((selected) => selected !== id)
       : [...selectedScopes, id];
-    if (browserSync.error) browserSync.dismiss();
+    if (browserSync.error && provider === "chatgpt") browserSync.dismiss();
     void saveSelection(next);
   }
 
@@ -184,7 +188,7 @@
       savedProjects = savedProjects.some(({ id }) => id === project.id)
         ? savedProjects.map((saved) => saved.id === project.id ? project : saved)
         : [...savedProjects, project];
-      if (browserSync.error) browserSync.dismiss();
+      if (browserSync.error && provider === "chatgpt") browserSync.dismiss();
       projectURL = "";
       projectName = "";
       if (!selectedScopes.includes(project.id)) {
@@ -577,7 +581,7 @@
                 {chromeState === "extension-update" ? m.import_sync_reload_extension({ url: "chrome://extensions" }) : m.import_sync_setup_load({ url: "chrome://extensions" })}
               </p>
             {/if}
-            {#if provider === "chatgpt"}
+            {#if syncProvider === "chatgpt"}
               <Typeahead
                 options={scopeOptions}
                 multiple
