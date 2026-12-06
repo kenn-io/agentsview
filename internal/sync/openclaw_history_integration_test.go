@@ -1,14 +1,17 @@
 package sync_test
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -133,4 +136,533 @@ func TestReconcileWatchRootsOpenClawRanksAcrossRoots(t *testing.T) {
 			assert.Equal(t, preferredPath, database.GetSessionFilePath(t.Context(), "openclaw:main:duplicate"))
 		})
 	}
+}
+
+func TestOpenClawSQLiteStrippedNavigationPreservesArchivedTextAndAllowsInitialMixed(
+	t *testing.T,
+) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		sync func(t *testing.T, engine *sync.Engine, dbPath, sessionID string)
+	}{
+		{
+			name: "full sync",
+			sync: func(t *testing.T, engine *sync.Engine, _, _ string) {
+				t.Helper()
+				stats := engine.SyncAll(t.Context(), nil)
+				require.False(t, stats.Aborted, "sync aborted: %+v", stats)
+				require.Zero(t, stats.Failed)
+			},
+		},
+		{
+			name: "changed path",
+			sync: func(t *testing.T, engine *sync.Engine, dbPath, _ string) {
+				t.Helper()
+				require.NoError(t, engine.SyncPathsContext(t.Context(), []string{dbPath}))
+			},
+		},
+		{
+			name: "single session",
+			sync: func(t *testing.T, engine *sync.Engine, _, sessionID string) {
+				t.Helper()
+				require.NoError(t, engine.SyncSingleSessionContext(t.Context(), sessionID))
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
+			require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
+
+			execSQL := func(query string, args ...any) {
+				sqlDB, err := sql.Open("sqlite3", dbPath)
+				require.NoError(t, err)
+				defer sqlDB.Close()
+				_, err = sqlDB.ExecContext(t.Context(), query, args...)
+				require.NoError(t, err)
+			}
+
+			execSQL(`
+				CREATE TABLE transcript_events (
+					session_id TEXT NOT NULL,
+					seq INTEGER NOT NULL,
+					event_json TEXT,
+					created_at INTEGER NOT NULL,
+					event_zstd BLOB,
+					navigation_json TEXT,
+					PRIMARY KEY (session_id, seq)
+				) STRICT
+			`)
+			for seq, raw := range []string{
+				`{"type":"session","version":3,"id":"strip-test","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
+				`{"type":"message","id":"m1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"saved question one","timestamp":"2026-09-22T10:00:01Z"}}`,
+				`{"type":"message","id":"m2","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","model":"claude-sonnet-4","usage":{"input":10,"output":25},"content":[{"type":"text","text":"saved reply two"}],"timestamp":"2026-09-22T10:00:02Z"}}`,
+				`{"type":"message","id":"m3","timestamp":"2026-09-22T10:00:03Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_1","name":"bash","arguments":{"cmd":"pwd"}}]}}`,
+				`{"type":"message","id":"m4","timestamp":"2026-09-22T10:00:04Z","message":{"role":"toolResult","toolCallId":"call_1","content":[{"type":"text","text":"/workspace/project-a"}]}}`,
+			} {
+				execSQL(
+					`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES ('strip-test', ?, ?, ?)`,
+					seq, raw, 1_700_000_000_000+int64(seq),
+				)
+			}
+			// Include a separate session whose initial import already contains
+			// a pre-stripped metadata-only navigation_json row alongside a full message,
+			// plus an intact session that will receive legitimate edits and deletes.
+			execSQL(
+				`INSERT INTO transcript_events(session_id, seq, event_json, created_at, navigation_json) VALUES
+					('initial-mixed', 0, ?, 1700000000000, NULL),
+					('initial-mixed', 1, NULL, 1700000000001, ?),
+					('initial-mixed', 2, ?, 1700000000002, NULL)`,
+				`{"type":"session","version":3,"id":"initial-mixed","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
+				`{"version":1,"model":{"type":"message","id":"im1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user"}}}`,
+				`{"type":"message","id":"im2","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"initial visible reply"}],"timestamp":"2026-09-22T10:00:02Z"}}`,
+			)
+			for seq, raw := range []string{
+				`{"type":"session","version":3,"id":"editable","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
+				`{"type":"message","id":"e1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"original three"}}`,
+				`{"type":"message","id":"e2","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"ephemeral four"}]}}`,
+			} {
+				execSQL(
+					`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES ('editable', ?, ?, ?)`,
+					seq, raw, 1_700_000_000_000+int64(seq),
+				)
+			}
+
+			database := dbtest.OpenTestDB(t)
+			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
+				Machine:   "local",
+			})
+			t.Cleanup(engine.Close)
+
+			stats := engine.SyncAll(t.Context(), nil)
+			require.False(t, stats.Aborted, "initial sync aborted: %+v", stats)
+			require.Zero(t, stats.Failed)
+
+			const sid = "openclaw:main:strip-test"
+			assertMessageContent(t, database, "openclaw:main:initial-mixed", "initial visible reply")
+
+			// Strip seq=1 (omitted user), seq=2 (usage-only assistant with a
+			// differing outer timestamp), and seq=4 (toolResult) in strip-test.
+			execSQL(
+				`UPDATE transcript_events SET event_json = NULL, event_zstd = NULL, navigation_json = ? WHERE session_id = 'strip-test' AND seq = 1`,
+				`{"version":1,"report":{"kind":"canonical","entry":{"id":"m1","timestamp":"2026-09-22T10:00:01Z","type":"message"}},"navigation":{"type":"message","id":"m1","message":{"role":"user"}},"model":{"type":"message","id":"m1","timestamp":"2026-09-22T10:00:59Z","message":{"role":"user","timestamp":"2026-09-22T10:00:01Z"}}}`,
+			)
+			execSQL(
+				`UPDATE transcript_events SET event_json = NULL, event_zstd = NULL, navigation_json = ? WHERE session_id = 'strip-test' AND seq = 2`,
+				`{"version":1,"model":{"type":"message","id":"m2","timestamp":"2026-09-22T10:00:58Z","message":{"role":"assistant","model":"claude-sonnet-4","usage":{"input":10,"output":25},"content":[]}}}`,
+			)
+			execSQL(
+				`UPDATE transcript_events SET event_json = NULL, event_zstd = NULL, navigation_json = ? WHERE session_id = 'strip-test' AND seq = 4`,
+				`{"version":1,"model":{"type":"message","id":"m4","timestamp":"2026-09-22T10:00:04Z","message":{"role":"toolResult","toolCallId":"call_1","content":[]}}}`,
+			)
+			tc.sync(t, engine, dbPath, sid)
+
+			msgs, err := database.GetMessages(t.Context(), sid, 0, 10, true)
+			require.NoError(t, err)
+			require.Len(t, msgs, 3)
+			assert.Equal(t, "saved question one", msgs[0].Content)
+			assert.Equal(t, "saved reply two", msgs[1].Content)
+			assert.False(t, msgs[1].IsSystem, "preserved assistant text must remain visible")
+			require.Len(t, msgs[2].ToolCalls, 1)
+			assert.Equal(t, "/workspace/project-a", msgs[2].ToolCalls[0].ResultContent)
+
+			// Appending a new turn to initial-mixed still syncs cleanly even
+			// though seq=1 remains a pre-stripped navigation_json row.
+			execSQL(
+				`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES ('initial-mixed', 3, ?, 1700000000003)`,
+				`{"type":"message","id":"im3","timestamp":"2026-09-22T10:00:03Z","message":{"role":"user","content":"follow-up turn"}}`,
+			)
+			tc.sync(t, engine, dbPath, "openclaw:main:initial-mixed")
+			assertMessageContent(t, database, "openclaw:main:initial-mixed", "initial visible reply", "follow-up turn")
+
+			// Legitimate edits and deletes still apply when no stripped navigation rows exist.
+			execSQL(
+				`UPDATE transcript_events SET event_json = ? WHERE session_id = 'editable' AND seq = 1`,
+				`{"type":"message","id":"e1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"edited three"}}`,
+			)
+			execSQL(`DELETE FROM transcript_events WHERE session_id = 'editable' AND seq = 2`)
+			tc.sync(t, engine, dbPath, "openclaw:main:editable")
+			assertMessageContent(t, database, "openclaw:main:editable", "edited three")
+		})
+	}
+}
+
+func TestOpenClawSQLiteSameTimestampAndMultiResultStrippingPreserveArchive(
+	t *testing.T,
+) {
+	t.Parallel()
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
+	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
+
+	execSQL := func(query string, args ...any) {
+		sqlDB, err := sql.Open("sqlite3", dbPath)
+		require.NoError(t, err)
+		defer sqlDB.Close()
+		_, err = sqlDB.ExecContext(t.Context(), query, args...)
+		require.NoError(t, err)
+	}
+
+	execSQL(`
+		CREATE TABLE transcript_events (
+			session_id TEXT NOT NULL,
+			seq INTEGER NOT NULL,
+			event_json TEXT,
+			created_at INTEGER NOT NULL,
+			event_zstd BLOB,
+			navigation_json TEXT,
+			PRIMARY KEY (session_id, seq)
+		) STRICT
+	`)
+	for seq, raw := range []string{
+		`{"type":"session","version":3,"id":"same-ts","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
+		`{"type":"message","id":"u1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"prompt"}}`,
+		`{"type":"message","id":"a1","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"earlier archived reply"}]}}`,
+		`{"type":"message","id":"a2","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"later original reply"}]}}`,
+	} {
+		execSQL(
+			`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES ('same-ts', ?, ?, ?)`,
+			seq, raw, 1_700_000_000_000+int64(seq),
+		)
+	}
+	for seq, raw := range []string{
+		`{"type":"session","version":3,"id":"multi-res","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
+		`{"type":"message","id":"u1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"run"}}`,
+		`{"type":"message","id":"a1","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_1","name":"bash","arguments":{"cmd":"make"}}]}}`,
+		`{"type":"message","id":"r1","timestamp":"2026-09-22T10:00:03Z","message":{"role":"toolResult","toolCallId":"call_1","content":[{"type":"text","text":"early verbose partial output longer than final"}]}}`,
+		`{"type":"message","id":"r2","timestamp":"2026-09-22T10:00:04Z","message":{"role":"toolResult","toolCallId":"call_1","content":[{"type":"text","text":"final ok"}]}}`,
+	} {
+		execSQL(
+			`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES ('multi-res', ?, ?, ?)`,
+			seq, raw, 1_700_000_000_000+int64(seq),
+		)
+	}
+	for seq, raw := range []string{
+		`{"type":"session","version":3,"id":"spaced-empty-res","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
+		`{"type":"message","id":"u1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"check"}}`,
+		`{"type":"message","id":"a1","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_spaced","name":"bash","arguments":{"cmd":"pwd"}}]}}`,
+		`{"type":"message","id":"r1","timestamp":"2026-09-22T10:00:03Z","message":{"role":"toolResult","toolCallId":"call_spaced","content":[{"type":"text","text":"/workspace/project-a"}]}}`,
+	} {
+		execSQL(
+			`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES ('spaced-empty-res', ?, ?, ?)`,
+			seq, raw, 1_700_000_000_000+int64(seq),
+		)
+	}
+
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(engine.Close)
+
+	stats := engine.SyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted)
+	require.Zero(t, stats.Failed)
+
+	// Same-timestamp earlier assistant stripped to usage-only while later
+	// assistant is edited to match earlier text.
+	execSQL(
+		`UPDATE transcript_events SET event_json = NULL, navigation_json = ? WHERE session_id = 'same-ts' AND seq = 2`,
+		`{"version":1,"model":{"type":"message","id":"a1","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","model":"claude-sonnet-4","usage":{"input":10,"output":20},"content":[]}}}`,
+	)
+	execSQL(
+		`UPDATE transcript_events SET event_json = ? WHERE session_id = 'same-ts' AND seq = 3`,
+		`{"type":"message","id":"a2","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"earlier archived reply"}]}}`,
+	)
+
+	// Later toolResult for call_1 stripped without toolCallId while earlier longer
+	// partial result stays intact.
+	execSQL(
+		`UPDATE transcript_events SET event_json = NULL, navigation_json = ? WHERE session_id = 'multi-res' AND seq = 4`,
+		`{"version":1,"model":{"type":"message","id":"r2","timestamp":"2026-09-22T10:00:04Z","message":{"role":"toolResult","content":[]}}}`,
+	)
+
+	// Sole stripped row is a whitespace-formatted empty array `[ ]`.
+	execSQL(
+		`UPDATE transcript_events SET event_json = NULL, navigation_json = ? WHERE session_id = 'spaced-empty-res' AND seq = 3`,
+		`{"version":1,"model":{"type":"message","id":"r1","timestamp":"2026-09-22T10:00:03Z","message":{"role":"toolResult","toolCallId":"call_spaced","content":[ ]}}}`,
+	)
+
+	stats = engine.SyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted)
+	require.Zero(t, stats.Failed)
+
+	assertMessageContent(t, database, "openclaw:main:same-ts",
+		"prompt",
+		"earlier archived reply",
+		"later original reply",
+	)
+
+	msgs, err := database.GetMessages(t.Context(), "openclaw:main:multi-res", 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	assert.Equal(t, "final ok", msgs[1].ToolCalls[0].ResultContent)
+
+	spacedMsgs, err := database.GetMessages(t.Context(), "openclaw:main:spaced-empty-res", 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, spacedMsgs, 2)
+	require.Len(t, spacedMsgs[1].ToolCalls, 1)
+	assert.Equal(t, "/workspace/project-a", spacedMsgs[1].ToolCalls[0].ResultContent)
+}
+
+func TestOpenClawSQLiteStrippedRestorationEnforcesBlockedResultCategories(
+	t *testing.T,
+) {
+	t.Parallel()
+	for _, mode := range []string{"full sync", "rebuild"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
+			require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
+
+			execSQL := func(query string, args ...any) {
+				sqlDB, err := sql.Open("sqlite3", dbPath)
+				require.NoError(t, err)
+				defer sqlDB.Close()
+				_, err = sqlDB.ExecContext(t.Context(), query, args...)
+				require.NoError(t, err)
+			}
+
+			execSQL(`
+				CREATE TABLE transcript_events (
+					session_id TEXT NOT NULL,
+					seq INTEGER NOT NULL,
+					event_json TEXT,
+					created_at INTEGER NOT NULL,
+					event_zstd BLOB,
+					navigation_json TEXT,
+					PRIMARY KEY (session_id, seq)
+				) STRICT
+			`)
+			const (
+				wholeBashOut = "secret whole-message bash output"
+				wholeReadOut = "allowed whole-message read output"
+				resBashOut   = "secret stripped-result bash output"
+			)
+			for seq, raw := range []string{
+				`{"type":"session","version":3,"id":"blocked-cat","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
+				`{"type":"message","id":"u1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"inspect"}}`,
+				`{"type":"message","id":"a1","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_bash_whole","name":"bash","arguments":{"cmd":"env"}},{"type":"toolCall","id":"call_read_whole","name":"read","arguments":{"path":"README.md"}}]}}`,
+				`{"type":"message","id":"r1","timestamp":"2026-09-22T10:00:03Z","message":{"role":"toolResult","toolCallId":"call_bash_whole","content":[{"type":"text","text":"` + wholeBashOut + `"}]}}`,
+				`{"type":"message","id":"r2","timestamp":"2026-09-22T10:00:04Z","message":{"role":"toolResult","toolCallId":"call_read_whole","content":[{"type":"text","text":"` + wholeReadOut + `"}]}}`,
+				`{"type":"message","id":"a2","timestamp":"2026-09-22T10:00:05Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_bash_res","name":"bash","arguments":{"cmd":"id"}}]}}`,
+				`{"type":"message","id":"r3","timestamp":"2026-09-22T10:00:06Z","message":{"role":"toolResult","toolCallId":"call_bash_res","content":[{"type":"text","text":"` + resBashOut + `"}]}}`,
+			} {
+				execSQL(
+					`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES ('blocked-cat', ?, ?, ?)`,
+					seq, raw, 1_700_000_000_000+int64(seq),
+				)
+			}
+
+			// Initial sync with no blocked categories archives all tool outputs.
+			database := dbtest.OpenTestDB(t)
+			initialEngine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
+				Machine:   "local",
+			})
+			stats := initialEngine.SyncAll(t.Context(), nil)
+			initialEngine.Close()
+			require.False(t, stats.Aborted)
+			require.Zero(t, stats.Failed)
+
+			// Strip whole assistant seq=2 plus toolResult rows seq=3, 4, 6.
+			execSQL(
+				`UPDATE transcript_events SET event_json = NULL, navigation_json = ? WHERE session_id = 'blocked-cat' AND seq = 2`,
+				`{"version":1,"model":{"type":"message","id":"a1","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[]}}}`,
+			)
+			execSQL(
+				`UPDATE transcript_events SET event_json = NULL, navigation_json = ? WHERE session_id = 'blocked-cat' AND seq = 3`,
+				`{"version":1,"model":{"type":"message","id":"r1","timestamp":"2026-09-22T10:00:03Z","message":{"role":"toolResult","toolCallId":"call_bash_whole","content":[]}}}`,
+			)
+			execSQL(
+				`UPDATE transcript_events SET event_json = NULL, navigation_json = ? WHERE session_id = 'blocked-cat' AND seq = 4`,
+				`{"version":1,"model":{"type":"message","id":"r2","timestamp":"2026-09-22T10:00:04Z","message":{"role":"toolResult","toolCallId":"call_read_whole","content":[]}}}`,
+			)
+			execSQL(
+				`UPDATE transcript_events SET event_json = NULL, navigation_json = ? WHERE session_id = 'blocked-cat' AND seq = 6`,
+				`{"version":1,"model":{"type":"message","id":"r3","timestamp":"2026-09-22T10:00:06Z","message":{"role":"toolResult","toolCallId":"call_bash_res","content":[]}}}`,
+			)
+
+			// Now block Bash and run either full sync or rebuild.
+			blockedEngine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+				AgentDirs:               map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
+				Machine:                 "local",
+				BlockedResultCategories: []string{"Bash"},
+			})
+			t.Cleanup(blockedEngine.Close)
+
+			if mode == "rebuild" {
+				stats = blockedEngine.ResyncAll(t.Context(), nil)
+			} else {
+				stats = blockedEngine.SyncAll(t.Context(), nil)
+			}
+			require.False(t, stats.Aborted)
+			require.Zero(t, stats.Failed)
+
+			const sid = "openclaw:main:blocked-cat"
+			msgs, err := database.GetMessages(t.Context(), sid, 0, 10, true)
+			require.NoError(t, err)
+			require.Len(t, msgs, 3)
+
+			require.Len(t, msgs[1].ToolCalls, 2)
+			assert.Empty(t, msgs[1].ToolCalls[0].ResultContent, "blocked Bash output on preserved message must be cleared")
+			assert.Equal(t, len(wholeBashOut), msgs[1].ToolCalls[0].ResultContentLength)
+			assert.Equal(t, wholeReadOut, msgs[1].ToolCalls[1].ResultContent, "unblocked Read output must remain preserved")
+			assert.Equal(t, len(wholeReadOut), msgs[1].ToolCalls[1].ResultContentLength)
+
+			require.Len(t, msgs[2].ToolCalls, 1)
+			assert.Empty(t, msgs[2].ToolCalls[0].ResultContent, "blocked Bash output on stripped toolResult must be cleared")
+			assert.Equal(t, len(resBashOut), msgs[2].ToolCalls[0].ResultContentLength)
+		})
+	}
+}
+
+func TestOpenClawSQLiteStrippedOnlyArchiveRebuildAndReducedToolCallAndOffload(
+	t *testing.T,
+) {
+	t.Parallel()
+
+	t.Run("rebuild containing only preserved stripped OpenClaw session succeeds", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
+		require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
+
+		execSQL := func(query string, args ...any) {
+			sqlDB, err := sql.Open("sqlite3", dbPath)
+			require.NoError(t, err)
+			defer sqlDB.Close()
+			_, err = sqlDB.ExecContext(t.Context(), query, args...)
+			require.NoError(t, err)
+		}
+		execSQL(`
+			CREATE TABLE transcript_events (
+				session_id TEXT NOT NULL,
+				seq INTEGER NOT NULL,
+				event_json TEXT,
+				created_at INTEGER NOT NULL,
+				event_zstd BLOB,
+				navigation_json TEXT,
+				PRIMARY KEY (session_id, seq)
+			) STRICT
+		`)
+		for seq, raw := range []string{
+			`{"type":"session","version":3,"id":"only-stripped","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
+			`{"type":"message","id":"u1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"saved prompt"}}`,
+			`{"type":"message","id":"a1","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"saved answer"},{"type":"toolCall","id":"call-nav-1","name":"read","arguments":{"path":"README.md"}}]}}`,
+		} {
+			execSQL(
+				`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES ('only-stripped', ?, ?, ?)`,
+				seq, raw, 1_700_000_000_000+int64(seq),
+			)
+		}
+
+		database := dbtest.OpenTestDB(t)
+		engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
+			Machine:   "local",
+		})
+		t.Cleanup(engine.Close)
+
+		stats := engine.SyncAll(t.Context(), nil)
+		require.False(t, stats.Aborted)
+		require.Zero(t, stats.Failed)
+
+		// Reduce seq=2 to a navToolCall shape (name+id only, text and arguments dropped).
+		execSQL(
+			`UPDATE transcript_events SET event_json = NULL, navigation_json = ? WHERE session_id = 'only-stripped' AND seq = 2`,
+			`{"version":1,"model":{"type":"message","id":"a1","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call-nav-1","name":"read"}]}}}`,
+		)
+
+		// Rebuild with unchanged category/image policies must not abort even when
+		// the only session in the archive is preserved.
+		stats = engine.ResyncAll(t.Context(), nil)
+		require.False(t, stats.Aborted, "rebuild aborted: %+v", stats)
+		require.Zero(t, stats.Failed)
+		require.Equal(t, 1, stats.Synced)
+
+		msgs, err := database.GetMessages(t.Context(), "openclaw:main:only-stripped", 0, 10, true)
+		require.NoError(t, err)
+		require.Len(t, msgs, 2)
+		assert.Equal(t, "saved prompt", msgs[0].Content)
+		assert.Contains(t, msgs[1].Content, "saved answer")
+		require.Len(t, msgs[1].ToolCalls, 1)
+		assert.JSONEq(t, `{"path":"README.md"}`, msgs[1].ToolCalls[0].InputJSON)
+		assert.Equal(t, "README.md", msgs[1].ToolCalls[0].FilePath)
+	})
+
+	t.Run("offload image policy allows appended messages alongside pre-stripped row", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		assetsDir := t.TempDir()
+		dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
+		require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
+
+		execSQL := func(query string, args ...any) {
+			sqlDB, err := sql.Open("sqlite3", dbPath)
+			require.NoError(t, err)
+			defer sqlDB.Close()
+			_, err = sqlDB.ExecContext(t.Context(), query, args...)
+			require.NoError(t, err)
+		}
+		execSQL(`
+			CREATE TABLE transcript_events (
+				session_id TEXT NOT NULL,
+				seq INTEGER NOT NULL,
+				event_json TEXT,
+				created_at INTEGER NOT NULL,
+				event_zstd BLOB,
+				navigation_json TEXT,
+				PRIMARY KEY (session_id, seq)
+			) STRICT
+		`)
+		execSQL(
+			`INSERT INTO transcript_events(session_id, seq, event_json, created_at, navigation_json) VALUES
+				('offload-mixed', 0, ?, 1700000000000, NULL),
+				('offload-mixed', 1, NULL, 1700000000001, ?),
+				('offload-mixed', 2, ?, 1700000000002, NULL),
+				('offload-mixed', 3, ?, 1700000000003, NULL)`,
+			`{"type":"session","version":3,"id":"offload-mixed","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
+			`{"version":1,"model":{"type":"message","id":"m1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":[]}}}`,
+			`{"type":"message","id":"m2","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_img","name":"read","arguments":{"path":"img.png"}}]}}`,
+			`{"type":"message","id":"m3","timestamp":"2026-09-22T10:00:03Z","message":{"role":"toolResult","toolCallId":"call_img","content":[{"type":"text","text":"[{\"type\":\"input_image\",\"image_url\":\"data:image/png;base64,aGVsbG8=\"}]"}]}}`,
+		)
+
+		database := dbtest.OpenTestDB(t)
+		database.SetAssetsDir(assetsDir)
+		database.SetToolResultImages(config.ToolResultImagesOffload)
+		engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+			AgentDirs:        map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
+			Machine:          "local",
+			ToolResultImages: config.ToolResultImagesOffload,
+			AssetsDir:        assetsDir,
+		})
+		t.Cleanup(engine.Close)
+
+		stats := engine.SyncAll(t.Context(), nil)
+		require.False(t, stats.Aborted)
+		require.Zero(t, stats.Failed)
+
+		// Append a new user turn while the pre-stripped row and offloaded image stay.
+		execSQL(
+			`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES ('offload-mixed', 4, ?, 1700000000004)`,
+			`{"type":"message","id":"m4","timestamp":"2026-09-22T10:00:04Z","message":{"role":"user","content":"appended after image offload"}}`,
+		)
+		stats = engine.SyncAll(t.Context(), nil)
+		require.False(t, stats.Aborted)
+		require.Zero(t, stats.Failed)
+
+		msgs, err := database.GetMessages(t.Context(), "openclaw:main:offload-mixed", 0, 10, true)
+		require.NoError(t, err)
+		require.Len(t, msgs, 2)
+		require.Len(t, msgs[0].ToolCalls, 1)
+		assert.Contains(t, msgs[0].ToolCalls[0].ResultContent, "agentsview_image")
+		assert.Equal(t, "appended after image offload", msgs[1].Content)
+	})
 }
