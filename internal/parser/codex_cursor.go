@@ -601,10 +601,9 @@ func (s *codexCursorState) observeTokenUsage(raw, dedupKey string, cumulative in
 		// tokens on top.
 		mirror = cumulative-s.lastTokenCountTotal <= s.recordTotalSinceTokenCount
 	case s.pendingUsageRecordThreadTotalKnown:
-		// Before any token_count baseline is known (a fresh session, or a
-		// paginated page whose referenced history_base rollout is absent),
-		// the record's thread total bounds a mirror even when an earlier
-		// compaction left total_token_usage behind thread_token_usage.
+		// Before the first token_count in this file (a fresh session, fork, or
+		// revert page), the record's thread total bounds a mirror even when an
+		// earlier compaction left total_token_usage behind thread_token_usage.
 		mirror = cumulative <= s.pendingUsageRecordThreadTotal
 	}
 	s.lastTokenUsageDigest = digest

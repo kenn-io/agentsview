@@ -899,8 +899,12 @@ fixtures retain this field; missing identities remain source-local.
   (such as a fresh session, fork, or revert page), the record's
   `thread_token_usage.total_tokens` bounds the mirror
   (`total_token_usage <= thread_token_usage`). A larger total means a separate
-  response, so both count. Checking the `token_count` delta first keeps
-  matching mirrors after foreground remote compaction, where
+  response, so both count. The parser does not read `history_base` ancestors,
+  so on a revert page or referenced fork that starts after a compaction, a
+  separate count-only response whose counters equal an unmirrored record's
+  before the page's first `token_count` counts once. Checking the
+  `token_count` delta first keeps matching mirrors after foreground remote
+  compaction, where
   [compact_remote_v2.rs](https://github.com/openai/codex/blob/57a86aa4a619b4df16421777106c529f88d16776/codex-rs/core/src/compact_remote_v2.rs#L534-L543)
   calls `record_observed_response_completed` (advancing
   `thread_token_usage`) without calling `update_token_usage_info`, and
@@ -917,23 +921,16 @@ fixtures retain this field; missing identities remain source-local.
   tokens, so billing counts them once. A `compacted` record removes an
   unmirrored compaction record's tokens from the pending `token_count` delta
   budget so missing `recompute_token_usage` snapshots cannot inflate mirror
-  limits, suppressed fork-replay usage records, `compacted` lines, and
+  limits, and suppressed fork-replay usage records, `compacted` lines, and
   `token_count` events seed the cumulative baseline for the child's first turn
-  without affecting dedup keys, and paginated revert pages and referenced
-  forks recover the last inherited `token_count` cumulative total from their
-  `history_base` chain (matching
-  [last_token_info_from_rollout](https://github.com/openai/codex/blob/57a86aa4a619b4df16421777106c529f88d16776/codex-rs/core/src/session/mod.rs#L1946-L1951)
-  and
-  [session/mod.rs](https://github.com/openai/codex/blob/57a86aa4a619b4df16421777106c529f88d16776/codex-rs/core/src/session/mod.rs#L2225-L2233)),
-  falling back to `thread_token_usage` when the referenced base rollout is
-  unavailable. Checkpoint version 10 retains this state across appends. Data
-  version 201 reparses Codex, TraeX, Augure Code, and Open Interpreter. Data
-  version 209 reparses Codex-family sessions whose transcripts contain
-  `token_usage_record` in place. `TestCodexTokenUsageRecordAndMirror`,
+  without affecting dedup keys. Checkpoint version 10 retains this state
+  across appends. Data version 201 reparses Codex, TraeX, Augure Code, and
+  Open Interpreter. Data version 209 reparses Codex-family sessions whose
+  transcripts contain `token_usage_record` in place.
+  `TestCodexTokenUsageRecordAndMirror`,
   `TestCodexRecordMirrorUsesRecordThreadTotal`,
-  `TestCodexRecordMirrorAfterCompactionCountsEachResponseOnce`,
-  `TestCodexPostCompactionIncrementalMatchesFullParse`, and
-  `TestCodexPaginatedHistoryBaseSeedsUsageBaseline` cover these cases.
+  `TestCodexRecordMirrorAfterCompactionCountsEachResponseOnce`, and
+  `TestCodexPostCompactionIncrementalMatchesFullParse` cover these cases.
 
 - **Archived shell argv:** Older Codex shell calls record `command` as an
   argument array, including `bash -lc` scripts. Commit links read these arrays
