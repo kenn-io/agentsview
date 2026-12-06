@@ -306,15 +306,7 @@ func TestStartupCatchupSkipsSettledSessionRefresh(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, before)
 	ingestion := newDaemonIngestionDeferred(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
-	defer func() {
-		ingestion.mu.Lock()
-		ingestion.watchers = nil
-		ingestion.mu.Unlock()
-		ingestion.Stop()
-	}()
-	ingestion.mu.Lock()
-	ingestion.watchers = &ingestionWatchers{}
-	ingestion.mu.Unlock()
+	defer ingestion.Stop()
 	require.NoError(t, os.WriteFile(reloadGeminiSessionPath(root, "aaa"), []byte(testjsonl.GeminiSessionJSON("aaa", "project", "2026-08-09T10:00:00Z", "2026-08-09T10:02:00Z", []map[string]any{
 		testjsonl.GeminiUserMsg("user", "2026-08-09T10:00:00Z", "hello from aaa"),
 		testjsonl.GeminiUserMsg("user", "2026-08-09T10:02:00Z", "new after catch-up"),

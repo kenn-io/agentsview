@@ -417,13 +417,12 @@ func (d *daemonIngestion) EnsureFresh(ctx context.Context) bool {
 	}
 }
 
-// RefreshSessionDuringStartupCatchup covers writes made before a watch
-// attaches, until startup reconciliation completes. The refresh
-// belongs to the daemon, so a request that gives up after its budget leaves it
-// running for the next read.
+// RefreshSessionDuringStartupCatchup refreshes a session until startup
+// reconciliation completes. The refresh belongs to the daemon, so a request
+// that gives up after its budget leaves it running for the next read.
 func (d *daemonIngestion) RefreshSessionDuringStartupCatchup(ctx context.Context, sessionID string) {
 	d.mu.Lock()
-	pending := !d.stopped && (d.watchers == nil || !d.engine.StartupReconciled())
+	pending := !d.stopped && !d.engine.StartupReconciled()
 	d.mu.Unlock()
 	if !pending || d.database.NeedsResync() {
 		return
