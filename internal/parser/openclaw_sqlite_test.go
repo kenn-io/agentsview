@@ -2357,20 +2357,31 @@ func TestOpenClawSQLiteTracksStrippedNavigationMessages(t *testing.T) {
 
 	_, err := db.ExecContext(t.Context(),
 		`INSERT INTO transcript_events(session_id, seq, event_json, created_at, event_utf8_bytes, navigation_json) VALUES
-			('s1', 0, ?, 1700000000000, NULL, NULL),
-			('s1', 1, NULL, 1700000000001, 128, ?),
-			('s1', 2, NULL, 1700000000002, 128, ?),
-			('s1', 3, ?, 1700000000003, NULL, NULL),
-			('s1', 4, NULL, 1700000000004, 128, ?)`,
-		`{"type":"session","version":3,"id":"s1","cwd":"/workspace/proj"}`,
-		// Omitted empty user navigation_json message
+			('stripped-user', 0, ?, 1700000000000, NULL, NULL),
+			('stripped-user', 1, NULL, 1700000000001, 128, ?),
+			('stripped-user', 2, ?, 1700000000002, NULL, NULL),
+			('stripped-usage', 0, ?, 1700000000000, NULL, NULL),
+			('stripped-usage', 1, NULL, 1700000000001, 128, ?),
+			('stripped-tool-result', 0, ?, 1700000000000, NULL, NULL),
+			('stripped-tool-result', 1, ?, 1700000000001, NULL, NULL),
+			('stripped-tool-result', 2, NULL, 1700000000002, 128, ?),
+			('intact-nav', 0, ?, 1700000000000, NULL, NULL),
+			('intact-nav', 1, NULL, 1700000000001, 128, ?),
+			('intact-nav', 2, NULL, 1700000000002, 128, ?)`,
+		`{"type":"session","version":3,"id":"stripped-user","cwd":"/workspace/proj"}`,
 		`{"version":1,"report":{"kind":"canonical","entry":{"id":"m1","timestamp":"2026-09-01T11:32:38.000Z","type":"message"}},"navigation":{"type":"message","id":"m1","message":{"role":"user"}},"model":null}`,
-		// Ignored non-message navigation_json row
-		`{"version":1,"report":{"kind":"ignored"},"navigation":{},"model":{}}`,
-		// Intact full assistant message
 		`{"type":"message","id":"m2","timestamp":"2026-09-01T11:32:39.000Z","message":{"role":"assistant","content":[{"type":"text","text":"kept reply"}]}}`,
-		// Usage-only metadata assistant navigation_json row
-		`{"version":1,"model":{"type":"message","id":"m3","timestamp":"2026-09-01T11:32:40.000Z","message":{"role":"assistant","model":"claude-sonnet-4","content":[],"usage":{"input":12,"output":8}}}}`,
+
+		`{"type":"session","version":3,"id":"stripped-usage","cwd":"/workspace/proj"}`,
+		`{"version":1,"model":{"type":"message","id":"u1","timestamp":"2026-09-01T11:32:40.000Z","message":{"role":"assistant","model":"claude-sonnet-4","content":[],"usage":{"input":12,"output":8}}}}`,
+
+		`{"type":"session","version":3,"id":"stripped-tool-result","cwd":"/workspace/proj"}`,
+		`{"type":"message","id":"c1","timestamp":"2026-09-01T11:32:41.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_1","name":"bash","arguments":{"cmd":"pwd"}}]}}`,
+		`{"version":1,"model":{"type":"message","id":"r1","timestamp":"2026-09-01T11:32:42.000Z","message":{"role":"toolResult","toolCallId":"call_1","content":[]}}}`,
+
+		`{"type":"session","version":3,"id":"intact-nav","cwd":"/workspace/proj"}`,
+		`{"version":1,"report":{"kind":"ignored"},"navigation":{},"model":{}}`,
+		`{"version":1,"model":{"type":"message","id":"ok1","timestamp":"2026-09-01T11:32:43.000Z","message":{"role":"assistant","content":[{"type":"text","text":"full nav reply"}]}}}`,
 	)
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
@@ -2379,31 +2390,21 @@ func TestOpenClawSQLiteTracksStrippedNavigationMessages(t *testing.T) {
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
-	require.Len(t, sources, 1)
+	require.Len(t, sources, 4)
 
-	fp, err := provider.Fingerprint(t.Context(), sources[0])
-	require.NoError(t, err)
-	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0], Fingerprint: fp})
-	require.NoError(t, err)
-	require.Len(t, outcome.Results, 1)
+	gotStripped := make(map[string]bool, len(sources))
+	for _, src := range sources {
+		fp, fpErr := provider.Fingerprint(t.Context(), src)
+		require.NoError(t, fpErr)
+		outcome, parseErr := provider.Parse(t.Context(), ParseRequest{Source: src, Fingerprint: fp})
+		require.NoError(t, parseErr)
+		require.Len(t, outcome.Results, 1)
+		res := outcome.Results[0].Result
+		gotStripped[res.Session.ID] = res.Session.HasOpenClawStrippedNavigation
+	}
 
-	res := outcome.Results[0].Result
-	require.Len(t, res.Messages, 2)
-	assert.Equal(t, "kept reply", res.Messages[0].Content)
-	assert.Empty(t, res.Messages[1].Content)
-	assert.True(t, res.Messages[1].IsSystem)
-
-	stripped := res.Session.OpenClawStrippedMessages
-	require.Len(t, stripped, 2)
-	assert.Equal(t, -1, stripped[0].EmittedOrdinal)
-	assert.Equal(t, 0, stripped[0].BeforeOrdinal)
-	assert.Equal(t, RoleUser, stripped[0].Role)
-	assert.False(t, stripped[0].IsToolResult)
-	assert.Equal(t, time.Date(2026, 9, 1, 11, 32, 38, 0, time.UTC), stripped[0].Timestamp)
-
-	assert.Equal(t, 1, stripped[1].EmittedOrdinal)
-	assert.Equal(t, 1, stripped[1].BeforeOrdinal)
-	assert.Equal(t, RoleAssistant, stripped[1].Role)
-	assert.False(t, stripped[1].IsToolResult)
-	assert.Equal(t, time.Date(2026, 9, 1, 11, 32, 40, 0, time.UTC), stripped[1].Timestamp)
+	assert.True(t, gotStripped["openclaw:main:stripped-user"])
+	assert.True(t, gotStripped["openclaw:main:stripped-usage"])
+	assert.True(t, gotStripped["openclaw:main:stripped-tool-result"])
+	assert.False(t, gotStripped["openclaw:main:intact-nav"])
 }

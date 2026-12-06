@@ -1695,11 +1695,11 @@ type ParsedSession struct {
 	// ai-title records keep precedence across subagent continuations.
 	claudeMetaTitleOnly bool
 
-	// OpenClawStrippedMessages records SQLite transcript_events rows whose
-	// payload resolved to metadata-only navigation_json with empty message
-	// content, so sync can preserve archived text without blocking initial
-	// imports, legitimate edits, or legitimate deletions.
-	OpenClawStrippedMessages []OpenClawStrippedMessage `json:"openclaw_stripped_messages,omitempty"`
+	// HasOpenClawStrippedNavigation reports that at least one SQLite
+	// transcript_events row decoded from metadata-only navigation_json with
+	// empty message or tool-result body content, so sync preserves previously
+	// archived transcript content instead of overwriting it with placeholders.
+	HasOpenClawStrippedNavigation bool `json:"has_openclaw_stripped_navigation,omitempty"`
 
 	TotalOutputTokens    int
 	PeakContextTokens    int
@@ -1741,20 +1741,6 @@ type ParsedSession struct {
 	// than a caller-supplied project hint, so fork relabels can rebrand
 	// the producer name without touching explicit hints.
 	projectSynthesizedByHermes bool
-}
-
-// OpenClawStrippedMessage records a SQLite transcript_events row that decoded
-// from metadata-only navigation_json with no message body content.
-type OpenClawStrippedMessage struct {
-	// EmittedOrdinal is the Ordinal stamped on the emitted ParsedMessage when
-	// a metadata-only placeholder row (such as a usage-only assistant row) was
-	// emitted, or -1 if the empty message was omitted by the record builder.
-	EmittedOrdinal int       `json:"emitted_ordinal"`
-	BeforeOrdinal  int       `json:"before_ordinal"`
-	Role           RoleType  `json:"role,omitempty"`
-	Timestamp      time.Time `json:"timestamp,omitzero"`
-	IsToolResult   bool      `json:"is_tool_result,omitempty"`
-	ToolUseID      string    `json:"tool_use_id,omitempty"`
 }
 
 // ParsedToolCall holds a single tool invocation extracted from

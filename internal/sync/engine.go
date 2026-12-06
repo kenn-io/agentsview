@@ -12565,7 +12565,7 @@ func (e *Engine) reconcileProviderHistoryContext(
 			path := candidate.Parsed.Session.File.Path
 			_, _, sqliteMember := parser.ParseVirtualSourcePathForBase(path, "openclaw-agent.sqlite")
 			if sqliteMember {
-				if len(candidate.Parsed.Session.OpenClawStrippedMessages) == 0 {
+				if !candidate.Parsed.Session.HasOpenClawStrippedNavigation {
 					break
 				}
 				store := e.historyStore()
