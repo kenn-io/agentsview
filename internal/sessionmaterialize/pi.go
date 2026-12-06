@@ -3,7 +3,8 @@ package sessionmaterialize
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
@@ -67,6 +68,9 @@ func materializePi(ctx context.Context, cfg config.Config, session *db.Session, 
 	}
 	if err != nil {
 		return Result{}, fmt.Errorf("reading native Pi transcript: %w", err)
+	}
+	if len(data) == 0 {
+		return Result{}, errors.New("reading native Pi transcript: empty transcript")
 	}
 	data, err = relocatePiHeader(data, id, filepath.Base(name), cwd)
 	if err != nil {
@@ -187,22 +191,21 @@ func relocatePiHeader(data []byte, id, basename, cwd string) ([]byte, error) {
 	if cwd == "" {
 		return data, nil
 	}
-	decoder := json.NewDecoder(bytes.NewReader(line))
-	if _, err := decoder.Token(); err != nil {
+	decoder := jsontext.NewDecoder(bytes.NewReader(line))
+	if _, err := decoder.ReadToken(); err != nil {
 		return nil, err
 	}
 	start, end, count := -1, -1, 0
-	for decoder.More() {
-		key, err := decoder.Token()
+	for decoder.PeekKind() != '}' {
+		key, err := decoder.ReadToken()
 		if err != nil {
 			return nil, err
 		}
 		offset := int(decoder.InputOffset())
-		var value json.RawMessage
-		if err := decoder.Decode(&value); err != nil {
+		if _, err := decoder.ReadValue(); err != nil {
 			return nil, err
 		}
-		if key == "cwd" {
+		if key.String() == "cwd" {
 			count++
 			colon := bytes.IndexByte(line[offset:], ':')
 			if colon < 0 {
