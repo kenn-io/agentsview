@@ -62,11 +62,12 @@ func resumeInRex(
 			if _, err := run(ctx, rexBin, "focus", "--session", block, block); err != nil {
 				return fmt.Errorf("focusing Rex block: %w", err)
 			}
+			showRexTab(ctx, run, rexBin, block)
 			return activateRex(ctx, run)
 		}
 	}
 
-	args := []string{"run", "--interactive"}
+	args := []string{"run", "--interactive", "--json"}
 	if len(blocks) > 0 {
 		// Rex refuses to pick a session when it has more than one.
 		args = append(args, "--session", blocks[0])
@@ -76,10 +77,60 @@ func resumeInRex(
 	}
 	args = append(args, "--")
 	args = append(args, argv...)
-	if _, err := run(ctx, rexBin, args...); err != nil {
+	out, err = run(ctx, rexBin, args...)
+	if err != nil {
 		return fmt.Errorf("running resume command in Rex: %w", err)
 	}
+	var created struct {
+		BlockIDs []string `json:"block_ids"`
+	}
+	if json.Unmarshal(out, &created) == nil && len(created.BlockIDs) > 0 {
+		showRexTab(ctx, run, rexBin, created.BlockIDs[0])
+	}
 	return activateRex(ctx, run)
+}
+
+// showRexTab asks each Rex app to show the tab that holds block. The rex
+// CLI changes which tab the server calls active, but an app keeps showing
+// the tab it was on. An app accepts the request only when its Remote
+// Control setting is on, so a refusal is expected and is not an error: the
+// session is running either way, and the user selects the tab by hand.
+func showRexTab(ctx context.Context, run commandRunner, rexBin, block string) {
+	out, err := run(ctx, rexBin, "block", "inspect", block, "--session", block, "--json")
+	if err != nil {
+		return
+	}
+	var where struct {
+		SessionID string `json:"session_id"`
+		Block     struct {
+			WindowID string `json:"window_id"`
+		} `json:"block"`
+	}
+	if json.Unmarshal(out, &where) != nil || where.SessionID == "" {
+		return
+	}
+	out, err = run(ctx, rexBin, "client", "ls", "--json")
+	if err != nil {
+		return
+	}
+	var connected struct {
+		Clients []struct {
+			ClientID string `json:"client_id"`
+			Info     struct {
+				Kind string `json:"kind"`
+			} `json:"info"`
+		} `json:"clients"`
+	}
+	if json.Unmarshal(out, &connected) != nil {
+		return
+	}
+	for _, client := range connected.Clients {
+		if client.Info.Kind != "app" {
+			continue
+		}
+		_, _ = run(ctx, rexBin, "do", "--client", client.ClientID, "session.select",
+			"session_id="+where.SessionID, "window_id="+where.Block.WindowID)
+	}
 }
 
 // rexBlockRunning returns the first block whose program reported sessionID

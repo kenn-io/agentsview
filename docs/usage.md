@@ -1200,6 +1200,11 @@ installed. If a Rex pane already runs the session, AgentsView focuses that pane
 instead of resuming the session a second time. Otherwise it resumes the session
 in a new tab. A fork always opens in a new tab.
 
+Rex shows that tab only when Remote Control is on in Rex's own settings
+(**Settings > General**). This setting is unrelated to Claude Code's Remote
+Control. While it is off, Rex comes to the front on the tab it already showed,
+and you select the session's tab yourself.
+
 ![Session resume menu](/docs/assets/generated/screenshots/session-resume-menu.png)
 
 For supported remote sessions, choose **Copy command** and paste the resume
