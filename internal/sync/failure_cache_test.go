@@ -1404,3 +1404,56 @@ func TestStartupVanishedSourcePreservesUnavailableGeminiRoot(t *testing.T) {
 func geminiRetrySession(id string) string {
 	return `{"sessionId":"` + id + `","projectHash":"project","startTime":"2026-01-01T00:00:00Z","lastUpdated":"2026-01-01T00:01:00Z","messages":[{"id":"m1","timestamp":"2026-01-01T00:00:00Z","type":"user","content":"hello"}]}`
 }
+
+func TestStartupVanishedDuplicateRetryDiscoveryFailure(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	write := func(project string) string {
+		path := filepath.Join(root, "tmp", project, "chats", "session-duplicate.json")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(geminiRetrySession("duplicate")), 0o644))
+		return path
+	}
+	first := write("first")
+	second := write("second")
+	require.NoError(t, os.Chtimes(first, time.Unix(200, 0), time.Unix(200, 0)))
+	require.NoError(t, os.Chtimes(second, time.Unix(100, 0), time.Unix(100, 0)))
+	factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
+	require.True(t, ok)
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
+	database := openTestDB(t)
+	initial := NewEngine(t.Context(), database, cfg)
+	initialStats := initial.SyncAll(t.Context(), nil)
+	require.True(t, initialStats.ProcessingComplete())
+	initial.Close()
+	require.NoError(t, os.Chtimes(first, time.Unix(300, 0), time.Unix(300, 0)))
+	var passes atomic.Int32
+	cfg.ProviderFactories[0] = vanishingGeminiFactory{ProviderFactory: factory, path: first, passes: &passes, retry: func() error { return errors.New("discovery unavailable") }}
+	engine := NewEngine(t.Context(), database, cfg)
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(WithStartupReconciliation(t.Context()), nil)
+	assert.False(t, stats.ProcessingComplete())
+	session, err := database.GetSessionFull(t.Context(), "gemini:duplicate")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Nil(t, session.SourceMissingAt)
+}
+
+func TestVanishedSourceReturnedBeforeMarking(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := writeClaudeProjectSession(t, root, "project", "returned")
+	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	require.True(t, ok)
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}})
+	t.Cleanup(engine.Close)
+	initial := engine.SyncAll(t.Context(), nil)
+	require.True(t, initial.ProcessingComplete())
+	stats := SyncStats{vanishedSources: []db.SessionSourcePath{{Agent: string(parser.AgentClaude), FilePath: path}}}
+	require.NoError(t, engine.markVanishedSourcesMissing(t.Context(), string(parser.AgentClaude), []string{root}, &stats))
+	session, err := database.GetSessionFull(t.Context(), "returned")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Nil(t, session.SourceMissingAt)
+}

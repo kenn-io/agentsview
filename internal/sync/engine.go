@@ -4857,6 +4857,13 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		cleaned = true
 		return stats, metrics, 0, eligibility, nil, err
 	}
+	if failures == 0 {
+		if err := e.markRecoverySourcesMissing(ctx); err != nil {
+			stats.Aborted = true
+			stats.providerFailures++
+			return stats, mergeMetrics(spool.Metrics()), 0, eligibility, nil, err
+		}
+	}
 	e.finishStreamingSQLiteContainerDiscovery()
 	authoritativeProviders := make(map[parser.AgentType]struct{}, len(completedScopes))
 	for _, completed := range completedScopes {
@@ -4906,9 +4913,9 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			ctx, page, providers, force,
 		)
 		if err != nil {
-			if missing, ok := errors.AsType[*os.PathError](err); ok && missing.Op == "rehydrate" && ctx.Value(startupReconciliationKey{}) == true {
+			if missing, ok := errors.AsType[*vanishedReconciliationSourceError](err); ok && ctx.Value(startupReconciliationKey{}) == true {
 				for _, candidate := range page {
-					if candidate.Path == missing.Path {
+					if candidate.Path == missing.path {
 						stats.vanishedSources = append(stats.vanishedSources, db.SessionSourcePath{Agent: string(candidate.Provider), FilePath: candidate.Path})
 					}
 				}
@@ -4936,7 +4943,6 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			syncWriteDefault, collectAndBatchOptions{skipVanishedSources: ctx.Value(startupReconciliationKey{}) == true},
 		)
 		mergeReconciliationSyncStats(&stats, pageStats)
-		stats.vanishedSources = pageStats.vanishedSources
 		if pageStats.Aborted || pageStats.Failed > 0 {
 			cleanupErr := e.revokeRejectedReconciliationBaselines(
 				ctx,
@@ -6023,12 +6029,31 @@ func reconciliationWatchRoot(
 	return best
 }
 
+type recoveryMissingSourcesKey struct{}
+
+type recoveryMissingSources struct {
+	agent string
+	roots []string
+	stats *SyncStats
+}
+
+func (e *Engine) markRecoverySourcesMissing(ctx context.Context) error {
+	recovery, _ := ctx.Value(recoveryMissingSourcesKey{}).(*recoveryMissingSources)
+	if recovery == nil {
+		return nil
+	}
+	return e.markVanishedSourcesMissing(ctx, recovery.agent, recovery.roots, recovery.stats)
+}
+
 func (e *Engine) markVanishedSourcesMissing(ctx context.Context, agent string, roots []string, stats *SyncStats) error {
 	var members []sourceMissingMember
 	for _, source := range stats.vanishedSources {
 		if source.Agent != agent || !slices.ContainsFunc(roots, func(root string) bool {
 			return samePathOrDescendant(validatedProviderSourceStatPath(source.FilePath), root)
 		}) {
+			continue
+		}
+		if !e.sourcePathMissing(parser.DiscoveredFile{Path: source.FilePath}) {
 			continue
 		}
 		for _, agent := range parser.ProviderStoredAgents(parser.AgentType(source.Agent)) {
@@ -6046,6 +6071,12 @@ func (e *Engine) markVanishedSourcesMissing(ctx context.Context, agent string, r
 	stats.Tombstoned += marked
 	stats.sourceMissingArchiveMembers = append(stats.sourceMissingArchiveMembers, deferred...)
 	return errors.Join(err, e.revokeRejectedReconciliationBaselines(ctx, nil, rejected))
+}
+
+type vanishedReconciliationSourceError struct{ path string }
+
+func (e *vanishedReconciliationSourceError) Error() string {
+	return "reconciliation source vanished: " + e.path
 }
 
 func (e *Engine) rehydrateReconciliationPage(
@@ -6119,7 +6150,7 @@ func (e *Engine) rehydrateReconciliationPage(
 		}
 		if matched == nil {
 			if e.sourcePathMissing(parser.DiscoveredFile{Path: candidate.Path}) {
-				return nil, &os.PathError{Op: "rehydrate", Path: candidate.Path, Err: os.ErrNotExist}
+				return nil, &vanishedReconciliationSourceError{path: candidate.Path}
 			}
 			return nil, fmt.Errorf("rehydrate %s source %s: canonical source not found", candidate.Provider, candidate.Path)
 		}
@@ -7018,12 +7049,10 @@ func (e *Engine) syncAllLocked(
 				return samePathOrDescendant(root, missing) || samePathOrDescendant(missing, root)
 			})
 		})
-		if err := e.markVanishedSourcesMissing(ctx, source.Agent, roots, &stats); err != nil {
-			stats.providerFailures++
-			continue
-		}
 		if e.archiveStore == nil {
 			e.recoverVanishedAgent(ctx, parser.AgentType(source.Agent), roots, all, &stats)
+		} else if err := e.markVanishedSourcesMissing(ctx, source.Agent, roots, &stats); err != nil {
+			stats.providerFailures++
 		}
 	}
 
@@ -7197,6 +7226,7 @@ func (e *Engine) syncAllLocked(
 
 func (e *Engine) recoverVanishedAgent(ctx context.Context, agent parser.AgentType, roots []string, all []parser.DiscoveredFile, stats *SyncStats) {
 	ctx = context.WithValue(ctx, recoveryAttemptKey{}, true)
+	ctx = context.WithValue(ctx, recoveryMissingSourcesKey{}, &recoveryMissingSources{agent: string(agent), roots: roots, stats: stats})
 	recovered, _, _, err := e.reconcileScopedWatchRootsLocked(ctx, agent, roots, false, false, nil)
 	if len(recovered.vanishedSources) > 0 {
 		recovered.Aborted = true
@@ -9276,7 +9306,7 @@ func (e *Engine) collectAndBatchWithOptions(
 		}
 		if r.incremental != nil && reserved[applyIDPrefixToID(e.idPrefix, r.incremental.sessionID)] {
 			stats.RecordSkip()
-			stats.filesOK++
+			recordFileOK(r)
 			stats.sessionPushReservedFiles++
 			e.noteSQLiteContainerResult(r.containerResultPath(), true)
 			r.releaseAll()
