@@ -10,6 +10,9 @@ import { ui } from "../../stores/ui.svelte.js";
 import { sync } from "../../stores/sync.svelte.js";
 import * as runtime from "../../api/runtime.js";
 
+const mocks = vi.hoisted(() => ({ copyToClipboard: vi.fn<(text: string) => Promise<boolean>>() }));
+vi.mock("../../utils/clipboard.js", () => ({ copyToClipboard: mocks.copyToClipboard }));
+
 let component: ReturnType<typeof mount>;
 const writableVersion = {
   api_version: 1,
@@ -68,6 +71,7 @@ afterEach(() => {
   sync.serverVersion = null;
   sync.collectionOff = null;
   vi.restoreAllMocks();
+  mocks.copyToClipboard.mockReset();
   router.route = "sessions";
   router.params = {};
   window.history.replaceState(null, "", "/");
@@ -194,7 +198,36 @@ describe("EmptyArchivePanel", () => {
     expect(document.body.textContent).toContain("No sessions yet");
     expect(document.body.textContent).not.toContain("Detected on");
     expect(document.body.textContent).not.toContain("Import a ChatGPT export");
-    expect(document.body.textContent).not.toContain("Ask your coding agent");
+    expect(document.body.textContent).not.toContain("Set up with your coding agent");
+  });
+
+  const promptButton = () =>
+    [...document.querySelectorAll<HTMLButtonElement>(".empty-archive-prompt button")].find((item) =>
+      ["Copy prompt", "Copied"].includes(item.textContent?.trim() ?? ""),
+    )!;
+
+  it("copies the setup prompt with its commands and confirms the copy", async () => {
+    mocks.copyToClipboard.mockResolvedValue(true);
+    component = mount(EmptyArchivePanel, { target: document.body });
+    await tick();
+    expect(document.querySelector(".empty-archive-prompt-text code")?.textContent).toBe(
+      "agentsview agent setup",
+    );
+    promptButton().click();
+    await vi.waitFor(() => expect(promptButton().textContent?.trim()).toBe("Copied"));
+    const copied = mocks.copyToClipboard.mock.calls[0]![0];
+    expect(copied).toContain("https://agentsview.io/llms.txt");
+    expect(copied).toContain("`agentsview agent setup`");
+  });
+
+  it("keeps the copy label when the clipboard refuses", async () => {
+    mocks.copyToClipboard.mockResolvedValue(false);
+    component = mount(EmptyArchivePanel, { target: document.body });
+    await tick();
+    promptButton().click();
+    await vi.waitFor(() => expect(mocks.copyToClipboard).toHaveBeenCalledTimes(1));
+    await tick();
+    expect(promptButton().textContent?.trim()).toBe("Copy prompt");
   });
 
   it("explains browser sync on a remote connection", async () => {

@@ -14,8 +14,9 @@ Sessions in those folders appear automatically. **Choose folders** opens
 **Settings > Session providers**, **Sync now** scans the folders again, and
 **Folders AgentsView checks** lists every folder it looks in. To bring in chat
 history, use **Import a ChatGPT export**, **Import a Claude.ai export**, or
-**Sync ChatGPT or Claude.ai from your browser**. The page also has a prompt you
-can copy into a coding agent so it can check your setup and run
+**Sync ChatGPT or Claude.ai from your browser**. Under **Set up with your coding
+agent**, **Copy prompt** copies a prompt that asks a coding agent to check that
+AgentsView finds your agents' session folders and to run
 `agentsview agent setup`.
 
 Once your archive has sessions and none is selected, AgentsView shows the
