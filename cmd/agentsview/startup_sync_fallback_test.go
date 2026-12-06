@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,8 +15,56 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/server"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
+
+func TestDeferredStartupOpensWatcherDispatchDuringSync(t *testing.T) {
+	root := t.TempDir()
+	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
+	writeReloadGeminiSession(t, root, "aaa")
+	database := dbtest.OpenTestDB(t)
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	defer releaseOnce()
+	factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
+	require.True(t, ok)
+	var ingestion *daemonIngestion
+	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{
+		AgentDirs: cfg.AgentDirs, Machine: "local", DeferStartupMaintenance: true,
+		ProviderFactories:   []parser.ProviderFactory{startupReadFactory{ProviderFactory: factory, liveEntered: entered, liveRelease: release}},
+		OnStartupReconciled: func(syncpkg.SyncStats, error) { ingestion.OpenWatcherDispatch() },
+	})
+	t.Cleanup(engine.Close)
+	idle := server.NewIdleTracker(0, func() {})
+	ingestion = newDaemonIngestionDeferred(t.Context(), cfg, engine, database, idle, nil)
+	t.Cleanup(ingestion.Stop)
+	timeout := make(chan time.Time, 1)
+	done := make(chan error, 1)
+	go func() {
+		_, err := runDeferredStartupSyncFallback(t.Context(), engine, idle, timeout, false, ingestion.OpenWatcherDispatch)
+		done <- err
+	}()
+	timeout <- time.Now()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "deferred sync did not start")
+	}
+	ingestion.mu.Lock()
+	open := ingestion.dispatchOpen
+	ingestion.mu.Unlock()
+	assert.True(t, open, "watcher updates must be admitted while deferred sync is reading")
+	releaseOnce()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "deferred sync did not finish")
+	}
+}
 
 func TestRunDeferredStartupSyncFallbackPerformsSkippedSync(t *testing.T) {
 	for _, firstImport := range []bool{false, true} {
@@ -32,7 +81,7 @@ func TestRunDeferredStartupSyncFallbackPerformsSkippedSync(t *testing.T) {
 			t.Cleanup(engine.Close)
 			timeout := make(chan time.Time, 1)
 			timeout <- time.Now()
-			ran, err := runDeferredStartupSyncFallback(t.Context(), cfg, engine, database, nil, nil, timeout, firstImport)
+			ran, err := runDeferredStartupSyncFallback(t.Context(), engine, nil, timeout, firstImport, func() {})
 			require.NoError(t, err)
 			assert.True(t, ran)
 			found := false
@@ -68,7 +117,7 @@ func TestRunDeferredStartupSyncFallbackSkipsWhenAlreadyReconciled(t *testing.T) 
 	timeout := make(chan time.Time, 1)
 	timeout <- time.Now()
 	ran, err := runDeferredStartupSyncFallback(
-		t.Context(), config.Config{}, engine, database, nil, nil, timeout, false,
+		t.Context(), engine, nil, timeout, false, func() {},
 	)
 
 	require.NoError(t, err)

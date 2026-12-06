@@ -139,11 +139,13 @@ func warnMissingDirs(dirs []string, label string) {
 }
 
 type serveOptions struct {
-	ReplaceDaemon   bool
-	SkipInitialSync bool
-	BasePath        string
-	Pprof           bool
-	RestartArgs     []string
+	ReplaceDaemon      bool
+	SkipInitialSync    bool
+	BasePath           string
+	Pprof              bool
+	RestartArgs        []string
+	providerFactories  []parser.ProviderFactory
+	configureIngestion func(*daemonIngestion)
 	// ReloadConfig rebuilds the configuration with the same layers and flags
 	// as startup so saved provider settings apply without a restart.
 	ReloadConfig func() (config.Config, error)
@@ -399,7 +401,8 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		var onStartupReconciled func(sync.SyncStats, error)
 		var queueRebuildRetry func(sync.WatchBatch)
 		engine = sync.NewEngine(ctx, database, sync.EngineConfig{
-			AgentDirs: cfg.AgentDirs,
+			AgentDirs:         cfg.AgentDirs,
+			ProviderFactories: opts.providerFactories,
 			RebuildSources: func(ctx context.Context) (sync.RebuildOptions, error) {
 				return archivesource.RebuildContributors(ctx, cfg)
 			},
@@ -433,6 +436,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		ingestion = newDaemonIngestionDeferred(
 			ctx, cfg, engine, database, idleTracker, opts.ReloadConfig,
 		)
+		if opts.configureIngestion != nil {
+			opts.configureIngestion(ingestion)
+		}
 		queueRebuildRetry = ingestion.QueueWatchRetry
 		defer ingestion.Stop()
 		if opts.ReloadConfig != nil {
@@ -462,17 +468,29 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		}
 
 		if workerAfterListen {
-			// Run the full startup pass out of process after the HTTP server
-			// is listening and ready, then close the worker-to-watcher event
-			// gap with a bounded streaming reconciliation and open watcher
-			// dispatch. If the worker cannot be spawned, fall back in process
-			// after HTTP readiness rather than blocking startup.
+			// After the HTTP server is ready, run an incremental startup pass in
+			// process with watcher dispatch open. A pending scoped
+			// upgrade runs out of process instead, then closes the
+			// worker-to-watcher event gap with a bounded streaming
+			// reconciliation and opens watcher dispatch. If the worker cannot
+			// be spawned, fall back in process rather than blocking startup.
 			completeWorkerStartup = func() {
 				done, ok := idleTracker.BeginWork()
 				if !ok {
 					return
 				}
 				defer done()
+				pending, err := database.ScopedUpgradePending(ctx)
+				if err != nil {
+					log.Printf("checking scoped upgrade before startup sync: %v", err)
+				}
+				if err == nil && !pending {
+					ingestion.OpenWatcherDispatch()
+					if _, _, err := engine.RunStartupSyncFallback(ctx, nil); err != nil && ctx.Err() == nil {
+						log.Printf("startup sync: %v", err)
+					}
+					return
+				}
 				result, err := runWorkerWritePass(ctx, ctx, cfg, engine, database, writeLock, "startup", nil)
 				if workerNeverRan(err) {
 					_, _, err = engine.RunStartupSyncFallback(ctx, nil)
@@ -917,7 +935,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			timer := time.NewTimer(grace)
 			defer timer.Stop()
 			ran, fallbackErr := runDeferredStartupSyncFallback(
-				fallbackCtx, cfg, engine, database, writeLock, idleTracker, timer.C, firstImport,
+				fallbackCtx, engine, idleTracker, timer.C, firstImport, ingestion.OpenWatcherDispatch,
 			)
 			if fallbackErr != nil && ctx.Err() == nil {
 				log.Printf("deferred startup sync: %v", fallbackErr)
@@ -1099,13 +1117,11 @@ func isFirstImport(ctx context.Context, cfg config.Config) (bool, error) {
 
 func runDeferredStartupSyncFallback(
 	ctx context.Context,
-	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
-	lock *writeOwnerLock,
 	idleTracker *server.IdleTracker,
 	timeout <-chan time.Time,
 	firstImport bool,
+	openWatcherDispatch func(),
 ) (bool, error) {
 	select {
 	case <-ctx.Done():
@@ -1119,12 +1135,8 @@ func runDeferredStartupSyncFallback(
 	}
 	defer done()
 
-	// A foreground `agentsview sync` may have already driven startup
-	// reconciliation through newForegroundSyncRunner; skip the redundant worker
-	// pass in that case. This is only the fast path: a foreground worker still
-	// in flight records reconciliation before releasing the exclusive lock, and
-	// runWorkerSyncPass rechecks the gate while holding that lock, so the timer
-	// firing mid-pass cannot launch a second archive-scale worker.
+	// A foreground sync may already have completed startup reconciliation.
+	// RunStartupSyncFallback checks again after acquiring the sync lock.
 	if engine.StartupReconciled() {
 		return false, nil
 	}
@@ -1134,25 +1146,8 @@ func runDeferredStartupSyncFallback(
 		return ran, err
 	}
 
-	// Route the skipped startup sync through the worker so it does not run at
-	// archive scale in the daemon. Only a failure in which no worker ran — a
-	// spawn or pre-launch handoff failure — (or a test binary) falls back to
-	// the in-process path; a worker that ran and reported failure is surfaced
-	// without re-running. Both paths acknowledge startup so the watcher leaves
-	// collecting mode.
-	if !testing.Testing() {
-		_, ran, err := runWorkerSyncPass(
-			ctx, ctx, cfg, engine, database, lock, true, nil,
-		)
-		if err == nil || !workerNeverRan(err) {
-			return ran, err
-		}
-		log.Printf(
-			"deferred startup sync worker did not run: %v "+
-				"(falling back in-process)", err,
-		)
-	}
-
+	// Open dispatch before the pass so watched changes can use its handoffs.
+	openWatcherDispatch()
 	_, ran, err := engine.RunStartupSyncFallback(ctx, nil)
 	return ran, err
 }

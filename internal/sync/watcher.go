@@ -65,11 +65,13 @@ type WatchRename struct {
 // LostEvents distinguishes overflow recovery from an ordinary authoritative
 // reconciliation so freshness shortcuts can be invalidated only when needed.
 type WatchBatch struct {
-	Paths           []string      `json:"paths,omitempty"`
-	Renames         []WatchRename `json:"renames,omitempty"`
-	ReconcileRoots  []string      `json:"reconcile_roots,omitempty"`
-	FullSync        bool          `json:"full_sync,omitzero"`
-	LostEvents      bool          `json:"lost_events,omitzero"`
+	Paths          []string      `json:"paths,omitempty"`
+	Renames        []WatchRename `json:"renames,omitempty"`
+	ReconcileRoots []string      `json:"reconcile_roots,omitempty"`
+	FullSync       bool          `json:"full_sync,omitzero"`
+	LostEvents     bool          `json:"lost_events,omitzero"`
+	// StartupCatchup keeps a registration catch-up retry tied to its completion.
+	StartupCatchup  bool `json:"-"`
 	lifecycleTokens []backendLifecycleToken
 	// Cache invalidation can be reused only by the same engine; transport drops this proof.
 	preparedRecovery *Engine
@@ -166,6 +168,7 @@ type pendingWatchBatch struct {
 	maxPathBytes     int
 	fullSync         bool
 	lostEvents       bool
+	startupCatchup   bool
 	preparedRecovery *Engine
 	immediate        bool // Keep control urgency with the batch it belongs to.
 	onOverflow       func(WatchBatchPromotionReason)
@@ -350,6 +353,7 @@ func (p *pendingWatchBatch) merge(other *pendingWatchBatch) {
 		}
 	}()
 	p.immediate = p.immediate || other.immediate
+	p.startupCatchup = p.startupCatchup || other.startupCatchup
 	if other.fullSync {
 		p.makeFullSync(other.lostEvents)
 	}
@@ -454,6 +458,8 @@ func (p *pendingWatchBatch) TakeWithRootAgents(
 		return WatchBatch{}, false
 	}
 	p.immediate = false
+	startupCatchup := p.startupCatchup
+	p.startupCatchup = false
 	if p.fullSync {
 		p.preparedRecovery = nil
 		p.fullSync = false
@@ -461,7 +467,8 @@ func (p *pendingWatchBatch) TakeWithRootAgents(
 		p.lostEvents = false
 		tokens := p.takeLifecycleTokens()
 		return WatchBatch{
-			FullSync: true, LostEvents: lostEvents, lifecycleTokens: tokens,
+			FullSync: true, LostEvents: lostEvents,
+			StartupCatchup: startupCatchup, lifecycleTokens: tokens,
 		}, true
 	}
 	for rename := range p.backendRenames {
@@ -485,7 +492,8 @@ func (p *pendingWatchBatch) TakeWithRootAgents(
 				p.lostEvents = false
 				tokens := p.takeLifecycleTokens()
 				return WatchBatch{
-					FullSync: true, LostEvents: lostEvents, lifecycleTokens: tokens,
+					FullSync: true, LostEvents: lostEvents,
+					StartupCatchup: startupCatchup, lifecycleTokens: tokens,
 				}, true
 			}
 		}
@@ -531,7 +539,8 @@ func (p *pendingWatchBatch) TakeWithRootAgents(
 	p.preparedRecovery = nil
 	return WatchBatch{
 		Paths: paths, Renames: renames, ReconcileRoots: roots,
-		LostEvents: lostEvents, lifecycleTokens: tokens, preparedRecovery: prepared,
+		LostEvents: lostEvents, StartupCatchup: startupCatchup,
+		lifecycleTokens: tokens, preparedRecovery: prepared,
 	}, true
 }
 
@@ -583,7 +592,8 @@ func (s *watchEventSink) takeFlushLive() *flushLiveWork {
 
 // splitFlushPaths keeps paths overlapping ordered work in the flush batch.
 func splitFlushPaths(batch *WatchBatch) WatchBatch {
-	if batch.FullSync || batch.LostEvents || batch.preparedRecovery != nil || len(batch.lifecycleTokens) > 0 {
+	if batch.FullSync || batch.LostEvents || batch.StartupCatchup ||
+		batch.preparedRecovery != nil || len(batch.lifecycleTokens) > 0 {
 		return WatchBatch{}
 	}
 	index := watchPathIndex{scopes: make(map[string]struct{}), ancestors: make(map[string]struct{})}
@@ -824,7 +834,7 @@ func (s *watchEventSink) PathsOnlyPending() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.absorbHandoff()
-	return len(s.pending.independentPaths()) > 0
+	return !s.pending.startupCatchup && len(s.pending.independentPaths()) > 0
 }
 
 func (s *watchEventSink) TakePathsOnly() (WatchBatch, bool) {
@@ -832,6 +842,9 @@ func (s *watchEventSink) TakePathsOnly() (WatchBatch, bool) {
 	defer s.mu.Unlock()
 	s.absorbHandoff()
 	p := s.pending
+	if p.startupCatchup {
+		return WatchBatch{}, false
+	}
 	paths := p.independentPaths()
 	if len(paths) == 0 {
 		return WatchBatch{}, false
@@ -1838,6 +1851,25 @@ func (w *Watcher) loop() {
 					}
 					w.eventSink.RetainRetry(retry)
 					retryRetained = true
+				} else if result.batch.StartupCatchup {
+					retry := WatchBatch{
+						Paths: append([]string(nil), result.batch.Paths...),
+						ReconcileRoots: append(
+							[]string(nil), result.batch.ReconcileRoots...,
+						),
+						LostEvents:     result.batch.LostEvents,
+						StartupCatchup: true,
+					}
+					if !deferOnly {
+						retry.lifecycleTokens = result.batch.lifecycleTokens
+					}
+					if result.batch.FullSync || len(result.batch.Renames) > 0 {
+						retry.Paths = nil
+						retry.ReconcileRoots = nil
+						retry.FullSync = true
+					}
+					w.eventSink.RetainRetry(retry)
+					retryRetained = true
 				} else {
 					var lifecycleTokens []backendLifecycleToken
 					if !deferOnly {
@@ -1985,7 +2017,10 @@ func callbackRetryBatch(err error) (WatchBatch, bool) {
 	}
 	retry := retryErr.WatchRetryBatch()
 	if retry.FullSync {
-		return WatchBatch{FullSync: true, LostEvents: retry.LostEvents}, true
+		return WatchBatch{
+			FullSync: true, LostEvents: retry.LostEvents,
+			StartupCatchup: retry.StartupCatchup,
+		}, true
 	}
 	if len(retry.Paths) == 0 && len(retry.ReconcileRoots) == 0 {
 		return WatchBatch{}, false
@@ -1993,7 +2028,8 @@ func callbackRetryBatch(err error) (WatchBatch, bool) {
 	return WatchBatch{
 		Paths:          append([]string(nil), retry.Paths...),
 		ReconcileRoots: append([]string(nil), retry.ReconcileRoots...),
-		LostEvents:     retry.LostEvents, preparedRecovery: retry.preparedRecovery,
+		LostEvents:     retry.LostEvents, StartupCatchup: retry.StartupCatchup,
+		preparedRecovery: retry.preparedRecovery,
 	}, true
 }
 
@@ -2002,6 +2038,7 @@ func retainWatchRetry(pending *pendingWatchBatch, retry WatchBatch) {
 	if !pending.Empty() && pending.preparedRecovery != prepared {
 		prepared = nil
 	}
+	pending.startupCatchup = pending.startupCatchup || retry.StartupCatchup
 	if retry.FullSync {
 		pending.retainFullSync()
 	} else {

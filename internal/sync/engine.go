@@ -14044,7 +14044,7 @@ func (e *Engine) SyncSingleSession(sessionID string) (err error) {
 func (e *Engine) SyncSingleSessionContext(
 	ctx context.Context, sessionID string,
 ) (err error) {
-	return e.syncSingleSessionContext(ctx, sessionID, false, false)
+	return e.syncSingleSessionContext(ctx, sessionID, false, false, true)
 }
 
 // ErrSourceFileNotFound indicates that a session's source could not be found.
@@ -14052,10 +14052,10 @@ var ErrSourceFileNotFound = errors.New("source file not found")
 
 // RefreshSessionByIDContext searches for the current source before refreshing it.
 func (e *Engine) RefreshSessionByIDContext(ctx context.Context, sessionID string) error {
-	return e.syncSingleSessionContext(ctx, sessionID, false, true)
+	return e.syncSingleSessionContext(ctx, sessionID, false, true, true)
 }
 
-func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string, try, exhaustive bool) (err error) {
+func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string, try, exhaustive, force bool) (err error) {
 	if e.sourceSyncErr != nil {
 		return e.sourceSyncErr
 	}
@@ -14140,13 +14140,13 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 	file := parser.DiscoveredFile{
 		Path:       path,
 		Agent:      agent,
-		ForceParse: true,
+		ForceParse: force,
 	}
 	e.hydrateS3DiscoveredFile(ctx, sessionID, &file)
 	if file.Machine == "" && !isS3SourcePath(file.Path) {
 		file.Machine = e.machineForPath(file.Agent, file.Path)
 	}
-	if e.shouldCacheSkip(file) {
+	if force && e.shouldCacheSkip(file) {
 		e.clearSkip(ctx, path)
 	}
 
@@ -14285,8 +14285,8 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 // processFile and commits the result, mirroring collectAndBatch's
 // exclusion, tombstone, incremental, and full-write handling for a
 // single file. It reports whether the write preserved an existing
-// archived session instead of replacing it, so callers can skip their
-// change event. The caller must hold syncMu.
+// archived session instead of replacing it, or skipped an unchanged source,
+// so callers can skip their change event. The caller must hold syncMu.
 func (e *Engine) processAndWriteSessionFile(
 	ctx context.Context, file parser.DiscoveredFile, requestedSessionID string,
 ) (preserved bool, sessionsChanged bool, err error) {
@@ -14371,7 +14371,7 @@ func (e *Engine) processAndWriteSessionFile(
 			)
 		}
 		sessionsChanged = sessionsChanged || linked > 0
-		return false, sessionsChanged, nil
+		return true, sessionsChanged, nil
 	}
 	if res.cacheSkip {
 		e.clearSkip(ctx, res.skipCacheKey(path))

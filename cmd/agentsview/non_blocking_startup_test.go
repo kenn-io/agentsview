@@ -1,12 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -21,6 +27,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/vector"
 	"go.kenn.io/kit/embedlocal"
 )
@@ -80,6 +87,277 @@ func TestDeferredLiveVectorServingDoesNotBlockStartup(t *testing.T) {
 	status, err = owner.SetupStatus(t.Context())
 	require.NoError(t, err)
 	assert.False(t, status.Busy)
+}
+
+type startupReadFactory struct {
+	parser.ProviderFactory
+	liveEntered chan struct{}
+	liveRelease <-chan struct{}
+	liveParsed  chan struct{}
+	batchGate   *startupBatchGate
+}
+
+func (f startupReadFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
+	return startupReadProvider{Provider: f.ProviderFactory.NewProvider(cfg), liveEntered: f.liveEntered, liveRelease: f.liveRelease, liveParsed: f.liveParsed, batchGate: f.batchGate}
+}
+
+// startupBatchGate leaves later reads pending after the live handoff.
+type startupBatchGate struct {
+	firstRelease <-chan struct{}
+	firstEntered chan struct{}
+	laterRelease <-chan struct{}
+	firstWorkers int32
+	batchReads   atomic.Int32
+}
+
+type startupReadProvider struct {
+	parser.Provider
+	liveEntered chan struct{}
+	liveRelease <-chan struct{}
+	liveParsed  chan struct{}
+	batchGate   *startupBatchGate
+}
+
+func (p startupReadProvider) DiscoverEach(ctx context.Context, visit func(parser.SourceRef) error) error {
+	discover := p.Provider.(parser.StreamingDiscoverer).DiscoverEach
+	var rest []parser.SourceRef
+	if err := discover(ctx, func(src parser.SourceRef) error {
+		if filepath.Base(src.DisplayPath) == "session-aaa.json" {
+			return visit(src)
+		}
+		rest = append(rest, src)
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, src := range rest {
+		if err := visit(src); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p startupReadProvider) SourceForReconciliation(ctx context.Context, path, project string) (parser.SourceRef, bool, error) {
+	return p.Provider.(parser.ReconciliationSourceResolver).SourceForReconciliation(ctx, path, project)
+}
+
+func (p startupReadProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
+	if filepath.Base(req.Source.DisplayPath) != "session-aaa.json" {
+		if strings.HasPrefix(filepath.Base(req.Source.DisplayPath), "session-batch-") {
+			if p.batchGate.batchReads.Add(1) <= p.batchGate.firstWorkers {
+				p.batchGate.firstEntered <- struct{}{}
+				select {
+				case <-p.batchGate.firstRelease:
+				case <-ctx.Done():
+				}
+			} else {
+				select {
+				case <-p.batchGate.laterRelease:
+				case <-ctx.Done():
+				}
+			}
+		}
+		return p.Provider.Parse(ctx, req)
+	}
+	select {
+	case p.liveEntered <- struct{}{}:
+	default:
+	}
+	select {
+	case <-p.liveRelease:
+	case <-ctx.Done():
+	}
+	outcome, err := p.Provider.Parse(ctx, req)
+	select {
+	case p.liveParsed <- struct{}{}:
+	default:
+	}
+	return outcome, err
+}
+
+func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
+	isolateServeTestHome(t)
+	dataDir := t.TempDir()
+	root := filepath.Join(t.TempDir(), "gemini")
+	cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), InstallationID: "0123456789abcdef0123456789abcdef", AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
+	cfg.Host = "127.0.0.1"
+	writeReloadGeminiSession(t, root, "aaa")
+	var seed bytes.Buffer
+	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
+	// Match internal/sync's worker limit so this holds the full first wave on
+	// machines with fewer than eight CPUs, while extra sessions keep startup busy.
+	firstWorkers := min(max(runtime.NumCPU(), 2), 8)
+	for i := range firstWorkers + 1 {
+		writeReloadGeminiSession(t, root, fmt.Sprintf("batch-%02d", i))
+	}
+	// Make the archived live session eligible for a startup read.
+	require.NoError(t, os.WriteFile(reloadGeminiSessionPath(root, "aaa"), []byte(testjsonl.GeminiSessionJSON("aaa", "project", "2026-08-09T10:00:00Z", "2026-08-09T10:01:00Z", []map[string]any{
+		testjsonl.GeminiUserMsg("user", "2026-08-09T10:00:00Z", "before restart"),
+	})), 0o644))
+	liveEntered := make(chan struct{}, 1)
+	liveRelease, firstRelease := make(chan struct{}), make(chan struct{})
+	releaseLive := sync.OnceFunc(func() { close(liveRelease) })
+	defer releaseLive()
+	releaseFirst := sync.OnceFunc(func() { close(firstRelease) })
+	defer releaseFirst()
+	factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
+	require.True(t, ok)
+	liveParsed := make(chan struct{}, 1)
+	laterRelease := make(chan struct{})
+	releaseLater := sync.OnceFunc(func() { close(laterRelease) })
+	defer releaseLater()
+	gate := &startupBatchGate{firstRelease: firstRelease, firstEntered: make(chan struct{}, firstWorkers), laterRelease: laterRelease, firstWorkers: int32(firstWorkers)}
+	path := reloadGeminiSessionPath(root, "aaa")
+	watchersEntered, watchersRelease := make(chan struct{}), make(chan struct{})
+	releaseWatchers := sync.OnceFunc(func() { close(watchersRelease) })
+	defer releaseWatchers()
+	var ingestion *daemonIngestion
+	base := startRestartServe(t, cfg, serveOptions{
+		providerFactories: []parser.ProviderFactory{startupReadFactory{ProviderFactory: factory, liveEntered: liveEntered, liveRelease: liveRelease, liveParsed: liveParsed, batchGate: gate}},
+		configureIngestion: func(d *daemonIngestion) {
+			ingestion = d
+			d.startWatchersFn = func(c config.Config) *ingestionWatchers {
+				close(watchersEntered)
+				<-watchersRelease
+				return d.startWatchers(c)
+			}
+		},
+	})
+	select {
+	case <-watchersEntered:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "watcher setup did not start")
+	}
+	select {
+	case <-liveEntered:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "startup did not start reading the live session")
+	}
+	releaseLive()
+	select {
+	case <-liveParsed:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "startup did not finish reading the live session")
+	}
+	for range firstWorkers {
+		select {
+		case <-gate.firstEntered:
+		case <-time.After(10 * time.Second):
+			require.FailNow(t, "startup did not fill the first batch")
+		}
+	}
+	require.NoError(t, os.WriteFile(path, []byte(testjsonl.GeminiSessionJSON("aaa", "project", "2026-08-09T10:00:00Z", "2026-08-09T10:02:00Z", []map[string]any{
+		testjsonl.GeminiUserMsg("user", "2026-08-09T10:00:00Z", "hello from live"),
+		testjsonl.GeminiUserMsg("user", "2026-08-09T10:02:00Z", "new live message"),
+	})), 0o644))
+	releaseWatchers()
+	require.Eventually(t, func() bool {
+		ingestion.mu.Lock()
+		defer ingestion.mu.Unlock()
+		return ingestion.watchers != nil && !ingestion.engine.StartupReconciled()
+	}, 10*time.Second, 10*time.Millisecond, "monitoring must attach while startup is still pending")
+	response := make(chan struct {
+		status int
+		body   []byte
+		err    error
+	}, 1)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/v1/sessions/gemini:aaa/messages", nil)
+	require.NoError(t, err)
+	request.Header.Set("Origin", base)
+	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	go func() {
+		resp, err := client.Do(request)
+		result := struct {
+			status int
+			body   []byte
+			err    error
+		}{err: err}
+		if err == nil {
+			result.status = resp.StatusCode
+			result.body, result.err = io.ReadAll(resp.Body)
+			result.err = errors.Join(result.err, resp.Body.Close())
+		}
+		response <- result
+	}()
+	require.Eventually(t, func() bool {
+		ingestion.mu.Lock()
+		defer ingestion.mu.Unlock()
+		return ingestion.refreshing["gemini:aaa"] != nil
+	}, 10*time.Second, 10*time.Millisecond)
+	releaseFirst()
+	result := <-response
+	require.NoError(t, result.err)
+	require.Equal(t, http.StatusOK, result.status)
+	require.Contains(t, string(result.body), "new live message")
+	require.Contains(t, restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":true`)
+}
+
+func TestStartupSessionRefreshCatchupGate(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		pending bool
+		want    int
+	}{
+		{name: "settled", want: 1},
+		{name: "watcher catch-up pending", pending: true, want: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			root := filepath.Join(dir, "source")
+			cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
+			writeReloadGeminiSession(t, root, "aaa")
+			database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+			engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: cfg.AgentDirs})
+			t.Cleanup(engine.Close)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			require.True(t, engine.StartupReconciled())
+			ingestion := newDaemonIngestionDeferred(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
+			defer ingestion.Stop()
+			if tc.pending {
+				ingestion.StartWatchers()
+				require.Eventually(t, func() bool {
+					ingestion.mu.Lock()
+					defer ingestion.mu.Unlock()
+					return ingestion.watchers != nil && ingestion.catchupOnOpen
+				}, 10*time.Second, 10*time.Millisecond)
+				locked, unlock, released := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+				release := sync.OnceFunc(func() { close(unlock) })
+				defer release()
+				go func() {
+					released <- engine.RunExclusive(func() error {
+						close(locked)
+						<-unlock
+						return nil
+					})
+				}()
+				<-locked
+				first := ingestion.sessionRefresh("gemini:aaa")
+				require.NotNil(t, first)
+				assert.Equal(t, first, ingestion.sessionRefresh("gemini:aaa"))
+				release()
+				require.NoError(t, <-released)
+				<-first
+			}
+			require.NoError(t, os.WriteFile(reloadGeminiSessionPath(root, "aaa"), []byte(testjsonl.GeminiSessionJSON("aaa", "project", "2026-08-09T10:00:00Z", "2026-08-09T10:02:00Z", []map[string]any{
+				testjsonl.GeminiUserMsg("user", "2026-08-09T10:00:00Z", "hello from aaa"),
+				testjsonl.GeminiUserMsg("user", "2026-08-09T10:02:00Z", "new during watcher catch-up"),
+			})), 0o644))
+			ingestion.RefreshSessionDuringStartupCatchup(t.Context(), "gemini:aaa")
+			after, err := database.GetSessionFull(t.Context(), "gemini:aaa")
+			require.NoError(t, err)
+			require.NotNil(t, after)
+			assert.Equal(t, tc.want, after.MessageCount)
+			if tc.pending {
+				ingestion.OpenWatcherDispatch()
+				require.Eventually(t, func() bool {
+					ingestion.mu.Lock()
+					defer ingestion.mu.Unlock()
+					return !ingestion.watcherCatchupPending
+				}, 10*time.Second, 10*time.Millisecond)
+			}
+		})
+	}
 }
 
 func TestDeferredLiveVectorServingSerializesPauseAndSetupWithStartup(t *testing.T) {
