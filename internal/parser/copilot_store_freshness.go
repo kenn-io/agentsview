@@ -249,9 +249,13 @@ func (c *copilotSourceCache) usageHash(ctx context.Context, path, sessionID stri
 }
 
 func (c *copilotSourceCache) readUsageHashes(ctx context.Context, tx *sql.Tx, where string, args []any) (map[string]copilotStoreMember, error) {
+	ownership, _, err := copilotStoreOwnershipColumns(ctx, tx.QueryRowContext)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT session_id, id, model,
   COALESCE(input_tokens,0), COALESCE(output_tokens,0), COALESCE(cache_read_tokens,0),
-  COALESCE(cache_write_tokens,0), COALESCE(reasoning_tokens,0), created_at
+  COALESCE(cache_write_tokens,0), COALESCE(reasoning_tokens,0), created_at, `+ownership+`
   FROM assistant_usage_events `+where+` ORDER BY session_id, id`, args...)
 	if err != nil {
 		return nil, err
@@ -269,8 +273,9 @@ func (c *copilotSourceCache) readUsageHashes(ctx context.Context, tx *sql.Tx, wh
 	for rows.Next() {
 		var id int64
 		var sessionID, model, timestamp string
+		var agentID, parentToolCallID string
 		var input, output, read, write, reasoning int64
-		if err := rows.Scan(&sessionID, &id, &model, &input, &output, &read, &write, &reasoning, &timestamp); err != nil {
+		if err := rows.Scan(&sessionID, &id, &model, &input, &output, &read, &write, &reasoning, &timestamp, &agentID, &parentToolCallID); err != nil {
 			return nil, err
 		}
 		c.usageRows++
@@ -281,6 +286,7 @@ func (c *copilotSourceCache) readUsageHashes(ctx context.Context, tx *sql.Tx, wh
 		}
 		lastID = id
 		fmt.Fprintf(h, "%d:%q:%d:%d:%d:%d:%d:%q\n", id, model, input, output, read, write, reasoning, timestamp)
+		fmt.Fprintf(h, "%q:%q\n", agentID, parentToolCallID)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

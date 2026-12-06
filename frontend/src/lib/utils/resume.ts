@@ -7,6 +7,12 @@ export function codexThreadId(id: string): string {
   return CODEX_REVERT_PAGE_ID.exec(id)?.[1] ?? id;
 }
 
+/** Map a stored Copilot session or subagent key to the conversation id the Copilot CLI accepts. */
+export function copilotSessionId(id: string): string {
+  const idx = id.indexOf(":agent:");
+  return idx > 0 ? id.slice(0, idx) : id;
+}
+
 /** Codex and its forks, whose CLIs share Codex's resume flags. */
 const CODEX_FORMAT_AGENTS = new Set(["codex", "traex", "augure-code", "open-interpreter"]);
 
@@ -23,7 +29,7 @@ RESUME_AGENTS["traex"] = (id) => `traex resume ${shellQuote(codexThreadId(id))}`
 RESUME_AGENTS["augure-code"] = (id) => `augure resume ${shellQuote(codexThreadId(id))}`;
 // Open Interpreter installs its Codex fork as the `interpreter` command.
 RESUME_AGENTS["open-interpreter"] = (id) => `interpreter resume ${shellQuote(codexThreadId(id))}`;
-RESUME_AGENTS["copilot"] = (id) => `copilot --resume=${shellQuote(id)}`;
+RESUME_AGENTS["copilot"] = (id) => `copilot --resume=${shellQuote(copilotSessionId(id))}`;
 RESUME_AGENTS["cursor"] = (id) => `cursor agent --resume ${shellQuote(id)}`;
 RESUME_AGENTS["gemini"] = (id) => `gemini --resume ${shellQuote(id)}`;
 RESUME_AGENTS["opencode"] = (id) => `opencode --session ${shellQuote(id)}`;

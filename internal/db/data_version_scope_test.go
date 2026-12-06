@@ -246,12 +246,12 @@ func TestPushCompatibilityUpgradePreservesPendingWork(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	assert.False(t, reopened.NeedsResync())
-	assert.Equal(t, SessionPushDataVersion, reopened.GetSessionDataVersion(ctx, "complete"))
+	assert.Equal(t, CurrentDataVersion(), reopened.GetSessionDataVersion(ctx, "complete"))
 	assert.Equal(t, previous-1, reopened.GetSessionDataVersion(ctx, "retry"))
 	var pending int
 	require.NoError(t, reopened.getReader().QueryRow(ctx, "SELECT value FROM stats WHERE key = ?", scopedUpgradePendingKey).Scan(&pending))
-	// The marker keeps waiting for the full sync pass the earlier upgrade needs.
-	assert.Equal(t, previous, pending)
+	// Later scoped upgrades may advance the marker, but cannot clear pending work.
+	assert.GreaterOrEqual(t, pending, previous)
 }
 
 func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {

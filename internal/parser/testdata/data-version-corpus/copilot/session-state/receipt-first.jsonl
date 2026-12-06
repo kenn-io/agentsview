@@ -1,0 +1,5 @@
+{"type":"session.start","timestamp":"2026-11-01T10:00:00Z","data":{"sessionId":"receipt-first"}}
+{"type":"session.usage_record","timestamp":"2026-11-01T10:00:01Z","data":{"usage":{"model":"gpt-5.4","inputTokens":100,"outputTokens":5}}}
+{"type":"assistant.message","timestamp":"2026-11-01T10:00:02Z","data":{"content":"First part","model":"gpt-5.4","outputTokens":2}}
+{"type":"assistant.message","timestamp":"2026-11-01T10:00:03Z","data":{"content":"Second part","model":"gpt-5.4","outputTokens":3}}
+{"type":"assistant.message","timestamp":"2026-11-01T10:00:04Z","data":{"content":"Unindexed request","model":"gpt-5.4","outputTokens":7}}
