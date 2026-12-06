@@ -1603,15 +1603,18 @@ func TestScopedUpgradeQueryErrorKeepsFreshnessWarning(t *testing.T) {
 }
 
 type pendingRouteIngestion struct {
-	engine *syncpkg.Engine
-	path   string
+	engine       *syncpkg.Engine
+	path         string
+	refreshedIDs []string
 }
 
 func (i *pendingRouteIngestion) EnsureFresh(ctx context.Context) bool {
 	return i.engine.SyncPathsContext(ctx, []string{i.path}) == nil
 }
 
-func (i *pendingRouteIngestion) RefreshSessionDuringStartupCatchup(context.Context, string) {}
+func (i *pendingRouteIngestion) RefreshSessionDuringStartupCatchup(_ context.Context, sessionID string) {
+	i.refreshedIDs = append(i.refreshedIDs, sessionID)
+}
 
 func (i *pendingRouteIngestion) Pending() bool { return true }
 
@@ -1631,6 +1634,14 @@ func TestScopedUpgradePendingAllowsReadCatchup(t *testing.T) {
 	w := serveJSON(t, f.handler, http.MethodGet, "/api/v1/sessions", nil)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), "first-session")
+	page, err := f.db.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	sessionID := page.Sessions[0].ID
+	w = serveJSON(t, f.handler, http.MethodGet,
+		"/api/v1/sessions/"+url.PathEscape(sessionID)+"/messages", nil)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, []string{sessionID}, ingestion.refreshedIDs)
 
 	path := f.writeClaudeTranscript(t, "proj/new-session.jsonl", testjsonl.NewSessionBuilder().
 		AddClaudeUser("2026-01-01T00:00:00Z", "new session after idle").

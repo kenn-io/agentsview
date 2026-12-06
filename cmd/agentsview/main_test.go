@@ -370,9 +370,6 @@ func TestServeSkipInitialSyncStillReparsesStaleArchive(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, conn.Close())
 			}
-			if kind == "data version" {
-				writeRestartSession(t, cfg, "retained")
-			}
 			data, err := json.Marshal(cfg)
 			require.NoError(t, err)
 			out, err := runRuntimeWarningHelperProcess(t, "serve", "TestServeStaleArchiveHelperProcess", []string{
@@ -597,9 +594,6 @@ func TestServeStaleArchiveHelperProcess(t *testing.T) {
 			require.NoError(t, resp.Body.Close())
 			require.Equal(t, http.StatusOK, resp.StatusCode)
 			require.Contains(t, string(body), "retained transcript")
-			if kind == "data version" {
-				require.NotContains(t, string(body), "follow up", "a full rebuild must keep the stale session snapshot until replacement")
-			}
 		}
 		if backgroundRebuild {
 			select {

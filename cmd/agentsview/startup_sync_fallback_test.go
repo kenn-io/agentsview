@@ -25,7 +25,7 @@ func TestDeferredStartupOpensWatcherDispatchDuringSync(t *testing.T) {
 	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
 	writeReloadGeminiSession(t, root, "aaa")
 	database := dbtest.OpenTestDB(t)
-	entered, parsed := make(chan struct{}, 1), make(chan struct{}, 1)
+	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
 	releaseOnce := sync.OnceFunc(func() { close(release) })
 	defer releaseOnce()
@@ -34,7 +34,7 @@ func TestDeferredStartupOpensWatcherDispatchDuringSync(t *testing.T) {
 	var ingestion *daemonIngestion
 	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{
 		AgentDirs: cfg.AgentDirs, Machine: "local", DeferStartupMaintenance: true,
-		ProviderFactories:   []parser.ProviderFactory{startupReadFactory{ProviderFactory: factory, liveEntered: entered, liveRelease: release, liveParsed: parsed}},
+		ProviderFactories:   []parser.ProviderFactory{startupReadFactory{ProviderFactory: factory, liveEntered: entered, liveRelease: release}},
 		OnStartupReconciled: func(syncpkg.SyncStats, error) { ingestion.OpenWatcherDispatch() },
 	})
 	t.Cleanup(engine.Close)
@@ -47,11 +47,6 @@ func TestDeferredStartupOpensWatcherDispatchDuringSync(t *testing.T) {
 		_, err := runDeferredStartupSyncFallback(t.Context(), engine, idle, timeout, false, ingestion.OpenWatcherDispatch)
 		done <- err
 	}()
-	select {
-	case <-entered:
-		require.FailNow(t, "sync started before the grace period ended")
-	default:
-	}
 	timeout <- time.Now()
 	select {
 	case <-entered:

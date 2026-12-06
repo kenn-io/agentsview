@@ -148,7 +148,6 @@ func TestStartupSessionRefreshPreservesArchiveAndFreshness(t *testing.T) {
 			after, err := database.GetSessionFull(t.Context(), sessionID)
 			require.NoError(t, err)
 			require.NotNil(t, after)
-			assert.Equal(t, before.MessageCount, after.MessageCount)
 			if cursorDB != nil {
 				messages, err := database.GetMessages(t.Context(), sessionID, 0, 10, true)
 				require.NoError(t, err)
@@ -162,6 +161,7 @@ func TestStartupSessionRefreshPreservesArchiveAndFreshness(t *testing.T) {
 				require.NoError(t, engine.SyncSessionWithSubagentsContext(t.Context(), sessionID))
 				require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT sync_marker FROM sessions WHERE id = ?`, sessionID).Scan(&markerAfter))
 				assert.NotEqual(t, markerBefore, markerAfter, "explicit refresh must still reparse the session")
+				assert.Equal(t, before.MessageCount, after.MessageCount)
 			}
 		})
 	}

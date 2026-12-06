@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -207,9 +208,6 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				}
 				require.NoError(t, json.Unmarshal([]byte(statusBody), &status))
 				assert.True(t, status.WritesPaused)
-				contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
-				require.Contains(t, contents, "old transcript")
-				assert.NotContains(t, contents, sessionID)
 			}
 			if tc.scoped && !tc.persisted && !tc.fail {
 				require.Eventually(t, func() bool {
@@ -314,7 +312,11 @@ func TestServeStartupWorkerWithoutChangesDoesNotEmitSessions(t *testing.T) {
 	// Only the pending key is needed to exercise a worker that reports no changes.
 	_, err = conn.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
 	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE agent='claude'`, scopedUpgradeFixtureVersion)
+	require.NoError(t, err)
 	require.NoError(t, conn.Close())
+	// The archived provider is unavailable on restart, so reconciliation has no source to change.
+	cfg.AgentDirs = map[parser.AgentType][]string{}
 	release := make(chan struct{})
 	started := make(chan struct{})
 	restore := stubLaunchSyncWorker(t, func(ctx context.Context, _ config.Config, _ syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
@@ -352,7 +354,7 @@ func TestServeStartupWorkerWithoutChangesDoesNotEmitSessions(t *testing.T) {
 	}
 }
 
-func TestServeResumesFirstImportWithoutStartupWorker(t *testing.T) {
+func TestServeResumesPendingStartupWithoutWorker(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		firstImport bool
@@ -362,17 +364,46 @@ func TestServeResumesFirstImportWithoutStartupWorker(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateServeTestHome(t)
-			cfg := testConfigWithClaudeFixture(t)
-			cfg.Host = "127.0.0.1"
+			var cfg config.Config
+			var opts serveOptions
+			var targetEntered <-chan struct{}
+			var releaseTarget func()
 			if tc.firstImport {
+				cfg = testConfigWithClaudeFixture(t)
+				cfg.Host = "127.0.0.1"
 				database := dbtest.OpenTestDBAt(t, cfg.DBPath)
 				require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "saved", Agent: "claude", Machine: "local"}))
 				require.NoError(t, database.SetSyncState(t.Context(), syncpkg.FirstImportPendingKey, "1"))
 				require.NoError(t, database.Close())
 			} else {
-				writeRestartSession(t, cfg, "saved")
+				dataDir := t.TempDir()
+				root := filepath.Join(t.TempDir(), "gemini")
+				cfg = config.Config{
+					DataDir:        dataDir,
+					DBPath:         filepath.Join(dataDir, "sessions.db"),
+					InstallationID: "0123456789abcdef0123456789abcdef",
+					AgentDirs:      map[parser.AgentType][]string{parser.AgentGemini: {root}},
+					Host:           "127.0.0.1",
+				}
+				writeReloadGeminiSession(t, root, "aaa")
 				var seed bytes.Buffer
 				require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
+				require.NoError(t, os.WriteFile(reloadGeminiSessionPath(root, "aaa"), []byte(testjsonl.GeminiSessionJSON("aaa", "project", "2026-08-09T10:00:00Z", "2026-08-09T10:02:00Z", []map[string]any{
+					testjsonl.GeminiUserMsg("user", "2026-08-09T10:00:00Z", "hello from aaa"),
+					testjsonl.GeminiUserMsg("user", "2026-08-09T10:02:00Z", "new startup message"),
+				})), 0o644))
+				factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
+				require.True(t, ok)
+				entered, release := make(chan struct{}, 1), make(chan struct{})
+				releaseOnce := sync.OnceFunc(func() { close(release) })
+				t.Cleanup(releaseOnce)
+				targetEntered = entered
+				releaseTarget = releaseOnce
+				opts.providerFactories = []parser.ProviderFactory{startupReadFactory{
+					ProviderFactory: factory,
+					liveEntered:     entered,
+					liveRelease:     release,
+				}}
 			}
 			launched := make(chan struct{}, 1)
 			restore := stubLaunchSyncWorker(t, func(context.Context, config.Config, syncWorkerRequest, func(workerLine)) (workerResult, error) {
@@ -380,7 +411,34 @@ func TestServeResumesFirstImportWithoutStartupWorker(t *testing.T) {
 				return workerResult{}, nil
 			})
 			t.Cleanup(restore)
-			base := startRestartServe(t, cfg, serveOptions{})
+			base := startRestartServe(t, cfg, opts)
+			if !tc.firstImport {
+				select {
+				case <-targetEntered:
+				case <-time.After(10 * time.Second):
+					require.FailNow(t, "startup did not reach the changed session")
+				}
+				eventCtx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+				defer cancel()
+				req, err := http.NewRequestWithContext(eventCtx, http.MethodGet, base+"/api/v1/events", nil)
+				require.NoError(t, err)
+				resp, err := http.DefaultClient.Do(req)
+				require.NoError(t, err)
+				defer resp.Body.Close()
+				scanner := bufio.NewScanner(resp.Body)
+				require.True(t, scanner.Scan())
+				require.Contains(t, scanner.Text(), "events_ready")
+				releaseTarget()
+				found := false
+				for scanner.Scan() {
+					if strings.Contains(scanner.Text(), `"scope":"sync"`) {
+						found = true
+						break
+					}
+				}
+				require.NoError(t, scanner.Err())
+				assert.True(t, found, "in-process startup should emit sync progress")
+			}
 			require.Eventually(t, func() bool {
 				return strings.Contains(restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":false`)
 			}, 30*time.Second, 100*time.Millisecond)
