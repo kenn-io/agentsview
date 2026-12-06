@@ -6,6 +6,15 @@ lives primarily in `internal/sync/watcher.go`,
 `internal/parser/codex_cursor.go`, and the provider incremental path in
 `internal/sync/engine_incremental.go`.
 
+## Startup memory
+
+Incremental startup sync runs in the daemon so active-session reads can refresh
+while it catches up. It shares the daemon's Go soft memory limit, which defaults
+to 4 GiB and can be set with `GOMEMLIMIT`; SQLite allocations through cgo sit
+outside that limit. Rebuilds and scoped upgrades retain the separate worker
+path, which returns its memory to the operating system on exit. If the scoped
+upgrade worker cannot start, the daemon falls back to an in-process sync.
+
 ## Watcher runtime contract
 
 - Production watcher events use a 500 ms first-event batching window. Later

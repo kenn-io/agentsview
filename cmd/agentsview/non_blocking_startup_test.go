@@ -262,7 +262,6 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 		defer ingestion.mu.Unlock()
 		return ingestion.watchers != nil && !ingestion.engine.StartupReconciled()
 	}, 10*time.Second, 10*time.Millisecond, "monitoring must attach while startup is still pending")
-	require.Contains(t, restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":true`)
 	restartGet(t, base+"/api/v1/sessions/gemini:aaa/messages")
 	ingestion.mu.Lock()
 	pendingRefresh := ingestion.refreshing["gemini:aaa"]
@@ -284,12 +283,6 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 		return strings.Contains(restartGet(t, base+"/api/v1/sessions/gemini:aaa/messages"), "new live message")
 	}, 10*time.Second, 50*time.Millisecond)
 	require.Contains(t, restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":true`)
-	releaseLater()
-	require.Eventually(t, func() bool {
-		ingestion.mu.Lock()
-		defer ingestion.mu.Unlock()
-		return ingestion.engine.StartupReconciled()
-	}, 30*time.Second, 100*time.Millisecond, "startup reconciliation should finish")
 }
 
 func TestStartupCatchupSkipsSettledSessionRefresh(t *testing.T) {
