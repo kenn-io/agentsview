@@ -318,6 +318,42 @@ func TestStartupCatchupSkipsSettledSessionRefresh(t *testing.T) {
 	assert.Equal(t, before.MessageCount, after.MessageCount, "settled monitoring must not refresh a changed source")
 }
 
+func TestStartupSessionRefreshWhileWatcherCatchupPending(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "source")
+	cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
+	writeReloadGeminiSession(t, root, "aaa")
+	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: cfg.AgentDirs})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	require.True(t, engine.StartupReconciled())
+	ingestion := newDaemonIngestionDeferred(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
+	defer ingestion.Stop()
+	ingestion.StartWatchers()
+	require.Eventually(t, func() bool {
+		ingestion.mu.Lock()
+		defer ingestion.mu.Unlock()
+		return ingestion.watchers != nil && ingestion.catchupOnOpen
+	}, 10*time.Second, 10*time.Millisecond)
+	path := reloadGeminiSessionPath(root, "aaa")
+	require.NoError(t, os.WriteFile(path, []byte(testjsonl.GeminiSessionJSON("aaa", "project", "2026-08-09T10:00:00Z", "2026-08-09T10:02:00Z", []map[string]any{
+		testjsonl.GeminiUserMsg("user", "2026-08-09T10:00:00Z", "hello from aaa"),
+		testjsonl.GeminiUserMsg("user", "2026-08-09T10:02:00Z", "new during watcher catch-up"),
+	})), 0o644))
+	ingestion.RefreshSessionDuringStartupCatchup(t.Context(), "gemini:aaa")
+	after, err := database.GetSessionFull(t.Context(), "gemini:aaa")
+	require.NoError(t, err)
+	require.NotNil(t, after)
+	assert.Equal(t, 2, after.MessageCount)
+	ingestion.OpenWatcherDispatch()
+	require.Eventually(t, func() bool {
+		ingestion.mu.Lock()
+		defer ingestion.mu.Unlock()
+		return !ingestion.watcherCatchupPending
+	}, 10*time.Second, 10*time.Millisecond)
+}
+
 func TestStartupSessionRefreshPreservesArchiveAndFreshness(t *testing.T) {
 	for _, agent := range []parser.AgentType{parser.AgentCursorIDE, parser.AgentGemini} {
 		t.Run(string(agent), func(t *testing.T) {
