@@ -677,6 +677,7 @@ func TestPiParentExactSiblingBeatsCaseFoldedPersistedPath(t *testing.T) {
 	}{
 		{"local parse", both, nil, "pi:local-sibling", []string{sibling}},
 		{"unresolved stored path", both, func(string) (string, bool) { return "", false }, "pi:local-sibling", []string{sibling}},
+		{"unresolved stored path is not read", map[string]string{persisted: both[persisted]}, func(string) (string, bool) { return "", false }, "pi:p", []string{sibling}},
 		{
 			"resolved stored path reads the resolved spelling once",
 			map[string]string{persisted: both[persisted]},

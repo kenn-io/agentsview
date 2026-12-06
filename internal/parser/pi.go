@@ -365,9 +365,12 @@ func piPersistedPathBase(value string) string {
 // only the absolute fallback uses the resolved path. A parent without a header
 // ID keeps the filename identity of the original reference. resolvedAlias
 // reports that the materializer resolved the stored path; only then may a
-// differently cased spelling of the sibling stand in for it.
+// differently cased spelling of the sibling stand in for it. Absolute
+// fallback is allowed for local parsing and successful alias resolution, but
+// an unresolved hosted path must not escape the captured root.
 func (read piHeaderLookup) primeParentID(
-	childPath, originalPersistedPath, persistedPath string, resolvedAlias bool,
+	childPath, originalPersistedPath, persistedPath string,
+	resolvedAlias, allowAbsoluteFallback bool,
 ) string {
 	base := piPersistedPathBase(originalPersistedPath)
 	localSibling := filepath.Join(filepath.Dir(childPath), base)
@@ -387,7 +390,7 @@ func (read piHeaderLookup) primeParentID(
 			return headerID
 		}
 	}
-	if filepath.IsAbs(persistedPath) &&
+	if allowAbsoluteFallback && filepath.IsAbs(persistedPath) &&
 		filepath.Clean(persistedPath) != filepath.Clean(localSibling) {
 		if headerID, _ := read.id(persistedPath); headerID != "" {
 			return headerID
@@ -1074,6 +1077,7 @@ func resolvePiLineage(path, headerLine string, agent AgentType, idPrefix string,
 		} else {
 			parentSessionID = idPrefix + read.primeParentID(
 				path, originalParentSession, parentSession, resolvedAlias,
+				resolve == nil || resolvedAlias,
 			)
 		}
 	} else if ompParentID != "" {
