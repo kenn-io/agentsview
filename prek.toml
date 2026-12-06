@@ -42,6 +42,13 @@ pass_filenames = false
 always_run = true
 
 [[repos.hooks]]
+id = "rust-test-discipline"
+name = "Check Rust tests for wall-clock assertions"
+language = "system"
+entry = "python3 scripts/check-rust-tests.py"
+files = "^desktop/src-tauri/.*\\.rs$"
+
+[[repos.hooks]]
 id = "mdformat"
 name = "mdformat"
 language = "system"
