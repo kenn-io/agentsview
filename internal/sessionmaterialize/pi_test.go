@@ -80,7 +80,7 @@ func TestPiSourceFallbackAndIdentity(t *testing.T) {
 	stored := "archive://root/source"
 	s.FilePath = &stored
 	_, err = Materialize(t.Context(), cfg, nil, s, t.TempDir())
-	require.ErrorContains(t, err, "Pi keeps no")
+	require.ErrorContains(t, err, "pi keeps no")
 }
 
 func TestPiHeaderIdentityAndDestination(t *testing.T) {

@@ -36,7 +36,7 @@ func materializePi(ctx context.Context, cfg config.Config, session *db.Session, 
 		return Result{}, err
 	}
 	if strings.HasPrefix(source, "archive://") || (host != "" && strings.HasPrefix(source, host+":archive://")) {
-		return Result{}, errors.New("Pi keeps no retained or attached captures")
+		return Result{}, errors.New("pi keeps no retained or attached captures")
 	}
 	var name string
 	var data []byte
@@ -59,6 +59,9 @@ func materializePi(ctx context.Context, cfg config.Config, session *db.Session, 
 		}
 		data, err = readPiFile(ctx, root, name, id)
 		err = errors.Join(err, lock.Close())
+		if err != nil {
+			return Result{}, fmt.Errorf("reading native Pi transcript: %w", err)
+		}
 	} else {
 		name, data, err = findPiSource(ctx, cfg, session, source, id)
 		source = name
@@ -89,7 +92,7 @@ func findPiSource(ctx context.Context, cfg config.Config, session *db.Session, s
 	roots := configuredRoots(cfg, session, parser.AgentPi)
 	provider, ok := parser.NewProvider(parser.AgentPi, parser.ProviderConfig{Roots: roots, Machine: cfg.InstallationID, SourceMachines: cfg.SourceMachines[parser.AgentPi]})
 	if !ok {
-		return "", nil, errors.New("Pi source provider unavailable")
+		return "", nil, errors.New("pi source provider unavailable")
 	}
 	if ref, found, err := provider.FindSource(ctx, parser.FindSourceRequest{StoredFilePath: stored}); err != nil {
 		return "", nil, err
@@ -104,7 +107,7 @@ func findPiSource(ctx context.Context, cfg config.Config, session *db.Session, s
 	}
 	discoverer, ok := provider.(parser.StreamingDiscoverer)
 	if !ok {
-		return "", nil, errors.New("Pi source discovery unavailable")
+		return "", nil, errors.New("pi source discovery unavailable")
 	}
 	var name string
 	var data []byte
@@ -144,7 +147,7 @@ func findPiSource(ctx context.Context, cfg config.Config, session *db.Session, s
 
 func readPiFile(ctx context.Context, root, name, id string) ([]byte, error) {
 	if !within(root, name) || !strings.HasSuffix(name, ".jsonl") {
-		return nil, errors.New("Pi source outside configured root")
+		return nil, errors.New("pi source outside configured root")
 	}
 	data, before, err := readFile(ctx, name, maxSourceBytes)
 	if err != nil {
@@ -155,7 +158,7 @@ func readPiFile(ctx context.Context, root, name, id string) ([]byte, error) {
 	}
 	after, err := os.Stat(name)
 	if err != nil || !os.SameFile(before, after) || before.Size() != after.Size() || before.ModTime() != after.ModTime() {
-		return nil, errors.New("Pi source changed while reading; retry when idle")
+		return nil, errors.New("pi source changed while reading; retry when idle")
 	}
 	return data, nil
 }
@@ -171,7 +174,7 @@ func relocatePiHeader(data []byte, id, basename, cwd string) ([]byte, error) {
 		return nil, errors.New("invalid Pi session header")
 	}
 	if (header.ID != "" && header.ID != id) || (header.ID == "" && strings.TrimSuffix(basename, ".jsonl") != id) {
-		return nil, errors.New("Pi session identity differs")
+		return nil, errors.New("pi session identity differs")
 	}
 	if cwd == "" {
 		return data, nil
@@ -194,6 +197,9 @@ func relocatePiHeader(data []byte, id, basename, cwd string) ([]byte, error) {
 		if key == "cwd" {
 			count++
 			colon := bytes.IndexByte(line[offset:], ':')
+			if colon < 0 {
+				return nil, errors.New("invalid Pi session header")
+			}
 			start = offset + colon + 1
 			for start < len(line) && (line[start] == ' ' || line[start] == '\t' || line[start] == '\r') {
 				start++
@@ -202,7 +208,7 @@ func relocatePiHeader(data []byte, id, basename, cwd string) ([]byte, error) {
 		}
 	}
 	if count != 1 {
-		return nil, errors.New("Pi session header requires one cwd")
+		return nil, errors.New("pi session header requires one cwd")
 	}
 	encoded, err := json.Marshal(cwd)
 	if err != nil {
