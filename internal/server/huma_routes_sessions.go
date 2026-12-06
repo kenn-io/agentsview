@@ -2005,7 +2005,7 @@ func (s *Server) humaResumeSession(
 		}, nil
 	}
 	if req.OpenerID != "" {
-		return s.humaResumeWithOpener(ctx, session, rawID, cmd, responseCmd, launchDir, req.OpenerID)
+		return s.humaResumeWithOpener(ctx, session, rawID, cmd, responseCmd, launchDir, req)
 	}
 	s.mu.RLock()
 	termCfg := s.cfg.Terminal
@@ -2076,8 +2076,9 @@ func (s *Server) humaResumeWithOpener(ctx context.Context,
 	cmd string,
 	responseCmd string,
 	launchDir string,
-	openerID string,
+	req resumeRequest,
 ) (*jsonOutput[resumeResponse], error) {
+	openerID := req.OpenerID
 	openers := detectOpeners()
 	var opener *Opener
 	for i := range openers {
@@ -2125,6 +2126,30 @@ func (s *Server) humaResumeWithOpener(ctx context.Context,
 	)
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if opener.ID == rexOpenerID {
+		// The Rex server owns the window, so no process outlives this request.
+		err := resumeInRex(ctx, runCommand, opener.Bin,
+			resumeCLISessionID(session.Agent, rawID), cmd, openerCwd, req.ForkSession)
+		if err != nil {
+			log.Printf("resume: Rex launch failed: %v", err)
+			return &jsonOutput[resumeResponse]{
+				Body: resumeResponse{
+					Launched: false,
+					Command:  responseCmd,
+					Cwd:      launchDir,
+					Error:    "terminal_launch_failed",
+				},
+			}, nil
+		}
+		return &jsonOutput[resumeResponse]{
+			Body: resumeResponse{
+				Launched: true,
+				Terminal: opener.Name,
+				Command:  responseCmd,
+				Cwd:      launchDir,
+			},
+		}, nil
 	}
 	proc := launchResumeInOpener(context.WithoutCancel(ctx), *opener, cmd, openerCwd)
 	if proc == nil {

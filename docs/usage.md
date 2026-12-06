@@ -1195,6 +1195,11 @@ stored thread. Local Claude sessions add **Open in Claude Code**, which opens a
 new Code session for the stored working directory; when the native Claude
 Desktop opener is detected, it stays available as a separate resume target.
 
+On macOS, the menu lists [Rex](https://www.superlogical.com/rex) when it is
+installed. If a Rex pane already runs the session, AgentsView focuses that pane
+instead of resuming the session a second time. Otherwise it resumes the session
+in a new tab. A fork always opens in a new tab.
+
 ![Session resume menu](/docs/assets/generated/screenshots/session-resume-menu.png)
 
 For supported remote sessions, choose **Copy command** and paste the resume

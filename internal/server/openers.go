@@ -89,6 +89,12 @@ var darwinOpenerCandidates = []openerCandidate{
 	{"kitty", "kitty", "terminal", []string{"kitty"}, "/Applications/kitty.app"},
 	{"alacritty", "Alacritty", "terminal", []string{"alacritty"}, ""},
 	{"wezterm", "WezTerm", "terminal", []string{"wezterm"}, ""},
+	// Rex is driven through its CLI. Rex adds the CLI to PATH only in
+	// terminals it opens, so also look inside the app.
+	{rexOpenerID, "Rex", "terminal", []string{
+		"rex",
+		"/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex",
+	}, ""},
 	{"terminal", "Terminal", "terminal", nil, "/System/Applications/Utilities/Terminal.app"},
 }
 
