@@ -4,6 +4,7 @@ import { ApiError, isAbortError, isTransient } from "../api/runtime.js";
 import { clearContentCaches } from "../utils/content-parser.js";
 import { failureMessage } from "../utils/failure.js";
 import { computeMainModelInfo, type ModelEffort } from "../utils/model.js";
+import { modelAliases } from "./modelAliases.svelte.js";
 import { buildReadProgressToken, readProgress } from "./read-progress.svelte.js";
 import { sessions } from "./sessions.svelte.js";
 
@@ -63,14 +64,23 @@ export class MessagesStore {
    */
   loadedRevision: string | null = $state(null);
   private reloading: boolean = $state(false);
-  private _stableMainModelInfo: ModelEffort = $state({
-    model: "",
-    reasoningEffort: "",
-  });
-  mainModelInfo: ModelEffort = $derived(
-    this.loading ? this._stableMainModelInfo : computeMainModelInfo(this.messages),
-  );
+  // The last fully loaded transcript. While a load replaces messages, the
+  // header models come from here so they do not flicker. Keeping messages,
+  // not a computed winner, lets the grouped model follow an alias map that
+  // arrives after the transcript.
+  private _stableMessages: Message[] = $state.raw([]);
+  private modelSource: Message[] = $derived(this.loading ? this._stableMessages : this.messages);
+  mainModelInfo: ModelEffort = $derived(computeMainModelInfo(this.modelSource));
   mainModel: string = $derived(this.mainModelInfo.model);
+  /**
+   * The main model grouped through [model_aliases], for display. Resume uses
+   * mainModel instead, because a group name may not be a model the agent's
+   * CLI accepts.
+   */
+  displayMainModelInfo: ModelEffort = $derived(
+    computeMainModelInfo(this.modelSource, modelAliases.map),
+  );
+  displayMainModel: string = $derived(this.displayMainModelInfo.model);
   private abortController: AbortController | null = null;
   private cancelledSessionId: string | null = null;
   // The session id alone cannot tell a stale load's late 404 apart
@@ -198,7 +208,7 @@ export class MessagesStore {
     } finally {
       if (this.sessionId === id && this.loadingOwner === owner) {
         this.loading = false;
-        this.updateStableMainModelInfo();
+        this.updateStableMessages();
       }
     }
   }
@@ -290,7 +300,7 @@ export class MessagesStore {
     this.sessionId = null;
     this.cancelledSessionId = null;
     this.loading = false;
-    this._stableMainModelInfo = { model: "", reasoningEffort: "" };
+    this._stableMessages = [];
     this.messageCount = 0;
     this.activeSessionToken = null;
     this.activeSessionUnreadOrdinal = null;
@@ -370,7 +380,7 @@ export class MessagesStore {
       this.messages = [...this.messages.map((m) => updates.get(m.ordinal) ?? m), ...appended];
     }
     this.loadedRevision = page.revision;
-    this.updateStableMainModelInfo();
+    this.updateStableMessages();
     return true;
   }
 
@@ -994,13 +1004,13 @@ export class MessagesStore {
         if (showLoading && this.loadingOwner === owner) {
           this.loading = false;
         }
-        this.updateStableMainModelInfo();
+        this.updateStableMessages();
       }
     }
   }
 
-  private updateStableMainModelInfo() {
-    this._stableMainModelInfo = computeMainModelInfo(this.messages);
+  private updateStableMessages() {
+    this._stableMessages = this.messages;
   }
 }
 

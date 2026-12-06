@@ -64,7 +64,15 @@ func (e *Engine) RunFirstImport(ctx context.Context, onProgress ProgressFunc) (S
 func (e *Engine) emitFirstImportRefreshes(ctx context.Context, refresh <-chan struct{}, done chan<- struct{}) {
 	defer close(done)
 	var lastRefresh time.Time
-	for range refresh {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case _, ok := <-refresh:
+			if !ok {
+				return
+			}
+		}
 		if delay := time.Until(lastRefresh.Add(time.Second)); delay > 0 {
 			timer := time.NewTimer(delay)
 			select {
@@ -73,6 +81,9 @@ func (e *Engine) emitFirstImportRefreshes(ctx context.Context, refresh <-chan st
 				return
 			case <-timer.C:
 			}
+		}
+		if ctx.Err() != nil {
+			return
 		}
 		e.emit("sessions")
 		lastRefresh = time.Now()

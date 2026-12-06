@@ -125,6 +125,11 @@ The latest release is
 
 **Improvements**
 
+- Activity and the session page group model names through `[model_aliases]`
+  like Usage does. Activity's session table and model breakdown, and a
+  session's header badge, off-model message chip, and usage breakdown, show the
+  group name, so a gateway key such as `m-<hex>` reads as the model it selects.
+
 - `agentsview db compact` shows live step progress and cuts the write pause on
   large archives nearly in thirds by verifying the compacted copy before swap
   and hard-linking backups on Unix. `POST /api/v1/data/compact` streams progress

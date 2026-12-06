@@ -10,6 +10,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   } from "../../api/runtime.js";
   import { formatTokenUsage } from "../../utils/format.js";
   import { computeMainModel } from "../../utils/model.js";
+  import { modelAliases } from "../../stores/modelAliases.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import { router } from "../../stores/router.svelte.js";
   import { ui } from "../../stores/ui.svelte.js";
@@ -106,7 +107,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   let subagentModel = $derived(
     messages && sessionMeta &&
     messages.length >= sessionMeta.message_count
-      ? computeMainModel(messages)
+      ? computeMainModel(messages, modelAliases.map)
       : "",
   );
   let subagentHasContextTokens = $derived(
