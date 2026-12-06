@@ -81,8 +81,8 @@ func Materialize(ctx context.Context, cfg config.Config, args ...any) (Result, e
 // MaterializeWithDB also recognizes sessions imported from an attached raw
 // archive and reconstructs their selected transcript snapshot before install.
 func MaterializeWithDB(ctx context.Context, cfg config.Config, database *db.DB, session *db.Session, cwd string) (Result, error) {
-	if session == nil || session.Agent != "claude" {
-		return Result{}, errors.New("only Claude sessions can currently be installed")
+	if session == nil || (session.Agent != "claude" && session.Agent != "pi") {
+		return Result{}, errors.New("only Claude and Pi sessions can currently be installed")
 	}
 	cwd, err := filepath.Abs(cwd)
 	if err != nil {
@@ -90,6 +90,9 @@ func MaterializeWithDB(ctx context.Context, cfg config.Config, database *db.DB, 
 	}
 	if info, err := os.Stat(cwd); err != nil || !info.IsDir() {
 		return Result{}, fmt.Errorf("cwd must be an existing directory: %s", cwd)
+	}
+	if session.Agent == "pi" {
+		return materializePi(ctx, cfg, session, cwd)
 	}
 	host, id := parser.StripHostPrefix(session.ID)
 	if !capture.ValidUUID(id) {
@@ -239,6 +242,22 @@ func storedSource(session *db.Session, host string) (string, error) {
 
 func isLocalSessionMachine(cfg config.Config, machine string) bool {
 	return machine == "" || machine == "local" || machine == cfg.LocalSessionMachine() || (cfg.LocalMachineName != "" && machine == cfg.LocalMachineName)
+}
+
+func configuredRoots(cfg config.Config, session *db.Session, agent parser.AgentType) []string {
+	var roots []string
+	for _, root := range slices.DeleteFunc(cfg.ResolveDirs(agent), func(root string) bool {
+		return strings.HasPrefix(root, "s3://")
+	}) {
+		machine := cfg.SourceMachines[agent][root]
+		if machine == "" {
+			machine = cfg.InstallationID
+		}
+		if machine == session.Machine || (session.Machine == cfg.LocalMachineName && machine == cfg.InstallationID) {
+			roots = append(roots, root)
+		}
+	}
+	return roots
 }
 
 func readConfiguredLocal(ctx context.Context, cfg config.Config, session *db.Session, stored, id string) ([]sourceFile, string, error) {
