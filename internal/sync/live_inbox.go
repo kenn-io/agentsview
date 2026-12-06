@@ -46,9 +46,16 @@ func (e *Engine) drainLivePaths(ctx context.Context, suspend func()) bool {
 	if drain == nil {
 		return false
 	}
-	batch, ok := drain.sink.TakePathsOnly()
-	if !ok {
-		return false
+	work := drain.sink.takeFlushLive()
+	var batch WatchBatch
+	if work != nil {
+		batch = work.batch
+	} else {
+		var ok bool
+		batch, ok = drain.sink.TakePathsOnly()
+		if !ok {
+			return false
+		}
 	}
 	suspend()
 	parser.ResetClaudeSubagentIndex(ctx)
@@ -57,7 +64,11 @@ func (e *Engine) drainLivePaths(ctx context.Context, suspend func()) bool {
 	ctx = context.WithValue(ctx, reconciliationBaselineContextKey{}, (*reconciliationBaselineTracker)(nil))
 	ctx = context.WithValue(ctx, reconciliationMetricsContextKey{}, (*reconciliationRuntimeMetrics)(nil))
 	_, changed, err := e.applyWatchBatchLocked(ctx, batch, nil, nil)
-	drain.err = composeWatchBatchErrors(drain.err, err)
+	if work != nil {
+		work.done <- err
+	} else {
+		drain.err = composeWatchBatchErrors(drain.err, err)
+	}
 	if changed {
 		e.emit("sessions")
 	}

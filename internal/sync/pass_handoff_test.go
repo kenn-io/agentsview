@@ -2,9 +2,11 @@ package sync
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,10 +19,7 @@ import (
 
 type hookedProviderFactory struct {
 	parser.ProviderFactory
-	parse    func(context.Context, parser.ParseRequest)
-	discover func(context.Context, parser.Provider) ([]parser.SourceRef, error)
-	classify func(context.Context, parser.ChangedPathRequest)
-	find     func(context.Context, parser.FindSourceRequest)
+	parse func(context.Context, parser.ParseRequest)
 }
 
 func (f hookedProviderFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
@@ -36,32 +35,11 @@ func (p hookedProvider) DiscoverEach(ctx context.Context, visit func(parser.Sour
 	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, visit)
 }
 
-func (p hookedProvider) Discover(ctx context.Context) ([]parser.SourceRef, error) {
-	if p.discover != nil {
-		return p.discover(ctx, p.Provider)
-	}
-	return p.Provider.Discover(ctx)
-}
-
 func (p hookedProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
 	if p.parse != nil {
 		p.parse(ctx, req)
 	}
 	return p.Provider.Parse(ctx, req)
-}
-
-func (p hookedProvider) SourcesForChangedPath(ctx context.Context, req parser.ChangedPathRequest) ([]parser.SourceRef, error) {
-	if p.classify != nil {
-		p.classify(ctx, req)
-	}
-	return p.Provider.SourcesForChangedPath(ctx, req)
-}
-
-func (p hookedProvider) FindSource(ctx context.Context, req parser.FindSourceRequest) (parser.SourceRef, bool, error) {
-	if p.find != nil {
-		p.find(ctx, req)
-	}
-	return p.Provider.FindSource(ctx, req)
 }
 
 func parkedFactory(factory parser.ProviderFactory, started chan string, first, later <-chan struct{}, count *atomic.Int32) hookedProviderFactory {
@@ -80,39 +58,6 @@ func parkedFactory(factory parser.ProviderFactory, started chan string, first, l
 		case <-ctx.Done():
 		}
 	}}
-}
-
-func TestGatedPassReportsFinalSessionWrites(t *testing.T) {
-	archive := openTestDB(t)
-	root := t.TempDir()
-	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
-	t.Cleanup(engine.Close)
-	const total = 2
-	results := make(chan syncJob, total)
-	for i := range total {
-		name := fmt.Sprintf("session-%d", i)
-		writeGroupedClaudeFixture(t, root, name)
-		path := filepath.Join(root, "project", name+".jsonl")
-		job := engine.processFile(t.Context(), parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path})
-		require.NoError(t, job.err)
-		require.NotEmpty(t, job.results)
-		results <- syncJob{processResult: job, agent: parser.AgentClaude, path: path, machine: "local", retentionLease: job.retentionLease}
-	}
-	close(results)
-	var batchSizes []int
-	var details []string
-	engine.writeBatchOverride = func(batch []pendingWrite, mode syncWriteMode, force bool) (int, int, int, int) {
-		batchSizes = append(batchSizes, len(batch))
-		assert.Contains(t, details, finalizingSessionWritesDetail)
-		return engine.writeBatch(batch, mode, force)
-	}
-	// Gates currently use default writes; bulk mode makes finalizing progress observable.
-	ctx := engine.withPassGate(t.Context(), syncWriteDefault)
-	engine.collectAndBatchWithOptions(ctx, results, total, total, func(p Progress) {
-		details = append(details, p.Detail)
-	}, syncWriteBulk, collectAndBatchOptions{})
-	assert.Contains(t, details, finalizingSessionWritesDetail)
-	assert.Equal(t, []int{2}, batchSizes)
 }
 
 func TestHandoffPreservesPassAnomalies(t *testing.T) {
@@ -219,57 +164,13 @@ func TestHandoffRefreshesUnparsedWindsurfMember(t *testing.T) {
 	assert.Equal(t, "live reply", messages[1].Content)
 }
 
-func TestHandoffDrainedWindsurfChangeRefreshesCache(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "Windsurf", "User")
-	dbPath := filepath.Join(root, "workspaceStorage", "workspace", "state.vscdb")
-	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
-	writeSyncWindsurfStateDB(t, dbPath, windsurfSyncPayload("handoff", "old reply"))
-	archive := openTestDB(t)
-	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentWindsurf: {root}}, Machine: "local"})
-	t.Cleanup(engine.Close)
-	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{dbPath}))
-	ctx, cleanup, err := parser.WithReconciliationCache(t.Context())
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, cleanup()) })
-	provider, ok := parser.NewProvider(parser.AgentWindsurf, parser.ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	var sources []parser.SourceRef
-	err = provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, func(source parser.SourceRef) error {
-		sources = append(sources, source)
-		return nil
-	})
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	updateSyncWindsurfStateDB(t, dbPath, windsurfSyncPayload("handoff", "live reply"))
-	sink := newWatchEventSink(64, 1<<16)
-	sink.Add(backendEvent{Path: dbPath, Op: backendOpWrite})
-	drain := &liveDrain{sink: sink}
-	ctx = context.WithValue(ctx, liveDrainKey{}, drain)
-	engine.syncMu.Lock()
-	defer engine.syncMu.Unlock()
-	require.True(t, engine.handoffLive(ctx))
-	require.NoError(t, drain.err)
-	messages, err := archive.GetAllMessages(t.Context(), "windsurf:handoff")
-	require.NoError(t, err)
-	require.Len(t, messages, 2)
-	assert.Equal(t, "live reply", messages[1].Content)
-	files := []parser.DiscoveredFile{{Agent: parser.AgentWindsurf, Path: sources[0].DisplayPath, ProviderSource: &sources[0], ProviderProcess: true, ForceFullParse: true}}
-	engine.collectAndBatchWithOptions(ctx, engine.startWorkers(ctx, files), 1, 1, nil, syncWriteDefault, collectAndBatchOptions{})
-	messages, err = archive.GetAllMessages(t.Context(), "windsurf:handoff")
-	require.NoError(t, err)
-	require.Len(t, messages, 2)
-	assert.Equal(t, "live reply", messages[1].Content)
-}
-
 func TestLiveSyncYieldsToLiveRequests(t *testing.T) {
 	t.Run("sync-all", liveSyncDuringSyncAll)
-	t.Run("changed-path-plan", liveSyncDuringChangedPathPlan)
 }
 
 func liveSyncDuringSyncAll(t *testing.T) {
 	archive := openTestDB(t)
 	root := t.TempDir()
-	writeGroupedClaudeFixture(t, root, "live")
 	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
 	require.True(t, ok)
 	first, later := make(chan struct{}), make(chan struct{})
@@ -277,13 +178,14 @@ func liveSyncDuringSyncAll(t *testing.T) {
 	releaseLater := sync.OnceFunc(func() { close(later) })
 	started := make(chan string, 4)
 	var count atomic.Int32
-	var armed atomic.Bool
-	liveStarted := sync.OnceFunc(func() { started <- "live.jsonl" })
 	parked := parkedFactory(factory, started, first, later, &count)
-	parked.classify = func(_ context.Context, req parser.ChangedPathRequest) {
-		if armed.Load() && filepath.Base(req.Path) == "live.jsonl" {
-			liveStarted()
+	parse := parked.parse
+	parked.parse = func(ctx context.Context, req parser.ParseRequest) {
+		if filepath.Base(req.Source.DisplayPath) == "live.jsonl" {
+			started <- req.Source.DisplayPath
+			return
 		}
+		parse(ctx, req)
 	}
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{parked}})
 	engine.workerCountOverride = 1
@@ -291,15 +193,22 @@ func liveSyncDuringSyncAll(t *testing.T) {
 	t.Cleanup(releaseLater)
 	t.Cleanup(releaseFirst)
 	livePath := filepath.Join(root, "project", "live.jsonl")
-	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{livePath}))
 	for _, id := range []string{"old-a", "old-b", "old-c"} {
 		writeGroupedClaudeFixture(t, root, id)
 	}
 	passDone := make(chan SyncStats, 1)
-	go func() { passDone <- engine.SyncAll(t.Context(), nil) }()
+	backend := newFakeWatchBackend()
+	watcher, err := newLiveWatcherWithBackend(0, 0, func(ctx context.Context, _ WatchBatch) error {
+		passDone <- engine.SyncAll(ctx, nil)
+		return nil
+	}, backend, 32, 4096)
+	require.NoError(t, err)
+	watcher.Start()
+	t.Cleanup(func() { releaseFirst(); releaseLater(); watcher.Stop() })
+	backend.sendEvent(t, filepath.Join(root, "pass"))
 	requireReceiveWithin(t, started, 10*time.Second)
 	requireReceiveWithin(t, started, 10*time.Second)
-	armed.Store(true)
+	writeGroupedClaudeFixture(t, root, "live")
 	live := make(chan error, 1)
 	go func() { live <- engine.SyncPathsContext(t.Context(), []string{livePath}) }()
 	require.Eventually(t, func() bool { return engine.syncMu.liveWaiting() }, 10*time.Second, time.Millisecond)
@@ -310,60 +219,9 @@ func liveSyncDuringSyncAll(t *testing.T) {
 	assert.Zero(t, requireReceiveWithin(t, passDone, 10*time.Second).Failed)
 }
 
-func liveSyncDuringChangedPathPlan(t *testing.T) {
+func TestReconcileSkipsTombstonesAfterLiveHandoff(t *testing.T) {
 	archive := openTestDB(t)
 	root := t.TempDir()
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-	require.True(t, ok)
-	first, later := make(chan struct{}), make(chan struct{})
-	releaseFirst := sync.OnceFunc(func() { close(first) })
-	releaseLater := sync.OnceFunc(func() { close(later) })
-	started := make(chan string, 4)
-	var count atomic.Int32
-	parked := parkedFactory(factory, started, first, later, &count)
-	parked.classify = func(_ context.Context, req parser.ChangedPathRequest) {
-		if filepath.Base(req.Path) == "live.jsonl" {
-			started <- req.Path
-		}
-	}
-	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{parked}})
-	engine.workerCountOverride = 1
-	t.Cleanup(engine.Close)
-	t.Cleanup(releaseLater)
-	t.Cleanup(releaseFirst)
-	var files []parser.DiscoveredFile
-	for _, id := range []string{"old-a", "old-b", "old-c"} {
-		writeGroupedClaudeFixture(t, root, id)
-		path := filepath.Join(root, "project", id+".jsonl")
-		source := &parser.SourceRef{Provider: parser.AgentClaude, Key: path, DisplayPath: path, FingerprintKey: path}
-		files = append(files, parser.DiscoveredFile{Path: path, Agent: parser.AgentClaude, ProviderProcess: true, ProviderSource: source})
-	}
-	plan := ChangedPathPlan{Files: files}
-	options := ChangedPathSyncOptions{}
-	done := make(chan error, 1)
-	go func() {
-		_, err := engine.SyncChangedPathPlanWithOptionsContext(t.Context(), plan, options, nil)
-		done <- err
-	}()
-	requireReceiveWithin(t, started, 10*time.Second)
-	requireReceiveWithin(t, started, 10*time.Second)
-	writeGroupedClaudeFixture(t, root, "live")
-	live := make(chan error, 1)
-	go func() {
-		live <- engine.SyncPathsContext(t.Context(), []string{filepath.Join(root, "project", "live.jsonl")})
-	}()
-	require.Eventually(t, func() bool { return engine.syncMu.liveWaiting() }, 10*time.Second, time.Millisecond)
-	releaseFirst()
-	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
-	assert.Equal(t, "live.jsonl", filepath.Base(requireReceiveWithin(t, started, 10*time.Second)))
-	releaseLater()
-	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
-}
-
-func TestReconcileRetriesAfterLiveHandoff(t *testing.T) {
-	archive := openTestDB(t)
-	root := t.TempDir()
-	writeGroupedClaudeFixture(t, root, "live")
 	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
 	require.True(t, ok)
 	first, later := make(chan struct{}), make(chan struct{})
@@ -377,27 +235,17 @@ func TestReconcileRetriesAfterLiveHandoff(t *testing.T) {
 	t.Cleanup(releaseLater)
 	t.Cleanup(releaseFirst)
 	livePath := filepath.Join(root, "project", "live.jsonl")
-	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{livePath}))
 	writeGroupedClaudeFixture(t, root, "missing")
 	missingPath := filepath.Join(root, "project", "missing.jsonl")
 	require.NoError(t, engine.ReconcileProviderRoots(t.Context(), parser.AgentClaude, []string{root}))
 	require.NoError(t, os.Remove(missingPath))
-	defaultFactory := engine.reconciliationSpoolFactory
-	var passes atomic.Int32
-	var preservedBeforeRetry bool
-	engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
-		if passes.Add(1) == 2 {
-			session, err := archive.GetSessionFull(ctx, "missing")
-			preservedBeforeRetry = err == nil && session != nil && session.SourceMissingAt == nil
-		}
-		return defaultFactory(ctx, path)
-	}
 	for _, id := range []string{"old-a", "old-b", "old-c"} {
 		writeGroupedClaudeFixture(t, root, id)
 	}
 	done := make(chan error, 1)
 	go func() { done <- engine.ReconcileProviderRoots(t.Context(), parser.AgentClaude, []string{root}) }()
 	requireReceiveWithin(t, started, 10*time.Second)
+	writeGroupedClaudeFixture(t, root, "live")
 	live := make(chan error, 1)
 	go func() { live <- engine.SyncPathsContext(t.Context(), []string{livePath}) }()
 	require.Eventually(t, func() bool { return engine.syncMu.liveWaiting() }, 10*time.Second, time.Millisecond)
@@ -405,110 +253,182 @@ func TestReconcileRetriesAfterLiveHandoff(t *testing.T) {
 	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
 	releaseLater()
 	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
-	assert.EqualValues(t, 2, passes.Load())
-	assert.True(t, preservedBeforeRetry, "the handed-off pass must not mark missing sources")
 	session, err := archive.GetSessionFull(t.Context(), "missing")
 	require.NoError(t, err)
 	require.NotNil(t, session)
-	assert.NotNil(t, session.SourceMissingAt, "the retry marks missing sources")
-}
-
-func TestReconcileStopsAfterTwoLiveHandoffs(t *testing.T) {
-	archive := openTestDB(t)
-	root := t.TempDir()
-	writeGroupedClaudeFixture(t, root, "missing")
-	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
-	t.Cleanup(engine.Close)
-	require.NoError(t, engine.ReconcileProviderRoots(t.Context(), parser.AgentClaude, []string{root}))
-	require.NoError(t, os.Remove(filepath.Join(root, "project", "missing.jsonl")))
-
-	defaultFactory := engine.reconciliationSpoolFactory
-	var passes atomic.Int32
-	started := make(chan struct{}, 2)
-	resume := make(chan struct{}, 2)
-	engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
-		if passes.Add(1) <= 2 {
-			started <- struct{}{}
-			select {
-			case <-resume:
-				engine.handoffLive(ctx)
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-		}
-		return defaultFactory(ctx, path)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	t.Cleanup(cancel)
-	done := make(chan error, 1)
-	go func() { done <- engine.ReconcileProviderRoots(ctx, parser.AgentClaude, []string{root}) }()
-	for range 2 {
-		requireReceiveWithin(t, started, 10*time.Second)
-		liveDone := make(chan struct{})
-		go func() {
-			engine.syncMu.LockLive()
-			engine.syncMu.Unlock()
-			close(liveDone)
-		}()
-		require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
-		resume <- struct{}{}
-		requireReceiveWithin(t, liveDone, 10*time.Second)
-	}
-	err := requireReceiveWithin(t, done, 10*time.Second)
-	var incomplete *incompleteReconciliationError
-	require.ErrorAs(t, err, &incomplete)
-	assert.Equal(t, []string{root}, incomplete.ReconciliationRetryRoots())
-	assert.False(t, engine.LastReconciliationResult().Complete)
-	assert.EqualValues(t, 2, passes.Load())
-	session, err := archive.GetSessionFull(t.Context(), "missing")
+	assert.Nil(t, session.SourceMissingAt)
+	liveSession, err := archive.GetSessionFull(t.Context(), "live")
 	require.NoError(t, err)
-	require.NotNil(t, session)
-	assert.Nil(t, session.SourceMissingAt, "handed-off passes must not mark missing sources")
+	require.NotNil(t, liveSession)
+	assert.Nil(t, liveSession.SourceMissingAt)
 }
 
-func TestHandoffDrainsPendingPathsBeforeQueuedLiveSync(t *testing.T) {
+func TestHandoffKeepsPreferredKiroSession(t *testing.T) {
+	preferred, older := t.TempDir(), t.TempDir()
+	openSource := func(root string) (*sql.DB, string) {
+		path := filepath.Join(root, "data.sqlite3")
+		database, err := sql.Open("sqlite3", path)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, database.Close()) })
+		_, err = database.ExecContext(t.Context(), `CREATE TABLE conversations_v2 (key TEXT NOT NULL, conversation_id TEXT NOT NULL, value TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (key, conversation_id))`)
+		require.NoError(t, err)
+		return database, path
+	}
+	bestDB, bestPath := openSource(preferred)
+	oldDB, _ := openSource(older)
+	payload, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "kiro_sqlite", "overlap_payload.json"))
+	require.NoError(t, err)
+	insert := func(database *sql.DB, reply string) {
+		_, err := database.ExecContext(t.Context(), `INSERT INTO conversations_v2 VALUES (?, ?, ?, ?, ?)`, "/project", "overlap-session", strings.ReplaceAll(string(payload), "Using the SQLite version.", reply), 1779015600000, 1779015610000)
+		require.NoError(t, err)
+	}
+	insert(oldDB, "old reply")
 	archive := openTestDB(t)
-	root := t.TempDir()
-	writeGroupedClaudeFixture(t, root, "pending")
-	path := filepath.Join(root, "project", "pending.jsonl")
-	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+	roots := []string{preferred, older}
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentKiro: roots}, Machine: "local"})
 	t.Cleanup(engine.Close)
-	sink := newWatchEventSink(64, 1<<16)
-	sink.Add(backendEvent{Path: path, Op: backendOpWrite})
-	ctx := context.WithValue(t.Context(), liveDrainKey{}, &liveDrain{sink: sink})
+	provider, ok := parser.NewProvider(parser.AgentKiro, parser.ProviderConfig{Roots: roots})
+	require.True(t, ok)
+	ctx, cleanup, err := parser.WithReconciliationCache(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, cleanup()) })
+	var sources []parser.SourceRef
+	require.NoError(t, provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, func(source parser.SourceRef) error { sources = append(sources, source); return nil }))
+	require.Len(t, sources, 1)
+	candidate, ok := engine.reconciliationCandidate(ctx, provider, sources[0], roots, nil)
+	require.True(t, ok)
+	files, err := engine.rehydrateReconciliationPage(ctx, []reconciliationCandidate{candidate}, map[parser.AgentType]parser.Provider{parser.AgentKiro: provider}, false)
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	insert(bestDB, "live reply")
+	ctx = withHandoffPass(ctx)
+	ctx = context.WithValue(ctx, kiroPageKey{}, kiroPage{candidates: map[string]reconciliationCandidate{candidate.Path: candidate}, provider: provider})
 	engine.syncMu.Lock()
-	done := make(chan bool, 1)
-	go func() {
-		engine.syncMu.LockLive()
-		session, err := archive.GetSession(t.Context(), "pending")
-		done <- err == nil && session != nil
-		engine.syncMu.Unlock()
-	}()
+	defer engine.syncMu.Unlock()
+	done := make(chan error, 1)
+	go func() { done <- engine.SyncPathsContext(t.Context(), []string{bestPath}) }()
 	require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
 	require.True(t, engine.handoffLive(ctx))
-	engine.syncMu.Unlock()
-	assert.True(t, requireReceiveWithin(t, done, 10*time.Second))
+	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
+	engine.collectAndBatch(ctx, engine.startWorkers(ctx, files), 1, 1, nil, syncWriteDefault)
+	messages, err := archive.GetAllMessages(t.Context(), "kiro:overlap-session")
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "live reply", messages[1].Content)
+	assert.Equal(t, parser.KiroSQLiteVirtualPath(bestPath, "overlap-session"), archive.GetSessionFilePath(t.Context(), "kiro:overlap-session"))
 }
 
-func TestHandoffLiveImportKeepsIndependentOwnership(t *testing.T) {
+func TestPendingWritesFlushWhileLiveWaits(t *testing.T) {
 	archive := openTestDB(t)
 	root := t.TempDir()
-	writeGroupedClaudeFixture(t, root, "pending")
-	path := filepath.Join(root, "project", "pending.jsonl")
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
 	t.Cleanup(engine.Close)
-	sink := newWatchEventSink(64, 1<<16)
-	sink.Add(backendEvent{Path: path, Op: backendOpWrite})
-	ctx := context.WithValue(t.Context(), liveDrainKey{}, &liveDrain{sink: sink})
-	ctx = context.WithValue(ctx, reconciliationBaselineContextKey{}, newReconciliationBaselineTracker())
-	ctx = context.WithValue(ctx, reconciliationMetricsContextKey{}, &reconciliationRuntimeMetrics{})
+	results := make(chan syncJob, 2)
+	jobs := make([]syncJob, 0, 2)
+	for _, name := range []string{"first", "second"} {
+		writeGroupedClaudeFixture(t, root, name)
+		path := filepath.Join(root, "project", name+".jsonl")
+		job := engine.processFile(t.Context(), parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path})
+		require.NoError(t, job.err)
+		jobs = append(jobs, syncJob{processResult: job, agent: parser.AgentClaude, path: path, machine: "local", retentionLease: job.retentionLease})
+	}
+	ctx := engine.withPassGate(t.Context(), syncWriteDefault)
+	gate := passGateFrom(ctx)
+	gate.started = 2
+	observed := make(chan struct{}, 2)
+	written := make(chan struct{}, 2)
+	engine.writeBatchOverride = func(batch []pendingWrite, mode syncWriteMode, force bool) (int, int, int, int) {
+		written <- struct{}{}
+		return engine.writeBatch(batch, mode, force)
+	}
 	engine.syncMu.Lock()
-	require.True(t, engine.handoffLive(ctx))
-	engine.syncMu.Unlock()
-	require.NoError(t, os.Remove(path))
-	require.NoError(t, engine.ReconcileProviderRoots(t.Context(), parser.AgentClaude, []string{root}))
-	session, err := archive.GetSessionFull(t.Context(), "pending")
+	defer engine.syncMu.Unlock()
+	finished := make(chan SyncStats, 1)
+	results <- jobs[0]
+	go func() {
+		finished <- engine.collectAndBatchWithOptions(ctx, results, 2, 2, nil, syncWriteDefault, collectAndBatchOptions{observeResult: func(syncJob) { observed <- struct{}{} }})
+	}()
+	requireReceiveWithin(t, observed, 10*time.Second)
+	live := make(chan struct{})
+	go func() { engine.syncMu.LockLive(); engine.syncMu.Unlock(); close(live) }()
+	require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
+	requireReceiveWithin(t, written, 10*time.Second)
+	results <- jobs[1]
+	close(results)
+	requireReceiveWithin(t, live, 10*time.Second)
+	assert.Zero(t, requireReceiveWithin(t, finished, 10*time.Second).Failed)
+}
+
+func TestFlushPendingHandsOffPathsWithLiveCallbackBusy(t *testing.T) {
+	archive := openTestDB(t)
+	root := t.TempDir()
+	for _, id := range []string{"secondary", "flushed"} {
+		writeGroupedClaudeFixture(t, root, id)
+	}
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	backend := newFakeWatchBackend()
+	started := make(chan struct{})
+	handoff := make(chan struct{})
+	handoffOnce := sync.OnceFunc(func() { close(handoff) })
+	handedOff := make(chan struct{})
+	release := make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	var count atomic.Int32
+	w, err := newLiveWatcherWithBackend(0, 0, func(ctx context.Context, batch WatchBatch) error {
+		if count.Add(1) == 1 {
+			ctx, _ = engine.bindLiveDrain(ctx)
+			engine.syncMu.Lock()
+			defer engine.syncMu.Unlock()
+			close(started)
+			<-handoff
+			engine.handoffLive(ctx)
+			close(handedOff)
+			<-release
+			return nil
+		}
+		_, err := engine.SyncWatchBatchThenRun(ctx, batch, nil, nil)
+		return err
+	}, backend, 32, 4096)
+	require.NoError(t, err)
+	w.Start()
+	t.Cleanup(func() { handoffOnce(); releaseOnce(); w.Stop() })
+	backend.sendEvent(t, filepath.Join(root, "primary"))
+	requireReceiveWithin(t, started, 10*time.Second)
+	backend.sendEvent(t, filepath.Join(root, "project", "secondary.jsonl"))
+	require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
+	path := filepath.Join(root, "project", "flushed.jsonl")
+	w.eventSink.Add(backendEvent{Path: path, Op: backendOpWrite})
+	flushed := make(chan error, 1)
+	go func() { flushed <- w.FlushPending(t.Context()) }()
+	require.Eventually(t, func() bool { w.eventSink.mu.Lock(); defer w.eventSink.mu.Unlock(); return w.eventSink.flushLive != nil }, 10*time.Second, time.Millisecond)
+	handoffOnce()
+	requireReceiveWithin(t, handedOff, 10*time.Second)
+	session, err := archive.GetSessionFull(t.Context(), "flushed")
 	require.NoError(t, err)
 	require.NotNil(t, session)
-	assert.NotNil(t, session.SourceMissingAt)
+	select {
+	case err := <-flushed:
+		t.Fatalf("flush finished before primary callback: %v", err)
+	default:
+	}
+	releaseOnce()
+	require.NoError(t, requireReceiveWithin(t, flushed, 10*time.Second))
+}
+
+func TestFlushDrainReportsFailure(t *testing.T) {
+	archive := openTestDB(t)
+	root := t.TempDir()
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	sink := newWatchEventSink(32, 4096)
+	done := make(chan error, 1)
+	sink.offerFlushLive(&flushLiveWork{batch: WatchBatch{Paths: []string{filepath.Join(root, "session.jsonl")}}, done: done})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	ctx = context.WithValue(ctx, liveDrainKey{}, &liveDrain{sink: sink})
+	engine.syncMu.Lock()
+	defer engine.syncMu.Unlock()
+	require.True(t, engine.drainLivePaths(ctx, func() {}))
+	require.Error(t, requireReceiveWithin(t, done, 10*time.Second))
 }

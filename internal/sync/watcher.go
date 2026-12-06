@@ -77,7 +77,7 @@ type WatchBatch struct {
 
 // Keep nested live handoffs bounded while allowing a later path batch to pass
 // an in-progress handoff.
-const maxLivePathHandoffs = 2
+const maxLivePathHandoffs = 1
 
 func watchBatchAllowsLiveHandoff(batch WatchBatch) bool {
 	return len(batch.Paths) > 0 && len(batch.Renames) == 0 &&
@@ -557,7 +557,52 @@ type watchEventSink struct {
 	overflows boundedCounter
 	wake      chan struct{}
 	// liveWake nudges the pass holding the engine lock to take pending paths.
-	liveWake atomic.Pointer[func()]
+	liveWake  atomic.Pointer[func()]
+	flushLive *flushLiveWork
+}
+
+type flushLiveWork struct {
+	batch WatchBatch
+	done  chan error
+}
+
+func (s *watchEventSink) offerFlushLive(work *flushLiveWork) {
+	s.mu.Lock()
+	s.flushLive = work
+	s.mu.Unlock()
+	s.signalLive()
+}
+
+func (s *watchEventSink) takeFlushLive() *flushLiveWork {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	work := s.flushLive
+	s.flushLive = nil
+	return work
+}
+
+// splitFlushPaths keeps paths overlapping ordered work in the flush batch.
+func splitFlushPaths(batch *WatchBatch) WatchBatch {
+	if batch.FullSync || batch.LostEvents || batch.preparedRecovery != nil || len(batch.lifecycleTokens) > 0 {
+		return WatchBatch{}
+	}
+	index := watchPathIndex{scopes: make(map[string]struct{}), ancestors: make(map[string]struct{})}
+	for _, root := range batch.ReconcileRoots {
+		index.add(root)
+	}
+	for _, rename := range batch.Renames {
+		index.add(rename.Path)
+	}
+	var live, ordered []string
+	for _, path := range batch.Paths {
+		if index.overlaps(path) {
+			ordered = append(ordered, path)
+		} else {
+			live = append(live, path)
+		}
+	}
+	batch.Paths = ordered
+	return WatchBatch{Paths: live}
 }
 
 type boundedCounter struct {
@@ -1484,6 +1529,7 @@ func (w *Watcher) loop() {
 	var retryDueAt time.Time
 	immediatePending := false
 	var flush chan error
+	var flushDrainDone <-chan error
 	// flushRetry marks a flush batch that carries the retained retry.
 	flushRetry := false
 	minInterval := w.minInterval
@@ -1610,7 +1656,7 @@ func (w *Watcher) loop() {
 	}
 
 	for {
-		if flush != nil && !callbackBusy && liveBusy == 0 {
+		if flush != nil && !callbackBusy && liveBusy == 0 && flushDrainDone == nil {
 			if flushStarted || !flushHasBatch {
 				flush <- flushErr
 				flush, flushErr = nil, nil
@@ -1670,6 +1716,20 @@ func (w *Watcher) loop() {
 				take = w.eventSink.Take
 			}
 			flushBatch, flushHasBatch = take(w.agentsForRoot)
+			if flushHasBatch && !flushRetry && w.livePathHandoffs && callbackBusy {
+				live := splitFlushPaths(&flushBatch)
+				if len(live.Paths) > 0 {
+					flushHasBatch = len(flushBatch.Paths) > 0 || len(flushBatch.Renames) > 0 || len(flushBatch.ReconcileRoots) > 0
+					if liveBusy < maxLivePathHandoffs {
+						liveBusy++
+						startCallback(live, true, false)
+					} else {
+						done := make(chan error, 1)
+						flushDrainDone = done
+						w.eventSink.offerFlushLive(&flushLiveWork{batch: live, done: done})
+					}
+				}
+			}
 			firstPendingAt = time.Time{}
 			pendingDelay = w.batchDelay
 			immediatePending = false
@@ -1728,6 +1788,10 @@ func (w *Watcher) loop() {
 				return
 			}
 
+		case err := <-flushDrainDone:
+			flushErr = errors.Join(flushErr, err)
+			flushDrainDone = nil
+
 		case result := <-callbackDone:
 			if result.secondary {
 				liveBusy--
@@ -1736,6 +1800,18 @@ func (w *Watcher) loop() {
 			}
 			if flush != nil {
 				flushErr = errors.Join(flushErr, result.err)
+			}
+			if flushDrainDone != nil {
+				if work := w.eventSink.takeFlushLive(); work != nil {
+					flushDrainDone = nil
+					if callbackBusy && liveBusy < maxLivePathHandoffs {
+						liveBusy++
+						startCallback(work.batch, true, false)
+					} else {
+						flushBatch.Paths = append(flushBatch.Paths, work.batch.Paths...)
+						flushHasBatch = true
+					}
+				}
 			}
 			if result.err != nil {
 				lastDispatch = time.Now()
