@@ -620,7 +620,17 @@ func TestCodexLabeledForkResolvesAndCapturesParent(t *testing.T) {
 	for _, entry := range plan.Entries {
 		paths = append(paths, entry.LocalPath)
 	}
-	assert.Contains(t, paths, parent)
+	resolvedParent, err := filepath.EvalSymlinks(parent)
+	require.NoError(t, err)
+	foundParent := false
+	for _, path := range paths {
+		resolvedPath, err := filepath.EvalSymlinks(path)
+		if err == nil && resolvedPath == resolvedParent {
+			foundParent = true
+			break
+		}
+	}
+	assert.True(t, foundParent, "raw capture plan should include the parent transcript")
 }
 
 func BenchmarkCodexForkParentDatedDirectories(b *testing.B) {

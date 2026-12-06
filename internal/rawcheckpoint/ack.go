@@ -3,6 +3,7 @@ package rawcheckpoint
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"time"
@@ -173,11 +174,13 @@ func (s *Store) finalizeNextManifest(ctx context.Context, deviceID, runID string
 			args = append(args, runID)
 		}
 		args = append(args, checkpointTimestamp(s.now()))
-		var provider, capturedAt, kind, state, expectedParent string
+		var provider, capturedAt, kind, state, expectedParent, rootAliasesJSON string
+		var manifestSchemaVersion int
 		err := conn.QueryRowContext(ctx, prefix+`SELECT generation.capture_id,
 			generation.provider, generation.configured_root_id,
 			generation.source_key, generation.captured_at, generation.kind,
-			generation.state, generation.expected_parent_receipt
+			generation.state, generation.expected_parent_receipt,
+			generation.root_aliases_json, generation.manifest_schema_version
 			FROM outbox_generations AS generation
 			LEFT JOIN outbox_generations AS predecessor
 				ON predecessor.capture_id = generation.predecessor_capture_id
@@ -189,17 +192,21 @@ func (s *Store) finalizeNextManifest(ctx context.Context, deviceID, runID string
 			ORDER BY generation.captured_at, generation.capture_id LIMIT 1`,
 			args...,
 		).Scan(&manifest.CaptureID, &provider, &manifest.ConfiguredRootID,
-			&manifest.SourceKey, &capturedAt, &kind, &state, &expectedParent)
+			&manifest.SourceKey, &capturedAt, &kind, &state, &expectedParent,
+			&rootAliasesJSON, &manifestSchemaVersion)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("rawcheckpoint: finalize manifest: select generation: %w", err)
 		}
-		manifest.SchemaVersion = rawsync.ManifestSchemaVersion
+		manifest.SchemaVersion = manifestSchemaVersion
 		manifest.Provider = parser.AgentType(provider)
 		manifest.CapturedAt, _ = time.Parse(time.RFC3339Nano, capturedAt)
 		manifest.Kind = rawsync.ManifestKind(kind)
+		if err := json.Unmarshal([]byte(rootAliasesJSON), &manifest.RootAliases); err != nil {
+			return fmt.Errorf("rawcheckpoint: finalize manifest: decode root aliases: %w", err)
+		}
 		if state == "queued" {
 			if err := conn.QueryRowContext(ctx, `SELECT head_receipt FROM raw_sources
 				WHERE provider = ? AND configured_root_id = ? AND source_key = ?`,
@@ -509,13 +516,14 @@ func (s *Store) AcknowledgeGeneration(
 			return err
 		}
 		var source SourceIdentity
-		var state, expectedParent, storedManifestID, storedReceipt string
+		var state, expectedParent, storedManifestID, storedReceipt, rootAliasesJSON string
 		var storedGeneration int64
 		var current SourceHead
 		err := conn.QueryRowContext(ctx, `SELECT generation.provider,
 			generation.configured_root_id, generation.source_key, generation.state,
 			generation.expected_parent_receipt, generation.manifest_id,
 			generation.ack_receipt, generation.ack_generation,
+			generation.root_aliases_json,
 			source.head_manifest_id, source.head_receipt, source.head_generation
 			FROM outbox_generations AS generation
 			JOIN raw_sources AS source
@@ -525,7 +533,7 @@ func (s *Store) AcknowledgeGeneration(
 			WHERE generation.capture_id = ?`, captureID,
 		).Scan(&source.Provider, &source.ConfiguredRootID, &source.SourceKey,
 			&state, &expectedParent, &storedManifestID, &storedReceipt, &storedGeneration,
-			&current.ManifestID, &current.Receipt, &current.Generation)
+			&rootAliasesJSON, &current.ManifestID, &current.Receipt, &current.Generation)
 		if errors.Is(err, sql.ErrNoRows) {
 			var replay SourceHead
 			err = conn.QueryRowContext(ctx, `SELECT head_manifest_id, head_receipt,
@@ -577,9 +585,10 @@ func (s *Store) AcknowledgeGeneration(
 		}
 		if _, err := conn.ExecContext(ctx, `UPDATE raw_sources SET
 			head_capture_id = ?, head_manifest_id = ?, head_receipt = ?,
-			head_generation = ?, updated_at = ?
+			head_generation = ?, head_root_aliases_json = ?, updated_at = ?
 			WHERE provider = ? AND configured_root_id = ? AND source_key = ?`,
-			captureID, commit.ManifestID, commit.Receipt, commit.Generation, now,
+			captureID, commit.ManifestID, commit.Receipt, commit.Generation,
+			rootAliasesJSON, now,
 			string(source.Provider), source.ConfiguredRootID, source.SourceKey); err != nil {
 			return fmt.Errorf("rawcheckpoint: acknowledge generation: advance head: %w", err)
 		}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -186,4 +187,62 @@ func TestTokenCoverageStopsAfterContextCancellation(t *testing.T) {
 	)
 
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+// A canceled capture must stop between a header scan's underlying reads rather
+// than finish scanning an unbounded run of blank lines. Both scans read through
+// one wrapper in readWith, but each returns its own scanner's error, so the
+// rows fail on different mistakes: swallowing the tolerant reader's error fails
+// only "tolerant primary", and swallowing the strict scanner's error fails only
+// "strict parent". The check counts place the cancellation inside each scan.
+// The primary cancels at its scan's second read (plan start, readWith, first
+// read, second read). The parent's scan comes after the sibling and stored-path
+// probes, so its count is 6 (plan start, primary readWith, primary read,
+// sibling probe, stored-path probe, parent's first read), which cancels it at
+// its first read.
+func TestPiRawCaptureHeaderScanStopsAfterContextCancellation(t *testing.T) {
+	headerAfterBlanks := func(id string) string {
+		return strings.Repeat("\n", 256*1024) +
+			`{"type":"session","id":"` + id + `"}` + "\n"
+	}
+	for _, tc := range []struct {
+		name   string
+		checks int
+		write  func(t *testing.T, root string) string
+	}{
+		{"tolerant primary", 4, func(t *testing.T, root string) string {
+			t.Helper()
+			child := filepath.Join(root, "child.jsonl")
+			writePiRawFixture(t, child, headerAfterBlanks("child"))
+			return child
+		}},
+		{"strict parent", 6, func(t *testing.T, root string) string {
+			t.Helper()
+			parent := filepath.Join(root, "other", "parent.jsonl")
+			writePiRawFixture(t, parent, headerAfterBlanks("parent"))
+			child := filepath.Join(root, "child.jsonl")
+			writePiRawFixture(t, child,
+				`{"type":"session","id":"child","parentSession":`+
+					strconv.Quote(parent)+"}\n")
+			return child
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			child := tc.write(t, root)
+			provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			sources, err := RawCaptureSourcesForChangedPath(
+				t.Context(), provider, ChangedPathRequest{Path: child},
+			)
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+
+			_, _, err = ResolveRawCapturePlan(
+				newCancelOnErrCheckContext(t, tc.checks), provider, sources[0],
+			)
+
+			require.ErrorIs(t, err, context.Canceled)
+		})
+	}
 }

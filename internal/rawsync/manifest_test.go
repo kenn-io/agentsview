@@ -101,6 +101,37 @@ func TestValidateAndCanonicalizeProducesAuthenticatedStableEnvelope(t *testing.T
 		"canonicalization must not mutate the caller's manifest")
 }
 
+func TestManifestV2CanonicalizesRootAliases(t *testing.T) {
+	t.Parallel()
+	identity, err := NewAuthIdentity("tenant-a", "device-a")
+	require.NoError(t, err)
+	manifest := validManifest()
+	manifest.SchemaVersion = aliasesManifestSchemaVersion
+	manifest.RootAliases = []string{"/configured/alias", "/canonical/root"}
+
+	canonical, err := ValidateAndCanonicalize(identity, manifest, DefaultManifestLimits())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/canonical/root", "/configured/alias"}, canonical.Manifest.RootAliases)
+	assert.Contains(t, string(canonical.CanonicalJSON), `"root_aliases":["/canonical/root","/configured/alias"]`)
+	parsed, err := ParseCanonicalManifest(
+		identity, canonical.ManifestID, canonical.CanonicalJSON, DefaultManifestLimits(),
+	)
+	require.NoError(t, err)
+	assert.Equal(t, canonical.Manifest.RootAliases, parsed.Manifest.RootAliases)
+	require.NoError(t, ValidateCanonicalManifest(parsed))
+}
+
+func TestManifestV1RejectsRootAliases(t *testing.T) {
+	t.Parallel()
+	identity, err := NewAuthIdentity("tenant-a", "device-a")
+	require.NoError(t, err)
+	manifest := validManifest()
+	manifest.SchemaVersion = ManifestSchemaVersion
+	manifest.RootAliases = []string{"/canonical/root"}
+	_, err = ValidateAndCanonicalize(identity, manifest, DefaultManifestLimits())
+	assert.ErrorIs(t, err, ErrInvalid)
+}
+
 func TestValidateAndCanonicalizeBindsAuthenticatedIdentity(t *testing.T) {
 	t.Parallel()
 
@@ -184,7 +215,7 @@ func TestValidateAndCanonicalizeRejectsMalformedManifest(t *testing.T) {
 		name   string
 		mutate func(*Manifest, *ManifestLimits)
 	}{
-		{name: "unsupported schema", mutate: func(m *Manifest, _ *ManifestLimits) { m.SchemaVersion = 2 }},
+		{name: "unsupported schema", mutate: func(m *Manifest, _ *ManifestLimits) { m.SchemaVersion = 3 }},
 		{name: "missing provider", mutate: func(m *Manifest, _ *ManifestLimits) { m.Provider = "" }},
 		{name: "unknown provider", mutate: func(m *Manifest, _ *ManifestLimits) { m.Provider = "not-an-agent" }},
 		{name: "remote sync excluded provider", mutate: func(m *Manifest, _ *ManifestLimits) { m.Provider = parser.AgentOmnigent }},

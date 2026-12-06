@@ -283,7 +283,8 @@ func (p *piProvider) Parse(
 		return ParseOutcome{}, errors.New("pi source path unavailable")
 	}
 	machine := firstNonEmptyJSONLString(req.Machine, p.Config.Machine)
-	sess, msgs, err := p.parseSession(ctx, path, req.Source.ProjectHint, machine)
+	resolver := req.StoredPathResolver
+	sess, msgs, err := parsePiLikeSessionContext(ctx, path, req.Source.ProjectHint, machine, p.Def.Type, p.Def.IDPrefix, p.parentHeaderLookup(resolver), resolver)
 	if err != nil {
 		return ParseOutcome{}, err
 	}
@@ -454,6 +455,9 @@ func piProviderCapabilities(agent AgentType) Capabilities {
 			PerMessageTokenUsage: CapabilitySupported,
 			Model:                CapabilitySupported,
 		},
+	}
+	if agent == AgentPi || agent == AgentOMP || agent == AgentOMO || agent == AgentStepCode || agent == AgentPrimeAgent {
+		caps.RawCapture = RawCaptureCapabilities{Support: CapabilitySupported, Shape: RawCaptureShapeFiles, Append: RawCaptureAppendMany}
 	}
 	caps.Source.StreamingDiscovery = CapabilitySupported
 	if agent == AgentPi || agent == AgentOMO || agent == AgentStepCode {
