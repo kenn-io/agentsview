@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -275,4 +277,44 @@ func TestFirstOnDemandSyncKeepsPrivacySettingsUntilRestart(t *testing.T) {
 	}
 	assert.True(t, promptFound)
 	assert.True(t, blockedResultFound)
+}
+
+func TestSavedProjectFolderFiltersSessionsAfterRestart(t *testing.T) {
+	dataDir, root, project, other := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	database := dbtest.OpenTestDB(t)
+	s := New(config.Config{Host: "127.0.0.1", DataDir: dataDir}, database, nil)
+	body, err := json.Marshal(map[string]any{"sync_include_cwd_prefixes": []string{project}})
+	require.NoError(t, err)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(string(body)))
+	req.Host = "127.0.0.1:0"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://127.0.0.1:0")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	// A restarted server reads the persisted policy and discovers new sessions.
+	loaded, err := config.LoadReadOnlyAt(dataDir)
+	require.NoError(t, err)
+	loaded.AgentDirs = map[parser.AgentType][]string{parser.AgentCodex: {root}}
+	for _, session := range []struct{ id, cwd string }{
+		{"019eb791-cf7d-75c1-8439-9ed74c1229e1", project},
+		{"019eb791-cf7d-75c1-8439-9ed74c1229e2", other},
+	} {
+		path := filepath.Join(root, "2026", "08", "31", "rollout-2026-08-31T10-00-00-"+session.id+".jsonl")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaJSON(session.id, session.cwd, "codex_cli_rs", "2026-08-31T10:00:00Z"),
+			testjsonl.CodexMsgJSON("user", "example prompt", "2026-08-31T10:00:01Z"),
+		)), 0o600))
+	}
+	restarted := New(loaded, database, nil)
+	engine := restarted.syncEngineForLocal(t.Context(), database)
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(t.Context(), nil)
+	require.Zero(t, stats.Failed)
+	page, err := database.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	assert.Equal(t, project, page.Sessions[0].Cwd)
 }
