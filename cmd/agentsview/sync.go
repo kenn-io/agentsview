@@ -700,12 +700,7 @@ func runConfiguredLocalAndRemotes(
 	return didResync, failures, coordinatorErr
 }
 
-func pgWatchStartupSync(cfg config.Config, database *db.DB, hosts []config.RemoteHost) func(context.Context, *sync.Engine, bool) (bool, error) {
-	// pendingFull keeps each host's forced full pull until that host
-	// completes. A retry after retained cleanup interrupted startup no longer
-	// rebuilds the local archive, so it would otherwise pull the remaining
-	// hosts incrementally. The lane retries startup serially.
-	pendingFull := make(map[string]bool, len(hosts))
+func pgWatchStartupSync(cfg config.Config, database *db.DB, hosts []config.RemoteHost, fullPulls *remoteFullPulls) func(context.Context, *sync.Engine, bool) (bool, error) {
 	return func(ctx context.Context, engine *sync.Engine, full bool) (bool, error) {
 		didResync := full || database.NeedsResync()
 		var stats sync.SyncStats
@@ -716,16 +711,11 @@ func pgWatchStartupSync(cfg config.Config, database *db.DB, hosts []config.Remot
 				func() (sync.RebuildOptions, sync.RebuildCleanup, error) { return sync.RebuildOptions{}, nil, nil }, nil,
 				func(forceFull, rebuilt bool) error {
 					if forceFull {
-						for _, host := range hosts {
-							pendingFull[host.Host] = true
-						}
+						fullPulls.request(hosts)
 					}
 					var blocked error
 					failures, blocked = runRemoteHosts(hosts, false, nil, func(host config.RemoteHost, _ bool) error {
-						_, err := boundedRemoteRun(runRemoteHostSync)(ctx, cfg, database, host, pendingFull[host.Host])
-						if err == nil {
-							delete(pendingFull, host.Host)
-						}
+						_, err := fullPulls.run(boundedRemoteRun(runRemoteHostSync))(ctx, cfg, database, host, false)
 						if _, ok := errors.AsType[interface {
 							error
 							RetryCleanup() error
