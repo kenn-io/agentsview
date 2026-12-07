@@ -126,7 +126,17 @@ func (hs RemoteSync) Run(ctx context.Context) (stats SyncStats, err error) {
 }
 
 func (hs RemoteSync) recordOutcome(ctx context.Context, err error) {
-	if hs.DB == nil || hs.DB.ReadOnly() || ((errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled)) && len(cleanupRetriers(err)) == 0) {
+	if hs.DB == nil || hs.DB.ReadOnly() {
+		return
+	}
+	// An attempt budget stops the pull by canceling ctx with an
+	// AttemptDeadlineError cause. That is a timeout to record, not a caller's
+	// or shutdown's cancellation, which stays unrecorded.
+	if deadline, ok := errors.AsType[*AttemptDeadlineError](context.Cause(ctx)); ok && err != nil {
+		if _, wrapped := errors.AsType[*AttemptDeadlineError](err); !wrapped {
+			err = &AttemptDeadlineError{Err: errors.Join(err, deadline.Err)}
+		}
+	} else if (errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled)) && len(cleanupRetriers(err)) == 0 {
 		return
 	}
 	summary := ""

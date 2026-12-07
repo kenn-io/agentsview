@@ -316,6 +316,9 @@ func TestRemoteAttemptBudget(t *testing.T) {
 				reportRemoteImportScope(ctx)(tc.reportFull)
 				select {
 				case <-ctx.Done():
+					// The pull's own outcome recording reads this cause.
+					_, timedOut := errors.AsType[*remotesync.AttemptDeadlineError](context.Cause(ctx))
+					assert.True(t, timedOut, "an expiry names the attempt deadline as its cause")
 					return remotesync.SyncStats{}, ctx.Err()
 				case <-time.After(5 * time.Second):
 					return remotesync.SyncStats{}, nil

@@ -168,6 +168,7 @@ func TestRemoteSyncRecordsFailuresAndIgnoresCancellation(t *testing.T) {
 		name       string
 		cleanup    bool
 		canceled   bool
+		deadline   bool
 		prepareErr error
 		wantRecord bool
 	}{
@@ -176,6 +177,9 @@ func TestRemoteSyncRecordsFailuresAndIgnoresCancellation(t *testing.T) {
 		{name: "prepare failure", prepareErr: os.ErrPermission, wantRecord: true},
 		{name: "canceled error", prepareErr: context.Canceled},
 		{name: "canceled context", canceled: true, prepareErr: errors.New("signal: killed")},
+		// An attempt budget stops the pull by canceling its context with an
+		// AttemptDeadlineError cause: a timeout, not a caller's cancellation.
+		{name: "attempt deadline", deadline: true, prepareErr: context.Canceled, wantRecord: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var database *db.DB
@@ -198,10 +202,13 @@ func TestRemoteSyncRecordsFailuresAndIgnoresCancellation(t *testing.T) {
 				hs = RemoteSync{Host: "host-a", DB: database}
 				hs.runPrepare = func(context.Context) (*PreparedRemote, error) { return nil, tc.prepareErr }
 			}
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
 			if tc.canceled {
-				cancel()
+				cancel(nil)
+			}
+			if tc.deadline {
+				cancel(&AttemptDeadlineError{Err: context.DeadlineExceeded})
 			}
 			_, err := hs.Run(ctx)
 			if tc.cleanup {
@@ -214,9 +221,12 @@ func TestRemoteSyncRecordsFailuresAndIgnoresCancellation(t *testing.T) {
 			}
 			statuses, err := database.RemoteSyncStatuses(t.Context())
 			require.NoError(t, err)
-			if tc.wantRecord {
+			switch {
+			case tc.deadline:
+				assert.Equal(t, (&AttemptDeadlineError{}).FailureSummary(), statuses[hs.Host].LastError)
+			case tc.wantRecord:
 				assert.NotEmpty(t, statuses[hs.Host].LastError)
-			} else {
+			default:
 				assert.NotContains(t, statuses, hs.Host)
 			}
 		})
