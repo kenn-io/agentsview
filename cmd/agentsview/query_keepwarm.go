@@ -20,12 +20,11 @@ import (
 var queryKeepWarmInterval = 4 * time.Minute
 
 type warmQuery struct {
-	identity     warmIdentity
-	armed        bool
-	checked      bool
-	checking     bool
-	freshPending bool
-	short        bool
+	identity  warmIdentity
+	armed     bool
+	checked   bool
+	short     bool
+	lastTouch time.Time
 }
 
 type warmIdentity struct {
@@ -43,11 +42,23 @@ type queryWarmer struct {
 	stopped   bool
 }
 
+var activeQueryWarmers = struct {
+	sync.Mutex
+	items map[*queryWarmer]struct{}
+}{items: make(map[*queryWarmer]struct{})}
+
 func newQueryWarmer(ctx context.Context) *queryWarmer {
-	return &queryWarmer{ctx: ctx}
+	w := &queryWarmer{ctx: ctx}
+	activeQueryWarmers.Lock()
+	activeQueryWarmers.items[w] = struct{}{}
+	activeQueryWarmers.Unlock()
+	return w
 }
 
 func (w *queryWarmer) wait() {
+	activeQueryWarmers.Lock()
+	delete(activeQueryWarmers.items, w)
+	activeQueryWarmers.Unlock()
 	w.mu.Lock()
 	w.stopped = true
 	scheduler := w.scheduler
@@ -56,6 +67,18 @@ func (w *queryWarmer) wait() {
 		scheduler.Wait()
 	}
 	w.wg.Wait()
+}
+
+func recordEmbeddingTouch(endpoint, model string, at time.Time) {
+	activeQueryWarmers.Lock()
+	defer activeQueryWarmers.Unlock()
+	for w := range activeQueryWarmers.items {
+		w.mu.Lock()
+		if current := w.current; current != nil && current.armed && current.identity.endpoint == endpoint && sameOllamaModel(current.identity.model, model) && at.After(current.lastTouch) {
+			current.lastTouch = at
+		}
+		w.mu.Unlock()
+	}
 }
 
 func (w *queryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig) kitvec.EncodeFunc {
@@ -71,11 +94,12 @@ func (w *queryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig)
 		return enc.Encode
 	}
 	return func(ctx context.Context, texts []string) ([][]float32, error) {
+		started := time.Now()
 		vectors, err := enc.Encode(ctx, texts)
 		if err == nil {
 			endpoint, endpointErr := enc.Endpoint(ctx)
 			if endpointErr == nil {
-				w.querySucceeded(current, endpoint)
+				w.querySucceeded(current, endpoint, started)
 			}
 		}
 		return vectors, err
@@ -129,21 +153,27 @@ func (w *queryWarmer) signalLocked() {
 	}
 }
 
-func (w *queryWarmer) querySucceeded(current *warmQuery, endpoint string) {
+func (w *queryWarmer) querySucceeded(current *warmQuery, endpoint string, started time.Time) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.stopped || w.current != current || w.ctx.Err() != nil {
 		return
 	}
-	if current.identity.endpoint != endpoint || current.short {
+	if current.identity.endpoint != endpoint {
 		current.identity.endpoint = endpoint
+		current.lastTouch = time.Time{}
+		current.checked = false
+		current.short = false
+	} else if current.short {
 		current.checked = false
 		current.short = false
 	}
 	current.armed = true
+	if started.After(current.lastTouch) {
+		current.lastTouch = started
+	}
 	w.startLocked()
-	if !current.checked || current.checking {
-		current.freshPending = true
+	if !current.checked {
 		w.signalLocked()
 	}
 }
@@ -156,21 +186,21 @@ func (w *queryWarmer) run(ctx context.Context) error {
 		return nil
 	}
 	identity := current.identity
-	fresh := current.freshPending
-	current.freshPending = false
-	current.checking = fresh
+	lastTouch := current.lastTouch
 	w.mu.Unlock()
 
 	attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	short, known := warmOllama(attempt, identity.endpoint, identity.model, identity.key, fresh)
+	short, known, refreshed := warmOllama(attempt, identity.endpoint, identity.model, identity.key, lastTouch)
 	w.mu.Lock()
-	current.checking = false
-	if fresh && known && w.current == current && current.identity == identity && !current.freshPending {
+	if known && w.current == current && current.identity == identity {
 		current.checked = true
 		current.short = short
 	}
 	w.mu.Unlock()
+	if !refreshed.IsZero() {
+		recordEmbeddingTouch(identity.endpoint, identity.model, refreshed)
+	}
 	return nil
 }
 
@@ -178,26 +208,33 @@ var ollamaWarmClient = &http.Client{}
 
 // warmOllama leaves a short or absent model alone after an embedding. On a
 // later tick it refreshes a loaded model using the server's own retention.
-func warmOllama(ctx context.Context, endpoint, model, key string, fresh bool) (bool, bool) {
+func warmOllama(ctx context.Context, endpoint, model, key string, lastTouch time.Time) (bool, bool, time.Time) {
 	u, err := url.Parse(endpoint)
 	if err != nil || !isLoopbackHost(u.Hostname()) || !strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/v1") {
-		return false, false
+		return false, false, time.Time{}
 	}
 	base := strings.TrimSuffix(strings.TrimSuffix(u.Path, "/"), "/v1")
 	u.RawPath = ""
 	u.Path = base + "/api/ps"
 	expiry, ok := ollamaExpiry(ctx, u.String(), model, key)
 	if !ok {
-		return false, false
+		return false, false, time.Time{}
 	}
-	if fresh {
-		return expiry == nil || !expiry.IsZero() && time.Until(*expiry).Round(time.Second) < 5*time.Minute, true
+	if expiry == nil {
+		return true, true, time.Time{}
 	}
-	if expiry == nil || expiry.IsZero() || time.Until(*expiry) > queryKeepWarmInterval+30*time.Second {
-		return false, true
+	if !expiry.IsZero() && expiry.Sub(lastTouch) < 5*time.Minute {
+		return true, true, time.Time{}
+	}
+	if expiry.IsZero() || time.Until(*expiry) > queryKeepWarmInterval+30*time.Second {
+		return false, true, time.Time{}
 	}
 	u.Path = base + "/api/embed"
-	return false, ollamaRefresh(ctx, u.String(), model, key)
+	started := time.Now()
+	if !ollamaRefresh(ctx, u.String(), model, key) {
+		return false, false, time.Time{}
+	}
+	return false, true, started
 }
 
 func ollamaExpiry(ctx context.Context, endpoint, model, key string) (*time.Time, bool) {

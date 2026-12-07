@@ -29,7 +29,7 @@ func TestWarmOllamaRetention(t *testing.T) {
 		{"fresh default", 5 * time.Minute, false, false, true, false, false},
 		{"fresh short", time.Minute, false, false, true, false, true},
 		{"fresh zero", 0, true, false, true, false, true},
-		{"expired zero", 0, true, false, false, false, false},
+		{"expired zero", 0, true, false, false, false, true},
 		{"aged default", time.Minute, false, false, false, true, false},
 		{"long", time.Hour, false, false, false, false, false},
 		{"indefinite", 0, false, true, false, false, false},
@@ -56,7 +56,11 @@ func TestWarmOllamaRetention(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			short, known := warmOllama(t.Context(), server.URL+"/v1", "model-a", "", tc.fresh)
+			lastTouch := time.Now()
+			if !tc.fresh {
+				lastTouch = lastTouch.Add(-queryKeepWarmInterval)
+			}
+			short, known, _ := warmOllama(t.Context(), server.URL+"/v1", "model-a", "", lastTouch)
 			assert.True(t, known)
 			assert.Equal(t, tc.wantShort, short)
 			assert.Equal(t, tc.wantRefresh, posts.Load() == 1)
@@ -311,63 +315,6 @@ func TestQueryKeepWarmLifecycle(t *testing.T) {
 	})
 }
 
-func TestQueryKeepWarmPreservesLongRetentionAfterRestart(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		var mu sync.Mutex
-		var remaining time.Duration
-		indefinite := true
-		var posts []string
-		setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			body := `{"models":[]}`
-			if r.URL.Path == "/api/ps" && indefinite {
-				body = `{"models":[{"name":"model-a","expires_at":"0001-01-01T00:00:00Z"}]}`
-			} else if r.URL.Path == "/api/ps" && remaining > 0 {
-				body = fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, time.Now().Add(remaining).Format(time.RFC3339Nano))
-			} else if r.URL.Path == "/api/embed" {
-				var request map[string]string
-				if err := json.UnmarshalRead(r.Body, &request); err != nil {
-					return nil, err
-				}
-				posts = append(posts, request["keep_alive"])
-				if remaining > 0 && request["keep_alive"] == "" {
-					remaining = time.Hour
-				}
-			}
-			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
-		})
-		warmer := newQueryWarmer(ctx)
-		defer func() { cancel(); warmer.wait() }()
-		query := warmTestQuery(warmer, "http://127.0.0.1:11434/v1")
-		_, err := query(ctx, []string{"query"})
-		require.NoError(t, err)
-		synctest.Wait()
-		mu.Lock()
-		assert.Empty(t, posts)
-		indefinite = false
-		mu.Unlock()
-		time.Sleep(queryKeepWarmInterval)
-		synctest.Wait()
-		mu.Lock()
-		assert.Empty(t, posts)
-		remaining = 56 * time.Minute
-		mu.Unlock()
-		time.Sleep(queryKeepWarmInterval)
-		synctest.Wait()
-		mu.Lock()
-		assert.Empty(t, posts)
-		remaining = 4 * time.Minute
-		mu.Unlock()
-		time.Sleep(queryKeepWarmInterval)
-		synctest.Wait()
-		mu.Lock()
-		defer mu.Unlock()
-		assert.Equal(t, []string{""}, posts)
-	})
-}
-
 func TestWarmOllamaSkipsNonLoopback(t *testing.T) {
 	original := ollamaWarmClient
 	t.Cleanup(func() { ollamaWarmClient = original })
@@ -376,7 +323,7 @@ func TestWarmOllamaSkipsNonLoopback(t *testing.T) {
 		calls.Add(1)
 		return nil, context.Canceled
 	})}
-	warmOllama(t.Context(), "http://192.0.2.1:11434/v1", "model-a", "", true)
+	warmOllama(t.Context(), "http://192.0.2.1:11434/v1", "model-a", "", time.Now())
 	assert.Zero(t, calls.Load())
 }
 
@@ -437,17 +384,59 @@ func TestQueryKeepWarmDiscoversAutomaticServer(t *testing.T) {
 }
 
 func TestQueryKeepWarmRetriesFailedInitialProbe(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		retention   time.Duration
+		wantRefresh int32
+	}{
+		{"default", 5 * time.Minute, 1},
+		{"short", 4*time.Minute + 30*time.Second, 0},
+		{"just short", 5*time.Minute - time.Millisecond, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				var probes, posts atomic.Int32
+				expiry := time.Now().Add(tc.retention)
+				setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
+					if r.URL.Path == "/api/embed" {
+						posts.Add(1)
+						return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
+					}
+					if probes.Add(1) == 1 {
+						return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
+					}
+					body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, expiry.Format(time.RFC3339Nano))
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+				})
+				warmer := newQueryWarmer(ctx)
+				defer func() { cancel(); warmer.wait() }()
+				query := warmTestQuery(warmer, "http://127.0.0.1:11434/v1")
+				_, err := query(ctx, []string{"query"})
+				require.NoError(t, err)
+				synctest.Wait()
+				require.EqualValues(t, 1, probes.Load())
+				time.Sleep(queryKeepWarmInterval)
+				synctest.Wait()
+				assert.EqualValues(t, 2, probes.Load())
+				assert.Equal(t, tc.wantRefresh, posts.Load())
+			})
+		})
+	}
+}
+
+func TestQueryKeepWarmPreservesLongRetention(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
-		var probes, posts atomic.Int32
-		expiry := time.Now().Add(5 * time.Minute)
+		expiry := time.Now().Add(time.Hour)
+		var posts atomic.Int32
 		setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
 			if r.URL.Path == "/api/embed" {
+				var request map[string]string
+				assert.NoError(t, json.UnmarshalRead(r.Body, &request))
+				assert.NotContains(t, request, "keep_alive")
 				posts.Add(1)
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
-			}
-			if probes.Add(1) == 1 {
-				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
 			}
 			body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, expiry.Format(time.RFC3339Nano))
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
@@ -458,87 +447,89 @@ func TestQueryKeepWarmRetriesFailedInitialProbe(t *testing.T) {
 		_, err := query(ctx, []string{"query"})
 		require.NoError(t, err)
 		synctest.Wait()
-		require.EqualValues(t, 1, probes.Load())
-		time.Sleep(queryKeepWarmInterval)
-		synctest.Wait()
-		assert.EqualValues(t, 2, probes.Load())
-		assert.EqualValues(t, 1, posts.Load())
-	})
-}
-
-func TestQueryKeepWarmRechecksQueryDuringProbe(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		started := make(chan struct{})
-		release := make(chan struct{})
-		var releaseOnce sync.Once
-		var probes, posts atomic.Int32
-		expiry := time.Now().Add(5 * time.Minute)
-		setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
-			if r.URL.Path == "/api/embed" {
-				posts.Add(1)
-				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
-			}
-			if probes.Add(1) == 1 {
-				close(started)
-				<-release
-				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"models":[]}`)), Header: make(http.Header)}, nil
-			}
-			body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, expiry.Format(time.RFC3339Nano))
-			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
-		})
-		warmer := newQueryWarmer(ctx)
-		defer func() { releaseOnce.Do(func() { close(release) }); cancel(); warmer.wait() }()
-		query := warmTestQuery(warmer, "http://127.0.0.1:11434/v1")
-		_, err := query(ctx, []string{"first"})
-		require.NoError(t, err)
-		<-started
-		for range 3 {
-			_, err = query(ctx, []string{"next"})
-			require.NoError(t, err)
+		for range 13 {
+			time.Sleep(queryKeepWarmInterval)
+			synctest.Wait()
 		}
-		releaseOnce.Do(func() { close(release) })
-		synctest.Wait()
-		assert.EqualValues(t, 2, probes.Load())
+		assert.Zero(t, posts.Load())
 		time.Sleep(queryKeepWarmInterval)
 		synctest.Wait()
-		assert.EqualValues(t, 3, probes.Load())
 		assert.EqualValues(t, 1, posts.Load())
 	})
 }
 
-func TestQueryKeepWarmRechecksQueryAfterFailedProbe(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		var probes, posts atomic.Int32
-		setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
-			if r.URL.Path == "/api/embed" {
-				posts.Add(1)
-				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
-			}
-			if probes.Add(1) == 1 {
-				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
-			}
-			body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, time.Now().Add(time.Minute).Format(time.RFC3339Nano))
-			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+func TestQueryKeepWarmDelayedProbeUsesRetention(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		retention   time.Duration
+		wantRefresh int32
+	}{
+		{"default", 5 * time.Minute, 1},
+		{"short", 4*time.Minute + 30*time.Second, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				started, release := make(chan struct{}), make(chan struct{})
+				var probes, posts atomic.Int32
+				expiry := time.Now().Add(tc.retention)
+				setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
+					if r.URL.Path == "/api/embed" {
+						posts.Add(1)
+						return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
+					}
+					if probes.Add(1) == 1 {
+						close(started)
+						<-release
+					}
+					body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, expiry.Format(time.RFC3339Nano))
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+				})
+				warmer := newQueryWarmer(ctx)
+				defer func() { cancel(); warmer.wait() }()
+				query := warmTestQuery(warmer, "http://127.0.0.1:11434/v1")
+				_, err := query(ctx, []string{"query"})
+				require.NoError(t, err)
+				<-started
+				time.Sleep(20 * time.Second)
+				close(release)
+				synctest.Wait()
+				time.Sleep(queryKeepWarmInterval)
+				synctest.Wait()
+				assert.Equal(t, tc.wantRefresh, posts.Load())
+			})
 		})
-		warmer := newQueryWarmer(ctx)
-		defer func() { cancel(); warmer.wait() }()
-		query := warmTestQuery(warmer, "http://127.0.0.1:11434/v1")
-		_, err := query(ctx, []string{"first"})
-		require.NoError(t, err)
-		synctest.Wait()
-		time.Sleep(queryKeepWarmInterval)
-		synctest.Wait()
-		assert.EqualValues(t, 2, probes.Load())
-		assert.EqualValues(t, 1, posts.Load())
-		_, err = query(ctx, []string{"next"})
-		require.NoError(t, err)
-		synctest.Wait()
-		assert.EqualValues(t, 3, probes.Load())
-		time.Sleep(queryKeepWarmInterval)
-		synctest.Wait()
-		assert.EqualValues(t, 3, probes.Load())
-		assert.EqualValues(t, 1, posts.Load())
+	}
+}
+
+func TestQueryKeepWarmRecordsDocumentEmbedding(t *testing.T) {
+	server := newEmbeddingsStubServer(t, 3)
+	cfg := config.VectorEmbeddingsConfig{Model: "model-a", Dimension: 3, Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {Endpoint: server.URL + "/v1", Timeout: "10s"}}}
+	ctx, cancel := context.WithCancel(t.Context())
+	warmer := newQueryWarmer(ctx)
+	defer func() { cancel(); warmer.wait() }()
+	identity, ok := warmIdentityFor(cfg, "")
+	require.True(t, ok)
+	before := time.Now().Add(-time.Minute)
+	warmer.current = &warmQuery{identity: identity, armed: true, lastTouch: before}
+	encode, err := newVectorDocumentEncoder(cfg, "")
+	require.NoError(t, err)
+	_, err = encode(ctx, []string{"document"})
+	require.NoError(t, err)
+	assert.True(t, warmer.current.lastTouch.After(before))
+	touch := warmer.current.lastTouch
+	recordEmbeddingTouch(identity.endpoint, "other-model", time.Now().Add(time.Minute))
+	recordEmbeddingTouch("http://127.0.0.1:1/v1", identity.model, time.Now().Add(time.Minute))
+	assert.Equal(t, touch, warmer.current.lastTouch)
+	var posts atomic.Int32
+	setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/api/embed" {
+			posts.Add(1)
+		}
+		body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, touch.Add(4*time.Minute+30*time.Second).Format(time.RFC3339Nano))
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 	})
+	require.NoError(t, warmer.run(ctx))
+	assert.True(t, warmer.current.short)
+	assert.Zero(t, posts.Load())
 }

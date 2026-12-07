@@ -619,7 +619,16 @@ func newVectorEncoder(
 	if err != nil {
 		return vectorEncoder{}, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
 	}
-	return vectorEncoder{Encode: enc, Endpoint: func(context.Context) (string, error) { return server.EmbedDeployment().Canonical() }}, nil
+	return vectorEncoder{Encode: func(ctx context.Context, texts []string) ([][]float32, error) {
+		started := time.Now()
+		vectors, err := enc(ctx, texts)
+		if err == nil {
+			if endpoint, endpointErr := server.EmbedDeployment().Canonical(); endpointErr == nil {
+				recordEmbeddingTouch(endpoint, c.Model, started)
+			}
+		}
+		return vectors, err
+	}, Endpoint: func(context.Context) (string, error) { return server.EmbedDeployment().Canonical() }}, nil
 }
 
 // newVectorQueryEncoder builds the default or named server encoder used only
