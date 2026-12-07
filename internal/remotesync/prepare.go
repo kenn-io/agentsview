@@ -628,15 +628,12 @@ func (p *PreparedRemote) ImportActive(ctx context.Context) (SyncStats, error) {
 			if err != nil {
 				return stats, err
 			}
-			if applyErr := p.applyOriginMetadata(ctx, p.sync.DB, stats.ProcessingComplete()); applyErr != nil {
-				log.Printf("remote sync (%s): apply origin metadata: %v", p.sync.Host, applyErr)
-			}
+			p.applyActiveOriginMetadata(ctx, &stats, stats.ProcessingComplete())
 			return stats, nil
 		}
-		if applyErr := p.applyOriginMetadata(ctx, p.sync.DB, true); applyErr != nil {
-			log.Printf("remote sync (%s): apply origin metadata: %v", p.sync.Host, applyErr)
-		}
-		return SyncStats{}, nil
+		var stats SyncStats
+		p.applyActiveOriginMetadata(ctx, &stats, true)
+		return stats, nil
 	}
 	stats, err := p.mirrorImport.pending.Execute(ctx)
 	p.mirrorImport.outcome = stats.JournalOutcome
@@ -650,9 +647,7 @@ func (p *PreparedRemote) ImportActive(ctx context.Context) (SyncStats, error) {
 		p.reportDeltaImport(stats)
 		return stats, ctxErr
 	}
-	if applyErr := p.applyOriginMetadata(ctx, p.sync.DB, !p.mirrorImport.deferredFileScopedRefresh); applyErr != nil {
-		log.Printf("remote sync (%s): apply origin metadata: %v", p.sync.Host, applyErr)
-	}
+	p.applyActiveOriginMetadata(ctx, &stats, !p.mirrorImport.deferredFileScopedRefresh)
 	retireStart := time.Now()
 	if err := p.persistAntigravityTitleStates(); err != nil {
 		log.Printf("Antigravity title verification: %v", err)
@@ -756,7 +751,7 @@ func (p *PreparedRemote) RebuildContributor(
 		// historical metadata runs after this and can restore an older
 		// unresolved snapshot over an identity applied here, so the next
 		// sync asks for every identity again and applies it in place.
-		if err := p.applyOriginMetadata(ctx, database, false); err != nil {
+		if _, err := p.applyOriginMetadata(ctx, database, false); err != nil {
 			log.Printf("remote sync (%s): apply origin metadata during rebuild: %v", p.sync.Host, err)
 		}
 		if p.mirrorImport == nil {
@@ -1420,13 +1415,30 @@ func (p *PreparedRemote) originMetadataProvider() syncpkg.OriginMetadataProvider
 	return newOriginMetadataLookup(p.originMetadata.Sessions)
 }
 
+// applyActiveOriginMetadata applies origin identities to the active archive
+// and marks stats changed when a session's project details changed, so an
+// otherwise idle pull still queues a replica push. A failure is logged: the
+// transcripts it follows are already committed.
+func (p *PreparedRemote) applyActiveOriginMetadata(
+	ctx context.Context, stats *SyncStats, advanceCursor bool,
+) {
+	updated, err := p.applyOriginMetadata(ctx, p.sync.DB, advanceCursor)
+	if err != nil {
+		log.Printf("remote sync (%s): apply origin metadata: %v", p.sync.Host, err)
+	}
+	if updated > 0 {
+		stats.ArchiveChanged = true
+	}
+}
+
+// applyOriginMetadata returns how many sessions' project details changed.
 func (p *PreparedRemote) applyOriginMetadata(
 	ctx context.Context,
 	database *db.DB,
 	advanceCursor bool,
-) error {
+) (int, error) {
 	if p == nil || p.originMetadata == nil || !p.originMetadata.Available || database == nil {
-		return nil
+		return 0, nil
 	}
 	resp := *p.originMetadata
 	cursorUnchanged := resp.DatabaseID != "" &&
@@ -1434,9 +1446,9 @@ func (p *PreparedRemote) applyOriginMetadata(
 		resp.Revision == p.originMetadataCursor.Revision &&
 		p.originTargetDirs == p.originMetadataCursor.TargetDirs
 	if database == p.sync.DB && len(resp.Sessions) == 0 && (cursorUnchanged || !advanceCursor) {
-		return nil
+		return 0, nil
 	}
-	_, err := database.ApplyRemoteOriginMetadata(ctx, p.sync.Host, db.RemoteOriginMetadataSnapshot{
+	return database.ApplyRemoteOriginMetadata(ctx, p.sync.Host, db.RemoteOriginMetadataSnapshot{
 		Available:  resp.Available,
 		DatabaseID: resp.DatabaseID,
 		Revision:   resp.Revision,
@@ -1444,7 +1456,6 @@ func (p *PreparedRemote) applyOriginMetadata(
 		Sessions:   resp.Sessions,
 		TargetDirs: p.originTargetDirs,
 	}, advanceCursor)
-	return err
 }
 
 // originTargetDirsKey identifies the set of directories a remote serves.
