@@ -540,7 +540,7 @@ func TestRunWorkerResyncBuildHonorsRequiredOnlyOutsideStartup(t *testing.T) {
 	}
 }
 
-func TestStartupRebuildFailureReleasesWriter(t *testing.T) {
+func TestStartupRebuildFailurePassesStartupAndReleasesWriter(t *testing.T) {
 	for _, outcome := range []string{"failed", "aborted", "unlaunchable"} {
 		t.Run(outcome, func(t *testing.T) {
 			cfg := testConfigWithClaudeFixture(t)
