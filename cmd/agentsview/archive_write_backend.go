@@ -854,7 +854,8 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 		wake:     cfg.LifecycleWake,
 	}
 	if len(hosts) > 0 {
-		watch.startupSync = pgWatchStartupSync(b.appCfg, b.database, hosts)
+		fullPulls := new(remoteFullPulls)
+		watch.startupSync = pgWatchStartupSync(b.appCfg, b.database, hosts, fullPulls)
 		watch.startRemotes = func(ctx context.Context, loop *pushLoop) {
 			emitter := notifyTeeEmitter{notify: loop.NotifyDirty}
 			if embedder != nil {
@@ -863,7 +864,7 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 			var workers stdsync.WaitGroup
 			for _, host := range hosts {
 				workers.Go(func() {
-					attempt := scheduledRemoteAttempt(ctx, b.appCfg, b.database, engine, host)
+					attempt := scheduledRemoteAttempt(ctx, b.appCfg, b.database, engine, host, fullPulls)
 					runRemoteHostSyncLoop(ctx, host.Host, host.Interval, notifyPartialRemote(attempt, emitter), emitter, nil, nil)
 				})
 			}
@@ -875,9 +876,10 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 
 // scheduledRemoteAttempt is one watcher pull of host: the HTTP cleanup registry
 // first, then the host's time budget, so waiting for other pulls is never
-// charged. The archive lock is taken per write batch inside the attempt.
-func scheduledRemoteAttempt(ctx context.Context, cfg config.Config, database *db.DB, engine *syncpkg.Engine, host config.RemoteHost) func() (int, error) {
-	return remoteHostSyncFunc(ctx, cfg, database, engine, host, boundedRemoteRun(runRemoteHostSync))
+// charged. The archive lock is taken per write batch inside the attempt. The
+// pull is full while fullPulls still holds a request for host.
+func scheduledRemoteAttempt(ctx context.Context, cfg config.Config, database *db.DB, engine *syncpkg.Engine, host config.RemoteHost, fullPulls *remoteFullPulls) func() (int, error) {
+	return remoteHostSyncFunc(ctx, cfg, database, engine, host, fullPulls.run(boundedRemoteRun(runRemoteHostSync)))
 }
 
 func notifyPartialRemote(attempt func() (int, error), emitter syncpkg.Emitter) func() (int, error) {

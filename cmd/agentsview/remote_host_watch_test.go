@@ -84,7 +84,7 @@ func TestWatchStartupFullPreservesManualHost(t *testing.T) {
 	}
 	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
 	defer engine.Close()
-	rebuilt, err := pgWatchStartupSync(cfg, database, cfg.RemoteHosts[1:])(t.Context(), engine, true)
+	rebuilt, err := pgWatchStartupSync(cfg, database, cfg.RemoteHosts[1:], new(remoteFullPulls))(t.Context(), engine, true)
 	require.NoError(t, err)
 	assert.True(t, rebuilt)
 	for _, host := range []string{"manual", "offline"} {
@@ -198,11 +198,11 @@ func TestRemoteHostBudgetStartsAfterLockAdmission(t *testing.T) {
 			done := make(chan error, 1)
 			go func() {
 				if tc.startup {
-					_, err := pgWatchStartupSync(cfg, database, []config.RemoteHost{host})(t.Context(), engine, false)
+					_, err := pgWatchStartupSync(cfg, database, []config.RemoteHost{host}, new(remoteFullPulls))(t.Context(), engine, false)
 					done <- err
 					return
 				}
-				_, err := scheduledRemoteAttempt(t.Context(), cfg, database, engine, host)()
+				_, err := scheduledRemoteAttempt(t.Context(), cfg, database, engine, host, new(remoteFullPulls))()
 				done <- err
 			}()
 			time.Sleep(100 * time.Millisecond) //nolint:kennlint // sleeptest: keep the contender parked before releasing the lock
@@ -231,7 +231,7 @@ func TestWatchStartupStalledFirstHostDoesNotBlockHealthyHost(t *testing.T) {
 	}
 	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
 	defer engine.Close()
-	_, err := pgWatchStartupSync(cfg, database, hosts)(t.Context(), engine, false)
+	_, err := pgWatchStartupSync(cfg, database, hosts, new(remoteFullPulls))(t.Context(), engine, false)
 	require.NoError(t, err)
 	session, err := database.GetSession(t.Context(), "healthy~fixture")
 	require.NoError(t, err)
@@ -257,7 +257,7 @@ func TestWatchStartupRetainedCleanupBlocksFollowingHost(t *testing.T) {
 	}
 	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
 	defer engine.Close()
-	startup := pgWatchStartupSync(cfg, database, hosts)
+	startup := pgWatchStartupSync(cfg, database, hosts, new(remoteFullPulls))
 	_, err := startup(t.Context(), engine, false)
 	require.Error(t, err)
 	assert.Equal(t, []string{"first"}, calls)
@@ -280,7 +280,7 @@ func TestWatchStartupAbortedRebuildHoldsCollection(t *testing.T) {
 	}
 	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
 	defer engine.Close()
-	_, err := pgWatchStartupSync(cfg, database, []config.RemoteHost{{Host: "scheduled"}})(t.Context(), engine, true)
+	_, err := pgWatchStartupSync(cfg, database, []config.RemoteHost{{Host: "scheduled"}}, new(remoteFullPulls))(t.Context(), engine, true)
 	require.ErrorIs(t, err, syncpkg.ErrUnifiedRebuildAborted)
 	assert.Zero(t, calls)
 	row, err := database.GetSession(t.Context(), "existing")
@@ -377,7 +377,7 @@ func TestScheduledRemoteCleanupAfterExpiryDoesNotWaitForWatcher(t *testing.T) {
 	// The watcher keeps running; only the attempt has ended.
 	done := make(chan error, 1)
 	go func() {
-		_, err := scheduledRemoteAttempt(t.Context(), cfg, database, engine, host)()
+		_, err := scheduledRemoteAttempt(t.Context(), cfg, database, engine, host, new(remoteFullPulls))()
 		done <- err
 	}()
 	select {
@@ -409,7 +409,7 @@ func TestWatchStartupRetryKeepsPendingFullPulls(t *testing.T) {
 	}
 	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
 	defer engine.Close()
-	startup := pgWatchStartupSync(cfg, database, hosts)
+	startup := pgWatchStartupSync(cfg, database, hosts, new(remoteFullPulls))
 	_, err := startup(t.Context(), engine, true)
 	require.Error(t, err)
 	// The lane retries without --full once the archive has been rebuilt.
@@ -422,4 +422,34 @@ func TestWatchStartupRetryKeepsPendingFullPulls(t *testing.T) {
 		"first full=true", "second full=true",
 		"first full=false", "second full=false",
 	}, calls, "a retry finishes the forced full pulls; completed hosts return to incremental")
+}
+
+func TestScheduledPullFinishesFullRequestStartupLeft(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	cfg := config.Config{DataDir: t.TempDir(), DBPath: database.Path(), AgentDirs: map[parser.AgentType][]string{}}
+	host := config.RemoteHost{Host: "fixture", Transport: config.RemoteTransportSSH, Interval: time.Hour}
+	old := runRemoteHostSync
+	t.Cleanup(func() { runRemoteHostSync = old })
+	var calls []string
+	runRemoteHostSync = func(_ context.Context, _ config.Config, _ *db.DB, host config.RemoteHost, full bool) (remotesync.SyncStats, error) {
+		calls = append(calls, fmt.Sprintf("full=%t", full))
+		if len(calls) == 1 {
+			return remotesync.SyncStats{}, errors.New("remote listing failed")
+		}
+		return remotesync.SyncStats{}, nil
+	}
+	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	defer engine.Close()
+	fullPulls := new(remoteFullPulls)
+	// A --full watch rebuilds, then the host's full pull fails; startup still
+	// completes so pushes can begin.
+	_, err := pgWatchStartupSync(cfg, database, []config.RemoteHost{host}, fullPulls)(t.Context(), engine, true)
+	require.NoError(t, err)
+	attempt := scheduledRemoteAttempt(t.Context(), cfg, database, engine, host, fullPulls)
+	_, err = attempt()
+	require.NoError(t, err)
+	_, err = attempt()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"full=true", "full=true", "full=false"}, calls,
+		"the first scheduled pull finishes the full request; later pulls are incremental")
 }

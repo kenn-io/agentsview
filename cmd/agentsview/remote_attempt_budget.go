@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/remotesync"
 )
 
 type remoteImportScopeKey struct{}
@@ -65,4 +67,42 @@ func startRemoteAttempt(
 		stopCap()
 	}
 	return context.WithValue(ctx, remoteImportScopeKey{}, report), release
+}
+
+// remoteFullPulls owns which push-watcher hosts still need a full pull. A
+// forced full pass requests one for every host; only a successful full pull
+// of that host clears it. Startup and the scheduled workers share one set, so
+// a request that startup could not finish, through a host failure or retained
+// cleanup that interrupted it, is carried by the next scheduled pull.
+type remoteFullPulls struct {
+	mu      sync.Mutex
+	pending map[string]bool
+}
+
+func (p *remoteFullPulls) request(hosts []config.RemoteHost) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.pending == nil {
+		p.pending = make(map[string]bool, len(hosts))
+	}
+	for _, host := range hosts {
+		p.pending[host.Host] = true
+	}
+}
+
+// run pulls host in full while it has a request and clears the request once
+// that full pull succeeds.
+func (p *remoteFullPulls) run(run remoteSyncRunner) remoteSyncRunner {
+	return func(ctx context.Context, cfg config.Config, database *db.DB, host config.RemoteHost, full bool) (remotesync.SyncStats, error) {
+		p.mu.Lock()
+		full = full || p.pending[host.Host]
+		p.mu.Unlock()
+		stats, err := run(ctx, cfg, database, host, full)
+		if err == nil && full {
+			p.mu.Lock()
+			delete(p.pending, host.Host)
+			p.mu.Unlock()
+		}
+		return stats, err
+	}
 }
