@@ -218,6 +218,9 @@ func TestWarmOllamaExcludesOtherEndpoints(t *testing.T) {
 	assert.False(t, warmOllama(t.Context(), server.URL+"/v1", "model-a", ""))
 	assert.False(t, warmOllama(t.Context(), "http://192.0.2.1:11434/v1", "model-a", ""))
 	assert.EqualValues(t, 1, requests.Load())
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, `{}`) }))
+	t.Cleanup(other.Close)
+	assert.False(t, warmOllama(t.Context(), other.URL+"/v1", "model-a", ""))
 }
 
 func TestQueryKeepWarmFailedSearch(t *testing.T) {

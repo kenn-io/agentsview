@@ -171,10 +171,10 @@ func ollamaExpiry(ctx context.Context, endpoint, model, key string) (*time.Time,
 		} `json:"models"`
 	}
 	err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&processes)
-	if resp.StatusCode == http.StatusNotFound {
+	if resp.StatusCode == http.StatusNotFound || (resp.StatusCode == http.StatusOK && err == nil && processes.Models == nil) {
 		return nil, false, false
 	}
-	if err != nil || resp.StatusCode != http.StatusOK || processes.Models == nil {
+	if err != nil || resp.StatusCode != http.StatusOK {
 		return nil, false, true
 	}
 	for _, running := range processes.Models {
