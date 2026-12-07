@@ -87,6 +87,18 @@ func TestPushDeferredIndexesAfterInterruption(t *testing.T) {
 	checkDeferredIndexes(t, f, true)
 }
 
+func TestPushDeferredIndexesAfterCachedSchema(t *testing.T) {
+	f, pgURL := newDeferredPushFixture(t)
+	first := newCacheTestSync(t, pgURL, f.schema, f.local)
+	require.NoError(t, first.EnsureSchema(t.Context()))
+	checkDeferredIndexes(t, f, false)
+
+	second := newCacheTestSync(t, pgURL, f.schema, f.local)
+	_, err := second.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	checkDeferredIndexes(t, f, true)
+}
+
 type busyLockLog chan struct{}
 
 func (c busyLockLog) Write(p []byte) (int, error) {
