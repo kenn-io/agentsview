@@ -771,6 +771,60 @@ func TestImportChatGPTRejectsShorterOrDivergentHistory(t *testing.T) {
 	}
 }
 
+// An export imported before its uploads could be stored keeps
+// placeholders; importing it again once they can restores the images in
+// place instead of refusing the session as diverged.
+func TestImportChatGPTReimportRestoresImages(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	dir := t.TempDir()
+	assetsDir := filepath.Join(t.TempDir(), "assets")
+	conv := strings.Replace(testChatGPTConv,
+		`"content":{"content_type":"text","parts":["Hello"]}`,
+		`"content":{"content_type":"multimodal_text","parts":["Hello",{"content_type":"image_asset_pointer","asset_pointer":"sediment://file_0000000000000000000000000000abcd"}]}`,
+		1)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations-000.json"), []byte(conv), 0o644))
+
+	// The upload is missing, so the first import stores a placeholder.
+	_, err := ImportChatGPT(ctx, d, dir, assetsDir, nil)
+	require.NoError(t, err)
+	before, err := d.GetAllMessages(ctx, "chatgpt:cg-1")
+	require.NoError(t, err)
+	require.Len(t, before, 1)
+	assert.Contains(t, before[0].Content, parser.ImageUnavailable)
+	preventChatGPTMessageIDReuse(t, d)
+	_, err = d.PinMessage(ctx, "chatgpt:cg-1", before[0].ID, nil)
+	require.NoError(t, err)
+
+	require.NoError(t, os.WriteFile(
+		filepath.Join(dir, "file_0000000000000000000000000000abcd.dat"),
+		[]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), 0o644,
+	))
+	stats, err := ImportChatGPT(ctx, d, dir, assetsDir, nil)
+	require.NoError(t, err)
+	assert.Zero(t, stats.Errors)
+	assert.Empty(t, stats.Refusals)
+	assert.Equal(t, 1, stats.Updated)
+
+	after, err := d.GetAllMessages(ctx, "chatgpt:cg-1")
+	require.NoError(t, err)
+	require.Len(t, after, 1)
+	assert.Equal(t, before[0].ID, after[0].ID)
+	assert.NotContains(t, after[0].Content, parser.ImageUnavailable)
+	assert.Regexp(t, `^Hello\s*!\[image\]\(asset://[0-9a-f]{64}\.png\)$`, after[0].Content)
+	assert.Equal(t, len(after[0].Content), after[0].ContentLength)
+
+	pins, err := d.ListPinnedMessages(ctx, "chatgpt:cg-1", "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, before[0].ID, pins[0].MessageID)
+
+	stats, err = ImportChatGPT(ctx, d, dir, assetsDir, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Skipped)
+	assert.Zero(t, stats.Updated)
+}
+
 func testChatGPTConvWithAppend() string {
 	var conversations []map[string]any
 	if err := json.Unmarshal([]byte(testChatGPTConv), &conversations); err != nil {

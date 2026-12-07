@@ -739,7 +739,7 @@ func sameMessages(existing, incoming []db.Message) bool {
 // compareSyncedPrefix reports whether the export still starts with the
 // archived messages and which archived rows the export completes: a result
 // that was empty when archived and is filled now, archived text the export
-// extends (db.IsTextExtension), and with sync a missing model or missing
+// extends or whose missing images it restores (db.CompletesText), and with sync a missing model or missing
 // source identities. It compares turn fields, conflicting source IDs (with
 // sync), text and length, and each archived call's name, category, and
 // whether its result is empty.
@@ -754,7 +754,7 @@ func compareSyncedPrefix(
 		if !sameTurn(a, b) || sync && a.SourceUUID != "" && b.SourceUUID != "" && a.SourceUUID != b.SourceUUID {
 			return nil, false
 		}
-		extended := db.IsTextExtension(a.Content, b.Content)
+		extended := db.CompletesText(a.Content, b.Content)
 		if !extended && (a.Content != b.Content || a.ContentLength != b.ContentLength) {
 			return nil, false
 		}

@@ -8,7 +8,10 @@ import (
 	"database/sql"
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // diffDeleteChunkSize bounds IN(...) parameter lists when clearing
@@ -561,6 +564,28 @@ func messageSourceUUIDCounts(msgs []Message) map[string]int {
 func IsTextExtension(stored, incoming string) bool {
 	return stored != "" && len(incoming) > len(stored) &&
 		strings.HasPrefix(incoming, stored)
+}
+
+// chatGPTImageLink matches an image the ChatGPT importer stored in the
+// asset store.
+var chatGPTImageLink = regexp.MustCompile(`!\[image\]\(asset://[^)]*\)`)
+
+// RestoresImages reports whether incoming is stored with at least one
+// parser.ImageUnavailable placeholder replaced by a stored image link and no
+// other change. An import that could not store an image when it archived the
+// row may restore it later.
+func RestoresImages(stored, incoming string) bool {
+	return strings.Count(incoming, parser.ImageUnavailable) <
+		strings.Count(stored, parser.ImageUnavailable) &&
+		chatGPTImageLink.ReplaceAllLiteralString(incoming, parser.ImageUnavailable) ==
+			chatGPTImageLink.ReplaceAllLiteralString(stored, parser.ImageUnavailable)
+}
+
+// CompletesText reports whether incoming text completes the stored text of
+// the same message: it extends it (IsTextExtension) or restores images in it
+// (RestoresImages).
+func CompletesText(stored, incoming string) bool {
+	return IsTextExtension(stored, incoming) || RestoresImages(stored, incoming)
 }
 
 func messagePinIdentityStable(

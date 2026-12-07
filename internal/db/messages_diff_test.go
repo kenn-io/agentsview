@@ -422,6 +422,31 @@ func TestIsTextExtension(t *testing.T) {
 	}
 }
 
+func TestRestoresImages(t *testing.T) {
+	const missing = "[image unavailable]"
+	const link = "![image](asset://0123.png)"
+	for _, tt := range []struct {
+		name, stored, incoming string
+		want                   bool
+	}{
+		{"restores one image", "look\n" + missing, "look\n" + link, true},
+		{"restores one of two", missing + "\n" + missing, link + "\n" + missing, true},
+		{"keeps an already stored image", link + "\n" + missing, link + "\n" + link, true},
+		{"unchanged", "look\n" + missing, "look\n" + missing, false},
+		{"no placeholder", "look", "look\n" + link, false},
+		{"text also changed", "look\n" + missing, "changed\n" + link, false},
+		{"loses an image", "look\n" + link, "look\n" + missing, false},
+		{"not an asset link", "look\n" + missing, "look\n![image](https://example.com/a.png)", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, RestoresImages(tt.stored, tt.incoming))
+		})
+	}
+	assert.True(t, CompletesText("look\n"+missing, "look\n"+link), "restored images complete text")
+	assert.True(t, CompletesText("look", "look more"), "extensions complete text")
+	assert.False(t, CompletesText("look", "changed"))
+}
+
 // A parser that starts keeping native IDs rewrites every stored row with
 // only a new source UUID. The rows must stay in place, so pins and notes
 // survive, including on system rows that the legacy pin match skips.
