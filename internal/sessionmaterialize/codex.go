@@ -135,7 +135,7 @@ func materializeCodex(ctx context.Context, cfg config.Config, database *db.DB, s
 		var root string
 		var roots []string
 		archiveRoots := make(map[string]bool)
-		var anchor string
+		var anchor, lookup string
 		if host != "" {
 			if !slices.ContainsFunc(cfg.RemoteHosts, func(remote config.RemoteHost) bool { return remote.Host == host }) {
 				return Result{}, errors.New("session host is not configured")
@@ -173,6 +173,7 @@ func materializeCodex(ctx context.Context, cfg config.Config, database *db.DB, s
 				return Result{}, err
 			}
 			candidates := ownedLocalRoots(cfg, session, parser.AgentCodex)
+			var anchorRel string
 			for _, candidate := range candidates {
 				resolved, err := pathutil.ResolveAbsolute(candidate)
 				if err != nil {
@@ -180,12 +181,15 @@ func materializeCodex(ctx context.Context, cfg config.Config, database *db.DB, s
 				}
 				rel, err := filepath.Rel(resolved, anchor)
 				if err == nil && filepath.IsLocal(rel) && (root == "" || len(candidate) < len(root)) {
-					root = candidate
+					root, anchorRel = candidate, rel
 				}
 			}
 			if root == "" {
 				return Result{}, errors.New("native Codex source outside configured roots")
 			}
+			// Look the transcript up under the root as configured, as discovery
+			// reports it, rather than through the root's resolved symlinks.
+			lookup = filepath.Join(root, anchorRel)
 			if !ownsLocalFile(cfg, session, parser.AgentCodex, anchor) {
 				return Result{}, errors.New("native Codex source is in a configured root another machine owns")
 			}
@@ -208,22 +212,27 @@ func materializeCodex(ctx context.Context, cfg config.Config, database *db.DB, s
 		if !valid || !streaming {
 			return Result{}, errors.New("native Codex source provider unavailable")
 		}
-		ref, found, err := provider.FindSource(ctx, parser.FindSourceRequest{StoredFilePath: anchor})
+		if lookup == "" {
+			lookup = anchor
+		}
+		ref, found, err := provider.FindSource(ctx, parser.FindSourceRequest{StoredFilePath: lookup})
 		if err != nil {
 			return Result{}, err
 		}
 		if found && parser.CodexThreadIDFromSessionKey(parser.CodexSessionUUIDFromFilename(filepath.Base(ref.DisplayPath))) != thread {
 			return Result{}, errors.New("native Codex source identity differs")
 		}
-		if err := discovery.DiscoverEach(ctx, func(ref parser.SourceRef) error {
-			if host == "" && !ownsLocalFile(cfg, session, parser.AgentCodex, ref.DisplayPath) {
-				return nil
+		seen := make(map[string]bool)
+		addCandidate := func(path string) {
+			name := filepath.ToSlash(path)
+			if seen[name] {
+				return
 			}
-			name := filepath.ToSlash(ref.DisplayPath)
+			seen[name] = true
 			names = append(names, name)
 			var matched string
 			for _, candidate := range roots {
-				rel, err := filepath.Rel(candidate, ref.DisplayPath)
+				rel, err := filepath.Rel(candidate, path)
 				isArchive, known := archiveRoots[candidate]
 				_, matchedKnown := archiveRoots[matched]
 				if err == nil && filepath.IsLocal(rel) && ((known && !matchedKnown) || (known == matchedKnown && len(candidate) > len(matched))) {
@@ -231,9 +240,21 @@ func materializeCodex(ctx context.Context, cfg config.Config, database *db.DB, s
 					archived[name] = isArchive || !known && codexArchived(candidate, filepath.ToSlash(rel))
 				}
 			}
+		}
+		if err := discovery.DiscoverEach(ctx, func(ref parser.SourceRef) error {
+			if host == "" && !ownsLocalFile(cfg, session, parser.AgentCodex, ref.DisplayPath) {
+				return nil
+			}
+			addCandidate(ref.DisplayPath)
 			return nil
 		}); err != nil {
 			return Result{}, err
+		}
+		// Discovery walks only the top level and dated folders; the validated
+		// archived transcript stays a candidate wherever it sits in its root,
+		// unless discovery already found the same file under another path.
+		if found && !codexDiscoveredFile(names, ref.DisplayPath) {
+			addCandidate(ref.DisplayPath)
 		}
 		read = func(ctx context.Context, name string, limit int64) ([]byte, error) {
 			name = filepath.FromSlash(name)
@@ -254,6 +275,24 @@ func materializeCodex(ctx context.Context, cfg config.Config, database *db.DB, s
 		return Result{}, fmt.Errorf("reading native Codex transcript: %w", err)
 	}
 	return installCodex(ctx, cwd, source, session.ID, thread, pages)
+}
+
+// codexDiscoveredFile reports whether names already holds path's file, by
+// name or through an alias such as a linked root.
+func codexDiscoveredFile(names []string, path string) bool {
+	info, err := os.Stat(path)
+	for _, name := range names {
+		name = filepath.FromSlash(name)
+		if name == path {
+			return true
+		}
+		if err == nil && filepath.Base(name) == filepath.Base(path) {
+			if other, statErr := os.Stat(name); statErr == nil && os.SameFile(info, other) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // codexConfiguredGroup includes anchor roots and proven native home partners.

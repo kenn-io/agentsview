@@ -70,6 +70,39 @@ func TestMaterializeCodexConfigured(t *testing.T) {
 		_, err = Materialize(t.Context(), cfg, nil, &linked, cwd)
 		require.ErrorContains(t, err, "outside configured roots")
 	})
+	t.Run("recorded page outside discovery layout", func(t *testing.T) {
+		// Discovery walks only the top level and dated folders, so an archived
+		// page elsewhere under the root is found only through its stored path;
+		// a newer dated page that builds on it is still selected.
+		home := t.TempDir()
+		t.Setenv("CODEX_HOME", home)
+		const thread = "44444444-4444-4444-8444-444444444444"
+		const later = "55555555-5555-4555-8555-555555555555"
+		firstName := "rollout-2026-01-05T01-00-00-" + thread + ".jsonl"
+		laterName := "rollout-2026-01-06T01-00-00-" + thread + "_" + later + ".jsonl"
+		first := filepath.Join(location, "imported", "batch", firstName)
+		laterPath := filepath.Join(location, "2026", "01", "06", laterName)
+		require.NoError(t, os.MkdirAll(filepath.Dir(first), 0o700))
+		require.NoError(t, os.MkdirAll(filepath.Dir(laterPath), 0o700))
+		t.Cleanup(func() {
+			assert.NoError(t, os.RemoveAll(filepath.Join(location, "imported")))
+			assert.NoError(t, os.RemoveAll(filepath.Dir(laterPath)))
+		})
+		firstBytes := []byte(fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"history_mode":"paginated"}}`+"\n", thread))
+		laterBytes := []byte(fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"history_mode":"paginated","history_base":{"thread_id":%q,"end_ordinal_exclusive":1,"end_byte_offset":%d}}}`+"\n", thread, thread, len(firstBytes)))
+		require.NoError(t, os.WriteFile(first, firstBytes, 0o600))
+		require.NoError(t, os.WriteFile(laterPath, laterBytes, 0o600))
+		recorded := &db.Session{ID: "codex:" + thread, Agent: "codex", Machine: "local", FilePath: &first}
+		got, err := Materialize(t.Context(), cfg, nil, recorded, cwd)
+		require.NoError(t, err)
+		assert.Equal(t, laterName, got.InstalledPage)
+		require.Len(t, got.Paths, 2)
+		for index, want := range [][]byte{firstBytes, laterBytes} {
+			data, err := os.ReadFile(got.Paths[index])
+			require.NoError(t, err)
+			assert.Equal(t, want, data)
+		}
+	})
 	t.Run("nested machine lineage", func(t *testing.T) {
 		t.Setenv("CODEX_HOME", t.TempDir())
 		const foreignID = "33333333-3333-4333-8333-333333333333"
