@@ -50,7 +50,7 @@ func TestWarmOllamaRetention(t *testing.T) {
 					_, _ = fmt.Fprintf(w, `{"models":[{"name":"model-a:latest","expires_at":%q}]}`, expires)
 				case "/api/embed":
 					var body map[string]string
-					require.NoError(t, json.UnmarshalRead(r.Body, &body))
+					assert.NoError(t, json.UnmarshalRead(r.Body, &body))
 					assert.NotContains(t, body, "keep_alive")
 					posts.Add(1)
 				}
