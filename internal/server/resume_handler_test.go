@@ -283,6 +283,19 @@ func TestAntigravityResume(t *testing.T) {
 		assertSamePath(t, "working directory", lines[0], workspace)
 		assert.Equal(t, []string{"--conversation", id}, lines[1:])
 	})
+	t.Run("remote Windows workspace with apostrophe", func(t *testing.T) {
+		te.seedSession(t, "host~antigravity-cli:windows", "project", 1, func(s *db.Session) {
+			s.Agent = "antigravity-cli"
+			s.Cwd = `C:\work\it's project`
+		})
+		w := te.post(t, "/api/v1/sessions/host~antigravity-cli:windows/resume", `{"command_only":true}`)
+		assertStatus(t, w, http.StatusOK)
+		var resp struct {
+			Command string `json:"command"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		assert.Equal(t, `Set-Location -LiteralPath 'C:\work\it''s project' -ErrorAction Stop; agy --conversation windows`, resp.Command)
+	})
 }
 
 func TestAntigravityResumeHostedImplicitVariant(t *testing.T) {
