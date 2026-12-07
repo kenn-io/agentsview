@@ -202,12 +202,9 @@ type Index struct {
 	// _txlock even when BeginTx requests a read-only transaction.
 	readDB    *sql.DB
 	readStore *sqlitevec.Store[string, string]
-	// A dedicated connection makes data_version comparable across searches,
-	// including commits from other Index instances and processes.
-	changeDB *sql.Conn
-	spec     IndexSpec
-	split    kitvec.SplitOptions
-	readOnly bool
+	spec      IndexSpec
+	split     kitvec.SplitOptions
+	readOnly  bool
 
 	// versionMismatch records a read-path Open's version-gate finding: the
 	// mirror was written by a different spec.MirrorSchemaVersion. Write-path
@@ -390,21 +387,12 @@ CREATE TABLE IF NOT EXISTS `+spec.repairQueueTable()+` (
 			return nil, err
 		}
 	}
-	changeDB, err := readDB.Conn(ctx)
-	if err != nil {
-		if readDB != db {
-			readDB.Close()
-		}
-		db.Close()
-		return nil, fmt.Errorf("opening vector change monitor: %w", err)
-	}
 	overlap := ChunkOverlap(maxInputChars)
 	return &Index{
 		db:              db,
 		store:           store,
 		readDB:          readDB,
 		readStore:       readStore,
-		changeDB:        changeDB,
 		spec:            spec,
 		split:           kitvec.SplitOptions{MaxRunes: maxInputChars, Overlap: overlap},
 		readOnly:        readOnly,
@@ -542,14 +530,10 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 
 // Close closes the underlying vectors.db connection.
 func (ix *Index) Close() error {
-	var changeErr error
-	if ix.changeDB != nil {
-		changeErr = ix.changeDB.Close()
-	}
 	if ix.readDB != nil && ix.readDB != ix.db {
-		return errors.Join(changeErr, ix.readDB.Close(), ix.db.Close())
+		return errors.Join(ix.readDB.Close(), ix.db.Close())
 	}
-	return errors.Join(changeErr, ix.db.Close())
+	return ix.db.Close()
 }
 
 // requireWritable rejects generation-mutating calls on an Index opened

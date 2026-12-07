@@ -109,7 +109,7 @@ func (ix *Index) Search(
 func (ix *Index) SearchPage(
 	ctx context.Context, enc kitvec.EncodeFunc, query string, limit int,
 ) ([]Hit, bool, error) {
-	search, err := ix.prepareSearch(ctx, enc, query, false)
+	search, err := ix.PrepareSearch(ctx, enc, query)
 	if err != nil {
 		return nil, false, err
 	}
@@ -120,12 +120,6 @@ func (ix *Index) SearchPage(
 // Its returned page is for one request and must not be called concurrently.
 func (ix *Index) PrepareSearch(
 	ctx context.Context, enc kitvec.EncodeFunc, query string,
-) (func(context.Context, int) ([]Hit, bool, error), error) {
-	return ix.prepareSearch(ctx, enc, query, true)
-}
-
-func (ix *Index) prepareSearch(
-	ctx context.Context, enc kitvec.EncodeFunc, query string, useWindow bool,
 ) (func(context.Context, int) ([]Hit, bool, error), error) {
 	if ix.versionMismatch {
 		return nil, ErrMirrorVersionMismatch
@@ -145,35 +139,22 @@ func (ix *Index) prepareSearch(
 	}
 
 	var window sqlitevec.PrefixWindow[string]
-	var version int64
-	windowReady := false
+	first, built := true, false
 	return func(ctx context.Context, limit int) ([]Hit, bool, error) {
-		if err := ctx.Err(); err != nil {
-			return nil, false, err
-		}
-		if useWindow {
-			var current int64
-			if err := ix.changeDB.QueryRowContext(ctx, "PRAGMA data_version").Scan(&current); err != nil {
-				return nil, false, fmt.Errorf("search: read vector version: %w", err)
-			}
-			if windowReady && current != version {
-				windowReady = false
-			}
-			if !windowReady {
-				version = current
+		var hits []kitvec.Hit[string]
+		var ok bool
+		if !first && limit <= MaxKNNCandidates {
+			if !built {
 				var err error
 				window, err = ix.store.QueryGenerationPrefixWindow(ctx, active, queryVector, MaxKNNCandidates-1)
 				if err != nil {
 					return nil, false, fmt.Errorf("search: %w", err)
 				}
-				windowReady = true
+				built = true
 			}
-		}
-		var hits []kitvec.Hit[string]
-		var ok bool
-		if useWindow && limit <= MaxKNNCandidates {
 			hits, ok = window.Prefix(limit)
 		}
+		first = false
 		if !ok {
 			var err error
 			hits, err = ix.store.QueryGeneration(ctx, active, queryVector, limit)

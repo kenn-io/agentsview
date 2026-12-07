@@ -3,7 +3,6 @@ package vector
 import (
 	"context"
 	"encoding/json/v2"
-	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -151,44 +150,6 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 		assert.Equal(t, want, got)
 		assert.Equal(t, wantExhausted, exhausted)
 	}
-}
-
-func TestPreparedSearchInvalidatesWindowAfterRefresh(t *testing.T) {
-	ix := openTestIndex(t)
-	ctx := t.Context()
-	src := &fakeUnitSource{}
-	for i := range 5 {
-		src.rows = append(src.rows, fakeUnit{unit: userDoc("s1", fmt.Sprintf("u%d", i), i, fmt.Sprintf("doc-%d", i+1)), endedAt: "2024-01-01T00:00:00Z"})
-	}
-	enc := func(_ context.Context, texts []string) ([][]float32, error) {
-		out := make([][]float32, len(texts))
-		for i, text := range texts {
-			var n int
-			fmt.Sscanf(text, "doc-%d", &n)
-			out[i] = []float32{1, float32(n) / 4, 0}
-		}
-		return out, nil
-	}
-	gen := fakeGeneration("fake-model")
-	_, err := ix.Build(ctx, src, enc, gen, BuildOptions{})
-	require.NoError(t, err)
-	search, err := ix.PrepareSearch(ctx, enc, "doc-0")
-	require.NoError(t, err)
-	_, _, err = search(ctx, 1)
-	require.NoError(t, err)
-	src.rows[0].unit = userDoc("s1", "u0", 0, "doc-8")
-	src.rows = append(src.rows, fakeUnit{unit: userDoc("s1", "u5", 5, "doc-0"), endedAt: "2024-01-02T00:00:00Z"})
-	_, err = ix.Refresh(ctx, src, true, true, nil)
-	require.NoError(t, err)
-	_, err = ix.Build(ctx, src, enc, gen, BuildOptions{})
-	require.NoError(t, err)
-	want, wantExhausted, err := ix.SearchPage(ctx, enc, "doc-0", 3)
-	require.NoError(t, err)
-	got, exhausted, err := search(ctx, 3)
-	require.NoError(t, err)
-	require.Equal(t, want, got)
-	require.Equal(t, wantExhausted, exhausted)
-	require.Equal(t, 5, got[0].Ordinal)
 }
 
 func TestSearchRejectsCandidateCountAboveEngineKMax(t *testing.T) {
