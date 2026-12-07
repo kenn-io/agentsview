@@ -149,16 +149,7 @@ describe("Treemap", () => {
     root.style.setProperty("--test-series-swap", "#1f3a8a");
     const component = mount(Treemap, {
       target: document.body,
-      props: {
-        items: [
-          {
-            id: "swap",
-            label: "Swap",
-            value: 1,
-            style: { color: "var(--test-series-swap)", fill: "solid" as const },
-          },
-        ],
-      },
+      props: { items: [{ id: "swap", label: "Swap", value: 1, style: { color: "var(--test-series-swap)", fill: "solid" as const } }] },
     });
     await tick();
     const tile = () => document.querySelector<SVGGElement>(".tile")!;

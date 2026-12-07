@@ -965,14 +965,13 @@ test.describe("Named kit-ui themes", () => {
     });
   }
 
-  test("standalone quiet keeps its light group header color", async ({ page }) => {
+  test("host-selected quiet keeps its light group header color", async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem("theme", "light");
-      localStorage.setItem("theme-name", "quiet");
+      (globalThis as typeof globalThis & { __KIT_UI_HOST_THEME__: string }).__KIT_UI_HOST_THEME__ = "quiet";
       localStorage.setItem("agentsview-group-mode", "agent");
     });
     await page.goto("/");
     await expect(page.locator(".group-header").first()).toHaveCSS("background-color", "rgb(241, 242, 245)");
   });
-
 });
